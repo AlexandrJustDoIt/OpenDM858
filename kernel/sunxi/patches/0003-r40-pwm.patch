@@ -1,0 +1,281 @@
+diff -ruN a/drivers/pwm/Kconfig b/drivers/pwm/Kconfig
+--- a/drivers/pwm/Kconfig	2026-10-30 17:05:25.000000000 +0500
++++ b/drivers/pwm/Kconfig	2026-11-16 20:10:00.000000000 +0500
+@@ -652,6 +652,15 @@
+ 	  To compile this driver as a module, choose M here: the module
+ 	  will be called pwm-sun4i.
+ 
++config PWM_SUN8I_R40
++	tristate "Allwinner sun8i R40 PWM support"
++	depends on ARCH_SUNXI || COMPILE_TEST
++	depends on HAS_IOMEM && COMMON_CLK
++	help
++	  PWM framework driver for the 8-channel PWM controller found in the
++	  Allwinner R40 (sun8i). To compile this driver as a module, choose M
++	  here: the module will be called pwm-sun8i-r40.
++
+ config PWM_SUNPLUS
+ 	tristate "Sunplus PWM support"
+ 	depends on ARCH_SUNPLUS || COMPILE_TEST
+diff -ruN a/drivers/pwm/Makefile b/drivers/pwm/Makefile
+--- a/drivers/pwm/Makefile	2026-10-30 17:05:25.000000000 +0500
++++ b/drivers/pwm/Makefile	2026-11-16 20:10:00.000000000 +0500
+@@ -60,6 +60,7 @@
+ obj-$(CONFIG_PWM_STM32_LP)	+= pwm-stm32-lp.o
+ obj-$(CONFIG_PWM_STMPE)		+= pwm-stmpe.o
+ obj-$(CONFIG_PWM_SUN4I)		+= pwm-sun4i.o
++obj-$(CONFIG_PWM_SUN8I_R40)	+= pwm-sun8i-r40.o
+ obj-$(CONFIG_PWM_SUNPLUS)	+= pwm-sunplus.o
+ obj-$(CONFIG_PWM_TEGRA)		+= pwm-tegra.o
+ obj-$(CONFIG_PWM_TIECAP)	+= pwm-tiecap.o
+diff -ruN a/drivers/pwm/pwm-sun8i-r40.c b/drivers/pwm/pwm-sun8i-r40.c
+--- a/drivers/pwm/pwm-sun8i-r40.c	1970-01-01 05:00:00.000000000 +0500
++++ b/drivers/pwm/pwm-sun8i-r40.c	2026-11-16 20:10:00.000000000 +0500
+@@ -0,0 +1,247 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Allwinner sun8i R40 PWM controller driver
++ *
++ * The R40 has an 8-channel PWM controller that is distinct from the classic
++ * sun4i PWM IP: each channel owns its prescaler, polarity and period/duty
++ * registers, and pairs of channels share one clock-gate register. The channel
++ * register map is taken from the stock Rigol DM858 device tree (the only
++ * public source for this IP block).
++ *
++ * Copyright (C) 2026 Julian Decker
++ */
++
++#include <linux/bitfield.h>
++#include <linux/clk.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/pwm.h>
++#include <linux/spinlock.h>
++
++#define PWM_CLK_REG(ch)		(0x20 + ((ch) / 2) * 0x4)
++#define PWM_CLK_GATING		BIT(4)
++#define PWM_CLK_BYPASS(ch)	BIT(5 + ((ch) & 1))
++
++#define PWM_ENABLE_REG		0x40
++
++#define PWM_CTRL_REG(ch)	(0x60 + (ch) * 0x20)
++#define PWM_CTRL_PRESCAL	GENMASK(7, 0)
++#define PWM_CTRL_ACT_STA	BIT(8)
++
++#define PWM_PERIOD_REG(ch)	(0x64 + (ch) * 0x20)
++#define PWM_PERIOD_ACTIVE	GENMASK(15, 0)
++#define PWM_PERIOD_ENTIRE	GENMASK(31, 16)
++
++#define PWM_NPWM		8
++#define PWM_CLK_RATE		24000000ULL
++
++/* Prescaler divider by register value (0..15); 0 means "not usable". */
++static const unsigned int prescaler_table[] = {
++	120, 180, 240, 360, 480, 0, 0, 0,
++	12000, 24000, 36000, 48000, 72000, 0, 0, 1,
++};
++
++struct sun8i_r40_pwm {
++	void __iomem *base;
++	struct clk *clk;
++	/* The clock gate at PWM_CLK_REG() is shared by a channel pair. */
++	spinlock_t lock;
++};
++
++static inline struct sun8i_r40_pwm *to_r40(struct pwm_chip *chip)
++{
++	return pwmchip_get_drvdata(chip);
++}
++
++static int sun8i_r40_pwm_apply(struct pwm_chip *chip,
++			       struct pwm_device *pwm,
++			       const struct pwm_state *state)
++{
++	struct sun8i_r40_pwm *r40 = to_r40(chip);
++	unsigned int ch = pwm->hwpwm;
++	u64 clk_rate = clk_get_rate(r40->clk);
++	u64 period = 0, duty;
++	unsigned int prescaler = 0;
++	unsigned long flags;
++	u32 val;
++	int i;
++
++	if (!clk_rate)
++		clk_rate = PWM_CLK_RATE;
++
++	/* Prefer the 1:1 prescaler for maximum duty resolution, then fall
++	 * back to the larger dividers until the whole period fits in the
++	 * 16-bit period field.
++	 */
++	for (i = 15; i >= 0; i--) {
++		unsigned int pdiv = prescaler_table[i];
++
++		if (!pdiv)
++			continue;
++
++		period = clk_rate;
++		do_div(period, pdiv);
++		period *= state->period;
++		do_div(period, NSEC_PER_SEC);
++
++		if (period >= 1 && period <= 0x10000) {
++			prescaler = i;
++			break;
++		}
++	}
++
++	if (i < 0)
++		return -EINVAL;
++
++	duty = period;
++	duty *= state->duty_cycle;
++	do_div(duty, state->period);
++
++	spin_lock_irqsave(&r40->lock, flags);
++
++	val = readl(r40->base + PWM_CTRL_REG(ch));
++	val &= ~PWM_CTRL_PRESCAL;
++	val |= FIELD_PREP(PWM_CTRL_PRESCAL, prescaler);
++	if (state->polarity == PWM_POLARITY_NORMAL)
++		val |= PWM_CTRL_ACT_STA;
++	else
++		val &= ~PWM_CTRL_ACT_STA;
++	writel(val, r40->base + PWM_CTRL_REG(ch));
++
++	writel(FIELD_PREP(PWM_PERIOD_ENTIRE, period - 1) |
++	       FIELD_PREP(PWM_PERIOD_ACTIVE, duty),
++	       r40->base + PWM_PERIOD_REG(ch));
++
++	if (state->enabled) {
++		val = readl(r40->base + PWM_CLK_REG(ch));
++		val |= PWM_CLK_GATING;
++		writel(val, r40->base + PWM_CLK_REG(ch));
++
++		val = readl(r40->base + PWM_ENABLE_REG);
++		val |= BIT(ch);
++		writel(val, r40->base + PWM_ENABLE_REG);
++	} else {
++		val = readl(r40->base + PWM_ENABLE_REG);
++		val &= ~BIT(ch);
++		writel(val, r40->base + PWM_ENABLE_REG);
++	}
++
++	spin_unlock_irqrestore(&r40->lock, flags);
++
++	return 0;
++}
++
++static int sun8i_r40_pwm_get_state(struct pwm_chip *chip,
++				   struct pwm_device *pwm,
++				   struct pwm_state *state)
++{
++	struct sun8i_r40_pwm *r40 = to_r40(chip);
++	unsigned int ch = pwm->hwpwm;
++	u64 clk_rate = clk_get_rate(r40->clk);
++	unsigned int prescaler, div;
++	u32 ctrl, period, enable;
++
++	if (!clk_rate)
++		clk_rate = PWM_CLK_RATE;
++
++	ctrl = readl(r40->base + PWM_CTRL_REG(ch));
++	period = readl(r40->base + PWM_PERIOD_REG(ch));
++	enable = readl(r40->base + PWM_ENABLE_REG);
++
++	prescaler = FIELD_GET(PWM_CTRL_PRESCAL, ctrl);
++	div = prescaler_table[prescaler];
++	if (!div)
++		div = 1;
++
++	state->period = (u64)(FIELD_GET(PWM_PERIOD_ENTIRE, period) + 1) *
++			div * NSEC_PER_SEC;
++	do_div(state->period, clk_rate);
++
++	state->duty_cycle = (u64)FIELD_GET(PWM_PERIOD_ACTIVE, period) *
++			    div * NSEC_PER_SEC;
++	do_div(state->duty_cycle, clk_rate);
++
++	state->polarity = (ctrl & PWM_CTRL_ACT_STA) ?
++			  PWM_POLARITY_NORMAL : PWM_POLARITY_INVERSED;
++	state->enabled = !!(enable & BIT(ch));
++
++	return 0;
++}
++
++static const struct pwm_ops sun8i_r40_pwm_ops = {
++	.apply = sun8i_r40_pwm_apply,
++	.get_state = sun8i_r40_pwm_get_state,
++};
++
++static int sun8i_r40_pwm_probe(struct platform_device *pdev)
++{
++	struct sun8i_r40_pwm *r40;
++	struct pwm_chip *chip;
++	int ret;
++
++	chip = devm_pwmchip_alloc(&pdev->dev, PWM_NPWM, sizeof(*r40));
++	if (IS_ERR(chip))
++		return PTR_ERR(chip);
++
++	r40 = to_r40(chip);
++
++	r40->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(r40->base))
++		return PTR_ERR(r40->base);
++
++	r40->clk = devm_clk_get(&pdev->dev, NULL);
++	if (IS_ERR(r40->clk))
++		return dev_err_probe(&pdev->dev, PTR_ERR(r40->clk),
++				     "failed to get PWM clock\n");
++
++	ret = clk_prepare_enable(r40->clk);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret,
++				     "failed to enable PWM clock\n");
++
++	spin_lock_init(&r40->lock);
++
++	chip->ops = &sun8i_r40_pwm_ops;
++
++	ret = pwmchip_add(chip);
++	if (ret) {
++		clk_disable_unprepare(r40->clk);
++		return dev_err_probe(&pdev->dev, ret,
++				     "failed to add PWM chip\n");
++	}
++
++	platform_set_drvdata(pdev, chip);
++
++	return 0;
++}
++
++static void sun8i_r40_pwm_remove(struct platform_device *pdev)
++{
++	struct pwm_chip *chip = platform_get_drvdata(pdev);
++	struct sun8i_r40_pwm *r40 = to_r40(chip);
++
++	pwmchip_remove(chip);
++	clk_disable_unprepare(r40->clk);
++}
++
++static const struct of_device_id sun8i_r40_pwm_of_match[] = {
++	{ .compatible = "allwinner,sun8i-r40-pwm" },
++	{ /* sentinel */ },
++};
++MODULE_DEVICE_TABLE(of, sun8i_r40_pwm_of_match);
++
++static struct platform_driver sun8i_r40_pwm_driver = {
++	.driver = {
++		.name = "sun8i-r40-pwm",
++		.of_match_table = sun8i_r40_pwm_of_match,
++	},
++	.probe = sun8i_r40_pwm_probe,
++	.remove = sun8i_r40_pwm_remove,
++};
++module_platform_driver(sun8i_r40_pwm_driver);
++
++MODULE_ALIAS("platform:sun8i-r40-pwm");
++MODULE_AUTHOR("Julian Decker <julian@example.invalid>");
++MODULE_DESCRIPTION("Allwinner sun8i R40 PWM driver");
++MODULE_LICENSE("GPL");

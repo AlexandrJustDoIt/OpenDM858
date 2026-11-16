@@ -202,10 +202,9 @@
 		#phy-cells = <0>;
 	};
 
-	pwm: pwm@1c21400 {
-		compatible = "allwinner,sun50i-a64-pwm",
-			     "allwinner,sun5i-a13-pwm";
-		reg = <0x01c21400 0x400>;
+	pwm: pwm@1c23400 {
+		compatible = "allwinner,sun8i-r40-pwm";
+		reg = <0x01c23400 0x400>;
 		clocks = <&osc24M>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&pwm0_pin>;
@@ -233,7 +232,7 @@
 	panel@0 {
 		compatible = "rigol,jd9365-lt070";
 		reg = <0>;
-		reset-gpios = <&pio 1 12 GPIO_ACTIVE_LOW>; /* PB12; stock lcd_gpio line, unverified */
+		reset-gpios = <&pio 0 17 GPIO_ACTIVE_LOW>; /* PA17 = lcd_gpio_1; unverified */
 		backlight = <&backlight>;
 	};
 };
