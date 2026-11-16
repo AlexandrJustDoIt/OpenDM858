@@ -31,10 +31,10 @@
 	model = "Rigol DM858 (bring-up skeleton)";
 	compatible = "rigol,dm858", "allwinner,sun8i-r40";
 
-	/* 2 GiB DDR3 at 480 MHz (from the stock dram node). U-Boot normally adds this; explicit for FEL boot. */
+	/* 1 GiB DDR3 at 480 MHz (2 x Samsung K4B4G0846E, from the stock dram node). U-Boot normally adds this; explicit for FEL boot. */
 	memory@40000000 {
 		device_type = "memory";
-		reg = <0x40000000 0x80000000>;
+		reg = <0x40000000 0x40000000>;
 	};
 
 	aliases {
