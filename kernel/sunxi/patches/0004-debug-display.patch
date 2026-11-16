@@ -1,0 +1,57 @@
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-10-30 17:05:25.000000000 +0500
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-11-16 20:51:59.984422594 +0500
+@@ -113,6 +113,9 @@
+ 		clk_rate_exclusive_put(clk);
+ 		clk_disable_unprepare(clk);
+ 	}
++
++	dev_info(tcon->dev, "DBG TCON ch%d %s, rate=%lu Hz\n",
++		 channel, enabled ? "on" : "off", clk_get_rate(clk));
+ }
+ 
+ static void sun4i_tcon_setup_lvds_phy(struct sun4i_tcon *tcon,
+@@ -762,6 +765,8 @@
+ 
+ 	regmap_read(tcon->regs, SUN4I_TCON_GINT0_REG, &status);
+ 
++	dev_info_ratelimited(tcon->dev, "DBG TCON IRQ status=0x%x\n", status);
++
+ 	if (!(status & (SUN4I_TCON_GINT0_VBLANK_INT(0) |
+ 			SUN4I_TCON_GINT0_VBLANK_INT(1) |
+ 			SUN4I_TCON_GINT0_TCON0_TRI_FINISH_INT)))
+diff -ruN a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-10-30 17:05:25.000000000 +0500
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-11-16 20:52:18.107125565 +0500
+@@ -724,6 +724,8 @@
+ 	int err;
+ 
+ 	DRM_DEBUG_DRIVER("Enabling DSI output\n");
++	dev_info(dsi->dev, "DBG DSI encoder enable start, mode clock=%d\n",
++		 mode->clock);
+ 
+ 	err = regulator_enable(dsi->regulator);
+ 	if (err)
+@@ -769,9 +771,13 @@
+ 	phy_configure(dsi->dphy, &opts);
+ 	phy_power_on(dsi->dphy);
+ 
++	dev_info(dsi->dev, "DBG DSI phy powered on\n");
++
+ 	if (dsi->panel)
+ 		drm_panel_prepare(dsi->panel);
+ 
++	dev_info(dsi->dev, "DBG DSI panel prepared\n");
++
+ 	/*
+ 	 * FIXME: This should be moved after the switch to HS mode.
+ 	 *
+@@ -792,6 +798,8 @@
+ 	udelay(1000);
+ 
+ 	sun6i_dsi_start(dsi, DSI_START_HSD);
++
++	dev_info(dsi->dev, "DBG DSI encoder enable done\n");
+ }
+ 
+ static void sun6i_dsi_encoder_disable(struct drm_encoder *encoder)

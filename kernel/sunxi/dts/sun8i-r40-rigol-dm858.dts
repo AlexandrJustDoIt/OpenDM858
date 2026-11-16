@@ -48,7 +48,7 @@
 	chosen {
 		/* Debug console assumption, see above. */
 		stdout-path = "serial0:115200n8";
-		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 rdinit=/init rootwait panic=10";
+		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 rdinit=/init rootwait panic=10 drm.debug=0x1f";
 	};
 
 	/* Backlight: PWM0 on PB2, 25 kHz (from the stock lcd_pwm_ch/freq). */
@@ -129,7 +129,7 @@
 		compatible = "allwinner,sun8i-r40-tcon-lcd";
 		reg = <0x01c0c000 0x1000>;
 		interrupts = <GIC_SPI 86 IRQ_TYPE_LEVEL_HIGH>;
-		clocks = <&ccu CLK_BUS_TCON_LCD0>, <&tcon_top CLK_TCON_TOP_DSI>;
+		clocks = <&ccu CLK_BUS_TCON_LCD0>, <&ccu CLK_TCON_LCD0>;
 		clock-names = "ahb", "tcon-ch0";
 		clock-output-names = "tcon-data-clock";
 		#clock-cells = <0>;
@@ -174,7 +174,8 @@
 		compatible = "allwinner,sun8i-r40-mipi-dsi";
 		reg = <0x01ca0000 0x1000>;
 		interrupts = <GIC_SPI 89 IRQ_TYPE_LEVEL_HIGH>;
-		clocks = <&ccu CLK_BUS_MIPI_DSI>;
+		clocks = <&ccu CLK_BUS_MIPI_DSI>, <&tcon_top CLK_TCON_TOP_DSI>;
+		clock-names = "bus", "mod";
 		resets = <&ccu RST_BUS_MIPI_DSI>;
 		phys = <&dphy>;
 		phy-names = "dphy";
