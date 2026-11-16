@@ -1,0 +1,17 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# build.sh: opendm for the host and for the meter (static ARMv7 musl: the Allwinner R40 is a 32-bit Cortex-A7).
+#   ./build.sh          both builds
+#   ./build.sh test     host build, then run every script in tests/ (screenshots in target/test-shots/*.png)
+set -e
+cd "$(dirname "$0")"
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --release
+cargo build --release --target armv7-unknown-linux-musleabihf
+ls -l target/release/opendm target/armv7-unknown-linux-musleabihf/release/opendm
+if [ "$1" = test ]; then
+	mkdir -p target/test-shots
+	for t in tests/*.txt; do cargo run -q -- --script "$t"; done
+	ls target/test-shots/*.png
+fi

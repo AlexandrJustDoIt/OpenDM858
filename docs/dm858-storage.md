@@ -1,0 +1,71 @@
+# DM858 storage: the stock eMMC partition table
+
+Read from a running DM858 (`/proc/partitions`, `/proc/mounts`, `blkid`, `by-name` links, `busybox fdisk -l`). This is
+the table the stock system uses; nothing here has been written to the unit.
+
+## The medium
+
+- `mmcblk0`: 31.2 GB **eMMC**, 61 071 360 sectors of 512 bytes.
+- Controller: `/dev/block/platform/soc.0/1c11000.sdmmc`, that is **SDC2** (`mmc@1c11000`), not MMC0 (SD, `1c0f000`).
+  The device tree therefore enables `&mmc2` as 8-bit, and `mmc0` is aliased to it so the name is `mmcblk0`.
+- Hardware boot partitions: `mmcblk0boot0` and `mmcblk0boot1`, 4 MiB each. Their content is not read yet.
+- Partition table: **MBR (msdos)**, not GPT. Logical partitions 5..17 sit inside extended partition 3.
+- The area before partition 2 (sectors 1..73727, about 36 MiB) is not in any partition. This is where an Allwinner boot
+  loader would live, but the stock content there has not been read.
+
+## Partitions
+
+Sizes from `/proc/partitions` (KiB). `by-name` links are the names the stock init uses.
+
+| Part | by-name | Start sector | Size | FS / label | Mounted at (stock) | Note |
+|---|---|---|---|---|---|---|
+| p1 | UDISK | 39 657 472 | 10.26 GiB | vfat, `T3` | `/data/media/sdcard` | user storage (FAT), not an SD slot |
+| p2 | bootloader | 73 728 | 32 MiB | vfat (msdos), `Volumn` | `/bootloader` | FAT16 |
+| p3 | (extended) | 1 | 18.9 GiB | container | | holds p5..p17 |
+| p5 | env | 139 264 | 16 MiB | raw | | boot environment, probably U-Boot env |
+| p6 | boot | 172 032 | 32 MiB | raw | | Android `boot.img`: kernel, ramdisk and the **stock DTB** |
+| p7 | system | 237 568 | 1.5 GiB | ext4, `system` | `/system` (ro) | Android system |
+| p8 | data | 3 383 296 | 16 GiB | ext4 | `/data` | application data |
+| p9 | misc | 36 937 728 | 16 MiB | raw | | bootloader messages |
+| p10 | recovery | 36 970 496 | 32 MiB | raw | | recovery image |
+| p11 | cache | 37 036 032 | 768 MiB | ext4 | `/cache` | |
+| p12 | metadata | 38 608 896 | 16 MiB | raw | | |
+| p13 | private | 38 641 664 | 16 MiB | raw | | |
+| p14 | frp | 38 674 432 | 512 KiB | raw | | factory reset protection |
+| p15 | rigol | 38 675 456 | 384 MiB | ext4, `rigol` | `/rigol` | Rigol data: app, calibration, licence (see below) |
+| p16 | empty | 39 461 888 | 15.5 MiB | raw | | |
+| p17 | alog | 39 493 632 | 80 MiB | ext4 | `/logger` | logs |
+
+Sectors are from `busybox fdisk -l` (the second listing, in 512-byte units). The first listing in cylinders gives the same
+starts after rounding.
+
+## What this means for the port
+
+- **The stock DTB is in p6.** An Android boot image carries the DTB, so reading p6 gives the DTB the DTS skeleton is
+  waiting for: DRAM, PMIC, eMMC pins and bus width, Ethernet, USB, display, and the front-panel and relay GPIOs.
+- **p5 (env) and the unpartitioned area** hold the stock boot chain. Dump them before writing anything there.
+- **p2 is a FAT16 partition with a boot-related label.** Its files are not read yet.
+- **p15 `rigol`** holds data that a replacement must keep if the user wants to return to stock: calibration and
+  licence files. Do not format or overwrite it.
+- Three partitions (p8, p11, p17) share one filesystem UUID. Mount them by device path, never by UUID.
+- Partition sizes are enough for the OOS kernel (Image about 5.8 MB, DTB 21 KB) in p6 (32 MiB), but a new layout
+  is a separate decision. The stock recovery (p10) and misc (p9) should be left alone until the boot path is known.
+
+## Read-only dumps to take first
+
+Run on the unit with root, to a removable card or to `/data/media/sdcard`. They do not write to the eMMC.
+
+```sh
+dd if=/dev/block/mmcblk0p6 of=/data/media/sdcard/dm858-boot.img        # stock boot.img, DTB inside
+dd if=/dev/block/mmcblk0p5 of=/data/media/sdcard/dm858-env.bin          # environment
+dd if=/dev/block/mmcblk0p2 of=/data/media/sdcard/dm858-bootloader.img   # FAT16 "Volumn"
+dd if=/dev/block/mmcblk0  bs=512 count=73728 of=/data/media/sdcard/dm858-gap.bin   # before the first partition
+dd if=/dev/block/mmcblk0boot0 of=/data/media/sdcard/dm858-boot0.bin
+dd if=/dev/block/mmcblk0boot1 of=/data/media/sdcard/dm858-boot1.bin
+dd if=/dev/block/mmcblk0p9  of=/data/media/sdcard/dm858-misc.bin
+sha256sum /data/media/sdcard/dm858-*.bin
+```
+
+Then unpack the boot image (`unpackbootimg` or `abootimg`) and pull the DTB with `dtc -I dtb -O dts`.
+
+Keep these dumps out of the repository: they contain the device's identifiers and possibly its licence data.

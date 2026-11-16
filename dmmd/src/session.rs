@@ -1,0 +1,539 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The DM858 daemon: one [`Meter`] and one front end, shared by the SCPI server, the measurement loop and panel input.
+//!
+//! This is the PC prototype. It runs against `Sim`; a hardware build has to provide a real
+//! `oos_hal::dm858::frontend::FrontEnd` (see `docs/dm858.md`, "What is missing").
+
+use std::collections::VecDeque;
+
+use oos_dmm::engine::Calculation;
+use oos_dmm::scpi::{self, CommandSet, Extreme, Request};
+use oos_dmm::{scpi_number, Function, Meter, Range, Rate, Reading};
+use oos_hal::dm858::frontend::Sim;
+use oos_hal::dm858::range as hal_range;
+
+/// What the daemon answers to `*IDN?`. The serial and firmware strings are placeholders until a unit is probed.
+pub const IDN: &str = "RIGOL TECHNOLOGIES,DM858,DM858000000000,0.1.0-oos";
+
+/// Shared daemon state.
+pub struct Session {
+    pub meter: Meter,
+    pub front: Sim,
+    pub command_set: CommandSet,
+    /// The display is on by default; `DISP OFF` stops the measurement-loop printout.
+    pub display: bool,
+    pub beep: bool,
+    errors: VecDeque<(i32, String)>,
+}
+
+impl Session {
+    pub fn new(command_set: CommandSet, input: f64) -> Self {
+        let mut front = Sim::new();
+        front.set_input(input);
+        Self {
+            meter: Meter::new(),
+            front,
+            command_set,
+            display: true,
+            beep: true,
+            errors: VecDeque::new(),
+        }
+    }
+
+    /// Executes one SCPI line and returns the answers of its queries, one string per query.
+    pub fn execute_line(&mut self, line: &str) -> Vec<String> {
+        let requests = match scpi::parse_line(self.command_set, line) {
+            Ok(r) => r,
+            Err(e) => {
+                self.push_error(-100, &e.message);
+                return vec![format!("-100,\"{}\"", escape(&e.message))];
+            }
+        };
+        let mut out = Vec::new();
+        for request in requests {
+            let query = request.is_query();
+            match self.execute(request) {
+                Ok(Some(answer)) => out.push(answer),
+                Ok(None) => {}
+                Err(message) => {
+                    self.push_error(-222, &message);
+                    if query {
+                        out.push(format!("-222,\"{}\"", escape(&message)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn execute(&mut self, request: Request) -> Result<Option<String>, String> {
+        match request {
+            Request::Identify => Ok(Some(IDN.into())),
+            Request::Reset => {
+                self.meter = Meter::new();
+                self.display = true;
+                self.beep = true;
+                self.errors.clear();
+                Ok(None)
+            }
+            Request::ClearStatus => {
+                self.errors.clear();
+                Ok(None)
+            }
+            Request::OperationComplete => Ok(Some("1".into())),
+            Request::Error => {
+                let (code, text) = self.errors.pop_front().unwrap_or((0, "No error".into()));
+                Ok(Some(format!("{code},\"{}\"", escape(&text))))
+            }
+
+            Request::SetFunction(f) => {
+                self.meter.set_function(f);
+                Ok(None)
+            }
+            Request::GetFunction => Ok(Some(function_name(self.command_set, self.meter.settings().function))),
+            Request::Configure(f, range) => {
+                self.meter.set_function(f);
+                if let Some(range) = range {
+                    self.meter.set_range(range)?;
+                }
+                Ok(None)
+            }
+            Request::Measure { function, range } => {
+                if let Some(f) = function {
+                    self.meter.set_function(f);
+                }
+                if let Some(r) = range {
+                    self.meter.set_range(r)?;
+                }
+                Ok(Some(self.read_block()?))
+            }
+
+            Request::SetRange { function, range } => {
+                if let Some(f) = function {
+                    self.meter.set_function(f);
+                }
+                self.meter.set_range(range)?;
+                Ok(None)
+            }
+            Request::SetRangeValue(value) => {
+                let f = self.meter.settings().function;
+                let index = resolve_range(f, value)?;
+                self.meter.set_range(Range::Index(index))?;
+                Ok(None)
+            }
+            Request::SetRangeExtreme(extreme) => {
+                let f = self.meter.settings().function;
+                let count = hal_range::range_count(f.wire());
+                if count == 0 {
+                    return Err(format!("no range table for {}", f.name()));
+                }
+                let index = match extreme {
+                    Extreme::Min => 0,
+                    Extreme::Max => (count - 1) as u8,
+                };
+                self.meter.set_range(Range::Index(index))?;
+                Ok(None)
+            }
+            Request::GetRange(_) => {
+                // The prototype keeps one range setting, not one per function; the function path is accepted but the
+                // current setting is what a query returns.
+                let range = self.meter.settings().range;
+                Ok(Some(match range {
+                    Range::Auto => "AUTO".into(),
+                    Range::Index(i) => {
+                        let fs = hal_range::full_scale(self.meter.settings().function.wire(), i as i8);
+                        if fs > 0.0 {
+                            scpi_number(fs, 6)
+                        } else {
+                            i.to_string()
+                        }
+                    }
+                }))
+            }
+            Request::SetAutoRange(on) => {
+                let range = if on { Range::Auto } else { Range::Index(0) };
+                self.meter.set_range(range)?;
+                Ok(None)
+            }
+            Request::GetAutoRange => {
+                Ok(Some(if self.meter.settings().range == Range::Auto { "1" } else { "0" }.into()))
+            }
+
+            Request::SetRate(rate) => {
+                self.meter.set_rate(rate);
+                Ok(None)
+            }
+            Request::GetRate => Ok(Some(self.meter.settings().rate.name().to_string())),
+            Request::SetDigits(digits) => {
+                self.meter.set_digits(digits);
+                Ok(None)
+            }
+            Request::GetDigits => Ok(Some(self.meter.settings().digits.to_string())),
+
+            Request::SetTriggerSource(source) => {
+                self.meter.set_trigger_source(source);
+                Ok(None)
+            }
+            Request::GetTriggerSource => Ok(Some(self.meter.trigger_source().name().into())),
+            Request::SetSampleCount(n) => {
+                self.meter.set_sample_count(n)?;
+                Ok(None)
+            }
+            Request::GetSampleCount => Ok(Some(self.meter.sample_count().to_string())),
+
+            Request::Read => Ok(Some(self.read_block()?)),
+            Request::Fetch => match self.meter.last() {
+                Some(r) => Ok(Some(r.scpi(self.meter.settings().digits))),
+                None => Err("no reading yet".into()),
+            },
+            Request::Trigger => {
+                let _ = self.meter.measure(&mut self.front).map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+
+            Request::SetCalculation(c) => {
+                self.meter.set_calculation(c)?;
+                Ok(None)
+            }
+            Request::GetCalculation => Ok(Some(self.meter.calculation().name().into())),
+            Request::SetReference(reference) => {
+                match reference {
+                    Some(v) => self.meter.set_reference(v),
+                    None => self.meter.clear_reference(),
+                }
+                Ok(None)
+            }
+            Request::Zero => {
+                self.meter.zero()?;
+                Ok(None)
+            }
+            Request::GetReference => {
+                Ok(Some(scpi_number(self.meter.reference().unwrap_or(0.0), 6)))
+            }
+
+            Request::SetDisplay(on) => {
+                self.display = on;
+                Ok(None)
+            }
+            Request::GetDisplay => Ok(Some(bool_num(self.display))),
+            Request::SetBeep(on) => {
+                self.beep = on;
+                Ok(None)
+            }
+            Request::GetBeep => Ok(Some(bool_num(self.beep))),
+        }
+    }
+
+    /// Takes one block of readings and formats it as SCPI.
+    fn read_block(&mut self) -> Result<String, String> {
+        let readings = self.meter.measure_block(&mut self.front).map_err(|e| e.to_string())?;
+        if readings.is_empty() {
+            return Err("meter is holding".into());
+        }
+        let digits = self.meter.settings().digits;
+        Ok(readings.iter().map(|r| r.scpi(digits)).collect::<Vec<_>>().join(","))
+    }
+
+    /// One tick of the measurement loop; `None` while holding or with the display off.
+    pub fn tick(&mut self) -> Option<String> {
+        if !self.display {
+            return None;
+        }
+        let reading = self.meter.measure(&mut self.front).ok().flatten()?;
+        Some(self.status_line(&reading))
+    }
+
+    /// The line the prototype prints for a reading: function, value, range, rate, calculation.
+    pub fn status_line(&self, reading: &Reading) -> String {
+        let s = self.meter.settings();
+        let range = match s.range {
+            Range::Auto => "auto".to_string(),
+            Range::Index(i) => format!("#{i}"),
+        };
+        let calc = match self.meter.calculation() {
+            Calculation::None => String::new(),
+            c => format!("  {}", c.name()),
+        };
+        format!("[{}] {:>12}  {range:>4}  {}{calc}", s.function.name(), reading.display(), s.rate.name())
+    }
+
+    /// Applies a panel-style key/command from stdin. Returns a short status text for the user.
+    pub fn panel_command(&mut self, line: &str) -> String {
+        let line = line.trim();
+        if line.is_empty() {
+            return String::new();
+        }
+        let (cmd, arg) = match line.split_once(char::is_whitespace) {
+            Some((c, a)) => (c, a.trim()),
+            None => (line, ""),
+        };
+        let lower = cmd.to_ascii_lowercase();
+        let result: Result<Option<String>, String> = match lower.as_str() {
+            "dcv" | "acv" | "dci" | "aci" | "ohm" | "ohm2" | "ohm4" | "cap" | "cont" | "diode" | "period"
+            | "freq" | "sensor" | "2wr" | "4wr" | "temp" => scpi::parse_function(cmd)
+                .map(|f| {
+                    self.meter.set_function(f);
+                    None
+                })
+                .map_err(|e| e.to_string()),
+            "range" => {
+                if arg.eq_ignore_ascii_case("auto") {
+                    self.meter.set_range(Range::Auto).map(|_| None).map_err(str::to_string)
+                } else {
+                    arg.parse::<u8>()
+                        .map_err(|_| "range expects an index or auto".to_string())
+                        .and_then(|i| self.meter.set_range(Range::Index(i)).map(|_| None).map_err(str::to_string))
+                }
+            }
+            "auto" => {
+                let next = if self.meter.settings().range == Range::Auto {
+                    Range::Index(0)
+                } else {
+                    Range::Auto
+                };
+                self.meter.set_range(next).map(|_| None).map_err(str::to_string)
+            }
+            "rate" => Rate::parse(arg)
+                .map(|r| {
+                    self.meter.set_rate(r);
+                    None
+                })
+                .ok_or_else(|| "rate expects S, M or F".to_string()),
+            "digits" => arg
+                .parse::<u8>()
+                .map(|d| {
+                    self.meter.set_digits(d);
+                    None
+                })
+                .map_err(|_| "digits expects a number".to_string()),
+            "run" | "resume" => {
+                self.meter.resume();
+                Ok(None)
+            }
+            "hold" => {
+                self.meter.hold();
+                Ok(None)
+            }
+            "single" => {
+                self.meter.single();
+                Ok(None)
+            }
+            "rel" | "zero" => match self.meter.zero() {
+                Ok(_) => Ok(None),
+                Err(e) => Err(e.into()),
+            },
+            "reloff" => {
+                self.meter.clear_reference();
+                Ok(None)
+            }
+            "calc" => Calculation::parse(arg)
+                .ok_or_else(|| format!("calc expects one of NONE REL DB DBM MIN MAX AVERAGE TOTAL; got {arg}"))
+                .and_then(|c| self.meter.set_calculation(c).map(|_| None).map_err(str::to_string)),
+            "input" => arg
+                .parse::<f64>()
+                .map(|v| {
+                    self.front.set_input(v);
+                    None
+                })
+                .map_err(|_| "input expects a number".to_string()),
+            "display" => {
+                self.display = !self.display;
+                Ok(None)
+            }
+            "help" => Ok(Some(
+                "keys: dcv acv dci aci 2wr 4wr cap cont diode period freq sensor | \
+                 range <n|auto> auto rate <S|M|F> digits <n> | run hold single | rel reloff calc <name> | \
+                 input <value> display quit"
+                    .into(),
+            )),
+            _ => Err(format!("unknown panel command: {cmd}")),
+        };
+        match result {
+            Ok(Some(text)) => text,
+            Ok(None) => String::new(),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    fn push_error(&mut self, code: i32, text: &str) {
+        if self.errors.len() >= 32 {
+            self.errors.pop_front();
+        }
+        self.errors.push_back((code, text.to_string()));
+    }
+}
+
+/// Turns a range value into the index of the smallest range that covers it.
+fn resolve_range(function: Function, value: f64) -> Result<u8, String> {
+    let table = hal_range::table(function.wire())
+        .ok_or_else(|| format!("no range table for {}", function.name()))?;
+    let want = value.abs();
+    if want <= 0.0 {
+        return Err("range value must be positive".into());
+    }
+    table
+        .iter()
+        .position(|&fs| want <= fs)
+        .map(|i| i as u8)
+        .ok_or_else(|| format!("no range of {} covers {value}", function.name()))
+}
+
+fn function_name(set: CommandSet, f: Function) -> String {
+    match set {
+        CommandSet::Rigol => f.name().into(),
+        CommandSet::Agilent => match f {
+            Function::Dcv => "VOLT",
+            Function::Acv => "VOLT:AC",
+            Function::Dci => "CURR",
+            Function::Aci => "CURR:AC",
+            Function::Ohm2 => "RES",
+            Function::Ohm4 => "FRES",
+            Function::Cap => "CAP",
+            Function::Cont => "CONT",
+            Function::Diode => "DIOD",
+            Function::Period => "PER",
+            Function::Freq => "FREQ",
+            Function::Sensor => "TEMP",
+        }
+        .into(),
+        CommandSet::Fluke => match f {
+            Function::Dcv => "VDC",
+            Function::Acv => "VAC",
+            Function::Dci => "ADC",
+            Function::Aci => "AAC",
+            Function::Ohm2 => "OHM",
+            Function::Ohm4 => "OHM4",
+            Function::Cap => "CAP",
+            Function::Cont => "CONT",
+            Function::Diode => "DIOD",
+            Function::Period => "PER",
+            Function::Freq => "FREQ",
+            Function::Sensor => "TEMP",
+        }
+        .into(),
+    }
+}
+
+fn bool_num(b: bool) -> String {
+    if b { "1" } else { "0" }.into()
+}
+
+/// SCPI strings are double-quoted; an embedded quote is doubled.
+fn escape(s: &str) -> String {
+    s.replace('"', "\"\"")
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new(CommandSet::Rigol, 1.234_567)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identify_and_reset() {
+        let mut s = Session::default();
+        assert_eq!(s.execute_line("*IDN?"), vec![IDN.to_string()]);
+        assert_eq!(s.execute_line("*OPC?"), vec!["1".to_string()]);
+        assert_eq!(s.execute_line("*CLS"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn read_answers_a_reading() {
+        let mut s = Session::default();
+        let out = s.execute_line(":READ?");
+        assert_eq!(out.len(), 1);
+        assert!(out[0].contains('E'), "{}", out[0]);
+        assert!(!out[0].starts_with('-'), "{}", out[0]);
+    }
+
+    #[test]
+    fn function_and_range_round_trip() {
+        let mut s = Session::default();
+        s.execute_line(":FUNC ACV");
+        assert_eq!(s.execute_line(":FUNC?"), vec!["ACV".to_string()]);
+        s.execute_line(":RANG 10");
+        assert_eq!(s.meter.settings().range, Range::Index(2));
+        s.execute_line(":RANG:AUTO ON");
+        assert_eq!(s.execute_line(":RANG?"), vec!["AUTO".to_string()]);
+        assert_eq!(s.execute_line(":RANG:AUTO?"), vec!["1".to_string()]);
+    }
+
+    #[test]
+    fn engineering_range_value_is_resolved() {
+        let mut s = Session::default();
+        s.execute_line(":RANG 0.5");
+        assert_eq!(s.meter.settings().range, Range::Index(1));
+        s.execute_line(":RANG 800");
+        assert_eq!(s.meter.settings().range, Range::Index(5));
+    }
+
+    #[test]
+    fn function_qualified_range_switches_the_function() {
+        let mut s = Session::default();
+        s.execute_line(":FUNC ACV");
+        s.execute_line(":VOLT:DC:RANG 0.5");
+        assert_eq!(s.meter.settings().function, Function::Dcv);
+        assert_eq!(s.meter.settings().range, Range::Index(1));
+    }
+
+    #[test]
+    fn fluke_commands_reach_the_meter() {
+        let mut s = Session::new(CommandSet::Fluke, 2.5);
+        s.execute_line("VDC");
+        let r = s.execute_line("VAL?");
+        assert!(r[0].starts_with("2.5"), "{}", r[0]);
+    }
+
+    #[test]
+    fn error_queue_and_bad_command() {
+        let mut s = Session::default();
+        let out = s.execute_line(":NOPE");
+        assert!(out[0].starts_with("-100"));
+        let err = s.execute_line("SYST:ERR?");
+        assert!(err[0].starts_with("-100,\""), "{}", err[0]);
+        let none = s.execute_line("SYST:ERR?");
+        assert_eq!(none, vec!["0,\"No error\"".to_string()]);
+    }
+
+    #[test]
+    fn holding_blocks_reads() {
+        let mut s = Session::default();
+        s.execute_line(":READ?");
+        s.panel_command("hold");
+        let out = s.execute_line(":READ?");
+        assert!(out[0].starts_with("-222"), "{}", out[0]);
+        s.panel_command("run");
+        assert!(!s.execute_line(":READ?")[0].starts_with('-'));
+    }
+
+    #[test]
+    fn rel_uses_last_reading() {
+        let mut s = Session::default();
+        s.front.set_input(5.0);
+        s.execute_line(":READ?");
+        s.execute_line(":CALC:REL:STAT ON");
+        assert_eq!(s.meter.reference(), Some(5.0));
+        s.execute_line(":CALC:FUNC REL");
+        let out = s.execute_line(":READ?");
+        assert!(out[0].starts_with("0.0"), "{}", out[0]);
+    }
+
+    #[test]
+    fn panel_keys_select_functions() {
+        let mut s = Session::default();
+        s.panel_command("4wr");
+        assert_eq!(s.meter.settings().function, Function::Ohm4);
+        s.panel_command("rate f");
+        assert_eq!(s.meter.settings().rate, Rate::Fast);
+        s.panel_command("range auto");
+        assert_eq!(s.meter.settings().range, Range::Auto);
+        s.panel_command("input 12.5");
+        assert_eq!(s.front.input(), 12.5);
+    }
+}

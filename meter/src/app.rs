@@ -1,0 +1,494 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The meter's state and what the front panel and the touch screen can ask it to do.
+//!
+//! Every input (a key, a tap, a script line) becomes an [`Action`]; [`App::run`] applies it and takes one measurement,
+//! as one frame of the stock app does. The front end is the simulator, so the screen always shows what the engine says.
+//!
+//! The 2ND measurement is a second meter with its own simulator. Both see the same simulated input, so the 2ND read-out
+//! shows that input in its own function; on a real meter the two functions would share one front end.
+
+use oos_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
+use oos_hal::dm858::frontend::Sim;
+use oos_hal::dm858::range;
+
+/// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Main,
+    Functions,
+    Math,
+    Trigger,
+    Second,
+    Display,
+    Utility,
+}
+
+impl Screen {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Functions => "functions",
+            Self::Math => "math",
+            Self::Trigger => "trigger",
+            Self::Second => "second",
+            Self::Display => "display",
+            Self::Utility => "utility",
+        }
+    }
+}
+
+/// Everything a control can do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Function(Function),
+    /// `AUTO` range key.
+    Auto,
+    RangeUp,
+    RangeDown,
+    /// Cycles `S` -> `M` -> `F`.
+    Rate,
+    /// Auto trigger key: toggles between running and holding.
+    RunHold,
+    /// Auto trigger: run again (the `Auto Trig` menu entry).
+    Run,
+    Single,
+    Calc(Calculation),
+    /// Takes the current reading as the `REL`/`dB` reference.
+    Zero,
+    /// 2ND measurement: `None` switches it off, `Some` sets its function (and switches it on).
+    Second(Option<Function>),
+    /// The switch-over icon of the 2ND display: main and 2ND swap places.
+    Swap,
+    /// The beeper on or off (the state only; the meter has no beeper driver yet).
+    Beeper,
+    /// Shows the version line.
+    About,
+    Screen(Screen),
+    Back,
+    /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
+    Unsupported(&'static str),
+}
+
+/// The 2ND measurement: its own meter and front end, and its last reading.
+pub struct Second {
+    pub meter: Meter,
+    pub sim: Sim,
+    pub last: Option<Reading>,
+}
+
+pub struct App {
+    pub meter: Meter,
+    pub sim: Sim,
+    pub screen: Screen,
+    /// The last reading the meter produced; `None` before the first measurement.
+    pub last: Option<Reading>,
+    pub second: Option<Second>,
+    pub beeper: bool,
+    /// One line of feedback: an refused action, or a note on an unsupported control.
+    pub toast: String,
+    /// Measurements taken so far, shown in the status bar and checked by scripts.
+    pub frames: u64,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl App {
+    /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value). The engine keeps 10 % headroom,
+    /// so the auto range is 1 V here, not the 100 mV the picture shows; see docs/dm858.md.
+    pub fn new() -> Self {
+        let mut sim = Sim::new();
+        sim.set_input(0.099_996);
+        let mut app = Self {
+            meter: Meter::new(),
+            sim,
+            screen: Screen::Main,
+            last: None,
+            second: None,
+            beeper: false,
+            toast: String::new(),
+            frames: 0,
+        };
+        app.measure();
+        app
+    }
+
+    /// Sets the simulated input of both measurements.
+    pub fn set_input(&mut self, v: f64) {
+        self.sim.set_input(v);
+        if let Some(s) = self.second.as_mut() {
+            s.sim.set_input(v);
+        }
+    }
+
+    /// One measurement of each active meter, as one frame of the stock app.
+    pub fn measure(&mut self) {
+        self.frames += 1;
+        match self.meter.measure(&mut self.sim) {
+            Ok(Some(r)) => self.last = Some(r),
+            Ok(None) => {}
+            Err(e) => self.toast = e.to_string(),
+        }
+        if let Some(s) = self.second.as_mut() {
+            match s.meter.measure(&mut s.sim) {
+                Ok(Some(r)) => s.last = Some(r),
+                Ok(None) => {}
+                Err(e) => self.toast = e.to_string(),
+            }
+        }
+    }
+
+    /// Applies an action and takes a measurement. A refused action leaves the state as it was and says why in `toast`.
+    pub fn run(&mut self, a: Action) {
+        self.toast.clear();
+        if let Err(e) = self.apply(a) {
+            self.toast = e;
+        }
+        self.measure();
+    }
+
+    fn apply(&mut self, a: Action) -> Result<(), String> {
+        match a {
+            Action::Function(f) => {
+                self.meter.set_function(f);
+                self.screen = Screen::Main;
+            }
+            Action::Auto => {
+                // Math is off in AUTO range, so the calculation goes with it.
+                self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                self.meter.set_range(Range::Auto).map_err(String::from)?;
+            }
+            Action::RangeUp => self.step_range(1)?,
+            Action::RangeDown => self.step_range(-1)?,
+            Action::Rate => {
+                let next = match self.meter.settings().rate {
+                    Rate::Slow => Rate::Medium,
+                    Rate::Medium => Rate::Fast,
+                    Rate::Fast => Rate::Slow,
+                };
+                self.meter.set_rate(next);
+            }
+            Action::RunHold => {
+                let hold = !self.meter.is_holding();
+                self.set_hold(hold);
+            }
+            Action::Run => self.set_hold(false),
+            Action::Single => {
+                self.meter.single();
+                if let Some(s) = self.second.as_mut() {
+                    s.meter.single();
+                }
+            }
+            Action::Calc(c) => self.set_calc(c)?,
+            Action::Zero => self.meter.zero().map_err(String::from)?,
+            Action::Second(None) => {
+                self.second = None;
+                self.screen = Screen::Main;
+            }
+            Action::Second(Some(f)) => {
+                match self.second.as_mut() {
+                    Some(s) => s.meter.set_function(f),
+                    None => {
+                        let mut s = Second { meter: Meter::new(), sim: Sim::new(), last: None };
+                        s.sim.set_input(self.sim.input());
+                        s.meter.set_function(f);
+                        self.second = Some(s);
+                    }
+                }
+                self.screen = Screen::Main;
+            }
+            Action::Swap => {
+                let s = self.second.as_mut().ok_or("2ND is off")?;
+                std::mem::swap(&mut self.meter, &mut s.meter);
+                std::mem::swap(&mut self.sim, &mut s.sim);
+                std::mem::swap(&mut self.last, &mut s.last);
+            }
+            Action::Beeper => self.beeper = !self.beeper,
+            Action::About => self.toast = format!("opendm {}: debug UI, simulated front end", env!("CARGO_PKG_VERSION")),
+            Action::Screen(s) => self.screen = s,
+            Action::Back => self.screen = Screen::Main,
+            Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
+        }
+        Ok(())
+    }
+
+    fn set_hold(&mut self, hold: bool) {
+        for m in [Some(&mut self.meter), self.second.as_mut().map(|s| &mut s.meter)].into_iter().flatten() {
+            if hold {
+                m.hold();
+            } else {
+                m.resume();
+            }
+        }
+    }
+
+    fn set_calc(&mut self, c: Calculation) -> Result<(), String> {
+        let s = *self.meter.settings();
+        if s.range == Range::Auto && c != Calculation::None {
+            return Err("math is off in AUTO range".into());
+        }
+        if matches!(c, Calculation::Db | Calculation::Dbm) && s.function.unit() != Unit::Volt {
+            return Err("dB and dBm are for voltage only".into());
+        }
+        self.meter.set_calculation(c).map_err(String::from)
+    }
+
+    /// Moves the fixed range by `d` steps, starting from the range the last reading was taken on in AUTO.
+    fn step_range(&mut self, d: i32) -> Result<(), String> {
+        let f = self.meter.settings().function;
+        let count = range::range_count(f.wire()) as i32;
+        if count == 0 {
+            return Err(format!("{} has no range table yet", f.name()));
+        }
+        let cur = match self.meter.settings().range {
+            Range::Index(i) => i as i32,
+            Range::Auto => match self.last.map(|r| r.range) {
+                Some(Range::Index(i)) => i as i32,
+                _ => 0,
+            },
+        };
+        let next = (cur + d).clamp(0, count - 1) as u8;
+        self.meter.set_range(Range::Index(next)).map_err(String::from)
+    }
+
+    /// Number part and unit part of the main read-out, e.g. `("099.996", "mV")`.
+    pub fn main_parts(&self) -> (String, String) {
+        read_parts(self.last.as_ref())
+    }
+
+    /// The main read-out as one string, `099.996 mV`; the form scripts compare against.
+    pub fn main_text(&self) -> String {
+        join(self.main_parts())
+    }
+
+    /// Number part and unit part of the 2ND read-out; empty when 2ND is off.
+    pub fn second_parts(&self) -> (String, String) {
+        self.second.as_ref().map_or_else(|| (String::new(), String::new()), |s| read_parts(s.last.as_ref()))
+    }
+
+    /// One line for the REPL: screen, read-outs, range, math, hold and the frame count.
+    pub fn status(&self) -> String {
+        let s = self.meter.settings();
+        format!(
+            "[{}] {} | 2ND {} | {} | {} | {} | {} | frame {}",
+            self.screen.name(),
+            self.main_text(),
+            self.second_text(),
+            s.function.name(),
+            self.range_label(),
+            if self.meter.is_holding() { "HOLD" } else { "RUN" },
+            self.meter.calculation().name(),
+            self.frames
+        )
+    }
+
+    /// The 2ND read-out as one string, or `off`.
+    pub fn second_text(&self) -> String {
+        match self.second.as_ref() {
+            Some(_) => join(self.second_parts()),
+            None => "off".into(),
+        }
+    }
+
+    /// Label of the active range of the main measurement: `AUTO`, `AUTO 1 V`, or the full scale of a fixed range.
+    pub fn range_label(&self) -> String {
+        range_text(&self.meter, self.last.as_ref())
+    }
+
+    /// Label of the 2ND range, or empty when 2ND is off.
+    pub fn second_range_label(&self) -> String {
+        self.second.as_ref().map_or_else(String::new, |s| range_text(&s.meter, s.last.as_ref()))
+    }
+}
+
+fn join((n, u): (String, String)) -> String {
+    if u.is_empty() {
+        n
+    } else {
+        format!("{n} {u}")
+    }
+}
+
+/// Six digits in three integer and three decimal places, with an SI prefix: `099.996 mV`, `001.234 kΩ`.
+pub fn read_parts(r: Option<&Reading>) -> (String, String) {
+    let Some(r) = r else {
+        return ("---".into(), String::new());
+    };
+    if r.overload {
+        return ("OL".into(), String::new());
+    }
+    if !r.value.is_finite() {
+        return ("---".into(), String::new());
+    }
+    if matches!(r.calculation, Some("dB" | "dBm")) {
+        return (format!("{:.3}", r.value), r.calculation.unwrap_or("").into());
+    }
+    let (scaled, prefix) = si_prefix(r.value);
+    (format!("{scaled:07.3}"), format!("{prefix}{}", r.unit.symbol()))
+}
+
+fn range_text(meter: &Meter, last: Option<&Reading>) -> String {
+    let s = meter.settings();
+    match s.range {
+        Range::Auto => match last.map(|r| r.range) {
+            Some(Range::Index(i)) => format!("AUTO {}", full_scale_label(s.function, i)),
+            _ => "AUTO".into(),
+        },
+        Range::Index(i) => full_scale_label(s.function, i),
+    }
+}
+
+/// Scales a value to `1..1000` with an SI prefix, as the meter's six-digit read-out does. Zero keeps no prefix.
+fn si_prefix(v: f64) -> (f64, &'static str) {
+    let a = v.abs();
+    if a == 0.0 || !a.is_finite() {
+        return (v, "");
+    }
+    const STEPS: [(f64, &str); 7] = [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n"), (1e-12, "p")];
+    for (factor, prefix) in STEPS {
+        if a >= factor {
+            return (v / factor, prefix);
+        }
+    }
+    (v / 1e-12, "p")
+}
+
+/// Full scale of a fixed range as the stock labels write it: `100 mV`, `1000 V`, `10 kΩ`, `100 MΩ`.
+pub fn full_scale_label(f: Function, index: u8) -> String {
+    let fs = range::full_scale(f.wire(), index as i8);
+    let unit = f.unit();
+    let (factor, prefix) = if fs < 1.0 {
+        if fs < 1e-3 {
+            (1e-6, "µ")
+        } else {
+            (1e-3, "m")
+        }
+    } else if unit == Unit::Ohm && fs >= 1e6 {
+        (1e6, "M")
+    } else if unit == Unit::Ohm && fs >= 1e3 {
+        (1e3, "k")
+    } else {
+        (1.0, "")
+    };
+    let n = (fs / factor * 1e6).round() / 1e6;
+    format!("{n} {prefix}{}", unit.symbol())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(app: &mut App, a: Action) {
+        app.run(a);
+    }
+
+    #[test]
+    fn starts_like_the_reference_picture() {
+        let app = App::new();
+        assert_eq!(app.main_text(), "099.996 mV");
+        assert_eq!(app.range_label(), "AUTO 1 V");
+        assert_eq!(app.screen, Screen::Main);
+        assert_eq!(app.second_text(), "off");
+    }
+
+    #[test]
+    fn full_scale_labels_match_the_stock_ones() {
+        assert_eq!(full_scale_label(Function::Dcv, 0), "100 mV");
+        assert_eq!(full_scale_label(Function::Dcv, 5), "1000 V");
+        assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
+        assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
+        assert_eq!(full_scale_label(Function::Ohm2, 6), "100 MΩ");
+    }
+
+    #[test]
+    fn math_is_refused_in_auto_and_for_current_db() {
+        let mut app = App::new();
+        press(&mut app, Action::Calc(Calculation::Rel));
+        assert_eq!(app.toast, "math is off in AUTO range");
+        press(&mut app, Action::Function(Function::Dci));
+        press(&mut app, Action::Auto);
+        press(&mut app, Action::RangeDown);
+        press(&mut app, Action::Calc(Calculation::Db));
+        assert_eq!(app.toast, "dB and dBm are for voltage only");
+    }
+
+    #[test]
+    fn range_keys_step_and_stop_at_the_ends() {
+        let mut app = App::new();
+        press(&mut app, Action::RangeDown);
+        assert_eq!(app.meter.settings().range, Range::Index(0));
+        press(&mut app, Action::RangeDown);
+        assert_eq!(app.meter.settings().range, Range::Index(0));
+        for _ in 0..10 {
+            press(&mut app, Action::RangeUp);
+        }
+        assert_eq!(app.meter.settings().range, Range::Index(5));
+    }
+
+    #[test]
+    fn single_takes_one_reading_and_holds() {
+        let mut app = App::new();
+        let before = app.frames;
+        press(&mut app, Action::Single);
+        assert!(app.meter.is_holding());
+        let held = app.frames;
+        press(&mut app, Action::RunHold);
+        assert!(!app.meter.is_holding());
+        assert_eq!(held, before + 1);
+    }
+
+    #[test]
+    fn second_measures_the_same_input_in_its_own_function() {
+        let mut app = App::new();
+        app.set_input(2.5);
+        press(&mut app, Action::Second(Some(Function::Acv)));
+        assert_eq!(app.screen, Screen::Main);
+        assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
+        assert_eq!(app.second_text(), "002.500 V");
+        press(&mut app, Action::Second(None));
+        assert_eq!(app.second_text(), "off");
+    }
+
+    #[test]
+    fn swap_exchanges_the_two_measurements_and_needs_2nd() {
+        let mut app = App::new();
+        press(&mut app, Action::Swap);
+        assert_eq!(app.toast, "2ND is off");
+        press(&mut app, Action::Second(Some(Function::Ohm2)));
+        let main_before = app.main_text();
+        let second_before = app.second_text();
+        press(&mut app, Action::Swap);
+        assert_eq!(app.main_text(), second_before);
+        assert_eq!(app.second_text(), main_before);
+    }
+
+    #[test]
+    fn hold_applies_to_both_meters() {
+        let mut app = App::new();
+        press(&mut app, Action::Second(Some(Function::Acv)));
+        press(&mut app, Action::RunHold);
+        assert!(app.meter.is_holding());
+        assert!(app.second.as_ref().unwrap().meter.is_holding());
+    }
+
+    #[test]
+    fn unsupported_controls_say_so() {
+        let mut app = App::new();
+        press(&mut app, Action::Unsupported("Display"));
+        assert_eq!(app.toast, "Display is not in the debug UI yet");
+    }
+
+    #[test]
+    fn beeper_toggles_its_state() {
+        let mut app = App::new();
+        press(&mut app, Action::Beeper);
+        assert!(app.beeper);
+        press(&mut app, Action::Beeper);
+        assert!(!app.beeper);
+    }
+}

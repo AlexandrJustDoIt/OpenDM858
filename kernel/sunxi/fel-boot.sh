@@ -1,0 +1,69 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fel-boot.sh: boot the DM858 (kernel + opendm) over the Allwinner FEL USB mode, without writing anything to the eMMC.
+#
+#   kernel/sunxi/fel-boot.sh            build sunxi-fel if needed, then load SPL + kernel + DTB + initramfs and run U-Boot
+#
+# The device must be in FEL mode first (see below). This is the safe way to test U-Boot and the kernel: a power-cycle
+# returns the stock Android. Nothing is written to the device.
+#
+# Enter FEL mode (two ways):
+#   1. from the stock Android over the network:  adb shell reboot efex
+#   2. press the FEL/bootloader key during power-on, if the board has one
+# In FEL mode the USB shows as 1f3a:efe8 (Allwinner FEL).
+#
+# The files it loads (build them first):
+#   kernel/sunxi/uboot/out/u-boot-sunxi-with-spl.bin
+#   kernel/sunxi/out/base/Image                         (the zImage)
+#   kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb
+#   kernel/sunxi/initramfs.cpio.gz                      (opendm as /init; built by kernel/sunxi/initramfs.sh)
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+out="$here/out/base"
+uboot="$here/uboot/out/u-boot-sunxi-with-spl.bin"
+zimage="$out/Image"
+dtb="$out/sun8i-r40-rigol-dm858.dtb"
+initramfs="$here/initramfs.cpio.gz"
+
+# Addresses (standard sunxi): U-Boot at 0x4a000000, kernel 0x42000000, DTB 0x43000000, initrd 0x44000000.
+UBOOT_ADDR=0x4a000000
+KERNEL_ADDR=0x42000000
+DTB_ADDR=0x43000000
+INITRD_ADDR=0x44000000
+
+for f in "$uboot" "$zimage" "$dtb" "$initramfs"; do
+	[ -f "$f" ] || { echo "missing $f (run the build scripts)" >&2; exit 1; }
+done
+
+# sunxi-fel: built once, kept next to this script's work dir (in a container with libusb + libfdt).
+fel_dir="$here/.fel-tool"
+fel_image="oos-fel"
+docker image inspect "$fel_image" >/dev/null 2>&1 || docker build -t "$fel_image" - >&2 <<'EOF'
+FROM oos-kbuild:sunxi-armhf
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    libusb-1.0-0-dev libfdt-dev zlib1g-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+EOF
+if [ ! -x "$fel_dir/sunxi-fel" ]; then
+	echo "building sunxi-fel ..." >&2
+	mkdir -p "$fel_dir"
+	docker run --rm -v "$fel_dir:/out" "$fel_image" sh -c '
+		git clone --depth 1 https://github.com/linux-sunxi/sunxi-tools.git /tmp/st >/dev/null 2>&1
+		cd /tmp/st && make sunxi-fel >/dev/null 2>&1
+		cp sunxi-fel /out/
+		for l in $(ldd sunxi-fel | grep -oE "/[^ ]+\.so[^ ]*" | sort -u); do cp "$l" /out/ 2>/dev/null || true; done
+	'
+fi
+
+initrd_size=$(stat -c %s "$initramfs")
+echo "FEL boot: SPL+U-Boot, kernel $KERNEL_ADDR, DTB $DTB_ADDR, initrd $INITRD_ADDR ($initrd_size bytes)" >&2
+
+# The whole transfer runs as one fel session (a separate invocation would leave the FEL connection stale).
+LD_LIBRARY_PATH="$fel_dir" "$fel_dir/sunxi-fel" \
+	spl "$uboot" \
+	write "$KERNEL_ADDR" "$zimage" \
+	write "$DTB_ADDR" "$dtb" \
+	write "$INITRD_ADDR" "$initramfs" \
+	exe "$UBOOT_ADDR" 2>&1
+echo "U-Boot launched; the kernel and opendm --live now boot (console on the panel if the display/backlight work, and on UART0)."

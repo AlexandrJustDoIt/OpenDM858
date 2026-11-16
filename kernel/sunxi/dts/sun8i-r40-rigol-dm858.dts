@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (C) 2026 Julian Decker
+ *
+ * Rigol DM858 bring-up device tree (Allwinner A40i-H / R40, sun8i).
+ *
+ * THIS IS A SKELETON, NOT THE BOARD'S DEVICE TREE. The stock DM858 runs Android on an Allwinner BSP kernel; its DTB is
+ * the only complete description of the board and has not been read yet. Everything below is either part of the SoC
+ * (sun8i-r40.dtsi) or an explicit, documented assumption:
+ *
+ *   - UART0 on PB22/PB23 is the debug console. Common on R40 boards, not verified on the DM858.
+ *   - UART3 on PG6/PG7 is the front panel (/dev/ttyS3 in the stock app). The tty number is the only evidence.
+ *   - The storage is the 31.2 GB eMMC on SDC2 (mmc@1c11000, PC5..PC15), 8-bit: stock /proc/partitions shows
+ *     mmcblk0 with boot0/boot1 and the partitions of docs/dm858-storage.md, behind /sys/.../1c11000.sdmmc.
+ *     The bus width and the pin set are the SoC defaults of sun8i-r40.dtsi; not checked on the board.
+ *   - The SD slot (MMC0, PF0..PF5) is not used by the stock partition table and stays disabled.
+ *
+ * Storage, PMIC, DDR, Ethernet, USB, display, the HY3131 bus and the relay lines are deliberately absent. Add
+ * each one only after reading it from the stock DTB or measuring it; a wrong PMIC/regulator or display node is worse
+ * than a missing one. See ../../../docs/dm858-kernel.md.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/clock/sun8i-tcon-top.h>
+#include "sun8i-r40.dtsi"
+
+/ {
+	model = "Rigol DM858 (bring-up skeleton)";
+	compatible = "rigol,dm858", "allwinner,sun8i-r40";
+
+	/* 2 GiB DDR3 at 480 MHz (from the stock dram node). U-Boot normally adds this; explicit for FEL boot. */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x80000000>;
+	};
+
+	aliases {
+		serial0 = &uart0;
+		/* The stock app opens /dev/ttyS3, so the front-panel MCU is assumed to be UART3. */
+		serial3 = &uart3;
+		/* eMMC as mmc0, so it is mmcblk0 as on the stock system and in the OOS boot scripts. */
+		mmc0 = &mmc2;
+	};
+
+	chosen {
+		/* Debug console assumption, see above. */
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 rdinit=/init rootwait panic=10";
+	};
+
+	/* Backlight: PWM0 on PB2, 25 kHz (from the stock lcd_pwm_ch/freq). */
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm 0 40000 0>;
+		brightness-levels = <0 10 20 30 40 50 60 70 80 90 100>;
+		default-brightness-level = <7>;
+		enable-gpios = <&pio 0 16 GPIO_ACTIVE_HIGH>; /* PA16, stock lcd_gpio_0; unverified */
+	};
+};
+
+/* Debug console (assumed). */
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pb_pins>;
+	status = "okay";
+};
+
+/* Front-panel MCU link (assumed, matches /dev/ttyS3 of the stock app). */
+&uart3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart3_pg_pins>;
+	status = "okay";
+};
+
+/*
+ * I2C2 (TWI2, PB20/PB21, the stock twi2): RX8010 real-time clock at 0x32. Stock node: rigol,rtc-rx8010.
+ * I2C3 (TWI3, PI0/PI1, the stock twi3): FocalTech FT5x22 touch at 0x38, chip id 0x5422, 1024 x 600.
+ * The stock uses focaltech,fts; OOS's DHO uses focaltech,ft5422. Mainline's edt-ft5x06 covers the FT5x26 family, so
+ * focaltech,ft5426 is the nearest binding. Reset PB12 (stock: pio 1 12), IRQ PI15 (stock: pio 8 15, falling).
+ */
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	status = "okay";
+
+	rtc@32 {
+		compatible = "epson,rx8010";
+		reg = <0x32>;
+	};
+};
+
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3_pins>;
+	status = "okay";
+
+	touchscreen@38 {
+		compatible = "focaltech,ft5426";
+		reg = <0x38>;
+		interrupt-parent = <&pio>;
+		interrupts = <8 15 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&pio 1 12 GPIO_ACTIVE_LOW>;
+		touchscreen-size-x = <1024>;
+		touchscreen-size-y = <600>;
+	};
+};
+
+/* eMMC (SDC2): the stock system's root and data medium, see the header. */
+&mmc2 {
+	bus-width = <8>;
+	non-removable;
+	status = "okay";
+};
+
+/*
+ * Display: DE2 -> mixer0 -> TCON top -> TCON-LCD -> DSI -> JD9365 panel. The panel is the DHO800/DHO900's 7-inch
+ * 1024x600 JD9365 (see docs/dm858-kernel.md); the timings are the stock DM858 ones. The R40 shares this display IP
+ * with the A64/A83T. Backlight is not wired yet: the DM858's backlight PWM pin is not known from the stock DT.
+ */
+&de {
+	status = "okay";
+};
+
+&{/soc} {
+	tcon_lcd0: lcd-controller@1c0c000 {
+		compatible = "allwinner,sun8i-r40-tcon-lcd";
+		reg = <0x01c0c000 0x1000>;
+		interrupts = <GIC_SPI 86 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&ccu CLK_BUS_TCON_LCD0>, <&tcon_top CLK_TCON_TOP_DSI>;
+		clock-names = "ahb", "tcon-ch0";
+		resets = <&ccu RST_BUS_TCON_LCD0>;
+		reset-names = "lcd";
+		status = "okay";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			tcon_lcd0_in: port@0 {
+				#address-cells = <1>;
+				#size-cells = <0>;
+				reg = <0>;
+
+				tcon_lcd0_in_tcon_top_mixer0: endpoint@0 {
+					reg = <0>;
+					remote-endpoint = <&tcon_top_mixer0_out_tcon_lcd0>;
+				};
+
+				tcon_lcd0_in_tcon_top_mixer1: endpoint@1 {
+					reg = <1>;
+					remote-endpoint = <&tcon_top_mixer1_out_tcon_lcd0>;
+				};
+			};
+
+			tcon_lcd0_out: port@1 {
+				#address-cells = <1>;
+				#size-cells = <0>;
+				reg = <1>;
+
+				tcon_lcd0_out_dsi: endpoint@1 {
+					reg = <1>;
+					remote-endpoint = <&dsi_in_tcon_lcd0>;
+				};
+			};
+		};
+	};
+
+	dsi: dsi@1ca0000 {
+		compatible = "allwinner,sun8i-r40-mipi-dsi";
+		reg = <0x01ca0000 0x1000>;
+		interrupts = <GIC_SPI 89 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&ccu CLK_BUS_MIPI_DSI>;
+		resets = <&ccu RST_BUS_MIPI_DSI>;
+		phys = <&dphy>;
+		phy-names = "dphy";
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port {
+			dsi_in_tcon_lcd0: endpoint {
+				remote-endpoint = <&tcon_lcd0_out_dsi>;
+			};
+		};
+	};
+
+	dphy: d-phy@1ca1000 {
+		compatible = "allwinner,sun50i-a64-mipi-dphy",
+			     "allwinner,sun6i-a31-mipi-dphy";
+		reg = <0x01ca1000 0x1000>;
+		interrupts = <GIC_SPI 89 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&ccu CLK_BUS_MIPI_DSI>,
+			 <&ccu CLK_DSI_DPHY>;
+		clock-names = "bus", "mod";
+		resets = <&ccu RST_BUS_MIPI_DSI>;
+		status = "okay";
+		#phy-cells = <0>;
+	};
+
+	pwm: pwm@1c21400 {
+		compatible = "allwinner,sun50i-a64-pwm",
+			     "allwinner,sun5i-a13-pwm";
+		reg = <0x01c21400 0x400>;
+		clocks = <&osc24M>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm0_pin>;
+		#pwm-cells = <3>;
+		status = "okay";
+	};
+};
+
+&pio {
+	pwm0_pin: pwm0-pin {
+		pins = "PB2";
+		function = "pwm";
+	};
+};
+
+&tcon_top_mixer0_out_tcon_lcd0 {
+	remote-endpoint = <&tcon_lcd0_in_tcon_top_mixer0>;
+};
+
+&tcon_top_mixer1_out_tcon_lcd0 {
+	remote-endpoint = <&tcon_lcd0_in_tcon_top_mixer1>;
+};
+
+&dsi {
+	panel@0 {
+		compatible = "rigol,jd9365-lt070";
+		reg = <0>;
+		reset-gpios = <&pio 1 12 GPIO_ACTIVE_LOW>; /* PB12; stock lcd_gpio line, unverified */
+		backlight = <&backlight>;
+	};
+};
+
+/*
+ * Not enabled on purpose until verified:
+ *
+ *   &mmc0     SD slot, not in the stock partition table
+ *   &gmac     Ethernet PHY, PHY address and RGMII/RMII mode (the stock uses the EMAC, not the GMAC)
+ *   &ehci1/2, &ohci1/2, &usbphy   USB host ports and their VBUS regulators
+ *   backlight, panel power/switch pins   display (the PWM pin and the lcd_gpio roles are not known)
+ *   &i2c0, &rsb, AXP PMIC and its regulators
+ *   &spi0..3  the HY3131 front end and the relay shift registers
+ *   &pio      vcc-pa/pc/pd/pe/pf/pg supplies, LED and power GPIOs
+ */

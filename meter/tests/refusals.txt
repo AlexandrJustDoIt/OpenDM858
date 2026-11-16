@@ -1,0 +1,17 @@
+# refusals name themselves and leave the state alone
+key dci
+key auto
+calc db
+expect toast AUTO
+expect calc NONE
+key down
+calc db
+expect toast voltage
+expect calc NONE
+key diode
+expect function DIODE
+key up
+expect toast no range table
+key cont
+key rate
+expect rate F

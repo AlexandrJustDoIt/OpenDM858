@@ -1,0 +1,167 @@
+# DM858 protocols, recovered from the stock app
+
+Source: the decompiled `BlueDamsel` APK in `/home/alex/Projects/DM858E/BlueDamsel` (smali). Everything below is what
+the smali actually does; guesses and open questions are marked. The Rust implementation lives in
+`hal/src/dm858/` and `dmm/`.
+
+## 1. App ↔ hardware daemon (Android-local TCP)
+
+The app does not touch the front end. It sends protobuf requests to a daemon on the same Android system:
+
+| Socket | Port | Direction |
+|---|---|---|
+| request | `127.0.0.1:9999` (`0x270f`) | app → daemon |
+| notification | `127.0.0.1:9998` (`0x270e`) | daemon → app |
+
+- Each message is `ProtoData.DataPack` serialized to protobuf, preceded by a 4-byte **little-endian** length.
+- Notification codes have bit `0x8000_0000` set; the app strips it before dispatch.
+- `DataPack` fields seen in the smali: `code`, `stat`, `data` (map `int -> ProtoData.Value`).
+- `ProtoData.Value` carries string, int, double, float, bool and byte-buffer variants.
+- Classes: `com.rigol.bluedamsel.cil.Messager`, `MessageID`, `com.rigol.protodata.ProtoData`.
+
+The `ServiceID` table covers function/range/rate setters, measurement updates
+(`UPDATE_MEASURE_DATA = 0x100`, `UPDATE_MEASURE2_DATA = 0x101`), trigger configuration (`0x105`), sensor
+configuration (`0x106`), storage, LAN, calibration, and notifications `0x900..0x918`.
+
+**Open:** the complete `.proto` has not been reconstructed. `ProtoData.smali` and its nested message classes are the
+source. For the OOS rewrite the cleanest path is to skip this protocol and let the new UI talk to the engine in-process;
+a compatibility layer is only needed to run the stock app against OOS.
+
+## 2. Front panel UART (`/dev/ttyS3`)
+
+Recovered from `com.rigol.keyboard.KeyboardManage`, `UartHandle`, `KeyCodeHandle` and `PanelKeyCodeParam`.
+
+- Device: `/dev/ttyS3`, 1 500 000 baud (`0x16e360`), 8 data bits, 1 stop bit, no parity.
+- Frame: **6 bytes**, both directions:
+
+```
+ 0    1       2      3       4      5
+ FA | group | code | event | CRC7 | AF
+      \______________________/
+        CRC over these 3 bytes
+```
+
+- CRC: CRC-7/MMC, polynomial `0x09`, init 0, final right shift by one (`crc7_mmc` in `KeyboardManage`).
+- Receive parser: scans for `FA`, requires `AF` at index 5, compares the CRC over bytes 1..=3, then dispatches on
+  `group`. The Rust parser (`panel::FrameParser`) does the same and resynchronises one byte at a time.
+
+### Receive groups (`UartGetCodeGroupEnum`)
+
+| group | value | meaning |
+|---|---|---|
+| `GROUP_KEYCODE` | 1 | key scan code |
+| `GROUP_PDPOWER` | 3 | power-delivery status |
+| `GROUP_SYSTEM` | 4 | system answer |
+
+There is no group 2.
+
+For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x4000_0000` and `KEY_STATUS` masks
+`0xff00`. The low byte is the key id below; the high byte/`event` is a key status. The exact pressed/released values are
+not proven from the smali, so the Rust API passes `event` through (`panel::key_status`).
+
+### Send groups (`UartSendCodeGroupEnum`)
+
+| group | value | code | event |
+|---|---|---|---|
+| `GROUP_LED_MODE1` | 1 | LED bit mask byte? | ? |
+| `GROUP_LED_MODE2` | 2 | LED id | on/off |
+| `GROUP_POWER_CMD` | 3 | `PowerManageEnum` | 0 |
+| `GROUP_SYSTEM_CMD` | 4 | `SystemManageEnum` | argument/0 |
+
+`SetLEDEnableByMode1(byte, byte)` sends group 1 with the two bytes as code/event; `SetLEDEnableByMode2(led, on)` sends
+group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open.
+
+### Keys (`KEY_*`)
+
+| key | value | key | value |
+|---|---|---|---|
+| DCV | 0x01 | DCI | 0x02 |
+| 2WR | 0x03 | CONT | 0x04 |
+| 2ND | 0x05 | ACV | 0x06 |
+| ACI | 0x07 | CAP | 0x08 |
+| FREQ | 0x09 | SHIFT | 0x0a |
+| BACK/DOWN | 0x0b | OK | 0x0c |
+| TRIG | 0x0d | UTILITY | 0x0e |
+| MATH | 0x0f | SAVE | 0x10 |
+| MEAS | 0x11 | HELP | 0x12 |
+| RUN/HOLD | 0x13 | SINGLE | 0x14 |
+| UP | 0x15 | LEFT | 0x16 |
+| RIGHT | 0x17 | DOWN | 0x18 |
+| AUTO | 0x19 | POWER | 0xff |
+
+Invalid/no key: `0xfe`. Scan code length: 6.
+
+### Panel LEDs (`PanelLedEnum`)
+
+`DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ=8, RUN/HOLD=9, SINGLE=10, SHIFT=11, 4WR=12,
+DIODE=13, PERIOD=14, SENSOR=15`.
+
+### System commands (`SystemManageEnum`)
+
+`SET_UPGRADE=1, GET_UPGRADE=2, GET_VERSION=3, SET_POWERMODE_OFF=4, SET_POWERMODE_ON=5, GET_PDSTATUS=6,
+SET_POWERNORMAL=7`.
+
+### Power commands (`PowerManageEnum`)
+
+`INFORM=0, DOWN=1, CANCEL=2, RESTART=3`.
+
+## 3. Measurement model
+
+### Functions (`ProtoData`, `TYPE_*`)
+
+| function | value | function | value |
+|---|---|---|---|
+| DCV | 0 | ACV | 1 |
+| DCI | 2 | ACI | 3 |
+| 2-wire Ω | 4 | 4-wire Ω | 5 |
+| CAP | 6 | CONT | 7 |
+| DIODE | 8 | PERIOD | 9 |
+| FREQ | 10 | SENSOR | 11 |
+
+### Ranges (range index in the request; `-1` = auto)
+
+| function | indices |
+|---|---|
+| voltage | 0: 100 mV, 1: 1 V, 2: 10 V, 3: 100 V, 4: 750 V, 5: 1000 V |
+| current | 0: 100 µA, 1: 1 mA, 2: 10 mA, 3: 100 mA, 4: 1 A, 5: 10 A |
+| resistance | 0: 100 Ω, 1: 1 kΩ, 2: 10 kΩ, 3: 100 kΩ, 4: 1 MΩ, 5: 10 MΩ, 6: 100 MΩ |
+
+Capacitance, continuity, diode, period, frequency and sensor also have range indices in the protocol, but their tables
+were **not** recovered. `hal/src/dm858/range.rs` returns “unknown” for them instead of inventing values.
+
+### Rate
+
+`S = 0` (slow), `M = 1` (medium), `F = 2` (fast). Readings per second are not in the app; the UI only shows the letter.
+
+### Calculations
+
+`NONE, REL, DB, DBM, MIN, MAX, AVERAGE, TOTAL, PF`. The engine implements all except `PF`, whose definition for this
+meter was not recovered; `PF` is rejected rather than approximated. `dBm` uses 50 Ω as a documented starting
+assumption (`engine::DBM_REFERENCE_OHM`).
+
+## 4. SCPI
+
+The stock app has a setting for the SCPI language (`ScpiCmdEnum`):
+
+| language | value |
+|---|---|
+| Rigol | 0 |
+| Agilent 34401A | 1 |
+| Fluke 45 | 2 |
+
+`dmm/src/scpi.rs` parses a useful subset of all three: `*IDN?`, `*RST`, `*CLS`, `*OPC?`, `*TRG`, function and range
+selection (`FUNC`, `:FUNC`, `MEAS...?`, `CONF...`, `RANG`, `VOLT:DC:RANG`, Fluke `VDC`…), autorange, rate, digits,
+trigger source/count, sample count, `READ?`, `FETCh?`, calculations, the REL reference, display and beeper.
+
+**Open:** the exact command tables of the DM858 firmware were not extracted from the app (the app only stores the
+language choice; the text commands travel over the protobuf service). The parser's aliases are therefore based on the
+three standard languages and must be checked against the DM858 programming manual and the real instrument.
+
+## 5. What is still missing for real hardware
+
+- HY3131 register map, ADC scaling and calibration file format.
+- Relay/range topology and safe-state rules.
+- Which SoC pins drive the front-end bus and the relays (device tree).
+- Display panel and touch controller (the app is a normal Android UI, so the Linux side needs DRM/evdev work).
+- Boot card layout and the stock loader's image format.
+- Front-panel power/LED semantics beyond what the smali shows.

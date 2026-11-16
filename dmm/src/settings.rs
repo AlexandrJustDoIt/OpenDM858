@@ -1,0 +1,260 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Functions, ranges and rates as the DM858 numbers them, with human and SCPI names.
+//!
+//! The numeric values are from the stock app (`ProtoData` and the range enums); see `docs/dm858.md`.
+
+use oos_hal::dm858::frontend::{WireFunction, WireRate};
+
+/// A measurement function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Function {
+    Dcv,
+    Acv,
+    Dci,
+    Aci,
+    /// Two-wire resistance.
+    Ohm2,
+    /// Four-wire resistance.
+    Ohm4,
+    Cap,
+    Cont,
+    Diode,
+    Period,
+    Freq,
+    Sensor,
+}
+
+impl Function {
+    pub const ALL: [Self; 12] = [
+        Self::Dcv,
+        Self::Acv,
+        Self::Dci,
+        Self::Aci,
+        Self::Ohm2,
+        Self::Ohm4,
+        Self::Cap,
+        Self::Cont,
+        Self::Diode,
+        Self::Period,
+        Self::Freq,
+        Self::Sensor,
+    ];
+
+    /// The stock protocol's function number.
+    pub const fn wire(self) -> WireFunction {
+        match self {
+            Self::Dcv => WireFunction::Dcv,
+            Self::Acv => WireFunction::Acv,
+            Self::Dci => WireFunction::Dci,
+            Self::Aci => WireFunction::Aci,
+            Self::Ohm2 => WireFunction::Ohm2,
+            Self::Ohm4 => WireFunction::Ohm4,
+            Self::Cap => WireFunction::Cap,
+            Self::Cont => WireFunction::Cont,
+            Self::Diode => WireFunction::Diode,
+            Self::Period => WireFunction::Period,
+            Self::Freq => WireFunction::Freq,
+            Self::Sensor => WireFunction::Sensor,
+        }
+    }
+
+    pub const fn from_wire(w: WireFunction) -> Self {
+        match w {
+            WireFunction::Dcv => Self::Dcv,
+            WireFunction::Acv => Self::Acv,
+            WireFunction::Dci => Self::Dci,
+            WireFunction::Aci => Self::Aci,
+            WireFunction::Ohm2 => Self::Ohm2,
+            WireFunction::Ohm4 => Self::Ohm4,
+            WireFunction::Cap => Self::Cap,
+            WireFunction::Cont => Self::Cont,
+            WireFunction::Diode => Self::Diode,
+            WireFunction::Period => Self::Period,
+            WireFunction::Freq => Self::Freq,
+            WireFunction::Sensor => Self::Sensor,
+        }
+    }
+
+    /// Front-panel key that selects the function directly (the `2ND`/`SHIFT` variants are handled by the UI).
+    pub const fn panel_key(self) -> u8 {
+        use oos_hal::dm858::panel::key;
+        match self {
+            Self::Dcv => key::DCV,
+            Self::Acv => key::ACV,
+            Self::Dci => key::DCI,
+            Self::Aci => key::ACI,
+            Self::Ohm2 => key::TWO_WIRE,
+            Self::Cap => key::CAP,
+            Self::Freq => key::FREQ,
+            Self::Cont => key::CONT,
+            // Four-wire, diode, period and sensor are shifted keys; the caller has to send SHIFT first.
+            Self::Ohm4 | Self::Diode | Self::Period | Self::Sensor => key::SECOND,
+        }
+    }
+
+    /// Unit of the reading.
+    pub const fn unit(self) -> crate::reading::Unit {
+        use crate::reading::Unit;
+        match self {
+            Self::Dcv | Self::Acv | Self::Diode => Unit::Volt,
+            Self::Dci | Self::Aci => Unit::Amp,
+            Self::Ohm2 | Self::Ohm4 | Self::Cont => Unit::Ohm,
+            Self::Cap => Unit::Farad,
+            Self::Period => Unit::Second,
+            Self::Freq => Unit::Hertz,
+            Self::Sensor => Unit::DegreeCelsius,
+        }
+    }
+
+    /// Short name as the stock app shows it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Dcv => "DCV",
+            Self::Acv => "ACV",
+            Self::Dci => "DCI",
+            Self::Aci => "ACI",
+            Self::Ohm2 => "2WR",
+            Self::Ohm4 => "4WR",
+            Self::Cap => "CAP",
+            Self::Cont => "CONT",
+            Self::Diode => "DIODE",
+            Self::Period => "PERIOD",
+            Self::Freq => "FREQ",
+            Self::Sensor => "SENSOR",
+        }
+    }
+
+    /// True for the functions whose ranges were recovered from the app.
+    pub const fn has_ranges(self) -> bool {
+        matches!(self, Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4)
+    }
+}
+
+/// A range selection: autorange or a fixed range index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Range {
+    Auto,
+    Index(u8),
+}
+
+impl Range {
+    /// The stock protocol's range number (`-1` = autorange).
+    pub const fn wire(self) -> i8 {
+        match self {
+            Self::Auto => -1,
+            Self::Index(i) => i as i8,
+        }
+    }
+
+    pub const fn from_wire(v: i8) -> Self {
+        if v < 0 {
+            Self::Auto
+        } else {
+            Self::Index(v as u8)
+        }
+    }
+}
+
+/// Sample rate (`S`, `M`, `F` in the app). The exact readings per second are not recovered from the app and are not
+/// invented here; the UI shows the letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rate {
+    Slow,
+    Medium,
+    Fast,
+}
+
+impl Rate {
+    pub const fn wire(self) -> WireRate {
+        match self {
+            Self::Slow => WireRate::Slow,
+            Self::Medium => WireRate::Medium,
+            Self::Fast => WireRate::Fast,
+        }
+    }
+
+    pub const fn name(self) -> char {
+        match self {
+            Self::Slow => 'S',
+            Self::Medium => 'M',
+            Self::Fast => 'F',
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "S" | "SLOW" => Some(Self::Slow),
+            "M" | "MED" | "MEDIUM" => Some(Self::Medium),
+            "F" | "FAST" => Some(Self::Fast),
+            _ => None,
+        }
+    }
+}
+
+/// Everything the front end needs to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub function: Function,
+    pub range: Range,
+    pub rate: Rate,
+    /// Display digits, 4..=7; the DM858 is a 6.5-digit meter.
+    pub digits: u8,
+    /// Automatic zero correction.
+    pub auto_zero: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { function: Function::Dcv, range: Range::Auto, rate: Rate::Medium, digits: 6, auto_zero: true }
+    }
+}
+
+impl Settings {
+    /// Clamp `digits` to the meter's supported range.
+    pub fn set_digits(&mut self, digits: u8) {
+        self.digits = digits.clamp(4, 7);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_numbers_match_the_stock_app() {
+        assert_eq!(Function::Dcv.wire() as u8, 0);
+        assert_eq!(Function::Acv.wire() as u8, 1);
+        assert_eq!(Function::Dci.wire() as u8, 2);
+        assert_eq!(Function::Aci.wire() as u8, 3);
+        assert_eq!(Function::Ohm2.wire() as u8, 4);
+        assert_eq!(Function::Ohm4.wire() as u8, 5);
+        assert_eq!(Function::Cap.wire() as u8, 6);
+        assert_eq!(Function::Cont.wire() as u8, 7);
+        assert_eq!(Function::Diode.wire() as u8, 8);
+        assert_eq!(Function::Period.wire() as u8, 9);
+        assert_eq!(Function::Freq.wire() as u8, 10);
+        assert_eq!(Function::Sensor.wire() as u8, 11);
+        for f in Function::ALL {
+            assert_eq!(Function::from_wire(f.wire()), f);
+        }
+    }
+
+    #[test]
+    fn range_wire_round_trip() {
+        assert_eq!(Range::Auto.wire(), -1);
+        assert_eq!(Range::Index(4).wire(), 4);
+        assert_eq!(Range::from_wire(-1), Range::Auto);
+        assert_eq!(Range::from_wire(3), Range::Index(3));
+    }
+
+    #[test]
+    fn digits_are_clamped() {
+        let mut s = Settings::default();
+        s.set_digits(2);
+        assert_eq!(s.digits, 4);
+        s.set_digits(9);
+        assert_eq!(s.digits, 7);
+    }
+}

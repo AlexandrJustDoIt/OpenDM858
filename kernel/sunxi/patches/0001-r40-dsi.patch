@@ -1,0 +1,39 @@
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-10-30 17:05:25.000000000 +0500
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-11-16 11:24:57.178679571 +0500
+@@ -1522,6 +1522,13 @@
+ 	.set_mux		= sun8i_r40_tcon_tv_set_mux,
+ };
+ 
++static const struct sun4i_tcon_quirks sun8i_r40_lcd_quirks = {
++	.has_channel_0		= true,
++	.polarity_in_ch0	= true,
++	.dclk_min_div		= 1,
++	.set_mux		= sun8i_r40_tcon_tv_set_mux,
++};
++
+ static const struct sun4i_tcon_quirks sun8i_v3s_quirks = {
+ 	.has_channel_0		= true,
+ 	.dclk_min_div		= 1,
+@@ -1557,6 +1564,7 @@
+ 	{ .compatible = "allwinner,sun8i-a33-tcon", .data = &sun8i_a33_quirks },
+ 	{ .compatible = "allwinner,sun8i-a83t-tcon-lcd", .data = &sun8i_a83t_lcd_quirks },
+ 	{ .compatible = "allwinner,sun8i-a83t-tcon-tv", .data = &sun8i_a83t_tv_quirks },
++	{ .compatible = "allwinner,sun8i-r40-tcon-lcd", .data = &sun8i_r40_lcd_quirks },
+ 	{ .compatible = "allwinner,sun8i-r40-tcon-tv", .data = &sun8i_r40_tv_quirks },
+ 	{ .compatible = "allwinner,sun8i-v3s-tcon", .data = &sun8i_v3s_quirks },
+ 	{ .compatible = "allwinner,sun9i-a80-tcon-lcd", .data = &sun9i_a80_tcon_lcd_quirks },
+diff -ruN a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-10-30 17:05:25.000000000 +0500
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-11-16 11:24:57.178764673 +0500
+@@ -1235,6 +1235,10 @@
+ 		.data		= &sun50i_a64_mipi_dsi_variant,
+ 	},
+ 	{
++		.compatible	= "allwinner,sun8i-r40-mipi-dsi",
++		.data		= &sun50i_a64_mipi_dsi_variant,
++	},
++	{
+ 		.compatible	= "allwinner,sun50i-a100-mipi-dsi",
+ 		.data		= &sun50i_a100_mipi_dsi_variant,
+ 	},

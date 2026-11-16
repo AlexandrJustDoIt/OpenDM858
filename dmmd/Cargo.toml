@@ -1,0 +1,14 @@
+[package]
+name = "oos-dmmd"
+version = "0.1.0"
+edition = "2021"
+description = "OpenDM daemon: the measurement loop, SCPI server and panel input, on the simulated front end until the HY3131 is wired"
+license = "GPL-2.0-or-later"
+
+[[bin]]
+name = "oos-dmmd"
+path = "src/main.rs"
+
+[dependencies]
+oos-hal = { path = "../hal" }
+oos-dmm = { path = "../dmm" }

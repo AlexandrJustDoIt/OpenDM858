@@ -1,0 +1,25 @@
+# 2ND on: a second function on the same input, the swap icon, the Display and Utility screens
+input 2.5
+key dcv
+key 2nd
+expect screen second
+second acv
+expect second ACV
+expect second_display 002.500 V
+shot target/test-shots/second.png
+key swap
+expect function ACV
+expect display 002.500 V
+expect second DCV
+key display
+expect screen display
+shot target/test-shots/display.png
+key back
+key utility
+expect screen utility
+expect beeper off
+shot target/test-shots/utility.png
+key back
+second off
+expect second off
+expect screen main

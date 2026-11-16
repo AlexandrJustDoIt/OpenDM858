@@ -1,0 +1,12 @@
+# math: refused in AUTO, allowed on a fixed range, cleared by AUTO again
+expect function DCV
+calc rel
+expect toast AUTO
+expect calc NONE
+key down
+key down
+key down
+calc rel
+expect calc REL
+key auto
+expect calc NONE

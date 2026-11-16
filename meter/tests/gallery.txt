@@ -1,0 +1,13 @@
+# main reading
+expect function DCV
+shot target/test-shots/g-main.png
+key math
+shot target/test-shots/g-math.png
+key back
+key measure
+shot target/test-shots/g-functions.png
+key back
+key 2nd
+second acv
+shot target/test-shots/g-second.png
+key back

@@ -1,0 +1,528 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The measurement engine: turns front-end samples into readings, autoranges, and applies calculations.
+//!
+//! It has no clock and no I/O of its own. The caller (the daemon) decides when to call [`Meter::measure`]; the front end
+//! is passed in as `&mut impl FrontEnd`.
+
+use oos_hal::dm858::frontend::{Config, FrontEnd, FrontEndError, RawReading};
+use oos_hal::dm858::range;
+
+use crate::reading::{Reading, Unit};
+use crate::settings::{Function, Range, Rate, Settings};
+
+/// Reference resistance for the `dBm` calculation. A bench DMM usually offers this as a setting; the DM858 app only
+/// shows `DBM`, so 50 Ω is a documented starting assumption until the meter's menu is checked.
+pub const DBM_REFERENCE_OHM: f64 = 50.0;
+
+/// The calculations the stock app offers (`CalculationFunction` in `ProtoData`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Calculation {
+    None,
+    /// Relative to a stored reference.
+    Rel,
+    Db,
+    Dbm,
+    Min,
+    Max,
+    Average,
+    /// Sum of all readings.
+    Total,
+    /// Power factor. The app has the entry, but its definition for a DMM was not recovered; the engine reports it as
+    /// unsupported instead of inventing a formula.
+    Pf,
+}
+
+impl Calculation {
+    pub const ALL: [Self; 9] =
+        [Self::None, Self::Rel, Self::Db, Self::Dbm, Self::Min, Self::Max, Self::Average, Self::Total, Self::Pf];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::Rel => "REL",
+            Self::Db => "DB",
+            Self::Dbm => "DBM",
+            Self::Min => "MIN",
+            Self::Max => "MAX",
+            Self::Average => "AVERAGE",
+            Self::Total => "TOTAL",
+            Self::Pf => "PF",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().to_ascii_uppercase();
+        Self::ALL.into_iter().find(|c| c.name() == s)
+    }
+}
+
+/// Trigger source (`TRIGger:SOURce`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerSource {
+    Immediate,
+    Bus,
+    External,
+}
+
+impl TriggerSource {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Immediate => "IMM",
+            Self::Bus => "BUS",
+            Self::External => "EXT",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "IMM" | "IMMEDIATE" => Some(Self::Immediate),
+            "BUS" => Some(Self::Bus),
+            "EXT" | "EXTERNAL" => Some(Self::External),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Stats {
+    count: u64,
+    sum: f64,
+    min: f64,
+    max: f64,
+}
+
+impl Stats {
+    fn add(&mut self, v: f64) {
+        if !v.is_finite() {
+            return;
+        }
+        if self.count == 0 {
+            self.min = v;
+            self.max = v;
+        } else {
+            self.min = self.min.min(v);
+            self.max = self.max.max(v);
+        }
+        self.count += 1;
+        self.sum += v;
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn average(&self) -> f64 {
+        if self.count == 0 {
+            f64::NAN
+        } else {
+            self.sum / self.count as f64
+        }
+    }
+}
+
+/// The meter: settings, calculation state and statistics.
+#[derive(Clone, Debug)]
+pub struct Meter {
+    settings: Settings,
+    calculation: Calculation,
+    trigger_source: TriggerSource,
+    sample_count: u32,
+    rel: Option<f64>,
+    dbm_reference_ohm: f64,
+    hold: bool,
+    single: bool,
+    stats: Stats,
+    last: Option<Reading>,
+    /// Range index autorange starts from and that the next measurement uses.
+    auto_index: u8,
+    configured: Option<Config>,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Meter {
+    pub fn new() -> Self {
+        Self {
+            settings: Settings::default(),
+            calculation: Calculation::None,
+            trigger_source: TriggerSource::Immediate,
+            sample_count: 1,
+            rel: None,
+            dbm_reference_ohm: DBM_REFERENCE_OHM,
+            hold: false,
+            single: false,
+            stats: Stats::default(),
+            last: None,
+            auto_index: 0,
+            configured: None,
+        }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn calculation(&self) -> Calculation {
+        self.calculation
+    }
+
+    pub fn trigger_source(&self) -> TriggerSource {
+        self.trigger_source
+    }
+
+    pub fn sample_count(&self) -> u32 {
+        self.sample_count
+    }
+
+    pub fn reference(&self) -> Option<f64> {
+        self.rel
+    }
+
+    pub fn last(&self) -> Option<&Reading> {
+        self.last.as_ref()
+    }
+
+    pub fn is_holding(&self) -> bool {
+        self.hold
+    }
+
+    pub fn statistics(&self) -> (u64, f64, f64, f64) {
+        (self.stats.count, self.stats.min, self.stats.max, self.stats.average())
+    }
+
+    pub fn set_function(&mut self, function: Function) {
+        if self.settings.function != function {
+            self.settings.function = function;
+            self.settings.range = Range::Auto;
+            self.auto_index = 0;
+            self.stats.reset();
+            self.configured = None;
+        }
+    }
+
+    pub fn set_range(&mut self, range: Range) -> Result<(), &'static str> {
+        if !valid_range(self.settings.function, range) {
+            return Err("range index out of range for this function");
+        }
+        self.settings.range = range;
+        if let Range::Index(i) = range {
+            self.auto_index = i;
+        }
+        self.stats.reset();
+        self.configured = None;
+        Ok(())
+    }
+
+    pub fn set_rate(&mut self, rate: Rate) {
+        self.settings.rate = rate;
+        self.configured = None;
+    }
+
+    pub fn set_digits(&mut self, digits: u8) {
+        self.settings.set_digits(digits);
+    }
+
+    pub fn set_calculation(&mut self, calculation: Calculation) -> Result<(), &'static str> {
+        if calculation == Calculation::Pf {
+            return Err("PF is not implemented for the DM858 yet");
+        }
+        self.calculation = calculation;
+        Ok(())
+    }
+
+    pub fn set_trigger_source(&mut self, source: TriggerSource) {
+        self.trigger_source = source;
+    }
+
+    pub fn set_sample_count(&mut self, n: u32) -> Result<(), &'static str> {
+        if !(1..=100_000).contains(&n) {
+            return Err("sample count out of range (1..=100000)");
+        }
+        self.sample_count = n;
+        Ok(())
+    }
+
+    /// Stores the current reading as the `REL`/`dB` reference.
+    pub fn zero(&mut self) -> Result<(), &'static str> {
+        let v = self.last.ok_or("no reading to use as reference")?.raw;
+        self.rel = Some(v);
+        Ok(())
+    }
+
+    pub fn clear_reference(&mut self) {
+        self.rel = None;
+    }
+
+    /// Sets the `REL`/`dB` reference explicitly (`CALC:REL:REF`).
+    pub fn set_reference(&mut self, value: f64) {
+        self.rel = Some(value);
+    }
+
+    pub fn clear_statistics(&mut self) {
+        self.stats.reset();
+    }
+
+    pub fn hold(&mut self) {
+        self.hold = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.hold = false;
+        self.single = false;
+    }
+
+    /// Arms a single measurement: the next reading is taken and the meter holds afterwards.
+    pub fn single(&mut self) {
+        self.hold = false;
+        self.single = true;
+    }
+
+    /// Takes one measurement. Returns `None` while the meter is holding.
+    pub fn measure(&mut self, front: &mut impl FrontEnd) -> Result<Option<Reading>, FrontEndError> {
+        if self.hold {
+            return Ok(None);
+        }
+        let reading = self.measure_once(front)?;
+        self.stats.add(reading.raw);
+        self.last = Some(reading);
+        if self.single {
+            self.single = false;
+            self.hold = true;
+        }
+        Ok(Some(reading))
+    }
+
+    /// Takes `SAMPle:COUNt` measurements. For non-immediate trigger sources the engine returns a single reading; the
+    /// trigger line itself is UI/hardware work that is not connected yet.
+    pub fn measure_block(&mut self, front: &mut impl FrontEnd) -> Result<Vec<Reading>, FrontEndError> {
+        let n = if self.trigger_source == TriggerSource::Immediate { self.sample_count } else { 1 };
+        let mut out = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            match self.measure(front)? {
+                Some(r) => out.push(r),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    fn measure_once(&mut self, front: &mut impl FrontEnd) -> Result<Reading, FrontEndError> {
+        let function = self.settings.function;
+        let count = range::range_count(function.wire());
+        let mut index = match self.settings.range {
+            Range::Index(i) => i,
+            Range::Auto if count > 0 => self.auto_index.min(count as u8 - 1),
+            Range::Auto => 0,
+        };
+
+        let mut raw = self.read_at(front, index)?;
+        if self.settings.range == Range::Auto && count > 1 {
+            // Walk at most over every range: an overload moves one up, a readable value jumps to the smallest range
+            // with 10 % headroom. The loop ends when the choice is stable, so noise cannot make it oscillate.
+            for _ in 0..count + 1 {
+                let target = autorange_target(function, index, &raw, count);
+                if target == index {
+                    break;
+                }
+                index = target;
+                raw = self.read_at(front, index)?;
+            }
+            self.auto_index = index;
+        }
+
+        let (value, unit, calculation) = self.apply_calculation(raw.value);
+        Ok(Reading {
+            raw: raw.value,
+            value,
+            function,
+            range: Range::Index(index),
+            overload: raw.overload,
+            unit,
+            calculation,
+            timestamp_ns: raw.timestamp_ns,
+        })
+    }
+
+    fn read_at(&mut self, front: &mut impl FrontEnd, range: u8) -> Result<RawReading, FrontEndError> {
+        let config = Config {
+            function: self.settings.function.wire(),
+            range: range as i8,
+            rate: self.settings.rate.wire(),
+        };
+        if self.configured != Some(config) {
+            front.configure(config)?;
+            self.configured = Some(config);
+        }
+        front.read()
+    }
+
+    fn apply_calculation(&self, raw: f64) -> (f64, Unit, Option<&'static str>) {
+        let unit = self.settings.function.unit();
+        match self.calculation {
+            Calculation::None => (raw, unit, None),
+            Calculation::Rel => {
+                let reference = self.rel.unwrap_or(0.0);
+                (raw - reference, unit, Some("REL"))
+            }
+            Calculation::Db => {
+                let reference = self.rel.unwrap_or(1.0).abs();
+                let v = if reference > 0.0 && raw != 0.0 { 20.0 * (raw.abs() / reference).log10() } else { f64::NAN };
+                (v, Unit::None, Some("dB"))
+            }
+            Calculation::Dbm => {
+                let v = if raw != 0.0 {
+                    10.0 * (raw * raw / self.dbm_reference_ohm / 1e-3).log10()
+                } else {
+                    f64::NAN
+                };
+                (v, Unit::None, Some("dBm"))
+            }
+            Calculation::Min => (self.stats.min, unit, Some("MIN")),
+            Calculation::Max => (self.stats.max, unit, Some("MAX")),
+            Calculation::Average => (self.stats.average(), unit, Some("AVERAGE")),
+            Calculation::Total => (self.stats.sum, unit, Some("TOTAL")),
+            Calculation::Pf => (f64::NAN, Unit::None, Some("PF")),
+        }
+    }
+}
+
+fn valid_range(function: Function, range: Range) -> bool {
+    match range {
+        Range::Auto => true,
+        Range::Index(i) => range::is_valid(function.wire(), i as i8),
+    }
+}
+
+/// Picks the range index the value should be measured on: the smallest full scale with 10 % headroom. An overloaded
+/// reading moves one range up (the value is unknown); the top range stays.
+fn autorange_target(function: Function, current: u8, raw: &RawReading, count: usize) -> u8 {
+    let top = count.saturating_sub(1) as u8;
+    if raw.overload {
+        return (current + 1).min(top);
+    }
+    let want = raw.value.abs() * 1.1;
+    for i in 0..count {
+        if range::full_scale(function.wire(), i as i8) >= want {
+            return i as u8;
+        }
+    }
+    top
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oos_hal::dm858::frontend::Sim;
+
+    fn sim_dcv(value: f64) -> Sim {
+        let mut s = Sim::new();
+        s.set_input(value);
+        s
+    }
+
+    #[test]
+    fn reads_in_the_selected_unit() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(1.5);
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert_eq!(r.function, Function::Dcv);
+        assert_eq!(r.range, Range::Index(2)); // 10 V range for 1.5 V
+        assert!((r.value - 1.5).abs() < 1e-9);
+        assert_eq!(r.unit, Unit::Volt);
+    }
+
+    #[test]
+    fn autorange_steps_down_for_small_values() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(0.05);
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert_eq!(r.range, Range::Index(0)); // 100 mV
+    }
+
+    #[test]
+    fn autorange_steps_up_on_overload() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(800.0);
+        // First pass starts at the lowest range, sees an overload and moves up.
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert_eq!(r.range, Range::Index(5)); // 1000 V
+        assert!(!r.overload);
+    }
+
+    #[test]
+    fn fixed_range_reports_overload() {
+        let mut m = Meter::new();
+        m.set_range(Range::Index(1)).unwrap(); // 1 V
+        let mut fe = sim_dcv(2.0);
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert!(r.overload);
+        assert_eq!(r.range, Range::Index(1));
+    }
+
+    #[test]
+    fn rel_and_statistics() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(1.0);
+        m.measure(&mut fe).unwrap();
+        m.zero().unwrap();
+        m.set_calculation(Calculation::Rel).unwrap();
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert!(r.value.abs() < 1e-9);
+        assert_eq!(r.calculation, Some("REL"));
+
+        m.set_calculation(Calculation::Average).unwrap();
+        let _ = m.measure(&mut fe).unwrap();
+        let (count, _, _, avg) = m.statistics();
+        assert_eq!(count, 3);
+        // The statistics track the measured value, not the REL-corrected display.
+        assert!((avg - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dbm_formula() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(1.0);
+        m.measure(&mut fe).unwrap();
+        m.set_calculation(Calculation::Dbm).unwrap();
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        // 1 V into 50 Ω = 20 mW = 13.0103 dBm
+        assert!((r.value - 13.010_3).abs() < 1e-3);
+        assert_eq!(r.calculation, Some("dBm"));
+    }
+
+    #[test]
+    fn hold_and_single() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(1.0);
+        m.hold();
+        assert!(m.measure(&mut fe).unwrap().is_none());
+        m.single();
+        assert!(m.measure(&mut fe).unwrap().is_some());
+        assert!(m.is_holding());
+        assert!(m.measure(&mut fe).unwrap().is_none());
+    }
+
+    #[test]
+    fn pf_is_refused() {
+        let mut m = Meter::new();
+        assert!(m.set_calculation(Calculation::Pf).is_err());
+    }
+
+    #[test]
+    fn db_and_rel_have_distinct_units() {
+        let mut m = Meter::new();
+        let mut fe = sim_dcv(10.0);
+        m.measure(&mut fe).unwrap();
+        m.zero().unwrap();
+        m.set_calculation(Calculation::Db).unwrap();
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert!(r.value.abs() < 1e-9);
+        assert_eq!(r.unit, Unit::None);
+    }
+}

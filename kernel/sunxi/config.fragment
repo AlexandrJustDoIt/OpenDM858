@@ -1,0 +1,36 @@
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Options on top of mainline sunxi_defconfig for the DM858 bring-up kernel.
+#
+# Keep this list small. sunxi_defconfig already covers the SoC, MMC, serial, DRM, PWM, backlight, input, thermal,
+# watchdog, AXP PMIC, SPI and GPIO. Only options that are absent there belong here; anything that names board wiring
+# belongs in the device tree, not in the config.
+#
+# USB storage for installs and logs: sunxi_defconfig has BLK_DEV_SD and USB but not the SCSI core, so both lines are
+# needed, not just USB_STORAGE.
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_USB_STORAGE=y
+# Touch controller OOS also carries for the DHO (docs/dm858.md); the panel node is still unknown.
+CONFIG_TOUCHSCREEN_EDT_FT5X06=y
+# GPIO and spidev for the HY3131/relay bring-up. The bus wiring itself is not in the DTS yet.
+CONFIG_GPIOLIB=y
+CONFIG_SPI_SPIDEV=y
+
+# RX8010 real-time clock on I2C2 (stock: rigol,rtc-rx8010, mainline: epson,rx8010)
+CONFIG_RTC_CLASS=y
+CONFIG_RTC_DRV_RX8010=y
+
+# JD9365 1024x600 DSI panel (the DHO800/DHO900 panel), driver added by patches/0002-panel-jd9365.patch
+CONFIG_DRM_PANEL_RIGOL_JD9365=y
+
+# Framebuffer console and DRM fbdev emulation: /dev/fb0 on the panel (oos-meter --fb) and boot messages without UART
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_PWM=y
+CONFIG_PWM_SUN4I=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_BACKLIGHT_PWM=y
+
+# The R40 boot via FEL crashes in the decompressor (jump to 0x01c00000) with the HYP stub enabled.
+# CONFIG_ARM_VIRT_EXT is not set

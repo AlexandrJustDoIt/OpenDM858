@@ -1,0 +1,271 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Test scripts for the meter UI: one command per line, run headless, with screenshots and checks.
+//!
+//!   key NAME            a front-panel key (dcv, acv, dci, aci, 2wr, 4wr, cap, cont, diode, freq, period, sensor,
+//!                       auto, up, down, rate, runhold, run, single, math, trig, measure, display, utility, 2nd,
+//!                       swap, back)
+//!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
+//!   second NAME|off     the 2ND measurement: a function name, or off
+//!   zero                REL/dB reference from the current reading
+//!   tap X Y             touch tap at a pixel of the 800 x 480 screen
+//!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
+//!   frames N            N measurements without a control (time passing)
+//!   shot PATH           write the screen as PNG (PATH relative to the working directory)
+//!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
+//!                       hold (true|false), display (main read-out text, e.g. "099.996 mV"), second (name or off),
+//!                       second_display (2ND read-out text), beeper (on|off), toast (contains)
+//!   echo TEXT           print a line
+//!   # ...               comment
+//!
+//! A failing `expect` stops the script with the line number; the exit status is then 1.
+
+use crate::app::{Action, App, Screen};
+use crate::screen;
+use oos_dmm::{Calculation, Function, Range, Rate};
+use oos_render::{Canvas, Fonts};
+
+/// Runs `text`; returns the first failure as `line N: message`.
+pub fn run(app: &mut App, text: &str) -> Result<(), String> {
+    let fonts = Fonts::load();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        command(app, &fonts, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+    }
+    Ok(())
+}
+
+/// One command, as the REPL and the scripts run it.
+pub fn line(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return Ok(());
+    }
+    command(app, fonts, line)
+}
+
+fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    let arg = |n: usize| w.get(n).copied().ok_or_else(|| format!("missing argument {n}"));
+    match w[0] {
+        "key" => app.run(key(arg(1)?).ok_or_else(|| format!("unknown key {}", arg(1).unwrap_or("")))?),
+        "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
+        "zero" => app.run(Action::Zero),
+        "tap" => {
+            let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
+            let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;
+            match screen::hit(app, x, y) {
+                Some(a) => app.run(a),
+                None => app.toast = format!("no control at {x},{y}"),
+            }
+        }
+        "second" => {
+            let f = match arg(1)?.to_ascii_lowercase().as_str() {
+                "off" => None,
+                name => Some(function(name).ok_or_else(|| format!("unknown function {name}"))?),
+            };
+            app.run(Action::Second(f));
+        }
+        "input" => {
+            let v: f64 = arg(1)?.parse().map_err(|_| "input is not a number")?;
+            app.set_input(v);
+            app.measure();
+        }
+        "frames" => {
+            let n: u32 = arg(1)?.parse().map_err(|_| "frames is not a number")?;
+            for _ in 0..n {
+                app.measure();
+            }
+        }
+        "shot" => {
+            let path = arg(1)?;
+            let mut cv = Canvas::new(screen::W, screen::H);
+            screen::draw(app, &mut cv, fonts);
+            std::fs::write(path, oos_render::png::png_of(&cv)).map_err(|e| format!("{path}: {e}"))?;
+            println!("shot {path}");
+        }
+        "expect" => expect(app, &w[1..])?,
+        "echo" => println!("{}", w[1..].join(" ")),
+        other => return Err(format!("unknown command {other}")),
+    }
+    Ok(())
+}
+
+fn key(name: &str) -> Option<Action> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "dcv" => Action::Function(Function::Dcv),
+        "acv" => Action::Function(Function::Acv),
+        "dci" => Action::Function(Function::Dci),
+        "aci" => Action::Function(Function::Aci),
+        "2wr" => Action::Function(Function::Ohm2),
+        "4wr" => Action::Function(Function::Ohm4),
+        "cap" => Action::Function(Function::Cap),
+        "cont" => Action::Function(Function::Cont),
+        "diode" => Action::Function(Function::Diode),
+        "freq" => Action::Function(Function::Freq),
+        "period" => Action::Function(Function::Period),
+        "sensor" => Action::Function(Function::Sensor),
+        "auto" => Action::Auto,
+        "up" => Action::RangeUp,
+        "down" => Action::RangeDown,
+        "rate" => Action::Rate,
+        "runhold" => Action::RunHold,
+        "run" => Action::Run,
+        "single" => Action::Single,
+        "math" => Action::Screen(Screen::Math),
+        "trig" => Action::Screen(Screen::Trigger),
+        "measure" => Action::Screen(Screen::Functions),
+        "display" => Action::Screen(Screen::Display),
+        "utility" => Action::Screen(Screen::Utility),
+        "2nd" => Action::Screen(Screen::Second),
+        "swap" => Action::Swap,
+        "back" => Action::Back,
+        _ => return None,
+    })
+}
+
+pub fn function_action(name: &str) -> Option<crate::app::Action> {
+    function(name).map(crate::app::Action::Function)
+}
+
+fn function(name: &str) -> Option<Function> {
+    Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(name))
+}
+
+fn calc(name: &str) -> Result<Calculation, String> {
+    let c = match name.to_ascii_lowercase().as_str() {
+        "none" => Calculation::None,
+        "rel" => Calculation::Rel,
+        "db" => Calculation::Db,
+        "dbm" => Calculation::Dbm,
+        "min" => Calculation::Min,
+        "max" => Calculation::Max,
+        "average" | "avg" => Calculation::Average,
+        "total" => Calculation::Total,
+        _ => return Err(format!("unknown calculation {name}")),
+    };
+    Ok(c)
+}
+
+fn expect(app: &App, w: &[&str]) -> Result<(), String> {
+    let what = *w.first().ok_or("expect what?")?;
+    let rest = w[1..].join(" ");
+    let s = app.meter.settings();
+    let (got, want) = match what {
+        "function" => (s.function.name().to_string(), rest.to_ascii_uppercase()),
+        "range" => {
+            let got = match s.range {
+                Range::Auto => "auto".to_string(),
+                Range::Index(i) => format!("index {i}"),
+            };
+            if let Some(label) = rest.strip_prefix("label ") {
+                (app.range_label(), label.to_string())
+            } else {
+                (got, rest.to_ascii_lowercase())
+            }
+        }
+        "rate" => {
+            let c = match s.rate {
+                Rate::Slow => "S",
+                Rate::Medium => "M",
+                Rate::Fast => "F",
+            };
+            (c.to_string(), rest.to_ascii_uppercase())
+        }
+        "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
+        "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
+        "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
+        "display" => (app.main_text(), rest.clone()),
+        "second_display" => (app.second_text(), rest.clone()),
+        "second" => {
+            let got = app.second.as_ref().map_or("OFF".to_string(), |s| s.meter.settings().function.name().to_string());
+            (got, rest.to_ascii_uppercase())
+        }
+        "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "toast" => {
+            return if app.toast.contains(&rest) {
+                Ok(())
+            } else {
+                Err(format!("toast is {:?}, expected it to contain {:?}", app.toast, rest))
+            };
+        }
+        other => return Err(format!("unknown check {other}")),
+    };
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!("{what} is {got:?}, expected {want:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_drives_the_meter_and_checks_it() {
+        let mut app = App::new();
+        // 10 V with 10 % headroom needs the 100 V range; one step down is the 10 V range, which still reads 10 V
+        let script = "\
+key dcv
+input 10
+expect function DCV
+expect range auto
+expect range label AUTO 100 V
+expect display 010.000 V
+key down
+expect range index 2
+expect range label 10 V
+expect display 010.000 V
+key math
+expect screen math
+calc rel
+expect calc REL
+key auto
+expect calc NONE
+expect range auto
+";
+        run(&mut app, script).unwrap();
+    }
+
+    #[test]
+    fn a_failing_check_names_its_line() {
+        let mut app = App::new();
+        let err = run(&mut app, "key dcv\nexpect function ACV\n").unwrap_err();
+        assert!(err.starts_with("line 2:"), "{err}");
+        assert!(err.contains("ACV"), "{err}");
+    }
+
+    #[test]
+    fn taps_go_through_the_same_controls_as_the_keys() {
+        let mut app = App::new();
+        let trig = screen::bar(&app)[3].rect;
+        run(&mut app, &format!("tap {} {}\nexpect screen trigger\n", trig.x + 4, trig.y + 4)).unwrap();
+        let single = screen::body(&app).iter().find(|b| b.label == "Single").unwrap().rect;
+        run(&mut app, &format!("tap {} {}\nexpect hold true\n", single.x + 4, single.y + 4)).unwrap();
+    }
+
+    #[test]
+    fn the_2nd_display_swap_and_the_beeper_are_scriptable() {
+        let mut app = App::new();
+        run(
+            &mut app,
+            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.500 V\n\
+             key display\nexpect screen display\nkey back\nkey utility\nexpect screen utility\nexpect beeper off\n",
+        )
+        .unwrap();
+        let beeper = screen::body(&app)[0].rect;
+        run(&mut app, &format!("tap {} {}\nexpect beeper on\n", beeper.x + 4, beeper.y + 4)).unwrap();
+        run(&mut app, "key back\nkey swap\nexpect function ACV\nexpect second DCV\n").unwrap();
+    }
+
+    #[test]
+    fn the_reference_read_out_is_checked_as_text() {
+        let mut app = App::new();
+        run(&mut app, "expect display 099.996 mV\nexpect rate M\nexpect calc NONE\n").unwrap();
+    }
+}

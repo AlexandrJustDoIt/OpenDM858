@@ -1,0 +1,86 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# build.sh - build the DM858 kernel: mainline Linux 6.12 for Allwinner R40 (ARMv7), our board DTS, the OOS config.
+#
+# The DHO kernel in ../build-base.sh is Rockchip's BSP for the RK3399 and does not apply here. This build uses the
+# kernel.org 6.12.115 source unchanged, so there is no patch series and no vendor tree. Results in sunxi/out/base/.
+#
+#   kernel/sunxi/build.sh            download if needed, build (about 5-15 minutes on an x86-64 host)
+#   kernel/sunxi/build.sh shell      open a shell in the build container
+#   kernel/sunxi/build.sh image      only make sure the container image is there and print its name
+#
+# Docker is used for the same reason as in ../build-base.sh: one repeatable compiler, and no need to install an ARM
+# cross toolchain on the host. The container is x86-64 or arm64; either way it carries Ubuntu's arm-linux-gnueabihf
+# cross compiler.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+src="$here/src"
+tarball="$src/linux-6.12.115.tar.xz"
+out="$here/out/base"
+image=oos-kbuild:sunxi-armhf
+
+docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" - >&2 <<'EOF'
+FROM ubuntu:26.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      make gcc g++ bc flex bison libssl-dev libelf-dev cpio xz-utils kmod python3 file ca-certificates \
+      device-tree-compiler u-boot-tools patch curl \
+      gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+    && rm -rf /var/lib/apt/lists/*
+EOF
+if [ "${1:-}" = image ]; then
+	echo "$image"
+	exit 0
+fi
+
+if [ ! -f "$tarball" ]; then
+	echo "downloading $tarball" >&2
+	mkdir -p "$src"
+	curl -fL --retry 3 -o "$tarball.part" https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.115.tar.xz
+	mv "$tarball.part" "$tarball"
+fi
+sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+(cd "$src" && sha256 -c ../base.sha256 >/dev/null) || { echo "$tarball: wrong checksum" >&2; rm -f "$tarball"; exit 1; }
+
+docker volume create oos-kbuild-sunxi >/dev/null
+mkdir -p "$out"
+if [ "${1:-}" = shell ]; then
+	exec docker run --rm -it -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" bash
+fi
+# the results belong to whoever runs the build (on Linux, Docker writes as root)
+docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
+	arm-linux-gnueabihf-gcc --version | head -1
+	W=/w/work; K=$W/linux-6.12.115; O=$W/kbuild-6.12-dm858
+	rm -rf "$K" "$O" "$W/modroot"; mkdir -p "$K" "$O"
+	tar -xJf /k/src/linux-6.12.115.tar.xz -C "$K" --strip-components=1
+	for p in /k/patches/*.patch; do
+		(cd "$K" && patch -p1 < "$p")
+	done
+	cp /k/dts/*.dts "$K/arch/arm/boot/dts/allwinner/"
+	for d in /k/dts/*.dts; do
+		printf "dtb-\$(CONFIG_ARCH_SUNXI) += %s.dtb\n" "$(basename "$d" .dts)" >> "$K/arch/arm/boot/dts/allwinner/Makefile"
+	done
+	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
+	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
+	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=oos KBUILD_BUILD_HOST=oos
+	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-oos-dm858
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS sunxi_defconfig
+	# the fragment overrides the defconfig lines it repeats, then olddefconfig resolves the dependencies
+	cat /k/config.fragment >> "$O/.config"
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS olddefconfig
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules > "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
+	# the DTB target is relative to arch/arm/boot/dts, and the ARM build keeps one Makefile per vendor directory
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb >> "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	R=$(cat "$O/include/config/kernel.release")
+	# modules_install points build/source at the build tree; those links are meaningless outside the container
+	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
+	cp "$O/arch/arm/boot/zImage" /out/Image
+	cp "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" /out
+	cp "$O/.config" /out/config
+	printf "%s\n" "$R" > /out/kernel.release
+	tar -C "$W/modroot" -czf /out/modules.tar.gz .
+	(cd /out && sha256sum Image *.dtb > SHA256SUMS)
+	chown -R "$OUT_OWNER" /out
+	ls -la /out
+'

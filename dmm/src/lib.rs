@@ -1,0 +1,20 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Measurement domain of the Rigol DM858.
+//!
+//! The crate is platform independent: [`Function`], [`Range`] and [`Rate`] mirror the values the stock app sends to its
+//! hardware daemon; [`Meter`] turns front-end samples into readings, autoranges and applies the user calculations that
+//! the app offers (`REL`, `dB`, `dBm`, min/max/average, total); [`scpi`] parses and formats the three command sets the
+//! app knows (Rigol, Agilent 34401A, Fluke 45).
+//!
+//! Hardware access is behind `oos_hal::dm858::frontend::FrontEnd`, so the whole crate runs and is tested on a PC.
+
+pub mod engine;
+pub mod reading;
+pub mod scpi;
+pub mod settings;
+
+pub use engine::{Calculation, Meter, TriggerSource};
+pub use reading::{scpi_number, Reading, Unit};
+pub use settings::{Function, Range, Rate, Settings};

@@ -1,0 +1,23 @@
+# Tests without hardware: the Rust crates (the kernel and U-Boot builds are documented in docs/dm858-build.md,
+# not run here — they need Docker and the ARM cross toolchains).
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup target add armv7-unknown-linux-musleabihf
+      - name: Tests
+        run: |
+          for c in hal dmm render dmmd meter; do
+            (cd "$c" && cargo test --locked) || exit 1
+          done
+      - name: The meter for the DM858 (ARMv7)
+        run: (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
+      - name: Shell syntax
+        run: |
+          for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
+          python3 -m py_compile kernel/sunxi/mkboot.py

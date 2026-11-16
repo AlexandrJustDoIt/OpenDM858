@@ -1,0 +1,29 @@
+# every menu opens, a tap on a menu cell changes the function, and Back returns to the read-out
+tap 40 60
+expect range auto
+key measure
+expect screen functions
+key freq
+expect function FREQ
+expect screen main
+key measure
+tap 262 195
+expect screen functions
+shot target/test-shots/functions.png
+key back
+expect screen main
+key dcv
+key down
+key math
+expect screen math
+calc max
+expect calc MAX
+shot target/test-shots/math.png
+key back
+key trig
+expect screen trigger
+key single
+expect hold true
+shot target/test-shots/trigger.png
+key run
+expect hold false

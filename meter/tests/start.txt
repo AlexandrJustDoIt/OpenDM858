@@ -1,0 +1,6 @@
+# the start screen: DCV, auto range, 99.996 mV
+expect function DCV
+expect display 099.996 mV
+expect screen main
+expect hold false
+shot target/test-shots/start.png

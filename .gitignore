@@ -1,0 +1,16 @@
+# Rust build output
+target/
+
+# kernel/sunxi build artifacts
+kernel/sunxi/src/
+kernel/sunxi/out/
+kernel/sunxi/initramfs.cpio.gz
+kernel/sunxi/.fel-tool/
+kernel/sunxi/__pycache__/
+kernel/sunxi/uboot/src/
+kernel/sunxi/uboot/out/
+
+# editor / OS
+__pycache__/
+*.swp
+.DS_Store

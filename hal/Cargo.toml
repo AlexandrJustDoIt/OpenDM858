@@ -1,0 +1,13 @@
+[package]
+name = "oos-hal"
+version = "0.1.5"
+repository = "https://github.com/deckerjulian/opendm"
+edition = "2021"
+description = "OpenDM hardware layer for the Rigol DM858: the front panel protocol and the HY3131 front end"
+license = "GPL-2.0-or-later"
+
+[lib]
+name = "oos_hal"
+
+[dependencies]
+libc = "0.2"

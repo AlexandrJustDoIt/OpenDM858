@@ -1,0 +1,167 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! opendm: the DM858 meter screen (1024 x 600) with the OpenDM renderer.
+//!
+//!   opendm --script FILE     run a test script headless (see src/script.rs); exit 1 on the first failed check
+//!   opendm --shot FILE.png   write the start screen as PNG and exit
+//!   opendm --fb-test PATH    colour bands on a framebuffer (red, green, blue, white), to check the colour order
+//!   opendm --repl [--fb PATH]  commands from stdin
+//!   opendm --live [--fb PATH] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
+//!                               and the errors on stderr; for a unit reached over the network or a serial line
+//!
+//! No display or panel backend exists yet: without one of the options above the program refuses to start, as
+//! `oos-dmmd` refuses `--device` until the front end is real.
+
+mod app;
+mod screen;
+mod script;
+
+use app::App;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+    // As init (PID 1), default to the live meter on the panel: devtmpfs is already mounted by the kernel.
+    if std::process::id() == 1 && args.len() <= 1 {
+        live(Some("/dev/fb0"), None, None);
+    }
+    if let Some(path) = value("--script") {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("opendm: {path}: {e}");
+                std::process::exit(2);
+            }
+        };
+        let mut app = App::new();
+        match script::run(&mut app, &text) {
+            Ok(()) => println!("ok {path}"),
+            Err(e) => {
+                eprintln!("FAIL {path} {e}");
+                std::process::exit(1);
+            }
+        }
+    } else if args.iter().any(|a| a == "--live") {
+        live(value("--fb").as_deref(), value("--input").as_deref(), value("--function").as_deref());
+    } else if let Some(path) = value("--fb-test") {
+        fb_test(&path);
+    } else if args.iter().any(|a| a == "--repl") {
+        repl(value("--fb").as_deref());
+    } else if let Some(path) = value("--shot") {
+        let app = App::new();
+        let mut cv = oos_render::Canvas::new(screen::W, screen::H);
+        screen::draw(&app, &mut cv, &oos_render::Fonts::load());
+        if let Err(e) = std::fs::write(&path, oos_render::png::png_of(&cv)) {
+            eprintln!("opendm: {path}: {e}");
+            std::process::exit(2);
+        }
+        println!("shot {path}");
+    } else {
+        eprintln!("opendm: no display or panel backend yet; use --script FILE or --shot FILE.png");
+        std::process::exit(2);
+    }
+
+/// Puts a canvas on a 24-bit framebuffer (stride = 3 bytes per pixel, bytes B G R, as the stock panel expects).
+fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut buf = Vec::with_capacity((screen::W * screen::H * 3) as usize);
+    for p in &cv.px {
+        buf.extend_from_slice(&[*p as u8, (p >> 8) as u8, (p >> 16) as u8]);
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&buf)
+}
+
+/// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
+/// set the initial state; `--fb` puts it on a framebuffer. The reading is the simulated front end.
+fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>) {
+    use std::io::BufRead;
+    let fonts = oos_render::Fonts::load();
+    let mut app = App::new();
+    if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
+        app.set_input(v);
+        app.measure();
+    }
+    if let Some(f) = function {
+        if let Some(a) = crate::script::function_action(f) {
+            app.run(a);
+        }
+    }
+    let mut cv = oos_render::Canvas::new(screen::W, screen::H);
+    let stdin = std::io::stdin();
+    let mut locked = stdin.lock();
+    loop {
+        app.measure();
+        screen::draw(&app, &mut cv, &fonts);
+        if let Some(p) = fb {
+            if let Err(e) = present(p, &cv) {
+                eprintln!("opendm: {p}: {e}");
+            }
+        }
+        // best-effort command from stdin: nothing here blocks, so the display keeps running
+        let mut line = String::new();
+        if locked.read_line(&mut line).unwrap_or(0) == 0 {
+            line = "".into();
+        }
+        let line = line.trim();
+        if !line.is_empty() && !line.starts_with('#') {
+            if let Err(e) = script::line(&mut app, &fonts, line) {
+                eprintln!("error: {e}");
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// Four bands, red green blue white, for two seconds: shows the colour order of the panel.
+fn fb_test(path: &str) {
+    let mut cv = oos_render::Canvas::new(screen::W, screen::H);
+    let colors = [oos_render::rgb(255, 0, 0), oos_render::rgb(0, 255, 0), oos_render::rgb(0, 0, 255), oos_render::rgb(255, 255, 255)];
+    for (i, c) in colors.iter().enumerate() {
+        let w = screen::W / 4;
+        cv.fill(oos_render::Rect::new(i as i32 * w, 0, w, screen::H), *c);
+    }
+    if let Err(e) = present(path, &cv) {
+        eprintln!("opendm: {path}: {e}");
+        std::process::exit(2);
+    }
+    std::thread::sleep(std::time::Duration::from_secs(2));
+}
+
+/// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.
+/// With `fb`, the screen is drawn on that framebuffer after each command.
+fn repl(fb: Option<&str>) {
+    use std::io::BufRead;
+    let fonts = oos_render::Fonts::load();
+    let mut app = App::new();
+    let mut cv = oos_render::Canvas::new(screen::W, screen::H);
+    let draw = |app: &App, cv: &mut oos_render::Canvas| {
+        screen::draw(app, cv, &fonts);
+        if let Some(p) = fb {
+            if let Err(e) = present(p, cv) {
+                eprintln!("opendm: {p}: {e}");
+            }
+        }
+    };
+    draw(&app, &mut cv);
+    println!("{}", app.status());
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim();
+        if line == "quit" || line == "exit" {
+            break;
+        }
+        match script::line(&mut app, &fonts, line) {
+            Ok(()) => {}
+            Err(e) => eprintln!("error: {e}"),
+        }
+        draw(&app, &mut cv);
+        if !app.toast.is_empty() {
+            println!("toast: {}", app.toast);
+        }
+        println!("{}", app.status());
+    }
+}
+}

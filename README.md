@@ -1,0 +1,60 @@
+# OpenDM
+
+A free, open Linux and Rust replacement for the software of the **Rigol DM858** 6.5-digit bench multimeter.
+
+The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 front end. It ships with Android 7.1.1 and a closed
+stock app (`BlueDamsel`). OpenDM replaces that with a mainline Linux kernel and a small Rust application that runs the
+meter directly, without Android.
+
+> **Status: hardware bring-up.** The kernel, U-Boot and the meter app build and run on the unit over FEL (USB), but the
+> front end is not wired yet: measurements are simulated. Nothing is flashed to the device. See
+> [docs/dm858.md](docs/dm858.md) for the full status and roadmap.
+
+## What is here
+
+| Directory | What it is |
+|---|---|
+| `hal/` | `oos-hal`, the DM858 hardware layer: the front-panel UART protocol (`FA .. AF`, CRC-7/MMC) and the HY3131 front-end interface (unimplemented, simulated) |
+| `dmm/` | `oos-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI (Rigol, Agilent 34401A, Fluke 45) |
+| `dmmd/` | `oos-dmmd`, the daemon: the measurement loop and a SCPI TCP server (PC prototype) |
+| `meter/` | `opendm`, the 1024×600 meter screen: software renderer, the stock UI's functions in a clean layout, with a headless test mode (`--shot`, `--repl`, `--script`, `--live`) |
+| `render/` | `oos-render`, the shared software renderer: canvas, Roboto atlas, PNG encoder |
+| `kernel/sunxi/` | the mainline Linux 6.12 port for the R40 (board DTS, the JD9365 panel driver and the R40 DSI/TCON compatibles as patches), plus U-Boot 2026.10 and the FEL boot scripts |
+| `docs/` | the reverse-engineering notes and the build instructions |
+
+The stock Android app is replaced by `opendm` (the meter screen) driven by `dmm`/`dmmd` on the `hal` front end. The
+shared library crates keep their `oos-` prefix; the application is **OpenDM** (`opendm`).
+
+## Building
+
+Everything builds on a PC with Docker (the ARM cross toolchains and the kernel/U-Boot build tools run in containers) and
+Rust with the `armv7-unknown-linux-musleabihf` target.
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+
+cargo test                                           # the Rust crates (73 tests)
+kernel/sunxi/build.sh                                # Linux 6.12.115 for the R40
+kernel/sunxi/uboot/build.sh                          # U-Boot 2026.10
+(cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
+kernel/sunxi/initramfs.sh                            # opendm as /init
+kernel/sunxi/fel-boot.sh                             # boot over FEL, nothing written to the eMMC
+```
+
+Full details: [docs/dm858-build.md](docs/dm858-build.md).
+
+## Status
+
+Working and verified on the unit (over FEL, with a serial console):
+
+- DRAM init (DDR3, 480 MHz, 2 GiB), U-Boot, the eMMC (SDC2, 8-bit), the front-panel UART3, the RTC (RX8010) and the touch
+  (FT5x22) are wired.
+- The HY3131 SPI transport and byte protocol are recovered from the stock daemon; the register set is extracted and
+  documented in [docs/dm858-hy3131.md](docs/dm858-hy3131.md). The front end itself is not implemented.
+
+Still open: the kernel boot through the decompressor (the display path is wired but the early boot is being debugged over
+UART), the backlight pin, the HY3131 register map, and the calibration files. See the docs for the current detail.
+
+## License
+
+[GPL-2.0-or-later](LICENSE). The font atlas uses Roboto (Apache License 2.0, see `render/tools/fonts/`).
