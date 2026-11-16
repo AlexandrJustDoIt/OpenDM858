@@ -131,6 +131,8 @@
 		interrupts = <GIC_SPI 86 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&ccu CLK_BUS_TCON_LCD0>, <&tcon_top CLK_TCON_TOP_DSI>;
 		clock-names = "ahb", "tcon-ch0";
+		clock-output-names = "tcon-data-clock";
+		#clock-cells = <0>;
 		resets = <&ccu RST_BUS_TCON_LCD0>;
 		reset-names = "lcd";
 		status = "okay";
