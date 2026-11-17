@@ -139,10 +139,15 @@
  * it would drive pll-video0 to 408 MHz and corrupt the DSI clock. Reparent tcon-lcd0 to pll-mipi so
  * pll-video0 stays at 297 MHz, exactly like the stock. (142 = CLK_TCON_LCD0, 21 = CLK_PLL_MIPI; the
  * latter is only in the driver's private ccu-sun8i-r40.h, hence the raw numbers.)
+ *
+ * The DE2 mixer clock (de, 140) defaults to pll-periph0-2x (mux 0), but the stock runs it from pll-de
+ * (mux 1) at 297 MHz (CCU reg 0x104 = 0x81000000). Mainline's sun8i-mixer also enforces 297 MHz for
+ * the R40 mixers, with a comment that the mixer needs exactly that rate to be functional. Reparent de
+ * to pll-de as well. (140 = CLK_DE, 22 = CLK_PLL_DE, both private to the driver.)
  */
 &ccu {
-	assigned-clocks = <&ccu 142>;
-	assigned-clock-parents = <&ccu 21>;
+	assigned-clocks = <&ccu 142>, <&ccu 140>;
+	assigned-clock-parents = <&ccu 21>, <&ccu 22>;
 };
 
 &{/soc} {

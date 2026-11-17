@@ -831,13 +831,14 @@ static s32 disp_mgr_clk_enable(struct disp_manager *mgr)
 	DBGUX((unsigned long)mgrp->clk);
 	DBGU("]\n");
 	/*
-	 * Bring-up: nothing sets the DE2 module clock.  Its parent is
-	 * pll-periph0-2x (1.2 GHz) with a /1 divider, so the mixer would run at
-	 * 1.2 GHz.  Mainline's sun8i-mixer uses 297 MHz for the R40 mixers; run
-	 * the DE at 300 MHz (1.2 GHz / 4) so it stays inside spec.
+	 * Bring-up: nothing sets the DE2 module clock.  Mainline's sun8i-mixer
+	 * enforces 297 MHz for the R40 mixers (sun8i_r40_mixer0_cfg.mod_rate),
+	 * with a comment that the mixer needs that exact rate to be functional;
+	 * the stock DM858 also runs the DE from pll-de at 297 MHz.  The DTS
+	 * reparents de to pll-de, so set 297 MHz here to match both.
 	 */
 	if (mgrp->clk) {
-		ret = clk_set_rate(mgrp->clk, 300000000);
+		ret = clk_set_rate(mgrp->clk, 297000000);
 		DBGU("[clk_en set_rate ret ");
 		DBGUD(ret);
 		DBGU("]\n");
@@ -848,7 +849,7 @@ static s32 disp_mgr_clk_enable(struct disp_manager *mgr)
 	 * de_freq feeds the DSI start_delay in tcon0_cfg_mode_tri().  It is
 	 * captured in clk_init while the mixer still runs at the 1.2 GHz
 	 * default, which makes start_delay overflow its 16-bit field (live
-	 * uses 297 MHz and fits).  Refresh it now that the DE runs at 300 MHz.
+	 * uses 297 MHz and fits).  Refresh it now that the DE runs at 297 MHz.
 	 */
 	if (mgrp->clk && mgrp->cfg)
 		mgrp->cfg->config.de_freq = clk_get_rate(mgrp->clk);

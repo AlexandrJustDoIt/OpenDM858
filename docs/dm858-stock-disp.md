@@ -117,11 +117,11 @@ TCON-TOP (0x01c70000): всё 0, кроме `0x20 GATE_SRC = 0x00010000`.
 CCU:
 ```
 0x040 pll-mipi    0x80c00a1f
-0x048 pll_video0  0x83006207
-0x04c pll_video1  0x80002700
+0x048 pll-de      0x83006207   gate=1, frac_en=1, frac_sel=1 -> 297 MHz
+0x04c pll-ddr1    0x80002700
 0x060 bus gate0   0xfea24462
 0x064 bus gate1   0x44101000
-0x104 DE          0x81000000   mux=1 (pll_de), div=0
+0x104 DE          0x81000000   mux=1 (pll-de), div=0
 0x110 tcon-lcd0   0x84000000   mux=4 (pll-mipi)
 0x168 dsi-dphy    0x00008001
 0x2c0/0x2c4 reset 0xfea24462 / 0x44101000
