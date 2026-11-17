@@ -11,6 +11,7 @@
 */
 
 #include "dev_disp.h"
+#include "dbg_uart.h"
 #include <linux/pm_runtime.h>
 #if defined(CONFIG_DEVFREQ_DRAM_FREQ_WITH_SOFT_NOTIFY)
 #include <linux/sunxi_dramfreq.h>
@@ -19,6 +20,9 @@
 #define VIDEOMODE_CMDLINE	1
 
 MODULE_IMPORT_NS(DMA_BUF);
+
+/* Raw UART0 trace base, mapped early so it works inside register_framebuffer(). */
+void __iomem *g_dbg_uart_base;
 
 /* composer (Android hwcomposer/sync) is not needed for the fbdev port. */
 s32 composer_init(disp_drv_info *psg_disp_drv)
@@ -3195,6 +3199,10 @@ static int __init disp_module_init(void)
 	int ret = 0, err;
 
 	pr_info("[DISP]%s\n", __func__);
+
+	/* Map UART0 directly for traces that must survive console_lock. */
+	g_dbg_uart_base = ioremap(DBG_UART_PHYS, 0x400);
+	DBGU("\nDBGU: disp2 raw uart trace ready\n");
 
 	alloc_chrdev_region(&devid, 0, 1, "disp");
 	my_cdev = cdev_alloc();

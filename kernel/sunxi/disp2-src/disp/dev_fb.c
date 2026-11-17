@@ -11,6 +11,7 @@
 */
 
 #include "dev_disp.h"
+#include "dbg_uart.h"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/fb.h>
@@ -508,6 +509,10 @@ static s32 var_to_disp_fb(struct disp_fb_info *fb, struct fb_var_screeninfo *var
 
 static int sunxi_fb_open(struct fb_info *info, int user)
 {
+	pr_info("DBG sunxi_fb_open: node=%d user=%d\n", info->node, user);
+	DBGU("[fb_open ");
+	DBGUD(info->node);
+	DBGU("]\n");
 	return 0;
 }
 static int sunxi_fb_release(struct fb_info *info, int user)
@@ -554,7 +559,10 @@ static int sunxi_fb_pan_display(struct fb_var_screeninfo *var,struct fb_info *in
 
 	num_screens = bsp_disp_feat_get_num_screens();
 
-	__inf("fb %d, pos=%d,%d\n", info->node, var->xoffset, var->yoffset);
+	pr_info("DBG sunxi_fb_pan_display: begin fb=%d pos=%d,%d\n", info->node, var->xoffset, var->yoffset);
+	DBGU("[pan_display ");
+	DBGUD(info->node);
+	DBGU("]\n");
 
 	for (sel = 0; sel < num_screens; sel++) {
 		if (sel==g_fbi.fb_mode[info->node]) {
@@ -587,7 +595,9 @@ static int sunxi_fb_pan_display(struct fb_var_screeninfo *var,struct fb_info *in
 		}
 	}
 
+	pr_info("DBG sunxi_fb_pan_display: wait vsync\n");
 	fb_wait_for_vsync(info);
+	pr_info("DBG sunxi_fb_pan_display: done\n");
 
 	return 0;
 }
@@ -634,7 +644,10 @@ static int sunxi_fb_set_par(struct fb_info *info)
 
 	num_screens = bsp_disp_feat_get_num_screens();
 
-	__inf("sunxi_fb_set_par\n");
+	pr_info("DBG sunxi_fb_set_par: begin node=%d\n", info->node);
+	DBGU("[set_par ");
+	DBGUD(info->node);
+	DBGU("]\n");
 
 	for (sel = 0; sel < num_screens; sel++) {
 		if (sel==g_fbi.fb_mode[info->node]) {
@@ -659,11 +672,17 @@ static int sunxi_fb_set_par(struct fb_info *info)
 			config.info.fb.crop.width = var->xres;
 			config.info.fb.crop.height = var->yres / buffer_num;
 			pr_info("DBG sunxi_fb_set_par: set_layer_config begin\n");
+			DBGU("[set_par:slc ");
+			DBGUD(sel);
+			DBGU("]\n");
 			if (mgr && mgr->get_layer_config && mgr->set_layer_config)
 				mgr->set_layer_config(mgr, &config, 1);
 			pr_info("DBG sunxi_fb_set_par: set_layer_config done\n");
+			DBGU("[set_par:slc done]\n");
 		}
 	}
+	pr_info("DBG sunxi_fb_set_par: done\n");
+	DBGU("[set_par done]\n");
 	return 0;
 }
 
@@ -674,7 +693,10 @@ static int sunxi_fb_blank(int blank_mode, struct fb_info *info)
 
 	num_screens = bsp_disp_feat_get_num_screens();
 
-	__inf("sunxi_fb_blank,mode:%d\n",blank_mode);
+	pr_info("DBG sunxi_fb_blank: begin mode=%d\n", blank_mode);
+	DBGU("[fb_blank ");
+	DBGUD(blank_mode);
+	DBGU("]\n");
 
 	for (sel = 0; sel < num_screens; sel++) {
 		if (sel == g_fbi.fb_mode[info->node]) {
@@ -1691,9 +1713,16 @@ s32 fb_init(struct platform_device *pdev)
 		}
 		for (i = 0; i < 8; i++){
 			pr_info("DBG fb_init: register_framebuffer %d begin\n", i);
+			DBGU("[reg_fb ");
+			DBGUD(i);
+			DBGU("]\n");
 			register_framebuffer(g_fbi.fbinfo[i]);
 			pr_info("DBG fb_init: register_framebuffer %d done\n", i);
+			DBGU("[reg_fb ");
+			DBGUD(i);
+			DBGU(" done]\n");
 		}
+		DBGU("[fb_init all registered]\n");
 	}
 
 	return 0;

@@ -1,4 +1,5 @@
 #include "de_hal.h"
+#include "../../dbg_uart.h"
 
 static unsigned int g_device_fps[DE_NUM] = { 60 };
 static bool g_de_blank[DE_NUM] = { false };
@@ -656,6 +657,9 @@ int de_al_mgr_apply(unsigned int screen_id, struct disp_manager_data *data)
 	    | (data->config.back_color.green << 8) | (data->config.back_color.
 						      blue << 0);
 
+	DBGU("[de_al_mgr_apply ");
+	DBGUD(screen_id);
+	DBGU("]\n");
 	g_de_blank[screen_id] = data->config.blank;
 
 	if ((data->flag & MANAGER_ENABLE_DIRTY)
@@ -679,13 +683,17 @@ int de_al_mgr_apply(unsigned int screen_id, struct disp_manager_data *data)
 					 data->config.size.height);
 	}
 	if (data->flag & MANAGER_ENABLE_DIRTY) {
+		DBGU("[de_al_mgr_apply:set_enable]\n");
 		de_rtmx_set_enable(screen_id, data->config.enable);
 #if !defined(HAVE_DEVICE_COMMON_MODULE)
+		DBGU("[de_al_mgr_apply:mux]\n");
 		de_rtmx_mux(screen_id, data->config.hwdev_index);
 #endif
+		DBGU("[de_al_mgr_apply:outitl]\n");
 		de_rtmx_set_outitl(screen_id, data->config.interlace);
 	}
 
+	DBGU("[de_al_mgr_apply done]\n");
 	return 0;
 }
 

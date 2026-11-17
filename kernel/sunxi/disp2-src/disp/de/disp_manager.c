@@ -1,6 +1,7 @@
 #include "disp_manager.h"
 #if defined(__LINUX_PLAT__)
 #include "../dev_disp.h"
+#include "../dbg_uart.h"
 #endif
 
 #define DMABUF_CACHE_MAX_EACH 10
@@ -1031,6 +1032,9 @@ static s32 disp_mgr_set_layer_config(struct disp_manager *mgr,
 		return -1;
 	}
 	DE_INF("mgr%d, config %d layers\n", mgr->disp, layer_num);
+	DBGU("[slc ");
+	DBGUD(mgr->disp);
+	DBGU("]\n");
 
 	num_layers = bsp_disp_feat_get_num_layers(mgr->disp);
 	if ((NULL == config) || (layer_num == 0) || (layer_num > num_layers)) {
@@ -1044,6 +1048,7 @@ static s32 disp_mgr_set_layer_config(struct disp_manager *mgr,
 		config->info.screen_win.width, config->info.screen_win.height,
 		config->enable, config->info.fb.addr[0], config->info.fb.addr[1], config->info.fb.addr[2], config->info.alpha_mode, config->info.alpha_value);
 
+	DBGU("[slc:lock]\n");
 	mutex_lock(&mgr_mlock);
 	for (layer_index=0; layer_index < layer_num; layer_index++) {
 		struct disp_layer *lyr = NULL;
@@ -1058,14 +1063,17 @@ static s32 disp_mgr_set_layer_config(struct disp_manager *mgr,
 		config++;
 	}
 
+	DBGU("[slc:apply]\n");
 	if (mgr->apply)
 		mgr->apply(mgr);
+	DBGU("[slc:apply done]\n");
 
 	list_for_each_entry(lyr, &mgr->lyr_list, list) {
 		lyr->dirty_clear(lyr);
 	}
 	mutex_unlock(&mgr_mlock);
 
+	DBGU("[slc done]\n");
 	return DIS_SUCCESS;
 }
 
@@ -1552,6 +1560,9 @@ static s32 disp_mgr_apply(struct disp_manager *mgr)
 		return -1;
 	}
 	DE_INF("mgr %d apply\n", mgr->disp);
+	DBGU("[apply ");
+	DBGUD(mgr->disp);
+	DBGU("]\n");
 
   spin_lock_irqsave(&mgr_data_lock, flags);
 	if (((mgrp->enabled) && (mgrp->cfg->flag & MANAGER_ALL_DIRTY))
@@ -1573,17 +1584,24 @@ static s32 disp_mgr_apply(struct disp_manager *mgr)
 	mgrp->applied = true;
 	spin_unlock_irqrestore(&mgr_data_lock, flags);
 
+	DBGU("[apply:shadow on]\n");
 	disp_mgr_shadow_protect(mgr, true);
-	if (mgr_dirty)
+	if (mgr_dirty) {
+		DBGU("[apply:al_manager]\n");
 		disp_al_manager_apply(mgr->disp, &data);
+		DBGU("[apply:al_manager done]\n");
+	}
 
 	if (lyr_drity &&
 	    (mgrp->enabled || (data.flag & MANAGER_ENABLE_DIRTY))) {
 		u32 num_layers = bsp_disp_feat_get_num_layers(mgr->disp);
 		struct disp_layer_config_data *lyr_cfg = disp_mgr_get_layer_cfg_head(mgr);
 
+		DBGU("[apply:al_layer]\n");
 		disp_al_layer_apply(mgr->disp, lyr_cfg, num_layers);
+		DBGU("[apply:al_layer done]\n");
 	}
+	DBGU("[apply:shadow off]\n");
 	disp_mgr_shadow_protect(mgr, false);
 
 	spin_lock_irqsave(&mgr_data_lock, flags);

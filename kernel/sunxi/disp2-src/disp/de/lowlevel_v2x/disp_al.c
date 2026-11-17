@@ -1,5 +1,6 @@
 #include "disp_al.h"
 #include "de_hal.h"
+#include "../../dbg_uart.h"
 
 /*
  * disp_al_private_data - abstract layer private data
@@ -134,6 +135,9 @@ int disp_al_layer_apply(unsigned int disp, struct disp_layer_config_data *data,
 {
 	bool direct_show;
 
+	DBGU("[al_layer_apply ");
+	DBGUD(disp);
+	DBGU("]\n");
 	disp_al_validate_direct_show(disp, data, layer_num);
 	direct_show = al_priv.direct_show[disp];
 
@@ -165,7 +169,12 @@ int disp_al_layer_apply(unsigned int disp, struct disp_layer_config_data *data,
 		}
 		de_al_mgr_apply_color(disp, &csc_cfg);
 	}
-	return de_al_lyr_apply(disp, data, layer_num, direct_show);
+	DBGU("[al_layer_apply:de_al_lyr_apply]\n");
+	{
+		int __r = de_al_lyr_apply(disp, data, layer_num, direct_show);
+		DBGU("[al_layer_apply done]\n");
+		return __r;
+	}
 }
 
 int disp_al_manager_init(unsigned int disp)
@@ -180,6 +189,9 @@ int disp_al_manager_exit(unsigned int disp)
 
 int disp_al_manager_apply(unsigned int disp, struct disp_manager_data *data)
 {
+	DBGU("[al_manager_apply ");
+	DBGUD(disp);
+	DBGU("]\n");
 	if (data->flag & MANAGER_ENABLE_DIRTY) {
 		struct disp_color *back_color = &data->config.back_color;
 
