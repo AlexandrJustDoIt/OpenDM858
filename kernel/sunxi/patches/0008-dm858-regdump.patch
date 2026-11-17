@@ -1,5 +1,5 @@
 From: OpenDM <opendm@example.invalid>
-Subject: [PATCH] DM858: dump display registers to the UART console
+Subject: [PATCH] DM858: dump the DE2 UI channels and the TCON/DSI scan-out state
 
 The display bring-up currently has two independent stacks: mainline
 DRM/sun4i and the ported Allwinner disp2 loaded from /init.  Register
@@ -7,12 +7,15 @@ values taken from one stack say nothing about the other, and the external
 initramfs cannot be relied on for output (see docs/dm858-diagnostics.md).
 
 Add a tiny built-in driver that ioremaps the R40 display blocks and prints
-all interesting registers at boot and at 2/5/10/20 s.  It covers the DE2
-internal clock block, the mixer global/overlay/blender registers, TCON-TOP,
-TCON-LCD0, the DSI and DPHY, and the display-related CCU clocks, so the DE2
-bring-up can be diffed against the stock register dump word for word.
-Output goes to the UART console through pr_info(), so it works with either
-stack and without a working initramfs.  Grep the serial log for "DM858REG".
+the registers that can explain a picture that appears and then disappears:
+the DE2 internal clock block, the mixer global and blender blocks, the
+three UI overlay channels (fb0 is bound to channel 1, UI ch0 at
+0x01103000), TCON-TOP, TCON-LCD0, the DSI/DPHY and the display CCU clocks.
+The raw video-channel range the first version dumped was useless here (fb0
+never uses a VI channel) and was most of the time the boot-time dump cost
+on the 115200 console.  Output goes to the UART console through pr_info(),
+so it works with either stack and without a working initramfs.  Grep the
+serial log for "DM858REG".
 
 ---
 diff -ruN a/drivers/misc/Makefile b/drivers/misc/Makefile
@@ -25,21 +28,26 @@ diff -ruN a/drivers/misc/Makefile b/drivers/misc/Makefile
 +# DM858 display bring-up: raw register dumper, prints to the UART console.
 +obj-y				+= rigol-dm858-regdump.o
 +
- obj-$(CONFIG_IBM_ASM)		+= ibmasm/
- obj-$(CONFIG_IBMVMC)		+= ibmvmc.o
- obj-$(CONFIG_AD525X_DPOT)	+= ad525x_dpot.o
 diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdump.c
 --- a/drivers/misc/rigol-dm858-regdump.c
 +++ b/drivers/misc/rigol-dm858-regdump.c
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,227 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
-+ * DM858 display bring-up: raw display register dumper.
++ * DM858 display bring-up: targeted display register dumper.
 + *
 + * This is deliberately independent of both display stacks (mainline
 + * DRM/sun4i and the ported Allwinner disp2) and of the initramfs.  The first
 + * dump runs at late_initcall, the later ones come from a delayed workqueue,
 + * i.e. after /init has loaded disp.ko and drawn the colour bars.
++ *
++ * Only the registers that can explain a picture that appears and then
++ * disappears are printed: the DE2 mixer global block, the three UI overlay
++ * channels (fb0 is bound to channel 1, i.e. UI ch0 at 0x01103000, see
++ * dev_fb.c: display_fb_request() sets layer_hdl[fb][0] = 1), the blender and
++ * the TCON/DSI words that gate the scan-out.  The huge raw video-channel
++ * range the first version dumped was useless here (fb0 never uses a VI
++ * channel) and its ~320 words per phase were most of the boot delay.
 + *
 + * Grep the serial log for "DM858REG".
 + */
@@ -53,7 +61,9 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +#define DM858_DE_TOP_PHYS	0x01000000
 +#define DM858_DE_PHYS		0x01100000
 +#define DM858_DE_APB_PHYS	0x01101000
-+#define DM858_DE_OVL_PHYS	0x01102000
++#define DM858_UI0_PHYS		0x01103000
++#define DM858_UI1_PHYS		0x01104000
++#define DM858_UI2_PHYS		0x01105000
 +#define DM858_TCON_TOP_PHYS	0x01c70000
 +#define DM858_TCON_LCD_PHYS	0x01c71000
 +#define DM858_DSI_PHYS		0x01ca0000
@@ -73,15 +83,6 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	unsigned int		 count;
 +};
 +
-+/* A contiguous run of words, printed as NAME[offset]. */
-+struct dm858_range {
-+	const char	*name;
-+	unsigned long	 phys;
-+	unsigned int	 offset;
-+	unsigned int	 words;
-+	void __iomem	*base;
-+};
-+
 +/*
 + * DE2-internal clock/reset/gate block at the DE base.  de_clock.c drives this
 + * (not the CCU): MOD bit0 = CORE0 module clock, GATE bit0 = AHB gate, RESET
@@ -95,10 +96,9 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +};
 +
 +/*
-+ * DE2 mixer 0 global block.  The DE base is 0x01000000 and de_rtmx_init()
-+ * places the mixer's global registers at +0x100000 (see de_rtmx.c).  GLB_CTL
-+ * bit 0 (rt_en) says whether the mixer runs; GLB_STATUS bit 4 (busy_status)
-+ * whether it is actually scanning out, bit 1 the sticky error flag.
++ * DE2 mixer 0 global block (de_rtmx_init() places it at +0x100000).  GLB_CTL
++ * bit0 (rt_en) says whether the mixer runs, GLB_STATUS bit4 (busy_status)
++ * whether it is scanning out, bit1 the sticky error flag.
 + */
 +static const struct dm858_reg dm858_de_regs[] = {
 +	{ "GLB_CTL",	0x000 },
@@ -107,127 +107,78 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	{ "GLB_SIZE",	0x00c },
 +};
 +
++/*
++ * Blender (apb) block: ATTR +0x00, CTL +0x80, OUT +0xfc.  The pipe/route
++ * select that decides which overlay channels feed the blender lives here.
++ */
++static const struct dm858_reg dm858_apb_regs[] = {
++	{ "BLD_ATTR",	0x000 },
++	{ "BLD_CTL",	0x080 },
++	{ "BLD_OUT",	0x0fc },
++};
++
++/*
++ * One DE2 UI overlay channel (see de_rtmx_init(): ui_attr_block at
++ * ovl_base + ch*0x1000 + layer*0x20, ui_haddr_block at +0x80, ui_size_block
++ * at +0x88).  Layer 0 is the one fb0 uses; ATTR bit0 = enable, bits[3:1]
++ * format/alpha, bit15 = RGB mode.  LADDR/HADDR are the framebuffer address
++ * and SIZE the window size, so a disabled or re-pointed layer is visible
++ * immediately.
++ */
++static const struct dm858_reg dm858_ui_regs[] = {
++	{ "ATTR0",	0x000 },
++	{ "SIZE0",	0x004 },
++	{ "COOR0",	0x008 },
++	{ "PITCH0",	0x00c },
++	{ "LADDR0",	0x010 },
++	{ "HADDR0",	0x014 },
++	{ "FCOL0",	0x018 },
++	{ "ATTR1",	0x020 },
++	{ "ATTR2",	0x040 },
++	{ "ATTR3",	0x060 },
++	{ "CH_HADDR",	0x080 },
++	{ "CH_SIZE",	0x088 },
++};
++
 +/* TCON TOP: 0x1c = PORT_SEL, 0x20 = GATE_SRC (bit 16 = TCON->DSI gate). */
 +static const struct dm858_reg dm858_tcon_top_regs[] = {
 +	{ "PORT_SEL",	0x01c },
 +	{ "GATE_SRC",	0x020 },
 +};
 +
-+/* TCON-LCD0: DCLK, CPU interface and the three TRI words feeding the DSI. */
++/*
++ * TCON-LCD0: GCTL (global enable), CTL (bit31 = enable, bit28 = start
++ * delay), DCLK (bit31 = gate, nibble 0 = divider) and BASIC0 (timing).
++ * These four say whether the TCON is still driving the DSI.
++ */
 +static const struct dm858_reg dm858_tcon_lcd_regs[] = {
 +	{ "GCTL",	0x000 },
-+	{ "GINT0",	0x004 },
-+	{ "GINT1",	0x008 },
 +	{ "CTL",	0x040 },
 +	{ "DCLK",	0x044 },
 +	{ "BASIC0",	0x048 },
-+	{ "BASIC1",	0x04c },
-+	{ "BASIC2",	0x050 },
-+	{ "BASIC3",	0x054 },
-+	{ "CPU_IF",	0x060 },
-+	{ "IO_POL",	0x088 },
-+	{ "IO_TRI",	0x08c },
-+	{ "B0",		0x0b0 },
-+	{ "F4",		0x0f4 },
-+	{ "F8",		0x0f8 },
-+	{ "FC",		0x0fc },
-+	{ "100",	0x100 },
-+	{ "TRI0",	0x160 },
-+	{ "TRI1",	0x164 },
-+	{ "TRI2",	0x168 },
 +};
 +
 +/*
-+ * MIPI DSI: main configuration, interrupt state, instruction/jump control,
-+ * DRQ/burst and the BSP debug words.  GINT0 (0x04) shows the DSI IRQ flags
-+ * (bit2 = video VBLK); jump_sel (0x48) is DSI_START_HSD in the stock.
++ * MIPI DSI: CTL (bit0 = enable), GINT0 (IRQ flags), BASIC_CTL0, the video
++ * TRANS_START trigger and the instruction-state debug word.
 + */
 +static const struct dm858_reg dm858_dsi_regs[] = {
 +	{ "CTL",	0x000 },
 +	{ "GINT0",	0x004 },
-+	{ "GINT1",	0x008 },
-+	{ "BASIC_CTL",	0x00c },
 +	{ "BASIC_CTL0",	0x010 },
-+	{ "BASIC_CTL1",	0x014 },
-+	{ "BASIC_SIZE0",0x018 },
-+	{ "BASIC_SIZE1",0x01c },
-+	{ "INST_FUNC0",	0x020 },
-+	{ "INST_FUNC1",	0x024 },
-+	{ "INST_FUNC2",	0x028 },
-+	{ "INST_FUNC3",	0x02c },
-+	{ "INST_FUNC4",	0x030 },
-+	{ "INST_FUNC5",	0x034 },
-+	{ "INST_FUNC6",	0x038 },
-+	{ "INST_FUNC7",	0x03c },
-+	{ "LOOP_SEL",	0x040 },
-+	{ "LOOP_NUM",	0x044 },
-+	{ "INST_JUMP",	0x048 },
-+	{ "JUMP_CFG0",	0x04c },
-+	{ "JUMP_CFG1",	0x050 },
-+	{ "LOOP_NUM2",	0x054 },
 +	{ "TRANS_START",0x060 },
-+	{ "TRANS_ZERO",	0x078 },
-+	{ "TCON_DRQ",	0x07c },
-+	{ "PIXEL_CTL0",	0x080 },
-+	{ "PIXEL_CTL1",	0x084 },
-+	{ "PIXEL_PH",	0x090 },
-+	{ "PIXEL_PD",	0x094 },
-+	{ "PIXEL_PF0",	0x098 },
-+	{ "PIXEL_PF1",	0x09c },
-+	{ "SYNC_HSS",	0x0b0 },
-+	{ "SYNC_HSE",	0x0b4 },
-+	{ "SYNC_VSS",	0x0b8 },
-+	{ "SYNC_VSE",	0x0bc },
-+	{ "BLK_HSA0",	0x0c0 },
-+	{ "BLK_HSA1",	0x0c4 },
-+	{ "BLK_HBP0",	0x0c8 },
-+	{ "BLK_HBP1",	0x0cc },
-+	{ "BLK_HFP0",	0x0d0 },
-+	{ "BLK_HFP1",	0x0d4 },
-+	{ "BLK_HBLK0",	0x0e0 },
-+	{ "BLK_HBLK1",	0x0e4 },
-+	{ "BLK_VBLK0",	0x0e8 },
-+	{ "BLK_VBLK1",	0x0ec },
-+	{ "BURST_LINE",	0x0f0 },
-+	{ "BURST_DRQ",	0x0f4 },
-+	{ "CMD_CTL",	0x200 },
-+	{ "DBG_VIDEO0",	0x2e0 },
-+	{ "DBG_VIDEO1",	0x2e4 },
 +	{ "DEBUG_INST",	0x2f0 },
-+	{ "DEBUG_FIFO",	0x2f4 },
-+	{ "DEBUG_DATA",	0x2f8 },
 +};
 +
-+/* MIPI DPHY: power, lane state and analogue settings. */
++/* MIPI DPHY: GCTL has the lane/clock enables. */
 +static const struct dm858_reg dm858_dphy_regs[] = {
 +	{ "GCTL",	0x000 },
-+	{ "TX_CTL",	0x004 },
-+	{ "TX_TIME0",	0x010 },
-+	{ "TX_TIME1",	0x014 },
-+	{ "TX_TIME2",	0x018 },
-+	{ "TX_TIME3",	0x01c },
-+	{ "INT_EN0",	0x060 },
-+	{ "INT_PD0",	0x070 },
-+	{ "ANA0",	0x04c },
-+	{ "ANA1",	0x050 },
-+	{ "ANA2",	0x054 },
-+	{ "ANA3",	0x058 },
-+	{ "ANA4",	0x05c },
-+	{ "DBG0",	0x0e0 },
-+	{ "DBG1",	0x0e4 },
-+	{ "DBG2",	0x0e8 },
-+	{ "DBG3",	0x0ec },
-+	{ "DBG4",	0x0f0 },
-+	{ "DBG5",	0x0f4 },
 +};
 +
 +/* CCU: the PLLs and module clocks the display path depends on. */
 +static const struct dm858_reg dm858_ccu_regs[] = {
 +	{ "PLL_MIPI",	0x040 },
-+	{ "PLL_DE",	0x048 },
 +	{ "BUS_GATE0",	0x060 },
-+	{ "BUS_GATE1",	0x064 },
-+	{ "DE",		0x104 },
 +	{ "TCON_LCD0",	0x110 },
 +	{ "DSI_DPHY",	0x168 },
 +};
@@ -239,22 +190,15 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +static struct dm858_block dm858_blocks[] = {
 +	DM858_BLOCK("DE_TOP",   DM858_DE_TOP_PHYS,   dm858_de_top_regs),
 +	DM858_BLOCK("DE",       DM858_DE_PHYS,       dm858_de_regs),
++	DM858_BLOCK("DE_APB",   DM858_DE_APB_PHYS,   dm858_apb_regs),
++	DM858_BLOCK("UI0",      DM858_UI0_PHYS,      dm858_ui_regs),
++	DM858_BLOCK("UI1",      DM858_UI1_PHYS,      dm858_ui_regs),
++	DM858_BLOCK("UI2",      DM858_UI2_PHYS,      dm858_ui_regs),
 +	DM858_BLOCK("TCON_TOP", DM858_TCON_TOP_PHYS, dm858_tcon_top_regs),
 +	DM858_BLOCK("TCON_LCD", DM858_TCON_LCD_PHYS, dm858_tcon_lcd_regs),
 +	DM858_BLOCK("DSI",      DM858_DSI_PHYS,      dm858_dsi_regs),
 +	DM858_BLOCK("DPHY",     DM858_DPHY_PHYS,     dm858_dphy_regs),
 +	DM858_BLOCK("CCU",      DM858_CCU_PHYS,      dm858_ccu_regs),
-+};
-+
-+/*
-+ * The mixer's overlay channels and the blender block are large and regular;
-+ * dump them as raw ranges.  de_rtmx_init() lays the overlay channels out at
-+ * ovl_base + ch*0x1000 (VI channel 0 first), so 0x500 words cover all of
-+ * mixer 0's layers, and the blender (apb) block is 0x100 bytes.
-+ */
-+static struct dm858_range dm858_ranges[] = {
-+	{ "DE_APB", DM858_DE_APB_PHYS, 0x000, 0x100 / 4 },
-+	{ "DE_OVL", DM858_DE_OVL_PHYS, 0x000, 0x500 / 4 },
 +};
 +
 +static const char *const dm858_tags[] = {
@@ -270,22 +214,11 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +		if (!dm858_blocks[i].base)
 +			continue;
 +		for (j = 0; j < dm858_blocks[i].count; j++)
-+			pr_info("DM858REG %-5s %-9s %-11s 0x%08x\n", tag,
++			pr_info("DM858REG %-5s %-8s %-11s 0x%08x\n", tag,
 +				dm858_blocks[i].name,
 +				dm858_blocks[i].regs[j].name,
 +				readl(dm858_blocks[i].base +
 +				      dm858_blocks[i].regs[j].offset));
-+	}
-+
-+	for (i = 0; i < ARRAY_SIZE(dm858_ranges); i++) {
-+		if (!dm858_ranges[i].base)
-+			continue;
-+		for (j = 0; j < dm858_ranges[i].words; j++)
-+			pr_info("DM858REG %-5s %-9s +0x%03x     0x%08x\n", tag,
-+				dm858_ranges[i].name,
-+				dm858_ranges[i].offset + j * 4,
-+				readl(dm858_ranges[i].base +
-+				      dm858_ranges[i].offset + j * 4));
 +	}
 +}
 +
@@ -320,10 +253,6 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	for (i = 0; i < ARRAY_SIZE(dm858_blocks); i++)
 +		dm858_blocks[i].base =
 +			dm858_map(dm858_blocks[i].phys, dm858_blocks[i].name);
-+
-+	for (i = 0; i < ARRAY_SIZE(dm858_ranges); i++)
-+		dm858_ranges[i].base =
-+			dm858_map(dm858_ranges[i].phys, dm858_ranges[i].name);
 +
 +	dm858_dump(dm858_tags[0]);
 +	schedule_delayed_work(&dm858_work, msecs_to_jiffies(2000));
