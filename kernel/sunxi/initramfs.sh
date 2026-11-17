@@ -5,9 +5,10 @@
 #
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz
 #
-# Contents: a tiny static /init loader that insmods the disp2 fbdev modules
-# (disp.ko + cfb helpers) and then execs opendm --fb /dev/fb0. No shell, no
-# /proc: the loader uses finit_module directly.
+# Contents: a tiny static /init loader that loads the disp2 fbdev modules
+# (disp.ko + cfb helpers), draws colour bars on /dev/fb0 and idles, logging to
+# /dev/ttyS0. opendm is packed too, for the next step. No shell, no /proc: the
+# loader uses finit_module directly.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm"

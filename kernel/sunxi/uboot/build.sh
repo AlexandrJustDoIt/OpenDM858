@@ -12,7 +12,9 @@ out="$here/out"
 
 [ -d "$src" ] || {
   mkdir -p "$here/src"
-  curl -fsSL -o "$here/src/u-boot-$ver.tar.gz" "https://github.com/u-boot/u-boot/archive/refs/tags/v$ver.tar.gz"
+  # Prefer the offline tarball shipped in the tree; fetch only when missing.
+  [ -f "$here/src/u-boot-$ver.tar.gz" ] || \
+    curl -fsSL -o "$here/src/u-boot-$ver.tar.gz" "https://github.com/u-boot/u-boot/archive/refs/tags/v$ver.tar.gz"
   tar -xzf "$here/src/u-boot-$ver.tar.gz" -C "$here/src"
 }
 # the container has the cross compiler and the U-Boot host tools (swig, setuptools, pyelftools, gnutls)

@@ -16,7 +16,7 @@
 
 static int uartfd = -1;
 
-static void logf(const char *fmt, ...)
+static void ulog(const char *fmt, ...)
 {
 	char b[256];
 	va_list ap;
@@ -34,11 +34,11 @@ static void logf(const char *fmt, ...)
 static int load(const char *path)
 {
 	int fd = open(path, O_RDONLY);
-	if (fd < 0) { logf("open %s failed", path); return -1; }
+	if (fd < 0) { ulog("open %s failed", path); return -1; }
 	long r = syscall(__NR_finit_module, fd, "", 0);
 	close(fd);
-	if (r != 0) { logf("finit_module %s failed: %ld", path, r); return -1; }
-	logf("loaded %s", path);
+	if (r != 0) { ulog("finit_module %s failed: %ld", path, r); return -1; }
+	ulog("loaded %s", path);
 	return 0;
 }
 
@@ -50,14 +50,14 @@ static void draw(void)
 	unsigned char *fb;
 	unsigned int x, y;
 
-	if (fd < 0) { logf("open /dev/fb0 failed"); return; }
-	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0) { logf("fscrninfo failed"); return; }
-	if (ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) { logf("vscrninfo failed"); return; }
-	logf("fb0: %ux%u bpp=%u smem_len=%u stride=%u",
+	if (fd < 0) { ulog("open /dev/fb0 failed"); return; }
+	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0) { ulog("fscrninfo failed"); return; }
+	if (ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) { ulog("vscrninfo failed"); return; }
+	ulog("fb0: %ux%u bpp=%u smem_len=%u stride=%u",
 	     var.xres, var.yres, var.bits_per_pixel, fix.smem_len, fix.line_length);
 
 	fb = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (fb == MAP_FAILED) { logf("mmap failed"); return; }
+	if (fb == MAP_FAILED) { ulog("mmap failed"); return; }
 
 	for (y = 0; y < var.yres; y++) {
 		unsigned char r, g, b;
@@ -70,20 +70,20 @@ static void draw(void)
 			p[0] = b; p[1] = g; p[2] = r;
 		}
 	}
-	logf("color bars drawn");
+	ulog("color bars drawn");
 }
 
 int main(void)
 {
 	uartfd = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
-	logf("opendm init: loading display modules");
+	ulog("opendm init: loading display modules");
 	load("/cfbfillrect.ko");
 	load("/cfbcopyarea.ko");
 	load("/cfbimgblt.ko");
 	load("/disp.ko");
-	logf("opendm init: drawing color bars");
+	ulog("opendm init: drawing color bars");
 	draw();
-	logf("opendm init: done, idling");
+	ulog("opendm init: done, idling");
 	for (;;) pause();
 	return 0;
 }

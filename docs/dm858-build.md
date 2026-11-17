@@ -70,7 +70,7 @@ kernel/sunxi/initramfs.sh    # opendm as /init -> kernel/sunxi/initramfs.cpio.gz
 The script builds `loader.c` statically if needed, then packs `/init`, `opendm`
 and the `disp2`/`cfb` modules from `kernel/sunxi/out/base/modules/`. `/init`
 loads the modules with `finit_module`, draws colour bars on `/dev/fb0`, logs to
-`/dev/ttyS0` and then execs `opendm`.
+`/dev/ttyS0` and idles. `opendm` is included for the next step.
 
 ## 6. Boot over FEL (no write to the eMMC)
 
