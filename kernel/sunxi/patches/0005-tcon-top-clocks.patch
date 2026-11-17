@@ -1,7 +1,17 @@
 diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
 --- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-10-30 17:05:25.000000000 +0500
-+++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-11-16 21:12:39.454128912 +0500
-@@ -124,7 +124,22 @@
++++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-11-16 22:57:57.203561641 +0500
+@@ -109,6 +109,9 @@
+ 
+ 	parent_name = of_clk_get_parent_name(dev->of_node, index);
+ 
++	dev_info(dev, "DBG tcon-top gate \"%s\": index=%d parent=\"%s\"\n",
++		 parent, index, parent_name);
++
+ 	ret = of_property_read_string_index(dev->of_node,
+ 					    "clock-output-names", name_index,
+ 					    &clk_name);
+@@ -124,7 +127,22 @@
  static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
  			       void *data)
  {
@@ -25,7 +35,7 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i
  	struct clk_hw_onecell_data *clk_data;
  	struct sun8i_tcon_top *tcon_top;
  	const struct sun8i_tcon_top_quirks *quirks;
-@@ -221,7 +236,7 @@
+@@ -221,7 +239,7 @@
  
  	dev_set_drvdata(dev, tcon_top);
  
@@ -34,7 +44,7 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i
  
  err_unregister_gates:
  	for (i = 0; i < CLK_NUM; i++)
-@@ -234,9 +249,9 @@
+@@ -234,9 +252,9 @@
  	return ret;
  }
  
@@ -46,7 +56,7 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i
  	struct sun8i_tcon_top *tcon_top = dev_get_drvdata(dev);
  	struct clk_hw_onecell_data *clk_data = tcon_top->clk_data;
  	int i;
-@@ -248,22 +263,10 @@
+@@ -248,22 +266,10 @@
  
  	clk_disable_unprepare(tcon_top->bus);
  	reset_control_assert(tcon_top->rst);

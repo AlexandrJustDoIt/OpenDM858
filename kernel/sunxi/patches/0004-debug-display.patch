@@ -1,17 +1,118 @@
 diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
---- a/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-10-30 17:05:25.000000000 +0500
-+++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-11-16 20:51:59.984422594 +0500
-@@ -113,6 +113,9 @@
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-11-17 05:07:30.860636923 +0500
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c	2026-11-17 05:07:30.862638659 +0500
+@@ -109,10 +109,53 @@
+ 	if (enabled) {
+ 		clk_prepare_enable(clk);
+ 		clk_rate_exclusive_get(clk);
++
++		/* The TRI FIFO flush bit is a one-shot in the BSP, but on R40 it
++		 * can stay asserted (and keep flushing) if set before the TCON is
++		 * clocked. Clear it after the TCON is up.
++		 */
++		if (channel == 0)
++			regmap_update_bits(tcon->regs, SUN4I_TCON0_CPU_IF_REG,
++					   SUN4I_TCON0_CPU_IF_TRI_FIFO_FLUSH, 0);
+ 	} else {
  		clk_rate_exclusive_put(clk);
  		clk_disable_unprepare(clk);
  	}
 +
 +	dev_info(tcon->dev, "DBG TCON ch%d %s, rate=%lu Hz\n",
 +		 channel, enabled ? "on" : "off", clk_get_rate(clk));
++	dev_info(tcon->dev, "DBG TCON ahb_enabled=%d reset_status=%d\n",
++		 __clk_is_enabled(tcon->clk),
++		 tcon->lcd_rst ? reset_control_status(tcon->lcd_rst) : -1);
++	{
++		unsigned int off;
++		for (off = 0; off < 0x60; off += 0x10) {
++			u32 a, b, c, d;
++			regmap_read(tcon->regs, off + 0x0, &a);
++			regmap_read(tcon->regs, off + 0x4, &b);
++			regmap_read(tcon->regs, off + 0x8, &c);
++			regmap_read(tcon->regs, off + 0xc, &d);
++			dev_info(tcon->dev, "DBG TCON[%02x]=%08x %08x %08x %08x\n",
++				 off, a, b, c, d);
++		}
++		{
++			u32 cpuif, tri0, tri1, tri2;
++			regmap_read(tcon->regs, SUN4I_TCON0_CPU_IF_REG, &cpuif);
++			regmap_read(tcon->regs, SUN4I_TCON0_CPU_TRI0_REG, &tri0);
++			regmap_read(tcon->regs, SUN4I_TCON0_CPU_TRI1_REG, &tri1);
++			regmap_read(tcon->regs, SUN4I_TCON0_CPU_TRI2_REG, &tri2);
++			dev_info(tcon->dev, "DBG TCON CPUIF=0x%x TRI0=0x%x TRI1=0x%x TRI2=0x%x\n",
++				 cpuif, tri0, tri1, tri2);
++		}
++		if (enabled) {
++			u32 g, tri1, fifo_style;
++			msleep(200);
++			regmap_read(tcon->regs, SUN4I_TCON_GINT0_REG, &g);
++			regmap_read(tcon->regs, SUN4I_TCON0_CPU_TRI1_REG, &tri1);
++			dev_info(tcon->dev, "DBG after 200ms GINT0=0x%x TRI1=0x%x (cur=%u)\n",
++				 g, tri1, (tri1 >> 16) & 0xffff);
++		}
++	}
  }
  
  static void sun4i_tcon_setup_lvds_phy(struct sun4i_tcon *tcon,
-@@ -762,6 +765,8 @@
+@@ -237,6 +280,12 @@
+ 		val = mask;
+ 
+ 	regmap_update_bits(tcon->regs, SUN4I_TCON_GINT0_REG, mask, val);
++	{
++		u32 g;
++		regmap_read(tcon->regs, SUN4I_TCON_GINT0_REG, &g);
++		dev_info(tcon->dev, "DBG vblank %s: GINT0=0x%x\n",
++			 enable ? "on" : "off", g);
++	}
+ }
+ EXPORT_SYMBOL(sun4i_tcon_enable_vblank);
+ 
+@@ -363,10 +412,18 @@
+ 	clk_set_rate(tcon->dclk, mode->crtc_clock * 1000 * (bpp / lanes)
+ 						  / SUN6I_DSI_TCON_DIV);
+ 
++	dev_info(tcon->dev, "DBG mode_set_cpu: crtc_clock=%d bpp=%u lanes=%u dclk=%lu\n",
++		 mode->crtc_clock, bpp, lanes, clk_get_rate(tcon->dclk));
++
+ 	/* Set the resolution */
+ 	regmap_write(tcon->regs, SUN4I_TCON0_BASIC0_REG,
+ 		     SUN4I_TCON0_BASIC0_X(mode->crtc_hdisplay) |
+ 		     SUN4I_TCON0_BASIC0_Y(mode->crtc_vdisplay));
++	{
++		u32 rb;
++		regmap_read(tcon->regs, SUN4I_TCON0_BASIC0_REG, &rb);
++		dev_info(tcon->dev, "DBG BASIC0 write-back=0x%x\n", rb);
++	}
+ 
+ 	/* Set dithering if needed */
+ 	sun4i_tcon0_mode_set_dithering(tcon, sun4i_tcon_get_connector(encoder));
+@@ -402,8 +459,11 @@
+ 	regmap_write(tcon->regs, SUN4I_TCON0_CPU_TRI1_REG,
+ 		     SUN4I_TCON0_CPU_TRI1_BLOCK_NUM(mode->vdisplay));
+ 
+-	start_delay = (mode->crtc_vtotal - mode->crtc_vdisplay - 10 - 1);
+-	start_delay = start_delay * mode->crtc_htotal * 149;
++	/* R40 DE2 clock is 297 MHz (pll_de); the BSP uses
++	 * (vt - y - 8 - 1) * ht * de_clk_rate / dclk_freq / 8.
++	 */
++	start_delay = (mode->crtc_vtotal - mode->crtc_vdisplay - 8 - 1);
++	start_delay = start_delay * mode->crtc_htotal * 297;
+ 	start_delay = start_delay / (mode->crtc_clock / 1000) / 8;
+ 	regmap_write(tcon->regs, SUN4I_TCON0_CPU_TRI2_REG,
+ 		     SUN4I_TCON0_CPU_TRI2_TRANS_START_SET(10) |
+@@ -738,8 +798,8 @@
+ }
+ EXPORT_SYMBOL(sun4i_tcon_mode_set);
+ 
+-static void sun4i_tcon_finish_page_flip(struct drm_device *dev,
+-					struct sun4i_crtc *scrtc)
++void sun4i_tcon_finish_page_flip(struct drm_device *dev,
++				 struct sun4i_crtc *scrtc)
+ {
+ 	unsigned long flags;
+ 
+@@ -762,6 +822,8 @@
  
  	regmap_read(tcon->regs, SUN4I_TCON_GINT0_REG, &status);
  
@@ -20,10 +121,194 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tco
  	if (!(status & (SUN4I_TCON_GINT0_VBLANK_INT(0) |
  			SUN4I_TCON_GINT0_VBLANK_INT(1) |
  			SUN4I_TCON_GINT0_TCON0_TRI_FINISH_INT)))
+@@ -800,6 +862,10 @@
+ 		}
+ 	}
+ 
++	dev_info(dev, "DBG tcon clocks: ahb=%lu Hz, tcon-ch0=%lu Hz\n",
++		 clk_get_rate(tcon->clk),
++		 tcon->sclk0 ? clk_get_rate(tcon->sclk0) : 0);
++
+ 	if (tcon->quirks->has_channel_1) {
+ 		tcon->sclk1 = devm_clk_get(dev, "tcon-ch1");
+ 		if (IS_ERR(tcon->sclk1)) {
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c b/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
+@@ -117,9 +117,19 @@
+ {
+ 	struct sun4i_dclk *dclk = hw_to_dclk(hw);
+ 	u8 div = parent_rate / rate;
++	u32 rb;
++	int ret;
+ 
+-	return regmap_update_bits(dclk->regmap, SUN4I_TCON0_DCLK_REG,
+-				  GENMASK(6, 0), div);
++	pr_info("DBG dclk_set_rate: rate=%lu parent=%lu div=%u\n",
++		rate, parent_rate, div);
++
++	ret = regmap_update_bits(dclk->regmap, SUN4I_TCON0_DCLK_REG,
++				 GENMASK(6, 0), div);
++	regmap_read(dclk->regmap, SUN4I_TCON0_DCLK_REG, &rb);
++	pr_info("DBG dclk_set_rate: ret=%d reg=0x%x (div field=%u)\n",
++		ret, rb, rb & 0x7f);
++
++	return ret;
+ }
+ 
+ static int sun4i_dclk_get_phase(struct clk_hw *hw)
 diff -ruN a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
---- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-10-30 17:05:25.000000000 +0500
-+++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-11-16 20:52:18.107125565 +0500
-@@ -724,6 +724,8 @@
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-11-17 05:07:30.860718608 +0500
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c	2026-11-17 05:07:30.862700488 +0500
+@@ -25,11 +25,19 @@
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
++#include <drm/drm_vblank.h>
+ 
+ #include "sun4i_crtc.h"
+ #include "sun4i_tcon.h"
+ #include "sun6i_mipi_dsi.h"
+ 
++#define SUN6I_DSI_GINT0_REG		0x004
++#define SUN6I_DSI_GINT0_VIDEO_VBLK_EN	BIT(2)
++#define SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG	BIT(18)
++
++void sun4i_tcon_finish_page_flip(struct drm_device *dev,
++				 struct sun4i_crtc *scrtc);
++
+ #include <video/mipi_display.h>
+ 
+ #define SUN6I_DSI_CTL_REG		0x000
+@@ -365,7 +373,8 @@
+ static u16 sun6i_dsi_get_video_start_delay(struct sun6i_dsi *dsi,
+ 					   struct drm_display_mode *mode)
+ {
+-	u16 delay = mode->vtotal - (mode->vsync_start - mode->vdisplay) + 1;
++	/* BSP: dsi_start_delay = lcd_y + lcd_vbp + 1 */
++	u16 delay = mode->vdisplay + (mode->vtotal - mode->vsync_end) + 1;
+ 
+ 	if (delay > mode->vtotal)
+ 		delay = delay % mode->vtotal;
+@@ -436,9 +445,9 @@
+ 			     SUN6I_DSI_BURST_LINE_SYNC_POINT(SUN6I_DSI_SYNC_POINT));
+ 
+ 		val = SUN6I_DSI_TCON_DRQ_ENABLE_MODE;
+-	} else if ((mode->hsync_start - mode->hdisplay) > 20) {
++	} else if ((mode->hsync_end - mode->hdisplay) > 20) {
+ 		/* Maaaaaagic */
+-		u16 drq = (mode->hsync_start - mode->hdisplay) - 20;
++		u16 drq = (mode->hsync_end - mode->hdisplay) - 20;
+ 
+ 		drq *= mipi_dsi_pixel_format_to_bpp(device->format);
+ 		drq /= 32;
+@@ -559,41 +568,37 @@
+ 			  (mode->hsync_end - mode->hsync_start) * Bpp - HSA_PACKET_OVERHEAD);
+ 
+ 		/*
+-		 * The backporch is set using a blanking packet (4
+-		 * bytes + payload + 2 bytes). Its minimal size is
+-		 * therefore 6 bytes
++		 * The BSP (R40) computes the HBP blanking packet from the
++		 * front porch (lcd_hbp - lcd_hspw == hsync_start - hdisplay)
++		 * and derives HFP from the total blanking:
++		 *   hbp = (hbp - hspw) * bpp/8 - 6
++		 *   hblk = (ht - hspw) * bpp/8 - 10
++		 *   hfp = hblk - (hact + 6) - (hbp + 6)
+ 		 */
+ #define HBP_PACKET_OVERHEAD	6
+ 		hbp = max(HBP_PACKET_OVERHEAD,
+-			  (mode->htotal - mode->hsync_end) * Bpp - HBP_PACKET_OVERHEAD);
+-
+-		/*
+-		 * The frontporch is set using a sync event (4 bytes)
+-		 * and two blanking packets (each one is 4 bytes +
+-		 * payload + 2 bytes). Its minimal size is therefore
+-		 * 16 bytes
+-		 */
+-#define HFP_PACKET_OVERHEAD	16
+-		hfp = max(HFP_PACKET_OVERHEAD,
+-			  (mode->hsync_start - mode->hdisplay) * Bpp - HFP_PACKET_OVERHEAD);
++			  (mode->hsync_start - mode->hdisplay) * Bpp - HBP_PACKET_OVERHEAD);
+ 
+-		/*
+-		 * The blanking is set using a sync event (4 bytes)
+-		 * and a blanking packet (4 bytes + payload + 2
+-		 * bytes). Its minimal size is therefore 10 bytes.
+-		 */
+ #define HBLK_PACKET_OVERHEAD	10
+ 		hblk = max(HBLK_PACKET_OVERHEAD,
+ 			   (mode->htotal - (mode->hsync_end - mode->hsync_start)) * Bpp -
+ 			   HBLK_PACKET_OVERHEAD);
+ 
++		hfp = hblk - (mode->hdisplay * Bpp + 6) - (hbp + 6);
++		if ((int)hfp < 16)
++			hfp = 16;
++
+ 		/*
+-		 * And I'm not entirely sure what vblk is about. The driver in
+-		 * Allwinner BSP is using a rather convoluted calculation
+-		 * there only for 4 lanes. However, using 0 (the !4 lanes
+-		 * case) even with a 4 lanes screen seems to work...
++		 * vblk is the 4-lane frame padding; the BSP computes it
++		 * only for 4-lane links and it is required on R40.
+ 		 */
+-		vblk = 0;
++		if (device->lanes == 4) {
++			u32 tmp = (mode->htotal * Bpp) * mode->vtotal -
++				  (4 + hblk + 2);
++			vblk = device->lanes - (tmp % device->lanes);
++		} else {
++			vblk = 0;
++		}
+ 	}
+ 
+ 	/* How many bytes do we need to send all payloads? */
+@@ -627,8 +632,10 @@
+ 	regmap_write(dsi->regs, SUN6I_DSI_BASIC_SIZE0_REG,
+ 		     SUN6I_DSI_BASIC_SIZE0_VSA(mode->vsync_end -
+ 					       mode->vsync_start) |
+-		     SUN6I_DSI_BASIC_SIZE0_VBP(mode->vtotal -
+-					       mode->vsync_end));
++		     SUN6I_DSI_BASIC_SIZE0_VBP((mode->vtotal -
++					       mode->vsync_end) -
++					      (mode->vsync_end -
++					       mode->vsync_start)));
+ 
+ 	regmap_write(dsi->regs, SUN6I_DSI_BASIC_SIZE1_REG,
+ 		     SUN6I_DSI_BASIC_SIZE1_VACT(mode->vdisplay) |
+@@ -713,6 +720,30 @@
+ 	return 0;
+ }
+ 
++static irqreturn_t sun6i_dsi_irq(int irq, void *private)
++{
++	struct sun6i_dsi *dsi = private;
++	struct drm_crtc *crtc = dsi->encoder.crtc;
++	struct sun4i_crtc *scrtc;
++	u32 status;
++
++	regmap_read(dsi->regs, SUN6I_DSI_GINT0_REG, &status);
++	if (!(status & SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG))
++		return IRQ_NONE;
++
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG,
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG |
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
++
++	if (crtc) {
++		scrtc = container_of(crtc, struct sun4i_crtc, crtc);
++		drm_crtc_handle_vblank(crtc);
++		sun4i_tcon_finish_page_flip(crtc->dev, scrtc);
++	}
++
++	return IRQ_HANDLED;
++}
++
+ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ {
+ 	struct drm_display_mode *mode = &encoder->crtc->state->adjusted_mode;
+@@ -724,6 +755,8 @@
  	int err;
  
  	DRM_DEBUG_DRIVER("Enabling DSI output\n");
@@ -32,7 +317,34 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i
  
  	err = regulator_enable(dsi->regulator);
  	if (err)
-@@ -769,9 +771,13 @@
+@@ -731,12 +764,14 @@
+ 
+ 	reset_control_deassert(dsi->reset);
+ 	clk_prepare_enable(dsi->mod_clk);
++	dev_info(dsi->dev, "DBG DSI mod_clk=%lu Hz, bus_clk=%lu Hz\n",
++		 dsi->mod_clk ? clk_get_rate(dsi->mod_clk) : 0,
++		 clk_get_rate(dsi->bus_clk));
+ 
+ 	/*
+-	 * Enable the DSI block.
++	 * Enable the DSI block AFTER the basic config, as the BSP does
++	 * (dsi_en is set at the end of dsi_basic_cfg).
+ 	 */
+-	regmap_write(dsi->regs, SUN6I_DSI_CTL_REG, SUN6I_DSI_CTL_EN);
+-
+ 	regmap_write(dsi->regs, SUN6I_DSI_BASIC_CTL0_REG,
+ 		     SUN6I_DSI_BASIC_CTL0_ECC_EN | SUN6I_DSI_BASIC_CTL0_CRC_EN);
+ 
+@@ -759,6 +794,8 @@
+ 	sun6i_dsi_setup_format(dsi, mode);
+ 	sun6i_dsi_setup_timings(dsi, mode);
+ 
++	regmap_write(dsi->regs, SUN6I_DSI_CTL_REG, SUN6I_DSI_CTL_EN);
++
+ 	phy_init(dsi->dphy);
+ 
+ 	phy_mipi_dphy_get_default_config(mode->clock * 1000,
+@@ -769,9 +806,13 @@
  	phy_configure(dsi->dphy, &opts);
  	phy_power_on(dsi->dphy);
  
@@ -46,12 +358,170 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i
  	/*
  	 * FIXME: This should be moved after the switch to HS mode.
  	 *
-@@ -792,6 +798,8 @@
+@@ -791,7 +832,67 @@
+ 
  	udelay(1000);
  
++	dev_info(dsi->dev, "DBG DSI mod_clk at HSD=%lu Hz (bus=%lu)\n",
++		 clk_get_rate(dsi->mod_clk), clk_get_rate(dsi->bus_clk));
++
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG,
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
++
  	sun6i_dsi_start(dsi, DSI_START_HSD);
 +
++	/* Re-assert the video frame start (one-shot) to kick the video engine. */
++	regmap_update_bits(dsi->regs, SUN6I_DSI_BASIC_CTL1_REG,
++			   SUN6I_DSI_BASIC_CTL1_VIDEO_FILL, 0);
++	udelay(10);
++	regmap_update_bits(dsi->regs, SUN6I_DSI_BASIC_CTL1_REG,
++			   SUN6I_DSI_BASIC_CTL1_VIDEO_FILL,
++			   SUN6I_DSI_BASIC_CTL1_VIDEO_FILL);
++
 +	dev_info(dsi->dev, "DBG DSI encoder enable done\n");
++	{
++		u32 r[64];
++		int i;
++		for (i = 0; i < 64; i++)
++			regmap_read(dsi->regs, i * 4, &r[i]);
++		dev_info(dsi->dev, "DBG DSI full: gctl=%08x gint0=%08x bctl=%08x bctl0=%08x bctl1=%08x size0=%08x size1=%08x\n",
++			 r[0], r[1], r[3], r[4], r[5], r[6], r[7]);
++		{
++			void __iomem *tt = ioremap(0x01c70000, 0x40);
++			if (tt) {
++				dev_info(dsi->dev, "DBG TCON-TOP: gate_src=%08x port_sel=%08x\n",
++					 readl(tt + 0x20), readl(tt + 0x1c));
++				iounmap(tt);
++			}
++		}
++		dev_info(dsi->dev, "DBG DSI inst: %08x %08x %08x %08x %08x %08x %08x %08x\n",
++			 r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15]);
++		dev_info(dsi->dev, "DBG DSI loop/jump: loop_sel=%08x loop_num=%08x jump_sel=%08x jump_cfg0=%08x jump_cfg1=%08x loop_num2=%08x\n",
++			 r[16], r[17], r[18], r[19], r[20], r[21]);
++		dev_info(dsi->dev, "DBG DSI trans/drq/pixel: trans_start=%08x trans_zero=%08x tcon_drq=%08x pixel_ctl0=%08x pixel_ctl1=%08x pixel_ph=%08x pixel_pd=%08x\n",
++			 r[24], r[30], r[31], r[32], r[33], r[36], r[37]);
++		dev_info(dsi->dev, "DBG DSI sync/blk: hss=%08x hse=%08x vss=%08x vse=%08x hsa0=%08x hbp0=%08x hfp0=%08x hblk0=%08x vblk0=%08x\n",
++			 r[44], r[45], r[46], r[47], r[48], r[50], r[52], r[56], r[58]);
++		{
++			u32 line0, lp2hs, dbg_inst, dbg_fifo;
++			regmap_read(dsi->regs, 0x2e0, &line0);
++			regmap_read(dsi->regs, 0x2e4, &lp2hs);
++			regmap_read(dsi->regs, 0x2f0, &dbg_inst);
++			regmap_read(dsi->regs, 0x2f4, &dbg_fifo);
++			dev_info(dsi->dev, "DBG DSI dbg: line=%08x lp2hs=%08x inst=%08x fifo=%08x\n",
++				 line0, lp2hs, dbg_inst, dbg_fifo);
++		}
++	}
++	msleep(20);
++	{
++		u32 line0, lp2hs, dbg_inst, dbg_fifo, gint0;
++		regmap_read(dsi->regs, 0x2e0, &line0);
++		regmap_read(dsi->regs, 0x2e4, &lp2hs);
++		regmap_read(dsi->regs, 0x2f0, &dbg_inst);
++		regmap_read(dsi->regs, 0x2f4, &dbg_fifo);
++		regmap_read(dsi->regs, 0x04, &gint0);
++		dev_info(dsi->dev, "DBG DSI dbg+20ms: line=%08x lp2hs=%08x inst=%08x fifo=%08x gint0=%08x\n",
++			 line0, lp2hs, dbg_inst, dbg_fifo, gint0);
++	}
  }
  
  static void sun6i_dsi_encoder_disable(struct drm_encoder *encoder)
+@@ -800,6 +901,8 @@
+ 
+ 	DRM_DEBUG_DRIVER("Disabling DSI output\n");
+ 
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG, 0);
++
+ 	if (dsi->panel) {
+ 		drm_panel_disable(dsi->panel);
+ 		drm_panel_unprepare(dsi->panel);
+@@ -1175,6 +1278,17 @@
+ 		goto err_unprotect_clk;
+ 	}
+ 
++	ret = platform_get_irq(pdev, 0);
++	if (ret < 0)
++		goto err_unprotect_clk;
++
++	ret = devm_request_irq(dev, ret, sun6i_dsi_irq, IRQF_SHARED,
++			       dev_name(dev), dsi);
++	if (ret) {
++		dev_err(dev, "Couldn't request the DSI interrupt\n");
++		goto err_unprotect_clk;
++	}
++
+ 	ret = mipi_dsi_host_register(&dsi->host);
+ 	if (ret) {
+ 		dev_err(dev, "Couldn't register MIPI-DSI host\n");
+diff -ruN a/drivers/gpu/drm/sun4i/sun8i_mixer.c b/drivers/gpu/drm/sun4i/sun8i_mixer.c
+--- a/drivers/gpu/drm/sun4i/sun8i_mixer.c	2026-11-17 05:07:30.860757008 +0500
++++ b/drivers/gpu/drm/sun4i/sun8i_mixer.c	2026-11-17 05:07:30.862736693 +0500
+@@ -319,6 +319,40 @@
+ 
+ 	regmap_write(engine->regs, SUN8I_MIXER_GLOBAL_DBUFF,
+ 		     SUN8I_MIXER_GLOBAL_DBUFF_ENABLE);
++
++	{
++		u32 gctl, gstat, dbuf, route_r, pipe_r, size_r;
++		regmap_read(engine->regs, SUN8I_MIXER_GLOBAL_CTL, &gctl);
++		regmap_read(engine->regs, SUN8I_MIXER_GLOBAL_STATUS, &gstat);
++		regmap_read(engine->regs, SUN8I_MIXER_GLOBAL_DBUFF, &dbuf);
++		regmap_read(engine->regs, SUN8I_MIXER_GLOBAL_SIZE, &size_r);
++		regmap_read(engine->regs, SUN8I_MIXER_BLEND_ROUTE(bld_base), &route_r);
++		regmap_read(engine->regs, SUN8I_MIXER_BLEND_PIPE_CTL(bld_base), &pipe_r);
++		pr_info("DBG mixer commit: GCTL=0x%x GSTAT=0x%x DBUFF=0x%x SIZE=0x%x ROUTE=0x%x PIPE=0x%x route_in=0x%x pipe_en_in=0x%x\n",
++			 gctl, gstat, dbuf, size_r, route_r, pipe_r, route, pipe_en);
++		pr_info("DBG mixer clk: mod=%lu Hz bus=%lu Hz\n",
++			 clk_get_rate(mixer->mod_clk), clk_get_rate(mixer->bus_clk));
++		{
++			void __iomem *de2 = ioremap(0x01000000, 0x20);
++			if (de2) {
++				pr_info("DBG DE2 clk: mod_gate=%08x ahb_gate=%08x reset=%08x div=%08x\n",
++					readl(de2 + 0x00), readl(de2 + 0x04),
++					readl(de2 + 0x08), readl(de2 + 0x0c));
++				iounmap(de2);
++			}
++		}
++		{
++			u32 base = sun8i_channel_base(mixer, 1); /* UI layer 0 = channel 1 */
++			u32 a, s, c, p, t;
++			regmap_read(engine->regs, base + 0x00, &a);
++			regmap_read(engine->regs, base + 0x04, &s);
++			regmap_read(engine->regs, base + 0x08, &c);
++			regmap_read(engine->regs, base + 0x0c, &p);
++			regmap_read(engine->regs, base + 0x10, &t);
++			pr_info("DBG mixer ui0(ch1): attr=%08x size=%08x coord=%08x pitch=%08x laddr=%08x\n",
++				 a, s, c, p, t);
++		}
++	}
+ }
+ 
+ static struct drm_plane **sun8i_layers_init(struct drm_device *drm,
+@@ -564,9 +598,11 @@
+ 		regmap_write(mixer->engine.regs, SUN8I_MIXER_DCSC_EN, 0);
+ 	}
+ 
+-	/* Enable the mixer */
++	/* Enable the mixer: route the real-time output to the display port
++	 * (rtwb_port = 1, "fetch data before dep") as the BSP does.
++	 */
+ 	regmap_write(mixer->engine.regs, SUN8I_MIXER_GLOBAL_CTL,
+-		     SUN8I_MIXER_GLOBAL_CTL_RT_EN);
++		     SUN8I_MIXER_GLOBAL_CTL_RT_EN | (1 << 12));
+ 
+ 	/* Set background color to black */
+ 	regmap_write(mixer->engine.regs, SUN8I_MIXER_BLEND_BKCOLOR(base),
+diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
+--- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-11-17 05:07:30.860782262 +0500
++++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-11-17 05:07:30.862765794 +0500
+@@ -87,6 +87,10 @@
+ 	}
+ 	writel(reg, tcon_top->regs + TCON_TOP_PORT_SEL_REG);
+ 
++	dev_info(dev, "DBG tcon-top de_config mixer=%d tcon=%d PORT_SEL=0x%x GATE_SRC=0x%x\n",
++		 mixer, tcon, reg,
++		 readl(tcon_top->regs + TCON_TOP_GATE_SRC_REG));
++
+ 	spin_unlock_irqrestore(&tcon_top->reg_lock, flags);
+ 
+ 	return 0;

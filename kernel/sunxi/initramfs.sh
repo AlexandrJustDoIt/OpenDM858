@@ -1,22 +1,39 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# initramfs.sh: build a minimal initramfs for the DM858 test boot: opendm as /init.
+# initramfs.sh: build a minimal initramfs for the DM858 test boot.
 #
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz
 #
-# The kernel boots with rdinit=/init and CONFIG_DEVTMPFS_MOUNT=y, so /dev/fb0 exists; opendm, run as PID 1,
-# defaults to --live --fb /dev/fb0 and draws the meter on the panel. No shell, no /proc: the image is just the meter.
+# Contents: a tiny static /init loader that insmods the disp2 fbdev modules
+# (disp.ko + cfb helpers) and then execs opendm --fb /dev/fb0. No shell, no
+# /proc: the loader uses finit_module directly.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm"
+loader="$here/loader"
+moddir="$here/out/base/modules"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
+if [ ! -x "$loader" ] || [ "$here/loader.c" -nt "$loader" ]; then
+	command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || {
+		echo "need arm-linux-gnueabihf-gcc (sudo kernel/sunxi/setup-host.sh)" >&2; exit 1; }
+	arm-linux-gnueabihf-gcc -static -O2 -o "$loader" "$here/loader.c"
+fi
 
-python3 - "$meter" "$here/initramfs.cpio.gz" <<'PY'
-import gzip, sys
-meter = open(sys.argv[1], 'rb').read()
-out = sys.argv[2]
+python3 - "$meter" "$loader" "$moddir" "$here/initramfs.cpio.gz" <<'PY'
+import gzip, sys, os
+meter = sys.argv[1]
+loader = sys.argv[2]
+moddir = sys.argv[3]
+out = sys.argv[4]
+
+files = [("init", open(loader, 'rb').read(), 0o100755),
+         ("opendm", open(meter, 'rb').read(), 0o100755)]
+for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko"):
+    p = os.path.join(moddir, m)
+    if os.path.exists(p):
+        files.append((m, open(p, 'rb').read(), 0o100644))
 
 def cpio_newc(files):
     buf = bytearray(); ino = 1
@@ -28,6 +45,6 @@ def cpio_newc(files):
         ino += 1
     return bytes(buf)
 
-open(out, 'wb').write(gzip.compress(cpio_newc([("init", meter, 0o100755)]), 9))
-print(out, len(meter), "bytes of init")
+open(out, 'wb').write(gzip.compress(cpio_newc(files), 9))
+print(out, "with", len(files), "files:", ", ".join(f[0] for f in files))
 PY

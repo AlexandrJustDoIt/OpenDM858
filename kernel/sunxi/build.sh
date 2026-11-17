@@ -60,6 +60,16 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	for d in /k/dts/*.dts; do
 		printf "dtb-\$(CONFIG_ARCH_SUNXI) += %s.dtb\n" "$(basename "$d" .dts)" >> "$K/arch/arm/boot/dts/allwinner/Makefile"
 	done
+	# disp2 (Allwinner BSP fbdev driver ported for the R40 DSI panel)
+	rm -rf "$K/drivers/video/fbdev/sunxi"
+	mkdir -p "$K/drivers/video/fbdev/sunxi"
+	cp -r /k/disp2-src/disp "$K/drivers/video/fbdev/sunxi/disp"
+	cp /k/disp2-src/sunxi/Kconfig /k/disp2-src/sunxi/Makefile "$K/drivers/video/fbdev/sunxi/"
+	cp /k/disp2-src/sunxi_display2.h /k/disp2-src/sunxi_metadata.h "$K/include/video/"
+	grep -q "fbdev/sunxi/Kconfig" "$K/drivers/video/fbdev/Kconfig" || \
+		echo "source \"drivers/video/fbdev/sunxi/Kconfig\"" >> "$K/drivers/video/fbdev/Kconfig"
+	grep -q "CONFIG_DISP2_SUNXI" "$K/drivers/video/fbdev/Makefile" || \
+		echo "obj-\$(CONFIG_DISP2_SUNXI) += sunxi/" >> "$K/drivers/video/fbdev/Makefile"
 	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
 	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
 	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=oos KBUILD_BUILD_HOST=oos
@@ -80,6 +90,9 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	cp "$O/.config" /out/config
 	printf "%s\n" "$R" > /out/kernel.release
 	tar -C "$W/modroot" -czf /out/modules.tar.gz .
+	# initramfs.sh expects the built modules in this flat directory
+	rm -rf /out/modules && mkdir -p /out/modules
+	find "$O" -name "*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
 	(cd /out && sha256sum Image *.dtb > SHA256SUMS)
 	chown -R "$OUT_OWNER" /out
 	ls -la /out

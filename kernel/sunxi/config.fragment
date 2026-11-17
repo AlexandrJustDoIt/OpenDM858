@@ -34,5 +34,14 @@ CONFIG_PWM_SUN8I_R40=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_BACKLIGHT_PWM=y
 
+# Legacy framebuffer core + /dev/fb* device, needed by the disp2 (BSP) driver.
+# (sunxi_defconfig uses DRM; disp2 is a classic fbdev driver.)
+CONFIG_FB=y
+CONFIG_FB_DEVICE=y
+
+# disp2 (BSP) framebuffer driver, ported for the R40 DSI panel (patches + disp2-src/).
+# Built as a module and loaded from the initramfs.
+CONFIG_DISP2_SUNXI=m
+
 # The R40 boot via FEL crashes in the decompressor (jump to 0x01c00000) with the HYP stub enabled.
 # CONFIG_ARM_VIRT_EXT is not set

@@ -1,0 +1,11 @@
+# Video configuration for Allwinner disp2 (R40/sun8iw11), ported from the BSP.
+config DISP2_SUNXI
+	tristate "DISP2 framebuffer driver (sunxi, R40)"
+	depends on FB && ARCH_SUNXI
+	select FB_CFB_FILLRECT
+	select FB_CFB_COPYAREA
+	select FB_CFB_IMAGEBLIT
+	help
+	  Allwinner Display Engine 2.0 framebuffer driver (BSP disp2), ported
+	  to mainline for the R40 (sun8iw11). Provides /dev/fb0 for the
+	  MIPI DSI panel. Say M to build as a module.

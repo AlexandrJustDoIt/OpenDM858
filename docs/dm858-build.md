@@ -6,8 +6,22 @@ boot needs the DM858 on USB.
 
 ## 1. Prerequisites
 
-- Rust (stable) and the 32-bit ARM target: `rustup target add armv7-unknown-linux-musleabihf`
-- Docker (the kernel and U-Boot builds use `oos-kbuild:sunxi-armhf` / `oos-uboot:r40-armhf`, built on first use)
+Everything is installed by one idempotent script:
+
+```sh
+sudo kernel/sunxi/setup-host.sh
+```
+
+It installs the host toolchain, ARM cross compiler, `dtc`/`mkimage`, `adb`,
+Docker, `libusb`/`libfdt`, builds `sunxi-fel` into `kernel/sunxi/.fel-tool/`,
+adds the user to `dialout`/`docker` and installs Rust with the
+`armv7-unknown-linux-musleabihf` target. Re-login once afterwards.
+
+- The kernel and U-Boot builds use `oos-kbuild:sunxi-armhf` /
+  `oos-uboot:r40-armhf`, built on first use.
+- Kernel and U-Boot source tarballs are kept in `kernel/sunxi/src/` and
+  `kernel/sunxi/uboot/src/` (gitignored), so a normal build does not download
+  anything.
 
 ## 2. The meter app (`opendm`)
 
@@ -27,9 +41,16 @@ display. As init it defaults to `--live --fb /dev/fb0`.
 kernel/sunxi/build.sh        # Linux 6.12.115 for the R40: Image (zImage) + sun8i-r40-rigol-dm858.dtb
 ```
 
-The build extracts the kernel.org source, applies `kernel/sunxi/patches/*.patch` (the R40 TCON-LCD/DSI compatibles and
-the JD9365 panel driver), copies the board DTS, and adds `config.fragment` on top of `sunxi_defconfig`. Results are in
-`kernel/sunxi/out/base/`.
+The build extracts the kernel.org source, applies `kernel/sunxi/patches/*.patch` (the R40 TCON-LCD/DSI compatibles,
+the JD9365 panel driver, the R40 PWM driver, the DCLK quirk and the diagnostic register dumper), copies the board DTS,
+copies the ported Allwinner `disp2` fbdev driver from `kernel/sunxi/disp2-src/`, and adds `config.fragment` on top of
+`sunxi_defconfig`. Results are in `kernel/sunxi/out/base/`, including a flat `modules/` directory for the initramfs.
+
+For the fast edit/test loop after a first full build:
+
+```sh
+kernel/sunxi/build-fast.sh   # re-applies patches and rebuilds incrementally in the volume
+```
 
 ## 4. U-Boot
 
@@ -45,6 +66,11 @@ stock device tree) and a fixed `bootcmd` for the FEL flow (`bootz 0x42000000 0x4
 ```sh
 kernel/sunxi/initramfs.sh    # opendm as /init -> kernel/sunxi/initramfs.cpio.gz
 ```
+
+The script builds `loader.c` statically if needed, then packs `/init`, `opendm`
+and the `disp2`/`cfb` modules from `kernel/sunxi/out/base/modules/`. `/init`
+loads the modules with `finit_module`, draws colour bars on `/dev/fb0`, logs to
+`/dev/ttyS0` and then execs `opendm`.
 
 ## 6. Boot over FEL (no write to the eMMC)
 
