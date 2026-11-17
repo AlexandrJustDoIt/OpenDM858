@@ -6,6 +6,7 @@ kernel/sunxi/src/
 kernel/sunxi/out/
 kernel/sunxi/initramfs.cpio.gz
 kernel/sunxi/.fel-tool/
+kernel/sunxi/.sunxi-tools-src/
 kernel/sunxi/__pycache__/
 kernel/sunxi/uboot/src/
 kernel/sunxi/uboot/out/

@@ -243,6 +243,12 @@ DHO's Rockchip loader offsets.
 
 ## Bring-up status (test boot candidate)
 
+> The display investigation has moved on since this list was written. See
+> [docs/dm858-diagnostics.md](dm858-diagnostics.md) for the current register
+> findings, the R40 DCLK quirk and the UART register dumper. In particular,
+> the TCON-TOP reset/clock issue in the old hypothesis is already fixed by
+> `0005-tcon-top-clocks.patch`.
+
 Done, verified on the host:
 
 - Kernel 6.12.115 for R40 (`kernel/sunxi/`), reproducible build in Docker; `CONFIG_ARM_APPENDED_DTB`, initrd, devtmpfs.

@@ -21,10 +21,12 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/out/base"
-uboot="$here/uboot/out/u-boot-sunxi-with-spl.bin"
-zimage="$out/Image"
-dtb="$out/sun8i-r40-rigol-dm858.dtb"
-initramfs="$here/initramfs.cpio.gz"
+# Paths can be overridden for a diagnostic build without touching the working artifacts:
+#   ZIMAGE=/path/zImage DTB=/path/board.dtb INITRAMFS=/path/debug.cpio.gz kernel/sunxi/fel-boot.sh
+uboot="${UBOOT:-$here/uboot/out/u-boot-sunxi-with-spl.bin}"
+zimage="${ZIMAGE:-$out/Image}"
+dtb="${DTB:-$out/sun8i-r40-rigol-dm858.dtb}"
+initramfs="${INITRAMFS:-$here/initramfs.cpio.gz}"
 
 # Addresses (standard sunxi): U-Boot at 0x4a000000, kernel 0x42000000, DTB 0x43000000, initrd 0x44000000.
 UBOOT_ADDR=0x4a000000

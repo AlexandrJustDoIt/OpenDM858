@@ -1,0 +1,183 @@
+From: OpenDM <opendm@example.invalid>
+Subject: [PATCH] DM858: dump display registers to the UART console
+
+The display bring-up currently has two independent stacks: mainline
+DRM/sun4i and the ported Allwinner disp2 loaded from /init.  Register
+values taken from one stack say nothing about the other, and the external
+initramfs cannot be relied on for output (see docs/dm858-diagnostics.md).
+
+Add a tiny built-in driver that ioremaps the R40 display blocks and prints
+all interesting registers at boot and at 2/5/10/20 s.  Output goes to the
+UART console through pr_info(), so it works with either stack and without
+a working initramfs.  Grep the serial log for "DM858REG".
+
+---
+diff -ruN a/drivers/misc/Makefile b/drivers/misc/Makefile
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -3,6 +3,9 @@
+ # Makefile for misc devices that really don't fit anywhere else.
+ #
+ 
++# DM858 display bring-up: raw register dumper, prints to the UART console.
++obj-y				+= rigol-dm858-regdump.o
++
+ obj-$(CONFIG_IBM_ASM)		+= ibmasm/
+ obj-$(CONFIG_IBMVMC)		+= ibmvmc.o
+ obj-$(CONFIG_AD525X_DPOT)	+= ad525x_dpot.o
+diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdump.c
+--- a/drivers/misc/rigol-dm858-regdump.c
++++ b/drivers/misc/rigol-dm858-regdump.c
+@@ -0,0 +1,152 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * DM858 display bring-up: raw display register dumper.
++ *
++ * This is deliberately independent of both display stacks (mainline
++ * DRM/sun4i and the ported Allwinner disp2) and of the initramfs.  The first
++ * dump runs at late_initcall, the later ones come from a delayed workqueue,
++ * i.e. after /init has loaded disp.ko and drawn the colour bars.
++ *
++ * Grep the serial log for "DM858REG".
++ */
++
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/workqueue.h>
++
++#define DM858_TCON_TOP_PHYS	0x01c70000
++#define DM858_TCON_LCD_PHYS	0x01c71000
++#define DM858_DSI_PHYS		0x01ca0000
++#define DM858_DPHY_PHYS		0x01ca1000
++
++struct dm858_reg {
++	const char	*name;
++	unsigned int	 offset;
++};
++
++struct dm858_block {
++	const char		*name;
++	unsigned long		 phys;
++	void __iomem		*base;
++	const struct dm858_reg	*regs;
++	unsigned int		 count;
++};
++
++/* TCON TOP: 0x1c = PORT_SEL, 0x20 = GATE_SRC (bit 16 = TCON->DSI gate). */
++static const struct dm858_reg dm858_tcon_top_regs[] = {
++	{ "PORT_SEL",	0x01c },
++	{ "GATE_SRC",	0x020 },
++};
++
++/* TCON-LCD0: DCLK, CPU interface and the three TRI words feeding the DSI. */
++static const struct dm858_reg dm858_tcon_lcd_regs[] = {
++	{ "GINT0",	0x004 },
++	{ "GINT1",	0x008 },
++	{ "CTL",	0x040 },
++	{ "DCLK",	0x044 },
++	{ "BASIC0",	0x048 },
++	{ "BASIC1",	0x04c },
++	{ "BASIC2",	0x050 },
++	{ "BASIC3",	0x054 },
++	{ "CPU_IF",	0x060 },
++	{ "TRI0",	0x160 },
++	{ "TRI1",	0x164 },
++	{ "TRI2",	0x168 },
++};
++
++/* MIPI DSI: main configuration, DRQ/burst and the BSP debug words. */
++static const struct dm858_reg dm858_dsi_regs[] = {
++	{ "CTL",	0x000 },
++	{ "BASIC_CTL",	0x00c },
++	{ "BASIC_CTL0",	0x010 },
++	{ "BASIC_CTL1",	0x014 },
++	{ "BASIC_SIZE0",0x018 },
++	{ "BASIC_SIZE1",0x01c },
++	{ "TCON_DRQ",	0x07c },
++	{ "BURST_LINE",	0x0f0 },
++	{ "BURST_DRQ",	0x0f4 },
++	{ "DEBUG_INST",	0x2f0 },
++	{ "DEBUG_FIFO",	0x2f4 },
++};
++
++/* MIPI DPHY: power, lane state and analogue settings. */
++static const struct dm858_reg dm858_dphy_regs[] = {
++	{ "GCTL",	0x000 },
++	{ "TX_CTL",	0x004 },
++	{ "TX_TIME0",	0x010 },
++	{ "ANA0",	0x04c },
++	{ "ANA4",	0x05c },
++	{ "DBG5",	0x0f4 },
++};
++
++#define DM858_BLOCK(_name, _phys, _regs)				\
++	{ .name = (_name), .phys = (_phys), .regs = (_regs),	\
++	  .count = ARRAY_SIZE(_regs) }
++
++static struct dm858_block dm858_blocks[] = {
++	DM858_BLOCK("TCON_TOP", DM858_TCON_TOP_PHYS, dm858_tcon_top_regs),
++	DM858_BLOCK("TCON_LCD", DM858_TCON_LCD_PHYS, dm858_tcon_lcd_regs),
++	DM858_BLOCK("DSI",      DM858_DSI_PHYS,      dm858_dsi_regs),
++	DM858_BLOCK("DPHY",     DM858_DPHY_PHYS,     dm858_dphy_regs),
++};
++
++static const char *const dm858_tags[] = {
++	"boot", "t+2s", "t+5s", "t+10s", "t+20s",
++};
++static unsigned int dm858_next = 1;
++
++static void dm858_dump(const char *tag)
++{
++	unsigned int i, j;
++
++	for (i = 0; i < ARRAY_SIZE(dm858_blocks); i++) {
++		if (!dm858_blocks[i].base)
++			continue;
++		for (j = 0; j < dm858_blocks[i].count; j++)
++			pr_info("DM858REG %-5s %-9s %-11s 0x%08x\n", tag,
++				dm858_blocks[i].name,
++				dm858_blocks[i].regs[j].name,
++				readl(dm858_blocks[i].base +
++				      dm858_blocks[i].regs[j].offset));
++	}
++}
++
++static void dm858_dump_work(struct work_struct *work);
++
++static DECLARE_DELAYED_WORK(dm858_work, dm858_dump_work);
++
++static void dm858_dump_work(struct work_struct *work)
++{
++	static const unsigned int gaps[] = { 0, 3000, 5000, 10000, 0 };
++
++	(void)work;
++	dm858_dump(dm858_tags[dm858_next]);
++	if (dm858_next < ARRAY_SIZE(dm858_tags) - 1)
++		schedule_delayed_work(&dm858_work,
++				      msecs_to_jiffies(gaps[dm858_next++]));
++}
++
++static void __iomem *dm858_map(unsigned long phys, const char *name)
++{
++	void __iomem *base = ioremap(phys, 0x1000);
++
++	if (!base)
++		pr_err("DM858REG cannot map %s at 0x%08lx\n", name, phys);
++	return base;
++}
++
++static int __init dm858_regdump_init(void)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(dm858_blocks); i++)
++		dm858_blocks[i].base =
++			dm858_map(dm858_blocks[i].phys, dm858_blocks[i].name);
++
++	dm858_dump(dm858_tags[0]);
++	schedule_delayed_work(&dm858_work, msecs_to_jiffies(2000));
++	return 0;
++}
++late_initcall(dm858_regdump_init);

@@ -1,0 +1,89 @@
+From: OpenDM <opendm@example.invalid>
+Subject: [PATCH] drm/sun4i: r40: enable all TCON0 DCLK gates for DSI
+
+The Allwinner R40 BSP programs tcon0_dclk_en as 0xf, i.e. all four
+DCLK gate bits [31:28] of TCON0_DCLK_REG (0x01c71044).  The mainline
+sun4i DCLK clock implementation only toggles BIT(31), which is correct
+for most sun4i SoCs but leaves the R40 DSI pixel-clock path disabled.
+The result on DM858 is a live DRM pipeline with a configured DSI host
+(INST=3, BURST_* values correct) but DSI_FIFO=0 and no pixels reaching
+the panel.
+
+Add an optional dclk_gate_mask quirk, use it in the DCLK clk_ops and set
+it to GENMASK(31, 28) for the R40 LCD TCON.  Other SoCs keep the old
+BIT(31) behaviour when the quirk is unset.
+
+---
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+@@ -1527,6 +1527,7 @@
+ 
+ static const struct sun4i_tcon_quirks sun8i_r40_lcd_quirks = {
+ 	.has_channel_0		= true,
++	.dclk_gate_mask		= GENMASK(31, 28),
+ 	.dclk_min_div		= 1,
+ 	.set_mux		= sun8i_r40_tcon_tv_set_mux,
+ };
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c b/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
+@@ -23,21 +23,35 @@
+ 	return container_of(hw, struct sun4i_dclk, hw);
+ }
+ 
++/*
++ * Allwinner BSP enables all four DCLK outputs with tcon0_dclk_en = 0xf on
++ * the R40, while the generic sun4i driver only touches BIT(31).  The R40
++ * DSI block is fed from one of the additional gates, so driving only BIT(31)
++ * leaves the DSI FIFO starved (DSI_FIFO=0).
++ */
++static u32 sun4i_dclk_gate_mask(struct sun4i_dclk *dclk)
++{
++	if (dclk->tcon->quirks->dclk_gate_mask)
++		return dclk->tcon->quirks->dclk_gate_mask;
++
++	return BIT(SUN4I_TCON0_DCLK_GATE_BIT);
++}
++
+ static void sun4i_dclk_disable(struct clk_hw *hw)
+ {
+ 	struct sun4i_dclk *dclk = hw_to_dclk(hw);
+ 
+ 	regmap_update_bits(dclk->regmap, SUN4I_TCON0_DCLK_REG,
+-			   BIT(SUN4I_TCON0_DCLK_GATE_BIT), 0);
++			   sun4i_dclk_gate_mask(dclk), 0);
+ }
+ 
+ static int sun4i_dclk_enable(struct clk_hw *hw)
+ {
+ 	struct sun4i_dclk *dclk = hw_to_dclk(hw);
++	u32 mask = sun4i_dclk_gate_mask(dclk);
+ 
+ 	return regmap_update_bits(dclk->regmap, SUN4I_TCON0_DCLK_REG,
+-				  BIT(SUN4I_TCON0_DCLK_GATE_BIT),
+-				  BIT(SUN4I_TCON0_DCLK_GATE_BIT));
++				  mask, mask);
+ }
+ 
+ static int sun4i_dclk_is_enabled(struct clk_hw *hw)
+@@ -47,7 +61,7 @@
+ 
+ 	regmap_read(dclk->regmap, SUN4I_TCON0_DCLK_REG, &val);
+ 
+-	return val & BIT(SUN4I_TCON0_DCLK_GATE_BIT);
++	return val & sun4i_dclk_gate_mask(dclk);
+ }
+ 
+ static unsigned long sun4i_dclk_recalc_rate(struct clk_hw *hw,
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+@@ -244,6 +244,7 @@
+ 	bool	supports_lvds;   /* Does the TCON support an LVDS output? */
+ 	bool	polarity_in_ch0; /* some tcon1 channels have polarity bits in tcon0 pol register */
+ 	u8	dclk_min_div;	/* minimum divider for TCON0 DCLK */
++	u32	dclk_gate_mask;	/* DCLK gate bits in TCON0_DCLK_REG (0 = BIT(31)) */
+ 
+ 	/* callback to handle tcon muxing options */
+ 	int	(*set_mux)(struct sun4i_tcon *, const struct drm_encoder *);

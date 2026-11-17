@@ -31,6 +31,7 @@ Everything builds on a PC with Docker (the ARM cross toolchains and the kernel/U
 Rust with the `armv7-unknown-linux-musleabihf` target.
 
 ```sh
+sudo kernel/sunxi/setup-host.sh          # install toolchain, adb, docker, sunxi-fel (once)
 rustup target add armv7-unknown-linux-musleabihf
 
 cargo test                                           # the Rust crates (73 tests)
@@ -41,7 +42,8 @@ kernel/sunxi/initramfs.sh                            # opendm as /init
 kernel/sunxi/fel-boot.sh                             # boot over FEL, nothing written to the eMMC
 ```
 
-Full details: [docs/dm858-build.md](docs/dm858-build.md).
+Full details: [docs/dm858-build.md](docs/dm858-build.md). Display bring-up and register
+diagnostics: [docs/dm858-diagnostics.md](docs/dm858-diagnostics.md).
 
 ## Status
 
