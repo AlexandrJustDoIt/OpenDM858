@@ -13,6 +13,7 @@
 #include "dev_disp.h"
 #include "dbg_uart.h"
 #include <linux/pm_runtime.h>
+#include <linux/reset.h>
 #if defined(CONFIG_DEVFREQ_DRAM_FREQ_WITH_SOFT_NOTIFY)
 #include <linux/sunxi_dramfreq.h>
 #endif
@@ -2043,6 +2044,46 @@ static int disp_probe(struct platform_device *pdev)
 		ret = clk_prepare_enable(g_bus_mipi_dsi);
 		dev_info(&pdev->dev, "bus-mipi-dsi enable ret=%d\n", ret);
 	}
+
+	/*
+	 * Bring-up: nothing deasserts the display resets.  Mainline's
+	 * sun4i_tcon, sun6i_mipi_dsi and sun8i_mixer deassert them from their
+	 * probe, but they are disabled in the board DTS, and the BSP disp2
+	 * driver only drives the DE2 CCU (de_clock.c) and never touches the
+	 * main CCU reset registers.  TCON-LCD0, TCON-TOP and MIPI-DSI would
+	 * therefore stay held in reset, and every register in those blocks
+	 * reads back as 0.  The reset bits mirror the AHB gate bits: setting a
+	 * bit releases the block.
+	 */
+	{
+		static const char * const disp_reset_names[] = {
+			"de", "tcon-top", "tcon-lcd0", "mipi-dsi",
+		};
+		int r;
+
+		for (r = 0; r < ARRAY_SIZE(disp_reset_names); r++) {
+			struct reset_control *rst;
+
+			rst = devm_reset_control_get_optional_exclusive(
+					&pdev->dev, disp_reset_names[r]);
+			if (IS_ERR(rst)) {
+				dev_warn(&pdev->dev, "no %s reset\n",
+					 disp_reset_names[r]);
+				continue;
+			}
+			if (!rst)
+				continue;
+			ret = reset_control_deassert(rst);
+			dev_info(&pdev->dev, "%s reset deassert ret=%d\n",
+				 disp_reset_names[r], ret);
+		}
+	}
+
+	DBGU("[rst post ccu2c0 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x2c0) : 0);
+	DBGU(" ccu2c4 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x2c4) : 0);
+	DBGU("]\n");
 
 #if defined(SUPPORT_EINK)
 	g_disp_drv.mclk[DISP_MOD_EINK] = of_clk_get(pdev->dev.of_node, counter);

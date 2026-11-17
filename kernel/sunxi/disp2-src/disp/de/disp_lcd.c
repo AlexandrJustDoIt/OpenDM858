@@ -1884,6 +1884,13 @@ static s32 disp_lcd_enable(struct disp_device *lcd)
 	DBGU("[lcd_en:clk_en begin]\n");
 	ret = lcd_clk_enable(lcd);
 	DBGU("[lcd_en:clk_en done]\n");
+	DBGU("[lcd_en:ccu110 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x110) : 0);
+	DBGU(" ccu168 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x168) : 0);
+	DBGU(" ccu040 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x040) : 0);
+	DBGU("]\n");
 	if (0 != ret)
 		return DIS_FAIL;
 	ret = cal_real_frame_period(lcd);

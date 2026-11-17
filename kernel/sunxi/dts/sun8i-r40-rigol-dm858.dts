@@ -25,6 +25,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/clock/sun8i-tcon-top.h>
+#include <dt-bindings/reset/sun8i-r40-ccu.h>
 #include "sun8i-r40.dtsi"
 
 / {
@@ -51,13 +52,16 @@
 		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 rdinit=/init rootwait panic=10 drm.debug=0x1f";
 	};
 
-	/* Backlight: PWM0 on PB2, 25 kHz (from the stock lcd_pwm_ch/freq). */
+	/*
+	 * Backlight: PWM0 on PB2, 25 kHz (from the stock lcd_pwm_ch/freq/pol). The stock DT has an EMPTY
+	 * lcd_bl_en, so there is no separate backlight-enable line; the panel/backlight is held on by the
+	 * lcd_gpio_0/1 lines (PA16/PA17, gpio-hogs below) and brightness is PWM0 only.
+	 */
 	backlight: backlight {
 		compatible = "pwm-backlight";
 		pwms = <&pwm 0 40000 0>;
 		brightness-levels = <0 10 20 30 40 50 60 70 80 90 100>;
 		default-brightness-level = <7>;
-		enable-gpios = <&pio 0 16 GPIO_ACTIVE_HIGH>; /* PA16, stock lcd_gpio_0; unverified */
 	};
 };
 
@@ -126,6 +130,19 @@
 
 &tcon_top {
 	status = "disabled";
+};
+
+/*
+ * Stock DM858 runs tcon-lcd0 from pll-mipi (CCU reg 0x110 = 0x84000000, mux 4), leaving pll-video0 at
+ * 297 MHz for the DSI dphy (mipidsi = pll-video0/2 = 148.5 MHz) and the tcon-top/de. The disp2 driver
+ * only sets the *rate* of tcon-lcd0's parent, so with the mainline default parent (pll-video0, mux 0)
+ * it would drive pll-video0 to 408 MHz and corrupt the DSI clock. Reparent tcon-lcd0 to pll-mipi so
+ * pll-video0 stays at 297 MHz, exactly like the stock. (142 = CLK_TCON_LCD0, 21 = CLK_PLL_MIPI; the
+ * latter is only in the driver's private ccu-sun8i-r40.h, hence the raw numbers.)
+ */
+&ccu {
+	assigned-clocks = <&ccu 142>;
+	assigned-clock-parents = <&ccu 21>;
 };
 
 &{/soc} {
@@ -235,6 +252,17 @@
 			"tcon-tv0", "tcon-tv1",
 			"dsi-dphy",
 			"bus-tcon-lcd0", "bus-mipi-dsi";
+		/*
+		 * The mainline TCON/TCON-TOP/DSI/DE drivers normally deassert
+		 * these resets from their probe.  They are disabled here, and
+		 * disp2 only drives the DE2 CCU, so nothing would release the
+		 * TCON/DSI blocks and every register in them reads back as 0.
+		 */
+		resets = <&ccu RST_BUS_DE>,
+			<&ccu RST_BUS_TCON_TOP>,
+			<&ccu RST_BUS_TCON_LCD0>,
+			<&ccu RST_BUS_MIPI_DSI>;
+		reset-names = "de", "tcon-top", "tcon-lcd0", "mipi-dsi";
 		status = "okay";
 
 		disp_init_enable = <1>;
@@ -309,9 +337,30 @@
 		function = "pwm";
 	};
 
-	lcd_switch: lcd-switch {
+	/*
+	 * Panel control lines from the stock DM858 DTB (disp2 lcd_gpio_0/1 + lcd_switch). The stock drives
+	 * all three high and keeps them there (live PA_CFG2/PA_DAT confirms PA16/PA17 are outputs set high).
+	 * With the default_lcd panel driver (which does not toggle them) these simply hold the panel out of
+	 * reset/standby and powered. The mainline pio uses 3-cell GPIOs (bank, pin, flags); the previous
+	 * 2-cell hog was silently ignored.
+	 */
+	lcd_pa16: lcd-pa16-hog { /* stock lcd_gpio_0 */
 		gpio-hog;
-		gpios = <261 0>;
+		gpios = <0 16 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "lcd-pa16";
+	};
+
+	lcd_pa17: lcd-pa17-hog { /* stock lcd_gpio_1 */
+		gpio-hog;
+		gpios = <0 17 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "lcd-pa17";
+	};
+
+	lcd_switch: lcd-switch { /* stock lcd_switch = PI5 */
+		gpio-hog;
+		gpios = <8 5 GPIO_ACTIVE_HIGH>;
 		output-high;
 		line-name = "lcd-switch";
 	};

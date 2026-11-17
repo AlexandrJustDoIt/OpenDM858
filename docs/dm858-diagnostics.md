@@ -173,3 +173,25 @@ what is being debugged, so output there may be invisible.
 - `DSI_FIFO > 0` but the panel is still grey: the problem moved past the TCON —
   check DPHY lane state (`0x01ca1000` block), the JD9365 DCS init sequence and
   the PWM backlight.
+
+## 2026-11-17: живой DTB стока прочитан, гипотезы пересмотрены
+
+Ключевое событие: вытащен живой DTB стокового Android-ядра (метод и все факты — в
+`docs/dm858-stock-disp.md`). Это закрыло гадание по панели/тактам/GPIO.
+
+Итоги:
+- **DCS-init не нужен.** Сток использует `lcd_driver_name = "default_lcd"`, чей
+  `LCD_panel_init` пуст (наш порт идентичен BSP). Гипотеза «нет DCS-init» снята.
+- **Питание/enable панели.** Сток держит в 1 линии `lcd_gpio_0=PA16`, `lcd_gpio_1=PA17`,
+  `lcd_switch=PI5` (живой PA_CFG2/PA_DAT подтверждает). Раньше мы их не драйвили.
+  Добавлены gpio-hogs PA16/PA17/PI5 (output-high); старый hog `lcd_switch` был сломан
+  (2 ячейки вместо 3 в mainline `#gpio-cells=3`) и молча игнорировался.
+- **Родитель тактов.** Сток: tcon-lcd0 ← pll-mipi (mux 4), pll-video0 свободен под
+  DSI/tcon_top на 297 МГц. У нас был mux 0 (pll-video0) → драйвер загонял pll-video0
+  в 408 МГц и портил общий pll-video0. В DTS добавлен `assigned-clock-parents`
+  (tcon-lcd0 ← pll-mipi, id 142 ← 21).
+- **Подсветка.** `lcd_bl_en` в стоке пуст → enable прошит аппаратно, яркость только
+  PWM0/PB2. Убран `enable-gpios` (PA16) из pwm-backlight, чтобы не конфликтовать с hog.
+
+Статус: правки в DTS внесены, DTS компилируется (dtc rc=0). Полный билд + FEL-тест
+следующим шагом.
