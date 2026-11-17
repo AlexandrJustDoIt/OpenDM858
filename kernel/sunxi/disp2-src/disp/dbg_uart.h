@@ -86,9 +86,27 @@ static inline void dbg_uart_putd(int v)
 		dbg_uart_putc(buf[i]);
 }
 
+/*
+ * Off by default.  The markers are written straight to the 8250 THR and block
+ * until the shift register drains, so the hot paths (de_rtmx_update_regs,
+ * disp_mgr_sync, the per-vsync LCD/DSI helpers) emit a few hundred bytes per
+ * frame.  At 115200 that is milliseconds of stalls per frame and a ~1 MB log,
+ * which buries the register dumps and starves the DE.  Build with
+ * -DDBG_UART_ENABLE=1 to get the raw trace back.
+ */
+#ifndef DBG_UART_ENABLE
+#define DBG_UART_ENABLE 0
+#endif
+
+#if DBG_UART_ENABLE
 /* Fixed-string marker: cheap, no formatting, survives console_lock. */
 #define DBGU(s) do { dbg_uart_puts(s); } while (0)
 #define DBGUX(v) dbg_uart_putx((unsigned long)(v))
 #define DBGUD(v) dbg_uart_putd((int)(v))
+#else
+#define DBGU(s) do { } while (0)
+#define DBGUX(v) do { } while (0)
+#define DBGUD(v) do { } while (0)
+#endif
 
 #endif /* _SUNXI_DBG_UART_H */
