@@ -384,7 +384,15 @@
 		compatible = "rigol,jd9365-lt070";
 		reg = <0>;
 		reset-gpios = <&pio 0 17 GPIO_ACTIVE_LOW>; /* PA17 = lcd_gpio_1; unverified */
-		backlight = <&backlight>;
+		/*
+		 * Deliberately NOT "backlight = <&backlight>".  pwm-backlight
+		 * treats a phandle reference as "a panel driver will enable the
+		 * backlight at the right time" and then leaves it off
+		 * (BACKLIGHT_POWER_OFF, brightness 0).  The display is driven by
+		 * the ported disp2 stack, not by this mainline panel driver, so
+		 * nothing would ever turn it on.  Without the reference
+		 * pwm-backlight powers the backlight on itself at probe time.
+		 */
 	};
 };
 
