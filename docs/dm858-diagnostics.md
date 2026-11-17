@@ -195,3 +195,24 @@ what is being debugged, so output there may be invisible.
 
 Статус: правки в DTS внесены, DTS компилируется (dtc rc=0). Полный билд + FEL-тест
 следующим шагом.
+
+## 2026-11-17 (вечер): найдена корневая причина «TCON не сканирует»
+
+После фикса родителя тактов (tcon-lcd0 ← pll-mipi, подтверждено `ccu110=0x84000000`,
+`dsi_rate=148.5 МГц` совпадает с живым) регистры DSI/DPHY/базовые TCON совпадают с
+живым эталоном. Оставшееся различие — `tcon0_cpu_tri1/2`:
+
+- `tcon0_cpu_tri1.block_current_num` — живой счётчик строк сканирования: живой = 202
+  (**сканирует**), наш = 0 (**не сканирует**).
+- `tcon0_cpu_tri2.start_delay`: живой = 19077, наш = 11546.
+
+Разбор `tcon0_cfg_mode_tri()`: `start_delay = (vt-y-9)*ht*de_clk_rate/dclk/8`.
+Живой `de_clk_rate=297` → 19077. Наш — **1200 МГц** (дефолт pll-periph0-2x/1, т.к.
+`config.de_freq` захвачен в `disp_mgr_clk_init` ДО выставления DE=300 МГц в
+`disp_mgr_clk_enable`). Отсюда `start_delay = 77082 = 0x12D1A` — **переполняет
+16-битное поле и обрезается до 0x2D1A = 11546**. Неверный `de_freq` ломает и
+конфиг mixer/scaler → DE не выдаёт валидный кадр → TCON не сканирует.
+
+Фикс: в `disp_mgr_clk_enable` после `clk_set_rate(300М)+enable` обновлять
+`mgrp->cfg->config.de_freq = clk_get_rate(mgrp->clk)` (в apply оно копируется через
+`memcpy(&data, mgrp->cfg, ...)` и попадает в `de_update_clk_rate`).

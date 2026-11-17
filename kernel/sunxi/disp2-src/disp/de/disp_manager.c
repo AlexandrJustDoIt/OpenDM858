@@ -844,6 +844,14 @@ static s32 disp_mgr_clk_enable(struct disp_manager *mgr)
 		ret = 0;
 	}
 	ret = clk_prepare_enable(mgrp->clk);
+	/*
+	 * de_freq feeds the DSI start_delay in tcon0_cfg_mode_tri().  It is
+	 * captured in clk_init while the mixer still runs at the 1.2 GHz
+	 * default, which makes start_delay overflow its 16-bit field (live
+	 * uses 297 MHz and fits).  Refresh it now that the DE runs at 300 MHz.
+	 */
+	if (mgrp->clk && mgrp->cfg)
+		mgrp->cfg->config.de_freq = clk_get_rate(mgrp->clk);
 	DBGU("[clk_en post ret ");
 	DBGUD(ret);
 	DBGU(" ccu064 ");
