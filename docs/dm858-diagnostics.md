@@ -54,6 +54,33 @@ working even when `/init` is broken.
    (line = 1008, sync = 40) and `BURST_DRQ = 0x3af01d3` (edge0 = 467,
    edge1 = 943) agree with both mainline `sun6i_mipi_dsi.c` and BSP
    `de_lcd.c`. Do not spend another cycle on that encoding yet.
+5. **The bring-up hang happens after `disp_mgr_enable()` starts the DE
+   scanout, not inside one fixed register access.** With raw-UART0 markers the
+   first `start_work` run reaches `disp_mgr_clk_enable` → `disp_mgr_apply` →
+   `de_rtmx_set_dbuff_rdy` → `de_rtmx_update_regs` (every block) → the whole of
+   `disp_mgr_sync`, and then dies a few instructions later (after
+   `[sync:sp done]` / `[bsp_sp done 0,0,0]`, depending on the run). The exact
+   stop point moves between boots, which points at a race on the live DE/AXI
+   path, not at a single bad read.
+6. **The liveness heartbeat must run on cpu0.** Mainline `sun8i-r40.dtsi`
+   describes only `cpu0`, so SMP brings up a single CPU
+   (`smp: Brought up 1 node, 1 CPU`) and `add_timer_on(t, 1)` never fires.
+   Every earlier "no `[hb]`, so the CPU is dead" reading was an artefact of
+   that. Pinned to cpu0 the heartbeat prints normally; it still separates
+   "spinning with IRQs on" from "IRQs off / bus hang".
+7. **The DRM TCON/DSI bus gates are never enabled.** Mainline sun4i TCON/DSI
+   are disabled in the board DTS, so `CLK_BUS_TCON_LCD0` (CCU `0x064` bit 26)
+   and `CLK_BUS_MIPI_DSI` (CCU `0x060` bit 1) stay off while `disp2` pokes
+   those register blocks. `disp_probe` now claims both (via `clock-names` in
+   the DTS) and keeps them on. This did not move the hang, so it is not the
+   cause, but leaving the gates off while reading the registers is wrong.
+8. **Nothing sets the DE2 module clock.** `clk_get_rate(de)` is `0x47868c00`
+   (1.2 GHz): the parent is `pll-periph0-2x` with the `/1` divider, because
+   the BSP does not call `clk_set_rate()` and mainline U-Boot leaves it alone.
+   Mainline's `sun8i_mixer` runs the R40 mixers at 297 MHz. `disp_mgr_clk_enable`
+   now sets 300 MHz (1200/4, so the parent PLL is untouched) before enabling
+   the clock. An overclocked DE is a plausible cause of the non-deterministic
+   AXI hang.
 
 ## Register dumper (patch 0008)
 

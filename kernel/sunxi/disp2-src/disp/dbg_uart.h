@@ -21,6 +21,7 @@
 #define DBG_UART_LSR_THRE 0x20
 
 extern void __iomem *g_dbg_uart_base;
+extern void __iomem *g_dbg_ccu_base;
 
 static inline void dbg_uart_putc(char c)
 {

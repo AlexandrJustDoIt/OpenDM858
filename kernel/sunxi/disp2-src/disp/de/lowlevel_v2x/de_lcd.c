@@ -1,6 +1,7 @@
 
 #include "de_lcd_type.h"
 #include "de_lcd.h"
+#include "../../dbg_uart.h"
 
 static volatile struct __de_lcd_dev_t *lcd_dev[DEVICE_NUM];
 #if defined(HAVE_DEVICE_COMMON_MODULE)
@@ -413,6 +414,9 @@ u32 tcon_irq_query(u32 sel, enum __lcd_irq_id_t id)
 
 u32 tcon_get_start_delay(u32 sel, u32 tcon_index)
 {
+	DBGU("[tcon gsd begin ");
+	DBGUD(tcon_index);
+	DBGU("]\n");
 	if (tcon_index == 0)
 		return lcd_dev[sel]->tcon0_ctl.bits.start_delay;
 	else if (tcon_index == 1)
@@ -428,6 +432,9 @@ u32 tcon0_get_cpu_tri2_start_delay(u32 sel)
 
 u32 tcon_get_cur_line(u32 sel, u32 tcon_index)
 {
+	DBGU("[tcon gcl begin ");
+	DBGUD(tcon_index);
+	DBGU("]\n");
 	if (tcon_index == 0)
 		return lcd_dev[sel]->tcon_debug.bits.tcon0_current_line;
 	else if (tcon_index == 1)

@@ -1,4 +1,7 @@
 #include "disp_display.h"
+#if defined(__LINUX_PLAT__)
+#include "../dbg_uart.h"
+#endif
 
 disp_dev_t gdisp;
 
@@ -487,6 +490,11 @@ s32 bsp_disp_shadow_protect(u32 disp, bool protect)
 	unsigned long flags;
 #endif
 	__inf("sel=%d, protect:%d,  cnt=%d\n", disp, protect, gdisp.screen[disp].cfg_cnt);
+	DBGU("[bsp_sp ");
+	DBGUD(disp);
+	DBGU(",");
+	DBGUD(protect);
+	DBGU("]\n");
 
 	mgr = disp_get_layer_manager(disp);
 	if (mgr && mgr->device) {
@@ -534,6 +542,13 @@ s32 bsp_disp_shadow_protect(u32 disp, bool protect)
 #endif
 	}
 	__inf("sel=%d, protect:%d,  cnt=%d\n", disp, protect, gdisp.screen[disp].cfg_cnt);
+	DBGU("[bsp_sp done ");
+	DBGUD(disp);
+	DBGU(",");
+	DBGUD(protect);
+	DBGU(",");
+	DBGUD(gdisp.screen[disp].cfg_cnt);
+	DBGU("]\n");
 	return DIS_SUCCESS;
 }
 

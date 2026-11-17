@@ -227,7 +227,14 @@
 			<&ccu CLK_TCON_LCD1>,
 			<&ccu CLK_TCON_TV0>,
 			<&ccu CLK_TCON_TV1>,
-			<&ccu CLK_DSI_DPHY>;
+			<&ccu CLK_DSI_DPHY>,
+			<&ccu CLK_BUS_TCON_LCD0>,
+			<&ccu CLK_BUS_MIPI_DSI>;
+		clock-names = "de", "tcon-top",
+			"tcon-lcd0", "tcon-lcd1",
+			"tcon-tv0", "tcon-tv1",
+			"dsi-dphy",
+			"bus-tcon-lcd0", "bus-mipi-dsi";
 		status = "okay";
 
 		disp_init_enable = <1>;

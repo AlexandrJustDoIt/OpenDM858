@@ -490,6 +490,20 @@ int de_al_lyr_apply(unsigned int screen_id, struct disp_layer_config_data *data,
 			lay_cfg[k].laddr_b[1] = 0x0;
 			lay_cfg[k].laddr_b[2] = 0x0;
 
+			DBGU("[lyr k ");
+			DBGUD(k);
+			DBGU(" en ");
+			DBGUD(data[k].config.enable);
+			DBGU(" fmt ");
+			DBGUD(data[k].config.info.fb.format);
+			DBGU(" addr0 ");
+			DBGUX((unsigned long)data[k].config.info.fb.addr[0]);
+			DBGU(" size ");
+			DBGUD(data[k].config.info.fb.size[0].width);
+			DBGU("x");
+			DBGUD(data[k].config.info.fb.size[0].height);
+			DBGU("]\n");
+
 			/* 3d mode */
 			if (data[k].config.info.fb.flags) {
 				if (data[k].config.info.b_trd_out)
@@ -707,11 +721,18 @@ int de_al_mgr_update_regs(unsigned int screen_id)
 {
 	int ret = 0;
 
+	DBGU("[ur rtmx ");
+	DBGUD(screen_id);
+	DBGU("]\n");
 	de_rtmx_update_regs(screen_id);
+	DBGU("[ur rtmx done]\n");
 	de_vsu_update_regs(screen_id);
+	DBGU("[ur vsu done]\n");
 	de_gsu_update_regs(screen_id);
+	DBGU("[ur gsu done]\n");
 	de_ccsc_update_regs(screen_id);
 	de_dcsc_update_regs(screen_id);
+	DBGU("[ur all done]\n");
 
 	return ret;
 }

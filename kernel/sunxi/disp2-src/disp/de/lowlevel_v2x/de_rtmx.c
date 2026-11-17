@@ -12,6 +12,7 @@
 
 #include "de_rtmx.h"
 #include "de_rtmx_type.h"
+#include "../../dbg_uart.h"
 #include "de_scaler.h"
 
 static struct __rtmx_reg_t de200_rtmx[DE_NUM];
@@ -40,19 +41,30 @@ int de_rtmx_update_regs(unsigned int sel)
 {
 	int i, j, ui_chno, vi_chno, layno;
 
+	DBGU("[rtmx_update ");
+	DBGUD(sel);
+	DBGU("]\n");
+
 	vi_chno = de_feat_get_num_vi_chns(sel);
 	ui_chno = de_feat_get_num_ui_chns(sel);
 	layno = LAYER_MAX_NUM_PER_CHN;
 
 	if (glb_ctl_block[sel].dirty == 0x1) {
+		DBGU("[rtmx_upd glb ");
+		DBGUX(glb_ctl_block[sel].off);
+		DBGU("]\n");
 		memcpy((void *)glb_ctl_block[sel].off, glb_ctl_block[sel].val,
 		       glb_ctl_block[sel].size);
 		glb_ctl_block[sel].dirty = 0;
+		DBGU("[rtmx_upd glb done]\n");
 	}
 
 	for (j = 0; j < vi_chno; j++) {
 		for (i = 0; i < layno; i++) {
 			if (vi_attr_block[sel][j][i].dirty == 0x1) {
+				DBGU("[u via ");
+				DBGUX(vi_attr_block[sel][j][i].off);
+				DBGU("]\n");
 				memcpy((void *)vi_attr_block[sel][j][i].off,
 				       vi_attr_block[sel][j][i].val,
 				       vi_attr_block[sel][j][i].size);
@@ -61,6 +73,9 @@ int de_rtmx_update_regs(unsigned int sel)
 		}
 
 		if (vi_fc_block[sel][j].dirty == 0x1) {
+			DBGU("[u vfc ");
+			DBGUX(vi_fc_block[sel][j].off);
+			DBGU("]\n");
 			memcpy((void *)vi_fc_block[sel][j].off,
 			       vi_fc_block[sel][j].val,
 			       vi_fc_block[sel][j].size);
@@ -68,6 +83,9 @@ int de_rtmx_update_regs(unsigned int sel)
 		}
 
 		if (vi_haddr_block[sel][j].dirty == 0x1) {
+			DBGU("[u vha ");
+			DBGUX(vi_haddr_block[sel][j].off);
+			DBGU("]\n");
 			memcpy((void *)vi_haddr_block[sel][j].off,
 			       vi_haddr_block[sel][j].val,
 			       vi_haddr_block[sel][j].size);
@@ -75,6 +93,9 @@ int de_rtmx_update_regs(unsigned int sel)
 		}
 
 		if (vi_size_block[sel][j].dirty == 0x1) {
+			DBGU("[u vsz ");
+			DBGUX(vi_size_block[sel][j].off);
+			DBGU("]\n");
 			memcpy((void *)vi_size_block[sel][j].off,
 			       vi_size_block[sel][j].val,
 			       vi_size_block[sel][j].size);
@@ -85,6 +106,9 @@ int de_rtmx_update_regs(unsigned int sel)
 	for (j = 0; j < ui_chno; j++) {
 		for (i = 0; i < layno; i++) {
 			if (ui_attr_block[sel][j][i].dirty == 0x1) {
+				DBGU("[u uia ");
+				DBGUX(ui_attr_block[sel][j][i].off);
+				DBGU("]\n");
 				memcpy((void *)ui_attr_block[sel][j][i].off,
 				       ui_attr_block[sel][j][i].val,
 				       ui_attr_block[sel][j][i].size);
@@ -93,6 +117,9 @@ int de_rtmx_update_regs(unsigned int sel)
 		}
 
 		if (ui_haddr_block[sel][j].dirty == 0x1) {
+			DBGU("[u uha ");
+			DBGUX(ui_haddr_block[sel][j].off);
+			DBGU("]\n");
 			memcpy((void *)ui_haddr_block[sel][j].off,
 			       ui_haddr_block[sel][j].val,
 			       ui_haddr_block[sel][j].size);
@@ -100,6 +127,9 @@ int de_rtmx_update_regs(unsigned int sel)
 		}
 
 		if (ui_size_block[sel][j].dirty == 0x1) {
+			DBGU("[u usz ");
+			DBGUX(ui_size_block[sel][j].off);
+			DBGU("]\n");
 			memcpy((void *)ui_size_block[sel][j].off,
 			       ui_size_block[sel][j].val,
 			       ui_size_block[sel][j].size);
@@ -108,28 +138,42 @@ int de_rtmx_update_regs(unsigned int sel)
 	}
 
 	if (bld_attr_block[sel].dirty == 0x1) {
+		DBGU("[u ba ");
+		DBGUX(bld_attr_block[sel].off);
+		DBGU("]\n");
 		memcpy((void *)bld_attr_block[sel].off, bld_attr_block[sel].val,
 		       bld_attr_block[sel].size);
 		bld_attr_block[sel].dirty = 0;
 	}
 
 	if (bld_ctl_block[sel].dirty == 0x1) {
+		DBGU("[u bc ");
+		DBGUX(bld_ctl_block[sel].off);
+		DBGU("]\n");
 		memcpy((void *)bld_ctl_block[sel].off, bld_ctl_block[sel].val,
 		       bld_ctl_block[sel].size);
 		bld_ctl_block[sel].dirty = 0;
 	}
 
 	if (bld_ck_block[sel].dirty == 0x1) {
+		DBGU("[u bk ");
+		DBGUX(bld_ck_block[sel].off);
+		DBGU("]\n");
 		memcpy((void *)bld_ck_block[sel].off, bld_ck_block[sel].val,
 		       bld_ck_block[sel].size);
 		bld_ck_block[sel].dirty = 0;
 	}
 
 	if (bld_out_block[sel].dirty == 0x1) {
+		DBGU("[u bo ");
+		DBGUX(bld_out_block[sel].off);
+		DBGU("]\n");
 		memcpy((void *)bld_out_block[sel].off, bld_out_block[sel].val,
 		       bld_out_block[sel].size);
 		bld_out_block[sel].dirty = 0;
 	}
+
+	DBGU("[rtmx_update done]\n");
 
 	return 0;
 }
@@ -191,6 +235,16 @@ int de_rtmx_init(unsigned int sel, uintptr_t reg_base)
 		apb_base = reg_base + 0x00201000;
 		ovl_base = reg_base + 0x00202000;
 	}
+
+	DBGU("[rtmx_init sel ");
+	DBGUD(sel);
+	DBGU(" de ");
+	DBGUX(reg_base);
+	DBGU(" glb ");
+	DBGUX(glb_base);
+	DBGU(" apb ");
+	DBGUX(apb_base);
+	DBGU("]\n");
 
 	memory = kmalloc(sizeof(struct __glb_reg_t), GFP_KERNEL | __GFP_ZERO);
 	if (NULL == memory) {
@@ -393,7 +447,11 @@ int de_rtmx_set_display_size(unsigned int sel, unsigned int width,
 
 int de_rtmx_set_dbuff_rdy(unsigned int sel)
 {
+	DBGU("[dbuff_rdy ");
+	DBGUD(sel);
+	DBGU("]\n");
 	de200_rtmx[sel].glb_ctl->glb_dbuff.dwval = 0x1;
+	DBGU("[dbuff_rdy done]\n");
 
 	glb_ctl_block[sel].dirty = 1;
 

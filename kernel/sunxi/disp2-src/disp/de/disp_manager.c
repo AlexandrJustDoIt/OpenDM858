@@ -740,15 +740,26 @@ static struct disp_layer_config_data * disp_mgr_get_layer_cfg_head(struct disp_m
 static s32 disp_mgr_shadow_protect(struct disp_manager *mgr, bool protect)
 {
 	struct disp_manager_private_data *mgrp = disp_mgr_get_priv(mgr);
+	s32 ret;
+
+	DBGU("[sp ");
+	DBGUD(protect);
+	DBGU("]\n");
 
 	if ((NULL == mgr) || (NULL == mgrp)) {
 		DE_WRN("NULL hdl!\n");
 		return -1;
 	}
 
-	if (mgrp->shadow_protect)
-		return mgrp->shadow_protect(mgr->disp, protect);
+	if (mgrp->shadow_protect) {
+		ret = mgrp->shadow_protect(mgr->disp, protect);
+		DBGU("[sp done ");
+		DBGUD(ret);
+		DBGU("]\n");
+		return ret;
+	}
 
+	DBGU("[sp nofn]\n");
 	return -1;
 }
 
@@ -812,7 +823,36 @@ static s32 disp_mgr_clk_enable(struct disp_manager *mgr)
 	}
 
 	DE_INF("mgr %d clk enable\n", mgr->disp);
+	DBGU("[clk_en pre ccu064 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x064) : 0);
+	DBGU(" ccu104 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x104) : 0);
+	DBGU(" clk ");
+	DBGUX((unsigned long)mgrp->clk);
+	DBGU("]\n");
+	/*
+	 * Bring-up: nothing sets the DE2 module clock.  Its parent is
+	 * pll-periph0-2x (1.2 GHz) with a /1 divider, so the mixer would run at
+	 * 1.2 GHz.  Mainline's sun8i-mixer uses 297 MHz for the R40 mixers; run
+	 * the DE at 300 MHz (1.2 GHz / 4) so it stays inside spec.
+	 */
+	if (mgrp->clk) {
+		ret = clk_set_rate(mgrp->clk, 300000000);
+		DBGU("[clk_en set_rate ret ");
+		DBGUD(ret);
+		DBGU("]\n");
+		ret = 0;
+	}
 	ret = clk_prepare_enable(mgrp->clk);
+	DBGU("[clk_en post ret ");
+	DBGUD(ret);
+	DBGU(" ccu064 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x064) : 0);
+	DBGU(" ccu104 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x104) : 0);
+	DBGU(" rate ");
+	DBGUX(clk_get_rate(mgrp->clk));
+	DBGU("]\n");
 	if (0 != ret)
 		DE_WRN("fail enable mgr's clock!\n");
 
@@ -1448,8 +1488,25 @@ static s32 disp_mgr_sync(struct disp_manager *mgr, bool sync)
 	//mgr->update_regs(mgr);
 	disp_al_manager_sync(mgr->disp);
 	mgr->update_regs(mgr);
+	DBGU("[sync:ur done] dev ");
+	DBGUX((unsigned long)dispdev);
+	DBGU(" cb ");
+	DBGUX(dispdev ? (unsigned long)dispdev->is_in_safe_period : 0);
+	DBGU(" ccu060 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x060) : 0);
+	DBGU(" ccu064 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x064) : 0);
+	DBGU(" ccu110 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x110) : 0);
+	DBGU(" ccu168 ");
+	DBGUX(g_dbg_ccu_base ? readl(g_dbg_ccu_base + 0x168) : 0);
+	DBGU("\n");
 	if (dispdev && dispdev->is_in_safe_period) {
-		if (!dispdev->is_in_safe_period(dispdev)) {
+		bool safe;
+		DBGU("[sync:sp begin]\n");
+		safe = dispdev->is_in_safe_period(dispdev);
+		DBGU("[sync:sp done]\n");
+		if (!safe) {
 			mgrp->err = true;
 			mgrp->err_cnt++;
 		} else {
@@ -1602,11 +1659,15 @@ static s32 disp_mgr_apply(struct disp_manager *mgr)
 		DBGU("[apply:al_layer done]\n");
 	}
 	DBGU("[apply:shadow off]\n");
+	DBGU("[apply:sp begin]\n");
 	disp_mgr_shadow_protect(mgr, false);
+	DBGU("[apply:sp done]\n");
 
 	spin_lock_irqsave(&mgr_data_lock, flags);
 	mgrp->applied = true;
 	spin_unlock_irqrestore(&mgr_data_lock, flags);
+
+	DBGU("[apply done]\n");
 
 	return DIS_SUCCESS;
 }
@@ -1752,6 +1813,7 @@ static s32 disp_mgr_sw_enable(struct disp_manager *mgr)
 	if (0 != disp_mgr_clk_enable(mgr))
 		return -1;
 #endif
+	DBGU("[sw_enable clk ok]\n");
 
 	if (mgr->device) {
 		if (mgr->device->get_resolution)
@@ -1792,7 +1854,10 @@ static s32 disp_mgr_sw_enable(struct disp_manager *mgr)
 	}
 
 	disp_mgr_apply(mgr);
+	DBGU("[sw_enable apply done]\n");
+	DBGU("[sw_enable ur begin]\n");
 	disp_mgr_update_regs(mgr);
+	DBGU("[sw_enable ur done]\n");
 
 	/* wait for vertical blank period */
 	dispdev = mgr->device;

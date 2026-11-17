@@ -24,6 +24,38 @@ MODULE_IMPORT_NS(DMA_BUF);
 /* Raw UART0 trace base, mapped early so it works inside register_framebuffer(). */
 void __iomem *g_dbg_uart_base;
 
+/* CCU base, mapped for the DE clock-gate trace. */
+void __iomem *g_dbg_ccu_base;
+
+/*
+ * Liveness heartbeat.  If the CPU is still running after the bring-up hang,
+ * this keeps printing "[hb N]" four times a second; if the trace stops dead the
+ * whole SoC (or at least this CPU) is gone, which points at a bus/AXI hang
+ * rather than a plain spinlock.  It is pinned to CPU1 so a CPU0 spin with IRQs
+ * off does not hide it.  Interrupts must stay enabled for it to work.
+ */
+static struct timer_list g_dbg_hb_timer;
+static unsigned int g_dbg_hb_cnt;
+
+/*
+ * Bring-up: the mainline DRM TCON/DSI drivers are disabled, so nobody enables
+ * the AHB gates of the TCON-LCD and MIPI-DSI register blocks.  Touching those
+ * registers while the gate is off locks up the AXI bus, so claim and keep them
+ * enabled for as long as the disp2 driver is loaded.
+ */
+static struct clk *g_bus_tcon_lcd0;
+static struct clk *g_bus_mipi_dsi;
+
+static void dbg_hb_fn(struct timer_list *t)
+{
+	g_dbg_hb_cnt++;
+	DBGU("[hb ");
+	DBGUD(g_dbg_hb_cnt);
+	DBGU("]\n");
+	t->expires = jiffies + HZ / 4;
+	add_timer_on(t, 0);
+}
+
 /* composer (Android hwcomposer/sync) is not needed for the fbdev port. */
 s32 composer_init(disp_drv_info *psg_disp_drv)
 {
@@ -1241,6 +1273,7 @@ static void start_work(struct work_struct *work)
 	int count = 0;
 	disp_init_para *init = &g_disp_drv.disp_init;
 
+	DBGU("[start_work begin]\n");
 	num_screens = bsp_disp_feat_get_num_screens();
 	while ((g_disp_drv.inited == 0) && (count < 5)) {
 		count ++;
@@ -1288,6 +1321,7 @@ static void start_work(struct work_struct *work)
 			suspend_output_type[g_disp_drv.para.boot_info.disp] = g_disp_drv.para.boot_info.type;
 		}
 	}
+	DBGU("[start_work done]\n");
 }
 
 static s32 start_process(void)
@@ -1985,6 +2019,30 @@ static int disp_probe(struct platform_device *pdev)
 	}
 
 #endif
+
+	/*
+	 * Bring-up: the DRM TCON/DSI drivers are disabled, so their AHB gates
+	 * (CLK_BUS_TCON_LCD0, CLK_BUS_MIPI_DSI) are never enabled.  Reading the
+	 * TCON/DSI registers with the gate off hangs the AXI bus.  Claim the
+	 * gates here and keep them on for the lifetime of the driver.
+	 */
+	g_bus_tcon_lcd0 = devm_clk_get(&pdev->dev, "bus-tcon-lcd0");
+	if (IS_ERR(g_bus_tcon_lcd0)) {
+		dev_warn(&pdev->dev, "no bus-tcon-lcd0 clock\n");
+		g_bus_tcon_lcd0 = NULL;
+	} else {
+		ret = clk_prepare_enable(g_bus_tcon_lcd0);
+		dev_info(&pdev->dev, "bus-tcon-lcd0 enable ret=%d\n", ret);
+	}
+
+	g_bus_mipi_dsi = devm_clk_get(&pdev->dev, "bus-mipi-dsi");
+	if (IS_ERR(g_bus_mipi_dsi)) {
+		dev_warn(&pdev->dev, "no bus-mipi-dsi clock\n");
+		g_bus_mipi_dsi = NULL;
+	} else {
+		ret = clk_prepare_enable(g_bus_mipi_dsi);
+		dev_info(&pdev->dev, "bus-mipi-dsi enable ret=%d\n", ret);
+	}
 
 #if defined(SUPPORT_EINK)
 	g_disp_drv.mclk[DISP_MOD_EINK] = of_clk_get(pdev->dev.of_node, counter);
@@ -3202,7 +3260,18 @@ static int __init disp_module_init(void)
 
 	/* Map UART0 directly for traces that must survive console_lock. */
 	g_dbg_uart_base = ioremap(DBG_UART_PHYS, 0x400);
+	g_dbg_ccu_base = ioremap(0x01c20000, 0x1000);
 	DBGU("\nDBGU: disp2 raw uart trace ready\n");
+
+	timer_setup(&g_dbg_hb_timer, dbg_hb_fn, 0);
+	g_dbg_hb_timer.expires = jiffies + HZ / 4;
+	/*
+	 * Only cpu0 is described for sun8i-r40, so SMP brings up a single
+	 * CPU.  Pin the heartbeat to cpu0: a timer queued on cpu1 would never
+	 * run.  It still separates "spinning with IRQs on" (hb prints) from
+	 * "spinning with IRQs off / bus hang" (hb silent).
+	 */
+	add_timer_on(&g_dbg_hb_timer, 0);
 
 	alloc_chrdev_region(&devid, 0, 1, "disp");
 	my_cdev = cdev_alloc();

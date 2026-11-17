@@ -1,5 +1,8 @@
 #include "disp_lcd.h"
 #include "../dev_disp.h"
+#if defined(__LINUX_PLAT__)
+#include "../dbg_uart.h"
+#endif
 
 #include <linux/backlight.h>
 #include <linux/clk-provider.h>
@@ -1852,6 +1855,7 @@ static s32 disp_lcd_enable(struct disp_device *lcd)
 
 	if (mgr->enable)
 		mgr->enable(mgr);
+	DBGU("[lcd_en:mgr_enable done]\n");
 
 	/* init fix power */
 	for (i=0; i<LCD_POWER_NUM; i++) {
@@ -1877,7 +1881,9 @@ static s32 disp_lcd_enable(struct disp_device *lcd)
 
 	lcdp->panel_extend_info.lcd_gamma_en = lcdp->panel_info.lcd_gamma_en;
 	disp_lcd_gpio_init(lcd);
+	DBGU("[lcd_en:clk_en begin]\n");
 	ret = lcd_clk_enable(lcd);
+	DBGU("[lcd_en:clk_en done]\n");
 	if (0 != ret)
 		return DIS_FAIL;
 	ret = cal_real_frame_period(lcd);
@@ -1885,8 +1891,10 @@ static s32 disp_lcd_enable(struct disp_device *lcd)
 		DE_WRN("cal_real_frame_period fail\n");
 
 	disp_sys_pwm_set_polarity(lcdp->pwm_info.dev, lcdp->pwm_info.polarity);
+	DBGU("[lcd_en:al_lcd_cfg begin]\n");
 	disp_al_lcd_cfg(lcd->hwdev_index, &lcdp->panel_info,
 		&lcdp->panel_extend_info_set);
+	DBGU("[lcd_en:al_lcd_cfg done]\n");
 	lcd_calc_judge_line(lcd);
 	lcdp->open_flow.func_num = 0;
 	if (lcdp->lcd_panel_fun.cfg_open_flow)	{
@@ -1894,10 +1902,19 @@ static s32 disp_lcd_enable(struct disp_device *lcd)
 	}	else {
 		DE_WRN("lcd_panel_fun[%d].cfg_open_flow is NULL\n", lcd->disp);
 	}
+	DBGU("[lcd_en:open_flow n ");
+	DBGUD(lcdp->open_flow.func_num);
+	DBGU("]\n");
 
 	for (i = 0; i < lcdp->open_flow.func_num; i++) {
 		if (lcdp->open_flow.func[i].func) {
+			DBGU("[lcd_en:open step ");
+			DBGUD(i);
+			DBGU("]\n");
 			lcdp->open_flow.func[i].func(lcd->disp);
+			DBGU("[lcd_en:open step ");
+			DBGUD(i);
+			DBGU(" done]\n");
 			DE_INF("open flow:step %d finish, to delay %d\n", i, lcdp->open_flow.func[i].delay);
 			if (0 != lcdp->open_flow.func[i].delay)
 				disp_delay_ms(lcdp->open_flow.func[i].delay);
@@ -2319,8 +2336,14 @@ static bool disp_lcd_is_in_safe_period(struct disp_device *lcd)
 
 	start_delay = disp_al_lcd_get_start_delay(lcd->hwdev_index,
 						  &lcdp->panel_info);
+	DBGU("[lcd_sp sd ");
+	DBGUD(start_delay);
+	DBGU("]\n");
 	cur_line = disp_al_lcd_get_cur_line(lcd->hwdev_index,
 					    &lcdp->panel_info);
+	DBGU("[lcd_sp cl ");
+	DBGUD(cur_line);
+	DBGU("]\n");
 	if (cur_line >= start_delay)
 		ret = false;
 

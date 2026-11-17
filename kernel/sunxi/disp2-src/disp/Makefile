@@ -17,6 +17,13 @@ disp-objs += $(mydir)/de_fcc.o $(mydir)/de_gsu.o $(mydir)/de_hal.o $(mydir)/disp
 		$(mydir)/de_smbl.o $(mydir)/de_ccsc.o $(mydir)/de_dcsc.o \
 		$(mydir)/de_wb.o $(mydir)/de_dsi.o $(mydir)/de_clock.o
 
+# fbcon calls fb_fillrect/fb_copyarea/fb_imageblit unconditionally (bit_clear,
+# bit_bmove, bit_putcs, bit_clear_margins and the software cursor in
+# soft_cursor).  The BSP guards those ops behind CONFIG_FB_CONSOLE_SUNXI, but
+# the port has no Kconfig entry for it, so dispfb_ops ended up with NULL blit
+# ops and fbcon crashed the moment it took over the console.  Enable the cfb
+# software helpers; they are built as modules and loaded before disp.ko.
+ccflags-y += -DCONFIG_FB_CONSOLE_SUNXI
 ccflags-y += -DCONFIG_ARCH_SUN8IW11
 ccflags-y += -I$(srctree)/drivers/video/fbdev/sunxi/disp
 ccflags-y += -I$(srctree)/drivers/video/fbdev/sunxi/disp/de

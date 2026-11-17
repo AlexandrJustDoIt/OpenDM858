@@ -1,6 +1,7 @@
 #include "de_feat.h"
 #include "de_dsi_type.h"
 #include "de_dsi.h"
+#include "../../dbg_uart.h"
 
 #if defined(SUPPORT_DSI)
 
@@ -40,7 +41,11 @@ u32 dsi_get_reg_base(u32 sel)
 
 u32 dsi_get_start_delay(u32 sel)
 {
-	return dsi_dev[sel]->dsi_basic_ctl1.bits.video_start_delay;
+	u32 r;
+	DBGU("[dsi gsd r0]\n");
+	r = dsi_dev[sel]->dsi_basic_ctl1.bits.video_start_delay;
+	DBGU("[dsi gsd r0 done]\n");
+	return r;
 }
 
 u32 dsi_get_cur_line(u32 sel)
@@ -51,6 +56,13 @@ u32 dsi_get_cur_line(u32 sel)
 	u32 vbp = dsi_dev[sel]->dsi_basic_size0.bits.vbp;
 	u32 y = dsi_dev[sel]->dsi_basic_size1.bits.vact;
 	u32 vfp = vt - vsa - vbp - y;
+	DBGU("[dsi gcl curr ");
+	DBGUD(curr_line);
+	DBGU(" vt ");
+	DBGUD(vt);
+	DBGU(" vfp ");
+	DBGUD(vfp);
+	DBGU("]\n");
 	curr_line += vfp;
 	if (curr_line > vt)
 		curr_line -= vt;

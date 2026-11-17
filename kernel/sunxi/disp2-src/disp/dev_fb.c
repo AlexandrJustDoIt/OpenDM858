@@ -137,6 +137,13 @@ static int fb_map_video_memory(struct fb_info *info)
 {
 	info->screen_base = (char __iomem *)disp_malloc(info->fix.smem_len, (u32 *)(&info->fix.smem_start));
 	if (info->screen_base)	{
+		DBGU("[fb_map pa ");
+		DBGUX((unsigned long)info->fix.smem_start);
+		DBGU(" va ");
+		DBGUX((unsigned long)info->screen_base);
+		DBGU(" len ");
+		DBGUX((unsigned long)info->fix.smem_len);
+		DBGU("]\n");
 		__inf("%s(reserve),va=0x%p, pa=0x%p size:0x%x\n", __func__,
 		    (void *)info->screen_base,
 		    (void *)info->fix.smem_start,

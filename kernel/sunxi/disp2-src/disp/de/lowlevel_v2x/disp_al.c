@@ -427,8 +427,10 @@ int disp_al_lcd_cfg(u32 screen_id, disp_panel_para *panel,
 			     al_priv.output_fps[screen_id]);
 
 	tcon_init(screen_id);
+	DBGU("[al_lcd:tcon_init done]\n");
 	disp_al_lcd_get_clk_info(screen_id, &info, panel);
 	tcon0_set_dclk_div(screen_id, info.tcon_div);
+	DBGU("[al_lcd:dclk_div done]\n");
 
 #if !defined(TCON1_DRIVE_PANEL)
 	al_priv.tcon_type[screen_id] = 0;
@@ -436,15 +438,19 @@ int disp_al_lcd_cfg(u32 screen_id, disp_panel_para *panel,
 		DE_WRN("lcd cfg fail!\n");
 	else
 		DE_INF("lcd cfg ok!\n");
+	DBGU("[al_lcd:tcon0_cfg done]\n");
 
 	tcon0_cfg_ext(screen_id, extend_panel);
 	tcon0_src_select(screen_id, LCD_SRC_DE, al_priv.de_id[screen_id]);
+	DBGU("[al_lcd:tcon0_src done]\n");
 
 	if (LCD_IF_DSI == panel->lcd_if)	{
 #if defined(SUPPORT_DSI)
 		if (panel->lcd_if == LCD_IF_DSI) {
+			DBGU("[al_lcd:dsi_cfg begin]\n");
 			if (0 != dsi_cfg(screen_id, panel))
 				DE_WRN("dsi %d cfg fail!\n", screen_id);
+			DBGU("[al_lcd:dsi_cfg done]\n");
 			if (panel->lcd_tcon_mode == DISP_TCON_DUAL_DSI &&
 			    screen_id + 1 < DEVICE_DSI_NUM) {
 				if (0 != dsi_cfg(screen_id + 1, panel))
@@ -651,9 +657,13 @@ int disp_al_lcd_io_cfg(u32 screen_id, u32 enable, disp_panel_para *panel)
 int disp_al_lcd_get_cur_line(u32 screen_id, disp_panel_para *panel)
 {
 #if defined(SUPPORT_DSI) && defined(DSI_VERSION_40)
-	if (LCD_IF_DSI == panel->lcd_if)
-		return dsi_get_cur_line(screen_id);
-	else
+	if (LCD_IF_DSI == panel->lcd_if) {
+		int r;
+		DBGU("[gcl dsi begin]\n");
+		r = dsi_get_cur_line(screen_id);
+		DBGU("[gcl dsi done]\n");
+		return r;
+	} else
 #endif
 		return tcon_get_cur_line(screen_id,
 					 al_priv.tcon_type[screen_id]);
@@ -665,14 +675,20 @@ int disp_al_lcd_get_start_delay(u32 screen_id, disp_panel_para *panel)
 	u32 lcd_start_delay = 0;
 	u32 de_clk_rate = de_get_clk_rate() / 1000000;
 	if (panel) {
+		DBGU("[gsd tri2 begin]\n");
 		lcd_start_delay = ((tcon0_get_cpu_tri2_start_delay(screen_id)+1)
 				   << 3) * (panel->lcd_dclk_freq)
 			/ (panel->lcd_ht*de_clk_rate);
+		DBGU("[gsd tri2 done]\n");
 
 	}
-	if (LCD_IF_DSI == panel->lcd_if)
-		return dsi_get_start_delay(screen_id)+lcd_start_delay;
-	else
+	if (LCD_IF_DSI == panel->lcd_if) {
+		u32 d;
+		DBGU("[gsd dsi begin]\n");
+		d = dsi_get_start_delay(screen_id);
+		DBGU("[gsd dsi done]\n");
+		return d+lcd_start_delay;
+	} else
 #endif
 		return tcon_get_start_delay(screen_id,
 					    al_priv.tcon_type[screen_id]);

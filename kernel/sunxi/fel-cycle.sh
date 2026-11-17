@@ -4,17 +4,60 @@
 # fel-cycle.sh - wait for the DM858 to come up, switch it to FEL and boot the
 # current kernel/initramfs, streaming the UART log as it arrives.
 #
+# If the SoC is stuck in a stale FEL session (the usual state after a boot that
+# hung inside the kernel), a USB port reset makes it reboot back into Android;
+# we then ask Android to re-enter FEL cleanly.
+#
 # Usage: fel-cycle.sh [logfile]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 log=${1:-/tmp/opencode/uart-live.log}
+FEL_TOOL="$here/.fel-tool"
 
-echo "waiting for DM858 on USB (1ab1:210a) or already in FEL (1f3a:efe8)..."
-for i in $(seq 1 600); do
-	if lsusb | grep -q '1ab1:210a'; then echo "Android USB up after ${i}s"; break; fi
-	if lsusb | grep -q '1f3a:efe8'; then echo "already in FEL after ${i}s"; break; fi
-	sleep 1
-done
+fel_works() {
+	LD_LIBRARY_PATH="$FEL_TOOL" "$FEL_TOOL/sunxi-fel" version >/dev/null 2>&1
+}
+
+usb_reset() {
+	python3 - <<'PY'
+import fcntl, os, re, subprocess
+out = subprocess.check_output(['lsusb']).decode()
+for line in out.splitlines():
+    if '1f3a:efe8' in line:
+        m = re.search(r'Bus (\d+) Device (\d+)', line)
+        path = '/dev/bus/usb/%03d/%03d' % (int(m.group(1)), int(m.group(2)))
+        try:
+            fd = os.open(path, os.O_RDWR)
+            fcntl.ioctl(fd, ord('U') << 8 | 20, 0)  # USBDEVFS_RESET
+            os.close(fd)
+            print('usb reset sent to', path)
+        except OSError as e:
+            print('usb reset failed:', e)
+        break
+PY
+}
+
+wait_usb() {
+	i=0
+	while [ "$i" -lt "$1" ]; do
+		if lsusb | grep -q '1ab1:210a'; then return 0; fi
+		if lsusb | grep -q '1f3a:efe8' && fel_works; then return 0; fi
+		i=$((i + 1))
+		sleep 1
+	done
+	return 1
+}
+
+echo "waiting for DM858 (1ab1:210a) or a working FEL (1f3a:efe8)..."
+wait_usb 15 || {
+	if lsusb | grep -q '1f3a:efe8'; then
+		echo "stale FEL session detected, resetting USB"
+		usb_reset
+		sleep 3
+	fi
+	echo "waiting for a power-cycle / Android boot (up to 30 min)..."
+	wait_usb 1800 || { echo "device never came up" >&2; exit 1; }
+}
 
 if lsusb | grep -q '1ab1:210a'; then
 	ok=0
@@ -29,10 +72,10 @@ if lsusb | grep -q '1ab1:210a'; then
 fi
 
 for i in $(seq 1 40); do
-	lsusb | grep -q '1f3a:efe8' && { echo "FEL ready after ${i}s"; break; }
+	lsusb | grep -q '1f3a:efe8' && fel_works && { echo "FEL ready after ${i}s"; break; }
 	sleep 1
 done
-lsusb | grep -q '1f3a:efe8' || { echo "not in FEL" >&2; exit 1; }
+lsusb | grep -q '1f3a:efe8' && fel_works || { echo "no usable FEL" >&2; exit 1; }
 sleep 1
 
 rm -f "$log"
@@ -61,5 +104,5 @@ while kill -0 "$cap" 2>/dev/null; do
 	sleep 1
 done
 wait "$cap" 2>/dev/null
-echo "=== DBG tail:"
-grep -a 'DBG\|no boot_fb0\|disp_init finish\|opendm init\|Kernel panic\|Unable to handle\|Call trace' "$log" | tail -60 | cat -v
+echo "=== trace tail:"
+grep -a 'DBGU\|DBG \|no boot_fb0\|disp_init finish\|opendm init\|Kernel panic\|Unable to handle\|Call trace' "$log" | tail -80 | cat -v
