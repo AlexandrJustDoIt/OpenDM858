@@ -66,6 +66,67 @@ pll_video0 297 MHz ─┬─ mipidsi 148.5 MHz (= /2)   <- DSI
 в 408 МГц и сломает общий pll-video0, нужный DSI/tcon_top на 297 МГц. Поэтому в DTS родитель
 tcon-lcd0 переключён на pll-mipi (`assigned-clock-parents`), как в стоке.
 
+## Живые регистры (эталон для diff, снято 2026-11-18)
+
+DE2 (glb микшера0 = база DE 0x01000000 + 0x100000):
+```
+0x01100000 GLB_CTL    0x00001001   rt_en=1, rtwb_port=1
+0x01100004 GLB_STATUS 0x00000010   busy_status=1  <- микшер сканирует
+0x01100008 GLB_DBUFF  0x00000000
+0x0110000c GLB_SIZE   0x025703ff   1024x600
+```
+
+TCON0 (0x01c71000):
+```
+0x00 GCTL      0x80000000
+0x04 GINT0     0x00000a00   IRQ-флаги 9/11 (VSYNC/TRIF)
+0x40 CTL       0x81000000   tcon0_en=1, tcon0_if=1 (CPU/tri)
+0x44 DCLK      0xf0000004
+0x48 BASIC0    0x03ff0257
+0x4c BASIC1    0
+0x50 BASIC2    0
+0x54 BASIC3    0
+0x60 CPU_IF    0x10000005
+0x8c IO_TRI    0xe0000000
+0xb0           0x00010001
+0xf4           0xffffffff
+0xf8           0x00000008
+0xfc           0x20004000
+0x160 TRI0     0x03b803ff
+0x164 TRI1     0x01080257   block_current_num=0x108=264  <- счётчик ИДЁТ
+0x168 TRI2     0x4a85000a   start_delay=0x4a85=19077
+```
+BASIC1/2/3 = 0 ⇒ сток тоже в режиме `tcon0_cfg_mode_tri`, не `auto`.
+
+DPHY (0x01ca1000):
+```
+0x00 GCTL      0x00000031
+0x04 TX_CTL    0x10000000
+0x10 TX_TIME0  0x0a06000e
+0x14           0x0a033207
+0x18           0x0000001e
+0x4c ANA0      0x9f007f00
+0x50           0x97000000
+0x54           0x0f000012
+0x58           0xff040000
+0x5c ANA4      0x01f01555
+```
+
+TCON-TOP (0x01c70000): всё 0, кроме `0x20 GATE_SRC = 0x00010000`.
+
+CCU:
+```
+0x040 pll-mipi    0x80c00a1f
+0x048 pll_video0  0x83006207
+0x04c pll_video1  0x80002700
+0x060 bus gate0   0xfea24462
+0x064 bus gate1   0x44101000
+0x104 DE          0x81000000   mux=1 (pll_de), div=0
+0x110 tcon-lcd0   0x84000000   mux=4 (pll-mipi)
+0x168 dsi-dphy    0x00008001
+0x2c0/0x2c4 reset 0xfea24462 / 0x44101000
+```
+
 ## Подсветка
 
 - Только PWM0/PB2 (25 кГц, полярность 0). `lcd_bl_en` пуст → enable подсветки прошит аппаратно.

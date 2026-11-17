@@ -28,7 +28,7 @@ diff -ruN a/drivers/misc/Makefile b/drivers/misc/Makefile
 diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdump.c
 --- a/drivers/misc/rigol-dm858-regdump.c
 +++ b/drivers/misc/rigol-dm858-regdump.c
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,170 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * DM858 display bring-up: raw display register dumper.
@@ -47,6 +47,7 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +#include <linux/kernel.h>
 +#include <linux/workqueue.h>
 +
++#define DM858_DE_PHYS		0x01100000
 +#define DM858_TCON_TOP_PHYS	0x01c70000
 +#define DM858_TCON_LCD_PHYS	0x01c71000
 +#define DM858_DSI_PHYS		0x01ca0000
@@ -65,6 +66,19 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	unsigned int		 count;
 +};
 +
++/*
++ * DE2 mixer 0 global block.  The DE base is 0x01000000 and de_rtmx_init()
++ * places the mixer's global registers at +0x100000 (see de_rtmx.c).  GLB_CTL
++ * bit 0 (rt_en) says whether the mixer runs; GLB_STATUS bit 4 (busy_status)
++ * whether it is actually scanning out.
++ */
++static const struct dm858_reg dm858_de_regs[] = {
++	{ "GLB_CTL",	0x000 },
++	{ "GLB_STATUS",	0x004 },
++	{ "GLB_DBUFF",	0x008 },
++	{ "GLB_SIZE",	0x00c },
++};
++
 +/* TCON TOP: 0x1c = PORT_SEL, 0x20 = GATE_SRC (bit 16 = TCON->DSI gate). */
 +static const struct dm858_reg dm858_tcon_top_regs[] = {
 +	{ "PORT_SEL",	0x01c },
@@ -73,6 +87,7 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +
 +/* TCON-LCD0: DCLK, CPU interface and the three TRI words feeding the DSI. */
 +static const struct dm858_reg dm858_tcon_lcd_regs[] = {
++	{ "GCTL",	0x000 },
 +	{ "GINT0",	0x004 },
 +	{ "GINT1",	0x008 },
 +	{ "CTL",	0x040 },
@@ -82,6 +97,8 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	{ "BASIC2",	0x050 },
 +	{ "BASIC3",	0x054 },
 +	{ "CPU_IF",	0x060 },
++	{ "IO_POL",	0x088 },
++	{ "IO_TRI",	0x08c },
 +	{ "TRI0",	0x160 },
 +	{ "TRI1",	0x164 },
 +	{ "TRI2",	0x168 },
@@ -117,6 +134,7 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	  .count = ARRAY_SIZE(_regs) }
 +
 +static struct dm858_block dm858_blocks[] = {
++	DM858_BLOCK("DE",       DM858_DE_PHYS,       dm858_de_regs),
 +	DM858_BLOCK("TCON_TOP", DM858_TCON_TOP_PHYS, dm858_tcon_top_regs),
 +	DM858_BLOCK("TCON_LCD", DM858_TCON_LCD_PHYS, dm858_tcon_lcd_regs),
 +	DM858_BLOCK("DSI",      DM858_DSI_PHYS,      dm858_dsi_regs),
