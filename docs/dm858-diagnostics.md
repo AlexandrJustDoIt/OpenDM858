@@ -94,7 +94,8 @@ INITRAMFS=/tmp/opencode/debug.cpio.gz kernel/sunxi/fel-boot.sh
 Capture the serial log (UART0, 115200) and filter it:
 
 ```sh
-grep DM858REG /tmp/opencode/uart.log
+kernel/sunxi/uart-capture.sh 90 /tmp/opendm-uart.log   # start before the FEL boot
+grep DM858REG /tmp/opendm-uart.log
 ```
 
 A FEL session must stay in one `sunxi-fel` invocation. After boot the USB port
