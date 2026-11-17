@@ -5,7 +5,7 @@ disp-objs :=  dev_disp.o dev_fb.o dev_disp_debugfs.o
 disp-objs += disp_sys_intf.o
 disp-objs += de/disp_display.o de/disp_features.o de/disp_device.o de/disp_lcd.o de/disp_manager.o de/disp_private.o
 disp-objs += de/disp_smart_backlight.o de/disp_enhance.o de/disp_capture.o
-disp-objs += lcd/panels.o lcd/lcd_source.o lcd/default_panel.o
+disp-objs += lcd/panels.o lcd/lcd_source.o lcd/default_panel.o lcd/jd9365_dm858.o
 
 # lowlevel_v2x (R40/sun8iw11 DE2.x display engine lowlevel)
 mydir = de/lowlevel_v2x

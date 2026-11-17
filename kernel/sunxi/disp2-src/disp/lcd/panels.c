@@ -4,6 +4,7 @@ struct sunxi_lcd_drv g_lcd_drv;
 
 __lcd_panel_t* panel_array[] = {
 	&default_panel,
+	&jd9365_dm858_panel,
 	/* add new panel below */
 	NULL,
 };

@@ -81,3 +81,12 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 '
 echo "fast build done"
 ls -l "$out/Image" "$out/sun8i-r40-rigol-dm858.dtb"
+
+# The FEL boot loads the initramfs, and the initramfs packs disp.ko.  Rebuild it
+# here so the freshly built module is what actually boots: a stale initramfs
+# silently runs the previous driver (that is how a panel-driver change can look
+# like it had no effect at all).  initramfs.sh needs the meter binary and the
+# host ARM toolchain, so a failure here is only a warning.
+if [ -x "$here/initramfs.sh" ]; then
+	"$here/initramfs.sh" || echo "warning: initramfs rebuild failed; run kernel/sunxi/initramfs.sh" >&2
+fi

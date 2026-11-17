@@ -77,6 +77,7 @@ extern __lcd_panel_t sl008pn21d_panel;
 extern __lcd_panel_t default_eink;
 extern __lcd_panel_t default_panel;
 extern __lcd_panel_t lt070me05000_panel;
+extern __lcd_panel_t jd9365_dm858_panel;
 extern __lcd_panel_t wtq05027d01_panel;
 extern __lcd_panel_t t27p06_panel;
 extern __lcd_panel_t dx0960be40a1_panel;

@@ -180,8 +180,13 @@ what is being debugged, so output there may be invisible.
 `docs/dm858-stock-disp.md`). Это закрыло гадание по панели/тактам/GPIO.
 
 Итоги:
-- **DCS-init не нужен.** Сток использует `lcd_driver_name = "default_lcd"`, чей
-  `LCD_panel_init` пуст (наш порт идентичен BSP). Гипотеза «нет DCS-init» снята.
+- **DCS-init нужен, но его делает загрузчик.** Сток использует
+  `lcd_driver_name = "default_lcd"` с ПУСТОЙ `LCD_panel_init`: init-последовательность
+  панели в ядро не входит. В стоке панель поднимает boot0/U-Boot до старта ядра
+  (отсюда BOOTLOGO.BMP в разделе `bootloader`). При загрузке через FEL загрузчик не
+  выполняется, поэтому последовательность надо слать из Linux — см. раздел
+  «2026-11-18: панель JD9365, init из Linux, сборка/загрузка» ниже.
+  (Ранняя формулировка «DCS-init не нужен» была неверной.)
 - **Питание/enable панели.** Сток держит в 1 линии `lcd_gpio_0=PA16`, `lcd_gpio_1=PA17`,
   `lcd_switch=PI5` (живой PA_CFG2/PA_DAT подтверждает). Раньше мы их не драйвили.
   Добавлены gpio-hogs PA16/PA17/PI5 (output-high); старый hog `lcd_switch` был сломан
@@ -216,3 +221,54 @@ what is being debugged, so output there may be invisible.
 Фикс: в `disp_mgr_clk_enable` после `clk_set_rate(300М)+enable` обновлять
 `mgrp->cfg->config.de_freq = clk_get_rate(mgrp->clk)` (в apply оно копируется через
 `memcpy(&data, mgrp->cfg, ...)` и попадает в `de_update_clk_rate`).
+
+## 2026-11-18: панель JD9365, init из Linux, сборка/загрузка
+
+Панель DM858 — та же 7″ 1024×600 **Jadard JD9365**, что и в DHO800/DHO900. Доказательства:
+
+- Живой стоковый DTB (`docs/dm858-stock-disp.md`): 1024×600, 4 линии DSI, RGB888, video mode.
+- OOS-дерево DHO900 (`kernel/dts/rk3399-rigol-dho900.dts`) содержит комментарий
+  `/* The panel ID 93 65 04 makes this a Jadard JD9365. */` и полную `panel-init-sequence`
+  (записи вида `data_type delay len payload`).
+- Эта же последовательность дословно лежит в `patches/0002-panel-jd9365.patch`
+  (mainline-драйвер `panel-rigol-jd9365.c`, `init_sequence[]`).
+
+`lt070me05000` — **не** наша панель: это JDI 1200×1920 (её init задаёт column 0..1199 /
+page 0..1919). Порт `lt070me05000.c` из BSP удалён, чтобы не путал.
+
+**Кто инициализирует панель.** Стоковое ядро использует `default_lcd` с пустой
+`LCD_panel_init` (проверено в вендорском BSP-дереве), т.е. DCS-init панели ядро не шлёт.
+В стоке панель поднимает boot0/U-Boot (поэтому в разделе `bootloader` есть BOOTLOGO.BMP).
+При цепочной загрузке через FEL загрузчик не выполняется → панель остаётся в sleep
+(подсветка горит, изображения нет). Отсюда вывод: последовательность надо слать из Linux.
+
+**Реализация в disp2.** `disp2-src/disp/lcd/jd9365_dm858.c` (панель `jd9365_dm858_panel`)
+шлёт `init_sequence[]`, байт-в-байт равную DHO900-последовательности (988 байт, сверено
+скриптом). Регистрация: `disp/Makefile`, `panels.c` (`panel_array[]`), `panels.h`
+(`extern`), в DTS `lcd_driver_name = "jd9365_dm858"`. Порядок open-flow:
+`LCD_power_on` → `LCD_panel_init` (DCS уходят в LP/command mode: `disp_al_lcd_cfg`/`dsi_cfg`
+уже выставили `module_en`/`cmd_mode_en`) → `sunxi_lcd_tcon_enable` (DSI → video mode) →
+`LCD_bl_open`. Линии PA16/PA17/PI5 держат gpio-хоги (output-high), драйвер панели их не
+трогает.
+
+**Две ошибки сборки/загрузки, найденные при этом** (обе чинили «изменение ничего не даёт»):
+
+1. `build-fast.sh` не пересобирал initramfs, а FEL-загрузка берёт `disp.ko` именно из него.
+   Новый `disp.ko` (01:15) при старом `initramfs.cpio.gz` (00:20) → загружался прежний
+   драйвер, и лог совпадал с предыдущим прогоном до строки. Теперь `build-fast.sh` в конце
+   вызывает `initramfs.sh`, а `fel-boot.sh` **отказывается** грузить дефолтный initramfs,
+   если он старше `out/base/modules/disp.ko`.
+2. `/init` (loader.c) писал диагностику в `stdout`, а последний `console=` в bootargs —
+   `tty0` (панель), поэтому на UART0 сообщений лоадера не было вовсе. `/dev/ttyS0` в
+   initramfs отсутствует (devtmpfs никто не монтирует). Теперь loader.c делает
+   `mkdir("/dev"); mknod("/dev/ttyS0", …)` и пишет туда явно, плюс `fflush(stdout)`.
+
+**Как воспроизвести:**
+
+```sh
+kernel/sunxi/build-fast.sh        # собирает Image, DTB, disp.ko и пересобирает initramfs
+kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log   # Android → reboot efex → FEL boot + UART
+```
+
+`fel-cycle.sh` сам сбрасывает USB, если SoC застрял в stale-FEL; иначе нужен физический
+power-cycle (Android → `adb reboot efex`).

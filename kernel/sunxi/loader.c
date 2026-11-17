@@ -3,6 +3,8 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <linux/fb.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -25,6 +27,7 @@ static void ulog(const char *fmt, ...)
 	n = vsnprintf(b, sizeof(b), fmt, ap);
 	va_end(ap);
 	printf("%s\n", b);
+	fflush(stdout);
 	if (uartfd >= 0) {
 		write(uartfd, b, n);
 		write(uartfd, "\n", 1);
@@ -75,6 +78,12 @@ static void draw(void)
 
 int main(void)
 {
+	/* The last console on the kernel command line is tty0 (the panel), so
+	 * our stdout may be invisible while the panel is exactly what we are
+	 * debugging.  Nothing mounts devtmpfs before us, so create the node and
+	 * log to UART0 explicitly as well. */
+	mkdir("/dev", 0755);
+	mknod("/dev/ttyS0", S_IFCHR | 0666, makedev(4, 64));
 	uartfd = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
 	ulog("opendm init: loading display modules");
 	load("/cfbfillrect.ko");

@@ -22,7 +22,7 @@
 ## Стоковый узел lcd0 (точные значения)
 
 ```
-lcd_driver_name = "default_lcd";      // DCS-init НЕ нужен, init пустой
+lcd_driver_name = "default_lcd";      // у ядра LCD_panel_init ПУСТ → DCS-init ядро не шлёт
 lcd_if          = 4 (DSI);  lcd_dsi_if = 0 (video mode);  lcd_dsi_lane = 4;  lcd_dsi_format = 0 (RGB888)
 lcd_x/y         = 1024 x 600
 lcd_dclk_freq   = 68 MHz
@@ -38,8 +38,15 @@ boot_disp = 0x10a;  screen0_output_type=1 (LCD), screen0_output_mode=4 (DSI)
 fb0_format=9, fb0 1024x600
 ```
 
-Вывод: панель — стоковый `default_lcd`, тайминги уже совпадают с нашими. Не хватает
-драйва линий PA16/PA17/PI5 (у стока они в 1).
+Вывод: тайминги уже совпадают с нашими. Не хватает драйва линий PA16/PA17/PI5 (у стока они в 1).
+
+**Важно (уточнено):** `default_lcd` — это заглушка с ПУСТОЙ `LCD_panel_init`, т.е. ядро
+init-последовательность панели НЕ отправляет. В стоке панель поднимает загрузчик (boot0/U-Boot)
+до передачи управления ядру — поэтому виден BOOTLOGO.BMP. При цепочной загрузке через FEL
+загрузчик не выполняется, панель остаётся в sleep (подсветка горит, изображения нет). Значит
+последовательность надо слать из Linux: см. `disp2-src/disp/lcd/jd9365_dm858.c` (JD9365,
+1024x600; байт-в-байт совпадает с `panel-init-sequence` DHO900 из OOS и с
+`patches/0002-panel-jd9365.patch`).
 
 ## GPIO (живой дамп PIO)
 

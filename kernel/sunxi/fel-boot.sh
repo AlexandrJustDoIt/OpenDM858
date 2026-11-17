@@ -38,6 +38,18 @@ for f in "$uboot" "$zimage" "$dtb" "$initramfs"; do
 	[ -f "$f" ] || { echo "missing $f (run the build scripts)" >&2; exit 1; }
 done
 
+# The initramfs packs disp.ko, so a stale one boots the previous driver without
+# any error.  Refuse the default initramfs when it predates the built module.
+# An explicit INITRAMFS= override is the caller's choice and is not checked.
+if [ -z "${INITRAMFS:-}" ]; then
+	mod="$out/modules/disp.ko"
+	if [ -f "$mod" ] && [ "$initramfs" -ot "$mod" ]; then
+		echo "error: $initramfs is older than $mod" >&2
+		echo "       the FEL boot would load the previous disp.ko; run kernel/sunxi/initramfs.sh (or build-fast.sh)" >&2
+		exit 1
+	fi
+fi
+
 # sunxi-fel: built once, kept next to this script's work dir (in a container with libusb + libfdt).
 fel_dir="$here/.fel-tool"
 fel_image="oos-fel"

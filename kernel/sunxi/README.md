@@ -9,7 +9,10 @@ kernel from kernel.org instead:
 | `src/linux-6.12.115.tar.xz` | Linux 6.12.115 from kernel.org, unchanged. Not in git; `base.sha256` names it and `build.sh` downloads it. |
 | `config.fragment` | options on top of `sunxi_defconfig` (see below) |
 | `dts/sun8i-r40-rigol-dm858.dts` | bring-up device tree skeleton, not the real board DT |
-| `build.sh` | Docker build, results in `out/base/` |
+| `build.sh` | full Docker build, results in `out/base/` |
+| `build-fast.sh` | incremental rebuild of `out/base/` in the same Docker volume (the debug loop) |
+| `initramfs.sh` | packs `/init` (loader.c), `opendm` and the built modules into `initramfs.cpio.gz` |
+| `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC) |
 
 ```sh
 kernel/sunxi/build.sh
@@ -19,6 +22,25 @@ kernel/sunxi/build.sh
 # out/base/kernel.release    module directory name
 # out/base/modules.tar.gz    modules_install tree
 ```
+
+## Build and boot loop
+
+The first build is `build.sh` (it fills the Docker volume with the kernel tree). After
+that use the incremental loop:
+
+```sh
+kernel/sunxi/build-fast.sh                        # Image, DTB, disp.ko + initramfs
+kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log  # Android -> reboot efex -> FEL boot, UART to the log
+```
+
+`build-fast.sh` resets only the files the patches and the `disp2-src/` copy touch, re-applies
+them, rebuilds, and then re-runs `initramfs.sh`. That last step matters: the FEL boot loads
+`disp.ko` **from the initramfs**, so a stale `initramfs.cpio.gz` silently boots the previous
+driver. `fel-boot.sh` refuses the default initramfs when it is older than the built module.
+
+The panel (Jadard JD9365, 1024x600) is initialised from Linux by
+`disp2-src/disp/lcd/jd9365_dm858.c`; see `../../docs/dm858-diagnostics.md` for why the stock
+`default_lcd` node does not do it and what the FEL boot has to send instead.
 
 Everything here is **unverified on a DM858**. The stock Android system is the reference: its `/proc/config.gz`,
 `/sys/firmware/fdt` (or the DTB partition) and its partition table decide what the board really is. Until those are

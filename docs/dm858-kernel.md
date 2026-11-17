@@ -122,7 +122,7 @@ Panel (`lcd0`, `lcd_if = 4`, `lcd_dsi_lane = 4`, video mode, RGB888):
 | Refresh | about 79.7 Hz (matches the framebuffer mode `U:1024x600p-79`) |
 | Backlight | PWM channel 0, 25 kHz, max 100 |
 | Power/enable | `lcd_gpio_0` PA16, `lcd_gpio_1` PA17, `lcd_switch` PI5 (pio cells: port, pin, ...) |
-| Driver name | `default_lcd`: the stock panel is not named, so its init sequence (if any) is not in the tree |
+| Driver name | `default_lcd`: the kernel sends no panel init (empty `LCD_panel_init`); the bootloader brings the panel up |
 
 Mainline has everything for the R40 display path. The R40 shares the A64/A83T display IP: the stock `lcd0@01c0c000`
 is the TCON-LCD at the same address as the A64 `tcon0`, and the DSI is at `0x01ca0000` with the DPHY at `0x01ca1000`,
@@ -135,11 +135,16 @@ Done: the `tcon_lcd0` (`sun8i-r40-tcon-lcd`), `dsi` (`sun8i-r40-mipi-dsi`) and `
 (reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver with the DHO init sequence is in
 `patches/0002-panel-jd9365.patch` (`CONFIG_DRM_PANEL_RIGOL_JD9365`). The kernel builds and the DTB carries the nodes.
 
-Still open for the display: the backlight (the DM858's PWM pin is not known) and the panel power/switch GPIO roles
-(`lcd_gpio_0/1`, `lcd_switch`). The panel reset line is set to PB12, unverified. `panel-jdi-lt070me05000` is **not** the match: it is a 1200 x 1920 portrait
-panel (`clock = 155493`). The stock kernel's list of panel names contains `lt070me05000`, `wtq05027d01`, `t27p06`,
-`dx0960be40a1`, `tft720x1280`, `tft1366x768`, `S6D7AA0X01`, but nothing ties them to this unit. The panel model is
-printed on the panel itself; reading it is the quickest way to settle the init sequence.
+This mainline DRM path is kept as an alternative; in the current build the board DTS disables the
+mainline TCON/DSI/DPHY nodes and the active path is the ported Allwinner `disp2` fbdev driver
+(`CONFIG_DISP2_SUNXI=m`, `disp2-src/`), loaded from `/init`. Do not compare register dumps across
+the two stacks; see [dm858-diagnostics.md](dm858-diagnostics.md).
+
+Resolved since: the backlight is PWM0/PB2, driven by the mainline `pwm-backlight`; the panel
+power/switch lines are `lcd_gpio_0` = PA16 (power), `lcd_gpio_1` = PA17 (reset), `lcd_switch` =
+PI5, all held high by gpio-hogs. The panel is the Jadard JD9365 (see the next section); its
+init sequence is sent from Linux. `panel-jdi-lt070me05000` is **not** the match: it is a
+1200 x 1920 portrait panel (`clock = 155493`), and its BSP port has been removed.
 
 Touch (`focaltech,fts`, I2C3, address `0x38`): reset `pio 1,12` (PB12), IRQ `pio 8,15` (PI15), 10 touch points,
 display coordinates `0 0 1024 600`, no keys. Matches the GPIO numbers 44 and 271 from the driver log.
@@ -164,6 +169,13 @@ Timings differ between the two units, and the DM858 stock values are the ones th
 | Frame rate | 79.7 Hz | 99 Hz |
 
 So the DM858 uses the stock timings, and the JD9365 init sequence comes from the DHO file.
+
+Because the stock kernel node is `default_lcd` with an empty `LCD_panel_init`, the kernel never
+sends that sequence: in the stock boot the loader (boot0/U-Boot) brings the panel up first. A
+chain-load over FEL skips the loader, so the sequence has to be sent from Linux. It is
+implemented in the ported `disp2` fbdev driver (`disp2-src/disp/lcd/jd9365_dm858.c`, panel name
+`jd9365_dm858`), byte-for-byte identical to the DHO `panel-init-sequence`. Details and the
+build/loader pitfalls are in [dm858-diagnostics.md](dm858-diagnostics.md).
 
 What is **not** in mainline for R40, and blocks the display:
 

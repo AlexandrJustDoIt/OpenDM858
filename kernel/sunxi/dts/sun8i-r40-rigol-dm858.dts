@@ -298,7 +298,7 @@
 		pinctrl-names = "active", "sleep";
 		status = "okay";
 		lcd_used = <1>;
-		lcd_driver_name = "default_lcd";
+		lcd_driver_name = "jd9365_dm858";
 		lcd_backlight = <70>;
 		lcd_if = <4>;           /* DSI */
 		lcd_x = <1024>;
