@@ -97,3 +97,9 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	chown -R "$OUT_OWNER" /out
 	ls -la /out
 '
+
+# The FEL boot takes disp.ko from the initramfs, so pack the freshly built
+# modules right away; otherwise the next boot silently runs the previous driver.
+if [ -x "$here/initramfs.sh" ]; then
+	"$here/initramfs.sh" || echo "warning: initramfs rebuild failed; run kernel/sunxi/initramfs.sh" >&2
+fi
