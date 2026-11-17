@@ -6,15 +6,20 @@ nothing here is flashed to the device, every boot is over FEL.
 
 ## Two display stacks — do not mix their register dumps
 
-The working tree (`/home/alex/Rigol/dm858` in the bring-up setup) contains a
-ported Allwinner `disp2` driver which is loaded from `/init` as `disp.ko`. The
-kernel in this repository uses mainline DRM/sun4i. Both touch the same TCON,
-TCON-TOP and DSI registers.
+This repository contains both stacks:
 
-A dump taken from a mainline DRM probe therefore says nothing about what
-`disp2` does a second later, and vice versa. The register dumper below is
-implemented as a built-in kernel driver precisely to stay independent of both
-stacks and to keep working even when `/init` is broken.
+- the ported Allwinner `disp2` fbdev driver (`kernel/sunxi/disp2-src/`, built as
+  `disp.ko` from `CONFIG_DISP2_SUNXI=m`), which is the primary path and is
+  loaded from `/init`;
+- mainline DRM/sun4i, kept as an alternative.
+
+The board DTS disables the mainline TCON/TCON-TOP/DSI/DPHY nodes and enables the
+`disp2` nodes, so only `disp2` touches the registers in a normal build.
+
+A dump taken from a mainline DRM probe says nothing about what `disp2` does a
+second later, and vice versa. The register dumper below is implemented as a
+built-in kernel driver precisely to stay independent of both stacks and to keep
+working even when `/init` is broken.
 
 ## Findings so far
 
@@ -36,12 +41,12 @@ stacks and to keep working even when `/init` is broken.
    gzip -t kernel/sunxi/initramfs.cpio.gz
    gzip -dc kernel/sunxi/initramfs.cpio.gz | cpio -t | head
    ```
-   Also check the size in the U-Boot `bootcmd`: this repository has
-   `bootz 0x42000000 0x44000000:0x612f4 0x43000000` in
-   `kernel/sunxi/uboot/rigol_dm858_defconfig`, while the last boot reported a
-   1 MiB ramdisk. A wrong size truncates or over-reads the image. The
-   register dumper does not depend on fixing this; fixing it is a separate
-   prerequisite for changing `/init`.
+   Also check the size in the U-Boot `bootcmd`. The initramfs now carries the
+   loader, `opendm` and the modules, so it no longer fits in 1 MiB; this
+   repository passes `bootz 0x42000000 0x44000000:0x800000 0x43000000`
+   (`kernel/sunxi/uboot/rigol_dm858_defconfig`). Declaring more room than the
+   gzip stream uses is safe; declaring less truncates it. The register dumper
+   does not depend on the initramfs.
 3. **The `замечание.txt` hypothesis is obsolete.** TCON-TOP reset deassert and
    the bus clock are already moved from `bind()` to `probe()` before
    `component_add()` by `0005-tcon-top-clocks.patch`.
@@ -65,28 +70,19 @@ inherited.
 
 Build and boot:
 
-In this repository the patches are applied by `build.sh` in filename order, so
-a normal build picks up both `0007` and `0008`.
-
-The bring-up tree is different: it already contains the ported `disp2` driver
-and, according to the last test report, its own copy of the DCLK fix inside
-`0004-debug-display.patch`. **Do not blindly apply `0007` there.** Check the
-source first:
+`build.sh` applies `patches/*.patch` in filename order, copies `disp2-src/`
+into the kernel tree and builds `zImage`, the DTB and the modules, so a normal
+build picks up `0007` and `0008` together with `disp2`. After the first full
+build, use the incremental loop:
 
 ```sh
-grep -n "GENMASK(31, 28)\|dclk_gate_mask" \
-    <working-tree>/kernel-source/drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c
+kernel/sunxi/build-fast.sh
+kernel/sunxi/initramfs.sh
+kernel/sunxi/fel-boot.sh
 ```
 
-If it already uses `GENMASK(31, 28)`, skip `0007`. Otherwise apply it by hand
-to that source tree. Apply `0008` directly to the source tree as well; a clean
-`build.sh` would discard the `disp2` port:
-
-```sh
-cd <working-tree>/kernel-source
-patch -p1 < /home/alex/Rigol/OpenDM/kernel/sunxi/patches/0008-dm858-regdump.patch
-# rebuild with the working tree's own build script, then boot once over FEL
-```
+`build-fast.sh` resets only the files the patches and the `disp2` copy touch,
+re-applies them and rebuilds in the Docker volume.
 
 To try an alternative ramdisk without overwriting the working one, use the
 path overrides in `fel-boot.sh`:
