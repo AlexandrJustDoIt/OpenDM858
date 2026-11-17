@@ -1623,7 +1623,9 @@ static s32 disp_init(struct platform_device *pdev)
 
 	para->feat_init.chn_cfg_mode = g_disp_drv.disp_init.chn_cfg_mode;
 
+	pr_info("DBG disp_init: bsp_disp_init begin\n");
 	bsp_disp_init(para);
+	pr_info("DBG disp_init: bsp_disp_init done\n");
 	num_screens = bsp_disp_feat_get_num_screens();
 	for (disp=0; disp<num_screens; disp++) {
 		g_disp_drv.mgr[disp] = disp_get_layer_manager(disp);
@@ -1632,12 +1634,17 @@ static s32 disp_init(struct platform_device *pdev)
 	g_disp_drv.eink_manager[0] = disp_get_eink_manager(0);
 #endif
 	lcd_init();
+	pr_info("DBG disp_init: lcd_init done\n");
 	bsp_disp_open();
+	pr_info("DBG disp_init: bsp_disp_open done\n");
 
 	fb_init(pdev);
+	pr_info("DBG disp_init: fb_init done\n");
 	composer_init(&g_disp_drv);
+	pr_info("DBG disp_init: composer_init done\n");
 	g_disp_drv.inited = true;
 	start_process();
+	pr_info("DBG disp_init: start_process done\n");
 
 
 	__inf("%s finish\n", __func__);

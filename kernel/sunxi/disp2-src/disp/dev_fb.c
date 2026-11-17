@@ -577,10 +577,12 @@ static int sunxi_fb_pan_display(struct fb_var_screeninfo *var,struct fb_info *in
 				config.info.fb.crop.y = ((unsigned long long)(var->yoffset + y_offset)) << 32;;
 				config.info.fb.crop.width = ((long long)var->xres) << 32;
 				config.info.fb.crop.height = ((long long)(var->yres / buffer_num)) << 32;
+				pr_info("DBG sunxi_fb_pan_display: set_layer_config begin\n");
 				if (0 != mgr->set_layer_config(mgr, &config, 1)) {
 					__wrn("fb %d, set_layer_config(%d,%d,%d) fail\n", info->node, sel, chan, layer_id);
 					return -1;
 				}
+				pr_info("DBG sunxi_fb_pan_display: set_layer_config done\n");
 			}
 		}
 	}
@@ -656,8 +658,10 @@ static int sunxi_fb_set_par(struct fb_info *info)
 			config.info.fb.crop.y = var->yoffset + y_offset;
 			config.info.fb.crop.width = var->xres;
 			config.info.fb.crop.height = var->yres / buffer_num;
+			pr_info("DBG sunxi_fb_set_par: set_layer_config begin\n");
 			if (mgr && mgr->get_layer_config && mgr->set_layer_config)
 				mgr->set_layer_config(mgr, &config, 1);
+			pr_info("DBG sunxi_fb_set_par: set_layer_config done\n");
 		}
 	}
 	return 0;
@@ -1453,8 +1457,10 @@ static s32 display_fb_request(u32 fb_id, struct disp_fb_create_info *fb_para)
 			config.info.fb.color_space = DISP_BT601;
 
 #if !defined(CONFIG_EINK_PANEL_USED)
+			pr_info("DBG display_fb_request: set_layer_config begin\n");
 			if (mgr && mgr->set_layer_config)
 				mgr->set_layer_config(mgr, &config, 1);
+			pr_info("DBG display_fb_request: set_layer_config done\n");
 #endif
 		}
 	}
@@ -1684,7 +1690,9 @@ s32 fb_init(struct platform_device *pdev)
 #endif
 		}
 		for (i = 0; i < 8; i++){
+			pr_info("DBG fb_init: register_framebuffer %d begin\n", i);
 			register_framebuffer(g_fbi.fbinfo[i]);
+			pr_info("DBG fb_init: register_framebuffer %d done\n", i);
 		}
 	}
 
