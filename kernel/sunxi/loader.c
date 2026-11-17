@@ -47,12 +47,20 @@ static int load(const char *path)
 
 static void draw(void)
 {
-	int fd = open("/dev/fb0", O_RDWR);
+	int fd, tries;
 	struct fb_fix_screeninfo fix;
 	struct fb_var_screeninfo var;
 	unsigned char *fb;
 	unsigned int x, y;
 
+	/* disp2 brings the panel up from a workqueue, so the framebuffer is only
+	 * usable a moment after the module returns. */
+	for (tries = 0; tries < 50; tries++) {
+		fd = open("/dev/fb0", O_RDWR);
+		if (fd >= 0)
+			break;
+		usleep(100000);
+	}
 	if (fd < 0) { ulog("open /dev/fb0 failed"); return; }
 	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0) { ulog("fscrninfo failed"); return; }
 	if (ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) { ulog("vscrninfo failed"); return; }
@@ -78,18 +86,32 @@ static void draw(void)
 
 int main(void)
 {
+	int i;
+
 	/* The last console on the kernel command line is tty0 (the panel), so
 	 * our stdout may be invisible while the panel is exactly what we are
-	 * debugging.  Nothing mounts devtmpfs before us, so create the node and
-	 * log to UART0 explicitly as well. */
+	 * debugging.  Nothing mounts devtmpfs before us, so create the nodes we
+	 * need: UART0 for the log and fb0 for the colour bars. */
 	mkdir("/dev", 0755);
 	mknod("/dev/ttyS0", S_IFCHR | 0666, makedev(4, 64));
+	mknod("/dev/fb0", S_IFCHR | 0666, makedev(29, 0));
 	uartfd = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
 	ulog("opendm init: loading display modules");
 	load("/cfbfillrect.ko");
 	load("/cfbcopyarea.ko");
 	load("/cfbimgblt.ko");
 	load("/disp.ko");
+
+	/* Give the workqueue that enables the panel time to finish before the
+	 * first frame is written. */
+	ulog("opendm init: waiting for the display");
+	for (i = 0; i < 50; i++) {
+		if (access("/dev/fb0", F_OK) == 0)
+			break;
+		usleep(100000);
+	}
+	sleep(2);
+
 	ulog("opendm init: drawing color bars");
 	draw();
 	ulog("opendm init: done, idling");
