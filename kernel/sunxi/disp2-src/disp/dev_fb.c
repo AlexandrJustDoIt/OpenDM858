@@ -674,10 +674,10 @@ static int sunxi_fb_set_par(struct fb_info *info)
 			}
 
 			var_to_disp_fb(&(config.info.fb), var, fix);
-			config.info.fb.crop.x = var->xoffset;
-			config.info.fb.crop.y = var->yoffset + y_offset;
-			config.info.fb.crop.width = var->xres;
-			config.info.fb.crop.height = var->yres;
+			config.info.fb.crop.x = ((long long)var->xoffset) << 32;
+			config.info.fb.crop.y = ((long long)(var->yoffset + y_offset)) << 32;
+			config.info.fb.crop.width = ((long long)var->xres) << 32;
+			config.info.fb.crop.height = ((long long)var->yres) << 32;
 			pr_info("DBG sunxi_fb_set_par: set_layer_config begin\n");
 			DBGU("[set_par:slc ");
 			DBGUD(sel);
