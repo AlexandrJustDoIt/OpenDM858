@@ -1,17 +1,25 @@
-/* Minimal init: load the disp2 fbdev modules, show the boot log on the panel
+/* Minimal init: load the disp2 fbdev modules, keep the boot log on the panel
  * (console=tty0) and then hand the panel to opendm.
  *
- * The kernel command line keeps console=tty0, so fbcon puts the boot log on the
- * panel as soon as disp2 registers fb0.  The log is what has to be watched while
- * the display is brought up, so opendm is started only at the end of the boot:
- * it takes over /dev/fb0 with its live meter screen, which overwrites the log.
- * opendm as PID 1 with no arguments defaults to that live screen, so we exec it
- * (a fork would leave it as PID 2 and it would refuse to start).
+ * Diagnostic: the picture (boot log or colour bars) appears and then vanishes
+ * about a second after the panel is enabled, while every SoC display register
+ * stays "on".  Two causes look identical from outside: either the framebuffer
+ * memory is cleared/overwritten (then redrawing keeps the picture), or the
+ * panel/DSI stops showing a perfectly intact framebuffer (then the panel or
+ * the pixel clock is at fault).  The monitor below counts the non-zero bytes
+ * of the framebuffer every 500 ms and logs them, without drawing anything so
+ * the boot log stays on screen.  A vanishing picture with a stable count means
+ * the display path broke, not the memory; a count that drops to ~0 means the
+ * framebuffer was cleared and a redraw would fix it.
  */
 #define _GNU_SOURCE
 #include <sys/syscall.h>
+#include <sys/mman.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/reboot.h>
+#include <linux/fb.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
@@ -56,12 +64,40 @@ static int load(const char *path)
 	return 0;
 }
 
+/* Watch the framebuffer contents without touching them. */
+static void monitor(void)
+{
+	struct fb_fix_screeninfo fix;
+	struct fb_var_screeninfo var;
+	unsigned char *fb;
+	int fd, i;
+
+	fd = open("/dev/fb0", O_RDWR);
+	if (fd < 0) { ulog("open /dev/fb0 failed"); return; }
+	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) < 0) { ulog("fscrninfo failed"); return; }
+	if (ioctl(fd, FBIOGET_VSCREENINFO, &var) < 0) { ulog("vscrninfo failed"); return; }
+	ulog("fb0: %ux%u bpp=%u smem_len=%u stride=%u",
+	     var.xres, var.yres, var.bits_per_pixel, fix.smem_len, fix.line_length);
+
+	fb = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (fb == MAP_FAILED) { ulog("mmap failed"); return; }
+
+	for (i = 0; i < 40; i++) {
+		unsigned long nz = 0, j;
+		for (j = 0; j < fix.smem_len; j++)
+			if (fb[j])
+				nz++;
+		ulog("fb watch %02d: non-zero %lu", i, nz);
+		usleep(500000);
+	}
+}
+
 int main(void)
 {
-	int i, fd;
+	int i;
 
 	/* The kernel does not mount devtmpfs for us, so create the nodes we need:
-	 * UART0 for the log, fb0 for opendm and /dev/null for its stdin. */
+	 * UART0 for the log, fb0 for the display and /dev/null for opendm's stdin. */
 	mkdir("/dev", 0755);
 	mknod("/dev/ttyS0", S_IFCHR | 0666, makedev(4, 64));
 	mknod("/dev/fb0", S_IFCHR | 0666, makedev(29, 0));
@@ -82,27 +118,13 @@ int main(void)
 		usleep(100000);
 	}
 
-	/* Keep the boot log on the panel through the bring-up, then run the UI. */
-	ulog("opendm init: keeping the boot log on screen for %d ms", OPENDM_DELAY_MS);
-	for (i = 0; i < OPENDM_DELAY_MS; i += 100)
-		usleep(100000);
+	monitor();
 
-	/* opendm's live loop reads commands from stdin; as PID 1 that is the
-	 * console and the read would block the redraw, so use /dev/null (EOF). */
-	fd = open("/dev/null", O_RDONLY);
-	if (fd >= 0) {
-		dup2(fd, 0);
-		if (fd != 0)
-			close(fd);
-	}
-
-	ulog("opendm init: starting opendm");
-	{
-		char *const argv[] = { (char *)"opendm", NULL };
-		char *const envp[] = { (char *)"PATH=/", NULL };
-		execve("/opendm", argv, envp);
-	}
-	ulog("opendm init: exec /opendm failed");
+	/* Return to the stock Android instead of hanging here: a plain reboot
+	 * boots from the eMMC again, so the next FEL cycle does not need a manual
+	 * power-cycle and fel-cycle.sh can pick the unit up automatically. */
+	ulog("opendm init: done, rebooting to stock Android");
+	reboot(RB_AUTOBOOT);
 	for (;;) pause();
 	return 0;
 }

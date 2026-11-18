@@ -28,10 +28,13 @@ diff -ruN a/drivers/misc/Makefile b/drivers/misc/Makefile
 +# DM858 display bring-up: raw register dumper, prints to the UART console.
 +obj-y				+= rigol-dm858-regdump.o
 +
+ obj-$(CONFIG_IBM_ASM)		+= ibmasm/
+ obj-$(CONFIG_IBMVMC)		+= ibmvmc.o
+ obj-$(CONFIG_AD525X_DPOT)	+= ad525x_dpot.o
 diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdump.c
 --- a/drivers/misc/rigol-dm858-regdump.c
 +++ b/drivers/misc/rigol-dm858-regdump.c
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,241 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * DM858 display bring-up: targeted display register dumper.
@@ -253,6 +256,20 @@ diff -ruN a/drivers/misc/rigol-dm858-regdump.c b/drivers/misc/rigol-dm858-regdum
 +	for (i = 0; i < ARRAY_SIZE(dm858_blocks); i++)
 +		dm858_blocks[i].base =
 +			dm858_map(dm858_blocks[i].phys, dm858_blocks[i].name);
++
++	/* disp2 never sets pll-mipi's rate, so it keeps U-Boot's default
++	 * (N=11,K=1,M=6 = 544 MHz) and the TCON pixel clock ends up ~2.75x too
++	 * high: the picture is smeared and drops out.  The stock bootloader uses
++	 * pll-video0 = 297 MHz (0x83006207) and pll-mipi = 198 MHz (0x80c00a1f).
++	 * Force those exact values so the scan-out matches the stock timing. */
++	{
++		void __iomem *ccu = ioremap(DM858_CCU_PHYS, 0x1000);
++		if (ccu) {
++			writel(0x83006207, ccu + 0x010); /* pll-video0 = 297 MHz */
++			writel(0x80c00a1f, ccu + 0x040); /* pll-mipi  = 198 MHz */
++			iounmap(ccu);
++		}
++	}
 +
 +	dm858_dump(dm858_tags[0]);
 +	schedule_delayed_work(&dm858_work, msecs_to_jiffies(2000));

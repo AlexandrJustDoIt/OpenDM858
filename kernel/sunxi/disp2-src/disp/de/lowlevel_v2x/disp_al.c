@@ -1,5 +1,6 @@
 #include "disp_al.h"
 #include "de_hal.h"
+#include <linux/io.h>
 #include "../../dbg_uart.h"
 
 /*
@@ -508,6 +509,21 @@ int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
 	 */
 	tcon1_open(screen_id);
 #endif
+
+	/* The mainline CCU computes pll-mipi when tcon-lcd0 is enabled and gets
+	 * it wrong (N=11,K=1,M=6 = 544 MHz from pll-video0), so the TCON pixel
+	 * clock is ~2.75x too high: the picture is smeared and drops out after a
+	 * second.  The stock bootloader uses pll-video0 = 297 MHz (0x83006207)
+	 * and pll-mipi = 198 MHz (0x80c00a1f).  Write them here so the scan-out
+	 * matches the stock timing exactly. */
+	{
+		void __iomem *ccu = ioremap(0x01c20000, 0x1000);
+		if (ccu) {
+			writel(0x83006207, ccu + 0x010); /* pll-video0 = 297 MHz */
+			writel(0x80c00a1f, ccu + 0x040); /* pll-mipi  = 198 MHz */
+			iounmap(ccu);
+		}
+	}
 
 	return 0;
 }
