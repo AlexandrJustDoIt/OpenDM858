@@ -20,6 +20,7 @@
 #include <sys/sysmacros.h>
 #include <sys/reboot.h>
 #include <linux/fb.h>
+#include <linux/kd.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
@@ -119,17 +120,40 @@ int main(void)
 	}
 
 	/* opendm's live loop reads commands from stdin; as PID 1 that is the
-	 * console and a read would block the redraw, so use /dev/null (EOF). */
+	 * console and a read would block the redraw, so use /dev/null (EOF).
+	 * Point stderr at the UART so opendm's diagnostics (the present verify)
+	 * reach uart-capture instead of the panel console. */
 	i = open("/dev/null", O_RDONLY);
 	if (i >= 0) {
 		dup2(i, 0);
 		if (i != 0)
 			close(i);
 	}
+	if (uartfd >= 0)
+		dup2(uartfd, 2);
 
 	/* The meter (opendm) is the DM858's real UI: run it on /dev/fb0 instead
 	 * of rebooting into the stock Android.  As PID 1 with no arguments it
 	 * defaults to its live screen. */
+	ulog("opendm init: waiting for the boot log to settle");
+	usleep(OPENDM_DELAY_MS * 1000);
+
+	/* fbcon and opendm share /dev/fb0.  console=tty0 keeps the boot log on
+	 * the panel until here, but afterwards every printk makes fbcon repaint
+	 * the console over the meter and the UI flickers away.  Put the VT in
+	 * graphics mode (KD_GRAPHICS) so fbcon stops drawing and opendm owns the
+	 * framebuffer. */
+	mknod("/dev/tty0", S_IFCHR | 0666, makedev(4, 0));
+	{
+		int tty = open("/dev/tty0", O_RDWR | O_NOCTTY);
+		if (tty < 0)
+			ulog("opendm init: open /dev/tty0 failed");
+		else if (ioctl(tty, KDSETMODE, KD_GRAPHICS) < 0)
+			ulog("opendm init: KDSETMODE KD_GRAPHICS failed");
+		else
+			ulog("opendm init: console in graphics mode");
+	}
+
 	ulog("opendm init: starting the meter UI on /dev/fb0");
 	{
 		char *const argv[] = { (char *)"opendm", NULL };

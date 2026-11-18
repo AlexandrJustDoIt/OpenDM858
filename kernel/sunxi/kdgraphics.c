@@ -1,0 +1,18 @@
+#include <sys/ioctl.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <linux/kd.h>
+#include <stdio.h>
+
+int main(void) {
+    int fd = open("/dev/tty0", O_RDWR | O_NOCTTY);
+    if (fd < 0) {
+        perror("open /dev/tty0");
+        return 1;
+    }
+    if (ioctl(fd, KDSETMODE, KD_GRAPHICS) < 0) {
+        perror("KDSETMODE KD_GRAPHICS");
+        return 1;
+    }
+    return 0;
+}

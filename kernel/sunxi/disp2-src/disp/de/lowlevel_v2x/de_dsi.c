@@ -90,7 +90,10 @@ u32 dsi_irq_query(u32 sel, enum __dsi_irq_id_t id)
 	en = dsi_dev[sel]->dsi_gint0.bits.dsi_irq_en;
 	fl = dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag;
 	if (en & fl & (1 << id)) {
-		dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag &= ~(1 << id);
+		/* GINT0 flag field is W1C: write 1 to clear the pending flag.
+		 * Writing 0 (or clearing the wrong bit) leaves it asserted and a
+		 * level-triggered IRQ storms. */
+		dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag |= (1 << id);
 		return 1;
 	} else {
 		return 0;
@@ -167,7 +170,13 @@ s32 dsi_open(u32 sel, disp_panel_para *panel)
 		 * its handler triggers the TCON (tcon0_tri_start) each frame, and
 		 * doing that while dsi_open is still starting the DSI races and
 		 * hangs.  After this the trigger keeps the TCON feeding frames. */
+		/* Clear any stale pending DSI flags (W1C) before enabling VBLK,
+		 * otherwise a pending flag can fire immediately and storm. */
+		dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag = 0xffff;
+		printk(KERN_INFO "DBG dsi_open: before irq_enable\n");
 		dsi_irq_enable(sel, DSI_IRQ_VIDEO_VBLK);
+		printk(KERN_INFO "DBG dsi_open: after irq_enable GINT0=0x%08x\n",
+		       dsi_dev[sel]->dsi_gint0.dwval);
 		printk(KERN_INFO "DBG dsi_open: line=%d lp2hs=%d inst=0x%x fifo=%d\n",
 		       dsi_dev[sel]->dsi_debug_video0.bits.video_curr_line,
 		       dsi_dev[sel]->dsi_debug_video1.bits.video_curr_lp2hs,

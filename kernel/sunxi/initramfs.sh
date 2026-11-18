@@ -1,51 +1,195 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# initramfs.sh: build a minimal initramfs for the DM858 test boot.
+# initramfs.sh: build the DM858 test initramfs.
 #
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz
 #
-# Contents: a tiny static /init loader that loads the disp2 fbdev modules
-# (disp.ko + cfb helpers), leaves the boot log on the panel (console=tty0) and
-# finally execs opendm, which runs the live meter screen on /dev/fb0. The loader
-# logs to /dev/ttyS0. No shell, no /proc: the loader uses finit_module directly.
+# Contents: busybox (shell, grep, coreutils, devmem, ...), a tiny kdgraphics
+# helper, the disp2 fbdev modules, and opendm.  /init is busybox init:
+# rcS mounts /proc,/sys,/dev, loads the display modules, shows the boot log on
+# the panel for a while, switches fbcon to graphics mode, and starts the meter
+# UI; a shell is respawned on ttyS0 for debugging.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm"
-loader="$here/loader"
 moddir="$here/out/base/modules"
+busybox="$here/src/busybox-armv7l"
+kdgraphics="$here/kdgraphics"
+out="$here/initramfs.cpio.gz"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
-if [ ! -x "$loader" ] || [ "$here/loader.c" -nt "$loader" ]; then
-	command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || {
-		echo "need arm-linux-gnueabihf-gcc (sudo kernel/sunxi/setup-host.sh)" >&2; exit 1; }
-	arm-linux-gnueabihf-gcc -static -O2 -o "$loader" "$here/loader.c"
+[ -f "$busybox" ] || { echo "missing $busybox (ARM busybox binary)" >&2; exit 1; }
+
+command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || {
+	echo "need arm-linux-gnueabihf-gcc (sudo kernel/sunxi/setup-host.sh)" >&2; exit 1; }
+if [ ! -x "$kdgraphics" ] || [ "$here/kdgraphics.c" -nt "$kdgraphics" ]; then
+	arm-linux-gnueabihf-gcc -static -O2 -o "$kdgraphics" "$here/kdgraphics.c"
 fi
 
-python3 - "$meter" "$loader" "$moddir" "$here/initramfs.cpio.gz" <<'PY'
-import gzip, sys, os
-meter = sys.argv[1]
-loader = sys.argv[2]
-moddir = sys.argv[3]
-out = sys.argv[4]
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$out" <<'PY'
+import gzip, os, stat, sys
 
-files = [("init", open(loader, 'rb').read(), 0o100755),
-         ("opendm", open(meter, 'rb').read(), 0o100755)]
+meter, moddir, busybox, kdgraphics, out = sys.argv[1:6]
+
+S_IFDIR = 0o040000
+S_IFLNK = 0o120000
+S_IFREG = 0o100000
+
+entries = []  # (name, mode, data_bytes_or_linktarget_str)
+
+def add_dir(name):
+    entries.append((name, S_IFDIR | 0o755, b""))
+
+def add_file(name, path, mode=0o755):
+    with open(path, 'rb') as f:
+        entries.append((name, S_IFREG | mode, f.read()))
+
+def add_file_data(name, data, mode=0o755):
+    if isinstance(data, str):
+        data = data.encode()
+    entries.append((name, S_IFREG | mode, data))
+
+def add_link(name, target):
+    entries.append((name, S_IFLNK | 0o777, target))
+
+# directory tree
+for d in ["bin", "sbin", "etc", "etc/init.d", "proc", "sys", "dev", "tmp", "root", "usr", "usr/bin", "usr/sbin"]:
+    add_dir(d)
+
+# busybox + applets
+add_file("bin/busybox", busybox, 0o755)
+applets = [
+    "sh", "ash", "ls", "cat", "grep", "egrep", "fgrep", "sed", "awk",
+    "echo", "printf", "test", "[", "[[",
+    "mount", "umount", "mkdir", "rmdir", "mknod", "mkfifo",
+    "cp", "mv", "rm", "ln", "chmod", "chown", "chgrp",
+    "sleep", "usleep", "sync", "uname", "hostname",
+    "ps", "top", "kill", "killall", "pidof",
+    "dmesg", "lsmod", "insmod", "rmmod", "modprobe",
+    "df", "du", "free", "uptime",
+    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "xargs", "find",
+    "hexdump", "strings", "od", "xxd",
+    "vi", "less", "more",
+    "clear", "reset", "stty", "tty",
+    "setsid", "cttyhack", "getty", "login",
+    "reboot", "poweroff", "halt",
+    "devmem", "dd", "cmp", "diff", "tar", "gzip", "gunzip",
+    "ifconfig", "ip", "ping", "route", "netstat",
+    "date", "hwclock", "seq", "expr", "true", "false", "yes",
+    "env", "printenv", "which", "basename", "dirname", "readlink", "realpath",
+    "touch", "stat", "read", "tee",
+]
+for a in applets:
+    add_link("bin/" + a, "busybox")
+# a few common sbin names
+for a in ["init", "getty", "reboot", "poweroff", "halt", "switch_root"]:
+    add_link("sbin/" + a, "../bin/busybox")
+
+# init -> busybox init
+add_link("init", "bin/busybox")
+
+# inittab: run rcS once, then a login shell on serial; keep init respawning it
+inittab = """\
+::sysinit:/bin/sh /etc/init.d/rcS
+ttyS0::respawn:/bin/sh
+::ctrlaltdel:/sbin/reboot
+::shutdown:/bin/umount -a -r
+"""
+add_file_data("etc/inittab", inittab, 0o644)
+
+# profile for a nicer interactive shell
+profile = """\
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PS1='dm858# '
+"""
+add_file_data("etc/profile", profile, 0o644)
+
+# rcS: mount, load display, show boot log, hand off to opendm, keep shell alive
+rcs = r"""#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /tmp
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+
+# fallback device nodes if devtmpfs is unavailable
+[ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
+[ -c /dev/null ]    || mknod -m 666 /dev/null    c 1 3
+[ -c /dev/ttyS0 ]   || mknod -m 666 /dev/ttyS0   c 4 64
+[ -c /dev/tty0 ]    || mknod -m 666 /dev/tty0    c 4 0
+[ -c /dev/fb0 ]     || mknod -m 666 /dev/fb0     c 29 0
+
+echo "opendm init: loading display modules"
+insmod /cfbfillrect.ko 2>/dev/null || true
+insmod /cfbcopyarea.ko 2>/dev/null || true
+insmod /cfbimgblt.ko   2>/dev/null || true
+insmod /disp.ko        2>/dev/null || echo "opendm init: insmod disp.ko failed"
+
+echo "opendm init: waiting for the display"
+i=0
+while [ $i -lt 50 ]; do
+    [ -e /dev/fb0 ] && break
+    usleep 100000 2>/dev/null || sleep 1
+    i=$((i+1))
+done
+
+# Leave the kernel boot log on the panel (fbcon/tty0) while late probes finish.
+echo "opendm init: waiting for the boot log to settle"
+sleep 13
+
+# Stop fbcon from repainting the console over the meter UI.
+if /sbin/kdgraphics; then
+    echo "opendm init: console in graphics mode"
+else
+    echo "opendm init: kdgraphics failed"
+fi
+
+echo "opendm init: starting the meter UI on /dev/fb0"
+# Run the meter; keep its diagnostics on the serial console.
+/opendm --live --fb /dev/fb0 </dev/null >/dev/ttyS0 2>&1 &
+
+echo "opendm init: shell available on ttyS0"
+"""
+add_file_data("etc/init.d/rcS", rcs, 0o755)
+
+# helper and app
+add_file("sbin/kdgraphics", kdgraphics, 0o755)
+add_file("opendm", meter, 0o755)
+
+# kernel modules at /
 for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko"):
     p = os.path.join(moddir, m)
     if os.path.exists(p):
-        files.append((m, open(p, 'rb').read(), 0o100644))
+        add_file(m, p, 0o644)
 
-def cpio_newc(files):
-    buf = bytearray(); ino = 1
-    for name, data, mode in files + [("TRAILER!!!", b"", 0)]:
+def cpio_newc(entries):
+    buf = bytearray()
+    ino = 1
+    for name, mode, data in entries + [("TRAILER!!!", 0, b"")]:
+        if isinstance(data, str):
+            payload = data.encode()
+            filesize = len(payload)
+        else:
+            payload = data
+            filesize = len(payload)
         n = name.encode() + b"\0"
-        buf += b"070701" + "".join("%08x" % v for v in (ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(n), 0)).encode() + n
-        buf += b"\0" * (-len(buf) % 4)
-        buf += data + b"\0" * (-len(buf) % 4)
+        hdr = "070701" + "".join("%08x" % v for v in (
+            ino, mode, 0, 0, 1, 0, filesize, 0, 0, 0, 0, len(n), 0
+        ))
+        buf += hdr.encode() + n
+        buf += b"\0" * ((4 - (len(buf) % 4)) % 4)
+        buf += payload
+        buf += b"\0" * ((4 - (len(buf) % 4)) % 4)
         ino += 1
     return bytes(buf)
 
-open(out, 'wb').write(gzip.compress(cpio_newc(files), 9))
-print(out, "with", len(files), "files:", ", ".join(f[0] for f in files))
+with open(out, 'wb') as f:
+    f.write(gzip.compress(cpio_newc(entries), 9))
+
+print(out, "entries:", len(entries))
 PY
+
+ls -lh "$out"

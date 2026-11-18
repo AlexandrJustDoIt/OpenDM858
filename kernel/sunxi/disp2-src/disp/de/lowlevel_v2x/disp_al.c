@@ -1,6 +1,7 @@
 #include "disp_al.h"
 #include "de_hal.h"
 #include <linux/io.h>
+#include <linux/workqueue.h>
 #include "../../dbg_uart.h"
 
 /*
@@ -484,18 +485,30 @@ int disp_al_lcd_cfg_ext(u32 screen_id, panel_extend_para *extend_panel)
 	return 0;
 }
 
+static void dbg_hb_work(struct work_struct *w);
+static DECLARE_DELAYED_WORK(dbg_hb, dbg_hb_work);
+static int dbg_hb_n;
+static void dbg_hb_work(struct work_struct *w)
+{
+	printk(KERN_INFO "DBG heartbeat %d jiffies=%lu\n", dbg_hb_n++, jiffies);
+	schedule_delayed_work(&dbg_hb, msecs_to_jiffies(2000));
+}
+
 int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
 {
 #if !defined(TCON1_DRIVE_PANEL)
 
 	printk(KERN_INFO "DBG disp_al_lcd_enable: lcd_if=%d dsi_if=%d fresh=%d\n",
 	       panel->lcd_if, panel->lcd_dsi_if, panel->lcd_fresh_mode);
+	schedule_delayed_work(&dbg_hb, msecs_to_jiffies(2000));
 	tcon0_open(screen_id, panel);
+	printk(KERN_INFO "DBG M1 after tcon0_open\n");
 	if (LCD_IF_LVDS == panel->lcd_if) {
 		lvds_open(screen_id, panel);
 	} else if (LCD_IF_DSI == panel->lcd_if) {
 #if defined(SUPPORT_DSI)
 		dsi_open(screen_id, panel);
+		printk(KERN_INFO "DBG M2 after dsi_open\n");
 		if (panel->lcd_tcon_mode == DISP_TCON_DUAL_DSI &&
 		    screen_id + 1 < DEVICE_DSI_NUM)
 			dsi_open(screen_id + 1, panel);
@@ -518,11 +531,54 @@ int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
 	 * matches the stock timing exactly. */
 	{
 		void __iomem *ccu = ioremap(0x01c20000, 0x1000);
+		void __iomem *tcon = ioremap(0x01c71000, 0x1000);
+		void __iomem *dsi = ioremap(0x01ca0000, 0x1000);
+		printk(KERN_INFO "DBG M3 ioremap ccu=%p tcon=%p dsi=%p\n",
+		       ccu, tcon, dsi);
 		if (ccu) {
 			writel(0x83006207, ccu + 0x010); /* pll-video0 = 297 MHz */
 			writel(0x80c00a1f, ccu + 0x040); /* pll-mipi  = 198 MHz */
-			iounmap(ccu);
 		}
+		printk(KERN_INFO "DBG M4 pll written\n");
+		if (tcon)
+			printk(KERN_INFO "DBG post-enable TCON: CTL=0x%08x DCLK=0x%08x "
+			       "BASIC0=0x%08x TRI0=0x%08x TRI1=0x%08x TRI2=0x%08x\n",
+			       readl(tcon + 0x40), readl(tcon + 0x44),
+			       readl(tcon + 0x48), readl(tcon + 0x160),
+			       readl(tcon + 0x164), readl(tcon + 0x168));
+		if (dsi) {
+			printk(KERN_INFO "DBG post-enable DSI: GCTL=0x%08x GINT0=0x%08x "
+			       "BASIC_CTL=0x%08x CTL0=0x%08x CTL1=0x%08x\n",
+			       readl(dsi + 0x00), readl(dsi + 0x04),
+			       readl(dsi + 0x0c), readl(dsi + 0x10),
+			       readl(dsi + 0x14));
+			printk(KERN_INFO "DBG post-enable DSI: SIZE0=0x%08x SIZE1=0x%08x "
+			       "TRANS_START=0x%08x TRANS_ZERO=0x%08x TCON_DRQ=0x%08x\n",
+			       readl(dsi + 0x18), readl(dsi + 0x1c),
+			       readl(dsi + 0x60), readl(dsi + 0x78),
+			       readl(dsi + 0x7c));
+			printk(KERN_INFO "DBG post-enable DSI: HSA0=0x%08x HSA1=0x%08x "
+			       "HBP0=0x%08x HBP1=0x%08x HBLK0=0x%08x\n",
+			       readl(dsi + 0xc0), readl(dsi + 0xc4),
+			       readl(dsi + 0xc8), readl(dsi + 0xcc),
+			       readl(dsi + 0xe0));
+			printk(KERN_INFO "DBG post-enable DSI: BURST_LINE=0x%08x BURST_DRQ=0x%08x "
+			       "DBG_VIDEO0=0x%08x DEBUG_INST=0x%08x\n",
+			       readl(dsi + 0xf0), readl(dsi + 0xf4),
+			       readl(dsi + 0x2e0), readl(dsi + 0x2f0));
+		}
+		if (ccu)
+			printk(KERN_INFO "DBG post-enable CCU: VIDEO0=0x%08x MIPI=0x%08x "
+			       "TCON0=0x%08x\n",
+			       readl(ccu + 0x010), readl(ccu + 0x040),
+			       readl(ccu + 0x110));
+		if (ccu)
+			iounmap(ccu);
+		if (tcon)
+			iounmap(tcon);
+		if (dsi)
+			iounmap(dsi);
+		printk(KERN_INFO "DBG M9 done\n");
 	}
 
 	return 0;

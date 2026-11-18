@@ -2,7 +2,8 @@
 target/
 
 # kernel/sunxi build artifacts
-kernel/sunxi/src/
+kernel/sunxi/src/*
+!kernel/sunxi/src/busybox-armv7l
 kernel/sunxi/out/
 kernel/sunxi/initramfs.cpio.gz
 kernel/sunxi/loader

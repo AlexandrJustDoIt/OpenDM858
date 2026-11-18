@@ -1562,6 +1562,12 @@ static s32 disp_lcd_event_proc(void *parg)
 	unsigned int panel_extend_dirty;
 	unsigned long flags;
 
+	{
+		static unsigned int dbg_irq_n;
+		if ((dbg_irq_n++ % 60) == 0)
+			printk(KERN_INFO "DBG vblk irq %u\n", dbg_irq_n);
+	}
+
 	if (NULL == lcd)
 		return DISP_IRQ_RETURN;
 

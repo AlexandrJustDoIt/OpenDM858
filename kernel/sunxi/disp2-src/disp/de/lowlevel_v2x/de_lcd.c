@@ -621,6 +621,13 @@ static s32 tcon0_cfg_mode_tri(u32 sel, disp_panel_para *panel)
 		    (tcon_div * panel->lcd_dsi_lane) - panel->lcd_x - 40;
 		lcd_dev[sel]->tcon0_cpu_tri2.bits.trans_start_set = 10;
 #endif
+		/* Enable the TCON pixel-clock divider.  The CPU and DSI command
+		 * branches above/below set this, but the DSI video/burst branch
+		 * used to leave it at 0: the TCON then clocked the scan-out at
+		 * the undivided source rate (4x too fast), so the panel latched
+		 * four frames per line -> the picture tiled into 4 vertical
+		 * bands.  Stock runs with tcon0_dclk_en = 0xf. */
+		lcd_dev[sel]->tcon0_dclk.bits.tcon0_dclk_en = 0xf;
 	}
 	if (panel->lcd_fresh_mode == 1) {
 		u32 lcd_te;
