@@ -568,8 +568,8 @@ int disp_al_lcd_query_irq(u32 screen_id, enum __lcd_irq_id_t irq_id,
 #if defined(SUPPORT_DSI) && defined(DSI_VERSION_40)
 	if (LCD_IF_DSI == panel->lcd_if) {
 		enum __dsi_irq_id_t dsi_irq =
-		    (LCD_IRQ_TCON0_VBLK == irq_id) ?
-		    DSI_IRQ_VIDEO_VBLK : DSI_IRQ_VIDEO_LINE;
+		    (LCD_IRQ_TCON0_LINE == irq_id) ?
+		    DSI_IRQ_VIDEO_LINE : DSI_IRQ_VIDEO_VBLK;
 
 		return dsi_irq_query(screen_id, dsi_irq);
 	} else
@@ -643,10 +643,11 @@ int disp_al_lcd_tri_busy(u32 screen_id, disp_panel_para *panel)
 /* take dsi irq s32o account, todo? */
 int disp_al_lcd_tri_start(u32 screen_id, disp_panel_para *panel)
 {
-#if defined(SUPPORT_DSI)
-	if (LCD_IF_DSI == panel->lcd_if)
-		dsi_tri_start(screen_id);
-#endif
+	/* Only trigger the TCON to load the next frame.  Do NOT restart the DSI
+	 * here (dsi_tri_start -> dsi_start): re-entering the DSI instruction
+	 * engine from the frame IRQ feeds back (restart -> VBLK IRQ -> restart)
+	 * and storms the IRQ, hanging the kernel.  The DSI video loop (HSD) runs
+	 * continuously on its own; it just needs the TCON to keep feeding frames. */
 	return tcon0_tri_start(screen_id);
 }
 

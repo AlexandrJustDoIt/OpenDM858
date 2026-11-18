@@ -25,6 +25,7 @@ static void LCD_bl_close(u32 sel);
 
 static void LCD_panel_init(u32 sel);
 static void LCD_panel_exit(u32 sel);
+static void LCD_panel_display_on(u32 sel);
 
 #define panel_reset(val) sunxi_lcd_gpio_set_value(sel, 1, val)
 #define power_en(val)    sunxi_lcd_gpio_set_value(sel, 0, val)
@@ -77,8 +78,9 @@ static void LCD_cfg_panel_info(panel_extend_para *info)
 static s32 LCD_open_flow(u32 sel)
 {
 	LCD_OPEN_FUNC(sel, LCD_power_on, 20);          /* power on, delay 20ms */
-	LCD_OPEN_FUNC(sel, LCD_panel_init, 10);        /* send JD9365 init */
+	LCD_OPEN_FUNC(sel, LCD_panel_init, 10);        /* send JD9365 init (registers + sleep out) */
 	LCD_OPEN_FUNC(sel, sunxi_lcd_tcon_enable, 20); /* start DSI video mode */
+	LCD_OPEN_FUNC(sel, LCD_panel_display_on, 10);  /* display on, AFTER the video runs */
 	LCD_OPEN_FUNC(sel, LCD_bl_open, 0);            /* backlight on */
 
 	return 0;
@@ -184,7 +186,7 @@ static const u8 init_sequence[] = {
 	0x15, 0x00, 0x02, 0xe0, 0x04, 0x15, 0x00, 0x02, 0x00, 0x0e, 0x15, 0x00, 0x02, 0x02, 0xb3, 0x15, 0x00, 0x02, 0x09, 0x61,
 	0x15, 0x00, 0x02, 0x0e, 0x48,
 	0x15, 0x00, 0x02, 0xe0, 0x00, 0x15, 0x00, 0x02, 0x35, 0x00,
-	0x05, 0x96, 0x01, 0x11, 0x05, 0x32, 0x01, 0x29,
+	0x05, 0x96, 0x01, 0x11,
 };
 
 static void LCD_panel_init(u32 sel)
@@ -207,6 +209,15 @@ static void LCD_panel_init(u32 sel)
 			sunxi_lcd_dsi_dcs_write_1para(sel, payload[0], payload[1]);
 		s += 3 + len;
 	}
+}
+
+/* Display On (0x29): sent only after the DSI video is running (see the open
+ * flow), so the panel is never enabled on a blank/idle DSI link and cannot
+ * time out back to sleep after a second. */
+static void LCD_panel_display_on(u32 sel)
+{
+	sunxi_lcd_dsi_dcs_write_0para(sel, DSI_DCS_SET_DISPLAY_ON);
+	sunxi_lcd_delay_ms(50);
 }
 
 static void LCD_panel_exit(u32 sel)

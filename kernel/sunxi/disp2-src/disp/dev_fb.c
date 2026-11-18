@@ -591,7 +591,7 @@ static int sunxi_fb_pan_display(struct fb_var_screeninfo *var,struct fb_info *in
 				config.info.fb.crop.x = ((long long)var->xoffset) << 32;
 				config.info.fb.crop.y = ((unsigned long long)(var->yoffset + y_offset)) << 32;;
 				config.info.fb.crop.width = ((long long)var->xres) << 32;
-				config.info.fb.crop.height = ((long long)(var->yres / buffer_num)) << 32;
+				config.info.fb.crop.height = ((long long)var->yres) << 32;
 				pr_info("DBG sunxi_fb_pan_display: set_layer_config begin\n");
 				if (0 != mgr->set_layer_config(mgr, &config, 1)) {
 					__wrn("fb %d, set_layer_config(%d,%d,%d) fail\n", info->node, sel, chan, layer_id);
@@ -677,7 +677,7 @@ static int sunxi_fb_set_par(struct fb_info *info)
 			config.info.fb.crop.x = var->xoffset;
 			config.info.fb.crop.y = var->yoffset + y_offset;
 			config.info.fb.crop.width = var->xres;
-			config.info.fb.crop.height = var->yres / buffer_num;
+			config.info.fb.crop.height = var->yres;
 			pr_info("DBG sunxi_fb_set_par: set_layer_config begin\n");
 			DBGU("[set_par:slc ");
 			DBGUD(sel);

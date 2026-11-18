@@ -118,13 +118,25 @@ int main(void)
 		usleep(100000);
 	}
 
-	monitor();
+	/* opendm's live loop reads commands from stdin; as PID 1 that is the
+	 * console and a read would block the redraw, so use /dev/null (EOF). */
+	i = open("/dev/null", O_RDONLY);
+	if (i >= 0) {
+		dup2(i, 0);
+		if (i != 0)
+			close(i);
+	}
 
-	/* Return to the stock Android instead of hanging here: a plain reboot
-	 * boots from the eMMC again, so the next FEL cycle does not need a manual
-	 * power-cycle and fel-cycle.sh can pick the unit up automatically. */
-	ulog("opendm init: done, rebooting to stock Android");
-	reboot(RB_AUTOBOOT);
+	/* The meter (opendm) is the DM858's real UI: run it on /dev/fb0 instead
+	 * of rebooting into the stock Android.  As PID 1 with no arguments it
+	 * defaults to its live screen. */
+	ulog("opendm init: starting the meter UI on /dev/fb0");
+	{
+		char *const argv[] = { (char *)"opendm", NULL };
+		char *const envp[] = { (char *)"PATH=/", NULL };
+		execve("/opendm", argv, envp);
+	}
+	ulog("opendm init: exec /opendm failed");
 	for (;;) pause();
 	return 0;
 }

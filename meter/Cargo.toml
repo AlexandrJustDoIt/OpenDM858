@@ -7,6 +7,7 @@ description = "OpenDM meter screen for the Rigol DM858 (1024 x 600): software re
 license = "GPL-2.0-or-later"
 
 [dependencies]
+libc = "0.2"
 oos-dmm = { path = "../dmm" }
 oos-hal = { path = "../hal" }
 oos-render = { path = "../render" }

@@ -318,7 +318,7 @@
 		lcd_vt = <635>;
 		lcd_vspw = <1>;
 		lcd_frm = <0>;
-		lcd_dsi_if = <0>;       /* video mode */
+		lcd_dsi_if = <2>;       /* burst mode (like OOS: MIPI_DSI_MODE_VIDEO_BURST) */
 		lcd_dsi_lane = <4>;
 		lcd_dsi_format = <0>;   /* RGB888 */
 		lcd_dsi_te = <0>;

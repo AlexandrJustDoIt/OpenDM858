@@ -1,0 +1,4 @@
+# Cross-link the armv7 musl target with the ARM GCC (the rust self-contained
+# musl provides crt1.o/libc; this just drives the right linker).
+[target.armv7-unknown-linux-musleabihf]
+linker = "arm-linux-gnueabihf-gcc"

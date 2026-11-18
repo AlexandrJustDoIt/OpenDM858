@@ -90,7 +90,7 @@ u32 dsi_irq_query(u32 sel, enum __dsi_irq_id_t id)
 	en = dsi_dev[sel]->dsi_gint0.bits.dsi_irq_en;
 	fl = dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag;
 	if (en & fl & (1 << id)) {
-		dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag |= (1 << id);
+		dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag &= ~(1 << id);
 		return 1;
 	} else {
 		return 0;
@@ -161,9 +161,13 @@ s32 dsi_open(u32 sel, disp_panel_para *panel)
 {
 	printk(KERN_INFO "DBG dsi_open ENTER: sel=%d fresh=%d\n", sel, panel->lcd_fresh_mode);
 	if (panel->lcd_fresh_mode == 0) {
-		dsi_irq_enable(sel, DSI_IRQ_VIDEO_VBLK);
 		dsi_start(sel, DSI_START_HSD);
 		dsi_delay_ms(20);
+		/* Enable the per-frame IRQ only after the DSI is started and settled:
+		 * its handler triggers the TCON (tcon0_tri_start) each frame, and
+		 * doing that while dsi_open is still starting the DSI races and
+		 * hangs.  After this the trigger keeps the TCON feeding frames. */
+		dsi_irq_enable(sel, DSI_IRQ_VIDEO_VBLK);
 		printk(KERN_INFO "DBG dsi_open: line=%d lp2hs=%d inst=0x%x fifo=%d\n",
 		       dsi_dev[sel]->dsi_debug_video0.bits.video_curr_line,
 		       dsi_dev[sel]->dsi_debug_video1.bits.video_curr_lp2hs,

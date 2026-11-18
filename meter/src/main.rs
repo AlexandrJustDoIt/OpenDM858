@@ -63,15 +63,41 @@ fn main() {
     }
 
 /// Puts a canvas on a 24-bit framebuffer (stride = 3 bytes per pixel, bytes B G R, as the stock panel expects).
+/// The disp2 fbdev has no fb_write, so the frame reaches the panel through an mmap of the framebuffer.
 fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
-    use std::io::{Seek, SeekFrom, Write};
-    let mut buf = Vec::with_capacity((screen::W * screen::H * 3) as usize);
-    for p in &cv.px {
-        buf.extend_from_slice(&[*p as u8, (p >> 8) as u8, (p >> 16) as u8]);
+    use std::os::unix::io::AsRawFd;
+    let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let frame = (screen::W * screen::H * 3) as usize;
+    let size = frame * 2; // double-buffered fb: write both so the pan always shows the meter
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            f.as_raw_fd(),
+            0,
+        )
+    };
+    if ptr == libc::MAP_FAILED {
+        return Err(std::io::Error::last_os_error());
     }
-    let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
-    f.seek(SeekFrom::Start(0))?;
-    f.write_all(&buf)
+    let dst = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size) };
+    for (i, p) in cv.px.iter().enumerate() {
+        let o = i * 3;
+        let b0 = *p as u8;
+        let b1 = (p >> 8) as u8;
+        let b2 = (p >> 16) as u8;
+        dst[o] = b0;
+        dst[o + 1] = b1;
+        dst[o + 2] = b2;
+        let o2 = frame + o;
+        dst[o2] = b0;
+        dst[o2 + 1] = b1;
+        dst[o2 + 2] = b2;
+    }
+    unsafe { libc::munmap(ptr, size) };
+    Ok(())
 }
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`

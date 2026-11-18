@@ -30,6 +30,7 @@ version = "0.1.0"
 name = "opendm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "oos-dmm",
  "oos-hal",
  "oos-render",
