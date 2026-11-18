@@ -699,11 +699,12 @@ int disp_al_lcd_tri_busy(u32 screen_id, disp_panel_para *panel)
 /* take dsi irq s32o account, todo? */
 int disp_al_lcd_tri_start(u32 screen_id, disp_panel_para *panel)
 {
-	/* Only trigger the TCON to load the next frame.  Do NOT restart the DSI
-	 * here (dsi_tri_start -> dsi_start): re-entering the DSI instruction
-	 * engine from the frame IRQ feeds back (restart -> VBLK IRQ -> restart)
-	 * and storms the IRQ, hanging the kernel.  The DSI video loop (HSD) runs
-	 * continuously on its own; it just needs the TCON to keep feeding frames. */
+	/* Tina/BSP sun8iw11: trigger DSI HSTX then TCON each frame (video/burst).
+	 * W1C VBLK handling prevents IRQ storm that previously occurred here. */
+#if defined(SUPPORT_DSI)
+	if (LCD_IF_DSI == panel->lcd_if)
+		dsi_tri_start(screen_id);
+#endif
 	return tcon0_tri_start(screen_id);
 }
 

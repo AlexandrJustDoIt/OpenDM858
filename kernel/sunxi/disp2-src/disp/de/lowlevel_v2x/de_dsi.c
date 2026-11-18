@@ -164,30 +164,15 @@ s32 dsi_open(u32 sel, disp_panel_para *panel)
 {
 	printk(KERN_INFO "DBG dsi_open ENTER: sel=%d fresh=%d\n", sel, panel->lcd_fresh_mode);
 	if (panel->lcd_fresh_mode == 0) {
-		dsi_start(sel, DSI_START_HSD);
-		dsi_delay_ms(20);
-		/* Enable the per-frame IRQ only after the DSI is started and settled:
-		 * its handler triggers the TCON (tcon0_tri_start) each frame, and
-		 * doing that while dsi_open is still starting the DSI races and
-		 * hangs.  After this the trigger keeps the TCON feeding frames. */
-		/* Clear any stale pending DSI flags (W1C) before enabling VBLK,
-		 * otherwise a pending flag can fire immediately and storm. */
+		/* Clear stale pending DSI flags (W1C) before enabling VBLK to
+		 * avoid an immediate storm, then enable and start like Tina/BSP:
+		 * IRQ enabled before HSD so the first VBLK from start is caught
+		 * and can kick off the per-frame tri chain. */
 		dsi_dev[sel]->dsi_gint0.bits.dsi_irq_flag = 0xffff;
-		printk(KERN_INFO "DBG dsi_open: before irq_enable\n");
 		dsi_irq_enable(sel, DSI_IRQ_VIDEO_VBLK);
-		printk(KERN_INFO "DBG dsi_open: after irq_enable GINT0=0x%08x\n",
+		dsi_start(sel, DSI_START_HSD);
+		printk(KERN_INFO "DBG dsi_open: started HSD, GINT0=0x%08x\n",
 		       dsi_dev[sel]->dsi_gint0.dwval);
-		printk(KERN_INFO "DBG dsi_open: line=%d lp2hs=%d inst=0x%x fifo=%d\n",
-		       dsi_dev[sel]->dsi_debug_video0.bits.video_curr_line,
-		       dsi_dev[sel]->dsi_debug_video1.bits.video_curr_lp2hs,
-		       dsi_dev[sel]->dsi_debug_inst.dwval,
-		       dsi_dev[sel]->dsi_debug_fifo.bits.curr_fifo_num);
-		/*
-		   while (dphy_dev[sel]->dphy_dbg0.bits.lptx_sta_clk != 5);
-		   dphy_dev[sel]->dphy_ana1.bits.reg_vttmode =  1;
-		   dphy_dev[sel]->dphy_ana2.bits.enp2s_cpu =
-			dsi_lane_den[panel->lcd_dsi_lane-1];
-		 */
 	}
 
 	return 0;

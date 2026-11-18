@@ -60,30 +60,66 @@ for d in ["bin", "sbin", "etc", "etc/init.d", "proc", "sys", "dev", "tmp", "root
 # busybox + applets
 add_file("bin/busybox", busybox, 0o755)
 applets = [
-    "sh", "ash", "ls", "cat", "grep", "egrep", "fgrep", "sed", "awk",
+    # shells
+    "sh", "ash", "hush", "cttyhack", "setsid", "login", "getty", "sulogin",
+    # core utils
+    "ls", "cat", "grep", "egrep", "fgrep", "sed", "awk",
     "echo", "printf", "test", "[", "[[",
-    "mount", "umount", "mkdir", "rmdir", "mknod", "mkfifo",
-    "cp", "mv", "rm", "ln", "chmod", "chown", "chgrp",
-    "sleep", "usleep", "sync", "uname", "hostname",
-    "ps", "top", "kill", "killall", "pidof",
-    "dmesg", "lsmod", "insmod", "rmmod", "modprobe",
-    "df", "du", "free", "uptime",
-    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "xargs", "find",
-    "hexdump", "strings", "od", "xxd",
-    "vi", "less", "more",
-    "clear", "reset", "stty", "tty",
-    "setsid", "cttyhack", "getty", "login",
+    "cp", "mv", "rm", "ln", "chmod", "chown", "chgrp", "chattr", "lsattr",
+    "mkdir", "rmdir", "mknod", "mkfifo", "mktemp",
+    "touch", "stat", "readlink", "realpath", "basename", "dirname",
+    "pwd", "which", "whoami", "id", "groups", "logname", "users", "who", "w",
+    "date", "hwclock", "cal", "uptime",
+    "sync", "uname", "hostname", "hostid",
+    "seq", "expr", "true", "false", "yes", "env", "printenv",
+    "read", "tee", "xargs", "find", "install",
+    # text processing
+    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "paste", "join", "comm",
+    "fold", "fmt", "expand", "unexpand", "nl", "tac", "rev", "column",
+    "cmp", "diff", "patch", "sdiff",
+    # binary/inspect
+    "hexdump", "hd", "xxd", "od", "strings", "base64", "md5sum", "sha1sum",
+    "sha256sum", "sha512sum", "cksum", "crc32",
+    # archives/compression
+    "tar", "cpio", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat",
+    "xz", "unxz", "xzcat", "lzma", "unlzma", "lzcat", "lzop", "unlzop",
+    # editors/pagers/terminal
+    "vi", "less", "more", "clear", "reset", "stty", "tty", "mesg", "script",
+    # process/system
+    "ps", "top", "kill", "killall", "killall5", "pidof", "pgrep", "pkill",
+    "nice", "renice", "ionice", "nohup", "timeout", "time", "watch",
+    "free", "df", "du", "lsof", "fuser", "sysctl",
+    # mount/fs/devices
+    "mount", "umount", "losetup", "switch_root", "pivot_root", "chroot",
+    "blkid", "findfs", "mdev", "devmem", "fbset", "setconsole", "loadkmap",
+    "i2cdetect", "i2cdump", "i2cget", "i2cset", "i2ctransfer",
+    # kernel/modules/boot
+    "dmesg", "lsmod", "insmod", "rmmod", "modprobe", "modinfo", "depmod",
+    "klogd", "syslogd", "logread", "logger",
     "reboot", "poweroff", "halt",
-    "devmem", "dd", "cmp", "diff", "tar", "gzip", "gunzip",
-    "ifconfig", "ip", "ping", "route", "netstat",
-    "date", "hwclock", "seq", "expr", "true", "false", "yes",
-    "env", "printenv", "which", "basename", "dirname", "readlink", "realpath",
-    "touch", "stat", "read", "tee",
+    # networking
+    "ifconfig", "ip", "route", "arp", "netstat", "ping", "ping6",
+    "traceroute", "traceroute6", "nslookup", "wget", "nc", "telnet", "telnetd",
+    "udhcpc", "udhcpd", "ftpput", "ftpget", "tftp",
+    # misc
+    "dd", "sleep", "usleep", "taskset", "flock", "run-parts", "start-stop-daemon",
+    "setarch", "linux32", "linux64",
 ]
+# de-duplicate while preserving order
+seen = set()
+unique_applets = []
+for a in applets:
+    if a not in seen:
+        seen.add(a)
+        unique_applets.append(a)
+applets = unique_applets
+
 for a in applets:
     add_link("bin/" + a, "busybox")
-# a few common sbin names
-for a in ["init", "getty", "reboot", "poweroff", "halt", "switch_root"]:
+# common sbin names
+for a in ["init", "getty", "reboot", "poweroff", "halt", "switch_root",
+          "mdev", "syslogd", "klogd", "udhcpc", "ifconfig", "route",
+          "modprobe", "insmod", "rmmod", "lsmod", "depmod"]:
     add_link("sbin/" + a, "../bin/busybox")
 
 # init -> busybox init
