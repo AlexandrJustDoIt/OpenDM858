@@ -96,6 +96,20 @@ fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
         dst[o2 + 1] = b1;
         dst[o2 + 2] = b2;
     }
+    // Verify what actually landed in the framebuffer: sample one pixel per
+    // 1/4 band (col 512) from both the canvas and the fb.
+    let mut dbg = String::from("present verify cv.len=") + &cv.px.len().to_string();
+    for band in 0..4i32 {
+        let y = band * screen::H / 4 + 20;
+        let idx = (y * screen::W + 512) as usize;
+        let o = idx * 3;
+        let c = cv.px[idx];
+        dbg.push_str(&format!(
+            " | band{} cv={:06x} fb={:02x}{:02x}{:02x}",
+            band, c, dst[o + 2], dst[o + 1], dst[o]
+        ));
+    }
+    eprintln!("{dbg}");
     unsafe { libc::munmap(ptr, size) };
     Ok(())
 }

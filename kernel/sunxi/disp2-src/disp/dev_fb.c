@@ -1460,7 +1460,7 @@ static s32 display_fb_request(u32 fb_id, struct disp_fb_create_info *fb_para)
 			}
 
 			config.info.screen_win.width = (0 == fb_para->output_width)? src_width:fb_para->output_width;
-			config.info.screen_win.height = (0 == fb_para->output_height)? src_width:fb_para->output_height;
+			config.info.screen_win.height = (0 == fb_para->output_height)? src_height:fb_para->output_height;
 
 			config.info.mode = LAYER_MODE_BUFFER;
 			config.info.alpha_mode = 1;
@@ -1484,6 +1484,12 @@ static s32 display_fb_request(u32 fb_id, struct disp_fb_create_info *fb_para)
 			config.info.fb.size[2].width = fb_para->width;
 			config.info.fb.size[2].height = fb_para->height;
 			config.info.fb.color_space = DISP_BT601;
+
+			pr_info("DBG fb cfg: screen_win=%dx%d crop=%llux%llu size=%dx%d\n",
+				config.info.screen_win.width, config.info.screen_win.height,
+				(unsigned long long)(config.info.fb.crop.width >> 32),
+				(unsigned long long)(config.info.fb.crop.height >> 32),
+				config.info.fb.size[0].width, config.info.fb.size[0].height);
 
 #if !defined(CONFIG_EINK_PANEL_USED)
 			pr_info("DBG display_fb_request: set_layer_config begin\n");
