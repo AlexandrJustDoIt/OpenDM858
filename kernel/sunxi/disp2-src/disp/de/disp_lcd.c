@@ -994,6 +994,28 @@ static s32 lcd_clk_enable(struct disp_device* lcd)
 		}
 	}
 
+	/*
+	 * Force stock DM858 display clock registers.  CCF/disp2 clock config may
+	 * program PLL_VIDEO0/PLL_MIPI/TCON0 differently than the working stock
+	 * setup, which can stop DSI scanout.  Apply after clock enable but before
+	 * TCON/DSI are opened by the caller.
+	 */
+	if (ret == 0 && LCD_IF_DSI == lcdp->panel_info.lcd_if) {
+		void __iomem *ccu = ioremap(0x01c20000, 0x1000);
+
+		if (ccu) {
+			writel(0x83006207, ccu + 0x010); /* PLL_VIDEO0: stock 297MHz */
+			writel(0x80c00a1f, ccu + 0x040); /* PLL_MIPI: stock */
+			writel(0x01000000, ccu + 0x118); /* TCON_LCD0: stock */
+			DE_INF("DM858 forced ccu V0=%08x MIPI=%08x T0C=%08x\n",
+			       readl(ccu + 0x010), readl(ccu + 0x040),
+			       readl(ccu + 0x118));
+			iounmap(ccu);
+		} else {
+			DE_WRN("DM858: failed to ioremap CCU for clock fixup\n");
+		}
+	}
+
 exit:
 	return	ret;
 }

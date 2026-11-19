@@ -486,12 +486,114 @@ int disp_al_lcd_cfg_ext(u32 screen_id, panel_extend_para *extend_panel)
 }
 
 static void dbg_hb_work(struct work_struct *w);
+static void dbg_dump_work(struct work_struct *w);
 static DECLARE_DELAYED_WORK(dbg_hb, dbg_hb_work);
+static DECLARE_DELAYED_WORK(dbg_dump, dbg_dump_work);
 static int dbg_hb_n;
+static int dbg_dump_phase;
 static void dbg_hb_work(struct work_struct *w)
 {
 	printk(KERN_INFO "DBG heartbeat %d jiffies=%lu\n", dbg_hb_n++, jiffies);
 	schedule_delayed_work(&dbg_hb, msecs_to_jiffies(2000));
+}
+
+static void dbg_dump_work(struct work_struct *w)
+{
+	void __iomem *ccu = ioremap(0x01c20000, 0x1000);
+	void __iomem *tcon = ioremap(0x01c71000, 0x1000);
+	void __iomem *dsi = ioremap(0x01ca0000, 0x1000);
+	int phase = dbg_dump_phase;
+
+	if (tcon && dsi && ccu) {
+		u32 v0 = readl(ccu + 0x010);
+		u32 mipi = readl(ccu + 0x040);
+		u32 t0c = readl(ccu + 0x118);
+		u32 cmd = readl(dsi + 0x200);
+
+		printk(KERN_INFO
+		       "DBG SNAP@%ds TG=%08x TGI=%08x TCTL=%08x TD=%08x TB0=%08x TT0=%08x TT1=%08x TT2=%08x TT3=%08x DG=%08x DGI=%08x BC0=%08x BC=%08x BC1=%08x SZ0=%08x SZ1=%08x IJS=%08x IJC=%08x ILS=%08x TS=%08x DRQ=%08x CMD=%08x BL=%08x BD=%08x VID0=%08x DINST=%08x V0=%08x MIPI=%08x T0C=%08x DSIC=%08x\n",
+		       phase,
+		       readl(tcon + 0x00), readl(tcon + 0x04),
+		       readl(tcon + 0x40), readl(tcon + 0x44),
+		       readl(tcon + 0x48),
+		       readl(tcon + 0x160), readl(tcon + 0x164),
+		       readl(tcon + 0x168), readl(tcon + 0x16c),
+		       readl(dsi + 0x00), readl(dsi + 0x04),
+		       readl(dsi + 0x0c), readl(dsi + 0x10),
+		       readl(dsi + 0x14), readl(dsi + 0x18),
+		       readl(dsi + 0x1c), readl(dsi + 0x48),
+		       readl(dsi + 0x4c), readl(dsi + 0x40),
+		       readl(dsi + 0x60), readl(dsi + 0x7c),
+		       cmd, readl(dsi + 0xf0),
+		       readl(dsi + 0xf4), readl(dsi + 0x2e0),
+		       readl(dsi + 0x2f0),
+		       v0, mipi, t0c, readl(ccu + 0x168));
+
+		/* Enforce stock CCU/DSI state (CCF or DSI may diverge). */
+		if (v0 != 0x83006207)
+			writel(0x83006207, ccu + 0x010);
+		if (mipi != 0x80c00a1f)
+			writel(0x80c00a1f, ccu + 0x040);
+		if (t0c != 0x01000000)
+			writel(0x01000000, ccu + 0x118);
+		if (!(cmd & 0x200)) {
+			writel(cmd | 0x200, dsi + 0x200);
+			printk(KERN_INFO "DBG SNAP@%ds fix CMD %08x->%08x\n",
+			       phase, cmd, cmd | 0x200);
+		}
+		printk(KERN_INFO "DBG SNAP@%ds postforce V0=%08x MIPI=%08x T0C=%08x CMD=%08x\n",
+		       phase, readl(ccu + 0x010), readl(ccu + 0x040),
+		       readl(ccu + 0x118), readl(dsi + 0x200));
+		printk(KERN_INFO "DBG SNAP@%ds X G08=%08x GINT1=%08x HSS=%08x HSE=%08x VSS=%08x VSE=%08x HSA0=%08x HSA1=%08x HBP0=%08x HBP1=%08x HFP0=%08x HFP1=%08x HBLK0=%08x HBLK1=%08x VBLK0=%08x VBLK1=%08x DFIFO=%08x DDATA=%08x V1=%08x\n",
+		       phase,
+		       readl(dsi + 0x08), readl(dsi + 0x04),
+		       readl(dsi + 0xb0), readl(dsi + 0xb4),
+		       readl(dsi + 0xb8), readl(dsi + 0xbc),
+		       readl(dsi + 0xc0), readl(dsi + 0xc4),
+		       readl(dsi + 0xc8), readl(dsi + 0xcc),
+		       readl(dsi + 0xd0), readl(dsi + 0xd4),
+		       readl(dsi + 0xe0), readl(dsi + 0xe4),
+		       readl(dsi + 0xe8), readl(dsi + 0xec),
+		       readl(dsi + 0x2f4), readl(dsi + 0x2f8),
+		       readl(dsi + 0x2e4));
+		/* Diagnostic: if video stream collapsed, try to restart DSI HSD */
+		if (phase >= 1) {
+			u32 bc = readl(dsi + 0x10);
+			u32 vid0 = readl(dsi + 0x2e0);
+			if (!(bc & 0x1) || vid0 == 0) {
+				u32 ctl0 = readl(dsi + 0x10);
+				printk(KERN_INFO "DBG SNAP@%ds restart attempt bc=%08x vid0=%08x\n", phase, bc, vid0);
+				/* restore HSD jump_sel (as dsi_start HSD does) and restart inst */
+				writel(0x63f07006, dsi + 0x48);
+				writel(ctl0 & ~0x1, dsi + 0x10);
+				writel((ctl0 & ~0x1) | 0x1, dsi + 0x10);
+				printk(KERN_INFO "DBG SNAP@%ds after-restart BC=%08x IJS=%08x VID0=%08x DINST=%08x DGI=%08x\n",
+				       phase, readl(dsi + 0x10), readl(dsi + 0x48),
+				       readl(dsi + 0x2e0), readl(dsi + 0x2f0), readl(dsi + 0x04));
+			}
+		}
+	} else {
+		printk(KERN_INFO "DBG SNAP@%ds ioremap failed ccu=%p tcon=%p dsi=%p\n",
+		       phase, ccu, tcon, dsi);
+	}
+
+	if (ccu)
+		iounmap(ccu);
+	if (tcon)
+		iounmap(tcon);
+	if (dsi)
+		iounmap(dsi);
+
+	if (dbg_dump_phase == 1) {
+		dbg_dump_phase = 3;
+		schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
+	} else if (dbg_dump_phase == 3) {
+		dbg_dump_phase = 5;
+		schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
+	} else if (dbg_dump_phase == 5) {
+		dbg_dump_phase = 7;
+		schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
+	}
 }
 
 int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
@@ -501,6 +603,8 @@ int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
 	printk(KERN_INFO "DBG disp_al_lcd_enable: lcd_if=%d dsi_if=%d fresh=%d\n",
 	       panel->lcd_if, panel->lcd_dsi_if, panel->lcd_fresh_mode);
 	schedule_delayed_work(&dbg_hb, msecs_to_jiffies(2000));
+	dbg_dump_phase = 1;
+	schedule_delayed_work(&dbg_dump, msecs_to_jiffies(1000));
 	tcon0_open(screen_id, panel);
 	printk(KERN_INFO "DBG M1 after tcon0_open\n");
 	if (LCD_IF_LVDS == panel->lcd_if) {
@@ -523,61 +627,64 @@ int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
 	tcon1_open(screen_id);
 #endif
 
-	/* The mainline CCU computes pll-mipi when tcon-lcd0 is enabled and gets
-	 * it wrong (N=11,K=1,M=6 = 544 MHz from pll-video0), so the TCON pixel
-	 * clock is ~2.75x too high: the picture is smeared and drops out after a
-	 * second.  The stock bootloader uses pll-video0 = 297 MHz (0x83006207)
-	 * and pll-mipi = 198 MHz (0x80c00a1f).  Write them here so the scan-out
-	 * matches the stock timing exactly. */
+	/* Force stock DM858 PLL/clock regs (CCF may program different values). */
 	{
 		void __iomem *ccu = ioremap(0x01c20000, 0x1000);
 		void __iomem *tcon = ioremap(0x01c71000, 0x1000);
 		void __iomem *dsi = ioremap(0x01ca0000, 0x1000);
-		printk(KERN_INFO "DBG M3 ioremap ccu=%p tcon=%p dsi=%p\n",
-		       ccu, tcon, dsi);
+
 		if (ccu) {
-			writel(0x83006207, ccu + 0x010); /* pll-video0 = 297 MHz */
-			writel(0x80c00a1f, ccu + 0x040); /* pll-mipi  = 198 MHz */
+			writel(0x83006207, ccu + 0x010); /* PLL_VIDEO0 */
+			writel(0x80c00a1f, ccu + 0x040); /* PLL_MIPI */
+			writel(0x01000000, ccu + 0x118); /* TCON_LCD0 */
 		}
-		printk(KERN_INFO "DBG M4 pll written\n");
-		if (tcon)
-			printk(KERN_INFO "DBG post-enable TCON: CTL=0x%08x DCLK=0x%08x "
-			       "BASIC0=0x%08x TRI0=0x%08x TRI1=0x%08x TRI2=0x%08x\n",
-			       readl(tcon + 0x40), readl(tcon + 0x44),
-			       readl(tcon + 0x48), readl(tcon + 0x160),
-			       readl(tcon + 0x164), readl(tcon + 0x168));
 		if (dsi) {
-			printk(KERN_INFO "DBG post-enable DSI: GCTL=0x%08x GINT0=0x%08x "
-			       "BASIC_CTL=0x%08x CTL0=0x%08x CTL1=0x%08x\n",
+			u32 cmd = readl(dsi + 0x200);
+
+			if (!(cmd & 0x200))
+				writel(cmd | 0x200, dsi + 0x200);
+		}
+
+		if (tcon && dsi && ccu) {
+			printk(KERN_INFO
+			       "DBG SNAP@post TG=%08x TGI=%08x TCTL=%08x TD=%08x TB0=%08x TT0=%08x TT1=%08x TT2=%08x TT3=%08x DG=%08x DGI=%08x BC0=%08x BC=%08x BC1=%08x SZ0=%08x SZ1=%08x IJS=%08x IJC=%08x ILS=%08x TS=%08x DRQ=%08x CMD=%08x BL=%08x BD=%08x VID0=%08x DINST=%08x V0=%08x MIPI=%08x T0C=%08x DSIC=%08x\n",
+			       readl(tcon + 0x00), readl(tcon + 0x04),
+			       readl(tcon + 0x40), readl(tcon + 0x44),
+			       readl(tcon + 0x48),
+			       readl(tcon + 0x160), readl(tcon + 0x164),
+			       readl(tcon + 0x168), readl(tcon + 0x16c),
 			       readl(dsi + 0x00), readl(dsi + 0x04),
 			       readl(dsi + 0x0c), readl(dsi + 0x10),
-			       readl(dsi + 0x14));
-			printk(KERN_INFO "DBG post-enable DSI: SIZE0=0x%08x SIZE1=0x%08x "
-			       "TRANS_START=0x%08x TRANS_ZERO=0x%08x TCON_DRQ=0x%08x\n",
-			       readl(dsi + 0x18), readl(dsi + 0x1c),
-			       readl(dsi + 0x60), readl(dsi + 0x78),
-			       readl(dsi + 0x7c));
-			printk(KERN_INFO "DBG post-enable DSI: HSA0=0x%08x HSA1=0x%08x "
-			       "HBP0=0x%08x HBP1=0x%08x HBLK0=0x%08x\n",
+			       readl(dsi + 0x14), readl(dsi + 0x18),
+			       readl(dsi + 0x1c), readl(dsi + 0x48),
+			       readl(dsi + 0x4c), readl(dsi + 0x40),
+			       readl(dsi + 0x60), readl(dsi + 0x7c),
+			       readl(dsi + 0x200), readl(dsi + 0xf0),
+			       readl(dsi + 0xf4), readl(dsi + 0x2e0),
+			       readl(dsi + 0x2f0),
+			       readl(ccu + 0x010), readl(ccu + 0x040),
+			       readl(ccu + 0x118), readl(ccu + 0x168));
+			printk(KERN_INFO "DBG SNAP@post X G08=%08x GINT1=%08x HSS=%08x HSE=%08x VSS=%08x VSE=%08x HSA0=%08x HSA1=%08x HBP0=%08x HBP1=%08x HFP0=%08x HFP1=%08x HBLK0=%08x HBLK1=%08x VBLK0=%08x VBLK1=%08x DFIFO=%08x DDATA=%08x V1=%08x\n",
+			       readl(dsi + 0x08), readl(dsi + 0x04),
+			       readl(dsi + 0xb0), readl(dsi + 0xb4),
+			       readl(dsi + 0xb8), readl(dsi + 0xbc),
 			       readl(dsi + 0xc0), readl(dsi + 0xc4),
 			       readl(dsi + 0xc8), readl(dsi + 0xcc),
-			       readl(dsi + 0xe0));
-			printk(KERN_INFO "DBG post-enable DSI: BURST_LINE=0x%08x BURST_DRQ=0x%08x "
-			       "DBG_VIDEO0=0x%08x DEBUG_INST=0x%08x\n",
-			       readl(dsi + 0xf0), readl(dsi + 0xf4),
-			       readl(dsi + 0x2e0), readl(dsi + 0x2f0));
+			       readl(dsi + 0xd0), readl(dsi + 0xd4),
+			       readl(dsi + 0xe0), readl(dsi + 0xe4),
+			       readl(dsi + 0xe8), readl(dsi + 0xec),
+			       readl(dsi + 0x2f4), readl(dsi + 0x2f8),
+			       readl(dsi + 0x2e4));
+		} else {
+			printk(KERN_INFO "DBG SNAP@post ioremap failed ccu=%p tcon=%p dsi=%p\n",
+			       ccu, tcon, dsi);
 		}
-		if (ccu)
-			printk(KERN_INFO "DBG post-enable CCU: VIDEO0=0x%08x MIPI=0x%08x "
-			       "TCON0=0x%08x\n",
-			       readl(ccu + 0x010), readl(ccu + 0x040),
-			       readl(ccu + 0x110));
-		if (ccu)
-			iounmap(ccu);
 		if (tcon)
 			iounmap(tcon);
 		if (dsi)
 			iounmap(dsi);
+		if (ccu)
+			iounmap(ccu);
 		printk(KERN_INFO "DBG M9 done\n");
 	}
 
@@ -746,23 +853,9 @@ int disp_al_lcd_get_cur_line(u32 screen_id, disp_panel_para *panel)
 int disp_al_lcd_get_start_delay(u32 screen_id, disp_panel_para *panel)
 {
 #if defined(SUPPORT_DSI) && defined(DSI_VERSION_40)
-	u32 lcd_start_delay = 0;
-	u32 de_clk_rate = de_get_clk_rate() / 1000000;
-	if (panel) {
-		DBGU("[gsd tri2 begin]\n");
-		lcd_start_delay = ((tcon0_get_cpu_tri2_start_delay(screen_id)+1)
-				   << 3) * (panel->lcd_dclk_freq)
-			/ (panel->lcd_ht*de_clk_rate);
-		DBGU("[gsd tri2 done]\n");
-
-	}
-	if (LCD_IF_DSI == panel->lcd_if) {
-		u32 d;
-		DBGU("[gsd dsi begin]\n");
-		d = dsi_get_start_delay(screen_id);
-		DBGU("[gsd dsi done]\n");
-		return d+lcd_start_delay;
-	} else
+	if (LCD_IF_DSI == panel->lcd_if)
+		return dsi_get_start_delay(screen_id);
+	else
 #endif
 		return tcon_get_start_delay(screen_id,
 					    al_priv.tcon_type[screen_id]);
