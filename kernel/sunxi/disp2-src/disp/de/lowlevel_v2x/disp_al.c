@@ -491,6 +491,11 @@ static DECLARE_DELAYED_WORK(dbg_hb, dbg_hb_work);
 static DECLARE_DELAYED_WORK(dbg_dump, dbg_dump_work);
 static int dbg_hb_n;
 static int dbg_dump_phase;
+static u32 dbg_last_vid0;
+static u32 dbg_last_dinst;
+static u32 dbg_last_tgi;
+static int dbg_stall_n;
+
 static void dbg_hb_work(struct work_struct *w)
 {
 	printk(KERN_INFO "DBG heartbeat %d jiffies=%lu\n", dbg_hb_n++, jiffies);
@@ -508,26 +513,50 @@ static void dbg_dump_work(struct work_struct *w)
 		u32 v0 = readl(ccu + 0x010);
 		u32 mipi = readl(ccu + 0x040);
 		u32 t0c = readl(ccu + 0x118);
+		u32 tg = readl(tcon + 0x00);
+		u32 tgi = readl(tcon + 0x04);
+		u32 tctl = readl(tcon + 0x40);
 		u32 cmd = readl(dsi + 0x200);
+		u32 bc = readl(dsi + 0x10);
+		u32 vid0 = readl(dsi + 0x2e0);
+		u32 dinst = readl(dsi + 0x2f0);
+		u32 dgi = readl(dsi + 0x04);
+		u32 gint1 = readl(dsi + 0x04);
+		bool collapsed = !(bc & 0x1) || vid0 == 0;
+		bool stalled = false;
 
-		printk(KERN_INFO
-		       "DBG SNAP@%ds TG=%08x TGI=%08x TCTL=%08x TD=%08x TB0=%08x TT0=%08x TT1=%08x TT2=%08x TT3=%08x DG=%08x DGI=%08x BC0=%08x BC=%08x BC1=%08x SZ0=%08x SZ1=%08x IJS=%08x IJC=%08x ILS=%08x TS=%08x DRQ=%08x CMD=%08x BL=%08x BD=%08x VID0=%08x DINST=%08x V0=%08x MIPI=%08x T0C=%08x DSIC=%08x\n",
-		       phase,
-		       readl(tcon + 0x00), readl(tcon + 0x04),
-		       readl(tcon + 0x40), readl(tcon + 0x44),
-		       readl(tcon + 0x48),
-		       readl(tcon + 0x160), readl(tcon + 0x164),
-		       readl(tcon + 0x168), readl(tcon + 0x16c),
-		       readl(dsi + 0x00), readl(dsi + 0x04),
-		       readl(dsi + 0x0c), readl(dsi + 0x10),
-		       readl(dsi + 0x14), readl(dsi + 0x18),
-		       readl(dsi + 0x1c), readl(dsi + 0x48),
-		       readl(dsi + 0x4c), readl(dsi + 0x40),
-		       readl(dsi + 0x60), readl(dsi + 0x7c),
-		       cmd, readl(dsi + 0xf0),
-		       readl(dsi + 0xf4), readl(dsi + 0x2e0),
-		       readl(dsi + 0x2f0),
-		       v0, mipi, t0c, readl(ccu + 0x168));
+		if (phase >= 1 && !collapsed &&
+		    vid0 == dbg_last_vid0 && dinst == dbg_last_dinst &&
+		    tgi == dbg_last_tgi)
+			dbg_stall_n++;
+		else
+			dbg_stall_n = 0;
+		stalled = dbg_stall_n >= 2;
+
+		if (phase <= 7 || collapsed || stalled) {
+			printk(KERN_INFO
+			       "DBG SNAP@%ds TG=%08x TGI=%08x TCTL=%08x TD=%08x TB0=%08x TT0=%08x TT1=%08x TT2=%08x TT3=%08x DG=%08x DGI=%08x BC0=%08x BC=%08x BC1=%08x SZ0=%08x SZ1=%08x IJS=%08x IJC=%08x ILS=%08x TS=%08x DRQ=%08x CMD=%08x BL=%08x BD=%08x VID0=%08x DINST=%08x V0=%08x MIPI=%08x T0C=%08x DSIC=%08x\n",
+			       phase,
+			       tg, tgi,
+			       tctl, readl(tcon + 0x44),
+			       readl(tcon + 0x48),
+			       readl(tcon + 0x160), readl(tcon + 0x164),
+			       readl(tcon + 0x168), readl(tcon + 0x16c),
+			       readl(dsi + 0x00), dgi,
+			       readl(dsi + 0x0c), bc,
+			       readl(dsi + 0x14), readl(dsi + 0x18),
+			       readl(dsi + 0x1c), readl(dsi + 0x48),
+			       readl(dsi + 0x4c), readl(dsi + 0x40),
+			       readl(dsi + 0x60), readl(dsi + 0x7c),
+			       cmd, readl(dsi + 0xf0),
+			       readl(dsi + 0xf4), vid0,
+			       dinst,
+			       v0, mipi, t0c, readl(ccu + 0x168));
+		} else if ((phase % 5) == 1) {
+			printk(KERN_INFO
+			       "DBG SNAP@%ds stat TG=%08x TGI=%08x TCTL=%08x BC=%08x VID0=%08x DINST=%08x DGI=%08x CMD=%08x stall=%d\n",
+			       phase, tg, tgi, tctl, bc, vid0, dinst, dgi, cmd, dbg_stall_n);
+		}
 
 		/* Enforce stock CCU/DSI state (CCF or DSI may diverge). */
 		if (v0 != 0x83006207)
@@ -538,40 +567,47 @@ static void dbg_dump_work(struct work_struct *w)
 			writel(0x01000000, ccu + 0x118);
 		if (!(cmd & 0x200)) {
 			writel(cmd | 0x200, dsi + 0x200);
-			printk(KERN_INFO "DBG SNAP@%ds fix CMD %08x->%08x\n",
-			       phase, cmd, cmd | 0x200);
+			if (phase <= 7 || collapsed || stalled || (phase % 5) == 1)
+				printk(KERN_INFO "DBG SNAP@%ds fix CMD %08x->%08x\n",
+				       phase, cmd, cmd | 0x200);
 		}
-		printk(KERN_INFO "DBG SNAP@%ds postforce V0=%08x MIPI=%08x T0C=%08x CMD=%08x\n",
-		       phase, readl(ccu + 0x010), readl(ccu + 0x040),
-		       readl(ccu + 0x118), readl(dsi + 0x200));
-		printk(KERN_INFO "DBG SNAP@%ds X G08=%08x GINT1=%08x HSS=%08x HSE=%08x VSS=%08x VSE=%08x HSA0=%08x HSA1=%08x HBP0=%08x HBP1=%08x HFP0=%08x HFP1=%08x HBLK0=%08x HBLK1=%08x VBLK0=%08x VBLK1=%08x DFIFO=%08x DDATA=%08x V1=%08x\n",
-		       phase,
-		       readl(dsi + 0x08), readl(dsi + 0x04),
-		       readl(dsi + 0xb0), readl(dsi + 0xb4),
-		       readl(dsi + 0xb8), readl(dsi + 0xbc),
-		       readl(dsi + 0xc0), readl(dsi + 0xc4),
-		       readl(dsi + 0xc8), readl(dsi + 0xcc),
-		       readl(dsi + 0xd0), readl(dsi + 0xd4),
-		       readl(dsi + 0xe0), readl(dsi + 0xe4),
-		       readl(dsi + 0xe8), readl(dsi + 0xec),
-		       readl(dsi + 0x2f4), readl(dsi + 0x2f8),
-		       readl(dsi + 0x2e4));
-		/* Diagnostic: if video stream collapsed, try to restart DSI HSD */
-		if (phase >= 1) {
-			u32 bc = readl(dsi + 0x10);
-			u32 vid0 = readl(dsi + 0x2e0);
-			if (!(bc & 0x1) || vid0 == 0) {
-				u32 ctl0 = readl(dsi + 0x10);
-				printk(KERN_INFO "DBG SNAP@%ds restart attempt bc=%08x vid0=%08x\n", phase, bc, vid0);
-				/* restore HSD jump_sel (as dsi_start HSD does) and restart inst */
-				writel(0x63f07006, dsi + 0x48);
-				writel(ctl0 & ~0x1, dsi + 0x10);
-				writel((ctl0 & ~0x1) | 0x1, dsi + 0x10);
-				printk(KERN_INFO "DBG SNAP@%ds after-restart BC=%08x IJS=%08x VID0=%08x DINST=%08x DGI=%08x\n",
-				       phase, readl(dsi + 0x10), readl(dsi + 0x48),
-				       readl(dsi + 0x2e0), readl(dsi + 0x2f0), readl(dsi + 0x04));
-			}
+
+		if (phase <= 7 || collapsed || stalled) {
+			printk(KERN_INFO "DBG SNAP@%ds postforce V0=%08x MIPI=%08x T0C=%08x CMD=%08x\n",
+			       phase, readl(ccu + 0x010), readl(ccu + 0x040),
+			       readl(ccu + 0x118), readl(dsi + 0x200));
+			printk(KERN_INFO "DBG SNAP@%ds X G08=%08x GINT1=%08x HSS=%08x HSE=%08x VSS=%08x VSE=%08x HSA0=%08x HSA1=%08x HBP0=%08x HBP1=%08x HFP0=%08x HFP1=%08x HBLK0=%08x HBLK1=%08x VBLK0=%08x VBLK1=%08x DFIFO=%08x DDATA=%08x V1=%08x\n",
+			       phase,
+			       readl(dsi + 0x08), readl(dsi + 0x04),
+			       readl(dsi + 0xb0), readl(dsi + 0xb4),
+			       readl(dsi + 0xb8), readl(dsi + 0xbc),
+			       readl(dsi + 0xc0), readl(dsi + 0xc4),
+			       readl(dsi + 0xc8), readl(dsi + 0xcc),
+			       readl(dsi + 0xd0), readl(dsi + 0xd4),
+			       readl(dsi + 0xe0), readl(dsi + 0xe4),
+			       readl(dsi + 0xe8), readl(dsi + 0xec),
+			       readl(dsi + 0x2f4), readl(dsi + 0x2f8),
+			       readl(dsi + 0x2e4));
 		}
+
+		/* Diagnostic: if video stream collapsed or stalled, try to restart DSI HSD */
+		if (phase >= 1 && (collapsed || stalled)) {
+			u32 ctl0 = readl(dsi + 0x10);
+			printk(KERN_INFO "DBG SNAP@%ds restart attempt bc=%08x vid0=%08x dinst=%08x stall=%d\n",
+			       phase, bc, vid0, dinst, dbg_stall_n);
+			/* restore HSD jump_sel (as dsi_start HSD does) and restart inst */
+			writel(0x63f07006, dsi + 0x48);
+			writel(ctl0 & ~0x1, dsi + 0x10);
+			writel((ctl0 & ~0x1) | 0x1, dsi + 0x10);
+			dbg_stall_n = 0;
+			printk(KERN_INFO "DBG SNAP@%ds after-restart BC=%08x IJS=%08x VID0=%08x DINST=%08x DGI=%08x\n",
+			       phase, readl(dsi + 0x10), readl(dsi + 0x48),
+			       readl(dsi + 0x2e0), readl(dsi + 0x2f0), readl(dsi + 0x04));
+		}
+
+		dbg_last_vid0 = vid0;
+		dbg_last_dinst = dinst;
+		dbg_last_tgi = tgi;
 	} else {
 		printk(KERN_INFO "DBG SNAP@%ds ioremap failed ccu=%p tcon=%p dsi=%p\n",
 		       phase, ccu, tcon, dsi);
@@ -584,16 +620,8 @@ static void dbg_dump_work(struct work_struct *w)
 	if (dsi)
 		iounmap(dsi);
 
-	if (dbg_dump_phase == 1) {
-		dbg_dump_phase = 3;
-		schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
-	} else if (dbg_dump_phase == 3) {
-		dbg_dump_phase = 5;
-		schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
-	} else if (dbg_dump_phase == 5) {
-		dbg_dump_phase = 7;
-		schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
-	}
+	dbg_dump_phase += 2;
+	schedule_delayed_work(&dbg_dump, msecs_to_jiffies(2000));
 }
 
 int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)

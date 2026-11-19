@@ -841,19 +841,12 @@ static s32 dsi_basic_cfg(u32 sel,disp_panel_para *	panel)
 //		dsi_dev[sel]->dsi_inst_loop_num2.bits.loop_n1 =	50-1;
 	}
 
-	if (panel->lcd_dsi_if==LCD_DSI_IF_COMMAND_MODE)
-	{
-		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_en	= 1;
+	if (panel->lcd_dsi_if == LCD_DSI_IF_COMMAND_MODE) {
+		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_en = 1;
 		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_num = panel->lcd_y;
-	}
-	else if (panel->lcd_dsi_if==LCD_DSI_IF_VIDEO_MODE)
-	{
-		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_en	= 1;
-		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_num = panel->lcd_vt;
-	}
-	else
-	{
-		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_en	= 0;
+	} else {
+		/* Vendor/BSP-style for video/burst: keep jump disabled (num=1). */
+		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_en = 0;
 		dsi_dev[sel]->dsi_inst_jump_cfg[0].bits.jump_cfg_num = 1;
 	}
 
