@@ -148,8 +148,9 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-mkdir -p /dev/pts /tmp
+mkdir -p /dev/pts /tmp /sys/kernel/debug
 mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
 
 # fallback device nodes if devtmpfs is unavailable
 [ -c /dev/console ] || mknod -m 600 /dev/console c 5 1

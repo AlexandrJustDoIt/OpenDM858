@@ -62,6 +62,8 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 
 	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
 
+	# merge the config fragment so option changes apply to incremental builds too
+	cat /k/config.fragment >> "$O/.config"
 	# ensure CONFIG_FB=y + CONFIG_DISP2_SUNXI=m and resolve dependencies
 	grep -q "CONFIG_FB=y" "$O/.config" || echo "CONFIG_FB=y" >> "$O/.config"
 	grep -q "CONFIG_FB_DEVICE=y" "$O/.config" || echo "CONFIG_FB_DEVICE=y" >> "$O/.config"

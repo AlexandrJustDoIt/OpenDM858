@@ -17,6 +17,11 @@ CONFIG_TOUCHSCREEN_EDT_FT5X06=y
 CONFIG_GPIOLIB=y
 CONFIG_SPI_SPIDEV=y
 
+# Debugfs and GPIO interfaces for HY3131 bring-up diagnostics (e.g. MISO/CS/IRQ level checks).
+CONFIG_DEBUG_FS=y
+CONFIG_DEBUG_FS_ALLOW_ALL=y
+CONFIG_GPIO_SYSFS=y
+
 # RX8010 real-time clock on I2C2 (stock: rigol,rtc-rx8010, mainline: epson,rx8010)
 CONFIG_RTC_CLASS=y
 CONFIG_RTC_DRV_RX8010=y
