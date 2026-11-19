@@ -371,6 +371,19 @@
 	};
 
 	/*
+	 * Stock analog_power control (ordinary_io_ctl.ko on 3.10): PE5/GPIO133 driven
+	 * high. On mainline 6.12 this is a base condition for HY3131/front-end power and
+	 * SPI communication (confirmed by FEL/RAM probes); keep it stable. This does not
+	 * actuate relays or change the 595 latch state.
+	 */
+	analog_power: analog-power-hog {
+		gpio-hog;
+		gpios = <4 5 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "analog-power";
+	};
+
+	/*
 	 * SPI3 (PA5..PA8): HY3131 ADC on the DM858 front end. Stock uses /dev/spidev3.0
 	 * (mode 0, 8-bit, 1 MHz); pin mapping matches sun8iw11 BSP spi3_pins_a/b.
 	 * CS1 (PA9) is not used.
@@ -425,12 +438,95 @@
 };
 
 /*
+ * AXP221s PMIC (stock: I2C0 @ 0x34, axp22-regulator on 3.10). Regulators below
+ * are set to the stock-enabled rails/voltages read from /sys/class/regulator on
+ * the working stock system (always-on to match stock state and bring up rails in
+ * absence of all mainline consumers). Exact HY3131 VDD supply mapping is TBD and
+ * must be confirmed by measurement on 6.12.
+ */
+&i2c0 {
+	status = "okay";
+
+	axp22x: pmic@34 {
+		compatible = "x-powers,axp221";
+		reg = <0x34>;
+		interrupt-parent = <&nmi_intc>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+	};
+};
+
+#include "axp22x.dtsi"
+
+&reg_dcdc1 {
+	regulator-name = "vcc-3v3";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+&reg_dcdc2 {
+	regulator-name = "vdd-cpua";
+	regulator-min-microvolt = <1320000>;
+	regulator-max-microvolt = <1320000>;
+	regulator-always-on;
+};
+
+&reg_dcdc3 {
+	regulator-name = "vdd-sys";
+	regulator-min-microvolt = <1100000>;
+	regulator-max-microvolt = <1100000>;
+	regulator-always-on;
+};
+
+&reg_dcdc5 {
+	regulator-name = "vcc-dram";
+	regulator-min-microvolt = <1500000>;
+	regulator-max-microvolt = <1500000>;
+	regulator-always-on;
+};
+
+&reg_aldo2 {
+	regulator-name = "vcc-1v8";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+};
+
+&reg_aldo3 {
+	regulator-name = "avcc-3v0";
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-always-on;
+};
+
+&reg_dldo1 {
+	regulator-name = "vcc-pg";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+&reg_dldo4 {
+	regulator-name = "vcc-pf";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+&reg_eldo2 {
+	regulator-name = "csi-dvdd";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+/*
  * Not enabled on purpose until verified:
  *
  *   &mmc0     SD slot, not in the stock partition table
  *   &gmac     Ethernet PHY, PHY address and RGMII/RMII mode (the stock uses the EMAC, not the GMAC)
  *   &ehci1/2, &ohci1/2, &usbphy   USB host ports and their VBUS regulators
- *   &i2c0, &rsb, AXP PMIC and its regulators
+ *   &rsb      RSB bus (AXP is on I2C0 on this board)
  *   relay/range control (stock sn74ahc.ko -> /dev/sn74ahc_ctl, GPIO mapping TBD)
  *   &pio      vcc-pa/pc/pd/pe/pf/pg supplies, LED and power GPIOs
  */

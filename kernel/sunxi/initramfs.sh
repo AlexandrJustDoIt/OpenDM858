@@ -164,6 +164,14 @@ insmod /cfbcopyarea.ko 2>/dev/null || true
 insmod /cfbimgblt.ko   2>/dev/null || true
 insmod /disp.ko        2>/dev/null || echo "opendm init: insmod disp.ko failed"
 
+# Stock-like analog_power (PE5/GPIO133) = output HIGH: base condition for
+# HY3131/front-end bring-up and SPI probes on 6.12. Keep stable; no 595 changes.
+if [ -x /bin/devmem ]; then
+    devmem 0x01C20890 32 0x77177777 2>/dev/null || true
+    devmem 0x01C208A0 32 0x00000020 2>/dev/null || true
+    echo "opendm init: PE5 analog_power set HIGH"
+fi
+
 # HY3131 probe (passive SPI reads only) - log to serial for data capture.
 echo "opendm init: hy3131 probe"
 if [ -e /dev/spidev3.0 ]; then
