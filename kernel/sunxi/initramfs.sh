@@ -174,12 +174,20 @@ fi
 
 # HY3131 probe (passive SPI reads only) - log to serial for data capture.
 echo "opendm init: hy3131 probe"
-if [ -e /dev/spidev3.0 ]; then
-    echo "opendm init: /dev/spidev3.0 present, reading HY3131"
-    /opendm --hy3131-probe --spidev /dev/spidev3.0 --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe failed"
-    /opendm --hy3131-probe --spidev /dev/spidev3.0 --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe (len32) failed"
+HY_SPIDEV=""
+for _d in /dev/spidev0.0 /dev/spidev3.0; do
+    [ -e "$_d" ] && HY_SPIDEV="$_d" && break
+done
+if [ -n "$HY_SPIDEV" ]; then
+    echo "opendm init: $HY_SPIDEV present, reading HY3131"
+    /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe failed"
+    /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe (len32) failed"
+    if [ -x /sbin/hy3131_tool ]; then
+        echo "opendm init: hy3131_tool scan"
+        /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_tool scan failed"
+    fi
 else
-    echo "opendm init: /dev/spidev3.0 missing"
+    echo "opendm init: no spidev node for HY3131"
     ls -l /dev/spidev* >/dev/ttyS0 2>&1 || echo "opendm init: no /dev/spidev* nodes"
     # show SPI-related kernel messages for diagnostics
     dmesg | grep -i "spi\|spidev\|hy3131\|1c1f000\|1c69000" >/dev/ttyS0 2>&1 || true
@@ -211,6 +219,12 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("opendm", meter, 0o755)
+
+# optional HY3131 debug tool for manual SPI experiments on serial shell
+for _ht in ("/tmp/opencode/hy3131_tool", os.path.join(os.path.dirname(meter), "..", "..", "..", "hy3131_tool"), "hy3131_tool"):
+    if os.path.exists(_ht):
+        add_file("sbin/hy3131_tool", _ht, 0o755)
+        break
 
 # kernel modules at /
 for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko"):
