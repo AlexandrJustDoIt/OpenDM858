@@ -164,6 +164,19 @@ insmod /cfbcopyarea.ko 2>/dev/null || true
 insmod /cfbimgblt.ko   2>/dev/null || true
 insmod /disp.ko        2>/dev/null || echo "opendm init: insmod disp.ko failed"
 
+# HY3131 probe (passive SPI reads only) - log to serial for data capture.
+echo "opendm init: hy3131 probe"
+if [ -e /dev/spidev3.0 ]; then
+    echo "opendm init: /dev/spidev3.0 present, reading HY3131"
+    /opendm --hy3131-probe --spidev /dev/spidev3.0 --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe failed"
+    /opendm --hy3131-probe --spidev /dev/spidev3.0 --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe (len32) failed"
+else
+    echo "opendm init: /dev/spidev3.0 missing"
+    ls -l /dev/spidev* >/dev/ttyS0 2>&1 || echo "opendm init: no /dev/spidev* nodes"
+    # show SPI-related kernel messages for diagnostics
+    dmesg | grep -i "spi\|spidev\|hy3131\|1c1f000\|1c69000" >/dev/ttyS0 2>&1 || true
+fi
+
 echo "opendm init: waiting for the display"
 i=0
 while [ $i -lt 50 ]; do
@@ -172,11 +185,7 @@ while [ $i -lt 50 ]; do
     i=$((i+1))
 done
 
-# Leave the kernel boot log on the panel (fbcon/tty0) while late probes finish.
-echo "opendm init: waiting for the boot log to settle"
-sleep 13
-
-# Stop fbcon from repainting the console over the meter UI.
+# Stop fbcon from repainting the console over the meter UI, then start UI ASAP.
 if /sbin/kdgraphics; then
     echo "opendm init: console in graphics mode"
 else

@@ -369,6 +369,21 @@
 		output-high;
 		line-name = "lcd-switch";
 	};
+
+	/*
+	 * SPI3 (PA5..PA8): HY3131 ADC on the DM858 front end. Stock uses /dev/spidev3.0
+	 * (mode 0, 8-bit, 1 MHz); pin mapping matches sun8iw11 BSP spi3_pins_a/b.
+	 * CS1 (PA9) is not used.
+	 */
+	spi3_pins: spi3-pins {
+		pins = "PA6", "PA7", "PA8";
+		function = "spi3";
+	};
+
+	spi3_cs0_pin: spi3-cs0-pin {
+		pins = "PA5";
+		function = "spi3";
+	};
 };
 
 &tcon_top_mixer0_out_tcon_lcd0 {
@@ -396,14 +411,26 @@
 	};
 };
 
+/* SPI3: HY3131 ADC front end (stock: /dev/spidev3.0, mode 0, 8-bit, 1 MHz). */
+&spi3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi3_pins &spi3_cs0_pin>;
+	status = "okay";
+
+	spidev@0 {
+		compatible = "rohm,dh2228fv";
+		reg = <0>;
+		spi-max-frequency = <1000000>;
+	};
+};
+
 /*
  * Not enabled on purpose until verified:
  *
  *   &mmc0     SD slot, not in the stock partition table
  *   &gmac     Ethernet PHY, PHY address and RGMII/RMII mode (the stock uses the EMAC, not the GMAC)
  *   &ehci1/2, &ohci1/2, &usbphy   USB host ports and their VBUS regulators
- *   backlight, panel power/switch pins   display (the PWM pin and the lcd_gpio roles are not known)
  *   &i2c0, &rsb, AXP PMIC and its regulators
- *   &spi0..3  the HY3131 front end and the relay shift registers
+ *   relay/range control (stock sn74ahc.ko -> /dev/sn74ahc_ctl, GPIO mapping TBD)
  *   &pio      vcc-pa/pc/pd/pe/pf/pg supplies, LED and power GPIOs
  */

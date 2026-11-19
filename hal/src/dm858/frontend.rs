@@ -179,6 +179,147 @@ impl<B: Bus> FrontEnd for Hy3131<B> {
     }
 }
 
+/// Low-level SPI access to the HY3131 on `/dev/spidev3.0` (stock: mode 0, 8-bit, 1 MHz).
+///
+/// Protocol (reversed from the stock `blueDamsel` daemon, see `docs/dm858-hy3131.md`):
+/// - Read: full-duplex `len + 2` bytes, TX = `[ (cmd<<1)|1, 0xff, 0xff, ... ]`. The RX bit stream is unpacked as
+///   `out[i] = (rx[i+1] << 1) | (rx[i+2] >> 7)` for `i in 0..len`.
+/// - WriteAcc (0x30): read 1 byte from cmd 0x30, merge bit 7 into the value, write `[0x60, merged]`.
+/// - ADCInitial: for each `{reg,value}` pair write `[reg<<1, value]`.
+#[cfg(target_os = "linux")]
+pub mod spidev {
+    use super::FrontEndError;
+    use std::fs::{File, OpenOptions};
+    use std::os::unix::io::AsRawFd;
+
+    const SPI_IOC_WR_MODE: libc::c_ulong = 0x4001_6b01;
+    const SPI_IOC_WR_BITS_PER_WORD: libc::c_ulong = 0x4001_6b03;
+    const SPI_IOC_WR_MAX_SPEED_HZ: libc::c_ulong = 0x4004_6b04;
+    const SPI_IOC_MESSAGE_1: libc::c_ulong = 0x4020_6b00;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct SpiIocTransfer {
+        tx_buf: u64,
+        rx_buf: u64,
+        len: u32,
+        speed_hz: u32,
+        delay_usecs: u16,
+        bits_per_word: u8,
+        cs_change: u8,
+        tx_nbits: u8,
+        rx_nbits: u8,
+        word_delay_usecs: u8,
+        pad: u8,
+    }
+
+    pub struct SpiDev {
+        file: File,
+    }
+
+    impl SpiDev {
+        pub fn open(path: &str) -> Result<Self, FrontEndError> {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .map_err(|_| FrontEndError::Bus)?;
+            let fd = file.as_raw_fd();
+            unsafe {
+                let mode: u8 = 0;
+                let bits: u8 = 8;
+                let speed: u32 = 1_000_000;
+                if libc::ioctl(fd, SPI_IOC_WR_MODE as _, &mode as *const u8) < 0 {
+                    return Err(FrontEndError::Bus);
+                }
+                if libc::ioctl(fd, SPI_IOC_WR_BITS_PER_WORD as _, &bits as *const u8) < 0 {
+                    return Err(FrontEndError::Bus);
+                }
+                if libc::ioctl(fd, SPI_IOC_WR_MAX_SPEED_HZ as _, &speed as *const u32) < 0 {
+                    return Err(FrontEndError::Bus);
+                }
+            }
+            Ok(Self { file })
+        }
+
+        pub fn transfer(&self, tx: &[u8], rx: &mut [u8]) -> Result<(), FrontEndError> {
+            if tx.len() != rx.len() || tx.is_empty() {
+                return Err(FrontEndError::Bus);
+            }
+            let mut tr = SpiIocTransfer {
+                tx_buf: tx.as_ptr() as u64,
+                rx_buf: rx.as_mut_ptr() as u64,
+                len: tx.len() as u32,
+                ..Default::default()
+            };
+            let rc = unsafe { libc::ioctl(self.file.as_raw_fd(), SPI_IOC_MESSAGE_1 as _, &mut tr) };
+            if rc < 0 {
+                Err(FrontEndError::Bus)
+            } else {
+                Ok(())
+            }
+        }
+
+        pub fn write(&self, tx: &[u8]) -> Result<(), FrontEndError> {
+            if tx.is_empty() {
+                return Err(FrontEndError::Bus);
+            }
+            let mut rx = vec![0u8; tx.len()];
+            self.transfer(tx, &mut rx)
+        }
+
+        /// HY3131 `RIGOL_ADC_ReadData`: read `len` unpacked bytes for `cmd`.
+        pub fn read_data(&self, cmd: u8, out: &mut [u8]) -> Result<(), FrontEndError> {
+            let len = out.len();
+            if len == 0 {
+                return Ok(());
+            }
+            let n = len + 2;
+            let mut tx = vec![0xffu8; n];
+            tx[0] = (cmd << 1) | 1;
+            let mut rx = vec![0u8; n];
+            self.transfer(&tx, &mut rx)?;
+            unpack_read_data(&rx, out);
+            Ok(())
+        }
+
+        /// HY3131 `RIGOL_ADC_AcqData`: read acquisition data (cmd 0x00).
+        pub fn acq_data(&self, out: &mut [u8]) -> Result<(), FrontEndError> {
+            self.read_data(0x00, out)
+        }
+
+        /// HY3131 `RIGOL_ADC_WriteAcc` (cmd 0x30).
+        pub fn write_acc(&self, value: u8) -> Result<(), FrontEndError> {
+            let mut acc = [0u8; 1];
+            self.read_data(0x30, &mut acc)?;
+            let merged = (acc[0] & 0x80) | (value & 0x7f);
+            self.write(&[0x60, merged])
+        }
+
+        /// HY3131 `RIGOL_ADC_ADCInitial`: write register/value pairs (`[reg, value]` each).
+        pub fn adc_initial(&self, pairs: &[(u8, u8)]) -> Result<(), FrontEndError> {
+            for &(reg, val) in pairs {
+                self.write(&[reg << 1, val])?;
+            }
+            Ok(())
+        }
+    }
+
+    /// Unpack HY3131 read bitstream: `out[i] = (rx[i+1] << 1) | (rx[i+2] >> 7)`.
+    pub fn unpack_read_data(rx: &[u8], out: &mut [u8]) {
+        let len = out.len();
+        if len == 0 || rx.len() < len + 2 {
+            return;
+        }
+        let mut prev = rx[1];
+        for i in 0..len {
+            let cur = rx[i + 2];
+            out[i] = (prev << 1) | (cur >> 7);
+            prev = cur;
+        }
+    }
+}
+
 /// A deterministic simulated front end. It does not try to model the HY3131; it produces the values the domain engine
 /// and the SCPI server need to be exercised on a PC.
 #[derive(Clone, Debug)]
@@ -306,5 +447,16 @@ mod tests {
         let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium };
         assert_eq!(h.configure(cfg), Err(FrontEndError::NotImplemented));
         assert_eq!(h.read(), Err(FrontEndError::NotImplemented));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unpack_read_data_matches_bitstream() {
+        // out[i] = (rx[i+1] << 1) | (rx[i+2] >> 7)
+        let rx = [0x00, 0b1010_1010, 0b1100_0011, 0b0000_1111];
+        let mut out = [0u8; 2];
+        spidev::unpack_read_data(&rx, &mut out);
+        assert_eq!(out[0], (0b1010_1010u8 << 1) | (0b1100_0011u8 >> 7));
+        assert_eq!(out[1], (0b1100_0011u8 << 1) | (0b0000_1111u8 >> 7));
     }
 }

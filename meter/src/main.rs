@@ -46,6 +46,11 @@ fn main() {
         live(value("--fb").as_deref(), value("--input").as_deref(), value("--function").as_deref());
     } else if let Some(path) = value("--fb-test") {
         fb_test(&path);
+    } else if args.iter().any(|a| a == "--hy3131-probe") {
+        let dev = value("--spidev").unwrap_or_else(|| "/dev/spidev3.0".to_string());
+        let len: usize = value("--len").and_then(|v| v.parse().ok()).unwrap_or(16);
+        let count: usize = value("--count").and_then(|v| v.parse().ok()).unwrap_or(5);
+        hy3131_probe(&dev, len, count);
     } else if args.iter().any(|a| a == "--repl") {
         repl(value("--fb").as_deref());
     } else if let Some(path) = value("--shot") {
@@ -58,7 +63,9 @@ fn main() {
         }
         println!("shot {path}");
     } else {
-        eprintln!("opendm: no display or panel backend yet; use --script FILE or --shot FILE.png");
+        eprintln!(
+            "opendm: no display or panel backend yet; use --script FILE, --shot FILE.png, or --hy3131-probe"
+        );
         std::process::exit(2);
     }
 
@@ -242,6 +249,52 @@ fn set_nonblock_fd(fd: i32) {
         if flags >= 0 {
             libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
+    }
+}
+
+/// Probe HY3131 over spidev: perform raw AcqData reads and print unpacked bytes as hex.
+/// This is a passive read-only diagnostic (no register writes, no relay control).
+fn hy3131_probe(path: &str, len: usize, count: usize) {
+    #[cfg(target_os = "linux")]
+    {
+        use oos_hal::dm858::frontend::spidev::SpiDev;
+        let dev = match SpiDev::open(path) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("hy3131-probe: open {path}: {e}");
+                std::process::exit(2);
+            }
+        };
+        println!("hy3131-probe: opened {path}, acq_data len={len}, count={count}");
+        for i in 0..count {
+            let mut buf = vec![0u8; len];
+            match dev.acq_data(&mut buf) {
+                Ok(()) => {
+                    let hex: String = buf.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+                    println!("acq[{i}]: {hex}");
+                }
+                Err(e) => {
+                    eprintln!("acq[{i}]: error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        // Also try reading a few registers (passive reads) for visibility.
+        for cmd in [0x00u8, 0x30u8, 0x14u8] {
+            let mut b = [0u8; 1];
+            match dev.read_data(cmd, &mut b) {
+                Ok(()) => println!("reg_read cmd=0x{cmd:02x} -> 0x{:02x}", b[0]),
+                Err(e) => println!("reg_read cmd=0x{cmd:02x} -> error: {e}"),
+            }
+        }
+        return;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, len, count);
+        eprintln!("hy3131-probe: only supported on Linux");
+        std::process::exit(2);
     }
 }
 
