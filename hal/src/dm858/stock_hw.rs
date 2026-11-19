@@ -29,6 +29,12 @@ pub trait Shift595: Send {
     fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError>;
 }
 
+impl Shift595 for Box<dyn Shift595> {
+    fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError> {
+        (**self).write_byte(byte)
+    }
+}
+
 /// No-op 595 driver (never touches hardware). Used when 595 actuation is disabled.
 #[derive(Clone, Debug, Default)]
 pub struct Noop595 {
@@ -186,6 +192,18 @@ impl StockFrontEnd<Noop595> {
     pub fn open(spi_path: &str, policy: ActuationPolicy) -> Result<Self, FrontEndError> {
         let spi = spidev::SpiDev::open(spi_path)?;
         Ok(Self::with(spi, Noop595::default(), policy))
+    }
+}
+
+impl StockFrontEnd<Box<dyn Shift595>> {
+    /// Open SPI device with a boxed 595 driver.
+    pub fn open_boxed(
+        spi_path: &str,
+        shift: Box<dyn Shift595>,
+        policy: ActuationPolicy,
+    ) -> Result<Self, FrontEndError> {
+        let spi = spidev::SpiDev::open(spi_path)?;
+        Ok(Self::with(spi, shift, policy))
     }
 }
 

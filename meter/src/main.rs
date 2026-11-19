@@ -19,13 +19,30 @@ mod script;
 
 use app::App;
 
+
+#[derive(Clone, Debug, Default)]
+struct HwOpts {
+    device: Option<String>,
+    actuate_hy3131: bool,
+    actuate_595: bool,
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
-    // As init (PID 1), default to the live meter on the panel: devtmpfs is already mounted by the kernel.
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let hw = hw_opts(&args, &value, &flag);
+
+    // As init (PID 1), default to the live meter on the panel. On hardware, default to /dev/spidev0.0 if present.
     if std::process::id() == 1 && args.len() <= 1 {
-        live(Some("/dev/fb0"), None, None);
+        let mut hw = hw.clone();
+        if hw.device.is_none() && std::path::Path::new("/dev/spidev0.0").exists() {
+            hw.device = Some("/dev/spidev0.0".into());
+        }
+        live(Some("/dev/fb0"), None, None, hw);
+        return;
     }
+
     if let Some(path) = value("--script") {
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
@@ -34,7 +51,7 @@ fn main() {
                 std::process::exit(2);
             }
         };
-        let mut app = App::new();
+        let mut app = make_app(hw);
         match script::run(&mut app, &text) {
             Ok(()) => println!("ok {path}"),
             Err(e) => {
@@ -42,19 +59,26 @@ fn main() {
                 std::process::exit(1);
             }
         }
-    } else if args.iter().any(|a| a == "--live") {
-        live(value("--fb").as_deref(), value("--input").as_deref(), value("--function").as_deref());
+    } else if flag("--live") {
+        live(
+            value("--fb").as_deref(),
+            value("--input").as_deref(),
+            value("--function").as_deref(),
+            hw,
+        );
     } else if let Some(path) = value("--fb-test") {
         fb_test(&path);
-    } else if args.iter().any(|a| a == "--hy3131-probe") {
-        let dev = value("--spidev").unwrap_or_else(|| "/dev/spidev3.0".to_string());
+    } else if flag("--hy3131-probe") {
+        let dev = value("--spidev")
+            .or_else(|| hw.device.clone())
+            .unwrap_or_else(|| "/dev/spidev0.0".to_string());
         let len: usize = value("--len").and_then(|v| v.parse().ok()).unwrap_or(16);
         let count: usize = value("--count").and_then(|v| v.parse().ok()).unwrap_or(5);
         hy3131_probe(&dev, len, count);
-    } else if args.iter().any(|a| a == "--repl") {
-        repl(value("--fb").as_deref());
+    } else if flag("--repl") {
+        repl(value("--fb").as_deref(), hw);
     } else if let Some(path) = value("--shot") {
-        let app = App::new();
+        let app = make_app(hw);
         let mut cv = oos_render::Canvas::new(screen::W, screen::H);
         screen::draw(&app, &mut cv, &oos_render::Fonts::load());
         if let Err(e) = std::fs::write(&path, oos_render::png::png_of(&cv)) {
@@ -64,11 +88,51 @@ fn main() {
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm: no display or panel backend yet; use --script FILE, --shot FILE.png, or --hy3131-probe"
+            "opendm: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --repl, or --hy3131-probe\n\
+             hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
+             env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
+             safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"
         );
         std::process::exit(2);
     }
+}
 
+fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn Fn(&str) -> bool) -> HwOpts {
+    let env_bool = |k: &str| matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("on"));
+    HwOpts {
+        device: value("--device").or_else(|| std::env::var("OPEN_DM_DEVICE").ok().filter(|s| !s.is_empty())),
+        actuate_hy3131: flag("--actuate-hy3131") || env_bool("OPEN_DM_ACTUATE_HY3131"),
+        actuate_595: flag("--actuate-595") || env_bool("OPEN_DM_ACTUATE_595"),
+    }
+}
+
+fn make_app(hw: HwOpts) -> App {
+    if let Some(dev) = hw.device.as_deref() {
+        #[cfg(target_os = "linux")]
+        {
+            match app::Front::hardware(dev, hw.actuate_hy3131, hw.actuate_595) {
+                Ok(front) => {
+                    eprintln!(
+                        "opendm: hardware front end {dev} (hy3131={}, 595={})",
+                        hw.actuate_hy3131, hw.actuate_595
+                    );
+                    return App::with_front(front);
+                }
+                Err(e) => {
+                    eprintln!("opendm: hardware init failed: {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = dev;
+            eprintln!("opendm: --device is only supported on Linux");
+            std::process::exit(2);
+        }
+    }
+    App::new()
+}
 /// Puts a canvas on a 24-bit framebuffer (stride = 3 bytes per pixel, bytes B G R, as the stock panel expects).
 /// The disp2 fbdev has no fb_write, so the frame reaches the panel through an mmap of the framebuffer.
 fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
@@ -299,13 +363,17 @@ fn hy3131_probe(path: &str, len: usize, count: usize) {
 }
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
-/// set the initial state; `--fb` puts it on a framebuffer. The reading is the simulated front end.
-fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>) {
+/// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end.
+fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
     let fonts = oos_render::Fonts::load();
-    let mut app = App::new();
+    let mut app = make_app(hw);
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
-        app.set_input(v);
-        app.measure();
+        if app.front.is_sim() {
+            app.set_input(v);
+            app.measure();
+        } else {
+            eprintln!("opendm: --input ignored with hardware front end");
+        }
     }
     if let Some(f) = function {
         if let Some(a) = crate::script::function_action(f) {
@@ -380,10 +448,10 @@ fn fb_test(path: &str) {
 
 /// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.
 /// With `fb`, the screen is drawn on that framebuffer after each command.
-fn repl(fb: Option<&str>) {
+fn repl(fb: Option<&str>, hw: HwOpts) {
     use std::io::BufRead;
     let fonts = oos_render::Fonts::load();
-    let mut app = App::new();
+    let mut app = make_app(hw);
     let mut cv = oos_render::Canvas::new(screen::W, screen::H);
     let draw = |app: &App, cv: &mut oos_render::Canvas| {
         screen::draw(app, cv, &fonts);
@@ -411,5 +479,4 @@ fn repl(fb: Option<&str>) {
         }
         println!("{}", app.status());
     }
-}
 }

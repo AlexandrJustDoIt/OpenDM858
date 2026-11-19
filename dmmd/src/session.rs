@@ -3,24 +3,155 @@
 
 //! The DM858 daemon: one [`Meter`] and one front end, shared by the SCPI server, the measurement loop and panel input.
 //!
-//! This is the PC prototype. It runs against `Sim`; a hardware build has to provide a real
-//! `oos_hal::dm858::frontend::FrontEnd` (see `docs/dm858.md`, "What is missing").
+//! Runs against the simulated front end on a PC, or a real [`StockFrontEnd`] on the target (Linux) when built with
+//! hardware support.
 
 use std::collections::VecDeque;
 
 use oos_dmm::engine::Calculation;
 use oos_dmm::scpi::{self, CommandSet, Extreme, Request};
 use oos_dmm::{scpi_number, Function, Meter, Range, Rate, Reading};
-use oos_hal::dm858::frontend::Sim;
+use oos_hal::dm858::frontend::{AdRaw, Config, FrontEnd, FrontEndError, RawReading, Sim};
 use oos_hal::dm858::range as hal_range;
+
+#[cfg(target_os = "linux")]
+use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
 
 /// What the daemon answers to `*IDN?`. The serial and firmware strings are placeholders until a unit is probed.
 pub const IDN: &str = "RIGOL TECHNOLOGIES,DM858,DM858000000000,0.1.0-oos";
 
+/// Measurement front end: simulator or real hardware.
+pub enum Front {
+    Sim(Sim),
+    #[cfg(target_os = "linux")]
+    Hw(StockFrontEnd<Box<dyn Shift595>>),
+}
+
+impl Front {
+    pub fn sim(input: f64) -> Self {
+        let mut s = Sim::new();
+        s.set_input(input);
+        Front::Sim(s)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn hardware(
+        spi_path: &str,
+        actuate_hy3131: bool,
+        actuate_595: bool,
+    ) -> Result<Self, String> {
+        let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
+        let shift: Box<dyn Shift595> = if actuate_595 {
+            match Sysfs595::new_default() {
+                Ok(s) => Box::new(s),
+                Err(e) => return Err(format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}")),
+            }
+        } else {
+            Box::new(Noop595::default())
+        };
+        let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
+            .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
+        Ok(Front::Hw(hw))
+    }
+
+    pub fn is_sim(&self) -> bool {
+        matches!(self, Front::Sim(_))
+    }
+
+    pub fn set_input(&mut self, v: f64) -> Result<(), String> {
+        match self {
+            Front::Sim(s) => {
+                s.set_input(v);
+                Ok(())
+            }
+            #[cfg(target_os = "linux")]
+            Front::Hw(_) => Err("input is only supported with the simulated front end".into()),
+        }
+    }
+
+    pub fn input(&self) -> Option<f64> {
+        match self {
+            Front::Sim(s) => Some(s.input()),
+            #[cfg(target_os = "linux")]
+            Front::Hw(_) => None,
+        }
+    }
+
+    pub fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
+        match self {
+            Front::Sim(s) => s.read_ad_raw(),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.read_ad_raw(),
+        }
+    }
+
+    pub fn hw_last_error(&self) -> Option<&str> {
+        #[cfg(target_os = "linux")]
+        {
+            match self {
+                Front::Hw(h) => h.last_error.as_deref(),
+                _ => None,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn hw_info(&self) -> Option<String> {
+        match self {
+            Front::Hw(h) => {
+                let p = h.policy();
+                let mut s = format!("hy3131={}, 595={}", p.hy3131, p.shift595);
+                if let Some(st) = h.last_stock.as_ref() {
+                    s.push_str(&format!(", m_595=0x{:02x}", st.m595));
+                }
+                if let Some(e) = h.last_error.as_ref() {
+                    s.push_str(&format!(", last_error={e}"));
+                }
+                Some(s)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl FrontEnd for Front {
+    fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+        match self {
+            Front::Sim(s) => s.configure(config),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.configure(config),
+        }
+    }
+
+    fn read(&mut self) -> Result<RawReading, FrontEndError> {
+        match self {
+            Front::Sim(s) => s.read(),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.read(),
+        }
+    }
+
+    fn config(&self) -> Config {
+        match self {
+            Front::Sim(s) => s.config(),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.config(),
+        }
+    }
+
+    fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
+        Front::read_ad_raw(self)
+    }
+}
+
 /// Shared daemon state.
 pub struct Session {
     pub meter: Meter,
-    pub front: Sim,
+    pub front: Front,
     pub command_set: CommandSet,
     /// The display is on by default; `DISP OFF` stops the measurement-loop printout.
     pub display: bool,
@@ -30,8 +161,10 @@ pub struct Session {
 
 impl Session {
     pub fn new(command_set: CommandSet, input: f64) -> Self {
-        let mut front = Sim::new();
-        front.set_input(input);
+        Self::with_front(command_set, Front::sim(input))
+    }
+
+    pub fn with_front(command_set: CommandSet, front: Front) -> Self {
         Self {
             meter: Meter::new(),
             front,
@@ -237,12 +370,29 @@ impl Session {
     }
 
     /// One tick of the measurement loop; `None` while holding or with the display off.
+    /// On hardware front ends, decoded reads may be unavailable (NotImplemented) while configuration is still applied.
     pub fn tick(&mut self) -> Option<String> {
         if !self.display {
             return None;
         }
-        let reading = self.meter.measure(&mut self.front).ok().flatten()?;
-        Some(self.status_line(&reading))
+        match self.meter.measure(&mut self.front) {
+            Ok(Some(reading)) => Some(self.status_line(&reading)),
+            Ok(None) => None,
+            Err(FrontEndError::NotImplemented) if !self.front.is_sim() => {
+                // Config may have been applied; report state instead of a decoded reading.
+                let s = self.meter.settings();
+                let range = match s.range {
+                    Range::Auto => "auto".to_string(),
+                    Range::Index(i) => format!("#{i}"),
+                };
+                if let Some(e) = self.front.hw_last_error() {
+                    Some(format!("[{}] config error: {e}  {range}  {}", s.function.name(), s.rate.name()))
+                } else {
+                    Some(format!("[{}] (no decoded read)  {range}  {}", s.function.name(), s.rate.name()))
+                }
+            }
+            Err(_) => None,
+        }
     }
 
     /// The line the prototype prints for a reading: function, value, range, rate, calculation.
@@ -333,19 +483,37 @@ impl Session {
                 .and_then(|c| self.meter.set_calculation(c).map(|_| None).map_err(str::to_string)),
             "input" => arg
                 .parse::<f64>()
-                .map(|v| {
-                    self.front.set_input(v);
-                    None
-                })
-                .map_err(|_| "input expects a number".to_string()),
+                .map_err(|_| "input expects a number".to_string())
+                .and_then(|v| self.front.set_input(v).map(|_| None)),
             "display" => {
                 self.display = !self.display;
                 Ok(None)
             }
+            "adraw" => match self.front.read_ad_raw() {
+                Ok(ad) => {
+                    let hex = ad.as_slice().iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+                    Ok(Some(format!("AD: {hex}")))
+                }
+                Err(e) => Err(format!("adraw: {e}")),
+            },
+            "hw" => {
+                #[cfg(target_os = "linux")]
+                {
+                    if let Some(info) = self.front.hw_info() {
+                        Ok(Some(info))
+                    } else {
+                        Ok(Some("simulated front end".into()))
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    Ok(Some(if self.front.is_sim() { "simulated front end".into() } else { "hardware".into() }))
+                }
+            }
             "help" => Ok(Some(
                 "keys: dcv acv dci aci 2wr 4wr cap cont diode period freq sensor | \
                  range <n|auto> auto rate <S|M|F> digits <n> | run hold single | rel reloff calc <name> | \
-                 input <value> display quit"
+                 input <value> display adraw hw quit"
                     .into(),
             )),
             _ => Err(format!("unknown panel command: {cmd}")),
@@ -515,7 +683,7 @@ mod tests {
     #[test]
     fn rel_uses_last_reading() {
         let mut s = Session::default();
-        s.front.set_input(5.0);
+        s.front.set_input(5.0).unwrap();
         s.execute_line(":READ?");
         s.execute_line(":CALC:REL:STAT ON");
         assert_eq!(s.meter.reference(), Some(5.0));
@@ -534,6 +702,6 @@ mod tests {
         s.panel_command("range auto");
         assert_eq!(s.meter.settings().range, Range::Auto);
         s.panel_command("input 12.5");
-        assert_eq!(s.front.input(), 12.5);
+        assert_eq!(s.front.input(), Some(12.5));
     }
 }

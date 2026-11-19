@@ -4,14 +4,18 @@
 //! The meter's state and what the front panel and the touch screen can ask it to do.
 //!
 //! Every input (a key, a tap, a script line) becomes an [`Action`]; [`App::run`] applies it and takes one measurement,
-//! as one frame of the stock app does. The front end is the simulator, so the screen always shows what the engine says.
+//! as one frame of the stock app does. The front end is the simulator by default, or real hardware on Linux.
 //!
 //! The 2ND measurement is a second meter with its own simulator. Both see the same simulated input, so the 2ND read-out
-//! shows that input in its own function; on a real meter the two functions would share one front end.
+//! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
+//! only supported with the simulated front end.
 
 use oos_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
 use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use oos_hal::dm858::range;
+
+#[cfg(target_os = "linux")]
+use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
 
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +77,113 @@ pub enum Action {
     Unsupported(&'static str),
 }
 
-/// The 2ND measurement: its own meter and front end, and its last reading.
+/// Measurement front end: simulator or real hardware.
+pub enum Front {
+    Sim(Sim),
+    #[cfg(target_os = "linux")]
+    Hw(StockFrontEnd<Box<dyn Shift595>>),
+}
+
+impl Front {
+    pub fn sim_default() -> Self {
+        let mut sim = Sim::new();
+        sim.set_input(0.099_996);
+        Front::Sim(sim)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn hardware(spi_path: &str, actuate_hy3131: bool, actuate_595: bool) -> Result<Self, String> {
+        let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
+        let shift: Box<dyn Shift595> = if actuate_595 {
+            match Sysfs595::new_default() {
+                Ok(s) => Box::new(s),
+                Err(e) => return Err(format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}")),
+            }
+        } else {
+            Box::new(Noop595::default())
+        };
+        let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
+            .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
+        Ok(Front::Hw(hw))
+    }
+
+    pub fn is_sim(&self) -> bool {
+        matches!(self, Front::Sim(_))
+    }
+
+    pub fn set_input(&mut self, v: f64) -> Result<(), String> {
+        match self {
+            Front::Sim(s) => {
+                s.set_input(v);
+                Ok(())
+            }
+            #[cfg(target_os = "linux")]
+            Front::Hw(_) => Err("input is only supported with the simulated front end".into()),
+        }
+    }
+
+    pub fn input(&self) -> Option<f64> {
+        match self {
+            Front::Sim(s) => Some(s.input()),
+            #[cfg(target_os = "linux")]
+            Front::Hw(_) => None,
+        }
+    }
+
+    pub fn read_ad_raw(&mut self) -> Result<AdRaw, oos_hal::dm858::frontend::FrontEndError> {
+        match self {
+            Front::Sim(s) => s.read_ad_raw(),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.read_ad_raw(),
+        }
+    }
+
+    pub fn hw_last_error(&self) -> Option<&str> {
+        #[cfg(target_os = "linux")]
+        {
+            match self {
+                Front::Hw(h) => h.last_error.as_deref(),
+                _ => None,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+}
+
+impl FrontEnd for Front {
+    fn configure(&mut self, config: oos_hal::dm858::frontend::Config) -> Result<(), oos_hal::dm858::frontend::FrontEndError> {
+        match self {
+            Front::Sim(s) => s.configure(config),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.configure(config),
+        }
+    }
+
+    fn read(&mut self) -> Result<oos_hal::dm858::frontend::RawReading, oos_hal::dm858::frontend::FrontEndError> {
+        match self {
+            Front::Sim(s) => s.read(),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.read(),
+        }
+    }
+
+    fn config(&self) -> oos_hal::dm858::frontend::Config {
+        match self {
+            Front::Sim(s) => s.config(),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.config(),
+        }
+    }
+
+    fn read_ad_raw(&mut self) -> Result<AdRaw, oos_hal::dm858::frontend::FrontEndError> {
+        Front::read_ad_raw(self)
+    }
+}
+
+/// The 2ND measurement: its own meter and front end, and its last reading (simulated only).
 pub struct Second {
     pub meter: Meter,
     pub sim: Sim,
@@ -82,7 +192,7 @@ pub struct Second {
 
 pub struct App {
     pub meter: Meter,
-    pub sim: Sim,
+    pub front: Front,
     pub screen: Screen,
     /// The last reading the meter produced; `None` before the first measurement.
     pub last: Option<Reading>,
@@ -103,14 +213,15 @@ impl Default for App {
 }
 
 impl App {
-    /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value). The engine keeps 10 % headroom,
-    /// so the auto range is 1 V here, not the 100 mV the picture shows; see docs/dm858.md.
+    /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value).
     pub fn new() -> Self {
-        let mut sim = Sim::new();
-        sim.set_input(0.099_996);
+        Self::with_front(Front::sim_default())
+    }
+
+    pub fn with_front(front: Front) -> Self {
         let mut app = Self {
             meter: Meter::new(),
-            sim,
+            front,
             screen: Screen::Main,
             last: None,
             second: None,
@@ -123,9 +234,12 @@ impl App {
         app
     }
 
-    /// Sets the simulated input of both measurements.
+    /// Sets the simulated input of the main (and 2ND, if sim) measurements.
     pub fn set_input(&mut self, v: f64) {
-        self.sim.set_input(v);
+        if let Err(e) = self.front.set_input(v) {
+            self.toast = e;
+            return;
+        }
         if let Some(s) = self.second.as_mut() {
             s.sim.set_input(v);
         }
@@ -134,10 +248,24 @@ impl App {
     /// One measurement of each active meter, as one frame of the stock app.
     pub fn measure(&mut self) {
         self.frames += 1;
-        match self.meter.measure(&mut self.sim) {
-            Ok(Some(r)) => self.last = Some(r),
+        match self.meter.measure(&mut self.front) {
+            Ok(Some(r)) => {
+                self.last = Some(r);
+            }
             Ok(None) => {}
-            Err(e) => self.toast = e.to_string(),
+            Err(e) => {
+                // With hardware, decoded read is not implemented yet (expected). Avoid spamming the generic
+                // "not implemented" toast every tick, but surface configure/safety errors when present.
+                let hw = !self.front.is_sim();
+                if hw && matches!(e, oos_hal::dm858::frontend::FrontEndError::NotImplemented) {
+                    if let Some(msg) = self.front.hw_last_error() {
+                        self.toast = msg.to_string();
+                    }
+                    // else: read/decode not implemented - keep existing toast/status
+                } else {
+                    self.toast = e.to_string();
+                }
+            }
         }
         if let Some(s) = self.second.as_mut() {
             match s.meter.measure(&mut s.sim) {
@@ -164,7 +292,6 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Auto => {
-                // Math is off in AUTO range, so the calculation goes with it.
                 self.meter.set_calculation(Calculation::None).map_err(String::from)?;
                 self.meter.set_range(Range::Auto).map_err(String::from)?;
             }
@@ -196,11 +323,15 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Second(Some(f)) => {
+                if !self.front.is_sim() {
+                    return Err("2ND is only supported with the simulated front end".into());
+                }
+                let input = self.front.input().unwrap_or(0.0);
                 match self.second.as_mut() {
                     Some(s) => s.meter.set_function(f),
                     None => {
                         let mut s = Second { meter: Meter::new(), sim: Sim::new(), last: None };
-                        s.sim.set_input(self.sim.input());
+                        s.sim.set_input(input);
                         s.meter.set_function(f);
                         self.second = Some(s);
                     }
@@ -208,25 +339,34 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Swap => {
+                if !self.front.is_sim() {
+                    return Err("2ND swap is only supported with the simulated front end".into());
+                }
                 let s = self.second.as_mut().ok_or("2ND is off")?;
                 std::mem::swap(&mut self.meter, &mut s.meter);
-                std::mem::swap(&mut self.sim, &mut s.sim);
+                // swap front ends: main must be sim here
+                match &mut self.front {
+                    Front::Sim(main_sim) => std::mem::swap(main_sim, &mut s.sim),
+                    #[cfg(target_os = "linux")]
+                    Front::Hw(_) => return Err("2ND swap is only supported with the simulated front end".into()),
+                }
                 std::mem::swap(&mut self.last, &mut s.last);
             }
             Action::Beeper => self.beeper = !self.beeper,
-            Action::About => self.toast = format!("opendm {}: debug UI, simulated front end", env!("CARGO_PKG_VERSION")),
-            Action::ReadAd => {
-                match self.sim.read_ad_raw() {
-                    Ok(ad) => {
-                        self.ad = Some(ad);
-                        self.toast = "AD read ok".into();
-                    }
-                    Err(e) => {
-                        self.ad = None;
-                        self.toast = format!("AD read: {e}");
-                    }
-                }
+            Action::About => {
+                let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
+                self.toast = format!("opendm {}: debug UI, {mode}", env!("CARGO_PKG_VERSION"));
             }
+            Action::ReadAd => match self.front.read_ad_raw() {
+                Ok(ad) => {
+                    self.ad = Some(ad);
+                    self.toast = "AD read ok".into();
+                }
+                Err(e) => {
+                    self.ad = None;
+                    self.toast = format!("AD read: {e}");
+                }
+            },
             Action::Screen(s) => self.screen = s,
             Action::Back => self.screen = Screen::Main,
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),

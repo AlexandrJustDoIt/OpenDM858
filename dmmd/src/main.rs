@@ -1,14 +1,14 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! `oos-dmmd`: the DM858 daemon prototype.
+//! `oos-dmmd`: the DM858 daemon.
 //!
-//! It runs on a PC against the simulated front end, serves SCPI on TCP and takes panel-style keys from stdin. The
-//! hardware front end, the real `/dev/ttyS3` panel and the stock app's protobuf socket are not implemented yet; see
-//! `docs/dm858.md`.
+//! Runs against the simulated front end on a PC, or against real HY3131/595 hardware on Linux when `--device` is
+//! provided. Serves SCPI on TCP and takes panel-style keys from stdin.
 //!
 //! ```text
 //! oos-dmmd --input 1.25 --scpi 127.0.0.1:5025
+//! oos-dmmd --device /dev/spidev0.0 --actuate-hy3131 --scpi 0.0.0.0:5025
 //! printf ':READ?\n' | nc 127.0.0.1 5025
 //! ```
 
@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use oos_dmm::scpi::CommandSet;
 use oos_dmm::{Function, Range, Rate};
-use session::Session;
+use session::{Front, Session};
 
 struct Args {
     scpi: Option<SocketAddr>,
@@ -35,6 +35,9 @@ struct Args {
     panel_stdin: bool,
     loop_ms: Option<u64>,
     quiet: bool,
+    device: Option<String>,
+    actuate_hy3131: bool,
+    actuate_595: bool,
 }
 
 fn main() {
@@ -47,7 +50,29 @@ fn main() {
         }
     };
 
-    let mut session = Session::new(args.command_set, args.input);
+    let front = match args.device.as_deref() {
+        Some(path) => {
+            #[cfg(target_os = "linux")]
+            {
+                match Front::hardware(path, args.actuate_hy3131, args.actuate_595) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        eprintln!("oos-dmmd: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = path;
+                eprintln!("oos-dmmd: --device is only supported on Linux");
+                std::process::exit(2);
+            }
+        }
+        None => Front::sim(args.input),
+    };
+
+    let mut session = Session::with_front(args.command_set, front);
     session.meter.set_function(args.function);
     if let Some(range) = args.range {
         if let Err(e) = session.meter.set_range(range) {
@@ -59,6 +84,18 @@ fn main() {
         session.meter.set_rate(rate);
     }
     session.display = !args.quiet;
+
+    let is_hw = args.device.is_some();
+    let hw_desc = if is_hw {
+        format!(
+            "HW {}, hy3131={}, 595={}",
+            args.device.as_deref().unwrap_or(""),
+            args.actuate_hy3131,
+            args.actuate_595
+        )
+    } else {
+        "simulated".to_string()
+    };
 
     let state = Arc::new(Mutex::new(session));
 
@@ -82,7 +119,7 @@ fn main() {
     match args.scpi {
         Some(addr) => {
             println!(
-                "oos-dmmd: {} (simulated), SCPI on {addr} ({}), panel input {}",
+                "oos-dmmd: {} ({hw_desc}), SCPI on {addr} ({}), panel input {}",
                 session::IDN,
                 command_set_name(args.command_set),
                 if args.panel_stdin { "stdin" } else { "off" }
@@ -94,7 +131,7 @@ fn main() {
         }
         None => {
             println!(
-                "oos-dmmd: {} (simulated), no SCPI server, panel input {}",
+                "oos-dmmd: {} ({hw_desc}), no SCPI server, panel input {}",
                 session::IDN,
                 if args.panel_stdin { "stdin" } else { "off" }
             );
@@ -135,21 +172,26 @@ const USAGE: &str = "\
 usage: oos-dmmd [options]
   --scpi ADDR         SCPI listen address (default 127.0.0.1:5025; 'off' to disable)
   --set SET           SCPI language: rigol (default), agilent (34401A), fluke (45)
-  --input VALUE       simulated input in display units (default 1.234567)
+  --input VALUE       simulated input in display units (default 1.234567; sim only)
   --function NAME     start function, e.g. DCV, ACV, DCI, ACI, 2WR, 4WR, CAP, CONT, DIODE, PERIOD, FREQ, SENSOR
   --range N|auto      start range index (0-based, as the app numbers them)
   --rate S|M|F        start rate
   --interval MS       measurement-loop interval (default 200; 0 disables the loop)
   --quiet             do not print the measurement loop (SCPI and panel still work)
   --no-panel          do not read panel keys from stdin
-  --device PATH       not implemented: real HY3131 front end
+  --device PATH       real HY3131 front end over SPI (e.g. /dev/spidev0.0), Linux only
+  --actuate-hy3131    enable HY3131 config register writes (requires --device); OFF by default
+  --actuate-595       enable 74HC595 writes/latch (requires --device); OFF by default, DANGEROUS (semantics unconfirmed)
   --panel PATH        not implemented: real front-panel UART
   -h, --help          this text
 
-The prototype only runs against the simulated front end. Panel keys are words:
+Panel keys:
   dcv acv dci aci 2wr 4wr cap cont diode period freq sensor
   range <n|auto>  auto  rate <S|M|F>  digits <n>  run hold single
-  rel reloff  calc <NONE|REL|DB|DBM|MIN|MAX|AVERAGE|TOTAL>  input <value>  display  help  quit";
+  rel reloff  calc <NONE|REL|DB|DBM|MIN|MAX|AVERAGE|TOTAL>  input <value>  adraw  hw  display  help  quit
+
+Safety: 595 actuation is gated (off by default). 10A/current range 6 and Ω 2WR range 6 are always rejected.
+With --device, measurement decode is not implemented; :READ? may fail, but config applies and `adraw` returns raw AD.";
 
 fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
     let mut out = Args {
@@ -162,6 +204,9 @@ fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
         panel_stdin: true,
         loop_ms: Some(200),
         quiet: false,
+        device: None,
+        actuate_hy3131: false,
+        actuate_595: false,
     };
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
@@ -209,7 +254,9 @@ fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
             }
             "--quiet" => out.quiet = true,
             "--no-panel" => out.panel_stdin = false,
-            "--device" => return Err("the real HY3131 front end is not implemented yet".into()),
+            "--device" => out.device = Some(value("--device")?),
+            "--actuate-hy3131" => out.actuate_hy3131 = true,
+            "--actuate-595" => out.actuate_595 = true,
             "--panel" => return Err("the real /dev/ttyS3 panel is not implemented yet".into()),
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -217,6 +264,9 @@ fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
             }
             other => return Err(format!("unknown option: {other}")),
         }
+    }
+    if (out.actuate_hy3131 || out.actuate_595) && out.device.is_none() {
+        return Err("--actuate-hy3131/--actuate-595 require --device".into());
     }
     Ok(out)
 }
@@ -244,6 +294,9 @@ mod tests {
         assert_eq!(a.command_set, CommandSet::Rigol);
         assert!(a.panel_stdin);
         assert_eq!(a.loop_ms, Some(200));
+        assert!(a.device.is_none());
+        assert!(!a.actuate_hy3131);
+        assert!(!a.actuate_595);
     }
 
     #[test]
@@ -264,8 +317,20 @@ mod tests {
     }
 
     #[test]
-    fn hardware_options_are_refused() {
-        assert!(parse(&["--device", "/dev/spidev0.0"]).is_err());
+    fn device_and_actuation_options() {
+        let a = parse(&["--device", "/dev/spidev0.0", "--actuate-hy3131"]).unwrap();
+        assert_eq!(a.device.as_deref(), Some("/dev/spidev0.0"));
+        assert!(a.actuate_hy3131);
+        assert!(!a.actuate_595);
+        let a = parse(&["--device", "/dev/spidev0.0", "--actuate-hy3131", "--actuate-595"]).unwrap();
+        assert!(a.actuate_hy3131);
+        assert!(a.actuate_595);
+        assert!(parse(&["--actuate-hy3131"]).is_err());
+        assert!(parse(&["--actuate-595"]).is_err());
+    }
+
+    #[test]
+    fn panel_option_is_refused() {
         assert!(parse(&["--panel", "/dev/ttyS3"]).is_err());
     }
 }
