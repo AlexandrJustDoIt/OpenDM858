@@ -169,6 +169,7 @@ pub fn body(app: &App) -> Vec<Button> {
         Screen::Utility => grid(
             vec![
                 item("Beeper", Action::Beeper, app.beeper),
+                item("Read AD", Action::ReadAd, false),
                 item("About", Action::About, false),
                 item("NET", Action::Unsupported("NET"), false),
                 item("LXI", Action::Unsupported("LXI"), false),
@@ -222,6 +223,30 @@ fn draw_buttons(cv: &mut Canvas, buttons: &[Button], font: &Font) {
 }
 
 /// Draws the whole screen into `cv`.
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for (i, b) in bytes.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts) {
+    let Some(ad) = app.ad.as_ref() else { return };
+    let r = main_rect(app);
+    let y = r.y + r.h - 46;
+    let ad1 = hex_bytes(ad.ad1());
+    let ad2 = hex_bytes(ad.ad2());
+    let raw = hex_bytes(ad.as_slice());
+    cv.text(&f.s, r.x + 190, y, &format!("AD1: {ad1}"), LABEL);
+    cv.text(&f.s, r.x + 190, y + 18, &format!("AD2: {ad2}"), LABEL);
+    cv.text(&f.s, r.x + 190, y + 34, &format!("RAW: {raw}"), DIM);
+}
+
 pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
     cv.clear(BG);
     draw_status(app, cv, f);
@@ -233,6 +258,7 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
                 draw_read(cv, f, s.meter.settings().function.name(), &app.second_range_label(), &app.second_parts(), SECOND, true);
                 cv.text(&f.s, SECOND.x + 12, SECOND.y + 14, "2ND", DIM);
             }
+            draw_ad(app, cv, f);
         }
         _ => {
             cv.rect(BODY, BTN_BORDER);

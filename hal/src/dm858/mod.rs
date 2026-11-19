@@ -13,3 +13,7 @@
 pub mod frontend;
 pub mod panel;
 pub mod range;
+pub mod stock_config;
+
+#[cfg(target_os = "linux")]
+pub mod stock_hw;

@@ -10,7 +10,7 @@
 //! shows that input in its own function; on a real meter the two functions would share one front end.
 
 use oos_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
-use oos_hal::dm858::frontend::Sim;
+use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use oos_hal::dm858::range;
 
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
@@ -65,6 +65,8 @@ pub enum Action {
     Beeper,
     /// Shows the version line.
     About,
+    /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
+    ReadAd,
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -88,6 +90,8 @@ pub struct App {
     pub beeper: bool,
     /// One line of feedback: an refused action, or a note on an unsupported control.
     pub toast: String,
+    /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
+    pub ad: Option<AdRaw>,
     /// Measurements taken so far, shown in the status bar and checked by scripts.
     pub frames: u64,
 }
@@ -112,6 +116,7 @@ impl App {
             second: None,
             beeper: false,
             toast: String::new(),
+            ad: None,
             frames: 0,
         };
         app.measure();
@@ -210,6 +215,18 @@ impl App {
             }
             Action::Beeper => self.beeper = !self.beeper,
             Action::About => self.toast = format!("opendm {}: debug UI, simulated front end", env!("CARGO_PKG_VERSION")),
+            Action::ReadAd => {
+                match self.sim.read_ad_raw() {
+                    Ok(ad) => {
+                        self.ad = Some(ad);
+                        self.toast = "AD read ok".into();
+                    }
+                    Err(e) => {
+                        self.ad = None;
+                        self.toast = format!("AD read: {e}");
+                    }
+                }
+            }
             Action::Screen(s) => self.screen = s,
             Action::Back => self.screen = Screen::Main,
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),

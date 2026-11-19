@@ -1,0 +1,312 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Linux hardware front end for DM858: HY3131 over `/dev/spidev*` + 74HC595 bitbang over GPIO,
+//! applying stock-recovered HY3131+595 configuration on selection changes.
+//!
+//! # Safety
+//! 595 Q0–Q7 electrical semantics, safe states/transitions, and initial latch state are **not confirmed**.
+//! 595 actuation is therefore **disabled by default** and must be explicitly enabled by the caller
+//! after hardware validation. HY3131 configuration writes are also gated by an explicit flag.
+//!
+//! DM858 **10A / current range 6** and **Ω 2WR range 6** are always rejected.
+
+#![cfg(target_os = "linux")]
+
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+use super::frontend::{spidev, Config, FrontEnd, FrontEndError, RawReading, WireFunction};
+use super::range;
+use super::stock_config::{self, StockConfig, UiConfig};
+
+/// 8-bit shift register (SN74AHC595) control: shift MSB-first (b7→b0), Qn=bn, latch after 8 bits.
+pub trait Shift595: Send {
+    fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError>;
+}
+
+/// No-op 595 driver (never touches hardware). Used when 595 actuation is disabled.
+#[derive(Clone, Debug, Default)]
+pub struct Noop595 {
+    pub last: Option<u8>,
+}
+
+impl Shift595 for Noop595 {
+    fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError> {
+        self.last = Some(byte);
+        Ok(())
+    }
+}
+
+/// Sysfs GPIO bitbanger for 74HC595 on PE8(RCLK)/PE9(SER)/PE10(SRCLK).
+///
+/// Uses global GPIO numbers (default PE8=136, PE9=137, PE10=138 on A40i/R40).
+/// Exports pins on creation and leaves them exported. Requires write access to sysfs GPIO.
+pub struct Sysfs595 {
+    rclk: GpioOut,
+    ser: GpioOut,
+    srclk: GpioOut,
+}
+
+struct GpioOut {
+    value: File,
+}
+
+impl GpioOut {
+    fn export(num: u32) -> Result<Self, FrontEndError> {
+        let base = Path::new("/sys/class/gpio");
+        let gpath = base.join(format!("gpio{num}"));
+        if !gpath.exists() {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .open(base.join("export"))
+                .map_err(|_| FrontEndError::Bus)?;
+            write!(f, "{num}").map_err(|_| FrontEndError::Bus)?;
+            // wait for udev/sysfs
+            for _ in 0..50 {
+                if gpath.join("direction").exists() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // set direction out, initial low
+        let mut dir = OpenOptions::new()
+            .write(true)
+            .open(gpath.join("direction"))
+            .map_err(|_| FrontEndError::Bus)?;
+        dir.write_all(b"low").map_err(|_| FrontEndError::Bus)?;
+        let value = OpenOptions::new()
+            .write(true)
+            .open(gpath.join("value"))
+            .map_err(|_| FrontEndError::Bus)?;
+        Ok(Self { value })
+    }
+
+    fn set(&mut self, high: bool) -> Result<(), FrontEndError> {
+        use std::io::{Seek, SeekFrom};
+        self.value.seek(SeekFrom::Start(0)).map_err(|_| FrontEndError::Bus)?;
+        self.value
+            .write_all(if high { b"1" } else { b"0" })
+            .map_err(|_| FrontEndError::Bus)?;
+        Ok(())
+    }
+}
+
+impl Sysfs595 {
+    /// Create using default DM858 GPIO numbers: RCLK=PE8/136, SER=PE9/137, SRCLK=PE10/138.
+    pub fn new_default() -> Result<Self, FrontEndError> {
+        Self::new(136, 137, 138)
+    }
+
+    /// Create using explicit global GPIO numbers for (RCLK, SER, SRCLK).
+    pub fn new(rclk: u32, ser: u32, srclk: u32) -> Result<Self, FrontEndError> {
+        let rclk = GpioOut::export(rclk)?;
+        let ser = GpioOut::export(ser)?;
+        let srclk = GpioOut::export(srclk)?;
+        let mut s = Self { rclk, ser, srclk };
+        // idle low
+        s.rclk.set(false)?;
+        s.ser.set(false)?;
+        s.srclk.set(false)?;
+        Ok(s)
+    }
+}
+
+impl Shift595 for Sysfs595 {
+    fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError> {
+        // MSB first, b7 -> b0. Shift on rising edge of SRCLK, latch on rising edge of RCLK.
+        self.rclk.set(false)?;
+        for bit in (0..8).rev() {
+            let v = (byte >> bit) & 1 != 0;
+            self.ser.set(v)?;
+            // small delay not strictly necessary in userspace but cheap; sysfs writes are slow anyway
+            self.srclk.set(true)?;
+            self.srclk.set(false)?;
+        }
+        self.ser.set(false)?;
+        self.rclk.set(true)?; // latch
+        self.rclk.set(false)?;
+        Ok(())
+    }
+}
+
+/// Safety/actuation policy for [`StockFrontEnd`].
+#[derive(Clone, Copy, Debug)]
+pub struct ActuationPolicy {
+    /// Allow writing HY3131 configuration registers over SPI.
+    pub hy3131: bool,
+    /// Allow writing/latching the 595 byte. **DANGEROUS**: semantics/state unconfirmed.
+    pub shift595: bool,
+}
+
+impl Default for ActuationPolicy {
+    fn default() -> Self {
+        Self { hy3131: false, shift595: false }
+    }
+}
+
+impl ActuationPolicy {
+    pub fn none() -> Self {
+        Self::default()
+    }
+    /// Enable HY3131 config writes only (595 remains disabled).
+    pub fn hy3131_only() -> Self {
+        Self { hy3131: true, shift595: false }
+    }
+    /// Enable both HY3131 and 595 writes. Caller asserts hardware validation/safe state.
+    pub fn full() -> Self {
+        Self { hy3131: true, shift595: true }
+    }
+}
+
+/// Real front end using stock-recovered HY3131+595 scheme.
+///
+/// On `configure`, computes the stock config for the requested (function, concrete range, rate)
+/// and applies it in stock order: HY3131 `ADCInitial` (26 pairs) then 595 byte when `m_595Mode`
+/// changes. Forbidden ranges (10A/current r6, Ω 2WR r6) are always rejected.
+pub struct StockFrontEnd<R: Shift595 = Noop595> {
+    spi: spidev::SpiDev,
+    shift: R,
+    policy: ActuationPolicy,
+    config: Config,
+    m595_mode: Option<u8>,
+    /// Last computed stock config (for diagnostics), even if not actuated.
+    pub last_stock: Option<StockConfig>,
+    /// Last compute/apply error message.
+    pub last_error: Option<String>,
+}
+
+impl StockFrontEnd<Noop595> {
+    /// Open SPI device and create a front end with 595 actuation disabled (noop).
+    pub fn open(spi_path: &str, policy: ActuationPolicy) -> Result<Self, FrontEndError> {
+        let spi = spidev::SpiDev::open(spi_path)?;
+        Ok(Self::with(spi, Noop595::default(), policy))
+    }
+}
+
+impl<R: Shift595> StockFrontEnd<R> {
+    pub fn with(spi: spidev::SpiDev, shift: R, policy: ActuationPolicy) -> Self {
+        Self {
+            spi,
+            shift,
+            policy,
+            config: Config {
+                function: WireFunction::Dcv,
+                range: 2,
+                rate: super::frontend::WireRate::Medium,
+            },
+            m595_mode: None,
+            last_stock: None,
+            last_error: None,
+        }
+    }
+
+    pub fn policy(&self) -> ActuationPolicy {
+        self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: ActuationPolicy) {
+        self.policy = policy;
+    }
+
+    /// Compute stock config for a concrete range. Autorange (-1) is not resolvable here.
+    pub fn compute_for(&self, cfg: Config) -> Result<StockConfig, stock_config::StockError> {
+        if cfg.range < 0 {
+            return Err(stock_config::StockError::AutoRangeUnresolved);
+        }
+        let ui = UiConfig {
+            func: cfg.function as u8,
+            range: cfg.range as u8,
+            rate: cfg.rate as u8,
+            autorange: false,
+            bmaincfg: true,
+        };
+        let input = stock_config::ui_to_stock(&ui).ok_or(stock_config::StockError::NoConfig)?;
+        stock_config::compute(&input)
+    }
+
+    fn apply(&mut self, stock: &StockConfig) -> Result<(), FrontEndError> {
+        if self.policy.hy3131 {
+            // ADCInitial: 26 pairs [reg, val] -> write [reg<<1, val]
+            let pairs: Vec<(u8, u8)> = (0..26)
+                .map(|i| (stock.hy3131[2 * i], stock.hy3131[2 * i + 1]))
+                .collect();
+            self.spi.adc_initial(&pairs)?;
+        }
+        let need_595 = self.m595_mode != Some(stock.m595);
+        if need_595 {
+            if self.policy.shift595 {
+                self.shift.write_byte(stock.m595)?;
+            }
+            // Track stock m_595Mode cache semantics when the write would occur (or logically occurs).
+            // Even if 595 actuation is disabled, we still track the intended mode so we don't
+            // spuriously "intend" to rewrite; callers can inspect last_stock.
+            self.m595_mode = Some(stock.m595);
+        }
+        Ok(())
+    }
+}
+
+impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
+    fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+        self.config = config;
+        // Hard safety: always block forbidden ranges regardless of actuation policy.
+        if let Err(e) = stock_config::check_safety(config.function as u8, config.range as i32) {
+            self.last_error = Some(e.to_string());
+            return Err(FrontEndError::NotImplemented);
+        }
+        match self.compute_for(config) {
+            Ok(stock) => {
+                self.last_stock = Some(stock.clone());
+                self.last_error = None;
+                self.apply(&stock)
+            }
+            Err(stock_config::StockError::AutoRangeUnresolved) => {
+                // Engine should resolve autorange before calling with concrete index in normal flow,
+                // but if it passes -1, we cannot compute stock config. Keep config, report error.
+                self.last_error = Some("autorange unresolved for stock config".into());
+                Err(FrontEndError::NotImplemented)
+            }
+            Err(e) => {
+                self.last_error = Some(e.to_string());
+                Err(FrontEndError::NotImplemented)
+            }
+        }
+    }
+
+    fn read(&mut self) -> Result<RawReading, FrontEndError> {
+        // Full HY3131 data decode/calibration is not implemented; avoid bogus measurements.
+        if !self.policy.hy3131 {
+            return Err(FrontEndError::NotImplemented);
+        }
+        let mut buf = [0u8; 8];
+        self.spi.acq_data(&mut buf)?;
+        let _ = buf;
+        Err(FrontEndError::NotImplemented)
+    }
+
+    fn read_ad_raw(&mut self) -> Result<super::frontend::AdRaw, FrontEndError> {
+        let mut bytes = [0u8; 16];
+        self.spi.acq_data(&mut bytes)?;
+        Ok(super::frontend::AdRaw { bytes, len: 16 })
+    }
+
+    fn config(&self) -> Config {
+        self.config
+    }
+}
+
+impl<R: Shift595> fmt::Debug for StockFrontEnd<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StockFrontEnd")
+            .field("config", &self.config)
+            .field("policy", &self.policy)
+            .field("m595_mode", &self.m595_mode)
+            .finish_non_exhaustive()
+    }
+}

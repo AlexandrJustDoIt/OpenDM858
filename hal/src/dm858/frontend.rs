@@ -112,6 +112,34 @@ impl RawReading {
     }
 }
 
+/// Raw HY3131 acquisition data (unpacked bytes as returned by `AcqData`/`ReadData`).
+///
+/// `AD1`/`AD2` field meanings and scaling are not yet fully validated; this carries the raw bytes
+/// for debug/UI display and best-effort labeled slices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdRaw {
+    pub bytes: [u8; 16],
+    pub len: usize,
+}
+
+impl AdRaw {
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len.min(self.bytes.len())]
+    }
+
+    /// Best-effort AD1 slice (first 4 unpacked bytes), for debug display.
+    pub fn ad1(&self) -> &[u8] {
+        let s = self.as_slice();
+        &s[..s.len().min(4)]
+    }
+
+    /// Best-effort AD2 slice (next 4 unpacked bytes), for debug display.
+    pub fn ad2(&self) -> &[u8] {
+        let s = self.as_slice();
+        if s.len() <= 4 { &[] } else { &s[4..s.len().min(8)] }
+    }
+}
+
 /// What a front end can fail with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrontEndError {
@@ -139,6 +167,11 @@ pub trait FrontEnd {
     fn read(&mut self) -> Result<RawReading, FrontEndError>;
     /// Last configuration the front end accepted.
     fn config(&self) -> Config;
+
+    /// Read raw HY3131 acquisition data (AD1/AD2 debug). Default: not implemented.
+    fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
 }
 
 /// Byte-level access to the HY3131, for a future SPI or GPIO implementation.
@@ -399,6 +432,16 @@ impl FrontEnd for Sim {
 
     fn config(&self) -> Config {
         self.config
+    }
+
+    fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
+        // Deterministic synthetic "acquisition" bytes for UI/debug in simulator.
+        let mut bytes = [0u8; 16];
+        let v = self.input.to_bits();
+        bytes[0..8].copy_from_slice(&v.to_le_bytes());
+        let j = self.jitter().to_bits();
+        bytes[8..16].copy_from_slice(&j.to_le_bytes());
+        Ok(AdRaw { bytes, len: 16 })
     }
 }
 

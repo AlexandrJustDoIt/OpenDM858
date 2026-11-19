@@ -187,6 +187,12 @@ if [ -n "$HY_SPIDEV" ]; then
         echo "opendm init: hy3131_tool scan"
         /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_tool scan failed"
     fi
+    if [ -x /sbin/hy3131_rd ]; then
+        echo "opendm init: hy3131_rd readdata 0x00 len16"
+        /sbin/hy3131_rd "$HY_SPIDEV" readdata 0x00 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd readdata failed"
+        echo "opendm init: hy3131_rd acq len16"
+        /sbin/hy3131_rd "$HY_SPIDEV" acq 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd acq failed"
+    fi
 else
     echo "opendm init: no spidev node for HY3131"
     ls -l /dev/spidev* >/dev/ttyS0 2>&1 || echo "opendm init: no /dev/spidev* nodes"
@@ -221,11 +227,15 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("opendm", meter, 0o755)
 
-# optional HY3131 debug tool for manual SPI experiments on serial shell
+# optional HY3131 debug tools for manual SPI experiments on serial shell
 for _ht in ("/tmp/opencode/hy3131_tool", os.path.join(os.path.dirname(meter), "..", "..", "..", "hy3131_tool"), "hy3131_tool"):
     if os.path.exists(_ht):
         add_file("sbin/hy3131_tool", _ht, 0o755)
         break
+if os.path.exists("/tmp/opencode/hy3131_rd_arm"):
+    add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd_arm", 0o755)
+elif os.path.exists("/tmp/opencode/hy3131_rd"):
+    add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd", 0o755)
 
 # kernel modules at /
 for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko"):
