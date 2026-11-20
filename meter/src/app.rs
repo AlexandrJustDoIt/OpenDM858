@@ -236,6 +236,9 @@ pub struct App {
     cont_beep_output: bool,
     #[cfg(target_os = "linux")]
     ord_gpio: Option<std::fs::File>,
+    /// Cached ord_gpio_ctl beeper state flag (STATE_SET). Driver starts disabled; tracked for stock-like SWITCH-only transitions.
+    #[cfg(target_os = "linux")]
+    ord_state_enabled: bool,
 }
 
 impl Default for App {
@@ -268,6 +271,8 @@ impl App {
             cont_beep_output: false,
             #[cfg(target_os = "linux")]
             ord_gpio: None,
+            #[cfg(target_os = "linux")]
+            ord_state_enabled: false,
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -491,17 +496,16 @@ impl App {
             const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
             if let Some(fd) = self.ord_fd() {
                 if active {
-                    // Stock toggles beeper via SWITCH on transitions; ensure state enabled for our driver.
-                    if !self.beeper {
+                    // Stock toggles beeper via SWITCH on transitions; ensure driver state is enabled once.
+                    if !self.ord_state_enabled {
                         Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                        self.ord_state_enabled = true;
                     }
                     Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 1);
                 } else {
-                    // Turn continuity output off and restore utility beeper state flag.
+                    // Stock-like: SWITCH-only off transition. Keep state enabled for fast future toggles;
+                    // utility beeper setting changes will explicitly update STATE_SET when needed.
                     Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
-                    if !self.beeper {
-                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 0);
-                    }
                 }
             }
         }
@@ -599,17 +603,19 @@ impl App {
             }
             Action::Beeper => {
                 self.beeper = !self.beeper;
-                // Don't disrupt active continuity beep output; utility state is restored on continuity-off transition.
+                // Don't disrupt active continuity beep output. When idle, reflect utility beeper setting in driver state.
                 if !self.cont_beep_output {
                     #[cfg(target_os = "linux")]
                     {
                         const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
-                        let v = if self.beeper { 1u64 } else { 0u64 } as libc::c_ulong;
+                        let en = self.beeper;
                         if let Some(fd) = self.ord_fd() {
-                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, v);
+                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, if en { 1 } else { 0 });
+                            self.ord_state_enabled = en;
                         }
                     }
                 }
+                // If continuity output is active, keep driver state enabled; utility setting will be applied on next idle transition/toggle.
             }
             Action::About => {
                 let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
