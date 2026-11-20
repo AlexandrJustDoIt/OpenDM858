@@ -271,27 +271,39 @@ mod linux {
     }
 
     fn read_iface_ipv4(iface: &str) -> Option<String> {
-        // parse `ip -4 -o addr show dev iface`
-        let out = Command::new("ip").args(["-4", "-o", "addr", "show", "dev", iface]).output().ok()?;
-        if !out.status.success() { return None; }
-        let text = String::from_utf8_lossy(&out.stdout);
-        for part in text.split_whitespace() {
-            if part.contains('.') && part.contains('/') {
-                return Some(part.split('/').next().unwrap_or(part).to_string());
-            }
+        if iface == "(no iface)" || iface.is_empty() {
+            return None;
         }
-        // fallback: ifconfig
-        let out = Command::new("ifconfig").arg(iface).output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        for line in text.lines() {
-            let line = line.trim();
-            if let Some(pos) = line.find("inet ") {
-                let rest = &line[pos+5..];
-                let ip = rest.split_whitespace().next().unwrap_or("").trim_start_matches("addr:");
-                if !ip.is_empty() { return Some(ip.to_string()); }
-            }
+        // Avoid spawning external commands in UI/status path; use ioctl(SIOCGIFADDR).
+        #[repr(C)]
+        struct SockAddrIn {
+            sin_family: libc::sa_family_t,
+            sin_port: u16,
+            sin_addr: libc::in_addr,
+            sin_zero: [u8; 8],
         }
-        None
+        #[repr(C)]
+        struct IfReq {
+            ifr_name: [libc::c_char; libc::IFNAMSIZ],
+            ifr_addr: SockAddrIn,
+        }
+        unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+            if fd < 0 { return None; }
+            let mut req: IfReq = std::mem::zeroed();
+            let name = iface.as_bytes();
+            let n = name.len().min(libc::IFNAMSIZ - 1);
+            for i in 0..n {
+                req.ifr_name[i] = name[i] as libc::c_char;
+            }
+            // SIOCGIFADDR = 0x8915 on Linux
+            const SIOCGIFADDR: libc::c_ulong = 0x8915;
+            let rc = libc::ioctl(fd, SIOCGIFADDR as _, &mut req as *mut _);
+            libc::close(fd);
+            if rc != 0 { return None; }
+            let ip = std::net::Ipv4Addr::from(u32::from_be(req.ifr_addr.sin_addr.s_addr));
+            Some(ip.to_string())
+        }
     }
 
     fn mask_to_prefix(mask: &str) -> Option<u8> {
