@@ -24,7 +24,7 @@ pub struct Font {
 }
 
 /// s/m/l/xl = Roboto Regular 12/14/20/26 px, sb/mb/lb = Roboto Medium 12/14/18 px,
-/// big/huge = Roboto Regular 64/96 px for the meter's main reading.
+/// big/huge/xhuge/mega = Roboto Regular 64/96/128/192 px for meter readings.
 pub struct Fonts {
     pub s: Font,
     pub sb: Font,
@@ -35,6 +35,8 @@ pub struct Fonts {
     pub xl: Font,
     pub big: Font,
     pub huge: Font,
+    pub xhuge: Font,
+    pub mega: Font,
 }
 
 static BLOB: &[u8] = include_bytes!("../assets/font.bin");
@@ -66,7 +68,7 @@ impl Fonts {
     pub fn load() -> Fonts {
         assert_eq!(&BLOB[0..4], b"OOSF");
         let count = u16le(BLOB, 4) as usize;
-        assert_eq!(count, 9);
+        assert_eq!(count, 11);
         let mut o = 6;
         let mut v = Vec::new();
         for _ in 0..count {
@@ -95,6 +97,18 @@ impl Fonts {
         }
         let mut it = v.into_iter();
         let mut next = || it.next().unwrap();
-        Fonts { s: next(), sb: next(), m: next(), mb: next(), l: next(), lb: next(), xl: next(), big: next(), huge: next() }
+        Fonts {
+            s: next(),
+            sb: next(),
+            m: next(),
+            mb: next(),
+            l: next(),
+            lb: next(),
+            xl: next(),
+            big: next(),
+            huge: next(),
+            xhuge: next(),
+            mega: next(),
+        }
     }
 }

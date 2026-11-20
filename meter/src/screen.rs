@@ -3,37 +3,36 @@
 
 //! Layout, hit testing and drawing of the 1024 x 600 meter screen.
 //!
-//! Regions, top to bottom: status line, top tabs (range, rate, math), body (the read-out, or a menu on the other
-//! screens), and the bottom bar with the shortcut menus. With 2ND on, the body holds the main read-out above and the
-//! 2ND read-out below it. Buttons are data ([`Button`]): the same list draws them and answers a tap, so what is drawn
-//! is what is hit.
+//! Stock-like arrangement: status, top tabs, body (read-out or menu), and a compact bottom bar.
 
 use crate::app::{full_scale_label, Action, App, Screen};
 use crate::theme::{Theme, ThemeId};
 use oos_dmm::{Calculation, Function, Range, Rate};
 use oos_hal::dm858::range as hw_range;
-use oos_render::{Canvas, Font, Fonts, Rect};
+use oos_render::{Canvas, Font, Fonts, Rect, Rgb};
 
-/// The DM858's 7-inch panel: 1024 x 600, the size the stock touch driver reports (`fts_get_dt_coords`).
+/// The DM858's 7-inch panel: 1024 x 600.
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
-const STATUS: Rect = Rect::new(0, 0, W, 38);
-const BODY: Rect = Rect::new(10, 96, 1004, 396);
-/// Main read-out with 2ND on: the upper part of the body.
-const MAIN_WITH_2ND: Rect = Rect::new(10, 96, 1004, 250);
-/// 2ND read-out: the lower part of the body.
-const SECOND: Rect = Rect::new(10, 350, 1004, 142);
-/// Gap between cells, and the inset of the bottom bar from the body and the edge.
-const GAP: i32 = 6;
+const YELLOW: Rgb = oos_render::rgb(0xf2, 0xf0, 0x20);
 
-/// A drawn, tappable control. `label` is empty for an area that carries no text, such as the 2ND read-out.
+const STATUS: Rect = Rect::new(0, 0, W, 36);
+const BODY: Rect = Rect::new(16, 92, 992, 424);
+/// Main read-out with 2ND on: upper part of the body.
+const MAIN_WITH_2ND: Rect = Rect::new(16, 92, 992, 270);
+/// 2ND read-out: lower part of the body.
+const SECOND: Rect = Rect::new(16, 370, 992, 146);
+/// Compact bottom bar (increased ~1/3 from previous compact size).
+const BAR_RECT: Rect = Rect::new(16, 544, 992, 48);
+const GAP: i32 = 8;
+
+/// A drawn, tappable control.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button {
     pub rect: Rect,
     pub label: String,
     pub action: Action,
-    /// Drawn in the active accent colour (a held state, or the current choice).
     pub active: bool,
 }
 
@@ -41,11 +40,10 @@ fn item(label: &str, action: Action, active: bool) -> Button {
     Button { rect: Rect::new(0, 0, 0, 0), label: label.to_string(), action, active }
 }
 
-/// Top tabs: range selector, rate, and the math tab.
+/// Top tabs (stock-like): range selector, rate, and math.
 pub fn tabs(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
     let c = app.meter.calculation();
-    let holding = app.meter.is_holding();
     let rate = match s.rate {
         Rate::Slow => "Slow",
         Rate::Medium => "Medium",
@@ -57,39 +55,42 @@ pub fn tabs(app: &App) -> Vec<Button> {
     };
     let auto = s.range == Range::Auto;
     let y = 42;
-    let h = 46;
+    let h = 40;
     let row = |x: i32, w: i32| Rect::new(x, y, w, h);
     vec![
-        Button { rect: row(10, 170), label: range, action: Action::Screen(Screen::Range), active: auto },
-        Button { rect: row(186, 122), label: rate.into(), action: Action::Rate, active: false },
-        Button { rect: row(314, 116), label: "Math".into(), action: Action::Screen(Screen::Math), active: c != Calculation::None },
-        Button { rect: row(436, 96), label: "REL".into(), action: Action::Rel, active: c == Calculation::Rel },
-        Button { rect: row(538, 108), label: "Run/Hold".into(), action: Action::RunHold, active: holding },
-        Button { rect: row(652, 96), label: "Single".into(), action: Action::Single, active: false },
+        Button { rect: row(16, 220), label: range, action: Action::Screen(Screen::Range), active: auto || app.screen == Screen::Range },
+        Button { rect: row(244, 170), label: rate.into(), action: Action::Rate, active: false },
+        Button {
+            rect: row(422, 220),
+            label: if c == Calculation::None { "Math".into() } else { c.name().into() },
+            action: Action::Screen(Screen::Math),
+            active: c != Calculation::None || app.screen == Screen::Math,
+        },
     ]
 }
 
-/// Bottom bar: the menus the stock meter exposes. "2ND" opens the dual-measurement screen; "Utility" opens the rest.
+/// Bottom bar (stock-like, compact): 6 shortcut cells.
 pub fn bar(app: &App) -> Vec<Button> {
-    let n = 5;
-    let x0 = 10;
-    let w_total = W - 20;
-    let w = (w_total - (n - 1) * GAP) / n;
-    let y = 500;
-    let h = H - y - 8;
-    let cell = |i: i32| Rect::new(x0 + i * (w + GAP), y, w, h);
     let s = app.screen;
-    [
+    let cells = [
         ("Measure", Action::Screen(Screen::Functions), s == Screen::Functions),
-        ("2ND", Action::Screen(Screen::Second), s == Screen::Second || app.second.is_some()),
         ("Display", Action::Screen(Screen::Display), s == Screen::Display),
+        ("Math", Action::Screen(Screen::Math), s == Screen::Math),
         ("Trigger", Action::Screen(Screen::Trigger), s == Screen::Trigger),
+        ("REL", Action::Rel, app.meter.calculation() == Calculation::Rel),
         ("Utility", Action::Screen(Screen::Utility), s == Screen::Utility),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (label, action, active))| Button { rect: cell(i as i32), label: label.to_string(), action, active })
-    .collect()
+    ];
+    let cw = (BAR_RECT.w - 5 * GAP) / 6;
+    cells
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, action, active))| Button {
+            rect: Rect::new(BAR_RECT.x + i as i32 * (cw + GAP), BAR_RECT.y, cw, BAR_RECT.h),
+            label: label.into(),
+            action,
+            active,
+        })
+        .collect()
 }
 
 /// Lays `items` into a `cols` x `rows` grid filling the body.
@@ -104,7 +105,7 @@ fn grid(mut items: Vec<Button>, cols: i32, rows: i32) -> Vec<Button> {
     items
 }
 
-/// Body of the active screen: the menus or the theme picker as buttons.
+/// Body of the active screen.
 pub fn body(app: &App) -> Vec<Button> {
     match app.screen {
         Screen::Main => Vec::new(),
@@ -192,7 +193,6 @@ pub fn body(app: &App) -> Vec<Button> {
 }
 
 fn theme_buttons(app: &App) -> Vec<Button> {
-    // Visual theme picker: preview cards + back button.
     let cols = 3;
     let rows = 2;
     let cw = (BODY.w - (cols - 1) * GAP) / cols;
@@ -208,7 +208,6 @@ fn theme_buttons(app: &App) -> Vec<Button> {
             active: id == app.theme_id,
         });
     }
-    // 5 themes fill 5 of 6 cells; put Back in last cell
     out.push(Button {
         rect: Rect::new(BODY.x + 2 * (cw + GAP), BODY.y + 1 * (ch + GAP), cw, ch),
         label: "Back".to_string(),
@@ -260,8 +259,8 @@ fn draw_button(cv: &mut Canvas, b: &Button, font: &Font, t: &Theme) {
     } else {
         (t.btn, t.btn_border, t.label)
     };
-    cv.round(b.rect, t.radius, fill, 255);
-    cv.round_outline(b.rect, t.radius, border);
+    cv.round(b.rect, t.radius.min(6), fill, 255);
+    cv.round_outline(b.rect, t.radius.min(6), border);
     cv.text_in(font, b.rect, 1, &b.label, text);
 }
 
@@ -281,14 +280,13 @@ fn hex_bytes(bytes: &[u8]) -> String {
 fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let Some(ad) = app.ad.as_ref() else { return };
     let r = main_rect(app);
-    let y = r.y + r.h - 52;
+    let y = r.y + r.h - 50;
     let ad1 = hex_bytes(ad.ad1());
     let ad2 = hex_bytes(ad.ad2());
     let raw = hex_bytes(ad.as_slice());
-    // keep diagnostics subtle and out of the main reading area
-    cv.text(&f.s, r.x + 16, y, &format!("AD1: {ad1}"), t.dim);
-    cv.text(&f.s, r.x + 16, y + 16, &format!("AD2: {ad2}"), t.dim);
-    cv.text(&f.s, r.x + 16, y + 32, &format!("RAW: {raw}"), t.dim);
+    cv.text(&f.s, r.x + 180, y, &format!("AD1: {ad1}"), t.dim);
+    cv.text(&f.s, r.x + 180, y + 16, &format!("AD2: {ad2}"), t.dim);
+    cv.text(&f.s, r.x + 180, y + 32, &format!("RAW: {raw}"), t.dim);
 }
 
 pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
@@ -319,9 +317,7 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
                     true,
                     t,
                 );
-                let tag = Rect::new(SECOND.x + 12, SECOND.y + 10, 54, 26);
-                cv.round(tag, t.radius.min(6), t.accent, 255);
-                cv.text_in(&f.sb, tag, 1, "2ND", t.bg);
+                cv.text(&f.s, SECOND.x + 12, SECOND.y + 14, "2ND", t.dim);
             }
             draw_ad(app, cv, f, t);
         }
@@ -329,8 +325,7 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
             draw_theme_picker(app, cv, f, t);
         }
         _ => {
-            cv.round(BODY, t.radius.max(6), t.panel, 255);
-            cv.round_outline(BODY, t.radius.max(6), t.panel_border);
+            cv.rect(BODY, t.panel_border);
             draw_buttons(cv, &body(app), &f.mb, t);
         }
     }
@@ -340,16 +335,12 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
 fn draw_status(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.fill(STATUS, t.bar);
     cv.line(0, STATUS.h - 1, W, STATUS.h - 1, t.panel_border);
-    cv.text(&f.sb, 14, 26, "OpenDM", t.accent);
-    cv.text(&f.s, 92, 26, "DM858", t.dim);
-    cv.text(&f.s, 154, 26, app.theme_id.name(), t.label);
+    cv.text(&f.sb, 16, 24, "OpenDM", t.accent);
+    cv.text(&f.s, 92, 24, "DM858", t.dim);
+    cv.text(&f.s, 150, 24, app.theme_id.name(), t.label);
 
     if !app.toast.is_empty() {
-        // toast centered-ish to stay visible without overlapping state
-        let tw = f.s.width(&app.toast).min(420);
-        let tx = 280;
-        cv.text(&f.s, tx, 26, &app.toast, t.warn);
-        let _ = tw;
+        cv.text(&f.s, 250, 24, &app.toast, t.warn);
     }
 
     let (state, color) = if app.meter.is_holding() { ("HOLD", t.warn) } else { ("RUN", t.ok) };
@@ -358,10 +349,10 @@ fn draw_status(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         right = format!("BEEP   {right}");
     }
     let w = f.s.width(&right);
-    cv.text(&f.s, W - 14 - w, 26, &right, color);
+    cv.text(&f.s, W - 16 - w, 24, &right, color);
 }
 
-/// One read-out panel: function/range on the left, the number large/dominant, the unit on the right.
+/// One read-out panel (stock-like): function/range on left, dominant yellow value, unit at top-right.
 fn draw_read_panel(
     cv: &mut Canvas,
     f: &Fonts,
@@ -372,53 +363,50 @@ fn draw_read_panel(
     small: bool,
     t: &Theme,
 ) {
-    cv.round(r, t.radius.max(if small { 6 } else { 8 }), t.panel, 255);
-    cv.round_outline(r, t.radius.max(if small { 6 } else { 8 }), t.panel_border);
+    // Contrasting (yellow) window border as requested
+    cv.rect(r, YELLOW);
 
     let (num, unit) = parts;
     let overload = num == "OL";
-    let reading_color = if overload { t.danger } else { t.reading };
+    let value_color = if overload { t.danger } else { YELLOW };
 
     if small {
-        let pad = 10;
-        let badge = Rect::new(r.x + pad, r.y + pad, 120, 30);
-        cv.round(badge, t.radius.min(6), t.btn_active, 255);
-        cv.round_outline(badge, t.radius.min(6), t.accent);
-        cv.text_in(&f.mb, badge, 1, function, t.accent);
-        cv.text(&f.s, r.x + pad, r.y + 56, range, t.dim);
+        let left_w = 150;
+        let left = Rect::new(r.x, r.y, left_w, r.h);
+        let cx = left.x + 6;
+        let cw = left.w - 12;
+        let mid = left.y + left.h / 2;
+        cv.text_in(&f.lb, Rect::new(cx, mid - 34, cw, 34), 1, function, YELLOW);
+        cv.text_in(&f.m, Rect::new(cx, mid + 2, cw, 28), 1, range, YELLOW);
 
-        let read = Rect::new(r.x + 140, r.y + 2, r.w - 240, r.h - 4);
-        cv.text_in(&f.big, read, 2, num, reading_color);
-        let unit_rect = Rect::new(r.x + r.w - 90, r.y + r.h - 44, 80, 36);
-        cv.text_in(&f.l, unit_rect, 2, unit, t.unit);
+        let read = Rect::new(r.x + left_w, r.y + 4, r.w - left_w - 120, r.h - 8);
+        cv.text_in(&f.big, read, 2, num, value_color);
+
+        if !unit.is_empty() {
+            let ur = Rect::new(r.x + r.w - 110, r.y + 6, 100, 36);
+            cv.text_in(&f.l, ur, 2, unit, YELLOW);
+        }
         return;
     }
 
-    // Main readout: dominant number like New Main Styles, with function/range on left and unit on right.
-    let left_w = 170;
-    let right_w = 150;
-    let pad = 16;
+    // Left info column: current mode and range centered, stacked, yellow
+    let left_w = 180;
+    let left = Rect::new(r.x, r.y, left_w, r.h);
+    let cx = left.x + 8;
+    let cw = left.w - 16;
+    let mid = left.y + left.h / 2;
+    cv.text_in(&f.xl, Rect::new(cx, mid - 56, cw, 56), 1, function, YELLOW);
+    cv.text_in(&f.l, Rect::new(cx, mid + 2, cw, 40), 1, range, YELLOW);
 
-    // function badge
-    let badge = Rect::new(r.x + pad, r.y + pad, left_w - pad, 46);
-    cv.round(badge, t.radius.min(8), t.btn_active, 255);
-    cv.round_outline(badge, t.radius.min(8), t.accent);
-    cv.text_in(&f.lb, badge, 1, function, t.accent);
+    // Reading area (dominant), shifted a bit from the right edge
+    let read = Rect::new(r.x + left_w, r.y, r.w - left_w - 48, r.h);
+    cv.text_in(&f.xhuge, read, 2, num, value_color);
 
-    // range / context
-    cv.text(&f.m, r.x + pad, r.y + pad + 76, range, t.label);
-
-    // subtle vertical divider to separate info from reading (keeps layout clean)
-    let div_x = r.x + left_w;
-    cv.line(div_x, r.y + 12, div_x, r.y + r.h - 12, t.panel_border);
-
-    // reading area
-    let read = Rect::new(div_x + 8, r.y + 8, r.w - left_w - right_w - 16, r.h - 16);
-    cv.text_in(&f.huge, read, 2, num, reading_color);
-
-    // unit block on the right
-    let unit_rect = Rect::new(r.x + r.w - right_w, r.y + r.h / 2 - 10, right_w - pad, 70);
-    cv.text_in(&f.xl, unit_rect, 2, unit, t.unit);
+    // Unit in top-right corner of the value window (stock-like)
+    if !unit.is_empty() {
+        let ur = Rect::new(r.x + r.w - 170, r.y + 8, 160, 48);
+        cv.text_in(&f.xl, ur, 2, unit, YELLOW);
+    }
 }
 
 fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
@@ -441,7 +429,6 @@ fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         let active = id == app.theme_id;
         let border = if active { t.accent } else { t.panel_border };
 
-        // card bg uses the theme's own palette to preview
         cv.round(rect, t.radius.max(8), th.bg, 255);
         cv.round_outline(rect, t.radius.max(8), border);
         if active {
@@ -472,10 +459,10 @@ fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         }
     }
 
-    // Back button in last slot (hit target is the whole cell per theme_buttons)
+    // draw a visual Back control in the last card area (hit target is the card cell)
     let hit_back = Rect::new(inner.x + 2 * (cw + GAP), inner.y + 1 * (ch + GAP), cw, ch);
     let bdraw = Button {
-        rect: Rect::new(hit_back.x + 8, hit_back.y + hit_back.h - 42, hit_back.w - 16, 34),
+        rect: Rect::new(hit_back.x + 10, hit_back.y + hit_back.h - 40, hit_back.w - 20, 30),
         label: "Back".to_string(),
         action: Action::Back,
         active: false,
@@ -591,7 +578,7 @@ mod tests {
         let mut cv = Canvas::new(W, H);
         let mut app = App::new();
         draw(&app, &mut cv, &fonts);
-        assert!(cv.px.iter().any(|&p| p == app.theme.reading), "read-out drawn");
+        assert!(cv.px.iter().any(|&p| p == YELLOW), "read-out drawn in yellow");
         app.run(Action::Second(Some(Function::Acv)));
         draw(&app, &mut cv, &fonts);
         app.run(Action::Screen(Screen::Math));

@@ -13,7 +13,7 @@ HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 # (field name in font.rs, face, pixel size); order = order in Fonts::load
 FONTS = [("s", "Regular", 12), ("sb", "Medium", 12), ("m", "Regular", 14), ("mb", "Medium", 14),
          ("l", "Regular", 20), ("lb", "Medium", 18), ("xl", "Regular", 26),
-         ("big", "Regular", 64), ("huge", "Regular", 96)]
+         ("big", "Regular", 64), ("huge", "Regular", 96), ("xhuge", "Regular", 128), ("mega", "Regular", 192)]
 EXTRA = ["µ", "±", "°", "Ω", "×", "Δ", "²", "·", "σ", "…"]  # µ ± ° Ω × Δ ² · σ …
 CHARS = [chr(c) for c in range(32, 127)] + EXTRA
 blob = bytearray(b"OOSF") + struct.pack("<H", len(FONTS))

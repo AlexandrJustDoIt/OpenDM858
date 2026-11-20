@@ -48,12 +48,12 @@ impl Shift595 for Noop595 {
     }
 }
 
-/// Best-effort decode of HY3131 AD1 count from unpacked acquisition bytes.
+/// Best-effort decode of HY3131 AD1 raw count from unpacked acquisition bytes.
 ///
 /// Observed (2WR, 100 Ω range): AD1 bytes [0..3] behave as a little-endian 24-bit code
 /// in the lower 3 bytes (e.g. 1.1 Ω -> ~0x0361xx, open -> 0x7ffffe). This mapping is
 /// provisional and requires validation/calibration across ranges and modes.
-fn decode_ad1_count(ad: &super::frontend::AdRaw) -> Option<i32> {
+fn decode_ad1_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
     let s = ad.as_slice();
     if s.len() < 3 {
         return None;
@@ -67,10 +67,17 @@ fn decode_ad1_count(ad: &super::frontend::AdRaw) -> Option<i32> {
     Some(v)
 }
 
-/// Provisional overload detection for decoded AD1 count (near positive full-scale).
-fn ad1_overload(count: i32) -> bool {
+/// Provisional correction: convert naive 24-bit AD1 code to stock calibration ADC space.
+/// Observed on 2WR 100 Ω (range 0): raw count has +0x20000 offset vs cali_4_0.cal ADC points
+/// (KZ raw ~154226 vs cal zero 22447; 1Ω raw ~227676 vs ~95k expected). Provisional.
+fn ad1_to_stock_count(raw: i32) -> i32 {
+    raw.saturating_sub(0x0002_0000)
+}
+
+/// Provisional overload detection for decoded raw AD1 count (near positive full-scale).
+fn ad1_overload_raw(raw_count: i32) -> bool {
     // Observed open-circuit in 2WR 100 Ω: 0x7ffffe (8388606).
-    count >= 0x007F_F000
+    raw_count >= 0x007F_F000
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -90,7 +97,8 @@ fn read_f64_le(b: &[u8], off: usize) -> Option<f64> {
 
 /// Load per-function/range calibration points from stock `cali_{func}_{range}.cal`.
 /// Format (observed): 4 records * 24 bytes: u32 func, u32 range, f64 adc, f64 ref (LE).
-fn load_cal_points(func: u8, range: u8) -> Option<Vec<CalPoint>> {
+/// Returns `(points, path_used)` on success.
+fn load_cal_points(func: u8, range: u8) -> Option<(Vec<CalPoint>, String)> {
     let name = format!("cali_{func}_{range}.cal");
     let bases = [
         "/rigol/data",
@@ -99,15 +107,15 @@ fn load_cal_points(func: u8, range: u8) -> Option<Vec<CalPoint>> {
         "/cal",
         "/opendm-cal",
     ];
-    let mut data = None;
+    let mut found: Option<(Vec<u8>, String)> = None;
     for base in bases {
         let p = Path::new(base).join(&name);
-        if let Ok(b) = std::fs::read(p) {
-            data = Some(b);
+        if let Ok(b) = std::fs::read(&p) {
+            found = Some((b, p.to_string_lossy().into_owned()));
             break;
         }
     }
-    let b = data?;
+    let (b, path) = found?;
     if b.len() < 24 {
         return None;
     }
@@ -123,7 +131,7 @@ fn load_cal_points(func: u8, range: u8) -> Option<Vec<CalPoint>> {
         }
         off += 24;
     }
-    if pts.len() >= 2 { Some(pts) } else { None }
+    if pts.len() >= 2 { Some((pts, path)) } else { None }
 }
 
 fn ref_to_ohms(fs: f64, ref_value: f64, max_ref: f64) -> Option<f64> {
@@ -172,20 +180,28 @@ fn interp_cal(count: f64, pts: &[CalPoint]) -> Option<f64> {
 ///
 /// Returns `(value_in_display_units, overload)` when a preliminary decode is available.
 /// This is intentionally conservative: unknown modes/ranges return `None`.
-fn decode_reading(config: Config, ad: &super::frontend::AdRaw) -> Option<(f64, bool)> {
-    let count = decode_ad1_count(ad)?;
-    if ad1_overload(count) {
+fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String) -> Option<(f64, bool)> {
+    let raw = decode_ad1_count_raw(ad)?;
+    if ad1_overload_raw(raw) {
+        dbg.push_str(&format!("raw={raw} count=ov overload"));
         return Some((f64::INFINITY, true));
     }
+    let count = ad1_to_stock_count(raw);
 
     match config.function {
-        WireFunction::Ohm2 | WireFunction::Ohm4 => decode_resistance(config, count as f64),
-        _ => None,
+        WireFunction::Ohm2 | WireFunction::Ohm4 => {
+            dbg.push_str(&format!("raw={raw} count={count} "));
+            decode_resistance(config, count as f64, dbg)
+        }
+        _ => {
+            dbg.push_str(&format!("raw={raw} count={count} decode=unsupported"));
+            None
+        }
     }
 }
 
 /// 2WR/4WR resistance decode using stock calibration points when available.
-fn decode_resistance(config: Config, count: f64) -> Option<(f64, bool)> {
+fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
     let range = config.range;
     let fs = range::full_scale(WireFunction::Ohm2, range);
     if fs <= 0.0 {
@@ -193,22 +209,35 @@ fn decode_resistance(config: Config, count: f64) -> Option<(f64, bool)> {
     }
 
     // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
-    if let Some(pts) = load_cal_points(config.function as u8, range as u8) {
+    if let Some((pts, path)) = load_cal_points(config.function as u8, range as u8) {
         let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
         if let Some(refv) = interp_cal(count, &pts) {
             if let Some(ohms) = ref_to_ohms(fs, refv, max_ref) {
                 if !ohms.is_finite() {
+                    dbg.push_str(&format!(
+                        "cal={path} ref={refv:.6} ohms=inf"
+                    ));
                     return Some((f64::INFINITY, true));
                 }
                 // Small negative from zero-offset extrapolation/noise -> clamp to 0.
                 let ohms = if ohms < 0.0 && ohms > -fs * 0.02 { 0.0 } else { ohms };
                 let overload = ohms.abs() > fs;
+                dbg.push_str(&format!(
+                    "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} ohms={ohms:.6} ov={overload}"
+                ));
                 return Some((ohms, overload));
             }
         }
+        dbg.push_str(&format!("cal={path} interp=fail"));
+    } else {
+        dbg.push_str(&format!(
+            "cal=none func={} range={range} fs={fs:.6}",
+            config.function as u8
+        ));
     }
 
     // Fallback provisional scaling when calibration files are unavailable.
+    // Note: fallback uses corrected count in stock-cal space; coefficients may need tuning.
     let ohms = match range {
         0 => count * (1.1 / 221_800.0),
         _ => count * (fs / 8_388_607.0),
@@ -217,6 +246,7 @@ fn decode_resistance(config: Config, count: f64) -> Option<(f64, bool)> {
         return Some((f64::INFINITY, true));
     }
     let overload = ohms.abs() > fs;
+    dbg.push_str(&format!(" fallback ohms={ohms:.6} ov={overload}"));
     Some((ohms, overload))
 }
 
@@ -478,16 +508,34 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         self.spi.acq_data(&mut bytes)?;
         let ad = super::frontend::AdRaw { bytes, len: 16 };
 
-        match decode_reading(self.config, &ad) {
-            Some((value, overload)) => Ok(RawReading {
-                function: self.config.function,
-                range: self.config.range,
-                value,
-                overload,
-                timestamp_ns: 0,
-            }),
+        let mut dbg = String::new();
+        match decode_reading(self.config, &ad, &mut dbg) {
+            Some((value, overload)) => {
+                self.last_error = None;
+                eprintln!(
+                    "opendm-hw: func={} range={} ad1={:02x?} ad={:02x?} {dbg}",
+                    self.config.function as u8,
+                    self.config.range,
+                    ad.ad1(),
+                    ad.as_slice()
+                );
+                Ok(RawReading {
+                    function: self.config.function,
+                    range: self.config.range,
+                    value,
+                    overload,
+                    timestamp_ns: 0,
+                })
+            }
             None => {
                 // Decode not implemented/validated for this mode yet; keep raw AD path available.
+                eprintln!(
+                    "opendm-hw: decode-none func={} range={} ad1={:02x?} ad={:02x?} {dbg}",
+                    self.config.function as u8,
+                    self.config.range,
+                    ad.ad1(),
+                    ad.as_slice()
+                );
                 self.last_error = Some("HY3131 decode not implemented for current mode/range".into());
                 Err(FrontEndError::NotImplemented)
             }
