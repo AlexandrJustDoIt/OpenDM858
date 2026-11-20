@@ -49,6 +49,9 @@ pub struct StockInput {
     pub flag92: bool,
     /// this+96: flag affecting type0 range<2 base selection.
     pub flag96: bool,
+    /// UI/stock scan rate (0=S,1=M,2=F). Not yet mapped to HY3131/595 config in recovered RE;
+    /// carried for plumbing/future mapping and observability.
+    pub rate: u8,
 }
 
 /// High-level UI/dmm selection for best-effort mapping.
@@ -451,6 +454,7 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         flag72: false,
         flag92: false,
         flag96: false,
+        rate: ui.rate,
     };
 
     // Observation-driven tweaks (best-effort, incomplete):
@@ -458,7 +462,9 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     // Freq (func 10) observed with realfunc=1 in FM args; cfg_type used as 10 in our mapping is plausible given type10 path matches sel53149.
     // CONT/DIODE: type7/8 compute sl=0 but observed settled 0x02; if 595 byte differs in practice, callers must reconcile with observed data.
     // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping uncertain.
-    let _ = ui.rate; // rate effect on cfg fields/patches not fully mapped
+    // NOTE: scan rate (S/M/F) is not yet mapped to recovered HY3131/595 config fields/patches;
+    // observed 595 bytes did not change with rate in captured modes. Rate is plumbed through
+    // for future mapping but may have no hardware effect with current RE.
     let _ = ui.autorange;
 
     Some(s)

@@ -16,6 +16,8 @@ use oos_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
 use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use oos_hal::dm858::range;
 
+use crate::theme::{Theme, ThemeId};
+
 #[cfg(target_os = "linux")]
 use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
 
@@ -30,6 +32,7 @@ pub enum Screen {
     Second,
     Display,
     Utility,
+    Themes,
 }
 
 impl Screen {
@@ -43,12 +46,13 @@ impl Screen {
             Self::Second => "second",
             Self::Display => "display",
             Self::Utility => "utility",
+            Self::Themes => "themes",
         }
     }
 }
 
 /// Everything a control can do.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Function(Function),
     /// `AUTO` range.
@@ -79,6 +83,8 @@ pub enum Action {
     About,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
     ReadAd,
+    /// Select a visual theme.
+    Theme(ThemeId),
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -212,6 +218,8 @@ pub struct App {
     pub ad: Option<AdRaw>,
     /// Measurements taken so far, shown in the status bar and checked by scripts.
     pub frames: u64,
+    pub theme_id: ThemeId,
+    pub theme: Theme,
 }
 
 impl Default for App {
@@ -237,6 +245,8 @@ impl App {
             toast: String::new(),
             ad: None,
             frames: 0,
+            theme_id: ThemeId::default(),
+            theme: Theme::default(),
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -269,15 +279,32 @@ impl App {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            if let Some(v) = line.strip_prefix("function=").or(Some(line)) {
-                let v = v.trim();
-                if let Some(f) = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(v)) {
+            if let Some((k, v)) = line.split_once('=') {
+                match k.trim() {
+                    "function" => {
+                        let v = v.trim();
+                        if let Some(f) = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(v)) {
+                            if self.meter.settings().function != f {
+                                self.meter.set_function(f);
+                            }
+                        }
+                    }
+                    "theme" => {
+                        if let Some(id) = ThemeId::parse(v.trim()) {
+                            self.theme_id = id;
+                            self.theme = id.theme();
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                // backward compat: bare function name on first line
+                if let Some(f) = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(line)) {
                     if self.meter.settings().function != f {
                         self.meter.set_function(f);
                     }
                 }
             }
-            break; // first meaningful line is enough
         }
     }
 
@@ -289,8 +316,18 @@ impl App {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let content = format!("function={}\n", self.meter.settings().function.name());
+        let content = format!(
+            "function={}\ntheme={}\n",
+            self.meter.settings().function.name(),
+            self.theme_id.key()
+        );
         let _ = std::fs::write(path, content);
+    }
+
+    pub fn set_theme(&mut self, id: ThemeId) {
+        self.theme_id = id;
+        self.theme = id.theme();
+        self.save_state();
     }
 
     /// Sets the simulated input of the main (and 2ND, if sim) measurements.
@@ -441,6 +478,10 @@ impl App {
                     self.toast = format!("AD read: {e}");
                 }
             },
+            Action::Theme(id) => {
+                self.set_theme(id);
+                self.screen = Screen::Main;
+            }
             Action::Screen(s) => self.screen = s,
             Action::Back => self.screen = Screen::Main,
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
