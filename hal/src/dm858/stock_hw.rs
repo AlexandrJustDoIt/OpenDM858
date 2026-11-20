@@ -126,13 +126,13 @@ fn load_cal_points(func: u8, range: u8) -> Option<Vec<CalPoint>> {
     if pts.len() >= 2 { Some(pts) } else { None }
 }
 
-fn ref_to_ohms(range: i8, ref_value: f64) -> Option<f64> {
-    let fs = range::full_scale(WireFunction::Ohm2, range);
-    if fs <= 0.0 {
+fn ref_to_ohms(fs: f64, ref_value: f64, max_ref: f64) -> Option<f64> {
+    if fs <= 0.0 || max_ref <= 0.0 {
         return None;
     }
-    // Calibration refs are stored in range-scaled units (e.g. 1kΩ range -> 0..1.0 => 0..1000Ω).
-    Some(ref_value * (fs / 100.0))
+    // Calibration refs are stored in display/range-scaled units (e.g. 100Ω range: 0..100,
+    // 1kΩ range: 0..1.0, 10kΩ range: 0..10). Map ref -> ohms using the range full-scale.
+    Some(ref_value * (fs / max_ref))
 }
 
 /// Piecewise-linear interpolation of ADC count to reference value using calibration points.
@@ -194,8 +194,9 @@ fn decode_resistance(config: Config, count: f64) -> Option<(f64, bool)> {
 
     // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
     if let Some(pts) = load_cal_points(config.function as u8, range as u8) {
+        let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
         if let Some(refv) = interp_cal(count, &pts) {
-            if let Some(ohms) = ref_to_ohms(range, refv) {
+            if let Some(ohms) = ref_to_ohms(fs, refv, max_ref) {
                 if !ohms.is_finite() {
                     return Some((f64::INFINITY, true));
                 }

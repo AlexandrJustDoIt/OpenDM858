@@ -10,6 +10,8 @@
 //! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
 //! only supported with the simulated front end.
 
+use std::path::PathBuf;
+
 use oos_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
 use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use oos_hal::dm858::range;
@@ -22,6 +24,7 @@ use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd
 pub enum Screen {
     Main,
     Functions,
+    Range,
     Math,
     Trigger,
     Second,
@@ -34,6 +37,7 @@ impl Screen {
         match self {
             Self::Main => "main",
             Self::Functions => "functions",
+            Self::Range => "range",
             Self::Math => "math",
             Self::Trigger => "trigger",
             Self::Second => "second",
@@ -47,8 +51,10 @@ impl Screen {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Function(Function),
-    /// `AUTO` range key.
+    /// `AUTO` range.
     Auto,
+    /// Fixed range index for the current function.
+    Range(u8),
     RangeUp,
     RangeDown,
     /// Cycles `S` -> `M` -> `F`.
@@ -230,8 +236,59 @@ impl App {
             ad: None,
             frames: 0,
         };
+        if !cfg!(test) {
+            app.restore_saved_state();
+        }
         app.measure();
         app
+    }
+
+    fn state_path() -> Option<PathBuf> {
+        if let Ok(p) = std::env::var("OPEN_DM_STATE_PATH") {
+            if !p.is_empty() {
+                return Some(PathBuf::from(p));
+            }
+        }
+        for p in ["/data/opendm/state.txt", "/var/lib/opendm/state.txt", "/tmp/opendm-state.txt"] {
+            // prefer existing parent or writable-looking locations; saving will also try to create dirs
+            if std::path::Path::new(p).exists() || std::path::Path::new(p).parent().map(|d| d.exists()).unwrap_or(false) {
+                return Some(PathBuf::from(p));
+            }
+        }
+        // default to /data/opendm/state.txt; save will be best-effort
+        Some(PathBuf::from("/data/opendm/state.txt"))
+    }
+
+    fn restore_saved_state(&mut self) {
+        let Some(path) = Self::state_path() else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("function=").or(Some(line)) {
+                let v = v.trim();
+                if let Some(f) = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(v)) {
+                    if self.meter.settings().function != f {
+                        self.meter.set_function(f);
+                    }
+                }
+            }
+            break; // first meaningful line is enough
+        }
+    }
+
+    fn save_state(&self) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(path) = Self::state_path() else { return };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let content = format!("function={}\n", self.meter.settings().function.name());
+        let _ = std::fs::write(path, content);
     }
 
     /// Sets the simulated input of the main (and 2ND, if sim) measurements.
@@ -290,10 +347,16 @@ impl App {
             Action::Function(f) => {
                 self.meter.set_function(f);
                 self.screen = Screen::Main;
+                self.save_state();
             }
             Action::Auto => {
                 self.meter.set_calculation(Calculation::None).map_err(String::from)?;
                 self.meter.set_range(Range::Auto).map_err(String::from)?;
+                self.screen = Screen::Main;
+            }
+            Action::Range(i) => {
+                self.meter.set_range(Range::Index(i)).map_err(String::from)?;
+                self.screen = Screen::Main;
             }
             Action::RangeUp => self.step_range(1)?,
             Action::RangeDown => self.step_range(-1)?,

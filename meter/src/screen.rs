@@ -8,8 +8,9 @@
 //! 2ND read-out below it. Buttons are data ([`Button`]): the same list draws them and answers a tap, so what is drawn
 //! is what is hit.
 
-use crate::app::{Action, App, Screen};
+use crate::app::{full_scale_label, Action, App, Screen};
 use oos_dmm::{Calculation, Function, Range, Rate};
+use oos_hal::dm858::range as hw_range;
 use oos_render::{Canvas, Font, Fonts, Rect, Rgb};
 
 /// The DM858's 7-inch panel: 1024 x 600, the size the stock touch driver reports (`fts_get_dt_coords`).
@@ -48,7 +49,7 @@ pub struct Button {
     pub active: bool,
 }
 
-/// Top tabs: `AUTO` (range), range up/down, rate, and the math tab.
+/// Top tabs: range selector, rate, and the math tab.
 pub fn tabs(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
     let row = |x: i32, w: i32| Rect::new(x, 44, w, 40);
@@ -59,12 +60,15 @@ pub fn tabs(app: &App) -> Vec<Button> {
     };
     let calc = app.meter.calculation();
     vec![
-        Button { rect: row(16, 150), label: "AUTO".into(), action: Action::Auto, active: s.range == Range::Auto },
-        Button { rect: row(174, 70), label: "R-".into(), action: Action::RangeDown, active: s.range != Range::Auto },
-        Button { rect: row(252, 70), label: "R+".into(), action: Action::RangeUp, active: s.range != Range::Auto },
-        Button { rect: row(338, 170), label: rate.into(), action: Action::Rate, active: false },
         Button {
-            rect: row(524, 240),
+            rect: row(16, 220),
+            label: "AUTO".into(),
+            action: Action::Screen(Screen::Range),
+            active: s.range == Range::Auto || app.screen == Screen::Range,
+        },
+        Button { rect: row(244, 170), label: rate.into(), action: Action::Rate, active: false },
+        Button {
+            rect: row(430, 240),
             label: if calc == Calculation::None { "Math".into() } else { calc.name().into() },
             action: Action::Screen(Screen::Math),
             active: calc != Calculation::None,
@@ -120,13 +124,25 @@ fn item(label: &str, action: Action, active: bool) -> (String, Action, bool) {
 
 /// The buttons of the body for the current screen (none on the main screen, which shows the read-out).
 pub fn body(app: &App) -> Vec<Button> {
-    let current = app.meter.settings().function;
+    let s = app.meter.settings();
+    let current = s.function;
     match app.screen {
         Screen::Main => Vec::new(),
         Screen::Functions => {
             let mut items: Vec<_> = Function::ALL.iter().map(|&f| item(f.name(), Action::Function(f), f == current)).collect();
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4)
+        }
+        Screen::Range => {
+            let mut items: Vec<_> = vec![item("AUTO", Action::Auto, s.range == Range::Auto)];
+            let count = hw_range::range_count(current.wire());
+            for i in 0..count {
+                let active = matches!(s.range, Range::Index(r) if r == i as u8);
+                items.push(item(&full_scale_label(current, i as u8), Action::Range(i as u8), active));
+            }
+            items.push(item("Back", Action::Back, false));
+            let rows = if items.len() <= 8 { 2 } else { 3 };
+            grid(items, 4, rows)
         }
         Screen::Math => {
             let calc = app.meter.calculation();
@@ -307,7 +323,7 @@ mod tests {
     fn a_tap_on_a_tab_or_a_bar_cell_hits_that_control() {
         let app = App::new();
         let auto = tabs(&app)[0].rect;
-        assert_eq!(hit(&app, auto.x + 5, auto.y + 5), Some(Action::Auto));
+        assert_eq!(hit(&app, auto.x + 5, auto.y + 5), Some(Action::Screen(Screen::Range)));
         let trig = bar(&app)[3].rect;
         assert_eq!(hit(&app, trig.x + 5, trig.y + 5), Some(Action::Screen(Screen::Trigger)));
         assert_eq!(hit(&app, 400, 200), None, "the read-out itself does nothing");
@@ -340,7 +356,16 @@ mod tests {
     fn buttons_stay_on_the_screen_and_do_not_overlap() {
         let mut app = App::new();
         app.run(Action::Second(Some(Function::Ohm2)));
-        for s in [Screen::Main, Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::Display, Screen::Utility] {
+        for s in [
+            Screen::Main,
+            Screen::Functions,
+            Screen::Range,
+            Screen::Math,
+            Screen::Trigger,
+            Screen::Second,
+            Screen::Display,
+            Screen::Utility,
+        ] {
             app.screen = s;
             let all: Vec<Button> = tabs(&app).into_iter().chain(body(&app)).chain(second_area(&app)).chain(bar(&app)).collect();
             for b in &all {
@@ -356,6 +381,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn range_menu_offers_auto_and_fixed_ranges() {
+        let mut app = App::new();
+        app.run(Action::Screen(Screen::Range));
+        let cells = body(&app);
+        assert!(cells.iter().any(|b| b.label == "AUTO" && b.action == Action::Auto));
+        assert!(cells.iter().any(|b| b.label == "100 mV" && b.action == Action::Range(0)));
+        assert!(cells.iter().any(|b| b.label == "Back" && b.action == Action::Back));
+        let mv100 = cells.iter().find(|b| b.label == "100 mV").unwrap().rect;
+        assert_eq!(hit(&app, mv100.x + 3, mv100.y + 3), Some(Action::Range(0)));
     }
 
     #[test]
