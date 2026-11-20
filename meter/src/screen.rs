@@ -83,7 +83,7 @@ pub fn bar(app: &App) -> Vec<Button> {
         ("Display", Action::Screen(Screen::Display), app.screen == Screen::Display),
         ("Math", Action::Screen(Screen::Math), app.screen == Screen::Math),
         ("Trigger", Action::Screen(Screen::Trigger), app.screen == Screen::Trigger),
-        ("+", Action::Unsupported("custom menu"), false),
+        ("REL", Action::Rel, app.meter.calculation() == Calculation::Rel),
         ("Utility", Action::Screen(Screen::Utility), app.screen == Screen::Utility),
     ];
     let cw = (BAR_RECT.w - 5 * GAP) / 6;
@@ -302,17 +302,24 @@ fn draw_status(app: &App, cv: &mut Canvas, f: &Fonts) {
     cv.text(&f.s, W - 16 - w, 24, &right, color);
 }
 
-/// One read-out: function and range on the left, the number large on the right, the unit at the top right.
+/// One read-out: function and range on the left, the number large on the right, the unit at the bottom right.
 fn draw_read(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool) {
     let (num, unit) = parts;
-    let func = Rect::new(r.x, r.y, 184, r.h);
+    let func = Rect::new(r.x, r.y, 160, r.h);
     cv.text_in(&f.lb, Rect::new(func.x, func.y, func.w, r.h / 2), 0, function, BLUE);
     cv.text_in(&f.m, Rect::new(func.x, func.y + r.h / 2, func.w, r.h / 2), 0, range, DIM);
     let overload = num == "OL";
     let (number_font, unit_font): (&Font, &Font) = if small { (&f.big, &f.l) } else { (&f.huge, &f.xl) };
-    let read = Rect::new(r.x + 184, r.y, r.w - 184 - 144, r.h);
+    let read = Rect::new(r.x + 160, r.y, r.w - 160 - 120, r.h);
     cv.text_in(number_font, read, 2, num, if overload { RED } else { TEXT });
-    cv.text_in(unit_font, Rect::new(r.x + r.w - 144, r.y, 144, 64.min(r.h)), 2, unit, LABEL);
+    let unit_h = if small { 48 } else { 72 };
+    cv.text_in(
+        unit_font,
+        Rect::new(r.x + r.w - 120, r.y + r.h - unit_h, 120, unit_h),
+        2,
+        unit,
+        LABEL,
+    );
 }
 
 #[cfg(test)]

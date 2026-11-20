@@ -67,6 +67,8 @@ pub enum Action {
     Calc(Calculation),
     /// Takes the current reading as the `REL`/`dB` reference.
     Zero,
+    /// Toggle relative mode: capture current reading as zero reference and enable REL, or disable REL.
+    Rel,
     /// 2ND measurement: `None` switches it off, `Some` sets its function (and switches it on).
     Second(Option<Function>),
     /// The switch-over icon of the 2ND display: main and 2ND swap places.
@@ -381,6 +383,15 @@ impl App {
             }
             Action::Calc(c) => self.set_calc(c)?,
             Action::Zero => self.meter.zero().map_err(String::from)?,
+            Action::Rel => {
+                if self.meter.calculation() == Calculation::Rel {
+                    self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                } else {
+                    // capture current reading as reference, then enable REL
+                    self.meter.zero().map_err(String::from)?;
+                    self.meter.set_calculation(Calculation::Rel).map_err(String::from)?;
+                }
+            }
             Action::Second(None) => {
                 self.second = None;
                 self.screen = Screen::Main;
