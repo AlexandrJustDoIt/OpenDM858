@@ -234,6 +234,8 @@ pub struct App {
     pub brightness: u8,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
     cont_beep_output: bool,
+    #[cfg(target_os = "linux")]
+    ord_gpio: Option<std::fs::File>,
 }
 
 impl Default for App {
@@ -264,6 +266,8 @@ impl App {
             cont_threshold: 10.0,
             brightness: 100,
             cont_beep_output: false,
+            #[cfg(target_os = "linux")]
+            ord_gpio: None,
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -444,17 +448,20 @@ impl App {
     }
 
     #[cfg(target_os = "linux")]
-    fn ord_beeper_ioctl_on<F: FnOnce(libc::c_int)>(f: F) -> bool {
+    fn ord_fd(&mut self) -> Option<std::os::unix::io::RawFd> {
         use std::os::unix::io::AsRawFd;
-        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/ord_gpio_ctl") else {
-            return false;
-        };
-        f(file.as_raw_fd());
-        true
+        if self.ord_gpio.is_none() {
+            self.ord_gpio = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/ord_gpio_ctl")
+                .ok();
+        }
+        self.ord_gpio.as_ref().map(|f| f.as_raw_fd())
     }
 
     #[cfg(target_os = "linux")]
-    fn ord_ioctl(fd: libc::c_int, cmd: libc::c_ulong, arg: libc::c_ulong) {
+    fn ord_ioctl_fd(fd: std::os::unix::io::RawFd, cmd: libc::c_ulong, arg: libc::c_ulong) {
         unsafe {
             let _ = libc::ioctl(fd, cmd as _, arg);
         }
@@ -482,20 +489,20 @@ impl App {
         {
             const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
             const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
-            if active {
-                // Stock toggles beeper via a single SWITCH ioctl on transitions (fast software gating).
-                // Ensure state enabled for our ord_gpio_ctl driver, then switch on (one open, two ioctls).
-                let _ = Self::ord_beeper_ioctl_on(|fd| {
-                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
-                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 1);
-                });
-            } else {
-                // Turn continuity output off and restore utility beeper state flag.
-                let beeper_state = if self.beeper { 1u64 } else { 0u64 } as libc::c_ulong;
-                let _ = Self::ord_beeper_ioctl_on(|fd| {
-                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
-                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, beeper_state);
-                });
+            if let Some(fd) = self.ord_fd() {
+                if active {
+                    // Stock toggles beeper via SWITCH on transitions; ensure state enabled for our driver.
+                    if !self.beeper {
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                    }
+                    Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 1);
+                } else {
+                    // Turn continuity output off and restore utility beeper state flag.
+                    Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
+                    if !self.beeper {
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 0);
+                    }
+                }
             }
         }
         #[cfg(not(target_os = "linux"))]
@@ -598,9 +605,9 @@ impl App {
                     {
                         const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
                         let v = if self.beeper { 1u64 } else { 0u64 } as libc::c_ulong;
-                        let _ = Self::ord_beeper_ioctl_on(|fd| {
-                            Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, v);
-                        });
+                        if let Some(fd) = self.ord_fd() {
+                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, v);
+                        }
                     }
                 }
             }
