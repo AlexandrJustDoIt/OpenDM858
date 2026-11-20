@@ -17,6 +17,7 @@ mod app;
 mod screen;
 mod script;
 mod theme;
+mod net;
 
 use app::App;
 

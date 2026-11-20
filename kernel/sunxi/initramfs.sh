@@ -224,6 +224,89 @@ else
     echo "opendm init: kdgraphics failed"
 fi
 
+# Basic network/SSH setup (best-effort). Defaults: DHCP + SSH enabled if interface exists.
+mkdir -p /etc/dropbear /root/.ssh /var/run /var/log
+[ -f /etc/passwd ] || echo 'root::0:0:root:/root:/bin/sh' > /etc/passwd
+[ -f /etc/group ] || echo 'root:x:0:' > /etc/group
+[ -f /etc/shadow ] || echo 'root::19000:0:99999:7:::' > /etc/shadow
+[ -f /etc/shells ] || echo '/bin/sh' > /etc/shells
+# Minimal udhcpc script
+if [ ! -x /etc/udhcpc.script ]; then
+    cat > /etc/udhcpc.script <<'UDHCPC'
+#!/bin/sh
+case "$1" in
+  deconfig) ip addr flush dev "$interface" 2>/dev/null || true ;;
+  bound|renew)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ip addr add "$ip/${mask:-24}" dev "$interface"
+    if [ -n "$router" ]; then ip route del default 2>/dev/null || true; ip route add default via "$router" dev "$interface"; fi
+    if [ -n "$dns" ]; then
+      : > /etc/resolv.conf
+      for ns in $dns; do echo "nameserver $ns" >> /etc/resolv.conf; done
+    fi
+    ;;
+esac
+UDHCPC
+    chmod 755 /etc/udhcpc.script
+fi
+
+NET_IF=""
+for _n in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/end*; do
+    [ -e "$_n" ] || continue
+    NET_IF=$(basename "$_n")
+    break
+done
+# Apply saved network config if present, else default DHCP
+STATE_FILE=""
+for _s in "$OPEN_DM_STATE_PATH" /data/opendm/state.txt /var/lib/opendm/state.txt /tmp/opendm-state.txt; do
+    [ -n "$_s" ] && [ -f "$_s" ] && STATE_FILE="$_s" && break
+done
+NET_MODE="dhcp"; NET_IP=""; NET_MASK=""; NET_GW=""; NET_DNS=""; SSH_ENABLED="1"
+if [ -n "$STATE_FILE" ]; then
+    NET_MODE=$(grep '^net_mode=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    NET_IP=$(grep '^net_ip=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    NET_MASK=$(grep '^net_mask=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    NET_GW=$(grep '^net_gw=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    NET_DNS=$(grep '^net_dns=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    SSH_ENABLED=$(grep '^ssh_enabled=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    [ -n "$NET_MODE" ] || NET_MODE="dhcp"
+    [ -n "$SSH_ENABLED" ] || SSH_ENABLED="1"
+fi
+if [ -n "$NET_IF" ]; then
+    echo "opendm init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED"
+    ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
+    if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
+        # convert dotted mask to prefix length via simple cases/common default
+        PREFIX="24"
+        case "$NET_MASK" in
+            255.0.0.0) PREFIX="8" ;; 255.255.0.0) PREFIX="16" ;; 255.255.255.0) PREFIX="24" ;;
+            255.255.255.128) PREFIX="25" ;; 255.255.255.192) PREFIX="26" ;; 255.255.255.224) PREFIX="27" ;;
+            255.255.255.240) PREFIX="28" ;; 255.255.255.248) PREFIX="29" ;; 255.255.255.252) PREFIX="30" ;;
+            "") PREFIX="24" ;;
+        esac
+        ip addr flush dev "$NET_IF" 2>/dev/null || true
+        ip addr add "$NET_IP/$PREFIX" dev "$NET_IF" 2>/dev/null || ifconfig "$NET_IF" "$NET_IP" netmask "${NET_MASK:-255.255.255.0}" 2>/dev/null || true
+        if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
+        if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
+    else
+        udhcpc -i "$NET_IF" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
+    fi
+else
+    echo "opendm init: no ethernet interface found"
+fi
+if [ "$SSH_ENABLED" != "0" ] && [ -x /usr/sbin/dropbear ]; then
+    if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ]; then
+        /usr/bin/dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/ttyS0 2>&1 || true
+    fi
+    if [ ! -f /etc/dropbear/dropbear_rsa_host_key ]; then
+        /usr/bin/dropbearkey -t rsa -f /etc/dropbear/dropbear_rsa_host_key >/dev/ttyS0 2>&1 || true
+    fi
+    /usr/sbin/dropbear -R -B -p 22 >/dev/ttyS0 2>&1 || echo "opendm init: dropbear failed"
+    echo "opendm init: dropbear SSH started (port 22)"
+elif [ "$SSH_ENABLED" != "0" ]; then
+    echo "opendm init: dropbear not installed"
+fi
+
 echo "opendm init: starting the meter UI on /dev/fb0"
 # Run the meter with real hardware front end when available.
 # HY3131 and 595 actuation enabled by default (validated on hardware). 10A/r6 and Ω 2WR r6 remain blocked in software.
@@ -248,6 +331,16 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("opendm", meter, 0o755)
+
+# dropbear SSH server/client keygen (optional, for Ethernet shell access)
+_dropbear = os.path.join(os.path.dirname(out), "dropbear-arm")
+_dropbearkey = os.path.join(os.path.dirname(out), "dropbearkey-arm")
+if os.path.exists(_dropbear):
+    add_dir("usr/sbin")
+    add_file("usr/sbin/dropbear", _dropbear, 0o755)
+if os.path.exists(_dropbearkey):
+    add_dir("usr/bin")
+    add_file("usr/bin/dropbearkey", _dropbearkey, 0o755)
 
 # optional strace for on-device ioctl tracing (CONT timing, etc.)
 for _st in (os.path.join(os.path.dirname(out), "strace-arm"), "/tmp/strace-arm", "strace-arm", "strace"):

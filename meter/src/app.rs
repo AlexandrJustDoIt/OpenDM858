@@ -17,6 +17,7 @@ use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use oos_hal::dm858::range;
 
 use crate::theme::{Theme, ThemeId};
+use crate::net::{NetConfig, NetMode};
 
 #[cfg(target_os = "linux")]
 use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
@@ -33,6 +34,7 @@ pub enum Screen {
     Display,
     Utility,
     Themes,
+    Network,
 }
 
 impl Screen {
@@ -47,6 +49,7 @@ impl Screen {
             Self::Display => "display",
             Self::Utility => "utility",
             Self::Themes => "themes",
+            Self::Network => "network",
         }
     }
 }
@@ -93,6 +96,20 @@ pub enum Action {
     BrightnessDown,
     /// Increase display brightness (percent).
     BrightnessUp,
+    /// Toggle network mode between DHCP and Static.
+    NetModeToggle,
+    /// Toggle SSH server enable/disable.
+    NetSshToggle,
+    /// Apply current network settings to the system (and save).
+    NetApply,
+    /// Refresh network status display.
+    NetRefresh,
+    /// Select static IP config field to edit: 0=IP,1=Mask,2=GW,3=DNS.
+    NetField(u8),
+    /// Adjust selected octet of selected static IP field by +/-1.
+    NetOctetStep(i32),
+    /// Select octet index (0..3) within selected field.
+    NetOctetSel(u8),
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -239,6 +256,14 @@ pub struct App {
     /// Cached ord_gpio_ctl beeper state flag (STATE_SET). Driver starts disabled; tracked for stock-like SWITCH-only transitions.
     #[cfg(target_os = "linux")]
     ord_state_enabled: bool,
+    /// Ethernet/network configuration (persisted).
+    pub net: NetConfig,
+    /// Cached network status text for UI display.
+    pub net_status: String,
+    /// Selected static network field for editing: 0=IP,1=Mask,2=GW,3=DNS.
+    pub net_edit_field: u8,
+    /// Selected octet index (0..3) in the edited IPv4 field.
+    pub net_edit_octet: u8,
 }
 
 impl Default for App {
@@ -273,10 +298,17 @@ impl App {
             ord_gpio: None,
             #[cfg(target_os = "linux")]
             ord_state_enabled: false,
+            net: NetConfig::default(),
+            net_status: String::new(),
+            net_edit_field: 0,
+            net_edit_octet: 3,
         };
         if !cfg!(test) {
             app.restore_saved_state();
             app.apply_brightness();
+            app.refresh_net_status();
+        } else {
+            app.refresh_net_status();
         }
         app.measure();
         app
@@ -334,7 +366,9 @@ impl App {
                             self.brightness = v.clamp(1, 100) as u8;
                         }
                     }
-                    _ => {}
+                    _ => {
+                        self.net.apply_kv(k.trim(), v);
+                    }
                 }
             } else {
                 // backward compat: bare function name on first line
@@ -355,13 +389,14 @@ impl App {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let content = format!(
+        let mut content = format!(
             "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
             self.brightness
         );
+        content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
     }
 
@@ -519,6 +554,37 @@ impl App {
         self.update_continuity_beep();
     }
 
+
+    pub fn refresh_net_status(&mut self) {
+        self.net_status = self.net.status_text();
+    }
+
+    fn net_field_mut(&mut self, field: u8) -> &mut String {
+        match field {
+            1 => &mut self.net.mask,
+            2 => &mut self.net.gw,
+            3 => &mut self.net.dns,
+            _ => &mut self.net.ip,
+        }
+    }
+
+    fn net_edit_step_octet(&mut self, delta: i32) {
+        let field = self.net_edit_field.min(3);
+        let oct = self.net_edit_octet.min(3) as usize;
+        let s = self.net_field_mut(field).clone();
+        let mut parts: Vec<i32> = s.split('.').map(|p| p.trim().parse::<i32>().unwrap_or(0)).collect();
+        while parts.len() < 4 { parts.push(0); }
+        if parts.len() > 4 { parts.truncate(4); }
+        let mut v = parts[oct].clamp(0, 255) + delta;
+        if v < 0 { v = 0; }
+        if v > 255 { v = 255; }
+        parts[oct] = v;
+        let joined = format!("{}.{}.{}.{}", parts[0], parts[1], parts[2], parts[3]);
+        *self.net_field_mut(field) = joined;
+        self.save_state();
+        self.refresh_net_status();
+    }
+
     fn apply(&mut self, a: Action) -> Result<(), String> {
         match a {
             Action::Function(f) => {
@@ -651,7 +717,55 @@ impl App {
                 self.step_brightness(1);
                 self.toast = format!("Brightness: {}%", self.brightness);
             }
-            Action::Screen(s) => self.screen = s,
+            Action::NetModeToggle => {
+                self.net.mode = match self.net.mode {
+                    NetMode::Dhcp => NetMode::Static,
+                    NetMode::Static => NetMode::Dhcp,
+                };
+                self.save_state();
+                self.refresh_net_status();
+                self.toast = format!("Network mode: {}", self.net.mode.name());
+            }
+            Action::NetSshToggle => {
+                self.net.ssh_enabled = !self.net.ssh_enabled;
+                self.save_state();
+                self.refresh_net_status();
+                self.toast = format!("SSH: {}", if self.net.ssh_enabled { "on" } else { "off" });
+            }
+            Action::NetApply => {
+                self.save_state();
+                match self.net.apply_runtime() {
+                    Ok(iface) => {
+                        self.refresh_net_status();
+                        self.toast = format!("Network applied on {iface}");
+                    }
+                    Err(e) => {
+                        self.refresh_net_status();
+                        self.toast = e;
+                    }
+                }
+            }
+            Action::NetRefresh => {
+                self.refresh_net_status();
+                self.toast = "Network status refreshed".into();
+            }
+            Action::NetField(f) => {
+                self.net_edit_field = f.min(3);
+                self.toast = match self.net_edit_field { 0 => "Edit: IP".into(), 1 => "Edit: Mask".into(), 2 => "Edit: Gateway".into(), _ => "Edit: DNS".into() };
+            }
+            Action::NetOctetSel(o) => {
+                self.net_edit_octet = o.min(3);
+                self.toast = format!("Octet: {}", self.net_edit_octet + 1);
+            }
+            Action::NetOctetStep(d) => {
+                self.net_edit_step_octet(d);
+            }
+            Action::Screen(s) => {
+                self.screen = s;
+                if s == Screen::Network {
+                    self.refresh_net_status();
+                }
+            }
             Action::Back => self.screen = Screen::Main,
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
         }

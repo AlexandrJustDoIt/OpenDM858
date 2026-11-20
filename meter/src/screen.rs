@@ -199,7 +199,7 @@ pub fn body(app: &App) -> Vec<Button> {
                 item("Read AD", Action::ReadAd, false),
                 item("Themes", Action::Screen(Screen::Themes), false),
                 item("About", Action::About, false),
-                item("NET", Action::Unsupported("NET"), false),
+                item("NET", Action::Screen(Screen::Network), app.screen == Screen::Network),
                 item("LXI", Action::Unsupported("LXI"), false),
                 item("Settings", Action::Unsupported("Settings"), false),
                 item("Test", Action::Unsupported("Test"), false),
@@ -209,7 +209,49 @@ pub fn body(app: &App) -> Vec<Button> {
             3,
         ),
         Screen::Themes => theme_buttons(app),
+        Screen::Network => network_buttons(app),
     }
+}
+
+fn network_buttons(app: &App) -> Vec<Button> {
+    let top_h = 156;
+    let area = Rect::new(BODY.x, BODY.y + top_h, BODY.w, BODY.h - top_h);
+    let cols = 4;
+    let rows = 4;
+    let cw = (area.w - (cols - 1) * GAP) / cols;
+    let ch = (area.h - (rows - 1) * GAP) / rows;
+    let mut out = Vec::new();
+    let mut push_at = |idx: i32, label: String, action: Action, active: bool| {
+        let c = idx % cols;
+        let r = idx / cols;
+        out.push(Button {
+            rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
+            label,
+            action,
+            active,
+        });
+    };
+
+    push_at(0, format!("Mode: {}", app.net.mode.name()), Action::NetModeToggle, false);
+    push_at(1, format!("SSH: {}", if app.net.ssh_enabled { "On" } else { "Off" }), Action::NetSshToggle, app.net.ssh_enabled);
+    push_at(2, "Apply".to_string(), Action::NetApply, false);
+    push_at(3, "Refresh".to_string(), Action::NetRefresh, false);
+
+    push_at(4, "IP".to_string(), Action::NetField(0), app.net_edit_field == 0);
+    push_at(5, "Mask".to_string(), Action::NetField(1), app.net_edit_field == 1);
+    push_at(6, "GW".to_string(), Action::NetField(2), app.net_edit_field == 2);
+    push_at(7, "DNS".to_string(), Action::NetField(3), app.net_edit_field == 3);
+
+    push_at(8, "Oct 1".to_string(), Action::NetOctetSel(0), app.net_edit_octet == 0);
+    push_at(9, "Oct 2".to_string(), Action::NetOctetSel(1), app.net_edit_octet == 1);
+    push_at(10, "Oct 3".to_string(), Action::NetOctetSel(2), app.net_edit_octet == 2);
+    push_at(11, "Oct 4".to_string(), Action::NetOctetSel(3), app.net_edit_octet == 3);
+
+    push_at(12, "-10".to_string(), Action::NetOctetStep(-10), false);
+    push_at(13, "-1".to_string(), Action::NetOctetStep(-1), false);
+    push_at(14, "+1".to_string(), Action::NetOctetStep(1), false);
+    push_at(15, "Back".to_string(), Action::Back, false);
+    out
 }
 
 fn theme_buttons(app: &App) -> Vec<Button> {
@@ -344,6 +386,9 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
         Screen::Themes => {
             draw_theme_picker(app, cv, f, t);
         }
+        Screen::Network => {
+            draw_network(app, cv, f, t);
+        }
         _ => {
             cv.rect(BODY, t.panel_border);
             draw_buttons(cv, &body(app), &f.mb, t);
@@ -427,6 +472,34 @@ fn draw_read_panel(
         let ur = Rect::new(r.x + r.w - 170, r.y + 8, 160, 48);
         cv.text_in(&f.xl, ur, 2, unit, YELLOW);
     }
+}
+
+
+fn draw_network(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    cv.round(BODY, t.radius.max(8), t.panel, 255);
+    cv.round_outline(BODY, t.radius.max(8), t.panel_border);
+    cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "Network / Ethernet", t.text);
+
+    let info = Rect::new(BODY.x + 14, BODY.y + 40, BODY.w - 28, 120);
+    // status lines
+    let mut y = info.y + 18;
+    for line in app.net_status.lines().take(4) {
+        cv.text(&f.s, info.x, y, line, t.label);
+        y += 18;
+    }
+
+    // editable config summary
+    let field_name = match app.net_edit_field { 0 => "IP", 1 => "Mask", 2 => "GW", _ => "DNS" };
+    let cfg = format!(
+        "Cfg [{} oct {}]: IP={}  Mask={}  GW={}  DNS={}",
+        field_name,
+        app.net_edit_octet + 1,
+        app.net.ip, app.net.mask, app.net.gw, app.net.dns
+    );
+    cv.text(&f.s, info.x, BODY.y + 136, &cfg, t.dim);
+
+    // buttons (positioned by body())
+    draw_buttons(cv, &body(app), &f.mb, t);
 }
 
 fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
@@ -541,6 +614,7 @@ mod tests {
             Screen::Display,
             Screen::Utility,
             Screen::Themes,
+            Screen::Network,
         ] {
             app.screen = s;
             let all: Vec<Button> = tabs(&app)
