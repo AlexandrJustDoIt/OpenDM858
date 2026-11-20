@@ -216,8 +216,21 @@ else
 fi
 
 echo "opendm init: starting the meter UI on /dev/fb0"
-# Run the meter; keep its diagnostics on the serial console.
-/opendm --live --fb /dev/fb0 </dev/null >/dev/ttyS0 2>&1 &
+# Run the meter with real hardware front end when available.
+# HY3131 config actuation enabled for stock mode/range application; 595 actuation kept OFF by default (safety).
+# Override via OPEN_DM_EXTRA_ARGS if needed (e.g. " --actuate-595" only after hardware validation).
+HY_DEV=""
+for _d in /dev/spidev0.0 /dev/spidev3.0; do
+    [ -e "$_d" ] && HY_DEV="$_d" && break
+done
+OPEN_DM_EXTRA_ARGS="${OPEN_DM_EXTRA_ARGS:-}"
+if [ -n "$HY_DEV" ]; then
+    echo "opendm init: hardware $HY_DEV (actuate-hy3131, 595 off)"
+    /opendm --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 $OPEN_DM_EXTRA_ARGS </dev/null >/dev/ttyS0 2>&1 &
+else
+    echo "opendm init: no spidev, starting in simulated mode"
+    /opendm --live --fb /dev/fb0 </dev/null >/dev/ttyS0 2>&1 &
+fi
 
 echo "opendm init: shell available on ttyS0"
 """
