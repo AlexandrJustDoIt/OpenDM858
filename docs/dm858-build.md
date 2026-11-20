@@ -84,7 +84,8 @@ kernel/sunxi/fel-boot.sh                      # SPL (DRAM init) -> kernel + DTB 
 `opendm` runs as init and draws the meter on the panel; the boot console goes to UART0 and (once the DRM driver is up)
 to the panel (`console=tty0`). A power-cycle returns the stock Android. Nothing is written to the device.
 
-See [dm858-kernel.md](dm858-kernel.md) for the kernel/board facts and the open items (backlight pin, panel power GPIO
+Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooting, safety): [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
+See also [dm858-kernel.md](dm858-kernel.md) for the kernel/board facts and the open items (backlight pin, panel power GPIO
 roles, the missing R40 DSI/TCON drivers are now in `patches/`).
 
 ## Reproducibility

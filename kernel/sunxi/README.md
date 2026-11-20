@@ -38,6 +38,8 @@ them, rebuilds, and then re-runs `initramfs.sh`. That last step matters: the FEL
 `disp.ko` **from the initramfs**, so a stale `initramfs.cpio.gz` silently boots the previous
 driver. `fel-boot.sh` refuses the default initramfs when it is older than the built module.
 
+A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture, troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
+
 The panel (Jadard JD9365, 1024x600) is initialised from Linux by
 `disp2-src/disp/lcd/jd9365_dm858.c`; see `../../docs/dm858-diagnostics.md` for why the stock
 `default_lcd` node does not do it and what the FEL boot has to send instead.
