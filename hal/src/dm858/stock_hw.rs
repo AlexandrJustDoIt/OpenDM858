@@ -186,10 +186,14 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         dbg.push_str(&format!("raw={raw} count=ov overload"));
         return Some((f64::INFINITY, true));
     }
-    let count = ad1_to_stock_count(raw);
+    let count = match config.function {
+        // CONT (cali_7_0.cal) appears to use raw AD1 count directly; 2WR/4WR need stock offset correction.
+        WireFunction::Cont => raw,
+        _ => ad1_to_stock_count(raw),
+    };
 
     match config.function {
-        WireFunction::Ohm2 | WireFunction::Ohm4 => {
+        WireFunction::Ohm2 | WireFunction::Ohm4 | WireFunction::Cont => {
             dbg.push_str(&format!("raw={raw} count={count} "));
             decode_resistance(config, count as f64, dbg)
         }
@@ -200,16 +204,23 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
     }
 }
 
-/// 2WR/4WR resistance decode using stock calibration points when available.
+/// 2WR/4WR/continuity resistance decode using stock calibration points when available.
 fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
-    let range = config.range;
-    let fs = range::full_scale(WireFunction::Ohm2, range);
-    if fs <= 0.0 {
-        return None;
-    }
+    // Continuity: stock config is fixed (range not used) and uses cali_7_0.cal (~0..1000 Ω ref scale).
+    let (func, range, fs) = match config.function {
+        WireFunction::Cont => (config.function as u8, 0u8, 1000.0f64),
+        _ => {
+            let r = config.range;
+            let fs = range::full_scale(WireFunction::Ohm2, r);
+            if fs <= 0.0 {
+                return None;
+            }
+            (config.function as u8, r as u8, fs)
+        }
+    };
 
     // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
-    if let Some((pts, path)) = load_cal_points(config.function as u8, range as u8) {
+    if let Some((pts, path)) = load_cal_points(func, range) {
         let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
         if let Some(refv) = interp_cal(count, &pts) {
             if let Some(ohms) = ref_to_ohms(fs, refv, max_ref) {
@@ -231,15 +242,15 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
         dbg.push_str(&format!("cal={path} interp=fail"));
     } else {
         dbg.push_str(&format!(
-            "cal=none func={} range={range} fs={fs:.6}",
-            config.function as u8
+            "cal=none func={func} range={range} fs={fs:.6}"
         ));
     }
 
     // Fallback provisional scaling when calibration files are unavailable.
     // Note: fallback uses corrected count in stock-cal space; coefficients may need tuning.
-    let ohms = match range {
-        0 => count * (1.1 / 221_800.0),
+    let ohms = match (config.function, range) {
+        (WireFunction::Cont, _) => count * (fs / 8_388_607.0),
+        (_, 0) => count * (1.1 / 221_800.0),
         _ => count * (fs / 8_388_607.0),
     };
     if !ohms.is_finite() {

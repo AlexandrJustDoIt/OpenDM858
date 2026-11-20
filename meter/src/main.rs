@@ -157,16 +157,16 @@ fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
     let dst = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size) };
     for (i, p) in cv.px.iter().enumerate() {
         let o = i * 3;
+        let r = (*p >> 16) as u8;
+        let g = (*p >> 8) as u8;
         let b = *p as u8;
-        let g = (p >> 8) as u8;
-        let r = (p >> 16) as u8;
-        dst[o] = b;
+        dst[o] = r;
         dst[o + 1] = g;
-        dst[o + 2] = r;
+        dst[o + 2] = b;
         let o2 = frame + o;
-        dst[o2] = b;
+        dst[o2] = r;
         dst[o2 + 1] = g;
-        dst[o2 + 2] = r;
+        dst[o2 + 2] = b;
     }
     // Verify what actually landed in the framebuffer: sample one pixel per
     // 1/4 band (col 512) from both the canvas and the fb.

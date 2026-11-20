@@ -85,6 +85,10 @@ pub enum Action {
     ReadAd,
     /// Select a visual theme.
     Theme(ThemeId),
+    /// Decrease continuity threshold (Ω).
+    ContThresholdDown,
+    /// Increase continuity threshold (Ω).
+    ContThresholdUp,
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -220,6 +224,8 @@ pub struct App {
     pub frames: u64,
     pub theme_id: ThemeId,
     pub theme: Theme,
+    /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold).
+    pub cont_threshold: f64,
 }
 
 impl Default for App {
@@ -247,6 +253,7 @@ impl App {
             frames: 0,
             theme_id: ThemeId::default(),
             theme: Theme::default(),
+            cont_threshold: 10.0,
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -295,6 +302,13 @@ impl App {
                             self.theme = id.theme();
                         }
                     }
+                    "cont_threshold" => {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            if v.is_finite() && v > 0.0 {
+                                self.cont_threshold = v;
+                            }
+                        }
+                    }
                     _ => {}
                 }
             } else {
@@ -317,9 +331,10 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let content = format!(
-            "function={}\ntheme={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\n",
             self.meter.settings().function.name(),
-            self.theme_id.key()
+            self.theme_id.key(),
+            self.cont_threshold
         );
         let _ = std::fs::write(path, content);
     }
@@ -347,6 +362,7 @@ impl App {
         match self.meter.measure(&mut self.front) {
             Ok(Some(r)) => {
                 self.last = Some(r);
+                self.check_continuity();
             }
             Ok(None) => {}
             Err(e) => {
@@ -379,6 +395,88 @@ impl App {
             self.toast = e;
         }
         self.measure();
+    }
+
+    fn step_cont_threshold(&mut self, dir: i32) {
+        const STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+        let cur = self.cont_threshold;
+        let mut idx = STEPS
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (cur - **a).abs().partial_cmp(&(cur - **b).abs()).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i as i32)
+            .unwrap_or(3);
+        idx = (idx + dir).clamp(0, STEPS.len() as i32 - 1);
+        self.cont_threshold = STEPS[idx as usize];
+        self.save_state();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ord_beeper_ioctl(cmd: libc::c_ulong, arg: libc::c_ulong) -> bool {
+        use std::os::unix::io::AsRawFd;
+        let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/ord_gpio_ctl") else {
+            return false;
+        };
+        unsafe { libc::ioctl(f.as_raw_fd(), cmd as _, arg) == 0 }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn ord_beeper_ioctl(_cmd: u64, _arg: u64) -> bool { false }
+
+    fn hw_beeper_set_state(enabled: bool) {
+        #[cfg(target_os = "linux")]
+        { Self::ord_beeper_ioctl(0x4004_7804, if enabled { 1 } else { 0 }); }
+        #[cfg(not(target_os = "linux"))]
+        { let _ = enabled; }
+    }
+
+    fn hw_beeper_switch(on: bool) {
+        #[cfg(target_os = "linux")]
+        { Self::ord_beeper_ioctl(0x4004_7808, if on { 1 } else { 0 }); }
+        #[cfg(not(target_os = "linux"))]
+        { let _ = on; }
+    }
+
+    fn continuity_bel_fallback() {
+        use std::io::Write;
+        for path in ["/dev/tty0", "/dev/console", "/dev/tty"] {
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path) {
+                let _ = f.write_all(b"\x07");
+                let _ = f.flush();
+            }
+        }
+        let _ = std::io::stderr().write_all(b"\x07");
+        let _ = std::io::stderr().flush();
+    }
+
+    fn continuity_active(&self) -> bool {
+        if self.meter.settings().function != Function::Cont {
+            return false;
+        }
+        let Some(r) = self.last.as_ref() else { return false };
+        if r.overload || !r.value.is_finite() {
+            return false;
+        }
+        let ohms = r.raw;
+        ohms.is_finite() && ohms <= self.cont_threshold
+    }
+
+    fn update_continuity_beep(&self) {
+        let active = self.continuity_active();
+        if active {
+            // Ensure beeper state enabled for continuity, then switch on.
+            Self::hw_beeper_set_state(true);
+            Self::hw_beeper_switch(true);
+            Self::continuity_bel_fallback();
+        } else {
+            // Turn continuity output off; restore utility beeper state flag.
+            Self::hw_beeper_switch(false);
+            Self::hw_beeper_set_state(self.beeper);
+        }
+    }
+
+    fn check_continuity(&self) {
+        self.update_continuity_beep();
     }
 
     fn apply(&mut self, a: Action) -> Result<(), String> {
@@ -463,7 +561,10 @@ impl App {
                 }
                 std::mem::swap(&mut self.last, &mut s.last);
             }
-            Action::Beeper => self.beeper = !self.beeper,
+            Action::Beeper => {
+                self.beeper = !self.beeper;
+                Self::hw_beeper_set_state(self.beeper);
+            }
             Action::About => {
                 let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
                 self.toast = format!("opendm {}: debug UI, {mode}", env!("CARGO_PKG_VERSION"));
@@ -481,6 +582,14 @@ impl App {
             Action::Theme(id) => {
                 self.set_theme(id);
                 self.screen = Screen::Main;
+            }
+            Action::ContThresholdDown => {
+                self.step_cont_threshold(-1);
+                self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
+            }
+            Action::ContThresholdUp => {
+                self.step_cont_threshold(1);
+                self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
             }
             Action::Screen(s) => self.screen = s,
             Action::Back => self.screen = Screen::Main,
@@ -568,13 +677,24 @@ impl App {
     }
 
     /// Label of the active range of the main measurement: `AUTO`, `AUTO 1 V`, or the full scale of a fixed range.
+    /// For continuity, shows the continuity threshold.
     pub fn range_label(&self) -> String {
-        range_text(&self.meter, self.last.as_ref())
+        if self.meter.settings().function == Function::Cont {
+            format!("THR {:.0}Ω", self.cont_threshold)
+        } else {
+            range_text(&self.meter, self.last.as_ref())
+        }
     }
 
     /// Label of the 2ND range, or empty when 2ND is off.
     pub fn second_range_label(&self) -> String {
-        self.second.as_ref().map_or_else(String::new, |s| range_text(&s.meter, s.last.as_ref()))
+        self.second.as_ref().map_or_else(String::new, |s| {
+            if s.meter.settings().function == Function::Cont {
+                format!("THR {:.0}Ω", self.cont_threshold)
+            } else {
+                range_text(&s.meter, s.last.as_ref())
+            }
+        })
     }
 }
 

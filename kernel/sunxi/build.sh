@@ -81,6 +81,16 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules > "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
 	# the DTB target is relative to arch/arm/boot/dts, and the ARM build keeps one Makefile per vendor directory
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb >> "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
+	# out-of-tree modules (e.g. ord_gpio_ctl)
+	if [ -d /k/modules ]; then
+		for m in /k/modules/*; do
+			[ -d "$m" ] || continue
+			name=$(basename "$m")
+			rm -rf "$W/mod-$name"; cp -r "$m" "$W/mod-$name"
+			make -C "$O" M="$W/mod-$name" ARCH=arm CROSS_COMPILE=$CROSS modules >> "$W/make.log" 2>&1 || { tail -n 40 "$W/make.log"; exit 1; }
+			cp "$W/mod-$name"/*.ko "$O/" 2>/dev/null || true
+		done
+	fi
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
 	R=$(cat "$O/include/config/kernel.release")
 	# modules_install points build/source at the build tree; those links are meaningless outside the container
@@ -93,6 +103,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	# initramfs.sh expects the built modules in this flat directory
 	rm -rf /out/modules && mkdir -p /out/modules
 	find "$O" -name "*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
+	find "$W" -path "$W/mod-*/*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
 	(cd /out && sha256sum Image *.dtb > SHA256SUMS)
 	chown -R "$OUT_OWNER" /out
 	ls -la /out

@@ -330,8 +330,19 @@
 		reg = <0x01c23400 0x400>;
 		clocks = <&osc24M>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&pwm0_pin>;
+		pinctrl-0 = <&pwm0_pin>, <&pwm6_pin>;
 		#pwm-cells = <3>;
+		status = "okay";
+	};
+
+	/*
+	 * Stock-compatible ordinary I/O control (beeper subset): exposes
+	 * /dev/ord_gpio_ctl with ioctls used by stock userspace for the beeper.
+	 * Beeper is on PWM channel 6 (PB9) per R40 pinmux / stock driver behavior.
+	 */
+	ord_gpio_ctl: ord-gpio-ctl {
+		compatible = "rigol,ord-gpio-ctl";
+		pwms = <&pwm 6 500000 0>;
 		status = "okay";
 	};
 };
@@ -339,6 +350,11 @@
 &pio {
 	pwm0_pin: pwm0-pin {
 		pins = "PB2";
+		function = "pwm";
+	};
+
+	pwm6_pin: pwm6-pin {
+		pins = "PB9";
 		function = "pwm";
 	};
 

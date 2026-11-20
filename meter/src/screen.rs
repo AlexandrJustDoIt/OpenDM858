@@ -49,16 +49,20 @@ pub fn tabs(app: &App) -> Vec<Button> {
         Rate::Medium => "Medium",
         Rate::Fast => "Fast",
     };
-    let range = match s.range {
-        Range::Auto => "AUTO".to_string(),
-        Range::Index(i) => full_scale_label(s.function, i),
+    let range = if s.function == Function::Cont {
+        format!("THR {:.0}Ω", app.cont_threshold)
+    } else {
+        match s.range {
+            Range::Auto => "AUTO".to_string(),
+            Range::Index(i) => full_scale_label(s.function, i),
+        }
     };
     let auto = s.range == Range::Auto;
     let y = 42;
     let h = 40;
     let row = |x: i32, w: i32| Rect::new(x, y, w, h);
     vec![
-        Button { rect: row(16, 220), label: range, action: Action::Screen(Screen::Range), active: auto || app.screen == Screen::Range },
+        Button { rect: row(16, 220), label: range, action: Action::Screen(Screen::Range), active: auto || s.function == Function::Cont || app.screen == Screen::Range },
         Button { rect: row(244, 170), label: rate.into(), action: Action::Rate, active: false },
         Button {
             rect: row(422, 220),
@@ -120,17 +124,28 @@ pub fn body(app: &App) -> Vec<Button> {
         }
         Screen::Range => {
             let s = app.meter.settings();
-            let count = hw_range::range_count(s.function.wire()) as u8;
-            let mut items = vec![item("AUTO", Action::Auto, s.range == Range::Auto)];
-            for i in 0..count {
-                let label = full_scale_label(s.function, i);
-                let active = s.range == Range::Index(i);
-                items.push(item(&label, Action::Range(i), active));
+            if s.function == Function::Cont {
+                let thr = format!("THR {:.0} Ω", app.cont_threshold);
+                let items = vec![
+                    item("−", Action::ContThresholdDown, false),
+                    item("+", Action::ContThresholdUp, false),
+                    item(&thr, Action::ContThresholdUp, true),
+                    item("Back", Action::Back, false),
+                ];
+                grid(items, 2, 2)
+            } else {
+                let count = hw_range::range_count(s.function.wire()) as u8;
+                let mut items = vec![item("AUTO", Action::Auto, s.range == Range::Auto)];
+                for i in 0..count {
+                    let label = full_scale_label(s.function, i);
+                    let active = s.range == Range::Index(i);
+                    items.push(item(&label, Action::Range(i), active));
+                }
+                items.push(item("Back", Action::Back, false));
+                let cols = if items.len() <= 4 { 2 } else if items.len() <= 6 { 3 } else { 4 };
+                let rows = ((items.len() as i32) + cols - 1) / cols;
+                grid(items, cols, rows.max(2))
             }
-            items.push(item("Back", Action::Back, false));
-            let cols = if items.len() <= 4 { 2 } else if items.len() <= 6 { 3 } else { 4 };
-            let rows = ((items.len() as i32) + cols - 1) / cols;
-            grid(items, cols, rows.max(2))
         }
         Screen::Math => {
             let c = app.meter.calculation();

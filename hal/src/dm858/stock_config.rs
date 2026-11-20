@@ -293,8 +293,9 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         4 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 4),
         5 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 5),
         6 => (sel_byte(&SEL_5315B, r).ok_or(StockError::RangeOutOfBounds)?, 6),
-        7 => (0, 7),
-        8 => (0, 8),
+        // CONT/DIODE: RE computes sl=0, but stock observations show settled 0x02.
+        7 => (0x02, 7),
+        8 => (0x02, 8),
         9 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 9),
         10 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 10),
         _ => (0, 255),
@@ -460,7 +461,7 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     // Observation-driven tweaks (best-effort, incomplete):
     // DCV/ACV/DCI ranges in observations - keep baseline.
     // Freq (func 10) observed with realfunc=1 in FM args; cfg_type used as 10 in our mapping is plausible given type10 path matches sel53149.
-    // CONT/DIODE: type7/8 compute sl=0 but observed settled 0x02; if 595 byte differs in practice, callers must reconcile with observed data.
+    // CONT/DIODE: use observed settled 595 byte 0x02 (RE path computed sl=0).
     // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping uncertain.
     // NOTE: scan rate (S/M/F) is not yet mapped to recovered HY3131/595 config fields/patches;
     // observed 595 bytes did not change with rate in captured modes. Rate is plumbed through

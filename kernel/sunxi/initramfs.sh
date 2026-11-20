@@ -165,6 +165,11 @@ insmod /cfbcopyarea.ko 2>/dev/null || true
 insmod /cfbimgblt.ko   2>/dev/null || true
 insmod /disp.ko        2>/dev/null || echo "opendm init: insmod disp.ko failed"
 
+# Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
+if [ -f /ord_gpio_ctl.ko ]; then
+    insmod /ord_gpio_ctl.ko 2>/dev/null && echo "opendm init: ord_gpio_ctl loaded" || echo "opendm init: insmod ord_gpio_ctl failed"
+fi
+
 # Stock-like analog_power (PE5/GPIO133) = output HIGH: base condition for
 # HY3131/front-end bring-up and SPI probes on 6.12. Keep stable; no 595 changes.
 if [ -x /bin/devmem ]; then
@@ -261,7 +266,7 @@ if os.path.isdir(caldir):
             add_file("rigol/data/" + name, p, 0o644)
 
 # kernel modules at /
-for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko"):
+for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko", "ord_gpio_ctl.ko"):
     p = os.path.join(moddir, m)
     if os.path.exists(p):
         add_file(m, p, 0o644)
