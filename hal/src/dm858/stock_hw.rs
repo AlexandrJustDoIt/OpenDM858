@@ -16,7 +16,7 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -46,6 +46,77 @@ impl Shift595 for Noop595 {
         self.last = Some(byte);
         Ok(())
     }
+}
+
+/// Best-effort decode of HY3131 AD1 count from unpacked acquisition bytes.
+///
+/// Observed (2WR, 100 Ω range): AD1 bytes [0..3] behave as a little-endian 24-bit code
+/// in the lower 3 bytes (e.g. 1.1 Ω -> ~0x0361xx, open -> 0x7ffffe). This mapping is
+/// provisional and requires validation/calibration across ranges and modes.
+fn decode_ad1_count(ad: &super::frontend::AdRaw) -> Option<i32> {
+    let s = ad.as_slice();
+    if s.len() < 3 {
+        return None;
+    }
+    let raw = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16);
+    let v = if raw & 0x0080_0000 != 0 {
+        (raw | 0xFF00_0000) as i32
+    } else {
+        raw as i32
+    };
+    Some(v)
+}
+
+/// Provisional overload detection for decoded AD1 count (near positive full-scale).
+fn ad1_overload(count: i32) -> bool {
+    // Observed open-circuit in 2WR 100 Ω: 0x7ffffe (8388606).
+    count >= 0x007F_F000
+}
+
+/// Provisional HY3131 acquisition decode.
+///
+/// Returns `(value_in_display_units, overload)` when a preliminary decode is available.
+/// This is intentionally conservative: unknown modes/ranges return `None`.
+fn decode_reading(config: Config, ad: &super::frontend::AdRaw) -> Option<(f64, bool)> {
+    let count = decode_ad1_count(ad)?;
+    if ad1_overload(count) {
+        return Some((f64::INFINITY, true));
+    }
+
+    match config.function {
+        WireFunction::Ohm2 | WireFunction::Ohm4 => decode_resistance(config.range, count),
+        _ => None,
+    }
+}
+
+/// Provisional 2WR/4WR resistance decode.
+///
+/// Calibration is not yet implemented. For 100 Ω range (index 0), a provisional scale is
+/// derived from on-hardware observation (2WR, 1.1 Ω -> ~221800 counts). Other ranges need
+/// validation/calibration before being trusted.
+fn decode_resistance(range: i8, count: i32) -> Option<(f64, bool)> {
+    let fs = range::full_scale(WireFunction::Ohm2, range);
+    if fs <= 0.0 {
+        return None;
+    }
+
+    // Provisional counts-to-ohms scale.
+    // TODO: replace with validated per-range scaling and calibration (offset/gain/nonlinearity).
+    let ohms = match range {
+        0 => (count as f64) * (1.1 / 221_800.0),
+        _ => {
+            // Conservative fallback: assume similar code span maps to range full-scale.
+            // This is an approximation until real calibration/range data is captured.
+            (count as f64) * (fs / 8_388_607.0)
+        }
+    };
+
+    if !ohms.is_finite() {
+        return Some((f64::INFINITY, true));
+    }
+    // Treat values beyond selected range as overload for autorange/OL handling.
+    let overload = ohms.abs() > fs;
+    Some((ohms, overload))
 }
 
 /// Sysfs GPIO bitbanger for 74HC595 on PE8(RCLK)/PE9(SER)/PE10(SRCLK).
@@ -298,14 +369,28 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     }
 
     fn read(&mut self) -> Result<RawReading, FrontEndError> {
-        // Full HY3131 data decode/calibration is not implemented; avoid bogus measurements.
+        // HY3131 acquisition decode is preliminary (format/calibration still being validated).
         if !self.policy.hy3131 {
             return Err(FrontEndError::NotImplemented);
         }
-        let mut buf = [0u8; 8];
-        self.spi.acq_data(&mut buf)?;
-        let _ = buf;
-        Err(FrontEndError::NotImplemented)
+        let mut bytes = [0u8; 16];
+        self.spi.acq_data(&mut bytes)?;
+        let ad = super::frontend::AdRaw { bytes, len: 16 };
+
+        match decode_reading(self.config, &ad) {
+            Some((value, overload)) => Ok(RawReading {
+                function: self.config.function,
+                range: self.config.range,
+                value,
+                overload,
+                timestamp_ns: 0,
+            }),
+            None => {
+                // Decode not implemented/validated for this mode yet; keep raw AD path available.
+                self.last_error = Some("HY3131 decode not implemented for current mode/range".into());
+                Err(FrontEndError::NotImplemented)
+            }
+        }
     }
 
     fn read_ad_raw(&mut self) -> Result<super::frontend::AdRaw, FrontEndError> {

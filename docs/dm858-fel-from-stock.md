@@ -49,7 +49,7 @@ kernel/sunxi/initramfs.sh
 # результат: kernel/sunxi/initramfs.cpio.gz
 ```
 Текущий `rcS` в initramfs: поднимает окружение, выставляет PE5 (analog_power), делает passive HY3131-probe, ждёт `/dev/fb0`, затем запускает  
-`/opendm --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131` (актуирование 595 **off** по умолчанию), если найден spidev. Переопределение: `OPEN_DM_EXTRA_ARGS` (например, ` --actuate-595` **только после аппаратной валидации**).
+`/opendm --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (актуирование 595 **on** по умолчанию, аппаратно проверено), если найден spidev. Переопределение/доп. аргументы: `OPEN_DM_EXTRA_ARGS`.
 
 ### 3.3 Ядро/DTB/модули (если менялись kernel/patches/disp2/dts)
 - Первый полный билд (один раз, заполняет docker volume): `kernel/sunxi/build.sh`
@@ -167,7 +167,7 @@ python3 -m serial.tools.miniterm /dev/ttyUSB0 115200  # требует pyserial
 - Грузятся U-Boot → kernel (6.12, `-oos-dm858`) → initramfs `/init` (busybox).
 - `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), insmod disp/cfb*, `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
 - На UART: сообщения загрузки, логи `opendm init: ...`, маркер `opendm init: shell available on ttyS0` и доступный интерактивный shell на `ttyS0` (см. 5.4). На экране (при рабочем display) запускается UI.
-- При наличии spidev UI стартует с аппаратным фронтендом (`/dev/spidev0.0`, `actuate-hy3131`, 595 off).
+- При наличии spidev UI стартует с аппаратным фронтендом (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
 - `opendm` применяет stock-конфигурации HY3131+595 (по реализованной логике) при выборе режимов/диапазонов. Кнопка **Utility → Read AD** читает сырые AD1/AD2/RAW.
 - Декодированные измерения (`read`/`:READ?`) могут быть недоступны (`NotImplemented`) — это ожидаемое ограничение текущей реализации; конфиг-применение и raw AD при этом работают.
 
@@ -178,7 +178,7 @@ python3 -m serial.tools.miniterm /dev/ttyUSB0 115200  # требует pyserial
 - **`missing .../u-boot-sunxi-with-spl.bin` / `Image` / `dtb` / `initramfs`**: соберите недостающие артефакты (см. раздел 3 и `kernel/sunxi/README.md`).
 - **Нет `/dev/ttyUSB0` или пустой UART-лог**: укажите `UART=/dev/ttyUSBx`, проверьте права/кабель/скорость 115200.
 - **Панель чёрная, но UART живой**: проблема display/backlight/init — смотрите UART и `docs/dm858-diagnostics.md`.
-- **Нужна запись в 595**: по умолчанию gated/off (семантика/безопасное состояние не подтверждены). Включайте только осознанно (`OPEN_DM_EXTRA_ARGS=" --actuate-595"` в окружении initramfs/CLI-флаг) после аппаратной валидации.
+- **Запись в 595**: по умолчанию включена в initramfs (`--actuate-595`), так как аппаратно проверена пользователем. При необходимости можно изменить запуск через `OPEN_DM_EXTRA_ARGS` или пересобрать initramfs. Диапазоны **10A / current range 6** и **Ω 2WR range 6** по-прежнему программно запрещены.
 
 ## 8. Безопасность
 - Только RAM/FEL, eMMC не модифицируется; возврат в сток — перезагрузкой/питанием.

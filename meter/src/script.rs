@@ -9,7 +9,8 @@
 //!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
 //!   second NAME|off     the 2ND measurement: a function name, or off
 //!   zero                REL/dB reference from the current reading
-//!   tap X Y             touch tap at a pixel of the 800 x 480 screen
+//!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
+//!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
@@ -55,6 +56,15 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
         "key" => app.run(key(arg(1)?).ok_or_else(|| format!("unknown key {}", arg(1).unwrap_or("")))?),
         "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
         "zero" => app.run(Action::Zero),
+        "readad" | "ad" => {
+            app.run(Action::ReadAd);
+            if let Some(ad) = app.ad.as_ref() {
+                let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ");
+                println!("AD1: {}  AD2: {}  RAW: {}", hex(ad.ad1()), hex(ad.ad2()), hex(ad.as_slice()));
+            } else if !app.toast.is_empty() {
+                println!("{}", app.toast);
+            }
+        }
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
             let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;

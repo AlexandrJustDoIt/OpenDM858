@@ -70,7 +70,7 @@ pub fn tabs(app: &App) -> Vec<Button> {
     ]
 }
 
-/// The six bottom cells: the shortcut menus, and two custom ones that this debug UI leaves open.
+/// The six bottom cells: shortcut menus and diagnostics.
 pub fn bar(app: &App) -> Vec<Button> {
     let cells = [
         ("Measure", Action::Screen(Screen::Functions), app.screen == Screen::Functions),
@@ -78,7 +78,7 @@ pub fn bar(app: &App) -> Vec<Button> {
         ("Math", Action::Screen(Screen::Math), app.screen == Screen::Math),
         ("Trigger", Action::Screen(Screen::Trigger), app.screen == Screen::Trigger),
         ("+", Action::Unsupported("custom menu"), false),
-        ("+", Action::Unsupported("custom menu"), false),
+        ("Utility", Action::Screen(Screen::Utility), app.screen == Screen::Utility),
     ];
     let cw = (BAR_RECT.w - 5 * GAP) / 6;
     cells
