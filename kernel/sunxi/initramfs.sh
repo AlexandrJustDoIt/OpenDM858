@@ -161,7 +161,6 @@ echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 [ -c /dev/null ]    || mknod -m 666 /dev/null    c 1 3
 [ -c /dev/ttyS0 ]   || mknod -m 666 /dev/ttyS0   c 4 64
 [ -c /dev/tty0 ]    || mknod -m 666 /dev/tty0    c 4 0
-[ -c /dev/fb0 ]     || mknod -m 666 /dev/fb0     c 29 0
 
 echo "opendm init: loading display modules"
 insmod /cfbfillrect.ko 2>/dev/null || true
@@ -189,18 +188,21 @@ for _d in /dev/spidev0.0 /dev/spidev3.0; do
     [ -e "$_d" ] && HY_SPIDEV="$_d" && break
 done
 if [ -n "$HY_SPIDEV" ]; then
-    echo "opendm init: $HY_SPIDEV present, reading HY3131"
-    /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe failed"
-    /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe (len32) failed"
-    if [ -x /sbin/hy3131_tool ]; then
-        echo "opendm init: hy3131_tool scan"
-        /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_tool scan failed"
-    fi
-    if [ -x /sbin/hy3131_rd ]; then
-        echo "opendm init: hy3131_rd readdata 0x00 len16"
-        /sbin/hy3131_rd "$HY_SPIDEV" readdata 0x00 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd readdata failed"
-        echo "opendm init: hy3131_rd acq len16"
-        /sbin/hy3131_rd "$HY_SPIDEV" acq 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd acq failed"
+    echo "opendm init: $HY_SPIDEV present"
+    if [ "${OPEN_DM_HY_PROBE_DEBUG:-0}" = "1" ]; then
+        echo "opendm init: reading HY3131"
+        /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe failed"
+        /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe (len32) failed"
+        if [ -x /sbin/hy3131_tool ]; then
+            echo "opendm init: hy3131_tool scan"
+            /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_tool scan failed"
+        fi
+        if [ -x /sbin/hy3131_rd ]; then
+            echo "opendm init: hy3131_rd readdata 0x00 len16"
+            /sbin/hy3131_rd "$HY_SPIDEV" readdata 0x00 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd readdata failed"
+            echo "opendm init: hy3131_rd acq len16"
+            /sbin/hy3131_rd "$HY_SPIDEV" acq 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd acq failed"
+        fi
     fi
 else
     echo "opendm init: no spidev node for HY3131"
@@ -209,13 +211,16 @@ else
     dmesg | grep -i "spi\|spidev\|hy3131\|1c1f000\|1c69000" >/dev/ttyS0 2>&1 || true
 fi
 
-echo "opendm init: waiting for the display"
-i=0
-while [ $i -lt 50 ]; do
-    [ -e /dev/fb0 ] && break
-    usleep 100000 2>/dev/null || sleep 1
-    i=$((i+1))
-done
+if [ ! -e /dev/fb0 ]; then
+    echo "opendm init: waiting for the display"
+    i=0
+    while [ $i -lt 50 ]; do
+        [ -e /dev/fb0 ] && break
+        usleep 100000 2>/dev/null || sleep 1
+        i=$((i+1))
+    done
+fi
+[ -e /dev/fb0 ] || mknod -m 666 /dev/fb0 c 29 0 2>/dev/null || true
 
 # Stop fbcon from repainting the console over the meter UI, then start UI ASAP.
 if /sbin/kdgraphics; then
@@ -224,12 +229,13 @@ else
     echo "opendm init: kdgraphics failed"
 fi
 
-# Basic network/SSH setup (best-effort). Defaults: DHCP + SSH enabled if interface exists.
+# Prepare basic userspace files early
 mkdir -p /etc/dropbear /root/.ssh /var/run /var/log
 [ -f /etc/passwd ] || echo 'root::0:0:root:/root:/bin/sh' > /etc/passwd
 [ -f /etc/group ] || echo 'root:x:0:' > /etc/group
 [ -f /etc/shadow ] || echo 'root::19000:0:99999:7:::' > /etc/shadow
 [ -f /etc/shells ] || echo '/bin/sh' > /etc/shells
+
 # Minimal udhcpc script
 if [ ! -x /etc/udhcpc.script ]; then
     cat > /etc/udhcpc.script <<'UDHCPC'
@@ -250,63 +256,7 @@ UDHCPC
     chmod 755 /etc/udhcpc.script
 fi
 
-NET_IF=""
-for _n in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/end*; do
-    [ -e "$_n" ] || continue
-    NET_IF=$(basename "$_n")
-    break
-done
-# Apply saved network config if present, else default DHCP
-STATE_FILE=""
-for _s in "$OPEN_DM_STATE_PATH" /data/opendm/state.txt /var/lib/opendm/state.txt /tmp/opendm-state.txt; do
-    [ -n "$_s" ] && [ -f "$_s" ] && STATE_FILE="$_s" && break
-done
-NET_MODE="dhcp"; NET_IP=""; NET_MASK=""; NET_GW=""; NET_DNS=""; SSH_ENABLED="1"
-if [ -n "$STATE_FILE" ]; then
-    NET_MODE=$(grep '^net_mode=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-    NET_IP=$(grep '^net_ip=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-    NET_MASK=$(grep '^net_mask=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-    NET_GW=$(grep '^net_gw=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-    NET_DNS=$(grep '^net_dns=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-    SSH_ENABLED=$(grep '^ssh_enabled=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-    [ -n "$NET_MODE" ] || NET_MODE="dhcp"
-    [ -n "$SSH_ENABLED" ] || SSH_ENABLED="1"
-fi
-if [ -n "$NET_IF" ]; then
-    echo "opendm init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED"
-    ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
-    if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
-        # convert dotted mask to prefix length via simple cases/common default
-        PREFIX="24"
-        case "$NET_MASK" in
-            255.0.0.0) PREFIX="8" ;; 255.255.0.0) PREFIX="16" ;; 255.255.255.0) PREFIX="24" ;;
-            255.255.255.128) PREFIX="25" ;; 255.255.255.192) PREFIX="26" ;; 255.255.255.224) PREFIX="27" ;;
-            255.255.255.240) PREFIX="28" ;; 255.255.255.248) PREFIX="29" ;; 255.255.255.252) PREFIX="30" ;;
-            "") PREFIX="24" ;;
-        esac
-        ip addr flush dev "$NET_IF" 2>/dev/null || true
-        ip addr add "$NET_IP/$PREFIX" dev "$NET_IF" 2>/dev/null || ifconfig "$NET_IF" "$NET_IP" netmask "${NET_MASK:-255.255.255.0}" 2>/dev/null || true
-        if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
-        if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
-    else
-        udhcpc -i "$NET_IF" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
-    fi
-else
-    echo "opendm init: no ethernet interface found"
-fi
-if [ "$SSH_ENABLED" != "0" ] && [ -x /usr/sbin/dropbear ]; then
-    if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ]; then
-        /usr/bin/dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/ttyS0 2>&1 || true
-    fi
-    if [ ! -f /etc/dropbear/dropbear_rsa_host_key ]; then
-        /usr/bin/dropbearkey -t rsa -f /etc/dropbear/dropbear_rsa_host_key >/dev/ttyS0 2>&1 || true
-    fi
-    /usr/sbin/dropbear -R -B -p 22 >/dev/ttyS0 2>&1 || echo "opendm init: dropbear failed"
-    echo "opendm init: dropbear SSH started (port 22)"
-elif [ "$SSH_ENABLED" != "0" ]; then
-    echo "opendm init: dropbear not installed"
-fi
-
+# Start meter UI ASAP (after display is ready) so boot feels fast.
 echo "opendm init: starting the meter UI on /dev/fb0"
 # Run the meter with real hardware front end when available.
 # HY3131 and 595 actuation enabled by default (validated on hardware). 10A/r6 and Ω 2WR r6 remain blocked in software.
@@ -323,6 +273,68 @@ else
     echo "opendm init: no spidev, starting in simulated mode"
     /opendm --live --fb /dev/fb0 </dev/null >/dev/ttyS0 2>&1 &
 fi
+
+# Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
+(
+    NET_IF=""
+    for _n in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/end*; do
+        [ -e "$_n" ] || continue
+        NET_IF=$(basename "$_n")
+        break
+    done
+    # Apply saved network config if present, else default Static (192.168.50.147)
+    STATE_FILE=""
+    for _s in "$OPEN_DM_STATE_PATH" /data/opendm/state.txt /var/lib/opendm/state.txt /tmp/opendm-state.txt; do
+        [ -n "$_s" ] && [ -f "$_s" ] && STATE_FILE="$_s" && break
+    done
+    NET_MODE="static"; NET_IP="192.168.50.147"; NET_MASK="255.255.255.0"; NET_GW="192.168.50.1"; NET_DNS="8.8.8.8"; SSH_ENABLED="1"
+    if [ -n "$STATE_FILE" ]; then
+        NET_MODE=$(grep '^net_mode=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        NET_IP=$(grep '^net_ip=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        NET_MASK=$(grep '^net_mask=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        NET_GW=$(grep '^net_gw=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        NET_DNS=$(grep '^net_dns=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        SSH_ENABLED=$(grep '^ssh_enabled=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        [ -n "$NET_MODE" ] || NET_MODE="static"
+        [ -n "$NET_IP" ] || NET_IP="192.168.50.147"
+        [ -n "$NET_MASK" ] || NET_MASK="255.255.255.0"
+        [ -n "$NET_GW" ] || NET_GW="192.168.50.1"
+        [ -n "$NET_DNS" ] || NET_DNS="8.8.8.8"
+        [ -n "$SSH_ENABLED" ] || SSH_ENABLED="1"
+    fi
+    if [ -n "$NET_IF" ]; then
+        echo "opendm init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED" >/dev/ttyS0 2>&1
+        ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
+        if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
+            # convert dotted mask to prefix length via simple cases/common default
+            PREFIX="24"
+            case "$NET_MASK" in
+                255.0.0.0) PREFIX="8" ;; 255.255.0.0) PREFIX="16" ;; 255.255.255.0) PREFIX="24" ;;
+                255.255.255.128) PREFIX="25" ;; 255.255.255.192) PREFIX="26" ;; 255.255.255.224) PREFIX="27" ;;
+                255.255.255.240) PREFIX="28" ;; 255.255.255.248) PREFIX="29" ;; 255.255.255.252) PREFIX="30" ;;
+                "") PREFIX="24" ;;
+            esac
+            ip addr flush dev "$NET_IF" 2>/dev/null || true
+            ip addr add "$NET_IP/$PREFIX" dev "$NET_IF" 2>/dev/null || ifconfig "$NET_IF" "$NET_IP" netmask "${NET_MASK:-255.255.255.0}" 2>/dev/null || true
+            if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
+            if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
+        else
+            udhcpc -i "$NET_IF" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
+        fi
+    else
+        echo "opendm init: no ethernet interface found" >/dev/ttyS0 2>&1
+    fi
+    if [ "$SSH_ENABLED" != "0" ] && [ -x /usr/sbin/dropbear ]; then
+        if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ]; then
+            /usr/bin/dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/ttyS0 2>&1 || true
+        fi
+        # Skip RSA key generation by default: slow on Cortex-A7 and not required for modern clients.
+        /usr/sbin/dropbear -R -B -p 22 >/dev/ttyS0 2>&1 || echo "opendm init: dropbear failed" >/dev/ttyS0 2>&1
+        echo "opendm init: dropbear SSH started (port 22)" >/dev/ttyS0 2>&1
+    elif [ "$SSH_ENABLED" != "0" ]; then
+        echo "opendm init: dropbear not installed" >/dev/ttyS0 2>&1
+    fi
+) &
 
 echo "opendm init: shell available on ttyS0"
 """

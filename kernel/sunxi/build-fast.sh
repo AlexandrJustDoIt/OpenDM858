@@ -35,7 +35,8 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	  drivers/gpu/drm/panel/Makefile \
 	  drivers/pwm/Kconfig \
 	  drivers/pwm/Makefile \
-	  drivers/phy/allwinner/phy-sun6i-mipi-dphy.c"
+	  drivers/phy/allwinner/phy-sun6i-mipi-dphy.c \
+	  drivers/net/ethernet/allwinner/sun4i-emac.c"
 	for f in $RESET; do
 		tar -xJf /k/src/linux-6.12.115.tar.xz -C "$K" "linux-6.12.115/$f" --strip-components=1
 	done
@@ -43,7 +44,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	      "$K/drivers/misc/rigol-dm858-regdump.c"
 
 	for p in /k/patches/*.patch; do
-		(cd "$K" && patch -p1 < "$p") >/dev/null
+		(cd "$K" && patch -p1 -N < "$p") >/dev/null
 	done
 	cp /k/dts/*.dts "$K/arch/arm/boot/dts/allwinner/"
 	grep -q "sun8i-r40-rigol-dm858" "$K/arch/arm/boot/dts/allwinner/Makefile" || \

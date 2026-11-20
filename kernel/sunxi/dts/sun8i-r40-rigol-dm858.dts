@@ -44,6 +44,7 @@
 		serial3 = &uart3;
 		/* eMMC as mmc0, so it is mmcblk0 as on the stock system and in the OOS boot scripts. */
 		mmc0 = &mmc2;
+		ethernet0 = &emac;
 	};
 
 	chosen {
@@ -413,6 +414,17 @@
 		pins = "PA5";
 		function = "spi3";
 	};
+
+	/* 10/100 EMAC MII on PH (R40 function "emac", mux 3); avoids PA conflicts with SPI3/UARTs on DM858.
+	 * PH27 is mux 6 (not emac) on stock, so exclude it. */
+	emac_ph_pins: emac-ph-pins {
+		pins = "PH8", "PH9", "PH10", "PH11",
+		       "PH14", "PH15", "PH16", "PH17",
+		       "PH18", "PH19", "PH20", "PH21",
+		       "PH22", "PH23", "PH24", "PH25",
+		       "PH26";
+		function = "emac";
+	};
 };
 
 &tcon_top_mixer0_out_tcon_lcd0 {
@@ -534,6 +546,43 @@
 	regulator-min-microvolt = <3300000>;
 	regulator-max-microvolt = <3300000>;
 	regulator-always-on;
+};
+
+/*
+ * 10/100 Ethernet (bring-up): stock DM858 uses sun4i-emac at 0x01c0b000 with MDIO at
+ * 0x01c0b080 (sun4i_mii_bus), PHY at address 0 (phy_id 0x00000128), 100/Full.
+ * IRQ/pinctrl/SRAM mapping details are inferred for R40 mainline 6.12 and may need
+ * adjustment if the interface does not come up.
+ */
+/ {
+	soc {
+		emac: ethernet@1c0b000 {
+			compatible = "allwinner,sun4i-a10-emac";
+			reg = <0x01c0b000 0x1000>;
+			interrupts = <GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_EMAC>;
+			phy-handle = <&phy0>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&emac_ph_pins>;
+			status = "okay";
+		};
+
+		mdio: mdio@1c0b080 {
+			compatible = "allwinner,sun4i-a10-mdio";
+			reg = <0x01c0b080 0x14>;
+			status = "okay";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			phy0: ethernet-phy@0 {
+				reg = <0>;
+				/* Stock (3.10): gpio-237 (PH13) "phy-rst" driven high => active-low reset, deasserted. */
+				reset-gpios = <&pio 7 13 GPIO_ACTIVE_LOW>;
+				reset-assert-us = <50000>;
+				reset-deassert-us = <150000>;
+			};
+		};
+	};
 };
 
 /*

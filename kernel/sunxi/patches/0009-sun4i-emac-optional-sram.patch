@@ -1,0 +1,18 @@
+diff -ruN a/drivers/net/ethernet/allwinner/sun4i-emac.c b/drivers/net/ethernet/allwinner/sun4i-emac.c
+--- a/drivers/net/ethernet/allwinner/sun4i-emac.c
++++ b/drivers/net/ethernet/allwinner/sun4i-emac.c
+@@ -1019,9 +1019,13 @@
+ 	}
+ 
+ 	ret = sunxi_sram_claim(&pdev->dev);
+-	if (ret) {
++	if (ret == -ENOENT) {
++		dev_warn(&pdev->dev,
++			 "No SRAM mapping found, continuing without it\n");
++		ret = 0;
++	} else if (ret) {
+ 		dev_err(&pdev->dev, "Error couldn't map SRAM to device\n");
+ 		goto out_clk_disable_unprepare;
+ 	}
+ 
+ 	db->phy_node = of_parse_phandle(np, "phy-handle", 0);

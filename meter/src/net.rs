@@ -52,10 +52,10 @@ pub struct NetConfig {
 impl Default for NetConfig {
     fn default() -> Self {
         Self {
-            mode: NetMode::Dhcp,
-            ip: "192.168.1.100".into(),
+            mode: NetMode::Static,
+            ip: "192.168.50.147".into(),
             mask: "255.255.255.0".into(),
-            gw: "192.168.1.1".into(),
+            gw: "192.168.50.1".into(),
             dns: "8.8.8.8".into(),
             ssh_enabled: true,
         }
