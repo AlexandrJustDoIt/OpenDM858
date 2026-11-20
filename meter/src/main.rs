@@ -168,20 +168,6 @@ fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
         dst[o2 + 1] = g;
         dst[o2 + 2] = b;
     }
-    // Verify what actually landed in the framebuffer: sample one pixel per
-    // 1/4 band (col 512) from both the canvas and the fb.
-    let mut dbg = String::from("present verify cv.len=") + &cv.px.len().to_string();
-    for band in 0..4i32 {
-        let y = band * screen::H / 4 + 20;
-        let idx = (y * screen::W + 512) as usize;
-        let o = idx * 3;
-        let c = cv.px[idx];
-        dbg.push_str(&format!(
-            " | band{} cv={:06x} fb={:02x}{:02x}{:02x}",
-            band, c, dst[o + 2], dst[o + 1], dst[o]
-        ));
-    }
-    eprintln!("{dbg}");
     unsafe { libc::munmap(ptr, size) };
     Ok(())
 }
@@ -387,15 +373,14 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
     let mut stdin_buf = Vec::new();
     let mut stdin_tmp = [0u8; 512];
     let mut stdin_eof = false;
+    let mut last_draw = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_millis(100))
+        .unwrap_or_else(std::time::Instant::now);
+    let draw_interval = std::time::Duration::from_millis(50);
     loop {
         app.measure();
-        screen::draw(&app, &mut cv, &fonts);
-        if let Some(p) = fb {
-            if let Err(e) = present(p, &cv) {
-                eprintln!("opendm: {p}: {e}");
-            }
-        }
-        // touch input
+
+        // touch input (poll frequently for responsiveness)
         while let Some((x, y)) = touch.poll() {
             if let Some(a) = screen::hit(&app, x, y) {
                 app.run(a);
@@ -428,7 +413,20 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
                 }
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let now = std::time::Instant::now();
+        if now.duration_since(last_draw) >= draw_interval {
+            screen::draw(&app, &mut cv, &fonts);
+            if let Some(p) = fb {
+                if let Err(e) = present(p, &cv) {
+                    eprintln!("opendm: {p}: {e}");
+                }
+            }
+            last_draw = now;
+        }
+
+        // Yield briefly to avoid pegging CPU; keep acquisition latency low (stock-like ~ms cadence).
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

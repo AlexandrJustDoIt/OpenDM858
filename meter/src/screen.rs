@@ -178,16 +178,21 @@ pub fn body(app: &App) -> Vec<Button> {
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4)
         }
-        Screen::Display => grid(
-            vec![
-                item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
-                item("Themes", Action::Screen(Screen::Themes), false),
-                item("Graph", Action::Unsupported("Graph"), false),
-                item("Back", Action::Back, false),
-            ],
-            2,
-            2,
-        ),
+        Screen::Display => {
+            let b = format!("Bright {}%", app.brightness);
+            grid(
+                vec![
+                    item("Bright −", Action::BrightnessDown, false),
+                    item(&b, Action::BrightnessUp, false),
+                    item("Bright +", Action::BrightnessUp, false),
+                    item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
+                    item("Themes", Action::Screen(Screen::Themes), false),
+                    item("Back", Action::Back, false),
+                ],
+                3,
+                2,
+            )
+        },
         Screen::Utility => grid(
             vec![
                 item("Beeper", Action::Beeper, app.beeper),

@@ -89,6 +89,10 @@ pub enum Action {
     ContThresholdDown,
     /// Increase continuity threshold (Ω).
     ContThresholdUp,
+    /// Decrease display brightness (percent).
+    BrightnessDown,
+    /// Increase display brightness (percent).
+    BrightnessUp,
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -226,6 +230,10 @@ pub struct App {
     pub theme: Theme,
     /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold).
     pub cont_threshold: f64,
+    /// Display brightness in percent (1..100), stock-like scaling applied on set.
+    pub brightness: u8,
+    /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
+    cont_beep_output: bool,
 }
 
 impl Default for App {
@@ -254,9 +262,12 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             cont_threshold: 10.0,
+            brightness: 100,
+            cont_beep_output: false,
         };
         if !cfg!(test) {
             app.restore_saved_state();
+            app.apply_brightness();
         }
         app.measure();
         app
@@ -309,6 +320,11 @@ impl App {
                             }
                         }
                     }
+                    "brightness" => {
+                        if let Ok(v) = v.trim().parse::<i32>() {
+                            self.brightness = v.clamp(1, 100) as u8;
+                        }
+                    }
                     _ => {}
                 }
             } else {
@@ -331,10 +347,11 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
-            self.cont_threshold
+            self.cont_threshold,
+            self.brightness
         );
         let _ = std::fs::write(path, content);
     }
@@ -397,6 +414,21 @@ impl App {
         self.measure();
     }
 
+    fn apply_brightness(&self) {
+        if cfg!(test) {
+            return;
+        }
+        let _ = oos_hal::dm858::brightness::set_brightness_percent(self.brightness as i32);
+    }
+
+    fn step_brightness(&mut self, dir: i32) {
+        let cur = self.brightness as i32;
+        let next = (cur + dir * 10).clamp(1, 100) as u8;
+        self.brightness = next;
+        self.apply_brightness();
+        self.save_state();
+    }
+
     fn step_cont_threshold(&mut self, dir: i32) {
         const STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
         let cur = self.cont_threshold;
@@ -412,41 +444,20 @@ impl App {
     }
 
     #[cfg(target_os = "linux")]
-    fn ord_beeper_ioctl(cmd: libc::c_ulong, arg: libc::c_ulong) -> bool {
+    fn ord_beeper_ioctl_on<F: FnOnce(libc::c_int)>(f: F) -> bool {
         use std::os::unix::io::AsRawFd;
-        let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/ord_gpio_ctl") else {
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/ord_gpio_ctl") else {
             return false;
         };
-        unsafe { libc::ioctl(f.as_raw_fd(), cmd as _, arg) == 0 }
+        f(file.as_raw_fd());
+        true
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn ord_beeper_ioctl(_cmd: u64, _arg: u64) -> bool { false }
-
-    fn hw_beeper_set_state(enabled: bool) {
-        #[cfg(target_os = "linux")]
-        { Self::ord_beeper_ioctl(0x4004_7804, if enabled { 1 } else { 0 }); }
-        #[cfg(not(target_os = "linux"))]
-        { let _ = enabled; }
-    }
-
-    fn hw_beeper_switch(on: bool) {
-        #[cfg(target_os = "linux")]
-        { Self::ord_beeper_ioctl(0x4004_7808, if on { 1 } else { 0 }); }
-        #[cfg(not(target_os = "linux"))]
-        { let _ = on; }
-    }
-
-    fn continuity_bel_fallback() {
-        use std::io::Write;
-        for path in ["/dev/tty0", "/dev/console", "/dev/tty"] {
-            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path) {
-                let _ = f.write_all(b"\x07");
-                let _ = f.flush();
-            }
+    #[cfg(target_os = "linux")]
+    fn ord_ioctl(fd: libc::c_int, cmd: libc::c_ulong, arg: libc::c_ulong) {
+        unsafe {
+            let _ = libc::ioctl(fd, cmd as _, arg);
         }
-        let _ = std::io::stderr().write_all(b"\x07");
-        let _ = std::io::stderr().flush();
     }
 
     fn continuity_active(&self) -> bool {
@@ -461,21 +472,39 @@ impl App {
         ohms.is_finite() && ohms <= self.cont_threshold
     }
 
-    fn update_continuity_beep(&self) {
+    fn update_continuity_beep(&mut self) {
         let active = self.continuity_active();
-        if active {
-            // Ensure beeper state enabled for continuity, then switch on.
-            Self::hw_beeper_set_state(true);
-            Self::hw_beeper_switch(true);
-            Self::continuity_bel_fallback();
-        } else {
-            // Turn continuity output off; restore utility beeper state flag.
-            Self::hw_beeper_switch(false);
-            Self::hw_beeper_set_state(self.beeper);
+        if active == self.cont_beep_output {
+            return;
+        }
+        self.cont_beep_output = active;
+        #[cfg(target_os = "linux")]
+        {
+            const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
+            const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
+            if active {
+                // Stock toggles beeper via a single SWITCH ioctl on transitions (fast software gating).
+                // Ensure state enabled for our ord_gpio_ctl driver, then switch on (one open, two ioctls).
+                let _ = Self::ord_beeper_ioctl_on(|fd| {
+                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 1);
+                });
+            } else {
+                // Turn continuity output off and restore utility beeper state flag.
+                let beeper_state = if self.beeper { 1u64 } else { 0u64 } as libc::c_ulong;
+                let _ = Self::ord_beeper_ioctl_on(|fd| {
+                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
+                    Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, beeper_state);
+                });
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = active;
         }
     }
 
-    fn check_continuity(&self) {
+    fn check_continuity(&mut self) {
         self.update_continuity_beep();
     }
 
@@ -563,7 +592,17 @@ impl App {
             }
             Action::Beeper => {
                 self.beeper = !self.beeper;
-                Self::hw_beeper_set_state(self.beeper);
+                // Don't disrupt active continuity beep output; utility state is restored on continuity-off transition.
+                if !self.cont_beep_output {
+                    #[cfg(target_os = "linux")]
+                    {
+                        const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
+                        let v = if self.beeper { 1u64 } else { 0u64 } as libc::c_ulong;
+                        let _ = Self::ord_beeper_ioctl_on(|fd| {
+                            Self::ord_ioctl(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, v);
+                        });
+                    }
+                }
             }
             Action::About => {
                 let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
@@ -590,6 +629,14 @@ impl App {
             Action::ContThresholdUp => {
                 self.step_cont_threshold(1);
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
+            }
+            Action::BrightnessDown => {
+                self.step_brightness(-1);
+                self.toast = format!("Brightness: {}%", self.brightness);
+            }
+            Action::BrightnessUp => {
+                self.step_brightness(1);
+                self.toast = format!("Brightness: {}%", self.brightness);
             }
             Action::Screen(s) => self.screen = s,
             Action::Back => self.screen = Screen::Main,

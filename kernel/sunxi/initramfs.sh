@@ -152,6 +152,10 @@ mkdir -p /dev/pts /tmp /sys/kernel/debug
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
 
+# Quiet console for tracing/debugging: suppress kernel debug/info prints on ttyS0.
+dmesg -n 1 2>/dev/null || true
+echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
+
 # fallback device nodes if devtmpfs is unavailable
 [ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
 [ -c /dev/null ]    || mknod -m 666 /dev/null    c 1 3
@@ -244,6 +248,12 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("opendm", meter, 0o755)
+
+# optional strace for on-device ioctl tracing (CONT timing, etc.)
+for _st in (os.path.join(os.path.dirname(out), "strace-arm"), "/tmp/strace-arm", "strace-arm", "strace"):
+    if os.path.exists(_st):
+        add_file("bin/strace", _st, 0o755)
+        break
 
 # optional HY3131 debug tools for manual SPI experiments on serial shell
 for _ht in ("/tmp/opencode/hy3131_tool", os.path.join(os.path.dirname(meter), "..", "..", "..", "hy3131_tool"), "hy3131_tool"):

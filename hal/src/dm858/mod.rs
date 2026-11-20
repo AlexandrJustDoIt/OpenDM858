@@ -10,6 +10,7 @@
 //! This module stays free of board policy: it only encodes frames, describes ranges and defines the [`frontend::FrontEnd`]
 //! interface. The measurement engine and SCPI live in `oos-dmm` (crate `dmm/`), the daemon in `oos-dmmd` (`dmmd/`).
 
+pub mod brightness;
 pub mod frontend;
 pub mod panel;
 pub mod range;

@@ -523,13 +523,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         match decode_reading(self.config, &ad, &mut dbg) {
             Some((value, overload)) => {
                 self.last_error = None;
-                eprintln!(
-                    "opendm-hw: func={} range={} ad1={:02x?} ad={:02x?} {dbg}",
-                    self.config.function as u8,
-                    self.config.range,
-                    ad.ad1(),
-                    ad.as_slice()
-                );
+                let _ = dbg;
                 Ok(RawReading {
                     function: self.config.function,
                     range: self.config.range,
@@ -540,13 +534,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             }
             None => {
                 // Decode not implemented/validated for this mode yet; keep raw AD path available.
-                eprintln!(
-                    "opendm-hw: decode-none func={} range={} ad1={:02x?} ad={:02x?} {dbg}",
-                    self.config.function as u8,
-                    self.config.range,
-                    ad.ad1(),
-                    ad.as_slice()
-                );
+                let _ = dbg;
                 self.last_error = Some("HY3131 decode not implemented for current mode/range".into());
                 Err(FrontEndError::NotImplemented)
             }
