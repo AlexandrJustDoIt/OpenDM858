@@ -48,7 +48,7 @@ pub struct Button {
     pub active: bool,
 }
 
-/// Top tabs: `AUTO` (range), rate, and the math tab.
+/// Top tabs: `AUTO` (range), range up/down, rate, and the math tab.
 pub fn tabs(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
     let row = |x: i32, w: i32| Rect::new(x, 44, w, 40);
@@ -59,10 +59,12 @@ pub fn tabs(app: &App) -> Vec<Button> {
     };
     let calc = app.meter.calculation();
     vec![
-        Button { rect: row(16, 190), label: "AUTO".into(), action: Action::Auto, active: s.range == Range::Auto },
-        Button { rect: row(222, 190), label: rate.into(), action: Action::Rate, active: false },
+        Button { rect: row(16, 150), label: "AUTO".into(), action: Action::Auto, active: s.range == Range::Auto },
+        Button { rect: row(174, 70), label: "R-".into(), action: Action::RangeDown, active: s.range != Range::Auto },
+        Button { rect: row(252, 70), label: "R+".into(), action: Action::RangeUp, active: s.range != Range::Auto },
+        Button { rect: row(338, 170), label: rate.into(), action: Action::Rate, active: false },
         Button {
-            rect: row(428, 260),
+            rect: row(524, 240),
             label: if calc == Calculation::None { "Math".into() } else { calc.name().into() },
             action: Action::Screen(Screen::Math),
             active: calc != Calculation::None,

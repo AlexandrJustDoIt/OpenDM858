@@ -250,6 +250,16 @@ if os.path.exists("/tmp/opencode/hy3131_rd_arm"):
 elif os.path.exists("/tmp/opencode/hy3131_rd"):
     add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd", 0o755)
 
+# calibration data (stock cali_{func}_{range}.cal) for HY3131 decode
+caldir = os.path.join(os.path.dirname(out), "caldata")
+if os.path.isdir(caldir):
+    add_dir("rigol")
+    add_dir("rigol/data")
+    for name in sorted(os.listdir(caldir)):
+        p = os.path.join(caldir, name)
+        if os.path.isfile(p):
+            add_file("rigol/data/" + name, p, 0o644)
+
 # kernel modules at /
 for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko"):
     p = os.path.join(moddir, m)

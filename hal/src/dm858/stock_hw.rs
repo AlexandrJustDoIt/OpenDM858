@@ -73,6 +73,101 @@ fn ad1_overload(count: i32) -> bool {
     count >= 0x007F_F000
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CalPoint {
+    adc: f64,
+    ref_value: f64,
+}
+
+fn read_u32_le(b: &[u8], off: usize) -> Option<u32> {
+    let s = b.get(off..off + 4)?;
+    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+fn read_f64_le(b: &[u8], off: usize) -> Option<f64> {
+    let s = b.get(off..off + 8)?;
+    Some(f64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+}
+
+/// Load per-function/range calibration points from stock `cali_{func}_{range}.cal`.
+/// Format (observed): 4 records * 24 bytes: u32 func, u32 range, f64 adc, f64 ref (LE).
+fn load_cal_points(func: u8, range: u8) -> Option<Vec<CalPoint>> {
+    let name = format!("cali_{func}_{range}.cal");
+    let bases = [
+        "/rigol/data",
+        "/mnt/stock/rigol/data",
+        "/data",
+        "/cal",
+        "/opendm-cal",
+    ];
+    let mut data = None;
+    for base in bases {
+        let p = Path::new(base).join(&name);
+        if let Ok(b) = std::fs::read(p) {
+            data = Some(b);
+            break;
+        }
+    }
+    let b = data?;
+    if b.len() < 24 {
+        return None;
+    }
+    let mut pts = Vec::new();
+    let mut off = 0;
+    while off + 24 <= b.len() {
+        let f = read_u32_le(&b, off)? as u8;
+        let r = read_u32_le(&b, off + 4)? as u8;
+        let adc = read_f64_le(&b, off + 8)?;
+        let refv = read_f64_le(&b, off + 16)?;
+        if f == func && r == range && adc.is_finite() && refv.is_finite() {
+            pts.push(CalPoint { adc, ref_value: refv });
+        }
+        off += 24;
+    }
+    if pts.len() >= 2 { Some(pts) } else { None }
+}
+
+fn ref_to_ohms(range: i8, ref_value: f64) -> Option<f64> {
+    let fs = range::full_scale(WireFunction::Ohm2, range);
+    if fs <= 0.0 {
+        return None;
+    }
+    // Calibration refs are stored in range-scaled units (e.g. 1kΩ range -> 0..1.0 => 0..1000Ω).
+    Some(ref_value * (fs / 100.0))
+}
+
+/// Piecewise-linear interpolation of ADC count to reference value using calibration points.
+fn interp_cal(count: f64, pts: &[CalPoint]) -> Option<f64> {
+    if pts.is_empty() {
+        return None;
+    }
+    let mut v = pts.to_vec();
+    v.sort_by(|a, b| a.adc.partial_cmp(&b.adc).unwrap_or(std::cmp::Ordering::Equal));
+    if count <= v[0].adc {
+        let a = v[0];
+        let b = v[1];
+        if (b.adc - a.adc).abs() < f64::EPSILON { return Some(a.ref_value); }
+        let t = (count - a.adc) / (b.adc - a.adc);
+        return Some(a.ref_value + t * (b.ref_value - a.ref_value));
+    }
+    if count >= v[v.len() - 1].adc {
+        let a = v[v.len() - 2];
+        let b = v[v.len() - 1];
+        if (b.adc - a.adc).abs() < f64::EPSILON { return Some(b.ref_value); }
+        let t = (count - a.adc) / (b.adc - a.adc);
+        return Some(a.ref_value + t * (b.ref_value - a.ref_value));
+    }
+    for w in v.windows(2) {
+        let a = w[0];
+        let b = w[1];
+        if count >= a.adc && count <= b.adc {
+            if (b.adc - a.adc).abs() < f64::EPSILON { return Some(a.ref_value); }
+            let t = (count - a.adc) / (b.adc - a.adc);
+            return Some(a.ref_value + t * (b.ref_value - a.ref_value));
+        }
+    }
+    None
+}
+
 /// Provisional HY3131 acquisition decode.
 ///
 /// Returns `(value_in_display_units, overload)` when a preliminary decode is available.
@@ -84,37 +179,42 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw) -> Option<(f64, b
     }
 
     match config.function {
-        WireFunction::Ohm2 | WireFunction::Ohm4 => decode_resistance(config.range, count),
+        WireFunction::Ohm2 | WireFunction::Ohm4 => decode_resistance(config, count as f64),
         _ => None,
     }
 }
 
-/// Provisional 2WR/4WR resistance decode.
-///
-/// Calibration is not yet implemented. For 100 Ω range (index 0), a provisional scale is
-/// derived from on-hardware observation (2WR, 1.1 Ω -> ~221800 counts). Other ranges need
-/// validation/calibration before being trusted.
-fn decode_resistance(range: i8, count: i32) -> Option<(f64, bool)> {
+/// 2WR/4WR resistance decode using stock calibration points when available.
+fn decode_resistance(config: Config, count: f64) -> Option<(f64, bool)> {
+    let range = config.range;
     let fs = range::full_scale(WireFunction::Ohm2, range);
     if fs <= 0.0 {
         return None;
     }
 
-    // Provisional counts-to-ohms scale.
-    // TODO: replace with validated per-range scaling and calibration (offset/gain/nonlinearity).
-    let ohms = match range {
-        0 => (count as f64) * (1.1 / 221_800.0),
-        _ => {
-            // Conservative fallback: assume similar code span maps to range full-scale.
-            // This is an approximation until real calibration/range data is captured.
-            (count as f64) * (fs / 8_388_607.0)
+    // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
+    if let Some(pts) = load_cal_points(config.function as u8, range as u8) {
+        if let Some(refv) = interp_cal(count, &pts) {
+            if let Some(ohms) = ref_to_ohms(range, refv) {
+                if !ohms.is_finite() {
+                    return Some((f64::INFINITY, true));
+                }
+                // Small negative from zero-offset extrapolation/noise -> clamp to 0.
+                let ohms = if ohms < 0.0 && ohms > -fs * 0.02 { 0.0 } else { ohms };
+                let overload = ohms.abs() > fs;
+                return Some((ohms, overload));
+            }
         }
-    };
+    }
 
+    // Fallback provisional scaling when calibration files are unavailable.
+    let ohms = match range {
+        0 => count * (1.1 / 221_800.0),
+        _ => count * (fs / 8_388_607.0),
+    };
     if !ohms.is_finite() {
         return Some((f64::INFINITY, true));
     }
-    // Treat values beyond selected range as overload for autorange/OL handling.
     let overload = ohms.abs() > fs;
     Some((ohms, overload))
 }
