@@ -8,6 +8,7 @@ use oos_render::{rgb, Rgb};
 /// Identifies a built-in theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeId {
+    Oos,
     NewMain,
     Stock,
     Noir,
@@ -16,10 +17,11 @@ pub enum ThemeId {
 }
 
 impl ThemeId {
-    pub const ALL: [Self; 5] = [Self::NewMain, Self::Stock, Self::Noir, Self::CandyClub, Self::PinkGlam];
+    pub const ALL: [Self; 6] = [Self::Oos, Self::NewMain, Self::Stock, Self::Noir, Self::CandyClub, Self::PinkGlam];
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Oos => "OOS",
             Self::NewMain => "New Main",
             Self::Stock => "Stock",
             Self::Noir => "Noir",
@@ -30,6 +32,7 @@ impl ThemeId {
 
     pub const fn key(self) -> &'static str {
         match self {
+            Self::Oos => "oos",
             Self::NewMain => "new_main",
             Self::Stock => "stock",
             Self::Noir => "noir",
@@ -40,6 +43,7 @@ impl ThemeId {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "oos" | "oss" => Some(Self::Oos),
             "new_main" | "new main" | "newmain" | "new" => Some(Self::NewMain),
             "stock" => Some(Self::Stock),
             "noir" => Some(Self::Noir),
@@ -51,6 +55,7 @@ impl ThemeId {
 
     pub fn theme(self) -> Theme {
         match self {
+            Self::Oos => Theme::oos(),
             Self::NewMain => Theme::new_main(),
             Self::Stock => Theme::stock(),
             Self::Noir => Theme::noir(),
@@ -62,7 +67,7 @@ impl ThemeId {
 
 impl Default for ThemeId {
     fn default() -> Self {
-        Self::NewMain
+        Self::Oos
     }
 }
 
@@ -91,6 +96,31 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub fn oos() -> Self {
+        // OOS-inspired dark scope style: neutral dark surfaces, subtle borders, white accent.
+        Self {
+            id: ThemeId::Oos,
+            bg: rgb(0x0a, 0x0a, 0x0b),
+            bar: rgb(0x15, 0x15, 0x16),
+            panel: rgb(0x12, 0x12, 0x13),
+            panel_border: rgb(0x2c, 0x2c, 0x2e),
+            btn: rgb(0x1e, 0x1e, 0x20),
+            btn_border: rgb(0x34, 0x34, 0x37),
+            btn_active: rgb(0x24, 0x24, 0x28),
+            btn_active_border: rgb(0xf4, 0xf4, 0xf4),
+            text: rgb(0xf2, 0xf2, 0xf2),
+            label: rgb(0xc8, 0xc8, 0xc8),
+            dim: rgb(0x90, 0x90, 0x92),
+            accent: rgb(0xf4, 0xf4, 0xf4),
+            reading: rgb(0xf2, 0xf2, 0xf2),
+            ok: rgb(0x3f, 0xb9, 0x50),
+            danger: rgb(0xf8, 0x51, 0x49),
+            warn: rgb(0xe3, 0xb3, 0x41),
+            unit: rgb(0xc8, 0xc8, 0xc8),
+            radius: 6,
+        }
+    }
+
     pub fn new_main() -> Self {
         // Dark modern style aligned with "New Main Styles": near-black surfaces, subtle borders,
         // green-teal accent, bright white reading, clean contrast.
@@ -220,6 +250,6 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::new_main()
+        Self::oos()
     }
 }

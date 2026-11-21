@@ -54,6 +54,28 @@ impl Screen {
     }
 }
 
+/// Pages in the OOS-style main menu overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuPage {
+    Root,
+    Settings,
+    Network,
+    Display,
+    System,
+}
+
+impl MenuPage {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Root => "Menu",
+            Self::Settings => "Settings",
+            Self::Network => "Network",
+            Self::Display => "Display",
+            Self::System => "System",
+        }
+    }
+}
+
 /// Everything a control can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -110,6 +132,14 @@ pub enum Action {
     NetOctetStep(i32),
     /// Select octet index (0..3) within selected field.
     NetOctetSel(u8),
+    /// Toggle AUTO/range dropdown on the main screen.
+    RangeDropdown,
+    /// Toggle main menu overlay.
+    MenuToggle,
+    /// Open a menu page (pushes current page to stack).
+    MenuOpen(MenuPage),
+    /// Go back in menu stack / close menu.
+    MenuBack,
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -266,6 +296,12 @@ pub struct App {
     pub net_edit_field: u8,
     /// Selected octet index (0..3) in the edited IPv4 field.
     pub net_edit_octet: u8,
+    /// Main-screen AUTO/range dropdown visible.
+    pub range_dropdown: bool,
+    /// Current OOS-style menu page, if open.
+    pub menu_page: Option<MenuPage>,
+    /// Menu back stack.
+    pub menu_stack: Vec<MenuPage>,
 }
 
 impl Default for App {
@@ -305,6 +341,9 @@ impl App {
             net_status: String::new(),
             net_edit_field: 0,
             net_edit_octet: 3,
+            range_dropdown: false,
+            menu_page: None,
+            menu_stack: Vec::new(),
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -682,10 +721,12 @@ impl App {
             Action::Auto => {
                 self.meter.set_calculation(Calculation::None).map_err(String::from)?;
                 self.meter.set_range(Range::Auto).map_err(String::from)?;
+                self.range_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::Range(i) => {
                 self.meter.set_range(Range::Index(i)).map_err(String::from)?;
+                self.range_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::RangeUp => self.step_range(1)?,
@@ -847,13 +888,61 @@ impl App {
             Action::NetOctetStep(d) => {
                 self.net_edit_step_octet(d);
             }
+            Action::RangeDropdown => {
+                self.range_dropdown = !self.range_dropdown;
+                self.menu_page = None;
+                self.menu_stack.clear();
+                self.screen = Screen::Main;
+            }
+            Action::MenuToggle => {
+                if self.menu_page.is_some() {
+                    self.menu_page = None;
+                    self.menu_stack.clear();
+                } else {
+                    self.menu_page = Some(MenuPage::Root);
+                    self.menu_stack.clear();
+                }
+                self.range_dropdown = false;
+                self.screen = Screen::Main;
+            }
+            Action::MenuOpen(p) => {
+                if let Some(cur) = self.menu_page {
+                    self.menu_stack.push(cur);
+                }
+                self.menu_page = Some(p);
+                self.range_dropdown = false;
+                self.screen = Screen::Main;
+            }
+            Action::MenuBack => {
+                if let Some(prev) = self.menu_stack.pop() {
+                    self.menu_page = Some(prev);
+                } else {
+                    self.menu_page = None;
+                }
+                self.range_dropdown = false;
+            }
             Action::Screen(s) => {
+                self.range_dropdown = false;
+                self.menu_page = None;
+                self.menu_stack.clear();
                 self.screen = s;
                 if s == Screen::Network {
                     self.refresh_net_status();
                 }
             }
-            Action::Back => self.screen = Screen::Main,
+            Action::Back => {
+                if self.range_dropdown {
+                    self.range_dropdown = false;
+                } else if self.menu_page.is_some() {
+                    if let Some(prev) = self.menu_stack.pop() {
+                        self.menu_page = Some(prev);
+                    } else {
+                        self.menu_page = None;
+                    }
+                } else {
+                    self.screen = Screen::Main;
+                }
+            },
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
         }
         Ok(())

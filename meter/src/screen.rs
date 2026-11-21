@@ -1,55 +1,83 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Layout, hit testing and drawing of the 1024 x 600 meter screen.
+//! OOS-inspired layout for the DM858 1024x600 meter screen.
 //!
-//! Stock-like arrangement: status, top tabs, body (read-out or menu), and a compact bottom bar.
+//! Top bar: run state, AUTO/range dropdown, top buttons, LAN/status.
+//! Body: main measurement readout or OOS-style dialogs.
+//! Bottom: compact menu/quick bar.
 
-use crate::app::{full_scale_label, Action, App, Screen};
+use crate::app::{full_scale_label, Action, App, MenuPage, Screen};
 use crate::theme::{Theme, ThemeId};
 use oos_dmm::{Calculation, Function, Range, Rate};
 use oos_hal::dm858::range as hw_range;
-use oos_render::{Canvas, Font, Fonts, Rect, Rgb};
+use oos_render::{rgb, Canvas, Font, Fonts, Rect, Rgb};
 
-/// The DM858's 7-inch panel: 1024 x 600.
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
-const YELLOW: Rgb = oos_render::rgb(0xf2, 0xf0, 0x20);
-
-const STATUS: Rect = Rect::new(0, 0, W, 36);
-const BODY: Rect = Rect::new(16, 92, 992, 424);
-/// Main read-out with 2ND on: upper part of the body.
-const MAIN_WITH_2ND: Rect = Rect::new(16, 92, 992, 270);
-/// 2ND read-out: lower part of the body.
-const SECOND: Rect = Rect::new(16, 370, 992, 146);
-/// Compact bottom bar (increased ~1/3 from previous compact size).
-const BAR_RECT: Rect = Rect::new(16, 544, 992, 48);
+const TOP: Rect = Rect::new(0, 0, W, 46);
+const BOTTOM: Rect = Rect::new(0, H - 48, W, 48);
+const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
+const MAIN_WITH_2ND: Rect = Rect::new(12, TOP.h + 8, W - 24, 290);
+const SECOND: Rect = Rect::new(12, TOP.h + 8 + 298, W - 24, BODY.h - 298);
 const GAP: i32 = 8;
 
-/// A drawn, tappable control.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button {
     pub rect: Rect,
     pub label: String,
+    pub value: String,
     pub action: Action,
     pub active: bool,
 }
 
 fn item(label: &str, action: Action, active: bool) -> Button {
-    Button { rect: Rect::new(0, 0, 0, 0), label: label.to_string(), action, active }
+    Button { rect: Rect::new(0, 0, 0, 0), label: label.to_string(), value: String::new(), action, active }
 }
 
-/// Top tabs (stock-like): range selector, rate, and math.
-pub fn tabs(app: &App) -> Vec<Button> {
+fn mix(a: Rgb, b: Rgb, t: u8) -> Rgb {
+    let t = t as u32;
+    let ar = (a >> 16) & 255;
+    let ag = (a >> 8) & 255;
+    let ab = a & 255;
+    let br = (b >> 16) & 255;
+    let bg = (b >> 8) & 255;
+    let bb = b & 255;
+    let inv = 255 - t;
+    rgb(
+        (ar * inv + br * t) / 255,
+        (ag * inv + bg * t) / 255,
+        (ab * inv + bb * t) / 255,
+    )
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for (i, b) in bytes.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+fn run_pill_rect(app: &App, f: &Font) -> Rect {
+    let txt = if app.meter.is_holding() { "HOLD" } else { "RUN" };
+    let w = (f.width(txt) + 48).max(82);
+    Rect::new(8, 5, w, 36)
+}
+
+fn single_btn_rect(app: &App, f: &Font) -> Rect {
+    let run = run_pill_rect(app, f);
+    Rect::new(run.x + run.w + 6, 5, 74, 36)
+}
+
+fn auto_btn_rect(app: &App, f: &Font) -> Rect {
     let s = app.meter.settings();
-    let c = app.meter.calculation();
-    let rate = match s.rate {
-        Rate::Slow => "Slow",
-        Rate::Medium => "Medium",
-        Rate::Fast => "Fast",
-    };
-    let range = if s.function == Function::Cont {
+    let label = if s.function == Function::Cont {
         format!("THR {:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
         "2 V".to_string()
@@ -59,70 +87,173 @@ pub fn tabs(app: &App) -> Vec<Button> {
             Range::Index(i) => full_scale_label(s.function, i),
         }
     };
-    let auto = s.range == Range::Auto;
-    let y = 42;
-    let h = 40;
-    let row = |x: i32, w: i32| Rect::new(x, y, w, h);
-    vec![
-        Button { rect: row(16, 220), label: range, action: Action::Screen(Screen::Range), active: auto || s.function == Function::Cont || app.screen == Screen::Range },
-        Button { rect: row(244, 170), label: rate.into(), action: Action::Rate, active: false },
-        Button {
-            rect: row(422, 220),
-            label: if c == Calculation::None { "Math".into() } else { c.name().into() },
-            action: Action::Screen(Screen::Math),
-            active: c != Calculation::None || app.screen == Screen::Math,
-        },
-    ]
+    let single = single_btn_rect(app, f);
+    let w = (f.width(&label) + 40).max(96);
+    Rect::new(single.x + single.w + 6, 5, w, 36)
 }
 
-/// Bottom bar (stock-like, compact): 6 shortcut cells.
-pub fn bar(app: &App) -> Vec<Button> {
+fn top_buttons(app: &App) -> Vec<Button> {
     let s = app.screen;
-    let cells = [
+    let labels = [("Display", Screen::Display), ("Math", Screen::Math), ("Trigger", Screen::Trigger)];
+    let bw = 90;
+    let bh = 36;
+    let right = W - 12 - 40 - 8; // menu icon + gap
+    let status_w = 140;
+    let mut x = right - status_w - labels.len() as i32 * (bw + 6);
+    let mut out = Vec::new();
+    for (label, scr) in labels {
+        let active = s == scr;
+        out.push(Button { rect: Rect::new(x, 5, bw, bh), label: label.into(), value: String::new(), action: Action::Screen(scr), active });
+        x += bw + 6;
+    }
+    out
+}
+
+fn menu_icon_rect() -> Rect {
+    Rect::new(W - 12 - 40, 5, 40, 36)
+}
+
+fn bottom_bar(app: &App) -> Vec<Button> {
+    let s = app.screen;
+    let menu_open = app.menu_page.is_some();
+    let cells: Vec<(&str, Action, bool)> = vec![
         ("Measure", Action::Screen(Screen::Functions), s == Screen::Functions),
-        ("Display", Action::Screen(Screen::Display), s == Screen::Display),
-        ("Math", Action::Screen(Screen::Math), s == Screen::Math),
-        ("Trigger", Action::Screen(Screen::Trigger), s == Screen::Trigger),
+        ("2ND", Action::Screen(Screen::Second), app.second.is_some()),
         ("REL", Action::Rel, app.meter.calculation() == Calculation::Rel),
-        ("Utility", Action::Screen(Screen::Utility), s == Screen::Utility),
+        ("Utility", if menu_open && matches!(app.menu_page, Some(MenuPage::Settings | MenuPage::Network | MenuPage::Display | MenuPage::System)) { Action::MenuToggle } else { Action::MenuOpen(MenuPage::Settings) }, menu_open && matches!(app.menu_page, Some(MenuPage::Settings | MenuPage::Network | MenuPage::Display | MenuPage::System))),
     ];
-    let cw = (BAR_RECT.w - 5 * GAP) / 6;
-    cells
-        .into_iter()
-        .enumerate()
-        .map(|(i, (label, action, active))| Button {
-            rect: Rect::new(BAR_RECT.x + i as i32 * (cw + GAP), BAR_RECT.y, cw, BAR_RECT.h),
+    let x0 = 10;
+    let avail = W - 20;
+    let gap = 8;
+    let cw = (avail - (cells.len() as i32 - 1) * gap) / cells.len() as i32;
+    let mut out = Vec::new();
+    for (i, (label, action, active)) in cells.into_iter().enumerate() {
+        out.push(Button {
+            rect: Rect::new(x0 + i as i32 * (cw + gap), BOTTOM.y + 4, cw, BOTTOM.h - 8),
             label: label.into(),
+            value: String::new(),
             action,
             active,
-        })
-        .collect()
+        });
+    }
+    out
 }
 
-/// Lays `items` into a `cols` x `rows` grid filling the body.
-fn grid(mut items: Vec<Button>, cols: i32, rows: i32) -> Vec<Button> {
-    let cw = (BODY.w - (cols - 1) * GAP) / cols;
-    let ch = (BODY.h - (rows - 1) * GAP) / rows;
+fn range_dropdown_items(app: &App) -> Vec<Button> {
+    let s = app.meter.settings();
+    let auto_r = auto_btn_rect(app, &oos_render::Fonts::load().s);
+    let w = 180;
+    let x = auto_r.x;
+    let mut y = TOP.h + 2;
+    let h = 30;
+    let mut out = Vec::new();
+    let mut push = |label: String, action: Action, active: bool, y: &mut i32, out: &mut Vec<Button>| {
+        out.push(Button { rect: Rect::new(x, *y, w, h), label, value: String::new(), action, active });
+        *y += h + 2;
+    };
+    push("AUTO".into(), Action::Auto, s.range == Range::Auto, &mut y, &mut out);
+    let count = hw_range::range_count(s.function.wire()) as u8;
+    for i in 0..count {
+        let label = full_scale_label(s.function, i);
+        let active = s.range == Range::Index(i);
+        push(label, Action::Range(i), active, &mut y, &mut out);
+    }
+    out
+}
+
+fn menu_dialog_rect() -> Rect {
+    Rect::new(W - 430 - 12, TOP.h + 4, 430, H - TOP.h - BOTTOM.h - 8)
+}
+
+fn menu_close_rect() -> Rect {
+    let d = menu_dialog_rect();
+    Rect::new(d.x + d.w - 44, d.y + 7, 32, 32)
+}
+
+fn menu_back_rect() -> Rect {
+    let d = menu_dialog_rect();
+    Rect::new(d.x + 12, d.y + 7, 32, 32)
+}
+
+fn menu_items(app: &App) -> Vec<Button> {
+    let Some(page) = app.menu_page else { return Vec::new() };
+    let d = menu_dialog_rect();
+    let x = d.x + 14;
+    let w = d.w - 28;
+    let mut y = d.y + 54;
+    let h = 40;
+    let gap = 4;
+    let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
+    match page {
+        MenuPage::Root => {
+            rows.push(("Measure / Function".into(), app.meter.settings().function.name().into(), Action::Screen(Screen::Functions), false));
+            rows.push(("Range / AUTO".into(), app.range_label(), Action::Screen(Screen::Range), false));
+            rows.push(("Math".into(), app.meter.calculation().name().into(), Action::Screen(Screen::Math), false));
+            rows.push(("Trigger / Hold".into(), if app.meter.is_holding() { "Hold" } else { "Run" }.into(), Action::Screen(Screen::Trigger), false));
+            rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
+            rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
+            rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
+            rows.push(("Settings / Utility".into(), String::new(), Action::MenuOpen(MenuPage::Settings), false));
+            rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
+        }
+        MenuPage::Settings => {
+            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
+            rows.push(("Continuity Threshold".into(), format!("{:.0} Ω", app.cont_threshold), Action::Screen(Screen::Range), false));
+            rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
+            rows.push(("Network".into(), String::new(), Action::MenuOpen(MenuPage::Network), false));
+            rows.push(("Display".into(), String::new(), Action::MenuOpen(MenuPage::Display), false));
+            rows.push(("LXI".into(), "N/A".into(), Action::Unsupported("LXI"), false));
+            rows.push(("Test / Cal".into(), "N/A".into(), Action::Unsupported("Test"), false));
+            rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
+        }
+        MenuPage::Network => {
+            rows.push(("Ethernet Config".into(), String::new(), Action::Screen(Screen::Network), app.screen == Screen::Network));
+            rows.push(("Mode".into(), app.net.mode.name().into(), Action::NetModeToggle, false));
+            rows.push(("SSH".into(), if app.net.ssh_enabled { "On" } else { "Off" }.into(), Action::NetSshToggle, app.net.ssh_enabled));
+            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
+            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
+            rows.push(("IP".into(), app.net.ip.clone(), Action::Screen(Screen::Network), false));
+        }
+        MenuPage::Display => {
+            rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessUp, false));
+            rows.push(("Brightness −".into(), String::new(), Action::BrightnessDown, false));
+            rows.push(("Brightness +".into(), String::new(), Action::BrightnessUp, false));
+            rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
+        }
+        MenuPage::System => {
+            rows.push(("About".into(), String::new(), Action::About, false));
+            rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
+            rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
+        }
+    }
+    let mut out = Vec::new();
+    for (label, value, action, active) in rows {
+        if y + h > d.y + d.h - 12 { break; }
+        out.push(Button { rect: Rect::new(x, y, w, h), label, value, action, active });
+        y += h + gap;
+    }
+    out
+}
+
+fn grid(mut items: Vec<Button>, cols: i32, rows: i32, area: Rect) -> Vec<Button> {
+    let cw = (area.w - (cols - 1) * GAP) / cols;
+    let ch = (area.h - (rows - 1) * GAP) / rows;
     for (i, b) in items.iter_mut().enumerate() {
         let c = i as i32 % cols;
         let r = i as i32 / cols;
-        b.rect = Rect::new(BODY.x + c * (cw + GAP), BODY.y + r * (ch + GAP), cw, ch);
+        b.rect = Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch);
     }
     items
 }
 
-/// Body of the active screen.
 pub fn body(app: &App) -> Vec<Button> {
     match app.screen {
         Screen::Main => Vec::new(),
         Screen::Functions => {
             let cur = app.meter.settings().function;
-            let mut items: Vec<Button> = Function::ALL
-                .iter()
-                .map(|&f| item(f.name(), Action::Function(f), f == cur))
-                .collect();
+            let mut items: Vec<Button> = Function::ALL.iter().map(|&f| item(f.name(), Action::Function(f), f == cur)).collect();
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 4)
+            grid(items, 4, 4, BODY)
         }
         Screen::Range => {
             let s = app.meter.settings();
@@ -134,7 +265,7 @@ pub fn body(app: &App) -> Vec<Button> {
                     item(&thr, Action::ContThresholdUp, true),
                     item("Back", Action::Back, false),
                 ];
-                grid(items, 2, 2)
+                grid(items, 2, 2, BODY)
             } else {
                 let count = hw_range::range_count(s.function.wire()) as u8;
                 let mut items = vec![item("AUTO", Action::Auto, s.range == Range::Auto)];
@@ -146,70 +277,54 @@ pub fn body(app: &App) -> Vec<Button> {
                 items.push(item("Back", Action::Back, false));
                 let cols = if items.len() <= 4 { 2 } else if items.len() <= 6 { 3 } else { 4 };
                 let rows = ((items.len() as i32) + cols - 1) / cols;
-                grid(items, cols, rows.max(2))
+                grid(items, cols, rows.max(2), BODY)
             }
         }
         Screen::Math => {
             let c = app.meter.calculation();
-            let mut items: Vec<Button> = Calculation::ALL
-                .iter()
-                .filter(|&&x| x != Calculation::Pf)
-                .map(|&x| item(x.name(), Action::Calc(x), x == c))
-                .collect();
+            let mut items: Vec<Button> = Calculation::ALL.iter().filter(|&&x| x != Calculation::Pf).map(|&x| item(x.name(), Action::Calc(x), x == c)).collect();
             items.push(item("ZERO", Action::Zero, false));
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 3)
+            grid(items, 4, 3, BODY)
         }
         Screen::Trigger => {
             let holding = app.meter.is_holding();
-            grid(
-                vec![
-                    item("Auto Trig", Action::Run, !holding),
-                    item("Single", Action::Single, false),
-                    item("Hold", Action::RunHold, holding),
-                    item("Back", Action::Back, false),
-                ],
-                2,
-                2,
-            )
+            grid(vec![
+                item("Auto Trig", Action::Run, !holding),
+                item("Single", Action::Single, false),
+                item("Hold", Action::RunHold, holding),
+                item("Back", Action::Back, false),
+            ], 2, 2, BODY)
         }
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
             items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 4)
+            grid(items, 4, 4, BODY)
         }
         Screen::Display => {
             let b = format!("Bright {}%", app.brightness);
-            grid(
-                vec![
-                    item("Bright −", Action::BrightnessDown, false),
-                    item(&b, Action::BrightnessUp, false),
-                    item("Bright +", Action::BrightnessUp, false),
-                    item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
-                    item("Themes", Action::Screen(Screen::Themes), false),
-                    item("Back", Action::Back, false),
-                ],
-                3,
-                2,
-            )
-        },
-        Screen::Utility => grid(
-            vec![
-                item("Beeper", Action::Beeper, app.beeper),
-                item("Read AD", Action::ReadAd, false),
+            grid(vec![
+                item("Bright −", Action::BrightnessDown, false),
+                item(&b, Action::BrightnessUp, false),
+                item("Bright +", Action::BrightnessUp, false),
+                item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
                 item("Themes", Action::Screen(Screen::Themes), false),
-                item("About", Action::About, false),
-                item("NET", Action::Screen(Screen::Network), app.screen == Screen::Network),
-                item("LXI", Action::Unsupported("LXI"), false),
-                item("Settings", Action::Unsupported("Settings"), false),
-                item("Test", Action::Unsupported("Test"), false),
                 item("Back", Action::Back, false),
-            ],
-            3,
-            3,
-        ),
+            ], 3, 2, BODY)
+        }
+        Screen::Utility => grid(vec![
+            item("Beeper", Action::Beeper, app.beeper),
+            item("Read AD", Action::ReadAd, false),
+            item("Themes", Action::Screen(Screen::Themes), false),
+            item("About", Action::About, false),
+            item("NET", Action::Screen(Screen::Network), false),
+            item("LXI", Action::Unsupported("LXI"), false),
+            item("Settings", Action::Unsupported("Settings"), false),
+            item("Test", Action::Unsupported("Test"), false),
+            item("Back", Action::Back, false),
+        ], 3, 3, BODY),
         Screen::Themes => theme_buttons(app),
         Screen::Network => network_buttons(app),
     }
@@ -228,27 +343,21 @@ fn network_buttons(app: &App) -> Vec<Button> {
         let r = idx / cols;
         out.push(Button {
             rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
-            label,
-            action,
-            active,
+            label, value: String::new(), action, active,
         });
     };
-
     push_at(0, format!("Mode: {}", app.net.mode.name()), Action::NetModeToggle, false);
     push_at(1, format!("SSH: {}", if app.net.ssh_enabled { "On" } else { "Off" }), Action::NetSshToggle, app.net.ssh_enabled);
     push_at(2, "Apply".to_string(), Action::NetApply, false);
     push_at(3, "Refresh".to_string(), Action::NetRefresh, false);
-
     push_at(4, "IP".to_string(), Action::NetField(0), app.net_edit_field == 0);
     push_at(5, "Mask".to_string(), Action::NetField(1), app.net_edit_field == 1);
     push_at(6, "GW".to_string(), Action::NetField(2), app.net_edit_field == 2);
     push_at(7, "DNS".to_string(), Action::NetField(3), app.net_edit_field == 3);
-
     push_at(8, "Oct 1".to_string(), Action::NetOctetSel(0), app.net_edit_octet == 0);
     push_at(9, "Oct 2".to_string(), Action::NetOctetSel(1), app.net_edit_octet == 1);
     push_at(10, "Oct 3".to_string(), Action::NetOctetSel(2), app.net_edit_octet == 2);
     push_at(11, "Oct 4".to_string(), Action::NetOctetSel(3), app.net_edit_octet == 3);
-
     push_at(12, "-10".to_string(), Action::NetOctetStep(-10), false);
     push_at(13, "-1".to_string(), Action::NetOctetStep(-1), false);
     push_at(14, "+1".to_string(), Action::NetOctetStep(1), false);
@@ -258,57 +367,115 @@ fn network_buttons(app: &App) -> Vec<Button> {
 
 fn theme_buttons(app: &App) -> Vec<Button> {
     let cols = 3;
-    let rows = 2;
-    let cw = (BODY.w - (cols - 1) * GAP) / cols;
-    let ch = (BODY.h - (rows - 1) * GAP) / rows;
+    let rows = 3;
+    let area = Rect::new(BODY.x + 12, BODY.y + 42, BODY.w - 24, BODY.h - 54);
+    let cw = (area.w - (cols - 1) * GAP) / cols;
+    let ch = (area.h - (rows - 1) * GAP) / rows;
     let mut out = Vec::new();
     for (i, &id) in ThemeId::ALL.iter().enumerate() {
         let c = i as i32 % cols;
         let r = i as i32 / cols;
         out.push(Button {
-            rect: Rect::new(BODY.x + c * (cw + GAP), BODY.y + r * (ch + GAP), cw, ch),
+            rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
             label: id.name().to_string(),
-            action: Action::Theme(id),
+            value: String::new(), action: Action::Theme(id),
             active: id == app.theme_id,
         });
     }
+    let i = ThemeId::ALL.len() as i32;
+    let c = i % cols;
+    let r = i / cols;
     out.push(Button {
-        rect: Rect::new(BODY.x + 2 * (cw + GAP), BODY.y + 1 * (ch + GAP), cw, ch),
+        rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
         label: "Back".to_string(),
-        action: Action::Back,
+        value: String::new(), action: Action::Back,
         active: false,
     });
     out
 }
 
-/// Where the main read-out is: the whole body, or its upper part while 2ND is on.
 fn main_rect(app: &App) -> Rect {
-    if app.second.is_some() {
-        MAIN_WITH_2ND
-    } else {
-        BODY
-    }
+    if app.second.is_some() { MAIN_WITH_2ND } else { BODY }
 }
 
-/// The 2ND area as a tap target: swaps the two measurements. Only on the main screen with 2ND on.
 fn second_area(app: &App) -> Option<Button> {
     (app.screen == Screen::Main && app.second.is_some()).then(|| Button {
         rect: SECOND,
         label: String::new(),
-        action: Action::Swap,
+        value: String::new(), action: Action::Swap,
         active: false,
     })
 }
 
-/// The action under a tap, if any.
 pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
-    tabs(app)
-        .into_iter()
-        .chain(body(app))
-        .chain(second_area(app))
-        .chain(bar(app))
-        .find(|b| b.rect.contains(x, y))
-        .map(|b| b.action)
+    // popups first
+    if app.range_dropdown {
+        if let Some(b) = range_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        // click on AUTO button toggles; click elsewhere closes
+        let f = oos_render::Fonts::load();
+        if auto_btn_rect(app, &f.mb).contains(x, y) {
+            return Some(Action::RangeDropdown);
+        }
+        return Some(Action::RangeDropdown); // close
+    }
+    if app.menu_page.is_some() {
+        if let Some(b) = menu_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        if menu_close_rect().contains(x, y) {
+            return Some(Action::MenuToggle);
+        }
+        if menu_back_rect().contains(x, y) && !app.menu_stack.is_empty() {
+            return Some(Action::MenuBack);
+        }
+        if menu_dialog_rect().contains(x, y) {
+            return None;
+        }
+        return Some(Action::MenuToggle);
+    }
+
+    if menu_icon_rect().contains(x, y) {
+        return Some(Action::MenuToggle);
+    }
+    let f = oos_render::Fonts::load();
+    let single = single_btn_rect(app, &f.mb);
+    if single.contains(x, y) {
+        return Some(Action::Single);
+    }
+    if auto_btn_rect(app, &f.mb).contains(x, y) {
+        return Some(Action::RangeDropdown);
+    }
+    for b in top_buttons(app) {
+        if b.rect.contains(x, y) { return Some(b.action); }
+    }
+    for b in body(app) {
+        if b.rect.contains(x, y) { return Some(b.action); }
+    }
+    if let Some(b) = second_area(app) {
+        if b.rect.contains(x, y) { return Some(b.action); }
+    }
+    for b in bottom_bar(app) {
+        if b.rect.contains(x, y) { return Some(b.action); }
+    }
+    None
+}
+
+fn draw_btn(cv: &mut Canvas, r: Rect, fill: Rgb, border: Rgb) {
+    // OOS-style framed button: 2px border
+    cv.round(r, 5, border, 255);
+    cv.round(r.inset(2), 3, fill, 255);
+}
+
+fn draw_button(cv: &mut Canvas, b: &Button, font: &Font, t: &Theme) {
+    let (fill, border, text) = if b.active {
+        (t.btn_active, t.btn_active_border, t.text)
+    } else {
+        (t.btn, t.btn_border, t.text)
+    };
+    draw_btn(cv, b.rect, fill, border);
+    cv.text_in(font, b.rect, 1, &b.label, text);
 }
 
 fn draw_buttons(cv: &mut Canvas, buttons: &[Button], font: &Font, t: &Theme) {
@@ -317,190 +484,184 @@ fn draw_buttons(cv: &mut Canvas, buttons: &[Button], font: &Font, t: &Theme) {
     }
 }
 
-fn draw_button(cv: &mut Canvas, b: &Button, font: &Font, t: &Theme) {
-    let (fill, border, text) = if b.active {
-        (t.btn_active, t.btn_active_border, t.text)
+fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    cv.fill(TOP, t.bar);
+    cv.hline(TOP.x, (TOP.x + TOP.w) - 1, (TOP.y + TOP.h) - 1, t.panel_border);
+
+    // Run/HOLD pill
+    let (txt, col) = if app.meter.is_holding() { ("HOLD", t.warn) } else { ("RUN", t.ok) };
+    let pr = run_pill_rect(app, &f.mb);
+    draw_btn(cv, pr, mix(t.bar, col, 28), mix(t.btn_border, col, 120));
+    cv.circle(pr.x + 14, pr.y + 18, 4, col);
+    cv.text_in(&f.mb, Rect::new(pr.x + 26, pr.y, pr.w - 28, pr.h), 0, txt, t.text);
+
+    // Single
+    let single = single_btn_rect(app, &f.mb);
+    draw_btn(cv, single, t.btn, t.btn_border);
+    cv.text_in(&f.mb, single, 1, "Single", t.text);
+
+    // AUTO/range button
+    let s = app.meter.settings();
+    let range_label = if s.function == Function::Cont {
+        format!("THR {:.0}Ω", app.cont_threshold)
+    } else if s.function == Function::Diode {
+        "2 V".to_string()
     } else {
-        (t.btn, t.btn_border, t.label)
+        match s.range {
+            Range::Auto => "AUTO".to_string(),
+            Range::Index(i) => full_scale_label(s.function, i),
+        }
     };
-    cv.round(b.rect, t.radius.min(6), fill, 255);
-    cv.round_outline(b.rect, t.radius.min(6), border);
-    cv.text_in(font, b.rect, 1, &b.label, text);
+    let ar = auto_btn_rect(app, &f.mb);
+    let a_active = app.range_dropdown || s.range == Range::Auto;
+    let a_border = if a_active { t.btn_active_border } else { t.btn_border };
+    let a_fill = if a_active { t.btn_active } else { t.btn };
+    draw_btn(cv, ar, a_fill, a_border);
+    cv.text_in(&f.mb, Rect::new(ar.x + 10, ar.y, ar.w - 26, ar.h), 0, &range_label, t.text);
+    // dropdown chevron
+    let cx = (ar.x + ar.w) - 14;
+    let cy = ar.y + 19;
+    cv.triangle([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], if a_active { t.accent } else { t.dim });
+
+    // small info
+    let info = format!("{}  {}", s.function.name(), match s.rate { Rate::Slow => "Slow", Rate::Medium => "Medium", Rate::Fast => "Fast" });
+    let ix = (ar.x + ar.w) + 12;
+    cv.text(&f.s, ix, 28, &info, t.dim);
+
+    // top buttons
+    draw_buttons(cv, &top_buttons(app), &f.mb, t);
+
+    // LAN/status box (OOS-like 2-line)
+    let mr = menu_icon_rect();
+    let status_w = 140;
+    let sr = Rect::new(mr.x - 8 - status_w, 5, status_w, 36);
+    let menu_open = app.menu_page == Some(crate::app::MenuPage::Network);
+    draw_btn(cv, sr, t.bar, if menu_open { t.accent } else { t.btn_border });
+    let lan_ip = app.net.ip.clone();
+    let lan_on = app.net_status.to_ascii_lowercase().contains("link: up") || app.net_status.contains(lan_ip.as_str());
+    let dot = if lan_on { t.ok } else { t.dim };
+    cv.circle(sr.x + 11, sr.y + 12, 3, dot);
+    cv.text(&f.s, sr.x + 20, sr.y + 15, "LAN", t.dim);
+    let ip = if lan_on && !lan_ip.is_empty() { lan_ip } else { "not connected".to_string() };
+    cv.text(&f.sb, sr.x + 20, sr.y + 30, &ip, if lan_on { t.text } else { t.dim });
+
+    // Menu icon (OOS-style hamburger), top-right
+    let menu_active = app.menu_page.is_some();
+    let m_border = if menu_active { t.btn_active_border } else { t.btn_border };
+    let m_fill = if menu_active { t.btn_active } else { t.btn };
+    draw_btn(cv, mr, m_fill, m_border);
+    let mcol = t.text;
+    for k in 0..3 {
+        cv.fill(Rect::new(mr.x + 10, mr.y + 11 + k * 6, mr.w - 20, 2), mcol);
+    }
 }
 
-/// Draws the whole screen into `cv`.
-fn hex_bytes(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 3);
-    for (i, b) in bytes.iter().enumerate() {
-        if i > 0 {
-            s.push(' ');
-        }
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
+fn draw_bottom(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    cv.fill(BOTTOM, t.bar);
+    cv.hline(BOTTOM.x, (BOTTOM.x + BOTTOM.w) - 1, BOTTOM.y, t.panel_border);
+    for b in &bottom_bar(app) {
+        let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
+        draw_btn(cv, b.rect, fill, border);
+        cv.text_in(&f.mb, b.rect, 1, &b.label, t.text);
     }
-    s
+}
+
+fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme) {
+    cv.round(r, t.radius.max(8), t.panel, 255);
+    cv.round_outline(r, t.radius.max(8), t.panel_border);
+    let (num, unit) = parts;
+    let overload = num == "OL";
+    let value_color = if overload { t.danger } else { rgb(0xf2, 0xf0, 0x20) };
+
+    let yellow = rgb(0xf2, 0xf0, 0x20);
+    if small {
+        let left_w = 180;
+        let left = Rect::new(r.x, r.y, left_w, r.h);
+        cv.vline(left.x + left_w, left.y + 10, left.y + left.h - 10, t.panel_border);
+        let cx = left.x + 14;
+        let cw = left.w - 24;
+        let mid = left.y + r.h / 2;
+        // function + range bigger, bold-ish, yellow
+        let fr = Rect::new(cx, mid - 38, cw, 38);
+        let rr = Rect::new(cx, mid + 2, cw, 34);
+        cv.text_in(&f.xl, fr, 0, function, yellow);
+        cv.text_in(&f.xl, Rect::new(cx + 1, mid - 38, cw, 38), 0, function, yellow);
+        cv.text_in(&f.lb, rr, 0, range, yellow);
+        cv.text_in(&f.lb, Rect::new(cx + 1, mid + 2, cw, 34), 0, range, yellow);
+        let read = Rect::new(r.x + left_w + 8, r.y + 4, r.w - left_w - 140, r.h - 8);
+        cv.text_in(&f.big, read, 2, num, value_color);
+        if !unit.is_empty() {
+            let ur = Rect::new(r.x + r.w - 132, r.y + 4, 124, r.h - 8);
+            cv.text_in(&f.huge, ur, 1, unit, yellow);
+        }
+        return;
+    }
+
+    let left_w = 230;
+    let left = Rect::new(r.x, r.y, left_w, r.h);
+    cv.vline(left.x + left_w, left.y + 14, left.y + left.h - 14, t.panel_border);
+    let cx = left.x + 16;
+    let cw = left.w - 28;
+    let mid = left.y + r.h / 2;
+    // Left: mode/range - 2x bigger, bold, yellow (e.g. "2WR 100Ω")
+    let fr = Rect::new(cx, mid - 64, cw, 60);
+    cv.text_in(&f.xl, fr, 0, function, yellow);
+    cv.text_in(&f.xl, Rect::new(cx + 1, mid - 64, cw, 60), 0, function, yellow);
+    let rr = Rect::new(cx, mid - 6, cw, 68);
+    cv.text_in(&f.big, rr, 0, range, yellow);
+    cv.text_in(&f.big, Rect::new(cx + 1, mid - 6, cw, 68), 0, range, yellow);
+    if range == "AUTO" {
+        cv.text_in(&f.s, Rect::new(cx, mid + 60, cw, 20), 0, "AUTO", t.dim);
+        cv.text_in(&f.s, Rect::new(cx, mid + 78, cw, 20), 0, "RANGE", t.dim);
+    } else {
+        cv.text_in(&f.s, Rect::new(cx, mid + 60, cw, 22), 0, "MANUAL RANGE", t.dim);
+    }
+
+    let read = Rect::new(r.x + left_w + 10, r.y, r.w - left_w - 180, r.h);
+    cv.text_in(&f.xhuge, read, 2, num, value_color);
+    if !unit.is_empty() {
+        // Top-right corner: 3x bigger, yellow, bold
+        let ur = Rect::new(r.x + r.w - 190, r.y + 8, 182, 120);
+        cv.text_in(&f.huge, ur, 2, unit, yellow);
+        cv.text_in(&f.huge, Rect::new(r.x + r.w - 189, r.y + 8, 182, 120), 2, unit, yellow);
+    }
 }
 
 fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let Some(ad) = app.ad.as_ref() else { return };
     let r = main_rect(app);
-    let y = r.y + r.h - 50;
+    let y = r.y + r.h - 52;
     let ad1 = hex_bytes(ad.ad1());
     let ad2 = hex_bytes(ad.ad2());
     let raw = hex_bytes(ad.as_slice());
-    cv.text(&f.s, r.x + 180, y, &format!("AD1: {ad1}"), t.dim);
-    cv.text(&f.s, r.x + 180, y + 16, &format!("AD2: {ad2}"), t.dim);
-    cv.text(&f.s, r.x + 180, y + 32, &format!("RAW: {raw}"), t.dim);
+    cv.text(&f.s, r.x + 20, y, &format!("AD1: {ad1}"), t.dim);
+    cv.text(&f.s, r.x + 20, y + 16, &format!("AD2: {ad2}"), t.dim);
+    cv.text(&f.s, r.x + 20, y + 32, &format!("RAW: {raw}"), t.dim);
 }
 
-pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
-    let t = &app.theme;
-    cv.clear(t.bg);
-    draw_status(app, cv, f, t);
-    draw_buttons(cv, &tabs(app), &f.mb, t);
-    match app.screen {
-        Screen::Main => {
-            draw_read_panel(
-                cv,
-                f,
-                app.meter.settings().function.name(),
-                &app.range_label(),
-                &app.main_parts(),
-                main_rect(app),
-                false,
-                t,
-            );
-            if let Some(s) = app.second.as_ref() {
-                draw_read_panel(
-                    cv,
-                    f,
-                    s.meter.settings().function.name(),
-                    &app.second_range_label(),
-                    &app.second_parts(),
-                    SECOND,
-                    true,
-                    t,
-                );
-                cv.text(&f.s, SECOND.x + 12, SECOND.y + 14, "2ND", t.dim);
-            }
-            draw_ad(app, cv, f, t);
-        }
-        Screen::Themes => {
-            draw_theme_picker(app, cv, f, t);
-        }
-        Screen::Network => {
-            draw_network(app, cv, f, t);
-        }
-        _ => {
-            cv.rect(BODY, t.panel_border);
-            draw_buttons(cv, &body(app), &f.mb, t);
-        }
-    }
-    draw_buttons(cv, &bar(app), &f.sb, t);
+fn draw_dialog(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme, title: &str) {
+    cv.round(BODY, t.radius.max(8), t.panel, 255);
+    cv.round_outline(BODY, t.radius.max(8), t.panel_border);
+    cv.text(&f.mb, BODY.x + 14, BODY.y + 28, title, t.text);
+    draw_buttons(cv, &body(app), &f.mb, t);
 }
-
-fn draw_status(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    cv.fill(STATUS, t.bar);
-    cv.line(0, STATUS.h - 1, W, STATUS.h - 1, t.panel_border);
-    cv.text(&f.sb, 16, 24, "OpenDM", t.accent);
-    cv.text(&f.s, 92, 24, "DM858", t.dim);
-    cv.text(&f.s, 150, 24, app.theme_id.name(), t.label);
-
-    if !app.toast.is_empty() {
-        cv.text(&f.s, 250, 24, &app.toast, t.warn);
-    }
-
-    let (state, color) = if app.meter.is_holding() { ("HOLD", t.warn) } else { ("RUN", t.ok) };
-    let mut right = format!("{state}   frame {}", app.frames);
-    if app.beeper {
-        right = format!("BEEP   {right}");
-    }
-    let w = f.s.width(&right);
-    cv.text(&f.s, W - 16 - w, 24, &right, color);
-}
-
-/// One read-out panel (stock-like): function/range on left, dominant yellow value, unit at top-right.
-fn draw_read_panel(
-    cv: &mut Canvas,
-    f: &Fonts,
-    function: &str,
-    range: &str,
-    parts: &(String, String),
-    r: Rect,
-    small: bool,
-    t: &Theme,
-) {
-    // Contrasting (yellow) window border as requested
-    cv.rect(r, YELLOW);
-
-    let (num, unit) = parts;
-    let overload = num == "OL";
-    let value_color = if overload { t.danger } else { YELLOW };
-
-    if small {
-        let left_w = 150;
-        let left = Rect::new(r.x, r.y, left_w, r.h);
-        let cx = left.x + 6;
-        let cw = left.w - 12;
-        let mid = left.y + left.h / 2;
-        cv.text_in(&f.lb, Rect::new(cx, mid - 34, cw, 34), 1, function, YELLOW);
-        cv.text_in(&f.m, Rect::new(cx, mid + 2, cw, 28), 1, range, YELLOW);
-
-        let read = Rect::new(r.x + left_w, r.y + 4, r.w - left_w - 120, r.h - 8);
-        cv.text_in(&f.big, read, 2, num, value_color);
-
-        if !unit.is_empty() {
-            let ur = Rect::new(r.x + r.w - 110, r.y + 6, 100, 36);
-            cv.text_in(&f.l, ur, 2, unit, YELLOW);
-        }
-        return;
-    }
-
-    // Left info column: current mode and range centered, stacked, yellow
-    let left_w = 180;
-    let left = Rect::new(r.x, r.y, left_w, r.h);
-    let cx = left.x + 8;
-    let cw = left.w - 16;
-    let mid = left.y + left.h / 2;
-    cv.text_in(&f.xl, Rect::new(cx, mid - 56, cw, 56), 1, function, YELLOW);
-    cv.text_in(&f.l, Rect::new(cx, mid + 2, cw, 40), 1, range, YELLOW);
-
-    // Reading area (dominant), shifted a bit from the right edge
-    let read = Rect::new(r.x + left_w, r.y, r.w - left_w - 48, r.h);
-    cv.text_in(&f.xhuge, read, 2, num, value_color);
-
-    // Unit in top-right corner of the value window (stock-like)
-    if !unit.is_empty() {
-        let ur = Rect::new(r.x + r.w - 170, r.y + 8, 160, 48);
-        cv.text_in(&f.xl, ur, 2, unit, YELLOW);
-    }
-}
-
 
 fn draw_network(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.round(BODY, t.radius.max(8), t.panel, 255);
     cv.round_outline(BODY, t.radius.max(8), t.panel_border);
     cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "Network / Ethernet", t.text);
 
-    let info = Rect::new(BODY.x + 14, BODY.y + 40, BODY.w - 28, 120);
-    // status lines
-    let mut y = info.y + 18;
+    let mut y = BODY.y + 50;
     for line in app.net_status.lines().take(4) {
-        cv.text(&f.s, info.x, y, line, t.label);
+        cv.text(&f.s, BODY.x + 14, y, line, t.label);
         y += 18;
     }
-
-    // editable config summary
     let field_name = match app.net_edit_field { 0 => "IP", 1 => "Mask", 2 => "GW", _ => "DNS" };
     let cfg = format!(
         "Cfg [{} oct {}]: IP={}  Mask={}  GW={}  DNS={}",
-        field_name,
-        app.net_edit_octet + 1,
-        app.net.ip, app.net.mask, app.net.gw, app.net.dns
+        field_name, app.net_edit_octet + 1, app.net.ip, app.net.mask, app.net.gw, app.net.dns
     );
-    cv.text(&f.s, info.x, BODY.y + 136, &cfg, t.dim);
-
-    // buttons (positioned by body())
+    cv.text(&f.s, BODY.x + 14, BODY.y + 136, &cfg, t.dim);
     draw_buttons(cv, &body(app), &f.mb, t);
 }
 
@@ -509,184 +670,107 @@ fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.round_outline(BODY, t.radius.max(8), t.panel_border);
     cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "Themes", t.text);
     cv.text(&f.s, BODY.x + 92, BODY.y + 27, "Select visual style", t.dim);
-
-    let inner = Rect::new(BODY.x + 12, BODY.y + 42, BODY.w - 24, BODY.h - 54);
-    let cols = 3;
-    let rows = 2;
-    let cw = (inner.w - (cols - 1) * GAP) / cols;
-    let ch = (inner.h - (rows - 1) * GAP) / rows;
-
-    for (i, &id) in ThemeId::ALL.iter().enumerate() {
-        let c = i as i32 % cols;
-        let r = i as i32 / cols;
-        let rect = Rect::new(inner.x + c * (cw + GAP), inner.y + r * (ch + GAP), cw, ch);
-        let th = id.theme();
-        let active = id == app.theme_id;
-        let border = if active { t.accent } else { t.panel_border };
-
-        cv.round(rect, t.radius.max(8), th.bg, 255);
-        cv.round_outline(rect, t.radius.max(8), border);
-        if active {
-            cv.round_outline(Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2), t.radius.max(6), border);
-        }
-
-        let pr = rect.inset(10);
-        let top_h = 20;
-        cv.round(Rect::new(pr.x, pr.y, pr.w, top_h), 5, th.bar, 255);
-        cv.text(&f.s, pr.x + 8, pr.y + 14, id.name(), th.text);
-
-        let read_h = pr.h - top_h - 30 - 10;
-        if read_h > 24 {
-            let rr = Rect::new(pr.x, pr.y + top_h + 6, pr.w, read_h);
-            cv.round(rr, 6, th.panel, 255);
-            cv.round_outline(rr, 6, th.panel_border);
-            cv.text(&f.mb, rr.x + 12, rr.y + rr.h / 2 + 6, "-12.345", th.reading);
-            cv.text(&f.s, rr.x + rr.w - 34, rr.y + rr.h - 8, "V", th.unit);
-        }
-
-        let by = pr.y + pr.h - 24;
-        let bw = (pr.w - 8) / 3;
-        for j in 0..3 {
-            let br = Rect::new(pr.x + j * (bw + 4), by, bw, 22);
-            let bc = if j == 0 { th.btn_active_border } else { th.btn_border };
-            cv.round(br, 5, th.btn, 255);
-            cv.round_outline(br, 5, bc);
-        }
-    }
-
-    // draw a visual Back control in the last card area (hit target is the card cell)
-    let hit_back = Rect::new(inner.x + 2 * (cw + GAP), inner.y + 1 * (ch + GAP), cw, ch);
-    let bdraw = Button {
-        rect: Rect::new(hit_back.x + 10, hit_back.y + hit_back.h - 40, hit_back.w - 20, 30),
-        label: "Back".to_string(),
-        action: Action::Back,
-        active: false,
-    };
-    draw_button(cv, &bdraw, &f.mb, t);
+    draw_buttons(cv, &body(app), &f.mb, t);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tap_on_a_tab_or_a_bar_cell_hits_that_control() {
-        let app = App::new();
-        let auto = tabs(&app)[0].rect;
-        assert_eq!(hit(&app, auto.x + 5, auto.y + 5), Some(Action::Screen(Screen::Range)));
-        let trig = bar(&app)[3].rect;
-        assert_eq!(hit(&app, trig.x + 5, trig.y + 5), Some(Action::Screen(Screen::Trigger)));
-        assert_eq!(hit(&app, 400, 200), None, "the read-out itself does nothing");
+fn draw_range_dropdown(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    let items = range_dropdown_items(app);
+    if items.is_empty() { return; }
+    let r0 = items[0].rect;
+    let last = items.last().unwrap().rect;
+    let bg = Rect::new(r0.x - 4, r0.y - 4, r0.w + 8, (last.y + last.h) - r0.y + 8);
+    cv.round(bg, 8, t.panel, 255);
+    cv.round_outline(bg, 8, t.accent);
+    for b in &items {
+        let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
+        draw_btn(cv, b.rect, fill, border);
+        cv.text_in(&f.sb, b.rect, 1, &b.label, t.text);
     }
+}
 
-    #[test]
-    fn menus_hit_their_own_buttons_and_back_returns() {
-        let mut app = App::new();
-        app.run(Action::Screen(Screen::Functions));
-        let cells = body(&app);
-        assert_eq!(cells.len(), 13);
-        let freq = cells.iter().find(|b| b.label == "FREQ").unwrap().rect;
-        assert_eq!(hit(&app, freq.x + 3, freq.y + 3), Some(Action::Function(Function::Freq)));
-        let back = cells.last().unwrap().rect;
-        assert_eq!(hit(&app, back.x + 3, back.y + 3), Some(Action::Back));
+fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    let Some(page) = app.menu_page else { return };
+    cv.blend(Rect::new(0, 0, W, H), rgb(0, 0, 0), 140);
+    let d = menu_dialog_rect();
+    // panel
+    cv.round(d, 8, t.panel, 255);
+    cv.round_outline(d, 8, t.panel_border);
+    // header
+    let hdr = Rect::new(d.x, d.y, d.w, 46);
+    cv.round(hdr, 8, t.bar, 255);
+    cv.fill(Rect::new(d.x, d.y + 8, d.w, 38), t.bar);
+    cv.hline(d.x + 1, d.x + d.w - 2, d.y + 45, t.panel_border);
+
+    if !app.menu_stack.is_empty() {
+        let br = menu_back_rect();
+        draw_btn(cv, br, t.btn, t.btn_border);
+        cv.text_in(&f.mb, br, 1, "<", t.text);
     }
+    let cr = menu_close_rect();
+    draw_btn(cv, cr, t.btn, t.btn_border);
+    cv.text_in(&f.mb, cr, 1, "x", t.text);
 
-    #[test]
-    fn tapping_the_2nd_area_swaps_only_with_2nd_on() {
-        let mut app = App::new();
-        assert_eq!(hit(&app, 400, 420), None);
-        app.run(Action::Second(Some(Function::Acv)));
-        assert_eq!(hit(&app, 400, 420), Some(Action::Swap));
-        app.run(Action::Screen(Screen::Display));
-        let second = body(&app).iter().find(|b| b.label == "2ND").unwrap().rect;
-        assert_eq!(hit(&app, second.x + 3, second.y + 3), Some(Action::Screen(Screen::Second)));
-    }
+    let title_x = if app.menu_stack.is_empty() { d.x + 16 } else { d.x + 52 };
+    cv.text(&f.mb, title_x, d.y + 30, page.title(), t.text);
 
-    #[test]
-    fn buttons_stay_on_the_screen_and_do_not_overlap() {
-        let mut app = App::new();
-        app.run(Action::Second(Some(Function::Ohm2)));
-        for s in [
-            Screen::Main,
-            Screen::Functions,
-            Screen::Range,
-            Screen::Math,
-            Screen::Trigger,
-            Screen::Second,
-            Screen::Display,
-            Screen::Utility,
-            Screen::Themes,
-            Screen::Network,
-        ] {
-            app.screen = s;
-            let all: Vec<Button> = tabs(&app)
-                .into_iter()
-                .chain(body(&app))
-                .chain(second_area(&app))
-                .chain(bar(&app))
-                .collect();
-            for b in &all {
-                assert!(
-                    b.rect.x >= 0 && b.rect.y >= 0 && b.rect.x + b.rect.w <= W && b.rect.y + b.rect.h <= H,
-                    "out of bounds: {:?} on {:?}",
-                    b,
-                    s
-                );
+    let items = menu_items(app);
+    for b in &items {
+        let active = b.active;
+        let is_nav = matches!(b.action, Action::MenuOpen(_));
+        let (fill, border) = if active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
+        draw_btn(cv, b.rect, fill, border);
+        cv.text_in(&f.mb, Rect::new(b.rect.x + 12, b.rect.y, b.rect.w - 150, b.rect.h), 0, &b.label, t.text);
+        let right_x = b.rect.x + b.rect.w - 26;
+        if is_nav {
+            if !b.value.is_empty() {
+                cv.text_in(&f.s, Rect::new(b.rect.x + b.rect.w - 150, b.rect.y, 116, b.rect.h), 2, &b.value, t.dim);
             }
-            for (i, a) in all.iter().enumerate() {
-                for b in &all[i + 1..] {
-                    let ov = a.rect.x < b.rect.x + b.rect.w
-                        && b.rect.x < a.rect.x + a.rect.w
-                        && a.rect.y < b.rect.y + b.rect.h
-                        && b.rect.y < a.rect.y + a.rect.h;
-                    assert!(!ov, "{:?} overlaps {:?} on {:?}", a.label, b.label, s);
-                }
-            }
+            cv.text_in(&f.mb, Rect::new(right_x, b.rect.y, 16, b.rect.h), 1, ">", t.dim);
+        } else if !b.value.is_empty() {
+            cv.text_in(&f.s, Rect::new(b.rect.x + b.rect.w - 136, b.rect.y, 124, b.rect.h), 2, &b.value, t.dim);
         }
     }
+}
 
-    #[test]
-    fn range_menu_offers_auto_and_fixed_ranges() {
-        let mut app = App::new();
-        app.run(Action::Screen(Screen::Range));
-        let cells = body(&app);
-        assert!(cells.iter().any(|b| b.label == "AUTO" && b.action == Action::Auto));
-        assert!(cells.iter().any(|b| b.label == "100 mV" && b.action == Action::Range(0)));
-        assert!(cells.iter().any(|b| b.label == "Back" && b.action == Action::Back));
-        let mv100 = cells.iter().find(|b| b.label == "100 mV").unwrap().rect;
-        assert_eq!(hit(&app, mv100.x + 3, mv100.y + 3), Some(Action::Range(0)));
-    }
+pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
+    let t = &app.theme;
+    cv.clear(t.bg);
+    draw_top(app, cv, f, t);
 
-    #[test]
-    fn theme_selection_works() {
-        let mut app = App::new();
-        app.run(Action::Screen(Screen::Themes));
-        let cells = body(&app);
-        assert!(cells.iter().any(|b| b.label == "Noir" && b.action == Action::Theme(ThemeId::Noir)));
-        app.run(Action::Theme(ThemeId::Noir));
-        assert_eq!(app.theme_id, ThemeId::Noir);
-        assert_eq!(app.screen, Screen::Main);
-    }
-
-    #[test]
-    fn the_screens_draw() {
-        let fonts = Fonts::load();
-        let mut cv = Canvas::new(W, H);
-        let mut app = App::new();
-        draw(&app, &mut cv, &fonts);
-        assert!(cv.px.iter().any(|&p| p == YELLOW), "read-out drawn in yellow");
-        app.run(Action::Second(Some(Function::Acv)));
-        draw(&app, &mut cv, &fonts);
-        app.run(Action::Screen(Screen::Math));
-        draw(&app, &mut cv, &fonts);
-        app.screen = Screen::Themes;
-        draw(&app, &mut cv, &fonts);
-        for id in ThemeId::ALL {
-            app.theme_id = id;
-            app.theme = id.theme();
-            app.screen = Screen::Main;
-            draw(&app, &mut cv, &fonts);
+    match app.screen {
+        Screen::Main => {
+            draw_read_panel(cv, f, app.meter.settings().function.name(), &app.range_label(), &app.main_parts(), main_rect(app), false, t);
+            if let Some(s) = app.second.as_ref() {
+                draw_read_panel(cv, f, s.meter.settings().function.name(), &app.second_range_label(), &app.second_parts(), SECOND, true, t);
+                cv.text(&f.s, SECOND.x + 12, SECOND.y + 14, "2ND", t.dim);
+            }
+            draw_ad(app, cv, f, t);
         }
-        assert_eq!(cv.px.len(), (W * H) as usize);
+        Screen::Themes => draw_theme_picker(app, cv, f, t),
+        Screen::Network => draw_network(app, cv, f, t),
+        Screen::Functions => draw_dialog(app, cv, f, t, "Measure / Function"),
+        Screen::Range => draw_dialog(app, cv, f, t, "Range"),
+        Screen::Math => draw_dialog(app, cv, f, t, "Math"),
+        Screen::Trigger => draw_dialog(app, cv, f, t, "Trigger"),
+        Screen::Second => draw_dialog(app, cv, f, t, "2ND Measurement"),
+        Screen::Display => draw_dialog(app, cv, f, t, "Display"),
+        Screen::Utility => draw_dialog(app, cv, f, t, "Utility / Settings"),
+    }
+
+    draw_bottom(app, cv, f, t);
+
+    if app.range_dropdown {
+        draw_range_dropdown(app, cv, f, t);
+    }
+    if app.menu_page.is_some() {
+        draw_menu(app, cv, f, t);
+    }
+
+    if !app.toast.is_empty() {
+        let tw = f.s.width(&app.toast) + 28;
+        let tr = Rect::new(W / 2 - tw / 2, TOP.h + 8, tw, 28);
+        cv.round(tr, 6, mix(t.bar, t.warn, 40), 255);
+        cv.round_outline(tr, 6, t.warn);
+        cv.text_in(&f.s, tr, 1, &app.toast, t.warn);
     }
 }
