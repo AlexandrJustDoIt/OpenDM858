@@ -251,8 +251,8 @@ pub struct App {
     pub brightness: u8,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
     cont_beep_output: bool,
-    /// Whether a single beep was already emitted for the current DIODE good-forward-drop event.
-    diode_good_beeped: bool,
+    /// Last DIODE beep range: 0=none, 1=0.030..0.75V, 2=0.75..2.0V.
+    diode_beep_range: u8,
     #[cfg(target_os = "linux")]
     ord_gpio: Option<std::fs::File>,
     /// Cached ord_gpio_ctl beeper state flag (STATE_SET). Driver starts disabled; tracked for stock-like SWITCH-only transitions.
@@ -296,7 +296,7 @@ impl App {
             cont_threshold: 10.0,
             brightness: 100,
             cont_beep_output: false,
-            diode_good_beeped: false,
+            diode_beep_range: 0,
             #[cfg(target_os = "linux")]
             ord_gpio: None,
             #[cfg(target_os = "linux")]
@@ -522,18 +522,6 @@ impl App {
         ohms.is_finite() && ohms <= self.cont_threshold
     }
 
-    fn diode_good_forward(&self) -> bool {
-        if self.meter.settings().function != Function::Diode {
-            return false;
-        }
-        let Some(r) = self.last.as_ref() else { return false };
-        if r.overload || !r.value.is_finite() {
-            return false;
-        }
-        let v = r.raw;
-        v.is_finite() && v >= 0.1 && v < 2.0
-    }
-
     fn diode_low_continuity(&self) -> bool {
         if self.meter.settings().function != Function::Diode {
             return false;
@@ -543,7 +531,33 @@ impl App {
             return false;
         }
         let v = r.raw;
-        v.is_finite() && v >= 0.0 && v < 0.1
+        if !v.is_finite() {
+            return false;
+        }
+        if self.cont_beep_output {
+            v >= 0.0 && v < 0.040
+        } else {
+            v >= 0.0 && v < 0.030
+        }
+    }
+
+    fn diode_good_forward(&self) -> bool {
+        if self.meter.settings().function != Function::Diode {
+            return false;
+        }
+        let Some(r) = self.last.as_ref() else { return false };
+        if r.overload || !r.value.is_finite() {
+            return false;
+        }
+        let v = r.raw;
+        if !v.is_finite() {
+            return false;
+        }
+        if self.diode_beep_range == 1 {
+            v >= 0.025 && v < 2.05
+        } else {
+            v >= 0.030 && v < 2.0
+        }
     }
 
     fn update_continuity_beep(&mut self) {
@@ -552,7 +566,7 @@ impl App {
             let low = self.diode_low_continuity();
             let good = !low && self.diode_good_forward();
 
-            // <0.1V: continuous beep like CONT.
+            // <0.030V: continuous beep like CONT.
             if low != self.cont_beep_output {
                 self.cont_beep_output = low;
                 #[cfg(target_os = "linux")]
@@ -569,11 +583,11 @@ impl App {
                 }
             }
 
-            // 0.1V..2.0V: single short beep on entry.
+            // 0.030V..2.0V: single short beep on entry.
             if !good {
-                self.diode_good_beeped = false;
-            } else if !self.diode_good_beeped && !low {
-                self.diode_good_beeped = true;
+                self.diode_beep_range = 0;
+            } else if self.diode_beep_range == 0 && !low {
+                self.diode_beep_range = 1;
                 #[cfg(target_os = "linux")]
                 {
                     const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
@@ -591,7 +605,7 @@ impl App {
         }
 
         // Leaving DIODE: allow a fresh single beep next time.
-        self.diode_good_beeped = false;
+        self.diode_beep_range = 0;
 
         let active = self.continuity_active();
         if active == self.cont_beep_output {
@@ -968,7 +982,15 @@ pub fn read_parts(r: Option<&Reading>) -> (String, String) {
         return (format!("{:.3}", r.value), r.calculation.unwrap_or("").into());
     }
     if r.function == Function::Diode {
-        return (format!("{:.6}", r.value), "V".into());
+        let s = format!("{:.6}", r.value.abs());
+        let (intp, frac) = s.split_once('.').unwrap_or((&s, ""));
+        let frac_grouped = if frac.len() == 6 {
+            format!("{}.{}", &frac[0..3], &frac[3..6])
+        } else {
+            frac.to_string()
+        };
+        let sign = if r.value.is_sign_negative() { "-" } else { "" };
+        return (format!("{sign}{intp}.{frac_grouped}"), "V".into());
     }
     let (scaled, prefix) = si_prefix(r.value);
     (format!("{scaled:07.3}"), format!("{prefix}{}", r.unit.symbol()))
