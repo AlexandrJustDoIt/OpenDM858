@@ -508,15 +508,23 @@ impl App {
     }
 
     fn continuity_active(&self) -> bool {
-        if self.meter.settings().function != Function::Cont {
-            return false;
-        }
+        let func = self.meter.settings().function;
         let Some(r) = self.last.as_ref() else { return false };
         if r.overload || !r.value.is_finite() {
             return false;
         }
-        let ohms = r.raw;
-        ohms.is_finite() && ohms <= self.cont_threshold
+        match func {
+            Function::Cont => {
+                let ohms = r.raw;
+                ohms.is_finite() && ohms <= self.cont_threshold
+            }
+            Function::Diode => {
+                // Beep on low forward voltage (short/conducting), common DMM behavior.
+                let v = r.raw;
+                v.is_finite() && v >= 0.0 && v < 0.05
+            }
+            _ => false,
+        }
     }
 
     fn update_continuity_beep(&mut self) {
@@ -927,6 +935,13 @@ fn si_prefix(v: f64) -> (f64, &'static str) {
 /// Full scale of a fixed range as the stock labels write it: `100 mV`, `1000 V`, `10 kΩ`, `100 MΩ`.
 pub fn full_scale_label(f: Function, index: u8) -> String {
     let fs = range::full_scale(f.wire(), index as i8);
+    if fs <= 0.0 {
+        return match f {
+            Function::Diode => "2 V".into(),
+            Function::Cont => "1 kΩ".into(),
+            _ => "AUTO".into(),
+        };
+    }
     let unit = f.unit();
     let (factor, prefix) = if fs < 1.0 {
         if fs < 1e-3 {

@@ -187,8 +187,8 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         return Some((f64::INFINITY, true));
     }
     let count = match config.function {
-        // CONT (cali_7_0.cal) appears to use raw AD1 count directly; 2WR/4WR need stock offset correction.
-        WireFunction::Cont => raw,
+        // CONT/DIODE cali appear to use raw AD1 count directly; 2WR/4WR need stock offset correction.
+        WireFunction::Cont | WireFunction::Diode => raw,
         _ => ad1_to_stock_count(raw),
     };
 
@@ -196,6 +196,10 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         WireFunction::Ohm2 | WireFunction::Ohm4 | WireFunction::Cont => {
             dbg.push_str(&format!("raw={raw} count={count} "));
             decode_resistance(config, count as f64, dbg)
+        }
+        WireFunction::Diode => {
+            dbg.push_str(&format!("raw={raw} count={count} "));
+            decode_diode(config, count as f64, dbg)
         }
         _ => {
             dbg.push_str(&format!("raw={raw} count={count} decode=unsupported"));
@@ -259,6 +263,36 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
     let overload = ohms.abs() > fs;
     dbg.push_str(&format!(" fallback ohms={ohms:.6} ov={overload}"));
     Some((ohms, overload))
+}
+
+/// Diode decode using stock calibration points (cali_8_0.cal, ref in volts, 0..2V).
+fn decode_diode(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
+    let func = config.function as u8;
+    let range = 0u8;
+    let fs = 2.0f64;
+    if let Some((pts, path)) = load_cal_points(func, range) {
+        if let Some(v) = interp_cal(count, &pts) {
+            if !v.is_finite() {
+                dbg.push_str(&format!("cal={path} v=inf"));
+                return Some((f64::INFINITY, true));
+            }
+            let v = if v < 0.0 && v > -fs * 0.02 { 0.0 } else { v };
+            let overload = v.abs() > fs;
+            dbg.push_str(&format!("cal={path} v={v:.6} fs={fs:.6} ov={overload}"));
+            return Some((v, overload));
+        }
+        dbg.push_str(&format!("cal={path} interp=fail"));
+    } else {
+        dbg.push_str(&format!("cal=none func={func} range={range} fs={fs:.6}"));
+    }
+    // Fallback: provisional linear scale (uncalibrated).
+    let v = count * (fs / 8_388_607.0);
+    if !v.is_finite() {
+        return Some((f64::INFINITY, true));
+    }
+    let overload = v.abs() > fs;
+    dbg.push_str(&format!(" fallback v={v:.6} ov={overload}"));
+    Some((v, overload))
 }
 
 /// Sysfs GPIO bitbanger for 74HC595 on PE8(RCLK)/PE9(SER)/PE10(SRCLK).

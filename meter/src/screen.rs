@@ -51,6 +51,8 @@ pub fn tabs(app: &App) -> Vec<Button> {
     };
     let range = if s.function == Function::Cont {
         format!("THR {:.0}Ω", app.cont_threshold)
+    } else if s.function == Function::Diode {
+        "2 V".to_string()
     } else {
         match s.range {
             Range::Auto => "AUTO".to_string(),
