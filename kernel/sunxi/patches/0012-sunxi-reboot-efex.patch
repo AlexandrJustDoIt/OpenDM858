@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenDM <opendm@local>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH] power: reset: add sunxi FEL/efex reboot handler for R40
+
+The DM858 (Allwinner R40/sun8iw11p1) needs a way to reboot into FEL
+(efex) mode from Linux. The stock/u-boot flow writes 0x5AA5A55A to
+RTC_DATA + 0x108 (0x01c20508 on R40) and resets the CPU.
+
+Add a small restart handler that recognizes "efex" and "fel" restart
+commands and sets the FEL flag before the normal watchdog reset.
+
+Signed-off-by: OpenDM <opendm@local>
+---
+ drivers/power/reset/Kconfig            | 10 ++++
+ drivers/power/reset/Makefile           |  1 +
+ drivers/power/reset/sunxi-fel-reboot.c | 60 ++++++++++++++++++++++++++
+ 3 files changed, 71 insertions(+)
+ create mode 100644 drivers/power/reset/sunxi-fel-reboot.c
+
+diff --git a/drivers/power/reset/Kconfig b/drivers/power/reset/Kconfig
+index 111111111111..222222222222 100644
+--- a/drivers/power/reset/Kconfig
++++ b/drivers/power/reset/Kconfig
+@@ -307,4 +307,13 @@ config POWER_MLXBF
+ 	help
+ 	  This driver supports reset or low power mode handling for Mellanox BlueField.
+ 
++config POWER_RESET_SUNXI_FEL
++	bool "Allwinner sunxi FEL/efex reboot command"
++	depends on ARCH_SUNXI || COMPILE_TEST
++	help
++	  Handle "efex" and "fel" reboot commands by writing the Allwinner
++	  FEL magic to the RTC backup register before resetting. This allows
++	  rebooting into FEL mode from Linux, which is useful for development
++	  on boards such as the Rigol DM858 (R40/sun8iw11p1).
++
+ endif
+diff --git a/drivers/power/reset/Makefile b/drivers/power/reset/Makefile
+index 111111111111..222222222222 100644
+--- a/drivers/power/reset/Makefile
++++ b/drivers/power/reset/Makefile
+@@ -33,3 +33,4 @@ obj-$(CONFIG_SYSCON_REBOOT_MODE) += syscon-reboot-mode.o
+ obj-$(CONFIG_POWER_RESET_SC27XX) += sc27xx-poweroff.o
+ obj-$(CONFIG_NVMEM_REBOOT_MODE) += nvmem-reboot-mode.o
+ obj-$(CONFIG_POWER_MLXBF) += pwr-mlxbf.o
++obj-$(CONFIG_POWER_RESET_SUNXI_FEL) += sunxi-fel-reboot.o
+diff --git a/drivers/power/reset/sunxi-fel-reboot.c b/drivers/power/reset/sunxi-fel-reboot.c
+new file mode 100644
+index 000000000000..333333333333
+--- /dev/null
++++ b/drivers/power/reset/sunxi-fel-reboot.c
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Allwinner sunxi FEL/efex reboot command handler.
++ *
++ * Writing 0x5AA5A55A to RTC data register + 0x108 before reset makes the
++ * BROM enter FEL mode on R40/sun8iw11p1 (and other sunxi SoCs using the
++ * same layout).
++ */
++
++#include <linux/io.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/reboot.h>
++
++#define SUNXI_RTC_BASE		0x01c20400UL
++#define SUNXI_RUN_EFEX_ADDR	(SUNXI_RTC_BASE + 0x108)
++#define SUNXI_RUN_EFEX_FLAG	0x5AA5A55AUL
++
++static int sunxi_fel_restart(struct notifier_block *nb, unsigned long action,
++			     void *data)
++{
++	const char *cmd = data;
++	void __iomem *addr;
++
++	if (!cmd || (strcmp(cmd, "efex") && strcmp(cmd, "fel")))
++		return NOTIFY_DONE;
++
++	addr = ioremap(SUNXI_RUN_EFEX_ADDR, sizeof(u32));
++	if (!addr)
++		return NOTIFY_DONE;
++
++	writel(SUNXI_RUN_EFEX_FLAG, addr);
++	/* Ensure the magic reaches the RTC backup register before reset. */
++	wmb();
++	readl(addr);
++	iounmap(addr);
++
++	pr_info("sunxi-fel-reboot: rebooting into FEL/efex\n");
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block sunxi_fel_restart_nb = {
++	.notifier_call = sunxi_fel_restart,
++	.priority = 128,
++};
++
++static int __init sunxi_fel_reboot_init(void)
++{
++	return register_restart_handler(&sunxi_fel_restart_nb);
++}
++device_initcall(sunxi_fel_reboot_init);
++
++MODULE_DESCRIPTION("Allwinner sunxi FEL/efex reboot command handler");
++MODULE_LICENSE("GPL");

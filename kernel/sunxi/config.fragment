@@ -50,5 +50,9 @@ CONFIG_FB_DEVICE=y
 # Built as a module and loaded from the initramfs.
 CONFIG_DISP2_SUNXI=m
 
+# Allow rebooting into FEL/efex from Linux (RTC magic + reset).
+CONFIG_POWER_RESET=y
+CONFIG_POWER_RESET_SUNXI_FEL=y
+
 # The R40 boot via FEL crashes in the decompressor (jump to 0x01c00000) with the HYP stub enabled.
 # CONFIG_ARM_VIRT_EXT is not set

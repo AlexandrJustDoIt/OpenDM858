@@ -16,6 +16,7 @@ meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm"
 moddir="$here/out/base/modules"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
+reboot_efex="$here/reboot-efex"
 out="$here/initramfs.cpio.gz"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
@@ -26,11 +27,14 @@ command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || {
 if [ ! -x "$kdgraphics" ] || [ "$here/kdgraphics.c" -nt "$kdgraphics" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$kdgraphics" "$here/kdgraphics.c"
 fi
+if [ ! -x "$reboot_efex" ] || [ "$here/reboot-efex.c" -nt "$reboot_efex" ]; then
+	arm-linux-gnueabihf-gcc -static -O2 -o "$reboot_efex" "$here/reboot-efex.c"
+fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$out" <<'PY'
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$out" <<'PY'
 import gzip, os, stat, sys
 
-meter, moddir, busybox, kdgraphics, out = sys.argv[1:6]
+meter, moddir, busybox, kdgraphics, reboot_efex, out = sys.argv[1:7]
 
 S_IFDIR = 0o040000
 S_IFLNK = 0o120000
@@ -117,7 +121,7 @@ applets = unique_applets
 for a in applets:
     add_link("bin/" + a, "busybox")
 # common sbin names
-for a in ["init", "getty", "reboot", "poweroff", "halt", "switch_root",
+for a in ["init", "getty", "poweroff", "halt", "switch_root",
           "mdev", "syslogd", "klogd", "udhcpc", "ifconfig", "route",
           "modprobe", "insmod", "rmmod", "lsmod", "depmod"]:
     add_link("sbin/" + a, "../bin/busybox")
@@ -342,6 +346,16 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
+add_file("sbin/reboot-efex", reboot_efex, 0o755)
+add_file_data("sbin/reboot", """#!/bin/sh
+case "$1" in
+  efex|fel)
+    shift
+    exec /sbin/reboot-efex "${1:-efex}"
+    ;;
+esac
+exec /bin/busybox reboot "$@"
+""", 0o755)
 add_file("opendm", meter, 0o755)
 
 # dropbear SSH server/client keygen (optional, for Ethernet shell access)

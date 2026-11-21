@@ -37,12 +37,15 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	  drivers/pwm/Makefile \
 	  drivers/phy/allwinner/phy-sun6i-mipi-dphy.c \
 	  drivers/net/ethernet/allwinner/sun4i-emac.c \
-	  drivers/net/mdio/mdio-sun4i.c"
+	  drivers/net/mdio/mdio-sun4i.c \
+	  drivers/power/reset/Kconfig \
+	  drivers/power/reset/Makefile"
 	for f in $RESET; do
 		tar -xJf /k/src/linux-6.12.115.tar.xz -C "$K" "linux-6.12.115/$f" --strip-components=1
 	done
 	rm -f "$K/drivers/gpu/drm/panel/panel-rigol-jd9365.c" "$K/drivers/pwm/pwm-sun8i-r40.c" \
-	      "$K/drivers/misc/rigol-dm858-regdump.c"
+	      "$K/drivers/misc/rigol-dm858-regdump.c" \
+	      "$K/drivers/power/reset/sunxi-fel-reboot.c"
 
 	for p in /k/patches/*.patch; do
 		(cd "$K" && patch -p1 -N < "$p") >/dev/null
@@ -70,7 +73,11 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	grep -q "CONFIG_FB=y" "$O/.config" || echo "CONFIG_FB=y" >> "$O/.config"
 	grep -q "CONFIG_FB_DEVICE=y" "$O/.config" || echo "CONFIG_FB_DEVICE=y" >> "$O/.config"
 	grep -q "CONFIG_DISP2_SUNXI=m" "$O/.config" || echo "CONFIG_DISP2_SUNXI=m" >> "$O/.config"
+	grep -q "CONFIG_POWER_RESET=y" "$O/.config" || echo "CONFIG_POWER_RESET=y" >> "$O/.config"
+	grep -q "CONFIG_POWER_RESET_SUNXI_FEL=y" "$O/.config" || echo "CONFIG_POWER_RESET_SUNXI_FEL=y" >> "$O/.config"
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS olddefconfig >/dev/null 2>&1
+	grep -q "CONFIG_POWER_RESET=y" "$O/.config" || echo "CONFIG_POWER_RESET=y" >> "$O/.config"
+	grep -q "CONFIG_POWER_RESET_SUNXI_FEL=y" "$O/.config" || echo "CONFIG_POWER_RESET_SUNXI_FEL=y" >> "$O/.config"
 	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
 	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=oos KBUILD_BUILD_HOST=oos
 	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-oos-dm858
