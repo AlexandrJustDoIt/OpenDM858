@@ -251,6 +251,8 @@ pub struct App {
     pub brightness: u8,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
     cont_beep_output: bool,
+    /// Whether a single beep was already emitted for the current DIODE good-forward-drop event.
+    diode_good_beeped: bool,
     #[cfg(target_os = "linux")]
     ord_gpio: Option<std::fs::File>,
     /// Cached ord_gpio_ctl beeper state flag (STATE_SET). Driver starts disabled; tracked for stock-like SWITCH-only transitions.
@@ -294,6 +296,7 @@ impl App {
             cont_threshold: 10.0,
             brightness: 100,
             cont_beep_output: false,
+            diode_good_beeped: false,
             #[cfg(target_os = "linux")]
             ord_gpio: None,
             #[cfg(target_os = "linux")]
@@ -508,26 +511,88 @@ impl App {
     }
 
     fn continuity_active(&self) -> bool {
-        let func = self.meter.settings().function;
+        if self.meter.settings().function != Function::Cont {
+            return false;
+        }
         let Some(r) = self.last.as_ref() else { return false };
         if r.overload || !r.value.is_finite() {
             return false;
         }
-        match func {
-            Function::Cont => {
-                let ohms = r.raw;
-                ohms.is_finite() && ohms <= self.cont_threshold
-            }
-            Function::Diode => {
-                // Beep on low forward voltage (short/conducting), common DMM behavior.
-                let v = r.raw;
-                v.is_finite() && v >= 0.0 && v < 0.05
-            }
-            _ => false,
+        let ohms = r.raw;
+        ohms.is_finite() && ohms <= self.cont_threshold
+    }
+
+    fn diode_good_forward(&self) -> bool {
+        if self.meter.settings().function != Function::Diode {
+            return false;
         }
+        let Some(r) = self.last.as_ref() else { return false };
+        if r.overload || !r.value.is_finite() {
+            return false;
+        }
+        let v = r.raw;
+        v.is_finite() && v >= 0.1 && v < 2.0
+    }
+
+    fn diode_low_continuity(&self) -> bool {
+        if self.meter.settings().function != Function::Diode {
+            return false;
+        }
+        let Some(r) = self.last.as_ref() else { return false };
+        if r.overload || !r.value.is_finite() {
+            return false;
+        }
+        let v = r.raw;
+        v.is_finite() && v >= 0.0 && v < 0.1
     }
 
     fn update_continuity_beep(&mut self) {
+        let func = self.meter.settings().function;
+        if func == Function::Diode {
+            let low = self.diode_low_continuity();
+            let good = !low && self.diode_good_forward();
+
+            // <0.1V: continuous beep like CONT.
+            if low != self.cont_beep_output {
+                self.cont_beep_output = low;
+                #[cfg(target_os = "linux")]
+                {
+                    const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
+                    const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
+                    if let Some(fd) = self.ord_fd() {
+                        if low && !self.ord_state_enabled {
+                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                            self.ord_state_enabled = true;
+                        }
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, if low { 1 } else { 0 });
+                    }
+                }
+            }
+
+            // 0.1V..2.0V: single short beep on entry.
+            if !good {
+                self.diode_good_beeped = false;
+            } else if !self.diode_good_beeped && !low {
+                self.diode_good_beeped = true;
+                #[cfg(target_os = "linux")]
+                {
+                    const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
+                    const ORD_GPIO_IOC_BEEPER_TEST: libc::c_ulong = 0x7807;
+                    if let Some(fd) = self.ord_fd() {
+                        if !self.ord_state_enabled {
+                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                            self.ord_state_enabled = true;
+                        }
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_TEST, 0);
+                    }
+                }
+            }
+            return;
+        }
+
+        // Leaving DIODE: allow a fresh single beep next time.
+        self.diode_good_beeped = false;
+
         let active = self.continuity_active();
         if active == self.cont_beep_output {
             return;
@@ -901,6 +966,9 @@ pub fn read_parts(r: Option<&Reading>) -> (String, String) {
     }
     if matches!(r.calculation, Some("dB" | "dBm")) {
         return (format!("{:.3}", r.value), r.calculation.unwrap_or("").into());
+    }
+    if r.function == Function::Diode {
+        return (format!("{:.6}", r.value), "V".into());
     }
     let (scaled, prefix) = si_prefix(r.value);
     (format!("{scaled:07.3}"), format!("{prefix}{}", r.unit.symbol()))
