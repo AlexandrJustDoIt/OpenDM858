@@ -163,6 +163,31 @@ python3 -m serial.tools.miniterm /dev/ttyUSB0 115200  # требует pyserial
 - Полезные команды: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, а также имеющиеся в initramfs утилиты (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm` и т.д.). Учитывайте, что основной экземпляр `opendm` уже может быть запущен.
 - `fel-cycle.sh` сам открывает UART-лог на время цикла; для ручной интерактивной сессии удобнее использовать `fel-boot.sh` отдельно и держать терминал подключённым к UART.
 
+### 5.5 Подключение по SSH (Ethernet)
+
+После загрузки initramfs поднимает сеть и, если SSH включён в конфигурации OpenDM, запускает `dropbear` на порту 22 (`opendm init: dropbear SSH started (port 22)` в UART-логе).
+
+Параметры по умолчанию (см. `kernel/sunxi/initramfs.sh` / `meter/src/net.rs`):
+- **IP:** `192.168.50.147/24` (статика по умолчанию; можно изменить в UI `Utility -> NET`)
+- **Порт:** `22`
+- **Пользователь:** `root`
+- **Пароль:** пустой (dropbear запускается с `-B`, blank-password login разрешён)
+
+Подключение с хоста:
+```bash
+ssh root@192.168.50.147
+```
+
+Если SSH-клиент отказывается от пустого пароля или сначала пробует ключи:
+```bash
+ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168.50.147
+```
+
+Примечания:
+- Хост должен иметь маршрут в сеть `192.168.50.0/24` (например, IP `192.168.50.x/24` на интерфейсе хоста).
+- Host key ed25519 генерируется при загрузке, если его нет в `/etc/dropbear`; при FEL/RAM-загрузке без сохранённого состояния ключ может меняться между загрузками, поэтому SSH-клиент может предупредить о смене ключа.
+- SSH можно отключить/включить и настроить сеть в UI `Utility -> NET`; настройки сохраняются в state-файл OpenDM, если он доступен.
+
 ## 6. Что должно произойти после загрузки
 - Грузятся U-Boot → kernel (6.12, `-oos-dm858`) → initramfs `/init` (busybox).
 - `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), insmod disp/cfb*, `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
