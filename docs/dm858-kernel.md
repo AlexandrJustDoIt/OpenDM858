@@ -78,7 +78,7 @@ RAM, Cortex-A7 (r0p5 part 0xc07). Confirmed or corrected:
 | PMIC | `axp221s`, chip id 0x6, on `twi0` (`1c2ac00`) | AXP221 on i2c0, address 0x34; not yet in the DTS |
 | RTC | `rtc-rx8010` on `i2c-2`, address 0x32 | RX8010 on i2c2; not yet in the DTS |
 | Touch | `fts_ts` (FocalTech, chip 0x5422) on `twi3` (`1c2b800`), address 0x38, IRQ GPIO 271, reset GPIO 44 | FT5x22 on i2c3; the reported panel is **1024 x 600** |
-| Ethernet | `sun4i-emac` at `1c0b000`, MDIO `1c0b080`, PHY at address 0 (Motorcomm YT8521) | the stock does **not** use the GMAC (`1c50000`) the DTS leaves disabled; mainline R40 has no EMAC driver, so this is an open problem |
+| Ethernet | `sun4i-emac` at `1c0b000`, MDIO `1c0b080`, PHY at address 0 (Motorcomm YT8512B, `phy_id=0x00000128`) | Stock does **not** use GMAC (`1c50000`); uses EMAC+MDIO. Mainline has `sun4i-emac`/`mdio-sun4i`; R40 bring-up needs SRAM A3-A4 mapped to EMAC, EMAC reset deassert, and MDIO MCFG/clock init (see patches 0009–0011 and DTS). FEL/RAM verification: link 100M/full up, `192.168.50.147/24`, SSH reachable from host; `MCFG=0x34`. **Anomaly:** sysfs `phy_id` reads `0x00000000` (expected `0x00000128`), but this is not the earlier MMIO-all-zero/no-carrier failure — PHY identification still needs to be debugged. |
 | USB | EHCI0..2, OHCI0..2 probe | host ports exist; VBUS control unknown |
 | Display | `[DISP] disp_lcd_pwm_enable: pwm device hdl is NULL` on every frame | the backlight is driven by a PWM that the stock config does not name; the DE/TCON path is in `/dev/disp` |
 | Board config | `get_u32_from_fex` / `sys_config.fex` failures | the stock reads Allwinner's FEX (script) file, which is in the boot image, not in this kernel |
@@ -283,5 +283,5 @@ Not done (in the order they block a test on the unit):
    supplies for touch and the panel are not controlled by the kernel.
 4. **Display.** The R40 DSI and TCON-LCD path is not in mainline 6.12 or in `sunxi-next`; the panel (JD9365, 1024x600)
    and its init sequence are known. The kernel work comes first.
-5. **Ethernet.** The stock uses the EMAC (`0x1c0b000`); mainline R40 has no EMAC driver.
+5. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`). FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
 6. **Hardware.** HY3131 and the relays are not implemented; the calibration files are not decoded.

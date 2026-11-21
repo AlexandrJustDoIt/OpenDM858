@@ -550,9 +550,8 @@
 
 /*
  * 10/100 Ethernet (bring-up): stock DM858 uses sun4i-emac at 0x01c0b000 with MDIO at
- * 0x01c0b080 (sun4i_mii_bus), PHY at address 0 (phy_id 0x00000128), 100/Full.
- * IRQ/pinctrl/SRAM mapping details are inferred for R40 mainline 6.12 and may need
- * adjustment if the interface does not come up.
+ * 0x01c0b080, PHY at address 0 (Motorcomm YT8512B, phy_id 0x00000128), 100/Full.
+ * R40 uses the A10-compatible EMAC but needs SRAM A3-A4 mapped to EMAC (see &syscon).
  */
 / {
 	soc {
@@ -561,7 +560,9 @@
 			reg = <0x01c0b000 0x1000>;
 			interrupts = <GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&ccu CLK_BUS_EMAC>;
+			resets = <&ccu RST_BUS_EMAC>;
 			phy-handle = <&phy0>;
+			allwinner,sram = <&emac_sram 1>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&emac_ph_pins>;
 			status = "okay";
@@ -570,6 +571,8 @@
 		mdio: mdio@1c0b080 {
 			compatible = "allwinner,sun4i-a10-mdio";
 			reg = <0x01c0b080 0x14>;
+			clocks = <&ccu CLK_BUS_EMAC>;
+			resets = <&ccu RST_BUS_EMAC>;
 			status = "okay";
 			#address-cells = <1>;
 			#size-cells = <0>;
@@ -581,6 +584,21 @@
 				reset-assert-us = <50000>;
 				reset-deassert-us = <150000>;
 			};
+		};
+	};
+};
+
+&syscon {
+	sram_a: sram@0 {
+		compatible = "mmio-sram";
+		reg = <0x00000000 0xc000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0x00000000 0xc000>;
+
+		emac_sram: sram-section@8000 {
+			compatible = "allwinner,sun4i-a10-sram-a3-a4";
+			reg = <0x8000 0x4000>;
 		};
 	};
 };

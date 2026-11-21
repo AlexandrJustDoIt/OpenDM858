@@ -36,7 +36,8 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	  drivers/pwm/Kconfig \
 	  drivers/pwm/Makefile \
 	  drivers/phy/allwinner/phy-sun6i-mipi-dphy.c \
-	  drivers/net/ethernet/allwinner/sun4i-emac.c"
+	  drivers/net/ethernet/allwinner/sun4i-emac.c \
+	  drivers/net/mdio/mdio-sun4i.c"
 	for f in $RESET; do
 		tar -xJf /k/src/linux-6.12.115.tar.xz -C "$K" "linux-6.12.115/$f" --strip-components=1
 	done
