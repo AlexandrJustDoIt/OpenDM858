@@ -220,6 +220,20 @@ impl Front {
             None
         }
     }
+
+    pub fn hw_last_debug(&self) -> Option<&str> {
+        #[cfg(target_os = "linux")]
+        {
+            match self {
+                Front::Hw(h) => h.last_debug.as_deref(),
+                _ => None,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
 }
 
 impl FrontEnd for Front {

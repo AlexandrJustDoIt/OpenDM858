@@ -399,16 +399,17 @@ fn valid_range(function: Function, range: Range) -> bool {
     }
 }
 
-/// Picks the range index the value should be measured on: the smallest full scale with 10 % headroom. An overloaded
-/// reading moves one range up (the value is unknown); the top range stays.
+/// Picks the range index the value should be measured on: the smallest full scale that can hold the value with 10%
+/// overrange margin (i.e. value <= fs * 1.1). An overloaded reading moves one range up; the top range stays.
 fn autorange_target(function: Function, current: u8, raw: &RawReading, count: usize) -> u8 {
     let top = count.saturating_sub(1) as u8;
     if raw.overload {
         return (current + 1).min(top);
     }
-    let want = raw.value.abs() * 1.1;
+    let abs = raw.value.abs();
     for i in 0..count {
-        if range::full_scale(function.wire(), i as i8) >= want {
+        let fs = range::full_scale(function.wire(), i as i8);
+        if fs * 1.1 >= abs {
             return i as u8;
         }
     }

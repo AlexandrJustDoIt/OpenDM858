@@ -187,8 +187,8 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         return Some((f64::INFINITY, true));
     }
     let count = match config.function {
-        // CONT/DIODE cali appear to use raw AD1 count directly; 2WR/4WR need stock offset correction.
-        WireFunction::Cont | WireFunction::Diode => raw,
+        // CONT/DIODE/DCV/ACV cali use raw AD1 count directly; 2WR/4WR need stock offset correction.
+        WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv | WireFunction::Acv => raw,
         _ => ad1_to_stock_count(raw),
     };
 
@@ -196,6 +196,10 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         WireFunction::Ohm2 | WireFunction::Ohm4 | WireFunction::Cont => {
             dbg.push_str(&format!("raw={raw} count={count} "));
             decode_resistance(config, count as f64, dbg)
+        }
+        WireFunction::Dcv | WireFunction::Acv => {
+            dbg.push_str(&format!("raw={raw} count={count} "));
+            decode_voltage(config, count as f64, dbg)
         }
         WireFunction::Diode => {
             dbg.push_str(&format!("raw={raw} count={count} "));
@@ -263,6 +267,43 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
     let overload = ohms.abs() > fs;
     dbg.push_str(&format!(" fallback ohms={ohms:.6} ov={overload}"));
     Some((ohms, overload))
+}
+
+/// DCV/ACV decode using stock calibration points when available.
+fn decode_voltage(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
+    let func = config.function as u8;
+    let range = config.range as u8;
+    let fs = range::full_scale(config.function, config.range);
+    if fs <= 0.0 {
+        dbg.push_str(&format!("fs=invalid func={func} range={range}"));
+        return None;
+    }
+    if let Some((pts, path)) = load_cal_points(func, range) {
+        let max_ref = pts.iter().map(|p| p.ref_value.abs()).fold(0.0f64, f64::max);
+        if let Some(refv) = interp_cal(count, &pts) {
+            if let Some(v) = ref_to_ohms(fs, refv, max_ref) {
+                if !v.is_finite() {
+                    dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
+                    return Some((f64::INFINITY, true));
+                }
+                let v = if v.abs() < fs * 0.0005 { 0.0 } else { v };
+                let overload = v.abs() > fs * 1.1;
+                dbg.push_str(&format!("cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"));
+                return Some((v, overload));
+            }
+        }
+        dbg.push_str(&format!("cal={path} interp=fail"));
+    } else {
+        dbg.push_str(&format!("cal=none func={func} range={range} fs={fs:.6}"));
+    }
+    // Fallback provisional linear scaling.
+    let v = count * (fs / 8_388_607.0);
+    if !v.is_finite() {
+        return Some((f64::INFINITY, true));
+    }
+    let overload = v.abs() > fs * 1.1;
+    dbg.push_str(&format!(" fallback v={v:.6} ov={overload}"));
+    Some((v, overload))
 }
 
 /// Diode decode using stock calibration points (cali_8_0.cal, ref in volts, 0..2V).
@@ -432,6 +473,8 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     pub last_stock: Option<StockConfig>,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
+    /// Last decode debug string.
+    pub last_debug: Option<String>,
 }
 
 impl StockFrontEnd<Noop595> {
@@ -468,6 +511,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             m595_mode: None,
             last_stock: None,
             last_error: None,
+            last_debug: None,
         }
     }
 
@@ -513,6 +557,10 @@ impl<R: Shift595> StockFrontEnd<R> {
             // spuriously "intend" to rewrite; callers can inspect last_stock.
             self.m595_mode = Some(stock.m595);
         }
+        if self.policy.hy3131 || (need_595 && self.policy.shift595) {
+            // Allow HY3131/relay settling after range/function change to avoid autorange chatter.
+            thread::sleep(Duration::from_millis(50));
+        }
         Ok(())
     }
 }
@@ -557,7 +605,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         match decode_reading(self.config, &ad, &mut dbg) {
             Some((value, overload)) => {
                 self.last_error = None;
-                let _ = dbg;
+                self.last_debug = Some(dbg);
                 Ok(RawReading {
                     function: self.config.function,
                     range: self.config.range,
@@ -567,9 +615,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 })
             }
             None => {
-                // Decode not implemented/validated for this mode yet; keep raw AD path available.
-                let _ = dbg;
-                self.last_error = Some("HY3131 decode not implemented for current mode/range".into());
+                self.last_error = Some(format!("HY3131 decode not implemented: {dbg}"));
+                self.last_debug = Some(dbg);
                 Err(FrontEndError::NotImplemented)
             }
         }

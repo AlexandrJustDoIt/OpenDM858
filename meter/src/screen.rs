@@ -575,24 +575,36 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
 
     let yellow = rgb(0xf2, 0xf0, 0x20);
     if small {
-        let left_w = 180;
+        let left_w = 190;
         let left = Rect::new(r.x, r.y, left_w, r.h);
         cv.vline(left.x + left_w, left.y + 10, left.y + left.h - 10, t.panel_border);
         let cx = left.x + 14;
         let cw = left.w - 24;
         let mid = left.y + r.h / 2;
-        // function + range bigger, bold-ish, yellow
-        let fr = Rect::new(cx, mid - 38, cw, 38);
-        let rr = Rect::new(cx, mid + 2, cw, 34);
-        cv.text_in(&f.xl, fr, 0, function, yellow);
-        cv.text_in(&f.xl, Rect::new(cx + 1, mid - 38, cw, 38), 0, function, yellow);
-        cv.text_in(&f.lb, rr, 0, range, yellow);
-        cv.text_in(&f.lb, Rect::new(cx + 1, mid + 2, cw, 34), 0, range, yellow);
-        let read = Rect::new(r.x + left_w + 8, r.y + 4, r.w - left_w - 140, r.h - 8);
+        let fr = Rect::new(cx, mid - 40, cw, 32);
+        cv.text_in(&f.lb, fr, 0, function, yellow);
+        cv.text_in(&f.lb, Rect::new(cx + 1, mid - 40, cw, 32), 0, function, yellow);
+        let (line2, line3) = if let Some(rest) = range.strip_prefix("AUTO ") {
+            ("AUTO".to_string(), rest.to_string())
+        } else if range == "AUTO" {
+            ("AUTO".to_string(), String::new())
+        } else {
+            (range.to_string(), String::new())
+        };
+        let r2 = Rect::new(cx, mid - 8, cw, 28);
+        cv.text_in(&f.lb, r2, 0, &line2, yellow);
+        cv.text_in(&f.lb, Rect::new(cx + 1, mid - 8, cw, 28), 0, &line2, yellow);
+        if !line3.is_empty() {
+            let r3 = Rect::new(cx, mid + 18, cw, 28);
+            cv.text_in(&f.lb, r3, 0, &line3, yellow);
+            cv.text_in(&f.lb, Rect::new(cx + 1, mid + 18, cw, 28), 0, &line3, yellow);
+        }
+        let read = Rect::new(r.x + left_w + 8, r.y + 4, r.w - left_w - 120, r.h - 8);
         cv.text_in(&f.big, read, 2, num, value_color);
         if !unit.is_empty() {
-            let ur = Rect::new(r.x + r.w - 132, r.y + 4, 124, r.h - 8);
-            cv.text_in(&f.huge, ur, 1, unit, yellow);
+            let ur = Rect::new(r.x + r.w - 108, r.y + 8, 100, 48);
+            cv.text_in(&f.xl, ur, 1, unit, yellow);
+            cv.text_in(&f.xl, Rect::new(r.x + r.w - 107, r.y + 8, 100, 48), 1, unit, yellow);
         }
         return;
     }
@@ -603,27 +615,41 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let cx = left.x + 16;
     let cw = left.w - 28;
     let mid = left.y + r.h / 2;
-    // Left: mode/range - 2x bigger, bold, yellow (e.g. "2WR 100Ω")
-    let fr = Rect::new(cx, mid - 64, cw, 60);
+    // Left: mode/range - 2WR / AUTO / 100 Ω
+    let fr = Rect::new(cx, mid - 72, cw, 56);
     cv.text_in(&f.xl, fr, 0, function, yellow);
-    cv.text_in(&f.xl, Rect::new(cx + 1, mid - 64, cw, 60), 0, function, yellow);
-    let rr = Rect::new(cx, mid - 6, cw, 68);
-    cv.text_in(&f.big, rr, 0, range, yellow);
-    cv.text_in(&f.big, Rect::new(cx + 1, mid - 6, cw, 68), 0, range, yellow);
-    if range == "AUTO" {
-        cv.text_in(&f.s, Rect::new(cx, mid + 60, cw, 20), 0, "AUTO", t.dim);
-        cv.text_in(&f.s, Rect::new(cx, mid + 78, cw, 20), 0, "RANGE", t.dim);
+    cv.text_in(&f.xl, Rect::new(cx + 1, mid - 72, cw, 56), 0, function, yellow);
+
+    let (line2, line3) = if let Some(rest) = range.strip_prefix("AUTO ") {
+        ("AUTO".to_string(), rest.to_string())
+    } else if range == "AUTO" {
+        ("AUTO".to_string(), String::new())
     } else {
-        cv.text_in(&f.s, Rect::new(cx, mid + 60, cw, 22), 0, "MANUAL RANGE", t.dim);
+        (range.to_string(), String::new())
+    };
+    let r2 = Rect::new(cx, mid - 18, cw, 68);
+    cv.text_in(&f.big, r2, 0, &line2, yellow);
+    cv.text_in(&f.big, Rect::new(cx + 1, mid - 18, cw, 68), 0, &line2, yellow);
+    if !line3.is_empty() {
+        let r3 = Rect::new(cx, mid + 46, cw, 56);
+        cv.text_in(&f.xl, r3, 0, &line3, yellow);
+        cv.text_in(&f.xl, Rect::new(cx + 1, mid + 46, cw, 56), 0, &line3, yellow);
+    } else if range == "AUTO" {
+        cv.text_in(&f.s, Rect::new(cx, mid + 52, cw, 20), 0, "RANGE", t.dim);
+    } else {
+        let hint = "MANUAL RANGE";
+        cv.text_in(&f.s, Rect::new(cx, mid + 52, cw, 20), 0, hint, t.dim);
     }
 
-    let read = Rect::new(r.x + left_w + 10, r.y, r.w - left_w - 180, r.h);
+    let read_right_pad = 170;
+    let remaining = read_right_pad; // space from read rect end to panel edge
+    let read = Rect::new(r.x + left_w + 10, r.y, r.w - left_w - 10 - read_right_pad + remaining / 2, r.h);
     cv.text_in(&f.xhuge, read, 2, num, value_color);
     if !unit.is_empty() {
-        // Top-right corner: 3x bigger, yellow, bold
-        let ur = Rect::new(r.x + r.w - 190, r.y + 8, 182, 120);
-        cv.text_in(&f.huge, ur, 2, unit, yellow);
-        cv.text_in(&f.huge, Rect::new(r.x + r.w - 189, r.y + 8, 182, 120), 2, unit, yellow);
+        // Top-right corner: yellow, bold, 1.5x smaller than before
+        let ur = Rect::new(r.x + r.w - 170, r.y + 8, 162, 80);
+        cv.text_in(&f.big, ur, 2, unit, yellow);
+        cv.text_in(&f.big, Rect::new(r.x + r.w - 169, r.y + 8, 162, 80), 2, unit, yellow);
     }
 }
 
