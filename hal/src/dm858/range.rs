@@ -12,8 +12,10 @@
 
 use super::frontend::WireFunction;
 
-/// Full-scale values of voltage ranges, index 0..=5.
-pub const VOLTAGE: [f64; 6] = [0.1, 1.0, 10.0, 100.0, 750.0, 1000.0];
+/// Full-scale values of DCV ranges, index 0..=5.
+pub const DCV_VOLTAGE: [f64; 6] = [0.1, 1.0, 10.0, 100.0, 750.0, 1000.0];
+/// Full-scale values of ACV ranges, index 0..=4 (no 1000V range in stock).
+pub const ACV_VOLTAGE: [f64; 5] = [0.1, 1.0, 10.0, 100.0, 750.0];
 /// Full-scale values of current ranges, index 0..=5.
 pub const CURRENT: [f64; 6] = [100e-6, 1e-3, 10e-3, 100e-3, 1.0, 10.0];
 /// Full-scale values of resistance ranges, index 0..=6.
@@ -22,7 +24,8 @@ pub const RESISTANCE: [f64; 7] = [100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8];
 /// The documented full-scale table of a function, or `None` when its ranges are not known yet.
 pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
     match function {
-        WireFunction::Dcv | WireFunction::Acv => Some(&VOLTAGE),
+        WireFunction::Dcv => Some(&DCV_VOLTAGE),
+        WireFunction::Acv => Some(&ACV_VOLTAGE),
         WireFunction::Dci | WireFunction::Aci => Some(&CURRENT),
         WireFunction::Ohm2 | WireFunction::Ohm4 => Some(&RESISTANCE),
         WireFunction::Cap
@@ -59,9 +62,11 @@ mod tests {
     #[test]
     fn documented_tables() {
         assert_eq!(range_count(WireFunction::Dcv), 6);
+        assert_eq!(range_count(WireFunction::Acv), 5);
         assert_eq!(range_count(WireFunction::Dci), 6);
         assert_eq!(range_count(WireFunction::Ohm2), 7);
         assert_eq!(full_scale(WireFunction::Dcv, 4), 750.0);
+        assert_eq!(full_scale(WireFunction::Acv, 4), 750.0);
         assert_eq!(full_scale(WireFunction::Dci, 0), 100e-6);
         assert_eq!(full_scale(WireFunction::Ohm4, 6), 1e8);
         assert_eq!(full_scale(WireFunction::Dcv, -1), 0.0);

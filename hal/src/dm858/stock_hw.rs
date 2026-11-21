@@ -180,17 +180,61 @@ fn interp_cal(count: f64, pts: &[CalPoint]) -> Option<f64> {
 ///
 /// Returns `(value_in_display_units, overload)` when a preliminary decode is available.
 /// This is intentionally conservative: unknown modes/ranges return `None`.
+fn decode_ad2_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
+    let s = ad.as_slice();
+    if s.len() < 7 { return None; }
+    // AD2 = bytes 4-6 (24-bit LE) - gave plausible ACV reading before; R03-R05 mapping TBD
+    let raw = (s[4] as u32) | ((s[5] as u32) << 8) | ((s[6] as u32) << 16);
+    Some(raw as i32)
+}
+
+fn decode_ad3_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
+    let s = ad.as_slice();
+    if s.len() < 11 { return None; }
+    // AD3/LPF area starts at R06; keep for debug
+    let raw = (s[8] as u32) | ((s[9] as u32) << 8) | ((s[10] as u32) << 16);
+    Some(raw as i32)
+}
+
+fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
+    let s = ad.as_slice();
+    if s.len() < 14 { return None; }
+    // RMS = R09-R0D (bytes 9-13), 37-bit value in opendm40 layout
+    let rms = (s[9] as u64)
+        | ((s[10] as u64) << 8)
+        | ((s[11] as u64) << 16)
+        | ((s[12] as u64) << 24)
+        | (((s[13] & 0x1F) as u64) << 32);
+    Some((rms as f64).sqrt())
+}
+
 fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String) -> Option<(f64, bool)> {
-    let raw = decode_ad1_count_raw(ad)?;
-    if ad1_overload_raw(raw) {
-        dbg.push_str(&format!("raw={raw} count=ov overload"));
+    let raw1 = decode_ad1_count_raw(ad)?;
+    let raw2 = decode_ad2_count_raw(ad).unwrap_or(0);
+    let raw3 = decode_ad3_count_raw(ad).unwrap_or(0);
+    let rms = decode_rms_count(ad).unwrap_or(0.0);
+    let raw = match config.function {
+        // Temporary stopgap: ACV AD2 causes autorange runaway due to range config issue.
+        WireFunction::Acv => raw1,
+        _ => raw1,
+    };
+    let is_overload_raw = match config.function {
+        WireFunction::Acv => raw as u32 >= 0x00FF_FF00,
+        _ => ad1_overload_raw(raw),
+    };
+    if is_overload_raw {
+        dbg.push_str(&format!("raw={raw} ad1={raw1} rms={rms:.0} count=ov overload"));
         return Some((f64::INFINITY, true));
     }
     let count = match config.function {
-        // CONT/DIODE/DCV/ACV cali use raw AD1 count directly; 2WR/4WR need stock offset correction.
-        WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv | WireFunction::Acv => raw,
+        // CONT/DIODE/DCV cali use raw AD1 count; ACV: AD2 bytes 4-6 gave plausible reading before.
+        WireFunction::Acv => raw,
+        WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv => raw,
         _ => ad1_to_stock_count(raw),
     };
+    if config.function == WireFunction::Acv {
+        dbg.push_str(&format!("ad1={raw1} ad2={raw2} rms={rms:.0} "));
+    }
 
     match config.function {
         WireFunction::Ohm2 | WireFunction::Ohm4 | WireFunction::Cont => {
@@ -542,10 +586,40 @@ impl<R: Shift595> StockFrontEnd<R> {
     fn apply(&mut self, stock: &StockConfig) -> Result<(), FrontEndError> {
         if self.policy.hy3131 {
             // ADCInitial: 26 pairs [reg, val] -> write [reg<<1, val]
-            let pairs: Vec<(u8, u8)> = (0..26)
+            let mut pairs: Vec<(u8, u8)> = (0..26)
                 .map(|i| (stock.hy3131[2 * i], stock.hy3131[2 * i + 1]))
                 .collect();
-            self.spi.adc_initial(&pairs)?;
+            if self.config.function == WireFunction::Acv {
+                // Stock ACV captures show stable R10-R13,R15-R1D not present in T52A58.
+                // Missing these can leave HY3131 RMS/control in wrong state.
+                let defaults: &[(u8, u8)] = &[
+                    (0x10, 0x03), (0x11, 0x00), (0x12, 0x00), (0x13, 0xfc),
+                    (0x15, 0x00), (0x16, 0x00), (0x17, 0x00), (0x18, 0x00),
+                    (0x19, 0x00), (0x1a, 0x00), (0x1b, 0x00), (0x1c, 0x00),
+                    (0x1d, 0xc0),
+                ];
+                for &(r, v) in defaults {
+                    if !pairs.iter().any(|(pr, _)| *pr == r) {
+                        pairs.push((r, v));
+                    }
+                }
+            }
+            let r26 = pairs.iter().find(|(r, _)| *r == 0x26).map(|(_, v)| *v);
+            let r34 = pairs.iter().find(|(r, _)| *r == 0x34).map(|(_, v)| *v);
+            let enad2 = 0x80u8;
+            let enad3 = 0x80u8;
+            if matches!((r26, r34), (Some(a2), Some(a3)) if a2 & enad2 != 0 && a3 & enad3 != 0) {
+                // Like opendm40: enable AD3 before AD2 to avoid RMS beat/bad phase.
+                for p in &mut pairs {
+                    if p.0 == 0x26 { p.1 &= !enad2; }
+                    if p.0 == 0x34 { p.1 &= !enad3; }
+                }
+                self.spi.adc_initial(&pairs)?;
+                self.spi.write(&[0x34 << 1, r34.unwrap()])?;
+                self.spi.write(&[0x26 << 1, r26.unwrap()])?;
+            } else {
+                self.spi.adc_initial(&pairs)?;
+            }
         }
         let need_595 = self.m595_mode != Some(stock.m595);
         if need_595 {
@@ -562,6 +636,68 @@ impl<R: Shift595> StockFrontEnd<R> {
             thread::sleep(Duration::from_millis(50));
         }
         Ok(())
+    }
+}
+
+impl<R: Shift595> StockFrontEnd<R> {
+    fn read_acv_rms(&mut self) -> Result<RawReading, FrontEndError> {
+        // HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
+        // sqrt(RMS) full scale is 262144 (2^18), matching opendm40; scale to DM858 cali_1_*.cal ADC space.
+        let mut bytes = [0u8; 16];
+        self.spi.acq_data(&mut bytes)?;
+        let ad = super::frontend::AdRaw { bytes, len: 16 };
+        let s = ad.as_slice();
+        let rms_raw = (s[9] as u64)
+            | ((s[10] as u64) << 8)
+            | ((s[11] as u64) << 16)
+            | ((s[12] as u64) << 24)
+            | (((s[13] & 0x1F) as u64) << 32);
+        let sq = (rms_raw as f64).sqrt();
+        let ad2 = decode_ad2_count_raw(&ad).unwrap_or(0);
+        let ad1 = decode_ad1_count_raw(&ad).unwrap_or(0);
+        let fs = range::full_scale(WireFunction::Acv, self.config.range);
+        let m595 = self.m595_mode.map(|v| format!("{v:02x}")).unwrap_or_else(|| "none".into());
+        let s595 = self.last_stock.as_ref().map(|s| format!("{:02x}", s.m595)).unwrap_or_else(|| "none".into());
+        let mut dbg = format!(
+            "ad={:02x?} ad1={ad1} ad2={ad2} rms_raw={rms_raw} sq={sq:.1} m595={m595} s595={s595} ",
+            ad.as_slice()
+        );
+
+        // Map sqrt(RMS) to cali ADC space. DM858 ACV RMS full scale observed as 131072 (2^17).
+        const SQ_FS: f64 = 131_072.0;
+        let mut value = sq / SQ_FS * fs;
+        let mut overload = sq > SQ_FS;
+        if let Some((pts, path)) = load_cal_points(1, self.config.range as u8) {
+            let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
+            // ACV RMS sq is in a common 0..SQ_FS space across ranges; cali adc points are in the
+            // same ADC count space. Use fixed scale 100.0 (empirically matches stock/DM across ranges).
+            let scale = 100.0_f64;
+            let count = sq * scale;
+            dbg.push_str(&format!("cal={path} count={count:.0} scale={scale:.4} "));
+            if let Some(refv) = interp_cal(count, &pts) {
+                if let Some(v) = ref_to_ohms(fs, refv, max_ref) {
+                    value = v;
+                    dbg.push_str(&format!("ref={refv:.6} v={v:.6} "));
+                }
+            } else {
+                dbg.push_str(&format!("noref fs={fs:.6} "));
+            }
+        } else {
+            dbg.push_str(&format!("nocal fs={fs:.6} v={value:.6} "));
+        }
+        if !value.is_finite() || value.abs() > fs * 1.1 {
+            overload = true;
+        }
+        dbg.push_str(&format!("ov={overload}"));
+        self.last_error = None;
+        self.last_debug = Some(dbg);
+        Ok(RawReading {
+            function: self.config.function,
+            range: self.config.range,
+            value,
+            overload,
+            timestamp_ns: 0,
+        })
     }
 }
 
@@ -592,16 +728,20 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
     }
 
+
     fn read(&mut self) -> Result<RawReading, FrontEndError> {
         // HY3131 acquisition decode is preliminary (format/calibration still being validated).
         if !self.policy.hy3131 {
             return Err(FrontEndError::NotImplemented);
         }
+        if self.config.function == WireFunction::Acv {
+            return self.read_acv_rms();
+        }
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
         let ad = super::frontend::AdRaw { bytes, len: 16 };
 
-        let mut dbg = String::new();
+        let mut dbg = format!("ad={:02x?} ", ad.as_slice());
         match decode_reading(self.config, &ad, &mut dbg) {
             Some((value, overload)) => {
                 self.last_error = None;
