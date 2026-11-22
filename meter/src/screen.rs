@@ -78,7 +78,7 @@ fn single_btn_rect(app: &App, f: &Font) -> Rect {
 fn auto_btn_rect(app: &App, f: &Font) -> Rect {
     let s = app.meter.settings();
     let label = if s.function == Function::Cont {
-        format!("THR {:.0}Ω", app.cont_threshold)
+        format!("THR\n{:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
         "2 V".to_string()
     } else {
@@ -88,7 +88,12 @@ fn auto_btn_rect(app: &App, f: &Font) -> Rect {
         }
     };
     let single = single_btn_rect(app, f);
-    let w = (f.width(&label) + 40).max(96);
+    let w = label
+        .lines()
+        .map(|l| f.width(l) + 40)
+        .max()
+        .unwrap_or(96)
+        .max(96);
     Rect::new(single.x + single.w + 6, 5, w, 36)
 }
 
@@ -258,7 +263,7 @@ pub fn body(app: &App) -> Vec<Button> {
         Screen::Range => {
             let s = app.meter.settings();
             if s.function == Function::Cont {
-                let thr = format!("THR {:.0} Ω", app.cont_threshold);
+                let thr = format!("THR\n{:.0}Ω", app.cont_threshold);
                 let items = vec![
                     item("−", Action::ContThresholdDown, false),
                     item("+", Action::ContThresholdUp, false),
@@ -475,7 +480,15 @@ fn draw_button(cv: &mut Canvas, b: &Button, font: &Font, t: &Theme) {
         (t.btn, t.btn_border, t.text)
     };
     draw_btn(cv, b.rect, fill, border);
-    cv.text_in(font, b.rect, 1, &b.label, text);
+    if let Some((a, bline)) = b.label.split_once('\n') {
+        let h = b.rect.h / 2;
+        let top = Rect::new(b.rect.x, b.rect.y + 1, b.rect.w, h);
+        let bot = Rect::new(b.rect.x, b.rect.y + h - 1, b.rect.w, h);
+        cv.text_in(font, top, 1, a, text);
+        cv.text_in(font, bot, 1, bline, text);
+    } else {
+        cv.text_in(font, b.rect, 1, &b.label, text);
+    }
 }
 
 fn draw_buttons(cv: &mut Canvas, buttons: &[Button], font: &Font, t: &Theme) {
@@ -503,7 +516,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     // AUTO/range button
     let s = app.meter.settings();
     let range_label = if s.function == Function::Cont {
-        format!("THR {:.0}Ω", app.cont_threshold)
+        format!("THR\n{:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
         "2 V".to_string()
     } else {
@@ -517,7 +530,14 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let a_border = if a_active { t.btn_active_border } else { t.btn_border };
     let a_fill = if a_active { t.btn_active } else { t.btn };
     draw_btn(cv, ar, a_fill, a_border);
-    cv.text_in(&f.mb, Rect::new(ar.x + 10, ar.y, ar.w - 26, ar.h), 0, &range_label, t.text);
+    let text_r = Rect::new(ar.x + 10, ar.y, ar.w - 26, ar.h);
+    if let Some((a, bline)) = range_label.split_once('\n') {
+        let h = text_r.h / 2;
+        cv.text_in(&f.mb, Rect::new(text_r.x, text_r.y + 1, text_r.w, h), 0, a, t.text);
+        cv.text_in(&f.mb, Rect::new(text_r.x, text_r.y + h - 1, text_r.w, h), 0, bline, t.text);
+    } else {
+        cv.text_in(&f.mb, text_r, 0, &range_label, t.text);
+    }
     // dropdown chevron
     let cx = (ar.x + ar.w) - 14;
     let cy = ar.y + 19;
