@@ -196,24 +196,26 @@ pub mod power_cmd {
 }
 
 /// Panel LED ids (`PanelLedEnum`), used with [`Frame`] group `LED_MODE2`, code = id, event = on/off.
-/// Confirmed on DM858 hardware by full LED_MODE2 id sweep (0-15).
+/// Confirmed on DM858 hardware: current panel mode uses 1-based IDs.
+/// 0=no LED, 1=DCV,2=DCI,3=2WR,4=CONT,5=2ND,6=ACV,7=ACI,8=CAP,9=FREQ,
+/// 10=RUN/HOLD,11=SINGLE,12=SHIFT,13=4WR,14=DIODE,15=PERIOD. SENSOR/PRESET LED not observed.
 pub mod led {
-    pub const DCV: u8 = 0;
-    pub const DCI: u8 = 1;
-    pub const TWO_WIRE: u8 = 2;
-    pub const CONT: u8 = 3;
-    pub const SECOND: u8 = 4;
-    pub const ACV: u8 = 5;
-    pub const ACI: u8 = 6;
-    pub const CAP: u8 = 7;
-    pub const FREQ: u8 = 8;
-    pub const RUN_HOLD: u8 = 9;
-    pub const SINGLE: u8 = 10;
-    pub const SHIFT: u8 = 11;
-    pub const FOUR_WIRE: u8 = 12;
-    pub const DIODE: u8 = 13;
-    pub const PERIOD: u8 = 14;
-    pub const SENSOR: u8 = 15; // no visible LED observed at ID 15 in sweep; keep for protocol completeness
+    pub const DCV: u8 = 1;
+    pub const DCI: u8 = 2;
+    pub const TWO_WIRE: u8 = 3;
+    pub const CONT: u8 = 4;
+    pub const SECOND: u8 = 5;
+    pub const ACV: u8 = 6;
+    pub const ACI: u8 = 7;
+    pub const CAP: u8 = 8;
+    pub const FREQ: u8 = 9;
+    pub const RUN_HOLD: u8 = 10;
+    pub const SINGLE: u8 = 11;
+    pub const SHIFT: u8 = 12;
+    pub const FOUR_WIRE: u8 = 13;
+    pub const DIODE: u8 = 14;
+    pub const PERIOD: u8 = 15;
+    pub const SENSOR: u8 = 0; // no visible LED observed; keep for protocol completeness
 }
 
 /// After a key frame (`group == KEYCODE`) the stock app adds `0x4000_0000` to the 16-bit scan code and splits it again

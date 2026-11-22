@@ -73,6 +73,8 @@ For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x
 `SetLEDEnableByMode1(byte, byte)` sends group 1 with the two bytes as code/event; `SetLEDEnableByMode2(led, on)` sends
 group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open.
 
+**LED_MODE2 id map (confirmed on DM858 hardware, current panel mode):** `0=no visible LED, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV, 7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD`. `SENSOR`/`PRESET` LED not observed. Note: an earlier full sweep reported 0-based IDs; recheck if panel behavior changes after power cycle/reset.
+
 ### Keys (`KEY_*`)
 
 | key | value | key | value |
