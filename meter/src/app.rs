@@ -509,20 +509,9 @@ impl App {
                 if push {
                     let v = if r.overload { f32::NAN } else { r.value as f32 };
                     self.trend.push(v);
-                    if self.trend.len() > 1200 {
-                        // Compress history: keep first point, downsample by 2.
-                        let mut compact = Vec::with_capacity(self.trend.len() / 2 + 1);
-                        let mut i = 0;
-                        while i < self.trend.len() {
-                            compact.push(self.trend[i]);
-                            i += 2;
-                        }
-                        if let Some(&last) = self.trend.last() {
-                            if compact.last().copied() != Some(last) {
-                                compact.push(last);
-                            }
-                        }
-                        self.trend = compact;
+                    if self.trend.len() > 600 {
+                        let drop = self.trend.len() - 600;
+                        self.trend.drain(0..drop);
                     }
                     self.trend_last_push = Some(now);
                 }
