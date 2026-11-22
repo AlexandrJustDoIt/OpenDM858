@@ -118,6 +118,8 @@ pub enum Action {
     BrightnessDown,
     /// Increase display brightness (percent).
     BrightnessUp,
+    /// Cycle trend sample interval (Auto/rate, 200, 400, 800, 1600 ms).
+    TrendIntervalNext,
     /// Toggle network mode between DHCP and Static.
     NetModeToggle,
     /// Toggle SSH server enable/disable.
@@ -320,6 +322,8 @@ pub struct App {
     pub trend: Vec<f32>,
     /// Last time a trend sample was pushed (rate-limits trend scroll speed).
     trend_last_push: Option<std::time::Instant>,
+    /// Trend sample interval in ms; 0 = auto (follows measurement rate).
+    pub trend_ms: u64,
 }
 
 impl Default for App {
@@ -364,6 +368,7 @@ impl App {
             menu_stack: Vec::new(),
             trend: Vec::new(),
             trend_last_push: None,
+            trend_ms: 0,
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -428,6 +433,11 @@ impl App {
                             self.brightness = v.clamp(1, 100) as u8;
                         }
                     }
+                    "trend_ms" => {
+                        if let Ok(v) = v.trim().parse::<u64>() {
+                            self.trend_ms = match v { 0 | 200 | 400 | 800 | 1600 => v, _ => self.trend_ms };
+                        }
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -452,11 +462,12 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
-            self.brightness
+            self.brightness,
+            self.trend_ms
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -484,19 +495,34 @@ impl App {
         self.frames += 1;
         match self.meter.measure(&mut self.front) {
             Ok(Some(r)) => {
-                let interval_ms = match self.meter.settings().rate {
-                    Rate::Slow => 800u64,
-                    Rate::Medium => 400u64,
-                    Rate::Fast => 200u64,
+                let interval_ms = if self.trend_ms > 0 {
+                    self.trend_ms
+                } else {
+                    match self.meter.settings().rate {
+                        Rate::Slow => 800u64,
+                        Rate::Medium => 400u64,
+                        Rate::Fast => 200u64,
+                    }
                 };
                 let now = std::time::Instant::now();
                 let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms);
                 if push {
                     let v = if r.overload { f32::NAN } else { r.value as f32 };
                     self.trend.push(v);
-                    if self.trend.len() > 600 {
-                        let drop = self.trend.len() - 600;
-                        self.trend.drain(0..drop);
+                    if self.trend.len() > 1200 {
+                        // Compress history: keep first point, downsample by 2.
+                        let mut compact = Vec::with_capacity(self.trend.len() / 2 + 1);
+                        let mut i = 0;
+                        while i < self.trend.len() {
+                            compact.push(self.trend[i]);
+                            i += 2;
+                        }
+                        if let Some(&last) = self.trend.last() {
+                            if compact.last().copied() != Some(last) {
+                                compact.push(last);
+                            }
+                        }
+                        self.trend = compact;
                     }
                     self.trend_last_push = Some(now);
                 }
@@ -882,6 +908,17 @@ impl App {
                 self.step_brightness(1);
                 self.toast = format!("Brightness: {}%", self.brightness);
             }
+            Action::TrendIntervalNext => {
+                self.trend_ms = match self.trend_ms {
+                    0 => 200,
+                    200 => 400,
+                    400 => 800,
+                    800 => 1600,
+                    _ => 0,
+                };
+                self.save_state();
+                self.toast = format!("Trend: {}", self.trend_interval_label());
+            }
             Action::NetModeToggle => {
                 self.net.mode = match self.net.mode {
                     NetMode::Dhcp => NetMode::Static,
@@ -1060,6 +1097,13 @@ impl App {
         match self.second.as_ref() {
             Some(_) => join(self.second_parts()),
             None => "off".into(),
+        }
+    }
+
+    pub fn trend_interval_label(&self) -> String {
+        match self.trend_ms {
+            0 => "Auto".to_string(),
+            ms => format!("{ms} ms"),
         }
     }
 

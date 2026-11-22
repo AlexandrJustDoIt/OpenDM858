@@ -310,14 +310,16 @@ pub fn body(app: &App) -> Vec<Button> {
         }
         Screen::Display => {
             let b = format!("Bright {}%", app.brightness);
+            let trend = format!("Trend {}", app.trend_interval_label());
             grid(vec![
                 item("Bright −", Action::BrightnessDown, false),
                 item(&b, Action::BrightnessUp, false),
                 item("Bright +", Action::BrightnessUp, false),
+                item(&trend, Action::TrendIntervalNext, false),
                 item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
                 item("Themes", Action::Screen(Screen::Themes), false),
                 item("Back", Action::Back, false),
-            ], 3, 2, BODY)
+            ], 4, 2, BODY)
         }
         Screen::Utility => grid(vec![
             item("Beeper", Action::Beeper, app.beeper),
@@ -738,14 +740,11 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
         cv.text(&f.s, gr.x + 6, gr.y + 14, "no trend data", t.dim);
         return;
     }
-    let n = gr.w.max(2) as usize;
-    let start = trend.len().saturating_sub(n);
-    let slice = &trend[start..];
     let mut lo = f32::INFINITY;
     let mut hi = f32::NEG_INFINITY;
     let mut vmin = f32::INFINITY;
     let mut vmax = f32::NEG_INFINITY;
-    for &v in slice {
+    for &v in trend {
         if v.is_finite() { lo = lo.min(v); hi = hi.max(v); vmin = vmin.min(v); vmax = vmax.max(v); }
     }
     if !lo.is_finite() || !hi.is_finite() {
@@ -781,15 +780,23 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
     cv.text(&f.s, rx, rel_y, &rel_txt, if rel_ref.is_some() { t.accent } else { t.dim });
 
     let color = rgb(0xf2, 0xf0, 0x20);
+    let npts = trend.len();
+    let denom = (npts.saturating_sub(1)).max(1) as f32;
     let mut prev: Option<(i32, i32)> = None;
-    for (i, &v) in slice.iter().enumerate() {
-        let x = gr.x + ((i as i32) * gr.w / (slice.len().saturating_sub(1).max(1) as i32));
+    for (i, &v) in trend.iter().enumerate() {
+        let x = gr.x + ((i as f32 * gr.w as f32) / denom).round() as i32;
+        let x = x.clamp(gr.x, gr.x + gr.w - 1);
         if !v.is_finite() { prev = None; continue; }
         let yf = (hi - v) / span;
         let y = gr.y + (yf * (gr.h - 1) as f32).round() as i32;
         let y = y.clamp(gr.y, gr.y + gr.h - 1);
         if let Some((px, py)) = prev {
-            cv.line(px, py, x, y, color);
+            if x == px {
+                // same pixel column: draw vertical extent
+                cv.line(px, py, x, y, color);
+            } else {
+                cv.line(px, py, x, y, color);
+            }
         } else {
             cv.pixel(x, y, color, 255);
         }
