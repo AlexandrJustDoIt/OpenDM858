@@ -295,6 +295,241 @@ impl TouchInput {
     }
 }
 
+struct PanelInput {
+    fd: Option<i32>,
+    parser: oos_hal::dm858::panel::FrameParser,
+    buf: [u8; 256],
+}
+
+impl PanelInput {
+    fn open(path: &str) -> Self {
+        let fd = Self::open_port(path);
+        let msg = match fd {
+            Some(fdv) => format!("opendm: panel input {path} fd={fdv}"),
+            None => format!("opendm: panel input {path}: not available"),
+        };
+        eprintln!("{msg}");
+        if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm-panel.log") {
+            use std::io::Write;
+            let _ = writeln!(logf, "{msg}");
+        }
+        Self {
+            fd,
+            parser: oos_hal::dm858::panel::FrameParser::new(),
+            buf: [0u8; 256],
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_port(path: &str) -> Option<i32> {
+        use std::os::unix::io::AsRawFd;
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(path).ok()?;
+        let fd = f.as_raw_fd();
+        unsafe {
+            let mut tio: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut tio) != 0 {
+                return None;
+            }
+            libc::cfmakeraw(&mut tio);
+            let baud: libc::speed_t = 0o010012; // B1500000
+            libc::cfsetispeed(&mut tio, baud);
+            libc::cfsetospeed(&mut tio, baud);
+            tio.c_cflag |= libc::CLOCAL | libc::CREAD | libc::CS8;
+            tio.c_cflag &= !(libc::PARENB | libc::CSTOPB | libc::CRTSCTS);
+            if libc::tcsetattr(fd, libc::TCSANOW, &tio) != 0 {
+                return None;
+            }
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+        std::mem::forget(f); // keep fd open for process lifetime
+        Some(fd)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open_port(_path: &str) -> Option<i32> {
+        None
+    }
+
+    fn poll(&mut self) -> Vec<oos_hal::dm858::panel::Frame> {
+        let mut out = Vec::new();
+        let Some(fd) = self.fd else { return out };
+        loop {
+            let n = unsafe { libc::read(fd, self.buf.as_mut_ptr() as *mut _, self.buf.len()) };
+            if n <= 0 {
+                break;
+            }
+            self.parser.push(&self.buf[..n as usize]);
+        }
+        loop {
+            match self.parser.next() {
+                Ok(Some(f)) => out.push(f),
+                Ok(None) => break,
+                Err(e) => {
+                    eprintln!("opendm: panel frame error: {e:?}");
+                    if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm-panel.log") {
+                        use std::io::Write;
+                        let _ = writeln!(logf, "frame_error: {e:?}");
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn send(&self, frame: &oos_hal::dm858::panel::Frame) {
+        let Some(fd) = self.fd else { return };
+        let buf = frame.encode();
+        unsafe {
+            libc::write(fd, buf.as_ptr() as *const _, buf.len());
+        }
+    }
+}
+
+fn panel_frame_log(f: oos_hal::dm858::panel::Frame) -> String {
+    use oos_hal::dm858::panel::{get_group, key};
+    let name = if f.group == get_group::KEYCODE {
+        match f.code {
+            key::DCV => "DCV",
+            key::DCI => "DCI",
+            key::TWO_WIRE => "2WR",
+            key::CONT => "CONT",
+            key::SECOND => "2ND",
+            key::ACV => "ACV",
+            key::ACI => "ACI",
+            key::CAP => "CAP",
+            key::FREQ => "FREQ",
+            key::SHIFT => "SHIFT",
+            key::BACK => "BACK",
+            key::OK => "OK",
+            key::TRIG => "TRIG",
+            key::UTILITY => "UTILITY",
+            key::MATH => "MATH",
+            key::SAVE => "SAVE",
+            key::MEAS => "MEAS",
+            key::HELP => "HELP",
+            key::RUN_HOLD => "RUN_HOLD",
+            key::SINGLE => "SINGLE",
+            key::UP => "UP",
+            key::LEFT => "LEFT",
+            key::RIGHT => "RIGHT",
+            key::DOWN => "DOWN",
+            key::AUTO => "AUTO",
+            key::POWER => "POWER",
+            _ => "UNKNOWN",
+        }
+    } else {
+        match f.group {
+            get_group::PDPOWER => "PDPOWER",
+            get_group::SYSTEM => "SYSTEM",
+            _ => "GROUP",
+        }
+    };
+    format!("group={} code=0x{:02x} event=0x{:02x} name={name}", f.group, f.code, f.event)
+}
+
+fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32) {
+    use oos_hal::dm858::panel::{led, send_group, Frame};
+    let f = app.meter.settings().function;
+    let mut want: u32 = 0;
+    let bit = |id: u8| 1u32 << (id as u32);
+    match f {
+        oos_dmm::Function::Dcv => want |= bit(led::DCV),
+        oos_dmm::Function::Acv => want |= bit(led::ACV),
+        oos_dmm::Function::Dci => want |= bit(led::DCI),
+        oos_dmm::Function::Aci => want |= bit(led::ACI),
+        oos_dmm::Function::Ohm2 => want |= bit(led::TWO_WIRE),
+        oos_dmm::Function::Ohm4 => want |= bit(led::FOUR_WIRE),
+        oos_dmm::Function::Cont => want |= bit(led::CONT),
+        oos_dmm::Function::Diode => want |= bit(led::DIODE),
+        oos_dmm::Function::Cap => want |= bit(led::CAP),
+        oos_dmm::Function::Freq => want |= bit(led::FREQ),
+        oos_dmm::Function::Period => want |= bit(led::PERIOD),
+        oos_dmm::Function::Sensor => want |= bit(led::SENSOR),
+    }
+    if app.meter.is_holding() {
+        want |= bit(led::RUN_HOLD);
+    }
+    if *last == want {
+        return;
+    }
+    *last = want;
+    // LED_MODE2: code=led id, event=on/off
+    for id in 0u8..=15u8 {
+        let on = (want & bit(id)) != 0;
+        panel.send(&Frame::new(send_group::LED_MODE2, id, if on { 1 } else { 0 }));
+    }
+}
+
+fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame) -> Option<app::Action> {
+    use oos_hal::dm858::panel::{get_group, key};
+    if f.group != get_group::KEYCODE {
+        return None;
+    }
+    // DM858 panel: observed short press = 0x0a then 0x0b (release). Dispatch on press only.
+    // Hold/repeat semantics not yet confirmed on hardware.
+    if f.event != 0x0a {
+        return None;
+    }
+    let menu_open = app.menu_page.is_some();
+    let range_open = app.range_dropdown;
+    Some(match f.code {
+        key::DCV => app::Action::Function(oos_dmm::Function::Dcv),
+        key::DCI => app::Action::Function(oos_dmm::Function::Dci),
+        key::TWO_WIRE => app::Action::Function(oos_dmm::Function::Ohm2),
+        key::CONT => app::Action::Function(oos_dmm::Function::Cont),
+        key::SECOND => app::Action::Screen(app::Screen::Second),
+        key::ACV => app::Action::Function(oos_dmm::Function::Acv),
+        key::ACI => app::Action::Function(oos_dmm::Function::Aci),
+        key::CAP => app::Action::Function(oos_dmm::Function::Cap),
+        key::FREQ => app::Action::Function(oos_dmm::Function::Freq),
+        key::SHIFT => return None, // modifier; handled as state later
+        key::BACK => app::Action::Back,
+        key::OK => {
+            if menu_open || range_open {
+                app::Action::Unsupported("OK (menu/range select not wired)")
+            } else {
+                app::Action::Unsupported("OK (panel)")
+            }
+        }
+        key::TRIG => app::Action::Screen(app::Screen::Trigger),
+        key::UTILITY => app::Action::Screen(app::Screen::Utility),
+        key::MATH => app::Action::Screen(app::Screen::Math),
+        key::SAVE => app::Action::Unsupported("SAVE (panel)"),
+        key::MEAS => app::Action::Screen(app::Screen::Functions),
+        key::HELP => app::Action::Unsupported("HELP (panel)"),
+        key::RUN_HOLD => app::Action::RunHold,
+        key::SINGLE => app::Action::Single,
+        key::UP => {
+            if menu_open || range_open {
+                app::Action::Unsupported("UP (menu nav not wired)")
+            } else {
+                app::Action::RangeUp
+            }
+        }
+        key::LEFT => app::Action::Back,
+        key::RIGHT => {
+            if menu_open || range_open {
+                app::Action::Unsupported("RIGHT (menu nav not wired)")
+            } else {
+                app::Action::Unsupported("RIGHT (panel)")
+            }
+        }
+        key::DOWN => {
+            if menu_open || range_open {
+                app::Action::Unsupported("DOWN (menu nav not wired)")
+            } else {
+                app::Action::RangeDown
+            }
+        }
+        key::AUTO => app::Action::Auto,
+        key::POWER => app::Action::Unsupported("POWER (panel)"),
+        _ => return Some(app::Action::Unsupported("unknown panel key")),
+    })
+}
+
 fn set_nonblock_fd(fd: i32) {
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFL);
@@ -370,6 +605,8 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
     }
     let mut cv = oos_render::Canvas::new(screen::W, screen::H);
     let mut touch = TouchInput::open();
+    let mut panel = PanelInput::open("/dev/ttyS3");
+    let mut panel_led_state: u32 = u32::MAX;
     set_nonblock_fd(0);
     let mut stdin_buf = Vec::new();
     let mut stdin_tmp = [0u8; 512];
@@ -387,6 +624,18 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
                 app.run(a);
             } else {
                 app.toast = format!("no control at {x},{y}");
+            }
+        }
+        // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
+        for f in panel.poll() {
+            let msg = panel_frame_log(f);
+            eprintln!("opendm: panel {msg}");
+            if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm-panel.log") {
+                use std::io::Write;
+                let _ = writeln!(logf, "panel {msg}");
+            }
+            if let Some(a) = panel_action(&app, f) {
+                app.run(a);
             }
         }
         // best-effort commands from stdin (non-blocking)
@@ -414,6 +663,8 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
                 }
             }
         }
+
+        panel_led_sync(&panel, &app, &mut panel_led_state);
 
         let now = std::time::Instant::now();
         if now.duration_since(last_draw) >= draw_interval {

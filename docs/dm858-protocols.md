@@ -32,6 +32,7 @@ a compatibility layer is only needed to run the stock app against OOS.
 Recovered from `com.rigol.keyboard.KeyboardManage`, `UartHandle`, `KeyCodeHandle` and `PanelKeyCodeParam`.
 
 - Device: `/dev/ttyS3`, 1 500 000 baud (`0x16e360`), 8 data bits, 1 stop bit, no parity.
+- SoC UART: `uart3` at `0x01c28c00` (`1c28c00.serial` on mainline), **PH0/PH1** mux function `uart3` (confirmed by stock debugfs pinmux and live FEL capture; an earlier PG6/PG7 assumption was wrong).
 - Frame: **6 bytes**, both directions:
 
 ```
@@ -56,8 +57,9 @@ Recovered from `com.rigol.keyboard.KeyboardManage`, `UartHandle`, `KeyCodeHandle
 There is no group 2.
 
 For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x4000_0000` and `KEY_STATUS` masks
-`0xff00`. The low byte is the key id below; the high byte/`event` is a key status. The exact pressed/released values are
-not proven from the smali, so the Rust API passes `event` through (`panel::key_status`).
+`0xff00`. The low byte is the key id below; the high byte/`event` is a key status.
+
+**Confirmed on hardware (DM858, stock capture and OpenDM FEL):** short press emits two frames with same `group/code`, `event=0x0a` then `event=0x0b` (press, release). Hold/repeat not yet confirmed. OpenDM dispatches on `0x0a` only.
 
 ### Send groups (`UartSendCodeGroupEnum`)
 

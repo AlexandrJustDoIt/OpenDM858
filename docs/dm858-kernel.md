@@ -52,7 +52,7 @@ and enables only three things (see [dm858-storage.md](dm858-storage.md) for the 
 | Node | Pins | Assumption | Evidence |
 |---|---|---|---|
 | `uart0` | PB22/PB23 | debug console at 115200 | common R40 wiring; not measured on a DM858 |
-| `uart3` | PG6/PG7 | front-panel MCU, `/dev/ttyS3` | the stock app opens `/dev/ttyS3`; the UART number is the only evidence |
+| `uart3` | PH0/PH1 | front-panel MCU, `/dev/ttyS3` | stock debugfs pinmux (`1c28c00.uart` on PH0/PH1) + stock app opens `/dev/ttyS3`; confirmed on FEL with live panel frames |
 | `mmc2` | PC5..PC15, 8 bit | the eMMC (31.2 GB, `mmcblk0`) | stock `/proc/partitions` and `/sys/.../1c11000.sdmmc`; pin set and bus width are the SoC defaults |
 
 Deliberately **absent**: DRAM size, PMIC (AXP) and regulators, NAND, Ethernet PHY and mode, USB host ports and
@@ -72,7 +72,7 @@ RAM, Cortex-A7 (r0p5 part 0xc07). Confirmed or corrected:
 
 | Item | Stock evidence | Consequence |
 |---|---|---|
-| Front-panel UART | `uart3: ttyS3 at MMIO 0x1c28c00` | UART3 is right |
+| Front-panel UART | `uart3: ttyS3 at MMIO 0x1c28c00`, stock pinmux **PH0/PH1** (`1c28c00.uart`) | UART3 is right; pinmux confirmed on stock debugfs and FEL live frames |
 | Storage | `sunxi-mmc 1c11000.sdmmc` = eMMC, `mmcblk0` | eMMC on SDC2 is right |
 | SD slot | `sunxi-mmc 1c0f000` probes and times out on every boot (`RTO`) | the controller exists, no card is fitted |
 | PMIC | `axp221s`, chip id 0x6, on `twi0` (`1c2ac00`) | AXP221 on i2c0, address 0x34; not yet in the DTS |

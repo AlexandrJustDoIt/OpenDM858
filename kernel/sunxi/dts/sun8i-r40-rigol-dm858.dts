@@ -40,7 +40,7 @@
 
 	aliases {
 		serial0 = &uart0;
-		/* The stock app opens /dev/ttyS3, so the front-panel MCU is assumed to be UART3. */
+		/* The stock app opens /dev/ttyS3, and stock pinmux confirms UART3 on PH0/PH1. */
 		serial3 = &uart3;
 		/* eMMC as mmc0, so it is mmcblk0 as on the stock system and in the OOS boot scripts. */
 		mmc0 = &mmc2;
@@ -73,10 +73,17 @@
 	status = "okay";
 };
 
-/* Front-panel MCU link (assumed, matches /dev/ttyS3 of the stock app). */
+/* Front-panel MCU link: stock debugfs confirms UART3 on PH0/PH1 (/dev/ttyS3). */
+&pio {
+	uart3_ph_pins: uart3-ph-pins {
+		pins = "PH0", "PH1";
+		function = "uart3";
+	};
+};
+
 &uart3 {
 	pinctrl-names = "default";
-	pinctrl-0 = <&uart3_pg_pins>;
+	pinctrl-0 = <&uart3_ph_pins>;
 	status = "okay";
 };
 
