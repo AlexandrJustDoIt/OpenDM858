@@ -71,9 +71,7 @@ For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x
 | `GROUP_SYSTEM_CMD` | 4 | `SystemManageEnum` | argument/0 |
 
 `SetLEDEnableByMode1(byte, byte)` sends group 1 with the two bytes as code/event; `SetLEDEnableByMode2(led, on)` sends
-group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open.
-
-**LED_MODE2 id map (confirmed on DM858 hardware, current panel mode):** `0=no visible LED, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV, 7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD, 16=SENSOR (17 also lights SENSOR)`. `PRESET` LED not observed. Note: an earlier full sweep reported 0-based IDs; recheck if panel behavior changes after power cycle/reset.
+group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open. See "Panel LEDs" below for the confirmed DM858 LED_MODE2 map.
 
 ### Keys (`KEY_*`)
 
@@ -95,10 +93,13 @@ group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open.
 
 Invalid/no key: `0xfe`. Scan code length: 6.
 
-### Panel LEDs (`PanelLedEnum`)
+### Panel LEDs (`PanelLedEnum` / `LED_MODE2`)
 
-`DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ=8, RUN/HOLD=9, SINGLE=10, SHIFT=11, 4WR=12,
-DIODE=13, PERIOD=14, SENSOR=15`.
+Stock enum names: `DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ=8, RUN/HOLD=9, SINGLE=10, SHIFT=11, 4WR=12, DIODE=13, PERIOD=14, SENSOR=15`.
+
+**OpenDM DM858 hardware map (current panel mode, 1-based IDs):** `0=none, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV, 7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD, 16=SENSOR (17 also lights SENSOR)`. `PRESET` LED not observed.
+
+**OpenDM behavior:** press dispatch on `event=0x0a` only; release `0x0b` ignored. SHIFT is a toggle (1st press on, 2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`, `Shift+2ND=Preset` (action unsupported, no LED). RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED latched while single-armed/held until RUN/HOLD resume or function change.
 
 ### System commands (`SystemManageEnum`)
 
