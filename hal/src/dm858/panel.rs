@@ -196,6 +196,7 @@ pub mod power_cmd {
 }
 
 /// Panel LED ids (`PanelLedEnum`), used with [`Frame`] group `LED_MODE2`, code = id, event = on/off.
+/// Confirmed on DM858 hardware by full LED_MODE2 id sweep (0-15).
 pub mod led {
     pub const DCV: u8 = 0;
     pub const DCI: u8 = 1;
@@ -212,7 +213,7 @@ pub mod led {
     pub const FOUR_WIRE: u8 = 12;
     pub const DIODE: u8 = 13;
     pub const PERIOD: u8 = 14;
-    pub const SENSOR: u8 = 15;
+    pub const SENSOR: u8 = 15; // no visible LED observed at ID 15 in sweep; keep for protocol completeness
 }
 
 /// After a key frame (`group == KEYCODE`) the stock app adds `0x4000_0000` to the 16-bit scan code and splits it again
