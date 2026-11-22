@@ -430,7 +430,7 @@ fn panel_frame_log(f: oos_hal::dm858::panel::Frame) -> String {
     format!("group={} code=0x{:02x} event=0x{:02x} name={name}", f.group, f.code, f.event)
 }
 
-fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32) {
+fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool) {
     use oos_hal::dm858::panel::{led, send_group, Frame};
     let f = app.meter.settings().function;
     let mut want: u32 = 0;
@@ -449,8 +449,15 @@ fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32) {
         oos_dmm::Function::Period => want |= bit(led::PERIOD),
         oos_dmm::Function::Sensor => want |= bit(led::SENSOR),
     }
-    if app.meter.is_holding() {
+    // RUN LED inverted: on when running, off when hold.
+    if !app.meter.is_holding() {
         want |= bit(led::RUN_HOLD);
+    }
+    if app.second.is_some() {
+        want |= bit(led::SECOND);
+    }
+    if shift {
+        want |= bit(led::SHIFT);
     }
     if *last == want {
         return;
@@ -463,7 +470,7 @@ fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32) {
     }
 }
 
-fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame) -> Option<app::Action> {
+fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame, shift: &mut bool) -> Option<app::Action> {
     use oos_hal::dm858::panel::{get_group, key};
     if f.group != get_group::KEYCODE {
         return None;
@@ -475,17 +482,46 @@ fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame) -> Option<app::
     }
     let menu_open = app.menu_page.is_some();
     let range_open = app.range_dropdown;
-    Some(match f.code {
-        key::DCV => app::Action::Function(oos_dmm::Function::Dcv),
-        key::DCI => app::Action::Function(oos_dmm::Function::Dci),
-        key::TWO_WIRE => app::Action::Function(oos_dmm::Function::Ohm2),
-        key::CONT => app::Action::Function(oos_dmm::Function::Cont),
-        key::SECOND => app::Action::Screen(app::Screen::Second),
-        key::ACV => app::Action::Function(oos_dmm::Function::Acv),
-        key::ACI => app::Action::Function(oos_dmm::Function::Aci),
-        key::CAP => app::Action::Function(oos_dmm::Function::Cap),
-        key::FREQ => app::Action::Function(oos_dmm::Function::Freq),
-        key::SHIFT => return None, // modifier; handled as state later
+
+    if f.code == key::SHIFT {
+        *shift = !*shift;
+        return None;
+    }
+
+    let shift_active = *shift;
+    // Clear shift on mode change/combo; keep for non-mode keys? "2-е/смена режима off".
+    let mut clear_shift = false;
+
+    let action = match f.code {
+        key::DCV => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Dcv) }
+        key::DCI => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Dci) }
+        key::TWO_WIRE => {
+            clear_shift = shift_active;
+            if shift_active { app::Action::Function(oos_dmm::Function::Ohm4) }
+            else { app::Action::Function(oos_dmm::Function::Ohm2) }
+        }
+        key::CONT => {
+            clear_shift = shift_active;
+            if shift_active { app::Action::Function(oos_dmm::Function::Diode) }
+            else { app::Action::Function(oos_dmm::Function::Cont) }
+        }
+        key::SECOND => {
+            clear_shift = shift_active;
+            if shift_active { app::Action::Unsupported("PRESET (panel)") }
+            else { app::Action::Screen(app::Screen::Second) }
+        }
+        key::ACV => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Acv) }
+        key::ACI => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Aci) }
+        key::CAP => {
+            clear_shift = shift_active;
+            if shift_active { app::Action::Function(oos_dmm::Function::Sensor) }
+            else { app::Action::Function(oos_dmm::Function::Cap) }
+        }
+        key::FREQ => {
+            clear_shift = shift_active;
+            if shift_active { app::Action::Function(oos_dmm::Function::Period) }
+            else { app::Action::Function(oos_dmm::Function::Freq) }
+        }
         key::BACK => app::Action::Back,
         key::OK => {
             if menu_open || range_open {
@@ -527,7 +563,11 @@ fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame) -> Option<app::
         key::AUTO => app::Action::Auto,
         key::POWER => app::Action::Unsupported("POWER (panel)"),
         _ => return Some(app::Action::Unsupported("unknown panel key")),
-    })
+    };
+    if clear_shift {
+        *shift = false;
+    }
+    Some(action)
 }
 
 fn set_nonblock_fd(fd: i32) {
@@ -607,6 +647,8 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
     let mut touch = TouchInput::open();
     let mut panel = PanelInput::open("/dev/ttyS3");
     let mut panel_led_state: u32 = u32::MAX;
+    let mut panel_shift: bool = false;
+    let mut panel_last_fn = app.meter.settings().function;
     set_nonblock_fd(0);
     let mut stdin_buf = Vec::new();
     let mut stdin_tmp = [0u8; 512];
@@ -634,7 +676,7 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
                 use std::io::Write;
                 let _ = writeln!(logf, "panel {msg}");
             }
-            if let Some(a) = panel_action(&app, f) {
+            if let Some(a) = panel_action(&app, f, &mut panel_shift) {
                 app.run(a);
             }
         }
@@ -664,7 +706,12 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
             }
         }
 
-        panel_led_sync(&panel, &app, &mut panel_led_state);
+        let cur_fn = app.meter.settings().function;
+        if cur_fn != panel_last_fn {
+            panel_shift = false;
+            panel_last_fn = cur_fn;
+        }
+        panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift);
 
         let now = std::time::Instant::now();
         if now.duration_since(last_draw) >= draw_interval {
