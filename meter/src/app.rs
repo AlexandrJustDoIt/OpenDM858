@@ -435,7 +435,7 @@ impl App {
                     }
                     "trend_ms" => {
                         if let Ok(v) = v.trim().parse::<u64>() {
-                            self.trend_ms = match v { 0 | 200 | 400 | 800 | 1600 => v, _ => self.trend_ms };
+                            self.trend_ms = match v { 0 | 50 | 100 | 200 | 400 | 800 | 1600 => v, _ => self.trend_ms };
                         }
                     }
                     _ => {
@@ -899,7 +899,9 @@ impl App {
             }
             Action::TrendIntervalNext => {
                 self.trend_ms = match self.trend_ms {
-                    0 => 200,
+                    0 => 50,
+                    50 => 100,
+                    100 => 200,
                     200 => 400,
                     400 => 800,
                     800 => 1600,
