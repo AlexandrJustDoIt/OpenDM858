@@ -192,6 +192,10 @@ impl Meter {
         self.hold
     }
 
+    pub fn is_single_armed(&self) -> bool {
+        self.single
+    }
+
     pub fn statistics(&self) -> (u64, f64, f64, f64) {
         (self.stats.count, self.stats.min, self.stats.max, self.stats.average())
     }

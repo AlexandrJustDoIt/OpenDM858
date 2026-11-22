@@ -453,6 +453,9 @@ fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: boo
     if !app.meter.is_holding() {
         want |= bit(led::RUN_HOLD);
     }
+    if app.meter.is_single_armed() {
+        want |= bit(led::SINGLE);
+    }
     if app.second.is_some() {
         want |= bit(led::SECOND);
     }

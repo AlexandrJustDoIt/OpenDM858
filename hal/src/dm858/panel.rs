@@ -215,7 +215,7 @@ pub mod led {
     pub const FOUR_WIRE: u8 = 13;
     pub const DIODE: u8 = 14;
     pub const PERIOD: u8 = 15;
-    pub const SENSOR: u8 = 0; // no visible LED observed; keep for protocol completeness
+    pub const SENSOR: u8 = 16; // confirmed on hardware (IDs 16/17 light SENSOR)
 }
 
 /// After a key frame (`group == KEYCODE`) the stock app adds `0x4000_0000` to the 16-bit scan code and splits it again
