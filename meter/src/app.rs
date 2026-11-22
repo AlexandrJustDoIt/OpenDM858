@@ -316,6 +316,10 @@ pub struct App {
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
     pub menu_stack: Vec<MenuPage>,
+    /// Recent main-reading values for trend plot (OL/invalid = NaN).
+    pub trend: Vec<f32>,
+    /// Last time a trend sample was pushed (rate-limits trend scroll speed).
+    trend_last_push: Option<std::time::Instant>,
 }
 
 impl Default for App {
@@ -358,6 +362,8 @@ impl App {
             range_dropdown: false,
             menu_page: None,
             menu_stack: Vec::new(),
+            trend: Vec::new(),
+            trend_last_push: None,
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -478,6 +484,22 @@ impl App {
         self.frames += 1;
         match self.meter.measure(&mut self.front) {
             Ok(Some(r)) => {
+                let interval_ms = match self.meter.settings().rate {
+                    Rate::Slow => 800u64,
+                    Rate::Medium => 400u64,
+                    Rate::Fast => 200u64,
+                };
+                let now = std::time::Instant::now();
+                let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms);
+                if push {
+                    let v = if r.overload { f32::NAN } else { r.value as f32 };
+                    self.trend.push(v);
+                    if self.trend.len() > 600 {
+                        let drop = self.trend.len() - 600;
+                        self.trend.drain(0..drop);
+                    }
+                    self.trend_last_push = Some(now);
+                }
                 self.last = Some(r);
                 self.check_continuity();
             }
@@ -730,6 +752,7 @@ impl App {
             Action::Function(f) => {
                 self.meter.set_function(f);
                 self.screen = Screen::Main;
+                self.trend.clear();
                 self.save_state();
             }
             Action::Auto => {

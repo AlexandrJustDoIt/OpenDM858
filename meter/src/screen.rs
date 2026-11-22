@@ -586,7 +586,218 @@ fn draw_bottom(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     }
 }
 
-fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme) {
+fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
+    let s = range_label.strip_prefix("AUTO ").unwrap_or(range_label).trim();
+    if s.is_empty() || s == "AUTO" { return None; }
+    // "THR 10Ω" / "THR 10 Ω" - no bar scale
+    if s.starts_with("THR") { return None; }
+    let mut parts = s.split_whitespace();
+    let num = parts.next()?;
+    let unit = parts.next().unwrap_or("");
+    let v: f64 = num.replace(',', ".").parse().ok()?;
+    let mul = if unit.starts_with('M') { 1e6 }
+        else if unit.starts_with('k') { 1e3 }
+        else if unit.starts_with('m') { 1e-3 }
+        else if unit.starts_with('µ') || unit.starts_with('u') { 1e-6 }
+        else if unit.starts_with('n') { 1e-9 }
+        else if unit.starts_with('p') { 1e-12 }
+        else { 1.0 };
+    let base = match function {
+        Function::Ohm2 | Function::Ohm4 | Function::Cont => "Ω",
+        Function::Dcv | Function::Acv => "V",
+        Function::Dci | Function::Aci => "A",
+        Function::Cap => "F",
+        Function::Freq => "Hz",
+        Function::Period => "s",
+        Function::Diode => "V",
+        Function::Sensor => "°C",
+    };
+    let _ = base;
+    Some(v * mul)
+}
+
+fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f64> {
+    if overload || !value.is_finite() || fs <= 0.0 { return None; }
+    let f = value / fs;
+    Some(if bipolar { f.clamp(-1.0, 1.0) } else { f.clamp(0.0, 1.0) })
+}
+
+fn fmt_scale(v: f64) -> String {
+    let a = v.abs();
+    let sign = if v < -1e-12 { "-" } else { "" };
+    let x = a;
+    let s = if x >= 100.0 { format!("{x:.0}") }
+        else if x >= 10.0 { format!("{x:.1}") }
+        else if x >= 1.0 { format!("{x:.2}") }
+        else if x >= 0.1 { format!("{x:.3}") }
+        else { format!("{x:.4}") };
+    format!("{sign}{s}")
+}
+
+fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar: bool, fs: Option<f64>, unit: &str, t: &Theme) {
+    let bg = mix(t.panel, t.bg, 80);
+    cv.round(r, 4, bg, 255);
+    cv.round_outline(r, 4, t.panel_border);
+    let label_h = 16i32;
+    let bar_area_h = (r.h - label_h - 6).max(12);
+    let pad = 4;
+    let inner = Rect::new(r.x + pad, r.y + pad, r.w - pad * 2, bar_area_h - pad);
+    if inner.w <= 0 || inner.h <= 0 { return; }
+    let segs = 50i32;
+    let gap = 2i32;
+    let seg_w = ((inner.w - gap * (segs - 1)) / segs).max(2);
+    let total_w = seg_w * segs + gap * (segs - 1);
+    let x0 = inner.x + (inner.w - total_w) / 2;
+    let ol = frac.is_none();
+    let fill_color = if ol { t.danger } else { rgb(0xf2, 0xf0, 0x20) };
+    let off = mix(t.panel_border, t.panel, 120);
+
+    let (lit_a, lit_b) = if ol {
+        (0, segs)
+    } else if let Some(fv) = frac {
+        if bipolar {
+            let half = segs / 2;
+            let k = ((fv.abs() * half as f64) + 0.5) as i32;
+            let k = k.clamp(0, half);
+            if fv >= 0.0 { (half, half + k) } else { (half - k, half) }
+        } else {
+            let k = ((fv.abs() * segs as f64) + 0.5) as i32;
+            (0, k.clamp(0, segs))
+        }
+    } else {
+        (0, 0)
+    };
+
+    for i in 0..segs {
+        let x = x0 + i * (seg_w + gap);
+        let major = i % 5 == 0 || i == segs - 1 || (bipolar && i == segs / 2 - 1);
+        let dy = if major { 0 } else { (inner.h / 4).max(1) };
+        let sr = Rect::new(x, inner.y + dy, seg_w, inner.h - dy);
+        let lit = i >= lit_a && i < lit_b;
+        cv.fill(sr, if lit { fill_color } else { off });
+    }
+    if bipolar {
+        let cx = x0 + (segs / 2) * (seg_w + gap) - gap / 2;
+        cv.vline(cx, r.y + 1, r.y + bar_area_h - 1, t.text);
+    }
+
+    // scale labels: min / mid / max
+    let ly = r.y + bar_area_h + 1;
+    let u = if unit.is_empty() { "" } else { unit };
+    let (lmin, lmid, lmax) = if let Some(fs) = fs {
+        if bipolar {
+            (format!("{}{}", fmt_scale(-fs), u), format!("0{}", u), format!("{}{}", fmt_scale(fs), u))
+        } else {
+            (format!("0{}", u), format!("{}{}", fmt_scale(fs / 2.0), u), format!("{}{}", fmt_scale(fs), u))
+        }
+    } else {
+        ("-".to_string(), "-".to_string(), "-".to_string())
+    };
+    let lab_color = t.dim;
+    cv.text(&f.s, x0, ly + 12, &lmin, lab_color);
+    let mid_x = x0 + total_w / 2 - ((lmid.len() as i32) * 4);
+    cv.text(&f.s, mid_x.max(x0), ly + 12, &lmid, lab_color);
+    let max_w = (lmax.len() as i32) * 8;
+    cv.text(&f.s, (x0 + total_w - max_w).max(x0), ly + 12, &lmax, lab_color);
+}
+
+fn fmt_trend_val(v: f64) -> String {
+    let a = v.abs();
+    let sign = if v < 0.0 { "-" } else { "" };
+    let x = a;
+    let s = if x >= 1000.0 { format!("{x:.0}") }
+        else if x >= 100.0 { format!("{x:.1}") }
+        else if x >= 10.0 { format!("{x:.2}") }
+        else if x >= 1.0 { format!("{x:.3}") }
+        else if x >= 0.01 { format!("{x:.4}") }
+        else { format!("{x:.3e}") };
+    format!("{sign}{s}")
+}
+
+fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Option<f64>, t: &Theme) {
+    let bg = mix(t.panel, t.bg, 70);
+    cv.round(r, 4, bg, 255);
+    cv.round_outline(r, 4, t.panel_border);
+    let left_w = 58i32;
+    let right_w = 92i32;
+    let pad_y = 6i32;
+    let gr = Rect::new(r.x + left_w, r.y + pad_y, r.w - left_w - right_w - 4, r.h - pad_y * 2);
+    if gr.w <= 4 || gr.h <= 4 { return; }
+    // grid
+    let grid = mix(t.panel_border, bg, 120);
+    for i in 1..4 {
+        let y = gr.y + gr.h * i / 4;
+        cv.dashed_hline(gr.x, gr.x + gr.w, y, 4, 4, grid);
+    }
+    for i in 1..8 {
+        let x = gr.x + gr.w * i / 8;
+        cv.dashed_vline(x, gr.y, gr.y + gr.h, 4, 4, grid);
+    }
+
+    if trend.is_empty() {
+        cv.text(&f.s, gr.x + 6, gr.y + 14, "no trend data", t.dim);
+        return;
+    }
+    let n = gr.w.max(2) as usize;
+    let start = trend.len().saturating_sub(n);
+    let slice = &trend[start..];
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    let mut vmin = f32::INFINITY;
+    let mut vmax = f32::NEG_INFINITY;
+    for &v in slice {
+        if v.is_finite() { lo = lo.min(v); hi = hi.max(v); vmin = vmin.min(v); vmax = vmax.max(v); }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        cv.text(&f.s, gr.x + 6, gr.y + 14, "OL / no data", t.dim);
+        return;
+    }
+    if (hi - lo).abs() < 1e-12 { hi = lo + 1.0; lo -= 1.0; }
+    let span0 = hi - lo;
+    let pad_span = span0 * 0.08;
+    lo -= pad_span; hi += pad_span;
+    let span = hi - lo;
+
+    // left scale labels (top=max, bottom=min of scale)
+    let scale_col = t.dim;
+    cv.text(&f.s, r.x + 4, gr.y + 10, &fmt_trend_val(hi as f64), scale_col);
+    cv.text(&f.s, r.x + 4, gr.y + gr.h, &fmt_trend_val(lo as f64), scale_col);
+    let mid = (hi as f64 + lo as f64) / 2.0;
+    cv.text(&f.s, r.x + 4, gr.y + gr.h / 2 + 5, &fmt_trend_val(mid), scale_col);
+
+    // right side: observed min/max and REL
+    let rx = gr.x + gr.w + 6;
+    let val_col = rgb(0xf2, 0xf0, 0x20);
+    cv.text(&f.s, rx, gr.y + 10, "MAX", t.dim);
+    cv.text(&f.s, rx, gr.y + 22, &fmt_trend_val(vmax as f64), val_col);
+    cv.text(&f.s, rx, gr.y + gr.h / 2 + 2, "MIN", t.dim);
+    cv.text(&f.s, rx, gr.y + gr.h / 2 + 14, &fmt_trend_val(vmin as f64), val_col);
+    let rel_y = gr.y + gr.h - 12;
+    let rel_txt = match rel_ref {
+        Some(rf) => fmt_trend_val(rf),
+        None => "---".to_string(),
+    };
+    cv.text(&f.s, rx, rel_y - 12, "REL", t.dim);
+    cv.text(&f.s, rx, rel_y, &rel_txt, if rel_ref.is_some() { t.accent } else { t.dim });
+
+    let color = rgb(0xf2, 0xf0, 0x20);
+    let mut prev: Option<(i32, i32)> = None;
+    for (i, &v) in slice.iter().enumerate() {
+        let x = gr.x + ((i as i32) * gr.w / (slice.len().saturating_sub(1).max(1) as i32));
+        if !v.is_finite() { prev = None; continue; }
+        let yf = (hi - v) / span;
+        let y = gr.y + (yf * (gr.h - 1) as f32).round() as i32;
+        let y = y.clamp(gr.y, gr.y + gr.h - 1);
+        if let Some((px, py)) = prev {
+            cv.line(px, py, x, y, color);
+        } else {
+            cv.pixel(x, y, color, 255);
+        }
+        prev = Some((x, y));
+    }
+}
+
+fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme, app: &App) {
     cv.round(r, t.radius.max(8), t.panel, 255);
     cv.round_outline(r, t.radius.max(8), t.panel_border);
     let (num, unit) = parts;
@@ -635,7 +846,7 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let cx = left.x + 16;
     let cw = left.w - 28;
     let mid = left.y + r.h / 2;
-    // Left: mode/range - 2WR / AUTO / 100 Ω
+    // Left: mode/range
     let fr = Rect::new(cx, mid - 72, cw, 56);
     cv.text_in(&f.xl, fr, 0, function, yellow);
     cv.text_in(&f.xl, Rect::new(cx + 1, mid - 72, cw, 56), 0, function, yellow);
@@ -661,16 +872,45 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
         cv.text_in(&f.s, Rect::new(cx, mid + 52, cw, 20), 0, hint, t.dim);
     }
 
-    let read_right_pad = 170;
-    let remaining = read_right_pad; // space from read rect end to panel edge
-    let read = Rect::new(r.x + left_w + 10, r.y, r.w - left_w - 10 - read_right_pad + remaining / 2, r.h);
+    // Right area: value on top, bar + trend below
+    let rx = r.x + left_w + 10;
+    let rw = r.w - left_w - 20;
+    let value_h = if r.h < 340 { 120 } else { 170 };
+    let bar_h = if r.h < 340 { 28 } else { 38 };
+    let gap_y = 8;
+    let trend_y = r.y + value_h + gap_y + bar_h + gap_y;
+    let trend_h = (r.y + r.h - 10 - trend_y).max(40);
+
+    let read = Rect::new(rx, r.y + 4, rw - 170, value_h - 8);
     cv.text_in(&f.xhuge, read, 2, num, value_color);
     if !unit.is_empty() {
-        // Top-right corner: yellow, bold, 1.5x smaller than before
         let ur = Rect::new(r.x + r.w - 170, r.y + 8, 162, 80);
         cv.text_in(&f.big, ur, 2, unit, yellow);
         cv.text_in(&f.big, Rect::new(r.x + r.w - 169, r.y + 8, 162, 80), 2, unit, yellow);
     }
+
+    let func = app.meter.settings().function;
+    let bipolar = matches!(func, Function::Dcv | Function::Dci);
+    let fs_base = parse_range_full_scale(range, func);
+    let (frac, ol) = if let Some(last) = app.last.as_ref() {
+        let fsv = fs_base.unwrap_or_else(|| last.value.abs().max(1.0));
+        (bar_fraction(last.value, fsv, last.overload, bipolar), last.overload)
+    } else {
+        (None, false)
+    };
+    let bar_label_h = 18i32;
+    let bar_r = Rect::new(rx, r.y + value_h + gap_y, rw, bar_h + bar_label_h);
+    let range_clean = range.strip_prefix("AUTO ").unwrap_or(range);
+    let mut rp = range_clean.split_whitespace();
+    let fs_display = rp.next().and_then(|n| n.replace(',', ".").parse::<f64>().ok());
+    let bar_unit = rp.next().unwrap_or("");
+    draw_bargraph(cv, f, bar_r, if ol { None } else { frac }, bipolar, fs_display, bar_unit, t);
+
+    let trend_y = bar_r.y + bar_r.h + gap_y;
+    let trend_h = (r.y + r.h - 10 - trend_y).max(40);
+    let trend_r = Rect::new(rx, trend_y, rw, trend_h);
+    let rel_ref = app.meter.reference();
+    draw_trend(cv, f, trend_r, &app.trend, rel_ref, t);
 }
 
 fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
@@ -785,9 +1025,9 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
 
     match app.screen {
         Screen::Main => {
-            draw_read_panel(cv, f, app.meter.settings().function.name(), &app.range_label(), &app.main_parts(), main_rect(app), false, t);
+            draw_read_panel(cv, f, app.meter.settings().function.name(), &app.range_label(), &app.main_parts(), main_rect(app), false, t, app);
             if let Some(s) = app.second.as_ref() {
-                draw_read_panel(cv, f, s.meter.settings().function.name(), &app.second_range_label(), &app.second_parts(), SECOND, true, t);
+                draw_read_panel(cv, f, s.meter.settings().function.name(), &app.second_range_label(), &app.second_parts(), SECOND, true, t, app);
                 cv.text(&f.s, SECOND.x + 12, SECOND.y + 14, "2ND", t.dim);
             }
             draw_ad(app, cv, f, t);
