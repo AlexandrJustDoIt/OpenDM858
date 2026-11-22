@@ -430,7 +430,7 @@ fn panel_frame_log(f: oos_hal::dm858::panel::Frame) -> String {
     format!("group={} code=0x{:02x} event=0x{:02x} name={name}", f.group, f.code, f.event)
 }
 
-fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool) {
+fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool, single: bool) {
     use oos_hal::dm858::panel::{led, send_group, Frame};
     let f = app.meter.settings().function;
     let mut want: u32 = 0;
@@ -453,7 +453,7 @@ fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: boo
     if !app.meter.is_holding() {
         want |= bit(led::RUN_HOLD);
     }
-    if app.meter.is_single_armed() {
+    if single || app.meter.is_single_armed() {
         want |= bit(led::SINGLE);
     }
     if app.second.is_some() {
@@ -467,7 +467,7 @@ fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: boo
     }
     *last = want;
     // LED_MODE2: code=led id, event=on/off
-    for id in 0u8..=15u8 {
+    for id in 0u8..=16u8 {
         let on = (want & bit(id)) != 0;
         panel.send(&Frame::new(send_group::LED_MODE2, id, if on { 1 } else { 0 }));
     }
@@ -651,6 +651,7 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
     let mut panel = PanelInput::open("/dev/ttyS3");
     let mut panel_led_state: u32 = u32::MAX;
     let mut panel_shift: bool = false;
+    let mut panel_single: bool = false;
     let mut panel_last_fn = app.meter.settings().function;
     set_nonblock_fd(0);
     let mut stdin_buf = Vec::new();
@@ -680,6 +681,12 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
                 let _ = writeln!(logf, "panel {msg}");
             }
             if let Some(a) = panel_action(&app, f, &mut panel_shift) {
+                if matches!(a, app::Action::Single) {
+                    panel_single = true;
+                }
+                if matches!(a, app::Action::RunHold) && app.meter.is_holding() {
+                    panel_single = false;
+                }
                 app.run(a);
             }
         }
@@ -712,9 +719,10 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
         let cur_fn = app.meter.settings().function;
         if cur_fn != panel_last_fn {
             panel_shift = false;
+            panel_single = false;
             panel_last_fn = cur_fn;
         }
-        panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift);
+        panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift, panel_single);
 
         let now = std::time::Instant::now();
         if now.duration_since(last_draw) >= draw_interval {
