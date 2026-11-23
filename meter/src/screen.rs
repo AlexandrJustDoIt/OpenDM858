@@ -792,7 +792,10 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
         let y = gr.y + (yf * (gr.h - 1) as f32).round() as i32;
         let y = y.clamp(gr.y, gr.y + gr.h - 1);
         if let Some((px, py)) = prev {
-            cv.line(px, py, x, y, color);
+            cv.line(px, py, x, py, color);
+            if py != y {
+                cv.line(x, py, x, y, color);
+            }
         } else {
             cv.pixel(x, y, color, 255);
         }
