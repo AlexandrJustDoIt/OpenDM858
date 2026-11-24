@@ -534,6 +534,10 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     last_r22: Option<u8>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
+    /// CAP counter sums of the finished windows (opendm40's cap_ct_b / cap_ct_n): the periods and
+    /// the gate ticks; their ratio is the oscillator period, averaged over the windows.
+    cap_ct_b: u32,
+    cap_ct_n: u32,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -576,6 +580,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             last_stock: None,
             last_r22: None,
             last_r20: None,
+            cap_ct_b: 0,
+            cap_ct_n: 0,
             last_error: None,
             last_debug: None,
         }
@@ -706,6 +712,17 @@ impl<R: Shift595> StockFrontEnd<R> {
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
     }
 
+    /// opendm40's `cap_ctr_restart`: the CAP counter preset is 0 (not the freq gate's 0xfc0000) and
+    /// the window runs until CTA passes 8e6 (~1.6 s), accumulating period/tick sums.
+    fn cap_ctr_restart(&mut self) {
+        let Some(r20) = self.last_r20 else { return };
+        let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
+        let _ = self.spi.write(&[0x1b << 1, 0x00]);
+        let _ = self.spi.write(&[0x1c << 1, 0x00]);
+        let _ = self.spi.write(&[0x1d << 1, 0x00]);
+        let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
+    }
+
     /// Frequency/period from the HY3131 counter (opendm40's `read_counters`): R15..R1D hold CTC, CTB
     /// and CTA (a u24 each). Each read restarts the gate, so a reading covers the window since the
     /// previous one (the first after a config change is short). FREQ is the input's Hz, PERIOD its
@@ -738,23 +755,41 @@ impl<R: Shift595> StockFrontEnd<R> {
 
     /// Capacitance from the comparator period of the cap rows (opendm40's `cap_ctr`: the rows run an
     /// RC oscillator on the comparator; CTB counts its periods against CTA's 4.9 MHz gate ticks).
-    /// The stock's cali_6_* points map the ticks-per-period count to the value. Provisional: the raw
-    /// ratio is taken as the stock's count — the debug line shows cta, ctb and the ratio to settle the
-    /// scale on the unit. Each read covers the window since the previous one (ctr_restart).
+    /// The window runs from the preset 0 until CTA passes 8e6 (~1.6 s) and is then restarted
+    /// (opendm40's cap_ctr_restart — the freq gate's 0xfc0000 preset does not belong here).
+    /// Provisional: the period ratio is taken as the stock's count — the debug line shows cta, ctb,
+    /// the live CTA probe and the ratio to settle the scale on the unit.
     fn read_cap(&mut self) -> Result<RawReading, FrontEndError> {
         let mut b = [0u8; 9];
         self.spi.read_data(0x15, &mut b)?;
         let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
         let (ctb, cta) = (u24(3), u24(6));
-        self.ctr_restart();
         let mut dbg = format!("cap cta={cta} ctb={ctb} ");
-        if ctb == 0 {
+        // The running window joins the sums; past 8e6 ticks (~1.6 s) the window ends and the counter
+        // restarts from the preset 0 (opendm40's cap_ctr_rate / cap_ctr_restart).
+        let (tb, tn) = (self.cap_ct_b.wrapping_add(ctb), self.cap_ct_n.wrapping_add(cta));
+        if cta > 8_000_000 {
+            if self.cap_ct_n > 1 << 30 {
+                self.cap_ct_b /= 2;
+                self.cap_ct_n /= 2;
+            }
+            self.cap_ct_b = self.cap_ct_b.wrapping_add(ctb);
+            self.cap_ct_n = self.cap_ct_n.wrapping_add(cta);
+            self.cap_ctr_restart();
+            dbg.push_str("restart ");
+        }
+        if tb == 0 {
             dbg.push_str("no periods yet");
             self.last_debug = Some(dbg);
             return Err(FrontEndError::NotImplemented);
         }
-        let count = (cta as f64 + 262_144.0) / ctb as f64;
-        dbg.push_str(&format!("count={count:.1} "));
+        // The cali_6_* count space is the oscillator period in gate ticks scaled by 512 on the
+        // oscillator rows (ranges 0..5, the T52744 block); the ramp rows (6/7, the T52710 base)
+        // are in plain ticks. The 512 is fitted on the unit (89.6 µF against a DM40: 504 measured,
+        // 512 accepted; the ramp rows fitted 1.0 on the same cap).
+        let scale = if self.config.range < 6 { 512.0 } else { 1.0 };
+        let count = tn as f64 / tb as f64 * scale;
+        dbg.push_str(&format!("count={count:.1} sums={tn}/{tb} "));
         let out = decode_cal(self.config, count, &mut dbg);
         self.last_debug = Some(dbg);
         match out {
@@ -901,6 +936,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 self.last_stock = Some(stock.clone());
                 self.last_error = None;
                 self.apply(&stock)?;
+                self.cap_ct_b = 0;
+                self.cap_ct_n = 0;
                 settle_after_config(self.config.rate);
                 Ok(())
             }

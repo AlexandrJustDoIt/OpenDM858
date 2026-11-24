@@ -65,6 +65,16 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
                 println!("{}", app.toast);
             }
         }
+        "dbg" => {
+            // The hardware front end's last decode trace (cap cta/ctb, cal path, ...).
+            match app.front.hw_last_debug() {
+                Some(d) => println!("{d}"),
+                None => println!("dbg: none"),
+            }
+            if let Some(e) = app.front.hw_last_error() {
+                println!("dbg error: {e}");
+            }
+        }
         "rawcfg" => {
             // Debug: apply an arbitrary HY3131 row + 595 byte:
             // `rawcfg <104 hex chars: 26 {reg,val} pairs> <595 byte hex>`.
