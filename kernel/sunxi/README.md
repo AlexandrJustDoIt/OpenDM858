@@ -63,7 +63,8 @@ board.
   EMAC, USB, display and thermal drivers.
 - The Allwinner BSP kernel is 3.10 (the stock DM858 runs Android 7.1.1), which has no Rust userspace problem but a
   large maintenance and security gap.
-- The DHO patches in `../patches` are RK3399-specific and do not apply.
+- The DHO patches in `../patches` are RK3399-specific, except the touch panel one: `FT5x22` is the same part as the
+  DHO's, and its `edt-ft5x06` patch is copied here as `patches/0013-input-edt-ft5x06-ft5422.patch`.
 
 U-Boot is the other half: mainline U-Boot `v2026.10` supports `MACH_SUN8I_R40`. The stock Allwinner boot0/U-Boot and
 the card layout are still unknown, so no boot image is built here yet. See `../../docs/dm858-kernel.md`.

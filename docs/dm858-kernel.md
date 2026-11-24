@@ -16,7 +16,7 @@ unknown.
 | SoC architecture | arm64 | armv7 (32-bit) |
 | Stock kernel | Rockchip BSP 4.4/5.10, heavily patched | Allwinner BSP 3.10 (Android 7.1.1) |
 | Upstream support | good, but the DHO needs BSP patches for the FPGA path | good for the SoC: `arch/arm/mach-sunxi`, `arch/arm/boot/dts/allwinner/sun8i-r40.dtsi`, MMC, UART, EMAC, USB, display, thermal, watchdog |
-| Kernel build | `kernel/build-base.sh`, patches in `kernel/patches`, `kernel/config` | `kernel/sunxi/build.sh`, no patches, `sunxi_defconfig` + `kernel/sunxi/config.fragment` |
+| Kernel build | `kernel/build-base.sh`, patches in `kernel/patches`, `kernel/config` | `kernel/sunxi/build.sh`, patches in `kernel/sunxi/patches`, `sunxi_defconfig` + `kernel/sunxi/config.fragment` |
 | Boot loader | Rockchip U-Boot 2014.10, Android boot images, `parameter` partition | Allwinner boot0 + U-Boot; mainline U-Boot `v2026.10` has `CONFIG_MACH_SUN8I_R40` |
 | Boot image | `boot/build-dev-image.sh`, `boot/oos-bootimg.py` (Android boot img) | not written yet: sunxi SPL/U-Boot at a card offset, then zImage + DTB from a filesystem or FIT |
 
@@ -77,7 +77,7 @@ RAM, Cortex-A7 (r0p5 part 0xc07). Confirmed or corrected:
 | SD slot | `sunxi-mmc 1c0f000` probes and times out on every boot (`RTO`) | the controller exists, no card is fitted |
 | PMIC | `axp221s`, chip id 0x6, on `twi0` (`1c2ac00`) | AXP221 on i2c0, address 0x34; not yet in the DTS |
 | RTC | `rtc-rx8010` on `i2c-2`, address 0x32 | RX8010 on i2c2; not yet in the DTS |
-| Touch | `fts_ts` (FocalTech, chip 0x5422) on `twi3` (`1c2b800`), address 0x38, IRQ GPIO 271, reset GPIO 44 | FT5x22 on i2c3; the reported panel is **1024 x 600** |
+| Touch | `fts_ts` (FocalTech, chip 0x5422) on `twi3` (`1c2b800`), address 0x38, IRQ GPIO 271, reset GPIO 44 | FT5x22 on i2c3; the reported panel is **1024 x 600**; `edt-ft5x06` with the `focaltech,ft5422` binding of patch 0013 (OOS's DHO patch, the same panel) |
 | Ethernet | `sun4i-emac` at `1c0b000`, MDIO `1c0b080`, PHY at address 0 (Motorcomm YT8512B, `phy_id=0x00000128`) | Stock does **not** use GMAC (`1c50000`); uses EMAC+MDIO. Mainline has `sun4i-emac`/`mdio-sun4i`; R40 bring-up needs SRAM A3-A4 mapped to EMAC, EMAC reset deassert, and MDIO MCFG/clock init (see patches 0009–0011 and DTS). FEL/RAM verification: link 100M/full up, `192.168.50.147/24`, SSH reachable from host; `MCFG=0x34`. **Anomaly:** sysfs `phy_id` reads `0x00000000` (expected `0x00000128`), but this is not the earlier MMIO-all-zero/no-carrier failure — PHY identification still needs to be debugged. |
 | USB | EHCI0..2, OHCI0..2 probe | host ports exist; VBUS control unknown |
 | Display | `[DISP] disp_lcd_pwm_enable: pwm device hdl is NULL` on every frame | the backlight is driven by a PWM that the stock config does not name; the DE/TCON path is in `/dev/disp` |

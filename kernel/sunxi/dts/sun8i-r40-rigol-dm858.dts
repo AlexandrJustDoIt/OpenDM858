@@ -90,8 +90,9 @@
 /*
  * I2C2 (TWI2, PB20/PB21, the stock twi2): RX8010 real-time clock at 0x32. Stock node: rigol,rtc-rx8010.
  * I2C3 (TWI3, PI0/PI1, the stock twi3): FocalTech FT5x22 touch at 0x38, chip id 0x5422, 1024 x 600.
- * The stock uses focaltech,fts; OOS's DHO uses focaltech,ft5422. Mainline's edt-ft5x06 covers the FT5x26 family, so
- * focaltech,ft5426 is the nearest binding. Reset PB12 (stock: pio 1 12), IRQ PI15 (stock: pio 8 15, falling).
+ * The stock uses focaltech,fts. Mainline's edt-ft5x06 takes the FT5x26 family by guessed registers; OOS's patch for
+ * the DHO's identical panel (patches/0013-input-edt-ft5x06-ft5422.patch) adds focaltech,ft5422, identified by the
+ * chip id alone. Reset PB12 (stock: pio 1 12), IRQ PI15 (stock: pio 8 15, falling).
  */
 &i2c2 {
 	pinctrl-names = "default";
@@ -110,7 +111,7 @@
 	status = "okay";
 
 	touchscreen@38 {
-		compatible = "focaltech,ft5426";
+		compatible = "focaltech,ft5422";
 		reg = <0x38>;
 		interrupt-parent = <&pio>;
 		interrupts = <8 15 IRQ_TYPE_EDGE_FALLING>;

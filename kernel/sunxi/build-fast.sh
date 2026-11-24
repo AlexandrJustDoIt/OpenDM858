@@ -38,6 +38,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	  drivers/phy/allwinner/phy-sun6i-mipi-dphy.c \
 	  drivers/net/ethernet/allwinner/sun4i-emac.c \
 	  drivers/net/mdio/mdio-sun4i.c \
+	  drivers/input/touchscreen/edt-ft5x06.c \
 	  drivers/power/reset/Kconfig \
 	  drivers/power/reset/Makefile"
 	for f in $RESET; do
