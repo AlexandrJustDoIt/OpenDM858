@@ -28,14 +28,14 @@ shared library crates keep their `oos-` prefix; the application is **OpenDM** (`
 ## Building
 
 Everything builds on a PC with Docker (the ARM cross toolchains and the kernel/U-Boot build tools run in containers) and
-Rust with the `armv7-unknown-linux-musleabihf` target.
+Rust with the `armv7-unknown-linux-musleabihf` target. The Rust release is pinned in `rust-toolchain.toml`: rustup reads
+it and installs the release, the components and the target when cargo first runs in the tree.
 
 ```sh
 sudo kernel/sunxi/setup-host.sh          # install toolchain, adb, docker, sunxi-fel (once)
-rustup target add armv7-unknown-linux-musleabihf
 
-cargo test                                           # the Rust crates (73 tests)
-kernel/sunxi/build.sh                                # Linux 6.12.115 for the R40
+cargo test                                           # the Rust crates
+kernel/sunxi/build.sh                                # Linux 6.12.119 for the R40
 kernel/sunxi/uboot/build.sh                          # U-Boot 2026.10
 (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
 kernel/sunxi/initramfs.sh                            # opendm as /init

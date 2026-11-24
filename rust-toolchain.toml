@@ -1,0 +1,8 @@
+# The Rust tool chain is pinned, so a build takes the same compiler and the same target until this file changes
+# (the idea is ADR 0045 of OOS). rustup reads this from the folder of a crate upwards, and installs the release,
+# the components and the target when cargo first runs in the tree.
+# To bump: set channel to the new release, run cargo test in every crate, fix what a new Clippy or rustfmt finds.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["armv7-unknown-linux-musleabihf"]

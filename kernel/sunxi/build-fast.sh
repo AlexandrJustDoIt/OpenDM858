@@ -11,13 +11,14 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src="$here/src"
 out="$here/out/base"
-image=oos-kbuild:sunxi-armhf
 
-docker image inspect "$image" >/dev/null 2>&1 || { echo "run build.sh once first" >&2; exit 1; }
+# the image is tagged by the hash of its Dockerfile (docker.sh); it is built when missing
+. "$here/docker.sh"
+image=$(oos_kbuild_image) || exit 1
 mkdir -p "$out"
 
 docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
-	W=/w/work; K=$W/linux-6.12.115; O=$W/kbuild-6.12-dm858
+	W=/w/work; K=$W/linux-6.12.119; O=$W/kbuild-6.12-dm858
 	[ -d "$K" ] || { echo "no source in volume, run build.sh first" >&2; exit 1; }
 	[ -f "$O/.config" ] || { echo "no .config in volume, run build.sh first" >&2; exit 1; }
 
@@ -42,7 +43,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	  drivers/power/reset/Kconfig \
 	  drivers/power/reset/Makefile"
 	for f in $RESET; do
-		tar -xJf /k/src/linux-6.12.115.tar.xz -C "$K" "linux-6.12.115/$f" --strip-components=1
+		tar -xJf /k/src/linux-6.12.119.tar.xz -C "$K" "linux-6.12.119/$f" --strip-components=1
 	done
 	rm -f "$K/drivers/gpu/drm/panel/panel-rigol-jd9365.c" "$K/drivers/pwm/pwm-sun8i-r40.c" \
 	      "$K/drivers/misc/rigol-dm858-regdump.c" \

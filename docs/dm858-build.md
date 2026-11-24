@@ -1,7 +1,8 @@
 # Building OpenDM for the DM858
 
 Everything builds on a PC with Docker (the ARM cross toolchains and the build tools run in containers); the Rust crates
-build with the host toolchain plus the `armv7-unknown-linux-musleabihf` target. No hardware is needed to build; the FEL
+build with the host toolchain plus the `armv7-unknown-linux-musleabihf` target, the release pinned in
+`rust-toolchain.toml`. No hardware is needed to build; the FEL
 boot needs the DM858 on USB.
 
 ## 1. Prerequisites
@@ -17,11 +18,14 @@ Docker, `libusb`/`libfdt`, builds `sunxi-fel` into `kernel/sunxi/.fel-tool/`,
 adds the user to `dialout`/`docker` and installs Rust with the
 `armv7-unknown-linux-musleabihf` target. Re-login once afterwards.
 
-- The kernel and U-Boot builds use `oos-kbuild:sunxi-armhf` /
-  `oos-uboot:r40-armhf`, built on first use.
+- The kernel and U-Boot builds use `oos-kbuild:sunxi-armhf-<hash>` /
+  `oos-uboot:r40-armhf-<hash>`, built on first use: an image is tagged by the
+  hash of its Dockerfile (`kernel/sunxi/docker.sh`), so an edited Dockerfile is
+  built again, and the base image is pinned by its digest.
 - Kernel and U-Boot source tarballs are kept in `kernel/sunxi/src/` and
   `kernel/sunxi/uboot/src/` (gitignored), so a normal build does not download
-  anything.
+  anything. Every tarball is checked against `kernel/sunxi/base.sha256` and
+  `kernel/sunxi/uboot/uboot.sha256`.
 
 ## 2. The meter app (`opendm`)
 
@@ -38,7 +42,7 @@ display. As init it defaults to `--live --fb /dev/fb0`.
 ## 3. The mainline kernel
 
 ```sh
-kernel/sunxi/build.sh        # Linux 6.12.115 for the R40: Image (zImage) + sun8i-r40-rigol-dm858.dtb
+kernel/sunxi/build.sh        # Linux 6.12.119 for the R40: Image (zImage) + sun8i-r40-rigol-dm858.dtb
 ```
 
 The build extracts the kernel.org source, applies `kernel/sunxi/patches/*.patch` (the R40 TCON-LCD/DSI compatibles,

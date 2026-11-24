@@ -4,7 +4,7 @@
 # build.sh - build the DM858 kernel: mainline Linux 6.12 for Allwinner R40 (ARMv7), our board DTS, the OOS config.
 #
 # The DHO kernel in ../build-base.sh is Rockchip's BSP for the RK3399 and does not apply here. This build uses the
-# kernel.org 6.12.115 source unchanged, so there is no patch series and no vendor tree. Results in sunxi/out/base/.
+# kernel.org 6.12.119 source unchanged, so there is no patch series and no vendor tree. Results in sunxi/out/base/.
 #
 #   kernel/sunxi/build.sh            download if needed, build (about 5-15 minutes on an x86-64 host)
 #   kernel/sunxi/build.sh shell      open a shell in the build container
@@ -16,18 +16,12 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src="$here/src"
-tarball="$src/linux-6.12.115.tar.xz"
+tarball="$src/linux-6.12.119.tar.xz"
 out="$here/out/base"
-image=oos-kbuild:sunxi-armhf
 
-docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" - >&2 <<'EOF'
-FROM ubuntu:26.04
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      make gcc g++ bc flex bison libssl-dev libelf-dev cpio xz-utils kmod python3 file ca-certificates \
-      device-tree-compiler u-boot-tools patch curl \
-      gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-    && rm -rf /var/lib/apt/lists/*
-EOF
+# the image is tagged by the hash of its Dockerfile and the base image is pinned by its digest (docker.sh)
+. "$here/docker.sh"
+image=$(oos_kbuild_image) || exit 1
 if [ "${1:-}" = image ]; then
 	echo "$image"
 	exit 0
@@ -36,7 +30,7 @@ fi
 if [ ! -f "$tarball" ]; then
 	echo "downloading $tarball" >&2
 	mkdir -p "$src"
-	curl -fL --retry 3 -o "$tarball.part" https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.115.tar.xz
+	curl -fL --retry 3 -o "$tarball.part" https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.119.tar.xz
 	mv "$tarball.part" "$tarball"
 fi
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
@@ -50,9 +44,9 @@ fi
 # the results belong to whoever runs the build (on Linux, Docker writes as root)
 docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
 	arm-linux-gnueabihf-gcc --version | head -1
-	W=/w/work; K=$W/linux-6.12.115; O=$W/kbuild-6.12-dm858
+	W=/w/work; K=$W/linux-6.12.119; O=$W/kbuild-6.12-dm858
 	rm -rf "$K" "$O" "$W/modroot"; mkdir -p "$K" "$O"
-	tar -xJf /k/src/linux-6.12.115.tar.xz -C "$K" --strip-components=1
+	tar -xJf /k/src/linux-6.12.119.tar.xz -C "$K" --strip-components=1
 	for p in /k/patches/*.patch; do
 		(cd "$K" && patch -p1 < "$p")
 	done

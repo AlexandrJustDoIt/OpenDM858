@@ -7,23 +7,23 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 ver=2026.10
 src="$here/src/u-boot-$ver"
-image="oos-uboot:r40-armhf"
+tarball="$here/src/u-boot-$ver.tar.gz"
 out="$here/out"
 
 [ -d "$src" ] || {
   mkdir -p "$here/src"
   # Prefer the offline tarball shipped in the tree; fetch only when missing.
-  [ -f "$here/src/u-boot-$ver.tar.gz" ] || \
-    curl -fsSL -o "$here/src/u-boot-$ver.tar.gz" "https://github.com/u-boot/u-boot/archive/refs/tags/v$ver.tar.gz"
-  tar -xzf "$here/src/u-boot-$ver.tar.gz" -C "$here/src"
+  [ -f "$tarball" ] || \
+    curl -fsSL -o "$tarball" "https://github.com/u-boot/u-boot/archive/refs/tags/v$ver.tar.gz"
+  # every downloaded source is pinned: uboot.sha256 is checked whether the tarball came from the tree or the net
+  sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+  (cd "$here/src" && sha256 -c ../uboot.sha256 >/dev/null) || { echo "$tarball: wrong checksum" >&2; rm -f "$tarball"; exit 1; }
+  tar -xzf "$tarball" -C "$here/src"
 }
-# the container has the cross compiler and the U-Boot host tools (swig, setuptools, pyelftools, gnutls)
-docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" - >&2 <<'DOCKER'
-FROM oos-kbuild:sunxi-armhf
-RUN apt-get update -y && apt-get install -y --no-install-recommends \
-    swig python3-setuptools python3-pyelftools python3-dev libgnutls28-dev libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
-DOCKER
+# the container has the cross compiler and the U-Boot host tools (swig, setuptools, pyelftools, gnutls); its base is
+# the kernel build image, and both are tagged by the hash of their Dockerfile (../docker.sh)
+. "$here/../docker.sh"
+image=$(oos_uboot_image) || exit 1
 mkdir -p "$out"
 docker run --rm -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -euc '
   cp /k/rigol_dm858_defconfig configs/

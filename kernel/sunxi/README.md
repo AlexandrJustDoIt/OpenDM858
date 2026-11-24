@@ -6,11 +6,12 @@ kernel from kernel.org instead:
 
 | Part | What |
 |---|---|
-| `src/linux-6.12.115.tar.xz` | Linux 6.12.115 from kernel.org, unchanged. Not in git; `base.sha256` names it and `build.sh` downloads it. |
+| `src/linux-6.12.119.tar.xz` | Linux 6.12.119 from kernel.org, unchanged. Not in git; `base.sha256` names it and `build.sh` downloads it. |
 | `config.fragment` | options on top of `sunxi_defconfig` (see below) |
 | `dts/sun8i-r40-rigol-dm858.dts` | bring-up device tree skeleton, not the real board DT |
 | `build.sh` | full Docker build, results in `out/base/` |
 | `build-fast.sh` | incremental rebuild of `out/base/` in the same Docker volume (the debug loop) |
+| `docker.sh` | the build images: tagged by the hash of their Dockerfile, the base image pinned by its digest |
 | `initramfs.sh` | packs `/init` (loader.c), `opendm` and the built modules into `initramfs.cpio.gz` |
 | `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC) |
 
@@ -52,10 +53,10 @@ absent rather than guessed.
 ## Status
 
 The build has run end to end (Ubuntu 26.04 container, gcc 15.2.0 `arm-linux-gnueabihf`): `Image` is a 32-bit ARM
-zImage (5.7 MB), `sun8i-r40-rigol-dm858.dtb` compiles (20 KB), `kernel.release` is `6.12.115-oos-dm858`. The resolved
-config enables SCSI/USB storage, the edt-ft5x06 touch controller, GPIO and spidev. No loadable modules are produced
-yet because `sunxi_defconfig` builds the needed drivers in. This verifies the toolchain, config and DTS, not the
-board.
+zImage (5.6 MiB), `sun8i-r40-rigol-dm858.dtb` compiles (28 KB), `kernel.release` is `6.12.119-oos-dm858`. The resolved
+config enables SCSI/USB storage, the edt-ft5x06 touch controller (`focaltech,ft5422`, patch 0013), GPIO and spidev;
+the out-of-tree modules (`disp2`, `ord_gpio_ctl`) build beside it. This verifies the toolchain, config and DTS, not
+the board.
 
 ## Why mainline and not the vendor tree
 

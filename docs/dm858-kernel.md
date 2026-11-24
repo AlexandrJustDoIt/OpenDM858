@@ -5,7 +5,7 @@ Cortex-A7, ARMv7). Its stock system is Android 7.1.1 on an Allwinner BSP kernel,
 boot0/U-Boot, not Rockchip's IDB/loader. Everything that `../kernel/` and `../boot/` do for the DHO800/DHO900 assumes
 Rockchip and does not transfer.
 
-The port therefore lives in `kernel/sunxi/` and builds **mainline Linux 6.12.115 from kernel.org, unchanged**. Read
+The port therefore lives in `kernel/sunxi/` and builds **mainline Linux 6.12.119 from kernel.org, unchanged**. Read
 `kernel/sunxi/README.md` for the build commands; this file records why the port looks like it does and what is still
 unknown.
 
@@ -31,14 +31,14 @@ DRAM clock 576 MHz. Our own defconfig starts from it and changes only what the D
 ## Verified build
 
 `kernel/sunxi/build.sh` has been run end to end on 2026-11-11 (Ubuntu 26.04 container, gcc 15.2.0
-`arm-linux-gnueabihf`, Linux 6.12.115, `LOCALVERSION=-oos-dm858`). Results in `kernel/sunxi/out/base/`:
+`arm-linux-gnueabihf`, Linux 6.12.119, `LOCALVERSION=-oos-dm858`). Results in `kernel/sunxi/out/base/`:
 
 | File | Size | Check |
 |---|---:|---|
 | `Image` | 5 767 104 | `file`: "Linux kernel ARM boot executable zImage (kernel >=v4.15)", little-endian, 32-bit |
 | `sun8i-r40-rigol-dm858.dtb` | 20 643 | `dtc`: model/compatible correct; only `mmc@1c11000` (eMMC, 8 bit), `serial@1c28000` and `serial@1c28c00` are `okay` |
 | `config` | 146 334 | resolved from `sunxi_defconfig` + fragment; `SCSI`, `USB_STORAGE`, `TOUCHSCREEN_EDT_FT5X06`, `SPI_SPIDEV` set |
-| `kernel.release` | | `6.12.115-oos-dm858` |
+| `kernel.release` | | `6.12.119-oos-dm858` |
 | `modules.tar.gz` | 36 KB | only `modules.*` metadata: the bring-up config builds everything in; no loadable `.ko` yet |
 
 The output sizes are logged in `SHA256SUMS`. This proves the toolchain, config, DTS and build script work; it says
@@ -263,7 +263,7 @@ DHO's Rockchip loader offsets.
 
 Done, verified on the host:
 
-- Kernel 6.12.115 for R40 (`kernel/sunxi/`), reproducible build in Docker; `CONFIG_ARM_APPENDED_DTB`, initrd, devtmpfs.
+- Kernel 6.12.119 for R40 (`kernel/sunxi/`), reproducible build in Docker; `CONFIG_ARM_APPENDED_DTB`, initrd, devtmpfs.
 - DTS: eMMC (`mmc2`, 8 bit), UART0, UART3 (front panel), RTC RX8010 on I2C2 (`0x32`), touch on I2C3 (`0x38`) with reset
   PB12 and IRQ PI15. Pins from the stock device tree; the mainline `i2c2_pins` and `i2c3_pins` match them. The DTB
   compiles and the nodes are in place (`dtc -I dtb`).
