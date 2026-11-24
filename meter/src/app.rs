@@ -118,7 +118,7 @@ pub enum Action {
     BrightnessDown,
     /// Increase display brightness (percent).
     BrightnessUp,
-    /// Cycle trend sample interval (Auto/rate, 200, 400, 800, 1600 ms).
+    /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
     /// Toggle network mode between DHCP and Static.
     NetModeToggle,
@@ -368,7 +368,7 @@ impl App {
             menu_stack: Vec::new(),
             trend: Vec::new(),
             trend_last_push: None,
-            trend_ms: 0,
+            trend_ms: 20,
         };
         if !cfg!(test) {
             app.restore_saved_state();

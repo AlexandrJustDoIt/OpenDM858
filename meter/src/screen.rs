@@ -17,7 +17,7 @@ pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
 const TOP: Rect = Rect::new(0, 0, W, 46);
-const BOTTOM: Rect = Rect::new(0, H - 48, W, 48);
+const BOTTOM: Rect = Rect::new(0, H - 68, W, 68);
 const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
 const MAIN_WITH_2ND: Rect = Rect::new(12, TOP.h + 8, W - 24, 290);
 const SECOND: Rect = Rect::new(12, TOP.h + 8 + 298, W - 24, BODY.h - 298);
@@ -99,16 +99,20 @@ fn auto_btn_rect(app: &App, f: &Font) -> Rect {
 
 pub fn top_buttons(app: &App) -> Vec<Button> {
     let s = app.screen;
-    let labels = [("Display", Screen::Display), ("Math", Screen::Math), ("Trigger", Screen::Trigger)];
+    let items: Vec<(&str, Action, bool)> = vec![
+        ("REL", Action::Rel, app.meter.calculation() == Calculation::Rel),
+        ("Display", Action::Screen(Screen::Display), s == Screen::Display),
+        ("Math", Action::Screen(Screen::Math), s == Screen::Math),
+        ("Trigger", Action::Screen(Screen::Trigger), s == Screen::Trigger),
+    ];
     let bw = 90;
     let bh = 36;
     let right = W - 12 - 40 - 8; // menu icon + gap
     let status_w = 140;
-    let mut x = right - status_w - labels.len() as i32 * (bw + 6);
+    let mut x = right - status_w - items.len() as i32 * (bw + 6);
     let mut out = Vec::new();
-    for (label, scr) in labels {
-        let active = s == scr;
-        out.push(Button { rect: Rect::new(x, 5, bw, bh), label: label.into(), value: String::new(), action: Action::Screen(scr), active });
+    for (label, action, active) in items {
+        out.push(Button { rect: Rect::new(x, 5, bw, bh), label: label.into(), value: String::new(), action, active });
         x += bw + 6;
     }
     out
@@ -118,30 +122,42 @@ fn menu_icon_rect() -> Rect {
     Rect::new(W - 12 - 40, 5, 40, 36)
 }
 
+/// The bottom function row: one button per mode (opendm40's mode glyphs, diode and continuity separate, as are
+/// frequency and the temperature sensor).
+const FN_ROW: [Function; 12] = [
+    Function::Dcv,
+    Function::Acv,
+    Function::Dci,
+    Function::Aci,
+    Function::Ohm2,
+    Function::Ohm4,
+    Function::Cap,
+    Function::Cont,
+    Function::Diode,
+    Function::Period,
+    Function::Freq,
+    Function::Sensor,
+];
+
+/// The bottom function bar: one button per mode, the way opendm40 puts them on the keys.
 fn bottom_bar(app: &App) -> Vec<Button> {
-    let s = app.screen;
-    let menu_open = app.menu_page.is_some();
-    let cells: Vec<(&str, Action, bool)> = vec![
-        ("Measure", Action::Screen(Screen::Functions), s == Screen::Functions),
-        ("2ND", Action::Screen(Screen::Second), app.second.is_some()),
-        ("REL", Action::Rel, app.meter.calculation() == Calculation::Rel),
-        ("Utility", if menu_open && matches!(app.menu_page, Some(MenuPage::Settings | MenuPage::Network | MenuPage::Display | MenuPage::System)) { Action::MenuToggle } else { Action::MenuOpen(MenuPage::Settings) }, menu_open && matches!(app.menu_page, Some(MenuPage::Settings | MenuPage::Network | MenuPage::Display | MenuPage::System))),
-    ];
+    let cur = app.meter.settings().function;
     let x0 = 10;
     let avail = W - 20;
-    let gap = 8;
-    let cw = (avail - (cells.len() as i32 - 1) * gap) / cells.len() as i32;
-    let mut out = Vec::new();
-    for (i, (label, action, active)) in cells.into_iter().enumerate() {
-        out.push(Button {
+    let gap = 6;
+    let n = FN_ROW.len() as i32;
+    let cw = (avail - (n - 1) * gap) / n;
+    FN_ROW
+        .iter()
+        .enumerate()
+        .map(|(i, &f)| Button {
             rect: Rect::new(x0 + i as i32 * (cw + gap), BOTTOM.y + 4, cw, BOTTOM.h - 8),
-            label: label.into(),
+            label: f.name().into(),
             value: String::new(),
-            action,
-            active,
-        });
-    }
-    out
+            action: Action::Function(f),
+            active: f == cur,
+        })
+        .collect()
 }
 
 fn range_dropdown_items(app: &App) -> Vec<Button> {
@@ -198,7 +214,7 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
-            rows.push(("Settings / Utility".into(), String::new(), Action::MenuOpen(MenuPage::Settings), false));
+            rows.push(("Utility".into(), String::new(), Action::Screen(Screen::Utility), false));
             rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
         }
         MenuPage::Settings => {
@@ -310,12 +326,10 @@ pub fn body(app: &App) -> Vec<Button> {
         }
         Screen::Display => {
             let b = format!("Bright {}%", app.brightness);
-            let trend = format!("Trend {}", app.trend_interval_label());
             grid(vec![
                 item("Bright −", Action::BrightnessDown, false),
                 item(&b, Action::BrightnessUp, false),
                 item("Bright +", Action::BrightnessUp, false),
-                item(&trend, Action::TrendIntervalNext, false),
                 item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
                 item("Themes", Action::Screen(Screen::Themes), false),
                 item("Back", Action::Back, false),
@@ -457,6 +471,13 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     for b in top_buttons(app) {
         if b.rect.contains(x, y) { return Some(b.action); }
     }
+    // the trend interval chip on the main screen
+    if app.screen == Screen::Main {
+        let chip = trend_chip_rect_in(trend_rect_of(main_rect(app)));
+        if chip.contains(x, y) {
+            return Some(Action::TrendIntervalNext);
+        }
+    }
     for b in body(app) {
         if b.rect.contains(x, y) { return Some(b.action); }
     }
@@ -578,13 +599,139 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     }
 }
 
+/// opendm40's button palette: flat dark-steel buttons (0x2966 there), blue when selected (its SEL).
+const DM40_BTN: Rgb = rgb(40, 44, 48);
+const DM40_SEL: Rgb = rgb(0, 128, 200);
+
+/// The mode glyphs opendm40 has as font glyphs (0x04 DC, 0x05 AC, 0x07 continuity, 0x08 diode), drawn as vectors.
+/// A line of `w` px thickness (the glyphs are drawn bold).
+fn thick(cv: &mut Canvas, x1: i32, y1: i32, x2: i32, y2: i32, w: i32, col: Rgb) {
+    let o0 = -(w - 1) / 2;
+    for o in 0..w {
+        if (x2 - x1).abs() >= (y2 - y1).abs() {
+            cv.line(x1, y1 + o0 + o, x2, y2 + o0 + o, col);
+        } else {
+            cv.line(x1 + o0 + o, y1, x2 + o0 + o, y2, col);
+        }
+    }
+}
+
+/// DC: a solid line over a dashed one (⎓).
+fn sym_dc(cv: &mut Canvas, x: i32, y: i32, w: i32, col: Rgb) {
+    thick(cv, x, y, x + w, y, 3, col);
+    let seg = w / 3;
+    let mut cx = x;
+    while cx < x + w {
+        thick(cv, cx, y + 9, (cx + seg - 4).min(x + w), y + 9, 3, col);
+        cx += seg;
+    }
+}
+
+/// AC: one period of a sine (∿).
+fn sym_ac(cv: &mut Canvas, x: i32, y: i32, w: i32, col: Rgb) {
+    let mid = y + 5;
+    let mut prev: Option<(i32, i32)> = None;
+    for i in 0..=w {
+        let phase = i as f32 * std::f32::consts::TAU / w as f32;
+        let yy = mid - (phase.sin() * 5.5).round() as i32;
+        if let Some((px, py)) = prev {
+            thick(cv, px, py, x + i, yy, 3, col);
+        }
+        prev = Some((x + i, yy));
+    }
+}
+
+/// Capacitor: two parallel plates with leads.
+fn sym_cap(cv: &mut Canvas, cx: i32, cy: i32, col: Rgb) {
+    thick(cv, cx - 17, cy, cx - 5, cy, 3, col);
+    thick(cv, cx + 5, cy, cx + 17, cy, 3, col);
+    cv.fill(Rect::new(cx - 7, cy - 13, 4, 27), col);
+    cv.fill(Rect::new(cx + 3, cy - 13, 4, 27), col);
+}
+
+/// Diode: a triangle into a bar, with leads.
+fn sym_diode(cv: &mut Canvas, cx: i32, cy: i32, col: Rgb) {
+    thick(cv, cx - 19, cy, cx - 7, cy, 3, col);
+    thick(cv, cx + 8, cy, cx + 19, cy, 3, col);
+    cv.triangle([(cx - 7, cy - 12), (cx - 7, cy + 12), (cx + 6, cy)], col);
+    cv.fill(Rect::new(cx + 5, cy - 12, 4, 25), col);
+}
+
+/// Continuity: a radio dot with five waves from it.
+fn sym_cont(cv: &mut Canvas, cx: i32, cy: i32, col: Rgb) {
+    let (dx, dy) = (cx - 11, cy);
+    cv.circle(dx, dy, 3, col);
+    for r in [5, 9, 13, 17, 21] {
+        let mut prev: Option<(i32, i32)> = None;
+        for a in (-55..=55).step_by(5) {
+            let rad = a as f32 * std::f32::consts::PI / 180.0;
+            let px = dx + (rad.cos() * r as f32).round() as i32;
+            let py = dy + (rad.sin() * r as f32).round() as i32;
+            if let Some((qx, qy)) = prev {
+                thick(cv, qx, qy, px, py, 2, col);
+            }
+            prev = Some((px, py));
+        }
+    }
+}
+
+/// The face of a bottom function button: the mode icon centred, opendm40 style (its mode glyphs, as vectors).
+fn draw_fn_face(cv: &mut Canvas, f: &Fonts, r: Rect, func: Function, col: Rgb) {
+    let cx = r.x + r.w / 2;
+    let cy = r.y + r.h / 2;
+    match func {
+        Function::Dcv | Function::Acv | Function::Dci | Function::Aci => {
+            let letter = match func {
+                Function::Dcv | Function::Acv => "V",
+                _ => "A",
+            };
+            let lw = f.lb.width(letter);
+            let total = lw + 5 + 24;
+            let x0 = cx - total / 2;
+            cv.text_in(&f.lb, Rect::new(x0, r.y, lw, r.h), 1, letter, col);
+            if matches!(func, Function::Dcv | Function::Dci) {
+                sym_dc(cv, x0 + lw + 5, cy - 5, 24, col);
+            } else {
+                sym_ac(cv, x0 + lw + 5, cy - 6, 24, col);
+            }
+        }
+        Function::Ohm2 | Function::Ohm4 => {
+            // Ω with its wire count
+            let d = if func == Function::Ohm2 { "2" } else { "4" };
+            let dw = f.mb.width(d);
+            let ow = f.lb.width("Ω");
+            let total = dw + 2 + ow;
+            let x0 = cx - total / 2;
+            cv.text_in(&f.mb, Rect::new(x0, r.y, dw, r.h), 1, d, col);
+            cv.text_in(&f.lb, Rect::new(x0 + dw + 2, r.y, ow, r.h), 1, "Ω", col);
+        }
+        Function::Cap => sym_cap(cv, cx, cy, col),
+        Function::Cont => sym_cont(cv, cx, cy, col),
+        Function::Diode => sym_diode(cv, cx, cy, col),
+        Function::Period | Function::Freq | Function::Sensor => {
+            let s = match func {
+                Function::Period => "T",
+                Function::Freq => "Hz",
+                _ => "°C",
+            };
+            let w = f.lb.width(s);
+            cv.text_in(&f.lb, Rect::new(cx - w / 2, r.y, w, r.h), 1, s, col);
+        }
+    }
+}
+
 fn draw_bottom(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.fill(BOTTOM, t.bar);
     cv.hline(BOTTOM.x, (BOTTOM.x + BOTTOM.w) - 1, BOTTOM.y, t.panel_border);
     for b in &bottom_bar(app) {
-        let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
-        draw_btn(cv, b.rect, fill, border);
-        cv.text_in(&f.mb, b.rect, 1, &b.label, t.text);
+        // opendm40's mode buttons: a flat rounded box, no frame
+        let fill = if b.active { DM40_SEL } else { DM40_BTN };
+        cv.round(b.rect, 6, fill, 255);
+        if let Action::Function(func) = b.action {
+            draw_fn_face(cv, f, b.rect, func, t.text);
+        } else {
+            cv.text_in(&f.mb, b.rect, 1, &b.label, t.text);
+        }
     }
 }
 
@@ -716,15 +863,34 @@ fn fmt_trend_val(v: f64) -> String {
     format!("{sign}{s}")
 }
 
-fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Option<f64>, t: &Theme) {
-    let bg = mix(t.panel, t.bg, 70);
-    cv.round(r, 4, bg, 255);
-    cv.round_outline(r, 4, t.panel_border);
+/// The trend's inner grid rect: the left scale column is 58 px, the right read-outs 92.
+fn trend_grid_rect(r: Rect) -> Rect {
     let left_w = 58i32;
     let right_w = 92i32;
     let pad_y = 6i32;
-    let gr = Rect::new(r.x + left_w, r.y + pad_y, r.w - left_w - right_w - 4, r.h - pad_y * 2);
+    Rect::new(r.x + left_w, r.y + pad_y, r.w - left_w - right_w - 4, r.h - pad_y * 2)
+}
+
+/// The trend interval chip on the trend's left, between the max and mid scale labels (opendm40's rate chip).
+/// Tapping it cycles the interval.
+fn trend_chip_rect_in(r: Rect) -> Rect {
+    let gr = trend_grid_rect(r);
+    let top = gr.y + 24; // under the max label
+    let bot = gr.y + gr.h / 2 + 3; // above the mid label
+    let y = if bot - top > 20 { top + (bot - top - 20) / 2 } else { top };
+    Rect::new(r.x + 3, y, 54, 20)
+}
+
+fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Option<f64>, t: &Theme, interval: &str) {
+    let bg = mix(t.panel, t.bg, 70);
+    cv.round(r, 4, bg, 255);
+    cv.round_outline(r, 4, t.panel_border);
+    let gr = trend_grid_rect(r);
     if gr.w <= 4 || gr.h <= 4 { return; }
+    // the interval chip between the max and mid labels (opendm40's rate chip), always present
+    let chip = trend_chip_rect_in(r);
+    cv.round(chip, 4, DM40_BTN, 255);
+    cv.text_in(&f.s, chip, 1, interval, t.text);
     // grid
     let grid = mix(t.panel_border, bg, 120);
     for i in 1..4 {
@@ -801,6 +967,21 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
         }
         prev = Some((x, y));
     }
+}
+
+/// The trend rect of a read panel: below the value and the bargraph (the same math as draw_read_panel).
+fn trend_rect_of(r: Rect) -> Rect {
+    let left_w = 230;
+    let rx = r.x + left_w + 10;
+    let rw = r.w - left_w - 20;
+    let value_h = if r.h < 340 { 120 } else { 170 };
+    let bar_h = if r.h < 340 { 28 } else { 38 };
+    let gap_y = 8;
+    let bar_label_h = 18;
+    let bar_r = Rect::new(rx, r.y + value_h + gap_y, rw, bar_h + bar_label_h);
+    let trend_y = bar_r.y + bar_r.h + gap_y;
+    let trend_h = (r.y + r.h - 10 - trend_y).max(40);
+    Rect::new(rx, trend_y, rw, trend_h)
 }
 
 fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme, app: &App) {
@@ -884,8 +1065,6 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let value_h = if r.h < 340 { 120 } else { 170 };
     let bar_h = if r.h < 340 { 28 } else { 38 };
     let gap_y = 8;
-    let trend_y = r.y + value_h + gap_y + bar_h + gap_y;
-    let trend_h = (r.y + r.h - 10 - trend_y).max(40);
 
     let read = Rect::new(rx, r.y + 4, rw - 170, value_h - 8);
     cv.text_in(&f.xhuge, read, 2, num, value_color);
@@ -912,11 +1091,9 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let bar_unit = rp.next().unwrap_or("");
     draw_bargraph(cv, f, bar_r, if ol { None } else { frac }, bipolar, fs_display, bar_unit, t);
 
-    let trend_y = bar_r.y + bar_r.h + gap_y;
-    let trend_h = (r.y + r.h - 10 - trend_y).max(40);
-    let trend_r = Rect::new(rx, trend_y, rw, trend_h);
+    let trend_r = trend_rect_of(r);
     let rel_ref = app.meter.reference();
-    draw_trend(cv, f, trend_r, &app.trend, rel_ref, t);
+    draw_trend(cv, f, trend_r, &app.trend, rel_ref, t, &app.trend_interval_label());
 }
 
 fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
