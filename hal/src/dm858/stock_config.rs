@@ -7,8 +7,9 @@
 //! and `ADCInitial` (0x9a7f0). Tables/selectors/patches extracted from `.rodata`.
 //! See `docs/dm858-blueDamsel-re.md` for the full analysis, caveats, and validation TODOs.
 //!
-//! **Safety:** electrical semantics of 595 Q0–Q7 and safe states/transitions are NOT confirmed.
-//! DM858 10A / current range 6 / Ω 2WR range 6 must not be actuated. 595 latch is unreadable.
+//! **Safety:** the 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR
+//! verified; `docs/dm858-595-map.md`). DM858 10A / current range 6 / Ω 2WR range 6 must not be
+//! actuated. The 595 latch is unreadable (the state is only what the caller's cache says).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -561,5 +562,29 @@ mod tests {
         let before = r22(&s);
         assert_eq!(apply_rate_r22(&mut s.hy3131, 1, 0), None);
         assert_eq!(r22(&s), before);
+    }
+
+    /// The 595 map of docs/dm858-595-map.md, held by the observed stock bytes.
+    #[test]
+    fn the_595_bytes_match_the_observed_stock_bytes() {
+        let m595 = |func: u8, range: u8| {
+            let input =
+                ui_to_stock(&UiConfig { func, range, rate: 1, autorange: false, bmaincfg: true }).unwrap();
+            compute(&input).unwrap().m595
+        };
+        assert_eq!(m595(0, 0), 0x03); // DCV 100 mV: Q1, Q0
+        assert_eq!(m595(0, 1), 0x03); // DCV 1 V
+        assert_eq!(m595(0, 2), 0x07); // DCV 10 V: Q2, Q1, Q0
+        assert_eq!(m595(1, 0), 0x00); // ACV 100 mV
+        assert_eq!(m595(1, 1), 0x04); // ACV 1 V: Q2
+        assert_eq!(m595(2, 0), 0x1e); // DCI 100 µA: Q4..Q1
+        assert_eq!(m595(2, 2), 0x2e); // DCI 10 mA: Q5..Q1
+        assert_eq!(m595(2, 4), 0x06); // DCI 1 A: Q2, Q1
+        assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
+        assert_eq!(m595(6, 0), 0x02); // CAP: Q1
+        assert_eq!(m595(7, 0), 0x02); // CONT: Q1
+        assert_eq!(m595(8, 0), 0x02); // DIODE: Q1
+        assert_eq!(m595(10, 0), 0x00); // Freq 100 mV
+        assert_eq!(m595(10, 1), 0x04); // Freq 1 V
     }
 }

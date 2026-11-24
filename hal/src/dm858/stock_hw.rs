@@ -5,11 +5,13 @@
 //! applying stock-recovered HY3131+595 configuration on selection changes.
 //!
 //! # Safety
-//! 595 Q0–Q7 electrical semantics, safe states/transitions, and initial latch state are **not confirmed**.
-//! 595 actuation is therefore **disabled by default** and must be explicitly enabled by the caller
-//! after hardware validation. HY3131 configuration writes are also gated by an explicit flag.
+//! The 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR verified;
+//! `docs/dm858-595-map.md`). 595 actuation is still **disabled by default** and must be explicitly
+//! enabled by the caller: the latch is unreadable, so the state is only what the cache says. HY3131
+//! configuration writes are gated the same way.
 //!
-//! DM858 **10A / current range 6** and **Ω 2WR range 6** are always rejected.
+//! DM858 **10A / current range 6** and **Ω 2WR range 6** are always rejected. DCV range 5 (1000 V)
+//! carries a dubious extracted selector entry (the map's footnote) — check it before use.
 
 #![cfg(target_os = "linux")]
 
