@@ -319,6 +319,81 @@ impl Canvas {
         let cap = f.size * 72 / 100;
         self.text(f, tx, r.y + (r.h + cap) / 2, s, c);
     }
+
+    /// `text` at a scale of `num`/`den` (e.g. 85/100): the glyph alpha is sampled with bilinear
+    /// filtering and the advances scale with it. Used to fit a big value into its area.
+    pub fn text_scaled(&mut self, f: &Font, x: i32, y: i32, s: &str, c: Rgb, num: i32, den: i32) {
+        if num <= 0 || den <= 0 || num == den {
+            self.text(f, x, y, s, c);
+            return;
+        }
+        let k = num as f64 / den as f64;
+        let mut x = x;
+        for ch in s.chars() {
+            let g = f.glyph(ch);
+            let a = &f.alpha[g.off..g.off + (g.w * g.h) as usize];
+            let sw = g.w.max(1) as f64;
+            let sh = g.h.max(1) as f64;
+            let dw = (sw * k).ceil().max(1.0) as i32;
+            let dh = (sh * k).ceil().max(1.0) as i32;
+            let gx = x + (g.x0 as f64 * k).round() as i32;
+            let gy = y + (g.y0 as f64 * k).round() as i32;
+            for j in 0..dh {
+                let yy = gy + j;
+                if yy < self.clip.1 || yy >= self.clip.3 {
+                    continue;
+                }
+                let row = (yy * self.w) as usize;
+                // the source row of this destination row's centre, minus half a source pixel
+                let sy = (j as f64 + 0.5) / k - 0.5;
+                let y0 = sy.floor().clamp(0.0, (sh - 1.0).max(0.0)) as usize;
+                let y1 = (y0 + 1).min(g.h.max(1) as usize - 1);
+                let fy = (sy - y0 as f64).clamp(0.0, 1.0);
+                for i in 0..dw {
+                    let xx = gx + i;
+                    if xx < self.clip.0 || xx >= self.clip.2 {
+                        continue;
+                    }
+                    let sx = (i as f64 + 0.5) / k - 0.5;
+                    let x0 = sx.floor().clamp(0.0, (sw - 1.0).max(0.0)) as usize;
+                    let x1 = (x0 + 1).min(g.w.max(1) as usize - 1);
+                    let fx = (sx - x0 as f64).clamp(0.0, 1.0);
+                    let at = |px: usize, py: usize| {
+                        if g.w == 0 || g.h == 0 { 0.0 } else { a[py * g.w as usize + px] as f64 }
+                    };
+                    let al = at(x0, y0) * (1.0 - fx) * (1.0 - fy)
+                        + at(x1, y0) * fx * (1.0 - fy)
+                        + at(x0, y1) * (1.0 - fx) * fy
+                        + at(x1, y1) * fx * fy;
+                    let al = al.round() as u32;
+                    if al == 0 {
+                        continue;
+                    }
+                    let p = &mut self.px[row + xx as usize];
+                    *p = if al >= 255 { c } else { blend1(*p, c, al + (al >> 7)) };
+                }
+            }
+            x += (g.adv as f64 * k).round() as i32;
+        }
+    }
+
+    /// `text_in` scaled down to fit `r`'s width when `s` is wider (a value readout at its largest
+    /// size setting stays as large as fits instead of running out of its area).
+    pub fn text_in_fit(&mut self, f: &Font, r: Rect, align: i32, s: &str, c: Rgb) {
+        let tw = f.width(s);
+        if tw <= r.w || tw <= 0 {
+            return self.text_in(f, r, align, s, c);
+        }
+        let (num, den) = (r.w.max(1), tw);
+        let sw = tw * num / den;
+        let tx = match align {
+            0 => r.x,
+            1 => r.x + (r.w - sw) / 2,
+            _ => r.x + r.w - sw,
+        };
+        let cap = (f.size * 72 / 100) * num / den;
+        self.text_scaled(f, tx, r.y + (r.h + cap) / 2, s, c, num, den);
+    }
 }
 
 /// A picture scaled into another size with its aspect ratio kept (centred, black bars stay untouched): nearest
@@ -391,6 +466,26 @@ pub fn pick_mode(modes: &[(u16, u16, u32, bool, bool)], max: (u16, u16)) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fitted_text_stays_inside_its_rect() {
+        let f = crate::font::Fonts::load();
+        let mut cv = Canvas::new(200, 60);
+        cv.clear(0);
+        let r = Rect::new(10, 5, 100, 50);
+        // raw mega is wider than the rect; the fit draw must not leave it
+        assert!(f.mega.width("099.996") > r.w);
+        cv.text_in_fit(&f.mega, r, 0, "099.996", 0x00ff_ff00);
+        let max_x = cv
+            .px
+            .iter()
+            .enumerate()
+            .filter(|(_, &p)| p != 0)
+            .map(|(i, _)| (i % 200) as i32)
+            .max()
+            .unwrap_or(0);
+        assert!(max_x < r.x + r.w + 1, "ink reached x={max_x}");
+    }
 
     #[test]
     fn monitor_modes() {

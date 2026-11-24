@@ -1198,7 +1198,7 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let gap_y = 8;
 
     let read = Rect::new(rx, r.y + 4, rw - 170, value_h - 8);
-    cv.text_in(value_font_of(f, app.value_font), read, 2, num, value_color);
+    cv.text_in_fit(value_font_of(f, app.value_font), read, 2, num, value_color);
     if !unit.is_empty() {
         let ur = Rect::new(r.x + r.w - 170, r.y + 8, 162, 80);
         cv.text_in(&f.big, ur, 2, unit, yellow);
