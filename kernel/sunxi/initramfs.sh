@@ -17,6 +17,7 @@ moddir="$here/out/base/modules"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
 reboot_efex="$here/reboot-efex"
+fbserv="$here/fbserv"
 out="$here/initramfs.cpio.gz"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
@@ -30,11 +31,14 @@ fi
 if [ ! -x "$reboot_efex" ] || [ "$here/reboot-efex.c" -nt "$reboot_efex" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$reboot_efex" "$here/reboot-efex.c"
 fi
+if [ ! -x "$fbserv" ] || [ "$here/fbserv.c" -nt "$fbserv" ]; then
+	arm-linux-gnueabihf-gcc -static -O2 -o "$fbserv" "$here/fbserv.c"
+fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$out" <<'PY'
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$out" <<'PY'
 import gzip, os, stat, sys
 
-meter, moddir, busybox, kdgraphics, reboot_efex, out = sys.argv[1:7]
+meter, moddir, busybox, kdgraphics, reboot_efex, fbserv, out = sys.argv[1:8]
 
 S_IFDIR = 0o040000
 S_IFLNK = 0o120000
@@ -278,6 +282,12 @@ else
     /opendm --live --fb /dev/fb0 </dev/null >/dev/ttyS0 2>&1 &
 fi
 
+# The panel over HTTP: the meter serves its own screen on the network (http://<ip>/).
+if [ -x /sbin/fbserv ]; then
+    /sbin/fbserv 80 </dev/null >/dev/null 2>&1 &
+    echo "opendm init: screen over HTTP on :80"
+fi
+
 # Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
 (
     NET_IF=""
@@ -347,6 +357,7 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
+add_file("sbin/fbserv", fbserv, 0o755)
 add_file_data("sbin/reboot", """#!/bin/sh
 case "$1" in
   efex|fel)
