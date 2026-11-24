@@ -18,6 +18,7 @@ is still recorded in session.txt as a script for later.
     POST /reset        restart the meter process (a fresh state)
 """
 import json
+import queue
 import subprocess
 import sys
 import threading
@@ -42,9 +43,10 @@ class Repl:
         self.cwd = cwd
         self.n = 0
         self.lock = threading.Lock()
-        self.start()
+        with self.lock:
+            self._start()
 
-    def start(self):
+    def _start(self):
         self.p = subprocess.Popen(
             [str(self.binary), "--repl"],
             stdin=subprocess.PIPE,
@@ -54,28 +56,44 @@ class Repl:
             bufsize=1,
             cwd=str(self.cwd),
         )
-        self.cmd("")  # drain the start-up status
+        self.q = queue.Queue()
+        threading.Thread(target=self._pump, daemon=True).start()
+        self._send("")  # drain the start-up status
 
-    def cmd(self, text: str) -> str:
-        """Send script line(s); return the last status line the meter printed."""
-        with self.lock:
-            if self.p.poll() is not None:
-                self.start()
-            self.n += 1
-            marker = f"@@{self.n}"
+    def _pump(self):
+        """Move every output line of the meter into the queue (one reader thread per process)."""
+        for line in self.p.stdout:
+            self.q.put(line.rstrip("\n"))
+
+    def _send(self, text: str) -> str:
+        """Send line(s) with the lock held; return the last status line the meter printed."""
+        self.n += 1
+        marker = f"@@{self.n}"
+        try:
             self.p.stdin.write(text.rstrip("\n") + "\n")
             self.p.stdin.write(f"echo {marker}\n")
             self.p.stdin.flush()
-            out = []
-            while True:
-                line = self.p.stdout.readline()
-                if line == "":
-                    break
-                line = line.rstrip("\n")
-                if line == marker:
-                    break
-                out.append(line)
-            return out[-1] if out else "ok"
+        except (BrokenPipeError, ValueError):
+            return "meter process lost"
+        out = []
+        while True:
+            try:
+                line = self.q.get(timeout=15)
+            except queue.Empty:
+                # the meter stopped answering: restart it rather than hang the request
+                self.p.kill()
+                self._start()
+                return "meter restarted (no answer)"
+            if line == marker:
+                break
+            out.append(line)
+        return out[-1] if out else "ok"
+
+    def cmd(self, text: str) -> str:
+        with self.lock:
+            if self.p.poll() is not None:
+                self._start()
+            return self._send(text)
 
     def shot(self, path: Path):
         self.cmd(f"shot {path}")
@@ -83,7 +101,7 @@ class Repl:
     def reset(self):
         with self.lock:
             self.p.kill()
-            self.start()
+            self._start()
 
 
 PAGE = """<!DOCTYPE html>
