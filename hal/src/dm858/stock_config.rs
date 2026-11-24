@@ -266,9 +266,14 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
     // The 10A range itself is the coarse row (stock index 5, ~188 counts/mA — measured against a
     // DM858 non-E's cali_2_5 to 0.5 %); its 595 byte is the 10A byte for both. The model file
     // will pick the labels later (docs/dm858-595-map.md).
+    //
+    // ACI is different in one way: the RMS path normalizes every range to one count space (the
+    // cali_3_* adc points all top near 10M), so 3A and 10A share the same row and only the cal
+    // file scales them (cali_3_5 = 3 A, cali_3_6 = 10 A from a non-E).
     let (byte_i, row_i) = match (ct, input.range) {
-        (2, 5) => (6usize, 6usize), // "3A": the 10A byte, the fine row
-        (2, 6) => (6usize, 5usize), // "10A": the 10A byte, the coarse row
+        (2, 5) => (6usize, 6usize), // DCI "3A": the 10A byte, the fine row
+        (2, 6) => (6usize, 5usize), // DCI "10A": the 10A byte, the coarse row
+        (3, 5) | (3, 6) => (6usize, 5usize), // ACI 3A/10A: the 10A byte and row
         _ => (r, r),
     };
     let r = byte_i;
@@ -281,7 +286,9 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         }
         1 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 1),
         2 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 2),
-        3 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 3),
+        // ACI routes the same shunts as DCI (the stock observations show 1e/2e/06 there, not the
+        // all-02 SEL_53154 the RE defaults to): the mA/A input path does not care about AC or DC.
+        3 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 3),
         4 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 4),
         5 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 5),
         6 => (sel_byte(&SEL_5315B, r).ok_or(StockError::RangeOutOfBounds)?, 6),
@@ -347,9 +354,9 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         }
         3 => {
             // type3 9af5c: block 52cc8 with index, patch 528e9[cfg+20] on reg0x29
-            let mut idx = r;
+            let mut idx = row_i;
             if !input.flag92 && input.range == input.cfg4 {
-                idx = r + 1;
+                idx = row_i + 1;
             }
             buf = *T52CC8_EXT.get(idx).ok_or(StockError::RangeOutOfBounds)?;
             let p = patch_byte(&PATCH_528E9, input.cfg20);
@@ -579,6 +586,20 @@ mod tests {
         assert_eq!(g24(&row(2, 6, 1)), 0x95); // DCI 10 A: the coarse 10A row (stock index 5)
     }
 
+    /// ACI's 3A and 10A are one hardware range: the RMS path normalizes every range to one count
+    /// space (all cali_3_* adc points top near 10M), so both take stock row 5 and only the cal
+    /// file scales them (cali_3_5 = 3 A on the E, cali_3_6 = 10 A from a non-E).
+    #[test]
+    fn the_aci_top_ranges_share_the_10a_row() {
+        let g25 = |func: u8, range: u8| {
+            let s = row(func, range, 1);
+            (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x25).unwrap().1
+        };
+        assert_eq!(g25(3, 4), 0xd3); // ACI 1 A: row 4
+        assert_eq!(g25(3, 5), 0xd0); // ACI 3 A: row 5
+        assert_eq!(g25(3, 6), 0xd0); // ACI 10 A: the same row
+    }
+
     #[test]
     fn the_rate_leaves_the_other_functions_alone() {
         let mut s = row(1, 1, 2); // ACV: AD2/RMS, the rate does not set AD1
@@ -605,6 +626,10 @@ mod tests {
         assert_eq!(m595(2, 4), 0x06); // DCI 1 A: Q2, Q1
         assert_eq!(m595(2, 5), 0x02); // DCI 3 A: the 10A circuit (Q1) — no 3A hardware on the DM858
         assert_eq!(m595(2, 6), 0x02); // DCI 10 A: Q1
+        assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
+        assert_eq!(m595(3, 4), 0x06); // ACI 1 A
+        assert_eq!(m595(3, 5), 0x02); // ACI 3 A: the 10A circuit
+        assert_eq!(m595(3, 6), 0x02); // ACI 10 A
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1
