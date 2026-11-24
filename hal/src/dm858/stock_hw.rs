@@ -284,7 +284,7 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
                 }
                 // Small negative from zero-offset extrapolation/noise -> clamp to 0.
                 let ohms = if ohms < 0.0 && ohms > -fs * 0.02 { 0.0 } else { ohms };
-                let overload = ohms.abs() > fs;
+                let overload = ohms.abs() > fs * range::overrange(config.function, config.range);
                 dbg.push_str(&format!(
                     "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} ohms={ohms:.6} ov={overload}"
                 ));
@@ -308,7 +308,7 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
     if !ohms.is_finite() {
         return Some((f64::INFINITY, true));
     }
-    let overload = ohms.abs() > fs;
+    let overload = ohms.abs() > fs * range::overrange(config.function, config.range);
     dbg.push_str(&format!(" fallback ohms={ohms:.6} ov={overload}"));
     Some((ohms, overload))
 }
@@ -331,7 +331,7 @@ fn decode_voltage(config: Config, count: f64, dbg: &mut String) -> Option<(f64, 
                     return Some((f64::INFINITY, true));
                 }
                 let v = if v.abs() < fs * 0.0005 { 0.0 } else { v };
-                let overload = v.abs() > fs * 1.1;
+                let overload = v.abs() > fs * range::overrange(config.function, config.range);
                 dbg.push_str(&format!("cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"));
                 return Some((v, overload));
             }
@@ -345,7 +345,7 @@ fn decode_voltage(config: Config, count: f64, dbg: &mut String) -> Option<(f64, 
     if !v.is_finite() {
         return Some((f64::INFINITY, true));
     }
-    let overload = v.abs() > fs * 1.1;
+    let overload = v.abs() > fs * range::overrange(config.function, config.range);
     dbg.push_str(&format!(" fallback v={v:.6} ov={overload}"));
     Some((v, overload))
 }
@@ -362,7 +362,7 @@ fn decode_diode(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bo
                 return Some((f64::INFINITY, true));
             }
             let v = if v < 0.0 && v > -fs * 0.02 { 0.0 } else { v };
-            let overload = v.abs() > fs;
+            let overload = v.abs() > fs * range::overrange(config.function, config.range);
             dbg.push_str(&format!("cal={path} v={v:.6} fs={fs:.6} ov={overload}"));
             return Some((v, overload));
         }
@@ -375,7 +375,7 @@ fn decode_diode(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bo
     if !v.is_finite() {
         return Some((f64::INFINITY, true));
     }
-    let overload = v.abs() > fs;
+    let overload = v.abs() > fs * range::overrange(config.function, config.range);
     dbg.push_str(&format!(" fallback v={v:.6} ov={overload}"));
     Some((v, overload))
 }
@@ -711,7 +711,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         } else {
             dbg.push_str(&format!("nocal fs={fs:.6} v={value:.6} "));
         }
-        if !value.is_finite() || value.abs() > fs * 1.1 {
+        if !value.is_finite() || value.abs() > fs * range::overrange(self.config.function, self.config.range) {
             overload = true;
         }
         dbg.push_str(&format!("ov={overload}"));

@@ -420,7 +420,9 @@ impl FrontEnd for Sim {
         let fs = self.full_scale();
         let noise = self.noise * fs * self.jitter();
         let value = self.input + noise;
-        let overload = fs > 0.0 && value.abs() > fs;
+        // Data Sheet: 20% over range except the top ranges (range::overrange).
+        let overload = fs > 0.0
+            && value.abs() > fs * super::range::overrange(self.config.function, self.config.range);
         Ok(RawReading {
             function: self.config.function,
             range: self.config.range,

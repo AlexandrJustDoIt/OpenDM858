@@ -58,6 +58,22 @@ pub fn is_valid(function: WireFunction, range: i8) -> bool {
     range == -1 || (range >= 0 && (range as usize) < range_count(function))
 }
 
+/// Overrange factor of a range (Data Sheet: "20% over range on all ranges except DCV 1000 V, ACV 750 V,
+/// DCI 10 A, 3 A, and ACI 10 A, 3 A"). A reading up to `full_scale * this` is shown; above it the meter
+/// reports an overload. The top ranges have none.
+pub fn overrange(function: WireFunction, range: i8) -> f64 {
+    let none = match function {
+        WireFunction::Dcv | WireFunction::Acv => range == 4,
+        WireFunction::Dci | WireFunction::Aci => range == 5 || range == 6,
+        _ => false,
+    };
+    if none {
+        1.0
+    } else {
+        1.2
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +92,18 @@ mod tests {
         assert_eq!(full_scale(WireFunction::Dci, 6), 10.0);
         assert_eq!(full_scale(WireFunction::Ohm4, 6), 5e7);
         assert_eq!(full_scale(WireFunction::Dcv, -1), 0.0);
+    }
+
+    #[test]
+    fn overrange_follows_the_data_sheet() {
+        assert_eq!(overrange(WireFunction::Dcv, 3), 1.2); // 100 V: 20%
+        assert_eq!(overrange(WireFunction::Dcv, 4), 1.0); // 1000 V: none
+        assert_eq!(overrange(WireFunction::Acv, 4), 1.0); // 750 V: none
+        assert_eq!(overrange(WireFunction::Dci, 4), 1.2); // 1 A: 20%
+        assert_eq!(overrange(WireFunction::Dci, 5), 1.0); // 3 A: none
+        assert_eq!(overrange(WireFunction::Aci, 6), 1.0); // 10 A: none
+        assert_eq!(overrange(WireFunction::Ohm2, 6), 1.2);
+        assert_eq!(overrange(WireFunction::Diode, -1), 1.2);
     }
 
     #[test]
