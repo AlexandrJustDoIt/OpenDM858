@@ -17,6 +17,7 @@ use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use oos_hal::dm858::range;
 
 use crate::theme::{Theme, ThemeId};
+use crate::keyboard::{Keyboard, NetTarget};
 use crate::net::{NetConfig, NetMode};
 
 #[cfg(target_os = "linux")]
@@ -162,12 +163,22 @@ pub enum Action {
     NetApply,
     /// Refresh network status display.
     NetRefresh,
-    /// Select static IP config field to edit: 0=IP,1=Mask,2=GW,3=DNS.
-    NetField(u8),
-    /// Adjust selected octet of selected static IP field by +/-1.
-    NetOctetStep(i32),
-    /// Select octet index (0..3) within selected field.
-    NetOctetSel(u8),
+    /// Open the on-screen keyboard for a network field.
+    KbOpen(NetTarget),
+    /// Type a character on the keyboard.
+    KbInput(char),
+    /// Delete the last character of the keyboard buffer.
+    KbDel,
+    /// Clear the whole keyboard buffer.
+    KbClear,
+    /// Toggle the shift state of the letter keys.
+    KbShift,
+    /// Take the typed value and close (an invalid address keeps the keyboard open).
+    KbOk,
+    /// Discard the typed value and close.
+    KbCancel,
+    /// Toggle the number pad / QWERTY pages of the keyboard.
+    KbToggleLetters,
     /// Toggle AUTO/range dropdown on the main screen.
     RangeDropdown,
     /// Toggle main menu overlay.
@@ -342,10 +353,8 @@ pub struct App {
     pub net: NetConfig,
     /// Cached network status text for UI display.
     pub net_status: String,
-    /// Selected static network field for editing: 0=IP,1=Mask,2=GW,3=DNS.
-    pub net_edit_field: u8,
-    /// Selected octet index (0..3) in the edited IPv4 field.
-    pub net_edit_octet: u8,
+    /// The on-screen keyboard, when it is up.
+    pub keyboard: Option<Keyboard>,
     /// Main-screen AUTO/range dropdown visible.
     pub range_dropdown: bool,
     /// Main-screen polling rate dropdown visible.
@@ -403,8 +412,7 @@ impl App {
             ord_state_enabled: false,
             net: NetConfig::default(),
             net_status: String::new(),
-            net_edit_field: 0,
-            net_edit_octet: 3,
+            keyboard: None,
             range_dropdown: false,
             rate_dropdown: false,
             sensor_dropdown: false,
@@ -803,30 +811,13 @@ impl App {
         self.net_status = self.net.status_text();
     }
 
-    fn net_field_mut(&mut self, field: u8) -> &mut String {
-        match field {
-            1 => &mut self.net.mask,
-            2 => &mut self.net.gw,
-            3 => &mut self.net.dns,
-            _ => &mut self.net.ip,
+    fn net_field_mut(&mut self, target: NetTarget) -> &mut String {
+        match target {
+            NetTarget::Ip => &mut self.net.ip,
+            NetTarget::Mask => &mut self.net.mask,
+            NetTarget::Gw => &mut self.net.gw,
+            NetTarget::Dns => &mut self.net.dns,
         }
-    }
-
-    fn net_edit_step_octet(&mut self, delta: i32) {
-        let field = self.net_edit_field.min(3);
-        let oct = self.net_edit_octet.min(3) as usize;
-        let s = self.net_field_mut(field).clone();
-        let mut parts: Vec<i32> = s.split('.').map(|p| p.trim().parse::<i32>().unwrap_or(0)).collect();
-        while parts.len() < 4 { parts.push(0); }
-        if parts.len() > 4 { parts.truncate(4); }
-        let mut v = parts[oct].clamp(0, 255) + delta;
-        if v < 0 { v = 0; }
-        if v > 255 { v = 255; }
-        parts[oct] = v;
-        let joined = format!("{}.{}.{}.{}", parts[0], parts[1], parts[2], parts[3]);
-        *self.net_field_mut(field) = joined;
-        self.save_state();
-        self.refresh_net_status();
     }
 
     fn apply(&mut self, a: Action) -> Result<(), String> {
@@ -1051,16 +1042,55 @@ impl App {
                 self.refresh_net_status();
                 self.toast = "Network status refreshed".into();
             }
-            Action::NetField(f) => {
-                self.net_edit_field = f.min(3);
-                self.toast = match self.net_edit_field { 0 => "Edit: IP".into(), 1 => "Edit: Mask".into(), 2 => "Edit: Gateway".into(), _ => "Edit: DNS".into() };
+            Action::KbOpen(target) => {
+                let cur = self.net_field_mut(target).clone();
+                self.keyboard = Some(Keyboard::new(target, cur));
             }
-            Action::NetOctetSel(o) => {
-                self.net_edit_octet = o.min(3);
-                self.toast = format!("Octet: {}", self.net_edit_octet + 1);
+            Action::KbInput(c) => {
+                if let Some(kb) = &mut self.keyboard {
+                    if kb.shift && c.is_alphabetic() {
+                        kb.shift = false;
+                    }
+                    kb.buf.push(c);
+                }
             }
-            Action::NetOctetStep(d) => {
-                self.net_edit_step_octet(d);
+            Action::KbDel => {
+                if let Some(kb) = &mut self.keyboard {
+                    kb.buf.pop();
+                }
+            }
+            Action::KbClear => {
+                if let Some(kb) = &mut self.keyboard {
+                    kb.buf.clear();
+                }
+            }
+            Action::KbShift => {
+                if let Some(kb) = &mut self.keyboard {
+                    kb.shift = !kb.shift;
+                }
+            }
+            Action::KbToggleLetters => {
+                if let Some(kb) = &mut self.keyboard {
+                    kb.letters = !kb.letters;
+                }
+            }
+            Action::KbOk => {
+                if let Some(kb) = self.keyboard.take() {
+                    let value = kb.buf.trim().to_string();
+                    if crate::keyboard::valid_ipv4(&value) {
+                        let name = kb.target.name();
+                        *self.net_field_mut(kb.target) = value;
+                        self.save_state();
+                        self.refresh_net_status();
+                        self.toast = format!("{name}: {}", self.net_field_mut(kb.target));
+                    } else {
+                        self.keyboard = Some(kb); // an invalid address keeps the keyboard open
+                        self.toast = "Not an IPv4 address".into();
+                    }
+                }
+            }
+            Action::KbCancel => {
+                self.keyboard = None;
             }
             Action::RangeDropdown => {
                 self.range_dropdown = !self.range_dropdown;
@@ -1356,6 +1386,27 @@ mod tests {
         assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
         assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
         assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
+    }
+
+    #[test]
+    fn the_keyboard_types_an_ip_address() {
+        let mut app = App::new();
+        press(&mut app, Action::KbOpen(crate::keyboard::NetTarget::Gw));
+        assert!(app.keyboard.is_some());
+        press(&mut app, Action::KbClear);
+        for c in "10.0.0.1".chars() {
+            press(&mut app, Action::KbInput(c));
+        }
+        press(&mut app, Action::KbOk);
+        assert_eq!(app.net.gw, "10.0.0.1");
+        assert!(app.keyboard.is_none());
+        // an invalid address keeps the keyboard open
+        press(&mut app, Action::KbOpen(crate::keyboard::NetTarget::Ip));
+        press(&mut app, Action::KbClear);
+        press(&mut app, Action::KbInput('9'));
+        press(&mut app, Action::KbOk);
+        assert!(app.keyboard.is_some());
+        assert_eq!(app.toast, "Not an IPv4 address");
     }
 
     #[test]

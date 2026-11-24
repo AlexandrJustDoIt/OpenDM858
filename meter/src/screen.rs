@@ -8,6 +8,7 @@
 //! Bottom: compact menu/quick bar.
 
 use crate::app::{full_scale_label, Action, App, MenuPage, Screen, ValueFont};
+use crate::keyboard::NetTarget;
 use crate::theme::{Theme, ThemeId};
 use oos_dmm::{Calculation, Function, Range, Rate};
 use oos_hal::dm858::range as hw_range;
@@ -431,7 +432,7 @@ fn network_buttons(app: &App) -> Vec<Button> {
     let top_h = 156;
     let area = Rect::new(BODY.x, BODY.y + top_h, BODY.w, BODY.h - top_h);
     let cols = 4;
-    let rows = 4;
+    let rows = 3;
     let cw = (area.w - (cols - 1) * GAP) / cols;
     let ch = (area.h - (rows - 1) * GAP) / rows;
     let mut out = Vec::new();
@@ -447,19 +448,41 @@ fn network_buttons(app: &App) -> Vec<Button> {
     push_at(1, format!("SSH: {}", if app.net.ssh_enabled { "On" } else { "Off" }), Action::NetSshToggle, app.net.ssh_enabled);
     push_at(2, "Apply".to_string(), Action::NetApply, false);
     push_at(3, "Refresh".to_string(), Action::NetRefresh, false);
-    push_at(4, "IP".to_string(), Action::NetField(0), app.net_edit_field == 0);
-    push_at(5, "Mask".to_string(), Action::NetField(1), app.net_edit_field == 1);
-    push_at(6, "GW".to_string(), Action::NetField(2), app.net_edit_field == 2);
-    push_at(7, "DNS".to_string(), Action::NetField(3), app.net_edit_field == 3);
-    push_at(8, "Oct 1".to_string(), Action::NetOctetSel(0), app.net_edit_octet == 0);
-    push_at(9, "Oct 2".to_string(), Action::NetOctetSel(1), app.net_edit_octet == 1);
-    push_at(10, "Oct 3".to_string(), Action::NetOctetSel(2), app.net_edit_octet == 2);
-    push_at(11, "Oct 4".to_string(), Action::NetOctetSel(3), app.net_edit_octet == 3);
-    push_at(12, "-10".to_string(), Action::NetOctetStep(-10), false);
-    push_at(13, "-1".to_string(), Action::NetOctetStep(-1), false);
-    push_at(14, "+1".to_string(), Action::NetOctetStep(1), false);
-    push_at(15, "Back".to_string(), Action::Back, false);
+    // each field opens the on-screen keyboard with its value
+    push_at(4, format!("IP\n{}", app.net.ip), Action::KbOpen(NetTarget::Ip), false);
+    push_at(5, format!("Mask\n{}", app.net.mask), Action::KbOpen(NetTarget::Mask), false);
+    push_at(6, format!("GW\n{}", app.net.gw), Action::KbOpen(NetTarget::Gw), false);
+    push_at(7, format!("DNS\n{}", app.net.dns), Action::KbOpen(NetTarget::Dns), false);
+    push_at(8, "Back".to_string(), Action::Back, false);
     out
+}
+
+/// The keyboard sheet's rect at the bottom of the screen.
+fn keyboard_rect() -> Rect {
+    Rect::new(12, H - 330, W - 24, 322)
+}
+
+/// The keys of the keyboard sheet, shared by its drawing and its hit test.
+fn keyboard_keys(app: &App) -> Vec<Button> {
+    let Some(kb) = &app.keyboard else { return Vec::new() };
+    let r = keyboard_rect();
+    kb.buttons(Rect::new(r.x + 10, r.y + 66, r.w - 20, r.h - 76))
+}
+
+/// The on-screen keyboard: the entry line with what is typed (a blinking caret), then the keys.
+fn draw_keyboard(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    let Some(kb) = &app.keyboard else { return };
+    cv.blend(Rect::new(0, 0, W, H), rgb(0, 0, 0), 120);
+    let r = keyboard_rect();
+    cv.round(r, 8, t.panel, 255);
+    cv.round_outline(r, 8, t.accent);
+    let entry = Rect::new(r.x + 10, r.y + 10, r.w - 20, 46);
+    cv.round(entry, 6, t.bar, 255);
+    cv.round_outline(entry, 6, t.panel_border);
+    cv.text(&f.mb, entry.x + 12, entry.y + 30, &format!("{}:", kb.target.name()), t.dim);
+    let caret = if app.frames / 15 % 2 == 0 { "|" } else { " " };
+    cv.text(&f.mb, entry.x + 190, entry.y + 30, &format!("{}{}", kb.buf, caret), t.text);
+    draw_buttons(cv, &keyboard_keys(app), &f.mb, t);
 }
 
 fn theme_buttons(app: &App) -> Vec<Button> {
@@ -505,6 +528,10 @@ fn second_area(app: &App) -> Option<Button> {
 }
 
 pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
+    // the keyboard takes every tap on its keys
+    if app.keyboard.is_some() {
+        return keyboard_keys(app).into_iter().find(|b| b.rect.contains(x, y)).map(|b| b.action);
+    }
     // popups first
     if app.value_font_dropdown {
         if let Some(b) = value_font_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
@@ -1260,12 +1287,6 @@ fn draw_network(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         cv.text(&f.s, BODY.x + 14, y, line, t.label);
         y += 18;
     }
-    let field_name = match app.net_edit_field { 0 => "IP", 1 => "Mask", 2 => "GW", _ => "DNS" };
-    let cfg = format!(
-        "Cfg [{} oct {}]: IP={}  Mask={}  GW={}  DNS={}",
-        field_name, app.net_edit_octet + 1, app.net.ip, app.net.mask, app.net.gw, app.net.dns
-    );
-    cv.text(&f.s, BODY.x + 14, BODY.y + 136, &cfg, t.dim);
     draw_buttons(cv, &body(app), &f.mb, t);
 }
 
@@ -1387,6 +1408,9 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
     }
     if app.menu_page.is_some() {
         draw_menu(app, cv, f, t);
+    }
+    if app.keyboard.is_some() {
+        draw_keyboard(app, cv, f, t);
     }
 
     if !app.toast.is_empty() {

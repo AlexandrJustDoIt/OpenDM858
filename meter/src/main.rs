@@ -14,6 +14,7 @@
 //! `oos-dmmd` refuses `--device` until the front end is real.
 
 mod app;
+mod keyboard;
 mod screen;
 mod script;
 mod theme;
