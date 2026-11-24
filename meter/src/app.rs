@@ -254,6 +254,15 @@ impl Front {
         }
     }
 
+    /// Debug: applies an arbitrary HY3131 row + 595 byte (`rawcfg` experiments).
+    pub fn apply_raw(&mut self, row: [u8; 52], byte: u8) -> Result<(), oos_hal::dm858::frontend::FrontEndError> {
+        match self {
+            Front::Sim(s) => s.apply_raw(row, byte),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.apply_raw(row, byte),
+        }
+    }
+
     pub fn hw_last_error(&self) -> Option<&str> {
         #[cfg(target_os = "linux")]
         {
@@ -1295,14 +1304,8 @@ pub fn read_parts(r: Option<&Reading>) -> (String, String) {
     }
     if r.function == Function::Diode {
         let s = format!("{:.6}", r.value.abs());
-        let (intp, frac) = s.split_once('.').unwrap_or((&s, ""));
-        let frac_grouped = if frac.len() == 6 {
-            format!("{}.{}", &frac[0..3], &frac[3..6])
-        } else {
-            frac.to_string()
-        };
         let sign = if r.value.is_sign_negative() { "-" } else { "" };
-        return (format!("{sign}{intp}.{frac_grouped}"), "V".into());
+        return (format!("{sign}{s}"), "V".into());
     }
     let (scaled, prefix) = si_prefix(r.value);
     (format!("{scaled:07.3}"), format!("{prefix}{}", r.unit.symbol()))

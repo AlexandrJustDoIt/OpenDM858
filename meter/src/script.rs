@@ -65,6 +65,21 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
                 println!("{}", app.toast);
             }
         }
+        "rawcfg" => {
+            // Debug: apply an arbitrary HY3131 row + 595 byte:
+            // `rawcfg <104 hex chars: 26 {reg,val} pairs> <595 byte hex>`.
+            let hex = arg(1)?;
+            if hex.len() != 104 {
+                return Err("rawcfg: want 104 hex chars (52 bytes)".into());
+            }
+            let mut row = [0u8; 52];
+            for (i, b) in row.iter_mut().enumerate() {
+                *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| "rawcfg: bad hex")?;
+            }
+            let byte = u8::from_str_radix(arg(2)?, 16).map_err(|_| "rawcfg: bad 595 byte")?;
+            app.front.apply_raw(row, byte).map_err(|e| format!("rawcfg: {e}"))?;
+            println!("rawcfg applied 595={byte:02x}");
+        }
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
             let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;

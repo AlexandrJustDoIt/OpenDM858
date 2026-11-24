@@ -654,10 +654,15 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
     let mut panel_shift: bool = false;
     let mut panel_single: bool = false;
     let mut panel_last_fn = app.meter.settings().function;
-    set_nonblock_fd(0);
+    // Remote commands: init makes /tmp/opendm-cmd a FIFO, so `echo "key dci" > /tmp/opendm-cmd`
+    // drives the live UI without restarting it (debugging stays in live). Without a FIFO: stdin.
+    let cmd_fd = unsafe {
+        let p = std::ffi::CString::new("/tmp/opendm-cmd").unwrap();
+        let fd = libc::open(p.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC);
+        if fd >= 0 { fd } else { set_nonblock_fd(0); 0 }
+    };
     let mut stdin_buf = Vec::new();
     let mut stdin_tmp = [0u8; 512];
-    let mut stdin_eof = false;
     let mut last_draw = std::time::Instant::now()
         .checked_sub(std::time::Duration::from_millis(100))
         .unwrap_or_else(std::time::Instant::now);
@@ -691,27 +696,23 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
                 app.run(a);
             }
         }
-        // best-effort commands from stdin (non-blocking)
-        if !stdin_eof {
-            loop {
-                let n = unsafe { libc::read(0, stdin_tmp.as_mut_ptr() as *mut _, stdin_tmp.len()) };
-                if n > 0 {
-                    stdin_buf.extend_from_slice(&stdin_tmp[..n as usize]);
-                } else if n == 0 {
-                    stdin_eof = true;
-                    break;
-                } else {
-                    break; // EAGAIN/EWOULDBLOCK or other error
-                }
+        // best-effort commands from the command channel (non-blocking; a FIFO with no writer
+        // simply has nothing this frame and is tried again)
+        loop {
+            let n = unsafe { libc::read(cmd_fd, stdin_tmp.as_mut_ptr() as *mut _, stdin_tmp.len()) };
+            if n > 0 {
+                stdin_buf.extend_from_slice(&stdin_tmp[..n as usize]);
+            } else {
+                break; // EAGAIN, or no writer on the FIFO
             }
-            while let Some(pos) = stdin_buf.iter().position(|&b| b == b'\n') {
-                let line_bytes: Vec<u8> = stdin_buf.drain(..=pos).collect();
-                if let Ok(line) = String::from_utf8(line_bytes) {
-                    let line = line.trim();
-                    if !line.is_empty() && !line.starts_with('#') {
-                        if let Err(e) = script::line(&mut app, &fonts, line) {
-                            eprintln!("error: {e}");
-                        }
+        }
+        while let Some(pos) = stdin_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = stdin_buf.drain(..=pos).collect();
+            if let Ok(line) = String::from_utf8(line_bytes) {
+                let line = line.trim();
+                if !line.is_empty() && !line.starts_with('#') {
+                    if let Err(e) = script::line(&mut app, &fonts, line) {
+                        eprintln!("error: {e}");
                     }
                 }
             }

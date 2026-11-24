@@ -274,12 +274,15 @@ for _d in /dev/spidev0.0 /dev/spidev3.0; do
     [ -e "$_d" ] && HY_DEV="$_d" && break
 done
 OPEN_DM_EXTRA_ARGS="${OPEN_DM_EXTRA_ARGS:-}"
+# Remote command channel: `echo "key dci" > /tmp/opendm-cmd` drives the live UI without a restart
+# (debugging stays in live). The meter's output goes to the console and to /tmp/opendm.log.
+mkfifo /tmp/opendm-cmd 2>/dev/null || true
 if [ -n "$HY_DEV" ]; then
     echo "opendm init: hardware $HY_DEV (actuate-hy3131, actuate-595)"
-    /opendm --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null >/dev/ttyS0 2>&1 &
+    /opendm --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm.log >/dev/null &
 else
     echo "opendm init: no spidev, starting in simulated mode"
-    /opendm --live --fb /dev/fb0 </dev/null >/dev/ttyS0 2>&1 &
+    /opendm --live --fb /dev/fb0 </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm.log >/dev/null &
 fi
 
 # The panel over HTTP: the meter serves its own screen on the network (http://<ip>/).
