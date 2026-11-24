@@ -97,6 +97,14 @@ fn auto_btn_rect(app: &App, f: &Font) -> Rect {
     Rect::new(single.x + single.w + 6, 5, w, 36)
 }
 
+/// The HY3131 polling rate button right of the AUTO button (its dropdown picks Slow/Medium/Fast).
+pub fn rate_btn_rect(app: &App, f: &Font) -> Rect {
+    let label = app.meter.settings().rate.word();
+    let w = (f.width(label) + 46).max(110);
+    let ar = auto_btn_rect(app, f);
+    Rect::new(ar.x + ar.w + 12, 5, w, 36)
+}
+
 pub fn top_buttons(app: &App) -> Vec<Button> {
     let s = app.screen;
     let items: Vec<(&str, Action, bool)> = vec![
@@ -178,6 +186,23 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
         let label = full_scale_label(s.function, i);
         let active = s.range == Range::Index(i);
         push(label, Action::Range(i), active, &mut y, &mut out);
+    }
+    out
+}
+
+/// The HY3131 polling rate dropdown of the rate button (public for the tests, like `body`).
+pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
+    let cur = app.meter.settings().rate;
+    let rr = rate_btn_rect(app, &oos_render::Fonts::load().mb);
+    let mut out = Vec::new();
+    for (i, rate) in [Rate::Slow, Rate::Medium, Rate::Fast].into_iter().enumerate() {
+        out.push(Button {
+            rect: Rect::new(rr.x, TOP.h + 2 + i as i32 * 32, rr.w, 30),
+            label: rate.word().into(),
+            value: String::new(),
+            action: Action::RateSet(rate),
+            active: rate == cur,
+        });
     }
     out
 }
@@ -441,6 +466,17 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
         }
         return Some(Action::RangeDropdown); // close
     }
+    if app.rate_dropdown {
+        if let Some(b) = rate_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        // click on the rate button toggles; click elsewhere closes
+        let f = oos_render::Fonts::load();
+        if rate_btn_rect(app, &f.mb).contains(x, y) {
+            return Some(Action::RateDropdown);
+        }
+        return Some(Action::RateDropdown); // close
+    }
     if app.menu_page.is_some() {
         if let Some(b) = menu_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
             return Some(b.action);
@@ -467,6 +503,9 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     }
     if auto_btn_rect(app, &f.mb).contains(x, y) {
         return Some(Action::RangeDropdown);
+    }
+    if rate_btn_rect(app, &f.mb).contains(x, y) {
+        return Some(Action::RateDropdown);
     }
     for b in top_buttons(app) {
         if b.rect.contains(x, y) { return Some(b.action); }
@@ -566,10 +605,16 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let cy = ar.y + 19;
     cv.triangle([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], if a_active { t.accent } else { t.dim });
 
-    // small info
-    let info = format!("{}  {}", s.function.name(), match s.rate { Rate::Slow => "Slow", Rate::Medium => "Medium", Rate::Fast => "Fast" });
-    let ix = (ar.x + ar.w) + 12;
-    cv.text(&f.s, ix, 28, &info, t.dim);
+    // HY3131 polling rate button (Slow/Medium/Fast), styled like AUTO, with its dropdown
+    let rr = rate_btn_rect(app, &f.mb);
+    let r_active = app.rate_dropdown;
+    let r_border = if r_active { t.btn_active_border } else { t.btn_border };
+    let r_fill = if r_active { t.btn_active } else { t.btn };
+    draw_btn(cv, rr, r_fill, r_border);
+    cv.text_in(&f.mb, Rect::new(rr.x + 10, rr.y, rr.w - 26, rr.h), 0, app.meter.settings().rate.word(), t.text);
+    let rx = (rr.x + rr.w) - 14;
+    let ry = rr.y + 19;
+    cv.triangle([(rx - 4, ry - 2), (rx + 4, ry - 2), (rx, ry + 3)], if r_active { t.accent } else { t.dim });
 
     // top buttons
     draw_buttons(cv, &top_buttons(app), &f.mb, t);
@@ -1142,19 +1187,29 @@ fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     draw_buttons(cv, &body(app), &f.mb, t);
 }
 
-fn draw_range_dropdown(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    let items = range_dropdown_items(app);
-    if items.is_empty() { return; }
+/// A dropdown list under its button: the items in a framed panel.
+fn draw_dropdown_panel(items: &[Button], cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    if items.is_empty() {
+        return;
+    }
     let r0 = items[0].rect;
     let last = items.last().unwrap().rect;
     let bg = Rect::new(r0.x - 4, r0.y - 4, r0.w + 8, (last.y + last.h) - r0.y + 8);
     cv.round(bg, 8, t.panel, 255);
     cv.round_outline(bg, 8, t.accent);
-    for b in &items {
+    for b in items {
         let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
         draw_btn(cv, b.rect, fill, border);
         cv.text_in(&f.sb, b.rect, 1, &b.label, t.text);
     }
+}
+
+fn draw_range_dropdown(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    draw_dropdown_panel(&range_dropdown_items(app), cv, f, t);
+}
+
+fn draw_rate_dropdown(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    draw_dropdown_panel(&rate_dropdown_items(app), cv, f, t);
 }
 
 fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
@@ -1230,6 +1285,9 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
 
     if app.range_dropdown {
         draw_range_dropdown(app, cv, f, t);
+    }
+    if app.rate_dropdown {
+        draw_rate_dropdown(app, cv, f, t);
     }
     if app.menu_page.is_some() {
         draw_menu(app, cv, f, t);

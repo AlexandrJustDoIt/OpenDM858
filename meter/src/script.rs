@@ -275,6 +275,18 @@ expect range auto
     }
 
     #[test]
+    fn the_rate_button_opens_a_dropdown_that_sets_the_rate() {
+        let mut app = App::new();
+        let f = oos_render::Fonts::load();
+        let rr = screen::rate_btn_rect(&app, &f.mb);
+        run(&mut app, &format!("tap {} {}", rr.x + 4, rr.y + 4)).unwrap();
+        assert!(app.rate_dropdown);
+        let fast = screen::rate_dropdown_items(&app).into_iter().find(|b| b.label == "Fast").unwrap();
+        run(&mut app, &format!("tap {} {}\nexpect rate F\n", fast.rect.x + 4, fast.rect.y + 4)).unwrap();
+        assert!(!app.rate_dropdown);
+    }
+
+    #[test]
     fn the_reference_read_out_is_checked_as_text() {
         let mut app = App::new();
         run(&mut app, "expect display 099.996 mV\nexpect rate M\nexpect calc NONE\n").unwrap();

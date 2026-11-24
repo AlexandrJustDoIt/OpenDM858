@@ -660,6 +660,16 @@ mod tests {
     }
 
     #[test]
+    fn the_polling_rate_goes_over_scpi() {
+        let mut s = Session::default();
+        assert_eq!(s.execute_line(":RATE?"), vec!["M".to_string()]);
+        s.execute_line(":RATE F");
+        assert_eq!(s.execute_line(":RATE?"), vec!["F".to_string()]);
+        s.execute_line(":RATE SLOW");
+        assert_eq!(s.execute_line(":RATE?"), vec!["S".to_string()]);
+    }
+
+    #[test]
     fn error_queue_and_bad_command() {
         let mut s = Session::default();
         // An unknown header is -113, a bad value of a known one is -224 (oos #516, IEEE 488.2).

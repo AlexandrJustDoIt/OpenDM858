@@ -450,6 +450,43 @@ mod tests {
         assert_eq!(r.range, Range::Index(0)); // 100 mV
     }
 
+    /// A front end that records the configurations it was given.
+    struct Recording {
+        sim: Sim,
+        seen: Vec<Config>,
+    }
+
+    impl FrontEnd for Recording {
+        fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+            self.seen.push(config);
+            self.sim.configure(config)
+        }
+
+        fn read(&mut self) -> Result<RawReading, FrontEndError> {
+            self.sim.read()
+        }
+
+        fn config(&self) -> Config {
+            self.sim.config()
+        }
+    }
+
+    #[test]
+    fn a_rate_change_reaches_the_front_end() {
+        use oos_hal::dm858::frontend::WireRate;
+        let mut m = Meter::new();
+        let mut fe = Recording { sim: sim_dcv(1.5), seen: Vec::new() };
+        m.measure(&mut fe).unwrap();
+        // 1.5 V overloads the 100 mV and 1 V ranges, so the autorange walks up: three configurations
+        assert_eq!(fe.seen.len(), 3);
+        m.set_rate(Rate::Fast);
+        m.measure(&mut fe).unwrap();
+        assert_eq!(fe.seen.last().unwrap().rate, WireRate::Fast);
+        // the rate change reconfigures once; the next reading reuses that configuration
+        m.measure(&mut fe).unwrap();
+        assert_eq!(fe.seen.len(), 4);
+    }
+
     #[test]
     fn autorange_steps_up_on_overload() {
         let mut m = Meter::new();

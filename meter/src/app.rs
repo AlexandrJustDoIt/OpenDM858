@@ -88,6 +88,10 @@ pub enum Action {
     RangeDown,
     /// Cycles `S` -> `M` -> `F`.
     Rate,
+    /// Toggle the HY3131 polling dropdown (Slow/Medium/Fast) of the rate button.
+    RateDropdown,
+    /// Set the HY3131 polling rate from that dropdown.
+    RateSet(Rate),
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
@@ -314,6 +318,8 @@ pub struct App {
     pub net_edit_octet: u8,
     /// Main-screen AUTO/range dropdown visible.
     pub range_dropdown: bool,
+    /// Main-screen polling rate dropdown visible.
+    pub rate_dropdown: bool,
     /// Current OOS-style menu page, if open.
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
@@ -364,6 +370,7 @@ impl App {
             net_edit_field: 0,
             net_edit_octet: 3,
             range_dropdown: false,
+            rate_dropdown: false,
             menu_page: None,
             menu_stack: Vec::new(),
             trend: Vec::new(),
@@ -438,6 +445,11 @@ impl App {
                             self.trend_ms = match v { 0 | 20 | 50 | 100 | 200 | 400 => v, _ => 0 };
                         }
                     }
+                    "rate" => {
+                        if let Some(r) = Rate::parse(v) {
+                            self.meter.set_rate(r);
+                        }
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -462,12 +474,13 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
             self.brightness,
-            self.trend_ms
+            self.trend_ms,
+            self.meter.settings().rate.word()
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -790,6 +803,23 @@ impl App {
                     Rate::Fast => Rate::Slow,
                 };
                 self.meter.set_rate(next);
+                self.save_state();
+                self.toast = format!("Rate: {}", next.word());
+            }
+            Action::RateDropdown => {
+                self.rate_dropdown = !self.rate_dropdown;
+                if self.rate_dropdown {
+                    self.range_dropdown = false;
+                }
+                self.menu_page = None;
+                self.menu_stack.clear();
+                self.screen = Screen::Main;
+            }
+            Action::RateSet(rate) => {
+                self.meter.set_rate(rate);
+                self.rate_dropdown = false;
+                self.save_state();
+                self.toast = format!("Rate: {}", rate.word());
             }
             Action::RunHold => {
                 let hold = !self.meter.is_holding();
@@ -954,6 +984,9 @@ impl App {
             }
             Action::RangeDropdown => {
                 self.range_dropdown = !self.range_dropdown;
+                if self.range_dropdown {
+                    self.rate_dropdown = false;
+                }
                 self.menu_page = None;
                 self.menu_stack.clear();
                 self.screen = Screen::Main;
@@ -967,6 +1000,7 @@ impl App {
                     self.menu_stack.clear();
                 }
                 self.range_dropdown = false;
+                self.rate_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::MenuOpen(p) => {
@@ -1234,6 +1268,20 @@ mod tests {
         assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
         assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
         assert_eq!(full_scale_label(Function::Ohm2, 6), "100 MΩ");
+    }
+
+    #[test]
+    fn the_rate_dropdown_sets_the_hy3131_polling() {
+        let mut app = App::new();
+        assert_eq!(app.meter.settings().rate, Rate::Medium);
+        press(&mut app, Action::RateDropdown);
+        assert!(app.rate_dropdown);
+        press(&mut app, Action::RateSet(Rate::Fast));
+        assert_eq!(app.meter.settings().rate, Rate::Fast);
+        assert!(!app.rate_dropdown);
+        press(&mut app, Action::Rate);
+        assert_eq!(app.meter.settings().rate, Rate::Slow);
+        assert_eq!(app.toast, "Rate: Slow");
     }
 
     #[test]

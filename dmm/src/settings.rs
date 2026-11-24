@@ -183,6 +183,15 @@ impl Rate {
         }
     }
 
+    /// The rate as the UI words it: `Slow`, `Medium`, `Fast`.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Slow => "Slow",
+            Self::Medium => "Medium",
+            Self::Fast => "Fast",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_uppercase().as_str() {
             "S" | "SLOW" => Some(Self::Slow),
