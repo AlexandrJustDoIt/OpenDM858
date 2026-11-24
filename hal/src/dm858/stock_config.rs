@@ -261,6 +261,18 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
     let r = input.range as usize;
     let ct = input.cfg_type;
 
+    // The top current range is the 10A circuit. On the DM858E the stock replaces it with a "3A"
+    // programmatically: the fine row (stock index 6) with its factory cali_2_5 scaled to 3 A.
+    // The 10A range itself is the coarse row (stock index 5, ~188 counts/mA — measured against a
+    // DM858 non-E's cali_2_5 to 0.5 %); its 595 byte is the 10A byte for both. The model file
+    // will pick the labels later (docs/dm858-595-map.md).
+    let (byte_i, row_i) = match (ct, input.range) {
+        (2, 5) => (6usize, 6usize), // "3A": the 10A byte, the fine row
+        (2, 6) => (6usize, 5usize), // "10A": the 10A byte, the coarse row
+        _ => (r, r),
+    };
+    let r = byte_i;
+
     // TBH1: select 595 byte sl and dispatch
     let (sl, path): (u8, u8) = match ct {
         0 => {
@@ -318,9 +330,9 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         }
         2 => {
             // type2 9afee: block 52b5c with index
-            let mut idx = r;
+            let mut idx = row_i;
             if !input.flag92 && input.range == input.cfg4 {
-                idx = r + 1;
+                idx = row_i + 1;
             }
             buf = *T52B5C_EXT.get(idx).ok_or(StockError::RangeOutOfBounds)?;
             let p = patch_byte(&PATCH_528E4, input.cfg16);
@@ -436,11 +448,14 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
 ///
 /// Ohm stays chopped at every rate (opendm40: an unchopped ohm would need a per-range offset, not
 /// done there either). The rate does not set AD1 in AC (AD2/RMS), cap/freq/period (counter gates),
-/// cont, diode and sensor (opendm40's "not applicable" list).
+/// cont, diode and sensor (opendm40's "not applicable" list), nor in DCI: the type2 path computes
+/// DCI's own R22 (the patch at 9b048: 0x03 for cfg16=0) and the stock's rate mapping for current
+/// is not recovered — overwriting it with the DCV timing stalled the conversions (mostly-zero
+/// reads), so the row's own R22 stays.
 pub fn rate_r22(func: u8, rate: u8) -> Option<u8> {
     match func {
-        // DCV, DCI: the AD1 (DC) functions
-        0 | 2 => Some(match rate { 2 => 0x06, 1 => 0x16, _ => 0x17 }),
+        // DCV: the AD1 (DC) function
+        0 => Some(match rate { 2 => 0x06, 1 => 0x16, _ => 0x17 }),
         // Ohm2, Ohm4
         4 | 5 => Some(match rate { 2 => 0x16, _ => 0x17 }),
         _ => None,
@@ -474,8 +489,15 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         m_e_dmm_func: func,
         range,
         cfg_type,
-        cfg4: range, // default: equal so type2/3 "no increment" unless flag92 forces; safe baseline
-        cfg16: 0,
+        // cfg+4 is a funcconfig reference range; when it equals `range` (and this[+92]==0) the
+        // type2/type3 paths shift the row index by one (9afee: idx = range+1). The 52b5c block's
+        // 7 rows are the 7 ranges themselves — their pairing (A,A')(B,B')(B,B')B matches the
+        // SEL_5314E 595 pairing 1e 1e 2e 2e 06 06 02 — so the shift must not trigger here.
+        cfg4: -1,
+        // type2's patch takes cfg+16 to R22: 0x00 leaves DCI unchopped (R22=0x03) and the shunt
+        // amp's input offset showed up as ~+19 mA of real offset current through the loop; 0x10
+        // sets the chopped R22=0x13, whose ~zero residuals the factory cal zeros imply.
+        cfg16: if func == 2 { 1 } else { 0 },
         cfg20: if func == 1 { 1 } else { 0 },
         bmaincfg: ui.bmaincfg,
         flag72: false,
@@ -520,13 +542,41 @@ mod tests {
         assert_eq!(r22(&row(0, 2, 0)), 0x17); // DCV, slow: OSR 32768 chopped
         assert_eq!(r22(&row(0, 2, 1)), 0x16); // DCV, medium: OSR 16384 chopped
         assert_eq!(r22(&row(0, 2, 2)), 0x06); // DCV, fast: OSR 16384 unchopped
-        assert_eq!(r22(&row(2, 1, 2)), 0x06); // DCI, fast
+    }
+
+    /// DCI keeps the R22 its type2 path computes (0x13 for cfg16=1: chopped) at every rate: the
+    /// stock's rate mapping for current is not recovered, and the DCV timing stalled the conversions.
+    #[test]
+    fn the_dci_rows_keep_the_type2_r22_at_every_rate() {
+        for rate in 0..3 {
+            assert_eq!(r22(&row(2, 1, rate)), 0x13);
+            assert_eq!(r22(&row(2, 5, rate)), 0x13);
+        }
     }
 
     #[test]
     fn the_ohm_rows_stay_chopped_at_every_rate() {
         assert_eq!(r22(&row(4, 2, 0)), 0x17); // 2WR, slow
         assert_eq!(r22(&row(4, 2, 2)), 0x16); // 2WR, fast: chopped, unlike the DC rows
+    }
+
+    /// Register 0x24 of a row (the pair index 7; untouched by the rate and the type2 patch).
+    fn g24(s: &StockConfig) -> u8 {
+        (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x24).unwrap().1
+    }
+
+    /// The DCI rows are the 52b5c block's own ranges, except that 3A takes the 10A entry: the
+    /// DM858 has no 3A hardware (the DM858E's 3A is the 10A circuit limited in software).
+    /// type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
+    #[test]
+    fn the_dci_rows_map_to_their_own_range() {
+        assert_eq!(g24(&row(2, 0, 1)), 0x35); // DCI 100 µA: row A
+        assert_eq!(g24(&row(2, 1, 1)), 0x95); // DCI 1 mA: row A'
+        assert_eq!(g24(&row(2, 2, 1)), 0x35); // DCI 10 mA: row B
+        assert_eq!(g24(&row(2, 3, 1)), 0x95); // DCI 100 mA: row B'
+        assert_eq!(g24(&row(2, 4, 1)), 0x35); // DCI 1 A: row B
+        assert_eq!(g24(&row(2, 5, 1)), 0x35); // DCI 3 A: the fine row (stock index 6) — the E's
+        assert_eq!(g24(&row(2, 6, 1)), 0x95); // DCI 10 A: the coarse 10A row (stock index 5)
     }
 
     #[test]
@@ -553,8 +603,8 @@ mod tests {
         assert_eq!(m595(2, 0), 0x1e); // DCI 100 µA: Q4..Q1
         assert_eq!(m595(2, 2), 0x2e); // DCI 10 mA: Q5..Q1
         assert_eq!(m595(2, 4), 0x06); // DCI 1 A: Q2, Q1
-        assert_eq!(m595(2, 5), 0x06); // DCI 3 A
-        assert_eq!(m595(2, 6), 0x02); // DCI 10 A: Q1 (unobserved on the DM858E, its stock cut at 3 A)
+        assert_eq!(m595(2, 5), 0x02); // DCI 3 A: the 10A circuit (Q1) — no 3A hardware on the DM858
+        assert_eq!(m595(2, 6), 0x02); // DCI 10 A: Q1
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1

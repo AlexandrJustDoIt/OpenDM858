@@ -174,6 +174,12 @@ pub trait FrontEnd {
     fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
         Err(FrontEndError::NotImplemented)
     }
+
+    /// Debug: applies an arbitrary HY3131 row (52 bytes = 26 `{reg, val}` pairs) and a 595 byte.
+    /// Default: not implemented. The `rawcfg` script command drives hardware experiments with it.
+    fn apply_raw(&mut self, _row: [u8; 52], _byte: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
 }
 
 /// Byte-level access to the HY3131, for a future SPI or GPIO implementation.

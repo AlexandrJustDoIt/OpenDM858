@@ -20,7 +20,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use super::frontend::{spidev, Config, FrontEnd, FrontEndError, RawReading, WireFunction};
+use super::frontend::{spidev, Config, FrontEnd, FrontEndError, RawReading, WireFunction, WireRate};
 use super::range;
 use super::stock_config::{self, StockConfig, UiConfig};
 
@@ -74,10 +74,12 @@ fn ad1_to_stock_count(raw: i32) -> i32 {
     raw.saturating_sub(0x0002_0000)
 }
 
-/// Provisional overload detection for decoded raw AD1 count (near positive full-scale).
+/// Provisional overload detection for decoded raw AD1 count (near full-scale).
+/// With the calibration points loaded the value check in `decode_calibrated` (over fs * overrange)
+/// is the real detector; this raw threshold only catches codes at the ADC rails — the ohm amp's
+/// open-circuit reads 0x7ffffe. Both polarities, since cali points go to -100 % as well.
 fn ad1_overload_raw(raw_count: i32) -> bool {
-    // Observed open-circuit in 2WR 100 Ω: 0x7ffffe (8388606).
-    raw_count >= 0x007F_F000
+    raw_count >= 0x007F_F000 || raw_count <= -0x007F_F000
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -877,6 +879,20 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
+/// The conversion restarts with the new row (AD1 is enabled last — opendm40's stale-filter fix)
+/// and its first result lands about one conversion later. Reading before that returns the
+/// previous configuration's value, which made autorange walk back down and chatter the relays
+/// (observed in DCI above 1.2 A: a relay click per range and no settle on the 3A range). Wait
+/// the rate's conversion period (opendm40's FR-05 timings: ~400/200/100 ms for S/M/F).
+fn settle_after_config(rate: WireRate) {
+    let ms = match rate {
+        WireRate::Slow => 450,
+        WireRate::Medium => 250,
+        WireRate::Fast => 150,
+    };
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+}
+
 impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
         self.config = config;
@@ -884,7 +900,9 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());
                 self.last_error = None;
-                self.apply(&stock)
+                self.apply(&stock)?;
+                settle_after_config(self.config.rate);
+                Ok(())
             }
             Err(stock_config::StockError::AutoRangeUnresolved) => {
                 // Engine should resolve autorange before calling with concrete index in normal flow,
@@ -946,6 +964,14 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
         Ok(super::frontend::AdRaw { bytes, len: 16 })
+    }
+
+    fn apply_raw(&mut self, row: [u8; 52], byte: u8) -> Result<(), FrontEndError> {
+        let stock = stock_config::StockConfig { hy3131: row, m595: byte };
+        self.last_stock = Some(stock.clone());
+        self.apply(&stock)?;
+        settle_after_config(self.config.rate);
+        Ok(())
     }
 
     fn config(&self) -> Config {
