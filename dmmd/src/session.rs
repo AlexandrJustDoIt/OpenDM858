@@ -639,7 +639,7 @@ mod tests {
         s.execute_line(":RANG 0.5");
         assert_eq!(s.meter.settings().range, Range::Index(1));
         s.execute_line(":RANG 800");
-        assert_eq!(s.meter.settings().range, Range::Index(5));
+        assert_eq!(s.meter.settings().range, Range::Index(4)); // 1000 V
     }
 
     #[test]

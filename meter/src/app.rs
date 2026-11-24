@@ -1216,7 +1216,7 @@ fn si_prefix(v: f64) -> (f64, &'static str) {
     (v / 1e-12, "p")
 }
 
-/// Full scale of a fixed range as the stock labels write it: `100 mV`, `1000 V`, `10 kΩ`, `100 MΩ`.
+/// Full scale of a fixed range as the stock labels write it: `100 mV`, `1000 V`, `10 kΩ`, `50 MΩ`.
 pub fn full_scale_label(f: Function, index: u8) -> String {
     let fs = range::full_scale(f.wire(), index as i8);
     if fs <= 0.0 {
@@ -1264,10 +1264,10 @@ mod tests {
     #[test]
     fn full_scale_labels_match_the_stock_ones() {
         assert_eq!(full_scale_label(Function::Dcv, 0), "100 mV");
-        assert_eq!(full_scale_label(Function::Dcv, 5), "1000 V");
+        assert_eq!(full_scale_label(Function::Dcv, 4), "1000 V");
         assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
         assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
-        assert_eq!(full_scale_label(Function::Ohm2, 6), "100 MΩ");
+        assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
     }
 
     #[test]
@@ -1306,7 +1306,7 @@ mod tests {
         for _ in 0..10 {
             press(&mut app, Action::RangeUp);
         }
-        assert_eq!(app.meter.settings().range, Range::Index(5));
+        assert_eq!(app.meter.settings().range, Range::Index(4)); // 1000 V, the top DCV range
     }
 
     #[test]

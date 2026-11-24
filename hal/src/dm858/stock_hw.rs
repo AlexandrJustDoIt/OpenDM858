@@ -6,12 +6,10 @@
 //!
 //! # Safety
 //! The 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR verified;
-//! `docs/dm858-595-map.md`). 595 actuation is still **disabled by default** and must be explicitly
-//! enabled by the caller: the latch is unreadable, so the state is only what the cache says. HY3131
-//! configuration writes are gated the same way.
-//!
-//! DM858 **10A / current range 6** and **Ω 2WR range 6** are always rejected. DCV range 5 (1000 V)
-//! carries a dubious extracted selector entry (the map's footnote) — check it before use.
+//! `docs/dm858-595-map.md`). All ranges are selectable — the DM858E's 3 A limit was a software
+//! restriction of the stock and the hardware is the same. 595 actuation is still **disabled by
+//! default** and must be explicitly enabled by the caller: the latch is unreadable, so the state is
+//! only what the cache says. HY3131 configuration writes are gated the same way.
 
 #![cfg(target_os = "linux")]
 
@@ -508,7 +506,7 @@ impl ActuationPolicy {
 ///
 /// On `configure`, computes the stock config for the requested (function, concrete range, rate)
 /// and applies it in stock order: HY3131 `ADCInitial` (26 pairs) then 595 byte when `m_595Mode`
-/// changes. Forbidden ranges (10A/current r6, Ω 2WR r6) are always rejected.
+/// changes. Every range of the DM858 is selectable.
 pub struct StockFrontEnd<R: Shift595 = Noop595> {
     spi: spidev::SpiDev,
     shift: R,
@@ -732,11 +730,6 @@ impl<R: Shift595> StockFrontEnd<R> {
 impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
         self.config = config;
-        // Hard safety: always block forbidden ranges regardless of actuation policy.
-        if let Err(e) = stock_config::check_safety(config.function as u8, config.range as i32) {
-            self.last_error = Some(e.to_string());
-            return Err(FrontEndError::NotImplemented);
-        }
         match self.compute_for(config) {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());

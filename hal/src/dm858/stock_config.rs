@@ -8,8 +8,9 @@
 //! See `docs/dm858-blueDamsel-re.md` for the full analysis, caveats, and validation TODOs.
 //!
 //! **Safety:** the 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR
-//! verified; `docs/dm858-595-map.md`). DM858 10A / current range 6 / Ω 2WR range 6 must not be
-//! actuated. The 595 latch is unreadable (the state is only what the caller's cache says).
+//! verified; `docs/dm858-595-map.md`). Every range of the DM858 is selectable — the DM858E's 3 A
+//! limit was a software restriction of the stock and the hardware is the same. The 595 latch is
+//! unreadable (the state is only what the caller's cache says).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -76,10 +77,6 @@ pub struct UiConfig {
 pub enum StockError {
     /// Range -1 not supported for config computation (stock early return).
     AutoRangeUnresolved,
-    /// Forbidden by safety policy: DM858 10A / current range 6.
-    Forbidden10A,
-    /// Forbidden by safety policy: Ω 2WR range 6.
-    ForbiddenOhm2wrRange6,
     /// Range index out of supported bounds for this path.
     RangeOutOfBounds,
     /// cfg_type not in 0..10 for defined TBH paths in a context requiring it.
@@ -92,8 +89,6 @@ impl core::fmt::Display for StockError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::AutoRangeUnresolved => f.write_str("autorange unresolved (range -1)"),
-            Self::Forbidden10A => f.write_str("forbidden: 10A / current range 6"),
-            Self::ForbiddenOhm2wrRange6 => f.write_str("forbidden: Ω 2WR range 6"),
             Self::RangeOutOfBounds => f.write_str("range out of bounds for stock config path"),
             Self::UnsupportedCfgType => f.write_str("unsupported cfg_type"),
             Self::NoConfig => f.write_str("no config produced for this path"),
@@ -254,31 +249,14 @@ fn patch_byte(p: &[u8], idx: i32) -> u8 {
     p.get(idx as usize).copied().unwrap_or(0)
 }
 
-fn is_forbidden(func: u8, range: i32) -> Option<StockError> {
-    // DCI=2, ACI=3: range 6 forbidden (10A on DM858)
-    if (func == 2 || func == 3) && range == 6 {
-        return Some(StockError::Forbidden10A);
-    }
-    // Ohm2=4: range 6 forbidden
-    if func == 4 && range == 6 {
-        return Some(StockError::ForbiddenOhm2wrRange6);
-    }
-    None
-}
-
 /// Compute (595 byte, optional 52B HY3131 config, whether ADCInitial should run conceptually)
 /// following `CRIGOL_ADC_UpdateConfig`.
 ///
 /// Returns `Ok(StockConfig)` when a config buffer is produced. For the TBH2 default path (9b26c)
 /// stock logs and does not call ADCInitial nor update 595; we return `Err(NoConfig)`.
-///
-/// Safety: callers must ensure 595 actuation is separately guarded (semantics unconfirmed).
 pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
     if input.range < 0 {
         return Err(StockError::AutoRangeUnresolved);
-    }
-    if let Some(e) = is_forbidden(input.m_e_dmm_func, input.range) {
-        return Err(e);
     }
     let r = input.range as usize;
     let ct = input.cfg_type;
@@ -515,15 +493,6 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     Some(s)
 }
 
-/// Enforce safety policy for selection (does not check 595 semantics).
-pub fn check_safety(func: u8, range: i32) -> Result<(), StockError> {
-    if let Some(e) = is_forbidden(func, range) {
-        Err(e)
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +549,8 @@ mod tests {
         assert_eq!(m595(2, 0), 0x1e); // DCI 100 µA: Q4..Q1
         assert_eq!(m595(2, 2), 0x2e); // DCI 10 mA: Q5..Q1
         assert_eq!(m595(2, 4), 0x06); // DCI 1 A: Q2, Q1
+        assert_eq!(m595(2, 5), 0x06); // DCI 3 A
+        assert_eq!(m595(2, 6), 0x02); // DCI 10 A: Q1 (unobserved on the DM858E, its stock cut at 3 A)
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1

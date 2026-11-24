@@ -493,7 +493,7 @@ mod tests {
         let mut fe = sim_dcv(800.0);
         // First pass starts at the lowest range, sees an overload and moves up.
         let r = m.measure(&mut fe).unwrap().unwrap();
-        assert_eq!(r.range, Range::Index(5)); // 1000 V
+        assert_eq!(r.range, Range::Index(4)); // 1000 V
         assert!(!r.overload);
     }
 

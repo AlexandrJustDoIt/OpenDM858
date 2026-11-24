@@ -200,6 +200,22 @@ impl Rate {
             _ => None,
         }
     }
+
+    /// The reading resolution the manual ties to this rate and function, in half digits doubled (5½ =
+    /// 11). The rate decides for DCV/ACV/DCI/ACI/2WR/4WR (Slow = 5½, Medium and Fast = 4½); the other
+    /// functions keep a fixed resolution — Sensor 5½, Continuity/Diode 4½, Freq/Period 5½, Cap 3½
+    /// (DM858 Series User Manual 5.2).
+    pub fn resolution_halves(self, function: Function) -> u8 {
+        match function {
+            Function::Sensor | Function::Freq | Function::Period => 11,
+            Function::Cont | Function::Diode => 9,
+            Function::Cap => 7,
+            _ => match self {
+                Self::Slow => 11,
+                Self::Medium | Self::Fast => 9,
+            },
+        }
+    }
 }
 
 /// Everything the front end needs to know.
@@ -265,5 +281,19 @@ mod tests {
         assert_eq!(s.digits, 4);
         s.set_digits(9);
         assert_eq!(s.digits, 7);
+    }
+
+    #[test]
+    fn the_rate_decides_the_resolution_where_the_manual_says_so() {
+        // Slow 5½ / Medium and Fast 4½ for the V/A/Ω functions (manual 5.2)
+        assert_eq!(Rate::Slow.resolution_halves(Function::Dcv), 11);
+        assert_eq!(Rate::Medium.resolution_halves(Function::Dcv), 9);
+        assert_eq!(Rate::Fast.resolution_halves(Function::Aci), 9);
+        assert_eq!(Rate::Fast.resolution_halves(Function::Ohm2), 9);
+        // and the fixed ones: Sensor/Freq/Period 5½, Cont/Diode 4½, Cap 3½
+        assert_eq!(Rate::Fast.resolution_halves(Function::Sensor), 11);
+        assert_eq!(Rate::Slow.resolution_halves(Function::Freq), 11);
+        assert_eq!(Rate::Fast.resolution_halves(Function::Diode), 9);
+        assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 7);
     }
 }
