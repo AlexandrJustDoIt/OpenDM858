@@ -1389,6 +1389,17 @@ mod tests {
     }
 
     #[test]
+    fn the_network_mode_toggles() {
+        let mut app = App::new();
+        assert_eq!(app.net.mode, crate::net::NetMode::Static);
+        press(&mut app, Action::NetModeToggle);
+        assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
+        assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Dhcp.name()));
+        press(&mut app, Action::NetModeToggle);
+        assert_eq!(app.net.mode, crate::net::NetMode::Static);
+    }
+
+    #[test]
     fn the_keyboard_types_an_ip_address() {
         let mut app = App::new();
         press(&mut app, Action::KbOpen(crate::keyboard::NetTarget::Gw));

@@ -3,18 +3,19 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """ui-server.py - live viewer for the opendm meter screen in a browser.
 
-Serves the UI as PNG and drives it through the test-script language of src/script.rs: every click and key
-appends to the session script and the whole script is replayed, so every state is deterministic and a session
-can be saved and run later as `opendm --script`.
+Serves the UI as PNG and drives one live `opendm --repl` process through the test-script language of
+src/script.rs. The state stays in that process, so a tap stays tapped (a replay-from-file model
+re-applies every stateful command on top of the restored state and toggles flip back). Every command
+is still recorded in session.txt as a script for later.
 
     (cd meter && cargo build)          # the binary this serves
     python3 meter/tools/ui-server.py   # then open the URL it prints
 
     GET  /             the viewer page
     GET  /screen.png   the current screen
-    GET  /session.txt  the session so far (runnable with opendm --script)
-    POST /cmd          script lines (one per line) appended to the session, replayed, screen redrawn
-    POST /reset        empty the session
+    GET  /session.txt  the commands sent so far (a script for opendm --script)
+    POST /cmd          script lines (one per line) sent to the meter
+    POST /reset        restart the meter process (a fresh state)
 """
 import json
 import subprocess
@@ -31,6 +32,59 @@ OUT = METER / "target" / "ui-server"
 SESSION = OUT / "session.txt"
 SCREEN = OUT / "screen.png"
 LOCK = threading.Lock()
+
+
+class Repl:
+    """A live `opendm --repl`: commands go in on stdin, status lines come out until a marker."""
+
+    def __init__(self, binary: Path, cwd: Path):
+        self.binary = binary
+        self.cwd = cwd
+        self.n = 0
+        self.lock = threading.Lock()
+        self.start()
+
+    def start(self):
+        self.p = subprocess.Popen(
+            [str(self.binary), "--repl"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            cwd=str(self.cwd),
+        )
+        self.cmd("")  # drain the start-up status
+
+    def cmd(self, text: str) -> str:
+        """Send script line(s); return the last status line the meter printed."""
+        with self.lock:
+            if self.p.poll() is not None:
+                self.start()
+            self.n += 1
+            marker = f"@@{self.n}"
+            self.p.stdin.write(text.rstrip("\n") + "\n")
+            self.p.stdin.write(f"echo {marker}\n")
+            self.p.stdin.flush()
+            out = []
+            while True:
+                line = self.p.stdout.readline()
+                if line == "":
+                    break
+                line = line.rstrip("\n")
+                if line == marker:
+                    break
+                out.append(line)
+            return out[-1] if out else "ok"
+
+    def shot(self, path: Path):
+        self.cmd(f"shot {path}")
+
+    def reset(self):
+        with self.lock:
+            self.p.kill()
+            self.start()
+
 
 PAGE = """<!DOCTYPE html>
 <html lang="ru">
@@ -116,17 +170,9 @@ async function cmd(line) {
 """
 
 
-def replay():
-    """Run the whole session and draw the screen. Returns (ok, message)."""
-    lines = SESSION.read_text().splitlines() if SESSION.exists() else []
-    script = OUT / "replay.txt"
-    script.write_text("\n".join(lines + [f"shot {SCREEN}"]) + "\n")
-    p = subprocess.run([str(BIN), "--script", str(script)], capture_output=True, text=True, timeout=30)
-    msg = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else "ok"
-    return p.returncode == 0, msg if p.returncode == 0 else (p.stderr.strip() or p.stdout.strip() or "script failed")
-
-
 class Handler(BaseHTTPRequestHandler):
+    repl: Repl = None
+
     def _send(self, code, body, ctype="text/html; charset=utf-8"):
         data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
@@ -140,12 +186,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/" or self.path.startswith("/?"):
             self._send(200, PAGE)
         elif self.path.startswith("/screen.png"):
-            with LOCK:
-                ok, msg = replay()
+            self.repl.shot(SCREEN)
             if SCREEN.exists():
                 self._send(200, SCREEN.read_bytes(), "image/png")
             else:
-                self._send(500, json.dumps({"ok": False, "error": msg}), "application/json")
+                self._send(500, json.dumps({"ok": False, "error": "no screen"}), "application/json")
         elif self.path == "/session.txt":
             self._send(200, SESSION.read_text() if SESSION.exists() else "", "text/plain; charset=utf-8")
         else:
@@ -154,19 +199,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n).decode() if n else ""
-        with LOCK:
-            OUT.mkdir(parents=True, exist_ok=True)
-            if self.path == "/reset":
-                SESSION.write_text("")
-                ok, msg = True, "сессия очищена"
-            elif self.path == "/cmd":
-                with SESSION.open("a") as f:
-                    f.write(body.rstrip("\n") + "\n")
-                ok, msg = replay()
-            else:
-                self._send(404, "not found", "text/plain")
-                return
-        self._send(200, json.dumps({"ok": ok, "status": msg}), "application/json")
+        if self.path == "/reset":
+            self.repl.reset()
+            self._send(200, json.dumps({"ok": True, "status": "сброшено"}), "application/json")
+            return
+        if self.path != "/cmd":
+            self._send(404, "not found", "text/plain")
+            return
+        status = self.repl.cmd(body)
+        OUT.mkdir(parents=True, exist_ok=True)
+        with SESSION.open("a") as f:
+            f.write(body.rstrip("\n") + "\n")
+        self._send(200, json.dumps({"ok": True, "status": status}), "application/json")
 
     def log_message(self, fmt, *args):
         pass
@@ -176,10 +220,9 @@ def main():
     if not BIN.exists():
         sys.exit(f"build it first: (cd {METER} && cargo build)")
     OUT.mkdir(parents=True, exist_ok=True)
-    with LOCK:
-        ok, msg = replay()
-    print(f"OpenDM UI viewer: http://localhost:{PORT}  ({'ok' if ok else msg})")
-    print(f"binary: {BIN}\nsession: {SESSION} (runnable: opendm --script {SESSION})")
+    Handler.repl = Repl(BIN, METER)
+    print(f"OpenDM UI viewer: http://localhost:{PORT}  (live {BIN})")
+    print(f"session: {SESSION} (the commands sent, a script for opendm --script)")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 
 
