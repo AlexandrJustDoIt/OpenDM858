@@ -537,6 +537,9 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// The oscillator period in gate ticks of the last finished CAP counter window (the running
     /// window is partial and is not reported).
     cap_period: f64,
+    /// When the CAP counter window started (the window is judged by time: a 24-bit gate wraps and
+    /// a stuck window read as permanent OL).
+    cap_window_t: Option<std::time::Instant>,
     /// The CTA of the previous CAP read: unchanged means the comparator gate is not ticking
     /// (no oscillation on this range) and the window would never close on its own.
     cap_last_cta: u32,
@@ -586,6 +589,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             last_r22: None,
             last_r20: None,
             cap_period: 0.0,
+            cap_window_t: None,
             cap_last_cta: 0,
             cap_last_tick: None,
             last_error: None,
@@ -774,22 +778,24 @@ impl<R: Shift595> StockFrontEnd<R> {
         // The comparator gates the counter: without oscillation the ticks stop and the window
         // would never close. The stall is judged by time (0.5 s without a tick): restarting on
         // every equal read would restart the counter faster than it ticks and kill it for good.
+        // The window itself is judged by its age too: the 24-bit gate wraps to 0 and a wrapped
+        // window read as permanent OL (it never hit the tick threshold again).
         let now = std::time::Instant::now();
+        let wrapped = self.cap_last_cta > 0xf0_0000 && cta < 0x10_0000;
         if cta != self.cap_last_cta {
             self.cap_last_cta = cta;
             self.cap_last_tick = Some(now);
         }
         let stalled = self.cap_last_tick.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(500));
-        // A window ends after 3 periods (quick ranges answer in well under a second) or near the
-        // 24-bit counter's end (~3 s — the window must outlast the RC period or slow ranges read
-        // as phantom overload). The finished window's own period/ticks ratio is the reading; no
-        // cross-window averaging, which made a reconnected capacitor "charge" for half a minute.
-        let done = ctb >= 3 || cta > 15_000_000;
-        if ctb == 0 && (cta > 14_000_000 || stalled) {
+        let age = self.cap_window_t.map_or(u128::MAX, |t| t.elapsed().as_millis());
+        if ctb == 0 && (age > 3000 || stalled || wrapped) {
             // A window that ran without periods (or no oscillation at all): the capacitor is too
             // big for this range — overload walks autorange up to the range that fits (opendm40's
-            // fit). A young window is not an overload.
+            // fit). The counter restarts here too: skipping it left a wrapped window stuck on OL.
             dbg.push_str("no periods: overload");
+            self.cap_ctr_restart();
+            self.cap_window_t = Some(now);
+            self.cap_last_tick = Some(now);
             self.last_debug = Some(dbg);
             self.last_error = None;
             return Ok(RawReading {
@@ -800,11 +806,15 @@ impl<R: Shift595> StockFrontEnd<R> {
                 timestamp_ns: 0,
             });
         }
+        // A window ends after 3 periods (quick ranges answer in well under a second), one period
+        // once the window has run a while (slow RC), or simply by age (~3 s, near the gate's end).
+        let done = (ctb >= 3 && age > 100) || (ctb >= 1 && age > 500) || age > 3000 || wrapped;
         if done || stalled {
             if ctb > 0 {
                 self.cap_period = cta as f64 / ctb as f64;
             }
             self.cap_ctr_restart();
+            self.cap_window_t = Some(now);
             self.cap_last_tick = Some(now);
             dbg.push_str("restart ");
         }
@@ -967,8 +977,11 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 self.last_error = None;
                 self.apply(&stock)?;
                 self.cap_period = 0.0;
+                self.cap_window_t = None;
                 self.cap_last_cta = 0;
-                self.cap_last_tick = None;
+                self.cap_ctr_restart();
+                self.cap_window_t = Some(std::time::Instant::now());
+                self.cap_last_tick = Some(std::time::Instant::now());
                 settle_after_config(self.config.rate);
                 Ok(())
             }

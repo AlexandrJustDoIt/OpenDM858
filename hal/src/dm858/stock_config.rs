@@ -378,7 +378,9 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
 
         }
         6 => {
-            // type6 9b118
+            // type6 9b118: rows 0..5 of the T52744 block are the RC oscillator ranges; the big
+            // ranges run on the T52710 base row (its counter ticks — T52744_EXT[6]/[7] are AD2
+            // rows and the AD1/counter path reads zero there).
             if r <= 5 {
                 buf = *T52744_EXT.get(r).ok_or(StockError::RangeOutOfBounds)?;
             } else {

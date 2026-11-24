@@ -337,13 +337,18 @@ impl Meter {
         if self.settings.range == Range::Auto && count > 1 {
             // Walk at most over every range: an overload moves one up, a readable value jumps to the smallest range
             // with 10 % headroom. The loop ends when the choice is stable, so noise cannot make it oscillate.
+            // A read that is not ready yet (a fresh counter window) ends the walk but keeps the range:
+            // aborting here lost auto_index and the walk restarted from the old range every time.
             for _ in 0..count + 1 {
                 let target = autorange_target(function, index, &raw, count);
                 if target == index {
                     break;
                 }
                 index = target;
-                raw = self.read_at(front, index)?;
+                match self.read_at(front, index) {
+                    Ok(r) => raw = r,
+                    Err(_) => break,
+                }
             }
             self.auto_index = index;
         }
