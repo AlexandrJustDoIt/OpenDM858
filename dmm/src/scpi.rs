@@ -144,15 +144,55 @@ pub enum Extreme {
     Max,
 }
 
+/// What a rejected command line is rejected for: the SCPI error code it is answered with. A known command with a
+/// value it does not take is never an "Undefined header" (oos #516, IEEE 488.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// The line or its form is wrong: a known command used as it does not go (-100, "Command error").
+    Command,
+    /// The command set does not know the header (-113, "Undefined header").
+    UndefinedHeader,
+    /// The header is known, its value is missing or not taken (-224, "Illegal parameter value").
+    IllegalParameter,
+}
+
+impl ErrorKind {
+    /// The SCPI error code, as in `:SYSTem:ERRor?`.
+    pub fn code(self) -> i32 {
+        match self {
+            ErrorKind::Command => -100,
+            ErrorKind::UndefinedHeader => -113,
+            ErrorKind::IllegalParameter => -224,
+        }
+    }
+}
+
 /// A rejected command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScpiError {
+    pub kind: ErrorKind,
     pub message: String,
 }
 
 impl ScpiError {
+    /// A line or form that is wrong in itself (-100).
     fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
+        Self { kind: ErrorKind::Command, message: message.into() }
+    }
+
+    /// A header the command set does not know (-113).
+    fn unknown(message: impl Into<String>) -> Self {
+        Self { kind: ErrorKind::UndefinedHeader, message: message.into() }
+    }
+
+    /// A known header with a value it does not take (-224).
+    fn illegal(message: impl Into<String>) -> Self {
+        Self { kind: ErrorKind::IllegalParameter, message: message.into() }
+    }
+
+    /// The SCPI error code, as in `:SYSTem:ERRor?`.
+    pub fn code(&self) -> i32 {
+        self.kind.code()
     }
 }
 
@@ -199,7 +239,7 @@ fn parse_part(set: CommandSet, part: &str) -> Result<Request> {
     if let Some(r) = parse_common(&cmd, args)? {
         return Ok(r);
     }
-    Err(ScpiError::new(format!("unknown command: {part}")))
+    Err(ScpiError::unknown(format!("unknown command: {part}")))
 }
 
 /// `*IDN?` and friends. The argument is the text after the `*`.
@@ -211,7 +251,7 @@ fn parse_common_short(rest: &str) -> Result<Request> {
         "CLS" => Ok(Request::ClearStatus),
         "OPC?" => Ok(Request::OperationComplete),
         "TRG" => Ok(Request::Trigger),
-        _ => Err(ScpiError::new(format!("unknown common command: *{rest}"))),
+        _ => Err(ScpiError::unknown(format!("unknown common command: *{rest}"))),
     }
 }
 
@@ -267,7 +307,7 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
                 Ok(Some(Request::SetAutoRange(parse_bool(require(args)?)?)))
             };
         }
-        return Err(ScpiError::new(format!("unsupported range path: {cmd}")));
+        return Err(ScpiError::unknown(format!("unsupported range path: {cmd}")));
     }
 
     // Generic range: RANG / RANGE / RANG:AUTO.
@@ -314,7 +354,7 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
         "TRIG:SOUR?" | "TRIG:SOURCE?" => return Ok(Some(Request::GetTriggerSource)),
         "TRIG:COUN" | "TRIG:COUNT" => {
             return match args {
-                None => Err(ScpiError::new("missing trigger count")),
+                None => Err(ScpiError::illegal("missing trigger count")),
                 Some(a) => Ok(Some(Request::SetSampleCount(parse_u32(a)?))),
             }
         }
@@ -455,11 +495,11 @@ fn split_function_suffix(cmd: &str) -> Option<(&str, &str)> {
 }
 
 fn require(args: Option<&str>) -> Result<&str> {
-    args.ok_or_else(|| ScpiError::new("missing argument"))
+    args.ok_or_else(|| ScpiError::illegal("missing argument"))
 }
 
 fn bad(what: &str, value: &str) -> ScpiError {
-    ScpiError::new(format!("bad {what}: {value}"))
+    ScpiError::illegal(format!("bad {what}: {value}"))
 }
 
 fn parse_bool(s: &str) -> Result<bool> {
@@ -477,7 +517,7 @@ fn parse_u32(s: &str) -> Result<u32> {
 fn parse_digits(s: &str) -> Result<u8> {
     let v = parse_u32(s)?;
     if !(4..=7).contains(&v) {
-        return Err(ScpiError::new("digits must be 4..=7"));
+        return Err(ScpiError::illegal("digits must be 4..=7"));
     }
     Ok(v as u8)
 }
@@ -518,7 +558,7 @@ fn parse_range(function: Function, s: &str) -> Result<Range> {
         "MAX" => {
             let n = hal_range::range_count(function.wire());
             if n == 0 {
-                return Err(ScpiError::new("no range table for this function"));
+                return Err(ScpiError::illegal("no range table for this function"));
             }
             return Ok(Range::Index((n - 1) as u8));
         }
@@ -527,7 +567,7 @@ fn parse_range(function: Function, s: &str) -> Result<Range> {
     let value = parse_number(s).ok_or_else(|| bad("range", s))?;
     let index = hal_range::table(function.wire())
         .and_then(|t| t.iter().position(|&fs| value.abs() <= fs))
-        .ok_or_else(|| ScpiError::new(format!("no range of {} covers {s}", function.name())))?;
+        .ok_or_else(|| ScpiError::illegal(format!("no range of {} covers {s}", function.name())))?;
     Ok(Range::Index(index as u8))
 }
 
@@ -536,7 +576,7 @@ fn parse_range_for(function: Option<Function>, s: &str) -> Result<Range> {
         Some(f) => parse_range(f, s),
         None => match parse_generic_range(s)? {
             Request::SetRange { range, .. } => Ok(range),
-            _ => Err(ScpiError::new("range needs an engineering value here")),
+            _ => Err(ScpiError::illegal("range needs an engineering value here")),
         },
     }
 }
@@ -552,7 +592,7 @@ fn parse_generic_range(s: &str) -> Result<Request> {
     }
     let value = parse_number(s).ok_or_else(|| bad("range", s))?;
     if value <= 0.0 {
-        return Err(ScpiError::new("range value must be positive"));
+        return Err(ScpiError::illegal("range value must be positive"));
     }
     Ok(Request::SetRangeValue(value))
 }
@@ -565,7 +605,7 @@ fn parse_fluke_range(s: &str) -> Result<Range> {
     }
     let n = parse_u32(s)?;
     if n == 0 {
-        return Err(ScpiError::new("Fluke range numbers start at 1"));
+        return Err(ScpiError::illegal("Fluke range numbers start at 1"));
     }
     Ok(Range::Index((n - 1).min(255) as u8))
 }
@@ -771,13 +811,20 @@ mod tests {
     }
 
     #[test]
-    fn unknown_and_bad_arguments_are_errors() {
-        assert!(parse_line(CommandSet::Rigol, ":NOPE").is_err());
-        assert!(parse_line(CommandSet::Rigol, ":FUNC NOPE").is_err());
+    fn unknown_headers_are_113_and_bad_values_224() {
+        // A header the command set does not know is -113 "Undefined header".
+        assert_eq!(parse_line(CommandSet::Rigol, ":NOPE").unwrap_err().code(), -113);
+        assert_eq!(parse_line(CommandSet::Rigol, "*NOPE").unwrap_err().code(), -113);
+        // A known header with a value it does not take is -224 "Illegal parameter value".
+        assert_eq!(parse_line(CommandSet::Rigol, ":FUNC NOPE").unwrap_err().code(), -224);
+        assert_eq!(parse_line(CommandSet::Rigol, ":VOLT:DC:RANG 1e99").unwrap_err().code(), -224);
+        assert_eq!(parse_line(CommandSet::Rigol, ":DIG 2").unwrap_err().code(), -224);
+        assert_eq!(parse_line(CommandSet::Rigol, ":TRIG:COUN").unwrap_err().code(), -224);
+        // The form of a known command is -100 "Command error".
+        assert_eq!(parse_line(CommandSet::Rigol, "").unwrap_err().code(), -100);
+        assert_eq!(parse_line(CommandSet::Rigol, ":MEAS:DCV").unwrap_err().code(), -100);
+        // A value it takes is no error.
         assert!(parse_line(CommandSet::Rigol, ":RANG 1e99").is_ok());
-        assert!(parse_line(CommandSet::Rigol, ":VOLT:DC:RANG 1e99").is_err());
-        assert!(parse_line(CommandSet::Rigol, ":DIG 2").is_err());
-        assert!(parse_line(CommandSet::Rigol, "").is_err());
     }
 
     #[test]

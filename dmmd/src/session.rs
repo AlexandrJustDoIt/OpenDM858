@@ -180,8 +180,9 @@ impl Session {
         let requests = match scpi::parse_line(self.command_set, line) {
             Ok(r) => r,
             Err(e) => {
-                self.push_error(-100, &e.message);
-                return vec![format!("-100,\"{}\"", escape(&e.message))];
+                let code = e.code();
+                self.push_error(code, &e.message);
+                return vec![format!("{code},\"{}\"", escape(&e.message))];
             }
         };
         let mut out = Vec::new();
@@ -661,10 +662,15 @@ mod tests {
     #[test]
     fn error_queue_and_bad_command() {
         let mut s = Session::default();
+        // An unknown header is -113, a bad value of a known one is -224 (oos #516, IEEE 488.2).
         let out = s.execute_line(":NOPE");
-        assert!(out[0].starts_with("-100"));
+        assert!(out[0].starts_with("-113"), "{}", out[0]);
+        let out = s.execute_line(":DIG 2");
+        assert!(out[0].starts_with("-224"), "{}", out[0]);
         let err = s.execute_line("SYST:ERR?");
-        assert!(err[0].starts_with("-100,\""), "{}", err[0]);
+        assert!(err[0].starts_with("-113,\""), "{}", err[0]);
+        let err = s.execute_line("SYST:ERR?");
+        assert!(err[0].starts_with("-224,\""), "{}", err[0]);
         let none = s.execute_line("SYST:ERR?");
         assert_eq!(none, vec!["0,\"No error\"".to_string()]);
     }
