@@ -227,9 +227,9 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         return Some((f64::INFINITY, true));
     }
     let count = match config.function {
-        // CONT/DIODE/DCV cali use raw AD1 count; ACV: AD2 bytes 4-6 gave plausible reading before.
+        // CONT/DIODE/DCV/DCI cali use raw AD1 count; ACV: AD2 bytes 4-6 gave plausible reading before.
         WireFunction::Acv => raw,
-        WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv => raw,
+        WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv | WireFunction::Dci => raw,
         _ => ad1_to_stock_count(raw),
     };
     if config.function == WireFunction::Acv {
@@ -241,9 +241,9 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
             dbg.push_str(&format!("raw={raw} count={count} "));
             decode_resistance(config, count as f64, dbg)
         }
-        WireFunction::Dcv | WireFunction::Acv => {
+        WireFunction::Dcv | WireFunction::Acv | WireFunction::Dci => {
             dbg.push_str(&format!("raw={raw} count={count} "));
-            decode_voltage(config, count as f64, dbg)
+            decode_calibrated(config, count as f64, dbg)
         }
         WireFunction::Diode => {
             dbg.push_str(&format!("raw={raw} count={count} "));
@@ -314,7 +314,11 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
 }
 
 /// DCV/ACV decode using stock calibration points when available.
-fn decode_voltage(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
+/// Calibration-interpolated AD1 decode, shared by DCV and DCI (opendm40 groups DC V and DC A as the
+/// same AD1 rows): `cali_{func}_{range}.cal` points map the count to display units. DCV is verified on
+/// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked — the debug line
+/// shows both raw and count for that.
+fn decode_calibrated(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
     let func = config.function as u8;
     let range = config.range as u8;
     let fs = range::full_scale(config.function, config.range);
@@ -517,6 +521,8 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     pub last_stock: Option<StockConfig>,
     /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
     last_r22: Option<u8>,
+    /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
+    last_r20: Option<u8>,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -557,6 +563,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             m595_mode: None,
             last_stock: None,
             last_r22: None,
+            last_r20: None,
             last_error: None,
             last_debug: None,
         }
@@ -619,6 +626,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             // out with ENAD1 (R23 bit 7) clear, and R23 is written after the row.
             let r22 = pairs.iter().find(|(r, _)| *r == 0x22).map(|(_, v)| *v);
             let r23 = pairs.iter().find(|(r, _)| *r == 0x23).map(|(_, v)| *v);
+            let r20 = pairs.iter().find(|(r, _)| *r == 0x20).map(|(_, v)| *v);
             let restart = matches!((r22, r23), (Some(a), Some(b)) if Some(a) == self.last_r22 && b & 0x80 != 0);
             if restart {
                 for p in &mut pairs {
@@ -646,6 +654,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 self.spi.write(&[0x23 << 1, r23.unwrap()])?;
             }
             self.last_r22 = r22;
+            self.last_r20 = r20;
         }
         let need_595 = self.m595_mode != Some(stock.m595);
         if need_595 {
@@ -665,10 +674,61 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
+/// opendm40's `counter_vals`: one HY3131 counter window -> kHz and duty %. n = CTA + 262144 gate
+/// ticks; f = CTB / n * 4915.28 kHz (SYSCLK 4.91528 MHz / 1000).
+fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
+    let n = cta as f64 + 262_144.0;
+    (ctb as f64 / n * 4915.28, ctc as f64 / n * 100.0)
+}
+
 impl<R: Shift595> StockFrontEnd<R> {
+    /// opendm40's `ctr_restart`: the HY3131 counter gate is preset (CTA = 0xFC0000, 53.3 ms) and the
+    /// counter restarted (ENCTR is R20 bit 1), so each reading covers the window since the previous
+    /// one. ENCTR 0 -> 1 alone would run on from a stale gate.
+    fn ctr_restart(&mut self) {
+        let Some(r20) = self.last_r20 else { return };
+        let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
+        let _ = self.spi.write(&[0x1b << 1, 0x00]);
+        let _ = self.spi.write(&[0x1c << 1, 0x00]);
+        let _ = self.spi.write(&[0x1d << 1, 0xfc]);
+        let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
+    }
+
+    /// Frequency/period from the HY3131 counter (opendm40's `read_counters`): R15..R1D hold CTC, CTB
+    /// and CTA (a u24 each). Each read restarts the gate, so a reading covers the window since the
+    /// previous one (the first after a config change is short). FREQ is the input's Hz, PERIOD its
+    /// seconds.
+    fn read_counter(&mut self, period: bool) -> Result<RawReading, FrontEndError> {
+        let mut b = [0u8; 9];
+        self.spi.read_data(0x15, &mut b)?;
+        let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
+        let (ctc, ctb, cta) = (u24(0), u24(3), u24(6));
+        let (khz, duty) = counter_vals(ctc, ctb, cta);
+        self.ctr_restart();
+        let value = if khz <= 0.0 {
+            0.0
+        } else if period {
+            1.0 / (khz * 1000.0)
+        } else {
+            khz * 1000.0
+        };
+        self.last_error = None;
+        self.last_debug =
+            Some(format!("ctc={ctc} ctb={ctb} cta={cta} khz={khz:.6} duty={duty:.1} v={value:.6}"));
+        Ok(RawReading {
+            function: self.config.function,
+            range: self.config.range,
+            value,
+            overload: false,
+            timestamp_ns: 0,
+        })
+    }
+
+    /// ACV/ACI over the HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
+    /// sqrt(RMS) full scale is 262144 (2^18), matching opendm40; scaled to the cali ADC space of the
+    /// function (cali_1_* / cali_3_*). The scales are verified on the unit for ACV; ACI assumes the
+    /// same (its cali points sit in the same count space).
     fn read_acv_rms(&mut self) -> Result<RawReading, FrontEndError> {
-        // HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
-        // sqrt(RMS) full scale is 262144 (2^18), matching opendm40; scale to DM858 cali_1_*.cal ADC space.
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
         let ad = super::frontend::AdRaw { bytes, len: 16 };
@@ -681,7 +741,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let sq = (rms_raw as f64).sqrt();
         let ad2 = decode_ad2_count_raw(&ad).unwrap_or(0);
         let ad1 = decode_ad1_count_raw(&ad).unwrap_or(0);
-        let fs = range::full_scale(WireFunction::Acv, self.config.range);
+        let fs = range::full_scale(self.config.function, self.config.range);
         let m595 = self.m595_mode.map(|v| format!("{v:02x}")).unwrap_or_else(|| "none".into());
         let s595 = self.last_stock.as_ref().map(|s| format!("{:02x}", s.m595)).unwrap_or_else(|| "none".into());
         let mut dbg = format!(
@@ -693,7 +753,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         const SQ_FS: f64 = 131_072.0;
         let mut value = sq / SQ_FS * fs;
         let mut overload = sq > SQ_FS;
-        if let Some((pts, path)) = load_cal_points(1, self.config.range as u8) {
+        if let Some((pts, path)) = load_cal_points(self.config.function as u8, self.config.range as u8) {
             let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
             // ACV RMS sq is in a common 0..SQ_FS space across ranges; cali adc points are in the
             // same ADC count space. Use fixed scale 100.0 (empirically matches stock/DM across ranges).
@@ -755,8 +815,11 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         if !self.policy.hy3131 {
             return Err(FrontEndError::NotImplemented);
         }
-        if self.config.function == WireFunction::Acv {
+        if matches!(self.config.function, WireFunction::Acv | WireFunction::Aci) {
             return self.read_acv_rms();
+        }
+        if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
+            return self.read_counter(self.config.function == WireFunction::Period);
         }
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
@@ -801,5 +864,34 @@ impl<R: Shift595> fmt::Debug for StockFrontEnd<R> {
             .field("policy", &self.policy)
             .field("m595_mode", &self.m595_mode)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::frontend::{AdRaw, WireFunction, WireRate};
+    use super::*;
+
+    #[test]
+    fn counter_vals_follow_the_hy3131_formula() {
+        // opendm40's formula: f = CTB / (CTA + 262144) * 4915.28 kHz
+        let (khz, duty) = counter_vals(0, 262_144, 0);
+        assert!((khz - 4915.28).abs() < 0.01);
+        assert_eq!(duty, 0.0);
+        let (khz, duty) = counter_vals(131_072, 262_144, 262_144);
+        assert!((khz - 2457.64).abs() < 0.01);
+        assert!((duty - 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn dc_current_decodes_the_raw_ad1_count() {
+        // no cali files on the host: the fallback linear scale; the count is raw (as DCV), not shifted
+        let mut bytes = [0u8; 16];
+        bytes[..3].copy_from_slice(&1000i32.to_le_bytes()[..3]);
+        let ad = AdRaw { bytes, len: 16 };
+        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium };
+        let (v, ov) = decode_reading(cfg, &ad, &mut String::new()).unwrap();
+        assert!((v - 1000.0 * 100e-6 / 8_388_607.0).abs() < 1e-12);
+        assert!(!ov);
     }
 }
