@@ -515,6 +515,8 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     m595_mode: Option<u8>,
     /// Last computed stock config (for diagnostics), even if not actuated.
     pub last_stock: Option<StockConfig>,
+    /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
+    last_r22: Option<u8>,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -554,6 +556,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             },
             m595_mode: None,
             last_stock: None,
+            last_r22: None,
             last_error: None,
             last_debug: None,
         }
@@ -580,7 +583,11 @@ impl<R: Shift595> StockFrontEnd<R> {
             bmaincfg: true,
         };
         let input = stock_config::ui_to_stock(&ui).ok_or(stock_config::StockError::NoConfig)?;
-        stock_config::compute(&input)
+        let mut stock = stock_config::compute(&input)?;
+        // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: opendm40's chip-level FR-05
+        // mapping (the DM858 stock's own rate mapping is not recovered — docs/dm858-hy3131.md).
+        stock_config::apply_rate_r22(&mut stock.hy3131, ui.func, ui.rate);
+        Ok(stock)
     }
 
     fn apply(&mut self, stock: &StockConfig) -> Result<(), FrontEndError> {
@@ -606,6 +613,20 @@ impl<R: Shift595> StockFrontEnd<R> {
             }
             let r26 = pairs.iter().find(|(r, _)| *r == 0x26).map(|(_, v)| *v);
             let r34 = pairs.iter().find(|(r, _)| *r == 0x34).map(|(_, v)| *v);
+            // opendm40: a row at the R22 the chip already runs does not restart AD1, and its
+            // decimation filter keeps samples of the old divider tap (their device case: two quick
+            // autorange steps at one OSR read 0.77 V for 1 V). Such a row enables AD1 last: it goes
+            // out with ENAD1 (R23 bit 7) clear, and R23 is written after the row.
+            let r22 = pairs.iter().find(|(r, _)| *r == 0x22).map(|(_, v)| *v);
+            let r23 = pairs.iter().find(|(r, _)| *r == 0x23).map(|(_, v)| *v);
+            let restart = matches!((r22, r23), (Some(a), Some(b)) if Some(a) == self.last_r22 && b & 0x80 != 0);
+            if restart {
+                for p in &mut pairs {
+                    if p.0 == 0x23 {
+                        p.1 &= !0x80;
+                    }
+                }
+            }
             let enad2 = 0x80u8;
             let enad3 = 0x80u8;
             if matches!((r26, r34), (Some(a2), Some(a3)) if a2 & enad2 != 0 && a3 & enad3 != 0) {
@@ -620,6 +641,11 @@ impl<R: Shift595> StockFrontEnd<R> {
             } else {
                 self.spi.adc_initial(&pairs)?;
             }
+            if restart {
+                // ENAD1 0 -> 1 restarts AD1 with the row's own timing.
+                self.spi.write(&[0x23 << 1, r23.unwrap()])?;
+            }
+            self.last_r22 = r22;
         }
         let need_595 = self.m595_mode != Some(stock.m595);
         if need_595 {

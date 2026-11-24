@@ -49,8 +49,9 @@ pub struct StockInput {
     pub flag92: bool,
     /// this+96: flag affecting type0 range<2 base selection.
     pub flag96: bool,
-    /// UI/stock scan rate (0=S,1=M,2=F). Not yet mapped to HY3131/595 config in recovered RE;
-    /// carried for plumbing/future mapping and observability.
+    /// UI/stock scan rate (0=S,1=M,2=F). Not a field of the recovered `UpdateConfig` algorithm (the
+    /// stock's rate mapping is not recovered); [`apply_rate_r22`] maps it to the AD1 timing (R22) of
+    /// the DC/ohm rows on top of the computed row.
     pub rate: u8,
 }
 
@@ -437,6 +438,48 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
 /// adjustments from observations; it must be validated/extended. Returns `None` for unresolved autorange.
 ///
 /// Safety: caller must still enforce 595 actuation policy and forbidden ranges.
+/// FR-05 scan rate to the AD1 R22 of a row: the chip-level mapping opendm40 verifies on hardware for
+/// the same HY3131 (`firmware/src/dmm.rs`, "FR-05 conversion rate"; `hy3131.rs`: R22 = AD1OS[7:5]
+/// AD1CHOP[4:3] AD1OSR[2:0], the conversion period is OSR * 30 / SYSCLK, doubled by the chopper,
+/// SYSCLK 4.9152 MHz). The DM858 stock's own rate mapping is not recovered — the strace saw register
+/// bursts on rate changes but not their contents (docs/dm858-hy3131.md) — so this mapping stands in
+/// for it until it is checked on a unit:
+///
+/// | rate | DC V / A (AD1)              | ohm     | DC period  |
+/// |------|-----------------------------|---------|------------|
+/// | 0 S  | `0x17` OSR 32768 chopped    | `0x17`  | ~400 ms    |
+/// | 1 M  | `0x16` OSR 16384 chopped    | `0x17`  | ~200 ms    |
+/// | 2 F  | `0x06` OSR 16384 unchopped  | `0x16`  | ~100 ms    |
+///
+/// Ohm stays chopped at every rate (opendm40: an unchopped ohm would need a per-range offset, not
+/// done there either). The rate does not set AD1 in AC (AD2/RMS), cap/freq/period (counter gates),
+/// cont, diode and sensor (opendm40's "not applicable" list).
+pub fn rate_r22(func: u8, rate: u8) -> Option<u8> {
+    match func {
+        // DCV, DCI: the AD1 (DC) functions
+        0 | 2 => Some(match rate { 2 => 0x06, 1 => 0x16, _ => 0x17 }),
+        // Ohm2, Ohm4
+        4 | 5 => Some(match rate { 2 => 0x16, _ => 0x17 }),
+        _ => None,
+    }
+}
+
+/// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code: on the DC and ohm
+/// rows the rate's R22 takes the place of the row's own (opendm40: "DC V / mV / A run at the rate's
+/// R22 from the row on"). Returns the previous value when the row changed.
+pub fn apply_rate_r22(hy3131: &mut [u8; 52], func: u8, rate: u8) -> Option<u8> {
+    let want = rate_r22(func, rate)?;
+    for pair in 0..26 {
+        if hy3131[2 * pair] == 0x22 {
+            let slot = &mut hy3131[2 * pair + 1];
+            let old = *slot;
+            *slot = want;
+            return if old != want { Some(old) } else { None };
+        }
+    }
+    None
+}
+
 pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     let func = ui.func;
     let range = ui.range as i32;
@@ -463,9 +506,9 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     // Freq (func 10) observed with realfunc=1 in FM args; cfg_type used as 10 in our mapping is plausible given type10 path matches sel53149.
     // CONT/DIODE: use observed settled 595 byte 0x02 (RE path computed sl=0).
     // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping uncertain.
-    // NOTE: scan rate (S/M/F) is not yet mapped to recovered HY3131/595 config fields/patches;
-    // observed 595 bytes did not change with rate in captured modes. Rate is plumbed through
-    // for future mapping but may have no hardware effect with current RE.
+    // NOTE: scan rate (S/M/F) is not part of the recovered UpdateConfig algorithm (the stock's own
+    // rate mapping is not recovered, and observed 595 bytes did not change with rate). It is applied
+    // on top of the computed row by `apply_rate_r22` (opendm40's chip-level FR-05 mapping).
     let _ = ui.autorange;
 
     Some(s)
@@ -477,5 +520,46 @@ pub fn check_safety(func: u8, range: i32) -> Result<(), StockError> {
         Err(e)
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A computed row with the scan rate applied.
+    fn row(func: u8, range: u8, rate: u8) -> StockConfig {
+        let input =
+            ui_to_stock(&UiConfig { func, range, rate, autorange: false, bmaincfg: true }).unwrap();
+        let mut s = compute(&input).unwrap();
+        apply_rate_r22(&mut s.hy3131, func, rate);
+        s
+    }
+
+    /// The R22 value of a row (register 0x22's pair).
+    fn r22(s: &StockConfig) -> u8 {
+        (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x22).unwrap().1
+    }
+
+    #[test]
+    fn the_scan_rate_sets_the_ad1_timing_of_the_dc_rows() {
+        assert_eq!(r22(&row(0, 2, 0)), 0x17); // DCV, slow: OSR 32768 chopped
+        assert_eq!(r22(&row(0, 2, 1)), 0x16); // DCV, medium: OSR 16384 chopped
+        assert_eq!(r22(&row(0, 2, 2)), 0x06); // DCV, fast: OSR 16384 unchopped
+        assert_eq!(r22(&row(2, 1, 2)), 0x06); // DCI, fast
+    }
+
+    #[test]
+    fn the_ohm_rows_stay_chopped_at_every_rate() {
+        assert_eq!(r22(&row(4, 2, 0)), 0x17); // 2WR, slow
+        assert_eq!(r22(&row(4, 2, 2)), 0x16); // 2WR, fast: chopped, unlike the DC rows
+    }
+
+    #[test]
+    fn the_rate_leaves_the_other_functions_alone() {
+        let mut s = row(1, 1, 2); // ACV: AD2/RMS, the rate does not set AD1
+        let before = r22(&s);
+        assert_eq!(apply_rate_r22(&mut s.hy3131, 1, 0), None);
+        assert_eq!(r22(&s), before);
     }
 }
