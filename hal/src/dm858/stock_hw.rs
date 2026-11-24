@@ -534,10 +534,15 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     last_r22: Option<u8>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
-    /// CAP counter sums of the finished windows (opendm40's cap_ct_b / cap_ct_n): the periods and
-    /// the gate ticks; their ratio is the oscillator period, averaged over the windows.
-    cap_ct_b: u32,
-    cap_ct_n: u32,
+    /// The oscillator period in gate ticks of the last finished CAP counter window (the running
+    /// window is partial and is not reported).
+    cap_period: f64,
+    /// The CTA of the previous CAP read: unchanged means the comparator gate is not ticking
+    /// (no oscillation on this range) and the window would never close on its own.
+    cap_last_cta: u32,
+    /// When the CAP counter last advanced: the stall (and its restart) is judged by time, not by
+    /// two reads — restarting on every read would stop the counter from ever ticking.
+    cap_last_tick: Option<std::time::Instant>,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -580,8 +585,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             last_stock: None,
             last_r22: None,
             last_r20: None,
-            cap_ct_b: 0,
-            cap_ct_n: 0,
+            cap_period: 0.0,
+            cap_last_cta: 0,
+            cap_last_tick: None,
             last_error: None,
             last_debug: None,
         }
@@ -765,21 +771,45 @@ impl<R: Shift595> StockFrontEnd<R> {
         let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
         let (ctb, cta) = (u24(3), u24(6));
         let mut dbg = format!("cap cta={cta} ctb={ctb} ");
-        // The running window joins the sums; past 8e6 ticks (~1.6 s) the window ends and the counter
-        // restarts from the preset 0 (opendm40's cap_ctr_rate / cap_ctr_restart).
-        let (tb, tn) = (self.cap_ct_b.wrapping_add(ctb), self.cap_ct_n.wrapping_add(cta));
-        if cta > 8_000_000 {
-            if self.cap_ct_n > 1 << 30 {
-                self.cap_ct_b /= 2;
-                self.cap_ct_n /= 2;
+        // The comparator gates the counter: without oscillation the ticks stop and the window
+        // would never close. The stall is judged by time (0.5 s without a tick): restarting on
+        // every equal read would restart the counter faster than it ticks and kill it for good.
+        let now = std::time::Instant::now();
+        if cta != self.cap_last_cta {
+            self.cap_last_cta = cta;
+            self.cap_last_tick = Some(now);
+        }
+        let stalled = self.cap_last_tick.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(500));
+        // A window ends after 3 periods (quick ranges answer in well under a second) or near the
+        // 24-bit counter's end (~3 s — the window must outlast the RC period or slow ranges read
+        // as phantom overload). The finished window's own period/ticks ratio is the reading; no
+        // cross-window averaging, which made a reconnected capacitor "charge" for half a minute.
+        let done = ctb >= 3 || cta > 15_000_000;
+        if ctb == 0 && (cta > 14_000_000 || stalled) {
+            // A window that ran without periods (or no oscillation at all): the capacitor is too
+            // big for this range — overload walks autorange up to the range that fits (opendm40's
+            // fit). A young window is not an overload.
+            dbg.push_str("no periods: overload");
+            self.last_debug = Some(dbg);
+            self.last_error = None;
+            return Ok(RawReading {
+                function: self.config.function,
+                range: self.config.range,
+                value: f64::INFINITY,
+                overload: true,
+                timestamp_ns: 0,
+            });
+        }
+        if done || stalled {
+            if ctb > 0 {
+                self.cap_period = cta as f64 / ctb as f64;
             }
-            self.cap_ct_b = self.cap_ct_b.wrapping_add(ctb);
-            self.cap_ct_n = self.cap_ct_n.wrapping_add(cta);
             self.cap_ctr_restart();
+            self.cap_last_tick = Some(now);
             dbg.push_str("restart ");
         }
-        if tb == 0 {
-            dbg.push_str("no periods yet");
+        if self.cap_period <= 0.0 {
+            dbg.push_str("window starting");
             self.last_debug = Some(dbg);
             return Err(FrontEndError::NotImplemented);
         }
@@ -788,8 +818,8 @@ impl<R: Shift595> StockFrontEnd<R> {
         // are in plain ticks. The 512 is fitted on the unit (89.6 µF against a DM40: 504 measured,
         // 512 accepted; the ramp rows fitted 1.0 on the same cap).
         let scale = if self.config.range < 6 { 512.0 } else { 1.0 };
-        let count = tn as f64 / tb as f64 * scale;
-        dbg.push_str(&format!("count={count:.1} sums={tn}/{tb} "));
+        let count = self.cap_period * scale;
+        dbg.push_str(&format!("count={count:.1} period={:.0} ", self.cap_period));
         let out = decode_cal(self.config, count, &mut dbg);
         self.last_debug = Some(dbg);
         match out {
@@ -936,8 +966,9 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 self.last_stock = Some(stock.clone());
                 self.last_error = None;
                 self.apply(&stock)?;
-                self.cap_ct_b = 0;
-                self.cap_ct_n = 0;
+                self.cap_period = 0.0;
+                self.cap_last_cta = 0;
+                self.cap_last_tick = None;
                 settle_after_config(self.config.rate);
                 Ok(())
             }
