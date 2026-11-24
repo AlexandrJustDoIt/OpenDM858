@@ -14,6 +14,7 @@ pub mod brightness;
 pub mod frontend;
 pub mod panel;
 pub mod range;
+pub mod sensor;
 pub mod stock_config;
 
 #[cfg(target_os = "linux")]

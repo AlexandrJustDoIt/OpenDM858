@@ -314,11 +314,9 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
 }
 
 /// DCV/ACV decode using stock calibration points when available.
-/// Calibration-interpolated AD1 decode, shared by DCV and DCI (opendm40 groups DC V and DC A as the
-/// same AD1 rows): `cali_{func}_{range}.cal` points map the count to display units. DCV is verified on
-/// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked — the debug line
-/// shows both raw and count for that.
-fn decode_calibrated(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
+/// The cali interpolation shared by the decodes, without a fallback (for functions whose count is
+/// not an AD1 code, like capacitance's comparator period).
+fn decode_cal(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
     let func = config.function as u8;
     let range = config.range as u8;
     let fs = range::full_scale(config.function, config.range);
@@ -326,25 +324,36 @@ fn decode_calibrated(config: Config, count: f64, dbg: &mut String) -> Option<(f6
         dbg.push_str(&format!("fs=invalid func={func} range={range}"));
         return None;
     }
-    if let Some((pts, path)) = load_cal_points(func, range) {
-        let max_ref = pts.iter().map(|p| p.ref_value.abs()).fold(0.0f64, f64::max);
-        if let Some(refv) = interp_cal(count, &pts) {
-            if let Some(v) = ref_to_ohms(fs, refv, max_ref) {
-                if !v.is_finite() {
-                    dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
-                    return Some((f64::INFINITY, true));
-                }
-                let v = if v.abs() < fs * 0.0005 { 0.0 } else { v };
-                let overload = v.abs() > fs * range::overrange(config.function, config.range);
-                dbg.push_str(&format!("cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"));
-                return Some((v, overload));
-            }
-        }
-        dbg.push_str(&format!("cal={path} interp=fail"));
-    } else {
-        dbg.push_str(&format!("cal=none func={func} range={range} fs={fs:.6}"));
+    let (pts, path) = load_cal_points(func, range)?;
+    let max_ref = pts.iter().map(|p| p.ref_value.abs()).fold(0.0f64, f64::max);
+    let refv = interp_cal(count, &pts)?;
+    let v = ref_to_ohms(fs, refv, max_ref)?;
+    if !v.is_finite() {
+        dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
+        return Some((f64::INFINITY, true));
+    }
+    let v = if v.abs() < fs * 0.0005 { 0.0 } else { v };
+    let overload = v.abs() > fs * range::overrange(config.function, config.range);
+    dbg.push_str(&format!(
+        "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"
+    ));
+    Some((v, overload))
+}
+
+/// Calibration-interpolated AD1 decode, shared by DCV and DCI (opendm40 groups DC V and DC A as the
+/// same AD1 rows): `cali_{func}_{range}.cal` points map the count to display units. DCV is verified on
+/// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked — the debug line
+/// shows both raw and count for that.
+fn decode_calibrated(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
+    if range::full_scale(config.function, config.range) <= 0.0 {
+        dbg.push_str(&format!("fs=invalid func={} range={}", config.function as u8, config.range as u8));
+        return None;
+    }
+    if let Some(out) = decode_cal(config, count, dbg) {
+        return Some(out);
     }
     // Fallback provisional linear scaling.
+    let fs = range::full_scale(config.function, config.range);
     let v = count * (fs / 8_388_607.0);
     if !v.is_finite() {
         return Some((f64::INFINITY, true));
@@ -724,6 +733,82 @@ impl<R: Shift595> StockFrontEnd<R> {
         })
     }
 
+    /// Capacitance from the comparator period of the cap rows (opendm40's `cap_ctr`: the rows run an
+    /// RC oscillator on the comparator; CTB counts its periods against CTA's 4.9 MHz gate ticks).
+    /// The stock's cali_6_* points map the ticks-per-period count to the value. Provisional: the raw
+    /// ratio is taken as the stock's count — the debug line shows cta, ctb and the ratio to settle the
+    /// scale on the unit. Each read covers the window since the previous one (ctr_restart).
+    fn read_cap(&mut self) -> Result<RawReading, FrontEndError> {
+        let mut b = [0u8; 9];
+        self.spi.read_data(0x15, &mut b)?;
+        let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
+        let (ctb, cta) = (u24(3), u24(6));
+        self.ctr_restart();
+        let mut dbg = format!("cap cta={cta} ctb={ctb} ");
+        if ctb == 0 {
+            dbg.push_str("no periods yet");
+            self.last_debug = Some(dbg);
+            return Err(FrontEndError::NotImplemented);
+        }
+        let count = (cta as f64 + 262_144.0) / ctb as f64;
+        dbg.push_str(&format!("count={count:.1} "));
+        let out = decode_cal(self.config, count, &mut dbg);
+        self.last_debug = Some(dbg);
+        match out {
+            Some((value, overload)) => {
+                self.last_error = None;
+                Ok(RawReading {
+                    function: self.config.function,
+                    range: self.config.range,
+                    value,
+                    overload,
+                    timestamp_ns: 0,
+                })
+            }
+            None => {
+                self.last_error = Some("cap decode needs its cali_6_* curve".into());
+                Err(FrontEndError::NotImplemented)
+            }
+        }
+    }
+
+    fn ad1_count(&mut self) -> Result<i32, FrontEndError> {
+        let mut bytes = [0u8; 16];
+        self.spi.acq_data(&mut bytes)?;
+        Ok(decode_ad1_count_raw(&super::frontend::AdRaw { bytes, len: 16 }).unwrap_or(0))
+    }
+
+    /// Sensor input, the K thermocouple as opendm40's `poll_temp` sequences it on the HY3131 (the
+    /// sensor mux in R33: 0xAE / 0xAC / 0xAF over 700/800 ms phases): one code of the internal
+    /// cold-junction sensor, its second (the CJ from their difference), then the thermocouple EMF.
+    /// The circuit constants (the CJ transfer, the mV scale, the -26 offset) are the DM40's and
+    /// stand provisionally until the DM858's own are measured (docs/dm858-hy3131.md, the queue).
+    fn read_sensor(&mut self) -> Result<RawReading, FrontEndError> {
+        let a = self.ad1_count()?;
+        self.spi.write(&[0x33 << 1, 0xae])?;
+        thread::sleep(Duration::from_millis(700));
+        let b = self.ad1_count()?;
+        let cj = (a - b) as f32 / 640_000.0 * 314.15 - 289.15;
+        self.spi.write(&[0x33 << 1, 0xac])?;
+        thread::sleep(Duration::from_millis(800));
+        let c = self.ad1_count()?;
+        self.spi.write(&[0x33 << 1, 0xaf])?;
+        let vtc_mv = c as f32 * 1.25 / 0.9 * 100.0 / 8_388_606.0;
+        let t = cj - 26.0 + super::sensor::tc_k_temp(vtc_mv);
+        let ol = !(-40.0..=1000.0).contains(&t);
+        self.last_error = None;
+        self.last_debug = Some(format!(
+            "sensor cj_raw=({a},{b}) cj={cj:.2} vtc={vtc_mv:.4}mV t={t:.2} ol={ol}"
+        ));
+        Ok(RawReading {
+            function: self.config.function,
+            range: self.config.range,
+            value: t as f64,
+            overload: ol,
+            timestamp_ns: 0,
+        })
+    }
+
     /// ACV/ACI over the HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
     /// sqrt(RMS) full scale is 262144 (2^18), matching opendm40; scaled to the cali ADC space of the
     /// function (cali_1_* / cali_3_*). The scales are verified on the unit for ACV; ACI assumes the
@@ -820,6 +905,12 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
             return self.read_counter(self.config.function == WireFunction::Period);
+        }
+        if self.config.function == WireFunction::Cap {
+            return self.read_cap();
+        }
+        if self.config.function == WireFunction::Sensor {
+            return self.read_sensor();
         }
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;

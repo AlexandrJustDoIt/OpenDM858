@@ -278,6 +278,10 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         8 => (0x02, 8),
         9 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 9),
         10 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 10),
+        // SENSOR: the observed auto-entry settles at 0x03 (Q1, Q0) — the DCV-low byte — and the FM
+        // log showed realfunc=1 there. The row choice (the DCV-low path) is provisional until the
+        // stock's sensor rows are matched (docs/dm858-hy3131.md, the mode queue).
+        11 => (sel_byte(&SEL_53144, 0).ok_or(StockError::RangeOutOfBounds)?, 0),
         _ => (0, 255),
     };
 
