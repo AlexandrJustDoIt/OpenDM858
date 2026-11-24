@@ -7,7 +7,7 @@
 //! Body: main measurement readout or OOS-style dialogs.
 //! Bottom: compact menu/quick bar.
 
-use crate::app::{full_scale_label, Action, App, MenuPage, Screen};
+use crate::app::{full_scale_label, Action, App, MenuPage, Screen, ValueFont};
 use crate::theme::{Theme, ThemeId};
 use oos_dmm::{Calculation, Function, Range, Rate};
 use oos_hal::dm858::range as hw_range;
@@ -228,6 +228,35 @@ pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
+/// The main value's font for a size setting.
+fn value_font_of(f: &Fonts, v: ValueFont) -> &Font {
+    match v {
+        ValueFont::Big => &f.big,
+        ValueFont::Huge => &f.huge,
+        ValueFont::Xhuge => &f.xhuge,
+        ValueFont::Mega => &f.mega,
+    }
+}
+
+/// The value-size dropdown of the Display settings page (public for the tests, like `body`).
+pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
+    let Some(row) = menu_items(app).into_iter().find(|b| b.action == Action::ValueFontDropdown) else {
+        return Vec::new();
+    };
+    let cur = app.value_font;
+    ValueFont::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &vf)| Button {
+            rect: Rect::new(row.rect.x, row.rect.y + row.rect.h + 2 + i as i32 * 32, row.rect.w, 30),
+            label: vf.name().into(),
+            value: String::new(),
+            action: Action::ValueFontSet(vf),
+            active: vf == cur,
+        })
+        .collect()
+}
+
 fn menu_dialog_rect() -> Rect {
     Rect::new(W - 430 - 12, TOP.h + 4, 430, H - TOP.h - BOTTOM.h - 8)
 }
@@ -285,6 +314,7 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessUp, false));
             rows.push(("Brightness −".into(), String::new(), Action::BrightnessDown, false));
             rows.push(("Brightness +".into(), String::new(), Action::BrightnessUp, false));
+            rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
         }
         MenuPage::System => {
@@ -476,6 +506,12 @@ fn second_area(app: &App) -> Option<Button> {
 
 pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     // popups first
+    if app.value_font_dropdown {
+        if let Some(b) = value_font_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        return Some(Action::ValueFontDropdown); // any other tap closes it
+    }
     if app.range_dropdown {
         if let Some(b) = range_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
             return Some(b.action);
@@ -1053,6 +1089,27 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
     }
 }
 
+/// The two lines of a range label in the left column: a label that fits the column stays on one
+/// line; a longer one splits at its first space ("THR 10Ω" -> "THR" / "10Ω"); an unbreakable one
+/// stays whole and the caller shrinks its font (`fit_font`). Nothing crosses the column edge.
+fn range_lines(font: &Font, range: &str, cw: i32) -> (String, String) {
+    if let Some(rest) = range.strip_prefix("AUTO ") {
+        return ("AUTO".to_string(), rest.to_string());
+    }
+    if font.width(range) <= cw {
+        return (range.to_string(), String::new());
+    }
+    match range.split_once(' ') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (range.to_string(), String::new()),
+    }
+}
+
+/// The first font of the list whose `s` fits `w` (the last one when none does).
+fn fit_font<'a>(fonts: &[&'a Font], s: &str, w: i32) -> &'a Font {
+    fonts.iter().copied().find(|f| f.width(s) <= w).unwrap_or_else(|| fonts[fonts.len() - 1])
+}
+
 /// The trend rect of a read panel: below the value and the bargraph (the same math as draw_read_panel).
 fn trend_rect_of(r: Rect) -> Rect {
     let left_w = 230;
@@ -1086,16 +1143,11 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
         let fr = Rect::new(cx, mid - 40, cw, 32);
         cv.text_in(&f.lb, fr, 0, function, yellow);
         cv.text_in(&f.lb, Rect::new(cx + 1, mid - 40, cw, 32), 0, function, yellow);
-        let (line2, line3) = if let Some(rest) = range.strip_prefix("AUTO ") {
-            ("AUTO".to_string(), rest.to_string())
-        } else if range == "AUTO" {
-            ("AUTO".to_string(), String::new())
-        } else {
-            (range.to_string(), String::new())
-        };
+        let (line2, line3) = range_lines(&f.lb, range, cw);
+        let f2 = fit_font(&[&f.lb, &f.mb, &f.m, &f.s], &line2, cw);
         let r2 = Rect::new(cx, mid - 8, cw, 28);
-        cv.text_in(&f.lb, r2, 0, &line2, yellow);
-        cv.text_in(&f.lb, Rect::new(cx + 1, mid - 8, cw, 28), 0, &line2, yellow);
+        cv.text_in(f2, r2, 0, &line2, yellow);
+        cv.text_in(f2, Rect::new(cx + 1, mid - 8, cw, 28), 0, &line2, yellow);
         if !line3.is_empty() {
             let r3 = Rect::new(cx, mid + 18, cw, 28);
             cv.text_in(&f.lb, r3, 0, &line3, yellow);
@@ -1122,16 +1174,11 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     cv.text_in(&f.xl, fr, 0, function, yellow);
     cv.text_in(&f.xl, Rect::new(cx + 1, mid - 72, cw, 56), 0, function, yellow);
 
-    let (line2, line3) = if let Some(rest) = range.strip_prefix("AUTO ") {
-        ("AUTO".to_string(), rest.to_string())
-    } else if range == "AUTO" {
-        ("AUTO".to_string(), String::new())
-    } else {
-        (range.to_string(), String::new())
-    };
+    let (line2, line3) = range_lines(&f.big, range, cw);
+    let f2 = fit_font(&[&f.big, &f.xl, &f.lb, &f.mb], &line2, cw);
     let r2 = Rect::new(cx, mid - 18, cw, 68);
-    cv.text_in(&f.big, r2, 0, &line2, yellow);
-    cv.text_in(&f.big, Rect::new(cx + 1, mid - 18, cw, 68), 0, &line2, yellow);
+    cv.text_in(f2, r2, 0, &line2, yellow);
+    cv.text_in(f2, Rect::new(cx + 1, mid - 18, cw, 68), 0, &line2, yellow);
     if !line3.is_empty() {
         let r3 = Rect::new(cx, mid + 46, cw, 56);
         cv.text_in(&f.xl, r3, 0, &line3, yellow);
@@ -1151,7 +1198,7 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let gap_y = 8;
 
     let read = Rect::new(rx, r.y + 4, rw - 170, value_h - 8);
-    cv.text_in(&f.xhuge, read, 2, num, value_color);
+    cv.text_in(value_font_of(f, app.value_font), read, 2, num, value_color);
     if !unit.is_empty() {
         let ur = Rect::new(r.x + r.w - 170, r.y + 8, 162, 80);
         cv.text_in(&f.big, ur, 2, unit, yellow);
@@ -1293,6 +1340,9 @@ fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
             cv.text_in(&f.s, Rect::new(b.rect.x + b.rect.w - 136, b.rect.y, 124, b.rect.h), 2, &b.value, t.dim);
         }
     }
+    if app.value_font_dropdown {
+        draw_dropdown_panel(&value_font_dropdown_items(app), cv, f, t);
+    }
 }
 
 pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
@@ -1341,5 +1391,33 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
         cv.round(tr, 6, mix(t.bar, t.warn, 40), 255);
         cv.round_outline(tr, 6, t.warn);
         cv.text_in(&f.s, tr, 1, &app.toast, t.warn);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_labels_stay_inside_their_column() {
+        let f = oos_render::Fonts::load();
+        let cw = 202; // the left column of the big read panel
+        // AUTO splits as it always did
+        assert_eq!(range_lines(&f.big, "AUTO 100 mV", cw), ("AUTO".into(), "100 mV".into()));
+        // "THR 10Ω" split at its space: it crossed the column edge on one line (the CONT bug)
+        assert_eq!(range_lines(&f.big, "THR 10Ω", cw), ("THR".into(), "10Ω".into()));
+        // every label stays inside its column: on one line, split, or in a smaller font
+        for label in ["1000 V", "10 kΩ", "TC K", "Thermistor", "2 V", "50 MΩ", "100 µA"] {
+            let (a, b) = range_lines(&f.big, label, cw);
+            let f2 = fit_font(&[&f.big, &f.xl, &f.lb, &f.mb], &a, cw);
+            assert!(f2.width(&a) <= cw, "{label}: line1 {a}");
+            if !b.is_empty() {
+                assert!(f.xl.width(&b) <= cw, "{label}: line2 {b}");
+            }
+        }
+        // an unbreakable label keeps its word and shrinks instead of being cut
+        let (a, b) = range_lines(&f.big, "Thermistor", cw);
+        assert_eq!(a, "Thermistor");
+        assert!(b.is_empty());
     }
 }

@@ -54,6 +54,28 @@ impl Screen {
     }
 }
 
+/// The selectable size of the main value. X-Huge is what the screen drew before the setting existed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueFont {
+    Big,
+    Huge,
+    Xhuge,
+    Mega,
+}
+
+impl ValueFont {
+    pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Big => "Big",
+            Self::Huge => "Huge",
+            Self::Xhuge => "X-Huge",
+            Self::Mega => "Mega",
+        }
+    }
+}
+
 /// Pages in the OOS-style main menu overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuPage {
@@ -96,6 +118,10 @@ pub enum Action {
     SensorTypeDropdown,
     /// Set the sensor type from that dropdown.
     SensorTypeSet(oos_hal::dm858::sensor::SensorType),
+    /// Toggle the value-size dropdown of the Display settings page.
+    ValueFontDropdown,
+    /// Set the main value's font size from that dropdown.
+    ValueFontSet(ValueFont),
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
@@ -326,6 +352,10 @@ pub struct App {
     pub rate_dropdown: bool,
     /// Main-screen sensor-type dropdown visible (Sensor function).
     pub sensor_dropdown: bool,
+    /// The font size of the main value (the Display settings page).
+    pub value_font: ValueFont,
+    /// Its dropdown visible.
+    pub value_font_dropdown: bool,
     /// Current OOS-style menu page, if open.
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
@@ -378,6 +408,8 @@ impl App {
             range_dropdown: false,
             rate_dropdown: false,
             sensor_dropdown: false,
+            value_font: ValueFont::Xhuge,
+            value_font_dropdown: false,
             menu_page: None,
             menu_stack: Vec::new(),
             trend: Vec::new(),
@@ -465,6 +497,11 @@ impl App {
                             self.meter.set_sensor_type(*t);
                         }
                     }
+                    "value_font" => {
+                        if let Some(vf) = ValueFont::ALL.iter().find(|vf| vf.name().eq_ignore_ascii_case(v.trim())) {
+                            self.value_font = *vf;
+                        }
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -489,14 +526,15 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
             self.brightness,
             self.trend_ms,
             self.meter.settings().rate.word(),
-            self.meter.settings().sensor_type.name()
+            self.meter.settings().sensor_type.name(),
+            self.value_font.name()
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -854,6 +892,15 @@ impl App {
                 self.save_state();
                 self.toast = format!("Sensor: {}", ty.name());
             }
+            Action::ValueFontDropdown => {
+                self.value_font_dropdown = !self.value_font_dropdown;
+            }
+            Action::ValueFontSet(vf) => {
+                self.value_font = vf;
+                self.value_font_dropdown = false;
+                self.save_state();
+                self.toast = format!("Value size: {}", vf.name());
+            }
             Action::RunHold => {
                 let hold = !self.meter.is_holding();
                 self.set_hold(hold);
@@ -1169,8 +1216,11 @@ impl App {
     /// Label of the active range of the main measurement: `AUTO`, `AUTO 1 V`, or the full scale of a fixed range.
     /// For continuity, shows the continuity threshold.
     pub fn range_label(&self) -> String {
-        if self.meter.settings().function == Function::Cont {
+        let s = self.meter.settings();
+        if s.function == Function::Cont {
             format!("THR {:.0}Ω", self.cont_threshold)
+        } else if s.function == Function::Sensor {
+            s.sensor_type.name().to_string()
         } else {
             range_text(&self.meter, self.last.as_ref())
         }
@@ -1179,8 +1229,11 @@ impl App {
     /// Label of the 2ND range, or empty when 2ND is off.
     pub fn second_range_label(&self) -> String {
         self.second.as_ref().map_or_else(String::new, |s| {
-            if s.meter.settings().function == Function::Cont {
+            let ss = s.meter.settings();
+            if ss.function == Function::Cont {
                 format!("THR {:.0}Ω", self.cont_threshold)
+            } else if ss.function == Function::Sensor {
+                ss.sensor_type.name().to_string()
             } else {
                 range_text(&s.meter, s.last.as_ref())
             }
@@ -1303,6 +1356,18 @@ mod tests {
         assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
         assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
         assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
+    }
+
+    #[test]
+    fn the_value_font_size_is_a_setting() {
+        let mut app = App::new();
+        assert_eq!(app.value_font, ValueFont::Xhuge); // the size the screen always drew
+        press(&mut app, Action::ValueFontDropdown);
+        assert!(app.value_font_dropdown);
+        press(&mut app, Action::ValueFontSet(ValueFont::Mega));
+        assert_eq!(app.value_font, ValueFont::Mega);
+        assert!(!app.value_font_dropdown);
+        assert_eq!(app.toast, "Value size: Mega");
     }
 
     #[test]
