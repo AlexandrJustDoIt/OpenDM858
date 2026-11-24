@@ -6,7 +6,9 @@ kernel/sunxi/src/*
 !kernel/sunxi/src/busybox-armv7l
 kernel/sunxi/out/
 kernel/sunxi/initramfs.cpio.gz
+kernel/sunxi/kdgraphics
 kernel/sunxi/loader
+kernel/sunxi/reboot-efex
 kernel/sunxi/.fel-tool/
 kernel/sunxi/.sunxi-tools-src/
 kernel/sunxi/__pycache__/

@@ -51,14 +51,11 @@ if [ -z "${INITRAMFS:-}" ]; then
 fi
 
 # sunxi-fel: built once, kept next to this script's work dir (in a container with libusb + libfdt).
+# The image is oos_kbuild_image plus the tool's build deps, tagged by the hash of its Dockerfile
+# (docker.sh), so a new base or a new line rebuilds it.
+. "$here/docker.sh"
 fel_dir="$here/.fel-tool"
-fel_image="oos-fel"
-docker image inspect "$fel_image" >/dev/null 2>&1 || docker build -t "$fel_image" - >&2 <<'EOF'
-FROM oos-kbuild:sunxi-armhf
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-    libusb-1.0-0-dev libfdt-dev zlib1g-dev pkg-config \
-    && rm -rf /var/lib/apt/lists/*
-EOF
+fel_image=$(oos_fel_image) || exit 1
 if [ ! -x "$fel_dir/sunxi-fel" ]; then
 	echo "building sunxi-fel ..." >&2
 	mkdir -p "$fel_dir"
