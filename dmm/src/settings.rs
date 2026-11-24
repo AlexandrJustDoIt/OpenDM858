@@ -228,11 +228,20 @@ pub struct Settings {
     pub digits: u8,
     /// Automatic zero correction.
     pub auto_zero: bool,
+    /// The sensor type of the Sensor function (the manual: TC B..T, RTD, thermistor, user).
+    pub sensor_type: oos_hal::dm858::sensor::SensorType,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { function: Function::Dcv, range: Range::Auto, rate: Rate::Medium, digits: 6, auto_zero: true }
+        Self {
+            function: Function::Dcv,
+            range: Range::Auto,
+            rate: Rate::Medium,
+            digits: 6,
+            auto_zero: true,
+            sensor_type: oos_hal::dm858::sensor::SensorType::TcK,
+        }
     }
 }
 

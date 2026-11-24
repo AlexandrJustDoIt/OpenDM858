@@ -11,6 +11,7 @@ use crate::app::{full_scale_label, Action, App, MenuPage, Screen};
 use crate::theme::{Theme, ThemeId};
 use oos_dmm::{Calculation, Function, Range, Rate};
 use oos_hal::dm858::range as hw_range;
+use oos_hal::dm858::sensor::SensorType;
 use oos_render::{rgb, Canvas, Font, Fonts, Rect, Rgb};
 
 pub const W: i32 = 1024;
@@ -81,6 +82,8 @@ fn auto_btn_rect(app: &App, f: &Font) -> Rect {
         format!("THR\n{:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
         "2 V".to_string()
+    } else if s.function == Function::Sensor {
+        s.sensor_type.name().to_string()
     } else {
         match s.range {
             Range::Auto => "AUTO".to_string(),
@@ -205,6 +208,24 @@ pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
         });
     }
     out
+}
+
+/// The sensor-type dropdown of the AUTO button in the Sensor function: TC B..T, RTD, thermistor,
+/// user (the manual's type list; public for the tests, like `body`).
+pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
+    let cur = app.meter.settings().sensor_type;
+    let ar = auto_btn_rect(app, &oos_render::Fonts::load().mb);
+    SensorType::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &ty)| Button {
+            rect: Rect::new(ar.x, TOP.h + 2 + i as i32 * 32, ar.w, 30),
+            label: ty.name().into(),
+            value: String::new(),
+            action: Action::SensorTypeSet(ty),
+            active: ty == cur,
+        })
+        .collect()
 }
 
 fn menu_dialog_rect() -> Rect {
@@ -477,6 +498,17 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
         }
         return Some(Action::RateDropdown); // close
     }
+    if app.sensor_dropdown {
+        if let Some(b) = sensor_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        // click on the AUTO button toggles; click elsewhere closes
+        let f = oos_render::Fonts::load();
+        if auto_btn_rect(app, &f.mb).contains(x, y) {
+            return Some(Action::SensorTypeDropdown);
+        }
+        return Some(Action::SensorTypeDropdown); // close
+    }
     if app.menu_page.is_some() {
         if let Some(b) = menu_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
             return Some(b.action);
@@ -502,7 +534,12 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
         return Some(Action::Single);
     }
     if auto_btn_rect(app, &f.mb).contains(x, y) {
-        return Some(Action::RangeDropdown);
+        // in the Sensor function the AUTO button is the sensor-type selector
+        return Some(if app.meter.settings().function == Function::Sensor {
+            Action::SensorTypeDropdown
+        } else {
+            Action::RangeDropdown
+        });
     }
     if rate_btn_rect(app, &f.mb).contains(x, y) {
         return Some(Action::RateDropdown);
@@ -581,6 +618,8 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         format!("THR\n{:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
         "2 V".to_string()
+    } else if s.function == Function::Sensor {
+        s.sensor_type.name().to_string()
     } else {
         match s.range {
             Range::Auto => "AUTO".to_string(),
@@ -1288,6 +1327,9 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
     }
     if app.rate_dropdown {
         draw_rate_dropdown(app, cv, f, t);
+    }
+    if app.sensor_dropdown {
+        draw_dropdown_panel(&sensor_dropdown_items(app), cv, f, t);
     }
     if app.menu_page.is_some() {
         draw_menu(app, cv, f, t);

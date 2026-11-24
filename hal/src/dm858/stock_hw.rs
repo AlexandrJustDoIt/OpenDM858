@@ -568,6 +568,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 function: WireFunction::Dcv,
                 range: 2,
                 rate: super::frontend::WireRate::Medium,
+                sensor: crate::dm858::sensor::SensorType::TcK,
             },
             m595_mode: None,
             last_stock: None,
@@ -793,12 +794,16 @@ impl<R: Shift595> StockFrontEnd<R> {
         thread::sleep(Duration::from_millis(800));
         let c = self.ad1_count()?;
         self.spi.write(&[0x33 << 1, 0xaf])?;
-        let vtc_mv = c as f32 * 1.25 / 0.9 * 100.0 / 8_388_606.0;
-        let t = cj - 26.0 + super::sensor::tc_k_temp(vtc_mv);
-        let ol = !(-40.0..=1000.0).contains(&t);
+        let vtc_mv = c as f64 * 1.25 / 0.9 * 100.0 / 8_388_606.0;
+        let ty = self.config.sensor;
+        let t = match super::sensor::tc_temp(ty, vtc_mv) {
+            Some(t) => cj as f64 - 26.0 + t,
+            None => f64::NAN,
+        };
+        let ol = !t.is_finite() || !(-40.0..=1000.0).contains(&t);
         self.last_error = None;
         self.last_debug = Some(format!(
-            "sensor cj_raw=({a},{b}) cj={cj:.2} vtc={vtc_mv:.4}mV t={t:.2} ol={ol}"
+            "sensor {ty:?} cj_raw=({a},{b}) cj={cj:.2} vtc={vtc_mv:.4}mV t={t:.2} ol={ol}"
         ));
         Ok(RawReading {
             function: self.config.function,
@@ -980,7 +985,7 @@ mod tests {
         let mut bytes = [0u8; 16];
         bytes[..3].copy_from_slice(&1000i32.to_le_bytes()[..3]);
         let ad = AdRaw { bytes, len: 16 };
-        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium };
+        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK };
         let (v, ov) = decode_reading(cfg, &ad, &mut String::new()).unwrap();
         assert!((v - 1000.0 * 100e-6 / 8_388_607.0).abs() < 1e-12);
         assert!(!ov);

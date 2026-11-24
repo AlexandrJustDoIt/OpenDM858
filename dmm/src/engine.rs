@@ -228,6 +228,14 @@ impl Meter {
         self.configured = None;
     }
 
+    /// Sets the sensor type of the Sensor function; the front end is reconfigured on the next reading.
+    pub fn set_sensor_type(&mut self, ty: oos_hal::dm858::sensor::SensorType) {
+        if self.settings.sensor_type != ty {
+            self.settings.sensor_type = ty;
+            self.configured = None;
+        }
+    }
+
     pub fn set_digits(&mut self, digits: u8) {
         self.settings.set_digits(digits);
     }
@@ -358,6 +366,7 @@ impl Meter {
             function: self.settings.function.wire(),
             range: range as i8,
             rate: self.settings.rate.wire(),
+            sensor: self.settings.sensor_type,
         };
         if self.configured != Some(config) {
             front.configure(config)?;

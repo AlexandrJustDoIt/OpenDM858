@@ -87,6 +87,8 @@ pub struct Config {
     pub function: WireFunction,
     pub range: i8,
     pub rate: WireRate,
+    /// The sensor type when `function` is Sensor (ignored otherwise).
+    pub sensor: crate::dm858::sensor::SensorType,
 }
 
 /// A raw reading.
@@ -193,7 +195,7 @@ pub struct Hy3131<B: Bus> {
 
 impl<B: Bus> Hy3131<B> {
     pub fn new(bus: B) -> Self {
-        Self { bus, config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium } }
+        Self { bus, config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK } }
     }
 }
 
@@ -375,7 +377,7 @@ impl Default for Sim {
 impl Sim {
     pub fn new() -> Self {
         Self {
-            config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium },
+            config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK },
             input: 1.234_567,
             n: 0,
             noise: 0.0,
@@ -455,7 +457,7 @@ mod tests {
     fn sim_is_deterministic_and_reports_overload() {
         let mut s = Sim::new();
         s.set_input(2.0);
-        s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast }).unwrap();
+        s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast, sensor: crate::dm858::sensor::SensorType::TcK }).unwrap();
         assert_eq!(s.full_scale(), 1.0);
         let r = s.read().unwrap();
         assert!(r.overload);
@@ -489,7 +491,7 @@ mod tests {
             }
         }
         let mut h = Hy3131::new(NullBus);
-        let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium };
+        let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK };
         assert_eq!(h.configure(cfg), Err(FrontEndError::NotImplemented));
         assert_eq!(h.read(), Err(FrontEndError::NotImplemented));
     }

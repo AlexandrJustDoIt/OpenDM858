@@ -92,6 +92,10 @@ pub enum Action {
     RateDropdown,
     /// Set the HY3131 polling rate from that dropdown.
     RateSet(Rate),
+    /// Toggle the sensor-type dropdown (TC B..T, RTD, thermistor, user) in the Sensor function.
+    SensorTypeDropdown,
+    /// Set the sensor type from that dropdown.
+    SensorTypeSet(oos_hal::dm858::sensor::SensorType),
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
@@ -320,6 +324,8 @@ pub struct App {
     pub range_dropdown: bool,
     /// Main-screen polling rate dropdown visible.
     pub rate_dropdown: bool,
+    /// Main-screen sensor-type dropdown visible (Sensor function).
+    pub sensor_dropdown: bool,
     /// Current OOS-style menu page, if open.
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
@@ -371,6 +377,7 @@ impl App {
             net_edit_octet: 3,
             range_dropdown: false,
             rate_dropdown: false,
+            sensor_dropdown: false,
             menu_page: None,
             menu_stack: Vec::new(),
             trend: Vec::new(),
@@ -450,6 +457,14 @@ impl App {
                             self.meter.set_rate(r);
                         }
                     }
+                    "sensor" => {
+                        if let Some(t) = oos_hal::dm858::sensor::SensorType::ALL
+                            .iter()
+                            .find(|t| t.name().eq_ignore_ascii_case(v.trim()))
+                        {
+                            self.meter.set_sensor_type(*t);
+                        }
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -474,13 +489,14 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
             self.brightness,
             self.trend_ms,
-            self.meter.settings().rate.word()
+            self.meter.settings().rate.word(),
+            self.meter.settings().sensor_type.name()
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -810,6 +826,7 @@ impl App {
                 self.rate_dropdown = !self.rate_dropdown;
                 if self.rate_dropdown {
                     self.range_dropdown = false;
+                    self.sensor_dropdown = false;
                 }
                 self.menu_page = None;
                 self.menu_stack.clear();
@@ -820,6 +837,22 @@ impl App {
                 self.rate_dropdown = false;
                 self.save_state();
                 self.toast = format!("Rate: {}", rate.word());
+            }
+            Action::SensorTypeDropdown => {
+                self.sensor_dropdown = !self.sensor_dropdown;
+                if self.sensor_dropdown {
+                    self.range_dropdown = false;
+                    self.rate_dropdown = false;
+                }
+                self.menu_page = None;
+                self.menu_stack.clear();
+                self.screen = Screen::Main;
+            }
+            Action::SensorTypeSet(ty) => {
+                self.meter.set_sensor_type(ty);
+                self.sensor_dropdown = false;
+                self.save_state();
+                self.toast = format!("Sensor: {}", ty.name());
             }
             Action::RunHold => {
                 let hold = !self.meter.is_holding();
@@ -986,6 +1019,7 @@ impl App {
                 self.range_dropdown = !self.range_dropdown;
                 if self.range_dropdown {
                     self.rate_dropdown = false;
+                    self.sensor_dropdown = false;
                 }
                 self.menu_page = None;
                 self.menu_stack.clear();
@@ -1001,6 +1035,7 @@ impl App {
                 }
                 self.range_dropdown = false;
                 self.rate_dropdown = false;
+                self.sensor_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::MenuOpen(p) => {
@@ -1268,6 +1303,20 @@ mod tests {
         assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
         assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
         assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
+    }
+
+    #[test]
+    fn the_sensor_type_dropdown_replaces_auto_in_the_sensor_function() {
+        use oos_hal::dm858::sensor::SensorType;
+        let mut app = App::new();
+        press(&mut app, Action::Function(Function::Sensor));
+        press(&mut app, Action::SensorTypeDropdown);
+        assert!(app.sensor_dropdown);
+        assert!(!app.range_dropdown);
+        press(&mut app, Action::SensorTypeSet(SensorType::TcT));
+        assert_eq!(app.meter.settings().sensor_type, SensorType::TcT);
+        assert!(!app.sensor_dropdown);
+        assert_eq!(app.toast, "Sensor: TC T");
     }
 
     #[test]

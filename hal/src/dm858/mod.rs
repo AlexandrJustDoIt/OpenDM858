@@ -16,6 +16,7 @@ pub mod panel;
 pub mod range;
 pub mod sensor;
 pub mod stock_config;
+pub mod tc_tables;
 
 #[cfg(target_os = "linux")]
 pub mod stock_hw;
