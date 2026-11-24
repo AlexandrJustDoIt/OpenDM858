@@ -1154,12 +1154,13 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
             cv.text_in(&f.lb, Rect::new(cx + 1, mid + 18, cw, 28), 0, &line3, yellow);
         }
         let read = Rect::new(r.x + left_w + 8, r.y + 4, r.w - left_w - 120, r.h - 8);
-        cv.text_in(&f.big, read, 2, num, value_color);
+        let baseline = cv.text_in(&f.big, read, 2, num, value_color);
         if !unit.is_empty() {
-            // the unit sits at the bottom right of the value band
-            let ur = Rect::new(r.x + r.w - 108, r.y + r.h - 52, 100, 48);
-            cv.text_in(&f.xl, ur, 1, unit, yellow);
-            cv.text_in(&f.xl, Rect::new(r.x + r.w - 107, r.y + r.h - 52, 100, 48), 1, unit, yellow);
+            // the unit shares the value's baseline, at the right edge of the value band
+            let uw = f.xl.width(unit);
+            let ux = r.x + r.w - 8 - uw;
+            cv.text(&f.xl, ux + 1, baseline, unit, yellow);
+            cv.text(&f.xl, ux, baseline, unit, yellow);
         }
         return;
     }
@@ -1199,12 +1200,13 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let gap_y = 8;
 
     let read = Rect::new(rx, r.y + 4, rw - 170, value_h - 8);
-    cv.text_in_fit(value_font_of(f, app.value_font), read, 2, num, value_color);
+    let baseline = cv.text_in_fit(value_font_of(f, app.value_font), read, 2, num, value_color);
     if !unit.is_empty() {
-        // the unit sits at the bottom right of the value band
-        let ur = Rect::new(r.x + r.w - 170, r.y + value_h - 84, 162, 80);
-        cv.text_in(&f.big, ur, 2, unit, yellow);
-        cv.text_in(&f.big, Rect::new(r.x + r.w - 169, r.y + value_h - 84, 162, 80), 2, unit, yellow);
+        // the unit shares the value's baseline, at the right edge of the value band
+        let uw = f.big.width(unit);
+        let ux = r.x + r.w - 8 - uw;
+        cv.text(&f.big, ux + 1, baseline, unit, yellow);
+        cv.text(&f.big, ux, baseline, unit, yellow);
     }
 
     let func = app.meter.settings().function;

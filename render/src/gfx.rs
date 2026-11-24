@@ -309,7 +309,8 @@ impl Canvas {
     }
 
     /// Text vertically centred in `r`; align 0 = left, 1 = centre, 2 = right.
-    pub fn text_in(&mut self, f: &Font, r: Rect, align: i32, s: &str, c: Rgb) {
+    /// Draws `s` in `r` (align 0 left, 1 centre, 2 right) and returns the baseline it used.
+    pub fn text_in(&mut self, f: &Font, r: Rect, align: i32, s: &str, c: Rgb) -> i32 {
         let tw = f.width(s);
         let tx = match align {
             0 => r.x,
@@ -317,7 +318,9 @@ impl Canvas {
             _ => r.x + r.w - tw,
         };
         let cap = f.size * 72 / 100;
-        self.text(f, tx, r.y + (r.h + cap) / 2, s, c);
+        let y = r.y + (r.h + cap) / 2;
+        self.text(f, tx, y, s, c);
+        y
     }
 
     /// `text` at a scale of `num`/`den` (e.g. 85/100): the glyph alpha is sampled with bilinear
@@ -378,8 +381,9 @@ impl Canvas {
     }
 
     /// `text_in` scaled down to fit `r`'s width when `s` is wider (a value readout at its largest
-    /// size setting stays as large as fits instead of running out of its area).
-    pub fn text_in_fit(&mut self, f: &Font, r: Rect, align: i32, s: &str, c: Rgb) {
+    /// size setting stays as large as fits instead of running out of its area). Returns the
+    /// baseline it used.
+    pub fn text_in_fit(&mut self, f: &Font, r: Rect, align: i32, s: &str, c: Rgb) -> i32 {
         let tw = f.width(s);
         if tw <= r.w || tw <= 0 {
             return self.text_in(f, r, align, s, c);
@@ -392,7 +396,9 @@ impl Canvas {
             _ => r.x + r.w - sw,
         };
         let cap = (f.size * 72 / 100) * num / den;
-        self.text_scaled(f, tx, r.y + (r.h + cap) / 2, s, c, num, den);
+        let y = r.y + (r.h + cap) / 2;
+        self.text_scaled(f, tx, y, s, c, num, den);
+        y
     }
 }
 
