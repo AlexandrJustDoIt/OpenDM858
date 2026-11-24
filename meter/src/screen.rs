@@ -97,7 +97,7 @@ fn auto_btn_rect(app: &App, f: &Font) -> Rect {
     Rect::new(single.x + single.w + 6, 5, w, 36)
 }
 
-fn top_buttons(app: &App) -> Vec<Button> {
+pub fn top_buttons(app: &App) -> Vec<Button> {
     let s = app.screen;
     let labels = [("Display", Screen::Display), ("Math", Screen::Math), ("Trigger", Screen::Trigger)];
     let bw = 90;

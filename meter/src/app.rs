@@ -1222,7 +1222,7 @@ mod tests {
     fn starts_like_the_reference_picture() {
         let app = App::new();
         assert_eq!(app.main_text(), "099.996 mV");
-        assert_eq!(app.range_label(), "AUTO 1 V");
+        assert_eq!(app.range_label(), "AUTO 100 mV");
         assert_eq!(app.screen, Screen::Main);
         assert_eq!(app.second_text(), "off");
     }

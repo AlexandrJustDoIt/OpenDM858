@@ -219,17 +219,18 @@ mod tests {
     #[test]
     fn a_script_drives_the_meter_and_checks_it() {
         let mut app = App::new();
-        // 10 V with 10 % headroom needs the 100 V range; one step down is the 10 V range, which still reads 10 V
+        // 10 V sits on the 10 V range (the auto range keeps 10 % overrange); one step up is the 100 V range, which
+        // still reads 10 V
         let script = "\
 key dcv
 input 10
 expect function DCV
 expect range auto
-expect range label AUTO 100 V
+expect range label AUTO 10 V
 expect display 010.000 V
-key down
-expect range index 2
-expect range label 10 V
+key up
+expect range index 3
+expect range label 100 V
 expect display 010.000 V
 key math
 expect screen math
@@ -253,7 +254,7 @@ expect range auto
     #[test]
     fn taps_go_through_the_same_controls_as_the_keys() {
         let mut app = App::new();
-        let trig = screen::bar(&app)[3].rect;
+        let trig = screen::top_buttons(&app).iter().find(|b| b.label == "Trigger").unwrap().rect;
         run(&mut app, &format!("tap {} {}\nexpect screen trigger\n", trig.x + 4, trig.y + 4)).unwrap();
         let single = screen::body(&app).iter().find(|b| b.label == "Single").unwrap().rect;
         run(&mut app, &format!("tap {} {}\nexpect hold true\n", single.x + 4, single.y + 4)).unwrap();
