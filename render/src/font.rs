@@ -24,7 +24,8 @@ pub struct Font {
 }
 
 /// s/m/l/xl = Roboto Regular 12/14/20/26 px, sb/mb/lb = Roboto Medium 12/14/18 px,
-/// big/huge/xhuge/mega = Roboto Regular 64/96/128/192 px for meter readings.
+/// big/huge/xhuge/mega = Roboto Regular 64/96/128/192 px for meter readings,
+/// seg = the stock meter's digit font (rigol.ttf, 256 px) for the big value.
 pub struct Fonts {
     pub s: Font,
     pub sb: Font,
@@ -37,6 +38,7 @@ pub struct Fonts {
     pub huge: Font,
     pub xhuge: Font,
     pub mega: Font,
+    pub seg: Font,
 }
 
 static BLOB: &[u8] = include_bytes!("../assets/font.bin");
@@ -68,7 +70,7 @@ impl Fonts {
     pub fn load() -> Fonts {
         assert_eq!(&BLOB[0..4], b"ODMF");
         let count = u16le(BLOB, 4) as usize;
-        assert_eq!(count, 11);
+        assert_eq!(count, 12);
         let mut o = 6;
         let mut v = Vec::new();
         for _ in 0..count {
@@ -109,6 +111,7 @@ impl Fonts {
             huge: next(),
             xhuge: next(),
             mega: next(),
+            seg: next(),
         }
     }
 }

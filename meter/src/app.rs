@@ -67,6 +67,17 @@ pub enum ValueFont {
 impl ValueFont {
     pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
 
+    /// The fill of the value band this size means, in percent of its height (the stock's digit
+    /// display: one constant digit size, tall and condensed for long readings).
+    pub fn fill(self) -> i32 {
+        match self {
+            Self::Big => 50,
+            Self::Huge => 65,
+            Self::Xhuge => 80,
+            Self::Mega => 95,
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Big => "Big",

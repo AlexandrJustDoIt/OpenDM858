@@ -231,16 +231,6 @@ pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
-/// The main value's font for a size setting.
-fn value_font_of(f: &Fonts, v: ValueFont) -> &Font {
-    match v {
-        ValueFont::Big => &f.big,
-        ValueFont::Huge => &f.huge,
-        ValueFont::Xhuge => &f.xhuge,
-        ValueFont::Mega => &f.mega,
-    }
-}
-
 /// The value-size dropdown of the Display settings page (public for the tests, like `body`).
 pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
     let Some(row) = menu_items(app).into_iter().find(|b| b.action == Action::ValueFontDropdown) else {
@@ -1139,19 +1129,46 @@ fn fit_font<'a>(fonts: &[&'a Font], s: &str, w: i32) -> &'a Font {
     fonts.iter().copied().find(|f| f.width(s) <= w).unwrap_or_else(|| fonts[fonts.len() - 1])
 }
 
-/// The trend rect of a read panel: below the value and the bargraph (the same math as draw_read_panel).
-fn trend_rect_of(r: Rect) -> Rect {
+/// The right side of a read panel in three bands: the value takes the top half of the area and
+/// the bargraph and the trend share the bottom half (the stock's proportions).
+fn read_bands(r: Rect) -> (Rect, Rect, Rect) {
     let left_w = 230;
     let rx = r.x + left_w + 10;
     let rw = r.w - left_w - 20;
-    let value_h = if r.h < 340 { 120 } else { 170 };
-    let bar_h = if r.h < 340 { 28 } else { 38 };
+    let value_h = r.h / 2;
     let gap_y = 8;
     let bar_label_h = 18;
+    let bar_h = if r.h < 340 { 26 } else { 28 };
+    let value_r = Rect::new(rx, r.y, rw, value_h);
     let bar_r = Rect::new(rx, r.y + value_h + gap_y, rw, bar_h + bar_label_h);
     let trend_y = bar_r.y + bar_r.h + gap_y;
     let trend_h = (r.y + r.h - 10 - trend_y).max(40);
-    Rect::new(rx, trend_y, rw, trend_h)
+    (value_r, bar_r, Rect::new(rx, trend_y, rw, trend_h))
+}
+
+/// The trend rect of a read panel (the same math as draw_read_panel, see `read_bands`).
+fn trend_rect_of(r: Rect) -> Rect {
+    read_bands(r).2
+}
+
+/// The big value in the stock's digit font (`seg`): one constant digit size filling `fill`% of the
+/// band's height, shrunk uniformly when the reading is wide — the font keeps its own proportions.
+/// Returns the baseline.
+fn value_fill(cv: &mut Canvas, f: &Fonts, r: Rect, s: &str, c: Rgb, fill: i32) -> i32 {
+    let base = &f.seg;
+    let cap = (base.size * 72 / 100).max(1);
+    let tw = base.width(s).max(1);
+    let ty = (r.h * fill / 100).max(1);
+    let (mut sn, mut sd) = (ty, cap);
+    if tw * sn / sd > r.w {
+        sn = r.w.max(1);
+        sd = tw;
+    }
+    let scap = cap * sn / sd;
+    let baseline = r.y + (r.h + scap) / 2;
+    let sw = tw * sn / sd;
+    cv.text_scaled(base, r.x + r.w - sw, baseline, s, c, sn, sd);
+    baseline
 }
 
 fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme, app: &App) {
@@ -1169,6 +1186,10 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
         cv.vline(left.x + left_w, left.y + 10, left.y + left.h - 10, t.panel_border);
         let cx = left.x + 14;
         let cw = left.w - 24;
+        if overload {
+            // the big display keeps the bench-meter "OL"; the column spells it out
+            cv.text_in(&f.mb, Rect::new(cx, left.y + 10, cw, 22), 0, "OVERLOAD", t.danger);
+        }
         let mid = left.y + r.h / 2;
         let fr = Rect::new(cx, mid - 40, cw, 32);
         cv.text_in(&f.lb, fr, 0, function, yellow);
@@ -1201,6 +1222,10 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let cx = left.x + 16;
     let cw = left.w - 28;
     let mid = left.y + r.h / 2;
+    if overload {
+        // the big display keeps the bench-meter "OL"; the column spells it out
+        cv.text_in(&f.lb, Rect::new(cx, left.y + 18, cw, 32), 0, "OVERLOAD", t.danger);
+    }
     // Left: mode/range
     let fr = Rect::new(cx, mid - 72, cw, 56);
     cv.text_in(&f.xl, fr, 0, function, yellow);
@@ -1226,15 +1251,16 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     cv.text_in(&f.s, Rect::new(cx, r.y + r.h - 50, cw, 18), 0, "RESOLUTION", t.dim);
     cv.text_in(&f.lb, Rect::new(cx, r.y + r.h - 32, cw, 28), 0, &digits, t.label);
 
-    // Right area: value on top, bar + trend below
-    let rx = r.x + left_w + 10;
-    let rw = r.w - left_w - 20;
-    let value_h = if r.h < 340 { 120 } else { 170 };
-    let bar_h = if r.h < 340 { 28 } else { 38 };
-    let gap_y = 8;
+    // Right area: the value takes the top half, the bargraph and the trend share the bottom half
+    let (value_r, bar_r, trend_r) = read_bands(r);
+    let rx = value_r.x;
+    let rw = value_r.w;
 
-    let read = Rect::new(rx, r.y + 4, rw - 170, value_h - 8);
-    let baseline = cv.text_in_fit(value_font_of(f, app.value_font), read, 2, num, value_color);
+    // the digits fill their half of the area like the stock's digit display; the unit keeps its
+    // place at the right edge of the band
+    let unit_w = if unit.is_empty() { 8 } else { f.big.width(unit) + 24 };
+    let read = Rect::new(rx, value_r.y + 4, rw - unit_w, value_r.h - 8);
+    let baseline = value_fill(cv, f, read, num, value_color, app.value_font.fill());
     if !unit.is_empty() {
         // the unit shares the value's baseline, at the right edge of the value band
         let uw = f.big.width(unit);
@@ -1251,15 +1277,12 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     } else {
         (None, false)
     };
-    let bar_label_h = 18i32;
-    let bar_r = Rect::new(rx, r.y + value_h + gap_y, rw, bar_h + bar_label_h);
     let range_clean = range.strip_prefix("AUTO ").unwrap_or(range);
     let mut rp = range_clean.split_whitespace();
     let fs_display = rp.next().and_then(|n| n.replace(',', ".").parse::<f64>().ok());
     let bar_unit = rp.next().unwrap_or("");
     draw_bargraph(cv, f, bar_r, if ol { None } else { frac }, bipolar, fs_display, bar_unit, t);
 
-    let trend_r = trend_rect_of(r);
     let rel_ref = app.meter.reference();
     // the trend reads in the big value's display units: "99.996" sits under "099.996 mV"
     let disp = 1.0 / unit_mul(unit);

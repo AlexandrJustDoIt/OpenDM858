@@ -326,21 +326,28 @@ impl Canvas {
     /// `text` at a scale of `num`/`den` (e.g. 85/100): the glyph alpha is sampled with bilinear
     /// filtering and the advances scale with it. Used to fit a big value into its area.
     pub fn text_scaled(&mut self, f: &Font, x: i32, y: i32, s: &str, c: Rgb, num: i32, den: i32) {
-        if num <= 0 || den <= 0 || num == den {
+        self.text_scaled_xy(f, x, y, s, c, num, den, num, den);
+    }
+
+    /// `text` stretched differently across and down (`nx`/`dx` wide, `ny`/`dy` tall): the stock's
+    /// digit display, tall and condensed digits that fill the value band whatever the reading.
+    pub fn text_scaled_xy(&mut self, f: &Font, x: i32, y: i32, s: &str, c: Rgb, nx: i32, dx: i32, ny: i32, dy: i32) {
+        if nx <= 0 || dx <= 0 || ny <= 0 || dy <= 0 || (nx == dx && ny == dy) {
             self.text(f, x, y, s, c);
             return;
         }
-        let k = num as f64 / den as f64;
+        let kx = nx as f64 / dx as f64;
+        let ky = ny as f64 / dy as f64;
         let mut x = x;
         for ch in s.chars() {
             let g = f.glyph(ch);
             let a = &f.alpha[g.off..g.off + (g.w * g.h) as usize];
             let sw = g.w.max(1) as f64;
             let sh = g.h.max(1) as f64;
-            let dw = (sw * k).ceil().max(1.0) as i32;
-            let dh = (sh * k).ceil().max(1.0) as i32;
-            let gx = x + (g.x0 as f64 * k).round() as i32;
-            let gy = y + (g.y0 as f64 * k).round() as i32;
+            let dw = (sw * kx).ceil().max(1.0) as i32;
+            let dh = (sh * ky).ceil().max(1.0) as i32;
+            let gx = x + (g.x0 as f64 * kx).round() as i32;
+            let gy = y + (g.y0 as f64 * ky).round() as i32;
             for j in 0..dh {
                 let yy = gy + j;
                 if yy < self.clip.1 || yy >= self.clip.3 {
@@ -348,7 +355,7 @@ impl Canvas {
                 }
                 let row = (yy * self.w) as usize;
                 // the source row of this destination row's centre, minus half a source pixel
-                let sy = (j as f64 + 0.5) / k - 0.5;
+                let sy = (j as f64 + 0.5) / ky - 0.5;
                 let y0 = sy.floor().clamp(0.0, (sh - 1.0).max(0.0)) as usize;
                 let y1 = (y0 + 1).min(g.h.max(1) as usize - 1);
                 let fy = (sy - y0 as f64).clamp(0.0, 1.0);
@@ -357,7 +364,7 @@ impl Canvas {
                     if xx < self.clip.0 || xx >= self.clip.2 {
                         continue;
                     }
-                    let sx = (i as f64 + 0.5) / k - 0.5;
+                    let sx = (i as f64 + 0.5) / kx - 0.5;
                     let x0 = sx.floor().clamp(0.0, (sw - 1.0).max(0.0)) as usize;
                     let x1 = (x0 + 1).min(g.w.max(1) as usize - 1);
                     let fx = (sx - x0 as f64).clamp(0.0, 1.0);
@@ -376,7 +383,7 @@ impl Canvas {
                     *p = if al >= 255 { c } else { blend1(*p, c, al + (al >> 7)) };
                 }
             }
-            x += (g.adv as f64 * k).round() as i32;
+            x += (g.adv as f64 * kx).round() as i32;
         }
     }
 

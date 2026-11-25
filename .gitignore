@@ -20,3 +20,6 @@ kernel/sunxi/uboot/out/
 __pycache__/
 *.swp
 .DS_Store
+
+# RIGOL's value font, copied from the stock firmware (proprietary, not redistributable)
+render/tools/fonts/rigol.ttf
