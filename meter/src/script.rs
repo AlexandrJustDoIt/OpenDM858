@@ -110,6 +110,15 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
             app.set_input(v);
             app.measure();
         }
+        "model" => {
+            use opendm858_hal::dm858::model::{model, set_model, Model};
+            match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                Some("858") | Some("dm858") => set_model(Model::DM858),
+                Some("858e") | Some("dm858e") | Some("e") => set_model(Model::DM858E),
+                _ => {}
+            }
+            println!("model {}", model().name());
+        }
         "frames" => {
             let n: u32 = arg(1)?.parse().map_err(|_| "frames is not a number")?;
             for _ in 0..n {

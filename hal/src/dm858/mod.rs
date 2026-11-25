@@ -12,6 +12,7 @@
 
 pub mod brightness;
 pub mod frontend;
+pub mod model;
 pub mod panel;
 pub mod range;
 pub mod sensor;

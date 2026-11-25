@@ -295,7 +295,6 @@ fn menu_items(app: &App) -> Vec<Button> {
     let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
     match page {
         MenuPage::Root => {
-            rows.push(("Math".into(), app.meter.calculation().name().into(), Action::Screen(Screen::Math), false));
             rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));

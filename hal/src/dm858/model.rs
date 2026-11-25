@@ -1,0 +1,121 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The meter model, from the stock's `productconfig.ini` (`MODEL = 8458 - 858`,
+//! `MODEL = 8459 - 858E`), read like the calibration files of the same folder. The DM858E's stock
+//! limits the current to 3 A in software: its top current range is index 5 ("3 A") and the 10 A
+//! range does not exist there. The hardware is the same on both.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
+
+/// The model of the meter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    /// `MODEL = 8458`: the top current range is 10 A.
+    DM858,
+    /// `MODEL = 8459`: the top current range is 3 A (the same circuit, limited in software).
+    DM858E,
+}
+
+impl Model {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::DM858 => "DM858",
+            Self::DM858E => "DM858E",
+        }
+    }
+
+    /// The highest current range index the model offers: 6 is the 10 A range, 5 the 3 A one.
+    pub const fn top_current(self) -> u8 {
+        match self {
+            Self::DM858 => 6,
+            Self::DM858E => 5,
+        }
+    }
+
+    /// The model of a `MODEL = code - name` line of productconfig.ini.
+    fn parse_line(line: &str) -> Option<Self> {
+        let line = line.trim();
+        if !line.get(..5)?.eq_ignore_ascii_case("model") {
+            return None;
+        }
+        let rest = line.get(5..)?.trim_start().strip_prefix('=')?;
+        let code: u16 = rest.trim().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        match code {
+            8458 => Some(Self::DM858),
+            8459 => Some(Self::DM858E),
+            _ => None,
+        }
+    }
+}
+
+static OVERRIDE: AtomicU8 = AtomicU8::new(0);
+static DETECTED: OnceLock<Model> = OnceLock::new();
+
+/// The model: the one set by hand when there is no stock file (the simulator and the tests), else
+/// the one productconfig.ini names, else the DM858 (10 A) default.
+pub fn model() -> Model {
+    match OVERRIDE.load(Ordering::Relaxed) {
+        1 => Model::DM858,
+        2 => Model::DM858E,
+        _ => *DETECTED.get_or_init(detect),
+    }
+}
+
+/// Set the model by hand: the simulator and the tests read no stock file.
+pub fn set_model(m: Model) {
+    OVERRIDE.store(match m { Model::DM858 => 1, Model::DM858E => 2 }, Ordering::Relaxed);
+}
+
+/// The stock's productconfig.ini, in the folder of the calibration files.
+fn detect() -> Model {
+    let bases = [
+        "/rigol/data",
+        "/mnt/stock/rigol/data",
+        "/data",
+        "/cal",
+        "/opendm858-cal",
+    ];
+    for base in bases {
+        if let Ok(s) = std::fs::read_to_string(Path::new(base).join("productconfig.ini")) {
+            for line in s.lines() {
+                if let Some(m) = Model::parse_line(line) {
+                    return m;
+                }
+            }
+        }
+    }
+    Model::DM858
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stock_model_line_decides_the_model() {
+        assert_eq!(Model::parse_line("MODEL = 8458 - 858"), Some(Model::DM858));
+        assert_eq!(Model::parse_line("MODEL = 8459 - 858E"), Some(Model::DM858E));
+        assert_eq!(Model::parse_line("  model=8459"), Some(Model::DM858E));
+        assert_eq!(Model::parse_line("SN = 20240101001"), None);
+        assert_eq!(Model::parse_line("MODEL = 1234 - other"), None);
+    }
+
+    #[test]
+    fn the_e_model_has_no_10a_range() {
+        use super::super::frontend::WireFunction;
+        use super::super::range::range_count;
+        assert_eq!(Model::DM858.top_current(), 6);
+        assert_eq!(Model::DM858E.top_current(), 5);
+        // only the current functions are limited: the E stops at 3 A, everything else is untouched
+        set_model(Model::DM858E);
+        assert_eq!(range_count(WireFunction::Dci), 6);
+        assert_eq!(range_count(WireFunction::Aci), 6);
+        assert_eq!(range_count(WireFunction::Dcv), 5);
+        assert_eq!(range_count(WireFunction::Cap), 8);
+        set_model(Model::DM858);
+        assert_eq!(range_count(WireFunction::Dci), 7);
+    }
+}

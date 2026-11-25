@@ -40,9 +40,14 @@ pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
     }
 }
 
-/// Number of selectable range indices of a function (without autorange).
+/// Number of selectable range indices of a function (without autorange). The current functions end
+/// at the model's top range: the DM858E has no 10 A (its stock limits the current to 3 A).
 pub fn range_count(function: WireFunction) -> usize {
-    table(function).map_or(0, <[f64]>::len)
+    let Some(t) = table(function) else { return 0 };
+    match function {
+        WireFunction::Dci | WireFunction::Aci => t.len().min(super::model::model().top_current() as usize + 1),
+        _ => t.len(),
+    }
 }
 
 /// Full scale of a range index, or `0.0` for autorange and for functions whose table is unknown.

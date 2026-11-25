@@ -1019,7 +1019,11 @@ impl App {
             }
             Action::About => {
                 let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
-                self.toast = format!("opendm858 {}: debug UI, {mode}", env!("CARGO_PKG_VERSION"));
+                self.toast = format!(
+                    "opendm858 {} ({}): debug UI, {mode}",
+                    env!("CARGO_PKG_VERSION"),
+                    opendm858_hal::dm858::model::model().name()
+                );
             }
             Action::ReadAd => match self.front.read_ad_raw() {
                 Ok(ad) => {
