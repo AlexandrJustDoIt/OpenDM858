@@ -175,10 +175,12 @@ fn bottom_bar(app: &App) -> Vec<Button> {
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
     let auto_r = auto_btn_rect(app, &oos_render::Fonts::load().s);
-    let w = 180;
+    // The dropdown items read like the top bar's buttons: the same width as the button that
+    // opens the list, 1.5x its height, with a correspondingly larger bold label.
+    let w = auto_r.w;
     let x = auto_r.x;
     let mut y = TOP.h + 2;
-    let h = 30;
+    let h = 54;
     let mut out = Vec::new();
     let mut push = |label: String, action: Action, active: bool, y: &mut i32, out: &mut Vec<Button>| {
         out.push(Button { rect: Rect::new(x, *y, w, h), label, value: String::new(), action, active });
@@ -201,7 +203,7 @@ pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
     let mut out = Vec::new();
     for (i, rate) in [Rate::Slow, Rate::Medium, Rate::Fast].into_iter().enumerate() {
         out.push(Button {
-            rect: Rect::new(rr.x, TOP.h + 2 + i as i32 * 32, rr.w, 30),
+            rect: Rect::new(rr.x, TOP.h + 2 + i as i32 * 56, rr.w, 54),
             label: rate.word().into(),
             value: String::new(),
             action: Action::RateSet(rate),
@@ -220,7 +222,7 @@ pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .iter()
         .enumerate()
         .map(|(i, &ty)| Button {
-            rect: Rect::new(ar.x, TOP.h + 2 + i as i32 * 32, ar.w, 30),
+            rect: Rect::new(ar.x, TOP.h + 2 + i as i32 * 56, ar.w, 54),
             label: ty.name().into(),
             value: String::new(),
             action: Action::SensorTypeSet(ty),
@@ -249,7 +251,7 @@ pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
         .iter()
         .enumerate()
         .map(|(i, &vf)| Button {
-            rect: Rect::new(row.rect.x, row.rect.y + row.rect.h + 2 + i as i32 * 32, row.rect.w, 30),
+            rect: Rect::new(row.rect.x, row.rect.y + row.rect.h + 2 + i as i32 * 56, row.rect.w, 54),
             label: vf.name().into(),
             value: String::new(),
             action: Action::ValueFontSet(vf),
@@ -690,22 +692,20 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         }
     };
     let ar = auto_btn_rect(app, &f.mb);
-    let a_active = app.range_dropdown || s.range == Range::Auto;
-    let a_border = if a_active { t.btn_active_border } else { t.btn_border };
-    let a_fill = if a_active { t.btn_active } else { t.btn };
-    draw_btn(cv, ar, a_fill, a_border);
+    // styled like the pressed bottom buttons: accent-blue fill, white label and chevron
+    draw_btn(cv, ar, t.btn_on, t.btn_on_border);
     let text_r = Rect::new(ar.x + 10, ar.y, ar.w - 26, ar.h);
     if let Some((a, bline)) = range_label.split_once('\n') {
         let h = text_r.h / 2;
-        cv.text_in(&f.mb, Rect::new(text_r.x, text_r.y + 1, text_r.w, h), 0, a, t.text);
-        cv.text_in(&f.mb, Rect::new(text_r.x, text_r.y + h - 1, text_r.w, h), 0, bline, t.text);
+        cv.text_in(&f.mb, Rect::new(text_r.x, text_r.y + 1, text_r.w, h), 0, a, t.btn_on_fg);
+        cv.text_in(&f.mb, Rect::new(text_r.x, text_r.y + h - 1, text_r.w, h), 0, bline, t.btn_on_fg);
     } else {
-        cv.text_in(&f.mb, text_r, 0, &range_label, t.text);
+        cv.text_in(&f.mb, text_r, 0, &range_label, t.btn_on_fg);
     }
     // dropdown chevron
     let cx = (ar.x + ar.w) - 14;
     let cy = ar.y + 19;
-    cv.triangle([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], if a_active { t.accent } else { t.dim });
+    cv.triangle([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], t.btn_on_fg);
 
     // HY3131 polling rate button (Slow/Medium/Fast), styled like AUTO, with its dropdown
     let rr = rate_btn_rect(app, &f.mb);
@@ -745,10 +745,6 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         cv.fill(Rect::new(mr.x + 10, mr.y + 11 + k * 6, mr.w - 20, 2), mcol);
     }
 }
-
-/// opendm40's button palette: flat dark-steel buttons (0x2966 there), blue when selected (its SEL).
-const DM40_BTN: Rgb = rgb(40, 44, 48);
-const DM40_SEL: Rgb = rgb(0, 128, 200);
 
 /// The mode glyphs opendm40 has as font glyphs (0x04 DC, 0x05 AC, 0x07 continuity, 0x08 diode), drawn as vectors.
 /// A line of `w` px thickness (the glyphs are drawn bold).
@@ -871,13 +867,14 @@ fn draw_bottom(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.fill(BOTTOM, t.bar);
     cv.hline(BOTTOM.x, (BOTTOM.x + BOTTOM.w) - 1, BOTTOM.y, t.panel_border);
     for b in &bottom_bar(app) {
-        // opendm40's mode buttons: a flat rounded box, no frame
-        let fill = if b.active { DM40_SEL } else { DM40_BTN };
-        cv.round(b.rect, 6, fill, 255);
+        // framed like the top bar's buttons
+        let (fill, border) = if b.active { (t.btn_on, t.btn_on_border) } else { (t.btn, t.btn_border) };
+        let col = if b.active { t.btn_on_fg } else { t.text };
+        draw_btn(cv, b.rect, fill, border);
         if let Action::Function(func) = b.action {
-            draw_fn_face(cv, f, b.rect, func, t.text);
+            draw_fn_face(cv, f, b.rect, func, col);
         } else {
-            cv.text_in(&f.mb, b.rect, 1, &b.label, t.text);
+            cv.text_in(&f.mb, b.rect, 1, &b.label, col);
         }
     }
 }
@@ -945,7 +942,7 @@ fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar
     let total_w = seg_w * segs + gap * (segs - 1);
     let x0 = inner.x + (inner.w - total_w) / 2;
     let ol = frac.is_none();
-    let fill_color = if ol { t.danger } else { rgb(0xf2, 0xf0, 0x20) };
+    let fill_color = if ol { t.danger } else { t.plot };
     let off = mix(t.panel_border, t.panel, 120);
 
     let (lit_a, lit_b) = if ol {
@@ -1036,7 +1033,7 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
     if gr.w <= 4 || gr.h <= 4 { return; }
     // the interval chip between the max and mid labels (opendm40's rate chip), always present
     let chip = trend_chip_rect_in(r);
-    cv.round(chip, 4, DM40_BTN, 255);
+    cv.round(chip, 4, t.btn, 255);
     cv.text_in(&f.s, chip, 1, interval, t.text);
     // grid
     let grid = mix(t.panel_border, bg, 120);
@@ -1082,7 +1079,7 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
 
     // right side: observed min/max and REL
     let rx = gr.x + gr.w + 6;
-    let val_col = rgb(0xf2, 0xf0, 0x20);
+    let val_col = t.reading;
     cv.text(&f.s, rx, gr.y + 10, "MAX", t.dim);
     cv.text(&f.s, rx, gr.y + 22, &fmt_trend_val(vmax as f64), val_col);
     cv.text(&f.s, rx, gr.y + gr.h / 2 + 2, "MIN", t.dim);
@@ -1095,7 +1092,7 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
     cv.text(&f.s, rx, rel_y - 12, "REL", t.dim);
     cv.text(&f.s, rx, rel_y, &rel_txt, if rel_ref.is_some() { t.accent } else { t.dim });
 
-    let color = rgb(0xf2, 0xf0, 0x20);
+    let color = t.plot;
     let mut prev: Option<(i32, i32)> = None;
     for (i, &v) in slice.iter().enumerate() {
         let x = gr.x + i as i32;
@@ -1157,9 +1154,9 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     cv.round_outline(r, t.radius.max(8), t.panel_border);
     let (num, unit) = parts;
     let overload = num == "OL";
-    let value_color = if overload { t.danger } else { rgb(0xf2, 0xf0, 0x20) };
+    let value_color = if overload { t.danger } else { t.value };
 
-    let yellow = rgb(0xf2, 0xf0, 0x20);
+    let yellow = t.reading;
     if small {
         let left_w = 190;
         let left = Rect::new(r.x, r.y, left_w, r.h);
@@ -1311,7 +1308,7 @@ fn draw_dropdown_panel(items: &[Button], cv: &mut Canvas, f: &Fonts, t: &Theme) 
     for b in items {
         let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
         draw_btn(cv, b.rect, fill, border);
-        cv.text_in(&f.sb, b.rect, 1, &b.label, t.text);
+        cv.text_in(&f.lb, b.rect, 1, &b.label, t.text);
     }
 }
 
