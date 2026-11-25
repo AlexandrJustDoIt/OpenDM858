@@ -59,7 +59,7 @@ There is no group 2.
 For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x4000_0000` and `KEY_STATUS` masks
 `0xff00`. The low byte is the key id below; the high byte/`event` is a key status.
 
-**Confirmed on hardware (DM858, stock capture and OpenDM FEL):** short press emits two frames with same `group/code`, `event=0x0a` then `event=0x0b` (press, release). Hold/repeat not yet confirmed. OpenDM dispatches on `0x0a` only.
+**Confirmed on hardware (DM858, stock capture and OpenDM858 FEL):** short press emits two frames with same `group/code`, `event=0x0a` then `event=0x0b` (press, release). Hold/repeat not yet confirmed. OpenDM858 dispatches on `0x0a` only.
 
 ### Send groups (`UartSendCodeGroupEnum`)
 
@@ -97,9 +97,9 @@ Invalid/no key: `0xfe`. Scan code length: 6.
 
 Stock enum names: `DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ=8, RUN/HOLD=9, SINGLE=10, SHIFT=11, 4WR=12, DIODE=13, PERIOD=14, SENSOR=15`.
 
-**OpenDM DM858 hardware map (current panel mode, 1-based IDs):** `0=none, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV, 7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD, 16=SENSOR (17 also lights SENSOR)`. `PRESET` LED not observed.
+**OpenDM858 DM858 hardware map (current panel mode, 1-based IDs):** `0=none, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV, 7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD, 16=SENSOR (17 also lights SENSOR)`. `PRESET` LED not observed.
 
-**OpenDM behavior:** press dispatch on `event=0x0a` only; release `0x0b` ignored. SHIFT is a toggle (1st press on, 2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`, `Shift+2ND=Preset` (action unsupported, no LED). RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED latched while single-armed/held until RUN/HOLD resume or function change.
+**OpenDM858 behavior:** press dispatch on `event=0x0a` only; release `0x0b` ignored. SHIFT is a toggle (1st press on, 2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`, `Shift+2ND=Preset` (action unsupported, no LED). RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED latched while single-armed/held until RUN/HOLD resume or function change.
 
 ### System commands (`SystemManageEnum`)
 

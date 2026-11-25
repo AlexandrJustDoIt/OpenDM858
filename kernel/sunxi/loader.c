@@ -1,5 +1,5 @@
 /* Minimal init: load the disp2 fbdev modules, keep the boot log on the panel
- * (console=tty0) and then hand the panel to opendm.
+ * (console=tty0) and then hand the panel to opendm858.
  *
  * Diagnostic: the picture (boot log or colour bars) appears and then vanishes
  * about a second after the panel is enabled, while every SoC display register
@@ -31,10 +31,10 @@
 #define __NR_finit_module 379
 #endif
 
-/* How long the boot log stays on the panel before opendm takes over.  The
+/* How long the boot log stays on the panel before opendm858 takes over.  The
  * kernel's last asynchronous probes (deinterlace, cedrus) finish around 13 s;
  * this leaves the log up for the whole bring-up. */
-#define OPENDM_DELAY_MS 13000
+#define OPENDM858_DELAY_MS 13000
 
 static int uartfd = -1;
 
@@ -98,13 +98,13 @@ int main(void)
 	int i;
 
 	/* The kernel does not mount devtmpfs for us, so create the nodes we need:
-	 * UART0 for the log, fb0 for the display and /dev/null for opendm's stdin. */
+	 * UART0 for the log, fb0 for the display and /dev/null for opendm858's stdin. */
 	mkdir("/dev", 0755);
 	mknod("/dev/ttyS0", S_IFCHR | 0666, makedev(4, 64));
 	mknod("/dev/fb0", S_IFCHR | 0666, makedev(29, 0));
 	mknod("/dev/null", S_IFCHR | 0666, makedev(1, 3));
 	uartfd = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
-	ulog("opendm init: loading display modules");
+	ulog("opendm858 init: loading display modules");
 	load("/cfbfillrect.ko");
 	load("/cfbcopyarea.ko");
 	load("/cfbimgblt.ko");
@@ -112,16 +112,16 @@ int main(void)
 
 	/* disp2 brings the panel up from a workqueue, so the framebuffer is only
 	 * usable a moment after the module returns. */
-	ulog("opendm init: waiting for the display");
+	ulog("opendm858 init: waiting for the display");
 	for (i = 0; i < 50; i++) {
 		if (access("/dev/fb0", F_OK) == 0)
 			break;
 		usleep(100000);
 	}
 
-	/* opendm's live loop reads commands from stdin; as PID 1 that is the
+	/* opendm858's live loop reads commands from stdin; as PID 1 that is the
 	 * console and a read would block the redraw, so use /dev/null (EOF).
-	 * Point stderr at the UART so opendm's diagnostics (the present verify)
+	 * Point stderr at the UART so opendm858's diagnostics (the present verify)
 	 * reach uart-capture instead of the panel console. */
 	i = open("/dev/null", O_RDONLY);
 	if (i >= 0) {
@@ -132,35 +132,35 @@ int main(void)
 	if (uartfd >= 0)
 		dup2(uartfd, 2);
 
-	/* The meter (opendm) is the DM858's real UI: run it on /dev/fb0 instead
+	/* The meter (opendm858) is the DM858's real UI: run it on /dev/fb0 instead
 	 * of rebooting into the stock Android.  As PID 1 with no arguments it
 	 * defaults to its live screen. */
-	ulog("opendm init: waiting for the boot log to settle");
-	usleep(OPENDM_DELAY_MS * 1000);
+	ulog("opendm858 init: waiting for the boot log to settle");
+	usleep(OPENDM858_DELAY_MS * 1000);
 
-	/* fbcon and opendm share /dev/fb0.  console=tty0 keeps the boot log on
+	/* fbcon and opendm858 share /dev/fb0.  console=tty0 keeps the boot log on
 	 * the panel until here, but afterwards every printk makes fbcon repaint
 	 * the console over the meter and the UI flickers away.  Put the VT in
-	 * graphics mode (KD_GRAPHICS) so fbcon stops drawing and opendm owns the
+	 * graphics mode (KD_GRAPHICS) so fbcon stops drawing and opendm858 owns the
 	 * framebuffer. */
 	mknod("/dev/tty0", S_IFCHR | 0666, makedev(4, 0));
 	{
 		int tty = open("/dev/tty0", O_RDWR | O_NOCTTY);
 		if (tty < 0)
-			ulog("opendm init: open /dev/tty0 failed");
+			ulog("opendm858 init: open /dev/tty0 failed");
 		else if (ioctl(tty, KDSETMODE, KD_GRAPHICS) < 0)
-			ulog("opendm init: KDSETMODE KD_GRAPHICS failed");
+			ulog("opendm858 init: KDSETMODE KD_GRAPHICS failed");
 		else
-			ulog("opendm init: console in graphics mode");
+			ulog("opendm858 init: console in graphics mode");
 	}
 
-	ulog("opendm init: starting the meter UI on /dev/fb0");
+	ulog("opendm858 init: starting the meter UI on /dev/fb0");
 	{
-		char *const argv[] = { (char *)"opendm", NULL };
+		char *const argv[] = { (char *)"opendm858", NULL };
 		char *const envp[] = { (char *)"PATH=/", NULL };
-		execve("/opendm", argv, envp);
+		execve("/opendm858", argv, envp);
 	}
-	ulog("opendm init: exec /opendm failed");
+	ulog("opendm858 init: exec /opendm858 failed");
 	for (;;) pause();
 	return 0;
 }

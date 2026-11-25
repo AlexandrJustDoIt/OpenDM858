@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: OpenDM <opendm@local>
+From: OpenDM858 <opendm858@local>
 Date: Sat, 21 Nov 2026 00:00:00 +0000
 Subject: [PATCH] power: reset: add sunxi FEL/efex reboot handler for R40
 
@@ -10,7 +10,7 @@ RTC_DATA + 0x108 (0x01c20508 on R40) and resets the CPU.
 Add a small restart handler that recognizes "efex" and "fel" restart
 commands and sets the FEL flag before the normal watchdog reset.
 
-Signed-off-by: OpenDM <opendm@local>
+Signed-off-by: OpenDM858 <opendm858@local>
 ---
  drivers/power/reset/Kconfig            | 10 ++++
  drivers/power/reset/Makefile           |  1 +

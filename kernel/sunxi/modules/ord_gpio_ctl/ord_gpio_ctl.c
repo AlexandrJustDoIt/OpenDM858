@@ -194,6 +194,6 @@ static struct platform_driver ord_gpio_ctl_driver = {
 };
 module_platform_driver(ord_gpio_ctl_driver);
 
-MODULE_AUTHOR("OpenDM");
+MODULE_AUTHOR("OpenDM858");
 MODULE_DESCRIPTION("Rigol DM858 ord_gpio_ctl beeper (stock-compatible ioctl subset)");
 MODULE_LICENSE("GPL");

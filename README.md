@@ -1,9 +1,9 @@
-# OpenDM
+# OpenDM858
 
 A free, open Linux and Rust replacement for the software of the **Rigol DM858** 6.5-digit bench multimeter.
 
 The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 front end. It ships with Android 7.1.1 and a closed
-stock app (`BlueDamsel`). OpenDM replaces that with a mainline Linux kernel and a small Rust application that runs the
+stock app (`BlueDamsel`). OpenDM858 replaces that with a mainline Linux kernel and a small Rust application that runs the
 meter directly, without Android.
 
 > **Status: hardware bring-up.** The kernel, U-Boot and the meter app build and run on the unit over FEL (USB), but the
@@ -17,13 +17,13 @@ meter directly, without Android.
 | `hal/` | `oos-hal`, the DM858 hardware layer: the front-panel UART protocol (`FA .. AF`, CRC-7/MMC) and the HY3131 front-end interface (unimplemented, simulated) |
 | `dmm/` | `oos-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI (Rigol, Agilent 34401A, Fluke 45) |
 | `dmmd/` | `oos-dmmd`, the daemon: the measurement loop and a SCPI TCP server (PC prototype) |
-| `meter/` | `opendm`, the 1024×600 meter screen: software renderer, the stock UI's functions in a clean layout, with a headless test mode (`--shot`, `--repl`, `--script`, `--live`) |
+| `meter/` | `opendm858`, the 1024×600 meter screen: software renderer, the stock UI's functions in a clean layout, with a headless test mode (`--shot`, `--repl`, `--script`, `--live`) |
 | `render/` | `oos-render`, the shared software renderer: canvas, Roboto atlas, PNG encoder |
 | `kernel/sunxi/` | the mainline Linux 6.12 port for the R40 (board DTS, the JD9365 panel driver and the R40 DSI/TCON compatibles as patches), plus U-Boot 2026.10 and the FEL boot scripts |
 | `docs/` | the reverse-engineering notes and the build instructions |
 
-The stock Android app is replaced by `opendm` (the meter screen) driven by `dmm`/`dmmd` on the `hal` front end. The
-shared library crates keep their `oos-` prefix; the application is **OpenDM** (`opendm`).
+The stock Android app is replaced by `opendm858` (the meter screen) driven by `dmm`/`dmmd` on the `hal` front end. The
+shared library crates keep their `oos-` prefix; the application is **OpenDM858** (`opendm858`).
 
 ## Building
 
@@ -38,7 +38,7 @@ cargo test                                           # the Rust crates
 kernel/sunxi/build.sh                                # Linux 6.12.119 for the R40
 kernel/sunxi/uboot/build.sh                          # U-Boot 2026.10
 (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
-kernel/sunxi/initramfs.sh                            # opendm as /init
+kernel/sunxi/initramfs.sh                            # opendm858 as /init
 kernel/sunxi/fel-boot.sh                             # boot over FEL, nothing written to the eMMC
 ```
 

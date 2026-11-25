@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""ui-server.py - live viewer for the opendm meter screen in a browser.
+"""ui-server.py - live viewer for the opendm858 meter screen in a browser.
 
-Serves the UI as PNG and drives one live `opendm --repl` process through the test-script language of
+Serves the UI as PNG and drives one live `opendm858 --repl` process through the test-script language of
 src/script.rs. The state stays in that process, so a tap stays tapped (a replay-from-file model
 re-applies every stateful command on top of the restored state and toggles flip back). Every command
 is still recorded in session.txt as a script for later.
@@ -13,7 +13,7 @@ is still recorded in session.txt as a script for later.
 
     GET  /             the viewer page
     GET  /screen.png   the current screen
-    GET  /session.txt  the commands sent so far (a script for opendm --script)
+    GET  /session.txt  the commands sent so far (a script for opendm858 --script)
     POST /cmd          script lines (one per line) sent to the meter
     POST /reset        restart the meter process (a fresh state)
 """
@@ -28,7 +28,7 @@ from pathlib import Path
 PORT = 8123
 HERE = Path(__file__).resolve().parent
 METER = HERE.parent
-BIN = METER / "target" / "debug" / "opendm"
+BIN = METER / "target" / "debug" / "opendm858"
 OUT = METER / "target" / "ui-server"
 SESSION = OUT / "session.txt"
 SCREEN = OUT / "screen.png"
@@ -36,7 +36,7 @@ LOCK = threading.Lock()
 
 
 class Repl:
-    """A live `opendm --repl`: commands go in on stdin, status lines come out until a marker."""
+    """A live `opendm858 --repl`: commands go in on stdin, status lines come out until a marker."""
 
     def __init__(self, binary: Path, cwd: Path):
         self.binary = binary
@@ -108,7 +108,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>OpenDM UI</title>
+<title>OpenDM858 UI</title>
 <style>
   body { background:#15171a; color:#e8e8e8; font:13px/1.4 system-ui,sans-serif; margin:16px; }
   h1 { font-size:15px; font-weight:600; margin:0 0 10px; }
@@ -126,7 +126,7 @@ PAGE = """<!DOCTYPE html>
 </style>
 </head>
 <body>
-<h1>OpenDM UI — живой просмотр (1024×600)</h1>
+<h1>OpenDM858 UI — живой просмотр (1024×600)</h1>
 <div class="bar">
   <button class="acc" onclick="cmd('back')">Back</button>
   <button onclick="cmd('key measure')">Measure</button>
@@ -239,8 +239,8 @@ def main():
         sys.exit(f"build it first: (cd {METER} && cargo build)")
     OUT.mkdir(parents=True, exist_ok=True)
     Handler.repl = Repl(BIN, METER)
-    print(f"OpenDM UI viewer: http://localhost:{PORT}  (live {BIN})")
-    print(f"session: {SESSION} (the commands sent, a script for opendm --script)")
+    print(f"OpenDM858 UI viewer: http://localhost:{PORT}  (live {BIN})")
+    print(f"session: {SESSION} (the commands sent, a script for opendm858 --script)")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 
 

@@ -1,6 +1,6 @@
-# opendm: the DM858 meter screen
+# opendm858: the DM858 meter screen
 
-The meter's own screen, 1024 x 600, drawn with `oos-render` (the OpenDM renderer, Roboto atlas and PNG encoder) and driven by
+The meter's own screen, 1024 x 600, drawn with `oos-render` (the OpenDM858 renderer, Roboto atlas and PNG encoder) and driven by
 `oos-dmm` on the simulated front end. It is at the debug stage: the screens and controls of the stock meter that can be
 checked now are here; the rest is listed below.
 
@@ -53,4 +53,4 @@ function, or a range step on a function without a range table.
 - Graph, Save/Storage, NET, LXI, Settings, Test, the two custom menus: they are shown and answer with
   "not in the debug UI yet". The beeper has no driver, so it only changes the status line.
 - Touch gestures beyond taps, and the real front end.
-- The stock colours: the screen uses the OpenDM palette (`src/screen.rs`), not the stock yellow read-out.
+- The stock colours: the screen uses the OpenDM858 palette (`src/screen.rs`), not the stock yellow read-out.

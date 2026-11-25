@@ -1,8 +1,8 @@
 #!/bin/sh
-# Copyright (C) 2026 OpenDM
+# Copyright (C) 2026 OpenDM858
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# setup-host.sh - install everything needed to build and FEL-boot OpenDM.
+# setup-host.sh - install everything needed to build and FEL-boot OpenDM858.
 #
 #   sudo kernel/sunxi/setup-host.sh
 #
@@ -37,7 +37,7 @@ apt-get install -y -qq --no-install-recommends docker.io 2>/dev/null || true
 
 # Serial console (CH340 on /dev/ttyUSB0), FEL USB and Docker without sudo.
 usermod -aG dialout,docker "$user" 2>/dev/null || true
-cat > /etc/udev/rules.d/99-opendm-fel.rules <<'EOF'
+cat > /etc/udev/rules.d/99-opendm858-fel.rules <<'EOF'
 SUBSYSTEM=="usb", ATTR{idVendor}=="1f3a", ATTR{idProduct}=="efe8", MODE="0666"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", MODE="0666"
 EOF

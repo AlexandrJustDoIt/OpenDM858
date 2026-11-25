@@ -1,4 +1,4 @@
-From: OpenDM <opendm@example.invalid>
+From: OpenDM858 <opendm858@example.invalid>
 Subject: [PATCH] DM858: dump the DE2 UI channels and the TCON/DSI scan-out state
 
 The display bring-up currently has two independent stacks: mainline

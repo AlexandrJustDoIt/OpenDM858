@@ -34,7 +34,7 @@ written to the device.
 kernel/sunxi/uboot/build.sh                 # u-boot-sunxi-with-spl.bin
 kernel/sunxi/build.sh                       # Image + DTB
 (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
-kernel/sunxi/initramfs.sh                   # opendm as /init
+kernel/sunxi/initramfs.sh                   # opendm858 as /init
 
 # 2. enter FEL mode: connect USB, then over the network
 adb shell reboot efex                       # the USB shows 1f3a:efe8
@@ -45,5 +45,5 @@ kernel/sunxi/fel-boot.sh
 
 The boot sequence: SPL inits DRAM (DDR3, 480 MHz) and returns to FEL; the script writes the kernel at `0x42000000`, the
 DTB at `0x43000000`, the initramfs at `0x44000000`, then runs U-Boot (`0x4a000000`), whose fixed `bootcmd` runs
-`bootz` with `rdinit=/init`. `opendm` runs as init and draws the meter on `/dev/fb0`; the boot console also goes to
+`bootz` with `rdinit=/init`. `opendm858` runs as init and draws the meter on `/dev/fb0`; the boot console also goes to
 the panel (`console=tty0`) once the DRM driver is up, and to UART0 throughout.

@@ -6,13 +6,13 @@
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz
 #
 # Contents: busybox (shell, grep, coreutils, devmem, ...), a tiny kdgraphics
-# helper, the disp2 fbdev modules, and opendm.  /init is busybox init:
+# helper, the disp2 fbdev modules, and opendm858.  /init is busybox init:
 # rcS mounts /proc,/sys,/dev, loads the display modules, shows the boot log on
 # the panel for a while, switches fbcon to graphics mode, and starts the meter
 # UI; a shell is respawned on ttyS0 for debugging.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm"
+meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm858"
 moddir="$here/out/base/modules"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
@@ -149,7 +149,7 @@ export PS1='dm858# '
 """
 add_file_data("etc/profile", profile, 0o644)
 
-# rcS: mount, load display, show boot log, hand off to opendm, keep shell alive
+# rcS: mount, load display, show boot log, hand off to opendm858, keep shell alive
 rcs = r"""#!/bin/sh
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
@@ -170,15 +170,15 @@ echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 [ -c /dev/ttyS0 ]   || mknod -m 666 /dev/ttyS0   c 4 64
 [ -c /dev/tty0 ]    || mknod -m 666 /dev/tty0    c 4 0
 
-echo "opendm init: loading display modules"
+echo "opendm858 init: loading display modules"
 insmod /cfbfillrect.ko 2>/dev/null || true
 insmod /cfbcopyarea.ko 2>/dev/null || true
 insmod /cfbimgblt.ko   2>/dev/null || true
-insmod /disp.ko        2>/dev/null || echo "opendm init: insmod disp.ko failed"
+insmod /disp.ko        2>/dev/null || echo "opendm858 init: insmod disp.ko failed"
 
 # Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
 if [ -f /ord_gpio_ctl.ko ]; then
-    insmod /ord_gpio_ctl.ko 2>/dev/null && echo "opendm init: ord_gpio_ctl loaded" || echo "opendm init: insmod ord_gpio_ctl failed"
+    insmod /ord_gpio_ctl.ko 2>/dev/null && echo "opendm858 init: ord_gpio_ctl loaded" || echo "opendm858 init: insmod ord_gpio_ctl failed"
 fi
 
 # Stock-like analog_power (PE5/GPIO133) = output HIGH: base condition for
@@ -186,41 +186,41 @@ fi
 if [ -x /bin/devmem ]; then
     devmem 0x01C20890 32 0x77177777 2>/dev/null || true
     devmem 0x01C208A0 32 0x00000020 2>/dev/null || true
-    echo "opendm init: PE5 analog_power set HIGH"
+    echo "opendm858 init: PE5 analog_power set HIGH"
 fi
 
 # HY3131 probe (passive SPI reads only) - log to serial for data capture.
-echo "opendm init: hy3131 probe"
+echo "opendm858 init: hy3131 probe"
 HY_SPIDEV=""
 for _d in /dev/spidev0.0 /dev/spidev3.0; do
     [ -e "$_d" ] && HY_SPIDEV="$_d" && break
 done
 if [ -n "$HY_SPIDEV" ]; then
-    echo "opendm init: $HY_SPIDEV present"
+    echo "opendm858 init: $HY_SPIDEV present"
     if [ "${OPEN_DM_HY_PROBE_DEBUG:-0}" = "1" ]; then
-        echo "opendm init: reading HY3131"
-        /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe failed"
-        /opendm --hy3131-probe --spidev "$HY_SPIDEV" --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131 probe (len32) failed"
+        echo "opendm858 init: reading HY3131"
+        /opendm858 --hy3131-probe --spidev "$HY_SPIDEV" --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131 probe failed"
+        /opendm858 --hy3131-probe --spidev "$HY_SPIDEV" --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131 probe (len32) failed"
         if [ -x /sbin/hy3131_tool ]; then
-            echo "opendm init: hy3131_tool scan"
-            /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_tool scan failed"
+            echo "opendm858 init: hy3131_tool scan"
+            /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131_tool scan failed"
         fi
         if [ -x /sbin/hy3131_rd ]; then
-            echo "opendm init: hy3131_rd readdata 0x00 len16"
-            /sbin/hy3131_rd "$HY_SPIDEV" readdata 0x00 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd readdata failed"
-            echo "opendm init: hy3131_rd acq len16"
-            /sbin/hy3131_rd "$HY_SPIDEV" acq 16 8 >/dev/ttyS0 2>&1 || echo "opendm init: hy3131_rd acq failed"
+            echo "opendm858 init: hy3131_rd readdata 0x00 len16"
+            /sbin/hy3131_rd "$HY_SPIDEV" readdata 0x00 16 8 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131_rd readdata failed"
+            echo "opendm858 init: hy3131_rd acq len16"
+            /sbin/hy3131_rd "$HY_SPIDEV" acq 16 8 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131_rd acq failed"
         fi
     fi
 else
-    echo "opendm init: no spidev node for HY3131"
-    ls -l /dev/spidev* >/dev/ttyS0 2>&1 || echo "opendm init: no /dev/spidev* nodes"
+    echo "opendm858 init: no spidev node for HY3131"
+    ls -l /dev/spidev* >/dev/ttyS0 2>&1 || echo "opendm858 init: no /dev/spidev* nodes"
     # show SPI-related kernel messages for diagnostics
     dmesg | grep -i "spi\|spidev\|hy3131\|1c1f000\|1c69000" >/dev/ttyS0 2>&1 || true
 fi
 
 if [ ! -e /dev/fb0 ]; then
-    echo "opendm init: waiting for the display"
+    echo "opendm858 init: waiting for the display"
     i=0
     while [ $i -lt 50 ]; do
         [ -e /dev/fb0 ] && break
@@ -232,9 +232,9 @@ fi
 
 # Stop fbcon from repainting the console over the meter UI, then start UI ASAP.
 if /sbin/kdgraphics; then
-    echo "opendm init: console in graphics mode"
+    echo "opendm858 init: console in graphics mode"
 else
-    echo "opendm init: kdgraphics failed"
+    echo "opendm858 init: kdgraphics failed"
 fi
 
 # Prepare basic userspace files early
@@ -265,7 +265,7 @@ UDHCPC
 fi
 
 # Start meter UI ASAP (after display is ready) so boot feels fast.
-echo "opendm init: starting the meter UI on /dev/fb0"
+echo "opendm858 init: starting the meter UI on /dev/fb0"
 # Run the meter with real hardware front end when available.
 # HY3131 and 595 actuation enabled by default (validated on hardware). 10A/r6 and Ω 2WR r6 remain blocked in software.
 # Override/extend via OPEN_DM_EXTRA_ARGS if needed.
@@ -274,21 +274,21 @@ for _d in /dev/spidev0.0 /dev/spidev3.0; do
     [ -e "$_d" ] && HY_DEV="$_d" && break
 done
 OPEN_DM_EXTRA_ARGS="${OPEN_DM_EXTRA_ARGS:-}"
-# Remote command channel: `echo "key dci" > /tmp/opendm-cmd` drives the live UI without a restart
-# (debugging stays in live). The meter's output goes to the console and to /tmp/opendm.log.
-mkfifo /tmp/opendm-cmd 2>/dev/null || true
+# Remote command channel: `echo "key dci" > /tmp/opendm858-cmd` drives the live UI without a restart
+# (debugging stays in live). The meter's output goes to the console and to /tmp/opendm858.log.
+mkfifo /tmp/opendm858-cmd 2>/dev/null || true
 if [ -n "$HY_DEV" ]; then
-    echo "opendm init: hardware $HY_DEV (actuate-hy3131, actuate-595)"
-    /opendm --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm.log >/dev/null &
+    echo "opendm858 init: hardware $HY_DEV (actuate-hy3131, actuate-595)"
+    /opendm858 --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 else
-    echo "opendm init: no spidev, starting in simulated mode"
-    /opendm --live --fb /dev/fb0 </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm.log >/dev/null &
+    echo "opendm858 init: no spidev, starting in simulated mode"
+    /opendm858 --live --fb /dev/fb0 </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 fi
 
 # The panel over HTTP: the meter serves its own screen on the network (http://<ip>/).
 if [ -x /sbin/fbserv ]; then
     /sbin/fbserv 80 </dev/null >/dev/null 2>&1 &
-    echo "opendm init: screen over HTTP on :80"
+    echo "opendm858 init: screen over HTTP on :80"
 fi
 
 # Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
@@ -301,7 +301,7 @@ fi
     done
     # Apply saved network config if present, else default Static (192.168.50.147)
     STATE_FILE=""
-    for _s in "$OPEN_DM_STATE_PATH" /data/opendm/state.txt /var/lib/opendm/state.txt /tmp/opendm-state.txt; do
+    for _s in "$OPEN_DM_STATE_PATH" /data/opendm858/state.txt /var/lib/opendm858/state.txt /tmp/opendm858-state.txt; do
         [ -n "$_s" ] && [ -f "$_s" ] && STATE_FILE="$_s" && break
     done
     NET_MODE="static"; NET_IP="192.168.50.147"; NET_MASK="255.255.255.0"; NET_GW="192.168.50.1"; NET_DNS="8.8.8.8"; SSH_ENABLED="1"
@@ -320,7 +320,7 @@ fi
         [ -n "$SSH_ENABLED" ] || SSH_ENABLED="1"
     fi
     if [ -n "$NET_IF" ]; then
-        echo "opendm init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED" >/dev/ttyS0 2>&1
+        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED" >/dev/ttyS0 2>&1
         ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
             # convert dotted mask to prefix length via simple cases/common default
@@ -339,21 +339,21 @@ fi
             udhcpc -i "$NET_IF" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
         fi
     else
-        echo "opendm init: no ethernet interface found" >/dev/ttyS0 2>&1
+        echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
     fi
     if [ "$SSH_ENABLED" != "0" ] && [ -x /usr/sbin/dropbear ]; then
         if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ]; then
             /usr/bin/dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/ttyS0 2>&1 || true
         fi
         # Skip RSA key generation by default: slow on Cortex-A7 and not required for modern clients.
-        /usr/sbin/dropbear -R -B -p 22 >/dev/ttyS0 2>&1 || echo "opendm init: dropbear failed" >/dev/ttyS0 2>&1
-        echo "opendm init: dropbear SSH started (port 22)" >/dev/ttyS0 2>&1
+        /usr/sbin/dropbear -R -B -p 22 >/dev/ttyS0 2>&1 || echo "opendm858 init: dropbear failed" >/dev/ttyS0 2>&1
+        echo "opendm858 init: dropbear SSH started (port 22)" >/dev/ttyS0 2>&1
     elif [ "$SSH_ENABLED" != "0" ]; then
-        echo "opendm init: dropbear not installed" >/dev/ttyS0 2>&1
+        echo "opendm858 init: dropbear not installed" >/dev/ttyS0 2>&1
     fi
 ) &
 
-echo "opendm init: shell available on ttyS0"
+echo "opendm858 init: shell available on ttyS0"
 """
 add_file_data("etc/init.d/rcS", rcs, 0o755)
 
@@ -370,7 +370,7 @@ case "$1" in
 esac
 exec /bin/busybox reboot "$@"
 """, 0o755)
-add_file("opendm", meter, 0o755)
+add_file("opendm858", meter, 0o755)
 
 # dropbear SSH server/client keygen (optional, for Ethernet shell access)
 _dropbear = os.path.join(os.path.dirname(out), "dropbear-arm")

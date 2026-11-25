@@ -12,7 +12,7 @@ kernel from kernel.org instead:
 | `build.sh` | full Docker build, results in `out/base/` |
 | `build-fast.sh` | incremental rebuild of `out/base/` in the same Docker volume (the debug loop) |
 | `docker.sh` | the build images: tagged by the hash of their Dockerfile, the base image pinned by its digest |
-| `initramfs.sh` | packs `/init` (loader.c), `opendm` and the built modules into `initramfs.cpio.gz` |
+| `initramfs.sh` | packs `/init` (loader.c), `opendm858` and the built modules into `initramfs.cpio.gz` |
 | `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC) |
 
 ```sh

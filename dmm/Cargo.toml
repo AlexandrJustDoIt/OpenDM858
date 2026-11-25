@@ -2,7 +2,7 @@
 name = "oos-dmm"
 version = "0.1.0"
 edition = "2021"
-description = "OpenDM measurement domain for the Rigol DM858: functions, ranges, measurement engine, calculations and SCPI"
+description = "OpenDM858 measurement domain for the Rigol DM858: functions, ranges, measurement engine, calculations and SCPI"
 license = "GPL-2.0-or-later"
 
 [lib]

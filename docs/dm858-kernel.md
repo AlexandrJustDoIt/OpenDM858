@@ -269,7 +269,7 @@ Done, verified on the host:
   compiles and the nodes are in place (`dtc -I dtb`).
 - RTC driver `rtc-rx8010` and touch driver `edt-ft5x06` (`focaltech,ft5426`, the nearest binding for FT5x22; the OOS
   DHO uses `focaltech,ft5422`, which mainline does not have).
-- Meter program `opendm` for ARMv7, with `--repl` as `/init` (serial console).
+- Meter program `opendm858` for ARMv7, with `--repl` as `/init` (serial console).
 - Test boot image `kernel/sunxi/mkboot.py` (Android v0, zImage + DTB, gzip cpio ramdisk with `/init`). Output:
   `Projects/BuckupMMC_DM858/bootimg/dm858-test-boot.img`, not written to any device.
 

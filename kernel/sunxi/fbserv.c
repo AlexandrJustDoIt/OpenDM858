@@ -6,7 +6,7 @@
  * GET /fb.raw  one frame: w h bpp line_length (4 x u32 le) then the packed rows
  *
  * The frame is mmap()ed from the framebuffer and copied out per request: no encoding,
- * no shared state with opendm, and the page shows exactly what the panel shows.
+ * no shared state with opendm858, and the page shows exactly what the panel shows.
  */
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -28,7 +28,7 @@ static const char PAGE[] =
 "<head>\n"
 "<meta charset=\"utf-8\">\n"
 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-"<title>OpenDM</title>\n"
+"<title>OpenDM858</title>\n"
 "<style>\n"
 "  body { background:#15171a; color:#e8e8e8; font:13px/1.4 system-ui,sans-serif; margin:16px; }\n"
 "  h1 { font-size:15px; font-weight:600; margin:0 0 10px; }\n"
@@ -38,7 +38,7 @@ static const char PAGE[] =
 "</style>\n"
 "</head>\n"
 "<body>\n"
-"<h1>OpenDM DM858 — экран прибора</h1>\n"
+"<h1>OpenDM858 DM858 — экран прибора</h1>\n"
 "<canvas id=\"screen\" width=\"1024\" height=\"600\"></canvas>\n"
 "<div id=\"st\">подключение...</div>\n"
 "<script>\n"

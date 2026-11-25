@@ -42,7 +42,7 @@ working even when `/init` is broken.
    gzip -dc kernel/sunxi/initramfs.cpio.gz | cpio -t | head
    ```
    Also check the size in the U-Boot `bootcmd`. The initramfs now carries the
-   loader, `opendm` and the modules, so it no longer fits in 1 MiB; this
+   loader, `opendm858` and the modules, so it no longer fits in 1 MiB; this
    repository passes `bootz 0x42000000 0x44000000:0x800000 0x43000000`
    (`kernel/sunxi/uboot/rigol_dm858_defconfig`). Declaring more room than the
    gzip stream uses is safe; declaring less truncates it. The register dumper
@@ -121,8 +121,8 @@ INITRAMFS=/tmp/opencode/debug.cpio.gz kernel/sunxi/fel-boot.sh
 Capture the serial log (UART0, 115200) and filter it:
 
 ```sh
-kernel/sunxi/uart-capture.sh 90 /tmp/opendm-uart.log   # start before the FEL boot
-grep DM858REG /tmp/opendm-uart.log
+kernel/sunxi/uart-capture.sh 90 /tmp/opendm858-uart.log   # start before the FEL boot
+grep DM858REG /tmp/opendm858-uart.log
 ```
 
 A FEL session must stay in one `sunxi-fel` invocation. After boot the USB port

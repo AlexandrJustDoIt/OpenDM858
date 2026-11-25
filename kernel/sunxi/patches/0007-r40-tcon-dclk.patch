@@ -1,4 +1,4 @@
-From: OpenDM <opendm@example.invalid>
+From: OpenDM858 <opendm858@example.invalid>
 Subject: [PATCH] drm/sun4i: r40: enable all TCON0 DCLK gates for DSI
 
 The Allwinner R40 BSP programs tcon0_dclk_en as 0xf, i.e. all four

@@ -5,13 +5,13 @@
 #
 #   kernel/sunxi/uart-capture.sh [seconds] [file]
 #
-# Defaults: 60 seconds, /tmp/opendm-uart.log. Override the device with UART=.
+# Defaults: 60 seconds, /tmp/opendm858-uart.log. Override the device with UART=.
 # The UART is independent of the display stack, so this works even when the
 # panel stays black.
 set -eu
 dev=${UART:-/dev/ttyUSB0}
 secs=${1:-60}
-out=${2:-/tmp/opendm-uart.log}
+out=${2:-/tmp/opendm858-uart.log}
 
 [ -c "$dev" ] || { echo "$dev: not a character device" >&2; exit 1; }
 stty -F "$dev" 115200 raw -echo -echoe -echok -crtscts

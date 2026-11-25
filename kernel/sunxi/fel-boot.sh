@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fel-boot.sh: boot the DM858 (kernel + opendm) over the Allwinner FEL USB mode, without writing anything to the eMMC.
+# fel-boot.sh: boot the DM858 (kernel + opendm858) over the Allwinner FEL USB mode, without writing anything to the eMMC.
 #
 #   kernel/sunxi/fel-boot.sh            build sunxi-fel if needed, then load SPL + kernel + DTB + initramfs and run U-Boot
 #
@@ -17,7 +17,7 @@
 #   kernel/sunxi/uboot/out/u-boot-sunxi-with-spl.bin
 #   kernel/sunxi/out/base/Image                         (the zImage)
 #   kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb
-#   kernel/sunxi/initramfs.cpio.gz                      (opendm as /init; built by kernel/sunxi/initramfs.sh)
+#   kernel/sunxi/initramfs.cpio.gz                      (opendm858 as /init; built by kernel/sunxi/initramfs.sh)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/out/base"
@@ -77,4 +77,4 @@ LD_LIBRARY_PATH="$fel_dir" "$fel_dir/sunxi-fel" \
 	write "$DTB_ADDR" "$dtb" \
 	write "$INITRD_ADDR" "$initramfs" \
 	exe "$UBOOT_ADDR" 2>&1
-echo "U-Boot launched; the kernel and opendm --live now boot (console on the panel if the display/backlight work, and on UART0)."
+echo "U-Boot launched; the kernel and opendm858 --live now boot (console on the panel if the display/backlight work, and on UART0)."

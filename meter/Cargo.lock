@@ -27,7 +27,7 @@ name = "oos-render"
 version = "0.1.0"
 
 [[package]]
-name = "opendm"
+name = "opendm858"
 version = "0.1.0"
 dependencies = [
  "libc",

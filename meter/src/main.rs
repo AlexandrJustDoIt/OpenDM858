@@ -1,13 +1,13 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! opendm: the DM858 meter screen (1024 x 600) with the OpenDM renderer.
+//! opendm858: the DM858 meter screen (1024 x 600) with the OpenDM858 renderer.
 //!
-//!   opendm --script FILE     run a test script headless (see src/script.rs); exit 1 on the first failed check
-//!   opendm --shot FILE.png   write the start screen as PNG and exit
-//!   opendm --fb-test PATH    colour bands on a framebuffer (red, green, blue, white), to check the colour order
-//!   opendm --repl [--fb PATH]  commands from stdin
-//!   opendm --live [--fb PATH] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
+//!   opendm858 --script FILE     run a test script headless (see src/script.rs); exit 1 on the first failed check
+//!   opendm858 --shot FILE.png   write the start screen as PNG and exit
+//!   opendm858 --fb-test PATH    colour bands on a framebuffer (red, green, blue, white), to check the colour order
+//!   opendm858 --repl [--fb PATH]  commands from stdin
+//!   opendm858 --live [--fb PATH] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
 //! No display or panel backend exists yet: without one of the options above the program refuses to start, as
@@ -50,7 +50,7 @@ fn main() {
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("opendm: {path}: {e}");
+                eprintln!("opendm858: {path}: {e}");
                 std::process::exit(2);
             }
         };
@@ -85,13 +85,13 @@ fn main() {
         let mut cv = oos_render::Canvas::new(screen::W, screen::H);
         screen::draw(&app, &mut cv, &oos_render::Fonts::load());
         if let Err(e) = std::fs::write(&path, oos_render::png::png_of(&cv)) {
-            eprintln!("opendm: {path}: {e}");
+            eprintln!("opendm858: {path}: {e}");
             std::process::exit(2);
         }
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --repl, or --hy3131-probe\n\
+            "opendm858: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --repl, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"
@@ -116,13 +116,13 @@ fn make_app(hw: HwOpts) -> App {
             match app::Front::hardware(dev, hw.actuate_hy3131, hw.actuate_595) {
                 Ok(front) => {
                     eprintln!(
-                        "opendm: hardware front end {dev} (hy3131={}, 595={})",
+                        "opendm858: hardware front end {dev} (hy3131={}, 595={})",
                         hw.actuate_hy3131, hw.actuate_595
                     );
                     return App::with_front(front);
                 }
                 Err(e) => {
-                    eprintln!("opendm: hardware init failed: {e}");
+                    eprintln!("opendm858: hardware init failed: {e}");
                     std::process::exit(2);
                 }
             }
@@ -130,7 +130,7 @@ fn make_app(hw: HwOpts) -> App {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = dev;
-            eprintln!("opendm: --device is only supported on Linux");
+            eprintln!("opendm858: --device is only supported on Linux");
             std::process::exit(2);
         }
     }
@@ -217,7 +217,7 @@ impl TouchInput {
                     }
                 }
                 std::mem::forget(f); // keep fd open for process lifetime
-                eprintln!("opendm: touch input {}", p.display());
+                eprintln!("opendm858: touch input {}", p.display());
                 fds.push(fd);
             }
         }
@@ -306,11 +306,11 @@ impl PanelInput {
     fn open(path: &str) -> Self {
         let fd = Self::open_port(path);
         let msg = match fd {
-            Some(fdv) => format!("opendm: panel input {path} fd={fdv}"),
-            None => format!("opendm: panel input {path}: not available"),
+            Some(fdv) => format!("opendm858: panel input {path} fd={fdv}"),
+            None => format!("opendm858: panel input {path}: not available"),
         };
         eprintln!("{msg}");
-        if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm-panel.log") {
+        if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log") {
             use std::io::Write;
             let _ = writeln!(logf, "{msg}");
         }
@@ -369,8 +369,8 @@ impl PanelInput {
                 Ok(Some(f)) => out.push(f),
                 Ok(None) => break,
                 Err(e) => {
-                    eprintln!("opendm: panel frame error: {e:?}");
-                    if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm-panel.log") {
+                    eprintln!("opendm858: panel frame error: {e:?}");
+                    if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log") {
                         use std::io::Write;
                         let _ = writeln!(logf, "frame_error: {e:?}");
                     }
@@ -639,7 +639,7 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
             app.set_input(v);
             app.measure();
         } else {
-            eprintln!("opendm: --input ignored with hardware front end");
+            eprintln!("opendm858: --input ignored with hardware front end");
         }
     }
     if let Some(f) = function {
@@ -654,10 +654,10 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
     let mut panel_shift: bool = false;
     let mut panel_single: bool = false;
     let mut panel_last_fn = app.meter.settings().function;
-    // Remote commands: init makes /tmp/opendm-cmd a FIFO, so `echo "key dci" > /tmp/opendm-cmd`
+    // Remote commands: init makes /tmp/opendm858-cmd a FIFO, so `echo "key dci" > /tmp/opendm858-cmd`
     // drives the live UI without restarting it (debugging stays in live). Without a FIFO: stdin.
     let cmd_fd = unsafe {
-        let p = std::ffi::CString::new("/tmp/opendm-cmd").unwrap();
+        let p = std::ffi::CString::new("/tmp/opendm858-cmd").unwrap();
         let fd = libc::open(p.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC);
         if fd >= 0 { fd } else { set_nonblock_fd(0); 0 }
     };
@@ -681,8 +681,8 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
         for f in panel.poll() {
             let msg = panel_frame_log(f);
-            eprintln!("opendm: panel {msg}");
-            if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm-panel.log") {
+            eprintln!("opendm858: panel {msg}");
+            if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log") {
                 use std::io::Write;
                 let _ = writeln!(logf, "panel {msg}");
             }
@@ -731,7 +731,7 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
             screen::draw(&app, &mut cv, &fonts);
             if let Some(p) = fb {
                 if let Err(e) = present(p, &cv) {
-                    eprintln!("opendm: {p}: {e}");
+                    eprintln!("opendm858: {p}: {e}");
                 }
             }
             last_draw = now;
@@ -751,7 +751,7 @@ fn fb_test(path: &str) {
         cv.fill(oos_render::Rect::new(i as i32 * w, 0, w, screen::H), *c);
     }
     if let Err(e) = present(path, &cv) {
-        eprintln!("opendm: {path}: {e}");
+        eprintln!("opendm858: {path}: {e}");
         std::process::exit(2);
     }
     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -768,7 +768,7 @@ fn repl(fb: Option<&str>, hw: HwOpts) {
         screen::draw(app, cv, &fonts);
         if let Some(p) = fb {
             if let Err(e) = present(p, cv) {
-                eprintln!("opendm: {p}: {e}");
+                eprintln!("opendm858: {p}: {e}");
             }
         }
     };

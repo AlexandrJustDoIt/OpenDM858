@@ -450,14 +450,14 @@ impl App {
                 return Some(PathBuf::from(p));
             }
         }
-        for p in ["/data/opendm/state.txt", "/var/lib/opendm/state.txt", "/tmp/opendm-state.txt"] {
+        for p in ["/data/opendm858/state.txt", "/var/lib/opendm858/state.txt", "/tmp/opendm858-state.txt"] {
             // prefer existing parent or writable-looking locations; saving will also try to create dirs
             if std::path::Path::new(p).exists() || std::path::Path::new(p).parent().map(|d| d.exists()).unwrap_or(false) {
                 return Some(PathBuf::from(p));
             }
         }
-        // default to /data/opendm/state.txt; save will be best-effort
-        Some(PathBuf::from("/data/opendm/state.txt"))
+        // default to /data/opendm858/state.txt; save will be best-effort
+        Some(PathBuf::from("/data/opendm858/state.txt"))
     }
 
     fn restore_saved_state(&mut self) {
@@ -975,7 +975,7 @@ impl App {
             }
             Action::About => {
                 let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
-                self.toast = format!("opendm {}: debug UI, {mode}", env!("CARGO_PKG_VERSION"));
+                self.toast = format!("opendm858 {}: debug UI, {mode}", env!("CARGO_PKG_VERSION"));
             }
             Action::ReadAd => match self.front.read_ad_raw() {
                 Ok(ad) => {

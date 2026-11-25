@@ -1,12 +1,12 @@
-# Запуск и загрузка OpenDM через FEL из стока (DM858)
+# Запуск и загрузка OpenDM858 через FEL из стока (DM858)
 
-Инструкция для репозитория OpenDM: сборка userspace/initramfs и загрузка Linux 6.12 + `opendm` в RAM через Allwinner FEL **из стокового Android** на Rigol DM858 (A40i/R40).
+Инструкция для репозитория OpenDM858: сборка userspace/initramfs и загрузка Linux 6.12 + `opendm858` в RAM через Allwinner FEL **из стокового Android** на Rigol DM858 (A40i/R40).
 
 **Важно:** FEL-загрузка ничего не пишет в eMMC; питание/перезагрузка возвращает стоковую систему. Все действия — на свой риск, с учётом аппаратных ограничений (актуирование 595 по умолчанию выключено, диапазоны **10A / current range 6** и **Ω 2WR range 6** всегда запрещены).
 
 ## 1. Что нужно на хосте
 - Linux-хост с USB-доступом к прибору.
-- Репозиторий OpenDM (актуальная ветка `main`).
+- Репозиторий OpenDM858 (актуальная ветка `main`).
 - Инструменты:
   - `adb` (Android platform-tools) — для входа в FEL из стока (`reboot efex`).
   - `lsusb`, `python3`, `docker` — для `kernel/sunxi/fel-boot.sh` / `kernel/sunxi/fel-cycle.sh` (при первом запуске подготавливается/собирается `sunxi-fel`; в репозитории может быть готовый `kernel/sunxi/.fel-tool/sunxi-fel`).
@@ -32,24 +32,24 @@ Power-cycle из FEL/кастомной загрузки возвращает п
 
 ## 3. Сборка (перед загрузкой)
 
-### 3.1 Userspace (`opendm`, `oos-dmmd`) для ARM
+### 3.1 Userspace (`opendm858`, `oos-dmmd`) для ARM
 Из корня репозитория:
 ```bash
 cd meter && cargo build --release --target armv7-unknown-linux-musleabihf
 cd ../dmmd && cargo build --release --target armv7-unknown-linux-musleabihf
 ```
 Артефакты:
-- `meter/target/armv7-unknown-linux-musleabihf/release/opendm`
+- `meter/target/armv7-unknown-linux-musleabihf/release/opendm858`
 - `dmmd/target/armv7-unknown-linux-musleabihf/release/oos-dmmd`
 
-### 3.2 Initramfs (обязательно после изменения `opendm`/rcS)
-`fel-boot.sh` загружает initramfs, в котором лежат `opendm` и модули (`disp.ko` и др.). Если initramfs старее собранного модуля, `fel-boot.sh` (по умолчанию) откажется запускаться.
+### 3.2 Initramfs (обязательно после изменения `opendm858`/rcS)
+`fel-boot.sh` загружает initramfs, в котором лежат `opendm858` и модули (`disp.ko` и др.). Если initramfs старее собранного модуля, `fel-boot.sh` (по умолчанию) откажется запускаться.
 ```bash
 kernel/sunxi/initramfs.sh
 # результат: kernel/sunxi/initramfs.cpio.gz
 ```
 Текущий `rcS` в initramfs: поднимает окружение, выставляет PE5 (analog_power), делает passive HY3131-probe, ждёт `/dev/fb0`, затем запускает  
-`/opendm --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (актуирование 595 **on** по умолчанию, аппаратно проверено), если найден spidev. Переопределение/доп. аргументы: `OPEN_DM_EXTRA_ARGS`.
+`/opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (актуирование 595 **on** по умолчанию, аппаратно проверено), если найден spidev. Переопределение/доп. аргументы: `OPEN_DM_EXTRA_ARGS`.
 
 ### 3.3 Ядро/DTB/модули (если менялись kernel/patches/disp2/dts)
 - Первый полный билд (один раз, заполняет docker volume): `kernel/sunxi/build.sh`
@@ -107,7 +107,7 @@ LD_LIBRARY_PATH=kernel/sunxi/.fel-tool kernel/sunxi/.fel-tool/sunxi-fel version
 kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log
 ```
 - Требует доступный ADB по `192.168.50.147:55555`, когда устройство в стоке.
-- По завершении/простою выведет хвост лога с маркерами (`opendm init`, `disp_init finish`, panic/trace и т.д.).
+- По завершении/простою выведет хвост лога с маркерами (`opendm858 init`, `disp_init finish`, panic/trace и т.д.).
 
 ### 5.2 Вариант B — только FEL-загрузка (устройство уже в `1f3a:efe8`)
 ```bash
@@ -133,9 +133,9 @@ kernel/sunxi/fel-boot.sh
 Для записи лога в файл (без интерактивного ввода) используйте скрипт:
 ```bash
 # [секунды] [файл], устройство по умолчанию /dev/ttyUSB0
-kernel/sunxi/uart-capture.sh 120 /tmp/opendm-uart.log
+kernel/sunxi/uart-capture.sh 120 /tmp/opendm858-uart.log
 # или с другим портом
-UART=/dev/ttyUSB1 kernel/sunxi/uart-capture.sh 120 /tmp/opendm-uart.log
+UART=/dev/ttyUSB1 kernel/sunxi/uart-capture.sh 120 /tmp/opendm858-uart.log
 ```
 Не запускайте захват и интерактивный терминал одновременно на одном и том же порту.
 
@@ -153,20 +153,20 @@ python3 -m serial.tools.miniterm /dev/ttyUSB0 115200  # требует pyserial
 ```
 
 Что ожидать после успешной FEL-загрузки:
-- В консоли видны сообщения U-Boot, ядра Linux 6.12 (`console` на UART0) и initramfs (`opendm init: ...`).
+- В консоли видны сообщения U-Boot, ядра Linux 6.12 (`console` на UART0) и initramfs (`opendm858 init: ...`).
 - В нашем initramfs busybox init запускает `/etc/init.d/rcS`, а затем постоянно перезапускает оболочку на последовательной консоли: `ttyS0::respawn:/bin/sh`.
-- После завершения инициализации выводится маркер `opendm init: shell available on ttyS0` — на `ttyS0` доступен интерактивный shell (busybox `sh`) для отладки.
+- После завершения инициализации выводится маркер `opendm858 init: shell available on ttyS0` — на `ttyS0` доступен интерактивный shell (busybox `sh`) для отладки.
 
 Практические замечания:
-- `opendm` (UI на `/dev/fb0`) запускается в фоне, его stdout/stderr направлены в `/dev/ttyS0`, поэтому вывод UI может перемежаться с приглашением/командами. Нажмите Enter, чтобы увидеть приглашение, и вводите команды как обычно.
+- `opendm858` (UI на `/dev/fb0`) запускается в фоне, его stdout/stderr направлены в `/dev/ttyS0`, поэтому вывод UI может перемежаться с приглашением/командами. Нажмите Enter, чтобы увидеть приглашение, и вводите команды как обычно.
 - Для привычного окружения можно выполнить `. /etc/profile` (PATH, приглашение `dm858#`).
-- Полезные команды: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, а также имеющиеся в initramfs утилиты (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm`, `reboot-efex` и т.д.). Учитывайте, что основной экземпляр `opendm` уже может быть запущен.
+- Полезные команды: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, а также имеющиеся в initramfs утилиты (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm858`, `reboot-efex` и т.д.). Учитывайте, что основной экземпляр `opendm858` уже может быть запущен.
 - Для перехода в FEL из нашего Linux можно выполнить `reboot efex` (или `reboot fel`): ядро записывает FEL-magic в RTC и перезагружается в режим FEL.
 - `fel-cycle.sh` сам открывает UART-лог на время цикла; для ручной интерактивной сессии удобнее использовать `fel-boot.sh` отдельно и держать терминал подключённым к UART.
 
 ### 5.5 Подключение по SSH (Ethernet)
 
-После загрузки initramfs поднимает сеть и, если SSH включён в конфигурации OpenDM, запускает `dropbear` на порту 22 (`opendm init: dropbear SSH started (port 22)` в UART-логе).
+После загрузки initramfs поднимает сеть и, если SSH включён в конфигурации OpenDM858, запускает `dropbear` на порту 22 (`opendm858 init: dropbear SSH started (port 22)` в UART-логе).
 
 Параметры по умолчанию (см. `kernel/sunxi/initramfs.sh` / `meter/src/net.rs`):
 - **IP:** `192.168.50.147/24` (статика по умолчанию; можно изменить в UI `Utility -> NET`)
@@ -187,14 +187,14 @@ ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168
 Примечания:
 - Хост должен иметь маршрут в сеть `192.168.50.0/24` (например, IP `192.168.50.x/24` на интерфейсе хоста).
 - Host key ed25519 генерируется при загрузке, если его нет в `/etc/dropbear`; при FEL/RAM-загрузке без сохранённого состояния ключ может меняться между загрузками, поэтому SSH-клиент может предупредить о смене ключа.
-- SSH можно отключить/включить и настроить сеть в UI `Utility -> NET`; настройки сохраняются в state-файл OpenDM, если он доступен.
+- SSH можно отключить/включить и настроить сеть в UI `Utility -> NET`; настройки сохраняются в state-файл OpenDM858, если он доступен.
 
 ## 6. Что должно произойти после загрузки
 - Грузятся U-Boot → kernel (6.12, `-oos-dm858`) → initramfs `/init` (busybox).
 - `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), insmod disp/cfb*, `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
-- На UART: сообщения загрузки, логи `opendm init: ...`, маркер `opendm init: shell available on ttyS0` и доступный интерактивный shell на `ttyS0` (см. 5.4). На экране (при рабочем display) запускается UI.
+- На UART: сообщения загрузки, логи `opendm858 init: ...`, маркер `opendm858 init: shell available on ttyS0` и доступный интерактивный shell на `ttyS0` (см. 5.4). На экране (при рабочем display) запускается UI.
 - При наличии spidev UI стартует с аппаратным фронтендом (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
-- `opendm` применяет stock-конфигурации HY3131+595 (по реализованной логике) при выборе режимов/диапазонов. Кнопка **Utility → Read AD** читает сырые AD1/AD2/RAW.
+- `opendm858` применяет stock-конфигурации HY3131+595 (по реализованной логике) при выборе режимов/диапазонов. Кнопка **Utility → Read AD** читает сырые AD1/AD2/RAW.
 - Декодированные измерения (`read`/`:READ?`) могут быть недоступны (`NotImplemented`) — это ожидаемое ограничение текущей реализации; конфиг-применение и raw AD при этом работают.
 
 ## 7. Типовые проблемы

@@ -1,4 +1,4 @@
-# Building OpenDM for the DM858
+# Building OpenDM858 for the DM858
 
 Everything builds on a PC with Docker (the ARM cross toolchains and the build tools run in containers); the Rust crates
 build with the host toolchain plus the `armv7-unknown-linux-musleabihf` target, the release pinned in
@@ -27,13 +27,13 @@ adds the user to `dialout`/`docker` and installs Rust with the
   anything. Every tarball is checked against `kernel/sunxi/base.sha256` and
   `kernel/sunxi/uboot/uboot.sha256`.
 
-## 2. The meter app (`opendm`)
+## 2. The meter app (`opendm858`)
 
 ```sh
 cd meter
 cargo test                                        # unit tests + script checks (20 tests)
 cargo build --release --target armv7-unknown-linux-musleabihf
-# the static ARMv7 binary is target/armv7-unknown-linux-musleabihf/release/opendm
+# the static ARMv7 binary is target/armv7-unknown-linux-musleabihf/release/opendm858
 ```
 
 On a PC (headless), `cargo run -- --shot out.png` writes a screenshot and `--repl` / `--script` run the UI without a
@@ -68,13 +68,13 @@ stock device tree) and a fixed `bootcmd` for the FEL flow (`bootz 0x42000000 0x4
 ## 5. The initramfs
 
 ```sh
-kernel/sunxi/initramfs.sh    # opendm as /init -> kernel/sunxi/initramfs.cpio.gz
+kernel/sunxi/initramfs.sh    # opendm858 as /init -> kernel/sunxi/initramfs.cpio.gz
 ```
 
-The script builds `loader.c` statically if needed, then packs `/init`, `opendm`
+The script builds `loader.c` statically if needed, then packs `/init`, `opendm858`
 and the `disp2`/`cfb` modules from `kernel/sunxi/out/base/modules/`. `/init`
 loads the modules with `finit_module`, draws colour bars on `/dev/fb0`, logs to
-`/dev/ttyS0` and idles. `opendm` is included for the next step.
+`/dev/ttyS0` and idles. `opendm858` is included for the next step.
 
 ## 6. Boot over FEL (no write to the eMMC)
 
@@ -85,7 +85,7 @@ adb shell reboot efex                         # the USB shows 1f3a:efe8
 kernel/sunxi/fel-boot.sh                      # SPL (DRAM init) -> kernel + DTB + initramfs -> U-Boot
 ```
 
-`opendm` runs as init and draws the meter on the panel; the boot console goes to UART0 and (once the DRM driver is up)
+`opendm858` runs as init and draws the meter on the panel; the boot console goes to UART0 and (once the DRM driver is up)
 to the panel (`console=tty0`). A power-cycle returns the stock Android. Nothing is written to the device.
 
 Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooting, safety): [dm858-fel-from-stock.md](dm858-fel-from-stock.md).

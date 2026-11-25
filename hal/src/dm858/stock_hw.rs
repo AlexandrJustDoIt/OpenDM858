@@ -107,7 +107,7 @@ fn load_cal_points(func: u8, range: u8) -> Option<(Vec<CalPoint>, String)> {
         "/mnt/stock/rigol/data",
         "/data",
         "/cal",
-        "/opendm-cal",
+        "/opendm858-cal",
     ];
     let mut found: Option<(Vec<u8>, String)> = None;
     for base in bases {
