@@ -32,7 +32,6 @@ pub enum Screen {
     Math,
     Trigger,
     Second,
-    Display,
     Utility,
     Themes,
     Network,
@@ -47,7 +46,6 @@ impl Screen {
             Self::Math => "math",
             Self::Trigger => "trigger",
             Self::Second => "second",
-            Self::Display => "display",
             Self::Utility => "utility",
             Self::Themes => "themes",
             Self::Network => "network",
@@ -1168,6 +1166,7 @@ impl App {
                 self.range_dropdown = false;
                 self.rate_dropdown = false;
                 self.sensor_dropdown = false;
+                self.value_face_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::MenuOpen(p) => {
@@ -1198,6 +1197,8 @@ impl App {
             Action::Back => {
                 if self.range_dropdown {
                     self.range_dropdown = false;
+                } else if self.value_face_dropdown {
+                    self.value_face_dropdown = false;
                 } else if self.menu_page.is_some() {
                     if let Some(prev) = self.menu_stack.pop() {
                         self.menu_page = Some(prev);

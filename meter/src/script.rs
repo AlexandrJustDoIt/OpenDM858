@@ -22,7 +22,7 @@
 //!
 //! A failing `expect` stops the script with the line number; the exit status is then 1.
 
-use crate::app::{Action, App, Screen};
+use crate::app::{Action, App, MenuPage, Screen};
 use crate::screen;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_render::{Canvas, Fonts};
@@ -154,7 +154,7 @@ fn key(name: &str) -> Option<Action> {
         "math" => Action::Screen(Screen::Math),
         "trig" => Action::Screen(Screen::Trigger),
         "measure" => Action::Screen(Screen::Functions),
-        "display" => Action::Screen(Screen::Display),
+        "display" => Action::MenuOpen(MenuPage::Display),
         "utility" => Action::Screen(Screen::Utility),
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
@@ -213,6 +213,10 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
+        "menu" => {
+            let got = app.menu_page.map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
+            (got, rest.to_ascii_lowercase())
+        }
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),
@@ -291,7 +295,7 @@ expect range auto
         run(
             &mut app,
             "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.500 V\n\
-             key display\nexpect screen display\nkey back\nkey utility\nexpect screen utility\nexpect beeper off\n",
+             key display\nexpect menu display\nkey back\nkey utility\nexpect screen utility\nexpect beeper off\n",
         )
         .unwrap();
         let beeper = screen::body(&app)[0].rect;

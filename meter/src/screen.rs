@@ -295,10 +295,7 @@ fn menu_items(app: &App) -> Vec<Button> {
     let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
     match page {
         MenuPage::Root => {
-            rows.push(("Measure / Function".into(), app.meter.settings().function.name().into(), Action::Screen(Screen::Functions), false));
-            rows.push(("Range / AUTO".into(), app.range_label(), Action::Screen(Screen::Range), false));
             rows.push(("Math".into(), app.meter.calculation().name().into(), Action::Screen(Screen::Math), false));
-            rows.push(("Trigger / Hold".into(), if app.meter.is_holding() { "Hold" } else { "Run" }.into(), Action::Screen(Screen::Trigger), false));
             rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
@@ -413,17 +410,6 @@ pub fn body(app: &App) -> Vec<Button> {
             items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, BODY)
-        }
-        Screen::Display => {
-            let b = format!("Bright {}%", app.brightness);
-            grid(vec![
-                item("Bright −", Action::BrightnessDown, false),
-                item(&b, Action::BrightnessUp, false),
-                item("Bright +", Action::BrightnessUp, false),
-                item("2ND", Action::Screen(Screen::Second), app.second.is_some()),
-                item("Themes", Action::Screen(Screen::Themes), false),
-                item("Back", Action::Back, false),
-            ], 4, 2, BODY)
         }
         Screen::Utility => grid(vec![
             item("Beeper", Action::Beeper, app.beeper),
@@ -1469,7 +1455,6 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
         Screen::Math => draw_dialog(app, cv, f, t, "Math"),
         Screen::Trigger => draw_dialog(app, cv, f, t, "Trigger"),
         Screen::Second => draw_dialog(app, cv, f, t, "2ND Measurement"),
-        Screen::Display => draw_dialog(app, cv, f, t, "Display"),
         Screen::Utility => draw_dialog(app, cv, f, t, "Utility / Settings"),
     }
 
