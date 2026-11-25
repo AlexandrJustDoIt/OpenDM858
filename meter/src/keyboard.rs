@@ -11,20 +11,23 @@ use opendm858_render::Rect;
 
 /// What the keyboard types into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NetTarget {
+pub enum KbTarget {
     Ip,
     Mask,
     Gw,
     Dns,
+    /// The continuity threshold in ohm (0.000 … 1000.000).
+    ContThreshold,
 }
 
-impl NetTarget {
+impl KbTarget {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Ip => "IP address",
             Self::Mask => "Subnet mask",
             Self::Gw => "Gateway",
             Self::Dns => "DNS server",
+            Self::ContThreshold => "CONT threshold",
         }
     }
 }
@@ -32,7 +35,7 @@ impl NetTarget {
 /// A keyboard on screen: its target, the buffer it types and the key states.
 #[derive(Clone, Debug)]
 pub struct Keyboard {
-    pub target: NetTarget,
+    pub target: KbTarget,
     pub buf: String,
     /// The letter keys type upper case.
     pub shift: bool,
@@ -41,7 +44,7 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    pub fn new(target: NetTarget, buf: String) -> Self {
+    pub fn new(target: KbTarget, buf: String) -> Self {
         Self { target, buf, shift: false, letters: false }
     }
 
@@ -152,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_pads_cover_their_area_without_overlap() {
-        let kb = Keyboard::new(NetTarget::Ip, "192.168.50.1".into());
+        let kb = Keyboard::new(KbTarget::Ip, "192.168.50.1".into());
         let area = Rect::new(0, 0, 400, 200);
         for keys in [kb.buttons(area), {
             let mut k = kb.clone();

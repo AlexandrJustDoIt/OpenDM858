@@ -165,7 +165,7 @@ fn key(name: &str) -> Option<Action> {
         "measure" => Action::Screen(Screen::Functions),
         "display" => Action::MenuOpen(MenuPage::Display),
         "beeper" => Action::Beeper,
-        "utility" => Action::Screen(Screen::Utility),
+        "utility" => Action::MenuToggle,
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
         "back" => Action::Back,

@@ -17,7 +17,7 @@ use opendm858_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
 use opendm858_hal::dm858::range;
 
 use crate::theme::{Theme, ThemeId};
-use crate::keyboard::{Keyboard, NetTarget};
+use crate::keyboard::{KbTarget, Keyboard};
 use crate::net::{NetConfig, NetMode};
 
 #[cfg(target_os = "linux")]
@@ -31,8 +31,6 @@ pub enum Screen {
     Math,
     Trigger,
     Second,
-    Utility,
-    Themes,
     Network,
     About,
 }
@@ -45,13 +43,14 @@ impl Screen {
             Self::Math => "math",
             Self::Trigger => "trigger",
             Self::Second => "second",
-            Self::Utility => "utility",
-            Self::Themes => "themes",
             Self::Network => "network",
             Self::About => "about",
         }
     }
 }
+
+/// The continuity threshold steps in ohm (the stock's short-circuit resistance, default 10 Ω).
+pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
 
 /// The selectable size of the main value. X-Huge is what the screen drew before the setting existed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +157,8 @@ pub enum Action {
     ReadAd,
     /// Select a visual theme.
     Theme(ThemeId),
+    /// Open the theme list (the Display page).
+    ThemeDropdown,
     /// Decrease continuity threshold (Ω).
     ContThresholdDown,
     /// Increase continuity threshold (Ω).
@@ -165,6 +166,10 @@ pub enum Action {
     /// Decrease display brightness (percent).
     BrightnessDown,
     /// Increase display brightness (percent).
+    /// The brightness slider row: set by tapping it.
+    BrightnessSlider,
+    /// Set the brightness in percent (0..=100).
+    BrightnessSet(u8),
     BrightnessUp,
     /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
@@ -179,7 +184,7 @@ pub enum Action {
     /// Refresh network status display.
     NetRefresh,
     /// Open the on-screen keyboard for a network field.
-    KbOpen(NetTarget),
+    KbOpen(KbTarget),
     /// Type a character on the keyboard.
     KbInput(char),
     /// Delete the last character of the keyboard buffer.
@@ -393,6 +398,8 @@ pub struct App {
     pub value_face: String,
     /// The top bar's value-font combobox is open.
     pub value_face_dropdown: bool,
+    /// The theme list is open.
+    pub theme_dropdown: bool,
     /// Current menu page, if open.
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
@@ -448,6 +455,7 @@ impl App {
             value_font_dropdown: false,
             value_face: "Stock".to_string(),
             value_face_dropdown: false,
+            theme_dropdown: false,
             menu_page: None,
             menu_stack: Vec::new(),
             trend: Vec::new(),
@@ -686,7 +694,7 @@ impl App {
     }
 
     fn step_cont_threshold(&mut self, dir: i32) {
-        const STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+        const STEPS: [f64; 10] = CONT_THRESHOLD_STEPS;
         let cur = self.cont_threshold;
         let mut idx = STEPS
             .iter()
@@ -855,13 +863,14 @@ impl App {
         self.net_status = self.net.status_text();
     }
 
-    fn net_field_mut(&mut self, target: NetTarget) -> &mut String {
-        match target {
-            NetTarget::Ip => &mut self.net.ip,
-            NetTarget::Mask => &mut self.net.mask,
-            NetTarget::Gw => &mut self.net.gw,
-            NetTarget::Dns => &mut self.net.dns,
-        }
+    fn net_field_mut(&mut self, target: KbTarget) -> Option<&mut String> {
+        Some(match target {
+            KbTarget::Ip => &mut self.net.ip,
+            KbTarget::Mask => &mut self.net.mask,
+            KbTarget::Gw => &mut self.net.gw,
+            KbTarget::Dns => &mut self.net.dns,
+            KbTarget::ContThreshold => return None,
+        })
     }
 
     fn apply(&mut self, a: Action) -> Result<(), String> {
@@ -1041,7 +1050,16 @@ impl App {
             },
             Action::Theme(id) => {
                 self.set_theme(id);
+                self.theme_dropdown = false;
                 self.screen = Screen::Main;
+            }
+            Action::ThemeDropdown => {
+                self.theme_dropdown = !self.theme_dropdown;
+            }
+            Action::BrightnessSlider => {}
+            Action::BrightnessSet(v) => {
+                self.brightness = v.min(100);
+                self.save_state();
             }
             Action::ContThresholdDown => {
                 self.step_cont_threshold(-1);
@@ -1108,7 +1126,10 @@ impl App {
                 self.toast = "Network status refreshed".into();
             }
             Action::KbOpen(target) => {
-                let cur = self.net_field_mut(target).clone();
+                let cur = match target {
+                    KbTarget::ContThreshold => format!("{:.3}", self.cont_threshold),
+                    t => self.net_field_mut(t).cloned().unwrap_or_default(),
+                };
                 self.keyboard = Some(Keyboard::new(target, cur));
             }
             Action::KbInput(c) => {
@@ -1142,15 +1163,32 @@ impl App {
             Action::KbOk => {
                 if let Some(kb) = self.keyboard.take() {
                     let value = kb.buf.trim().to_string();
-                    if crate::keyboard::valid_ipv4(&value) {
-                        let name = kb.target.name();
-                        *self.net_field_mut(kb.target) = value;
-                        self.save_state();
-                        self.refresh_net_status();
-                        self.toast = format!("{name}: {}", self.net_field_mut(kb.target));
-                    } else {
-                        self.keyboard = Some(kb); // an invalid address keeps the keyboard open
-                        self.toast = "Not an IPv4 address".into();
+                    match kb.target {
+                        KbTarget::ContThreshold => match value.parse::<f64>() {
+                            Ok(v) if (0.0..=1000.0).contains(&v) => {
+                                self.cont_threshold = v;
+                                self.save_state();
+                                self.toast = format!("CONT threshold: {v:.3} Ω");
+                            }
+                            _ => {
+                                self.keyboard = Some(kb); // out of band keeps the keyboard open
+                                self.toast = "0.000 – 1000.000 Ω".into();
+                            }
+                        },
+                        t => {
+                            if crate::keyboard::valid_ipv4(&value) {
+                                let name = t.name();
+                                if let Some(field) = self.net_field_mut(t) {
+                                    *field = value;
+                                }
+                                self.save_state();
+                                self.refresh_net_status();
+                                self.toast = format!("{name}: {}", self.net_field_mut(t).map(|f| f.as_str()).unwrap_or(""));
+                            } else {
+                                self.keyboard = Some(kb); // an invalid address keeps the keyboard open
+                                self.toast = "Not an IPv4 address".into();
+                            }
+                        }
                     }
                 }
             }
@@ -1179,6 +1217,7 @@ impl App {
                 self.rate_dropdown = false;
                 self.sensor_dropdown = false;
                 self.value_face_dropdown = false;
+                self.theme_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::MenuOpen(p) => {
@@ -1211,6 +1250,8 @@ impl App {
                     self.range_dropdown = false;
                 } else if self.value_face_dropdown {
                     self.value_face_dropdown = false;
+                } else if self.theme_dropdown {
+                    self.theme_dropdown = false;
                 } else if self.menu_page.is_some() {
                     if let Some(prev) = self.menu_stack.pop() {
                         self.menu_page = Some(prev);
@@ -1464,7 +1505,7 @@ mod tests {
     #[test]
     fn the_keyboard_types_an_ip_address() {
         let mut app = App::new();
-        press(&mut app, Action::KbOpen(crate::keyboard::NetTarget::Gw));
+        press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
         assert!(app.keyboard.is_some());
         press(&mut app, Action::KbClear);
         for c in "10.0.0.1".chars() {
@@ -1474,7 +1515,7 @@ mod tests {
         assert_eq!(app.net.gw, "10.0.0.1");
         assert!(app.keyboard.is_none());
         // an invalid address keeps the keyboard open
-        press(&mut app, Action::KbOpen(crate::keyboard::NetTarget::Ip));
+        press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Ip));
         press(&mut app, Action::KbClear);
         press(&mut app, Action::KbInput('9'));
         press(&mut app, Action::KbOk);

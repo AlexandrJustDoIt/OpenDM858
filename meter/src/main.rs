@@ -535,7 +535,7 @@ fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame, shift: &m
             }
         }
         key::TRIG => app::Action::Screen(app::Screen::Trigger),
-        key::UTILITY => app::Action::Screen(app::Screen::Utility),
+        key::UTILITY => app::Action::MenuToggle,
         key::MATH => app::Action::Screen(app::Screen::Math),
         key::SAVE => app::Action::Unsupported("SAVE (panel)"),
         key::MEAS => app::Action::Screen(app::Screen::Functions),

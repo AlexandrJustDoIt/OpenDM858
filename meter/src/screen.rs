@@ -8,7 +8,7 @@
 //! Bottom: compact menu/quick bar.
 
 use crate::app::{full_scale_label, Action, App, MenuPage, Screen, ValueFont};
-use crate::keyboard::NetTarget;
+use crate::keyboard::KbTarget;
 use crate::theme::{Theme, ThemeId};
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_hal::dm858::range as hw_range;
@@ -232,19 +232,39 @@ pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
 
 /// The value-size dropdown of the Display settings page (public for the tests, like `body`).
 pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
-    let Some(row) = menu_items(app).into_iter().find(|b| b.action == Action::ValueFontDropdown) else {
-        return Vec::new();
-    };
+    // the list opens to the left of the settings window, like the font list
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
     let cur = app.value_font;
     ValueFont::ALL
         .iter()
         .enumerate()
         .map(|(i, &vf)| Button {
-            rect: Rect::new(row.rect.x, row.rect.y + row.rect.h + 2 + i as i32 * 56, row.rect.w, 54),
+            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
             label: vf.name().into(),
             value: String::new(),
             action: Action::ValueFontSet(vf),
             active: vf == cur,
+        })
+        .collect()
+}
+
+/// The theme list of the Display settings page: it opens to the left of the settings window
+/// (public for the tests).
+pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
+    ThemeId::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| Button {
+            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
+            label: id.name().into(),
+            value: String::new(),
+            action: Action::Theme(id),
+            active: id == app.theme_id,
         })
         .collect()
 }
@@ -298,7 +318,6 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
-            rows.push(("Utility".into(), String::new(), Action::Screen(Screen::Utility), false));
             rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
         }
         MenuPage::Settings => {
@@ -320,15 +339,14 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("IP".into(), app.net.ip.clone(), Action::Screen(Screen::Network), false));
         }
         MenuPage::Display => {
-            rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessUp, false));
-            rows.push(("Brightness −".into(), String::new(), Action::BrightnessDown, false));
-            rows.push(("Brightness +".into(), String::new(), Action::BrightnessUp, false));
+            rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessSlider, false));
             rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
             rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
-            rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
+            rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
         }
         MenuPage::System => {
             rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
+            rows.push(("Continuity Threshold".into(), format!("{:.3} Ω", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("About".into(), String::new(), Action::About, false));
             rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
         }
@@ -409,17 +427,10 @@ pub fn body(app: &App) -> Vec<Button> {
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, BODY)
         }
-        Screen::Utility => grid(vec![
-            item("Themes", Action::Screen(Screen::Themes), false),
-            item("Network", Action::Screen(Screen::Network), false),
-            item("About", Action::About, false),
-            item("Back", Action::Back, false),
-        ], 2, 2, BODY),
         Screen::About => {
             let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
             grid(vec![item("Back", Action::Back, false)], 1, 1, area)
         }
-        Screen::Themes => theme_buttons(app),
         Screen::Network => network_buttons(app),
     }
 }
@@ -445,10 +456,10 @@ fn network_buttons(app: &App) -> Vec<Button> {
     push_at(2, "Apply".to_string(), Action::NetApply, false);
     push_at(3, "Refresh".to_string(), Action::NetRefresh, false);
     // each field opens the on-screen keyboard with its value
-    push_at(4, format!("IP\n{}", app.net.ip), Action::KbOpen(NetTarget::Ip), false);
-    push_at(5, format!("Mask\n{}", app.net.mask), Action::KbOpen(NetTarget::Mask), false);
-    push_at(6, format!("GW\n{}", app.net.gw), Action::KbOpen(NetTarget::Gw), false);
-    push_at(7, format!("DNS\n{}", app.net.dns), Action::KbOpen(NetTarget::Dns), false);
+    push_at(4, format!("IP\n{}", app.net.ip), Action::KbOpen(KbTarget::Ip), false);
+    push_at(5, format!("Mask\n{}", app.net.mask), Action::KbOpen(KbTarget::Mask), false);
+    push_at(6, format!("GW\n{}", app.net.gw), Action::KbOpen(KbTarget::Gw), false);
+    push_at(7, format!("DNS\n{}", app.net.dns), Action::KbOpen(KbTarget::Dns), false);
     push_at(8, "Back".to_string(), Action::Back, false);
     out
 }
@@ -481,35 +492,6 @@ fn draw_keyboard(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     draw_buttons(cv, &keyboard_keys(app), &f.mb, t);
 }
 
-fn theme_buttons(app: &App) -> Vec<Button> {
-    let cols = 3;
-    let rows = 3;
-    let area = Rect::new(BODY.x + 12, BODY.y + 42, BODY.w - 24, BODY.h - 54);
-    let cw = (area.w - (cols - 1) * GAP) / cols;
-    let ch = (area.h - (rows - 1) * GAP) / rows;
-    let mut out = Vec::new();
-    for (i, &id) in ThemeId::ALL.iter().enumerate() {
-        let c = i as i32 % cols;
-        let r = i as i32 / cols;
-        out.push(Button {
-            rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
-            label: id.name().to_string(),
-            value: String::new(), action: Action::Theme(id),
-            active: id == app.theme_id,
-        });
-    }
-    let i = ThemeId::ALL.len() as i32;
-    let c = i % cols;
-    let r = i / cols;
-    out.push(Button {
-        rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
-        label: "Back".to_string(),
-        value: String::new(), action: Action::Back,
-        active: false,
-    });
-    out
-}
-
 fn main_rect(app: &App) -> Rect {
     if app.second.is_some() { MAIN_WITH_2ND } else { BODY }
 }
@@ -540,6 +522,12 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
             return Some(b.action);
         }
         return Some(Action::ValueFaceDropdown); // any other tap closes it
+    }
+    if app.theme_dropdown {
+        if let Some(b) = theme_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        return Some(Action::ThemeDropdown); // any other tap closes it
     }
     if app.range_dropdown {
         if let Some(b) = range_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
@@ -575,6 +563,14 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
         return Some(Action::SensorTypeDropdown); // close
     }
     if app.menu_page.is_some() {
+        // the brightness slider sets the value where its track is tapped
+        if let Some(b) = menu_items(app).into_iter().find(|b| b.action == Action::BrightnessSlider) {
+            if b.rect.contains(x, y) {
+                let track = brightness_track(b.rect);
+                let pct = ((x - track.x) * 100 / track.w.max(1)).clamp(0, 100) as u8;
+                return Some(Action::BrightnessSet(pct));
+            }
+        }
         if let Some(b) = menu_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
             return Some(b.action);
         }
@@ -737,9 +733,9 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let lan_on = app.net_status.to_ascii_lowercase().contains("link: up") || app.net_status.contains(lan_ip.as_str());
     let dot = if lan_on { t.ok } else { t.dim };
     cv.circle(sr.x + 14, sr.y + sr.h / 2, 6, dot);
-    cv.text(&f.s, sr.x + 20, sr.y + 15, "LAN", t.dim);
+    cv.text(&f.s, sr.x + 30, sr.y + 15, "LAN", t.dim);
     let ip = if lan_on && !lan_ip.is_empty() { lan_ip } else { "not connected".to_string() };
-    cv.text(&f.sb, sr.x + 20, sr.y + 30, &ip, if lan_on { t.text } else { t.dim });
+    cv.text(&f.sb, sr.x + 30, sr.y + 30, &ip, if lan_on { t.text } else { t.dim });
 
     // Menu icon (hamburger), top-right
     let menu_active = app.menu_page.is_some();
@@ -1438,12 +1434,25 @@ fn draw_network(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     draw_buttons(cv, &body(app), &f.mb, t);
 }
 
-fn draw_theme_picker(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    cv.round(BODY, t.radius.max(8), t.panel, 255);
-    cv.round_outline(BODY, t.radius.max(8), t.panel_border);
-    cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "Themes", t.text);
-    cv.text(&f.s, BODY.x + 92, BODY.y + 27, "Select visual style", t.dim);
-    draw_buttons(cv, &body(app), &f.mb, t);
+/// The slider track of the brightness row (the tap target shares it).
+fn brightness_track(r: Rect) -> Rect {
+    Rect::new(r.x + 170, r.y + r.h / 2 - 5, r.w - 170 - 96, 10)
+}
+
+/// The brightness row: the label, a slider track with its thumb and the percent (0..=100).
+fn draw_brightness_slider(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme, r: Rect) {
+    draw_btn(cv, r, t.btn, t.btn_border);
+    cv.text_in(&f.mb, Rect::new(r.x + 12, r.y, 150, r.h), 0, "Brightness", t.text);
+    let track = brightness_track(r);
+    cv.round(track, 5, t.bar, 255);
+    let fill_w = track.w * app.brightness as i32 / 100;
+    if fill_w > 0 {
+        cv.round(Rect::new(track.x, track.y, fill_w, track.h), 5, t.accent, 255);
+    }
+    let tx = track.x + fill_w;
+    cv.circle(tx, track.y + track.h / 2, 10, t.btn_border);
+    cv.circle(tx, track.y + track.h / 2, 7, t.text);
+    cv.text_in(&f.mb, Rect::new(r.x + r.w - 88, r.y, 76, r.h), 2, &format!("{}%", app.brightness), t.text);
 }
 
 /// A dropdown list under its button: the items in a framed panel.
@@ -1498,6 +1507,10 @@ fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
 
     let items = menu_items(app);
     for b in &items {
+        if b.action == Action::BrightnessSlider {
+            draw_brightness_slider(app, cv, f, t, b.rect);
+            continue;
+        }
         let active = b.active;
         let is_nav = matches!(b.action, Action::MenuOpen(_));
         let (fill, border) = if active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
@@ -1516,6 +1529,9 @@ fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     if app.value_font_dropdown {
         draw_dropdown_panel(&value_font_dropdown_items(app), cv, f, t);
     }
+    if app.theme_dropdown {
+        draw_dropdown_panel(&theme_dropdown_items(app), cv, f, t);
+    }
 }
 
 pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
@@ -1532,13 +1548,11 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
             }
             draw_ad(app, cv, f, t);
         }
-        Screen::Themes => draw_theme_picker(app, cv, f, t),
-        Screen::Network => draw_network(app, cv, f, t),
         Screen::Functions => draw_func_settings(app, cv, f, t),
+        Screen::Network => draw_network(app, cv, f, t),
         Screen::Math => draw_math(app, cv, f, t),
         Screen::Trigger => draw_dialog(app, cv, f, t, "Trigger"),
         Screen::Second => draw_dialog(app, cv, f, t, "2ND Measurement"),
-        Screen::Utility => draw_dialog(app, cv, f, t, "Utility"),
         Screen::About => draw_about(app, cv, f, t),
     }
 
