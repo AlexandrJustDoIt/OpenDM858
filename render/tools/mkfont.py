@@ -36,7 +36,7 @@ FONTS = [("s", "Roboto-Regular.ttf", 12, "ui"), ("sb", "Roboto-Medium.ttf", 12, 
          ("Audimat", "AUdimat Bold Italic.ttf", 256, "val"),
          ("Scriptek", "Scriptek Italic LET Plain.1.0.ttf", 256, "val"),
          ("Pfuk", "Pfuk bolditalic.ttf", 256, "val")]
-EXTRA = ["µ", "±", "°", "Ω", "×", "Δ", "²", "·", "σ", "…", "−"]  # µ ± ° Ω × Δ ² · σ … −
+EXTRA = ["µ", "±", "°", "Ω", "×", "Δ", "²", "·", "σ", "…", "−", "–", "—"]  # µ ± ° Ω × Δ ² · σ … − – —
 UI_CHARS = [chr(c) for c in range(32, 127)] + EXTRA
 VAL_CHARS = list(" 0123456789.-+?EeOoLl")  # what a reading can show
 blob = bytearray(b"ODMF") + struct.pack("<H", len(FONTS))

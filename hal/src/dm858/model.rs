@@ -61,6 +61,7 @@ impl Model {
 
 static OVERRIDE: AtomicU8 = AtomicU8::new(0);
 static DETECTED: OnceLock<Model> = OnceLock::new();
+static SERIAL: OnceLock<String> = OnceLock::new();
 
 /// The model: the one set by hand when there is no stock file (the simulator and the tests), else
 /// the one productconfig.ini names, else the DM858 (10 A) default.
@@ -77,8 +78,19 @@ pub fn set_model(m: Model) {
     OVERRIDE.store(match m { Model::DM858 => 1, Model::DM858E => 2 }, Ordering::Relaxed);
 }
 
+/// The serial number of `[PRODUCT] SN = ...` of productconfig.ini, empty without the stock file.
+pub fn serial() -> &'static str {
+    SERIAL
+        .get_or_init(|| {
+            config_text()
+                .and_then(|s| s.lines().find_map(|l| value_of(l, "SN")).map(|v| v.to_string()))
+                .unwrap_or_default()
+        })
+        .as_str()
+}
+
 /// The stock's productconfig.ini, in the folder of the calibration files.
-fn detect() -> Model {
+fn config_text() -> Option<String> {
     let bases = [
         "/rigol/data",
         "/mnt/stock/rigol/data",
@@ -88,14 +100,26 @@ fn detect() -> Model {
     ];
     for base in bases {
         if let Ok(s) = std::fs::read_to_string(Path::new(base).join("productconfig.ini")) {
-            for line in s.lines() {
-                if let Some(m) = Model::parse_line(line) {
-                    return m;
-                }
-            }
+            return Some(s);
         }
     }
-    Model::DM858
+    None
+}
+
+fn detect() -> Model {
+    config_text()
+        .and_then(|s| s.lines().find_map(Model::parse_line))
+        .unwrap_or(Model::DM858)
+}
+
+/// The value of a `KEY = value` line, matched exactly (so `SN` does not catch `SN2`).
+fn value_of<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let line = line.trim();
+    let rest = line.get(key.len()..)?;
+    if !line.get(..key.len())?.eq_ignore_ascii_case(key) {
+        return None;
+    }
+    Some(rest.trim_start().strip_prefix('=')?.trim())
 }
 
 #[cfg(test)]
@@ -109,6 +133,14 @@ mod tests {
         assert_eq!(Model::parse_line("  model=8459"), Some(Model::DM858E));
         assert_eq!(Model::parse_line("SN = 20240101001"), None);
         assert_eq!(Model::parse_line("MODEL = 1234 - other"), None);
+    }
+
+    #[test]
+    fn the_serial_comes_from_the_product_section() {
+        assert_eq!(value_of("SN = 20240101001", "SN"), Some("20240101001"));
+        assert_eq!(value_of("  sn=abc123  ", "SN"), Some("abc123"));
+        assert_eq!(value_of("SN2 = nope", "SN"), None);
+        assert_eq!(value_of("[PRODUCT]", "SN"), None);
     }
 
     #[test]

@@ -328,8 +328,8 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
         }
         MenuPage::System => {
+            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
             rows.push(("About".into(), String::new(), Action::About, false));
-            rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
             rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
         }
     }
@@ -410,12 +410,11 @@ pub fn body(app: &App) -> Vec<Button> {
             grid(items, 4, 4, BODY)
         }
         Screen::Utility => grid(vec![
-            item("Beeper", Action::Beeper, app.beeper),
             item("Themes", Action::Screen(Screen::Themes), false),
             item("Network", Action::Screen(Screen::Network), false),
             item("About", Action::About, false),
             item("Back", Action::Back, false),
-        ], 3, 2, BODY),
+        ], 2, 2, BODY),
         Screen::About => {
             let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
             grid(vec![item("Back", Action::Back, false)], 1, 1, area)
@@ -737,7 +736,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let lan_ip = app.net.ip.clone();
     let lan_on = app.net_status.to_ascii_lowercase().contains("link: up") || app.net_status.contains(lan_ip.as_str());
     let dot = if lan_on { t.ok } else { t.dim };
-    cv.circle(sr.x + 11, sr.y + 12, 3, dot);
+    cv.circle(sr.x + 14, sr.y + sr.h / 2, 6, dot);
     cv.text(&f.s, sr.x + 20, sr.y + 15, "LAN", t.dim);
     let ip = if lan_on && !lan_ip.is_empty() { lan_ip } else { "not connected".to_string() };
     cv.text(&f.sb, sr.x + 20, sr.y + 30, &ip, if lan_on { t.text } else { t.dim });
@@ -1407,10 +1406,12 @@ fn draw_about(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.round_outline(BODY, t.radius.max(8), t.panel_border);
     cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "About", t.text);
     let model = opendm858_hal::dm858::model::model();
+    let serial = opendm858_hal::dm858::model::serial();
     let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
     let rows = [
         ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
         ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
+        ("Serial".to_string(), if serial.is_empty() { "—".to_string() } else { serial.to_string() }),
         ("Front end".to_string(), mode.to_string()),
         ("Value font".to_string(), app.value_face.clone()),
         ("Theme".to_string(), format!("{} · {}", app.theme_id.name(), app.value_font.name())),

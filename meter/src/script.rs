@@ -164,6 +164,7 @@ fn key(name: &str) -> Option<Action> {
         "trig" => Action::Screen(Screen::Trigger),
         "measure" => Action::Screen(Screen::Functions),
         "display" => Action::MenuOpen(MenuPage::Display),
+        "beeper" => Action::Beeper,
         "utility" => Action::Screen(Screen::Utility),
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
@@ -304,11 +305,9 @@ expect range auto
         run(
             &mut app,
             "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.500 V\n\
-             key display\nexpect menu display\nkey back\nkey utility\nexpect screen utility\nexpect beeper off\n",
+             key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper on\nkey beeper\nexpect beeper off\n",
         )
         .unwrap();
-        let beeper = screen::body(&app)[0].rect;
-        run(&mut app, &format!("tap {} {}\nexpect beeper on\n", beeper.x + 4, beeper.y + 4)).unwrap();
         run(&mut app, "key back\nkey swap\nexpect function ACV\nexpect second DCV\n").unwrap();
     }
 
