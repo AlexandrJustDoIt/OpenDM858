@@ -82,7 +82,7 @@ fn auto_btn_rect(app: &App, f: &Font) -> Rect {
     let label = if s.function == Function::Cont {
         format!("THR\n{:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
-        "2 V".to_string()
+        "2.1 V".to_string()
     } else if s.function == Function::Sensor {
         s.sensor_type.name().to_string()
     } else {
@@ -303,7 +303,7 @@ fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::Settings => {
             rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
-            rows.push(("Continuity Threshold".into(), format!("{:.0} Ω", app.cont_threshold), Action::Screen(Screen::Range), false));
+            rows.push(("Continuity Threshold".into(), format!("{:.0} Ω", app.cont_threshold), Action::Screen(Screen::Functions), false));
             rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
             rows.push(("Network".into(), String::new(), Action::MenuOpen(MenuPage::Network), false));
             rows.push(("Display".into(), String::new(), Action::MenuOpen(MenuPage::Display), false));
@@ -357,42 +357,41 @@ pub fn body(app: &App) -> Vec<Button> {
     match app.screen {
         Screen::Main => Vec::new(),
         Screen::Functions => {
-            let cur = app.meter.settings().function;
-            let mut items: Vec<Button> = Function::ALL.iter().map(|&f| item(f.name(), Action::Function(f), f == cur)).collect();
-            items.push(item("Back", Action::Back, false));
-            grid(items, 4, 4, BODY)
-        }
-        Screen::Range => {
+            // what the function needs beyond its range: the threshold, the sensor type
             let s = app.meter.settings();
-            if s.function == Function::Cont {
-                let thr = format!("THR\n{:.0}Ω", app.cont_threshold);
-                let items = vec![
-                    item("−", Action::ContThresholdDown, false),
-                    item("+", Action::ContThresholdUp, false),
-                    item(&thr, Action::ContThresholdUp, true),
-                    item("Back", Action::Back, false),
-                ];
-                grid(items, 2, 2, BODY)
-            } else {
-                let count = hw_range::range_count(s.function.wire()) as u8;
-                let mut items = vec![item("AUTO", Action::Auto, s.range == Range::Auto)];
-                for i in 0..count {
-                    let label = full_scale_label(s.function, i);
-                    let active = s.range == Range::Index(i);
-                    items.push(item(&label, Action::Range(i), active));
+            match s.function {
+                Function::Cont => {
+                    let thr = format!("THR\n{:.0}Ω", app.cont_threshold);
+                    let items = vec![
+                        item("−", Action::ContThresholdDown, false),
+                        item("+", Action::ContThresholdUp, false),
+                        item(&thr, Action::ContThresholdUp, true),
+                        item("Back", Action::Back, false),
+                    ];
+                    grid(items, 2, 2, BODY)
                 }
-                items.push(item("Back", Action::Back, false));
-                let cols = if items.len() <= 4 { 2 } else if items.len() <= 6 { 3 } else { 4 };
-                let rows = ((items.len() as i32) + cols - 1) / cols;
-                grid(items, cols, rows.max(2), BODY)
+                Function::Sensor => {
+                    let cur = s.sensor_type;
+                    let mut items: Vec<Button> =
+                        SensorType::ALL.iter().map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur)).collect();
+                    items.push(item("Back", Action::Back, false));
+                    grid(items, 4, 4, BODY)
+                }
+                _ => {
+                    let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
+                    grid(vec![item("Back", Action::Back, false)], 1, 1, area)
+                }
             }
         }
         Screen::Math => {
             let c = app.meter.calculation();
             let mut items: Vec<Button> = Calculation::ALL.iter().filter(|&&x| x != Calculation::Pf).map(|&x| item(x.name(), Action::Calc(x), x == c)).collect();
+            items.push(item("Clear", Action::TrendClear, false));
             items.push(item("ZERO", Action::Zero, false));
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 3, BODY)
+            // the statistics take the top strip, the calculations sit below
+            let area = Rect::new(BODY.x, BODY.y + 116, BODY.w, BODY.h - 116);
+            grid(items, 4, 3, area)
         }
         Screen::Trigger => {
             let holding = app.meter.is_holding();
@@ -412,15 +411,15 @@ pub fn body(app: &App) -> Vec<Button> {
         }
         Screen::Utility => grid(vec![
             item("Beeper", Action::Beeper, app.beeper),
-            item("Read AD", Action::ReadAd, false),
             item("Themes", Action::Screen(Screen::Themes), false),
+            item("Network", Action::Screen(Screen::Network), false),
             item("About", Action::About, false),
-            item("NET", Action::Screen(Screen::Network), false),
-            item("LXI", Action::Unsupported("LXI"), false),
-            item("Settings", Action::Unsupported("Settings"), false),
-            item("Test", Action::Unsupported("Test"), false),
             item("Back", Action::Back, false),
-        ], 3, 3, BODY),
+        ], 3, 2, BODY),
+        Screen::About => {
+            let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
+            grid(vec![item("Back", Action::Back, false)], 1, 1, area)
+        }
         Screen::Themes => theme_buttons(app),
         Screen::Network => network_buttons(app),
     }
@@ -686,7 +685,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let range_label = if s.function == Function::Cont {
         format!("THR\n{:.0}Ω", app.cont_threshold)
     } else if s.function == Function::Diode {
-        "2 V".to_string()
+        "2.1 V".to_string()
     } else if s.function == Function::Sensor {
         s.sensor_type.name().to_string()
     } else {
@@ -711,13 +710,17 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let cy = ar.y + 19;
     cv.triangle([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], t.btn_on_fg);
 
-    // HY3131 polling rate button (Slow/Medium/Fast), styled like AUTO, with its dropdown
+    // HY3131 polling rate button (Slow/Medium/Fast), styled like AUTO, with its dropdown. Where
+    // the manual fixes the rate (cont, diode, sensor, freq/period, cap) it is locked and dimmed.
     let rr = rate_btn_rect(app, &f.mb);
     let r_active = app.rate_dropdown;
+    let fixed = Rate::fixed_for(app.meter.settings().function);
     let r_border = if r_active { t.btn_active_border } else { t.btn_border };
     let r_fill = if r_active { t.btn_active } else { t.btn };
     draw_btn(cv, rr, r_fill, r_border);
-    cv.text_in(&f.mb, Rect::new(rr.x + 10, rr.y, rr.w - 26, rr.h), 0, app.meter.settings().rate.word(), t.text);
+    let rate_word = fixed.unwrap_or(app.meter.settings().rate).word();
+    let r_text = if fixed.is_some() { t.dim } else { t.text };
+    cv.text_in(&f.mb, Rect::new(rr.x + 10, rr.y, rr.w - 26, rr.h), 0, rate_word, r_text);
     let rx = (rr.x + rr.w) - 14;
     let ry = rr.y + 19;
     cv.triangle([(rx - 4, ry - 2), (rx + 4, ry - 2), (rx, ry + 3)], if r_active { t.accent } else { t.dim });
@@ -1340,6 +1343,87 @@ fn draw_dialog(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme, title: &str) {
     draw_buttons(cv, &body(app), &f.mb, t);
 }
 
+/// The settings of the current function: the continuity threshold, the sensor type; nothing to set
+/// on the plain measuring functions.
+fn draw_func_settings(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    let func = app.meter.settings().function;
+    let title = match func {
+        Function::Cont => "Continuity settings",
+        Function::Sensor => "Sensor settings",
+        other => other.name(),
+    };
+    cv.round(BODY, t.radius.max(8), t.panel, 255);
+    cv.round_outline(BODY, t.radius.max(8), t.panel_border);
+    cv.text(&f.mb, BODY.x + 14, BODY.y + 28, title, t.text);
+    if !matches!(func, Function::Cont | Function::Sensor) {
+        cv.text(&f.m, BODY.x + 14, BODY.y + 58, "no settings for this function", t.dim);
+    }
+    draw_buttons(cv, &body(app), &f.mb, t);
+}
+
+/// The statistics of the trend, or `None` while it holds no reading.
+fn trend_stats(app: &App) -> Option<(f64, f64, f64, usize)> {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut sum = 0.0;
+    let mut n = 0usize;
+    for &v in &app.trend {
+        if v.is_finite() {
+            let v = v as f64;
+            lo = lo.min(v);
+            hi = hi.max(v);
+            sum += v;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| (lo, hi, sum / n as f64, n))
+}
+
+/// The Math page: MAX/MIN/AVG/P-P of the trend over the calculations and the clear button.
+fn draw_math(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    cv.round(BODY, t.radius.max(8), t.panel, 255);
+    cv.round_outline(BODY, t.radius.max(8), t.panel_border);
+    cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "Math", t.text);
+    let (_num, unit) = app.main_parts();
+    let disp = if unit.is_empty() { 1.0 } else { 1.0 / unit_mul(&unit) };
+    let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
+    match trend_stats(app) {
+        Some((lo, hi, avg, n)) => {
+            let l1 = format!("MAX {}{u}    MIN {}{u}", fmt_num(hi * disp), fmt_num(lo * disp));
+            let l2 = format!("AVG {}{u}    P-P {}{u}    n {}", fmt_num(avg * disp), fmt_num((hi - lo) * disp), n);
+            cv.text(&f.l, BODY.x + 14, BODY.y + 64, &l1, t.reading);
+            cv.text(&f.l, BODY.x + 14, BODY.y + 94, &l2, t.label);
+        }
+        None => {
+            cv.text(&f.m, BODY.x + 14, BODY.y + 70, "no statistics yet", t.dim);
+        }
+    }
+    draw_buttons(cv, &body(app), &f.mb, t);
+}
+
+/// The About page: what runs here and how it is set.
+fn draw_about(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    cv.round(BODY, t.radius.max(8), t.panel, 255);
+    cv.round_outline(BODY, t.radius.max(8), t.panel_border);
+    cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "About", t.text);
+    let model = opendm858_hal::dm858::model::model();
+    let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
+    let rows = [
+        ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
+        ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
+        ("Front end".to_string(), mode.to_string()),
+        ("Value font".to_string(), app.value_face.clone()),
+        ("Theme".to_string(), format!("{} · {}", app.theme_id.name(), app.value_font.name())),
+    ];
+    let mut y = BODY.y + 68;
+    for (k, v) in rows {
+        cv.text(&f.m, BODY.x + 14, y, &k, t.dim);
+        cv.text(&f.mb, BODY.x + 220, y, &v, t.text);
+        y += 38;
+    }
+    draw_buttons(cv, &body(app), &f.mb, t);
+}
+
 fn draw_network(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.round(BODY, t.radius.max(8), t.panel, 255);
     cv.round_outline(BODY, t.radius.max(8), t.panel_border);
@@ -1449,12 +1533,12 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
         }
         Screen::Themes => draw_theme_picker(app, cv, f, t),
         Screen::Network => draw_network(app, cv, f, t),
-        Screen::Functions => draw_dialog(app, cv, f, t, "Measure / Function"),
-        Screen::Range => draw_dialog(app, cv, f, t, "Range"),
-        Screen::Math => draw_dialog(app, cv, f, t, "Math"),
+        Screen::Functions => draw_func_settings(app, cv, f, t),
+        Screen::Math => draw_math(app, cv, f, t),
         Screen::Trigger => draw_dialog(app, cv, f, t, "Trigger"),
         Screen::Second => draw_dialog(app, cv, f, t, "2ND Measurement"),
-        Screen::Utility => draw_dialog(app, cv, f, t, "Utility / Settings"),
+        Screen::Utility => draw_dialog(app, cv, f, t, "Utility"),
+        Screen::About => draw_about(app, cv, f, t),
     }
 
     draw_bottom(app, cv, f, t);
@@ -1500,7 +1584,7 @@ mod tests {
         // "THR 10Ω" split at its space: it crossed the column edge on one line (the CONT bug)
         assert_eq!(range_lines(&f.big, "THR 10Ω", cw), ("THR".into(), "10Ω".into()));
         // every label stays inside its column: on one line, split, or in a smaller font
-        for label in ["1000 V", "10 kΩ", "TC K", "Thermistor", "2 V", "50 MΩ", "100 µA"] {
+        for label in ["1000 V", "10 kΩ", "TC K", "Thermistor", "2.1 V", "50 MΩ", "100 µA"] {
             let (a, b) = range_lines(&f.big, label, cw);
             let f2 = fit_font(&[&f.big, &f.xl, &f.lb, &f.mb], &a, cw);
             assert!(f2.width(&a) <= cw, "{label}: line1 {a}");

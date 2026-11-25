@@ -35,6 +35,14 @@ impl Model {
         }
     }
 
+    /// The `MODEL =` code of the stock's productconfig.ini.
+    pub const fn stock_code(self) -> u16 {
+        match self {
+            Self::DM858 => 8458,
+            Self::DM858E => 8459,
+        }
+    }
+
     /// The model of a `MODEL = code - name` line of productconfig.ini.
     fn parse_line(line: &str) -> Option<Self> {
         let line = line.trim();

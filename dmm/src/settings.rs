@@ -216,6 +216,17 @@ impl Rate {
             },
         }
     }
+
+    /// The rate a function runs at where the manual fixes it (5.2 remarks): Continuity/Diode at
+    /// Fast (4½), Sensor/Freq/Period and Capacitance at Slow. `None` where the rate is selectable
+    /// (DCV/DCI/ACV/ACI/2WR/4WR). Switching the rate elsewhere writes nothing to the chip.
+    pub fn fixed_for(function: Function) -> Option<Self> {
+        match function {
+            Function::Cont | Function::Diode => Some(Self::Fast),
+            Function::Sensor | Function::Freq | Function::Period | Function::Cap => Some(Self::Slow),
+            _ => None,
+        }
+    }
 }
 
 /// Everything the front end needs to know.
@@ -302,6 +313,13 @@ mod tests {
         // and the fixed ones: Sensor/Freq/Period 5½, Cont/Diode 4½, Cap 3½
         assert_eq!(Rate::Fast.resolution_halves(Function::Sensor), 11);
         assert_eq!(Rate::Slow.resolution_halves(Function::Freq), 11);
+        // the fixed-rate functions keep their rate: Cont/Diode run Fast, the rest Slow
+        assert_eq!(Rate::fixed_for(Function::Dcv), None);
+        assert_eq!(Rate::fixed_for(Function::Aci), None);
+        assert_eq!(Rate::fixed_for(Function::Cont), Some(Rate::Fast));
+        assert_eq!(Rate::fixed_for(Function::Diode), Some(Rate::Fast));
+        assert_eq!(Rate::fixed_for(Function::Sensor), Some(Rate::Slow));
+        assert_eq!(Rate::fixed_for(Function::Cap), Some(Rate::Slow));
         assert_eq!(Rate::Fast.resolution_halves(Function::Diode), 9);
         assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 7);
     }

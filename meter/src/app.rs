@@ -28,13 +28,13 @@ use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFr
 pub enum Screen {
     Main,
     Functions,
-    Range,
     Math,
     Trigger,
     Second,
     Utility,
     Themes,
     Network,
+    About,
 }
 
 impl Screen {
@@ -42,13 +42,13 @@ impl Screen {
         match self {
             Self::Main => "main",
             Self::Functions => "functions",
-            Self::Range => "range",
             Self::Math => "math",
             Self::Trigger => "trigger",
             Self::Second => "second",
             Self::Utility => "utility",
             Self::Themes => "themes",
             Self::Network => "network",
+            Self::About => "about",
         }
     }
 }
@@ -168,6 +168,8 @@ pub enum Action {
     BrightnessUp,
     /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
+    /// Clear the trend and the statistics of the Math page.
+    TrendClear,
     /// Toggle network mode between DHCP and Static.
     NetModeToggle,
     /// Toggle SSH server enable/disable.
@@ -894,6 +896,13 @@ impl App {
                 self.toast = format!("Rate: {}", next.word());
             }
             Action::RateDropdown => {
+                // where the manual fixes the rate (5.2 remarks) there is nothing to pick: those
+                // rows run their own timing and the rate writes nothing to the chip
+                if let Some(rate) = Rate::fixed_for(self.meter.settings().function) {
+                    self.rate_dropdown = false;
+                    self.toast = format!("rate is fixed: {}", rate.word());
+                    return Ok(());
+                }
                 self.rate_dropdown = !self.rate_dropdown;
                 if self.rate_dropdown {
                     self.range_dropdown = false;
@@ -1018,12 +1027,7 @@ impl App {
                 // If continuity output is active, keep driver state enabled; utility setting will be applied on next idle transition/toggle.
             }
             Action::About => {
-                let mode = if self.front.is_sim() { "simulated front end" } else { "hardware front end" };
-                self.toast = format!(
-                    "opendm858 {} ({}): debug UI, {mode}",
-                    env!("CARGO_PKG_VERSION"),
-                    opendm858_hal::dm858::model::model().name()
-                );
+                self.screen = Screen::About;
             }
             Action::ReadAd => match self.front.read_ad_raw() {
                 Ok(ad) => {
@@ -1054,6 +1058,10 @@ impl App {
             Action::BrightnessUp => {
                 self.step_brightness(1);
                 self.toast = format!("Brightness: {}%", self.brightness);
+            }
+            Action::TrendClear => {
+                self.trend.clear();
+                self.toast = "statistics cleared".to_string();
             }
             Action::TrendIntervalNext => {
                 self.trend_ms = match self.trend_ms {
@@ -1393,7 +1401,7 @@ pub fn full_scale_label(f: Function, index: u8) -> String {
     let fs = range::full_scale(f.wire(), index as i8);
     if fs <= 0.0 {
         return match f {
-            Function::Diode => "2 V".into(),
+            Function::Diode => "2.1 V".into(),
             Function::Cont => "1 kΩ".into(),
             _ => "AUTO".into(),
         };
