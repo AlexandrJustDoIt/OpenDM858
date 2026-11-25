@@ -442,31 +442,16 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
 /// adjustments from observations; it must be validated/extended. Returns `None` for unresolved autorange.
 ///
 /// Safety: caller must still enforce 595 actuation policy and forbidden ranges.
-/// FR-05 scan rate to the AD1 R22 of a row: the chip-level mapping verified on hardware for
-/// the same HY3131 (R22 = AD1OS[7:5]
-/// AD1CHOP[4:3] AD1OSR[2:0], the conversion period is OSR * 30 / SYSCLK, doubled by the chopper,
-/// SYSCLK 4.9152 MHz). The DM858 stock's own rate mapping is not recovered — the strace saw register
-/// bursts on rate changes but not their contents (docs/dm858-hy3131.md) — so this mapping stands in
-/// for it until it is checked on a unit:
-///
-/// | rate | DC V / A (AD1)              | ohm     | DC period  |
-/// |------|-----------------------------|---------|------------|
-/// | 0 S  | `0x17` OSR 32768 chopped    | `0x17`  | ~400 ms    |
-/// | 1 M  | `0x16` OSR 16384 chopped    | `0x17`  | ~200 ms    |
-/// | 2 F  | `0x06` OSR 16384 unchopped  | `0x16`  | ~100 ms    |
-///
-/// Ohm stays chopped at every rate (an unchopped ohm would need a per-range offset, not
-/// done here either). The rate does not set AD1 in AC (AD2/RMS), cap/freq/period (counter gates),
-/// cont, diode and sensor (the "not applicable" list), nor in DCI: the type2 path computes
-/// DCI's own R22 (the patch at 9b048: 0x03 for cfg16=0) and the stock's rate mapping for current
-/// is not recovered — overwriting it with the DCV timing stalled the conversions (mostly-zero
-/// reads), so the row's own R22 stays.
+/// The rate's AD1 R22 for the ohm rows, captured on a DM858 stock (strace of `blueDamsel`,
+/// docs/dm858-hy3131.md): the rate writes the chip **only** in the ohm functions — Slow `0x16`,
+/// Medium `0x13`, Fast `0x13` (R22 = AD1OS[7:5] AD1CHOP[4:3] AD1OSR[2:0], chopped at every rate;
+/// Medium and Fast share the 4½-digit timing, one row). Everywhere else the stock changes nothing
+/// on the bus: the DCV/DCI/ACV/ACI rates are software averaging (the rows keep their own R22),
+/// and cont, diode, sensor, freq/period and cap have no rate at all.
 pub fn rate_r22(func: u8, rate: u8) -> Option<u8> {
     match func {
-        // DCV: the AD1 (DC) function
-        0 => Some(match rate { 2 => 0x06, 1 => 0x16, _ => 0x17 }),
         // Ohm2, Ohm4
-        4 | 5 => Some(match rate { 2 => 0x16, _ => 0x17 }),
+        4 | 5 => Some(match rate { 0 => 0x16, _ => 0x13 }),
         _ => None,
     }
 }
@@ -520,9 +505,9 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     // Freq (func 10) observed with realfunc=1 in FM args; cfg_type used as 10 in our mapping is plausible given type10 path matches sel53149.
     // CONT/DIODE: use observed settled 595 byte 0x02 (RE path computed sl=0).
     // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping uncertain.
-    // NOTE: scan rate (S/M/F) is not part of the recovered UpdateConfig algorithm (the stock's own
-    // rate mapping is not recovered, and observed 595 bytes did not change with rate). It is applied
-    // on top of the computed row by `apply_rate_r22` (the chip-level FR-05 mapping).
+    // NOTE: scan rate (S/M/F) is not part of the recovered UpdateConfig algorithm (and the stock's
+    // own rows do not change with it outside the ohm functions). It is applied on top of the
+    // computed row by `apply_rate_r22` (the ohm AD1 timing, captured on a DM858 stock).
     let _ = ui.autorange;
 
     Some(s)
@@ -547,14 +532,17 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_rate_sets_the_ad1_timing_of_the_dc_rows() {
-        assert_eq!(r22(&row(0, 2, 0)), 0x17); // DCV, slow: OSR 32768 chopped
-        assert_eq!(r22(&row(0, 2, 1)), 0x16); // DCV, medium: OSR 16384 chopped
-        assert_eq!(r22(&row(0, 2, 2)), 0x06); // DCV, fast: OSR 16384 unchopped
+    fn the_dc_rows_keep_their_own_r22_at_every_rate() {
+        // captured on a DM858 stock: the DC rows keep their own R22 (0x02 in the 22:48:16 row)
+        // at every rate - the rate is software averaging there (FM_UpdateConfig logs it, the bus
+        // stays quiet)
+        for rate in 0..3 {
+            assert_eq!(r22(&row(0, 2, rate)), 0x02);
+        }
     }
 
-    /// DCI keeps the R22 its type2 path computes (0x13 for cfg16=1: chopped) at every rate: the
-    /// stock's rate mapping for current is not recovered, and the DCV timing stalled the conversions.
+    /// DCI keeps the R22 its type2 path computes (0x13, chopped) at every rate: the stock writes
+    /// nothing on a current-rate change (captured on a DM858).
     #[test]
     fn the_dci_rows_keep_the_type2_r22_at_every_rate() {
         for rate in 0..3 {
@@ -565,8 +553,11 @@ mod tests {
 
     #[test]
     fn the_ohm_rows_stay_chopped_at_every_rate() {
-        assert_eq!(r22(&row(4, 2, 0)), 0x17); // 2WR, slow
-        assert_eq!(r22(&row(4, 2, 2)), 0x16); // 2WR, fast: chopped, unlike the DC rows
+        // captured on a DM858 stock: the rate sets the ohm AD1 timing (Slow 0x16, Medium and Fast
+        // 0x13 - one 4½-digit row), chopped at every rate
+        assert_eq!(r22(&row(4, 2, 0)), 0x16); // 2WR, slow
+        assert_eq!(r22(&row(4, 2, 1)), 0x13); // 2WR, medium
+        assert_eq!(r22(&row(4, 2, 2)), 0x13); // 2WR, fast
     }
 
     /// Register 0x24 of a row (the pair index 7; untouched by the rate and the type2 patch).
