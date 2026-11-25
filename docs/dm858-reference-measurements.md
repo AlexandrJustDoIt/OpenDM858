@@ -41,7 +41,17 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
   in R22), and DCV/DCI/ACV/ACI are software averaging. Full details and the checklist:
   [dm858-hy3131.md](dm858-hy3131.md).
 
+## OpenDM858 verification against the Fluke (2026-11-26)
+
+The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to the Fluke:
+
+- [x] **ACI — verified, matches the Fluke completely.** No scale work needed.
+- [ ] DCV
+- [ ] DCI
+- [ ] 2WR
+- [ ] CAP (apply the ×1.032 / ×1.345 corrections first, then check both capacitors)
+
 ## Next
 
-Boot OpenDM858 (FEL) and repeat the five points: DCV/DCI/2WR against the Fluke (accuracy), and the
-two capacitors to apply the CAP corrections above.
+Finish the checklist above: DCV/DCI/2WR against the Fluke (accuracy), and the two capacitors to
+apply the CAP corrections.
