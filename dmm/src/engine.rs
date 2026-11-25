@@ -344,6 +344,10 @@ impl Meter {
                 if target == index {
                     break;
                 }
+                println!(
+                    "opendm858: autorange {} -> {} (overload={} value={:e})",
+                    index, target, raw.overload, raw.value
+                );
                 index = target;
                 match self.read_at(front, index) {
                     Ok(r) => raw = r,

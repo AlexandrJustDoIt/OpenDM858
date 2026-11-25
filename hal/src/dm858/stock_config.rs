@@ -304,7 +304,7 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         _ => (0, 255),
     };
 
-    let mut buf = [0u8; 52];
+    let mut buf: [u8; 52];
 
     match path {
         0 => {

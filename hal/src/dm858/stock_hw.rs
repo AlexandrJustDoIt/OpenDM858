@@ -213,7 +213,7 @@ fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
 fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String) -> Option<(f64, bool)> {
     let raw1 = decode_ad1_count_raw(ad)?;
     let raw2 = decode_ad2_count_raw(ad).unwrap_or(0);
-    let raw3 = decode_ad3_count_raw(ad).unwrap_or(0);
+    let _raw3 = decode_ad3_count_raw(ad).unwrap_or(0);
     let rms = decode_rms_count(ad).unwrap_or(0.0);
     let raw = match config.function {
         // Temporary stopgap: ACV AD2 causes autorange runaway due to range config issue.
@@ -534,14 +534,26 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     last_r22: Option<u8>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
-    /// The oscillator period in gate ticks of the last finished CAP counter window (the running
-    /// window is partial and is not reported).
+    /// The oscillator period in gate ticks of the CAP counter: the average over every counted
+    /// period since the window start (a DM40-style whole-window average, not a per-sample ratio -
+    /// the ratio swings by one whole period and made the display crawl in steps).
     cap_period: f64,
-    /// When the CAP counter window started (the window is judged by time: a 24-bit gate wraps and
-    /// a stuck window read as permanent OL).
-    cap_window_t: Option<std::time::Instant>,
+    /// The window the average is taken over: the deltas of the last ~3 s (gate ticks and counted
+    /// periods per sample), oldest retires. A long-ago reconfigure cannot bias the reading and a
+    /// slow drift still shows.
+    cap_win: std::collections::VecDeque<(std::time::Instant, u32, u32)>,
+    /// The previous CAP counter sample (cta, ctb, ctc, when it was read): the periods between two
+    /// samples add to the sum, so a 24-bit counter wrap cannot corrupt it.
+    cap_prev: Option<(u32, u32, u32, std::time::Instant)>,
+    /// When the period counter last advanced. The gate ticks (cta) run free even without an
+    /// oscillation, so the "no periods at all" case is judged by ctb standing still: a capacitor
+    /// far above the range keeps the oscillator from ever completing a period (observed: 92 µF on
+    /// the 1 nF range froze ctb and the display held a stale stray reading forever).
+    cap_ctb_tick: Option<std::time::Instant>,
+    /// The output updates at most once a second and stands in between, like the DM40's.
+    cap_next_out: Option<std::time::Instant>,
     /// The CTA of the previous CAP read: unchanged means the comparator gate is not ticking
-    /// (no oscillation on this range) and the window would never close on its own.
+    /// (no oscillation on this range) and the period would never accumulate.
     cap_last_cta: u32,
     /// When the CAP counter last advanced: the stall (and its restart) is judged by time, not by
     /// two reads — restarting on every read would stop the counter from ever ticking.
@@ -589,7 +601,10 @@ impl<R: Shift595> StockFrontEnd<R> {
             last_r22: None,
             last_r20: None,
             cap_period: 0.0,
-            cap_window_t: None,
+            cap_win: std::collections::VecDeque::new(),
+            cap_prev: None,
+            cap_ctb_tick: None,
+            cap_next_out: None,
             cap_last_cta: 0,
             cap_last_tick: None,
             last_error: None,
@@ -774,27 +789,90 @@ impl<R: Shift595> StockFrontEnd<R> {
         self.spi.read_data(0x15, &mut b)?;
         let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
         let (ctb, cta) = (u24(3), u24(6));
-        let mut dbg = format!("cap cta={cta} ctb={ctb} ");
-        // The comparator gates the counter: without oscillation the ticks stop and the window
-        // would never close. The stall is judged by time (0.5 s without a tick): restarting on
-        // every equal read would restart the counter faster than it ticks and kill it for good.
-        // The window itself is judged by its age too: the 24-bit gate wraps to 0 and a wrapped
-        // window read as permanent OL (it never hit the tick threshold again).
+        let ctc = u24(0);
+        let mut dbg = format!("cap cta={cta} ctb={ctb} ctc={ctc} ");
+        // DM40-style: one accumulation window per reading. The counter free-runs and every whole
+        // period counted between two samples adds to the window sums; the reading is the window's
+        // average, published at most once a second, and stands until the next one. A per-sample
+        // ratio swings by one whole period over a handful of counted ones - that was the display
+        // crawling 80-85-88-90 on a beat with the read cadence, and the autorange chasing it.
         let now = std::time::Instant::now();
-        let wrapped = self.cap_last_cta > 0xf0_0000 && cta < 0x10_0000;
-        if cta != self.cap_last_cta {
-            self.cap_last_cta = cta;
-            self.cap_last_tick = Some(now);
+        if let Some((p_cta, p_ctb, _p_ctc, p_at)) = self.cap_prev {
+            if p_at.elapsed() < std::time::Duration::from_secs(2) {
+                let d_cta = cta.wrapping_sub(p_cta) & 0xff_ffff;
+                let d_ctb = ctb.wrapping_sub(p_ctb) & 0xff_ffff;
+                // d_ctb absurdly large = the counter window restarted between the samples (the
+                // registers jumped) - such a delta is garbage and would spike the reading.
+                if d_ctb > 0 && d_ctb < 0x80_0000 {
+                    self.cap_ctb_tick = Some(now);
+                    let est = d_cta as f64 / d_ctb as f64;
+                    // A swapped capacitor steps the period at once (its deltas are way off the
+                    // published period, and unlike a young window's phase noise they stay off).
+                    // Re-baseline instead of dragging the old window along for three seconds.
+                    if self.cap_period > 0.0
+                        && d_ctb >= 8
+                        && (est > 1.5 * self.cap_period || est < 0.67 * self.cap_period)
+                    {
+                        self.cap_win.clear();
+                        self.cap_period = 0.0;
+                        dbg.push_str("re-baselined ");
+                    }
+                    self.cap_win.push_back((now, d_cta, d_ctb));
+                    dbg.push_str(&format!("d {d_cta}/{d_ctb} "));
+                }
+            }
         }
-        let stalled = self.cap_last_tick.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(500));
-        let age = self.cap_window_t.map_or(u128::MAX, |t| t.elapsed().as_millis());
-        if ctb == 0 && (age > 3000 || stalled || wrapped) {
-            // A window that ran without periods (or no oscillation at all): the capacitor is too
-            // big for this range — overload walks autorange up to the range that fits. The
-            // counter restarts here too: skipping it left a wrapped window stuck on OL.
-            dbg.push_str("no periods: overload");
+        // The HY3131 counter window on the big (ramp) rows ends when CTC passes ~8e6 ticks
+        // (~1.7 s) and the chip then stops the whole counter until ENCTR is toggled - observed as
+        // cta/ctb/ctc all freezing (46979/199/8305318) with cta already restarted from its
+        // preset. The stock restarts its window there ("the window runs ... and is then
+        // restarted"); we do the same, dropping the one sample around the restart because a
+        // delta across the reset is garbage - it spiked the reading once (the 1.19 mF walk-away).
+        // Without the restart the frozen counter read as "no periods" three seconds later, i.e.
+        // an overload, and the autorange bounced 6->7->6 for ever.
+        let frozen = self.cap_prev.is_some_and(|(pa, pb, pc, pt)| {
+            cta == pa && ctb == pb && ctc == pc && pt.elapsed() > std::time::Duration::from_millis(500)
+        });
+        let win_end = self.config.range >= 6 && ctc >= 8_000_000;
+        if win_end || frozen {
             self.cap_ctr_restart();
-            self.cap_window_t = Some(now);
+            self.cap_prev = None;
+            dbg.push_str("window restart ");
+        } else {
+            self.cap_prev = Some((cta, ctb, ctc, now));
+        }
+        // The window is the last ~5 s of deltas: their ratio is the ticks/periods average over
+        // everything inside (the interior phase terms cancel), so only the two window edges
+        // contribute error - one period out of the counted ones. 5 s at the ramp rows' ~65 Hz is
+        // ~300 periods (±0.3 %); old samples retire so a slow drift still shows. A slow
+        // oscillation keeps its deltas until 24 periods remain - time-based retirement alone left
+        // a 1 Hz range with too few periods and the window never matured.
+        let mut win_ctb_total: u64 = self.cap_win.iter().map(|(_, _, db)| *db as u64).sum();
+        while let Some(&(t, _, db)) = self.cap_win.front() {
+            let old = t.elapsed() > std::time::Duration::from_secs(5);
+            if old && win_ctb_total - db as u64 >= 24 {
+                win_ctb_total -= db as u64;
+                self.cap_win.pop_front();
+            } else {
+                break;
+            }
+        }
+        self.cap_ctb_tick.get_or_insert(now);
+        // The gate ticks (cta) run free even without an oscillation, so "no periods at all" is
+        // judged by ctb standing still: a capacitor far above the range never completes a period
+        // (observed: 500 µF on the 1 nF range froze ctb while the display held a stale stray
+        // reading forever). Three seconds is past any real range's period (the stock's own window
+        // is three periods or ~3 s). The cta-based "stalled" test used to share this path and
+        // fired right after every reconfigure - it kept the autorange bouncing 6->7->6 and
+        // resetting the window (the OL/553/490 cycle) - so periods are the only judge now.
+        let no_periods = self.cap_ctb_tick.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(3));
+        if no_periods {
+            dbg.push_str("no periods: overload");
+            println!("opendm858: cap OL (cta={cta} ctb={ctb} since_period={:?})", self.cap_ctb_tick.map(|t| t.elapsed()));
+            self.cap_ctr_restart();
+            self.cap_prev = None;
+            self.cap_win.clear();
+            self.cap_ctb_tick = Some(now);
             self.cap_last_tick = Some(now);
             self.last_debug = Some(dbg);
             self.last_error = None;
@@ -806,28 +884,53 @@ impl<R: Shift595> StockFrontEnd<R> {
                 timestamp_ns: 0,
             });
         }
-        // A window ends after 3 periods (quick ranges answer in well under a second), one period
-        // once the window has run a while (slow RC), or simply by age (~3 s, near the gate's end).
-        let done = (ctb >= 3 && age > 100) || (ctb >= 1 && age > 500) || age > 3000 || wrapped;
-        if done || stalled {
-            if ctb > 0 {
-                self.cap_period = cta as f64 / ctb as f64;
-            }
-            self.cap_ctr_restart();
-            self.cap_window_t = Some(now);
-            self.cap_last_tick = Some(now);
-            dbg.push_str("restart ");
+        // DM40 rhythm: the reading is the whole periods of the window, published at most once a
+        // second and held in between. The first publication waits for a second of accumulation
+        // (fast ranges bank ~65 periods there) or three whole periods on the slow RC ranges.
+        // Young window noise was the OL/553/490 cycle: the spike read as overload, the autorange
+        // walked 6->7->6, each walk restarted the window, and the next young window spiked again.
+        let (win_cta, win_ctb) = self
+            .cap_win
+            .iter()
+            .fold((0.0f64, 0u64), |(a, b), (_, da, db)| (a + *da as f64, b + *db as u64));
+        let win_span = self
+            .cap_win
+            .front()
+            .map_or(std::time::Duration::ZERO, |(t, _, _)| t.elapsed());
+        let mature = (win_ctb >= 16 && win_span >= std::time::Duration::from_secs(1))
+            || (win_ctb >= 3 && win_span >= std::time::Duration::from_secs(2));
+        let due = self.cap_next_out.is_none_or(|t| now >= t);
+        if mature && due {
+            self.cap_period = win_cta / win_ctb as f64;
+            self.cap_next_out = Some(now + std::time::Duration::from_secs(1));
+            dbg.push_str(&format!("window {}p {:.1}s -> period={:.0} ", win_ctb, win_span.as_secs_f64(), self.cap_period));
+        } else {
+            dbg.push_str(&format!("measuring {}p {:.1}s ", win_ctb, win_span.as_secs_f64()));
         }
         if self.cap_period <= 0.0 {
             dbg.push_str("window starting");
             self.last_debug = Some(dbg);
+            self.last_error = None;
             return Err(FrontEndError::NotImplemented);
         }
-        // The cali_6_* count space is the oscillator period in gate ticks scaled by 512 on the
-        // oscillator rows (ranges 0..5, the T52744 block); the ramp rows (6/7, the T52710 base)
-        // are in plain ticks. The 512 is fitted on the unit (89.6 µF against a DM40: 504 measured,
-        // 512 accepted; the ramp rows fitted 1.0 on the same cap).
-        let scale = if self.config.range < 6 { 512.0 } else { 1.0 };
+        // Count scale: the cali_6_* curves live in the stock's count space and the measured
+        // oscillator period has to be mapped into it per range. Rows 0..5 (the T52744 block)
+        // share one factor: 512 was fitted on the unit and ×1.025 puts the 100 µF range on the
+        // Fluke (92.5 µF vs 90.3 read, 2026-11-26). The ramp rows (6/7, the T52710 base) run one
+        // shared oscillator but their two curves sit 14.7x apart in count space (cali_6_6:
+        // 206205 counts per mF, cali_6_7: 14001), so each needs its own factor - without it the
+        // 10 mF range read the same period as 1 mF and showed the 500 µF capacitor as 5 mF.
+        // Both ramp factors are fitted on the Fluke's 500 µF capacitor
+        // (docs/dm858-reference-measurements.md).
+        const CAP_SCALE: [f64; 8] = [
+            524.6, 524.6, 524.6, 524.6, 524.6, 524.6, // 0..5 oscillator rows (512 × 1.025)
+            1.50,   // 6: 1 mF ramp row
+            0.1018, // 7: 10 mF ramp row (14.73x finer count space)
+        ];
+        let scale = CAP_SCALE
+            .get(self.config.range.max(0) as usize)
+            .copied()
+            .unwrap_or(524.6);
         let count = self.cap_period * scale;
         dbg.push_str(&format!("count={count:.1} period={:.0} ", self.cap_period));
         let out = decode_cal(self.config, count, &mut dbg);
@@ -970,18 +1073,27 @@ fn settle_after_config(rate: WireRate) {
 
 impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+        let range_changed = self.config.range != config.range;
         self.config = config;
         match self.compute_for(config) {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());
                 self.last_error = None;
                 self.apply(&stock)?;
-                self.cap_period = 0.0;
-                self.cap_window_t = None;
+                // the window survives a same-range reconfigure (the counter restart only costs
+                // the phase of the samples around it), but a range change moves the oscillator's
+                // timing resistor - the period means a different capacitance there and must go
+                if range_changed {
+                    self.cap_period = 0.0;
+                    self.cap_next_out = None;
+                    self.cap_win.clear();
+                }
+                self.cap_prev = None;
+                self.cap_ctb_tick = Some(std::time::Instant::now());
                 self.cap_last_cta = 0;
                 self.cap_ctr_restart();
-                self.cap_window_t = Some(std::time::Instant::now());
                 self.cap_last_tick = Some(std::time::Instant::now());
+                println!("opendm858: configure range={} rate={}", config.range, config.rate as u8);
                 settle_after_config(self.config.rate);
                 Ok(())
             }
