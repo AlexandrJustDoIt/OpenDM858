@@ -5,7 +5,7 @@
 tools/fonts/LICENSE-Roboto.txt). Glyphs: ASCII 32..126 plus a few symbols, each an 8-bit alpha bitmap with metrics
 relative to the baseline.
 
-Format: "OOSF", u16 font count, then per font: <HHHHI size ascent descent nglyphs alphalen>, nglyphs records
+Format: "ODMF", u16 font count, then per font: <HHHHI size ascent descent nglyphs alphalen>, nglyphs records
 <IhhhhhhI cp w h x0 y0 adv 0 off>, alpha bytes."""
 import os, struct, sys
 from PIL import ImageFont, Image, ImageDraw
@@ -16,7 +16,7 @@ FONTS = [("s", "Regular", 12), ("sb", "Medium", 12), ("m", "Regular", 14), ("mb"
          ("big", "Regular", 64), ("huge", "Regular", 96), ("xhuge", "Regular", 128), ("mega", "Regular", 192)]
 EXTRA = ["µ", "±", "°", "Ω", "×", "Δ", "²", "·", "σ", "…"]  # µ ± ° Ω × Δ ² · σ …
 CHARS = [chr(c) for c in range(32, 127)] + EXTRA
-blob = bytearray(b"OOSF") + struct.pack("<H", len(FONTS))
+blob = bytearray(b"ODMF") + struct.pack("<H", len(FONTS))
 for name, face, size in FONTS:
     f = ImageFont.truetype(os.path.join(HERE, f"Roboto-{face}.ttf"), size)
     asc, desc = f.getmetrics()

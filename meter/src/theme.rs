@@ -3,7 +3,7 @@
 
 //! Visual themes for the meter UI. Colors are the primary customization point; layout is shared.
 
-use oos_render::{rgb, Rgb};
+use opendm858_render::{rgb, Rgb};
 
 /// Identifies a built-in theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +34,7 @@ impl ThemeId {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "dark" | "oos" | "oss" => Some(Self::Dark),
+            "dark" => Some(Self::Dark),
             "candy_club" | "candy club" | "candyclub" | "candy" => Some(Self::CandyClub),
             "light" | "lite" | "day" => Some(Self::Light),
             _ => None,

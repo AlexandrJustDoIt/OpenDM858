@@ -32,7 +32,7 @@ Power-cycle из FEL/кастомной загрузки возвращает п
 
 ## 3. Сборка (перед загрузкой)
 
-### 3.1 Userspace (`opendm858`, `oos-dmmd`) для ARM
+### 3.1 Userspace (`opendm858`, `opendm858-dmmd`) для ARM
 Из корня репозитория:
 ```bash
 cd meter && cargo build --release --target armv7-unknown-linux-musleabihf
@@ -40,7 +40,7 @@ cd ../dmmd && cargo build --release --target armv7-unknown-linux-musleabihf
 ```
 Артефакты:
 - `meter/target/armv7-unknown-linux-musleabihf/release/opendm858`
-- `dmmd/target/armv7-unknown-linux-musleabihf/release/oos-dmmd`
+- `dmmd/target/armv7-unknown-linux-musleabihf/release/opendm858-dmmd`
 
 ### 3.2 Initramfs (обязательно после изменения `opendm858`/rcS)
 `fel-boot.sh` загружает initramfs, в котором лежат `opendm858` и модули (`disp.ko` и др.). Если initramfs старее собранного модуля, `fel-boot.sh` (по умолчанию) откажется запускаться.
@@ -190,7 +190,7 @@ ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168
 - SSH можно отключить/включить и настроить сеть в UI `Utility -> NET`; настройки сохраняются в state-файл OpenDM858, если он доступен.
 
 ## 6. Что должно произойти после загрузки
-- Грузятся U-Boot → kernel (6.12, `-oos-dm858`) → initramfs `/init` (busybox).
+- Грузятся U-Boot → kernel (6.12, `-opendm858`) → initramfs `/init` (busybox).
 - `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), insmod disp/cfb*, `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
 - На UART: сообщения загрузки, логи `opendm858 init: ...`, маркер `opendm858 init: shell available on ttyS0` и доступный интерактивный shell на `ttyS0` (см. 5.4). На экране (при рабочем display) запускается UI.
 - При наличии spidev UI стартует с аппаратным фронтендом (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).

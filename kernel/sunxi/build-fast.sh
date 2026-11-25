@@ -14,10 +14,10 @@ out="$here/out/base"
 
 # the image is tagged by the hash of its Dockerfile (docker.sh); it is built when missing
 . "$here/docker.sh"
-image=$(oos_kbuild_image) || exit 1
+image=$(opendm858_kbuild_image) || exit 1
 mkdir -p "$out"
 
-docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
+docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
 	W=/w/work; K=$W/linux-6.12.119; O=$W/kbuild-6.12-dm858
 	[ -d "$K" ] || { echo "no source in volume, run build.sh first" >&2; exit 1; }
 	[ -f "$O/.config" ] || { echo "no .config in volume, run build.sh first" >&2; exit 1; }
@@ -81,8 +81,8 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 	grep -q "CONFIG_POWER_RESET=y" "$O/.config" || echo "CONFIG_POWER_RESET=y" >> "$O/.config"
 	grep -q "CONFIG_POWER_RESET_SUNXI_FEL=y" "$O/.config" || echo "CONFIG_POWER_RESET_SUNXI_FEL=y" >> "$O/.config"
 	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
-	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=oos KBUILD_BUILD_HOST=oos
-	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-oos-dm858
+	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=opendm858 KBUILD_BUILD_HOST=opendm858
+	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-opendm858
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules > "$W/make-fast.log" 2>&1 || { tail -n 40 "$W/make-fast.log"; exit 1; }
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb >> "$W/make-fast.log" 2>&1 || { tail -n 30 "$W/make-fast.log"; exit 1; }
 	cp "$O/arch/arm/boot/zImage" /out/Image

@@ -12,16 +12,16 @@
 
 use std::path::PathBuf;
 
-use oos_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
-use oos_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
-use oos_hal::dm858::range;
+use opendm858_dmm::{Calculation, Function, Meter, Range, Rate, Reading, Unit};
+use opendm858_hal::dm858::frontend::{AdRaw, FrontEnd, Sim};
+use opendm858_hal::dm858::range;
 
 use crate::theme::{Theme, ThemeId};
 use crate::keyboard::{Keyboard, NetTarget};
 use crate::net::{NetConfig, NetMode};
 
 #[cfg(target_os = "linux")]
-use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
+use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
 
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +77,7 @@ impl ValueFont {
     }
 }
 
-/// Pages in the OOS-style main menu overlay.
+/// Pages in the main menu overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuPage {
     Root,
@@ -118,7 +118,7 @@ pub enum Action {
     /// Toggle the sensor-type dropdown (TC B..T, RTD, thermistor, user) in the Sensor function.
     SensorTypeDropdown,
     /// Set the sensor type from that dropdown.
-    SensorTypeSet(oos_hal::dm858::sensor::SensorType),
+    SensorTypeSet(opendm858_hal::dm858::sensor::SensorType),
     /// Toggle the value-size dropdown of the Display settings page.
     ValueFontDropdown,
     /// Set the main value's font size from that dropdown.
@@ -246,7 +246,7 @@ impl Front {
         }
     }
 
-    pub fn read_ad_raw(&mut self) -> Result<AdRaw, oos_hal::dm858::frontend::FrontEndError> {
+    pub fn read_ad_raw(&mut self) -> Result<AdRaw, opendm858_hal::dm858::frontend::FrontEndError> {
         match self {
             Front::Sim(s) => s.read_ad_raw(),
             #[cfg(target_os = "linux")]
@@ -255,7 +255,7 @@ impl Front {
     }
 
     /// Debug: applies an arbitrary HY3131 row + 595 byte (`rawcfg` experiments).
-    pub fn apply_raw(&mut self, row: [u8; 52], byte: u8) -> Result<(), oos_hal::dm858::frontend::FrontEndError> {
+    pub fn apply_raw(&mut self, row: [u8; 52], byte: u8) -> Result<(), opendm858_hal::dm858::frontend::FrontEndError> {
         match self {
             Front::Sim(s) => s.apply_raw(row, byte),
             #[cfg(target_os = "linux")]
@@ -293,7 +293,7 @@ impl Front {
 }
 
 impl FrontEnd for Front {
-    fn configure(&mut self, config: oos_hal::dm858::frontend::Config) -> Result<(), oos_hal::dm858::frontend::FrontEndError> {
+    fn configure(&mut self, config: opendm858_hal::dm858::frontend::Config) -> Result<(), opendm858_hal::dm858::frontend::FrontEndError> {
         match self {
             Front::Sim(s) => s.configure(config),
             #[cfg(target_os = "linux")]
@@ -301,7 +301,7 @@ impl FrontEnd for Front {
         }
     }
 
-    fn read(&mut self) -> Result<oos_hal::dm858::frontend::RawReading, oos_hal::dm858::frontend::FrontEndError> {
+    fn read(&mut self) -> Result<opendm858_hal::dm858::frontend::RawReading, opendm858_hal::dm858::frontend::FrontEndError> {
         match self {
             Front::Sim(s) => s.read(),
             #[cfg(target_os = "linux")]
@@ -309,7 +309,7 @@ impl FrontEnd for Front {
         }
     }
 
-    fn config(&self) -> oos_hal::dm858::frontend::Config {
+    fn config(&self) -> opendm858_hal::dm858::frontend::Config {
         match self {
             Front::Sim(s) => s.config(),
             #[cfg(target_os = "linux")]
@@ -317,7 +317,7 @@ impl FrontEnd for Front {
         }
     }
 
-    fn read_ad_raw(&mut self) -> Result<AdRaw, oos_hal::dm858::frontend::FrontEndError> {
+    fn read_ad_raw(&mut self) -> Result<AdRaw, opendm858_hal::dm858::frontend::FrontEndError> {
         Front::read_ad_raw(self)
     }
 }
@@ -374,7 +374,7 @@ pub struct App {
     pub value_font: ValueFont,
     /// Its dropdown visible.
     pub value_font_dropdown: bool,
-    /// Current OOS-style menu page, if open.
+    /// Current menu page, if open.
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
     pub menu_stack: Vec<MenuPage>,
@@ -507,7 +507,7 @@ impl App {
                         }
                     }
                     "sensor" => {
-                        if let Some(t) = oos_hal::dm858::sensor::SensorType::ALL
+                        if let Some(t) = opendm858_hal::dm858::sensor::SensorType::ALL
                             .iter()
                             .find(|t| t.name().eq_ignore_ascii_case(v.trim()))
                         {
@@ -607,7 +607,7 @@ impl App {
                 // With hardware, decoded read is not implemented yet (expected). Avoid spamming the generic
                 // "not implemented" toast every tick, but surface configure/safety errors when present.
                 let hw = !self.front.is_sim();
-                if hw && matches!(e, oos_hal::dm858::frontend::FrontEndError::NotImplemented) {
+                if hw && matches!(e, opendm858_hal::dm858::frontend::FrontEndError::NotImplemented) {
                     if let Some(msg) = self.front.hw_last_error() {
                         self.toast = msg.to_string();
                     }
@@ -639,7 +639,7 @@ impl App {
         if cfg!(test) {
             return;
         }
-        let _ = oos_hal::dm858::brightness::set_brightness_percent(self.brightness as i32);
+        let _ = opendm858_hal::dm858::brightness::set_brightness_percent(self.brightness as i32);
     }
 
     fn step_brightness(&mut self, dir: i32) {
@@ -1437,7 +1437,7 @@ mod tests {
 
     #[test]
     fn the_sensor_type_dropdown_replaces_auto_in_the_sensor_function() {
-        use oos_hal::dm858::sensor::SensorType;
+        use opendm858_hal::dm858::sensor::SensorType;
         let mut app = App::new();
         press(&mut app, Action::Function(Function::Sensor));
         press(&mut app, Action::SensorTypeDropdown);

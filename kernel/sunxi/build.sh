@@ -21,7 +21,7 @@ out="$here/out/base"
 
 # the image is tagged by the hash of its Dockerfile and the base image is pinned by its digest (docker.sh)
 . "$here/docker.sh"
-image=$(oos_kbuild_image) || exit 1
+image=$(opendm858_kbuild_image) || exit 1
 if [ "${1:-}" = image ]; then
 	echo "$image"
 	exit 0
@@ -36,13 +36,13 @@ fi
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
 (cd "$src" && sha256 -c ../base.sha256 >/dev/null) || { echo "$tarball: wrong checksum" >&2; rm -f "$tarball"; exit 1; }
 
-docker volume create oos-kbuild-sunxi >/dev/null
+docker volume create opendm858-kbuild-sunxi >/dev/null
 mkdir -p "$out"
 if [ "${1:-}" = shell ]; then
-	exec docker run --rm -it -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" bash
+	exec docker run --rm -it -v opendm858-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" bash
 fi
 # the results belong to whoever runs the build (on Linux, Docker writes as root)
-docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
+docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
 	arm-linux-gnueabihf-gcc --version | head -1
 	W=/w/work; K=$W/linux-6.12.119; O=$W/kbuild-6.12-dm858
 	rm -rf "$K" "$O" "$W/modroot"; mkdir -p "$K" "$O"
@@ -66,8 +66,8 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v oos-kbuild-sunxi:/w -v "$her
 		echo "obj-\$(CONFIG_DISP2_SUNXI) += sunxi/" >> "$K/drivers/video/fbdev/Makefile"
 	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
 	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
-	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=oos KBUILD_BUILD_HOST=oos
-	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-oos-dm858
+	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=opendm858 KBUILD_BUILD_HOST=opendm858
+	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-opendm858
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS sunxi_defconfig
 	# the fragment overrides the defconfig lines it repeats, then olddefconfig resolves the dependencies
 	cat /k/config.fragment >> "$O/.config"

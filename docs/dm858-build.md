@@ -18,8 +18,8 @@ Docker, `libusb`/`libfdt`, builds `sunxi-fel` into `kernel/sunxi/.fel-tool/`,
 adds the user to `dialout`/`docker` and installs Rust with the
 `armv7-unknown-linux-musleabihf` target. Re-login once afterwards.
 
-- The kernel and U-Boot builds use `oos-kbuild:sunxi-armhf-<hash>` /
-  `oos-uboot:r40-armhf-<hash>`, built on first use: an image is tagged by the
+- The kernel and U-Boot builds use `opendm858-kbuild:sunxi-armhf-<hash>` /
+  `opendm858-uboot:r40-armhf-<hash>`, built on first use: an image is tagged by the
   hash of its Dockerfile (`kernel/sunxi/docker.sh`), so an edited Dockerfile is
   built again, and the base image is pinned by its digest.
 - Kernel and U-Boot source tarballs are kept in `kernel/sunxi/src/` and

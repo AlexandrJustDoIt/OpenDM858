@@ -1,7 +1,7 @@
 # opendm858: the DM858 meter screen
 
-The meter's own screen, 1024 x 600, drawn with `oos-render` (the OpenDM858 renderer, Roboto atlas and PNG encoder) and driven by
-`oos-dmm` on the simulated front end. It is at the debug stage: the screens and controls of the stock meter that can be
+The meter's own screen, 1024 x 600, drawn with `opendm858-render` (the OpenDM858 renderer, Roboto atlas and PNG encoder) and driven by
+`opendm858-dmm` on the simulated front end. It is at the debug stage: the screens and controls of the stock meter that can be
 checked now are here; the rest is listed below.
 
 ## Run it
@@ -15,7 +15,7 @@ cargo run -- --script tests/menus.txt   # a script: keys, taps, checks, screensh
 ```
 
 Without `--script` or `--shot` the program refuses to start: there is no display or panel backend yet, and the meter
-must not pretend to have one (as `oos-dmmd` refuses `--device`).
+must not pretend to have one (as `opendm858-dmmd` refuses `--device`).
 
 ## Script language
 

@@ -8,7 +8,7 @@
 //! `/dev/ttyS3`. What the reverse engineering established is documented in `docs/dm858.md`.
 //!
 //! This module stays free of board policy: it only encodes frames, describes ranges and defines the [`frontend::FrontEnd`]
-//! interface. The measurement engine and SCPI live in `oos-dmm` (crate `dmm/`), the daemon in `oos-dmmd` (`dmmd/`).
+//! interface. The measurement engine and SCPI live in `opendm858-dmm` (crate `dmm/`), the daemon in `opendm858-dmmd` (`dmmd/`).
 
 pub mod brightness;
 pub mod frontend;

@@ -31,14 +31,14 @@ DRAM clock 576 MHz. Our own defconfig starts from it and changes only what the D
 ## Verified build
 
 `kernel/sunxi/build.sh` has been run end to end on 2026-11-11 (Ubuntu 26.04 container, gcc 15.2.0
-`arm-linux-gnueabihf`, Linux 6.12.119, `LOCALVERSION=-oos-dm858`). Results in `kernel/sunxi/out/base/`:
+`arm-linux-gnueabihf`, Linux 6.12.119, `LOCALVERSION=-opendm858`). Results in `kernel/sunxi/out/base/`:
 
 | File | Size | Check |
 |---|---:|---|
 | `Image` | 5 767 104 | `file`: "Linux kernel ARM boot executable zImage (kernel >=v4.15)", little-endian, 32-bit |
 | `sun8i-r40-rigol-dm858.dtb` | 20 643 | `dtc`: model/compatible correct; only `mmc@1c11000` (eMMC, 8 bit), `serial@1c28000` and `serial@1c28c00` are `okay` |
 | `config` | 146 334 | resolved from `sunxi_defconfig` + fragment; `SCSI`, `USB_STORAGE`, `TOUCHSCREEN_EDT_FT5X06`, `SPI_SPIDEV` set |
-| `kernel.release` | | `6.12.119-oos-dm858` |
+| `kernel.release` | | `6.12.119-opendm858` |
 | `modules.tar.gz` | 36 KB | only `modules.*` metadata: the bring-up config builds everything in; no loadable `.ko` yet |
 
 The output sizes are logged in `SHA256SUMS`. This proves the toolchain, config, DTS and build script work; it says

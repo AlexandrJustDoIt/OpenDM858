@@ -8,7 +8,7 @@
 //! the app offers (`REL`, `dB`, `dBm`, min/max/average, total); [`scpi`] parses and formats the three command sets the
 //! app knows (Rigol, Agilent 34401A, Fluke 45).
 //!
-//! Hardware access is behind `oos_hal::dm858::frontend::FrontEnd`, so the whole crate runs and is tested on a PC.
+//! Hardware access is behind `opendm858_hal::dm858::frontend::FrontEnd`, so the whole crate runs and is tested on a PC.
 
 pub mod engine;
 pub mod reading;

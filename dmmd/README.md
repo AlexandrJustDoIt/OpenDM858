@@ -1,4 +1,4 @@
-# oos-dmmd: DM858 daemon prototype
+# opendm858-dmmd: DM858 daemon prototype
 
 One process owns the meter and the front end. It serves SCPI on TCP and takes panel-style keys from stdin. Today it runs
 only against the simulated front end; there is no hardware path yet.
@@ -21,7 +21,7 @@ input <value>    display    help    quit
 ```
 
 `--device` and `--panel` are refused on purpose: the HY3131 register map and the real `/dev/ttyS3` transport are not
-implemented. A hardware build has to provide an `oos_hal::dm858::frontend::FrontEnd` implementation and the serial
+implemented. A hardware build has to provide an `opendm858_hal::dm858::frontend::FrontEnd` implementation and the serial
 transport; see `../docs/dm858.md`.
 
 ```

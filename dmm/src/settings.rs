@@ -5,7 +5,7 @@
 //!
 //! The numeric values are from the stock app (`ProtoData` and the range enums); see `docs/dm858.md`.
 
-use oos_hal::dm858::frontend::{WireFunction, WireRate};
+use opendm858_hal::dm858::frontend::{WireFunction, WireRate};
 
 /// A measurement function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,7 +79,7 @@ impl Function {
 
     /// Front-panel key that selects the function directly (the `2ND`/`SHIFT` variants are handled by the UI).
     pub const fn panel_key(self) -> u8 {
-        use oos_hal::dm858::panel::key;
+        use opendm858_hal::dm858::panel::key;
         match self {
             Self::Dcv => key::DCV,
             Self::Acv => key::ACV,
@@ -229,7 +229,7 @@ pub struct Settings {
     /// Automatic zero correction.
     pub auto_zero: bool,
     /// The sensor type of the Sensor function (the manual: TC B..T, RTD, thermistor, user).
-    pub sensor_type: oos_hal::dm858::sensor::SensorType,
+    pub sensor_type: opendm858_hal::dm858::sensor::SensorType,
 }
 
 impl Default for Settings {
@@ -240,7 +240,7 @@ impl Default for Settings {
             rate: Rate::Medium,
             digits: 6,
             auto_zero: true,
-            sensor_type: oos_hal::dm858::sensor::SensorType::TcK,
+            sensor_type: opendm858_hal::dm858::sensor::SensorType::TcK,
         }
     }
 }

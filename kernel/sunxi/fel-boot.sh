@@ -51,11 +51,11 @@ if [ -z "${INITRAMFS:-}" ]; then
 fi
 
 # sunxi-fel: built once, kept next to this script's work dir (in a container with libusb + libfdt).
-# The image is oos_kbuild_image plus the tool's build deps, tagged by the hash of its Dockerfile
+# The image is opendm858_kbuild_image plus the tool's build deps, tagged by the hash of its Dockerfile
 # (docker.sh), so a new base or a new line rebuilds it.
 . "$here/docker.sh"
 fel_dir="$here/.fel-tool"
-fel_image=$(oos_fel_image) || exit 1
+fel_image=$(opendm858_fel_image) || exit 1
 if [ ! -x "$fel_dir/sunxi-fel" ]; then
 	echo "building sunxi-fel ..." >&2
 	mkdir -p "$fel_dir"

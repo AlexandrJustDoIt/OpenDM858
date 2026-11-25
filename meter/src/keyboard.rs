@@ -7,7 +7,7 @@
 
 use crate::app::Action;
 use crate::screen::Button;
-use oos_render::Rect;
+use opendm858_render::Rect;
 
 /// What the keyboard types into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

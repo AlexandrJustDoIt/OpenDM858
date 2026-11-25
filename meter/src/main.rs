@@ -11,7 +11,7 @@
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
 //! No display or panel backend exists yet: without one of the options above the program refuses to start, as
-//! `oos-dmmd` refuses `--device` until the front end is real.
+//! `opendm858-dmmd` refuses `--device` until the front end is real.
 
 mod app;
 mod keyboard;
@@ -82,9 +82,9 @@ fn main() {
         repl(value("--fb").as_deref(), hw);
     } else if let Some(path) = value("--shot") {
         let app = make_app(hw);
-        let mut cv = oos_render::Canvas::new(screen::W, screen::H);
-        screen::draw(&app, &mut cv, &oos_render::Fonts::load());
-        if let Err(e) = std::fs::write(&path, oos_render::png::png_of(&cv)) {
+        let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
+        screen::draw(&app, &mut cv, &opendm858_render::Fonts::load());
+        if let Err(e) = std::fs::write(&path, opendm858_render::png::png_of(&cv)) {
             eprintln!("opendm858: {path}: {e}");
             std::process::exit(2);
         }
@@ -138,7 +138,7 @@ fn make_app(hw: HwOpts) -> App {
 }
 /// Puts a canvas on a 24-bit framebuffer (stride = 3 bytes per pixel, bytes B G R, as the stock panel expects).
 /// The disp2 fbdev has no fb_write, so the frame reaches the panel through an mmap of the framebuffer.
-fn present(path: &str, cv: &oos_render::Canvas) -> std::io::Result<()> {
+fn present(path: &str, cv: &opendm858_render::Canvas) -> std::io::Result<()> {
     use std::os::unix::io::AsRawFd;
     let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
     let frame = (screen::W * screen::H * 3) as usize;
@@ -298,7 +298,7 @@ impl TouchInput {
 
 struct PanelInput {
     fd: Option<i32>,
-    parser: oos_hal::dm858::panel::FrameParser,
+    parser: opendm858_hal::dm858::panel::FrameParser,
     buf: [u8; 256],
 }
 
@@ -316,7 +316,7 @@ impl PanelInput {
         }
         Self {
             fd,
-            parser: oos_hal::dm858::panel::FrameParser::new(),
+            parser: opendm858_hal::dm858::panel::FrameParser::new(),
             buf: [0u8; 256],
         }
     }
@@ -354,7 +354,7 @@ impl PanelInput {
         None
     }
 
-    fn poll(&mut self) -> Vec<oos_hal::dm858::panel::Frame> {
+    fn poll(&mut self) -> Vec<opendm858_hal::dm858::panel::Frame> {
         let mut out = Vec::new();
         let Some(fd) = self.fd else { return out };
         loop {
@@ -380,7 +380,7 @@ impl PanelInput {
         out
     }
 
-    fn send(&self, frame: &oos_hal::dm858::panel::Frame) {
+    fn send(&self, frame: &opendm858_hal::dm858::panel::Frame) {
         let Some(fd) = self.fd else { return };
         let buf = frame.encode();
         unsafe {
@@ -389,8 +389,8 @@ impl PanelInput {
     }
 }
 
-fn panel_frame_log(f: oos_hal::dm858::panel::Frame) -> String {
-    use oos_hal::dm858::panel::{get_group, key};
+fn panel_frame_log(f: opendm858_hal::dm858::panel::Frame) -> String {
+    use opendm858_hal::dm858::panel::{get_group, key};
     let name = if f.group == get_group::KEYCODE {
         match f.code {
             key::DCV => "DCV",
@@ -432,23 +432,23 @@ fn panel_frame_log(f: oos_hal::dm858::panel::Frame) -> String {
 }
 
 fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool, single: bool) {
-    use oos_hal::dm858::panel::{led, send_group, Frame};
+    use opendm858_hal::dm858::panel::{led, send_group, Frame};
     let f = app.meter.settings().function;
     let mut want: u32 = 0;
     let bit = |id: u8| 1u32 << (id as u32);
     match f {
-        oos_dmm::Function::Dcv => want |= bit(led::DCV),
-        oos_dmm::Function::Acv => want |= bit(led::ACV),
-        oos_dmm::Function::Dci => want |= bit(led::DCI),
-        oos_dmm::Function::Aci => want |= bit(led::ACI),
-        oos_dmm::Function::Ohm2 => want |= bit(led::TWO_WIRE),
-        oos_dmm::Function::Ohm4 => want |= bit(led::FOUR_WIRE),
-        oos_dmm::Function::Cont => want |= bit(led::CONT),
-        oos_dmm::Function::Diode => want |= bit(led::DIODE),
-        oos_dmm::Function::Cap => want |= bit(led::CAP),
-        oos_dmm::Function::Freq => want |= bit(led::FREQ),
-        oos_dmm::Function::Period => want |= bit(led::PERIOD),
-        oos_dmm::Function::Sensor => want |= bit(led::SENSOR),
+        opendm858_dmm::Function::Dcv => want |= bit(led::DCV),
+        opendm858_dmm::Function::Acv => want |= bit(led::ACV),
+        opendm858_dmm::Function::Dci => want |= bit(led::DCI),
+        opendm858_dmm::Function::Aci => want |= bit(led::ACI),
+        opendm858_dmm::Function::Ohm2 => want |= bit(led::TWO_WIRE),
+        opendm858_dmm::Function::Ohm4 => want |= bit(led::FOUR_WIRE),
+        opendm858_dmm::Function::Cont => want |= bit(led::CONT),
+        opendm858_dmm::Function::Diode => want |= bit(led::DIODE),
+        opendm858_dmm::Function::Cap => want |= bit(led::CAP),
+        opendm858_dmm::Function::Freq => want |= bit(led::FREQ),
+        opendm858_dmm::Function::Period => want |= bit(led::PERIOD),
+        opendm858_dmm::Function::Sensor => want |= bit(led::SENSOR),
     }
     // RUN LED inverted: on when running, off when hold.
     if !app.meter.is_holding() {
@@ -474,8 +474,8 @@ fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: boo
     }
 }
 
-fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame, shift: &mut bool) -> Option<app::Action> {
-    use oos_hal::dm858::panel::{get_group, key};
+fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame, shift: &mut bool) -> Option<app::Action> {
+    use opendm858_hal::dm858::panel::{get_group, key};
     if f.group != get_group::KEYCODE {
         return None;
     }
@@ -497,34 +497,34 @@ fn panel_action(app: &app::App, f: oos_hal::dm858::panel::Frame, shift: &mut boo
     let mut clear_shift = false;
 
     let action = match f.code {
-        key::DCV => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Dcv) }
-        key::DCI => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Dci) }
+        key::DCV => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Dcv) }
+        key::DCI => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Dci) }
         key::TWO_WIRE => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(oos_dmm::Function::Ohm4) }
-            else { app::Action::Function(oos_dmm::Function::Ohm2) }
+            if shift_active { app::Action::Function(opendm858_dmm::Function::Ohm4) }
+            else { app::Action::Function(opendm858_dmm::Function::Ohm2) }
         }
         key::CONT => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(oos_dmm::Function::Diode) }
-            else { app::Action::Function(oos_dmm::Function::Cont) }
+            if shift_active { app::Action::Function(opendm858_dmm::Function::Diode) }
+            else { app::Action::Function(opendm858_dmm::Function::Cont) }
         }
         key::SECOND => {
             clear_shift = shift_active;
             if shift_active { app::Action::Unsupported("PRESET (panel)") }
             else { app::Action::Screen(app::Screen::Second) }
         }
-        key::ACV => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Acv) }
-        key::ACI => { clear_shift = shift_active; app::Action::Function(oos_dmm::Function::Aci) }
+        key::ACV => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Acv) }
+        key::ACI => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Aci) }
         key::CAP => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(oos_dmm::Function::Sensor) }
-            else { app::Action::Function(oos_dmm::Function::Cap) }
+            if shift_active { app::Action::Function(opendm858_dmm::Function::Sensor) }
+            else { app::Action::Function(opendm858_dmm::Function::Cap) }
         }
         key::FREQ => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(oos_dmm::Function::Period) }
-            else { app::Action::Function(oos_dmm::Function::Freq) }
+            if shift_active { app::Action::Function(opendm858_dmm::Function::Period) }
+            else { app::Action::Function(opendm858_dmm::Function::Freq) }
         }
         key::BACK => app::Action::Back,
         key::OK => {
@@ -588,7 +588,7 @@ fn set_nonblock_fd(fd: i32) {
 fn hy3131_probe(path: &str, len: usize, count: usize) {
     #[cfg(target_os = "linux")]
     {
-        use oos_hal::dm858::frontend::spidev::SpiDev;
+        use opendm858_hal::dm858::frontend::spidev::SpiDev;
         let dev = match SpiDev::open(path) {
             Ok(d) => d,
             Err(e) => {
@@ -632,7 +632,7 @@ fn hy3131_probe(path: &str, len: usize, count: usize) {
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
 /// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end.
 fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
-    let fonts = oos_render::Fonts::load();
+    let fonts = opendm858_render::Fonts::load();
     let mut app = make_app(hw);
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
@@ -647,7 +647,7 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
             app.run(a);
         }
     }
-    let mut cv = oos_render::Canvas::new(screen::W, screen::H);
+    let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
     let mut touch = TouchInput::open();
     let mut panel = PanelInput::open("/dev/ttyS3");
     let mut panel_led_state: u32 = u32::MAX;
@@ -744,11 +744,11 @@ fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpt
 
 /// Four bands, red green blue white, for two seconds: shows the colour order of the panel.
 fn fb_test(path: &str) {
-    let mut cv = oos_render::Canvas::new(screen::W, screen::H);
-    let colors = [oos_render::rgb(255, 0, 0), oos_render::rgb(0, 255, 0), oos_render::rgb(0, 0, 255), oos_render::rgb(255, 255, 255)];
+    let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
+    let colors = [opendm858_render::rgb(255, 0, 0), opendm858_render::rgb(0, 255, 0), opendm858_render::rgb(0, 0, 255), opendm858_render::rgb(255, 255, 255)];
     for (i, c) in colors.iter().enumerate() {
         let w = screen::W / 4;
-        cv.fill(oos_render::Rect::new(i as i32 * w, 0, w, screen::H), *c);
+        cv.fill(opendm858_render::Rect::new(i as i32 * w, 0, w, screen::H), *c);
     }
     if let Err(e) = present(path, &cv) {
         eprintln!("opendm858: {path}: {e}");
@@ -761,10 +761,10 @@ fn fb_test(path: &str) {
 /// With `fb`, the screen is drawn on that framebuffer after each command.
 fn repl(fb: Option<&str>, hw: HwOpts) {
     use std::io::BufRead;
-    let fonts = oos_render::Fonts::load();
+    let fonts = opendm858_render::Fonts::load();
     let mut app = make_app(hw);
-    let mut cv = oos_render::Canvas::new(screen::W, screen::H);
-    let draw = |app: &App, cv: &mut oos_render::Canvas| {
+    let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
+    let draw = |app: &App, cv: &mut opendm858_render::Canvas| {
         screen::draw(app, cv, &fonts);
         if let Some(p) = fb {
             if let Err(e) = present(p, cv) {

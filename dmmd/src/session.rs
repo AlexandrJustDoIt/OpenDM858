@@ -8,14 +8,14 @@
 
 use std::collections::VecDeque;
 
-use oos_dmm::engine::Calculation;
-use oos_dmm::scpi::{self, CommandSet, Extreme, Request};
-use oos_dmm::{scpi_number, Function, Meter, Range, Rate, Reading};
-use oos_hal::dm858::frontend::{AdRaw, Config, FrontEnd, FrontEndError, RawReading, Sim};
-use oos_hal::dm858::range as hal_range;
+use opendm858_dmm::engine::Calculation;
+use opendm858_dmm::scpi::{self, CommandSet, Extreme, Request};
+use opendm858_dmm::{scpi_number, Function, Meter, Range, Rate, Reading};
+use opendm858_hal::dm858::frontend::{AdRaw, Config, FrontEnd, FrontEndError, RawReading, Sim};
+use opendm858_hal::dm858::range as hal_range;
 
 #[cfg(target_os = "linux")]
-use oos_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
+use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
 
 /// What the daemon answers to `*IDN?`. The serial and firmware strings are placeholders until a unit is probed.
 pub const IDN: &str = "RIGOL TECHNOLOGIES,DM858,DM858000000000,0.1.0-oos";

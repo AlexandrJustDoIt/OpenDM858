@@ -23,7 +23,7 @@ out="$here/out"
 # the container has the cross compiler and the U-Boot host tools (swig, setuptools, pyelftools, gnutls); its base is
 # the kernel build image, and both are tagged by the hash of their Dockerfile (../docker.sh)
 . "$here/../docker.sh"
-image=$(oos_uboot_image) || exit 1
+image=$(opendm858_uboot_image) || exit 1
 mkdir -p "$out"
 docker run --rm -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -euc '
   cp /k/rigol_dm858_defconfig configs/

@@ -6,7 +6,7 @@
   mkboot.py OUT.img ZIMAGE DTB INIT [--cmdline TEXT]
 
 ZIMAGE is kernel/sunxi/out/base/Image, DTB the matching sun8i-r40-rigol-dm858.dtb, INIT the program that becomes /init
-(the meter: meter/target/armv7-unknown-linux-musleabihf/release/oos-meter). The kernel is built with
+(the meter: meter/target/armv7-unknown-linux-musleabihf/release/opendm858). The kernel is built with
 CONFIG_ARM_APPENDED_DTB, so the DTB behind the zImage is found without a loader that passes one.
 
 Addresses and page size are the ones of the stock DM858 boot image (kernel 0x40008000, ramdisk 0x41000000, page 2048).

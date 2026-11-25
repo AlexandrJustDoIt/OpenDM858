@@ -24,8 +24,8 @@
 
 use crate::app::{Action, App, Screen};
 use crate::screen;
-use oos_dmm::{Calculation, Function, Range, Rate};
-use oos_render::{Canvas, Fonts};
+use opendm858_dmm::{Calculation, Function, Range, Rate};
+use opendm858_render::{Canvas, Fonts};
 
 /// Runs `text`; returns the first failure as `line N: message`.
 pub fn run(app: &mut App, text: &str) -> Result<(), String> {
@@ -120,7 +120,7 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
             let path = arg(1)?;
             let mut cv = Canvas::new(screen::W, screen::H);
             screen::draw(app, &mut cv, fonts);
-            std::fs::write(path, oos_render::png::png_of(&cv)).map_err(|e| format!("{path}: {e}"))?;
+            std::fs::write(path, opendm858_render::png::png_of(&cv)).map_err(|e| format!("{path}: {e}"))?;
             println!("shot {path}");
         }
         "expect" => expect(app, &w[1..])?,
@@ -302,7 +302,7 @@ expect range auto
     #[test]
     fn the_rate_button_opens_a_dropdown_that_sets_the_rate() {
         let mut app = App::new();
-        let f = oos_render::Fonts::load();
+        let f = opendm858_render::Fonts::load();
         let rr = screen::rate_btn_rect(&app, &f.mb);
         run(&mut app, &format!("tap {} {}", rr.x + 4, rr.y + 4)).unwrap();
         assert!(app.rate_dropdown);

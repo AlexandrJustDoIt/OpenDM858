@@ -442,8 +442,8 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
 /// adjustments from observations; it must be validated/extended. Returns `None` for unresolved autorange.
 ///
 /// Safety: caller must still enforce 595 actuation policy and forbidden ranges.
-/// FR-05 scan rate to the AD1 R22 of a row: the chip-level mapping opendm40 verifies on hardware for
-/// the same HY3131 (`firmware/src/dmm.rs`, "FR-05 conversion rate"; `hy3131.rs`: R22 = AD1OS[7:5]
+/// FR-05 scan rate to the AD1 R22 of a row: the chip-level mapping verified on hardware for
+/// the same HY3131 (R22 = AD1OS[7:5]
 /// AD1CHOP[4:3] AD1OSR[2:0], the conversion period is OSR * 30 / SYSCLK, doubled by the chopper,
 /// SYSCLK 4.9152 MHz). The DM858 stock's own rate mapping is not recovered — the strace saw register
 /// bursts on rate changes but not their contents (docs/dm858-hy3131.md) — so this mapping stands in
@@ -455,9 +455,9 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
 /// | 1 M  | `0x16` OSR 16384 chopped    | `0x17`  | ~200 ms    |
 /// | 2 F  | `0x06` OSR 16384 unchopped  | `0x16`  | ~100 ms    |
 ///
-/// Ohm stays chopped at every rate (opendm40: an unchopped ohm would need a per-range offset, not
-/// done there either). The rate does not set AD1 in AC (AD2/RMS), cap/freq/period (counter gates),
-/// cont, diode and sensor (opendm40's "not applicable" list), nor in DCI: the type2 path computes
+/// Ohm stays chopped at every rate (an unchopped ohm would need a per-range offset, not
+/// done here either). The rate does not set AD1 in AC (AD2/RMS), cap/freq/period (counter gates),
+/// cont, diode and sensor (the "not applicable" list), nor in DCI: the type2 path computes
 /// DCI's own R22 (the patch at 9b048: 0x03 for cfg16=0) and the stock's rate mapping for current
 /// is not recovered — overwriting it with the DCV timing stalled the conversions (mostly-zero
 /// reads), so the row's own R22 stays.
@@ -472,8 +472,8 @@ pub fn rate_r22(func: u8, rate: u8) -> Option<u8> {
 }
 
 /// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code: on the DC and ohm
-/// rows the rate's R22 takes the place of the row's own (opendm40: "DC V / mV / A run at the rate's
-/// R22 from the row on"). Returns the previous value when the row changed.
+/// rows the rate's R22 takes the place of the row's own (the DC V / mV / A rows run at the rate's
+/// R22). Returns the previous value when the row changed.
 pub fn apply_rate_r22(hy3131: &mut [u8; 52], func: u8, rate: u8) -> Option<u8> {
     let want = rate_r22(func, rate)?;
     for pair in 0..26 {
@@ -522,7 +522,7 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping uncertain.
     // NOTE: scan rate (S/M/F) is not part of the recovered UpdateConfig algorithm (the stock's own
     // rate mapping is not recovered, and observed 595 bytes did not change with rate). It is applied
-    // on top of the computed row by `apply_rate_r22` (opendm40's chip-level FR-05 mapping).
+    // on top of the computed row by `apply_rate_r22` (the chip-level FR-05 mapping).
     let _ = ui.autorange;
 
     Some(s)

@@ -1,5 +1,5 @@
 [package]
-name = "oos-hal"
+name = "opendm858-hal"
 version = "0.1.5"
 repository = "https://github.com/AlexandrJustDoIt/OpenDM858"
 edition = "2021"
@@ -7,7 +7,7 @@ description = "OpenDM858 hardware layer for the Rigol DM858: the front panel pro
 license = "GPL-2.0-or-later"
 
 [lib]
-name = "oos_hal"
+name = "opendm858_hal"
 
 [dependencies]
 libc = "0.2"

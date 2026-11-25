@@ -3,7 +3,7 @@
 
 //! Temperature sensor conversions: the ITS-90 thermocouple inverse functions (all eight
 //! letter-designated types), the platinum RTD (IEC 60751 Callendar-Van Dusen) and the NTC beta
-//! model. The RTD and NTC are ported from opendm40 (`firmware/src/dmm.rs`, `pt_temp`, `ntc_temp`);
+//! model. The RTD is `pt_temp` (IEC 60751) and the NTC `ntc_temp` (the beta model);
 //! the thermocouple curves are the NIST ITS-90 inverse functions of `tc_tables.rs`.
 //!
 //! The cold-junction and mV circuit constants in `stock_hw.rs` are provisional for the DM858 until
@@ -102,7 +102,7 @@ pub fn tc_temp(ty: SensorType, mv: f64) -> Option<f64> {
 
 /// Platinum RTD, IEC 60751 Callendar-Van Dusen: R/R0 -> °C (`None` outside -200..850 °C). T >= 0
 /// closed form (written without the cancellation of the textbook quadratic), T < 0 Newton on the
-/// full equation (opendm40's `pt_temp`).
+/// full equation.
 pub fn pt_temp(x: f32) -> Option<f32> {
     const A: f32 = 3.9083e-3;
     const B: f32 = -5.775e-7;
@@ -126,7 +126,7 @@ pub fn pt_temp(x: f32) -> Option<f32> {
     }
 }
 
-/// NTC, Beta model: R (ohm) -> °C (`None` outside -55..300 °C; opendm40's `ntc_temp`).
+/// NTC, Beta model: R (ohm) -> °C (`None` outside -55..300 °C).
 pub fn ntc_temp(r: f32, r25: f32, beta: f32) -> Option<f32> {
     if r <= 0.0 {
         return None;

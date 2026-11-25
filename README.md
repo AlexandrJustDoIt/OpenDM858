@@ -14,16 +14,16 @@ meter directly, without Android.
 
 | Directory | What it is |
 |---|---|
-| `hal/` | `oos-hal`, the DM858 hardware layer: the front-panel UART protocol (`FA .. AF`, CRC-7/MMC) and the HY3131 front-end interface (unimplemented, simulated) |
-| `dmm/` | `oos-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI (Rigol, Agilent 34401A, Fluke 45) |
-| `dmmd/` | `oos-dmmd`, the daemon: the measurement loop and a SCPI TCP server (PC prototype) |
+| `hal/` | `opendm858-hal`, the DM858 hardware layer: the front-panel UART protocol (`FA .. AF`, CRC-7/MMC) and the HY3131 front-end interface (unimplemented, simulated) |
+| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI (Rigol, Agilent 34401A, Fluke 45) |
+| `dmmd/` | `opendm858-dmmd`, the daemon: the measurement loop and a SCPI TCP server (PC prototype) |
 | `meter/` | `opendm858`, the 1024×600 meter screen: software renderer, the stock UI's functions in a clean layout, with a headless test mode (`--shot`, `--repl`, `--script`, `--live`) |
-| `render/` | `oos-render`, the shared software renderer: canvas, Roboto atlas, PNG encoder |
+| `render/` | `opendm858-render`, the shared software renderer: canvas, Roboto atlas, PNG encoder |
 | `kernel/sunxi/` | the mainline Linux 6.12 port for the R40 (board DTS, the JD9365 panel driver and the R40 DSI/TCON compatibles as patches), plus U-Boot 2026.10 and the FEL boot scripts |
 | `docs/` | the reverse-engineering notes and the build instructions |
 
 The stock Android app is replaced by `opendm858` (the meter screen) driven by `dmm`/`dmmd` on the `hal` front end. The
-shared library crates keep their `oos-` prefix; the application is **OpenDM858** (`opendm858`).
+shared library crates are named `opendm858-*`; the application is **OpenDM858** (`opendm858`).
 
 ## Building
 
@@ -56,6 +56,20 @@ Working and verified on the unit (over FEL, with a serial console):
 
 Still open: the kernel boot through the decompressor (the display path is wired but the early boot is being debugged over
 UART), the backlight pin, the HY3131 register map, and the calibration files. See the docs for the current detail.
+
+## Thanks
+
+- NovaOS by Olympian LED, Inc., for publishing the GPL source of its Linux port to this hardware, which showed what a
+  kernel needs here and where OOS started. The patches, device tree and configuration of the OOS kernel are written
+  anew today. Its install notes also helped with the loader's image format.
+- OSS, an open operating system for the Rigol DHO800/DHO900, for the UI.
+- Linux, the kernel underneath everything, and Allwinner for the board support it runs on here.
+- Xilinx XDMA driver, which connects the SoC to the FPGA over PCIe.
+- BusyBox, the userland of the image.
+- e2fsprogs by Theodore Ts'o, which checks the data partition at every start.
+- linux-firmware and Realtek, for the firmware of the WLAN stick.
+- Rust and the libc crate, the only dependency of the OOS code on the scope.
+- Roboto, the typeface of the screen.
 
 ## License
 

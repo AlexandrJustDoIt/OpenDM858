@@ -9,29 +9,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "oos-dmm"
+name = "opendm858"
 version = "0.1.0"
 dependencies = [
- "oos-hal",
+ "libc",
+ "opendm858-dmm",
+ "opendm858-hal",
+ "opendm858-render",
 ]
 
 [[package]]
-name = "oos-hal"
+name = "opendm858-dmm"
+version = "0.1.0"
+dependencies = [
+ "opendm858-hal",
+]
+
+[[package]]
+name = "opendm858-hal"
 version = "0.1.5"
 dependencies = [
  "libc",
 ]
 
 [[package]]
-name = "oos-render"
+name = "opendm858-render"
 version = "0.1.0"
-
-[[package]]
-name = "opendm858"
-version = "0.1.0"
-dependencies = [
- "libc",
- "oos-dmm",
- "oos-hal",
- "oos-render",
-]

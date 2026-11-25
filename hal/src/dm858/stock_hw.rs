@@ -201,7 +201,7 @@ fn decode_ad3_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
 fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
     let s = ad.as_slice();
     if s.len() < 14 { return None; }
-    // RMS = R09-R0D (bytes 9-13), 37-bit value in opendm40 layout
+    // RMS = R09-R0D (bytes 9-13), 37-bit little-endian value
     let rms = (s[9] as u64)
         | ((s[10] as u64) << 8)
         | ((s[11] as u64) << 16)
@@ -342,7 +342,7 @@ fn decode_cal(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool
     Some((v, overload))
 }
 
-/// Calibration-interpolated AD1 decode, shared by DCV and DCI (opendm40 groups DC V and DC A as the
+/// Calibration-interpolated AD1 decode, shared by DCV and DCI (DC V and DC A are the
 /// same AD1 rows): `cali_{func}_{range}.cal` points map the count to display units. DCV is verified on
 /// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked — the debug line
 /// shows both raw and count for that.
@@ -619,7 +619,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         };
         let input = stock_config::ui_to_stock(&ui).ok_or(stock_config::StockError::NoConfig)?;
         let mut stock = stock_config::compute(&input)?;
-        // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: opendm40's chip-level FR-05
+        // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: the chip-level FR-05
         // mapping (the DM858 stock's own rate mapping is not recovered — docs/dm858-hy3131.md).
         stock_config::apply_rate_r22(&mut stock.hy3131, ui.func, ui.rate);
         Ok(stock)
@@ -648,8 +648,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             }
             let r26 = pairs.iter().find(|(r, _)| *r == 0x26).map(|(_, v)| *v);
             let r34 = pairs.iter().find(|(r, _)| *r == 0x34).map(|(_, v)| *v);
-            // opendm40: a row at the R22 the chip already runs does not restart AD1, and its
-            // decimation filter keeps samples of the old divider tap (their device case: two quick
+            // A row at the R22 the chip already runs does not restart AD1, and its
+            // decimation filter keeps samples of the old divider tap (observed case: two quick
             // autorange steps at one OSR read 0.77 V for 1 V). Such a row enables AD1 last: it goes
             // out with ENAD1 (R23 bit 7) clear, and R23 is written after the row.
             let r22 = pairs.iter().find(|(r, _)| *r == 0x22).map(|(_, v)| *v);
@@ -666,7 +666,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             let enad2 = 0x80u8;
             let enad3 = 0x80u8;
             if matches!((r26, r34), (Some(a2), Some(a3)) if a2 & enad2 != 0 && a3 & enad3 != 0) {
-                // Like opendm40: enable AD3 before AD2 to avoid RMS beat/bad phase.
+                // Enable AD3 before AD2 to avoid RMS beat/bad phase.
                 for p in &mut pairs {
                     if p.0 == 0x26 { p.1 &= !enad2; }
                     if p.0 == 0x34 { p.1 &= !enad3; }
@@ -702,7 +702,7 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
-/// opendm40's `counter_vals`: one HY3131 counter window -> kHz and duty %. n = CTA + 262144 gate
+/// One HY3131 counter window -> kHz and duty %. n = CTA + 262144 gate
 /// ticks; f = CTB / n * 4915.28 kHz (SYSCLK 4.91528 MHz / 1000).
 fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
     let n = cta as f64 + 262_144.0;
@@ -710,7 +710,7 @@ fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
 }
 
 impl<R: Shift595> StockFrontEnd<R> {
-    /// opendm40's `ctr_restart`: the HY3131 counter gate is preset (CTA = 0xFC0000, 53.3 ms) and the
+    /// The HY3131 counter gate is preset (CTA = 0xFC0000, 53.3 ms) and the
     /// counter restarted (ENCTR is R20 bit 1), so each reading covers the window since the previous
     /// one. ENCTR 0 -> 1 alone would run on from a stale gate.
     fn ctr_restart(&mut self) {
@@ -722,7 +722,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
     }
 
-    /// opendm40's `cap_ctr_restart`: the CAP counter preset is 0 (not the freq gate's 0xfc0000) and
+    /// The CAP counter preset is 0 (not the freq gate's 0xfc0000) and
     /// the window runs until CTA passes 8e6 (~1.6 s), accumulating period/tick sums.
     fn cap_ctr_restart(&mut self) {
         let Some(r20) = self.last_r20 else { return };
@@ -733,7 +733,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
     }
 
-    /// Frequency/period from the HY3131 counter (opendm40's `read_counters`): R15..R1D hold CTC, CTB
+    /// Frequency/period from the HY3131 counter: R15..R1D hold CTC, CTB
     /// and CTA (a u24 each). Each read restarts the gate, so a reading covers the window since the
     /// previous one (the first after a config change is short). FREQ is the input's Hz, PERIOD its
     /// seconds.
@@ -763,10 +763,10 @@ impl<R: Shift595> StockFrontEnd<R> {
         })
     }
 
-    /// Capacitance from the comparator period of the cap rows (opendm40's `cap_ctr`: the rows run an
+    /// Capacitance from the comparator period of the cap rows (the rows run an
     /// RC oscillator on the comparator; CTB counts its periods against CTA's 4.9 MHz gate ticks).
     /// The window runs from the preset 0 until CTA passes 8e6 (~1.6 s) and is then restarted
-    /// (opendm40's cap_ctr_restart — the freq gate's 0xfc0000 preset does not belong here).
+    /// (the freq gate's 0xfc0000 preset does not belong here).
     /// Provisional: the period ratio is taken as the stock's count — the debug line shows cta, ctb,
     /// the live CTA probe and the ratio to settle the scale on the unit.
     fn read_cap(&mut self) -> Result<RawReading, FrontEndError> {
@@ -790,8 +790,8 @@ impl<R: Shift595> StockFrontEnd<R> {
         let age = self.cap_window_t.map_or(u128::MAX, |t| t.elapsed().as_millis());
         if ctb == 0 && (age > 3000 || stalled || wrapped) {
             // A window that ran without periods (or no oscillation at all): the capacitor is too
-            // big for this range — overload walks autorange up to the range that fits (opendm40's
-            // fit). The counter restarts here too: skipping it left a wrapped window stuck on OL.
+            // big for this range — overload walks autorange up to the range that fits. The
+            // counter restarts here too: skipping it left a wrapped window stuck on OL.
             dbg.push_str("no periods: overload");
             self.cap_ctr_restart();
             self.cap_window_t = Some(now);
@@ -856,7 +856,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         Ok(decode_ad1_count_raw(&super::frontend::AdRaw { bytes, len: 16 }).unwrap_or(0))
     }
 
-    /// Sensor input, the K thermocouple as opendm40's `poll_temp` sequences it on the HY3131 (the
+    /// Sensor input, the K thermocouple sequenced on the HY3131 (the
     /// sensor mux in R33: 0xAE / 0xAC / 0xAF over 700/800 ms phases): one code of the internal
     /// cold-junction sensor, its second (the CJ from their difference), then the thermocouple EMF.
     /// The circuit constants (the CJ transfer, the mV scale, the -26 offset) are the DM40's and
@@ -892,7 +892,7 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 
     /// ACV/ACI over the HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
-    /// sqrt(RMS) full scale is 262144 (2^18), matching opendm40; scaled to the cali ADC space of the
+    /// sqrt(RMS) full scale is 262144 (2^18); scaled to the cali ADC space of the
     /// function (cali_1_* / cali_3_*). The scales are verified on the unit for ACV; ACI assumes the
     /// same (its cali points sit in the same count space).
     fn read_acv_rms(&mut self) -> Result<RawReading, FrontEndError> {
@@ -954,11 +954,11 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
-/// The conversion restarts with the new row (AD1 is enabled last — opendm40's stale-filter fix)
+/// The conversion restarts with the new row (AD1 is enabled last — the stale-filter fix)
 /// and its first result lands about one conversion later. Reading before that returns the
 /// previous configuration's value, which made autorange walk back down and chatter the relays
 /// (observed in DCI above 1.2 A: a relay click per range and no settle on the 3A range). Wait
-/// the rate's conversion period (opendm40's FR-05 timings: ~400/200/100 ms for S/M/F).
+/// the rate's conversion period (the FR-05 timings: ~400/200/100 ms for S/M/F).
 fn settle_after_config(rate: WireRate) {
     let ms = match rate {
         WireRate::Slow => 450,
@@ -1077,7 +1077,7 @@ mod tests {
 
     #[test]
     fn counter_vals_follow_the_hy3131_formula() {
-        // opendm40's formula: f = CTB / (CTA + 262144) * 4915.28 kHz
+        // the HY3131 formula: f = CTB / (CTA + 262144) * 4915.28 kHz
         let (khz, duty) = counter_vals(0, 262_144, 0);
         assert!((khz - 4915.28).abs() < 0.01);
         assert_eq!(duty, 0.0);

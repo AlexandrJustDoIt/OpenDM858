@@ -1,19 +1,19 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! OOS-inspired layout for the DM858 1024x600 meter screen.
+//! Layout for the DM858 1024x600 meter screen.
 //!
 //! Top bar: run state, AUTO/range dropdown, top buttons, LAN/status.
-//! Body: main measurement readout or OOS-style dialogs.
+//! Body: main measurement readout or dialogs.
 //! Bottom: compact menu/quick bar.
 
 use crate::app::{full_scale_label, Action, App, MenuPage, Screen, ValueFont};
 use crate::keyboard::NetTarget;
 use crate::theme::{Theme, ThemeId};
-use oos_dmm::{Calculation, Function, Range, Rate};
-use oos_hal::dm858::range as hw_range;
-use oos_hal::dm858::sensor::SensorType;
-use oos_render::{rgb, Canvas, Font, Fonts, Rect, Rgb};
+use opendm858_dmm::{Calculation, Function, Range, Rate};
+use opendm858_hal::dm858::range as hw_range;
+use opendm858_hal::dm858::sensor::SensorType;
+use opendm858_render::{rgb, Canvas, Font, Fonts, Rect, Rgb};
 
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
@@ -134,7 +134,7 @@ fn menu_icon_rect() -> Rect {
     Rect::new(W - 12 - 40, 5, 40, 36)
 }
 
-/// The bottom function row: one button per mode (opendm40's mode glyphs, diode and continuity separate, as are
+/// The bottom function row: one button per mode (mode glyphs, diode and continuity separate, as are
 /// frequency and the temperature sensor).
 const FN_ROW: [Function; 12] = [
     Function::Dcv,
@@ -151,7 +151,7 @@ const FN_ROW: [Function; 12] = [
     Function::Sensor,
 ];
 
-/// The bottom function bar: one button per mode, the way opendm40 puts them on the keys.
+/// The bottom function bar: one button per mode, the way they sit on the keys.
 fn bottom_bar(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().function;
     let x0 = 10;
@@ -174,7 +174,7 @@ fn bottom_bar(app: &App) -> Vec<Button> {
 
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
-    let auto_r = auto_btn_rect(app, &oos_render::Fonts::load().s);
+    let auto_r = auto_btn_rect(app, &opendm858_render::Fonts::load().s);
     // The dropdown items read like the top bar's buttons: the same width as the button that
     // opens the list, 1.5x its height, with a correspondingly larger bold label.
     let w = auto_r.w;
@@ -199,7 +199,7 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
 /// The HY3131 polling rate dropdown of the rate button (public for the tests, like `body`).
 pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().rate;
-    let rr = rate_btn_rect(app, &oos_render::Fonts::load().mb);
+    let rr = rate_btn_rect(app, &opendm858_render::Fonts::load().mb);
     let mut out = Vec::new();
     for (i, rate) in [Rate::Slow, Rate::Medium, Rate::Fast].into_iter().enumerate() {
         out.push(Button {
@@ -217,7 +217,7 @@ pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
 /// user (the manual's type list; public for the tests, like `body`).
 pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().sensor_type;
-    let ar = auto_btn_rect(app, &oos_render::Fonts::load().mb);
+    let ar = auto_btn_rect(app, &opendm858_render::Fonts::load().mb);
     SensorType::ALL
         .iter()
         .enumerate()
@@ -546,7 +546,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
             return Some(b.action);
         }
         // click on AUTO button toggles; click elsewhere closes
-        let f = oos_render::Fonts::load();
+        let f = opendm858_render::Fonts::load();
         if auto_btn_rect(app, &f.mb).contains(x, y) {
             return Some(Action::RangeDropdown);
         }
@@ -557,7 +557,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
             return Some(b.action);
         }
         // click on the rate button toggles; click elsewhere closes
-        let f = oos_render::Fonts::load();
+        let f = opendm858_render::Fonts::load();
         if rate_btn_rect(app, &f.mb).contains(x, y) {
             return Some(Action::RateDropdown);
         }
@@ -568,7 +568,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
             return Some(b.action);
         }
         // click on the AUTO button toggles; click elsewhere closes
-        let f = oos_render::Fonts::load();
+        let f = opendm858_render::Fonts::load();
         if auto_btn_rect(app, &f.mb).contains(x, y) {
             return Some(Action::SensorTypeDropdown);
         }
@@ -593,7 +593,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     if menu_icon_rect().contains(x, y) {
         return Some(Action::MenuToggle);
     }
-    let f = oos_render::Fonts::load();
+    let f = opendm858_render::Fonts::load();
     let single = single_btn_rect(app, &f.mb);
     if single.contains(x, y) {
         return Some(Action::Single);
@@ -632,7 +632,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
 }
 
 fn draw_btn(cv: &mut Canvas, r: Rect, fill: Rgb, border: Rgb) {
-    // OOS-style framed button: 2px border
+    // framed button: 2px border
     cv.round(r, 5, border, 255);
     cv.round(r.inset(2), 3, fill, 255);
 }
@@ -721,7 +721,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     // top buttons
     draw_buttons(cv, &top_buttons(app), &f.mb, t);
 
-    // LAN/status box (OOS-like 2-line)
+    // LAN/status box (2-line)
     let mr = menu_icon_rect();
     let status_w = 140;
     let sr = Rect::new(mr.x - 8 - status_w, 5, status_w, 36);
@@ -735,7 +735,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let ip = if lan_on && !lan_ip.is_empty() { lan_ip } else { "not connected".to_string() };
     cv.text(&f.sb, sr.x + 20, sr.y + 30, &ip, if lan_on { t.text } else { t.dim });
 
-    // Menu icon (OOS-style hamburger), top-right
+    // Menu icon (hamburger), top-right
     let menu_active = app.menu_page.is_some();
     let m_border = if menu_active { t.btn_active_border } else { t.btn_border };
     let m_fill = if menu_active { t.btn_active } else { t.btn };
@@ -746,7 +746,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     }
 }
 
-/// The mode glyphs opendm40 has as font glyphs (0x04 DC, 0x05 AC, 0x07 continuity, 0x08 diode), drawn as vectors.
+/// The mode glyphs (0x04 DC, 0x05 AC, 0x07 continuity, 0x08 diode), drawn as vectors.
 /// A line of `w` px thickness (the glyphs are drawn bold).
 fn thick(cv: &mut Canvas, x1: i32, y1: i32, x2: i32, y2: i32, w: i32, col: Rgb) {
     let o0 = -(w - 1) / 2;
@@ -818,7 +818,7 @@ fn sym_cont(cv: &mut Canvas, cx: i32, cy: i32, col: Rgb) {
     }
 }
 
-/// The face of a bottom function button: the mode icon centred, opendm40 style (its mode glyphs, as vectors).
+/// The face of a bottom function button: the mode icon centred (the mode glyphs, as vectors).
 fn draw_fn_face(cv: &mut Canvas, f: &Fonts, r: Rect, func: Function, col: Rgb) {
     let cx = r.x + r.w / 2;
     let cy = r.y + r.h / 2;
@@ -1015,7 +1015,7 @@ fn trend_grid_rect(r: Rect) -> Rect {
     Rect::new(r.x + left_w, r.y + pad_y, r.w - left_w - right_w - 4, r.h - pad_y * 2)
 }
 
-/// The trend interval chip on the trend's left, between the max and mid scale labels (opendm40's rate chip).
+/// The trend interval chip on the trend's left, between the max and mid scale labels.
 /// Tapping it cycles the interval.
 fn trend_chip_rect_in(r: Rect) -> Rect {
     let gr = trend_grid_rect(r);
@@ -1031,7 +1031,7 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
     cv.round_outline(r, 4, t.panel_border);
     let gr = trend_grid_rect(r);
     if gr.w <= 4 || gr.h <= 4 { return; }
-    // the interval chip between the max and mid labels (opendm40's rate chip), always present
+    // the interval chip between the max and mid labels, always present
     let chip = trend_chip_rect_in(r);
     cv.round(chip, 4, t.btn, 255);
     cv.text_in(&f.s, chip, 1, interval, t.text);
@@ -1425,7 +1425,7 @@ mod tests {
 
     #[test]
     fn range_labels_stay_inside_their_column() {
-        let f = oos_render::Fonts::load();
+        let f = opendm858_render::Fonts::load();
         let cw = 202; // the left column of the big read panel
         // AUTO splits as it always did
         assert_eq!(range_lines(&f.big, "AUTO 100 mV", cw), ("AUTO".into(), "100 mV".into()));

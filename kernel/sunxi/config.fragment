@@ -31,7 +31,7 @@ CONFIG_RTC_DRV_RX8010=y
 # JD9365 1024x600 DSI panel (the DHO800/DHO900 panel), driver added by patches/0002-panel-jd9365.patch
 CONFIG_DRM_PANEL_RIGOL_JD9365=y
 
-# Framebuffer console and DRM fbdev emulation: /dev/fb0 on the panel (oos-meter --fb) and boot messages without UART
+# Framebuffer console and DRM fbdev emulation: /dev/fb0 on the panel (opendm858 --fb) and boot messages without UART
 CONFIG_DRM_FBDEV_EMULATION=y
 CONFIG_FRAMEBUFFER_CONSOLE=y
 CONFIG_PWM=y

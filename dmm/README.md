@@ -1,6 +1,6 @@
-# oos-dmm: measurement domain of the DM858
+# opendm858-dmm: measurement domain of the DM858
 
-Platform-independent Rust library. No hardware, no I/O, no dependencies besides `oos-hal` (for the wire enums, range
+Platform-independent Rust library. No hardware, no I/O, no dependencies besides `opendm858-hal` (for the wire enums, range
 tables and the `FrontEnd` trait).
 
 | module | content |

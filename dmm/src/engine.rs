@@ -6,8 +6,8 @@
 //! It has no clock and no I/O of its own. The caller (the daemon) decides when to call [`Meter::measure`]; the front end
 //! is passed in as `&mut impl FrontEnd`.
 
-use oos_hal::dm858::frontend::{Config, FrontEnd, FrontEndError, RawReading};
-use oos_hal::dm858::range;
+use opendm858_hal::dm858::frontend::{Config, FrontEnd, FrontEndError, RawReading};
+use opendm858_hal::dm858::range;
 
 use crate::reading::{Reading, Unit};
 use crate::settings::{Function, Range, Rate, Settings};
@@ -229,7 +229,7 @@ impl Meter {
     }
 
     /// Sets the sensor type of the Sensor function; the front end is reconfigured on the next reading.
-    pub fn set_sensor_type(&mut self, ty: oos_hal::dm858::sensor::SensorType) {
+    pub fn set_sensor_type(&mut self, ty: opendm858_hal::dm858::sensor::SensorType) {
         if self.settings.sensor_type != ty {
             self.settings.sensor_type = ty;
             self.configured = None;
@@ -437,7 +437,7 @@ fn autorange_target(function: Function, current: u8, raw: &RawReading, count: us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oos_hal::dm858::frontend::Sim;
+    use opendm858_hal::dm858::frontend::Sim;
 
     fn sim_dcv(value: f64) -> Sim {
         let mut s = Sim::new();
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn a_rate_change_reaches_the_front_end() {
-        use oos_hal::dm858::frontend::WireRate;
+        use opendm858_hal::dm858::frontend::WireRate;
         let mut m = Meter::new();
         let mut fe = Recording { sim: sim_dcv(1.5), seen: Vec::new() };
         m.measure(&mut fe).unwrap();

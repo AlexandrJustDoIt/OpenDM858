@@ -66,7 +66,7 @@ impl Font {
 
 impl Fonts {
     pub fn load() -> Fonts {
-        assert_eq!(&BLOB[0..4], b"OOSF");
+        assert_eq!(&BLOB[0..4], b"ODMF");
         let count = u16le(BLOB, 4) as usize;
         assert_eq!(count, 11);
         let mut o = 6;

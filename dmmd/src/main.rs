@@ -1,14 +1,14 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! `oos-dmmd`: the DM858 daemon.
+//! `opendm858-dmmd`: the DM858 daemon.
 //!
 //! Runs against the simulated front end on a PC, or against real HY3131/595 hardware on Linux when `--device` is
 //! provided. Serves SCPI on TCP and takes panel-style keys from stdin.
 //!
 //! ```text
-//! oos-dmmd --input 1.25 --scpi 127.0.0.1:5025
-//! oos-dmmd --device /dev/spidev0.0 --actuate-hy3131 --scpi 0.0.0.0:5025
+//! opendm858-dmmd --input 1.25 --scpi 127.0.0.1:5025
+//! opendm858-dmmd --device /dev/spidev0.0 --actuate-hy3131 --scpi 0.0.0.0:5025
 //! printf ':READ?\n' | nc 127.0.0.1 5025
 //! ```
 
@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use oos_dmm::scpi::CommandSet;
-use oos_dmm::{Function, Range, Rate};
+use opendm858_dmm::scpi::CommandSet;
+use opendm858_dmm::{Function, Range, Rate};
 use session::{Front, Session};
 
 struct Args {
@@ -44,7 +44,7 @@ fn main() {
     let args = match parse_args(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(message) => {
-            eprintln!("oos-dmmd: {message}");
+            eprintln!("opendm858-dmmd: {message}");
             eprintln!("{USAGE}");
             std::process::exit(2);
         }
@@ -57,7 +57,7 @@ fn main() {
                 match Front::hardware(path, args.actuate_hy3131, args.actuate_595) {
                     Ok(f) => f,
                     Err(e) => {
-                        eprintln!("oos-dmmd: {e}");
+                        eprintln!("opendm858-dmmd: {e}");
                         std::process::exit(1);
                     }
                 }
@@ -65,7 +65,7 @@ fn main() {
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = path;
-                eprintln!("oos-dmmd: --device is only supported on Linux");
+                eprintln!("opendm858-dmmd: --device is only supported on Linux");
                 std::process::exit(2);
             }
         }
@@ -76,7 +76,7 @@ fn main() {
     session.meter.set_function(args.function);
     if let Some(range) = args.range {
         if let Err(e) = session.meter.set_range(range) {
-            eprintln!("oos-dmmd: {e}");
+            eprintln!("opendm858-dmmd: {e}");
             std::process::exit(2);
         }
     }
@@ -119,19 +119,19 @@ fn main() {
     match args.scpi {
         Some(addr) => {
             println!(
-                "oos-dmmd: {} ({hw_desc}), SCPI on {addr} ({}), panel input {}",
+                "opendm858-dmmd: {} ({hw_desc}), SCPI on {addr} ({}), panel input {}",
                 session::IDN,
                 command_set_name(args.command_set),
                 if args.panel_stdin { "stdin" } else { "off" }
             );
             if let Err(e) = server::serve(Arc::clone(&state), addr) {
-                eprintln!("oos-dmmd: cannot serve SCPI on {addr}: {e}");
+                eprintln!("opendm858-dmmd: cannot serve SCPI on {addr}: {e}");
                 std::process::exit(1);
             }
         }
         None => {
             println!(
-                "oos-dmmd: {} ({hw_desc}), no SCPI server, panel input {}",
+                "opendm858-dmmd: {} ({hw_desc}), no SCPI server, panel input {}",
                 session::IDN,
                 if args.panel_stdin { "stdin" } else { "off" }
             );
@@ -169,7 +169,7 @@ fn panel_loop(state: Arc<Mutex<Session>>) {
 }
 
 const USAGE: &str = "\
-usage: oos-dmmd [options]
+usage: opendm858-dmmd [options]
   --scpi ADDR         SCPI listen address (default 127.0.0.1:5025; 'off' to disable)
   --set SET           SCPI language: rigol (default), agilent (34401A), fluke (45)
   --input VALUE       simulated input in display units (default 1.234567; sim only)
@@ -233,7 +233,7 @@ fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
             }
             "--function" => {
                 let v = value("--function")?;
-                out.function = oos_dmm::scpi::parse_function(&v).map_err(|e| e.to_string())?;
+                out.function = opendm858_dmm::scpi::parse_function(&v).map_err(|e| e.to_string())?;
             }
             "--range" => {
                 let v = value("--range")?;

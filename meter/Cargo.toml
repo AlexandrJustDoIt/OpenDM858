@@ -8,9 +8,9 @@ license = "GPL-2.0-or-later"
 
 [dependencies]
 libc = "0.2"
-oos-dmm = { path = "../dmm" }
-oos-hal = { path = "../hal" }
-oos-render = { path = "../render" }
+opendm858-dmm = { path = "../dmm" }
+opendm858-hal = { path = "../hal" }
+opendm858-render = { path = "../render" }
 
 [profile.release]
 opt-level = 3

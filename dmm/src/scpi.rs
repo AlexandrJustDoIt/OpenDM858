@@ -16,7 +16,7 @@
 
 use crate::engine::{Calculation, TriggerSource};
 use crate::settings::{Function, Range, Rate};
-use oos_hal::dm858::range as hal_range;
+use opendm858_hal::dm858::range as hal_range;
 
 /// The SCPI language a client speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
