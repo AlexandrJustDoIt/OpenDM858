@@ -574,6 +574,13 @@ impl App {
         }
     }
 
+    /// One frame without the trend interval gate (the `frames` script command): every frame becomes
+    /// a trend sample, so scripts and demos fill the trend without waiting out wall time.
+    pub fn measure_unclocked(&mut self) {
+        self.trend_last_push = None;
+        self.measure();
+    }
+
     /// One measurement of each active meter, as one frame of the stock app.
     pub fn measure(&mut self) {
         self.frames += 1;

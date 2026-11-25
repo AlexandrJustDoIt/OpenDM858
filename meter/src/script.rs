@@ -113,7 +113,7 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
         "frames" => {
             let n: u32 = arg(1)?.parse().map_err(|_| "frames is not a number")?;
             for _ in 0..n {
-                app.measure();
+                app.measure_unclocked();
             }
         }
         "shot" => {

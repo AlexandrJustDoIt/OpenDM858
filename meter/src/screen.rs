@@ -888,13 +888,7 @@ fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> 
     let num = parts.next()?;
     let unit = parts.next().unwrap_or("");
     let v: f64 = num.replace(',', ".").parse().ok()?;
-    let mul = if unit.starts_with('M') { 1e6 }
-        else if unit.starts_with('k') { 1e3 }
-        else if unit.starts_with('m') { 1e-3 }
-        else if unit.starts_with('µ') || unit.starts_with('u') { 1e-6 }
-        else if unit.starts_with('n') { 1e-9 }
-        else if unit.starts_with('p') { 1e-12 }
-        else { 1.0 };
+    let mul = unit_mul(unit);
     let base = match function {
         Function::Ohm2 | Function::Ohm4 | Function::Cont => "Ω",
         Function::Dcv | Function::Acv => "V",
@@ -915,16 +909,35 @@ fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f6
     Some(if bipolar { f.clamp(-1.0, 1.0) } else { f.clamp(0.0, 1.0) })
 }
 
-fn fmt_scale(v: f64) -> String {
+/// One number format for the whole read panel: 5 significant digits, trailing zeros trimmed, so
+/// the trend's labels read like the big value ("99.996" under "099.996 mV").
+fn fmt_num(v: f64) -> String {
     let a = v.abs();
     let sign = if v < -1e-12 { "-" } else { "" };
-    let x = a;
-    let s = if x >= 100.0 { format!("{x:.0}") }
-        else if x >= 10.0 { format!("{x:.1}") }
-        else if x >= 1.0 { format!("{x:.2}") }
-        else if x >= 0.1 { format!("{x:.3}") }
-        else { format!("{x:.4}") };
+    if a == 0.0 || !a.is_finite() {
+        return format!("{sign}0");
+    }
+    if a < 1e-4 {
+        return format!("{sign}{a:.2e}");
+    }
+    let dec = (5.0 - a.log10().floor()).clamp(0.0, 5.0) as usize;
+    let mut s = format!("{a:.dec$}");
+    if s.contains('.') {
+        while s.ends_with('0') { s.pop(); }
+        if s.ends_with('.') { s.pop(); }
+    }
     format!("{sign}{s}")
+}
+
+/// The multiplier of a unit's SI prefix ("mV" -> 1e-3): display units to base units.
+fn unit_mul(unit: &str) -> f64 {
+    if unit.starts_with('M') { 1e6 }
+    else if unit.starts_with('k') { 1e3 }
+    else if unit.starts_with('m') { 1e-3 }
+    else if unit.starts_with('µ') || unit.starts_with('u') { 1e-6 }
+    else if unit.starts_with('n') { 1e-9 }
+    else if unit.starts_with('p') { 1e-12 }
+    else { 1.0 }
 }
 
 fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar: bool, fs: Option<f64>, unit: &str, t: &Theme) {
@@ -943,7 +956,7 @@ fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar
     let x0 = inner.x + (inner.w - total_w) / 2;
     let ol = frac.is_none();
     let fill_color = if ol { t.danger } else { t.plot };
-    let off = mix(t.panel_border, t.panel, 120);
+    let off = mix(t.panel_border, t.dim, 60);
 
     let (lit_a, lit_b) = if ol {
         (0, segs)
@@ -976,35 +989,22 @@ fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar
 
     // scale labels: min / mid / max
     let ly = r.y + bar_area_h + 1;
-    let u = if unit.is_empty() { "" } else { unit };
+    let wu = |s: &str| if unit.is_empty() { s.to_string() } else { format!("{s} {unit}") };
     let (lmin, lmid, lmax) = if let Some(fs) = fs {
         if bipolar {
-            (format!("{}{}", fmt_scale(-fs), u), format!("0{}", u), format!("{}{}", fmt_scale(fs), u))
+            (wu(&fmt_num(-fs)), wu("0"), wu(&fmt_num(fs)))
         } else {
-            (format!("0{}", u), format!("{}{}", fmt_scale(fs / 2.0), u), format!("{}{}", fmt_scale(fs), u))
+            (wu("0"), wu(&fmt_num(fs / 2.0)), wu(&fmt_num(fs)))
         }
     } else {
         ("-".to_string(), "-".to_string(), "-".to_string())
     };
-    let lab_color = t.dim;
-    cv.text(&f.s, x0, ly + 12, &lmin, lab_color);
-    let mid_x = x0 + total_w / 2 - ((lmid.len() as i32) * 4);
-    cv.text(&f.s, mid_x.max(x0), ly + 12, &lmid, lab_color);
-    let max_w = (lmax.len() as i32) * 8;
-    cv.text(&f.s, (x0 + total_w - max_w).max(x0), ly + 12, &lmax, lab_color);
-}
-
-fn fmt_trend_val(v: f64) -> String {
-    let a = v.abs();
-    let sign = if v < 0.0 { "-" } else { "" };
-    let x = a;
-    let s = if x >= 1000.0 { format!("{x:.0}") }
-        else if x >= 100.0 { format!("{x:.1}") }
-        else if x >= 10.0 { format!("{x:.2}") }
-        else if x >= 1.0 { format!("{x:.3}") }
-        else if x >= 0.01 { format!("{x:.4}") }
-        else { format!("{x:.3e}") };
-    format!("{sign}{s}")
+    let lab_color = t.label;
+    cv.text(&f.sb, x0, ly + 12, &lmin, lab_color);
+    let mid_w = f.sb.width(&lmid);
+    cv.text(&f.sb, (x0 + total_w / 2 - mid_w / 2).max(x0), ly + 12, &lmid, lab_color);
+    let max_w = f.sb.width(&lmax);
+    cv.text(&f.sb, (x0 + total_w - max_w).max(x0), ly + 12, &lmax, lab_color);
 }
 
 /// The trend's inner grid rect: the left scale column is 58 px, the right read-outs 92.
@@ -1025,7 +1025,7 @@ fn trend_chip_rect_in(r: Rect) -> Rect {
     Rect::new(r.x + 3, y, 54, 20)
 }
 
-fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Option<f64>, t: &Theme, interval: &str) {
+fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Option<f64>, t: &Theme, interval: &str, disp: f64) {
     let bg = mix(t.panel, t.bg, 70);
     cv.round(r, 4, bg, 255);
     cv.round_outline(r, 4, t.panel_border);
@@ -1034,9 +1034,9 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
     // the interval chip between the max and mid labels, always present
     let chip = trend_chip_rect_in(r);
     cv.round(chip, 4, t.btn, 255);
-    cv.text_in(&f.s, chip, 1, interval, t.text);
+    cv.text_in(&f.sb, chip, 1, interval, t.text);
     // grid
-    let grid = mix(t.panel_border, bg, 120);
+    let grid = mix(t.panel_border, t.dim, 60);
     for i in 1..4 {
         let y = gr.y + gr.h * i / 4;
         cv.dashed_hline(gr.x, gr.x + gr.w, y, 4, 4, grid);
@@ -1064,33 +1064,38 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
         cv.text(&f.s, gr.x + 6, gr.y + 14, "OL / no data", t.dim);
         return;
     }
-    if (hi - lo).abs() < 1e-12 { hi = lo + 1.0; lo -= 1.0; }
+    if (hi - lo).abs() < 1e-12 {
+        // a flat trace: a sliver around the value, not an arbitrary 2-unit band
+        let m = (lo.abs() * 0.05).max(1e-6);
+        lo -= m;
+        hi += m;
+    }
     let span0 = hi - lo;
     let pad_span = span0 * 0.08;
     lo -= pad_span; hi += pad_span;
     let span = hi - lo;
 
-    // left scale labels (top=max, bottom=min of scale)
-    let scale_col = t.dim;
-    cv.text(&f.s, r.x + 4, gr.y + 10, &fmt_trend_val(hi as f64), scale_col);
-    cv.text(&f.s, r.x + 4, gr.y + gr.h, &fmt_trend_val(lo as f64), scale_col);
+    // left scale labels (top=max, bottom=min of scale), in the big value's display units
+    let scale_col = t.label;
+    cv.text(&f.sb, r.x + 4, gr.y + 10, &fmt_num(hi as f64 * disp), scale_col);
+    cv.text(&f.sb, r.x + 4, gr.y + gr.h, &fmt_num(lo as f64 * disp), scale_col);
     let mid = (hi as f64 + lo as f64) / 2.0;
-    cv.text(&f.s, r.x + 4, gr.y + gr.h / 2 + 5, &fmt_trend_val(mid), scale_col);
+    cv.text(&f.sb, r.x + 4, gr.y + gr.h / 2 + 5, &fmt_num(mid * disp), scale_col);
 
     // right side: observed min/max and REL
     let rx = gr.x + gr.w + 6;
     let val_col = t.reading;
-    cv.text(&f.s, rx, gr.y + 10, "MAX", t.dim);
-    cv.text(&f.s, rx, gr.y + 22, &fmt_trend_val(vmax as f64), val_col);
-    cv.text(&f.s, rx, gr.y + gr.h / 2 + 2, "MIN", t.dim);
-    cv.text(&f.s, rx, gr.y + gr.h / 2 + 14, &fmt_trend_val(vmin as f64), val_col);
-    let rel_y = gr.y + gr.h - 12;
+    cv.text(&f.sb, rx, gr.y + 10, "MAX", t.label);
+    cv.text(&f.mb, rx, gr.y + 28, &fmt_num(vmax as f64 * disp), val_col);
+    cv.text(&f.sb, rx, gr.y + gr.h / 2 + 2, "MIN", t.label);
+    cv.text(&f.mb, rx, gr.y + gr.h / 2 + 20, &fmt_num(vmin as f64 * disp), val_col);
+    let rel_y = gr.y + gr.h - 8;
     let rel_txt = match rel_ref {
-        Some(rf) => fmt_trend_val(rf),
+        Some(rf) => fmt_num(rf * disp),
         None => "---".to_string(),
     };
-    cv.text(&f.s, rx, rel_y - 12, "REL", t.dim);
-    cv.text(&f.s, rx, rel_y, &rel_txt, if rel_ref.is_some() { t.accent } else { t.dim });
+    cv.text(&f.sb, rx, rel_y - 18, "REL", t.label);
+    cv.text(&f.mb, rx, rel_y, &rel_txt, if rel_ref.is_some() { t.accent } else { t.dim });
 
     let color = t.plot;
     let mut prev: Option<(i32, i32)> = None;
@@ -1102,20 +1107,18 @@ fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Optio
         let y = gr.y + (yf * (gr.h - 1) as f32).round() as i32;
         let y = y.clamp(gr.y, gr.y + gr.h - 1);
         if let Some((px, py)) = prev {
-            cv.line(px, py, x, py, color);
-            if py != y {
-                cv.line(x, py, x, y, color);
-            }
+            thick(cv, px, py, x, y, 2, color);
         } else {
-            cv.pixel(x, y, color, 255);
+            cv.fill(Rect::new(x, y - 1, 2, 3), color);
         }
         prev = Some((x, y));
     }
 }
 
 /// The two lines of a range label in the left column: a label that fits the column stays on one
-/// line; a longer one splits at its first space ("THR 10Ω" -> "THR" / "10Ω"); an unbreakable one
-/// stays whole and the caller shrinks its font (`fit_font`). Nothing crosses the column edge.
+/// line; a label-like head splits at its first space ("THR 10Ω" -> "THR" / "10Ω"); a number keeps
+/// its unit ("100 mV" stays whole and the caller shrinks its font with `fit_font`), so the FULL
+/// SCALE caption never lands between a value and its unit. Nothing crosses the column edge.
 fn range_lines(font: &Font, range: &str, cw: i32) -> (String, String) {
     if let Some(rest) = range.strip_prefix("AUTO ") {
         return ("AUTO".to_string(), rest.to_string());
@@ -1124,8 +1127,10 @@ fn range_lines(font: &Font, range: &str, cw: i32) -> (String, String) {
         return (range.to_string(), String::new());
     }
     match range.split_once(' ') {
-        Some((a, b)) => (a.to_string(), b.to_string()),
-        None => (range.to_string(), String::new()),
+        Some((a, b)) if !a.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
+            (a.to_string(), b.to_string())
+        }
+        _ => (range.to_string(), String::new()),
     }
 }
 
@@ -1155,6 +1160,7 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     let (num, unit) = parts;
     let overload = num == "OL";
     let value_color = if overload { t.danger } else { t.value };
+    let func = app.meter.settings().function;
 
     let yellow = t.reading;
     if small {
@@ -1209,12 +1215,16 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
         let r3 = Rect::new(cx, mid + 46, cw, 56);
         cv.text_in(&f.xl, r3, 0, &line3, yellow);
         cv.text_in(&f.xl, Rect::new(cx + 1, mid + 46, cw, 56), 0, &line3, yellow);
-    } else if range == "AUTO" {
-        cv.text_in(&f.s, Rect::new(cx, mid + 52, cw, 20), 0, "RANGE", t.dim);
-    } else {
-        let hint = "MANUAL RANGE";
-        cv.text_in(&f.s, Rect::new(cx, mid + 52, cw, 20), 0, hint, t.dim);
     }
+
+    // bottom-left: the range mode and the reading resolution of the current rate (the digits the
+    // manual gives). Both captions stay gray: the blue belongs to the chart and the bargraph.
+    let mode_caption = if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" };
+    cv.text_in(&f.s, Rect::new(cx, r.y + r.h - 74, cw, 18), 0, mode_caption, t.dim);
+    let halves = app.meter.settings().rate.resolution_halves(func);
+    let digits = format!("{:.1} digits", halves as f64 / 2.0);
+    cv.text_in(&f.s, Rect::new(cx, r.y + r.h - 50, cw, 18), 0, "RESOLUTION", t.dim);
+    cv.text_in(&f.lb, Rect::new(cx, r.y + r.h - 32, cw, 28), 0, &digits, t.label);
 
     // Right area: value on top, bar + trend below
     let rx = r.x + left_w + 10;
@@ -1233,7 +1243,6 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
         cv.text(&f.big, ux, baseline, unit, yellow);
     }
 
-    let func = app.meter.settings().function;
     let bipolar = matches!(func, Function::Dcv | Function::Dci);
     let fs_base = parse_range_full_scale(range, func);
     let (frac, ol) = if let Some(last) = app.last.as_ref() {
@@ -1252,7 +1261,9 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
 
     let trend_r = trend_rect_of(r);
     let rel_ref = app.meter.reference();
-    draw_trend(cv, f, trend_r, &app.trend, rel_ref, t, &app.trend_interval_label());
+    // the trend reads in the big value's display units: "99.996" sits under "099.996 mV"
+    let disp = 1.0 / unit_mul(unit);
+    draw_trend(cv, f, trend_r, &app.trend, rel_ref, t, &app.trend_interval_label(), disp);
 }
 
 fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {

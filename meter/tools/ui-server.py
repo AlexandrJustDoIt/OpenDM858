@@ -170,6 +170,8 @@ function sendEntry() {
   const el = document.getElementById("entry");
   if (el.value.trim()) { cmd(el.value.trim()); el.value = ""; }
 }
+// live-ish: keep the sim measuring and the trend growing while the page is open
+setInterval(() => { img.src = "/screen.png?v=" + Date.now(); }, 1500);
 document.getElementById("entry").addEventListener("keydown", e => {
   if (e.key === "Enter") sendEntry();
 });
@@ -204,6 +206,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/" or self.path.startswith("/?"):
             self._send(200, PAGE)
         elif self.path.startswith("/screen.png"):
+            self.repl.cmd("frames 3")
             self.repl.shot(SCREEN)
             if SCREEN.exists():
                 self._send(200, SCREEN.read_bytes(), "image/png")
