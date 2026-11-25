@@ -67,14 +67,14 @@ pub enum ValueFont {
 impl ValueFont {
     pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
 
-    /// The fill of the value band this size means, in percent of its height (the stock's digit
-    /// display: one constant digit size, tall and condensed for long readings).
+    /// The share of the face's largest size this setting means, in percent: every face keeps its
+    /// proportions and the setting stays effective on wide and narrow faces alike.
     pub fn fill(self) -> i32 {
         match self {
-            Self::Big => 50,
-            Self::Huge => 65,
-            Self::Xhuge => 80,
-            Self::Mega => 95,
+            Self::Big => 78,
+            Self::Huge => 93,
+            Self::Xhuge => 97,
+            Self::Mega => 100,
         }
     }
 
@@ -134,6 +134,10 @@ pub enum Action {
     ValueFontDropdown,
     /// Set the main value's font size from that dropdown.
     ValueFontSet(ValueFont),
+    /// Open the value-font combobox of the top bar.
+    ValueFaceDropdown,
+    /// Set the value font from that combobox (the index into the atlas's value faces).
+    ValueFaceSet(usize),
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
@@ -385,6 +389,10 @@ pub struct App {
     pub value_font: ValueFont,
     /// Its dropdown visible.
     pub value_font_dropdown: bool,
+    /// The face the big value is drawn in (the name of an atlas value face).
+    pub value_face: String,
+    /// The top bar's value-font combobox is open.
+    pub value_face_dropdown: bool,
     /// Current menu page, if open.
     pub menu_page: Option<MenuPage>,
     /// Menu back stack.
@@ -436,8 +444,10 @@ impl App {
             range_dropdown: false,
             rate_dropdown: false,
             sensor_dropdown: false,
-            value_font: ValueFont::Xhuge,
+            value_font: ValueFont::Huge,
             value_font_dropdown: false,
+            value_face: "Stock".to_string(),
+            value_face_dropdown: false,
             menu_page: None,
             menu_stack: Vec::new(),
             trend: Vec::new(),
@@ -530,6 +540,12 @@ impl App {
                             self.value_font = *vf;
                         }
                     }
+                    "value_face" | "digits" => {
+                        let fonts = opendm858_render::Fonts::global();
+                        if fonts.values.iter().any(|vf| vf.name.eq_ignore_ascii_case(v.trim())) {
+                            self.value_face = v.trim().to_string();
+                        }
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -554,7 +570,7 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
@@ -562,7 +578,8 @@ impl App {
             self.trend_ms,
             self.meter.settings().rate.word(),
             self.meter.settings().sensor_type.name(),
-            self.value_font.name()
+            self.value_font.name(),
+            self.value_face
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -918,6 +935,17 @@ impl App {
                 self.value_font_dropdown = false;
                 self.save_state();
                 self.toast = format!("Value size: {}", vf.name());
+            }
+            Action::ValueFaceDropdown => {
+                self.value_face_dropdown = !self.value_face_dropdown;
+            }
+            Action::ValueFaceSet(i) => {
+                self.value_face_dropdown = false;
+                if let Some(vf) = opendm858_render::Fonts::global().values.get(i) {
+                    self.value_face = vf.name.clone();
+                    self.save_state();
+                    self.toast = format!("Value font: {}", vf.name);
+                }
             }
             Action::RunHold => {
                 let hold = !self.meter.is_holding();
@@ -1444,13 +1472,26 @@ mod tests {
     #[test]
     fn the_value_font_size_is_a_setting() {
         let mut app = App::new();
-        assert_eq!(app.value_font, ValueFont::Xhuge); // the size the screen always drew
+        assert_eq!(app.value_font, ValueFont::Huge);
         press(&mut app, Action::ValueFontDropdown);
         assert!(app.value_font_dropdown);
         press(&mut app, Action::ValueFontSet(ValueFont::Mega));
         assert_eq!(app.value_font, ValueFont::Mega);
         assert!(!app.value_font_dropdown);
         assert_eq!(app.toast, "Value size: Mega");
+    }
+
+    #[test]
+    fn the_value_font_face_is_a_setting() {
+        let mut app = App::new();
+        assert_eq!(app.value_face, "Stock");
+        press(&mut app, Action::ValueFaceDropdown);
+        assert!(app.value_face_dropdown);
+        let name = opendm858_render::Fonts::global().values[1].name.clone();
+        press(&mut app, Action::ValueFaceSet(1));
+        assert_eq!(app.value_face, name);
+        assert!(!app.value_face_dropdown);
+        assert_eq!(app.toast, format!("Value font: {name}"));
     }
 
     #[test]

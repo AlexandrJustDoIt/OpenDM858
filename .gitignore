@@ -21,5 +21,7 @@ __pycache__/
 *.swp
 .DS_Store
 
-# RIGOL's value font, copied from the stock firmware (proprietary, not redistributable)
-render/tools/fonts/rigol.ttf
+# The value fonts: RIGOL's rigol.ttf and the user's candidates (proprietary, not redistributable);
+# only Roboto (Apache License 2.0) is committed
+render/tools/fonts/*.ttf
+!render/tools/fonts/Roboto-*.ttf

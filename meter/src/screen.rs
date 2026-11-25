@@ -111,11 +111,10 @@ pub fn rate_btn_rect(app: &App, f: &Font) -> Rect {
 
 pub fn top_buttons(app: &App) -> Vec<Button> {
     let s = app.screen;
-    let items: Vec<(&str, Action, bool)> = vec![
-        ("REL", Action::Rel, app.meter.calculation() == Calculation::Rel),
-        ("Display", Action::Screen(Screen::Display), s == Screen::Display),
-        ("Math", Action::Screen(Screen::Math), s == Screen::Math),
-        ("Trigger", Action::Screen(Screen::Trigger), s == Screen::Trigger),
+    let items: Vec<(String, Action, bool)> = vec![
+        ("REL".into(), Action::Rel, app.meter.calculation() == Calculation::Rel),
+        ("Math".into(), Action::Screen(Screen::Math), s == Screen::Math),
+        ("Trigger".into(), Action::Screen(Screen::Trigger), s == Screen::Trigger),
     ];
     let bw = 90;
     let bh = 36;
@@ -124,7 +123,7 @@ pub fn top_buttons(app: &App) -> Vec<Button> {
     let mut x = right - status_w - items.len() as i32 * (bw + 6);
     let mut out = Vec::new();
     for (label, action, active) in items {
-        out.push(Button { rect: Rect::new(x, 5, bw, bh), label: label.into(), value: String::new(), action, active });
+        out.push(Button { rect: Rect::new(x, 5, bw, bh), label, value: String::new(), action, active });
         x += bw + 6;
     }
     out
@@ -174,7 +173,7 @@ fn bottom_bar(app: &App) -> Vec<Button> {
 
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
-    let auto_r = auto_btn_rect(app, &opendm858_render::Fonts::load().s);
+    let auto_r = auto_btn_rect(app, &opendm858_render::Fonts::global().s);
     // The dropdown items read like the top bar's buttons: the same width as the button that
     // opens the list, 1.5x its height, with a correspondingly larger bold label.
     let w = auto_r.w;
@@ -199,7 +198,7 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
 /// The HY3131 polling rate dropdown of the rate button (public for the tests, like `body`).
 pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().rate;
-    let rr = rate_btn_rect(app, &opendm858_render::Fonts::load().mb);
+    let rr = rate_btn_rect(app, &opendm858_render::Fonts::global().mb);
     let mut out = Vec::new();
     for (i, rate) in [Rate::Slow, Rate::Medium, Rate::Fast].into_iter().enumerate() {
         out.push(Button {
@@ -217,7 +216,7 @@ pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
 /// user (the manual's type list; public for the tests, like `body`).
 pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().sensor_type;
-    let ar = auto_btn_rect(app, &opendm858_render::Fonts::load().mb);
+    let ar = auto_btn_rect(app, &opendm858_render::Fonts::global().mb);
     SensorType::ALL
         .iter()
         .enumerate()
@@ -246,6 +245,27 @@ pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
             value: String::new(),
             action: Action::ValueFontSet(vf),
             active: vf == cur,
+        })
+        .collect()
+}
+
+/// The value-font dropdown of the Display settings page: it opens to the left of the settings
+/// window (public for the tests).
+pub fn value_face_dropdown_items(app: &App) -> Vec<Button> {
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
+    let fonts = opendm858_render::Fonts::global();
+    fonts
+        .values
+        .iter()
+        .enumerate()
+        .map(|(i, vf)| Button {
+            rect: Rect::new(x, dialog.y + i as i32 * 42, w, 40),
+            label: vf.name.clone(),
+            value: String::new(),
+            action: Action::ValueFaceSet(i),
+            active: vf.name == app.value_face,
         })
         .collect()
 }
@@ -308,6 +328,7 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Brightness −".into(), String::new(), Action::BrightnessDown, false));
             rows.push(("Brightness +".into(), String::new(), Action::BrightnessUp, false));
             rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
+            rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::Screen(Screen::Themes), false));
         }
         MenuPage::System => {
@@ -531,12 +552,18 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
         }
         return Some(Action::ValueFontDropdown); // any other tap closes it
     }
+    if app.value_face_dropdown {
+        if let Some(b) = value_face_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+            return Some(b.action);
+        }
+        return Some(Action::ValueFaceDropdown); // any other tap closes it
+    }
     if app.range_dropdown {
         if let Some(b) = range_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
             return Some(b.action);
         }
         // click on AUTO button toggles; click elsewhere closes
-        let f = opendm858_render::Fonts::load();
+        let f = opendm858_render::Fonts::global();
         if auto_btn_rect(app, &f.mb).contains(x, y) {
             return Some(Action::RangeDropdown);
         }
@@ -547,7 +574,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
             return Some(b.action);
         }
         // click on the rate button toggles; click elsewhere closes
-        let f = opendm858_render::Fonts::load();
+        let f = opendm858_render::Fonts::global();
         if rate_btn_rect(app, &f.mb).contains(x, y) {
             return Some(Action::RateDropdown);
         }
@@ -558,7 +585,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
             return Some(b.action);
         }
         // click on the AUTO button toggles; click elsewhere closes
-        let f = opendm858_render::Fonts::load();
+        let f = opendm858_render::Fonts::global();
         if auto_btn_rect(app, &f.mb).contains(x, y) {
             return Some(Action::SensorTypeDropdown);
         }
@@ -583,7 +610,7 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     if menu_icon_rect().contains(x, y) {
         return Some(Action::MenuToggle);
     }
-    let f = opendm858_render::Fonts::load();
+    let f = opendm858_render::Fonts::global();
     let single = single_btn_rect(app, &f.mb);
     if single.contains(x, y) {
         return Some(Action::Single);
@@ -604,7 +631,9 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     }
     // the trend interval chip on the main screen
     if app.screen == Screen::Main {
-        let chip = trend_chip_rect_in(trend_rect_of(main_rect(app)));
+        let (num, _) = app.main_parts();
+        let (_, _, trend_r) = read_bands(main_rect(app), app, f, &num);
+        let chip = trend_chip_rect_in(trend_r);
         if chip.contains(x, y) {
             return Some(Action::TrendIntervalNext);
         }
@@ -945,7 +974,7 @@ fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar
     let total_w = seg_w * segs + gap * (segs - 1);
     let x0 = inner.x + (inner.w - total_w) / 2;
     let ol = frac.is_none();
-    let fill_color = if ol { t.danger } else { t.plot };
+    let fill_color = if ol { t.danger } else { t.bar_fill };
     let off = mix(t.panel_border, t.dim, 60);
 
     let (lit_a, lit_b) = if ol {
@@ -1129,46 +1158,66 @@ fn fit_font<'a>(fonts: &[&'a Font], s: &str, w: i32) -> &'a Font {
     fonts.iter().copied().find(|f| f.width(s) <= w).unwrap_or_else(|| fonts[fonts.len() - 1])
 }
 
-/// The right side of a read panel in three bands: the value takes the top half of the area and
-/// the bargraph and the trend share the bottom half (the stock's proportions).
-fn read_bands(r: Rect) -> (Rect, Rect, Rect) {
+/// The width reserved on both sides of the value band for the unit at its right edge. A constant,
+/// so the digits' size never changes with the unit of the mode (Hz, °C, mΩ all draw alike).
+const UNIT_RESERVE: i32 = 121;
+
+/// The right side of a read panel in three bands: the big value hugs the top (with a small pad
+/// above and below its glyphs), the bargraph sticks to it and the trend takes whatever height is
+/// left — so the trend grows when a font draws shorter. The same math in the hit tests.
+fn read_bands(r: Rect, app: &App, f: &Fonts, num: &str) -> (Rect, Rect, Rect) {
     let left_w = 230;
     let rx = r.x + left_w + 10;
     let rw = r.w - left_w - 20;
-    let value_h = r.h / 2;
-    let gap_y = 8;
+    let base = value_face(f, app);
+    let (_sn, _sd, _sw, scap) = value_metrics(base, rw - 2 * UNIT_RESERVE, r.h / 2, app.value_font.fill(), num);
+    let top_pad = 32;
+    let gap = 40;
     let bar_label_h = 18;
     let bar_h = if r.h < 340 { 26 } else { 28 };
-    let value_r = Rect::new(rx, r.y, rw, value_h);
-    let bar_r = Rect::new(rx, r.y + value_h + gap_y, rw, bar_h + bar_label_h);
-    let trend_y = bar_r.y + bar_r.h + gap_y;
+    let value_r = Rect::new(rx, r.y + top_pad, rw, scap);
+    let bar_r = Rect::new(rx, value_r.y + value_r.h + gap, rw, bar_h + bar_label_h);
+    let trend_y = bar_r.y + bar_r.h + 8;
     let trend_h = (r.y + r.h - 10 - trend_y).max(40);
     (value_r, bar_r, Rect::new(rx, trend_y, rw, trend_h))
 }
 
-/// The trend rect of a read panel (the same math as draw_read_panel, see `read_bands`).
-fn trend_rect_of(r: Rect) -> Rect {
-    read_bands(r).2
+/// The face the big value is drawn in: the combobox's choice, Stock when the name is unknown.
+fn value_face<'a>(f: &'a Fonts, app: &App) -> &'a Font {
+    &f.values.iter().find(|vf| vf.name == app.value_face).unwrap_or(&f.values[0]).font
 }
 
-/// The big value in the stock's digit font (`seg`): one constant digit size filling `fill`% of the
-/// band's height, shrunk uniformly when the reading is wide — the font keeps its own proportions.
-/// Returns the baseline.
-fn value_fill(cv: &mut Canvas, f: &Fonts, r: Rect, s: &str, c: Rgb, fill: i32) -> i32 {
-    let base = &f.seg;
+/// The scale the big value is drawn at: `fill`% of the largest size that fits the band, one
+/// constant digit size per face and setting. The widest normal reading ("8888.88") sets the width
+/// limit so the size never depends on the reading's string (REL, Hz, °C all draw alike).
+/// Returns (num, den, the drawn width, the drawn cap height).
+fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i32, i32, i32, i32) {
     let cap = (base.size * 72 / 100).max(1);
+    // one constant digit size per face and setting: the widest normal reading ("8888.88") sets
+    // it, so REL, Hz, °C or the diode never make the digits jump
+    let ref_w = base.width("8888.88").max(1);
     let tw = base.width(s).max(1);
-    let ty = (r.h * fill / 100).max(1);
-    let (mut sn, mut sd) = (ty, cap);
-    if tw * sn / sd > r.w {
-        sn = r.w.max(1);
+    let (mut sn, mut sd) = (band_h.max(1), cap);
+    if max_w * sd < ref_w * sn {
+        sn = max_w.max(1);
+        sd = ref_w;
+    }
+    sn *= fill;
+    sd *= 100;
+    // an extreme string (a sign, extra digits) shrinks instead of running into the unit
+    if tw * sn / sd > max_w {
+        sn = max_w.max(1);
         sd = tw;
     }
-    let scap = cap * sn / sd;
-    let baseline = r.y + (r.h + scap) / 2;
-    let sw = tw * sn / sd;
-    cv.text_scaled(base, r.x + r.w - sw, baseline, s, c, sn, sd);
-    baseline
+    (sn, sd, tw * sn / sd, cap * sn / sd)
+}
+
+/// The big value in its face at `value_metrics`' scale: centred over the bargraph below and
+/// hugging the top of its band. Returns the baseline.
+fn value_fill(cv: &mut Canvas, base: &Font, r: Rect, s: &str, c: Rgb, m: (i32, i32, i32, i32)) -> i32 {
+    let (sn, sd, sw, scap) = m;
+    cv.text_scaled(base, r.x + (r.w - sw) / 2, r.y + scap, s, c, sn, sd);
+    r.y + scap
 }
 
 fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme, app: &App) {
@@ -1251,16 +1300,14 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     cv.text_in(&f.s, Rect::new(cx, r.y + r.h - 50, cw, 18), 0, "RESOLUTION", t.dim);
     cv.text_in(&f.lb, Rect::new(cx, r.y + r.h - 32, cw, 28), 0, &digits, t.label);
 
-    // Right area: the value takes the top half, the bargraph and the trend share the bottom half
-    let (value_r, bar_r, trend_r) = read_bands(r);
-    let rx = value_r.x;
+    // Right area: the value hugs the top, the bargraph sticks to it, the trend takes the rest
+    let (value_r, bar_r, trend_r) = read_bands(r, app, f, num);
     let rw = value_r.w;
 
-    // the digits fill their half of the area like the stock's digit display; the unit keeps its
-    // place at the right edge of the band
-    let unit_w = if unit.is_empty() { 8 } else { f.big.width(unit) + 24 };
-    let read = Rect::new(rx, value_r.y + 4, rw - unit_w, value_r.h - 8);
-    let baseline = value_fill(cv, f, read, num, value_color, app.value_font.fill());
+    // the digits draw in their face, centred over the bargraph and clear of the unit at the right
+    let base = value_face(f, app);
+    let m = value_metrics(base, rw - 2 * UNIT_RESERVE, r.h / 2, app.value_font.fill(), num);
+    let baseline = value_fill(cv, base, value_r, num, value_color, m);
     if !unit.is_empty() {
         // the unit shares the value's baseline, at the right edge of the value band
         let uw = f.big.width(unit);
@@ -1440,6 +1487,9 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
     if app.menu_page.is_some() {
         draw_menu(app, cv, f, t);
     }
+    if app.value_face_dropdown {
+        draw_dropdown_panel(&value_face_dropdown_items(app), cv, f, t);
+    }
     if app.keyboard.is_some() {
         draw_keyboard(app, cv, f, t);
     }
@@ -1459,7 +1509,7 @@ mod tests {
 
     #[test]
     fn range_labels_stay_inside_their_column() {
-        let f = opendm858_render::Fonts::load();
+        let f = opendm858_render::Fonts::global();
         let cw = 202; // the left column of the big read panel
         // AUTO splits as it always did
         assert_eq!(range_lines(&f.big, "AUTO 100 mV", cw), ("AUTO".into(), "100 mV".into()));

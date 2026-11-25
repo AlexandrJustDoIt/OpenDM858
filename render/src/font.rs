@@ -23,9 +23,16 @@ pub struct Font {
     pub alpha: &'static [u8],
 }
 
+/// A value face of the atlas: the picker's name and its glyphs.
+pub struct NamedFont {
+    pub name: String,
+    pub font: Font,
+}
+
 /// s/m/l/xl = Roboto Regular 12/14/20/26 px, sb/mb/lb = Roboto Medium 12/14/18 px,
 /// big/huge/xhuge/mega = Roboto Regular 64/96/128/192 px for meter readings,
-/// seg = the stock meter's digit font (rigol.ttf, 256 px) for the big value.
+/// values = the faces the big value can be drawn in (the stock's rigol.ttf and the picker's
+/// candidates), each with the name it is listed under.
 pub struct Fonts {
     pub s: Font,
     pub sb: Font,
@@ -38,7 +45,7 @@ pub struct Fonts {
     pub huge: Font,
     pub xhuge: Font,
     pub mega: Font,
-    pub seg: Font,
+    pub values: Vec<NamedFont>,
 }
 
 static BLOB: &[u8] = include_bytes!("../assets/font.bin");
@@ -56,10 +63,11 @@ fn u32le(b: &[u8], o: usize) -> u32 {
 impl Font {
     pub fn glyph(&self, ch: char) -> &Glyph {
         let cp = ch as u32;
-        if (32..127).contains(&cp) {
-            return &self.glyphs[(cp - 32) as usize];
-        }
-        self.glyphs.iter().skip(95).find(|g| g.cp == cp).unwrap_or(&self.glyphs[('?' as usize) - 32])
+        self.glyphs
+            .iter()
+            .find(|g| g.cp == cp)
+            .or_else(|| self.glyphs.iter().find(|g| g.cp == u32::from(b'?')))
+            .unwrap_or(&self.glyphs[0])
     }
     pub fn width(&self, s: &str) -> i32 {
         s.chars().map(|c| self.glyph(c).adv).sum()
@@ -70,10 +78,14 @@ impl Fonts {
     pub fn load() -> Fonts {
         assert_eq!(&BLOB[0..4], b"ODMF");
         let count = u16le(BLOB, 4) as usize;
-        assert_eq!(count, 12);
+        assert!(count > 11, "the atlas has the 11 UI faces first");
         let mut o = 6;
-        let mut v = Vec::new();
+        let mut v: Vec<(String, Font)> = Vec::new();
         for _ in 0..count {
+            let nl = BLOB[o] as usize;
+            o += 1;
+            let name = String::from_utf8_lossy(&BLOB[o..o + nl]).into_owned();
+            o += nl;
             let size = u16le(BLOB, o) as i32;
             let ascent = u16le(BLOB, o + 2) as i32;
             let descent = u16le(BLOB, o + 4) as i32;
@@ -95,10 +107,10 @@ impl Fonts {
             }
             let alpha = &BLOB[o..o + alen];
             o += alen;
-            v.push(Font { size, ascent, descent, glyphs, alpha });
+            v.push((name, Font { size, ascent, descent, glyphs, alpha }));
         }
         let mut it = v.into_iter();
-        let mut next = || it.next().unwrap();
+        let mut next = || it.next().unwrap().1;
         Fonts {
             s: next(),
             sb: next(),
@@ -111,7 +123,13 @@ impl Fonts {
             huge: next(),
             xhuge: next(),
             mega: next(),
-            seg: next(),
+            values: it.map(|(name, font)| NamedFont { name, font }).collect(),
         }
+    }
+
+    /// The parsed atlas, once: the blob is megabytes and the pickers ask per tap and frame.
+    pub fn global() -> &'static Fonts {
+        static CACHED: std::sync::OnceLock<Fonts> = std::sync::OnceLock::new();
+        CACHED.get_or_init(Fonts::load)
     }
 }
