@@ -25,3 +25,6 @@ __pycache__/
 # only Roboto (Apache License 2.0) is committed
 render/tools/fonts/*.ttf
 !render/tools/fonts/Roboto-*.ttf
+
+# editor lock files
+.~lock.*#
