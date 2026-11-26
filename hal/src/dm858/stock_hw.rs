@@ -816,15 +816,29 @@ impl<R: Shift595> StockFrontEnd<R> {
                 // d_ctb absurdly large = the counter window restarted between the samples (the
                 // registers jumped) - such a delta is garbage and would spike the reading.
                 if d_ctb < 0x80_0000 {
-                    // Zero-period deltas go in too: their ticks are the tail of the period still
-                    // in flight. Dropping them threw away up to a whole period of ticks per read
-                    // on the slow ranges and the reading came out many times too small (a 500 µF
-                    // capacitor read as 16.8 µF on the 100 µF range instead of over-range).
-                    if d_ctb > 0 {
-                        self.cap_ctb_tick = Some(now);
+                    // One read can never span more ticks than its completed periods plus the one
+                    // still in flight - the chip presets its CTA at the counter-window end while
+                    // CTB is frozen, so a delta across that preset wraps to ~1M ticks with zero
+                    // periods. It looks plausible to the d_ctb guard above (the periods register
+                    // did not move), but poisons a young window into reading 3 mF and walks the
+                    // autorange 6->7->6. With no published period yet only deltas that complete a
+                    // period may anchor the window; the zero-period tails matter just for the
+                    // last fraction of a percent once the window is averaging anyway.
+                    let p = self.cap_period;
+                    let plausible = if p > 0.0 {
+                        (d_cta as f64) < (d_ctb as f64 + 1.0) * p * 1.5
+                    } else {
+                        d_ctb > 0
+                    };
+                    if !plausible {
+                        dbg.push_str("dropped ");
+                    } else {
+                        if d_ctb > 0 {
+                            self.cap_ctb_tick = Some(now);
+                        }
+                        self.cap_win.push_back((now, d_cta, d_ctb));
+                        dbg.push_str(&format!("d {d_cta}/{d_ctb} "));
                     }
-                    self.cap_win.push_back((now, d_cta, d_ctb));
-                    dbg.push_str(&format!("d {d_cta}/{d_ctb} "));
                 }
             }
         }
@@ -956,24 +970,28 @@ impl<R: Shift595> StockFrontEnd<R> {
         // shared oscillator but their two curves sit 14.7x apart in count space (cali_6_6:
         // 206205 counts per mF, cali_6_7: 14001), so each needs its own factor - without it the
         // 10 mF range read the same period as 1 mF and showed the 500 µF capacitor as 5 mF.
-        // The ramp factors are fitted on the Fluke's 500 µF capacitor
-        // (docs/dm858-reference-measurements.md): the window sum telescopes to the raw register
-        // ratio (verified against the snapshot arithmetic: 83.5k ticks/period both ways), and the
-        // curve wants 103102 counts for 500 µF (cali_6_6 = 206205 counts/mF), so row 6's factor is
-        // 103102/83500 = 1.235. The pre-fix estimator dropped zero-period deltas whole and read
-        // the period low in a read-cadence-dependent way - the 1.50 factor had silently absorbed
-        // that at one capacitor and was wrong at every other; row 7 keeps its 14.73x finer count
-        // space ratio (0.1018/1.50), refit the same way (0.0838).
+        // The ramp rows' oscillator runs short by a fixed ~1030 ticks whatever the capacitance
+        // (two-point fit on the Fluke's two capacitors, 2026-11-26 - 214 µF and 500 µF, measured
+        // minutes apart in one boot - one dead time lands both on their Fluke values; without it
+        // the smaller capacitor read 2.6% low and the bigger one 0.8% low). The scales follow
+        // from the same fit: 206.2 stock counts per µF over 169.7 period ticks per µF = 1.2148,
+        // and 0.0825 is it in row 7's 14.73x finer space. The ramp resistor warms up (+0.9% of
+        // the period over half an hour) and the electrolytics wander ±1% on their own - fit the
+        // pair close in time or the drift lands in the dead time.
+        // The oscillator rows (0..5) are a different converter and saw no such offset.
         const CAP_SCALE: [f64; 8] = [
             524.6, 524.6, 524.6, 524.6, 524.6, 524.6, // 0..5 oscillator rows (512 × 1.025)
-            1.235,  // 6: 1 mF ramp row
-            0.0838, // 7: 10 mF ramp row (14.73x finer count space)
+            1.2148, // 6: 1 mF ramp row
+            0.0825, // 7: 10 mF ramp row (14.73x finer count space)
         ];
+        const CAP_RAMP_DEADTIME: f64 = 1029.0;
         let scale = CAP_SCALE
             .get(self.config.range.max(0) as usize)
             .copied()
             .unwrap_or(524.6);
-        let count = self.cap_period * scale;
+        let period = self.cap_period
+            + if self.config.range >= 6 { CAP_RAMP_DEADTIME } else { 0.0 };
+        let count = period * scale;
         dbg.push_str(&format!("count={count:.1} period={:.0} ", self.cap_period));
         let out = decode_cal(self.config, count, &mut dbg);
         self.last_debug = Some(dbg);
