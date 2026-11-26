@@ -51,12 +51,18 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
 The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to the Fluke:
 
 - [x] **ACI — verified, matches the Fluke completely.** No scale work needed.
+- [x] **CAP, 500 µF ("470") on the 1 mF range — verified.** Reads 493–495 µF against the
+  Fluke's 498 (−0.6…−1 %, inside both meters' noise) and the DM40's 486–490; stability ±0.2 %,
+  0.3 s output cadence, autorange walk ~2 s. The window estimator was fixed to sum every read's
+  ticks (zero-period deltas used to be dropped whole) and the ramp-row scales refit on it
+  (`1.50 → 1.235`, `0.1018 → 0.0838`).
+- [ ] CAP, 92.5 µF ("100") on the ~100 µF range — re-check the oscillator rows' ×1.025 factor
+  after the estimator fix (their fit point, 2026-11-26).
 - [ ] DCV
 - [ ] DCI
 - [ ] 2WR
-- [ ] CAP (apply the ×1.032 / ×1.345 corrections first, then check both capacitors)
 
 ## Next
 
-Finish the checklist above: DCV/DCI/2WR against the Fluke (accuracy), and the two capacitors to
-apply the CAP corrections.
+Finish the checklist above: the 92.5 µF capacitor on the ~100 µF range, then DCV/DCI/2WR
+against the Fluke (accuracy).
