@@ -180,6 +180,17 @@ pub trait FrontEnd {
     fn apply_raw(&mut self, _row: [u8; 52], _byte: u8) -> Result<(), FrontEndError> {
         Err(FrontEndError::NotImplemented)
     }
+
+    /// Debug: writes one HY3131 register (`reg` script command - live counter-start experiments
+    /// on the FREQ gate without a reflash). Default: not implemented.
+    fn write_reg(&mut self, _reg: u8, _val: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: reads one HY3131 register. Default: not implemented.
+    fn read_reg(&mut self, _reg: u8) -> Result<u8, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
 }
 
 /// Byte-level access to the HY3131, for a future SPI or GPIO implementation.

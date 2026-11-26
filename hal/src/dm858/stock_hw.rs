@@ -532,6 +532,10 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     pub last_stock: Option<StockConfig>,
     /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
     last_r22: Option<u8>,
+    /// The row's counter-input mux (R25): it goes out again between the counter's ENCTR off and
+    /// on edges at every window restart - the counter only starts when the mux is written in
+    /// that window (write timing races made the FREQ counter start or not at random otherwise).
+    last_r25: Option<u8>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
     /// The oscillator period in gate ticks of the CAP counter: the average over every counted
@@ -567,6 +571,15 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// When the CAP counter last advanced: the stall (and its restart) is judged by time, not by
     /// two reads — restarting on every read would stop the counter from ever ticking.
     cap_last_tick: Option<std::time::Instant>,
+    /// FREQ/PERIOD gate state: the 53.3 ms gate window (preset 0xFC0000) is harvested after it
+    /// has finished and several windows accumulate before a publication (one window at 1 kHz
+    /// holds 53 periods, i.e. ±2% of one count of noise).
+    freq_restart_at: Option<std::time::Instant>,
+    freq_sum_ctb: u64,
+    freq_sum_n: u64,
+    freq_sum_start: Option<std::time::Instant>,
+    /// The published frequency in Hz (PERIOD is its reciprocal), standing between publications.
+    freq_hz: f64,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -608,6 +621,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             m595_mode: None,
             last_stock: None,
             last_r22: None,
+            last_r25: None,
             last_r20: None,
             cap_period: 0.0,
             cap_win: std::collections::VecDeque::new(),
@@ -618,6 +632,11 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_swap_streak: 0,
             cap_last_cta: 0,
             cap_last_tick: None,
+            freq_restart_at: None,
+            freq_sum_ctb: 0,
+            freq_sum_n: 0,
+            freq_sum_start: None,
+            freq_hz: 0.0,
             last_error: None,
             last_debug: None,
         }
@@ -681,6 +700,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             let r22 = pairs.iter().find(|(r, _)| *r == 0x22).map(|(_, v)| *v);
             let r23 = pairs.iter().find(|(r, _)| *r == 0x23).map(|(_, v)| *v);
             let r20 = pairs.iter().find(|(r, _)| *r == 0x20).map(|(_, v)| *v);
+            let r25 = pairs.iter().find(|(r, _)| *r == 0x25).map(|(_, v)| *v);
             let restart = matches!((r22, r23), (Some(a), Some(b)) if Some(a) == self.last_r22 && b & 0x80 != 0);
             if restart {
                 for p in &mut pairs {
@@ -708,6 +728,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 self.spi.write(&[0x23 << 1, r23.unwrap()])?;
             }
             self.last_r22 = r22;
+            self.last_r25 = r25;
             self.last_r20 = r20;
         }
         let need_595 = self.m595_mode != Some(stock.m595);
@@ -728,10 +749,14 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
-/// One HY3131 counter window -> kHz and duty %. n = CTA + 262144 gate
-/// ticks; f = CTB / n * 4915.28 kHz (SYSCLK 4.91528 MHz / 1000).
+/// One HY3131 counter window -> kHz and duty %. The counter is preset to 0 and counts SYSCLK
+/// ticks in CTA and the input's completed periods in CTB, so f = CTB / CTA * 4915.28 kHz
+/// (SYSCLK 4.91528 MHz / 1000). (The datasheet's `CTA + 262144` is the same tick count taken
+/// from the alternative 0xFC0000 gate preset - that preset leaves the counter stuck at the
+/// preset value on this hardware.)
 fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
-    let n = cta as f64 + 262_144.0;
+    let n = (cta & 0xff_ffff) as f64;
+    let n = if n <= 0.0 { 1.0 } else { n };
     (ctb as f64 / n * 4915.28, ctc as f64 / n * 100.0)
 }
 
@@ -745,6 +770,9 @@ impl<R: Shift595> StockFrontEnd<R> {
         let _ = self.spi.write(&[0x1b << 1, 0x00]);
         let _ = self.spi.write(&[0x1c << 1, 0x00]);
         let _ = self.spi.write(&[0x1d << 1, 0xfc]);
+        if let Some(r25) = self.last_r25 {
+            let _ = self.spi.write(&[0x25 << 1, r25]);
+        }
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
     }
 
@@ -757,30 +785,67 @@ impl<R: Shift595> StockFrontEnd<R> {
         let _ = self.spi.write(&[0x1b << 1, 0x00]);
         let _ = self.spi.write(&[0x1c << 1, 0x00]);
         let _ = self.spi.write(&[0x1d << 1, 0x00]);
+        if let Some(r25) = self.last_r25 {
+            let _ = self.spi.write(&[0x25 << 1, r25]);
+        }
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
     }
 
     /// Frequency/period from the HY3131 counter: R15..R1D hold CTC, CTB
-    /// and CTA (a u24 each). Each read restarts the gate, so a reading covers the window since the
-    /// previous one (the first after a config change is short). FREQ is the input's Hz, PERIOD its
-    /// seconds.
+    /// and CTA (a u24 each). The counter is preset to 0 (like the CAP window - the datasheet's
+    /// 0xFC0000 gate preset leaves the counter stuck at the preset on this hardware, CTA frozen
+    /// at 0xFC0000) and restarted after each harvest, so a window covers the time since the
+    /// previous one; several windows accumulate before a publication (one window at 1 kHz counts
+    /// 53 periods - ±2% of one count of noise) and the published value stands in between,
+    /// DM40-style.
     fn read_counter(&mut self, period: bool) -> Result<RawReading, FrontEndError> {
-        let mut b = [0u8; 9];
-        self.spi.read_data(0x15, &mut b)?;
-        let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
-        let (ctc, ctb, cta) = (u24(0), u24(3), u24(6));
-        let (khz, duty) = counter_vals(ctc, ctb, cta);
-        self.ctr_restart();
-        let value = if khz <= 0.0 {
+        let now = std::time::Instant::now();
+        let mut dbg = String::from("freq ");
+        // Harvest only a window that has finished - reading mid-window and restarting would make
+        // every window as short as the read cadence and the readings as noisy as one count.
+        if self.freq_restart_at.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_millis(55)) {
+            let mut b = [0u8; 9];
+            self.spi.read_data(0x15, &mut b)?;
+            let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
+            let (ctc, ctb, cta) = (u24(0), u24(3), u24(6));
+            let (_khz, duty) = counter_vals(ctc, ctb, cta);
+            let n = cta as u64;
+            println!("opendm858: freq harvest cta={cta} ctb={ctb} ctc={ctc}");
+            self.freq_sum_ctb += ctb as u64;
+            self.freq_sum_n += n;
+            self.freq_sum_start.get_or_insert(now);
+            dbg.push_str(&format!("w {ctb}/{n} raw={cta} duty={duty:.0} "));
+            self.cap_ctr_restart();
+            self.freq_restart_at = Some(now);
+            // 200 banked periods = half a count of quantization noise; the span caps keep slow
+            // signals publishing too (2 s of a 50 Hz input is still only 100 periods).
+            let span = self.freq_sum_start.map_or(std::time::Duration::ZERO, |t| t.elapsed());
+            if (self.freq_sum_ctb >= 200 && span >= std::time::Duration::from_millis(300))
+                || (self.freq_sum_ctb >= 20 && span >= std::time::Duration::from_millis(600))
+                || span >= std::time::Duration::from_secs(2)
+            {
+                self.freq_hz = if self.freq_sum_n > 0 {
+                    self.freq_sum_ctb as f64 / self.freq_sum_n as f64 * 4_915_280.0
+                } else {
+                    0.0
+                };
+                dbg.push_str(&format!("pub {}p {:.1}s f={:.4} ", self.freq_sum_ctb, span.as_secs_f64(), self.freq_hz));
+                self.freq_sum_ctb = 0;
+                self.freq_sum_n = 0;
+                self.freq_sum_start = None;
+            }
+        } else {
+            dbg.push_str("hold ");
+        }
+        let value = if self.freq_hz <= 0.0 {
             0.0
         } else if period {
-            1.0 / (khz * 1000.0)
+            1.0 / self.freq_hz
         } else {
-            khz * 1000.0
+            self.freq_hz
         };
         self.last_error = None;
-        self.last_debug =
-            Some(format!("ctc={ctc} ctb={ctb} cta={cta} khz={khz:.6} duty={duty:.1} v={value:.6}"));
+        self.last_debug = Some(format!("{dbg}v={value:.6}"));
         Ok(RawReading {
             function: self.config.function,
             range: self.config.range,
@@ -1229,6 +1294,22 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         Ok(())
     }
 
+    fn write_reg(&mut self, reg: u8, val: u8) -> Result<(), FrontEndError> {
+        self.spi.write(&[reg << 1, val])?;
+        match reg {
+            0x20 => self.last_r20 = Some(val),
+            0x25 => self.last_r25 = Some(val),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn read_reg(&mut self, reg: u8) -> Result<u8, FrontEndError> {
+        let mut b = [0u8; 1];
+        self.spi.read_data(reg, &mut b)?;
+        Ok(b[0])
+    }
+
     fn config(&self) -> Config {
         self.config
     }
@@ -1251,11 +1332,11 @@ mod tests {
 
     #[test]
     fn counter_vals_follow_the_hy3131_formula() {
-        // the HY3131 formula: f = CTB / (CTA + 262144) * 4915.28 kHz
-        let (khz, duty) = counter_vals(0, 262_144, 0);
+        // counter preset 0: f = CTB / CTA * 4915.28 kHz
+        let (khz, duty) = counter_vals(0, 262_144, 262_144);
         assert!((khz - 4915.28).abs() < 0.01);
         assert_eq!(duty, 0.0);
-        let (khz, duty) = counter_vals(131_072, 262_144, 262_144);
+        let (khz, duty) = counter_vals(131_072, 262_144, 524_288);
         assert!((khz - 2457.64).abs() < 0.01);
         assert!((duty - 25.0).abs() < 0.01);
     }

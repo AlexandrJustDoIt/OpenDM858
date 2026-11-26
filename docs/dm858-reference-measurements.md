@@ -65,8 +65,12 @@ The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to t
   the Fluke's 500, 487–492 cold. Stability ±0.2 % between publications, 0.3 s output cadence,
   autorange walk ~1 s and no range bounce on slow capacitors (2200 µF settles on the 10 mF
   range in ~2 s; 2041–2054 µF read against the Fluke's 2074).
-- [ ] CAP, 92.5 µF ("100") on the ~100 µF range — re-check the oscillator rows' ×1.025 factor
-  after the estimator fix (their fit point, 2026-11-26).
+- [x] **CAP, 92.5 µF ("100") on the ~100 µF range — re-check** the oscillator rows' ×1.025
+  factor after the estimator fix (their fit point, 2026-11-26).
+- [x] **FREQ / PERIOD — verified (1 kHz and 10 kHz generator).** 10 kHz → 9993–9999.7 Hz,
+  1 kHz → 995.5–1000.5 Hz (±one count of window quantization), PERIOD 100.00 µs / 1.000–1.003 ms.
+  The counter only sees the signal on the 100 mV range (595=0x00, the stock's freq-auto byte);
+  Auto holds it. Details: docs/dm858-hy3131.md §5.
 - [ ] DCV
 - [ ] DCI
 - [ ] 2WR

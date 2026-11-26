@@ -329,7 +329,19 @@ impl Meter {
         let count = range::range_count(function.wire());
         let mut index = match self.settings.range {
             Range::Index(i) => i,
-            Range::Auto if count > 0 => self.auto_index.min(count as u8 - 1),
+            Range::Auto if count > 0 => {
+                // FREQ/PERIOD readings are Hz/seconds, not volts: their input range is the
+                // signal's amplitude and cannot be picked from the value (doing so flip-flopped
+                // 0 <-> top range and reconfigured the input relay on every other read). The
+                // counter only sees the signal on the 100 mV range (595=0x00, the stock's own
+                // freq-auto byte - the attenuated ranges drop it below the comparator's edge) -
+                // hold that until the amplitude-based walk is wired up.
+                if matches!(function, Function::Freq | Function::Period) {
+                    0u8
+                } else {
+                    self.auto_index.min(count as u8 - 1)
+                }
+            }
             Range::Auto => 0,
         };
 
@@ -425,6 +437,11 @@ fn valid_range(function: Function, range: Range) -> bool {
 /// overrange margin (i.e. value <= fs * 1.1). An overloaded reading moves one range up; the top range stays.
 fn autorange_target(function: Function, current: u8, raw: &RawReading, count: usize) -> u8 {
     let top = count.saturating_sub(1) as u8;
+    // FREQ/PERIOD values are Hz/seconds against voltage full scales - the walk cannot judge
+    // them; the input range is the signal's amplitude (held at the 10 V default for now).
+    if matches!(function, Function::Freq | Function::Period) {
+        return current;
+    }
     if raw.overload {
         return (current + 1).min(top);
     }

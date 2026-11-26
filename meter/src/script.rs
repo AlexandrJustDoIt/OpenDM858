@@ -90,6 +90,18 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
             app.front.apply_raw(row, byte).map_err(|e| format!("rawcfg: {e}"))?;
             println!("rawcfg applied 595={byte:02x}");
         }
+        "reg" => {
+            // Debug: one HY3131 register - `reg 20 f7` writes, `reg 20` reads back (hex).
+            let r = u8::from_str_radix(arg(1)?, 16).map_err(|_| "reg: register is not hex")?;
+            if w.len() > 2 {
+                let v = u8::from_str_radix(arg(2)?, 16).map_err(|_| "reg: value is not hex")?;
+                app.front.write_reg(r, v).map_err(|e| format!("reg: {e}"))?;
+                println!("reg {r:02x} = {v:02x}");
+            } else {
+                let v = app.front.read_reg(r).map_err(|e| format!("reg: {e}"))?;
+                println!("reg {r:02x} -> {v:02x}");
+            }
+        }
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
             let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;

@@ -65,13 +65,15 @@ impl ValueFont {
     pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
 
     /// The share of the face's largest size this setting means, in percent: every face keeps its
-    /// proportions and the setting stays effective on wide and narrow faces alike.
+    /// proportions and the setting stays effective on wide and narrow faces alike. Mega runs past
+    /// the band: normal readings grow into the margin and a full-width reading shrinks back (the
+    /// metrics' width guard), so it visibly beats X-Huge instead of matching it.
     pub fn fill(self) -> i32 {
         match self {
             Self::Big => 78,
             Self::Huge => 93,
             Self::Xhuge => 97,
-            Self::Mega => 100,
+            Self::Mega => 125,
         }
     }
 
@@ -283,6 +285,23 @@ impl Front {
         }
     }
 
+    /// Debug: one HY3131 register write/read (`reg` experiments).
+    pub fn write_reg(&mut self, reg: u8, val: u8) -> Result<(), opendm858_hal::dm858::frontend::FrontEndError> {
+        match self {
+            Front::Sim(s) => s.write_reg(reg, val),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.write_reg(reg, val),
+        }
+    }
+
+    pub fn read_reg(&mut self, reg: u8) -> Result<u8, opendm858_hal::dm858::frontend::FrontEndError> {
+        match self {
+            Front::Sim(s) => s.read_reg(reg),
+            #[cfg(target_os = "linux")]
+            Front::Hw(h) => h.read_reg(reg),
+        }
+    }
+
     pub fn hw_last_error(&self) -> Option<&str> {
         #[cfg(target_os = "linux")]
         {
@@ -451,9 +470,9 @@ impl App {
             range_dropdown: false,
             rate_dropdown: false,
             sensor_dropdown: false,
-            value_font: ValueFont::Huge,
+            value_font: ValueFont::Mega,
             value_font_dropdown: false,
-            value_face: "Stock".to_string(),
+            value_face: "Audimat".to_string(),
             value_face_dropdown: false,
             theme_dropdown: false,
             menu_page: None,
@@ -1526,19 +1545,19 @@ mod tests {
     #[test]
     fn the_value_font_size_is_a_setting() {
         let mut app = App::new();
-        assert_eq!(app.value_font, ValueFont::Huge);
+        assert_eq!(app.value_font, ValueFont::Mega);
         press(&mut app, Action::ValueFontDropdown);
         assert!(app.value_font_dropdown);
-        press(&mut app, Action::ValueFontSet(ValueFont::Mega));
-        assert_eq!(app.value_font, ValueFont::Mega);
+        press(&mut app, Action::ValueFontSet(ValueFont::Big));
+        assert_eq!(app.value_font, ValueFont::Big);
         assert!(!app.value_font_dropdown);
-        assert_eq!(app.toast, "Value size: Mega");
+        assert_eq!(app.toast, "Value size: Big");
     }
 
     #[test]
     fn the_value_font_face_is_a_setting() {
         let mut app = App::new();
-        assert_eq!(app.value_face, "Stock");
+        assert_eq!(app.value_face, "Audimat");
         press(&mut app, Action::ValueFaceDropdown);
         assert!(app.value_face_dropdown);
         let name = opendm858_render::Fonts::global().values[1].name.clone();
