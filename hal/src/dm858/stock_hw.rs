@@ -67,13 +67,6 @@ fn decode_ad1_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
     Some(v)
 }
 
-/// Provisional correction: convert naive 24-bit AD1 code to stock calibration ADC space.
-/// Observed on 2WR 100 Ω (range 0): raw count has +0x20000 offset vs cali_4_0.cal ADC points
-/// (KZ raw ~154226 vs cal zero 22447; 1Ω raw ~227676 vs ~95k expected). Provisional.
-fn ad1_to_stock_count(raw: i32) -> i32 {
-    raw.saturating_sub(0x0002_0000)
-}
-
 /// Provisional overload detection for decoded raw AD1 count (near full-scale).
 /// With the calibration points loaded the value check in `decode_calibrated` (over fs * overrange)
 /// is the real detector; this raw threshold only catches codes at the ADC rails — the ohm amp's
@@ -232,7 +225,7 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         // CONT/DIODE/DCV/DCI cali use raw AD1 count; ACV: AD2 bytes 4-6 gave plausible reading before.
         WireFunction::Acv => raw,
         WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv | WireFunction::Dci => raw,
-        _ => ad1_to_stock_count(raw),
+        _ => raw,
     };
     if config.function == WireFunction::Acv {
         dbg.push_str(&format!("ad1={raw1} ad2={raw2} rms={rms:.0} "));

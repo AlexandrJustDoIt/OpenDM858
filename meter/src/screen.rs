@@ -1145,6 +1145,31 @@ fn fit_font<'a>(fonts: &[&'a Font], s: &str, w: i32) -> &'a Font {
 /// so the digits' size never changes with the unit of the mode (Hz, °C, mΩ all draw alike).
 const UNIT_RESERVE: i32 = 121;
 
+/// The scales the big value is drawn at. Everything is constant per face and setting: `fill`% of
+/// the tallest size that fits the band and never wider than the widest normal reading
+/// ("8888.88") budgets, so the digits keep one size whatever the reading says - a proportional
+/// face used to be re-fit to each string's width and the display breathed bigger/smaller with
+/// every digit change. Over the width budget (Mega) the digits stretch tall and condense instead,
+/// the stock's display style. Returns (num_x, den_x, num_y, den_y, the drawn width, the drawn
+/// cap height).
+fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i32, i32, i32, i32, i32, i32) {
+    let cap = (base.size * 72 / 100).max(1);
+    // One scale for both directions keeps the face's proportions - separate x/y stretches looked
+    // squashed. The scale is `fill`% of the largest proportional size that fits the band and the
+    // width budget (seven tabular slots - the widest normal reading - inside the field), so it
+    // never depends on the reading's string: a proportional face's digits differ in width and
+    // fitting each string stretched and squeezed the display with every digit change.
+    let budget = (tab_step(base) * 7).max(1);
+    let fit = (band_h.max(1) as f64 / cap as f64).min(max_w.max(1) as f64 / budget as f64);
+    let mut k = fit * fill as f64 / 100.0;
+    let tw = base.width(s).max(1);
+    if (tw as f64 * k).round() as i32 > max_w {
+        k = max_w.max(1) as f64 / tw as f64;
+    }
+    let n = (k * 1024.0).round().max(1.0) as i32;
+    (n, 1024, n, 1024, (tw as f64 * k).round() as i32, (cap as f64 * k).round() as i32)
+}
+
 /// The right side of a read panel in three bands: the big value hugs the top (with a small pad
 /// above and below its glyphs), the bargraph sticks to it and the trend takes whatever height is
 /// left — so the trend grows when a font draws shorter. The same math in the hit tests.
@@ -1153,7 +1178,7 @@ fn read_bands(r: Rect, app: &App, f: &Fonts, num: &str) -> (Rect, Rect, Rect) {
     let rx = r.x + left_w + 10;
     let rw = r.w - left_w - 20;
     let base = value_face(f, app);
-    let (_sn, _sd, _sw, scap) = value_metrics(base, rw - 2 * UNIT_RESERVE, r.h / 2, app.value_font.fill(), num);
+    let (_nx, _dx, _ny, _dy, _sw, scap) = value_metrics(base, rw - UNIT_RESERVE, r.h / 2, app.value_font.fill(), num);
     let top_pad = 32;
     let gap = 40;
     let bar_label_h = 18;
@@ -1170,36 +1195,40 @@ fn value_face<'a>(f: &'a Fonts, app: &App) -> &'a Font {
     &f.values.iter().find(|vf| vf.name == app.value_face).unwrap_or(&f.values[0]).font
 }
 
-/// The scale the big value is drawn at: `fill`% of the largest size that fits the band, one
-/// constant digit size per face and setting. The widest normal reading ("8888.88") sets the width
-/// limit so the size never depends on the reading's string (REL, Hz, °C all draw alike).
-/// Returns (num, den, the drawn width, the drawn cap height).
-fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i32, i32, i32, i32) {
-    let cap = (base.size * 72 / 100).max(1);
-    // one constant digit size per face and setting: the widest normal reading ("8888.88") sets
-    // it, so REL, Hz, °C or the diode never make the digits jump
-    let ref_w = base.width("8888.88").max(1);
-    let tw = base.width(s).max(1);
-    let (mut sn, mut sd) = (band_h.max(1), cap);
-    if max_w * sd < ref_w * sn {
-        sn = max_w.max(1);
-        sd = ref_w;
-    }
-    sn *= fill;
-    sd *= 100;
-    // an extreme string (a sign, extra digits) shrinks instead of running into the unit
-    if tw * sn / sd > max_w {
-        sn = max_w.max(1);
-        sd = tw;
-    }
-    (sn, sd, tw * sn / sd, cap * sn / sd)
-}
-
 /// The big value in its face at `value_metrics`' scale: centred over the bargraph below and
 /// hugging the top of its band. Returns the baseline.
-fn value_fill(cv: &mut Canvas, base: &Font, r: Rect, s: &str, c: Rgb, m: (i32, i32, i32, i32)) -> i32 {
-    let (sn, sd, sw, scap) = m;
-    cv.text_scaled(base, r.x + (r.w - sw) / 2, r.y + scap, s, c, sn, sd);
+/// The advance budgeted per value character: the widest digit or sign. The value draws on a
+/// tabular grid of these, so a reading's digits hold their positions whatever the reading says -
+/// a proportional face centres each string by its own width and the display walked left and
+/// right with every digit change.
+fn tab_step(base: &Font) -> i32 {
+    "0123456789.-+".chars().map(|c| base.glyph(c).adv).max().unwrap_or(1).max(1)
+}
+
+fn value_fill(cv: &mut Canvas, base: &Font, r: Rect, s: &str, c: Rgb, m: (i32, i32, i32, i32, i32, i32)) -> i32 {
+    let (nx, dx, ny, dy, _sw, scap) = m;
+    let step = tab_step(base) as f64;
+    let kx = nx as f64 / dx as f64;
+    // the fixed field (8 slots) sits centred in the band; the string centres inside it. The
+    // decimal point holds no slot of its own - it rides at the bottom right of the previous
+    // digit like the seven-segment original, so the decimals do not sit half a slot off.
+    let slots: f64 = s.chars().map(|c| if c == '.' { 0.5 } else { 1.0 }).sum();
+    let budget = step * 8.0;
+    let x0 = r.x as f64 + (r.w as f64 - budget * kx) / 2.0 + (budget - slots * step) * kx / 2.0;
+    let mut slot = 0.0f64;
+    for ch in s.chars() {
+        if ch == '.' {
+            // the decimal point takes half a slot with air on both sides - a full slot parked
+            // the decimals off to the right, a bare overlay glued them to the point
+            let x = (x0 + slot * step * kx + step * kx * 0.15).round() as i32;
+            cv.text_scaled_xy(base, x, r.y + scap, ".", c, nx, dx, ny, dy);
+            slot += 0.5;
+        } else {
+            let x = (x0 + slot * step * kx).round() as i32;
+            cv.text_scaled_xy(base, x, r.y + scap, &ch.to_string(), c, nx, dx, ny, dy);
+            slot += 1.0;
+        }
+    }
     r.y + scap
 }
 
@@ -1289,14 +1318,16 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
 
     // the digits draw in their face, centred over the bargraph and clear of the unit at the right
     let base = value_face(f, app);
-    let m = value_metrics(base, rw - 2 * UNIT_RESERVE, r.h / 2, app.value_font.fill(), num);
+    let m = value_metrics(base, rw - UNIT_RESERVE, r.h / 2, app.value_font.fill(), num);
     let baseline = value_fill(cv, base, value_r, num, value_color, m);
     if !unit.is_empty() {
-        // the unit shares the value's baseline, at the right edge of the value band
-        let uw = f.big.width(unit);
+        // the unit shares the value's baseline, at the right edge of the value band, drawn a
+        // touch smaller than the raw face so the Mega value does not run into it
+        let (un, ud) = (7, 10);
+        let uw = f.big.width(unit) * un / ud;
         let ux = r.x + r.w - 8 - uw;
-        cv.text(&f.big, ux + 1, baseline, unit, yellow);
-        cv.text(&f.big, ux, baseline, unit, yellow);
+        cv.text_scaled(&f.big, ux + 1, baseline, unit, yellow, un, ud);
+        cv.text_scaled(&f.big, ux, baseline, unit, yellow, un, ud);
     }
 
     let bipolar = matches!(func, Function::Dcv | Function::Dci);

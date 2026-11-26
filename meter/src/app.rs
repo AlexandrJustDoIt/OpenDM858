@@ -65,15 +65,15 @@ impl ValueFont {
     pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
 
     /// The share of the face's largest size this setting means, in percent: every face keeps its
-    /// proportions and the setting stays effective on wide and narrow faces alike. Mega runs past
-    /// the band: normal readings grow into the margin and a full-width reading shrinks back (the
-    /// metrics' width guard), so it visibly beats X-Huge instead of matching it.
+    /// proportions and the setting stays effective on wide and narrow faces alike. Mega is the
+    /// largest proportional size the value field fits and the steps below it are visible ones -
+    /// the old 78/93/97/100 ran two pairs almost alike.
     pub fn fill(self) -> i32 {
         match self {
-            Self::Big => 78,
-            Self::Huge => 93,
-            Self::Xhuge => 97,
-            Self::Mega => 125,
+            Self::Big => 55,
+            Self::Huge => 70,
+            Self::Xhuge => 85,
+            Self::Mega => 100,
         }
     }
 
@@ -1327,7 +1327,7 @@ impl App {
 
     /// Number part and unit part of the main read-out, e.g. `("099.996", "mV")`.
     pub fn main_parts(&self) -> (String, String) {
-        read_parts(self.last.as_ref())
+        read_parts(self.last.as_ref(), self.meter.settings().rate)
     }
 
     /// The main read-out as one string, `099.996 mV`; the form scripts compare against.
@@ -1337,7 +1337,7 @@ impl App {
 
     /// Number part and unit part of the 2ND read-out; empty when 2ND is off.
     pub fn second_parts(&self) -> (String, String) {
-        self.second.as_ref().map_or_else(|| (String::new(), String::new()), |s| read_parts(s.last.as_ref()))
+        self.second.as_ref().map_or_else(|| (String::new(), String::new()), |s| read_parts(s.last.as_ref(), s.meter.settings().rate))
     }
 
     /// One line for the REPL: screen, read-outs, range, math, hold and the frame count.
@@ -1408,7 +1408,8 @@ fn join((n, u): (String, String)) -> String {
 }
 
 /// Six digits in three integer and three decimal places, with an SI prefix: `099.996 mV`, `001.234 kΩ`.
-pub fn read_parts(r: Option<&Reading>) -> (String, String) {
+/// The Slow rate is the high-resolution one and shows a fourth decimal: `099.9960 mV`.
+pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     let Some(r) = r else {
         return ("---".into(), String::new());
     };
@@ -1427,7 +1428,9 @@ pub fn read_parts(r: Option<&Reading>) -> (String, String) {
         return (format!("{sign}{s}"), "V".into());
     }
     let (scaled, prefix) = si_prefix(r.value);
-    (format!("{scaled:07.3}"), format!("{prefix}{}", r.unit.symbol()))
+    let dec = if rate == Rate::Slow { 4 } else { 3 };
+    let width = dec + 4;
+    (format!("{scaled:0width$.dec$}"), format!("{prefix}{}", r.unit.symbol()))
 }
 
 fn range_text(meter: &Meter, last: Option<&Reading>) -> String {
