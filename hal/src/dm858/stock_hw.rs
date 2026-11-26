@@ -550,8 +550,17 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// far above the range keeps the oscillator from ever completing a period (observed: 92 µF on
     /// the 1 nF range froze ctb and the display held a stale stray reading forever).
     cap_ctb_tick: Option<std::time::Instant>,
-    /// The output updates at most once a second and stands in between, like the DM40's.
+    /// The output updates a few times a second and stands in between, like the DM40's.
     cap_next_out: Option<std::time::Instant>,
+    /// When the counter was last restarted (its registers preset to 0). A range with no
+    /// oscillation at all shows cta=0 ctb=0 from the very first read - after a short grace for
+    /// the oscillator to start that is an overload, and saying it at once walks the autorange up
+    /// in a few seconds instead of waiting out the no-periods timer on every dead range.
+    cap_restart_at: Option<std::time::Instant>,
+    /// Publishes in a row whose newest second disagrees with the published period: a swapped
+    /// capacitor (220 µF <-> 500 µF on the bench) re-baselines the window instead of blending
+    /// the old value in for seconds.
+    cap_swap_streak: u32,
     /// The CTA of the previous CAP read: unchanged means the comparator gate is not ticking
     /// (no oscillation on this range) and the period would never accumulate.
     cap_last_cta: u32,
@@ -605,6 +614,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_prev: None,
             cap_ctb_tick: None,
             cap_next_out: None,
+            cap_restart_at: None,
+            cap_swap_streak: 0,
             cap_last_cta: 0,
             cap_last_tick: None,
             last_error: None,
@@ -740,6 +751,7 @@ impl<R: Shift595> StockFrontEnd<R> {
     /// The CAP counter preset is 0 (not the freq gate's 0xfc0000) and
     /// the window runs until CTA passes 8e6 (~1.6 s), accumulating period/tick sums.
     fn cap_ctr_restart(&mut self) {
+        self.cap_restart_at = Some(std::time::Instant::now());
         let Some(r20) = self.last_r20 else { return };
         let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
         let _ = self.spi.write(&[0x1b << 1, 0x00]);
@@ -793,7 +805,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let mut dbg = format!("cap cta={cta} ctb={ctb} ctc={ctc} ");
         // DM40-style: one accumulation window per reading. The counter free-runs and every whole
         // period counted between two samples adds to the window sums; the reading is the window's
-        // average, published at most once a second, and stands until the next one. A per-sample
+        // average, published a few times a second, and stands until the next one. A per-sample
         // ratio swings by one whole period over a handful of counted ones - that was the display
         // crawling 80-85-88-90 on a beat with the read cadence, and the autorange chasing it.
         let now = std::time::Instant::now();
@@ -803,19 +815,13 @@ impl<R: Shift595> StockFrontEnd<R> {
                 let d_ctb = ctb.wrapping_sub(p_ctb) & 0xff_ffff;
                 // d_ctb absurdly large = the counter window restarted between the samples (the
                 // registers jumped) - such a delta is garbage and would spike the reading.
-                if d_ctb > 0 && d_ctb < 0x80_0000 {
-                    self.cap_ctb_tick = Some(now);
-                    let est = d_cta as f64 / d_ctb as f64;
-                    // A swapped capacitor steps the period at once (its deltas are way off the
-                    // published period, and unlike a young window's phase noise they stay off).
-                    // Re-baseline instead of dragging the old window along for three seconds.
-                    if self.cap_period > 0.0
-                        && d_ctb >= 8
-                        && (est > 1.5 * self.cap_period || est < 0.67 * self.cap_period)
-                    {
-                        self.cap_win.clear();
-                        self.cap_period = 0.0;
-                        dbg.push_str("re-baselined ");
+                if d_ctb < 0x80_0000 {
+                    // Zero-period deltas go in too: their ticks are the tail of the period still
+                    // in flight. Dropping them threw away up to a whole period of ticks per read
+                    // on the slow ranges and the reading came out many times too small (a 500 µF
+                    // capacitor read as 16.8 µF on the 100 µF range instead of over-range).
+                    if d_ctb > 0 {
+                        self.cap_ctb_tick = Some(now);
                     }
                     self.cap_win.push_back((now, d_cta, d_ctb));
                     dbg.push_str(&format!("d {d_cta}/{d_ctb} "));
@@ -858,15 +864,18 @@ impl<R: Shift595> StockFrontEnd<R> {
             }
         }
         self.cap_ctb_tick.get_or_insert(now);
-        // The gate ticks (cta) run free even without an oscillation, so "no periods at all" is
-        // judged by ctb standing still: a capacitor far above the range never completes a period
-        // (observed: 500 µF on the 1 nF range froze ctb while the display held a stale stray
-        // reading forever). Three seconds is past any real range's period (the stock's own window
-        // is three periods or ~3 s). The cta-based "stalled" test used to share this path and
-        // fired right after every reconfigure - it kept the autorange bouncing 6->7->6 and
-        // resetting the window (the OL/553/490 cycle) - so periods are the only judge now.
+        // Nothing has ticked at all since the counter restart: no oscillation on this range - say
+        // so at once. Waiting out the no-periods timer on every dead range made walking a big
+        // capacitor up through the small ones crawl (500 µF reads nothing but zeros on the 1 nF
+        // to 10 µF ranges); the grace lets a live oscillator start ticking first. The no-periods
+        // timer stays as the fallback for a counter that ticks without completing a period.
+        let dead = cta == 0
+            && ctb == 0
+            && self
+                .cap_restart_at
+                .is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(300));
         let no_periods = self.cap_ctb_tick.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(3));
-        if no_periods {
+        if dead || no_periods {
             dbg.push_str("no periods: overload");
             println!("opendm858: cap OL (cta={cta} ctb={ctb} since_period={:?})", self.cap_ctb_tick.map(|t| t.elapsed()));
             self.cap_ctr_restart();
@@ -884,11 +893,36 @@ impl<R: Shift595> StockFrontEnd<R> {
                 timestamp_ns: 0,
             });
         }
-        // DM40 rhythm: the reading is the whole periods of the window, published at most once a
-        // second and held in between. The first publication waits for a second of accumulation
-        // (fast ranges bank ~65 periods there) or three whole periods on the slow RC ranges.
+        // DM40 rhythm: the reading is the whole periods of the window, published a few times a
+        // second and held in between. The first publication waits for eight whole periods (phase
+        // noise averages out there) or three periods on the slow RC ranges.
         // Young window noise was the OL/553/490 cycle: the spike read as overload, the autorange
         // walked 6->7->6, each walk restarted the window, and the next young window spiked again.
+        // A swapped capacitor (220 µF <-> 500 µF on the bench) steps the period at once: the
+        // newest second of deltas disagrees with the published period while the 5 s window would
+        // blend old and new for seconds. Three disagreeing publishes in a row (a second of data)
+        // re-baselines instead. Judged at publish granularity: a per-delta test never fires on the
+        // big ranges (a delta holds 2-3 periods there) and misfires on young windows.
+        if self.cap_period > 0.0 {
+            let (sec_cta, sec_ctb) = self
+                .cap_win
+                .iter()
+                .filter(|(t, _, _)| t.elapsed() < std::time::Duration::from_secs(1))
+                .fold((0.0f64, 0u64), |(a, b), (_, da, db)| (a + *da as f64, b + *db as u64));
+            if sec_ctb >= 2 {
+                let sec_est = sec_cta / sec_ctb as f64;
+                if sec_est > 1.25 * self.cap_period || sec_est < 0.8 * self.cap_period {
+                    self.cap_swap_streak += 1;
+                    if self.cap_swap_streak >= 3 {
+                        self.cap_win.clear();
+                        self.cap_period = 0.0;
+                        dbg.push_str("swapped: re-baselined ");
+                    }
+                } else {
+                    self.cap_swap_streak = 0;
+                }
+            }
+        }
         let (win_cta, win_ctb) = self
             .cap_win
             .iter()
@@ -897,12 +931,14 @@ impl<R: Shift595> StockFrontEnd<R> {
             .cap_win
             .front()
             .map_or(std::time::Duration::ZERO, |(t, _, _)| t.elapsed());
-        let mature = (win_ctb >= 16 && win_span >= std::time::Duration::from_secs(1))
-            || (win_ctb >= 3 && win_span >= std::time::Duration::from_secs(2));
+        // Eight periods is where the phase-noise average settles (each whole period absorbs its
+        // ends' jitter); anything longer only delays the first number after a range change.
+        let mature = (win_ctb >= 8 && win_span >= std::time::Duration::from_millis(600))
+            || (win_ctb >= 3 && win_span >= std::time::Duration::from_millis(1200));
         let due = self.cap_next_out.is_none_or(|t| now >= t);
         if mature && due {
             self.cap_period = win_cta / win_ctb as f64;
-            self.cap_next_out = Some(now + std::time::Duration::from_secs(1));
+            self.cap_next_out = Some(now + std::time::Duration::from_millis(300));
             dbg.push_str(&format!("window {}p {:.1}s -> period={:.0} ", win_ctb, win_span.as_secs_f64(), self.cap_period));
         } else {
             dbg.push_str(&format!("measuring {}p {:.1}s ", win_ctb, win_span.as_secs_f64()));
@@ -920,12 +956,18 @@ impl<R: Shift595> StockFrontEnd<R> {
         // shared oscillator but their two curves sit 14.7x apart in count space (cali_6_6:
         // 206205 counts per mF, cali_6_7: 14001), so each needs its own factor - without it the
         // 10 mF range read the same period as 1 mF and showed the 500 µF capacitor as 5 mF.
-        // Both ramp factors are fitted on the Fluke's 500 µF capacitor
-        // (docs/dm858-reference-measurements.md).
+        // The ramp factors are fitted on the Fluke's 500 µF capacitor
+        // (docs/dm858-reference-measurements.md): the window sum telescopes to the raw register
+        // ratio (verified against the snapshot arithmetic: 83.5k ticks/period both ways), and the
+        // curve wants 103102 counts for 500 µF (cali_6_6 = 206205 counts/mF), so row 6's factor is
+        // 103102/83500 = 1.235. The pre-fix estimator dropped zero-period deltas whole and read
+        // the period low in a read-cadence-dependent way - the 1.50 factor had silently absorbed
+        // that at one capacitor and was wrong at every other; row 7 keeps its 14.73x finer count
+        // space ratio (0.1018/1.50), refit the same way (0.0838).
         const CAP_SCALE: [f64; 8] = [
             524.6, 524.6, 524.6, 524.6, 524.6, 524.6, // 0..5 oscillator rows (512 × 1.025)
-            1.50,   // 6: 1 mF ramp row
-            0.1018, // 7: 10 mF ramp row (14.73x finer count space)
+            1.235,  // 6: 1 mF ramp row
+            0.0838, // 7: 10 mF ramp row (14.73x finer count space)
         ];
         let scale = CAP_SCALE
             .get(self.config.range.max(0) as usize)
@@ -1089,6 +1131,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     self.cap_win.clear();
                 }
                 self.cap_prev = None;
+                self.cap_swap_streak = 0;
                 self.cap_ctb_tick = Some(std::time::Instant::now());
                 self.cap_last_cta = 0;
                 self.cap_ctr_restart();

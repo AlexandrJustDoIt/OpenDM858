@@ -28,6 +28,11 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
   corrections: **×1.032** on the ~100 µF range (92.5/89.6) and **×1.345** on the 1 mF range
   (500/372). The range scales (`cali_6_*` curves and the ×512 oscillator-row scaling) need both
   points applied, then re-checked at these same two capacitors.
+  *2026-11-26 update:* the window estimator now sums every read's ticks (zero-period deltas used
+  to be dropped whole, which read the oscillator period ~15 % low in a read-cadence-dependent
+  way), and the ramp-row factors were refit on the Fluke's 500 µF capacitor to match:
+  row 6 `1.50 → 1.26`, row 7 `0.1018 → 0.0855`. The oscillator rows (0..5) fit point is fast
+  (many periods per read) and unaffected. Re-check the 92.5 µF point on the ~100 µF range next.
 - **DCV/DCI/2WR need no scale work** — the stock agrees with the Fluke to 0.02…0.2 %, so our
   calibration files (the same ones the stock uses) are good; the remaining check is OpenDM858's
   own readings at these same five points.
