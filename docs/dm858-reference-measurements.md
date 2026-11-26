@@ -28,19 +28,20 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
   corrections: **×1.032** on the ~100 µF range (92.5/89.6) and **×1.345** on the 1 mF range
   (500/372). The range scales (`cali_6_*` curves and the ×512 oscillator-row scaling) need both
   points applied, then re-checked at these same two capacitors.
-  *2026-11-26 update:* the window estimator now sums every read's ticks (zero-period deltas used
-  to be dropped whole, which read the oscillator period ~15 % low in a read-cadence-dependent
-  way), and the ramp rows were calibrated against the Fluke with a two-point fit (214 µF and
-  500 µF, minutes apart in one boot): the ramp oscillator runs short by a fixed **1029 ticks**
-  of dead time and 169.7 period ticks per µF → `1.2148` (row 6) / `0.0825` (row 7). Both
-  capacitors then land on their Fluke values; cold vs warm wander is ±1.3 % (RC tempco — the
-  period creeps +1 % over half an hour of warm-up) and the electrolytics wander on their own.
-  The oscillator rows (0..5) fit point is fast (many periods per read) and unaffected. Re-check
-  the 92.5 µF point on the ~100 µF range next.
-  *Also fixed:* the chip presets CTA at the counter-window end while CTB is frozen — a delta
-  across that preset wrapped to ~1 M ticks with zero periods and poisoned young windows into
-  reading 3 mF (the autorange walked 6→7→6 on it). Deltas are now checked against physics
-  (a read cannot span more ticks than its periods plus one in flight).
+  *2026-11-26 update:* the window estimator sums every read's ticks (zero-period deltas used to
+  be dropped whole, which read the oscillator period ~15 % low in a read-cadence-dependent way),
+  and the chip's counter-window CTA preset is handled explicitly: a delta across that preset
+  wraps its tick count (CTB is frozen there), so its ticks are recovered from elapsed time
+  (the CTA clock is a fixed ~4.93 MHz) instead of being dropped - dropping them left the window
+  ~3 % short. The ramp period is proportional to the capacitance: three Fluke points (214 µF,
+  500 µF, 2078 µF) sit on one line `C = 6.024e-3 × period` (an earlier two-point fit invented a
+  "dead time" that was really the RC wander between measurement moments) → `CAP_SCALE` 1.2422
+  (row 6) / 0.08435 (row 7). The autorange used to bounce 1 mF ↔ 10 mF on a 2200 µF capacitor
+  (the young window published half the true period right after each reconfigure and the range
+  walk reset it again) - fixed by the tick recovery. Residual accuracy is the RC warm-up wander
+  of the ramp chain, ±1.5 % (short/clean test leads tighten it - the contact resistance sits in
+  the ramp R). The oscillator rows (0..5) fit point is fast (many periods per read) and
+  unaffected. Re-check the 92.5 µF point on the ~100 µF range next.
 - **DCV/DCI/2WR need no scale work** — the stock agrees with the Fluke to 0.02…0.2 %, so our
   calibration files (the same ones the stock uses) are good; the remaining check is OpenDM858's
   own readings at these same five points.
@@ -59,12 +60,11 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
 The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to the Fluke:
 
 - [x] **ACI — verified, matches the Fluke completely.** No scale work needed.
-- [x] **CAP, 500 µF ("470") on the 1 mF range — verified.** With the two-point Fluke fit
-  (214 µF / 500 µF points) it reads 497–500 µF warm against the Fluke's 500 and 487–492 cold
-  (RC warm-up wander ±1.3 %), stability ±0.2 % between publications, 0.3 s output cadence,
-  autorange walk ~1 s. The window estimator was fixed to sum every read's ticks (zero-period
-  deltas used to be dropped whole) and deltas across the chip's counter-window preset are now
-  dropped as unphysical.
+- [x] **CAP, 500 µF ("470") on the 1 mF range — verified.** With the three-point Fluke fit
+  (214 / 500 / 2078 µF) the ramp rows read within the ±1.5 % RC wander: 497–500 µF warm against
+  the Fluke's 500, 487–492 cold. Stability ±0.2 % between publications, 0.3 s output cadence,
+  autorange walk ~1 s and no range bounce on slow capacitors (2200 µF settles on the 10 mF
+  range in ~2 s; 2041–2054 µF read against the Fluke's 2074).
 - [ ] CAP, 92.5 µF ("100") on the ~100 µF range — re-check the oscillator rows' ×1.025 factor
   after the estimator fix (their fit point, 2026-11-26).
 - [ ] DCV

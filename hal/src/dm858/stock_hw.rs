@@ -809,29 +809,35 @@ impl<R: Shift595> StockFrontEnd<R> {
         // ratio swings by one whole period over a handful of counted ones - that was the display
         // crawling 80-85-88-90 on a beat with the read cadence, and the autorange chasing it.
         let now = std::time::Instant::now();
-        if let Some((p_cta, p_ctb, _p_ctc, p_at)) = self.cap_prev {
+        if let Some((p_cta, p_ctb, p_ctc, p_at)) = self.cap_prev {
             if p_at.elapsed() < std::time::Duration::from_secs(2) {
                 let d_cta = cta.wrapping_sub(p_cta) & 0xff_ffff;
                 let d_ctb = ctb.wrapping_sub(p_ctb) & 0xff_ffff;
+                let d_ctc = ctc.wrapping_sub(p_ctc) & 0xff_ffff;
                 // d_ctb absurdly large = the counter window restarted between the samples (the
                 // registers jumped) - such a delta is garbage and would spike the reading.
                 if d_ctb < 0x80_0000 {
-                    // One read can never span more ticks than its completed periods plus the one
-                    // still in flight - the chip presets its CTA at the counter-window end while
-                    // CTB is frozen, so a delta across that preset wraps to ~1M ticks with zero
-                    // periods. It looks plausible to the d_ctb guard above (the periods register
-                    // did not move), but poisons a young window into reading 3 mF and walks the
-                    // autorange 6->7->6. With no published period yet only deltas that complete a
-                    // period may anchor the window; the zero-period tails matter just for the
-                    // last fraction of a percent once the window is averaging anyway.
-                    let p = self.cap_period;
-                    let plausible = if p > 0.0 {
-                        (d_cta as f64) < (d_ctb as f64 + 1.0) * p * 1.5
-                    } else {
-                        d_ctb > 0
-                    };
-                    if !plausible {
-                        dbg.push_str("dropped ");
+                    // The two tick counters run off the same chip clock in a fixed proportion
+                    // (CTA ~ 2x CTC on the ramp rows, ~ 1.2x on the oscillator rows), so every
+                    // honest delta's ticks are backed by the gate counter. The one that is not
+                    // spans the chip's CTA preset at the counter-window end - CTA wraps to 0
+                    // while CTC/CTB stay, so it has no periods - and poisons the window: a young
+                    // one read 3 mF from it and walked the autorange 6->7->6 for ever. Deltas
+                    // with a completed period go in unconditionally (a freezing window's gate
+                    // counter lags and would false-trigger here); zero-period deltas go in too
+                    // (their ticks are the tail of the period still in flight) unless unbacked -
+                    // dropping them all broke the window's telescoping sum and the first
+                    // publication after a reconfigure came out at half the true period, which
+                    // kept the autorange bouncing between 1 mF and 10 mF on slow capacitors.
+                    let backed = d_cta as u64 <= d_ctc as u64 * 5 / 2 + 2000;
+                    if d_ctb == 0 && !backed {
+                        // The register wrap loses the gap's real ticks, but the CTA clock is
+                        // fixed (~4.93 MHz on this chip), so elapsed time restores them: without
+                        // this the window sum came out ~3% short of the register reality and the
+                        // same capacitor read 334k ticks where the raw counters said 345k.
+                        let ticks = (p_at.elapsed().as_secs_f64() * 4_930_000.0).clamp(0.0, 4_000_000.0) as u32;
+                        self.cap_win.push_back((now, ticks, 0));
+                        dbg.push_str(&format!("wrap->{ticks} "));
                     } else {
                         if d_ctb > 0 {
                             self.cap_ctb_tick = Some(now);
@@ -970,28 +976,23 @@ impl<R: Shift595> StockFrontEnd<R> {
         // shared oscillator but their two curves sit 14.7x apart in count space (cali_6_6:
         // 206205 counts per mF, cali_6_7: 14001), so each needs its own factor - without it the
         // 10 mF range read the same period as 1 mF and showed the 500 µF capacitor as 5 mF.
-        // The ramp rows' oscillator runs short by a fixed ~1030 ticks whatever the capacitance
-        // (two-point fit on the Fluke's two capacitors, 2026-11-26 - 214 µF and 500 µF, measured
-        // minutes apart in one boot - one dead time lands both on their Fluke values; without it
-        // the smaller capacitor read 2.6% low and the bigger one 0.8% low). The scales follow
-        // from the same fit: 206.2 stock counts per µF over 169.7 period ticks per µF = 1.2148,
-        // and 0.0825 is it in row 7's 14.73x finer space. The ramp resistor warms up (+0.9% of
-        // the period over half an hour) and the electrolytics wander ±1% on their own - fit the
-        // pair close in time or the drift lands in the dead time.
-        // The oscillator rows (0..5) are a different converter and saw no such offset.
+        // The ramp rows' period is proportional to the capacitance - three Fluke points (214 µF,
+        // 500 µF, 2078 µF, 2026-11-26) sit on one line C = 6.024e-3 x period within the ±1% RC
+        // wander (an earlier two-point fit invented a 1029-tick dead time that was just that
+        // wander between measurement moments - it read the 2078 µF capacitor 2% low). The
+        // scales carry the line into the stock count space: 206.2 stock counts per µF over
+        // 166.1 period ticks per µF = 1.2422, and 0.08435 is it in row 7's 14.73x finer space.
+        // The oscillator rows (0..5) are a different converter.
         const CAP_SCALE: [f64; 8] = [
             524.6, 524.6, 524.6, 524.6, 524.6, 524.6, // 0..5 oscillator rows (512 × 1.025)
-            1.2148, // 6: 1 mF ramp row
-            0.0825, // 7: 10 mF ramp row (14.73x finer count space)
+            1.2422,  // 6: 1 mF ramp row
+            0.08435, // 7: 10 mF ramp row (14.73x finer count space)
         ];
-        const CAP_RAMP_DEADTIME: f64 = 1029.0;
         let scale = CAP_SCALE
             .get(self.config.range.max(0) as usize)
             .copied()
             .unwrap_or(524.6);
-        let period = self.cap_period
-            + if self.config.range >= 6 { CAP_RAMP_DEADTIME } else { 0.0 };
-        let count = period * scale;
+        let count = self.cap_period * scale;
         dbg.push_str(&format!("count={count:.1} period={:.0} ", self.cap_period));
         let out = decode_cal(self.config, count, &mut dbg);
         self.last_debug = Some(dbg);
