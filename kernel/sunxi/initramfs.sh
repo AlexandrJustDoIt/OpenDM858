@@ -179,15 +179,13 @@ if [ -b /dev/mmcblk0p15 ]; then
         && echo "opendm858 init: rigol partition (p15) mounted" \
         || echo "opendm858 init: rigol partition (p15) mount failed"
     if [ -d /mnt/stock/data ]; then
-        # copy only into an empty folder - whatever is already there is the unit's own
-        # calibration (or an earlier copy) and stays untouched
-        if [ -z "$(ls -A /opendm858-cal 2>/dev/null)" ]; then
-            cp -a /mnt/stock/data/. /opendm858-cal/ 2>/dev/null \
-                && echo "opendm858 init: calibration copied to /opendm858-cal" \
-                || echo "opendm858 init: calibration copy failed"
-        else
-            echo "opendm858 init: /opendm858-cal not empty - keeping the files in it"
-        fi
+        # the copy is refreshed at every boot (the folder lives in RAM): the unit's own files
+        # always replace whatever is there
+        rm -rf /opendm858-cal 2>/dev/null
+        mkdir -p /opendm858-cal
+        cp -a /mnt/stock/data/. /opendm858-cal/ 2>/dev/null \
+            && echo "opendm858 init: calibration copied to /opendm858-cal" \
+            || echo "opendm858 init: calibration copy failed"
     fi
 fi
 

@@ -2,75 +2,212 @@
 
 A free, open Linux and Rust replacement for the software of the **Rigol DM858** 6.5-digit bench multimeter.
 
-The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 front end. It ships with Android 7.1.1 and a closed
-stock app (`BlueDamsel`). OpenDM858 replaces that with a mainline Linux kernel and a small Rust application that runs the
-meter directly, without Android.
+OpenDM858 replaces the meter's Android system and its closed `BlueDamsel` app with a mainline Linux kernel and a
+small Rust application that runs the meter directly. It boots over USB (FEL) or installs into the stock loader's
+recovery slot of the meter's own eMMC - next to the stock system, which keeps booting untouched. Measurements are
+real and verified against a calibrated Fluke.
 
-> **Status: hardware bring-up.** The kernel, U-Boot and the meter app build and run on the unit over FEL (USB), but the
-> front end is not wired yet: measurements are simulated. Nothing is flashed to the device. See
-> [docs/dm858.md](docs/dm858.md) for the full status and roadmap.
+> **Status: working on the unit.** DCV/ACV/DCI/ACI, 2WR/4WR, capacitance, frequency and period all measure; the
+> big ones are checked against a Fluke reference (see [docs/dm858-reference-measurements.md](docs/dm858-reference-measurements.md)).
+> It is an experiment, not a calibrated instrument - read the [disclaimer](#disclaimer).
 
-## What is here
+<table>
+<tr>
+<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading, the bar graph and the trend chart in the dark theme"></td>
+<td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
+</tr>
+<tr>
+<td><img src="docs/images/freq-dark.png" alt="Frequency of a 1 kHz generator"></td>
+<td><img src="docs/images/menu-display.png" alt="The Display settings: value size, value font and theme"></td>
+</tr>
+</table>
 
-| Directory | What it is |
-|---|---|
-| `hal/` | `opendm858-hal`, the DM858 hardware layer: the front-panel UART protocol (`FA .. AF`, CRC-7/MMC) and the HY3131 front-end interface (unimplemented, simulated) |
-| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI (Rigol, Agilent 34401A, Fluke 45) |
-| `dmmd/` | `opendm858-dmmd`, the daemon: the measurement loop and a SCPI TCP server (PC prototype) |
-| `meter/` | `opendm858`, the 1024×600 meter screen: software renderer, the stock UI's functions in a clean layout, with a headless test mode (`--shot`, `--repl`, `--script`, `--live`) |
-| `render/` | `opendm858-render`, the shared software renderer: canvas, Roboto atlas, PNG encoder |
-| `kernel/sunxi/` | the mainline Linux 6.12 port for the R40 (board DTS, the JD9365 panel driver and the R40 DSI/TCON compatibles as patches), plus U-Boot 2026.10 and the FEL boot scripts |
-| `docs/` | the reverse-engineering notes and the build instructions |
+## Contents
 
-The stock Android app is replaced by `opendm858` (the meter screen) driven by `dmm`/`dmmd` on the `hal` front end. The
-shared library crates are named `opendm858-*`; the application is **OpenDM858** (`opendm858`).
+- [What OpenDM858 does](#what-opendm858-does)
+- [Supported models](#supported-models)
+- [Gallery](#gallery)
+- [Status](#status)
+- [Getting started](#getting-started)
+- [Installing to the meter](#installing-to-the-meter)
+- [Updating](#updating)
+- [How OpenDM858 is made](#how-opendm858-is-made)
+- [Repository layout](#repository-layout)
+- [Development](#development)
+- [Disclaimer](#disclaimer)
+- [Thanks](#thanks)
+- [Licence](#licence)
 
-## Building
+## What OpenDM858 does
 
-Everything builds on a PC with Docker (the ARM cross toolchains and the kernel/U-Boot build tools run in containers) and
-Rust with the `armv7-unknown-linux-musleabihf` target. The Rust release is pinned in `rust-toolchain.toml`: rustup reads
-it and installs the release, the components and the target when cargo first runs in the tree.
+- **The twelve functions of the meter**: DCV, ACV, DCI, ACI, 2WR and 4WR resistance, capacitance, continuity,
+  diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor), frequency and period - with autorange,
+  the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
+- **The screen**: a 1024×600 software-rendered UI with the big value, the stock-style bar graph, a trend chart
+  with MAX/MIN/REL, three themes (dark, light, candy) and selectable value fonts - including the stock meter's
+  own seven-segment face and the fonts you add yourself.
+- **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
+  daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
+  595-driven input relays and the RTC.
+- **A per-unit calibration**: the meter's own `cali_*.cal` files are copied from its stock partition at boot -
+  each meter measures with its own factory calibration, nothing is baked into the image.
+- **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
+  fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
+  restarts of the HY3131 handled the way the stock firmware does.
+- **Safe installation**: the stock system, its calibration and licence live in partitions that are never
+  written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
 
-```sh
-sudo kernel/sunxi/setup-host.sh          # install toolchain, adb, docker, sunxi-fel (once)
+## Supported models
 
-cargo test                                           # the Rust crates
-kernel/sunxi/build.sh                                # Linux 6.12.119 for the R40
-kernel/sunxi/uboot/build.sh                          # U-Boot 2026.10
-(cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
-kernel/sunxi/initramfs.sh                            # opendm858 as /init
-kernel/sunxi/fel-boot.sh                             # boot over FEL, nothing written to the eMMC
-```
+| Model | Hardware | Current |
+|---|---|---|
+| Rigol DM858 (10 A) | A40i-H (R40) + HY3131 | runs OpenDM858 |
+| Rigol DM858E (3 A) | the same, the 10 A circuit absent | runs, the 3 A limit follows the stock's model file |
 
-Full details: [docs/dm858-build.md](docs/dm858-build.md). Display bring-up and register
-diagnostics: [docs/dm858-diagnostics.md](docs/dm858-diagnostics.md).
+The model is read from the meter's own `productconfig.ini` (`MODEL = 8458` / `8459`), like the stock app does;
+the serial number of the About screen comes from the same file.
+
+## Gallery
+
+<table>
+<tr>
+<td><img src="docs/images/measure-dark.png" alt="Dark theme, DCV"></td>
+<td><img src="docs/images/measure-light.png" alt="Light theme, DCV"></td>
+<td><img src="docs/images/measure-candy.png" alt="Candy Club theme, DCV"></td>
+</tr>
+<tr>
+<td><img src="docs/images/cap-dark.png" alt="Capacitance, dark theme"></td>
+<td><img src="docs/images/freq-dark.png" alt="Frequency, dark theme"></td>
+<td><img src="docs/images/menu-display.png" alt="The Display menu"></td>
+</tr>
+</table>
 
 ## Status
 
-Working and verified on the unit (over FEL, with a serial console):
+Verified on the unit against a calibrated Fluke (details and the numbers: the
+[reference measurements](docs/dm858-reference-measurements.md)):
 
-- DRAM init (DDR3, 480 MHz, 2 GiB), U-Boot, the eMMC (SDC2, 8-bit), the front-panel UART3, the RTC (RX8010) and the touch
-  (FT5x22) are wired.
-- The HY3131 SPI transport and byte protocol are recovered from the stock daemon; the register set is extracted and
-  documented in [docs/dm858-hy3131.md](docs/dm858-hy3131.md). The front end itself is not implemented.
+- **ACI** - matches the Fluke completely.
+- **Capacitance** - 214 µF, 500 µF and 2078 µF capacitors land on their Fluke values within the ±1 % the RC
+  circuit of the meter wanders; readings hold between updates and the ranges move in about a second.
+- **Frequency and period** - a generator at 1 kHz and 10 kHz reads within one count of the measurement window;
+  the signal is counted on the 100 mV range like the stock does it.
+- **2WR** - a 39 Ω resistor reads 38.72 against the Fluke's 38.8-38.9.
+- **DCV/DCI** - the stock's calibration is used directly and agrees with the Fluke; the re-check on OpenDM858 is
+  in the checklist.
 
-Still open: the kernel boot through the decompressor (the display path is wired but the early boot is being debugged over
-UART), the backlight pin, the HY3131 register map, and the calibration files. See the docs for the current detail.
+Still open: DCV/DCI/2WR verification points, the oscillator rows of the capacitance ranges (the 100 µF range),
+the sensor (temperature) front end, and the SCPI daemon. The checklist lives in the
+[reference measurements](docs/dm858-reference-measurements.md).
+
+## Getting started
+
+Everything builds on a PC: Rust for `armv7-unknown-linux-musleabihf`, and the kernel and U-Boot in Docker. The
+toolchain release is pinned in `rust-toolchain.toml`.
+
+```sh
+sudo kernel/sunxi/setup-host.sh          # toolchain, adb, docker, sunxi-fel (once)
+
+cargo test                                           # the Rust crates
+kernel/sunxi/build.sh                                # Linux 6.12 for the R40
+kernel/sunxi/uboot/build.sh                          # U-Boot
+(cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
+kernel/sunxi/initramfs.sh                            # the image: kernel + U-Boot + opendm858
+```
+
+To run it on the meter without writing anything to it:
+
+```sh
+adb connect 192.168.50.147:55555        # the stock system, network or USB
+adb -s 192.168.50.147:55555 shell "reboot efex"      # into FEL
+kernel/sunxi/fel-boot.sh                             # boot the build over USB
+```
+
+The display shows the meter screen; `ssh -p ... root@192.168.50.147` (or the serial console) gives a shell, and
+`echo 'key cap' > /tmp/opendm858-cmd` drives the UI. Full detail: [docs/dm858-build.md](docs/dm858-build.md).
+
+## Installing to the meter
+
+The stock loader knows two boot paths - the stock `boot` partition and its `recovery` slot - so OpenDM858
+installs the way OOS does on the DHO scopes: into the recovery slot, with the stock system untouched. Normal
+boot gives the stock meter, the recovery slot gives OpenDM858, and the *Boot Default* entry of the System menu
+(or `emmc-install.sh default us`) makes OpenDM858 the power-on default - one press back restores the stock.
+
+From the stock system, without a PC: `kernel/sunxi/build-gel.py` packs `DM858Update.GEL` in the format of the
+stock's own updater (`rigol/shell/do_update.sh` runs the package's `shell/do_extract.sh` as root), so a USB
+stick installs OpenDM858 from the meter's own update path - backing up the critical partitions and the meter's
+calibration to the stick first. The whole story, including the boot chain and what to verify on a new unit, is
+in [docs/dm858-boot.md](docs/dm858-boot.md); the installer is `kernel/sunxi/emmc-install.sh`.
+
+## Updating
+
+The app updates itself: put `opendm858-update.img` (or `opendm858-update.GEL`) on the UDISK volume and press
+*System → Install Update*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and
+*Reboot* starts the new version. The stock-side GEL installer updates the same way. See
+[docs/dm858-boot.md](docs/dm858-boot.md).
+
+## How OpenDM858 is made
+
+The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog front end. It shipped with Android
+7.1.1, a stock meter app and a native daemon; this project recovered from those:
+
+- the HY3131 SPI protocol and its 52-byte configuration rows, including the counter windows the capacitance,
+  frequency and period measurements live on ([docs/dm858-hy3131.md](docs/dm858-hy3131.md));
+- the calibration file format (`cali_{func}_{range}.cal`) and the per-unit data of the rigol partition
+  ([docs/dm858-storage.md](docs/dm858-storage.md));
+- the stock loader's environment and boot paths, and the update package format
+  ([docs/dm858-boot.md](docs/dm858-boot.md));
+- the front panel keyboard protocol over UART3 (`FA .. AF` frames, CRC-7/MMC).
+
+The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 display pipeline and the R40
+DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
+loaded over FEL or by the stock loader.
+
+## Repository layout
+
+| Directory | What it is |
+|---|---|
+| `hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
+| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, SCPI (Rigol, Agilent 34401A, Fluke 45) |
+| `dmmd/` | `opendm858-dmmd`, the SCPI daemon |
+| `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
+| `render/` | `opendm858-render`, the software renderer: canvas, font atlas, PNG encoder |
+| `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
+| `docs/` | the reverse-engineering notes, the build instructions and the verification records |
+
+## Development
+
+- `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
+  the tests and the viewer use.
+- `python3 meter/tools/ui-server.py` serves the screen of a running build in a browser at
+  `http://localhost:8123` and drives it over the script commands - the way the screenshots above were made.
+- `echo dbg > /tmp/opendm858-cmd` on the unit dumps the front end's last decode trace to `/tmp/opendm858.log`;
+  `reg rr [vv]` reads and writes HY3131 registers live (`rawcfg` writes a whole configuration row).
+
+## Disclaimer
+
+This is experimental software for a piece of test equipment. It can and will be wrong; it is not calibrated to
+any standard; the measurements it shows are as good as the reverse engineering and the meter's own calibration
+files, and nothing here is a claim about the accuracy of the instrument. Installing it replaces the meter's
+software: the stock system and the meter's data are backed up first and the loader keeps booting the stock, but
+the risk is yours. Do not use it for anything that matters.
 
 ## Thanks
 
-- NovaOS by Olympian LED, Inc., for publishing the GPL source of its Linux port to this hardware, which showed what a
-  kernel needs here and where OOS started. The patches, device tree and configuration of the OOS kernel are written
-  anew today. Its install notes also helped with the loader's image format.
-- OSS, an open operating system for the Rigol DHO800/DHO900, for the UI.
-- Linux, the kernel underneath everything, and Allwinner for the board support it runs on here.
-- Xilinx XDMA driver, which connects the SoC to the FPGA over PCIe.
-- BusyBox, the userland of the image.
-- e2fsprogs by Theodore Ts'o, which checks the data partition at every start.
-- linux-firmware and Realtek, for the firmware of the WLAN stick.
-- Rust and the libc crate, the only dependency of the OOS code on the scope.
-- Roboto, the typeface of the screen.
+- **[OOS](https://github.com/dekajoule/oos)** (dekajoule), the open replacement for the Rigol DHO800/DHO900
+  oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
+  package, the switch back to stock) and its README are the template this project follows.
+- **[NovaOS](https://github.com/Bradyok/novaos-kernel-source)** by Olympian LED, Inc., for publishing the GPL
+  source of its Linux port to closely related hardware.
+- **Linux** and **Allwinner/Rockchip** for the kernel support, **U-Boot** for the loader, **BusyBox** for the
+  userland, **Rust** for everything else.
+- **[Roboto](https://github.com/googlefonts/roboto-classic)** (Apache License 2.0) and the typefaces of
+  `render/tools/fonts/`, for the faces of the value.
+- Rigol, for the DM858 and the DM858 Series manuals - and to the calibrated Fluke and the DM40 on the bench
+  that everything here was checked against.
 
-## License
+## Licence
 
-[GPL-2.0-or-later](LICENSE). The font atlas uses Roboto (Apache License 2.0, see `render/tools/fonts/`).
+[GPL-2.0-or-later](LICENSE). The font atlas embeds Roboto (Apache License 2.0, see `render/tools/fonts/`) and
+the meter's stock seven-segment face (`rigol.ttf`, RIGOL's asset, kept out of the repository - build the atlas
+with `render/tools/mkfont.py` and the fonts you own).

@@ -54,6 +54,12 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
     let arg = |n: usize| w.get(n).copied().ok_or_else(|| format!("missing argument {n}"));
     match w[0] {
         "key" => app.run(key(arg(1)?).ok_or_else(|| format!("unknown key {}", arg(1).unwrap_or("")))?),
+        "theme" => {
+            let name = arg(1)?;
+            let id = crate::theme::ThemeId::parse(name)
+                .ok_or_else(|| format!("unknown theme {name}"))?;
+            app.run(Action::Theme(id));
+        }
         "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
         "zero" => app.run(Action::Zero),
         "readad" | "ad" => {
