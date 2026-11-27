@@ -1,0 +1,68 @@
+#!/system/bin/bash
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# do_extract.sh: the OpenDM858 update hook of the stock Rigol updater.
+#
+# The stock flow (rigol/shell/do_update.sh): the update file <MODEL>Update.GEL is a gzip tar,
+# unpacked to /mnt/tmp, and this script is run from there as root with the updater's second
+# argument (1 = the user allowed replacing the current version). The updater checks
+# `product_name` below against DM2058 before running us and shows `sys.rigol.upstate` on its
+# screen, so we keep both contracts.
+#
+# What this install does: puts the OpenDM858 boot image into the recovery slot (p10) of the
+# stock loader and - unless told otherwise - makes it the default boot. The stock boot (p6),
+# the loader, the environment and the rigol partition (calibration, licence) are never written,
+# except the eight magic bytes of p6 which the default-boot flag needs; disabling the flag in
+# the meter's System menu (or restoring this package's stock-default file) brings them back.
+#
+# Files next to the GEL on the USB stick that change what happens:
+#   opendm858-stock-default.txt  keep the stock as the default boot (do not set the flag)
+#   opendm858-no-flag.txt        install only: touch neither misc nor the p6 magic
+product_name=DM2058
+
+SRC=/mnt/tmp
+STICK=
+for d in /mnt/media_rw/*; do
+	for f in "$d"/*Update.GEL "$d"/*.GEL; do
+		[ -f "$f" ] && STICK=$d && break
+	done
+	[ -n "$STICK" ] && break
+done
+LOG="${STICK:-/mnt/tmp}/opendm858-install.log"
+exec >> "$LOG" 2>&1 || exit 4
+echo "---- OpenDM858 install, $(date)"
+
+say() { echo "$*"; setprop sys.rigol.upstate "$*" 2>/dev/null || true; }
+
+P6=/dev/block/mmcblk0p6
+P9=/dev/block/mmcblk0p9
+P10=/dev/block/mmcblk0p10
+IMG=$SRC/tools/opendm858-boot.img
+
+[ -f "$IMG" ] || { say "err: no image"; exit 2; }
+head -c 8 "$IMG" | grep -q ANDROID! || { say "err: not a boot image"; exit 2; }
+isz=$(wc -c < "$IMG")
+psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
+[ "$isz" -le "$psz" ] || { say "err: image too big"; exit 2; }
+
+say "10 backing up the recovery slot"
+if [ -n "$STICK" ]; then
+	dd if=$P10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1M 2>/dev/null
+fi
+
+say "40 writing OpenDM858 to the recovery slot"
+dd if="$IMG" of=$P10 bs=1M 2>/dev/null || { say "err: write failed"; exit 3; }
+sync
+
+if [ ! -f "$STICK/opendm858-no-flag.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
+	say "70 default boot: OpenDM858"
+	printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 conv=notrunc 2>/dev/null
+	printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
+	printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
+	sync
+fi
+
+say "100 installed"
+echo "done: $IMG -> $P10 ($isz bytes)"
+exit 0

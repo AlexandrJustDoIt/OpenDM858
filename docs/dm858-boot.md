@@ -92,6 +92,26 @@ python3 kernel/sunxi/mkbootimg.py \
     /tmp/opendm858-boot.img
 ```
 
+## Updating OpenDM858
+
+Two paths, both writing only the recovery slot:
+
+**From our system** - System menu → *Install Update*: put `opendm858-update.img` (or
+`opendm858-update.GEL`) on the UDISK volume (copy it over the network, `scp`, or from a USB stick our kernel
+mounts). The app checks the `ANDROID!` magic and the slot size, backs the current slot up to
+`opendm858-p10-backup.img` next to the update, writes p10 and asks for a reboot. The running system is in RAM,
+so rewriting the slot underneath it is safe. *Reboot* in the same menu starts the new version. Versions of the
+app itself are in About.
+
+**From the stock system** - the stock Rigol updater: `kernel/sunxi/build-gel.py` packs `DM2058EUpdate.GEL` -
+a gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks
+it to `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our
+`do_extract.sh` backs p10 up to the stick, writes the image, and sets the default-boot flag unless the stick
+carries `opendm858-stock-default.txt` or `opendm858-no-flag.txt`. The stock also has `force_update_gel.sh`,
+which updates from a `<model>Update.GEL` on a USB stick when a flag file is present - install without touching
+the UI at all. Which stock UI entry takes the GEL (`Storage > Upgrade` on the DHO) is to be confirmed on the
+unit; the daemon has `ApiUtility_SetUpdate`, so the app-side path exists.
+
 ## To verify on the unit
 
 1. `emmc-install.sh show` from the stock - the current p10 and the `misc` contents (read-only).
@@ -106,6 +126,10 @@ python3 kernel/sunxi/mkbootimg.py \
    of p6 (`emmc-install.sh default us`), power-cycle, and see whether the loader falls through to recovery.
    If it hangs instead, the flag must rely on `misc` alone or on the key - FEL brings the meter back in any
    case (`reboot-efex` or `fel-boot.sh`).
+7. **The stock updater and the GEL**: find the stock UI entry that installs `DM2058EUpdate.GEL` from a USB
+   stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
+   so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
+   `sys.rigol.upstate` progress on screen. Then System → Install Update in our app with `opendm858-update.img`.
 
 ## Related
 

@@ -157,6 +157,12 @@ pub enum Action {
     /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
     /// off restores "ANDROID!" and clears misc, so a normal boot gives the stock system.
     BootDefaultToggle,
+    /// Install the OpenDM858 update found on the UDISK volume (opendm858-update.img, or a
+    /// *.GEL/zip holding one) into the recovery slot (p10). The running system is in RAM, so
+    /// writing the slot is safe; the previous slot content goes to UDISK as a backup.
+    InstallUpdate,
+    /// Reboot into whatever the boot flag selects (the new version after an update).
+    Reboot,
     /// Shows the version line.
     About,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
@@ -1077,6 +1083,21 @@ impl App {
                     Err(e) => self.toast = format!("Boot default: {e}"),
                 }
             }
+            Action::InstallUpdate => {
+                self.toast = match install_update() {
+                    Ok(msg) => format!("{msg} - reboot to start it"),
+                    Err(e) => format!("Update: {e}"),
+                };
+            }
+            Action::Reboot => {
+                self.toast = "Rebooting...".into();
+                // the toast never shows on screen; sync and go
+                std::process::Command::new("sync").status().ok();
+                #[cfg(target_os = "linux")]
+                unsafe {
+                    libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
+                }
+            }
             Action::About => {
                 self.screen = Screen::About;
             }
@@ -1428,6 +1449,103 @@ fn join((n, u): (String, String)) -> String {
     } else {
         format!("{n} {u}")
     }
+}
+
+/// Installs the OpenDM858 update found on the UDISK volume into the recovery slot (p10). The
+/// running system lives in RAM (FEL boot or the recovery slot loaded by the stock loader), so
+/// writing the slot while running is safe; its previous content is backed up next to the update
+/// first. The update is a boot image (mkbootimg.py's output) named `opendm858-update.img`, or a
+/// package (`opendm858-update.GEL`, the stock updater's gzip tar) that holds one.
+fn install_update() -> Result<String, String> {
+    const P10: &str = "/dev/block/mmcblk0p10";
+    let dirs = ["/udisk", "/mnt/udisk", "/data/media/sdcard", "/tmp"];
+    let mut pkg: Option<std::path::PathBuf> = None;
+    for d in dirs {
+        let p = std::path::Path::new(d).join("opendm858-update.img");
+        if p.is_file() {
+            return install_update_from(&p, P10);
+        }
+        for ext in ["GEL", "gel", "tar.gz"] {
+            let p = std::path::Path::new(d).join(format!("opendm858-update.{ext}"));
+            if p.is_file() {
+                pkg = Some(p);
+                break;
+            }
+        }
+        if pkg.is_some() {
+            break;
+        }
+    }
+    let pkg = pkg.ok_or_else(|| "no opendm858-update.img or .GEL on the UDISK volume".to_string())?;
+    // unpack the package (the stock updater's gzip tar) and use the image inside it
+    let tmp = std::path::PathBuf::from("/tmp/opendm858-update");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("{e}"))?;
+    let status = std::process::Command::new("tar")
+        .args(["-xzf"])
+        .arg(&pkg)
+        .args(["-C"])
+        .arg(&tmp)
+        .status()
+        .map_err(|e| format!("tar: {e}"))?;
+    if !status.success() {
+        return Err(format!("{}: unpack failed", pkg.display()));
+    }
+    let img = walk_img(&tmp).ok_or("no boot image in the package")?;
+    install_update_from(&img, P10)
+}
+
+fn walk_img(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let ok = std::fs::read_dir(&d).ok()?;
+        for e in ok.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "img") {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn install_update_from(img: &std::path::Path, p10: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let mut f = std::fs::File::open(img).map_err(|e| format!("{}: {e}", img.display()))?;
+    let mut magic = [0u8; 8];
+    f.read_exact(&mut magic).map_err(|e| format!("{}: {e}", img.display()))?;
+    if &magic != b"ANDROID!" {
+        return Err(format!("{}: not a boot image", img.display()));
+    }
+    let len = f.metadata().map_err(|e| format!("{e}"))?.len();
+    // the slot must fit the image: 32 MiB on the stock table
+    let slot = std::fs::read_to_string("/sys/class/block/mmcblk0p10/size")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|sectors| sectors * 512)
+        .unwrap_or(32 * 1024 * 1024);
+    if len > slot {
+        return Err(format!("image {len} bytes does not fit the {slot}-byte slot"));
+    }
+    // keep the slot's previous content next to the update (the stock recovery or an earlier
+    // OpenDM858) - one file, overwritten each time
+    let bak = img.with_file_name("opendm858-p10-backup.img");
+    if let (Ok(mut src), Ok(mut dst)) = (
+        std::fs::File::open(p10),
+        std::fs::File::create(&bak),
+    ) {
+        std::io::copy(&mut src, &mut dst).ok();
+    }
+    let data = std::fs::read(img).map_err(|e| format!("{}: {e}", img.display()))?;
+    let mut dev = std::fs::OpenOptions::new()
+        .write(true)
+        .open(p10)
+        .map_err(|e| format!("{p10}: {e}"))?;
+    dev.write_all(&data).map_err(|e| format!("{p10}: {e}"))?;
+    dev.sync_all().ok();
+    Ok(format!("Update installed: {} ({} bytes, backup {})", img.display(), len, bak.display()))
 }
 
 /// The persistent default-boot flag (docs/dm858-boot.md). On: every power-on boots OpenDM858 -
