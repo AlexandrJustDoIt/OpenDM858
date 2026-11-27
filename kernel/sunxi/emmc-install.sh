@@ -1,0 +1,137 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# emmc-install.sh: put OpenDM858 into the stock loader's recovery slot (p10) of the DM858.
+#
+# The stock U-Boot (env in p5) knows two boot paths:
+#   boot_normal  = sunxi_flash read 40007800 boot;     boota 40007800   (p6, stock)
+#   boot_recovery= sunxi_flash read 40007800 recovery; boota 40007800   (p10, ours)
+# so the stock system, its calibration (p15) and its loader stay untouched: only the recovery
+# slot is written, after being backed up. Boot selection: the recovery key at power-on
+# (recovery_key_value 0x10..0x13 during bootdelay=2), the "boot-recovery" command in misc,
+# or `adb reboot recovery`. A normal boot always gives the stock system back.
+#
+# Runs on the device (busybox sh): stock via `adb push ... /sdcard && adb shell`,
+# our firmware via scp + ssh. Everything is a dry run until --yes.
+#
+#   emmc-install.sh show                     what is in p10 and misc now (read-only)
+#   emmc-install.sh backup [DIR]             p10 -> DIR (default: the UDISK volume)
+#   emmc-install.sh install boot.img [--yes] backup p10, then write the image to p10
+#   emmc-install.sh restore BACKUP [--yes]   put an earlier p10 back
+#   emmc-install.sh switch recovery|normal|--yes   set/clear the boot-recovery command in misc
+#
+set -eu
+
+DEV=/dev/block/mmcblk0
+P6=${DEV}p6
+P9=${DEV}p9
+P10=${DEV}p10
+P15=${DEV}p15
+YES=""
+[ "${2:-}" = "--yes" ] || [ "${3:-}" = "--yes" ] && YES=1
+
+say() { echo "emmc-install: $*"; }
+die() { echo "emmc-install: $*" >&2; exit 1; }
+
+# the UDISK volume (p1, vfat) is where backups go on both systems
+udisk() {
+	for d in /data/media/sdcard /udisk /mnt/udisk; do
+		[ -d "$d" ] && [ -w "$d" ] && { echo "$d"; return; }
+	done
+	mkdir -p /mnt/udisk 2>/dev/null || true
+	mount -t vfat ${DEV}p1 /mnt/udisk 2>/dev/null || true
+	[ -d /mnt/udisk ] && echo /mnt/udisk
+}
+
+need_root() { [ "$(id -u)" = 0 ] || die "run as root"; }
+
+sector_dump() { # offset-in-partition, count
+	dd if="$1" bs=512 skip="$2" count="$3" 2>/dev/null
+}
+
+cmd_show() {
+	need_root
+	say "p6 (stock boot) first bytes:  $(sector_dump $P6 0 1 | head -c 8 | tr -c '[:print:]' '.')"
+	say "p10 (recovery) first bytes:  $(sector_dump $P10 0 1 | head -c 8 | tr -c '[:print:]' '.')"
+	say "p10 size: $(blockdev --getsize64 $P10 2>/dev/null || echo '?') bytes"
+	say "misc command at 0:     $(sector_dump $P9 0 1 | head -c 32 | tr -c '[:print:]' '.')"
+	say "misc command at 16KiB: $(sector_dump $P9 32 1 | head -c 32 | tr -c '[:print:]' '.')"
+	md5sum $P6 $P10 2>/dev/null || true
+}
+
+cmd_backup() {
+	need_root
+	dir="${1:-$(udisk)}"
+	[ -d "$dir" ] || die "no backup directory"
+	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
+	out="$dir/dm858-p10-recovery-$stamp.img"
+	say "backing up p10 to $out"
+	dd if=$P10 of="$out" bs=1M 2>/dev/null
+	md5sum $P10 "$out"
+	say "keep this file: it is the stock recovery slot"
+}
+
+cmd_install() {
+	need_root
+	img="${1:-}"
+	[ -n "$img" ] || die "install needs the boot image"
+	[ -f "$img" ] || die "no such image: $img"
+	[ "$(head -c 8 "$img")" = "ANDROID!" ] || die "$img is not an Android boot image"
+	psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
+	isz=$(wc -c < "$img")
+	[ "$isz" -le "$psz" ] || die "image $isz bytes does not fit p10 ($psz)"
+	if [ -z "$YES" ]; then
+		say "DRY RUN: would back up p10 and write $img ($isz bytes) to it"
+		say "re-run with --yes to do it"
+		return
+	fi
+	[ -n "$(udisk)" ] && cmd_backup "$(udisk)"
+	say "writing $img to p10"
+	dd if="$img" of=$P10 bs=1M 2>/dev/null
+	sync
+	say "read back: $(sector_dump $P10 0 1 | head -c 8 | tr -c '[:print:]' '.')"
+	say "done. Boot it with: reboot recovery   (or hold the recovery key at power-on)"
+}
+
+cmd_restore() {
+	need_root
+	img="${1:-}"
+	[ -f "$img" ] || die "no such backup: $img"
+	if [ -z "$YES" ]; then
+		say "DRY RUN: would write $img back to p10; re-run with --yes"
+		return
+	fi
+	dd if="$img" of=$P10 bs=1M 2>/dev/null
+	sync
+	say "p10 restored"
+}
+
+cmd_switch() {
+	need_root
+	what="${1:-}"
+	case "$what" in
+	recovery)
+		[ -z "$YES" ] && { say "DRY RUN: would write 'boot-recovery' to misc (offset 0 and 16KiB); --yes"; return; }
+		printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 conv=notrunc 2>/dev/null
+		printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
+		say "misc set: boot-recovery (both candidate offsets)"
+		;;
+	normal)
+		[ -z "$YES" ] && { say "DRY RUN: would clear the misc boot command; --yes"; return; }
+		dd if=/dev/zero of=$P9 bs=512 seek=0 count=1 conv=notrunc 2>/dev/null
+		dd if=/dev/zero of=$P9 bs=512 seek=32 count=1 conv=notrunc 2>/dev/null
+		say "misc cleared: normal boot"
+		;;
+	*)	die "switch wants recovery or normal" ;;
+	esac
+}
+
+case "${1:-}" in
+show)     cmd_show ;;
+backup)   cmd_backup "${2:-}" ;;
+install)  cmd_install "${2:-}" ;;
+restore)  cmd_restore "${2:-}" ;;
+switch)   cmd_switch "${2:-}" ;;
+*)	sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

@@ -1,0 +1,102 @@
+# DM858 boot process
+
+How the DM858 boots, what the stock loader can do, and where OpenDM858 hooks in. Everything here comes from
+read-only dumps of the stock eMMC (`/home/alex/Projects/BuckupMMC_DM858/partitions/`: the 36 MiB loader gap, the
+`env` (p5) and `misc` (p9) partitions, the `boot` image (p6)) and from the strings in the stock U-Boot. Nothing
+has been written to a unit.
+
+## The chain
+
+```
+power on
+  └─ BROM (the sun8i-r40 mask ROM)
+       ├─ SD card (mmc0)  – no slot is wired on the DM858, so this never finds anything
+       ├─ eMMC  (mmcblk0) – the boot medium
+       └─ FEL  (USB, 1f3a:efe8) – the recovery entry when nothing boots
+            └─ SPL / boot0: DRAM init, loads U-Boot
+                 └─ U-Boot (Allwinner android U-Boot)
+                      ├─ env from p5 (`env`, 16 MiB)
+                      ├─ bootdelay=2: "Hit any key to stop autoboot", "Hit any key to enter efex"
+                      ├─ key detect: recovery key -> recovery, fastboot key -> fastboot
+                      └─ bootcmd=run setargs_nand boot_normal
+                           ├─ boot_normal  = sunxi_flash read 40007800 boot;     boota 40007800   (p6)
+                           └─ boot_recovery= sunxi_flash read 40007800 recovery; boota 40007800   (p10)
+                                └─ boota: Android boot image -> kernel + ramdisk (+ DTB)
+                                     └─ init (the whole system is in the initramfs for OpenDM858)
+```
+
+## The pieces
+
+- **BROM.** The SoC's mask ROM looks for a boot medium in order: SD, then eMMC, and falls back to FEL over USB
+  (`1f3a:efe8`, the `reboot-efex` / `fel-boot.sh` path this project uses). There is no SD slot on the DM858
+  (the mmc0 controller probes and times out on every stock boot), so eMMC is the only boot medium and FEL is the
+  way in when the medium is broken.
+- **boot0 / SPL.** Initialises DRAM and loads U-Boot. It lives with U-Boot in the unpartitioned area before p2
+  (sectors 1..73727, about 36 MiB; dumped as `gap-0-36MiB.img`) and possibly in the eMMC hardware boot
+  partitions `mmcblk0boot0/boot1` (4 MiB each, also dumped). The exact split is not analysed yet.
+- **U-Boot.** Allwinner's Android U-Boot. Its environment lives in p5 and is complete and readable; the boot
+  commands are:
+  - `bootcmd=run setargs_nand boot_normal`
+  - `boot_normal=sunxi_flash read 40007800 boot;boota 40007800` — the stock system from **p6**.
+  - `boot_recovery=sunxi_flash read 40007800 recovery;boota 40007800` — **p10, the recovery slot.**
+  - `boot_fastboot=fastboot`
+  - `bootdelay=2`, `recovery_key_value_min=0x10 max=0x13`, `fastboot_key_value_min=0x2 max=0x8`.
+  The binary's strings show the logic around them: `run key detect`, `key value %d`, `recovery key high %d,
+  low %d`, `key found, android recovery`, `boot-recovery`, `Recovery detected, will boot recovery`, and
+  `Hit any key to enter efex` — so during the two-second delay it watches a key (an analog value in
+  0x10..0x13 boots recovery, 0x2..0x8 fastboot), it knows the Android `boot-recovery` command from `misc`, and
+  a key can send it to FEL. Which physical key gives 0x10..0x13 on this hardware is to be confirmed on the unit
+  (the panel keys go through the MCU on ttyS3 and are invisible to U-Boot; the likely candidate is POWER).
+- **The boot image.** Android v0 (magic `ANDROID!`, page 2048): a header, the kernel (stock: 13.6 MB at
+  0x40008000), the ramdisk (3 MB at 0x41000000). The stock image's dt field is 0 - its kernel carries its own
+  DTB. `boota` copies the segments to the addresses in the header and starts the kernel.
+- **The system.** The stock: the Android kernel + initramfs mounts p7 (system) and p15 (rigol - the meter app,
+  `blueDamsel` daemon, calibration and licence). OpenDM858: its own kernel and a self-contained initramfs; it
+  mounts p15 read-only when the stock data is wanted and never writes to eMMC.
+
+## Where OpenDM858 installs
+
+Exactly the OOS scheme, on the stock eMMC instead of the stock SD card: OpenDM858 goes into the **recovery
+slot (p10)** as an Android boot image; **p6 (the stock boot) is never written**.
+
+- Boot the stock system: power on normally.
+- Boot OpenDM858: `adb reboot recovery`, or `misc` set to `boot-recovery`
+  (`kernel/sunxi/emmc-install.sh switch recovery`), or hold the recovery key at power-on if the key turns out
+  to work.
+- Back to stock: a normal reboot (and `emmc-install.sh switch normal` clears `misc` again).
+
+Safety: `emmc-install.sh` backs p10 up to the UDISK volume (p1) before writing anything, refuses images that do
+not start with `ANDROID!` or do not fit, and dry-runs without `--yes`. The stock recovery image that p10 holds
+today is kept in that backup. The stock's own recovery, p6, p15 (calibration, licence), the loader gap and the
+env are not touched at all. FEL remains the last-resort recovery for every step.
+
+## The install image
+
+`kernel/sunxi/mkbootimg.py` packs our kernel, initramfs and DTB into the same v0 format with the FEL-proven
+addresses (kernel 0x42000000, ramdisk 0x44000000, DTB 0x43000000 - `fel-boot.sh` boots the same three at the
+same addresses, so the loading is already verified on the unit).
+
+```sh
+python3 kernel/sunxi/mkbootimg.py \
+    kernel/sunxi/out/base/Image \
+    kernel/sunxi/initramfs.cpio.gz \
+    kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb \
+    /tmp/opendm858-boot.img
+```
+
+## To verify on the unit
+
+1. `emmc-install.sh show` from the stock - the current p10 and the `misc` contents (read-only).
+2. `adb reboot recovery` on the stock - does the loader honour it and boot p10? (If it boots the stock recovery
+   screen, the slot works and the install is safe.)
+3. Which key, if any, gives the recovery key value 0x10..0x13 at power-on (try POWER, held over power-up).
+4. `emmc-install.sh backup`, `install`, `switch recovery` - then the boots: normal, `reboot recovery`, and the
+   key.
+5. After installing OpenDM858: check that the stock still boots normally and that p15 is intact
+   (`ls /rigol` in the stock).
+
+## Related
+
+- The partition table: [dm858-storage.md](dm858-storage.md).
+- The FEL boot this replaces for daily use: `kernel/sunxi/fel-boot.sh`, [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
+- The kernel and the initramfs: [dm858-kernel.md](dm858-kernel.md).
