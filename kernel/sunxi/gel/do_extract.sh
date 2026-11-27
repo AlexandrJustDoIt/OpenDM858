@@ -51,6 +51,15 @@ if [ -n "$STICK" ]; then
 	dd if=$P10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1M 2>/dev/null
 fi
 
+# the meter's own data - calibration, licence, productconfig - copied whole to the stick,
+# timestamped so an earlier backup is never overwritten
+say "20 backing up /rigol/data"
+if [ -n "$STICK" ]; then
+	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
+	cp -a /rigol/data "$STICK/opendm858-rigol-data-$stamp" 2>/dev/null \
+		|| say "warn: /rigol/data copy failed"
+fi
+
 say "40 writing OpenDM858 to the recovery slot"
 dd if="$IMG" of=$P10 bs=1M 2>/dev/null || { say "err: write failed"; exit 3; }
 sync
