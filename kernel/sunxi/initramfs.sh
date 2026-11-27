@@ -170,6 +170,21 @@ echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 [ -c /dev/ttyS0 ]   || mknod -m 666 /dev/ttyS0   c 4 64
 [ -c /dev/tty0 ]    || mknod -m 666 /dev/tty0    c 4 0
 
+# The meter's calibration lives in the stock rigol partition (p15) and is unique per unit -
+# copy it into our folder at first boot and use the copies, never a calibration baked into the
+# image (one unit's files would silently read another unit wrong).
+if [ -b /dev/mmcblk0p15 ]; then
+    mkdir -p /mnt/stock /opendm858-cal
+    mount -t ext4 -o ro,noload /dev/mmcblk0p15 /mnt/stock 2>/dev/null \
+        && echo "opendm858 init: rigol partition (p15) mounted" \
+        || echo "opendm858 init: rigol partition (p15) mount failed"
+    if [ -d /mnt/stock/data ]; then
+        cp -a /mnt/stock/data/. /opendm858-cal/ 2>/dev/null \
+            && echo "opendm858 init: calibration copied to /opendm858-cal" \
+            || echo "opendm858 init: calibration copy failed"
+    fi
+fi
+
 echo "opendm858 init: loading display modules"
 insmod /cfbfillrect.ko 2>/dev/null || true
 insmod /cfbcopyarea.ko 2>/dev/null || true
@@ -398,15 +413,9 @@ if os.path.exists("/tmp/opencode/hy3131_rd_arm"):
 elif os.path.exists("/tmp/opencode/hy3131_rd"):
     add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd", 0o755)
 
-# calibration data (stock cali_{func}_{range}.cal) for HY3131 decode
-caldir = os.path.join(os.path.dirname(out), "caldata")
-if os.path.isdir(caldir):
-    add_dir("rigol")
-    add_dir("rigol/data")
-    for name in sorted(os.listdir(caldir)):
-        p = os.path.join(caldir, name)
-        if os.path.isfile(p):
-            add_file("rigol/data/" + name, p, 0o644)
+# Calibration is NOT baked into the image: the files are unique per meter and the init copies
+# the unit's own /rigol/data (the stock p15 partition) into /opendm858-cal at first boot. The
+# load order in hal/src/dm858/stock_hw.rs prefers that folder.
 
 # kernel modules at /
 for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko", "ord_gpio_ctl.ko"):

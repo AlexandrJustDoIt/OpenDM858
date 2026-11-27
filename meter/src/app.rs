@@ -1457,13 +1457,13 @@ fn join((n, u): (String, String)) -> String {
 /// first. The update is a boot image (mkbootimg.py's output) named `opendm858-update.img`, or a
 /// package (`opendm858-update.GEL`, the stock updater's gzip tar) that holds one.
 fn install_update() -> Result<String, String> {
-    const P10: &str = "/dev/block/mmcblk0p10";
+    let p10 = blkdev("p10");
     let dirs = ["/udisk", "/mnt/udisk", "/data/media/sdcard", "/tmp"];
     let mut pkg: Option<std::path::PathBuf> = None;
     for d in dirs {
         let p = std::path::Path::new(d).join("opendm858-update.img");
         if p.is_file() {
-            return install_update_from(&p, P10);
+            return install_update_from(&p, &p10);
         }
         for ext in ["GEL", "gel", "tar.gz"] {
             let p = std::path::Path::new(d).join(format!("opendm858-update.{ext}"));
@@ -1492,7 +1492,7 @@ fn install_update() -> Result<String, String> {
         return Err(format!("{}: unpack failed", pkg.display()));
     }
     let img = walk_img(&tmp).ok_or("no boot image in the package")?;
-    install_update_from(&img, P10)
+    install_update_from(&img, &p10)
 }
 
 fn walk_img(dir: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -1554,6 +1554,17 @@ fn install_update_from(img: &std::path::Path, p10: &str) -> Result<String, Strin
 /// misc partition carries the boot-recovery command for the loader that reads it (the OOS switch
 /// trick). Off: "ANDROID!" goes back and misc is cleared, so a normal boot gives the stock
 /// system again. Both partitions are written directly; nothing else of the stock is touched.
+/// The block device of a partition: /dev/mmcblk0pN on our devtmpfs, the Android /dev/block
+/// link on the stock.
+fn blkdev(part: &str) -> String {
+    let plain = format!("/dev/mmcblk0{part}");
+    if std::path::Path::new(&plain).exists() {
+        plain
+    } else {
+        format!("/dev/block/mmcblk0{part}")
+    }
+}
+
 fn set_boot_default(on: bool) -> Result<(), String> {
     use std::io::{Seek, SeekFrom, Write};
     fn write_at(path: &str, off: u64, bytes: &[u8]) -> Result<(), String> {
@@ -1566,18 +1577,18 @@ fn set_boot_default(on: bool) -> Result<(), String> {
         f.sync_all().ok();
         Ok(())
     }
-    const MISC: &str = "/dev/block/mmcblk0p9";
-    const BOOT: &str = "/dev/block/mmcblk0p6";
+    let misc = blkdev("p9");
+    let boot = blkdev("p6");
     if on {
         // both candidate command offsets: the AOSP field at 0 and the 16 KiB one some stock
         // loaders read (OOS's Rockchip loader did)
-        write_at(MISC, 0, b"boot-recovery")?;
-        write_at(MISC, 16 * 1024, b"boot-recovery")?;
-        write_at(BOOT, 0, b"OPEN858!")
+        write_at(&misc, 0, b"boot-recovery")?;
+        write_at(&misc, 16 * 1024, b"boot-recovery")?;
+        write_at(&boot, 0, b"OPEN858!")
     } else {
-        write_at(BOOT, 0, b"ANDROID!")?;
-        write_at(MISC, 0, &[0u8; 512])?;
-        write_at(MISC, 16 * 1024, &[0u8; 512])
+        write_at(&boot, 0, b"ANDROID!")?;
+        write_at(&misc, 0, &[0u8; 512])?;
+        write_at(&misc, 16 * 1024, &[0u8; 512])
     }
 }
 

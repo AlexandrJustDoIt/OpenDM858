@@ -54,6 +54,13 @@ power on
   `blueDamsel` daemon, calibration and licence). OpenDM858: its own kernel and a self-contained initramfs; it
   mounts p15 read-only when the stock data is wanted and never writes to eMMC.
 
+**Calibration is per unit.** The `cali_*.cal` files of p15 (`/rigol/data`) are unique to each meter, so
+OpenDM858 never trusts a calibration baked into its image: at first boot the init mounts p15 read-only and
+copies its `data` folder to `/opendm858-cal`, and the decode loads from that copy first (then from
+`/rigol/data` if someone mounted p15 there, and only then falls back to the provisional linear scaling).
+An image built with the old `caldata/` folder would have read every other meter with one unit's calibration -
+that baking is gone.
+
 ## Where OpenDM858 installs
 
 Exactly the OOS scheme, on the stock eMMC instead of the stock SD card: OpenDM858 goes into the **recovery
