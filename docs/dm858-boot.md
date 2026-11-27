@@ -106,9 +106,11 @@ app itself are in About.
 **From the stock system** - the stock Rigol updater: `kernel/sunxi/build-gel.py` packs `DM858Update.GEL` -
 a gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks
 it to `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our
-`do_extract.sh` backs p10 up to the stick **and `/rigol/data` (calibration, licence, productconfig) with it,
-timestamped**, writes the image, and sets the default-boot flag unless the stick carries
-`opendm858-stock-default.txt` or `opendm858-no-flag.txt`. The stock also has `force_update_gel.sh`,
+`do_extract.sh` first copies everything critical to the stick: the recovery slot (p10), the small raw
+partitions (boot p6, env p5, misc p9, metadata p12, private p13, frp p14 - boot0/boot1 are empty on this unit)
+and `/rigol/data` (calibration, licence, productconfig, timestamped), then writes the image and sets the
+default-boot flag unless the stick carries `opendm858-stock-default.txt` or `opendm858-no-flag.txt`. The stock
+also has `force_update_gel.sh`,
 which updates from a `<model>Update.GEL` on a USB stick when a flag file is present - install without touching
 the UI at all. Which stock UI entry takes the GEL (`Storage > Upgrade` on the DHO) is to be confirmed on the
 unit; the daemon has `ApiUtility_SetUpdate`, so the app-side path exists.
