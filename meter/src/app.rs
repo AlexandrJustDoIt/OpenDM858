@@ -153,6 +153,10 @@ pub enum Action {
     Swap,
     /// The beeper on or off (the state only; the meter has no beeper driver yet).
     Beeper,
+    /// Boot OpenDM858 by default: sets the boot-recovery command in misc and breaks the magic
+    /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
+    /// off restores "ANDROID!" and clears misc, so a normal boot gives the stock system.
+    BootDefaultToggle,
     /// Shows the version line.
     About,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
@@ -376,6 +380,8 @@ pub struct App {
     pub last: Option<Reading>,
     pub second: Option<Second>,
     pub beeper: bool,
+    /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
+    pub boot_default: bool,
     /// One line of feedback: an refused action, or a note on an unsupported control.
     pub toast: String,
     /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
@@ -451,6 +457,7 @@ impl App {
             last: None,
             second: None,
             beeper: false,
+            boot_default: false,
             toast: String::new(),
             ad: None,
             frames: 0,
@@ -573,6 +580,9 @@ impl App {
                             self.value_face = v.trim().to_string();
                         }
                     }
+                    "boot_default" => {
+                        self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -597,7 +607,7 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
@@ -606,7 +616,8 @@ impl App {
             self.meter.settings().rate.word(),
             self.meter.settings().sensor_type.name(),
             self.value_font.name(),
-            self.value_face
+            self.value_face,
+            if self.boot_default { "on" } else { "off" }
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -1054,6 +1065,18 @@ impl App {
                 }
                 // If continuity output is active, keep driver state enabled; utility setting will be applied on next idle transition/toggle.
             }
+            Action::BootDefaultToggle => {
+                let want = !self.boot_default;
+                match set_boot_default(want) {
+                    Ok(()) => {
+                        self.boot_default = want;
+                        self.toast =
+                            format!("Boot default: {}", if want { "OpenDM858" } else { "Stock" });
+                        self.save_state();
+                    }
+                    Err(e) => self.toast = format!("Boot default: {e}"),
+                }
+            }
             Action::About => {
                 self.screen = Screen::About;
             }
@@ -1404,6 +1427,39 @@ fn join((n, u): (String, String)) -> String {
         n
     } else {
         format!("{n} {u}")
+    }
+}
+
+/// The persistent default-boot flag (docs/dm858-boot.md). On: every power-on boots OpenDM858 -
+/// the stock loader's normal path fails its image check (the magic of the stock boot image in p6
+/// becomes "OPEN858!") and falls through to the recovery slot where OpenDM858 lives, and the
+/// misc partition carries the boot-recovery command for the loader that reads it (the OOS switch
+/// trick). Off: "ANDROID!" goes back and misc is cleared, so a normal boot gives the stock
+/// system again. Both partitions are written directly; nothing else of the stock is touched.
+fn set_boot_default(on: bool) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom, Write};
+    fn write_at(path: &str, off: u64, bytes: &[u8]) -> Result<(), String> {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        f.seek(SeekFrom::Start(off)).map_err(|e| format!("{path}: {e}"))?;
+        f.write_all(bytes).map_err(|e| format!("{path}: {e}"))?;
+        f.sync_all().ok();
+        Ok(())
+    }
+    const MISC: &str = "/dev/block/mmcblk0p9";
+    const BOOT: &str = "/dev/block/mmcblk0p6";
+    if on {
+        // both candidate command offsets: the AOSP field at 0 and the 16 KiB one some stock
+        // loaders read (OOS's Rockchip loader did)
+        write_at(MISC, 0, b"boot-recovery")?;
+        write_at(MISC, 16 * 1024, b"boot-recovery")?;
+        write_at(BOOT, 0, b"OPEN858!")
+    } else {
+        write_at(BOOT, 0, b"ANDROID!")?;
+        write_at(MISC, 0, &[0u8; 512])?;
+        write_at(MISC, 16 * 1024, &[0u8; 512])
     }
 }
 

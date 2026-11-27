@@ -65,6 +65,14 @@ slot (p10)** as an Android boot image; **p6 (the stock boot) is never written**.
   to work.
 - Back to stock: a normal reboot (and `emmc-install.sh switch normal` clears `misc` again).
 
+**The persistent default** (`emmc-install.sh default us|stock`, or the meter's System menu → Boot Default):
+`adb reboot recovery` is a one-shot, so "boot OpenDM858 every power-on" needs a flag. `default us` writes the
+`boot-recovery` command into `misc` **and** breaks the magic of the stock boot image in p6 (`ANDROID!` →
+`OPEN858!`): the loader's normal path fails its image check and falls through to the recovery slot - the trick
+OOS uses on the DHO stock card (`switch.py` writes `OOSK` over `KRNL` there). `default stock` restores
+`ANDROID!` and clears `misc`, so the meter boots the stock again - the bytes to put back are the well-known
+magic, nothing needs keeping. The meter menu checkbox does the same writes directly.
+
 Safety: `emmc-install.sh` backs p10 up to the UDISK volume (p1) before writing anything, refuses images that do
 not start with `ANDROID!` or do not fit, and dry-runs without `--yes`. The stock recovery image that p10 holds
 today is kept in that backup. The stock's own recovery, p6, p15 (calibration, licence), the loader gap and the
@@ -94,6 +102,10 @@ python3 kernel/sunxi/mkbootimg.py \
    key.
 5. After installing OpenDM858: check that the stock still boots normally and that p15 is intact
    (`ls /rigol` in the stock).
+6. **The default-boot fallback** (before trusting `default us`): with OpenDM858 in p10, change only the magic
+   of p6 (`emmc-install.sh default us`), power-cycle, and see whether the loader falls through to recovery.
+   If it hangs instead, the flag must rely on `misc` alone or on the key - FEL brings the meter back in any
+   case (`reboot-efex` or `fel-boot.sh`).
 
 ## Related
 

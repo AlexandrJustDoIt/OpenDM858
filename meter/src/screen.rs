@@ -346,6 +346,7 @@ fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::System => {
             rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
+            rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
             rows.push(("Continuity Threshold".into(), format!("{:.3} Ω", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("About".into(), String::new(), Action::About, false));
             rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));

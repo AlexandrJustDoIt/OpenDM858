@@ -20,6 +20,14 @@
 #   emmc-install.sh install boot.img [--yes] backup p10, then write the image to p10
 #   emmc-install.sh restore BACKUP [--yes]   put an earlier p10 back
 #   emmc-install.sh switch recovery|normal|--yes   set/clear the boot-recovery command in misc
+#   emmc-install.sh default us|stock [--yes] the persistent flag: every power-on boots OpenDM858
+#                                            (us) or the stock (stock). `us` sets the misc
+#                                            boot-recovery command AND breaks the magic of the
+#                                            stock boot image in p6 ("ANDROID!" -> "OPEN858!") so
+#                                            the loader's normal path fails its check and falls
+#                                            through to the recovery slot - the OOS switch trick;
+#                                            `stock` undoes both. p6 itself is otherwise untouched
+#                                            and the magic is the well-known "ANDROID!".
 #
 set -eu
 
@@ -127,11 +135,47 @@ cmd_switch() {
 	esac
 }
 
+# The persistent default-boot flag. `us`: the misc command AND the boot image magic in p6
+# ("ANDROID!" -> "OPEN858!") so the loader's normal path fails its check and falls through to
+# the recovery slot (the OOS switch trick). `stock` restores the magic and clears misc - the
+# original bytes are the well-known "ANDROID!", so nothing needs keeping.
+cmd_default() {
+	need_root
+	what="${1:-}"
+	cur=$(head -c 8 $P6)
+	case "$what" in
+	us)
+		if [ -z "$YES" ]; then
+			say "DRY RUN: would set misc boot-recovery and change p6 magic $cur -> OPEN858!; --yes"
+			return
+		fi
+		printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 conv=notrunc 2>/dev/null
+		printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
+		printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
+		sync
+		say "default boot: OpenDM858 (misc=boot-recovery, p6 magic=$(head -c 8 $P6))"
+		;;
+	stock)
+		if [ -z "$YES" ]; then
+			say "DRY RUN: would restore p6 magic ($cur -> ANDROID!) and clear misc; --yes"
+			return
+		fi
+		printf 'ANDROID!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
+		dd if=/dev/zero of=$P9 bs=512 seek=0 count=1 conv=notrunc 2>/dev/null
+		dd if=/dev/zero of=$P9 bs=512 seek=32 count=1 conv=notrunc 2>/dev/null
+		sync
+		say "default boot: stock (p6 magic=$(head -c 8 $P6), misc cleared)"
+		;;
+	*)	die "default wants us or stock" ;;
+	esac
+}
+
 case "${1:-}" in
 show)     cmd_show ;;
 backup)   cmd_backup "${2:-}" ;;
 install)  cmd_install "${2:-}" ;;
 restore)  cmd_restore "${2:-}" ;;
 switch)   cmd_switch "${2:-}" ;;
+default)  cmd_default "${2:-}" ;;
 *)	sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
