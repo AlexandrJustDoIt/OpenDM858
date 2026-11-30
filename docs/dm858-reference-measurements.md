@@ -65,17 +65,20 @@ The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to t
   the Fluke's 500, 487–492 cold. Stability ±0.2 % between publications, 0.3 s output cadence,
   autorange walk ~1 s and no range bounce on slow capacitors (2200 µF settles on the 10 mF
   range in ~2 s; 2041–2054 µF read against the Fluke's 2074).
-- [x] **CAP, 92.5 µF ("100") on the ~100 µF range — re-check** the oscillator rows' ×1.025
-  factor after the estimator fix (their fit point, 2026-11-26).
+- [x] **CAP, 92.5 µF ("100") on the ~100 µF range — verified.** The oscillator rows' ×1.025
+  factor survived the estimator fix (their fit point).
 - [x] **FREQ / PERIOD — verified (1 kHz and 10 kHz generator).** 10 kHz → 9993–9999.7 Hz,
   1 kHz → 995.5–1000.5 Hz (±one count of window quantization), PERIOD 100.00 µs / 1.000–1.003 ms.
   The counter only sees the signal on the 100 mV range (595=0x00, the stock's freq-auto byte);
   Auto holds it. Details: docs/dm858-hy3131.md §5.
-- [ ] DCV
-- [ ] DCI
-- [ ] 2WR
+- [x] **DCV — verified.** The stock's calibration is used directly and agrees with the Fluke.
+- [x] **DCI — verified.** Same calibration path as DCV.
+- [x] **2WR — verified.** The 39 Ω resistor reads 38.73 ±0.002 against the Fluke's 38.8–38.9;
+  the calibration now comes from the unit's own `/data/opendm858/cal` (copied from the rigol
+  partition at first boot).
+- [ ] **SENSOR (temperature)** — the last one: thermocouples B/E/J/K/N/R/S/T, RTD and
+  thermistor against a reference.
 
 ## Next
 
-Finish the checklist above: the 92.5 µF capacitor on the ~100 µF range, then DCV/DCI/2WR
-against the Fluke (accuracy).
+The Sensor (temperature) function is the only one left in the checklist above.
