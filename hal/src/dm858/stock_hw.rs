@@ -95,11 +95,11 @@ fn read_f64_le(b: &[u8], off: usize) -> Option<f64> {
 /// Returns `(points, path_used)` on success.
 fn load_cal_points(func: u8, range: u8) -> Option<(Vec<CalPoint>, String)> {
     let name = format!("cali_{func}_{range}.cal");
-    // The unit's own calibration, copied from the stock rigol partition (p15) into
-    // /opendm858-cal at first boot - the files are unique per meter, so the copy is what gets
-    // used and nothing baked into the image is trusted.
+    // Everything of ours lives in /data/opendm858: the unit's own calibration is copied from
+    // the stock rigol partition (p15) into /data/opendm858/cal at boot - the files are unique
+    // per meter, so that copy is what gets used and nothing baked into the image is trusted.
     let bases = [
-        "/opendm858-cal",
+        "/data/opendm858/cal",
         "/rigol/data",
         "/mnt/stock/rigol/data",
         "/data",

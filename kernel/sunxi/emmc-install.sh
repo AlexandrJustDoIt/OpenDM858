@@ -60,11 +60,11 @@ sector_dump() { # offset-in-partition, count
 
 cmd_show() {
 	need_root
-	say "p6 (stock boot) first bytes:  $(sector_dump $P6 0 1 | head -c 8 | tr -c '[:print:]' '.')"
-	say "p10 (recovery) first bytes:  $(sector_dump $P10 0 1 | head -c 8 | tr -c '[:print:]' '.')"
+	say "p6 (stock boot) first bytes:  $(sector_dump $P6 0 1 | dd bs=1 count=8 2>/dev/null | tr -c '[:print:]' '.')"
+	say "p10 (recovery) first bytes:  $(sector_dump $P10 0 1 | dd bs=1 count=8 2>/dev/null | tr -c '[:print:]' '.')"
 	say "p10 size: $(blockdev --getsize64 $P10 2>/dev/null || echo '?') bytes"
-	say "misc command at 0:     $(sector_dump $P9 0 1 | head -c 32 | tr -c '[:print:]' '.')"
-	say "misc command at 16KiB: $(sector_dump $P9 32 1 | head -c 32 | tr -c '[:print:]' '.')"
+	say "misc command at 0:     $(sector_dump $P9 0 1 | dd bs=1 count=32 2>/dev/null | tr -c '[:print:]' '.')"
+	say "misc command at 16KiB: $(sector_dump $P9 32 1 | dd bs=1 count=32 2>/dev/null | tr -c '[:print:]' '.')"
 	md5sum $P6 $P10 2>/dev/null || true
 }
 
@@ -75,7 +75,7 @@ cmd_backup() {
 	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
 	out="$dir/dm858-p10-recovery-$stamp.img"
 	say "backing up p10 to $out"
-	dd if=$P10 of="$out" bs=1M 2>/dev/null
+	dd if=$P10 of="$out" bs=1m 2>/dev/null
 	md5sum $P10 "$out"
 	say "keep this file: it is the stock recovery slot"
 }
@@ -85,7 +85,7 @@ cmd_install() {
 	img="${1:-}"
 	[ -n "$img" ] || die "install needs the boot image"
 	[ -f "$img" ] || die "no such image: $img"
-	[ "$(head -c 8 "$img")" = "ANDROID!" ] || die "$img is not an Android boot image"
+	[ "$(dd if="$img" bs=1 count=8 2>/dev/null)" = "ANDROID!" ] || die "$img is not an Android boot image"
 	psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
 	isz=$(wc -c < "$img")
 	[ "$isz" -le "$psz" ] || die "image $isz bytes does not fit p10 ($psz)"
@@ -96,9 +96,9 @@ cmd_install() {
 	fi
 	[ -n "$(udisk)" ] && cmd_backup "$(udisk)"
 	say "writing $img to p10"
-	dd if="$img" of=$P10 bs=1M 2>/dev/null
+	dd if="$img" of=$P10 bs=1m 2>/dev/null
 	sync
-	say "read back: $(sector_dump $P10 0 1 | head -c 8 | tr -c '[:print:]' '.')"
+	say "read back: $(sector_dump $P10 0 1 | dd bs=1 count=8 2>/dev/null | tr -c '[:print:]' '.')"
 	say "done. Boot it with: reboot recovery   (or hold the recovery key at power-on)"
 }
 
@@ -110,7 +110,7 @@ cmd_restore() {
 		say "DRY RUN: would write $img back to p10; re-run with --yes"
 		return
 	fi
-	dd if="$img" of=$P10 bs=1M 2>/dev/null
+	dd if="$img" of=$P10 bs=1m 2>/dev/null
 	sync
 	say "p10 restored"
 }
@@ -142,7 +142,7 @@ cmd_switch() {
 cmd_default() {
 	need_root
 	what="${1:-}"
-	cur=$(head -c 8 $P6)
+	cur=$(dd if=$P6 bs=1 count=8 2>/dev/null)
 	case "$what" in
 	us)
 		if [ -z "$YES" ]; then
@@ -153,7 +153,7 @@ cmd_default() {
 		printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
 		printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
 		sync
-		say "default boot: OpenDM858 (misc=boot-recovery, p6 magic=$(head -c 8 $P6))"
+		say "default boot: OpenDM858 (misc=boot-recovery, p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null))"
 		;;
 	stock)
 		if [ -z "$YES" ]; then
@@ -164,7 +164,7 @@ cmd_default() {
 		dd if=/dev/zero of=$P9 bs=512 seek=0 count=1 conv=notrunc 2>/dev/null
 		dd if=/dev/zero of=$P9 bs=512 seek=32 count=1 conv=notrunc 2>/dev/null
 		sync
-		say "default boot: stock (p6 magic=$(head -c 8 $P6), misc cleared)"
+		say "default boot: stock (p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null), misc cleared)"
 		;;
 	*)	die "default wants us or stock" ;;
 	esac

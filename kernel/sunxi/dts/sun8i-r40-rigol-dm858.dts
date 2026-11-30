@@ -121,10 +121,37 @@
 	};
 };
 
-/* eMMC (SDC2): the stock system's root and data medium, see the header. */
+/* eMMC (SDC2): the stock system's root and data medium, see the header. The card is wired to
+ * the PMIC's rails; without a vmmc/vqmmc supply the driver rejects the card ("no support for
+ * card's volts") and no partitions appear at all. The rails are already up (U-Boot powers the
+ * board), so fixed regulators only tell the driver which voltages exist. */
+/ {
+	/* Board 3V3: the eMMC's core supply. */
+	reg_mmc_vmmc: regulator-mmc-vmmc {
+		compatible = "regulator-fixed";
+		regulator-name = "vmmc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* The eMMC I/O supply: 3.3 V signalling is what the stock runs it at. */
+	reg_mmc_vqmmc: regulator-mmc-vqmmc {
+		compatible = "regulator-fixed";
+		regulator-name = "vqmmc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
 &mmc2 {
 	bus-width = <8>;
 	non-removable;
+	vmmc = <&reg_mmc_vmmc>;
+	vqmmc = <&reg_mmc_vqmmc>;
 	status = "okay";
 };
 

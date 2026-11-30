@@ -170,23 +170,35 @@ echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 [ -c /dev/ttyS0 ]   || mknod -m 666 /dev/ttyS0   c 4 64
 [ -c /dev/tty0 ]    || mknod -m 666 /dev/tty0    c 4 0
 
-# The meter's calibration lives in the stock rigol partition (p15) and is unique per unit -
-# copy it into our folder at first boot and use the copies, never a calibration baked into the
-# image (one unit's files would silently read another unit wrong).
+# The meter's own partitions: the rigol one (p15) carries the calibration - unique per unit -
+# and the data one (p8) keeps everything of ours in /data/opendm858: the calibration copy, the
+# settings, the state. Nothing baked into the image is trusted for calibration: one unit's
+# files would silently read another unit wrong.
+mkdir -p /rigol /data
+if [ -b /dev/mmcblk0p8 ]; then
+    mount -t ext4 /dev/mmcblk0p8 /data 2>/dev/null \
+        && echo "opendm858 init: data partition (p8) mounted at /data" \
+        || echo "opendm858 init: data partition (p8) mount failed"
+fi
 if [ -b /dev/mmcblk0p15 ]; then
-    mkdir -p /mnt/stock /opendm858-cal
-    mount -t ext4 -o ro,noload /dev/mmcblk0p15 /mnt/stock 2>/dev/null \
-        && echo "opendm858 init: rigol partition (p15) mounted" \
+    mount -t ext4 -o ro,noload /dev/mmcblk0p15 /rigol 2>/dev/null \
+        && echo "opendm858 init: rigol partition (p15) mounted at /rigol" \
         || echo "opendm858 init: rigol partition (p15) mount failed"
-    if [ -d /mnt/stock/data ]; then
-        # the copy is refreshed at every boot (the folder lives in RAM): the unit's own files
-        # always replace whatever is there
-        rm -rf /opendm858-cal 2>/dev/null
-        mkdir -p /opendm858-cal
-        cp -a /mnt/stock/data/. /opendm858-cal/ 2>/dev/null \
-            && echo "opendm858 init: calibration copied to /opendm858-cal" \
-            || echo "opendm858 init: calibration copy failed"
+    if [ -d /rigol/data ]; then
+        # everything of ours lives in /data/opendm858: at the FIRST boot the unit's own
+        # calibration moves from /rigol/data into /data/opendm858/cal - the folder is on eMMC
+        # and stays, so later boots use the copy and never touch the stock files
+        if [ ! -s /data/opendm858/cal/cali_6_0.cal ] && [ -z "$(ls -A /data/opendm858/cal 2>/dev/null)" ]; then
+            mkdir -p /data/opendm858/cal
+            cp -a /rigol/data/. /data/opendm858/cal/ 2>/dev/null \
+                && echo "opendm858 init: first boot - calibration moved to /data/opendm858/cal" \
+                || echo "opendm858 init: calibration copy failed"
+        else
+            echo "opendm858 init: /data/opendm858/cal already holds this unit's calibration"
+        fi
     fi
+else
+    echo "opendm858 init: no eMMC partition p15 - no calibration"
 fi
 
 echo "opendm858 init: loading display modules"

@@ -49,7 +49,11 @@ power on
   (the panel keys go through the MCU on ttyS3 and are invisible to U-Boot; the likely candidate is POWER).
 - **The boot image.** Android v0 (magic `ANDROID!`, page 2048): a header, the kernel (stock: 13.6 MB at
   0x40008000), the ramdisk (3 MB at 0x41000000). The stock image's dt field is 0 - its kernel carries its own
-  DTB. `boota` copies the segments to the addresses in the header and starts the kernel.
+  DTB. `boota` copies the segments to the addresses in the header and starts the kernel **without any DTB**
+  (verified on the unit over the UART: the kernel started and died silently with an external DTB). OpenDM858
+  therefore appends its DTB to the kernel image (`CONFIG_ARM_APPENDED_DTB`, `build.sh` cats zImage + dtb): the
+  kernel finds it itself, and a bootloader that passes a valid DTB (the FEL boot's `booti`) still takes
+  precedence.
 - **The system.** The stock: the Android kernel + initramfs mounts p7 (system) and p15 (rigol - the meter app,
   `blueDamsel` daemon, calibration and licence). OpenDM858: its own kernel and a self-contained initramfs; it
   mounts p15 read-only when the stock data is wanted and never writes to eMMC.
@@ -121,6 +125,27 @@ also has `force_update_gel.sh`,
 which updates from a `<model>Update.GEL` on a USB stick when a flag file is present - install without touching
 the UI at all. Which stock UI entry takes the GEL (`Storage > Upgrade` on the DHO) is to be confirmed on the
 unit; the daemon has `ApiUtility_SetUpdate`, so the app-side path exists.
+
+## Rescue over the UART
+
+The console on UART0 (the CH340 adapter, `/dev/ttyUSB0`, 115200 8N1) is the way out of every boot state, and
+the stock loader's two-second windows automate:
+
+```sh
+kernel/sunxi/uart-capture.sh 60            # watch the console (it works even when the panel is dark)
+kernel/sunxi/uart-react.sh x "stop autoboot" 60   # press a key the moment the window opens
+kernel/sunxi/uart-react.sh x "enter efex" 60      # ... or the one that enters FEL
+kernel/sunxi/uart-key.sh "run boot_normal"        # type into the U-Boot shell
+```
+
+The windows redraw their countdown over one line with `\r`, so `uart-react.sh` reads raw chunks and reacts on
+the prompt text itself - pressing by hand inside two seconds is a lottery. What the shell offers, whatever the
+eMMC boots: `run setargs_mmc boot_normal` (the stock - the bootargs step matters, `run boot_normal` alone boots
+the kernel without them and it hangs), `run boot_recovery` (the recovery slot), `efex` (FEL - then `fel-boot.sh`
+on the PC). The `efex` **window** ignores console keys (only the shell's `efex` command enters FEL), and only
+one process may read the UART at a time - overlapping watchers split the bytes and miss the prompts. Note that
+the `boot-recovery` command in `misc` is **not** self-clearing on this loader: once set, every power-on goes to
+the recovery slot until `emmc-install.sh switch normal` (or the menu switch) clears it.
 
 ## To verify on the unit
 

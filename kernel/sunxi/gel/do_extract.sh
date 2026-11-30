@@ -48,14 +48,14 @@ psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
 
 say "10 backing up the critical partitions"
 if [ -n "$STICK" ]; then
-	dd if=$P10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1M 2>/dev/null
+	dd if=$P10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1m 2>/dev/null
 	# the small critical partitions: the stock boot (its magic is what the default-boot flag
 	# breaks), the boot environment, misc (the flag's boot-recovery command), and the Android
 	# identity (metadata, private, frp). boot0/boot1 are empty on this unit - not worth copying.
 	say "15 backing up boot, env, misc and the identity"
 	for p in p6:stock-boot p5:env p9:misc p12:metadata p13:private p14:frp; do
 		part=${p%%:*}; what=${p#*:}
-		dd if=/dev/block/mmcblk0${part} of="$STICK/opendm858-${part}-${what}.img" bs=1M 2>/dev/null
+		dd if=/dev/block/mmcblk0${part} of="$STICK/opendm858-${part}-${what}.img" bs=1m 2>/dev/null
 	done
 fi
 
@@ -69,7 +69,7 @@ if [ -n "$STICK" ]; then
 fi
 
 say "40 writing OpenDM858 to the recovery slot"
-dd if="$IMG" of=$P10 bs=1M 2>/dev/null || { say "err: write failed"; exit 3; }
+dd if="$IMG" of=$P10 bs=1m 2>/dev/null || { say "err: write failed"; exit 3; }
 sync
 
 if [ ! -f "$STICK/opendm858-no-flag.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
