@@ -1,6 +1,6 @@
 # OpenDM858
 
-A free, open Linux and Rust replacement for the software of the **Rigol DM858** 6.5-digit bench multimeter.
+A free, open Linux and Rust replacement for the software of the **Rigol DM858** 5.5-digit bench multimeter.
 
 OpenDM858 replaces the meter's Android system and its closed `BlueDamsel` app with a mainline Linux kernel and a
 small Rust application that runs the meter directly. It boots over USB (FEL) or installs into the stock loader's
@@ -87,18 +87,20 @@ the serial number of the About screen comes from the same file.
 Verified on the unit against a calibrated Fluke (details and the numbers: the
 [reference measurements](docs/dm858-reference-measurements.md)):
 
+- **DCV and DCI** - on the stock calibration, in agreement with the Fluke.
 - **ACI** - matches the Fluke completely.
+- **2WR resistance** - a 39 Ω resistor reads 38.73 ±0.002 against the Fluke's 38.8-38.9.
 - **Capacitance** - 214 µF, 500 µF and 2078 µF capacitors land on their Fluke values within the ±1 % the RC
-  circuit of the meter wanders; readings hold between updates and the ranges move in about a second.
-- **Frequency and period** - a generator at 1 kHz and 10 kHz reads within one count of the measurement window;
-  the signal is counted on the 100 mV range like the stock does it.
-- **2WR** - a 39 Ω resistor reads 38.72 against the Fluke's 38.8-38.9.
-- **DCV/DCI** - the stock's calibration is used directly and agrees with the Fluke; the re-check on OpenDM858 is
-  in the checklist.
+  circuit of the meter wanders, and the 92.5 µF point on the ~100 µF range; readings hold between updates and
+  the ranges move in about a second.
+- **Frequency and period** - a generator at 1 kHz and 10 kHz reads within one count of the measurement window.
 
-Still open: DCV/DCI/2WR verification points, the oscillator rows of the capacitance ranges (the 100 µF range),
-the sensor (temperature) front end, and the SCPI daemon. The checklist lives in the
-[reference measurements](docs/dm858-reference-measurements.md).
+Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference, and the SCPI daemon. The
+checklist lives in the [reference measurements](docs/dm858-reference-measurements.md).
+
+The system runs from RAM (FEL boot) or from the stock loader's recovery slot; it mounts the meter's own rigol
+and data partitions - each meter measures with its own factory calibration, copied from `/rigol/data` to
+`/data/opendm858/cal` at first boot - and keeps its settings in `/data/opendm858/` across boots.
 
 ## Getting started
 
@@ -197,6 +199,9 @@ the risk is yours. Do not use it for anything that matters.
 - **[OOS](https://github.com/dekajoule/oos)** (dekajoule), the open replacement for the Rigol DHO800/DHO900
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
   package, the switch back to stock) and its README are the template this project follows.
+- **OpenDM40**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
+  measurement rhythm of the readings (the capacitance output stands and updates the way the DM40's does) and
+  the numbers everything here was checked against.
 - **[NovaOS](https://github.com/Bradyok/novaos-kernel-source)** by Olympian LED, Inc., for publishing the GPL
   source of its Linux port to closely related hardware.
 - **Linux** and **Allwinner/Rockchip** for the kernel support, **U-Boot** for the loader, **BusyBox** for the
