@@ -14,7 +14,7 @@ secs=${1:-60}
 out=${2:-/tmp/opendm858-uart.log}
 
 [ -c "$dev" ] || { echo "$dev: not a character device" >&2; exit 1; }
-stty -F "$dev" 115200 raw -echo -echoe -echok -crtscts
+stty -F "$dev" ${UART_BAUD:-115200} raw -echo -echoe -echok -crtscts
 echo "capturing $dev for ${secs}s -> $out" >&2
 if ! timeout "$secs" cat "$dev" > "$out"; then
 	[ $? -eq 124 ] || exit $?

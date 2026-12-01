@@ -630,6 +630,9 @@ int disp_al_lcd_enable(u32 screen_id, disp_panel_para *panel)
 
 	printk(KERN_INFO "DBG disp_al_lcd_enable: lcd_if=%d dsi_if=%d fresh=%d\n",
 	       panel->lcd_if, panel->lcd_dsi_if, panel->lcd_fresh_mode);
+	/* The stall watchdog is load-bearing, not just diagnostic: the video engine
+	 * wedges every few seconds and its HSD restart keeps the picture alive. Only
+	 * its console spam is expensive. */
 	schedule_delayed_work(&dbg_hb, msecs_to_jiffies(2000));
 	dbg_dump_phase = 1;
 	schedule_delayed_work(&dbg_dump, msecs_to_jiffies(1000));
