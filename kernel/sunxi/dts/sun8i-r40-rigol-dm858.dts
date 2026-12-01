@@ -50,7 +50,7 @@
 	chosen {
 		/* Debug console assumption, see above. */
 		stdout-path = "serial0:115200n8";
-		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 rdinit=/init rootwait panic=10 drm.debug=0x1f";
+		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 random.trust_cpu=on rdinit=/init rootwait panic=10 drm.debug=0x1f";
 		/*
 		 * The initramfs window, fixed: 0x41000000 everywhere - the stock loader's boota
 		 * honors the mkbootimg header addresses (its log confirms the load address) and our

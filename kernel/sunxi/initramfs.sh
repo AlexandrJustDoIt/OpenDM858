@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # initramfs.sh: build the DM858 test initramfs.
 #
-#   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz
+#   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz and .cpio.zst (for the boot image)
 #
 # Contents: busybox (shell, grep, coreutils, devmem, ...), a tiny kdgraphics
 # helper, the disp2 fbdev modules, and opendm858.  /init is busybox init:
@@ -403,8 +403,14 @@ fi
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
     fi
     if [ "$SSH_ENABLED" != "0" ] && [ -x /usr/sbin/dropbear ]; then
+        # The host key is generated once and kept on the eMMC: keygen waits for the kernel
+        # RNG and costs a second or two of every boot.
+        if [ -f /data/opendm858/dropbear_ed25519_host_key ]; then
+            cp /data/opendm858/dropbear_ed25519_host_key /etc/dropbear/
+        fi
         if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ]; then
             /usr/bin/dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/ttyS0 2>&1 || true
+            cp /etc/dropbear/dropbear_ed25519_host_key /data/opendm858/ 2>/dev/null || true
         fi
         # Skip RSA key generation by default: slow on Cortex-A7 and not required for modern clients.
         /usr/sbin/dropbear -R -B -p 22 >/dev/ttyS0 2>&1 || echo "opendm858 init: dropbear failed" >/dev/ttyS0 2>&1
@@ -496,4 +502,8 @@ with open(out, 'wb') as f:
 print(out, "entries:", len(entries))
 PY
 
-ls -lh "$out"
+# the boot image carries the archive as zstd -19: it is smaller than gzip -9 and the kernel
+# unpacks it faster (CONFIG_RD_ZSTD=y). initramfs.cpio.gz stays for the tools.
+gzip -dc "$out" | zstd -19 -q -f -o "${out%.gz}.zst"
+
+ls -lh "$out" "${out%.gz}.zst"
