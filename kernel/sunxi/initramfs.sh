@@ -201,6 +201,36 @@ else
     echo "opendm858 init: no eMMC partition p15 - no calibration"
 fi
 
+# The stock loader leaves the whole display path - DE2 mixer, TCON, the DSI instruction
+# engine and the DPHY - RUNNING mid-frame for its logo/console. The disp driver then writes
+# its setup on top of live state machines and the DSI video engine freezes mid-frame (the
+# video counter sticks at line 504 of 635 and no restart helps): backlight on, screen black.
+# The FEL boot path, where the loader never touches the display, starts from a powered-off
+# pipeline and works. Pulse the CCU bus resets (sun8i-r40: 0x2c0 bit1 = MIPI DSI; 0x2c4
+# bit12/26/30 = DE / TCON-LCD0 / TCON-TOP; 1 = out of reset) so the display driver finds
+# exactly the FEL state. Everything else in those registers is preserved.
+r0=$(devmem 0x01c22c00 32 2>/dev/null)
+r1=$(devmem 0x01c22c04 32 2>/dev/null)
+g0=$(devmem 0x01ca0004 32 2>/dev/null)
+if [ -n "$r0" ] && [ -n "$r1" ]; then
+    devmem 0x01c22c00 32 $((r0 & ~0x00000002)) 2>/dev/null
+    devmem 0x01c22c04 32 $((r1 & ~0x44001000)) 2>/dev/null
+    usleep 1000
+    devmem 0x01c22c00 32 $((r0 | 0x00000002)) 2>/dev/null
+    devmem 0x01c22c04 32 $((r1 | 0x44001000)) 2>/dev/null
+    # Stale IRQ state too: the loader leaves a VIDEO_VBLK flag pending (GINT0 = 0x00060004),
+    # so the first "vsync" the driver sees is a lie - it starts the per-frame TCON trigger
+    # in the middle of a line and the video engine wedges at a random line. Flags are W1C.
+    devmem 0x01ca0004 32 0xffff0000 2>/dev/null
+    devmem 0x01c71004 32 0x0000ffff 2>/dev/null
+    msg="display engines reset (ccu0=$r0 ccu1=$r1 gint0=$g0)"
+else
+    msg="display reset FAILED (devmem r0='$r0' r1='$r1')"
+fi
+echo "opendm858 init: $msg"
+echo "<3>opendm858: $msg" > /dev/kmsg 2>/dev/null || true
+echo "$msg gint0-after=$(devmem 0x01ca0004 32 2>/dev/null)" >> /data/opendm858/display-reset.log 2>/dev/null || true
+
 echo "opendm858 init: loading display modules"
 insmod /cfbfillrect.ko 2>/dev/null || true
 insmod /cfbcopyarea.ko 2>/dev/null || true

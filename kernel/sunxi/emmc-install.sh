@@ -31,7 +31,10 @@
 #
 set -eu
 
+# The stock toybox has the nodes under /dev/block; our own system's devtmpfs has them in
+# /dev. Pick whichever exists so the script runs on both systems.
 DEV=/dev/block/mmcblk0
+[ -b ${DEV}p10 ] || DEV=/dev/mmcblk0
 P6=${DEV}p6
 P9=${DEV}p9
 P10=${DEV}p10
@@ -54,6 +57,13 @@ udisk() {
 
 need_root() { [ "$(id -u)" = 0 ] || die "run as root"; }
 
+# partition size in bytes: blockdev where it exists (stock toybox), sysfs otherwise (our
+# busybox system has no blockdev)
+part_size() {
+	blockdev --getsize64 "$1" 2>/dev/null && return
+	echo $(( $(cat "/sys/class/block/$(basename "$1")/size" 2>/dev/null || echo 0) * 512 ))
+}
+
 sector_dump() { # offset-in-partition, count
 	dd if="$1" bs=512 skip="$2" count="$3" 2>/dev/null
 }
@@ -62,7 +72,7 @@ cmd_show() {
 	need_root
 	say "p6 (stock boot) first bytes:  $(sector_dump $P6 0 1 | dd bs=1 count=8 2>/dev/null | tr -c '[:print:]' '.')"
 	say "p10 (recovery) first bytes:  $(sector_dump $P10 0 1 | dd bs=1 count=8 2>/dev/null | tr -c '[:print:]' '.')"
-	say "p10 size: $(blockdev --getsize64 $P10 2>/dev/null || echo '?') bytes"
+	say "p10 size: $(part_size $P10) bytes"
 	say "misc command at 0:     $(sector_dump $P9 0 1 | dd bs=1 count=32 2>/dev/null | tr -c '[:print:]' '.')"
 	say "misc command at 16KiB: $(sector_dump $P9 32 1 | dd bs=1 count=32 2>/dev/null | tr -c '[:print:]' '.')"
 	md5sum $P6 $P10 2>/dev/null || true
@@ -75,7 +85,7 @@ cmd_backup() {
 	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
 	out="$dir/dm858-p10-recovery-$stamp.img"
 	say "backing up p10 to $out"
-	dd if=$P10 of="$out" bs=1m 2>/dev/null
+	dd if=$P10 of="$out" bs=1048576 2>/dev/null
 	md5sum $P10 "$out"
 	say "keep this file: it is the stock recovery slot"
 }
@@ -86,7 +96,7 @@ cmd_install() {
 	[ -n "$img" ] || die "install needs the boot image"
 	[ -f "$img" ] || die "no such image: $img"
 	[ "$(dd if="$img" bs=1 count=8 2>/dev/null)" = "ANDROID!" ] || die "$img is not an Android boot image"
-	psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
+	psz=$(part_size $P10)
 	isz=$(wc -c < "$img")
 	[ "$isz" -le "$psz" ] || die "image $isz bytes does not fit p10 ($psz)"
 	if [ -z "$YES" ]; then
@@ -96,7 +106,7 @@ cmd_install() {
 	fi
 	[ -n "$(udisk)" ] && cmd_backup "$(udisk)"
 	say "writing $img to p10"
-	dd if="$img" of=$P10 bs=1m 2>/dev/null
+	dd if="$img" of=$P10 bs=1048576 2>/dev/null
 	sync
 	say "read back: $(sector_dump $P10 0 1 | dd bs=1 count=8 2>/dev/null | tr -c '[:print:]' '.')"
 	say "done. Boot it with: reboot recovery   (or hold the recovery key at power-on)"
@@ -110,7 +120,7 @@ cmd_restore() {
 		say "DRY RUN: would write $img back to p10; re-run with --yes"
 		return
 	fi
-	dd if="$img" of=$P10 bs=1m 2>/dev/null
+	dd if="$img" of=$P10 bs=1048576 2>/dev/null
 	sync
 	say "p10 restored"
 }
