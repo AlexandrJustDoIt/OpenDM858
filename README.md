@@ -30,6 +30,7 @@ real and verified against a calibrated Fluke.
 - [Status](#status)
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
+- [Choosing what boots](#choosing-what-boots)
 - [Updating](#updating)
 - [How OpenDM858 is made](#how-opendm858-is-made)
 - [Repository layout](#repository-layout)
@@ -140,6 +141,24 @@ stock's own updater (`rigol/shell/do_update.sh` runs the package's `shell/do_ext
 stick installs OpenDM858 from the meter's own update path - backing up the critical partitions and the meter's
 calibration to the stick first. The whole story, including the boot chain and what to verify on a new unit, is
 in [docs/dm858-boot.md](docs/dm858-boot.md); the installer is `kernel/sunxi/emmc-install.sh`.
+
+## Choosing what boots
+
+The stock loader reads a command in the `misc` partition (p9): `boot-recovery` sends it to the recovery slot -
+where OpenDM858 lives - anything else to the stock `boot` partition. That is the whole switch, and every way of
+flipping it writes the same thing:
+
+| Goal | Do this |
+|---|---|
+| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Reboot* in OpenDM858 with the flag set |
+| OpenDM858 on every power-on | *System → Boot Default* on, or `kernel/sunxi/emmc-install.sh default us` |
+| The stock on every power-on | *System → Boot Default* off (one press), or `emmc-install.sh default stock` |
+| The stock right now | `emmc-install.sh switch normal`, or power on with the flag off |
+| FEL (boot over USB, no install) | `adb reboot efex` from the stock, `/sbin/reboot-efex` from OpenDM858, or `efex` in the U-Boot serial shell |
+
+The flag does not clear itself - *Boot Default* is what holds it - so with it off the meter is exactly the
+stock again, and the recovery slot sits unused next to it. `emmc-install.sh show` prints the current state of
+both the slot and the command.
 
 ## Updating
 
