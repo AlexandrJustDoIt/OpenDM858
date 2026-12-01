@@ -91,9 +91,13 @@ env are not touched at all. FEL remains the last-resort recovery for every step.
 
 ## The install image
 
-`kernel/sunxi/mkbootimg.py` packs our kernel, initramfs and DTB into the same v0 format with the FEL-proven
-addresses (kernel 0x42000000, ramdisk 0x44000000, DTB 0x43000000 - `fel-boot.sh` boots the same three at the
-same addresses, so the loading is already verified on the unit).
+`kernel/sunxi/mkbootimg.py` packs our kernel, initramfs and DTB into the same v0 format the stock loader's
+`boota` takes (page 2048). The ramdisk address is **0x41000000** everywhere: `boota` honors the header
+addresses (its log prints "RAM disk load addr"), our FEL U-Boot's `bootcmd` (`bootz 0x42000000
+0x41000000:0x800000 0x43000000`) uses the same one, and the DTB's `/chosen` carries the window statically
+(`linux,initrd-start`) since `boota` passes no initrd information of its own. The DTB also rides in the
+Android "second" segment and the sunxi `dt` field - `boota` reads neither into the kernel, but the fields
+cost nothing.
 
 ```sh
 python3 kernel/sunxi/mkbootimg.py \
@@ -102,6 +106,27 @@ python3 kernel/sunxi/mkbootimg.py \
     kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb \
     /tmp/opendm858-boot.img
 ```
+
+## How the kernel gets its DTB
+
+Three facts learned the hard way, each worth a black screen:
+
+- **`boota` passes its own DTB in r2.** It carries an internal tree (its log: `fdt addr: 0xb6e89f78`) and even
+  patches its DRAM node before boot (`update dtb dram start/end`). That tree is BSP-shaped: a mainline kernel
+  booted with it finds none of its nodes and dies silently before the console. So the kernel must bring its
+  own tree: `CONFIG_ARM_APPENDED_DTB=y`, `cat zImage dtb > Image` (`build.sh`), the appended tree overriding
+  whatever the loader passed.
+- **`CONFIG_ARM_ATAG_DTB_COMPAT` must be OFF.** With it on, the decompressor folds the loader's ATAGs into our
+  tree - the live ones from `boota`, or stale ones sitting at RAM+0x100 after a stock boot when going through
+  FEL ("try the typical 0x100 offset and hope for the best", in the kernel's own words). The result is a
+  corrupted memory/cmdline picture and the classic symptom: the picture freezes mid-frame at a random line
+  with exactly **one** `dispaly` interrupt in `/proc/interrupts` for the whole uptime.
+- **The timer node is load-bearing for the slot.** The stock loader never programs CNTFRQ, so without
+  `timer { clock-frequency = <24000000>; }` the arch timer probes "0.00MHz", divides by zero and the boot dies
+  before init. Our FEL U-Boot does program CNTFRQ with the same 24 MHz, so the node is a no-op there.
+
+The FEL path boots the same `Image` through our U-Boot (`fel-boot.sh`): same kernel, same tree, same ramdisk
+address - the two paths differ only in who loads them.
 
 ## Updating OpenDM858
 
