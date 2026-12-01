@@ -35,6 +35,17 @@ s32 dsi_set_reg_base(u32 sel, uintptr_t base)
 	dsi_dev[sel]=(__de_dsi_dev_t *)base;
 	dphy_dev[sel]=(__de_dsi_dphy_dev_t *)(base+0x1000);
 
+	/*
+	 * The stock loader draws its boot logo and leaves the DSI's VIDEO_VBLK IRQ flag
+	 * pending with the enable on (GINT0 = 0x00060004). When the display layer registers
+	 * its handler, that stale flag fires one lie of a vsync: the frame commit starts
+	 * mid-frame, the video engine wedges at a random line and no further VBLK ever
+	 * comes - black screen, one dead interrupt in /proc/interrupts. The FEL path (our
+	 * U-Boot, no logo) never sees this. Clear the W1C flags and the enables while the
+	 * block is clocked, before any handler can look at them.
+	 */
+	dsi_dev[sel]->dsi_gint0.dwval = 0xffff0000;
+
 	return 0;
 }
 

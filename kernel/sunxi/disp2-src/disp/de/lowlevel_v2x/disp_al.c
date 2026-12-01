@@ -1206,6 +1206,51 @@ int disp_init_al(disp_bsp_init_para *para)
 		dsi_set_reg_base(i, para->reg_base[DISP_MOD_DSI0 + i]);
 #endif
 
+	/*
+	 * The stock loader's boot logo leaves the whole display path - the DE2 mixer, the
+	 * TCON scan, the DSI instruction engine and the DPHY lanes - RUNNING mid-frame. The
+	 * driver then programs its configuration over live state machines and the video
+	 * freezes at a random line with no VBLK interrupt ever again (the FEL path, where our
+	 * U-Boot shows no logo, starts from a powered-off pipeline and works). Force the
+	 * control registers to the power-on values the FEL path shows at this very moment:
+	 * engines stopped, IRQ flags cleared - exactly the state this driver was validated
+	 * against.
+	 */
+	{
+		void __iomem *detop = ioremap(0x01000000, 0x1000);
+		void __iomem *de = ioremap(0x01100000, 0x1000);
+		void __iomem *tcon = ioremap(0x01c71000, 0x1000);
+		void __iomem *dsi = ioremap(0x01ca0000, 0x1000);
+		void __iomem *dphy = ioremap(0x01ca1000, 0x1000);
+
+		if (detop) {
+			writel(0, detop + 0x00);	/* MOD */
+			writel(0, detop + 0x04);	/* GATE */
+			writel(0, detop + 0x08);	/* RESET */
+			iounmap(detop);
+		}
+		if (de) {
+			writel(0, de + 0x00);	/* GLB_CTL: mixer off */
+			iounmap(de);
+		}
+		if (tcon) {
+			writel(0, tcon + 0x00);	/* GCTL: scan off */
+			writel(0, tcon + 0x40);	/* CTL */
+			writel(0, tcon + 0x44);	/* DCLK */
+			iounmap(tcon);
+		}
+		if (dsi) {
+			writel(0, dsi + 0x00);	/* CTL: instruction engine off */
+			writel(0xffff0000, dsi + 0x04);	/* GINT0: W1C flags, enables off */
+			writel(0, dsi + 0x10);	/* BASIC_CTL0 */
+			iounmap(dsi);
+		}
+		if (dphy) {
+			writel(0, dphy + 0x00);	/* GCTL: lanes off */
+			iounmap(dphy);
+		}
+	}
+
 	if (1 == para->boot_info.sync) {
 		u32 disp = para->boot_info.disp;
 		u32 tcon_id;
