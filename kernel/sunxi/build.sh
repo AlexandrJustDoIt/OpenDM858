@@ -89,7 +89,12 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	R=$(cat "$O/include/config/kernel.release")
 	# modules_install points build/source at the build tree; those links are meaningless outside the container
 	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
-	cp "$O/arch/arm/boot/zImage" /out/Image
+	# two kernels from one build: the pure zImage (the FEL boot passes the DTB in r2 and that
+	# one carries the loader initrd addresses) and the zImage with the DTB appended (the stock
+	# loader boota passes no DTB at all; CONFIG_ARM_APPENDED_DTB makes the kernel find this one,
+	# and its /chosen describes the initramfs window statically - see the DTS)
+	cp "$O/arch/arm/boot/zImage" /out/zImage
+	cat /out/zImage "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" > /out/Image
 	cp "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" /out
 	cp "$O/.config" /out/config
 	printf "%s\n" "$R" > /out/kernel.release

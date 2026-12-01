@@ -51,6 +51,16 @@
 		/* Debug console assumption, see above. */
 		stdout-path = "serial0:115200n8";
 		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 rdinit=/init rootwait panic=10 drm.debug=0x1f";
+		/*
+		 * The initramfs window, fixed: 0x41000000 everywhere - the stock loader's boota
+		 * honors the mkbootimg header addresses (its log confirms the load address) and our
+		 * U-Boot's bootcmd is built with the same address. The stock loader's boota passes no
+		 * DTB at all - the kernel finds this one appended to the zImage - so the initrd has to
+		 * be described here rather than by the loader. The window is generous (8 MiB): the
+		 * kernel stops at the end of the cpio stream and only warns about the tail.
+		 */
+		linux,initrd-start = <0x41000000>;
+		linux,initrd-end = <0x41800000>;
 	};
 
 	/*
@@ -126,6 +136,17 @@
  * card's volts") and no partitions appear at all. The rails are already up (U-Boot powers the
  * board), so fixed regulators only tell the driver which voltages exist. */
 / {
+	/*
+	 * The stock loader does not program CNTFRQ - its own kernel got the generic timer's
+	 * frequency from the stock DTB instead. Without it the arch timer probes "frequency not
+	 * available" (or 0.00MHz here: division by zero, no clockevent, dead boot). 24 MHz is the
+	 * sunxi generic-timer clock - the same value our FEL U-Boot programs in CNTFRQ, so this
+	 * node changes nothing on the FEL path and saves the recovery-slot one.
+	 */
+	timer {
+		clock-frequency = <24000000>;
+	};
+
 	/* Board 3V3: the eMMC's core supply. */
 	reg_mmc_vmmc: regulator-mmc-vmmc {
 		compatible = "regulator-fixed";

@@ -9,7 +9,7 @@ sunxi images - the DTB after the ramdisk with its size in the header's dt field.
 has dt_size=0 (its kernel carries its own DTB); ours is passed as the third segment and the
 loader hands it to the kernel like a booti.
 
-Usage: mkbootimg.py KERNEL RAMDISK DTB OUT [--kernel-addr 0x42000000 --ramdisk-addr 0x44000000
+Usage: mkbootimg.py KERNEL RAMDISK DTB OUT [--kernel-addr 0x42000000 --ramdisk-addr 0x41000000
        --dtb-addr 0x43000000 --page-size 2048]
 
 The addresses are where `boota` places the segments; they match the FEL boot (fel-boot.sh), the
@@ -33,7 +33,7 @@ def main() -> None:
     ap.add_argument("dtb")
     ap.add_argument("out")
     ap.add_argument("--kernel-addr", default="0x42000000")
-    ap.add_argument("--ramdisk-addr", default="0x44000000")
+    ap.add_argument("--ramdisk-addr", default="0x41000000")
     ap.add_argument("--dtb-addr", default="0x43000000")
     ap.add_argument("--tags-addr", default=None, help="default: the DTB address")
     ap.add_argument("--page-size", type=int, default=PAGE)
@@ -49,6 +49,11 @@ def main() -> None:
     daddr = int(a.dtb_addr, 0)
     taddr = int(a.tags_addr, 0) if a.tags_addr else daddr
 
+    # The DTB rides in both the Android "second" segment (the classic DTB slot the BSP boota
+    # knows from its 3.4-era images) and the sunxi "dt" field after the ramdisk - whichever the
+    # loader reads, it finds the tree and hands it to the kernel in r2. The stock kernel carries
+    # its own DTB, so the stock image leaves both empty and we cannot tell the loader's
+    # preference from it.
     header = struct.pack(
         "<8s10I",
         MAGIC,
@@ -56,12 +61,12 @@ def main() -> None:
         kaddr,
         len(ramdisk),
         raddr,
-        0,  # second stage
-        0,
+        len(dtb),  # second stage size
+        daddr,  # second stage addr
         taddr,
         page,
-        len(dtb),
-        0,
+        len(dtb),  # sunxi dt field size
+        daddr,
     )
     header += b"\0" * 16  # name
     header += a.cmdline.encode().ljust(512, b"\0")

@@ -22,6 +22,6 @@ CONFIG_CMD_PART=y
 CONFIG_CMD_EXT4=y
 CONFIG_CMD_FAT=y
 CONFIG_USE_BOOTCOMMAND=y
-CONFIG_BOOTCOMMAND="setenv bootm_boot_mode sec; bootz 0x42000000 0x44000000:0x800000 0x43000000"
+CONFIG_BOOTCOMMAND="setenv bootm_boot_mode sec; bootz 0x42000000 0x41000000:0x800000 0x43000000"
 CONFIG_USE_BOOTARGS=y
 CONFIG_BOOTARGS="console=ttyS0,115200 console=tty0 earlycon=uart8250,mmio32,0x01c28000 rdinit=/init rootwait panic=10 drm.debug=0x1f"

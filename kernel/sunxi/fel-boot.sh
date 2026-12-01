@@ -28,11 +28,13 @@ zimage="${ZIMAGE:-$out/Image}"
 dtb="${DTB:-$out/sun8i-r40-rigol-dm858.dtb}"
 initramfs="${INITRAMFS:-$here/initramfs.cpio.gz}"
 
-# Addresses (standard sunxi): U-Boot at 0x4a000000, kernel 0x42000000, DTB 0x43000000, initrd 0x44000000.
+# Addresses (standard sunxi): U-Boot at 0x4a000000, kernel 0x42000000, DTB 0x43000000, initrd 0x41000000
+# (the U-Boot bootcmd has the ramdisk address hardcoded: bootz 0x42000000 0x41000000:0x800000 0x43000000.
+# The DTB /chosen window (0x41000000) is the stock-loader slot convention; bootz overrides it here).
 UBOOT_ADDR=0x4a000000
 KERNEL_ADDR=0x42000000
 DTB_ADDR=0x43000000
-INITRD_ADDR=0x44000000
+INITRD_ADDR=0x41000000
 
 for f in "$uboot" "$zimage" "$dtb" "$initramfs"; do
 	[ -f "$f" ] || { echo "missing $f (run the build scripts)" >&2; exit 1; }

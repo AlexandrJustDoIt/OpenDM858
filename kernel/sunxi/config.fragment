@@ -56,3 +56,11 @@ CONFIG_POWER_RESET_SUNXI_FEL=y
 
 # The R40 boot via FEL crashes in the decompressor (jump to 0x01c00000) with the HYP stub enabled.
 # CONFIG_ARM_VIRT_EXT is not set
+
+# The DTB travels as the boot image's second segment (mkbootimg.py), passed in r2 - both the
+# stock loader's boota and our FEL U-Boot's bootz agree on that. CONFIG_ARM_APPENDED_DTB is
+# deliberately OFF: its decompressor folds the bootloader's ATAGs into the DTB
+# (ARM_ATAG_DTB_COMPAT) - the stock loader's stale memory/cmdline ATAGs corrupt the tree and
+# the display freezes mid-frame with one dead VBLK interrupt.
+CONFIG_ARM_APPENDED_DTB=y
+# CONFIG_ARM_ATAG_DTB_COMPAT is not set
