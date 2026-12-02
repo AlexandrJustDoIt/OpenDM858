@@ -196,3 +196,19 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
 - The partition table: [dm858-storage.md](dm858-storage.md).
 - The FEL boot this replaces for daily use: `kernel/sunxi/fel-boot.sh`, [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
 - The kernel and the initramfs: [dm858-kernel.md](dm858-kernel.md).
+
+## Next: our own U-Boot (planned)
+
+The stock loader costs ~4-5 s of the boot: the boot logo (1.8 MB read + display init), the
+two "Hit any key" windows (2 s efex + bootdelay) and its own init. Replacing it with the
+mainline U-Boot already in `kernel/sunxi/uboot` (u-boot-sunxi-with-spl.bin, built and used
+by the FEL path) removes all of it. The logo is not wanted at all, so nothing needs porting.
+
+Plan:
+- boot both paths from the eMMC: the recovery slot (p10, our Android-format boot.img) and
+  the stock boot partition (p6, same format) - `abootimg`/`bootz` with `part` offsets;
+- bootdelay 0 and no key windows; FEL stays as the rescue (the BROM always answers, so a
+  bad flash is recoverable: `uart-react` + `efex` + `fel-boot.sh`);
+- test everything by running the new U-Boot from RAM via FEL before writing it to the eMMC
+  loader area (the raw region the BROM's boot0 comes from on this unit - mmcblk0boot0/1 are
+  empty, so verify the exact offset before flashing).
