@@ -525,6 +525,8 @@ struct SensorSeq {
     phase: u8,
     deadline: std::time::Instant,
     a: i32,
+    b: i32,
+    b1: i32,
     cj: f32,
 }
 
@@ -1104,13 +1106,16 @@ impl<R: Shift595> StockFrontEnd<R> {
         let now = std::time::Instant::now();
         let seq = match self.sensor_seq {
             None => {
-                // phase 1: first cold-junction code, then mux 0xAE and wait out its settling
-                let a = self.ad1_count()?;
-                self.spi.write(&[0x33 << 1, 0xae])?;
+                // phase 0: mux to the first cold-junction sensor and let it settle - reading
+                // its code straight after the switch (as the first version did) returns a stale
+                // code and the cold junction computes to -123 C
+                self.spi.write(&[0x33 << 1, 0xaf])?;
                 self.sensor_seq = Some(SensorSeq {
-                    phase: 1,
+                    phase: 0,
                     deadline: now + Duration::from_millis(700),
-                    a,
+                    a: 0,
+                    b: 0,
+                    b1: 0,
                     cj: 0.0,
                 });
                 return Ok(None);
@@ -1120,12 +1125,29 @@ impl<R: Shift595> StockFrontEnd<R> {
         if now < seq.deadline {
             return Ok(None); // the mux is still settling; the UI keeps the last reading
         }
+        if seq.phase == 0 {
+            // phase 1: the first CJ code, then mux 0xAE for its second
+            let a = self.ad1_count()?;
+            self.spi.write(&[0x33 << 1, 0xae])?;
+            self.sensor_seq = Some(SensorSeq {
+                phase: 1,
+                deadline: now + Duration::from_millis(700),
+                a,
+                b: 0,
+                b1: 0,
+                cj: 0.0,
+            });
+            return Ok(None);
+        }
         if seq.phase == 1 {
-            // phase 2: second CJ code (their difference is the cold junction), mux 0xAC
+            // phase 2: second CJ code (their difference is the cold junction), mux 0xAC.
+            // The first acq after the settle is read twice for the trace: if the first code
+            // is stale the second one shows it.
+            let b1 = self.ad1_count()?;
             let b = self.ad1_count()?;
             let cj = (seq.a - b) as f32 / 640_000.0 * 314.15 - 289.15;
             self.spi.write(&[0x33 << 1, 0xac])?;
-            self.sensor_seq = Some(SensorSeq { phase: 2, deadline: now + Duration::from_millis(800), a: seq.a, cj });
+            self.sensor_seq = Some(SensorSeq { phase: 2, deadline: now + Duration::from_millis(800), a: seq.a, b, b1, cj });
             return Ok(None);
         }
         // phase 3: the thermocouple EMF, mux 0xAF back to the TC input
@@ -1141,7 +1163,8 @@ impl<R: Shift595> StockFrontEnd<R> {
         let ol = !t.is_finite() || !(-40.0..=1000.0).contains(&t);
         self.last_error = None;
         self.last_debug = Some(format!(
-            "sensor {ty:?} cj_raw=({},{}) cj={:.2} vtc={:.4}mV t={:.2} ol={ol}", seq.a, 0, seq.cj, vtc_mv, t
+            "sensor {ty:?} a={} b1={} b={} c={} cj={:.2} vtc={:.4}mV t={:.2} ol={ol}",
+            seq.a, seq.b1, seq.b, c, seq.cj, vtc_mv, t
         ));
         Ok(Some(RawReading {
             function: self.config.function,
