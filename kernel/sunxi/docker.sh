@@ -65,3 +65,13 @@ EOF
 	fi
 	echo "$opendm858_tag"
 }
+
+# Disk hygiene: every Dockerfile edit changes the hash tag and leaves the previous image
+# behind, and the docker build cache is unbounded - together they ate 100 GB during long
+# build sessions. Prune our stale hash-tagged images and old build cache; anything used in
+# the last two days (i.e. the image a build is about to run) stays.
+opendm858_prune() {
+	docker images --filter "until=48h" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
+		| grep -E '^opendm858-' | xargs -r docker rmi -f >/dev/null 2>&1 || true
+	docker builder prune -f --filter "until=48h" >/dev/null 2>&1 || true
+}
