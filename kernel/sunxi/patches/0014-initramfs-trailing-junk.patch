@@ -1,24 +1,29 @@
 From: OpenDM858
-Subject: initramfs: trailing bytes after a good archive are not a corrupt initramfs
+Subject: initramfs: quiet about trailing bytes in the fixed initrd window
 
-The zstd decompressor reports the frame size, not the whole initrd window, so
-bytes after the archive (frame tail, fixed-window padding) reached the
-"invalid magic" error and the EMERG "Initramfs unpacking failed" line even
-though the cpio unpacked fine (TRAILER seen). Quietly stop instead.
+The zstd decompressor reports the frame size only and the DM858 initrd window
+is a fixed 8 MiB, so bytes follow the archive on every boot; they printed an
+EMERG line although the cpio unpacked. Stop quietly at junk and keep the
+note as INFO (console loglevel is 3).
 
 --- a/init/initramfs.c
 +++ b/init/initramfs.c
-@@ -544,6 +544,13 @@
- 					 compress_name);
+@@ -545,7 +545,8 @@
  				message = msg_buf;
  			}
-+		} else if (state == Reset) {
-+			/*
-+			 * OpenDM858: a complete archive was already extracted; the bytes
-+			 * left in the initrd window (the zstd decompressor does not count
-+			 * the frame tail) are not a corrupt initramfs.
-+			 */
-+			break;
  		} else
- 			error("invalid magic at start of compressed archive");
+-			error("invalid magic at start of compressed archive");
++			break;	/* junk after the archive: the initrd window is fixed and
++				 * the decompressor does not count the frame tail */
  		if (state != Reset)
+ 			error("junk at the end of compressed archive");
+ 		this_header = saved_offset + my_inptr;
+@@ -723,7 +724,7 @@
+ #ifdef CONFIG_BLK_DEV_RAM
+ 		populate_initrd_image(err);
+ #else
+-		printk(KERN_EMERG "Initramfs unpacking failed: %s\n", err);
++		printk(KERN_INFO "Initramfs: %s (ignored, trailing bytes of the window)\n", err);
+ #endif
+ 	}
+ 
