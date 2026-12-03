@@ -1156,10 +1156,12 @@ impl<R: Shift595> StockFrontEnd<R> {
         self.sensor_seq = None;
         let vtc_mv = c as f64 * 1.25 / 0.9 * 100.0 / 8_388_606.0;
         let ty = self.config.sensor;
-        // The CJ transfer and this offset are provisional (the DM40's); the offset is now
-        // measured on the DM858 against a Fluke: 27.5 C reference vs 25.25 C raw (room).
+        // Raw and uncalibrated on purpose: the CJ transfer is still the DM40's provisional
+        // one, and the per-unit offset/scale belongs to the calibration function (to come),
+        // not to a constant baked in here. Until then the temperature reads with the CJ
+        // transfer's own error (about +24 C at room against a Fluke).
         let t = match super::sensor::tc_temp(ty, vtc_mv) {
-            Some(t) => seq.cj as f64 - 23.75 + t,
+            Some(t) => seq.cj as f64 + t,
             None => f64::NAN,
         };
         let ol = !t.is_finite() || !(-40.0..=1000.0).contains(&t);
