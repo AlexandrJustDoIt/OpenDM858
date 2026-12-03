@@ -1584,16 +1584,51 @@ fn set_boot_default(on: bool) -> Result<(), String> {
     }
     let misc = blkdev("p9");
     let boot = blkdev("p6");
+    // The loader swap: our falcon loader boots the recovery slot unconditionally, so the
+    // misc/p6 flag alone cannot bring the stock back - sector 16 must hold the stock loader
+    // again (and vice versa: `default us` puts ours back from the kept copy).
+    let disk = blkdev("");
+    fn write_file_at(path: &str, off: u64, data: &[u8]) -> Result<(), String> {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        f.seek(SeekFrom::Start(off)).map_err(|e| format!("{path}: {e}"))?;
+        f.write_all(data).map_err(|e| format!("{path}: {e}"))?;
+        f.sync_all().ok();
+        Ok(())
+    }
     if on {
         // both candidate command offsets: the AOSP field at 0 and the 16 KiB one some stock
         // loaders read (OOS's Rockchip loader did)
         write_at(&misc, 0, b"boot-recovery")?;
         write_at(&misc, 16 * 1024, b"boot-recovery")?;
-        write_at(&boot, 0, b"OPEN858!")
+        write_at(&boot, 0, b"OPEN858!")?;
+        let ub = std::fs::read("/data/opendm858/u-boot-sunxi-with-spl.bin")
+            .map_err(|_| "no /data/opendm858/u-boot-sunxi-with-spl.bin (loader install keeps one)".to_string())?;
+        if ub.len() < 12 || &ub[4..12] != b"eGON.BT0" {
+            return Err("the kept U-Boot is not a sunxi SPL image".into());
+        }
+        write_file_at(&disk, 8 * 1024, &ub)
     } else {
         write_at(&boot, 0, b"ANDROID!")?;
         write_at(&misc, 0, &[0u8; 512])?;
-        write_at(&misc, 16 * 1024, &[0u8; 512])
+        write_at(&misc, 16 * 1024, &[0u8; 512])?;
+        // the stock loader goes back to user-area sector 16 from its backup
+        let mut bak: Option<Vec<u8>> = None;
+        for p in [
+            "/data/media/sdcard/dm858-stock-loader-latest.img",
+            "/data/media/sdcard/opendm858-stock-loader.img",
+            "/data/opendm858/dm858-stock-loader-latest.img",
+        ] {
+            if let Ok(v) = std::fs::read(p) {
+                bak = Some(v);
+                break;
+            }
+        }
+        let bak = bak.ok_or("no stock loader backup (loader restore FILE)")?;
+        write_file_at(&disk, 0, &bak)
     }
 }
 

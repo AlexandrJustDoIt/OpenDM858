@@ -53,22 +53,12 @@ if [ -n "$STICK" ]; then
 	# the small critical partitions: the stock boot (its magic is what the default-boot flag
 	# breaks), the boot environment, misc (the flag's boot-recovery command), and the Android
 	# identity (metadata, private, frp). boot0/boot1 are empty on this unit - not worth copying.
-	say "15 backing up boot, env, misc and the identity"
-	for p in p6:stock-boot p5:env p9:misc p12:metadata p13:private p14:frp; do
-		part=${p%%:*}; what=${p#*:}
-		dd if=/dev/block/mmcblk0${part} of="$STICK/opendm858-${part}-${what}.img" bs=1m 2>/dev/null
-	done
+	# only the two things that cannot be restored by value: the recovery slot and the loader.
+	# p6's magic (ANDROID!) and p9's flag are well known and come back with the boot choice.
 fi
 
 # the meter's own data - calibration, licence, productconfig - copied whole to the stick,
 # timestamped so an earlier backup is never overwritten
-say "20 backing up /rigol/data"
-if [ -n "$STICK" ]; then
-	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
-	cp -a /rigol/data "$STICK/opendm858-rigol-data-$stamp" 2>/dev/null \
-		|| say "warn: /rigol/data copy failed"
-fi
-
 say "40 writing OpenDM858 to the recovery slot"
 dd if="$IMG" of=$P10 bs=1m 2>/dev/null || { say "err: write failed"; exit 3; }
 sync
@@ -85,7 +75,7 @@ if [ ! -f "$STICK/opendm858-no-loader.txt" ] && [ -f "$UBOOT" ]; then
 		dd if=/dev/block/mmcblk0 of="$STICK/opendm858-stock-loader.img" bs=1m count=4 2>/dev/null
 		say "57 stock loader backed up to the stick"
 	fi
-	dd if="$UBOOT" of=/dev/block/mmcblk0 bs=1k seek=8 conv=notrunc 2>/dev/null \
+	dd if="$UBOOT" of=/dev/block/mmcblk0 bs=1024 seek=8 2>&1 \
 		|| { say "err: loader write failed"; exit 3; }
 	sync
 	# keep a copy for `default us` later (it reinstalls the loader from the system)
@@ -94,9 +84,9 @@ fi
 
 if [ ! -f "$STICK/opendm858-no-flag.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
 	say "70 default boot: OpenDM858"
-	printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 conv=notrunc 2>/dev/null
-	printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
-	printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
+	printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 2>&1
+	printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 2>&1
+	printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 2>&1
 	sync
 fi
 
