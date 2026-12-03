@@ -64,3 +64,7 @@ CONFIG_POWER_RESET_SUNXI_FEL=y
 # the display freezes mid-frame with one dead VBLK interrupt.
 CONFIG_ARM_APPENDED_DTB=y
 # CONFIG_ARM_ATAG_DTB_COMPAT is not set
+
+# Fast boot: decompress the kernel with LZ4 instead of gzip (forum SK-A40i, same R40):
+# the decompression stage of boot is much cheaper; zImage wrapper supports lz4_with_size.
+CONFIG_KERNEL_LZ4=y
