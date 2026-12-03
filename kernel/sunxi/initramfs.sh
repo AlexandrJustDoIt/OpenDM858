@@ -34,11 +34,15 @@ fi
 if [ ! -x "$fbserv" ] || [ "$here/fbserv.c" -nt "$fbserv" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$fbserv" "$here/fbserv.c"
 fi
+bootcfg="$here/mmc-bootcfg"
+if [ ! -x "$bootcfg" ] || [ "$here/mmc-bootcfg.c" -nt "$bootcfg" ]; then
+	arm-linux-gnueabihf-gcc -static -O2 -o "$bootcfg" "$here/mmc-bootcfg.c"
+fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$out" <<'PY'
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$bootcfg" "$out" <<'PY'
 import gzip, os, stat, sys
 
-meter, moddir, busybox, kdgraphics, reboot_efex, fbserv, out = sys.argv[1:8]
+meter, moddir, busybox, kdgraphics, reboot_efex, fbserv, bootcfg, out = sys.argv[1:9]
 
 S_IFDIR = 0o040000
 S_IFLNK = 0o120000
@@ -428,6 +432,7 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
 add_file("sbin/fbserv", fbserv, 0o755)
+add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
 add_file_data("sbin/reboot", """#!/bin/sh
 case "$1" in
   efex|fel)

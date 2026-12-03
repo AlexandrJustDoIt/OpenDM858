@@ -28,6 +28,11 @@
 #                                            through to the recovery slot - the OOS switch trick;
 #                                            `stock` undoes both. p6 itself is otherwise untouched
 #                                            and the magic is the well-known "ANDROID!".
+#   emmc-install.sh loader install IMG       our U-Boot into the eMMC boot partition (mmcblk0boot0):
+#                                            the stock loader at user-area sector 16 stays untouched,
+#                                            the BROM prefers boot0 - one command back (loader stock)
+#   emmc-install.sh loader us|stock          boot from boot0 (our U-Boot) / user area (stock loader)
+#   emmc-install.sh loader show              what the BROM boots now (EXT_CSD[179])
 #
 set -eu
 
@@ -163,6 +168,12 @@ cmd_default() {
 		printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
 		printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
 		sync
+		# with our U-Boot in boot0, point the BROM at it too (guarded: only when installed)
+		b0=$(boot0_dev 2>/dev/null) || b0=""
+		if [ -n "$b0" ] && [ -x /sbin/mmc-bootcfg ] && [ "$(sig_of "$b0")" = "eGON.BT0" ]; then
+			/sbin/mmc-bootcfg boot 1 $DEV >/dev/null
+			say "loader: boot0 (our U-Boot)"
+		fi
 		say "default boot: OpenDM858 (misc=boot-recovery, p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null))"
 		;;
 	stock)
@@ -174,9 +185,80 @@ cmd_default() {
 		dd if=/dev/zero of=$P9 bs=512 seek=0 count=1 conv=notrunc 2>/dev/null
 		dd if=/dev/zero of=$P9 bs=512 seek=32 count=1 conv=notrunc 2>/dev/null
 		sync
+		# with our U-Boot in boot0: hand the boot back to the stock loader in the user area
+		if [ -x /sbin/mmc-bootcfg ]; then
+			/sbin/mmc-bootcfg boot 0 $DEV >/dev/null
+			say "loader: user area (stock loader)"
+		fi
 		say "default boot: stock (p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null), misc cleared)"
 		;;
 	*)	die "default wants us or stock" ;;
+	esac
+}
+
+# The loader switch (c'): our U-Boot lives in the eMMC boot partition (mmcblk0boot0), the stock
+# loader stays untouched at user-area sector 16 (8 KiB). mmc-bootcfg (in our initramfs) writes
+# EXT_CSD[179] PARTITION_CONFIG: which source the BROM boots. Reversible in one command, the
+# stock loader is never overwritten.
+#   loader install IMG   write our u-boot-sunxi-with-spl.bin to mmcblk0boot0 and boot from it
+#   loader us            boot from boot0 (our U-Boot)
+#   loader stock         boot from the user area (the stock loader)
+#   loader show          what the BROM will boot now
+boot0_dev() {
+	for d in "${DEV}boot0" /dev/block/mmcblk0boot0 /dev/mmcblk0boot0; do
+		[ -b "$d" ] && { echo "$d"; return; }
+	done
+}
+
+sig_of() { dd if="$1" bs=1 skip=4 count=8 2>/dev/null | tr -c '[:print:]' '.'; }
+
+bootcfg() {
+	[ -x /sbin/mmc-bootcfg ] || die "no /sbin/mmc-bootcfg (boot the OpenDM858 system)"
+	/sbin/mmc-bootcfg "$@"
+}
+
+cmd_loader() {
+	need_root
+	what="${1:-}"
+	b0=$(boot0_dev) || die "no mmcblk0boot0"
+	case "$what" in
+	show)
+		say "boot0 ($(sig_of $b0)): first bytes $(sector_dump $b0 0 1 | dd bs=1 count=16 2>/dev/null | tr -c '[:print:]' '.')"
+		say "user area sector 16 ($(sig_of $DEV)): first bytes $(sector_dump $DEV 16 1 | dd bs=1 count=16 2>/dev/null | tr -c '[:print:]' '.')"
+		bootcfg show $DEV
+		;;
+	install)
+		img="${2:-}"
+		[ -n "$img" ] || die "loader install needs u-boot-sunxi-with-spl.bin"
+		[ -f "$img" ] || die "$img not found"
+		[ "$(dd if="$img" bs=1 skip=4 count=8 2>/dev/null)" = "eGON.BT0" ] || die "$img is not a sunxi SPL image (no eGON.BT0)"
+		if [ -z "$YES" ]; then
+			say "DRY RUN: would write $img ($(wc -c < "$img") bytes) to $b0 and boot from boot0; --yes"
+			return
+		fi
+		echo 0 > "/sys/class/block/$(basename "$b0")/force_ro" 2>/dev/null || \
+			echo 0 > "/sys/block/$(basename "$b0")/force_ro" 2>/dev/null || true
+		dd if="$img" of="$b0" bs=1024 conv=notrunc 2>/dev/null
+		sync
+		bootcfg boot 1 $DEV
+		say "loader installed in boot0 ($(sig_of $b0)); stock loader at user area sector 16 untouched"
+		;;
+	us)
+		if [ -z "$YES" ]; then
+			say "DRY RUN: would boot from boot0 (our U-Boot); --yes"
+			return
+		fi
+		[ "$(sig_of $b0)" = "eGON.BT0" ] || die "boot0 has no sunxi SPL: loader install first"
+		bootcfg boot 1 $DEV
+		;;
+	stock)
+		if [ -z "$YES" ]; then
+			say "DRY RUN: would boot from the user area (stock loader); --yes"
+			return
+		fi
+		bootcfg boot 0 $DEV
+		;;
+	*)	die "loader wants install, us, stock or show" ;;
 	esac
 }
 
@@ -187,5 +269,6 @@ install)  cmd_install "${2:-}" ;;
 restore)  cmd_restore "${2:-}" ;;
 switch)   cmd_switch "${2:-}" ;;
 default)  cmd_default "${2:-}" ;;
+loader)   cmd_loader "${2:-}" "${3:-}" ;;
 *)	sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
