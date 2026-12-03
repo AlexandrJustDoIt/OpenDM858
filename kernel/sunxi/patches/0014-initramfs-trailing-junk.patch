@@ -1,0 +1,24 @@
+From: OpenDM858
+Subject: initramfs: trailing bytes after a good archive are not a corrupt initramfs
+
+The zstd decompressor reports the frame size, not the whole initrd window, so
+bytes after the archive (frame tail, fixed-window padding) reached the
+"invalid magic" error and the EMERG "Initramfs unpacking failed" line even
+though the cpio unpacked fine (TRAILER seen). Quietly stop instead.
+
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -544,6 +544,13 @@
+ 					 compress_name);
+ 				message = msg_buf;
+ 			}
++		} else if (state == Reset) {
++			/*
++			 * OpenDM858: a complete archive was already extracted; the bytes
++			 * left in the initrd window (the zstd decompressor does not count
++			 * the frame tail) are not a corrupt initramfs.
++			 */
++			break;
+ 		} else
+ 			error("invalid magic at start of compressed archive");
+ 		if (state != Reset)

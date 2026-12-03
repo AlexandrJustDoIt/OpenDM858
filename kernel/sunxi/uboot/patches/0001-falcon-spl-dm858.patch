@@ -2,8 +2,9 @@ From: OpenDM858
 Subject: spl: falcon boot of our Android-v0 recovery image on the DM858
 
 SPL reads the p10 recovery image header itself and jumps straight to Linux:
-kernel 0x42000000, ramdisk 0x41000000 (the DTB /chosen initrd window is static),
-dtb 0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
+kernel 0x42000000, ramdisk 0x41000000 (the DTB /chosen initrd window is static,
+zero-filled past the archive so the kernel does not see DRAM garbage), dtb
+0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
 
 --- a/common/spl/spl_mmc.c
 +++ b/common/spl/spl_mmc.c
@@ -15,7 +16,7 @@ dtb 0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
  
  static ulong h_spl_load_read(struct spl_load_info *load, ulong off,
  			     ulong size, void *buf)
-@@ -146,30 +147,51 @@
+@@ -146,30 +147,56 @@
  				 struct spl_boot_device *bootdev,
  				 struct mmc *mmc)
  {
@@ -76,6 +77,11 @@ dtb 0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
 -#endif	/* CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTOR */
 +	if (blk_dread(bd, rblk, rcnt, (void *)0x41000000) != rcnt)
 +		return -EIO;
++	/* zero the rest of the initrd window (DTB /chosen: 0x41000000-0x41800000):
++	 * the kernel unpacks up to linux,initrd-end and DRAM garbage after the
++	 * archive gets reported as a corrupt initramfs */
++	if (rcnt < (0x700000 >> 9))
++		memset((void *)(0x41000000UL + (rcnt << 9)), 0, 0x700000 - (rcnt << 9));
 +	if (blk_dread(bd, dblk, dcnt, (void *)0x43000000) != dcnt)
 +		return -EIO;
 +
@@ -86,7 +92,7 @@ dtb 0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
  
  	return 0;
  }
-@@ -182,12 +204,11 @@
+@@ -182,12 +209,11 @@
  }
  #endif
  
