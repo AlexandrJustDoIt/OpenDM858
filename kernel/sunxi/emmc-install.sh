@@ -220,45 +220,51 @@ bootcfg() {
 cmd_loader() {
 	need_root
 	what="${1:-}"
-	b0=$(boot0_dev) || die "no mmcblk0boot0"
 	case "$what" in
 	show)
-		say "boot0 ($(sig_of $b0)): first bytes $(sector_dump $b0 0 1 | dd bs=1 count=16 2>/dev/null | tr -c '[:print:]' '.')"
-		say "user area sector 16 ($(sig_of $DEV)): first bytes $(sector_dump $DEV 16 1 | dd bs=1 count=16 2>/dev/null | tr -c '[:print:]' '.')"
-		bootcfg show $DEV
+		say "user area sector 16 (this is what the R40 BROM boots): $(sector_dump $DEV 16 1 | dd bs=1 count=16 2>/dev/null | tr -c '[:print:]' '.')"
+		[ -x /sbin/mmc-bootcfg ] && bootcfg show $DEV || true
+		;;
+	backup)
+		dir="${2:-$(udisk)}"
+		[ -d "$dir" ] || die "no backup directory"
+		stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
+		out="$dir/dm858-stock-loader-$stamp.img"
+		say "backing up the stock loader (first 4 MiB of the user area) to $out"
+		dd if=$DEV of="$out" bs=1048576 count=4 2>/dev/null
+		md5sum "$out"
+		say "keep this file: loader restore puts it back"
 		;;
 	install)
 		img="${2:-}"
 		[ -n "$img" ] || die "loader install needs u-boot-sunxi-with-spl.bin"
 		[ -f "$img" ] || die "$img not found"
 		[ "$(dd if="$img" bs=1 skip=4 count=8 2>/dev/null)" = "eGON.BT0" ] || die "$img is not a sunxi SPL image (no eGON.BT0)"
+		bak=$(udisk)/dm858-stock-loader-latest.img
+		if [ ! -f "$bak" ]; then
+			dd if=$DEV of="$bak" bs=1048576 count=4 2>/dev/null
+			say "stock loader backed up to $bak"
+		fi
 		if [ -z "$YES" ]; then
-			say "DRY RUN: would write $img ($(wc -c < "$img") bytes) to $b0 and boot from boot0; --yes"
+			say "DRY RUN: would write $img ($(wc -c < "$img") bytes) to $DEV sector 16 (bs=1k seek=8); --yes"
 			return
 		fi
-		echo 0 > "/sys/class/block/$(basename "$b0")/force_ro" 2>/dev/null || \
-			echo 0 > "/sys/block/$(basename "$b0")/force_ro" 2>/dev/null || true
-		dd if="$img" of="$b0" bs=1024 conv=notrunc 2>/dev/null
+		dd if="$img" of=$DEV bs=1024 seek=8 conv=notrunc 2>/dev/null
 		sync
-		bootcfg boot 1 $DEV
-		say "loader installed in boot0 ($(sig_of $b0)); stock loader at user area sector 16 untouched"
+		say "our U-Boot is at user area sector 16 (the R40 BROM boots it from there)"
 		;;
-	us)
+	restore)
+		bak="${2:-$(udisk)/dm858-stock-loader-latest.img}"
+		[ -f "$bak" ] || die "no loader backup at $bak"
 		if [ -z "$YES" ]; then
-			say "DRY RUN: would boot from boot0 (our U-Boot); --yes"
+			say "DRY RUN: would restore the stock loader from $bak; --yes"
 			return
 		fi
-		[ "$(sig_of $b0)" = "eGON.BT0" ] || die "boot0 has no sunxi SPL: loader install first"
-		bootcfg boot 1 $DEV
+		dd if="$bak" of=$DEV bs=1048576 count=4 conv=notrunc 2>/dev/null
+		sync
+		say "stock loader restored from $bak"
 		;;
-	stock)
-		if [ -z "$YES" ]; then
-			say "DRY RUN: would boot from the user area (stock loader); --yes"
-			return
-		fi
-		bootcfg boot 0 $DEV
-		;;
-	*)	die "loader wants install, us, stock or show" ;;
+	*)	die "loader wants show, backup, install or restore" ;;
 	esac
 }
 
