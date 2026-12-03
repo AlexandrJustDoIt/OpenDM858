@@ -222,7 +222,7 @@ the risk is yours. Do not use it for anything that matters.
 - **[OOS](https://github.com/dekajoule/oos)** (dekajoule), the open replacement for the Rigol DHO800/DHO900
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
   package, the switch back to stock) and its README are the template this project follows.
-- **opendm40**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
+- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
   measurement rhythm of the readings (the capacitance output stands and updates the way the DM40's does) and
   the numbers everything here was checked against.
 - **[NovaOS](https://github.com/Bradyok/novaos-kernel-source)** by Olympian LED, Inc., for publishing the GPL
