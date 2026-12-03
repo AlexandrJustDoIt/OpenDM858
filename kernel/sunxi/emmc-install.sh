@@ -168,11 +168,14 @@ cmd_default() {
 		printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 conv=notrunc 2>/dev/null
 		printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 conv=notrunc 2>/dev/null
 		sync
-		# with our U-Boot in boot0, point the BROM at it too (guarded: only when installed)
-		b0=$(boot0_dev 2>/dev/null) || b0=""
-		if [ -n "$b0" ] && [ -x /sbin/mmc-bootcfg ] && [ "$(sig_of "$b0")" = "eGON.BT0" ]; then
-			/sbin/mmc-bootcfg boot 1 $DEV >/dev/null
-			say "loader: boot0 (our U-Boot)"
+		# bring our falcon loader back too (it boots the recovery slot unconditionally,
+		# so without it `default us` only works through the stock loader's misc path)
+		ub=$(udisk)/u-boot-sunxi-with-spl.bin
+		[ -f "$ub" ] || ub=/data/opendm858/u-boot-sunxi-with-spl.bin
+		if [ -f "$ub" ]; then
+			dd if="$ub" of=$DEV bs=1024 seek=8 conv=notrunc 2>/dev/null
+			sync
+			say "loader: our U-Boot at sector 16"
 		fi
 		say "default boot: OpenDM858 (misc=boot-recovery, p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null))"
 		;;
@@ -188,6 +191,8 @@ cmd_default() {
 		# our falcon loader boots the recovery slot unconditionally - `default stock` must
 		# hand sector 16 back to the stock loader or the stock never boots
 		bak=$(udisk)/dm858-stock-loader-latest.img
+		[ -f "$bak" ] || bak=$(udisk)/opendm858-stock-loader.img
+		[ -f "$bak" ] || bak=/data/opendm858/dm858-stock-loader-latest.img
 		if [ -f "$bak" ]; then
 			dd if="$bak" of=$DEV bs=1048576 count=4 conv=notrunc 2>/dev/null
 			sync
@@ -256,13 +261,16 @@ cmd_loader() {
 		fi
 		dd if="$img" of=$DEV bs=1024 seek=8 conv=notrunc 2>/dev/null
 		sync
+		cp "$img" /data/opendm858/u-boot-sunxi-with-spl.bin 2>/dev/null || true
 		say "our U-Boot is at user area sector 16 (the R40 BROM boots it from there)"
 		;;
 	restore)
 		bak="${2:-}"
 		[ "$bak" = "--yes" ] && bak=""
 		bak="${bak:-$(udisk)/dm858-stock-loader-latest.img}"
-		[ -f "$bak" ] || die "no loader backup at $bak"
+		[ -f "$bak" ] || bak="$(udisk)/opendm858-stock-loader.img"
+		[ -f "$bak" ] || bak=/data/opendm858/dm858-stock-loader-latest.img
+		[ -f "$bak" ] || die "no loader backup (loader restore FILE)"
 		if [ -z "$YES" ]; then
 			say "DRY RUN: would restore the stock loader from $bak; --yes"
 			return

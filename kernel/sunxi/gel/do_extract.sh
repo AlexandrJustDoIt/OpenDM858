@@ -87,6 +87,8 @@ if [ ! -f "$STICK/opendm858-no-loader.txt" ] && [ -f "$UBOOT" ]; then
 	dd if="$UBOOT" of=/dev/block/mmcblk0 bs=1k seek=8 conv=notrunc 2>/dev/null \
 		|| { say "err: loader write failed"; exit 3; }
 	sync
+	# keep a copy for `default us` later (it reinstalls the loader from the system)
+	cp "$UBOOT" /data/opendm858/u-boot-sunxi-with-spl.bin 2>/dev/null || true
 fi
 
 if [ ! -f "$STICK/opendm858-no-flag.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
