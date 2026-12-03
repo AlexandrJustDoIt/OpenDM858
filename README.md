@@ -142,15 +142,30 @@ boot gives the stock meter, the recovery slot gives OpenDM858, and the *Boot Def
 
 From the stock system, without a PC: `kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` in the format of the
 stock's own updater (`rigol/shell/do_update.sh` runs the package's `shell/do_extract.sh` as root), so a USB
-stick installs OpenDM858 from the meter's own update path - backing up the critical partitions and the meter's
-calibration to the stick first. The whole story, including the boot chain and what to verify on a new unit, is
+stick (`OpenDM858Update.GEL`) installs OpenDM858 from the meter's own update path - the recovery slot and the
+loader, with both backed up to the stick first. The whole story, including the boot chain and what to verify on a new unit, is
 in [docs/dm858-boot.md](docs/dm858-boot.md); the installer is `kernel/sunxi/emmc-install.sh`.
+
+## Getting back into OpenDM858 from the stock (adb)
+
+With *Boot Default* off the meter boots the stock firmware - OpenDM858 is still there in the recovery slot,
+one command away:
+
+```
+adb connect <the meter's ip>:55555
+adb reboot recovery
+```
+
+To make OpenDM858 the boot of every power-on: *System → Boot Default* on. That switch is complete - it also
+puts the OpenDM858 loader back into the boot area of the eMMC (the fast ~6 s boot), and switching it off hands
+that area back to the stock loader.
 
 ## Choosing what boots
 
 The stock loader reads a command in the `misc` partition (p9): `boot-recovery` sends it to the recovery slot -
-where OpenDM858 lives - anything else to the stock `boot` partition. That is the whole switch, and every way of
-flipping it writes the same thing:
+where OpenDM858 lives - anything else to the stock `boot` partition. With the OpenDM858 loader installed the
+fast falcon boot goes straight to the recovery slot and the same flag is what *Boot Default* flips. Every way
+of flipping it writes the same thing:
 
 | Goal | Do this |
 |---|---|
