@@ -19,10 +19,15 @@
 #include <fcntl.h>
 #include <linux/mmc/ioctl.h>
 #include <stdint.h>
-/* the cross libc lacks linux/mmc/mmc.h: the one constant we need */
-#ifndef MMC_RSP_R1B
-#define MMC_RSP_R1B 0x2
-#endif
+/* kernel-internal mmc command/response flag bits (include/linux/mmc/host.h); the cross libc
+ * lacks the headers and the UAPI numbers are not these */
+#define MMC_RSP_PRESENT 0x1
+#define MMC_RSP_CRC     0x4
+#define MMC_RSP_BUSY    0x8
+#define MMC_RSP_OPCODE  0x10
+#define MMC_CMD_ADTC    0x20
+#define MMC_RSP_R1      (MMC_RSP_PRESENT | MMC_RSP_CRC | MMC_RSP_OPCODE)
+#define MMC_RSP_R1B     (MMC_RSP_R1 | MMC_RSP_BUSY)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +49,7 @@ static int read_extcsd(int fd, uint8_t ext[512])
 	ic.arg = 0;
 	ic.blksz = 512;
 	ic.blocks = 1;
+	ic.flags = MMC_RSP_R1 | MMC_CMD_ADTC;
 	mmc_ioc_cmd_set_data(ic, ext);
 	if (ioctl(fd, MMC_IOC_CMD, &ic) < 0) {
 		perror("EXT_CSD read (CMD8)");
@@ -89,8 +95,10 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: mmc-bootcfg show [dev] | mmc-bootcfg boot 0|1|2 [dev]\n");
 		return 2;
 	}
-	if (argc > 2)
+	if (!strcmp(argv[1], "show") && argc > 2)
 		dev = argv[2];
+	if (!strcmp(argv[1], "boot") && argc > 3)
+		dev = argv[3];
 	fd = open(dev, O_RDWR);
 	if (fd < 0) {
 		fprintf(stderr, "mmc-bootcfg: %s: %s\n", dev, strerror(errno));
@@ -106,6 +114,9 @@ int main(int argc, char **argv)
 		printf("  BOOT_ACK      : %u\n", (cfg >> 6) & 1);
 		printf("  boot enable   : %u\n", (cfg >> 3) & 7);
 		printf("  boot access   : %u\n", cfg & 3);
+		printf("  EXT_CSD_REV   : %u  CARD_TYPE 0x%02x  SEC_COUNT %u\n",
+		       ext[192], ext[196],
+		       ext[212] | (ext[213] << 8) | (ext[214] << 16) | (ext[215] << 24));
 		return 0;
 	}
 
@@ -129,8 +140,14 @@ int main(int argc, char **argv)
 		cfg = (uint8_t)((cfg & ~(7u << 3)) | (want << 3));
 		if (write_byte(fd, EXT_CSD_PART_CFG, cfg))
 			return 1;
-		if (read_extcsd(fd, ext))
-			return 1;
+		/* a partition switch takes a moment; read back with retries */
+		for (int i = 0; i < 10; i++) {
+			usleep(50000);
+			if (read_extcsd(fd, ext))
+				return 1;
+			if (ext[EXT_CSD_PART_CFG] == cfg)
+				break;
+		}
 		if (ext[EXT_CSD_PART_CFG] != cfg) {
 			fprintf(stderr, "mmc-bootcfg: write did not stick (0x%02x != 0x%02x)\n",
 				ext[EXT_CSD_PART_CFG], cfg);

@@ -45,7 +45,7 @@ P9=${DEV}p9
 P10=${DEV}p10
 P15=${DEV}p15
 YES=""
-[ "${2:-}" = "--yes" ] || [ "${3:-}" = "--yes" ] && YES=1
+[ "${2:-}" = "--yes" ] || [ "${3:-}" = "--yes" ] || [ "${4:-}" = "--yes" ] && YES=1
 
 say() { echo "emmc-install: $*"; }
 die() { echo "emmc-install: $*" >&2; exit 1; }
