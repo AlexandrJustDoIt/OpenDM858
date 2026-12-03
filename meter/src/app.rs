@@ -350,7 +350,7 @@ impl FrontEnd for Front {
         }
     }
 
-    fn read(&mut self) -> Result<opendm858_hal::dm858::frontend::RawReading, opendm858_hal::dm858::frontend::FrontEndError> {
+    fn read(&mut self) -> Result<Option<opendm858_hal::dm858::frontend::RawReading>, opendm858_hal::dm858::frontend::FrontEndError> {
         match self {
             Front::Sim(s) => s.read(),
             #[cfg(target_os = "linux")]
@@ -657,6 +657,8 @@ impl App {
     pub fn measure(&mut self) {
         self.frames += 1;
         match self.meter.measure(&mut self.front) {
+            // a phased read has not produced a reading yet - the screen keeps the last one
+            Ok(None) => {}
             Ok(Some(r)) => {
                 let interval_ms = if self.trend_ms > 0 {
                     self.trend_ms

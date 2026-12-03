@@ -300,7 +300,10 @@ impl Meter {
         if self.hold {
             return Ok(None);
         }
-        let reading = self.measure_once(front)?;
+        let Some(reading) = self.measure_once(front)? else {
+            // a phased read (the sensor mux) is still settling: no reading this frame
+            return Ok(None);
+        };
         self.stats.add(reading.raw);
         self.last = Some(reading);
         if self.single {
@@ -324,7 +327,7 @@ impl Meter {
         Ok(out)
     }
 
-    fn measure_once(&mut self, front: &mut impl FrontEnd) -> Result<Reading, FrontEndError> {
+    fn measure_once(&mut self, front: &mut impl FrontEnd) -> Result<Option<Reading>, FrontEndError> {
         let function = self.settings.function;
         let count = range::range_count(function.wire());
         let mut index = match self.settings.range {
@@ -345,7 +348,10 @@ impl Meter {
             Range::Auto => 0,
         };
 
-        let mut raw = self.read_at(front, index)?;
+        let mut raw = match self.read_at(front, index)? {
+            Some(r) => r,
+            None => return Ok(None),
+        };
         if self.settings.range == Range::Auto && count > 1 {
             // Walk at most over every range: an overload moves one up, a readable value jumps to the smallest range
             // with 10 % headroom. The loop ends when the choice is stable, so noise cannot make it oscillate.
@@ -362,15 +368,15 @@ impl Meter {
                 );
                 index = target;
                 match self.read_at(front, index) {
-                    Ok(r) => raw = r,
-                    Err(_) => break,
+                    Ok(Some(r)) => raw = r,
+                    Ok(None) | Err(_) => break,
                 }
             }
             self.auto_index = index;
         }
 
         let (value, unit, calculation) = self.apply_calculation(raw.value);
-        Ok(Reading {
+        Ok(Some(Reading {
             raw: raw.value,
             value,
             function,
@@ -379,10 +385,10 @@ impl Meter {
             unit,
             calculation,
             timestamp_ns: raw.timestamp_ns,
-        })
+        }))
     }
 
-    fn read_at(&mut self, front: &mut impl FrontEnd, range: u8) -> Result<RawReading, FrontEndError> {
+    fn read_at(&mut self, front: &mut impl FrontEnd, range: u8) -> Result<Option<RawReading>, FrontEndError> {
         let config = Config {
             function: self.settings.function.wire(),
             range: range as i8,

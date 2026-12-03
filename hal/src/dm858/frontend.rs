@@ -166,7 +166,8 @@ pub trait FrontEnd {
     /// Applies a function/range/rate selection. Autorange is resolved inside the front end or by the engine.
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError>;
     /// Reads one sample with the current configuration.
-    fn read(&mut self) -> Result<RawReading, FrontEndError>;
+    /// A reading, or None when a phased read has not produced one yet (the UI keeps the last).
+    fn read(&mut self) -> Result<Option<RawReading>, FrontEndError>;
     /// Last configuration the front end accepted.
     fn config(&self) -> Config;
 
@@ -222,7 +223,7 @@ impl<B: Bus> FrontEnd for Hy3131<B> {
         Err(FrontEndError::NotImplemented)
     }
 
-    fn read(&mut self) -> Result<RawReading, FrontEndError> {
+    fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
         Err(FrontEndError::NotImplemented)
     }
 
@@ -434,7 +435,7 @@ impl FrontEnd for Sim {
         Ok(())
     }
 
-    fn read(&mut self) -> Result<RawReading, FrontEndError> {
+    fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
         self.n += 1;
         let fs = self.full_scale();
         let noise = self.noise * fs * self.jitter();
@@ -442,13 +443,13 @@ impl FrontEnd for Sim {
         // Data Sheet: 20% over range except the top ranges (range::overrange).
         let overload = fs > 0.0
             && value.abs() > fs * super::range::overrange(self.config.function, self.config.range);
-        Ok(RawReading {
+        Ok(Some(RawReading {
             function: self.config.function,
             range: self.config.range,
             value,
             overload,
             timestamp_ns: self.n * 1_000_000,
-        })
+        }))
     }
 
     fn config(&self) -> Config {
@@ -476,13 +477,13 @@ mod tests {
         s.set_input(2.0);
         s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast, sensor: crate::dm858::sensor::SensorType::TcK }).unwrap();
         assert_eq!(s.full_scale(), 1.0);
-        let r = s.read().unwrap();
+        let r = s.read().unwrap().unwrap();
         assert!(r.overload);
         assert_eq!(r.function, WireFunction::Dcv);
         assert_eq!(r.range, 1);
 
         s.set_input(0.5);
-        assert!(!s.read().unwrap().overload);
+        assert!(!s.read().unwrap().unwrap().overload);
     }
 
     #[test]
@@ -492,7 +493,7 @@ mod tests {
         let mut b = Sim::new();
         b.noise = 0.01;
         for _ in 0..10 {
-            assert_eq!(a.read().unwrap().value, b.read().unwrap().value);
+            assert_eq!(a.read().unwrap().unwrap().value, b.read().unwrap().unwrap().value);
         }
     }
 
@@ -510,7 +511,7 @@ mod tests {
         let mut h = Hy3131::new(NullBus);
         let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK };
         assert_eq!(h.configure(cfg), Err(FrontEndError::NotImplemented));
-        assert_eq!(h.read(), Err(FrontEndError::NotImplemented));
+        assert!(matches!(h.read(), Err(FrontEndError::NotImplemented)));
     }
 
     #[cfg(target_os = "linux")]

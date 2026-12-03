@@ -518,6 +518,16 @@ impl ActuationPolicy {
 /// On `configure`, computes the stock config for the requested (function, concrete range, rate)
 /// and applies it in stock order: HY3131 `ADCInitial` (26 pairs) then 595 byte when `m_595Mode`
 /// changes. Every range of the DM858 is selectable.
+/// The in-flight sensor mux sequence: R33 0xAE / 0xAC / 0xAF over 700/800 ms phases. The
+/// phases run across reads instead of sleeping, so the UI keeps drawing while it settles.
+#[derive(Clone, Copy)]
+struct SensorSeq {
+    phase: u8,
+    deadline: std::time::Instant,
+    a: i32,
+    cj: f32,
+}
+
 pub struct StockFrontEnd<R: Shift595 = Noop595> {
     spi: spidev::SpiDev,
     shift: R,
@@ -571,6 +581,8 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// has finished and several windows accumulate before a publication (one window at 1 kHz
     /// holds 53 periods, i.e. ±2% of one count of noise).
     freq_restart_at: Option<std::time::Instant>,
+    sensor_seq: Option<SensorSeq>,
+    settle_until: Option<std::time::Instant>,
     freq_sum_ctb: u64,
     freq_sum_n: u64,
     freq_sum_start: Option<std::time::Instant>,
@@ -629,6 +641,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_last_cta: 0,
             cap_last_tick: None,
             freq_restart_at: None,
+            sensor_seq: None,
+            settle_until: None,
             freq_sum_ctb: 0,
             freq_sum_n: 0,
             freq_sum_start: None,
@@ -1086,34 +1100,56 @@ impl<R: Shift595> StockFrontEnd<R> {
     /// cold-junction sensor, its second (the CJ from their difference), then the thermocouple EMF.
     /// The circuit constants (the CJ transfer, the mV scale, the -26 offset) are the DM40's and
     /// stand provisionally until the DM858's own are measured (docs/dm858-hy3131.md, the queue).
-    fn read_sensor(&mut self) -> Result<RawReading, FrontEndError> {
-        let a = self.ad1_count()?;
-        self.spi.write(&[0x33 << 1, 0xae])?;
-        thread::sleep(Duration::from_millis(700));
-        let b = self.ad1_count()?;
-        let cj = (a - b) as f32 / 640_000.0 * 314.15 - 289.15;
-        self.spi.write(&[0x33 << 1, 0xac])?;
-        thread::sleep(Duration::from_millis(800));
+    fn read_sensor(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        let now = std::time::Instant::now();
+        let seq = match self.sensor_seq {
+            None => {
+                // phase 1: first cold-junction code, then mux 0xAE and wait out its settling
+                let a = self.ad1_count()?;
+                self.spi.write(&[0x33 << 1, 0xae])?;
+                self.sensor_seq = Some(SensorSeq {
+                    phase: 1,
+                    deadline: now + Duration::from_millis(700),
+                    a,
+                    cj: 0.0,
+                });
+                return Ok(None);
+            }
+            Some(seq) => seq,
+        };
+        if now < seq.deadline {
+            return Ok(None); // the mux is still settling; the UI keeps the last reading
+        }
+        if seq.phase == 1 {
+            // phase 2: second CJ code (their difference is the cold junction), mux 0xAC
+            let b = self.ad1_count()?;
+            let cj = (seq.a - b) as f32 / 640_000.0 * 314.15 - 289.15;
+            self.spi.write(&[0x33 << 1, 0xac])?;
+            self.sensor_seq = Some(SensorSeq { phase: 2, deadline: now + Duration::from_millis(800), a: seq.a, cj });
+            return Ok(None);
+        }
+        // phase 3: the thermocouple EMF, mux 0xAF back to the TC input
         let c = self.ad1_count()?;
         self.spi.write(&[0x33 << 1, 0xaf])?;
+        self.sensor_seq = None;
         let vtc_mv = c as f64 * 1.25 / 0.9 * 100.0 / 8_388_606.0;
         let ty = self.config.sensor;
         let t = match super::sensor::tc_temp(ty, vtc_mv) {
-            Some(t) => cj as f64 - 26.0 + t,
+            Some(t) => seq.cj as f64 - 26.0 + t,
             None => f64::NAN,
         };
         let ol = !t.is_finite() || !(-40.0..=1000.0).contains(&t);
         self.last_error = None;
         self.last_debug = Some(format!(
-            "sensor {ty:?} cj_raw=({a},{b}) cj={cj:.2} vtc={vtc_mv:.4}mV t={t:.2} ol={ol}"
+            "sensor {ty:?} cj_raw=({},{}) cj={:.2} vtc={:.4}mV t={:.2} ol={ol}", seq.a, 0, seq.cj, vtc_mv, t
         ));
-        Ok(RawReading {
+        Ok(Some(RawReading {
             function: self.config.function,
             range: self.config.range,
             value: t as f64,
             overload: ol,
             timestamp_ns: 0,
-        })
+        }))
     }
 
     /// ACV/ACI over the HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
@@ -1184,13 +1220,14 @@ impl<R: Shift595> StockFrontEnd<R> {
 /// previous configuration's value, which made autorange walk back down and chatter the relays
 /// (observed in DCI above 1.2 A: a relay click per range and no settle on the 3A range). Wait
 /// the rate's conversion period (the FR-05 timings: ~400/200/100 ms for S/M/F).
-fn settle_after_config(rate: WireRate) {
-    let ms = match rate {
+/// The settle time a configure needs. It is kept as a deadline, not a sleep: reads return
+/// "not ready" until it passes, so the UI thread is never blocked by an input change.
+fn settle_ms(rate: WireRate) -> u64 {
+    match rate {
         WireRate::Slow => 450,
         WireRate::Medium => 250,
         WireRate::Fast => 150,
-    };
-    std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
 }
 
 impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
@@ -1217,7 +1254,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 self.cap_ctr_restart();
                 self.cap_last_tick = Some(std::time::Instant::now());
                 println!("opendm858: configure range={} rate={}", config.range, config.rate as u8);
-                settle_after_config(self.config.rate);
+                self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
                 Ok(())
             }
             Err(stock_config::StockError::AutoRangeUnresolved) => {
@@ -1234,19 +1271,26 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     }
 
 
-    fn read(&mut self) -> Result<RawReading, FrontEndError> {
+    fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        // the input is still settling after a configure: no reading yet, try again next frame
+        if let Some(t) = self.settle_until {
+            if std::time::Instant::now() < t {
+                return Ok(None);
+            }
+            self.settle_until = None;
+        }
         // HY3131 acquisition decode is preliminary (format/calibration still being validated).
         if !self.policy.hy3131 {
             return Err(FrontEndError::NotImplemented);
         }
         if matches!(self.config.function, WireFunction::Acv | WireFunction::Aci) {
-            return self.read_acv_rms();
+            return self.read_acv_rms().map(Some);
         }
         if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
-            return self.read_counter(self.config.function == WireFunction::Period);
+            return self.read_counter(self.config.function == WireFunction::Period).map(Some);
         }
         if self.config.function == WireFunction::Cap {
-            return self.read_cap();
+            return self.read_cap().map(Some);
         }
         if self.config.function == WireFunction::Sensor {
             return self.read_sensor();
@@ -1260,13 +1304,13 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             Some((value, overload)) => {
                 self.last_error = None;
                 self.last_debug = Some(dbg);
-                Ok(RawReading {
+                Ok(Some(RawReading {
                     function: self.config.function,
                     range: self.config.range,
                     value,
                     overload,
                     timestamp_ns: 0,
-                })
+                }))
             }
             None => {
                 self.last_error = Some(format!("HY3131 decode not implemented: {dbg}"));
@@ -1286,7 +1330,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         let stock = stock_config::StockConfig { hy3131: row, m595: byte };
         self.last_stock = Some(stock.clone());
         self.apply(&stock)?;
-        settle_after_config(self.config.rate);
+        self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
         Ok(())
     }
 
