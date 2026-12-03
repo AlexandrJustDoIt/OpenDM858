@@ -57,6 +57,11 @@ def main() -> None:
             i = tarfile.TarInfo("tools/opendm858-boot.img")
             i.size, i.mode, i.mtime = len(data), 0o644, int(os.path.getmtime(img))
             t.addfile(i, io.BytesIO(data))
+            # the falcon loader: do_extract.sh puts it at user-area sector 16 (the stock
+            # loader's place) after backing the stock one up to the stick
+            uboot = os.path.join(HERE, "uboot", "out", "u-boot-sunxi-with-spl.bin")
+            if os.path.exists(uboot):
+                add(t, "tools/u-boot-sunxi-with-spl.bin", uboot, 0o644)
     open(OUT, "wb").write(buf.getvalue())
     print(f"{OUT}: {os.path.getsize(OUT)} bytes (boot image {len(data)} bytes inside)")
 

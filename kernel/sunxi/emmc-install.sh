@@ -185,10 +185,15 @@ cmd_default() {
 		dd if=/dev/zero of=$P9 bs=512 seek=0 count=1 conv=notrunc 2>/dev/null
 		dd if=/dev/zero of=$P9 bs=512 seek=32 count=1 conv=notrunc 2>/dev/null
 		sync
-		# with our U-Boot in boot0: hand the boot back to the stock loader in the user area
-		if [ -x /sbin/mmc-bootcfg ]; then
-			/sbin/mmc-bootcfg boot 0 $DEV >/dev/null
-			say "loader: user area (stock loader)"
+		# our falcon loader boots the recovery slot unconditionally - `default stock` must
+		# hand sector 16 back to the stock loader or the stock never boots
+		bak=$(udisk)/dm858-stock-loader-latest.img
+		if [ -f "$bak" ]; then
+			dd if="$bak" of=$DEV bs=1048576 count=4 conv=notrunc 2>/dev/null
+			sync
+			say "loader: stock loader restored (sector 16)"
+		else
+			say "warn: no $bak - run 'loader restore' with the stock loader backup"
 		fi
 		say "default boot: stock (p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null), misc cleared)"
 		;;
@@ -254,7 +259,9 @@ cmd_loader() {
 		say "our U-Boot is at user area sector 16 (the R40 BROM boots it from there)"
 		;;
 	restore)
-		bak="${2:-$(udisk)/dm858-stock-loader-latest.img}"
+		bak="${2:-}"
+		[ "$bak" = "--yes" ] && bak=""
+		bak="${bak:-$(udisk)/dm858-stock-loader-latest.img}"
 		[ -f "$bak" ] || die "no loader backup at $bak"
 		if [ -z "$YES" ]; then
 			say "DRY RUN: would restore the stock loader from $bak; --yes"

@@ -72,6 +72,23 @@ say "40 writing OpenDM858 to the recovery slot"
 dd if="$IMG" of=$P10 bs=1m 2>/dev/null || { say "err: write failed"; exit 3; }
 sync
 
+# our falcon U-Boot into the boot area of the user partition (sector 16, 8 KiB - where the
+# stock boot0 lives; the R40 BROM ignores eMMC boot partitions). The stock loader is backed up
+# to the stick first and comes back with `emmc-install.sh loader restore` or this package's
+# stock loader file; opendm858-no-loader.txt keeps the stock loader entirely.
+UBOOT=$SRC/tools/u-boot-sunxi-with-spl.bin
+if [ ! -f "$STICK/opendm858-no-loader.txt" ] && [ -f "$UBOOT" ]; then
+	[ "$(dd if="$UBOOT" bs=1 skip=4 count=8 2>/dev/null)" = "eGON.BT0" ] || { say "err: not a sunxi loader"; exit 2; }
+	say "55 installing the OpenDM858 loader"
+	if [ -n "$STICK" ] && [ ! -f "$STICK/opendm858-stock-loader.img" ]; then
+		dd if=/dev/block/mmcblk0 of="$STICK/opendm858-stock-loader.img" bs=1m count=4 2>/dev/null
+		say "57 stock loader backed up to the stick"
+	fi
+	dd if="$UBOOT" of=/dev/block/mmcblk0 bs=1k seek=8 conv=notrunc 2>/dev/null \
+		|| { say "err: loader write failed"; exit 3; }
+	sync
+fi
+
 if [ ! -f "$STICK/opendm858-no-flag.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
 	say "70 default boot: OpenDM858"
 	printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 conv=notrunc 2>/dev/null
