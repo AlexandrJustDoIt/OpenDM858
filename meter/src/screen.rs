@@ -213,15 +213,22 @@ pub fn rate_dropdown_items(app: &App) -> Vec<Button> {
 }
 
 /// The sensor-type dropdown of the AUTO button in the Sensor function: TC B..T, RTD, thermistor,
-/// user (the manual's type list; public for the tests, like `body`).
+/// user (the manual's type list; public for the tests, like `body`). Eleven types go two columns
+/// by six rows so the list stays well inside the 600 px screen.
 pub fn sensor_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().sensor_type;
     let ar = auto_btn_rect(app, &opendm858_render::Fonts::global().mb);
+    let col_w = 200;
     SensorType::ALL
         .iter()
         .enumerate()
         .map(|(i, &ty)| Button {
-            rect: Rect::new(ar.x, TOP.h + 2 + i as i32 * 56, ar.w, 54),
+            rect: Rect::new(
+                ar.x + (i % 2) as i32 * (col_w + 8),
+                TOP.h + 2 + (i / 2) as i32 * 48,
+                col_w,
+                46,
+            ),
             label: ty.name().into(),
             value: String::new(),
             action: Action::SensorTypeSet(ty),
@@ -1494,9 +1501,17 @@ fn draw_dropdown_panel(items: &[Button], cv: &mut Canvas, f: &Fonts, t: &Theme) 
     if items.is_empty() {
         return;
     }
-    let r0 = items[0].rect;
-    let last = items.last().unwrap().rect;
-    let bg = Rect::new(r0.x - 4, r0.y - 4, r0.w + 8, (last.y + last.h) - r0.y + 8);
+    let mut x0 = items[0].rect.x;
+    let mut x1 = items[0].rect.x + items[0].rect.w;
+    let mut y0 = items[0].rect.y;
+    let mut y1 = items[0].rect.y + items[0].rect.h;
+    for b in items {
+        x0 = x0.min(b.rect.x);
+        x1 = x1.max(b.rect.x + b.rect.w);
+        y0 = y0.min(b.rect.y);
+        y1 = y1.max(b.rect.y + b.rect.h);
+    }
+    let bg = Rect::new(x0 - 4, y0 - 4, (x1 - x0) + 8, (y1 - y0) + 8);
     cv.round(bg, 8, t.panel, 255);
     cv.round_outline(bg, 8, t.accent);
     for b in items {

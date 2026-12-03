@@ -915,6 +915,9 @@ impl App {
                 self.meter.set_function(f);
                 self.screen = Screen::Main;
                 self.trend.clear();
+                // a reading carries the unit of the function it was taken in: drop it, or the
+                // new function shows the old value with the old unit (ohms on the Sensor screen)
+                self.last = None;
                 self.save_state();
             }
             Action::Auto => {

@@ -631,3 +631,14 @@ mod tests {
         assert_eq!(m595(10, 1), 0x04); // Freq 1 V
     }
 }
+
+#[cfg(test)]
+mod sensor_cfg_tests {
+    #[test]
+    fn sensor_function_computes_a_stock_config() {
+        let ui = super::UiConfig { func: 11, range: 0, rate: 1, autorange: false, bmaincfg: true };
+        let input = super::ui_to_stock(&ui).expect("ui_to_stock for Sensor");
+        let stock = super::compute(&input).expect("compute for Sensor");
+        assert!(!stock.hy3131.is_empty());
+    }
+}
