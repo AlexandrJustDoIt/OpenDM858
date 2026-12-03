@@ -7,7 +7,8 @@
 # The stock flow (rigol/shell/do_update.sh): the update file <MODEL>Update.GEL is a gzip tar,
 # unpacked to /mnt/tmp, and this script is run from there as root with the updater's second
 # argument (1 = the user allowed replacing the current version). The updater checks
-# `product_name` below against DM2058 before running us and shows `sys.rigol.upstate` on its
+# the model line below against DM2058 before running us (its grep matches every line with
+# that word, so the word must appear in this file exactly once) and shows `sys.rigol.upstate` on its
 # screen, so we keep both contracts.
 #
 # What this install does: puts the OpenDM858 boot image into the recovery slot (p10) of the
@@ -41,7 +42,7 @@ P10=/dev/block/mmcblk0p10
 IMG=$SRC/tools/opendm858-boot.img
 
 [ -f "$IMG" ] || { say "err: no image"; exit 2; }
-head -c 8 "$IMG" | grep -q ANDROID! || { say "err: not a boot image"; exit 2; }
+dd if="$IMG" bs=1 count=8 2>/dev/null | grep -q ANDROID! || { say "err: not a boot image"; exit 2; }
 isz=$(wc -c < "$IMG")
 psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
 [ "$isz" -le "$psz" ] || { say "err: image too big"; exit 2; }

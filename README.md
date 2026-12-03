@@ -140,7 +140,7 @@ installs the way OOS does on the DHO scopes: into the recovery slot, with the st
 boot gives the stock meter, the recovery slot gives OpenDM858, and the *Boot Default* entry of the System menu
 (or `emmc-install.sh default us`) makes OpenDM858 the power-on default - one press back restores the stock.
 
-From the stock system, without a PC: `kernel/sunxi/build-gel.py` packs `DM858Update.GEL` in the format of the
+From the stock system, without a PC: `kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` in the format of the
 stock's own updater (`rigol/shell/do_update.sh` runs the package's `shell/do_extract.sh` as root), so a USB
 stick installs OpenDM858 from the meter's own update path - backing up the critical partitions and the meter's
 calibration to the stick first. The whole story, including the boot chain and what to verify on a new unit, is

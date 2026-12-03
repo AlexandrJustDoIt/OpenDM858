@@ -139,7 +139,7 @@ mounts). The app checks the `ANDROID!` magic and the slot size, backs the curren
 so rewriting the slot underneath it is safe. *Reboot* in the same menu starts the new version. Versions of the
 app itself are in About.
 
-**From the stock system** - the stock Rigol updater: `kernel/sunxi/build-gel.py` packs `DM858Update.GEL` -
+**From the stock system** - the stock Rigol updater: `kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` -
 a gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks
 it to `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our
 `do_extract.sh` first copies everything critical to the stick: the recovery slot (p10), the small raw
@@ -186,7 +186,7 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
    of p6 (`emmc-install.sh default us`), power-cycle, and see whether the loader falls through to recovery.
    If it hangs instead, the flag must rely on `misc` alone or on the key - FEL brings the meter back in any
    case (`reboot-efex` or `fel-boot.sh`).
-7. **The stock updater and the GEL**: find the stock UI entry that installs `DM858Update.GEL` from a USB
+7. **The stock updater and the GEL**: find the stock UI entry that installs `OpenDM858Update.GEL` from a USB
    stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
    so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
    `sys.rigol.upstate` progress on screen. Then System → Install Update in our app with `opendm858-update.img`.

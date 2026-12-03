@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """build-gel.py: the update file that installs OpenDM858 from the running stock system.
 
-    kernel/sunxi/build-gel.py   ->  kernel/sunxi/out/DM858Update.GEL
+    kernel/sunxi/build-gel.py   ->  kernel/sunxi/out/OpenDM858Update.GEL
 
 The stock Rigol updater takes any gzip tar named *.GEL, unpacks it to /mnt/tmp and runs
 shell/do_extract.sh from it as root - the format of the stock's own rigol/build_gel.sh
-("tar -czvf temp.gel app shell tools" -> DM2058EUpdate.GEL there; ours is DM858Update.GEL, the
+("tar -czvf temp.gel app shell tools" -> DM2058EUpdate.GEL there; ours is OpenDM858Update.GEL, the
 updater does not care about the stem) and of rigol/shell/do_update.sh, which also checks the
 script's `product_name=DM2058` line. Our do_extract.sh keeps that contract and installs the
 OpenDM858 boot image into the recovery slot (p10), see docs/dm858-boot.md.
@@ -24,7 +24,7 @@ import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTDIR = os.path.join(HERE, "out")
-OUT = os.path.join(OUTDIR, "DM858Update.GEL")
+OUT = os.path.join(OUTDIR, "OpenDM858Update.GEL")
 
 
 def main() -> None:
