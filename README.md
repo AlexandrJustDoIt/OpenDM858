@@ -95,6 +95,10 @@ Verified on the unit against a calibrated Fluke (details and the numbers: the
   circuit of the meter wanders, and the 92.5 µF point on the ~100 µF range; readings hold between updates and
   the ranges move in about a second.
 - **Frequency and period** - a generator at 1 kHz and 10 kHz reads within one count of the measurement window.
+- **Boot** - power switch to the working UI in about **6 seconds** (measured): a falcon-mode mainline U-Boot
+  replaces the stock loader and jumps to Linux straight from SPL - no boot logo, no key windows. The stock
+  loader is backed up and one command away (`emmc-install.sh loader restore`); details in
+  [the boot notes](docs/dm858-boot.md).
 
 Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference, and the SCPI daemon. The
 checklist lives in the [reference measurements](docs/dm858-reference-measurements.md).

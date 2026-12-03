@@ -197,18 +197,27 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
 - The FEL boot this replaces for daily use: `kernel/sunxi/fel-boot.sh`, [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
 - The kernel and the initramfs: [dm858-kernel.md](dm858-kernel.md).
 
-## Next: our own U-Boot (planned)
+## Our own U-Boot: done - falcon boot from sector 16
 
-The stock loader costs ~4-5 s of the boot: the boot logo (1.8 MB read + display init), the
-two "Hit any key" windows (2 s efex + bootdelay) and its own init. Replacing it with the
-mainline U-Boot already in `kernel/sunxi/uboot` (u-boot-sunxi-with-spl.bin, built and used
-by the FEL path) removes all of it. The logo is not wanted at all, so nothing needs porting.
+The stock loader (BOOT0 + U-Boot 2014.07 + the boot logo + two "Hit any key" windows) cost
+~4.5 s of every boot. It is replaced by mainline U-Boot 2026.10 (`kernel/sunxi/uboot`) with
+a falcon-mode SPL patch: the SPL reads the p10 recovery image itself and jumps straight to
+Linux - U-Boot proper never runs. Full U-Boot stays reachable with `c` at the SPL prompt
+(BCB, bootcmd, efex, mmc).
 
-Plan:
-- boot both paths from the eMMC: the recovery slot (p10, our Android-format boot.img) and
-  the stock boot partition (p6, same format) - `abootimg`/`bootz` with `part` offsets;
-- bootdelay 0 and no key windows; FEL stays as the rescue (the BROM always answers, so a
-  bad flash is recoverable: `uart-react` + `efex` + `fel-boot.sh`);
-- test everything by running the new U-Boot from RAM via FEL before writing it to the eMMC
-  loader area (the raw region the BROM's boot0 comes from on this unit - mmcblk0boot0/1 are
-  empty, so verify the exact offset before flashing).
+Where it lives: the R40 BROM **ignores eMMC boot partitions** (that trick is H3+), it loads
+the boot image from **user-area sector 16 (8 KiB)** - exactly where the stock boot0 sat
+(`eGON.BT0` verified). `emmc-install.sh loader install IMG` writes our
+`u-boot-sunxi-with-spl.bin` there (`dd bs=1k seek=8`); `loader backup` / `loader restore`
+keep the stock loader safe (4 MiB of the user area, UDISK + /data/opendm858).
+
+Bootchain now: BROM -> our SPL (DRAM init) -> falcon reads the Android-v0 image header from
+p10 (kernel_size/ramdisk_size from the header) -> kernel 0x42000000, ramdisk 0x41000000 (the
+DTB /chosen initrd window is static), dtb 0x43000000 in r2 -> Linux. Measured on the unit
+(UART timestamps): reset -> SPL 0.6 s, SPL -> "Starting kernel" 0.9 s, kernel+initramfs+app
+2.3 s, **UI in ~3.9 s** (was ~10 s with the stock loader).
+
+Notes: the falcon path only runs when SPL is the BROM payload (a FEL boot always runs full
+U-Boot - that is the rescue path, `fel-boot.sh`); if falcon fails to parse the image it
+falls back to full U-Boot automatically. `default stock`/`default us` keep working through
+misc+p6 as before - `loader restore` returns the stock loader for a stock boot.
