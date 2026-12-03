@@ -81,7 +81,7 @@ dtb 0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
 +
 +	spl_image->entry_point = 0x42000000;
 +	spl_image->load_addr = 0x42000000;
-+	spl_image->arg = 0x43000000;
++	spl_image->arg = (void *)0x43000000;
 +	spl_image->os = IH_OS_LINUX;
  
  	return 0;
