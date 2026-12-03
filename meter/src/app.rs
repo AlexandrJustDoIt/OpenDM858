@@ -463,7 +463,7 @@ impl App {
             last: None,
             second: None,
             beeper: false,
-            boot_default: false,
+            boot_default: boot_default_from_hardware(),
             toast: String::new(),
             ad: None,
             frames: 0,
@@ -496,6 +496,8 @@ impl App {
         };
         if !cfg!(test) {
             app.restore_saved_state();
+            // the boot choice reflects the flag on the device, not what was saved last time
+            app.boot_default = boot_default_from_hardware();
             app.apply_brightness();
             app.refresh_net_status();
         } else {
@@ -1568,6 +1570,14 @@ fn blkdev(part: &str) -> String {
     } else {
         format!("/dev/block/mmcblk0{part}")
     }
+}
+
+/// What the flag in misc says right now: the GEL install and `default us` set it, so on the
+/// first boot after an install the menu must show OpenDM858, not the saved default of Stock.
+fn boot_default_from_hardware() -> bool {
+    std::fs::read(blkdev("p9"))
+        .map(|b| b.len() >= 14 && &b[..14] == b"boot-recovery")
+        .unwrap_or(false)
 }
 
 fn set_boot_default(on: bool) -> Result<(), String> {

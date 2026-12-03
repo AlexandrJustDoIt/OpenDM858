@@ -137,14 +137,73 @@ The display shows the meter screen; `ssh -p ... root@192.168.50.147` (or the ser
 
 The stock loader knows two boot paths - the stock `boot` partition and its `recovery` slot - so OpenDM858
 installs the way OOS does on the DHO scopes: into the recovery slot, with the stock system untouched. Normal
-boot gives the stock meter, the recovery slot gives OpenDM858, and the *Boot Default* entry of the System menu
-(or `emmc-install.sh default us`) makes OpenDM858 the power-on default - one press back restores the stock.
+boot gives the stock meter, the recovery slot gives OpenDM858. The install also puts the OpenDM858 loader
+(the fast boot) into the boot area of the eMMC - that part is one press back (`Boot Default` off) from the
+stock loader again. Every method below ends with the same on-device state.
 
-From the stock system, without a PC: `kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` in the format of the
-stock's own updater (`rigol/shell/do_update.sh` runs the package's `shell/do_extract.sh` as root), so a USB
-stick (`OpenDM858Update.GEL`) installs OpenDM858 from the meter's own update path - the recovery slot and the
-loader, with both backed up to the stick first. The whole story, including the boot chain and what to verify on a new unit, is
-in [docs/dm858-boot.md](docs/dm858-boot.md); the installer is `kernel/sunxi/emmc-install.sh`.
+### 1. From the stock firmware, with a USB stick (no PC needed)
+
+The end-user way. Get `OpenDM858Update.GEL` from the release, put it in the **root of a USB stick**, plug the
+stick into the meter and run the stock updater (System/Utility → Update). The stock updater unpacks the
+GEL and runs its `shell/do_extract.sh` as root. The screen shows the progress to 100% and the meter reboots
+itself into OpenDM858.
+
+The install backs up to the stick first: `opendm858-p10-stock-recovery.img` (the stock recovery slot) and
+`opendm858-stock-loader.img` (the stock loader). Files next to the GEL change what happens:
+
+| File on the stick | Effect |
+|---|---|
+| `opendm858-stock-default.txt` | install, but keep the stock as the default boot |
+| `opendm858-no-flag.txt` | install only: leave the default-boot flag alone |
+| `opendm858-no-loader.txt` | keep the stock loader (no fast boot) |
+
+### 2. From OpenDM858 itself (System → Install Update)
+
+Put `opendm858-update.img` (or `opendm858-update.GEL`) on the UDISK volume and press *System → Install
+Update*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and *Reboot* starts the
+new version. For a full install with the loader, use method 1 or 3.
+
+### 3. From a PC over adb or ssh (`emmc-install.sh`)
+
+The installer script covers everything, run on the meter (stock: `adb push` + `adb shell`; OpenDM858: `scp` +
+`ssh`, root):
+
+```
+emmc-install.sh install opendm858-boot.img --yes    # the recovery slot (backs the old one up first)
+emmc-install.sh loader install u-boot-sunxi-with-spl.bin --yes   # the fast loader at sector 16
+emmc-install.sh default us --yes                    # OpenDM858 on every power-on (flag + loader)
+emmc-install.sh default stock --yes                 # the stock on every power-on (restores both)
+emmc-install.sh loader restore --yes                # the stock loader back, nothing else touched
+emmc-install.sh show                                # what is installed right now
+```
+
+Everything is a dry run until `--yes`. Release assets: `opendm858-boot.img`, `u-boot-sunxi-with-spl.bin`,
+`emmc-install.sh`.
+
+### 4. Without installing: boot over USB (FEL/RAM)
+
+For trying things out - nothing is written to the eMMC and a power cycle returns everything:
+
+```
+adb reboot efex                       # or /sbin/reboot-efex, or `efex` in the U-Boot shell
+kernel/sunxi/fel-boot.sh              # SPL + kernel + initramfs straight into RAM
+```
+
+The `u-boot-sunxi-with-spl.bin` from the release boots the same way (`sunxi-fel uboot ...`); pressing `c` at
+the SPL prompt gives a full U-Boot shell (env, `efex`, mmc).
+
+### Starting OpenDM858 after it is installed
+
+| Situation | Do this |
+|---|---|
+| right after the GEL install | nothing - the meter reboots into OpenDM858 itself |
+| the meter boots the stock | `adb connect <ip>:55555` then `adb reboot recovery` |
+| OpenDM858 on every power-on | *System → Boot Default* on - it also puts the fast loader back |
+| the stock on every power-on | *Boot Default* off - the stock loader comes back from its backup |
+| recovery key at power-on | hold the recovery key while powering on (the stock loader's own path) |
+
+The whole story, including the boot chain and what to verify on a new unit, is in
+[docs/dm858-boot.md](docs/dm858-boot.md).
 
 ## Getting back into OpenDM858 from the stock (adb)
 
