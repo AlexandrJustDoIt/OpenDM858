@@ -19,7 +19,7 @@ opendm858_hash() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-12; }
 opendm858_kbuild_df=$(cat <<EOF
 FROM $OPENDM858_UBUNTU
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-      make gcc g++ bc flex bison libssl-dev libelf-dev cpio xz-utils kmod python3 file ca-certificates \\
+      make gcc g++ bc flex bison libssl-dev libelf-dev cpio xz-utils kmod python3 file ca-certificates lz4 \\
       device-tree-compiler u-boot-tools patch curl \\
       gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \\
     && rm -rf /var/lib/apt/lists/*
