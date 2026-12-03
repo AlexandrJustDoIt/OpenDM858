@@ -16,7 +16,17 @@ out=${2:-/tmp/opendm858-uart.log}
 [ -c "$dev" ] || { echo "$dev: not a character device" >&2; exit 1; }
 stty -F "$dev" ${UART_BAUD:-115200} raw -echo -echoe -echok -crtscts
 echo "capturing $dev for ${secs}s -> $out" >&2
-if ! timeout "$secs" cat "$dev" > "$out"; then
+# every line gets its wall-clock time since capture start, so the boot phases can be measured
+# straight from the log (SPL/DRAM, falcon or U-Boot, Starting kernel, kernel, rcS, first frame)
+t0=$(date +%s%N)
+if ! timeout "$secs" sh -c '
+	t0="$1"; out="$2"; dev="$3"
+	while IFS= read -r line; do
+		t=$(date +%s%N)
+		d=$((t - t0))
+		printf "[%4d.%03d] %s\n" $((d / 1000000000)) $(((d / 1000000) % 1000)) "$line"
+	done < "$dev" > "$out"
+' sh "$t0" "$out" "$dev"; then
 	[ $? -eq 124 ] || exit $?
 fi
 echo "captured $(wc -c < "$out") bytes" >&2
