@@ -45,6 +45,7 @@ fi
 # the results belong to whoever runs the build (on Linux, Docker writes as root)
 docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
 	arm-linux-gnueabihf-gcc --version | head -1
+	ulimit -f 2097152
 	W=/w/work; K=$W/linux-6.12.119; O=$W/kbuild-6.12-dm858
 	rm -rf "$K" "$O" "$W/modroot"; mkdir -p "$K" "$O"
 	tar -xJf /k/src/linux-6.12.119.tar.xz -C "$K" --strip-components=1
@@ -73,16 +74,16 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	# the fragment overrides the defconfig lines it repeats, then olddefconfig resolves the dependencies
 	cat /k/config.fragment >> "$O/.config"
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS olddefconfig
-	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules > "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules </dev/null > "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
 	# the DTB target is relative to arch/arm/boot/dts, and the ARM build keeps one Makefile per vendor directory
-	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb >> "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb </dev/null >> "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
 	# out-of-tree modules (e.g. ord_gpio_ctl)
 	if [ -d /k/modules ]; then
 		for m in /k/modules/*; do
 			[ -d "$m" ] || continue
 			name=$(basename "$m")
 			rm -rf "$W/mod-$name"; cp -r "$m" "$W/mod-$name"
-			make -C "$O" M="$W/mod-$name" ARCH=arm CROSS_COMPILE=$CROSS modules >> "$W/make.log" 2>&1 || { tail -n 40 "$W/make.log"; exit 1; }
+			make -C "$O" M="$W/mod-$name" ARCH=arm CROSS_COMPILE=$CROSS modules </dev/null >> "$W/make.log" 2>&1 || { tail -n 40 "$W/make.log"; exit 1; }
 			cp "$W/mod-$name"/*.ko "$O/" 2>/dev/null || true
 		done
 	fi

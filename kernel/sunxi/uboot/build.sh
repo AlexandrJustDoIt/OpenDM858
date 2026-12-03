@@ -37,8 +37,9 @@ docker run --rm -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -
   fi
   cp /k/rigol_dm858_defconfig configs/
   cp /k/sun8i-r40-rigol-dm858.dts arch/arm/dts/
-  make rigol_dm858_defconfig >/dev/null
-  make CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" >/tmp/mk.log 2>&1 || { tail -30 /tmp/mk.log; exit 1; }
+  ulimit -f 2097152
+  make rigol_dm858_defconfig >/dev/null </dev/null
+  make CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" </dev/null >/tmp/mk.log 2>&1 || { tail -30 /tmp/mk.log; exit 1; }
   cp u-boot-sunxi-with-spl.bin u-boot.bin /out/
 '
 ls -l "$out/u-boot-sunxi-with-spl.bin" "$out/u-boot.bin"
