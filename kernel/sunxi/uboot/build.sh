@@ -26,6 +26,14 @@ out="$here/out"
 image=$(opendm858_uboot_image) || exit 1
 mkdir -p "$out"
 docker run --rm -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -euc '
+  stamp=$(cat /k/patches/*.patch 2>/dev/null | sha256sum | cut -c1-12)
+  if [ "$(cat .opendm858-patches 2>/dev/null)" != "$stamp" ]; then
+    for p in /k/patches/*.patch; do
+      [ -e "$p" ] || continue
+      patch -p1 < "$p" || exit 1
+    done
+    echo "$stamp" > .opendm858-patches
+  fi
   cp /k/rigol_dm858_defconfig configs/
   cp /k/sun8i-r40-rigol-dm858.dts arch/arm/dts/
   make rigol_dm858_defconfig >/dev/null

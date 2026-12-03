@@ -31,3 +31,10 @@ CONFIG_CMD_ABOOTIMG=y
 CONFIG_CMD_MMC=y
 CONFIG_CMD_BCB=y
 CONFIG_BOOTDELAY=0
+# Falcon boot (SK-A40i forum, same R40): SPL reads the p10 recovery image itself and jumps
+# to Linux (kernel 0x42000000, ramdisk 0x41000000, dtb 0x43000000 in r2), skipping U-Boot
+# proper; patches/0001-falcon-spl-dm858.patch. 'c' at the SPL prompt still gives full U-Boot.
+# The kernel sector is the first kernel block of p10 (p10 start 36970496 + header 4 blocks).
+CONFIG_SPL_OS_BOOT=y
+CONFIG_SPL_FALCON_BOOT_MMCSD=y
+CONFIG_SYS_MMCSD_RAW_MODE_KERNEL_SECTOR=36970500

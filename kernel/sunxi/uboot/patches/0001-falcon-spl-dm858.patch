@@ -1,0 +1,103 @@
+From: OpenDM858
+Subject: spl: falcon boot of our Android-v0 recovery image on the DM858
+
+SPL reads the p10 recovery image header itself and jumps straight to Linux:
+kernel 0x42000000, ramdisk 0x41000000 (the DTB /chosen initrd window is static),
+dtb 0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
+
+--- a/common/spl/spl_mmc.c
++++ b/common/spl/spl_mmc.c
+@@ -15,6 +15,7 @@
+ #include <mmc.h>
+ #include <image.h>
+ #include <imx_container.h>
++#include <serial.h>
+ 
+ static ulong h_spl_load_read(struct spl_load_info *load, ulong off,
+ 			     ulong size, void *buf)
+@@ -146,30 +147,51 @@
+ 				 struct spl_boot_device *bootdev,
+ 				 struct mmc *mmc)
+ {
+-	int ret;
+-
+-	ret = mmc_load_image_raw_sector(spl_image, bootdev, mmc,
+-		CONFIG_SYS_MMCSD_RAW_MODE_KERNEL_SECTOR);
+-	if (ret)
+-		return ret;
++	/* FALCON-DM858: the recovery slot holds our Android-v0 boot image (page 2048):
++	 * header, kernel, ramdisk, dtb. Read the header block first and load each segment
++	 * to the fixed addresses the kernel DTB expects: kernel 0x42000000, ramdisk
++	 * 0x41000000 (/chosen linux,initrd-start/end is static), dtb 0x43000000 handed to
++	 * the kernel in r2 like bootz. The kernel sector points at the first kernel block;
++	 * the header is the 4 blocks before it (page 2048). */
++	struct blk_desc *bd = mmc_get_blk_desc(mmc);
++	unsigned char hdr[512];
++	u32 kernel_size, ramdisk_size, dtb_size, page;
++	unsigned long ksec = CONFIG_SYS_MMCSD_RAW_MODE_KERNEL_SECTOR - 4;
++	unsigned long kblk, rblk, dblk, kcnt, rcnt, dcnt;
+ 
+-	if (spl_image->os != IH_OS_LINUX && spl_image->os != IH_OS_TEE) {
+-		puts("Expected image is not found. Trying to start U-Boot\n");
++	if (blk_dread(bd, ksec, 1, hdr) != 1) {
++		puts("falcon: header read error\n");
++		return -EIO;
++	}
++	if (memcmp(hdr, "ANDROID!", 8)) {
++		puts("falcon: no Android boot image at the recovery slot\n");
+ 		return -ENOENT;
+ 	}
++	memcpy(&kernel_size, hdr + 8, 4);
++	memcpy(&ramdisk_size, hdr + 16, 4);
++	memcpy(&dtb_size, hdr + 24, 4);
++	memcpy(&page, hdr + 36, 4);
++	if (!page)
++		page = 2048;
++
++	kcnt = ALIGN(kernel_size, page) >> 9;
++	rcnt = ALIGN(ramdisk_size, page) >> 9;
++	dcnt = ALIGN(dtb_size, page) >> 9;
++	kblk = ksec + (page >> 9);
++	rblk = kblk + kcnt;
++	dblk = rblk + rcnt;
+ 
+-#if defined(CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTOR)
+-	unsigned long count;
+-
+-	count = blk_dread(mmc_get_blk_desc(mmc),
+-		CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTOR,
+-		CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTORS,
+-		(void *)CONFIG_SPL_PAYLOAD_ARGS_ADDR);
+-	if (count != CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTORS) {
+-		puts("mmc_load_image_raw_os: mmc block read error\n");
++	if (blk_dread(bd, kblk, kcnt, (void *)0x42000000) != kcnt)
+ 		return -EIO;
+-	}
+-#endif	/* CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTOR */
++	if (blk_dread(bd, rblk, rcnt, (void *)0x41000000) != rcnt)
++		return -EIO;
++	if (blk_dread(bd, dblk, dcnt, (void *)0x43000000) != dcnt)
++		return -EIO;
++
++	spl_image->entry_point = 0x42000000;
++	spl_image->load_addr = 0x42000000;
++	spl_image->arg = 0x43000000;
++	spl_image->os = IH_OS_LINUX;
+ 
+ 	return 0;
+ }
+@@ -182,12 +204,11 @@
+ }
+ #endif
+ 
+-#ifndef CONFIG_SPL_OS_BOOT
+ int spl_start_uboot(void)
+ {
+-	return 1;
++	/* FALCON-DM858: break into full U-Boot on 'c', otherwise boot the OS */
++	return (serial_tstc() && serial_getc() == 'c');
+ }
+-#endif
+ 
+ #ifdef CONFIG_SYS_MMCSD_FS_BOOT
+ static int spl_mmc_fs_load_os(struct spl_image_info *spl_image,
