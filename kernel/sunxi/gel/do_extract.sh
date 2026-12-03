@@ -8,18 +8,21 @@
 # unpacked to /mnt/tmp, and this script is run from there as root with the updater's second
 # argument (1 = the user allowed replacing the current version). The updater checks
 # the model line below against DM2058 before running us (its grep matches every line with
-# that word, so the word must appear in this file exactly once) and shows `sys.rigol.upstate` on its
-# screen, so we keep both contracts.
+# that word, so the word must appear in this file exactly once) and shows `sys.rigol.upstate`
+# on its screen - the stock do_extract.sh reports progress there as pure numbers and reboots
+# itself at the end, and so do we, so the end user sees the bar move and the meter restart.
 #
-# What this install does: puts the OpenDM858 boot image into the recovery slot (p10) of the
-# stock loader and - unless told otherwise - makes it the default boot. The stock boot (p6),
-# the loader, the environment and the rigol partition (calibration, licence) are never written,
-# except the eight magic bytes of p6 which the default-boot flag needs; disabling the flag in
-# the meter's System menu (or restoring this package's stock-default file) brings them back.
+# What this install does: puts the OpenDM858 boot image into the recovery slot (p10), the
+# OpenDM858 falcon loader into the boot area of the user partition (sector 16, where the
+# stock boot0 lives - the R40 BROM ignores eMMC boot partitions), and - unless told
+# otherwise - makes it the default boot. Only these two are written and only these two are
+# backed up to the stick first: the p6 magic (ANDROID!) and the p9 flag are well known and
+# come back with the boot choice in the meter's System menu.
 #
 # Files next to the GEL on the USB stick that change what happens:
 #   opendm858-stock-default.txt  keep the stock as the default boot (do not set the flag)
 #   opendm858-no-flag.txt        install only: touch neither misc nor the p6 magic
+#   opendm858-no-loader.txt      keep the stock loader (do not write sector 16)
 product_name=DM2058
 
 SRC=/mnt/tmp
@@ -34,62 +37,60 @@ LOG="${STICK:-/mnt/tmp}/opendm858-install.log"
 exec >> "$LOG" 2>&1 || exit 4
 echo "---- OpenDM858 install, $(date)"
 
-say() { echo "$*"; setprop sys.rigol.upstate "$*" 2>/dev/null || true; }
+# progress for the updater's screen: a pure number, like the stock install reports
+pct() { setprop sys.rigol.upstate "$1" 2>/dev/null || true; echo "-- $1%"; }
+err() { setprop sys.rigol.upstate "err:$1" 2>/dev/null || true; echo "err: $1"; exit "$2"; }
 
 P6=/dev/block/mmcblk0p6
 P9=/dev/block/mmcblk0p9
 P10=/dev/block/mmcblk0p10
 IMG=$SRC/tools/opendm858-boot.img
+UBOOT=$SRC/tools/u-boot-sunxi-with-spl.bin
 
-[ -f "$IMG" ] || { say "err: no image"; exit 2; }
-dd if="$IMG" bs=1 count=8 2>/dev/null | grep -q ANDROID! || { say "err: not a boot image"; exit 2; }
+pct 5
+[ -f "$IMG" ] || err "no image" 2
+dd if="$IMG" bs=1 count=8 2>/dev/null | grep -q ANDROID! || err "not a boot image" 2
 isz=$(wc -c < "$IMG")
 psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
-[ "$isz" -le "$psz" ] || { say "err: image too big"; exit 2; }
+[ "$isz" -le "$psz" ] || err "image too big" 2
 
-say "10 backing up the critical partitions"
-if [ -n "$STICK" ]; then
+# backup: only the two things that cannot be restored by value
+pct 20
+if [ -n "$STICK" ] && [ ! -f "$STICK/opendm858-p10-stock-recovery.img" ]; then
 	dd if=$P10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1m 2>/dev/null
-	# the small critical partitions: the stock boot (its magic is what the default-boot flag
-	# breaks), the boot environment, misc (the flag's boot-recovery command), and the Android
-	# identity (metadata, private, frp). boot0/boot1 are empty on this unit - not worth copying.
-	# only the two things that cannot be restored by value: the recovery slot and the loader.
-	# p6's magic (ANDROID!) and p9's flag are well known and come back with the boot choice.
+fi
+pct 35
+if [ -n "$STICK" ] && [ -f "$UBOOT" ] && [ ! -f "$STICK/opendm858-stock-loader.img" ] \
+	&& [ ! -f "$STICK/opendm858-no-loader.txt" ]; then
+	dd if=/dev/block/mmcblk0 of="$STICK/opendm858-stock-loader.img" bs=1m count=4 2>/dev/null
 fi
 
-# the meter's own data - calibration, licence, productconfig - copied whole to the stick,
-# timestamped so an earlier backup is never overwritten
-say "40 writing OpenDM858 to the recovery slot"
-dd if="$IMG" of=$P10 bs=1m 2>/dev/null || { say "err: write failed"; exit 3; }
+pct 55
+dd if="$IMG" of=$P10 bs=1m 2>/dev/null || err "write failed" 3
 sync
 
-# our falcon U-Boot into the boot area of the user partition (sector 16, 8 KiB - where the
-# stock boot0 lives; the R40 BROM ignores eMMC boot partitions). The stock loader is backed up
-# to the stick first and comes back with `emmc-install.sh loader restore` or this package's
-# stock loader file; opendm858-no-loader.txt keeps the stock loader entirely.
-UBOOT=$SRC/tools/u-boot-sunxi-with-spl.bin
+pct 75
 if [ ! -f "$STICK/opendm858-no-loader.txt" ] && [ -f "$UBOOT" ]; then
-	[ "$(dd if="$UBOOT" bs=1 skip=4 count=8 2>/dev/null)" = "eGON.BT0" ] || { say "err: not a sunxi loader"; exit 2; }
-	say "55 installing the OpenDM858 loader"
-	if [ -n "$STICK" ] && [ ! -f "$STICK/opendm858-stock-loader.img" ]; then
-		dd if=/dev/block/mmcblk0 of="$STICK/opendm858-stock-loader.img" bs=1m count=4 2>/dev/null
-		say "57 stock loader backed up to the stick"
-	fi
-	dd if="$UBOOT" of=/dev/block/mmcblk0 bs=1024 seek=8 2>&1 \
-		|| { say "err: loader write failed"; exit 3; }
+	[ "$(dd if="$UBOOT" bs=1 skip=4 count=8 2>/dev/null)" = "eGON.BT0" ] || err "not a sunxi loader" 2
+	dd if="$UBOOT" of=/dev/block/mmcblk0 bs=1024 seek=8 2>&1 || err "loader write failed" 3
 	sync
-	# keep a copy for `default us` later (it reinstalls the loader from the system)
+	# keep a copy for the System menu's boot choice (it swaps the loader both ways)
+	mkdir -p /data/opendm858 2>/dev/null
 	cp "$UBOOT" /data/opendm858/u-boot-sunxi-with-spl.bin 2>/dev/null || true
 fi
 
+pct 90
 if [ ! -f "$STICK/opendm858-no-flag.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
-	say "70 default boot: OpenDM858"
 	printf 'boot-recovery' | dd of=$P9 bs=512 seek=0 2>&1
 	printf 'boot-recovery' | dd of=$P9 bs=512 seek=32 2>&1
 	printf 'OPEN858!' | dd of=$P6 bs=512 seek=0 2>&1
 	sync
 fi
 
-say "100 installed"
 echo "done: $IMG -> $P10 ($isz bytes)"
-exit 0
+# the stock's own install ends the same way: flag file, 100%, reboot
+touch /mnt/tmp/upgrade.txt 2>/dev/null
+pct 100
+sync
+sleep 1
+reboot
