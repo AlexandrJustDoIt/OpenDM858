@@ -1375,6 +1375,13 @@ impl App {
             }
             Action::TrendClear => {
                 self.trend.clear();
+                self.trend_pending.clear();
+                self.trend_last_push = None;
+                self.trend_range = None;
+                self.trend_hold = false;
+                self.trend_block_until = None;
+                self.ol_frames = 0;
+                self.meter.reset_stats();
                 self.toast = "statistics cleared".to_string();
             }
             Action::TrendIntervalNext => {
