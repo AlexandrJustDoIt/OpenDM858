@@ -48,7 +48,7 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
 
 ## Related captures (same session)
 
-- `/rigol/data/productconfig.ini`: `MODEL = 8458`, `SN = DM8A260700163` — the model file the
+- `/rigol/data/productconfig.ini`: `MODEL = 8458`, `SN = DMXXXXXXXXXX` — the model file the
   firmware reads (3 A vs 10 A, the About page).
 - The scan-rate capture (strace of `blueDamsel`, one press at a time) settled the rate question:
   the rate writes the chip **only** in the ohm functions (Slow `0x16`, Medium `0x13`, Fast `0x13`
