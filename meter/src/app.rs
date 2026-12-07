@@ -1164,10 +1164,17 @@ impl App {
                 }
             }
             Action::InstallUpdate => {
-                self.toast = match install_update() {
-                    Ok(msg) => format!("{msg} - reboot to start it"),
-                    Err(e) => format!("Update: {e}"),
-                };
+                match install_update() {
+                    Ok(msg) => {
+                        self.toast = format!("{msg} - rebooting");
+                        std::process::Command::new("sync").status().ok();
+                        #[cfg(target_os = "linux")]
+                        unsafe {
+                            libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
+                        }
+                    }
+                    Err(e) => self.toast = format!("Update: {e}"),
+                }
             }
             Action::UpdateBrowse => {
                 self.browse_open();
@@ -1181,11 +1188,21 @@ impl App {
             Action::BrowseConfirm => {
                 if let Some(name) = self.browse_confirm.take() {
                     let path = std::path::Path::new(&self.browse_dir).join(&name);
-                    self.toast = match install_package(&path) {
-                        Ok(msg) => format!("{msg} - reboot to start it"),
-                        Err(e) => format!("Update: {e}"),
-                    };
-                    self.screen = Screen::Main;
+                    match install_package(&path) {
+                        Ok(msg) => {
+                            // like the stock updater: install done -> the meter restarts itself
+                            self.toast = format!("{msg} - rebooting");
+                            std::process::Command::new("sync").status().ok();
+                            #[cfg(target_os = "linux")]
+                            unsafe {
+                                libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
+                            }
+                        }
+                        Err(e) => {
+                            self.toast = format!("Update: {e}");
+                            self.screen = Screen::Main;
+                        }
+                    }
                 }
             }
             Action::BrowseCancel => {
@@ -1654,9 +1671,11 @@ fn install_update_from(img: &std::path::Path, p10: &str) -> Result<String, Strin
     if len > slot {
         return Err(format!("image {len} bytes does not fit the {slot}-byte slot"));
     }
-    // keep the slot's previous content next to the update (the stock recovery or an earlier
-    // OpenDM858) - one file, overwritten each time
-    let bak = img.with_file_name("opendm858-p10-backup.img");
+    // keep the slot's previous content inside the meter (one file, overwritten each time):
+    // next to the update it sat on the USB stick looking exactly like an update, and picking
+    // it "installed" the old system back
+    let _ = std::fs::create_dir_all("/data/opendm858");
+    let bak = std::path::PathBuf::from("/data/opendm858/opendm858-p10-backup.img");
     if let (Ok(mut src), Ok(mut dst)) = (
         std::fs::File::open(p10),
         std::fs::File::create(&bak),
@@ -1762,7 +1781,10 @@ impl App {
             return;
         }
         let lower = name.to_lowercase();
-        if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
+        let is_backup = lower.contains("backup") || lower.contains("stock-loader") || lower.starts_with("dm858-");
+        if is_backup {
+            self.toast = format!("{name}: this is a backup, not an update");
+        } else if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
             self.browse_confirm = Some(name);
         } else {
             self.toast = format!("{name}: not an update file");
