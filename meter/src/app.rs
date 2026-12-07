@@ -1155,6 +1155,9 @@ impl App {
             }
             Action::UpdateBrowse => {
                 self.browse_open();
+                // the settings dialog would sit on top of the browser and eat every tap
+                self.menu_page = None;
+                self.menu_stack.clear();
                 self.screen = Screen::Browse;
             }
             Action::BrowseUp => self.browse_up(),
