@@ -453,6 +453,9 @@ pub struct App {
     /// Samples wait here ~200 ms before the chart draws them: the window where an open
     /// circuit (or a range change) cancels them, so no transition garbage reaches the trend.
     trend_pending: Vec<(std::time::Instant, f32)>,
+    /// After a range change / OL / reconnect, hold off trend samples for a moment so the
+    /// settling transient (and autorange walk) does not paint unreal min/max on the chart.
+    trend_block_until: Option<std::time::Instant>,
     pub browse_dir: String,
     pub browse_entries: Vec<(String, bool)>,
     pub browse_confirm: Option<String>,
@@ -524,6 +527,7 @@ impl App {
             ol_frames: 0,
             trend_hold: false,
             trend_pending: Vec::new(),
+            trend_block_until: None,
             browse_dir: String::new(),
             browse_entries: Vec::new(),
             browse_confirm: None,
@@ -794,6 +798,8 @@ impl App {
                 // samples - a noisy chart under a frozen number was confusing. On an open
                 // circuit the chart freezes (after the debounce, so a contact blip does not
                 // stop it) and resumes with the input.
+                let now = std::time::Instant::now();
+                let was_hold = self.trend_hold;
                 if r_overload {
                     self.ol_frames = self.ol_frames.saturating_add(1);
                     if self.ol_frames >= 3 {
@@ -802,11 +808,18 @@ impl App {
                     // an open circuit eats the transition samples: the garbage that leads
                     // into the OL must never reach the chart
                     self.trend_pending.clear();
+                    // keep extending the settle window so the first real value after
+                    // reconnect gets a full 1 s to settle (no garbage on the chart/min/max)
+                    self.trend_block_until = Some(now + std::time::Duration::from_secs(1));
                 } else {
                     self.ol_frames = 0;
                     self.trend_hold = false;
+                    if was_hold {
+                        // reconnected after OL: ignore the settling / autorange walk for 1 s
+                        self.trend_pending.clear();
+                        self.trend_block_until = Some(now + std::time::Duration::from_secs(1));
+                    }
                 }
-                let now = std::time::Instant::now();
                 // nothing goes into the trend while the range is being chosen: a sample
                 // decoded against the wrong range's calibration is an impossible value.
                 // On a range change drop the transition garbage and move to the new range
@@ -815,10 +828,13 @@ impl App {
                 if range_changed {
                     self.trend_pending.clear();
                     self.trend_range = Some(r_range);
+                    self.trend_block_until = Some(now + std::time::Duration::from_secs(1));
                 }
+                let blocked = self.trend_block_until.is_some_and(|t| now < t);
                 let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
                     && !range_changed
-                    && !self.trend_hold;
+                    && !self.trend_hold
+                    && !blocked;
                 if push {
                     self.trend_range = Some(r_range);
                     let v = match self.last.as_ref() {
