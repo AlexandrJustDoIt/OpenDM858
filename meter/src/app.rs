@@ -1206,6 +1206,9 @@ impl App {
                 }
             }
             Action::About => {
+                // like the update browser: the settings dialog would sit on top of it
+                self.menu_page = None;
+                self.menu_stack.clear();
                 self.screen = Screen::About;
             }
             Action::ReadAd => match self.front.read_ad_raw() {
