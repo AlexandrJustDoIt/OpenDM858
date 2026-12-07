@@ -724,9 +724,18 @@ impl App {
                     };
                     let e0 = self.disp_ema.unwrap_or(r.value);
                     // An input step (probe contact, a new resistor) must show at once - the
-                    // averaging is for noise, not for hiding a changed value. A jump of more
-                    // than 5% of the shown value snaps the filter and skips the throttle.
-                    let step = (r.value - e0).abs() > e0.abs() * 0.05;
+                    // averaging is for noise, not for hiding a changed value. The step
+                    // threshold is 5% of the shown value but at least 0.2% of the range: near
+                    // zero (the continuity buzzer!) a purely relative threshold fires on every
+                    // noise blip and the filter never smooths at all.
+                    let fs = opendm858_hal::dm858::range::full_scale(
+                        r.function.wire(),
+                        match r.range {
+                            Range::Index(i) => i as i8,
+                            _ => 0,
+                        },
+                    );
+                    let step = (r.value - e0).abs() > (e0.abs() * 0.05).max(fs * 0.002);
                     let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
                     r.value = e;

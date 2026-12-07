@@ -71,7 +71,20 @@ EOF
 # build sessions. Prune our stale hash-tagged images and old build cache; anything used in
 # the last two days (i.e. the image a build is about to run) stays.
 opendm858_prune() {
-	docker images --filter "until=48h" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
-		| grep -E '^opendm858-' | xargs -r docker rmi -f >/dev/null 2>&1 || true
+	# the images to keep are the arguments (the one this build is about to use) - the
+	# until filter is age-based and would otherwise delete the very image in use
+	docker images --filter "until=48h" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | while read -r t; do
+		case "$t" in
+		opendm858-*) ;;
+		*) continue ;;
+		esac
+		keep=no
+		for k in "$@"; do
+			[ "$t" = "$k" ] && keep=yes
+		done
+		if [ "$keep" = no ]; then
+			docker rmi -f "$t" >/dev/null 2>&1 || true
+		fi
+	done
 	docker builder prune -f --filter "until=48h" >/dev/null 2>&1 || true
 }

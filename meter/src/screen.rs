@@ -1189,13 +1189,15 @@ fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i
     // fitting each string stretched and squeezed the display with every digit change.
     let budget = (tab_step(base) * 7).max(1);
     let fit = (band_h.max(1) as f64 / cap as f64).min(max_w.max(1) as f64 / budget as f64);
-    let mut k = fit * fill as f64 / 100.0;
+    let k = fit * fill as f64 / 100.0;
     let tw = base.width(s).max(1);
-    if (tw as f64 * k).round() as i32 > max_w {
-        k = max_w.max(1) as f64 / tw as f64;
-    }
     let n = (k * 1024.0).round().max(1.0) as i32;
-    (n, 1024, n, 1024, (tw as f64 * k).round() as i32, (cap as f64 * k).round() as i32)
+    // The height is constant whatever the reading says; only a string over the width budget
+    // condenses horizontally - the stock's display style. Refitting the whole scale to each
+    // string's width (as this did) made the value breathe bigger and smaller with every digit
+    // change: 9.99 to 10.00 resized the font ~30 times a second on noisy readings.
+    let xs = ((max_w.max(1) as f64 * 1024.0) / tw as f64).round().min(n as f64).max(1.0) as i32;
+    (xs, 1024, n, 1024, (tw as f64 * xs as f64 / 1024.0).round() as i32, (cap as f64 * k).round() as i32)
 }
 
 /// The right side of a read panel in three bands: the big value hugs the top (with a small pad

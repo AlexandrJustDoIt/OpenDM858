@@ -22,7 +22,7 @@ out="$here/out/base"
 # the image is tagged by the hash of its Dockerfile and the base image is pinned by its digest (docker.sh)
 . "$here/docker.sh"
 image=$(opendm858_kbuild_image) || exit 1
-opendm858_prune
+opendm858_prune "$image"
 if [ "${1:-}" = image ]; then
 	echo "$image"
 	exit 0
