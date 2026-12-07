@@ -173,6 +173,8 @@ pub enum Action {
     BrowseConfirm,
     /// Close the confirmation or the browser.
     BrowseCancel,
+    /// Do nothing (a tap on the background of a dialog).
+    Nop,
     /// Reboot into whatever the boot flag selects (the new version after an update).
     Reboot,
     /// Shows the version line.
@@ -1174,6 +1176,7 @@ impl App {
                     self.screen = Screen::Main;
                 }
             }
+            Action::Nop => {}
             Action::Reboot => {
                 self.toast = "Rebooting...".into();
                 // the toast never shows on screen; sync and go

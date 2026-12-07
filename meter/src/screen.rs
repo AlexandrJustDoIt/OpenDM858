@@ -523,18 +523,20 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     }
     // the update file browser takes every tap on its screen
     if app.screen == Screen::Browse {
+        // taps on the background do nothing: only the buttons act, so the browser (and the
+        // install confirmation) cannot be dismissed by accident
         if app.browse_confirm.is_some() {
             return browse_confirm_items()
                 .into_iter()
                 .find(|b| b.rect.contains(x, y))
                 .map(|b| b.action)
-                .or(Some(Action::BrowseCancel));
+                .or(Some(Action::Nop));
         }
         return browse_items(app)
             .into_iter()
             .find(|b| b.rect.contains(x, y))
             .map(|b| b.action)
-            .or(Some(Action::BrowseCancel));
+            .or(Some(Action::Nop));
     }
     // popups first
     if app.value_font_dropdown {
