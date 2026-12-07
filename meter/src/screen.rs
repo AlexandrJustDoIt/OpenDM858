@@ -354,7 +354,7 @@ fn menu_items(app: &App) -> Vec<Button> {
         MenuPage::System => {
             rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
             rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
-            rows.push(("Install Update".into(), String::new(), Action::InstallUpdate, false));
+            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
             rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
             rows.push(("Continuity Threshold".into(), format!("{:.3} Ω", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("About".into(), String::new(), Action::About, false));
@@ -442,6 +442,7 @@ pub fn body(app: &App) -> Vec<Button> {
             grid(vec![item("Back", Action::Back, false)], 1, 1, area)
         }
         Screen::Network => network_buttons(app),
+        Screen::Browse => Vec::new(),
     }
 }
 
@@ -519,6 +520,21 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     // the keyboard takes every tap on its keys
     if app.keyboard.is_some() {
         return keyboard_keys(app).into_iter().find(|b| b.rect.contains(x, y)).map(|b| b.action);
+    }
+    // the update file browser takes every tap on its screen
+    if app.screen == Screen::Browse {
+        if app.browse_confirm.is_some() {
+            return browse_confirm_items()
+                .into_iter()
+                .find(|b| b.rect.contains(x, y))
+                .map(|b| b.action)
+                .or(Some(Action::BrowseCancel));
+        }
+        return browse_items(app)
+            .into_iter()
+            .find(|b| b.rect.contains(x, y))
+            .map(|b| b.action)
+            .or(Some(Action::BrowseCancel));
     }
     // popups first
     if app.value_font_dropdown {
@@ -1372,6 +1388,57 @@ fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.text(&f.s, r.x + 20, y + 32, &format!("RAW: {raw}"), t.dim);
 }
 
+/// The update file browser listing: the current directory of the USB stick. The first cell
+/// goes up, the last closes; tapping an update file asks for confirmation.
+pub fn browse_items(app: &App) -> Vec<Button> {
+    let d = menu_dialog_rect();
+    let area = Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72);
+    let mut items = vec![item("..", Action::BrowseUp, false)];
+    for (i, (name, is_dir)) in app.browse_entries.iter().enumerate() {
+        let label = if *is_dir { format!("{name}/") } else { name.clone() };
+        items.push(item(&label, Action::BrowseEntry(i), false));
+    }
+    items.push(item("Close", Action::BrowseCancel, false));
+    grid(items, 3, 8, area)
+}
+
+/// Install / cancel over the listing.
+pub fn browse_confirm_items() -> Vec<Button> {
+    let d = menu_dialog_rect();
+    let area = Rect::new(d.x + 40, d.y + d.h / 2 + 10, d.w - 80, 52);
+    grid(vec![
+        item("Install", Action::BrowseConfirm, true),
+        item("Cancel", Action::BrowseCancel, false),
+    ], 2, 1, area)
+}
+
+fn draw_browse(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
+    cv.blend(Rect::new(0, 0, W, H), rgb(0, 0, 0), 140);
+    let d = menu_dialog_rect();
+    cv.round(d, 8, t.panel, 255);
+    cv.round_outline(d, 8, t.panel_border);
+    let hdr = Rect::new(d.x, d.y + 6, d.w, 30);
+    cv.text_in(&f.mb, hdr, 1, "Install update", t.text);
+    let path = Rect::new(d.x + 12, d.y + 32, d.w - 24, 22);
+    cv.text_in(&f.sb, path, 1, &app.browse_dir, t.dim);
+    for b in browse_items(app) {
+        let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
+        draw_btn(cv, b.rect, fill, border);
+        cv.text_in(&f.lb, b.rect, 1, &b.label, t.text);
+    }
+    if let Some(name) = &app.browse_confirm {
+        let c = Rect::new(d.x + 30, d.y + d.h / 2 - 110, d.w - 60, 180);
+        cv.round(c, 8, t.panel, 255);
+        cv.round_outline(c, 8, t.accent);
+        cv.text_in(&f.mb, Rect::new(c.x + 8, c.y + 10, c.w - 16, 36), 1, "Install this update?", t.text);
+        cv.text_in(&f.lb, Rect::new(c.x + 8, c.y + 50, c.w - 16, 28), 1, name, t.text);
+        for b in browse_confirm_items() {
+            draw_btn(cv, b.rect, t.btn_active, t.btn_active_border);
+            cv.text_in(&f.lb, b.rect, 1, &b.label, t.text);
+        }
+    }
+}
+
 fn draw_dialog(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme, title: &str) {
     cv.round(BODY, t.radius.max(8), t.panel, 255);
     cv.round_outline(BODY, t.radius.max(8), t.panel_border);
@@ -1603,6 +1670,7 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
         Screen::Trigger => draw_dialog(app, cv, f, t, "Trigger"),
         Screen::Second => draw_dialog(app, cv, f, t, "2ND Measurement"),
         Screen::About => draw_about(app, cv, f, t),
+        Screen::Browse => draw_browse(app, cv, f, t),
     }
 
     draw_bottom(app, cv, f, t);

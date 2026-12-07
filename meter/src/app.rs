@@ -27,6 +27,7 @@ use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFr
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
+    Browse,
     Functions,
     Math,
     Trigger,
@@ -39,6 +40,7 @@ impl Screen {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Main => "main",
+            Self::Browse => "browse",
             Self::Functions => "functions",
             Self::Math => "math",
             Self::Trigger => "trigger",
@@ -161,6 +163,16 @@ pub enum Action {
     /// *.GEL/zip holding one) into the recovery slot (p10). The running system is in RAM, so
     /// writing the slot is safe; the previous slot content goes to UDISK as a backup.
     InstallUpdate,
+    /// Open the file browser (the USB stick) and pick an update package by hand.
+    UpdateBrowse,
+    /// Enter/choose a browser entry (index into the listing).
+    BrowseEntry(usize),
+    /// Go to the parent directory in the browser.
+    BrowseUp,
+    /// Install the chosen update file (after the confirmation).
+    BrowseConfirm,
+    /// Close the confirmation or the browser.
+    BrowseCancel,
     /// Reboot into whatever the boot flag selects (the new version after an update).
     Reboot,
     /// Shows the version line.
@@ -426,6 +438,11 @@ pub struct App {
     /// at every sample (the trend and the statistics keep the raw values).
     disp_ema: Option<f64>,
     disp_at: Option<std::time::Instant>,
+    /// Update file browser: current directory, its entries (name, is_dir), and the file
+    /// chosen for install (shown as a confirmation over the listing).
+    pub browse_dir: String,
+    pub browse_entries: Vec<(String, bool)>,
+    pub browse_confirm: Option<String>,
     /// The font size of the main value (the Display settings page).
     pub value_font: ValueFont,
     /// Its dropdown visible.
@@ -490,6 +507,9 @@ impl App {
             sensor_dropdown: false,
             disp_ema: None,
             disp_at: None,
+            browse_dir: String::new(),
+            browse_entries: Vec::new(),
+            browse_confirm: None,
             value_font: ValueFont::Mega,
             value_font_dropdown: false,
             value_face: "Audimat".to_string(),
@@ -1131,6 +1151,29 @@ impl App {
                     Err(e) => format!("Update: {e}"),
                 };
             }
+            Action::UpdateBrowse => {
+                self.browse_open();
+                self.screen = Screen::Browse;
+            }
+            Action::BrowseUp => self.browse_up(),
+            Action::BrowseEntry(i) => self.browse_pick(i),
+            Action::BrowseConfirm => {
+                if let Some(name) = self.browse_confirm.take() {
+                    let path = std::path::Path::new(&self.browse_dir).join(&name);
+                    self.toast = match install_package(&path) {
+                        Ok(msg) => format!("{msg} - reboot to start it"),
+                        Err(e) => format!("Update: {e}"),
+                    };
+                    self.screen = Screen::Main;
+                }
+            }
+            Action::BrowseCancel => {
+                if self.browse_confirm.is_some() {
+                    self.browse_confirm = None;
+                } else {
+                    self.screen = Screen::Main;
+                }
+            }
             Action::Reboot => {
                 self.toast = "Rebooting...".into();
                 // the toast never shows on screen; sync and go
@@ -1524,6 +1567,16 @@ fn install_update() -> Result<String, String> {
         }
     }
     let pkg = pkg.ok_or_else(|| "no OpenDM858Update.GEL (or opendm858-update.img) on the UDISK volume".to_string())?;
+    install_package(&pkg)
+}
+
+/// Install an update package the user picked: a boot image directly, or a GEL (the stock
+/// updater's gzip tar) with the image inside.
+fn install_package(pkg: &std::path::Path) -> Result<String, String> {
+    let p10 = blkdev("p10");
+    if pkg.extension().is_some_and(|x| x == "img") {
+        return install_update_from(pkg, &p10);
+    }
     // unpack the package (the stock updater's gzip tar) and use the image inside it
     let tmp = std::path::PathBuf::from("/tmp/opendm858-update");
     let _ = std::fs::remove_dir_all(&tmp);
@@ -1609,6 +1662,82 @@ fn blkdev(part: &str) -> String {
         plain
     } else {
         format!("/dev/block/mmcblk0{part}")
+    }
+}
+
+impl App {
+    /// Bring up the USB stick if the system has not mounted it, and open the first root
+    /// that has something in it.
+    fn browse_open(&mut self) {
+        self.browse_confirm = None;
+        let _ = std::process::Command::new("mkdir").args(["-p", "/mnt/usb"]).status();
+        for dev in ["/dev/sda1", "/dev/sda", "/dev/sdb1", "/dev/sdc1"] {
+            let _ = std::process::Command::new("mount").args(["-t", "vfat", dev, "/mnt/usb"]).status();
+        }
+        let mut roots: Vec<String> = Vec::new();
+        for d in ["/mnt/usb", "/udisk", "/mnt/udisk", "/data/media/sdcard", "/tmp"] {
+            if std::path::Path::new(d).is_dir() {
+                roots.push(d.to_string());
+            }
+        }
+        for pat in ["/media", "/mnt/media_rw"] {
+            if let Ok(rd) = std::fs::read_dir(pat) {
+                for e in rd.flatten() {
+                    if e.path().is_dir() {
+                        roots.push(e.path().display().to_string());
+                    }
+                }
+            }
+        }
+        let root = roots
+            .iter()
+            .find(|r| std::fs::read_dir(r).map(|mut d| d.next().is_some()).unwrap_or(false))
+            .cloned()
+            .unwrap_or_else(|| roots.first().cloned().unwrap_or_default());
+        self.browse_dir = root;
+        self.browse_reload();
+    }
+
+    fn browse_reload(&mut self) {
+        let mut ents: Vec<(String, bool)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.browse_dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                ents.push((name, e.path().is_dir()));
+            }
+        }
+        ents.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        ents.truncate(22);
+        self.browse_entries = ents;
+    }
+
+    fn browse_up(&mut self) {
+        let p = std::path::Path::new(&self.browse_dir);
+        if let Some(parent) = p.parent() {
+            self.browse_dir = parent.display().to_string();
+            self.browse_reload();
+        }
+    }
+
+    fn browse_pick(&mut self, i: usize) {
+        let Some((name, is_dir)) = self.browse_entries.get(i).cloned() else {
+            return;
+        };
+        let path = std::path::Path::new(&self.browse_dir).join(&name);
+        if is_dir {
+            self.browse_dir = path.display().to_string();
+            self.browse_reload();
+            return;
+        }
+        let lower = name.to_lowercase();
+        if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
+            self.browse_confirm = Some(name);
+        } else {
+            self.toast = format!("{name}: not an update file");
+        }
     }
 }
 
