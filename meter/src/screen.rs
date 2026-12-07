@@ -1193,11 +1193,14 @@ fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i
     let tw = base.width(s).max(1);
     let n = (k * 1024.0).round().max(1.0) as i32;
     // The height is constant whatever the reading says; only a string over the width budget
-    // condenses horizontally - the stock's display style. Refitting the whole scale to each
-    // string's width (as this did) made the value breathe bigger and smaller with every digit
-    // change: 9.99 to 10.00 resized the font ~30 times a second on noisy readings.
-    let xs = ((max_w.max(1) as f64 * 1024.0) / tw as f64).round().min(n as f64).max(1.0) as i32;
-    (xs, 1024, n, 1024, (tw as f64 * xs as f64 / 1024.0).round() as i32, (cap as f64 * k).round() as i32)
+    // condenses horizontally - the stock's display style. The width is the tabular grid (a
+    // fixed advance per character), not the string's rendered width: a proportional face's
+    // "9.99" is narrower than "10.00", and measuring each string made the digits breathe
+    // wider and narrower with every flicker across a decade. With slots the width only
+    // changes when the reading gains a digit.
+    let slots = (s.chars().count().max(7) as f64) * tab_step(base) as f64;
+    let xs = (((max_w.max(1) as f64) * 1024.0) / slots).round().min(n as f64).max(1.0) as i32;
+    (xs, 1024, n, 1024, (slots * xs as f64 / 1024.0).round() as i32, (cap as f64 * k).round() as i32)
 }
 
 /// The right side of a read panel in three bands: the big value hugs the top (with a small pad
