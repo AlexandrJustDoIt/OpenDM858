@@ -950,9 +950,19 @@ impl<R: Shift595> StockFrontEnd<R> {
         // ~300 periods (±0.3 %); old samples retire so a slow drift still shows. A slow
         // oscillation keeps its deltas until 24 periods remain - time-based retirement alone left
         // a 1 Hz range with too few periods and the window never matured.
+        // The window length is per range: the oscillator rows (nF..100 uF) tick fast and
+        // settle in ~1.5 s, the ramp rows are slow - 2.5 s at 1 mF, ~4 s at 10 mF - so the big
+        // values keep the long average while the small ones answer in a couple of seconds.
+        let win_age = if self.config.range <= 5 {
+            std::time::Duration::from_millis(1500)
+        } else if self.config.range == 6 {
+            std::time::Duration::from_millis(2500)
+        } else {
+            std::time::Duration::from_secs(4)
+        };
         let mut win_ctb_total: u64 = self.cap_win.iter().map(|(_, _, db)| *db as u64).sum();
         while let Some(&(t, _, db)) = self.cap_win.front() {
-            let old = t.elapsed() > std::time::Duration::from_secs(5);
+            let old = t.elapsed() > win_age;
             if old && win_ctb_total - db as u64 >= 24 {
                 win_ctb_total -= db as u64;
                 self.cap_win.pop_front();
@@ -1029,9 +1039,16 @@ impl<R: Shift595> StockFrontEnd<R> {
             .front()
             .map_or(std::time::Duration::ZERO, |(t, _, _)| t.elapsed());
         // Eight periods is where the phase-noise average settles (each whole period absorbs its
-        // ends' jitter); anything longer only delays the first number after a range change.
-        let mature = (win_ctb >= 8 && win_span >= std::time::Duration::from_millis(600))
-            || (win_ctb >= 3 && win_span >= std::time::Duration::from_millis(1200));
+        // ends' jitter); anything longer only delays the first number after a range change. The
+        // small ranges tick fast and settle sooner - the span gates follow the window length.
+        let (m1, m2) = if self.config.range <= 5 {
+            (std::time::Duration::from_millis(200), std::time::Duration::from_millis(400))
+        } else if self.config.range == 6 {
+            (std::time::Duration::from_millis(400), std::time::Duration::from_millis(800))
+        } else {
+            (std::time::Duration::from_millis(600), std::time::Duration::from_millis(1200))
+        };
+        let mature = (win_ctb >= 8 && win_span >= m1) || (win_ctb >= 3 && win_span >= m2);
         let due = self.cap_next_out.is_none_or(|t| now >= t);
         if mature && due {
             self.cap_period = win_cta / win_ctb as f64;

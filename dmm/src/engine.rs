@@ -455,6 +455,12 @@ fn autorange_target(function: Function, current: u8, raw: &RawReading, count: us
         return (current + 1).min(top);
     }
     let abs = raw.value.abs();
+    // A 20% hysteresis band around the current range: 98..102 uF stays on the 100 uF
+    // range instead of flipping to 1 mF the moment the reading crosses full scale.
+    let fs_cur = range::full_scale(function.wire(), current as i8);
+    if fs_cur > 0.0 && abs >= fs_cur * 0.8 && abs <= fs_cur * 1.2 {
+        return current;
+    }
     for i in 0..count {
         let fs = range::full_scale(function.wire(), i as i8);
         if fs * 1.1 >= abs {
@@ -506,7 +512,7 @@ mod tests {
             self.sim.configure(config)
         }
 
-        fn read(&mut self) -> Result<RawReading, FrontEndError> {
+        fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
             self.sim.read()
         }
 
