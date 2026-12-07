@@ -700,17 +700,6 @@ impl App {
                         Rate::Fast => 200u64,
                     }
                 };
-                let now = std::time::Instant::now();
-                let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms);
-                if push {
-                    let v = if r.overload { f32::NAN } else { r.value as f32 };
-                    self.trend.push(v);
-                    if self.trend.len() > 600 {
-                        let drop = self.trend.len() - 600;
-                        self.trend.drain(0..drop);
-                    }
-                    self.trend_last_push = Some(now);
-                }
                 // Display smoothing: an EMA per rate plus a move throttle, so "Slow" behaves
                 // like a bench meter instead of a nervous 20 Hz readout. Overload always shows
                 // immediately; the trend and statistics above keep the raw sample.
@@ -739,11 +728,11 @@ impl App {
                     let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
                     r.value = e;
-                    // A deadband of two counts of the 5.5-digit resolution: the slow wander
+                    // A deadband of one count of the 5.5-digit resolution: the slow wander
                     // of a low-ohm measurement (thermal EMFs at the probes - the raw noise
                     // here is +-2 mOhm with a +-3 mOhm drift on a 1 Ohm resistor) does not
-                    // nudge the visible digits back and forth; a real change passes.
-                    let lsb = fs / 50_000.0 * 2.0;
+                    // nudge the visible digits on every sample; a one-count change passes.
+                    let lsb = fs / 50_000.0;
                     if !step {
                         if let Some(prev) = self.last.as_ref() {
                             if (e - prev.value).abs() < lsb {
@@ -765,6 +754,23 @@ impl App {
                 }
                 if show {
                     self.last = Some(r);
+                }
+                // the trend draws what the digits show (the smoothed value), not the raw
+                // samples - a noisy chart under a frozen number was confusing
+                let now = std::time::Instant::now();
+                let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms);
+                if push {
+                    let v = match self.last.as_ref() {
+                        Some(l) if !l.overload => l.value as f32,
+                        Some(_) => f32::NAN,
+                        None => f32::NAN,
+                    };
+                    self.trend.push(v);
+                    if self.trend.len() > 600 {
+                        let drop = self.trend.len() - 600;
+                        self.trend.drain(0..drop);
+                    }
+                    self.trend_last_push = Some(now);
                 }
                 self.check_continuity();
             }
