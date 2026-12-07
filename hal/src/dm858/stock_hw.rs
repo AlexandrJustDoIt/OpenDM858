@@ -563,6 +563,12 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// the 1 nF range froze ctb and the display held a stale stray reading forever).
     cap_ctb_tick: Option<std::time::Instant>,
     cap_progress_at: Option<std::time::Instant>,
+    /// The continuous counters: every valid delta accumulates here across counter restarts, so
+    /// the reading is one running average instead of a fresh short window every few seconds.
+    /// Reset only when the capacitance really changes (swap detector) or the range does.
+    cap_run_cta: u64,
+    cap_run_ctb: u64,
+    cap_run_start: Option<std::time::Instant>,
     /// The output updates a few times a second and stands in between, like the DM40's.
     cap_next_out: Option<std::time::Instant>,
     /// When the counter was last restarted (its registers preset to 0). A range with no
@@ -639,6 +645,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_prev: None,
             cap_ctb_tick: None,
             cap_progress_at: None,
+            cap_run_cta: 0,
+            cap_run_ctb: 0,
+            cap_run_start: None,
             cap_next_out: None,
             cap_restart_at: None,
             cap_swap_streak: 0,
@@ -916,12 +925,15 @@ impl<R: Shift595> StockFrontEnd<R> {
                         // same capacitor read 334k ticks where the raw counters said 345k.
                         let ticks = (p_at.elapsed().as_secs_f64() * 4_930_000.0).clamp(0.0, 4_000_000.0) as u32;
                         self.cap_win.push_back((now, ticks, 0));
+                        self.cap_run_cta += ticks as u64;
                         dbg.push_str(&format!("wrap->{ticks} "));
                     } else {
                         if d_ctb > 0 {
                             self.cap_ctb_tick = Some(now);
                         }
                         self.cap_win.push_back((now, d_cta, d_ctb));
+                        self.cap_run_cta += d_cta as u64;
+                        self.cap_run_ctb += d_ctb as u64;
                         dbg.push_str(&format!("d {d_cta}/{d_ctb} "));
                     }
                 }
@@ -1034,6 +1046,9 @@ impl<R: Shift595> StockFrontEnd<R> {
                     if self.cap_swap_streak >= 3 {
                         self.cap_win.clear();
                         self.cap_period = 0.0;
+                        self.cap_run_cta = 0;
+                        self.cap_run_ctb = 0;
+                        self.cap_run_start = Some(now);
                         dbg.push_str("swapped: re-baselined ");
                     }
                 } else {
@@ -1052,30 +1067,23 @@ impl<R: Shift595> StockFrontEnd<R> {
         // Eight periods is where the phase-noise average settles (each whole period absorbs its
         // ends' jitter); anything longer only delays the first number after a range change. The
         // small ranges tick fast and settle sooner - the span gates follow the window length.
-        // nothing publishes before the cap has charged (~3 s here): the first number comes
-        // after that, the window keeps averaging over the longer span behind it
-        let m1 = if self.config.range <= 6 {
+        // The reading is the running ratio of the continuous sum - it survives the counter
+        // restarts, so a fixed capacitor reads one steady number instead of a new one every
+        // window. Nothing publishes before the cap has charged (the warm-up below).
+        let warm = if self.config.range <= 6 {
             std::time::Duration::from_secs(3)
         } else {
             std::time::Duration::from_secs(4)
         };
-        let mature = win_ctb >= 3 && win_span >= m1;
+        let warm_ok = self.cap_run_start.is_none_or(|t| now.duration_since(t) >= warm);
+        let mature = self.cap_run_ctb >= 8 && warm_ok;
         let due = self.cap_next_out.is_none_or(|t| now >= t);
         if mature && due {
-            // Each counter window ends and restarts every few seconds, so consecutive windows
-            // give slightly different periods (95 -> 97 -> 96 uF on a fixed cap). Blend them
-            // so a steady capacitance reads steady; the swap detector below still re-baselines
-            // at once on a real change.
-            let new_period = win_cta / win_ctb as f64;
-            self.cap_period = if self.cap_period > 0.0 {
-                (self.cap_period + new_period) / 2.0
-            } else {
-                new_period
-            };
+            self.cap_period = self.cap_run_cta as f64 / self.cap_run_ctb as f64;
             self.cap_next_out = Some(now + std::time::Duration::from_millis(300));
-            dbg.push_str(&format!("window {}p {:.1}s -> period={:.0} ", win_ctb, win_span.as_secs_f64(), self.cap_period));
+            dbg.push_str(&format!("run {}p -> period={:.0} ", self.cap_run_ctb, self.cap_period));
         } else {
-            dbg.push_str(&format!("measuring {}p {:.1}s ", win_ctb, win_span.as_secs_f64()));
+            dbg.push_str(&format!("measuring {}p {:.1}s ", self.cap_run_ctb, win_span.as_secs_f64()));
         }
         if self.cap_period <= 0.0 {
             dbg.push_str("window starting");
@@ -1310,6 +1318,9 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     self.cap_period = 0.0;
                     self.cap_next_out = None;
                     self.cap_win.clear();
+                    self.cap_run_cta = 0;
+                    self.cap_run_ctb = 0;
+                    self.cap_run_start = None;
                 }
                 self.cap_prev = None;
                 self.cap_swap_streak = 0;
