@@ -1,6 +1,6 @@
 [package]
 name = "opendm858"
-version = "0.1.0"
+version = "0.0.2"
 edition = "2021"
 repository = "https://github.com/AlexandrJustDoIt/OpenDM858"
 description = "OpenDM858 meter screen for the Rigol DM858 (1024 x 600): software renderer, test mode with scripts and screenshots"
