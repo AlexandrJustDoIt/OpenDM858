@@ -777,7 +777,7 @@ impl App {
                 // samples - a noisy chart under a frozen number was confusing
                 let now = std::time::Instant::now();
                 let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
-                    && self.trend_range == Some(r_range);
+                    && self.trend_range.map_or(true, |rg| rg == r_range);
                 if push {
                     self.trend_range = Some(r_range);
                     let v = match self.last.as_ref() {
@@ -1539,7 +1539,7 @@ impl App {
         read_parts(self.last.as_ref(), self.meter.settings().rate)
     }
 
-    /// The main read-out as one string, `099.996 mV`; the form scripts compare against.
+    /// The main read-out as one string, `100.00 mV`; the form scripts compare against.
     pub fn main_text(&self) -> String {
         join(self.main_parts())
     }
@@ -1900,7 +1900,7 @@ fn set_boot_default(on: bool) -> Result<(), String> {
     }
 }
 
-/// Six digits in three integer and three decimal places, with an SI prefix: `099.996 mV`, `001.234 kΩ`.
+/// Six digits in three integer and three decimal places, with an SI prefix: `100.00 mV`, `001.234 kΩ`.
 /// The Slow rate is the high-resolution one and shows a fourth decimal: `099.9960 mV`.
 pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     let Some(r) = r else {
@@ -1921,7 +1921,10 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
         return (format!("{sign}{s}"), "V".into());
     }
     let (scaled, prefix) = si_prefix(r.value);
-    let dec = if rate == Rate::Slow { 4 } else { 3 };
+    // three integer places + the decimals of the advertised resolution: Slow is 5.5 digits
+    // (six shown), Medium and Fast are 4.5 (five). One digit more (as this was) shows the
+    // ADC noise in the extra place and the reading looks much noisier than it is.
+    let dec = if rate == Rate::Slow { 3 } else { 2 };
     let width = dec + 4;
     (format!("{scaled:0width$.dec$}"), format!("{prefix}{}", r.unit.symbol()))
 }
@@ -1991,7 +1994,7 @@ mod tests {
     #[test]
     fn starts_like_the_reference_picture() {
         let app = App::new();
-        assert_eq!(app.main_text(), "099.996 mV");
+        assert_eq!(app.main_text(), "100.00 mV");
         assert_eq!(app.range_label(), "AUTO 100 mV");
         assert_eq!(app.screen, Screen::Main);
         assert_eq!(app.second_text(), "off");
@@ -2135,7 +2138,7 @@ mod tests {
         press(&mut app, Action::Second(Some(Function::Acv)));
         assert_eq!(app.screen, Screen::Main);
         assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
-        assert_eq!(app.second_text(), "002.500 V");
+        assert_eq!(app.second_text(), "002.50 V");
         press(&mut app, Action::Second(None));
         assert_eq!(app.second_text(), "off");
     }

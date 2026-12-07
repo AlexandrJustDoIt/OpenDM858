@@ -15,7 +15,7 @@
 //!   frames N            N measurements without a control (time passing)
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
-//!                       hold (true|false), display (main read-out text, e.g. "099.996 mV"), second (name or off),
+//!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains)
 //!   echo TEXT           print a line
 //!   # ...               comment
@@ -284,11 +284,11 @@ input 10
 expect function DCV
 expect range auto
 expect range label AUTO 10 V
-expect display 010.000 V
+expect display 010.00 V
 key up
 expect range index 3
 expect range label 100 V
-expect display 010.000 V
+expect display 010.00 V
 key math
 expect screen math
 calc rel
@@ -322,7 +322,7 @@ expect range auto
         let mut app = App::new();
         run(
             &mut app,
-            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.500 V\n\
+            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.50 V\n\
              key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper on\nkey beeper\nexpect beeper off\n",
         )
         .unwrap();
@@ -344,6 +344,6 @@ expect range auto
     #[test]
     fn the_reference_read_out_is_checked_as_text() {
         let mut app = App::new();
-        run(&mut app, "expect display 099.996 mV\nexpect rate M\nexpect calc NONE\n").unwrap();
+        run(&mut app, "expect display 100.00 mV\nexpect rate M\nexpect calc NONE\n").unwrap();
     }
 }
