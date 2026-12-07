@@ -1010,6 +1010,13 @@ impl<R: Shift595> StockFrontEnd<R> {
             self.cap_ctr_restart();
             self.cap_prev = None;
             self.cap_win.clear();
+            // open circuit / no signal: drop the accumulated sum so a stale capacitance
+            // does not leak back after the OL (the next real measurement starts fresh)
+            self.cap_run_cta = 0;
+            self.cap_run_ctb = 0;
+            self.cap_run_start = None;
+            self.cap_period = 0.0;
+            self.cap_next_out = None;
             self.cap_ctb_tick = Some(now);
             self.cap_last_tick = Some(now);
             self.cap_progress_at = Some(now);
@@ -1069,14 +1076,18 @@ impl<R: Shift595> StockFrontEnd<R> {
         // small ranges tick fast and settle sooner - the span gates follow the window length.
         // The reading is the running ratio of the continuous sum - it survives the counter
         // restarts, so a fixed capacitor reads one steady number instead of a new one every
-        // window. Nothing publishes before the cap has charged (the warm-up below).
+        // window. Start the warm-up clock on the first counted period; publish once we have a
+        // few periods and the cap has had a moment to charge (the sum keeps averaging after).
+        if self.cap_run_start.is_none() && self.cap_run_ctb > 0 {
+            self.cap_run_start = Some(now);
+        }
         let warm = if self.config.range <= 6 {
-            std::time::Duration::from_secs(3)
+            std::time::Duration::from_millis(1500)
         } else {
-            std::time::Duration::from_secs(4)
+            std::time::Duration::from_secs(3)
         };
-        let warm_ok = self.cap_run_start.is_none_or(|t| now.duration_since(t) >= warm);
-        let mature = self.cap_run_ctb >= 8 && warm_ok;
+        let warm_ok = self.cap_run_start.is_some_and(|t| now.duration_since(t) >= warm);
+        let mature = self.cap_run_ctb >= 4 && warm_ok;
         let due = self.cap_next_out.is_none_or(|t| now >= t);
         if mature && due {
             self.cap_period = self.cap_run_cta as f64 / self.cap_run_ctb as f64;

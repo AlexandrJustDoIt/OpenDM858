@@ -808,9 +808,16 @@ impl App {
                 }
                 let now = std::time::Instant::now();
                 // nothing goes into the trend while the range is being chosen: a sample
-                // decoded against the wrong range's calibration is an impossible value
+                // decoded against the wrong range's calibration is an impossible value.
+                // On a range change drop the transition garbage and move to the new range
+                // (otherwise a stale trend_range would block all future samples).
+                let range_changed = self.trend_range.is_some_and(|rg| rg != r_range);
+                if range_changed {
+                    self.trend_pending.clear();
+                    self.trend_range = Some(r_range);
+                }
                 let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
-                    && self.trend_range.map_or(true, |rg| rg == r_range)
+                    && !range_changed
                     && !self.trend_hold;
                 if push {
                     self.trend_range = Some(r_range);
