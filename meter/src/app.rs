@@ -1507,8 +1507,13 @@ fn install_update() -> Result<String, String> {
         if p.is_file() {
             return install_update_from(&p, &p10);
         }
-        for ext in ["GEL", "gel", "tar.gz"] {
-            let p = std::path::Path::new(d).join(format!("opendm858-update.{ext}"));
+        for name in [
+            "OpenDM858Update.GEL",
+            "opendm858-update.GEL",
+            "opendm858-update.gel",
+            "opendm858-update.tar.gz",
+        ] {
+            let p = std::path::Path::new(d).join(name);
             if p.is_file() {
                 pkg = Some(p);
                 break;
@@ -1518,7 +1523,7 @@ fn install_update() -> Result<String, String> {
             break;
         }
     }
-    let pkg = pkg.ok_or_else(|| "no opendm858-update.img or .GEL on the UDISK volume".to_string())?;
+    let pkg = pkg.ok_or_else(|| "no OpenDM858Update.GEL (or opendm858-update.img) on the UDISK volume".to_string())?;
     // unpack the package (the stock updater's gzip tar) and use the image inside it
     let tmp = std::path::PathBuf::from("/tmp/opendm858-update");
     let _ = std::fs::remove_dir_all(&tmp);
