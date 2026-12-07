@@ -442,6 +442,10 @@ pub struct App {
     disp_at: Option<std::time::Instant>,
     /// Update file browser: current directory, its entries (name, is_dir), and the file
     /// chosen for install (shown as a confirmation over the listing).
+    /// The range of the last trend sample: a sample taken while the range is changing
+    /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
+    /// and lands in the chart and the MIN/MAX as an impossible value.
+    trend_range: Option<Range>,
     pub browse_dir: String,
     pub browse_entries: Vec<(String, bool)>,
     pub browse_confirm: Option<String>,
@@ -509,6 +513,7 @@ impl App {
             sensor_dropdown: false,
             disp_ema: None,
             disp_at: None,
+            trend_range: None,
             browse_dir: String::new(),
             browse_entries: Vec::new(),
             browse_confirm: None,
@@ -704,12 +709,20 @@ impl App {
                 // like a bench meter instead of a nervous 20 Hz readout. Overload always shows
                 // immediately; the trend and statistics above keep the raw sample.
                 let mut r = r;
+                let r_range = r.range;
                 let mut show = true;
                 if !cfg!(test) && !r.overload {
-                    let (alpha, min_ms) = match self.meter.settings().rate {
-                        Rate::Slow => (0.12f64, 400u64),
-                        Rate::Medium => (0.3, 200),
-                        Rate::Fast => (1.0, 0),
+                    let cont = self.meter.settings().function == Function::Cont;
+                    let (alpha, min_ms) = if cont {
+                        // continuity is the buzzer mode: its raw noise at a short is +-0.3 Ohm
+                        // (probe thermal EMF), so it smooths hard whatever the rate says
+                        (0.05f64, 200u64)
+                    } else {
+                        match self.meter.settings().rate {
+                            Rate::Slow => (0.12f64, 400u64),
+                            Rate::Medium => (0.3, 200),
+                            Rate::Fast => (1.0, 0),
+                        }
                     };
                     let e0 = self.disp_ema.unwrap_or(r.value);
                     // An input step (probe contact, a new resistor) must show at once - the
@@ -724,10 +737,11 @@ impl App {
                             _ => 0,
                         },
                     );
-                    let step = (r.value - e0).abs() > (e0.abs() * 0.05).max(fs * 0.002);
+                    let floor = if cont { 0.5 } else { fs * 0.002 };
+                    let step = (r.value - e0).abs() > (e0.abs() * 0.05).max(floor);
                     let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
-                    r.value = e;
+                    r.value = if cont && e.abs() < 0.2 { 0.0 } else { e };
                     // A deadband of one count of the 5.5-digit resolution: the slow wander
                     // of a low-ohm measurement (thermal EMFs at the probes - the raw noise
                     // here is +-2 mOhm with a +-3 mOhm drift on a 1 Ohm resistor) does not
@@ -758,8 +772,10 @@ impl App {
                 // the trend draws what the digits show (the smoothed value), not the raw
                 // samples - a noisy chart under a frozen number was confusing
                 let now = std::time::Instant::now();
-                let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms);
+                let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
+                    && self.trend_range == Some(r_range);
                 if push {
+                    self.trend_range = Some(r_range);
                     let v = match self.last.as_ref() {
                         Some(l) if !l.overload => l.value as f32,
                         Some(_) => f32::NAN,

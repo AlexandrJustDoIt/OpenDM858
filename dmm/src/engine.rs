@@ -304,7 +304,10 @@ impl Meter {
             // a phased read (the sensor mux) is still settling: no reading this frame
             return Ok(None);
         };
-        self.stats.add(reading.raw);
+        // an overload is not a measurement: its raw code would poison MIN/MAX/AVG
+        if !reading.overload {
+            self.stats.add(reading.raw);
+        }
         self.last = Some(reading);
         if self.single {
             self.single = false;
