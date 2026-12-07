@@ -521,7 +521,7 @@ impl App {
             menu_stack: Vec::new(),
             trend: Vec::new(),
             trend_last_push: None,
-            trend_ms: 20,
+            trend_ms: 0,
         };
         if !cfg!(test) {
             app.restore_saved_state();
@@ -739,6 +739,18 @@ impl App {
                     let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
                     r.value = e;
+                    // A deadband of two counts of the 5.5-digit resolution: the slow wander
+                    // of a low-ohm measurement (thermal EMFs at the probes - the raw noise
+                    // here is +-2 mOhm with a +-3 mOhm drift on a 1 Ohm resistor) does not
+                    // nudge the visible digits back and forth; a real change passes.
+                    let lsb = fs / 50_000.0 * 2.0;
+                    if !step {
+                        if let Some(prev) = self.last.as_ref() {
+                            if (e - prev.value).abs() < lsb {
+                                show = false;
+                            }
+                        }
+                    }
                     if step {
                         self.disp_at = Some(std::time::Instant::now());
                     } else if let Some(t) = self.disp_at {
