@@ -54,10 +54,13 @@ isz=$(wc -c < "$IMG")
 psz=$(blockdev --getsize64 $P10 2>/dev/null || echo 0)
 [ "$isz" -le "$psz" ] || err "image too big" 2
 
-# backup: only the two things that cannot be restored by value
+# backup: the things that cannot be restored by value + the stock /rigol/data folder
 pct 20
 if [ -n "$STICK" ] && [ ! -f "$STICK/opendm858-p10-stock-recovery.img" ]; then
 	dd if=$P10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1m 2>/dev/null
+fi
+if [ -n "$STICK" ] && [ -d /rigol/data ] && [ ! -d "$STICK/opendm858-rigol-data-backup" ]; then
+	mkdir -p "$STICK/opendm858-rigol-data-backup" 2>/dev/null && cp -a /rigol/data/. "$STICK/opendm858-rigol-data-backup/" 2>/dev/null || true
 fi
 pct 35
 if [ -n "$STICK" ] && [ -f "$UBOOT" ] && [ ! -f "$STICK/opendm858-stock-loader.img" ] \
