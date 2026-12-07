@@ -421,6 +421,11 @@ pub struct App {
     pub rate_dropdown: bool,
     /// Main-screen sensor-type dropdown visible (Sensor function).
     pub sensor_dropdown: bool,
+    /// Display smoothing state: the running average of the readings and the last time the
+    /// visible number moved. Bench-meter behaviour - the digits settle instead of flickering
+    /// at every sample (the trend and the statistics keep the raw values).
+    disp_ema: Option<f64>,
+    disp_at: Option<std::time::Instant>,
     /// The font size of the main value (the Display settings page).
     pub value_font: ValueFont,
     /// Its dropdown visible.
@@ -483,6 +488,8 @@ impl App {
             range_dropdown: false,
             rate_dropdown: false,
             sensor_dropdown: false,
+            disp_ema: None,
+            disp_at: None,
             value_font: ValueFont::Mega,
             value_font_dropdown: false,
             value_face: "Audimat".to_string(),
@@ -682,7 +689,33 @@ impl App {
                     }
                     self.trend_last_push = Some(now);
                 }
-                self.last = Some(r);
+                // Display smoothing: an EMA per rate plus a move throttle, so "Slow" behaves
+                // like a bench meter instead of a nervous 20 Hz readout. Overload always shows
+                // immediately; the trend and statistics above keep the raw sample.
+                let mut r = r;
+                let mut show = true;
+                if !cfg!(test) && !r.overload {
+                    let (alpha, min_ms) = match self.meter.settings().rate {
+                        Rate::Slow => (0.08f64, 500u64),
+                        Rate::Medium => (0.25, 250),
+                        Rate::Fast => (1.0, 0),
+                    };
+                    let e = self.disp_ema.map_or(r.value, |p| p + alpha * (r.value - p));
+                    self.disp_ema = Some(e);
+                    r.value = e;
+                    if let Some(t) = self.disp_at {
+                        if t.elapsed().as_millis() as u64 >= min_ms {
+                            self.disp_at = Some(std::time::Instant::now());
+                        } else {
+                            show = false;
+                        }
+                    } else {
+                        self.disp_at = Some(std::time::Instant::now());
+                    }
+                }
+                if show {
+                    self.last = Some(r);
+                }
                 self.check_continuity();
             }
             Ok(None) => {}
@@ -922,6 +955,8 @@ impl App {
                 // a reading carries the unit of the function it was taken in: drop it, or the
                 // new function shows the old value with the old unit (ohms on the Sensor screen)
                 self.last = None;
+                self.disp_ema = None;
+                self.disp_at = None;
                 self.save_state();
             }
             Action::Auto => {
