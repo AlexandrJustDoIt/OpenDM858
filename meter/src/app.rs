@@ -446,6 +446,13 @@ pub struct App {
     /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
     /// and lands in the chart and the MIN/MAX as an impossible value.
     trend_range: Option<Range>,
+    /// OL debounce: an open circuit freezes the trend after a few overloaded samples
+    /// (a single one is a contact blip), and the trace resumes when the input returns.
+    ol_frames: u32,
+    trend_hold: bool,
+    /// Samples wait here ~200 ms before the chart draws them: the window where an open
+    /// circuit (or a range change) cancels them, so no transition garbage reaches the trend.
+    trend_pending: Vec<(std::time::Instant, f32)>,
     pub browse_dir: String,
     pub browse_entries: Vec<(String, bool)>,
     pub browse_confirm: Option<String>,
@@ -514,6 +521,9 @@ impl App {
             disp_ema: None,
             disp_at: None,
             trend_range: None,
+            ol_frames: 0,
+            trend_hold: false,
+            trend_pending: Vec::new(),
             browse_dir: String::new(),
             browse_entries: Vec::new(),
             browse_confirm: None,
@@ -710,6 +720,7 @@ impl App {
                 // immediately; the trend and statistics above keep the raw sample.
                 let mut r = r;
                 let r_range = r.range;
+                let r_overload = r.overload;
                 let mut show = true;
                 if !cfg!(test) && !r.overload {
                     let cont = self.meter.settings().function == Function::Cont;
@@ -743,9 +754,15 @@ impl App {
                     let step = (r.value - e0).abs() > (e0.abs() * 0.05).max(floor);
                     let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
-                    // no zero clamp: the noise dips below any threshold and the reading
-                    // would jump to zero in the middle of a real 1.1 Ohm
-                    r.value = e;
+                    // Resistance cannot be negative: the decode extrapolates below zero on
+                    // probe-contact transients (a -6.2 Ohm spike) and that poisoned MIN/MAX.
+                    // REL and the other calculations keep their sign.
+                    let ohm = r.calculation.is_none()
+                        && matches!(
+                            r.function,
+                            Function::Ohm2 | Function::Ohm4 | Function::Cont
+                        );
+                    r.value = if ohm && e < 0.0 { 0.0 } else { e };
                     // A deadband of one count of the 5.5-digit resolution: the slow wander
                     // of a low-ohm measurement (thermal EMFs at the probes - the raw noise
                     // here is +-2 mOhm with a +-3 mOhm drift on a 1 Ohm resistor) does not
@@ -774,23 +791,51 @@ impl App {
                     self.last = Some(r);
                 }
                 // the trend draws what the digits show (the smoothed value), not the raw
-                // samples - a noisy chart under a frozen number was confusing
+                // samples - a noisy chart under a frozen number was confusing. On an open
+                // circuit the chart freezes (after the debounce, so a contact blip does not
+                // stop it) and resumes with the input.
+                if r_overload {
+                    self.ol_frames = self.ol_frames.saturating_add(1);
+                    if self.ol_frames >= 3 {
+                        self.trend_hold = true;
+                    }
+                    // an open circuit eats the transition samples: the garbage that leads
+                    // into the OL must never reach the chart
+                    self.trend_pending.clear();
+                } else {
+                    self.ol_frames = 0;
+                    self.trend_hold = false;
+                }
                 let now = std::time::Instant::now();
+                // nothing goes into the trend while the range is being chosen: a sample
+                // decoded against the wrong range's calibration is an impossible value
                 let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
-                    && self.trend_range.map_or(true, |rg| rg == r_range);
+                    && self.trend_range.map_or(true, |rg| rg == r_range)
+                    && !self.trend_hold;
                 if push {
                     self.trend_range = Some(r_range);
                     let v = match self.last.as_ref() {
                         Some(l) if !l.overload => l.value as f32,
-                        Some(_) => f32::NAN,
-                        None => f32::NAN,
+                        _ => f32::NAN,
                     };
-                    self.trend.push(v);
-                    if self.trend.len() > 600 {
-                        let drop = self.trend.len() - 600;
-                        self.trend.drain(0..drop);
-                    }
+                    // the sample waits ~200 ms in the buffer before the chart draws it -
+                    // the window where an OL or a range change cancels it
+                    self.trend_pending.push((now, v));
                     self.trend_last_push = Some(now);
+                }
+                // draw what has aged past the delay
+                let mut i = 0;
+                while i < self.trend_pending.len() {
+                    if self.trend_pending[i].0.elapsed().as_millis() >= 200 {
+                        let (_, v) = self.trend_pending.remove(i);
+                        self.trend.push(v);
+                        if self.trend.len() > 600 {
+                            let drop = self.trend.len() - 600;
+                            self.trend.drain(0..drop);
+                        }
+                    } else {
+                        i += 1;
+                    }
                 }
                 self.check_continuity();
             }
