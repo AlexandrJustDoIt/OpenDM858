@@ -562,6 +562,7 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// far above the range keeps the oscillator from ever completing a period (observed: 92 µF on
     /// the 1 nF range froze ctb and the display held a stale stray reading forever).
     cap_ctb_tick: Option<std::time::Instant>,
+    cap_progress_at: Option<std::time::Instant>,
     /// The output updates a few times a second and stands in between, like the DM40's.
     cap_next_out: Option<std::time::Instant>,
     /// When the counter was last restarted (its registers preset to 0). A range with no
@@ -637,6 +638,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_win: std::collections::VecDeque::new(),
             cap_prev: None,
             cap_ctb_tick: None,
+            cap_progress_at: None,
             cap_next_out: None,
             cap_restart_at: None,
             cap_swap_streak: 0,
@@ -933,9 +935,14 @@ impl<R: Shift595> StockFrontEnd<R> {
         // delta across the reset is garbage - it spiked the reading once (the 1.19 mF walk-away).
         // Without the restart the frozen counter read as "no periods" three seconds later, i.e.
         // an overload, and the autorange bounced 6->7->6 for ever.
-        let frozen = self.cap_prev.is_some_and(|(pa, pb, pc, pt)| {
-            cta == pa && ctb == pb && ctc == pc && pt.elapsed() > std::time::Duration::from_millis(500)
-        });
+        // the counters stopped moving for half a second: the chip's window ended and the
+        // counter needs its ENCTR toggle. Judged on the last time anything advanced, not on
+        // cap_prev (which is refreshed every call and would never look stale).
+        let moved = self.cap_prev.is_none_or(|(pa, pb, pc, _)| cta != pa || ctb != pb || ctc != pc);
+        if moved {
+            self.cap_progress_at = Some(now);
+        }
+        let frozen = self.cap_progress_at.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(500));
         let win_end = self.config.range >= 6 && ctc >= 8_000_000;
         if win_end || frozen {
             self.cap_ctr_restart();
@@ -953,12 +960,15 @@ impl<R: Shift595> StockFrontEnd<R> {
         // The window length is per range: the oscillator rows (nF..100 uF) tick fast and
         // settle in ~1.5 s, the ramp rows are slow - 2.5 s at 1 mF, ~4 s at 10 mF - so the big
         // values keep the long average while the small ones answer in a couple of seconds.
-        let win_age = if self.config.range <= 5 {
-            std::time::Duration::from_millis(1500)
-        } else if self.config.range == 6 {
-            std::time::Duration::from_millis(2500)
+        // The capacitor needs time to charge through the measurement resistor before the
+        // period is honest - a short window read the uncharged transient and the value came
+        // out low. Three seconds on the small and mid ranges, four at 10 mF.
+        // The averaging window must outlive the publish threshold, or the oldest sample is
+        // retired before the span reaches it and the value never leaves "window starting".
+        let win_age = if self.config.range <= 6 {
+            std::time::Duration::from_secs(5)
         } else {
-            std::time::Duration::from_secs(4)
+            std::time::Duration::from_secs(6)
         };
         let mut win_ctb_total: u64 = self.cap_win.iter().map(|(_, _, db)| *db as u64).sum();
         while let Some(&(t, _, db)) = self.cap_win.front() {
@@ -990,6 +1000,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             self.cap_win.clear();
             self.cap_ctb_tick = Some(now);
             self.cap_last_tick = Some(now);
+            self.cap_progress_at = Some(now);
             self.last_debug = Some(dbg);
             self.last_error = None;
             return Ok(RawReading {
@@ -1041,14 +1052,14 @@ impl<R: Shift595> StockFrontEnd<R> {
         // Eight periods is where the phase-noise average settles (each whole period absorbs its
         // ends' jitter); anything longer only delays the first number after a range change. The
         // small ranges tick fast and settle sooner - the span gates follow the window length.
-        let (m1, m2) = if self.config.range <= 5 {
-            (std::time::Duration::from_millis(200), std::time::Duration::from_millis(400))
-        } else if self.config.range == 6 {
-            (std::time::Duration::from_millis(400), std::time::Duration::from_millis(800))
+        // nothing publishes before the cap has charged (~3 s here): the first number comes
+        // after that, the window keeps averaging over the longer span behind it
+        let m1 = if self.config.range <= 6 {
+            std::time::Duration::from_secs(3)
         } else {
-            (std::time::Duration::from_millis(600), std::time::Duration::from_millis(1200))
+            std::time::Duration::from_secs(4)
         };
-        let mature = (win_ctb >= 8 && win_span >= m1) || (win_ctb >= 3 && win_span >= m2);
+        let mature = win_ctb >= 3 && win_span >= m1;
         let due = self.cap_next_out.is_none_or(|t| now >= t);
         if mature && due {
             self.cap_period = win_cta / win_ctb as f64;
