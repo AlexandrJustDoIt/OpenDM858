@@ -1395,13 +1395,25 @@ fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
 pub fn browse_items(app: &App) -> Vec<Button> {
     let d = menu_dialog_rect();
     let area = Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72);
+    // names are long (opendm858-p10-stock-recovery-19700101-003445.img): keep the head and
+    // the extension so the cells stay readable instead of overlapping
+    let fit = |name: &str| -> String {
+        const MAX: usize = 22;
+        if name.chars().count() <= MAX {
+            name.to_string()
+        } else {
+            let head: String = name.chars().take(MAX - 7).collect();
+            let tail: String = name.chars().skip(name.chars().count() - 6).collect();
+            format!("{head}…{tail}")
+        }
+    };
     let mut items = vec![item("..", Action::BrowseUp, false)];
     for (i, (name, is_dir)) in app.browse_entries.iter().enumerate() {
-        let label = if *is_dir { format!("{name}/") } else { name.clone() };
+        let label = if *is_dir { format!("{}/", fit(name)) } else { fit(name) };
         items.push(item(&label, Action::BrowseEntry(i), false));
     }
     items.push(item("Close", Action::BrowseCancel, false));
-    grid(items, 3, 8, area)
+    grid(items, 2, 8, area)
 }
 
 /// Install / cancel over the listing.
@@ -1422,7 +1434,11 @@ fn draw_browse(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let hdr = Rect::new(d.x, d.y + 6, d.w, 30);
     cv.text_in(&f.mb, hdr, 1, "Install update", t.text);
     let path = Rect::new(d.x + 12, d.y + 32, d.w - 24, 22);
-    cv.text_in(&f.sb, path, 1, &app.browse_dir, t.dim);
+    if app.browse_dir.is_empty() {
+        cv.text_in(&f.sb, path, 1, "insert a USB stick with OpenDM858Update.GEL", t.dim);
+    } else {
+        cv.text_in(&f.sb, path, 1, &app.browse_dir, t.dim);
+    }
     for b in browse_items(app) {
         let (fill, border) = if b.active { (t.btn_active, t.btn_active_border) } else { (t.btn, t.btn_border) };
         draw_btn(cv, b.rect, fill, border);

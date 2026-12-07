@@ -1680,27 +1680,31 @@ impl App {
         for dev in ["/dev/sda1", "/dev/sda", "/dev/sdb1", "/dev/sdc1"] {
             let _ = std::process::Command::new("mount").args(["-t", "vfat", dev, "/mnt/usb"]).status();
         }
+        // the browser is the USB stick: the block-device mounts first, and only a stick
+        // that is actually there - the internal UDISK backups are not update files
         let mut roots: Vec<String> = Vec::new();
-        for d in ["/mnt/usb", "/udisk", "/mnt/udisk", "/data/media/sdcard", "/tmp"] {
-            if std::path::Path::new(d).is_dir() {
-                roots.push(d.to_string());
-            }
+        if std::path::Path::new("/mnt/usb").is_dir()
+            && std::fs::read_dir("/mnt/usb").map(|mut d| d.next().is_some()).unwrap_or(false)
+        {
+            roots.push("/mnt/usb".to_string());
         }
         for pat in ["/media", "/mnt/media_rw"] {
             if let Ok(rd) = std::fs::read_dir(pat) {
                 for e in rd.flatten() {
-                    if e.path().is_dir() {
-                        roots.push(e.path().display().to_string());
+                    let p = e.path();
+                    if p.is_dir() && std::fs::read_dir(&p).map(|mut d| d.next().is_some()).unwrap_or(false) {
+                        roots.push(p.display().to_string());
                     }
                 }
             }
         }
-        let root = roots
-            .iter()
-            .find(|r| std::fs::read_dir(r).map(|mut d| d.next().is_some()).unwrap_or(false))
-            .cloned()
-            .unwrap_or_else(|| roots.first().cloned().unwrap_or_default());
-        self.browse_dir = root;
+        if roots.is_empty() {
+            self.toast = "USB stick not found".to_string();
+            self.browse_dir.clear();
+            self.browse_entries.clear();
+            return;
+        }
+        self.browse_dir = roots[0].clone();
         self.browse_reload();
     }
 
@@ -1716,7 +1720,7 @@ impl App {
             }
         }
         ents.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-        ents.truncate(22);
+        ents.truncate(14);
         self.browse_entries = ents;
     }
 
