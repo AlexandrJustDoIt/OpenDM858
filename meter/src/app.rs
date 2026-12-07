@@ -718,14 +718,21 @@ impl App {
                 let mut show = true;
                 if !cfg!(test) && !r.overload {
                     let (alpha, min_ms) = match self.meter.settings().rate {
-                        Rate::Slow => (0.08f64, 500u64),
-                        Rate::Medium => (0.25, 250),
+                        Rate::Slow => (0.12f64, 400u64),
+                        Rate::Medium => (0.3, 200),
                         Rate::Fast => (1.0, 0),
                     };
-                    let e = self.disp_ema.map_or(r.value, |p| p + alpha * (r.value - p));
+                    let e0 = self.disp_ema.unwrap_or(r.value);
+                    // An input step (probe contact, a new resistor) must show at once - the
+                    // averaging is for noise, not for hiding a changed value. A jump of more
+                    // than 5% of the shown value snaps the filter and skips the throttle.
+                    let step = (r.value - e0).abs() > e0.abs() * 0.05;
+                    let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
                     r.value = e;
-                    if let Some(t) = self.disp_at {
+                    if step {
+                        self.disp_at = Some(std::time::Instant::now());
+                    } else if let Some(t) = self.disp_at {
                         if t.elapsed().as_millis() as u64 >= min_ms {
                             self.disp_at = Some(std::time::Instant::now());
                         } else {

@@ -669,3 +669,26 @@
  *   relay/range control (stock sn74ahc.ko -> /dev/sn74ahc_ctl, GPIO mapping TBD)
  *   &pio      vcc-pa/pc/pd/pe/pf/pg supplies, LED and power GPIOs
  */
+
+/* USB host: the front USB port reads a flash stick (the update browser mounts it).
+ * Both EHCI/OHCI pairs are enabled - which one the port hangs on is not traced yet,
+ * and the phy runs without a vbus supply here (the port is powered in hardware). */
+&ehci1 {
+	status = "okay";
+};
+
+&ehci2 {
+	status = "okay";
+};
+
+&ohci1 {
+	status = "okay";
+};
+
+&ohci2 {
+	status = "okay";
+};
+
+&usbphy {
+	status = "okay";
+};
