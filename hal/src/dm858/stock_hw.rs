@@ -1062,7 +1062,16 @@ impl<R: Shift595> StockFrontEnd<R> {
         let mature = win_ctb >= 3 && win_span >= m1;
         let due = self.cap_next_out.is_none_or(|t| now >= t);
         if mature && due {
-            self.cap_period = win_cta / win_ctb as f64;
+            // Each counter window ends and restarts every few seconds, so consecutive windows
+            // give slightly different periods (95 -> 97 -> 96 uF on a fixed cap). Blend them
+            // so a steady capacitance reads steady; the swap detector below still re-baselines
+            // at once on a real change.
+            let new_period = win_cta / win_ctb as f64;
+            self.cap_period = if self.cap_period > 0.0 {
+                (self.cap_period + new_period) / 2.0
+            } else {
+                new_period
+            };
             self.cap_next_out = Some(now + std::time::Duration::from_millis(300));
             dbg.push_str(&format!("window {}p {:.1}s -> period={:.0} ", win_ctb, win_span.as_secs_f64(), self.cap_period));
         } else {
