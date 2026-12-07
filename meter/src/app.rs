@@ -737,11 +737,15 @@ impl App {
                             _ => 0,
                         },
                     );
-                    let floor = if cont { 0.5 } else { fs * 0.002 };
+                    // the continuity input noise is +-0.5 Ohm - below its step floor, so no
+                    // noise blip is ever taken for a changed value
+                    let floor = if cont { 1.5 } else { fs * 0.002 };
                     let step = (r.value - e0).abs() > (e0.abs() * 0.05).max(floor);
                     let e = e0 + if step { 1.0 } else { alpha } * (r.value - e0);
                     self.disp_ema = Some(e);
-                    r.value = if cont && e.abs() < 0.2 { 0.0 } else { e };
+                    // no zero clamp: the noise dips below any threshold and the reading
+                    // would jump to zero in the middle of a real 1.1 Ohm
+                    r.value = e;
                     // A deadband of one count of the 5.5-digit resolution: the slow wander
                     // of a low-ohm measurement (thermal EMFs at the probes - the raw noise
                     // here is +-2 mOhm with a +-3 mOhm drift on a 1 Ohm resistor) does not
