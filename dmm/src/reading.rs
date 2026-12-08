@@ -51,6 +51,8 @@ pub struct Reading {
     pub calculation: Option<&'static str>,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
+    /// Duty cycle in percent, when measured (frequency/period counter mode).
+    pub duty_pct: Option<f64>,
 }
 
 impl Reading {
@@ -65,6 +67,7 @@ impl Reading {
             unit: function.unit(),
             calculation: None,
             timestamp_ns,
+            duty_pct: None,
         }
     }
 

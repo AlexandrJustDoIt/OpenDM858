@@ -1203,6 +1203,17 @@ fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i
     (xs, 1024, n, 1024, (slots * xs as f64 / 1024.0).round() as i32, (cap as f64 * k).round() as i32)
 }
 
+fn fmt_seconds(v: f64) -> String {
+    if !v.is_finite() || v <= 0.0 { return "---".to_string(); }
+    let (scaled, prefix) = if v >= 1.0 { (v, "") }
+        else if v >= 1e-3 { (v * 1e3, "m") }
+        else if v >= 1e-6 { (v * 1e6, "µ") }
+        else if v >= 1e-9 { (v * 1e9, "n") }
+        else { (v * 1e12, "p") };
+    let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
+    format!("{scaled:.digits$} {prefix}s")
+}
+
 /// The right side of a read panel in three bands: the big value hugs the top (with a small pad
 /// above and below its glyphs), the bargraph sticks to it and the trend takes whatever height is
 /// left — so the trend grows when a font draws shorter. The same math in the hit tests.
@@ -1381,6 +1392,36 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     // the trend reads in the big value's display units: "99.996" sits under "099.996 mV"
     let disp = 1.0 / unit_mul(unit);
     draw_trend(cv, f, trend_r, &app.trend, rel_ref, t, &app.trend_interval_label(), disp);
+
+    // FREQ/PERIOD: the counter also yields duty cycle and pulse width (and the reciprocal).
+    // Show them in the gap between the value and the bargraph.
+    if matches!(func, Function::Freq | Function::Period) {
+        if let Some(last) = app.last.as_ref() {
+            if let Some(duty) = last.duty_pct {
+                let info_y = value_r.y + value_r.h + 24;
+                let duty_txt = format!("Duty {duty:.1} %");
+                cv.text(&f.lb, bar_r.x, info_y, &duty_txt, t.label);
+                let period_s = if func == Function::Freq {
+                    if last.raw > 0.0 { 1.0 / last.raw } else { 0.0 }
+                } else {
+                    if last.raw > 0.0 { last.raw } else { 0.0 }
+                };
+                let width = if period_s > 0.0 { format!("Width {}", fmt_seconds(period_s * duty / 100.0)) } else { "Width ---".to_string() };
+                cv.text(&f.lb, bar_r.x + 200, info_y, &width, t.label);
+                let other = if func == Function::Freq {
+                    if period_s > 0.0 { format!("Period {}", fmt_seconds(period_s)) } else { "Period ---".to_string() }
+                } else {
+                    if period_s > 0.0 {
+                        let hz = 1.0 / period_s;
+                        let (scaled, prefix) = if hz >= 1e6 { (hz/1e6, "M") } else if hz >= 1e3 { (hz/1e3, "k") } else { (hz, "") };
+                        let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
+                        format!("Freq {scaled:.digits$} {prefix}Hz")
+                    } else { "Freq ---".to_string() }
+                };
+                cv.text(&f.mb, bar_r.x + 430, info_y, &other, t.dim);
+            }
+        }
+    }
 }
 
 fn draw_ad(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {

@@ -595,8 +595,11 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     freq_sum_ctb: u64,
     freq_sum_n: u64,
     freq_sum_start: Option<std::time::Instant>,
+    freq_sum_ctc: u64,
     /// The published frequency in Hz (PERIOD is its reciprocal), standing between publications.
     freq_hz: f64,
+    /// The last published duty cycle (%).
+    freq_duty: f64,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -659,7 +662,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             freq_sum_ctb: 0,
             freq_sum_n: 0,
             freq_sum_start: None,
+            freq_sum_ctc: 0,
             freq_hz: 0.0,
+            freq_duty: 0.0,
             last_error: None,
             last_debug: None,
         }
@@ -836,6 +841,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             println!("opendm858: freq harvest cta={cta} ctb={ctb} ctc={ctc}");
             self.freq_sum_ctb += ctb as u64;
             self.freq_sum_n += n;
+            self.freq_sum_ctc += ctc as u64;
             self.freq_sum_start.get_or_insert(now);
             dbg.push_str(&format!("w {ctb}/{n} raw={cta} duty={duty:.0} "));
             self.cap_ctr_restart();
@@ -852,9 +858,15 @@ impl<R: Shift595> StockFrontEnd<R> {
                 } else {
                     0.0
                 };
-                dbg.push_str(&format!("pub {}p {:.1}s f={:.4} ", self.freq_sum_ctb, span.as_secs_f64(), self.freq_hz));
+                self.freq_duty = if self.freq_sum_n > 0 {
+                    (self.freq_sum_ctc as f64 / self.freq_sum_n as f64 * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                dbg.push_str(&format!("pub {}p {:.1}s f={:.4} duty={:.1}% ", self.freq_sum_ctb, span.as_secs_f64(), self.freq_hz, self.freq_duty));
                 self.freq_sum_ctb = 0;
                 self.freq_sum_n = 0;
+                self.freq_sum_ctc = 0;
                 self.freq_sum_start = None;
             }
         } else {
@@ -868,13 +880,14 @@ impl<R: Shift595> StockFrontEnd<R> {
             self.freq_hz
         };
         self.last_error = None;
-        self.last_debug = Some(format!("{dbg}v={value:.6}"));
+        self.last_debug = Some(format!("{dbg}v={value:.6} duty={:.1}%", self.freq_duty));
         Ok(RawReading {
             function: self.config.function,
             range: self.config.range,
             value,
             overload: false,
             timestamp_ns: 0,
+            duty_pct: if self.freq_hz > 0.0 { Some(self.freq_duty) } else { None },
         })
     }
 
@@ -1028,6 +1041,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 value: f64::INFINITY,
                 overload: true,
                 timestamp_ns: 0,
+            duty_pct: None,
             });
         }
         // DM40 rhythm: the reading is the whole periods of the window, published a few times a
@@ -1138,6 +1152,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     value,
                     overload,
                     timestamp_ns: 0,
+            duty_pct: None,
                 })
             }
             None => {
@@ -1232,6 +1247,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             value: t as f64,
             overload: ol,
             timestamp_ns: 0,
+            duty_pct: None,
         }))
     }
 
@@ -1294,6 +1310,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             value,
             overload,
             timestamp_ns: 0,
+            duty_pct: None,
         })
     }
 }
@@ -1396,6 +1413,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     value,
                     overload,
                     timestamp_ns: 0,
+            duty_pct: None,
                 }))
             }
             None => {

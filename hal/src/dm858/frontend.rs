@@ -106,11 +106,13 @@ pub struct RawReading {
     pub overload: bool,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
+    /// Duty cycle in percent (0..100) when the counter measures frequency/period; None otherwise.
+    pub duty_pct: Option<f64>,
 }
 
 impl RawReading {
     pub const fn from_value(function: WireFunction, range: i8, value: f64, timestamp_ns: u64) -> Self {
-        Self { function, range, value, overload: false, timestamp_ns }
+        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None }
     }
 }
 
@@ -449,6 +451,7 @@ impl FrontEnd for Sim {
             value,
             overload,
             timestamp_ns: self.n * 1_000_000,
+            duty_pct: None,
         }))
     }
 

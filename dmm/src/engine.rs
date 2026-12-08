@@ -388,6 +388,7 @@ impl Meter {
             unit,
             calculation,
             timestamp_ns: raw.timestamp_ns,
+            duty_pct: raw.duty_pct,
         }))
     }
 
