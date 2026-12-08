@@ -1,0 +1,340 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The read-outs. The main one: the function and range in the left column, the value in seven segments with its
+// unit, the bar graph and the trend. The 2ND one below it, smaller, without bar graph and trend; a tap on it swaps
+// the two.
+
+import { Theme, Faces } from "theme.slint";
+import { Meter, Reading } from "meter.slint";
+import { BarGraph } from "bargraph.slint";
+import { Trend } from "trend.slint";
+import { BaseText } from "widgets.slint";
+
+// Text at most `max-size` big, smaller when it would not fit its width.
+component FitText inherits Rectangle {
+    in property <string> text;
+    in property <color> fg;
+    in property <length> max-size;
+    in property <int> font-weight: 500;
+    probe := Text {
+        visible: false;
+        text: root.text;
+        font-size: root.max-size;
+        font-weight: root.font-weight;
+    }
+    Text {
+        x: 0px;
+        width: root.width;
+        text: root.text;
+        color: root.fg;
+        horizontal-alignment: left;
+        font-size: probe.preferred-width > root.width
+            ? max(Math.floor(root.max-size * (root.width / probe.preferred-width) / 1px) * 1px, 10px)
+            : root.max-size;
+        font-weight: root.font-weight;
+        vertical-alignment: center;
+    }
+}
+
+// The value in seven segments, as large as `fill` of the largest size whose digits fit `band-h` and whose widest
+// reading fits the width. Right-aligned, so the digits stay put while the reading changes.
+component Value inherits Rectangle {
+    in property <string> text;
+    in property <color> fg;
+    in property <length> band-h;
+    in property <float> fill: 1.0;
+    // the digit height drawn, which is also where the baseline is
+    out property <length> digit-h: value.font-size;
+    // the widest normal reading, which sets the size: a sign, six digits and the point (5.5 digits)
+    budget := Text {
+        visible: false;
+        text: "-888.888";
+        font-family: Faces.value;
+        font-size: 100px;
+        font-weight: 700;
+        font-italic: true;
+    }
+    // the reading itself, which only shrinks the value when it is wider still (a diode's seven digits)
+    actual := Text {
+        visible: false;
+        text: root.text;
+        font-family: Faces.value;
+        font-size: 100px;
+        font-weight: 700;
+        font-italic: true;
+    }
+    property <length> largest: min(root.band-h, 100px * root.width / budget.preferred-width);
+    property <length> fits: 100px * root.width / max(actual.preferred-width, 1px);
+    value := Text {
+        y: 0px;
+        width: root.width;
+        text: root.text;
+        color: root.fg;
+        font-family: Faces.value;
+        font-size: Math.floor(min(root.largest * root.fill, root.fits) / 1px) * 1px;
+        font-weight: 700;
+        font-italic: true;
+        horizontal-alignment: right;
+        vertical-alignment: top;
+    }
+}
+
+export component MainPanel inherits Rectangle {
+    in property <Reading> reading;
+    // the trend's grid in pixels, for the trace
+    out property <int> trend-points: trend.points;
+    out property <int> trend-rows: trend.rows;
+
+    border-radius: max(Theme.radius, 8px);
+    border-width: 1px;
+    border-color: Theme.panel-border;
+    background: Theme.panel;
+
+    // the left column; its block moves up when the panel is short (2ND on), clear of the captions
+    property <length> mid: root.height >= 340px ? root.height / 2 : (root.height - 74px - 174px) / 2 + 72px;
+    Rectangle {
+        x: 230px;
+        y: 14px;
+        width: 1px;
+        height: root.height - 28px;
+        background: Theme.panel-border;
+    }
+    if root.reading.overload: Text {
+        x: 16px;
+        y: 18px;
+        height: 32px;
+        text: "OVERLOAD";
+        color: Theme.danger;
+        font-size: 18px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    FitText {
+        x: 16px;
+        y: root.mid - 72px;
+        width: 202px;
+        height: 56px;
+        text: root.reading.function;
+        fg: Theme.reading;
+        max-size: 26px;
+    }
+    FitText {
+        x: 16px;
+        y: root.mid - 18px;
+        width: 202px;
+        height: 68px;
+        text: root.reading.range1;
+        fg: Theme.reading;
+        max-size: 64px;
+        font-weight: 400;
+    }
+    FitText {
+        x: 16px;
+        y: root.mid + 46px;
+        width: 202px;
+        height: 56px;
+        text: root.reading.range2;
+        fg: Theme.reading;
+        max-size: 26px;
+    }
+    // the range mode and the resolution of the rate; READ AD's raw bytes in their place
+    if Meter.ad-text == "": Rectangle {
+        Text {
+            x: 16px;
+            y: root.height - 74px;
+            height: 18px;
+            text: Meter.range-caption;
+            color: Theme.dim;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 16px;
+            y: root.height - 50px;
+            height: 18px;
+            text: "RESOLUTION";
+            color: Theme.dim;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 16px;
+            y: root.height - 32px;
+            height: 28px;
+            text: Meter.resolution;
+            color: Theme.label;
+            font-size: 18px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    if Meter.ad-text != "": Text {
+        x: 16px;
+        y: root.height - 78px;
+        width: 202px;
+        height: 72px;
+        text: Meter.ad-text;
+        color: Theme.dim;
+        font-size: 12px;
+        wrap: word-wrap;
+        vertical-alignment: bottom;
+    }
+
+    // the right side: the value hugs the top, the bar graph sticks under it, the trend takes the rest. A short panel
+    // (the 2ND on) gives the value less, so the trend keeps room.
+    property <length> rx: 240px;
+    property <length> rw: root.width - 250px;
+    property <bool> short: root.height < 340px;
+    value := Value {
+        x: root.rx;
+        y: root.short ? 16px : 32px;
+        // the unit keeps the right edge
+        width: root.rw - 121px;
+        height: self.digit-h;
+        band-h: root.short ? root.height * 0.3 : root.height / 2;
+        fill: Meter.value-fill;
+        text: root.reading.value;
+        fg: root.reading.color;
+    }
+    unit := Text {
+        x: root.width - 8px - self.width;
+        y: value.y + value.digit-h - self.font-metrics.ascent;
+        text: root.reading.unit;
+        color: Theme.reading;
+        font-size: 45px;
+        font-weight: 500;
+    }
+    if Meter.duty != "": Rectangle {
+        BaseText {
+            x: root.rx;
+            base: value.y + value.digit-h + 24px;
+            text: Meter.duty;
+            color: Theme.label;
+            font-size: 18px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: root.rx + 200px;
+            base: value.y + value.digit-h + 24px;
+            text: Meter.width;
+            color: Theme.label;
+            font-size: 18px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: root.rx + 430px;
+            base: value.y + value.digit-h + 24px;
+            text: Meter.reciprocal;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+    bar := BarGraph {
+        x: root.rx;
+        y: value.y + value.digit-h + (root.short ? 28px : 40px);
+        width: root.rw;
+        height: (root.height < 340px ? 26px : 28px) + 18px;
+    }
+    trend := Trend {
+        x: root.rx;
+        y: bar.y + bar.height + 8px;
+        width: root.rw;
+        height: max(root.height - 10px - self.y, 40px);
+    }
+}
+
+export component SecondPanel inherits Rectangle {
+    in property <Reading> reading;
+
+    border-radius: max(Theme.radius, 8px);
+    border-width: 1px;
+    border-color: Theme.panel-border;
+    background: touch.pressed ? Theme.btn : Theme.panel;
+
+    property <length> mid: root.height / 2;
+    BaseText {
+        x: 12px;
+        base: 14px;
+        text: "2ND";
+        color: Theme.dim;
+        font-size: 12px;
+    }
+    Rectangle {
+        x: 190px;
+        y: 10px;
+        width: 1px;
+        height: root.height - 20px;
+        background: Theme.panel-border;
+    }
+    if root.reading.overload: Text {
+        x: 14px;
+        y: 10px;
+        height: 22px;
+        text: "OVERLOAD";
+        color: Theme.danger;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    FitText {
+        x: 14px;
+        y: root.mid - 40px;
+        width: 166px;
+        height: 32px;
+        text: root.reading.function;
+        fg: Theme.reading;
+        max-size: 18px;
+    }
+    FitText {
+        x: 14px;
+        y: root.mid - 8px;
+        width: 166px;
+        height: 28px;
+        text: root.reading.range1;
+        fg: Theme.reading;
+        max-size: 18px;
+    }
+    FitText {
+        x: 14px;
+        y: root.mid + 18px;
+        width: 166px;
+        height: 28px;
+        text: root.reading.range2;
+        fg: Theme.reading;
+        max-size: 18px;
+    }
+    value := Text {
+        x: 198px;
+        y: (root.height - self.font-size) / 2;
+        width: root.width - 190px - 120px;
+        text: root.reading.value;
+        color: root.reading.color;
+        font-family: Faces.value;
+        font-size: 64px;
+        font-weight: 700;
+        font-italic: true;
+        horizontal-alignment: right;
+        vertical-alignment: top;
+    }
+    Text {
+        x: root.width - 8px - self.width;
+        y: value.y + value.font-size - self.font-metrics.ascent;
+        text: root.reading.unit;
+        color: Theme.reading;
+        font-size: 26px;
+        font-weight: 500;
+    }
+
+    // the whole panel is the swap button (on a child: a component's root element is not in the element tree the
+    // scripts search)
+    Rectangle {
+        accessible-role: button;
+        accessible-label: "2ND";
+        accessible-action-default => { Meter.swap(); }
+        touch := TouchArea {
+            clicked => { Meter.swap(); }
+        }
+    }
+}

@@ -11,6 +11,8 @@
 //!   zero                REL/dB reference from the current reading
 //!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
+//!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
+//!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
@@ -33,36 +35,42 @@
 //! the trend come out the same on every machine and every run.
 
 use crate::app::{Action, App, MenuPage, Screen};
-use crate::screen;
+#[cfg(test)]
+use crate::view::Classic;
+use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
-use opendm858_render::{Canvas, Fonts};
 
 /// The simulated time from one measurement of a script to the next.
 pub const FRAME: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Runs `text`; returns the first failure as `line N: message`.
+/// Runs `text` on the hand-drawn screen; returns the first failure as `line N: message`.
+#[cfg(test)]
 pub fn run(app: &mut App, text: &str) -> Result<(), String> {
-    let fonts = Fonts::load();
+    run_in(app, &mut Classic::new(), text)
+}
+
+/// Runs `text` on `view`; returns the first failure as `line N: message`.
+pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), String> {
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        command(app, &fonts, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+        command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
     }
     Ok(())
 }
 
 /// One command, as the REPL and the scripts run it.
-pub fn line(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
+pub fn line(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Ok(());
     }
-    command(app, fonts, line)
+    command(app, view, line)
 }
 
-fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
+fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
     let w: Vec<&str> = line.split_whitespace().collect();
     let arg = |n: usize| w.get(n).copied().ok_or_else(|| format!("missing argument {n}"));
     match w[0] {
@@ -124,10 +132,14 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
             let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;
-            match screen::hit(app, x, y) {
-                Some(a) => app.run(a),
-                None => app.toast = format!("no control at {x},{y}"),
+            view.tap(app, x, y);
+        }
+        "press" => {
+            let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();
+            if label.is_empty() {
+                return Err("missing argument 1".into());
             }
+            view.press(app, label)?;
         }
         "second" => {
             let f = match arg(1)?.to_ascii_lowercase().as_str() {
@@ -167,9 +179,8 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
         "warmup" => println!("{}", app.warmup_text()),
         "shot" => {
             let path = arg(1)?;
-            let mut cv = Canvas::new(screen::W, screen::H);
-            screen::draw(app, &mut cv, fonts);
-            std::fs::write(path, opendm858_render::png::png_of(&cv)).map_err(|e| format!("{path}: {e}"))?;
+            let cv = view.canvas(app);
+            std::fs::write(path, opendm858_render::png::png_of(cv)).map_err(|e| format!("{path}: {e}"))?;
             println!("shot {path}");
         }
         "expect" => expect(app, &w[1..])?,
@@ -298,6 +309,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen;
 
     #[test]
     fn a_script_drives_the_meter_and_checks_it() {

@@ -1,0 +1,43 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The colours of the meter's themes (src/theme.rs), set from Rust. The defaults are the dark theme, so a preview
+// shows the screen as the meter starts.
+
+export global Theme {
+    in property <color> bg: #0a0a0b;
+    in property <color> bar: #151516;
+    in property <color> panel: #121213;
+    in property <color> panel-border: #2c2c2e;
+    in property <color> btn: #1e1e20;
+    in property <color> btn-border: #343437;
+    in property <color> btn-active: #242428;
+    in property <color> btn-active-border: #f4f4f4;
+    in property <color> btn-on: #0080c8;
+    in property <color> btn-on-fg: #f2f2f2;
+    in property <color> btn-on-border: #f2f2f2;
+    in property <color> text: #f2f2f2;
+    in property <color> label: #c8c8c8;
+    in property <color> dim: #909092;
+    in property <color> accent: #f4f4f4;
+    in property <color> reading: #f2f020;
+    in property <color> value: #f2f020;
+    in property <color> plot: #f2f020;
+    in property <color> bar-fill: #35b0ee;
+    in property <color> ok: #3fb950;
+    in property <color> warn: #e3b341;
+    in property <color> danger: #f85149;
+    in property <length> radius: 6px;
+
+    // The tints the screen mixes from these, as the hand-drawn screen did: `a.mix(b, f)` is f of a and 1 - f of b.
+    out property <color> bar-graph-bg: root.panel.mix(root.bg, 175 / 255);
+    out property <color> trend-bg: root.panel.mix(root.bg, 185 / 255);
+    out property <color> grid: root.panel-border.mix(root.dim, 195 / 255);
+    out property <color> toast-bg: root.bar.mix(root.warn, 215 / 255);
+}
+
+// The faces: Roboto for the text, a seven-segment face for the readings.
+export global Faces {
+    out property <string> text: "Roboto";
+    out property <string> value: "DSEG7 Classic";
+}

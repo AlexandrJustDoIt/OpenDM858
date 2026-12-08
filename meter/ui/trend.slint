@@ -1,0 +1,149 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The trend: the recent readings as a trace over a dashed grid, one sample a pixel from the left. The scale on the
+// left with the interval chip (a tap cycles the interval), the highest, lowest and REL readings on the right.
+
+import { Theme } from "theme.slint";
+import { Meter } from "meter.slint";
+import { BaseText } from "widgets.slint";
+
+// A small caption over a reading, in the right-hand column; `base` is the caption's baseline in the trend.
+component Stat inherits Rectangle {
+    in property <string> caption;
+    in property <string> value;
+    in property <color> value-color: Theme.reading;
+    in property <length> base;
+    y: 0px;
+    width: 90px;
+    height: 1px;
+    BaseText {
+        x: 0px;
+        base: root.base;
+        text: root.caption;
+        color: Theme.label;
+        font-size: 12px;
+        font-weight: 500;
+    }
+    BaseText {
+        x: 0px;
+        base: root.base + 18px;
+        text: root.value;
+        color: root.value-color;
+        font-size: 14px;
+        font-weight: 500;
+    }
+}
+
+export component Trend inherits Rectangle {
+    // the trace's room in pixels: one sample a pixel across, the scale's top to bottom down
+    out property <int> points: Math.floor(grid.width / 1px);
+    out property <int> rows: Math.floor(grid.height / 1px);
+
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.panel-border;
+    background: Theme.trend-bg;
+
+    grid := Rectangle {
+        x: 58px;
+        y: 6px;
+        width: root.width - 58px - 92px - 4px;
+        height: root.height - 12px;
+
+        // the grid and the trace, drawn in Rust one sample a pixel (see src/ui/plot.rs)
+        Image {
+            x: 0px;
+            y: 0px;
+            width: root.points * 1px;
+            height: root.rows * 1px;
+            source: Meter.trend-image;
+        }
+        if Meter.trend-note != "": BaseText {
+            x: 6px;
+            base: 14px;
+            text: Meter.trend-note;
+            color: Theme.dim;
+            font-size: 12px;
+        }
+    }
+
+    // a short trend (the 2ND on) keeps the scale's ends, the highest and the lowest reading
+    property <bool> compact: grid.height < 110px;
+
+    // the interval chip between the scale's top and middle labels; in the middle of a short trend
+    property <length> chip-top: grid.y + 24px;
+    property <length> chip-bottom: grid.y + grid.height / 2 + 3px;
+    chip := Rectangle {
+        x: 3px;
+        y: root.compact ? grid.y + Math.floor((grid.height - 20px) / 2 / 1px) * 1px
+            : root.chip-bottom - root.chip-top > 20px ? root.chip-top + Math.floor((root.chip-bottom - root.chip-top - 20px) / 2 / 1px) * 1px
+            : root.chip-top;
+        width: 54px;
+        height: 20px;
+        border-radius: 4px;
+        background: chip-touch.pressed ? Theme.btn-border : Theme.btn;
+        accessible-role: button;
+        accessible-label: Meter.trend-interval;
+        accessible-action-default => { Meter.trend-interval-next(); }
+        Text {
+            text: Meter.trend-interval;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        chip-touch := TouchArea {
+            clicked => { Meter.trend-interval-next(); }
+        }
+    }
+
+    if Meter.trend-note == "": Rectangle {
+        // the scale, in the value's units
+        BaseText {
+            x: 4px;
+            base: grid.y + 10px;
+            text: Meter.trend-hi;
+            color: Theme.label;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        if !root.compact: BaseText {
+            x: 4px;
+            base: grid.y + Math.floor(grid.height / 2 / 1px) * 1px + 5px;
+            text: Meter.trend-mid;
+            color: Theme.label;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: 4px;
+            base: grid.y + grid.height;
+            text: Meter.trend-lo;
+            color: Theme.label;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        // the readings' range and the REL reference
+        Stat {
+            x: grid.x + grid.width + 6px;
+            caption: "MAX";
+            value: Meter.trend-max;
+            base: grid.y + 10px;
+        }
+        Stat {
+            x: grid.x + grid.width + 6px;
+            caption: "MIN";
+            value: Meter.trend-min;
+            base: root.compact ? grid.y + grid.height - 26px : grid.y + Math.floor(grid.height / 2 / 1px) * 1px + 2px;
+        }
+        if !root.compact: Stat {
+            x: grid.x + grid.width + 6px;
+            caption: "REL";
+            value: Meter.trend-rel;
+            value-color: Meter.trend-rel-on ? Theme.accent : Theme.dim;
+            base: grid.y + grid.height - 26px;
+        }
+    }
+}
