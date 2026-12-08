@@ -44,6 +44,8 @@ kernel/sunxi/fel-boot.sh
 ```
 
 The boot sequence: SPL inits DRAM (DDR3, 480 MHz) and returns to FEL; the script writes the kernel at `0x42000000`, the
-DTB at `0x43000000`, the initramfs at `0x44000000`, then runs U-Boot (`0x4a000000`), whose fixed `bootcmd` runs
-`bootz` with `rdinit=/init`. `opendm858` runs as init and draws the meter on `/dev/fb0`; the boot console also goes to
+DTB at `0x43000000`, the initramfs at `0x41000000` and a uEnv at `0x43100000`, then runs U-Boot (`0x4a000000`).
+U-Boot's own `bootcmd` boots the eMMC (p10, else the stock p6); started over FEL it imports the uEnv, whose `bootcmd`
+runs `bootz` on the loaded images instead (`rdinit=/init`).
+`opendm858` runs as init and draws the meter on `/dev/fb0`; the boot console also goes to
 the panel (`console=tty0`) once the DRM driver is up, and to UART0 throughout.

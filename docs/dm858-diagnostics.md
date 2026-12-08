@@ -41,10 +41,10 @@ working even when `/init` is broken.
    gzip -t kernel/sunxi/initramfs.cpio.gz
    gzip -dc kernel/sunxi/initramfs.cpio.gz | cpio -t | head
    ```
-   Also check the size in the U-Boot `bootcmd`. The initramfs now carries the
-   loader, `opendm858` and the modules, so it no longer fits in 1 MiB; this
-   repository passes `bootz 0x42000000 0x44000000:0x800000 0x43000000`
-   (`kernel/sunxi/uboot/rigol_dm858_defconfig`). Declaring more room than the
+   Also check the size in the `bootz`. The initramfs now carries the
+   loader, `opendm858` and the modules, so it no longer fits in 1 MiB;
+   `fel-boot.sh` passes the exact size in the uEnv it loads
+   (`bootz 0x42000000 0x41000000:<size> 0x43000000`). Declaring more room than the
    gzip stream uses is safe; declaring less truncates it. The register dumper
    does not depend on the initramfs.
 3. **The `замечание.txt` hypothesis is obsolete.** TCON-TOP reset deassert and
