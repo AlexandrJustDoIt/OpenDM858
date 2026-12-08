@@ -1,0 +1,200 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+use opendm858_dmm::{Calculation, Function, Rate};
+
+use super::*;
+
+fn press(app: &mut App, a: Action) {
+    app.run(a);
+}
+
+#[test]
+fn starts_like_the_reference_picture() {
+    let app = App::new();
+    assert_eq!(app.main_text(), "100.00 mV");
+    assert_eq!(app.range_label(), "AUTO 100 mV");
+    assert_eq!(app.screen, Screen::Main);
+    assert_eq!(app.second_text(), "off");
+}
+
+#[test]
+fn full_scale_labels_match_the_stock_ones() {
+    assert_eq!(full_scale_label(Function::Dcv, 0), "100 mV");
+    assert_eq!(full_scale_label(Function::Dcv, 4), "1000 V");
+    assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
+    assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
+    assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
+}
+
+#[test]
+fn the_network_mode_toggles() {
+    let mut app = App::new();
+    assert_eq!(app.net.mode, crate::net::NetMode::Static);
+    press(&mut app, Action::NetModeToggle);
+    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
+    assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Dhcp.name()));
+    press(&mut app, Action::NetModeToggle);
+    assert_eq!(app.net.mode, crate::net::NetMode::Static);
+}
+
+#[test]
+fn the_keyboard_types_an_ip_address() {
+    let mut app = App::new();
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    assert!(app.keyboard.is_some());
+    press(&mut app, Action::KbClear);
+    for c in "10.0.0.1".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    assert_eq!(app.net.gw, "10.0.0.1");
+    assert!(app.keyboard.is_none());
+    // an invalid address keeps the keyboard open
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Ip));
+    press(&mut app, Action::KbClear);
+    press(&mut app, Action::KbInput('9'));
+    press(&mut app, Action::KbOk);
+    assert!(app.keyboard.is_some());
+    assert_eq!(app.toast, "Not an IPv4 address");
+}
+
+#[test]
+fn the_value_font_size_is_a_setting() {
+    let mut app = App::new();
+    assert_eq!(app.value_font, ValueFont::Mega);
+    press(&mut app, Action::ValueFontDropdown);
+    assert!(app.value_font_dropdown);
+    press(&mut app, Action::ValueFontSet(ValueFont::Big));
+    assert_eq!(app.value_font, ValueFont::Big);
+    assert!(!app.value_font_dropdown);
+    assert_eq!(app.toast, "Value size: Big");
+}
+
+#[test]
+fn the_value_font_face_is_a_setting() {
+    let mut app = App::new();
+    assert_eq!(app.value_face, "Audimat");
+    press(&mut app, Action::ValueFaceDropdown);
+    assert!(app.value_face_dropdown);
+    let name = opendm858_render::Fonts::global().values[1].name.clone();
+    press(&mut app, Action::ValueFaceSet(1));
+    assert_eq!(app.value_face, name);
+    assert!(!app.value_face_dropdown);
+    assert_eq!(app.toast, format!("Value font: {name}"));
+}
+
+#[test]
+fn the_sensor_type_dropdown_replaces_auto_in_the_sensor_function() {
+    use opendm858_hal::dm858::sensor::SensorType;
+    let mut app = App::new();
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeDropdown);
+    assert!(app.sensor_dropdown);
+    assert!(!app.range_dropdown);
+    press(&mut app, Action::SensorTypeSet(SensorType::TcT));
+    assert_eq!(app.meter.settings().sensor_type, SensorType::TcT);
+    assert!(!app.sensor_dropdown);
+    assert_eq!(app.toast, "Sensor: TC T");
+}
+
+#[test]
+fn the_rate_dropdown_sets_the_hy3131_polling() {
+    let mut app = App::new();
+    assert_eq!(app.meter.settings().rate, Rate::Medium);
+    press(&mut app, Action::RateDropdown);
+    assert!(app.rate_dropdown);
+    press(&mut app, Action::RateSet(Rate::Fast));
+    assert_eq!(app.meter.settings().rate, Rate::Fast);
+    assert!(!app.rate_dropdown);
+    press(&mut app, Action::Rate);
+    assert_eq!(app.meter.settings().rate, Rate::Slow);
+    assert_eq!(app.toast, "Rate: Slow");
+}
+
+#[test]
+fn math_is_refused_in_auto_and_for_current_db() {
+    let mut app = App::new();
+    press(&mut app, Action::Calc(Calculation::Rel));
+    assert_eq!(app.toast, "math is off in AUTO range");
+    press(&mut app, Action::Function(Function::Dci));
+    press(&mut app, Action::Auto);
+    press(&mut app, Action::RangeDown);
+    press(&mut app, Action::Calc(Calculation::Db));
+    assert_eq!(app.toast, "dB and dBm are for voltage only");
+}
+
+#[test]
+fn range_keys_step_and_stop_at_the_ends() {
+    let mut app = App::new();
+    press(&mut app, Action::RangeDown);
+    assert_eq!(app.meter.settings().range, Range::Index(0));
+    press(&mut app, Action::RangeDown);
+    assert_eq!(app.meter.settings().range, Range::Index(0));
+    for _ in 0..10 {
+        press(&mut app, Action::RangeUp);
+    }
+    assert_eq!(app.meter.settings().range, Range::Index(4)); // 1000 V, the top DCV range
+}
+
+#[test]
+fn single_takes_one_reading_and_holds() {
+    let mut app = App::new();
+    let before = app.frames;
+    press(&mut app, Action::Single);
+    assert!(app.meter.is_holding());
+    let held = app.frames;
+    press(&mut app, Action::RunHold);
+    assert!(!app.meter.is_holding());
+    assert_eq!(held, before + 1);
+}
+
+#[test]
+fn second_measures_the_same_input_in_its_own_function() {
+    let mut app = App::new();
+    app.set_input(2.5);
+    press(&mut app, Action::Second(Some(Function::Acv)));
+    assert_eq!(app.screen, Screen::Main);
+    assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
+    assert_eq!(app.second_text(), "002.50 V");
+    press(&mut app, Action::Second(None));
+    assert_eq!(app.second_text(), "off");
+}
+
+#[test]
+fn swap_exchanges_the_two_measurements_and_needs_2nd() {
+    let mut app = App::new();
+    press(&mut app, Action::Swap);
+    assert_eq!(app.toast, "2ND is off");
+    press(&mut app, Action::Second(Some(Function::Ohm2)));
+    let main_before = app.main_text();
+    let second_before = app.second_text();
+    press(&mut app, Action::Swap);
+    assert_eq!(app.main_text(), second_before);
+    assert_eq!(app.second_text(), main_before);
+}
+
+#[test]
+fn hold_applies_to_both_meters() {
+    let mut app = App::new();
+    press(&mut app, Action::Second(Some(Function::Acv)));
+    press(&mut app, Action::RunHold);
+    assert!(app.meter.is_holding());
+    assert!(app.second.as_ref().unwrap().meter.is_holding());
+}
+
+#[test]
+fn unsupported_controls_say_so() {
+    let mut app = App::new();
+    press(&mut app, Action::Unsupported("Display"));
+    assert_eq!(app.toast, "Display is not in the debug UI yet");
+}
+
+#[test]
+fn beeper_toggles_its_state() {
+    let mut app = App::new();
+    press(&mut app, Action::Beeper);
+    assert!(app.beeper);
+    press(&mut app, Action::Beeper);
+    assert!(!app.beeper);
+}
