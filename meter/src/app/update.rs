@@ -5,40 +5,6 @@
 
 use super::{App, Overlay};
 
-/// Installs the OpenDM858 update found on the UDISK volume into the recovery slot (p10). The
-/// running system lives in RAM (FEL boot or the recovery slot loaded by the stock loader), so
-/// writing the slot while running is safe; its previous content is backed up next to the update
-/// first. The update is a boot image (mkbootimg.py's output) named `opendm858-update.img`, or a
-/// package (`opendm858-update.GEL`, the stock updater's gzip tar) that holds one.
-pub(super) fn install_update() -> Result<String, String> {
-    let p10 = blkdev("p10");
-    let dirs = ["/udisk", "/mnt/udisk", "/data/media/sdcard", "/tmp"];
-    let mut pkg: Option<std::path::PathBuf> = None;
-    for d in dirs {
-        let p = std::path::Path::new(d).join("opendm858-update.img");
-        if p.is_file() {
-            return install_update_from(&p, &p10);
-        }
-        for name in [
-            "OpenDM858Update.GEL",
-            "opendm858-update.GEL",
-            "opendm858-update.gel",
-            "opendm858-update.tar.gz",
-        ] {
-            let p = std::path::Path::new(d).join(name);
-            if p.is_file() {
-                pkg = Some(p);
-                break;
-            }
-        }
-        if pkg.is_some() {
-            break;
-        }
-    }
-    let pkg = pkg.ok_or_else(|| "no OpenDM858Update.GEL (or opendm858-update.img) on the UDISK volume".to_string())?;
-    install_package(&pkg)
-}
-
 /// Install an update package the user picked: a boot image directly, or a GEL (the stock
 /// updater's gzip tar) with the image inside.
 pub(super) fn install_package(pkg: &std::path::Path) -> Result<String, String> {
@@ -52,7 +18,7 @@ pub(super) fn install_package(pkg: &std::path::Path) -> Result<String, String> {
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{e}"))?;
     let status = std::process::Command::new("tar")
         .args(["-xzf"])
-        .arg(&pkg)
+        .arg(pkg)
         .args(["-C"])
         .arg(&tmp)
         .status()

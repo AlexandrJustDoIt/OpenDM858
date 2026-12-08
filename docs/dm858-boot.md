@@ -132,12 +132,15 @@ address - the two paths differ only in who loads them.
 
 Two paths, both writing only the recovery slot:
 
-**From our system** - System menu → *Install Update*: put `opendm858-update.img` (or
-`opendm858-update.GEL`) on the UDISK volume (copy it over the network, `scp`, or from a USB stick our kernel
-mounts). The app checks the `ANDROID!` magic and the slot size, backs the current slot up to
-`opendm858-p10-backup.img` next to the update, writes p10 and asks for a reboot. The running system is in RAM,
-so rewriting the slot underneath it is safe. *Reboot* in the same menu starts the new version. Versions of the
-app itself are in About.
+**From our system** - System menu → *Install Update* opens a file browser on the USB stick (the app mounts
+`/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
+UDISK volume holds backups, not updates. Picking a `.GEL`, `.img` or `.tar.gz` asks *Install this update?*
+(files named like backups are refused); a GEL or tar is unpacked to `/tmp` and the boot image inside it is
+used. The app checks the `ANDROID!` magic and the slot size, backs the current slot up inside the meter
+(`/data/opendm858/opendm858-p10-backup.img`, one file, overwritten each time - on the stick it looked like an
+update), writes p10 and restarts the meter. The running system is in RAM, so rewriting the slot underneath it
+is safe. Without a stick, `emmc-install.sh` over ssh writes the slot too. Versions of the app itself are in
+About.
 
 **From the stock system** - the stock Rigol updater: `kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` -
 a gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks
@@ -189,7 +192,7 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
 7. **The stock updater and the GEL**: find the stock UI entry that installs `OpenDM858Update.GEL` from a USB
    stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
    so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
-   `sys.rigol.upstate` progress on screen. Then System → Install Update in our app with `opendm858-update.img`.
+   `sys.rigol.upstate` progress on screen. Then System → Install Update in our app, picking the GEL on the stick.
 
 ## Related
 

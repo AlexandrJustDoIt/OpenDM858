@@ -194,7 +194,7 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
     let mut y = TOP.h + 2;
     let h = 54;
     let mut out = Vec::new();
-    let mut push = |label: String, action: Action, active: bool, y: &mut i32, out: &mut Vec<Button>| {
+    let push = |label: String, action: Action, active: bool, y: &mut i32, out: &mut Vec<Button>| {
         out.push(Button { rect: Rect::new(x, *y, w, h), label, value: String::new(), action, active });
         *y += h + 2;
     };
@@ -348,16 +348,6 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Limit".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Limits), app.limit_on));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
-            rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
-        }
-        MenuPage::Settings => {
-            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
-            rows.push(("Continuity Threshold".into(), format!("{:.0} Ω", app.cont_threshold), Action::Screen(Screen::Functions), false));
-            rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
-            rows.push(("Network".into(), String::new(), Action::MenuOpen(MenuPage::Network), false));
-            rows.push(("Display".into(), String::new(), Action::MenuOpen(MenuPage::Display), false));
-            rows.push(("LXI".into(), "N/A".into(), Action::Unsupported("LXI"), false));
-            rows.push(("Test / Cal".into(), "N/A".into(), Action::Unsupported("Test"), false));
             rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
         }
         MenuPage::Network => {
@@ -529,7 +519,7 @@ fn draw_keyboard(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.round(entry, 6, t.bar, 255);
     cv.round_outline(entry, 6, t.panel_border);
     cv.text(&f.mb, entry.x + 12, entry.y + 30, &format!("{}:", kb.target.name()), t.dim);
-    let caret = if app.frames / 15 % 2 == 0 { "|" } else { " " };
+    let caret = if (app.frames / 15).is_multiple_of(2) { "|" } else { " " };
     cv.text(&f.mb, entry.x + 190, entry.y + 30, &format!("{}{}", kb.buf, caret), t.text);
     draw_buttons(cv, &keyboard_keys(app), &f.mb, t);
 }
@@ -1045,6 +1035,8 @@ pub(crate) fn unit_mul(unit: &str) -> f64 {
     else { 1.0 }
 }
 
+// the hand-drawn screen's drawing helpers take their whole context; the Slint UI replaces them
+#[allow(clippy::too_many_arguments)]
 fn draw_bargraph(cv: &mut Canvas, f: &Fonts, r: Rect, frac: Option<f64>, bipolar: bool, fs: Option<f64>, unit: &str, t: &Theme) {
     let bg = mix(t.panel, t.bg, 80);
     cv.round(r, 4, bg, 255);
@@ -1130,6 +1122,7 @@ fn trend_chip_rect_in(r: Rect) -> Rect {
     Rect::new(r.x + 3, y, 54, 20)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_trend(cv: &mut Canvas, f: &Fonts, r: Rect, trend: &[f32], rel_ref: Option<f64>, t: &Theme, interval: &str, disp: f64) {
     let bg = mix(t.panel, t.bg, 70);
     cv.round(r, 4, bg, 255);
@@ -1265,7 +1258,6 @@ fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i
     let budget = (tab_step(base) * 7).max(1);
     let fit = (band_h.max(1) as f64 / cap as f64).min(max_w.max(1) as f64 / budget as f64);
     let k = fit * fill as f64 / 100.0;
-    let tw = base.width(s).max(1);
     let n = (k * 1024.0).round().max(1.0) as i32;
     // The height is constant whatever the reading says; only a string over the width budget
     // condenses horizontally - the stock's display style. The width is the tabular grid (a
@@ -1351,6 +1343,7 @@ fn value_fill(cv: &mut Canvas, base: &Font, r: Rect, s: &str, c: Rgb, m: (i32, i
     r.y + scap
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, parts: &(String, String), r: Rect, small: bool, t: &Theme, app: &App) {
     cv.round(r, t.radius.max(8), t.panel, 255);
     cv.round_outline(r, t.radius.max(8), t.panel_border);

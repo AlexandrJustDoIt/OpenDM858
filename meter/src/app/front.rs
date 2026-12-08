@@ -11,8 +11,9 @@ use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFr
 /// Measurement front end: simulator or real hardware.
 pub enum Front {
     Sim(Sim),
+    // boxed: the hardware front end is many times the simulator's size
     #[cfg(target_os = "linux")]
-    Hw(StockFrontEnd<Box<dyn Shift595>>),
+    Hw(Box<StockFrontEnd<Box<dyn Shift595>>>),
 }
 
 impl Front {
@@ -35,7 +36,7 @@ impl Front {
         };
         let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
             .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
-        Ok(Front::Hw(hw))
+        Ok(Front::Hw(Box::new(hw)))
     }
 
     pub fn is_sim(&self) -> bool {

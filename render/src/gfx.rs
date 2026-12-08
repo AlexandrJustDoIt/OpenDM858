@@ -325,12 +325,15 @@ impl Canvas {
 
     /// `text` at a scale of `num`/`den` (e.g. 85/100): the glyph alpha is sampled with bilinear
     /// filtering and the advances scale with it. Used to fit a big value into its area.
+    // the atlas text of the hand-drawn screen; the Slint UI replaces it
+    #[allow(clippy::too_many_arguments)]
     pub fn text_scaled(&mut self, f: &Font, x: i32, y: i32, s: &str, c: Rgb, num: i32, den: i32) {
         self.text_scaled_xy(f, x, y, s, c, num, den, num, den);
     }
 
     /// `text` stretched differently across and down (`nx`/`dx` wide, `ny`/`dy` tall): the stock's
     /// digit display, tall and condensed digits that fill the value band whatever the reading.
+    #[allow(clippy::too_many_arguments)]
     pub fn text_scaled_xy(&mut self, f: &Font, x: i32, y: i32, s: &str, c: Rgb, nx: i32, dx: i32, ny: i32, dy: i32) {
         if nx <= 0 || dx <= 0 || ny <= 0 || dy <= 0 || (nx == dx && ny == dy) {
             self.text(f, x, y, s, c);

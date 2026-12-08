@@ -74,7 +74,7 @@ impl PanelInput {
             self.parser.push(&self.buf[..n as usize]);
         }
         loop {
-            match self.parser.next() {
+            match self.parser.next_frame() {
                 Ok(Some(f)) => out.push(f),
                 Ok(None) => break,
                 Err(e) => {

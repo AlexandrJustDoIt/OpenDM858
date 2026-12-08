@@ -11,7 +11,7 @@ use crate::keyboard::{KbTarget, Keyboard};
 use crate::net::NetMode;
 use crate::theme::ThemeId;
 
-use super::update::{install_package, install_update, set_boot_default};
+use super::update::{install_package, set_boot_default};
 use super::{App, Front, ListKind, MenuPage, Overlay, Screen, Second, ValueFont, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
@@ -64,10 +64,6 @@ pub enum Action {
     /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
     /// off restores "ANDROID!" and clears misc, so a normal boot gives the stock system.
     BootDefaultToggle,
-    /// Install the OpenDM858 update found on the UDISK volume (opendm858-update.img, or a
-    /// *.GEL/zip holding one) into the recovery slot (p10). The running system is in RAM, so
-    /// writing the slot is safe; the previous slot content goes to UDISK as a backup.
-    InstallUpdate,
     /// Open the file browser (the USB stick) and pick an update package by hand.
     UpdateBrowse,
     /// Enter/choose a browser entry (index into the listing).
@@ -96,16 +92,12 @@ pub enum Action {
     ContThresholdDown,
     /// Increase continuity threshold (Ω).
     ContThresholdUp,
-    /// Decrease display brightness (percent).
-    BrightnessDown,
-    /// Increase display brightness (percent).
     /// The brightness slider row: set by tapping it.
     BrightnessSlider,
     /// Set the brightness in percent (0..=100) and keep it.
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
     BrightnessPreview(u8),
-    BrightnessUp,
     /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
     /// Clear the trend and the statistics of the Math page.
@@ -320,19 +312,6 @@ impl App {
                     Err(e) => self.toast = format!("Boot default: {e}"),
                 }
             }
-            Action::InstallUpdate => {
-                match install_update() {
-                    Ok(msg) => {
-                        self.toast = format!("{msg} - rebooting");
-                        std::process::Command::new("sync").status().ok();
-                        #[cfg(target_os = "linux")]
-                        unsafe {
-                            libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
-                        }
-                    }
-                    Err(e) => self.toast = format!("Update: {e}"),
-                }
-            }
             Action::UpdateBrowse => {
                 // the settings dialog would sit on top of the browser and eat every tap
                 self.close_overlays();
@@ -420,14 +399,6 @@ impl App {
             Action::ContThresholdUp => {
                 self.step_cont_threshold(1);
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
-            }
-            Action::BrightnessDown => {
-                self.step_brightness(-1);
-                self.toast = format!("Brightness: {}%", self.brightness);
-            }
-            Action::BrightnessUp => {
-                self.step_brightness(1);
-                self.toast = format!("Brightness: {}%", self.brightness);
             }
             Action::TrendClear => {
                 self.trend.clear();
@@ -663,14 +634,6 @@ impl App {
             return;
         }
         let _ = opendm858_hal::dm858::brightness::set_brightness_percent(self.brightness as i32);
-    }
-
-    pub(super) fn step_brightness(&mut self, dir: i32) {
-        let cur = self.brightness as i32;
-        let next = (cur + dir * 10).clamp(1, 100) as u8;
-        self.brightness = next;
-        self.apply_brightness();
-        self.save_state();
     }
 
     pub(super) fn step_cont_threshold(&mut self, dir: i32) {

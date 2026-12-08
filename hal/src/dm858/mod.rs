@@ -17,6 +17,8 @@ pub mod panel;
 pub mod range;
 pub mod sensor;
 pub mod stock_config;
+// generated from the NIST tables (see its header), with the curves named as the sensor types are (TcB, ...)
+#[allow(non_upper_case_globals)]
 pub mod tc_tables;
 pub mod thermal;
 
