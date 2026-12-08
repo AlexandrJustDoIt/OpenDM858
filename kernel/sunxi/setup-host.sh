@@ -6,7 +6,7 @@
 #
 #   sudo kernel/sunxi/setup-host.sh
 #
-# Run once on a fresh Ubuntu host. Idempotent: safe to re-run. Nothing is
+# Run once on a fresh Debian or Ubuntu host. Idempotent: safe to re-run. Nothing is
 # written to the DM858; this only prepares the PC.
 
 set -eu
@@ -34,6 +34,8 @@ apt-get install -y -qq --no-install-recommends \
 apt-get install -y -qq --no-install-recommends adb 2>/dev/null || \
 	apt-get install -y -qq --no-install-recommends android-tools-adb
 apt-get install -y -qq --no-install-recommends docker.io 2>/dev/null || true
+# Debian 13 and later ship the docker command in its own package, which docker.io only recommends.
+apt-get install -y -qq --no-install-recommends docker-cli 2>/dev/null || true
 
 # Serial console (CH340 on /dev/ttyUSB0), FEL USB and Docker without sudo.
 usermod -aG dialout,docker "$user" 2>/dev/null || true
