@@ -127,7 +127,7 @@ impl FrontEnd for Front {
         }
     }
 
-    fn read(&mut self) -> Result<RawReading, FrontEndError> {
+    fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
         match self {
             Front::Sim(s) => s.read(),
             #[cfg(target_os = "linux")]
