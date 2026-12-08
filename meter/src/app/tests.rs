@@ -198,3 +198,20 @@ fn beeper_toggles_its_state() {
     press(&mut app, Action::Beeper);
     assert!(!app.beeper);
 }
+
+#[test]
+fn the_settings_survive_a_restart_only_through_a_state_file() {
+    let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::Acv));
+    press(&mut app, Action::Theme(ThemeId::Light));
+    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(again.meter.settings().function, Function::Acv);
+    assert_eq!(again.theme_id, ThemeId::Light);
+    // without a state file nothing is read back
+    let fresh = App::new();
+    assert_eq!(fresh.meter.settings().function, Function::Dcv);
+    assert_eq!(fresh.theme_id, ThemeId::default());
+}

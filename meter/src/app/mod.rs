@@ -10,6 +10,8 @@
 //! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
 //! only supported with the simulated front end.
 
+use std::path::PathBuf;
+
 use opendm858_dmm::{Meter, Range, Reading};
 use opendm858_hal::dm858::frontend::{AdRaw, Sim};
 
@@ -19,6 +21,7 @@ use crate::net::NetConfig;
 
 mod action;
 mod beep;
+mod clock;
 mod front;
 mod measure;
 mod state;
@@ -28,6 +31,7 @@ mod update;
 mod tests;
 
 pub use action::Action;
+pub use clock::Clock;
 pub use front::Front;
 pub use text::full_scale_label;
 use update::boot_default_from_hardware;
@@ -223,6 +227,10 @@ pub struct App {
     trend_last_push: Option<std::time::Instant>,
     /// Trend sample interval in ms; 0 = auto (follows measurement rate).
     pub trend_ms: u64,
+    /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
+    state_file: Option<PathBuf>,
+    /// The time the display smoothing and the trend run on.
+    pub clock: Clock,
 }
 
 impl Default for App {
@@ -237,7 +245,14 @@ impl App {
         Self::with_front(Front::sim_default())
     }
 
+    /// A meter on `front` with the default settings, on the system clock, keeping no settings.
     pub fn with_front(front: Front) -> Self {
+        Self::start(front, None, Clock::System)
+    }
+
+    /// A meter on `front` that reads its settings from `state_file` (if it exists), writes them back there on a
+    /// change, and runs on `clock`.
+    pub fn start(front: Front, state_file: Option<PathBuf>, clock: Clock) -> Self {
         let mut app = Self {
             meter: Meter::new(),
             front,
@@ -290,16 +305,16 @@ impl App {
             trend: Vec::new(),
             trend_last_push: None,
             trend_ms: 0,
+            state_file,
+            clock,
         };
-        if !cfg!(test) {
+        if app.state_file.is_some() {
             app.restore_saved_state();
             // the boot choice reflects the flag on the device, not what was saved last time
             app.boot_default = boot_default_from_hardware();
-            app.apply_brightness();
-            app.refresh_net_status();
-        } else {
-            app.refresh_net_status();
         }
+        app.apply_brightness();
+        app.refresh_net_status();
         app.measure();
         app
     }

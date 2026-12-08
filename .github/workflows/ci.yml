@@ -15,6 +15,17 @@ jobs:
           for c in hal dmm render dmmd meter; do
             (cd "$c" && cargo test --locked) || exit 1
           done
+      - name: UI scripts
+        run: |
+          cd meter && cargo build --locked && mkdir -p target/test-shots
+          for t in tests/*.txt; do ./target/debug/opendm858 --script "$t" || exit 1; done
+      - name: UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-shots
+          path: meter/target/test-shots/*.png
+          if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
         run: (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
       - name: Shell syntax

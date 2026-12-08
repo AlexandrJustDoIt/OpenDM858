@@ -13,7 +13,7 @@ use crate::{make_app, screen, script, HwOpts};
 /// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end.
 pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
     let fonts = opendm858_render::Fonts::load();
-    let mut app = make_app(hw);
+    let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
             app.set_input(v);

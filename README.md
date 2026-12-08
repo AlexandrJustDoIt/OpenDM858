@@ -278,6 +278,9 @@ loaded over FEL or by the stock loader.
 
 - `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
   the tests and the viewer use.
+- `meter/build.sh test` runs every UI script in `meter/tests/` (screenshots in `meter/target/test-shots/`); CI runs
+  them too and keeps the screenshots as an artifact. A script starts from the default settings, saves none (unless
+  `OPEN_DM_STATE_PATH` names a settings file) and runs on a simulated clock, so every run gives the same pictures.
 - `python3 meter/tools/ui-server.py` serves the screen of a running build in a browser at
   `http://localhost:8123` and drives it over the script commands - the way the screenshots above were made.
 - `echo dbg > /tmp/opendm858-cmd` on the unit dumps the front end's last decode trace to `/tmp/opendm858.log`;
