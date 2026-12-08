@@ -25,7 +25,7 @@
 /// Stock-equivalent scaling: percent (typically 1..100) -> backlight raw value (5..250 for 2..100, min 5).
 pub fn scale_percent(percent: i32) -> u32 {
     let v = (percent as f64) * 2.5;
-    let v = if v < 5.0 { 5.0 } else if v > 255.0 { 255.0 } else { v };
+    let v = v.clamp(5.0, 255.0);
     v as u32
 }
 

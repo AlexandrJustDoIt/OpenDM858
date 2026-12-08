@@ -53,9 +53,9 @@ impl App {
             return false;
         }
         if self.cont_beep_output {
-            v >= 0.0 && v < 0.040
+            (0.0..0.040).contains(&v)
         } else {
-            v >= 0.0 && v < 0.030
+            (0.0..0.030).contains(&v)
         }
     }
 
@@ -72,9 +72,9 @@ impl App {
             return false;
         }
         if self.diode_beep_range == 1 {
-            v >= 0.025 && v < 2.05
+            (0.025..2.05).contains(&v)
         } else {
-            v >= 0.030 && v < 2.0
+            (0.030..2.0).contains(&v)
         }
     }
 

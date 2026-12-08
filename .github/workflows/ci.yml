@@ -9,11 +9,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal && rustup target add armv7-unknown-linux-musleabihf
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup target add armv7-unknown-linux-musleabihf
       - name: Tests
         run: |
           for c in hal dmm render dmmd meter; do
             (cd "$c" && cargo test --locked) || exit 1
+          done
+      - name: Clippy, no warnings
+        run: |
+          for c in hal dmm render dmmd meter; do
+            (cd "$c" && cargo clippy --locked --all-targets -- -D warnings) || exit 1
           done
       - name: UI scripts
         run: |

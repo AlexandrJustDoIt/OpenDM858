@@ -146,7 +146,7 @@ impl App {
                     self.trend_block_until = Some(now + std::time::Duration::from_secs(1));
                 }
                 let blocked = self.trend_block_until.is_some_and(|t| now < t);
-                let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
+                let push = self.trend_last_push.is_none_or(|t| now.duration_since(t).as_millis() as u64 >= interval_ms)
                     && !range_changed
                     && !self.trend_hold
                     && !blocked;
@@ -178,7 +178,6 @@ impl App {
                 self.check_continuity();
                 self.update_limit();
             }
-            Ok(None) => {}
             Err(e) => {
                 // With hardware, decoded read is not implemented yet (expected). Avoid spamming the generic
                 // "not implemented" toast every tick, but surface configure/safety errors when present.

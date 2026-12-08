@@ -110,7 +110,6 @@ impl ValueFont {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuPage {
     Root,
-    Settings,
     Network,
     Display,
     System,
@@ -121,7 +120,6 @@ impl MenuPage {
     pub const fn title(self) -> &'static str {
         match self {
             Self::Root => "Menu",
-            Self::Settings => "Settings",
             Self::Network => "Network",
             Self::Display => "Display",
             Self::System => "System",

@@ -6,8 +6,9 @@
 use opendm858_render::{rgb, Rgb};
 
 /// Identifies a built-in theme.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeId {
+    #[default]
     Dark,
     CandyClub,
     Light,
@@ -47,12 +48,6 @@ impl ThemeId {
             Self::CandyClub => Theme::candy_club(),
             Self::Light => Theme::light(),
         }
-    }
-}
-
-impl Default for ThemeId {
-    fn default() -> Self {
-        Self::Dark
     }
 }
 

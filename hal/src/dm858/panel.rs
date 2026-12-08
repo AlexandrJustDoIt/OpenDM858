@@ -102,31 +102,29 @@ impl FrameParser {
 
     /// Next valid frame, or the reason the current buffer cannot produce one. Bytes consumed by a valid frame are
     /// removed; on error the offending head (or leading garbage) is dropped.
-    pub fn next(&mut self) -> Result<Option<Frame>, FrameError> {
-        loop {
-            let Some(head) = self.buf.iter().position(|&b| b == HEAD) else {
-                // Everything is garbage; keep nothing.
-                self.buf.clear();
-                return Ok(None);
-            };
-            if head > 0 {
-                self.buf.drain(..head);
-            }
-            if self.buf.len() < FRAME_LEN {
-                return Ok(None);
-            }
-            let f = Frame::new(self.buf[1], self.buf[2], self.buf[3]);
-            if self.buf[5] != TAIL {
-                self.buf.drain(..1);
-                return Err(FrameError::BadTail);
-            }
-            if self.buf[4] != f.crc() {
-                self.buf.drain(..1);
-                return Err(FrameError::BadCrc);
-            }
-            self.buf.drain(..FRAME_LEN);
-            return Ok(Some(f));
+    pub fn next_frame(&mut self) -> Result<Option<Frame>, FrameError> {
+        let Some(head) = self.buf.iter().position(|&b| b == HEAD) else {
+            // Everything is garbage; keep nothing.
+            self.buf.clear();
+            return Ok(None);
+        };
+        if head > 0 {
+            self.buf.drain(..head);
         }
+        if self.buf.len() < FRAME_LEN {
+            return Ok(None);
+        }
+        let f = Frame::new(self.buf[1], self.buf[2], self.buf[3]);
+        if self.buf[5] != TAIL {
+            self.buf.drain(..1);
+            return Err(FrameError::BadTail);
+        }
+        if self.buf[4] != f.crc() {
+            self.buf.drain(..1);
+            return Err(FrameError::BadCrc);
+        }
+        self.buf.drain(..FRAME_LEN);
+        Ok(Some(f))
     }
 }
 
@@ -258,8 +256,8 @@ mod tests {
         let f = Frame::new(send_group::SYSTEM_CMD, system_cmd::GET_VERSION, 0);
         let mut p = FrameParser::new();
         p.push(&f.encode());
-        assert_eq!(p.next(), Ok(Some(f)));
-        assert_eq!(p.next(), Ok(None));
+        assert_eq!(p.next_frame(), Ok(Some(f)));
+        assert_eq!(p.next_frame(), Ok(None));
     }
 
     #[test]
@@ -268,14 +266,14 @@ mod tests {
         let mut p = FrameParser::new();
         p.push(&[0x00, 0x11, 0x22]);
         p.push(&good);
-        assert_eq!(p.next(), Ok(Some(Frame::new(1, key::DCV, 1))));
+        assert_eq!(p.next_frame(), Ok(Some(Frame::new(1, key::DCV, 1))));
 
         let mut bad = Frame::new(get_group::KEYCODE, key::ACV, 0).encode();
         bad[4] ^= 0xff;
         p.push(&bad);
         p.push(&good);
-        assert_eq!(p.next(), Err(FrameError::BadCrc));
-        assert_eq!(p.next(), Ok(Some(Frame::new(1, key::DCV, 1))));
+        assert_eq!(p.next_frame(), Err(FrameError::BadCrc));
+        assert_eq!(p.next_frame(), Ok(Some(Frame::new(1, key::DCV, 1))));
     }
 
     #[test]
@@ -286,8 +284,8 @@ mod tests {
         let mut p = FrameParser::new();
         p.push(&bad);
         p.push(&good);
-        assert_eq!(p.next(), Err(FrameError::BadTail));
-        assert_eq!(p.next(), Ok(Some(Frame::new(get_group::KEYCODE, key::DCV, 0))));
+        assert_eq!(p.next_frame(), Err(FrameError::BadTail));
+        assert_eq!(p.next_frame(), Ok(Some(Frame::new(get_group::KEYCODE, key::DCV, 0))));
     }
 
     #[test]

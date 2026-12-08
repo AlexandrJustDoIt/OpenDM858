@@ -159,9 +159,12 @@ The install backs up to the stick first: `opendm858-p10-stock-recovery.img` (the
 
 ### 2. From OpenDM858 itself (System → Install Update)
 
-Put `opendm858-update.img` (or `opendm858-update.GEL`) on the UDISK volume and press *System → Install
-Update*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and *Reboot* starts the
-new version. For a full install with the loader, use method 1 or 3.
+Put `OpenDM858Update.GEL` (or a boot image, `opendm858-update.img`) on a USB stick, plug it in and press
+*System → Install Update*: the app opens the stick in a file browser. Pick the file and confirm *Install this
+update?*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts
+into the new version. The slot's previous content is kept in the meter (`/data/opendm858/opendm858-p10-backup.img`).
+Only the USB stick is listed, not the UDISK volume; without a stick, use method 3. For a full install with the
+loader, use method 1 or 3.
 
 ### 3. From a PC over adb or ssh (`emmc-install.sh`)
 
@@ -240,10 +243,10 @@ both the slot and the command.
 
 ## Updating
 
-The app updates itself: put `opendm858-update.img` (or `opendm858-update.GEL`) on the UDISK volume and press
-*System → Install Update*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and
-*Reboot* starts the new version. The stock-side GEL installer updates the same way. See
-[docs/dm858-boot.md](docs/dm858-boot.md).
+The app updates itself: put `OpenDM858Update.GEL` (or `opendm858-update.img`) on a USB stick, press
+*System → Install Update*, pick the file in the browser and confirm. The recovery slot is rewritten - the system
+runs from RAM, so this is safe - and the meter restarts into the new version. The stock-side GEL installer
+updates the same way. See [docs/dm858-boot.md](docs/dm858-boot.md).
 
 ## How OpenDM858 is made
 

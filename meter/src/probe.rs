@@ -39,7 +39,6 @@ pub(super) fn hy3131_probe(path: &str, len: usize, count: usize) {
                 Err(e) => println!("reg_read cmd=0x{cmd:02x} -> error: {e}"),
             }
         }
-        return;
     }
     #[cfg(not(target_os = "linux"))]
     {
