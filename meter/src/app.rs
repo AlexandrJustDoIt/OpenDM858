@@ -97,6 +97,7 @@ pub enum MenuPage {
     Network,
     Display,
     System,
+    Limits,
 }
 
 impl MenuPage {
@@ -107,6 +108,7 @@ impl MenuPage {
             Self::Network => "Network",
             Self::Display => "Display",
             Self::System => "System",
+            Self::Limits => "Limit",
         }
     }
 }
@@ -139,6 +141,8 @@ pub enum Action {
     ValueFaceDropdown,
     /// Set the value font from that combobox (the index into the atlas's value faces).
     ValueFaceSet(usize),
+    /// Toggle pass/fail limit testing.
+    LimitToggle,
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
@@ -431,6 +435,13 @@ pub struct App {
     pub net_status: String,
     /// The on-screen keyboard, when it is up.
     pub keyboard: Option<Keyboard>,
+    /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
+    pub limit_on: bool,
+    pub limit_lo: f64,
+    pub limit_hi: f64,
+    /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
+    pub limit_pass: Option<bool>,
+    limit_beep_output: bool,
     /// Main-screen AUTO/range dropdown visible.
     pub range_dropdown: bool,
     /// Main-screen polling rate dropdown visible.
@@ -510,6 +521,11 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             cont_threshold: 10.0,
+            limit_on: false,
+            limit_lo: 0.0,
+            limit_hi: 1.0,
+            limit_pass: None,
+            limit_beep_output: false,
             brightness: 100,
             cont_beep_output: false,
             diode_beep_range: 0,
@@ -645,6 +661,11 @@ impl App {
                         let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
                         self.meter.set_chop(chop);
                     }
+                    "limit_on" => {
+                        self.limit_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
+                    "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -669,7 +690,7 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nchop={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
@@ -680,7 +701,10 @@ impl App {
             self.value_font.name(),
             self.value_face,
             if self.boot_default { "on" } else { "off" },
-            if self.meter.settings().chop { "on" } else { "off" }
+            if self.meter.settings().chop { "on" } else { "off" },
+            if self.limit_on { "on" } else { "off" },
+            self.limit_lo,
+            self.limit_hi
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -868,6 +892,7 @@ impl App {
                     }
                 }
                 self.check_continuity();
+                self.update_limit();
             }
             Ok(None) => {}
             Err(e) => {
@@ -1069,12 +1094,67 @@ impl App {
                     // Stock-like: SWITCH-only off transition. Keep state enabled for fast future toggles;
                     // utility beeper setting changes will explicitly update STATE_SET when needed.
                     Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
+                    // let limit re-assert its beep if it is failing
+                    self.limit_beep_output = false;
                 }
             }
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = active;
+            if !active { self.limit_beep_output = false; }
+        }
+    }
+
+    fn update_limit(&mut self) {
+        if !self.limit_on {
+            self.limit_pass = None;
+            if self.limit_beep_output {
+                self.limit_beep_output = false;
+                if !self.cont_beep_output && self.diode_beep_range == 0 {
+                    #[cfg(target_os = "linux")]
+                    {
+                        const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
+                        if let Some(fd) = self.ord_fd() {
+                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        let pass: Option<bool> = match self.last.as_ref() {
+            Some(r) if !r.overload && r.value.is_finite() => {
+                let v = r.value;
+                let (lo, hi) = if self.limit_lo <= self.limit_hi { (self.limit_lo, self.limit_hi) } else { (self.limit_hi, self.limit_lo) };
+                Some(v >= lo && v <= hi)
+            }
+            _ => None,
+        };
+        let pass_opt = pass;
+        self.limit_pass = pass_opt;
+
+        // Beep on FAIL (out of limit), but don't fight continuity/diode beeper.
+        let want_beep = matches!(pass_opt, Some(false));
+        if want_beep == self.limit_beep_output { return; }
+        self.limit_beep_output = want_beep;
+        // only drive GPIO when continuity isn't actively beeping
+        if self.cont_beep_output || self.diode_beep_range != 0 { return; }
+        #[cfg(target_os = "linux")]
+        {
+            const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
+            const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
+            if let Some(fd) = self.ord_fd() {
+                if want_beep && !self.ord_state_enabled {
+                    Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                    self.ord_state_enabled = true;
+                }
+                Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, if want_beep { 1 } else { 0 });
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = want_beep;
         }
     }
 
@@ -1093,7 +1173,7 @@ impl App {
             KbTarget::Mask => &mut self.net.mask,
             KbTarget::Gw => &mut self.net.gw,
             KbTarget::Dns => &mut self.net.dns,
-            KbTarget::ContThreshold => return None,
+            KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
         })
     }
 
@@ -1204,6 +1284,12 @@ impl App {
                 }
             }
             Action::Calc(c) => self.set_calc(c)?,
+            Action::LimitToggle => {
+                self.limit_on = !self.limit_on;
+                if !self.limit_on { self.limit_pass = None; }
+                self.save_state();
+                self.toast = format!("Limit: {}", if self.limit_on { "on" } else { "off" });
+            }
             Action::Zero => self.meter.zero().map_err(String::from)?,
             Action::Rel => {
                 if self.meter.calculation() == Calculation::Rel {
@@ -1444,6 +1530,8 @@ impl App {
             Action::KbOpen(target) => {
                 let cur = match target {
                     KbTarget::ContThreshold => format!("{:.3}", self.cont_threshold),
+                    KbTarget::LimitLo => format!("{}", self.limit_lo),
+                    KbTarget::LimitHi => format!("{}", self.limit_hi),
                     t => self.net_field_mut(t).cloned().unwrap_or_default(),
                 };
                 self.keyboard = Some(Keyboard::new(target, cur));
@@ -1489,6 +1577,28 @@ impl App {
                             _ => {
                                 self.keyboard = Some(kb); // out of band keeps the keyboard open
                                 self.toast = "0.000 – 1000.000 Ω".into();
+                            }
+                        },
+                        KbTarget::LimitLo => match value.parse::<f64>() {
+                            Ok(v) if v.is_finite() => {
+                                self.limit_lo = v;
+                                self.save_state();
+                                self.toast = format!("Limit low: {v}");
+                            }
+                            _ => {
+                                self.keyboard = Some(kb);
+                                self.toast = "enter a number".into();
+                            }
+                        },
+                        KbTarget::LimitHi => match value.parse::<f64>() {
+                            Ok(v) if v.is_finite() => {
+                                self.limit_hi = v;
+                                self.save_state();
+                                self.toast = format!("Limit high: {v}");
+                            }
+                            _ => {
+                                self.keyboard = Some(kb);
+                                self.toast = "enter a number".into();
                             }
                         },
                         t => {

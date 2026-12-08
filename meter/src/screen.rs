@@ -323,6 +323,7 @@ fn menu_items(app: &App) -> Vec<Button> {
     match page {
         MenuPage::Root => {
             rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
+            rows.push(("Limit".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Limits), app.limit_on));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
             rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
@@ -360,6 +361,13 @@ fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Continuity Threshold".into(), format!("{:.3} Ω", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("About".into(), String::new(), Action::About, false));
             rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
+        }
+        MenuPage::Limits => {
+            let status = match app.limit_pass { Some(true) => "PASS", Some(false) => "FAIL", None => "---" };
+            rows.push(("Limit test".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::LimitToggle, app.limit_on));
+            rows.push(("Low".into(), format!("{}", app.limit_lo), Action::KbOpen(KbTarget::LimitLo), false));
+            rows.push(("High".into(), format!("{}", app.limit_hi), Action::KbOpen(KbTarget::LimitHi), false));
+            rows.push(("Result".into(), status.into(), Action::Nop, matches!(app.limit_pass, Some(true))));
         }
     }
     let mut out = Vec::new();
@@ -1282,7 +1290,9 @@ fn draw_read_panel(cv: &mut Canvas, f: &Fonts, function: &str, range: &str, part
     cv.round_outline(r, t.radius.max(8), t.panel_border);
     let (num, unit) = parts;
     let overload = num == "OL";
-    let value_color = if overload { t.danger } else { t.value };
+    let limit_fail = app.limit_on && matches!(app.limit_pass, Some(false));
+    let limit_pass = app.limit_on && matches!(app.limit_pass, Some(true));
+    let value_color = if overload || limit_fail { t.danger } else if limit_pass { t.accent } else { t.value };
     let func = app.meter.settings().function;
 
     let yellow = t.reading;

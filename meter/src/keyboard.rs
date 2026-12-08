@@ -18,6 +18,10 @@ pub enum KbTarget {
     Dns,
     /// The continuity threshold in ohm (0.000 … 1000.000).
     ContThreshold,
+    /// Pass/fail limit low bound.
+    LimitLo,
+    /// Pass/fail limit high bound.
+    LimitHi,
 }
 
 impl KbTarget {
@@ -28,6 +32,8 @@ impl KbTarget {
             Self::Gw => "Gateway",
             Self::Dns => "DNS server",
             Self::ContThreshold => "CONT threshold",
+            Self::LimitLo => "Limit low",
+            Self::LimitHi => "Limit high",
         }
     }
 }
@@ -93,9 +99,9 @@ impl Keyboard {
         Self::key_grid(
             &[
                 &["1", "2", "3", "."],
-                &["4", "5", "6", "Del"],
-                &["7", "8", "9", "OK"],
-                &["0", "C", "ABC", "Cancel"],
+                &["4", "5", "6", "-"],
+                &["7", "8", "9", "Del"],
+                &["C", "0", "OK", "Cancel"],
             ],
             area,
         )
