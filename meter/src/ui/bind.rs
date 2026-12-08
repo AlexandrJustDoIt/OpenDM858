@@ -15,7 +15,7 @@ use super::actions::Tables;
 use super::plot::Plot;
 use super::{ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, Theme as UiTheme};
 use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen};
-use crate::screen::{self, Button};
+use super::layout::{self, Button};
 use crate::theme::Theme;
 
 pub(super) struct Binding {
@@ -73,13 +73,13 @@ impl Binding {
         }
         push_main(ui, app, &self.plot);
         g.set_function_index(
-            screen::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
+            layout::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
         );
 
         // the list on top; the menu under it
         match top {
             Some(Overlay::List(kind)) => {
-                let items = screen::list_items(app, *kind);
+                let items = layout::list_items(app, *kind);
                 let x0 = items.iter().map(|b| b.rect.x).min().unwrap_or(0);
                 let y0 = items.iter().map(|b| b.rect.y).min().unwrap_or(0);
                 let x1 = items.iter().map(|b| b.rect.x + b.rect.w).max().unwrap_or(0);
@@ -107,7 +107,7 @@ impl Binding {
         if let Some(page) = menu {
             g.set_menu_title(page.title().into());
             g.set_menu_back(app.menu_depth() > 1);
-            tables.menu = sync(&self.menu, &screen::menu_items(app));
+            tables.menu = sync(&self.menu, &layout::menu_items(app));
         } else {
             tables.menu = sync(&self.menu, &[]);
         }
@@ -118,15 +118,15 @@ impl Binding {
         let (title, lines) = if shown { page_text(app) } else { (String::new(), Vec::new()) };
         g.set_page_title(title.into());
         sync_lines(&self.page_lines, lines);
-        tables.page = sync(&self.page, &if shown { screen::body(app) } else { Vec::new() });
+        tables.page = sync(&self.page, &if shown { layout::body(app) } else { Vec::new() });
 
         let browse = app.screen == Screen::Browse;
         g.set_browse_shown(browse);
         g.set_browse_path(app.browse_dir.as_str().into());
-        tables.browse = sync(&self.browse, &if browse { screen::browse_items(app) } else { Vec::new() });
+        tables.browse = sync(&self.browse, &if browse { layout::browse_items(app) } else { Vec::new() });
         let confirm = app.install_confirm().filter(|_| browse);
         g.set_browse_confirm(confirm.unwrap_or("").into());
-        tables.confirm = sync(&self.confirm, &if confirm.is_some() { screen::browse_confirm_items() } else { Vec::new() });
+        tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
 
         match app.keyboard() {
             Some(kb) => {
@@ -134,7 +134,7 @@ impl Binding {
                 g.set_kb_target(kb.target.name().into());
                 g.set_kb_text(kb.buf.as_str().into());
                 g.set_kb_caret((app.frames / 15).is_multiple_of(2));
-                tables.keys = sync(&self.keys, &screen::keyboard_keys(app));
+                tables.keys = sync(&self.keys, &layout::keyboard_keys(app));
             }
             None => {
                 g.set_kb_shown(false);
@@ -145,7 +145,7 @@ impl Binding {
     }
 }
 
-/// The title and the text of a screen in the body; its buttons are `screen::body`.
+/// The title and the text of a screen in the body; its buttons are `layout::body`.
 fn page_text(app: &App) -> (String, Vec<PageLine>) {
     let line = |key: &str, text: String, kind: i32, base: i32| PageLine {
         key: key.into(),
@@ -164,14 +164,14 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
         }
         Screen::Math => {
             let (_, unit) = app.main_parts();
-            let disp = if unit.is_empty() { 1.0 } else { 1.0 / screen::unit_mul(&unit) };
+            let disp = if unit.is_empty() { 1.0 } else { 1.0 / layout::unit_mul(&unit) };
             let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
-            let lines = match screen::trend_stats(app) {
+            let lines = match layout::trend_stats(app) {
                 Some((lo, hi, avg, n)) => vec![
-                    line("", format!("MAX {}{u}    MIN {}{u}", screen::fmt_num(hi * disp), screen::fmt_num(lo * disp)), 1, 64),
+                    line("", format!("MAX {}{u}    MIN {}{u}", layout::fmt_num(hi * disp), layout::fmt_num(lo * disp)), 1, 64),
                     line(
                         "",
-                        format!("AVG {}{u}    P-P {}{u}    n {n}", screen::fmt_num(avg * disp), screen::fmt_num((hi - lo) * disp)),
+                        format!("AVG {}{u}    P-P {}{u}    n {n}", layout::fmt_num(avg * disp), layout::fmt_num((hi - lo) * disp)),
                         2,
                         94,
                     ),
@@ -187,7 +187,7 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             ("Network / Ethernet".into(), lines.collect())
         }
         Screen::About => {
-            let rows = screen::about_rows(app).into_iter().enumerate();
+            let rows = layout::about_rows(app).into_iter().enumerate();
             ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())
         }
         Screen::Main | Screen::Browse => (String::new(), Vec::new()),
@@ -253,15 +253,16 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
     let color = if value == "OL" || limit_fail { t.danger } else if limit_pass { t.accent } else { t.value };
     g.set_main(reading(s.function.name(), &range, value, unit.clone(), color));
     g.set_value_fill(app.value_font.fill() as f32 / 100.0);
+    g.set_value_face(app.value_face.as_str().into());
     g.set_range_caption(if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" }.into());
     g.set_resolution(format!("{:.1} digits", s.rate.resolution_halves(s.function) as f64 / 2.0).into());
     push_counter(ui, app);
     g.set_ad_text(match app.ad.as_ref() {
         Some(ad) => format!(
             "AD1: {}\nAD2: {}\nRAW: {}",
-            screen::hex_bytes(ad.ad1()),
-            screen::hex_bytes(ad.ad2()),
-            screen::hex_bytes(ad.as_slice())
+            layout::hex_bytes(ad.ad1()),
+            layout::hex_bytes(ad.ad2()),
+            layout::hex_bytes(ad.as_slice())
         )
         .into(),
         None => SharedString::new(),
@@ -306,9 +307,9 @@ fn push_counter(ui: &MainWindow, app: &App) {
     };
     let period = if last.raw > 0.0 { if func == Function::Freq { 1.0 / last.raw } else { last.raw } } else { 0.0 };
     g.set_duty(format!("Duty {duty:.1} %").into());
-    g.set_width(if period > 0.0 { format!("Width {}", screen::fmt_seconds(period * duty / 100.0)) } else { "Width ---".into() }.into());
+    g.set_width(if period > 0.0 { format!("Width {}", layout::fmt_seconds(period * duty / 100.0)) } else { "Width ---".into() }.into());
     let other = if func == Function::Freq {
-        if period > 0.0 { format!("Period {}", screen::fmt_seconds(period)) } else { "Period ---".into() }
+        if period > 0.0 { format!("Period {}", layout::fmt_seconds(period)) } else { "Period ---".into() }
     } else if period > 0.0 {
         let hz = 1.0 / period;
         let (scaled, prefix) = if hz >= 1e6 { (hz / 1e6, "M") } else if hz >= 1e3 { (hz / 1e3, "k") } else { (hz, "") };
@@ -326,12 +327,12 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str) {
     let g = ui.global::<UiMeter>();
     let func = app.meter.settings().function;
     let bipolar = matches!(func, Function::Dcv | Function::Dci);
-    let fs_base = screen::parse_range_full_scale(range, func);
+    let fs_base = layout::parse_range_full_scale(range, func);
     let last = app.last.as_ref();
     let overload = last.is_some_and(|l| l.overload);
     let frac = last.and_then(|l| {
         let fs = fs_base.unwrap_or_else(|| l.value.abs().max(1.0));
-        screen::bar_fraction(l.value, fs, l.overload, bipolar)
+        layout::bar_fraction(l.value, fs, l.overload, bipolar)
     });
     let (from, to) = match frac {
         _ if overload => (0, SEGS),
@@ -354,8 +355,8 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str) {
     let unit = parts.next().unwrap_or("");
     let with_unit = |s: &str| if unit.is_empty() { s.to_string() } else { format!("{s} {unit}") };
     let (min, mid, max) = match fs {
-        Some(fs) if bipolar => (with_unit(&screen::fmt_num(-fs)), with_unit("0"), with_unit(&screen::fmt_num(fs))),
-        Some(fs) => (with_unit("0"), with_unit(&screen::fmt_num(fs / 2.0)), with_unit(&screen::fmt_num(fs))),
+        Some(fs) if bipolar => (with_unit(&layout::fmt_num(-fs)), with_unit("0"), with_unit(&layout::fmt_num(fs))),
+        Some(fs) => (with_unit("0"), with_unit(&layout::fmt_num(fs / 2.0)), with_unit(&layout::fmt_num(fs))),
         None => ("-".to_string(), "-".to_string(), "-".to_string()),
     };
     g.set_bar_min(min.into());
@@ -399,11 +400,11 @@ fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
         return plot;
     }
     g.set_trend_note("".into());
-    let disp = 1.0 / screen::unit_mul(unit);
-    g.set_trend_max(screen::fmt_num(hi as f64 * disp).into());
-    g.set_trend_min(screen::fmt_num(lo as f64 * disp).into());
+    let disp = 1.0 / layout::unit_mul(unit);
+    g.set_trend_max(layout::fmt_num(hi as f64 * disp).into());
+    g.set_trend_min(layout::fmt_num(lo as f64 * disp).into());
     let rel = app.meter.reference();
-    g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| screen::fmt_num(r * disp)).into());
+    g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| layout::fmt_num(r * disp)).into());
     g.set_trend_rel_on(rel.is_some());
     if (hi - lo).abs() < 1e-12 {
         // a flat trace: a sliver around the value
@@ -413,9 +414,9 @@ fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
     }
     let pad = (hi - lo) * 0.08;
     let (lo, hi) = (lo - pad, hi + pad);
-    g.set_trend_hi(screen::fmt_num(hi as f64 * disp).into());
-    g.set_trend_mid(screen::fmt_num((hi as f64 + lo as f64) / 2.0 * disp).into());
-    g.set_trend_lo(screen::fmt_num(lo as f64 * disp).into());
+    g.set_trend_hi(layout::fmt_num(hi as f64 * disp).into());
+    g.set_trend_mid(layout::fmt_num((hi as f64 + lo as f64) / 2.0 * disp).into());
+    g.set_trend_lo(layout::fmt_num(lo as f64 * disp).into());
 
     let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
     plot.rows = slice.iter().map(|&v| v.is_finite().then(|| row(v))).collect();

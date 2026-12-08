@@ -46,23 +46,25 @@ component Value inherits Rectangle {
     in property <float> fill: 1.0;
     // the digit height drawn, which is also where the baseline is
     out property <length> digit-h: value.font-size;
+    // DSEG7 is bundled in bold italic only; a user's face is drawn as it comes
+    property <bool> bundled: Meter.value-face == Faces.value;
     // the widest normal reading, which sets the size: a sign, six digits and the point (5.5 digits)
     budget := Text {
         visible: false;
         text: "-888.888";
-        font-family: Faces.value;
+        font-family: Meter.value-face;
         font-size: 100px;
-        font-weight: 700;
-        font-italic: true;
+        font-weight: root.bundled ? 700 : 400;
+        font-italic: root.bundled;
     }
     // the reading itself, which only shrinks the value when it is wider still (a diode's seven digits)
     actual := Text {
         visible: false;
         text: root.text;
-        font-family: Faces.value;
+        font-family: Meter.value-face;
         font-size: 100px;
-        font-weight: 700;
-        font-italic: true;
+        font-weight: root.bundled ? 700 : 400;
+        font-italic: root.bundled;
     }
     property <length> largest: min(root.band-h, 100px * root.width / budget.preferred-width);
     property <length> fits: 100px * root.width / max(actual.preferred-width, 1px);
@@ -71,10 +73,10 @@ component Value inherits Rectangle {
         width: root.width;
         text: root.text;
         color: root.fg;
-        font-family: Faces.value;
+        font-family: Meter.value-face;
         font-size: Math.floor(min(root.largest * root.fill, root.fits) / 1px) * 1px;
-        font-weight: 700;
-        font-italic: true;
+        font-weight: root.bundled ? 700 : 400;
+        font-italic: root.bundled;
         horizontal-alignment: right;
         vertical-alignment: top;
     }
@@ -311,10 +313,10 @@ export component SecondPanel inherits Rectangle {
         width: root.width - 190px - 120px;
         text: root.reading.value;
         color: root.reading.color;
-        font-family: Faces.value;
+        font-family: Meter.value-face;
         font-size: 64px;
-        font-weight: 700;
-        font-italic: true;
+        font-weight: Meter.value-face == Faces.value ? 700 : 400;
+        font-italic: Meter.value-face == Faces.value;
         horizontal-alignment: right;
         vertical-alignment: top;
     }

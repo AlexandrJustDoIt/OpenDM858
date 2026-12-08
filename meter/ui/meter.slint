@@ -69,6 +69,8 @@ export global Meter {
     in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", value: "100.00", unit: "mV", color: #f2f020 };
     // the value's size: a share of the largest that fits (the Value size setting)
     in property <float> value-fill: 0.7;
+    // the value's face, by family name (the Value font setting): the bundled DSEG7, or one a user added
+    in property <string> value-face: "DSEG7 Classic";
     in property <string> range-caption: "AUTO RANGE";
     in property <string> resolution: "4.5 digits";
     // FREQ and PERIOD: the duty cycle, the pulse width and the reciprocal; empty otherwise

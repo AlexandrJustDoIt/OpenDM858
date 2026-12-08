@@ -75,13 +75,14 @@ read every 10 s, room air, the meter closed on the bench.
 
 2026-12-08, `meter` built with `cargo build --release --target armv7-unknown-linux-musleabihf` (static musl, LTO):
 
-| | `develop` (4e08151) | `feature/slint-ui-core` |
-|---|---|---|
-| `opendm858` | 10.1 MB | 19.5 MB (18.2 MB stripped) |
-| the same, `zstd -19` (as the initramfs carries it) | 0.94 MB | 5.1 MB |
+| | `develop` (4e08151) | `feature/slint-ui-core` | `feature/slint-ui-default` (2026-12-09) |
+|---|---|---|---|
+| `opendm858` | 10.1 MB | 19.5 MB (18.2 MB stripped) | 10.6 MB (9.3 MB stripped) |
+| the same, `zstd -19` (as the initramfs carries it) | 0.94 MB | 5.1 MB | 4.6 MB |
 
-- Both binaries embed the hand-drawn screen's 9.1 MB font atlas, which compresses to little; it goes with that
-  screen. The rest of the growth is Slint with its text stack and the embedded TrueType fonts.
+- The first two binaries embed the hand-drawn screen's 9.1 MB font atlas, which compresses to little; it went with
+  that screen (`feature/slint-ui-default`). The rest of the growth is Slint with its text stack and the embedded
+  TrueType fonts (Roboto and DSEG7, about 0.7 MB).
 - The element debug info that the scripts' `press` needs costs 8 KB.
 - The boot image (the p10 slot holds 32 MiB): zImage 6.8 MB, initramfs 2.5 MB with the `develop` binary (about
   6.7 MB with Slint), DTB 29 KB: about 13.6 MB with Slint.

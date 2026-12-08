@@ -13,7 +13,7 @@ opendm858-hal = { path = "../hal" }
 opendm858-render = { path = "../render" }
 # The UI toolkit (spike): its software renderer, path drawing for icons and the trend, and TrueType fonts
 # rendered at run time. No windowing backend: the meter drives Slint through its own platform (src/ui).
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-fontique-012"] }
 # Finds the Slint UI's controls by their accessible label, for the scripts' `press`; part of Slint, same licence.
 i-slint-backend-testing = { version = "=1.19.1", default-features = false }
 # Slint's font database would link fontconfig, a C library a static musl binary cannot carry: loaded at run time

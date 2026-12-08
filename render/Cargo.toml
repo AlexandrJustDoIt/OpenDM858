@@ -3,7 +3,7 @@ name = "opendm858-render"
 version = "0.1.0"
 repository = "https://github.com/AlexandrJustDoIt/OpenDM858"
 edition = "2021"
-description = "OpenDM858 software renderer: XRGB8888 canvas, Roboto atlas and a PNG encoder"
+description = "OpenDM858 pixels: an XRGB8888 canvas and a PNG encoder"
 license = "GPL-2.0-or-later"
 
 [lib]

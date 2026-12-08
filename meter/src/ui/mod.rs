@@ -1,14 +1,17 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The Slint UI (`--ui slint`): the screens of `ui/*.slint`, drawn by Slint's software renderer into a frame of our
-//! own that the meter copies to its framebuffer, fed from the [`App`] once per frame (`bind`), with its callbacks
-//! turned back into [`Action`]s (`actions`). No windowing system: the platform below is one window, the panel, and
-//! the same platform serves the scripts with time standing still.
+//! The meter's screen: the screens of `ui/*.slint`, drawn by Slint's software renderer into a frame of our own that
+//! the meter copies to its framebuffer, fed from the [`App`] once per frame (`bind`), with its callbacks turned back
+//! into [`Action`]s (`actions`); `layout` says what the lists, menus and screens show and where. No windowing
+//! system: the platform below is one window, the panel, and the same platform serves the scripts with time standing
+//! still.
 
 mod actions;
 mod bench;
 mod bind;
+pub(crate) mod fonts;
+pub(crate) mod layout;
 mod plot;
 
 slint::include_modules!();
@@ -26,7 +29,7 @@ use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8P
 
 use crate::app::{Action, App};
 use crate::input::touch::Touch;
-use crate::screen::{H, W};
+use layout::{H, W};
 use crate::view::View;
 
 /// The meter as a Slint platform: one window, the panel. Time is real on the meter; in scripts it is stepped by
@@ -59,11 +62,14 @@ pub struct SlintView {
     cv: Canvas,
     /// The next frame is drawn whole.
     whole: Cell<bool>,
+    /// The faces the value can be drawn in (`fonts`).
+    faces: Vec<String>,
 }
 
 impl SlintView {
     /// The UI on this thread (one per thread: Slint's platform is set once). `scripted`: time stands still unless
-    /// the view steps it, for scripts and shots.
+    /// the view steps it, and only the bundled value face is loaded (unless `OPEN_DM_FONTS_DIR` names a folder), for
+    /// scripts and shots.
     pub fn new(scripted: bool) -> Result<Self, String> {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         let fixed_time = Rc::new(Cell::new(scripted.then_some(Duration::ZERO)));
@@ -73,6 +79,7 @@ impl SlintView {
             fixed_time: fixed_time.clone(),
         }))
         .map_err(|e| format!("slint platform: {e:?}"))?;
+        let faces = fonts::register(fonts::dir(scripted).as_deref());
         let ui = MainWindow::new().map_err(|e| format!("slint UI: {e}"))?;
         window.set_size(PhysicalSize::new(W as u32, H as u32));
         ui.show().map_err(|e| format!("slint UI: {e}"))?;
@@ -88,7 +95,13 @@ impl SlintView {
             fixed_time,
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
+            faces,
         })
+    }
+
+    /// The faces the value can be drawn in: the bundled one first.
+    pub fn value_faces(&self) -> Vec<String> {
+        self.faces.clone()
     }
 
     /// Shows `app` and draws what changed since the last frame; returns the rectangles drawn (none: nothing changed).
@@ -316,6 +329,25 @@ mod tests {
         assert_eq!(app.screen, Screen::Browse);
         v.press(&mut app, "Close").unwrap();
         assert_eq!(app.screen, Screen::Main);
+    }
+
+    #[test]
+    fn a_font_file_in_the_folder_becomes_a_value_face() {
+        let (mut v, mut app) = (view(), App::new());
+        let dir = std::env::temp_dir().join(format!("opendm858-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/fonts/Roboto-Medium.ttf"), dir.join("a.ttf")).unwrap();
+        std::fs::write(dir.join("b.ttf"), b"not a font").unwrap();
+        std::fs::write(dir.join("c.txt"), b"not looked at").unwrap();
+        let faces = fonts::register(Some(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(faces, ["DSEG7 Classic", "Roboto"]);
+        // the value is drawn in the face picked
+        app.set_value_faces(faces);
+        let dseg = v.canvas(&app).px.clone();
+        app.run(Action::ValueFaceSet(1));
+        assert_eq!(app.value_face, "Roboto");
+        assert_ne!(dseg, v.canvas(&app).px);
     }
 
     #[test]

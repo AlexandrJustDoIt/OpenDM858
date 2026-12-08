@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // What opens over the screen: a list under its button, the menu dialog with its pages, the toast. The lists and the
-// menu take their items, and where they go, from the layout in src/screen.rs.
+// menu take their items, and where they go, from src/ui/layout.rs.
 
 import { Theme } from "theme.slint";
 import { Meter } from "meter.slint";
 import { Btn } from "widgets.slint";
 
 // The menu's Brightness row: a slider. The finger sets the value on its track (and a finger's width around it, as
-// `brightness_track` in src/screen.rs places it); while it moves the screen follows at once, and where it lifts the
+// 170 px into the row, 96 px short of its end); while it moves the screen follows at once, and where it lifts the
 // value is kept. A tap on the row's name does nothing.
 component BrightnessRow inherits Rectangle {
     property <length> track-x: 170px;
@@ -99,14 +99,16 @@ component BrightnessRow inherits Rectangle {
     }
 }
 
-// A list under its button; a tap anywhere else closes it. Anchored to a button, it takes the button's place and
-// width.
+// A list under its button; a tap anywhere else closes it. Anchored to a button, it starts at the button's left edge,
+// and a list of one column takes the button's width (the range and rate lists); more columns keep theirs (the
+// sensor types).
 export component DropList inherits Rectangle {
     in property <bool> anchored;
     in property <length> anchor-x;
     in property <length> anchor-width;
+    property <bool> one-column: Meter.list-items.length > 0 && Meter.list-items[0].w == Meter.list-width;
     property <length> left: root.anchored ? root.anchor-x : Meter.list-x;
-    property <length> wide: root.anchored ? root.anchor-width : Meter.list-width;
+    property <length> wide: root.anchored && root.one-column ? root.anchor-width : Meter.list-width;
     TouchArea {
         clicked => { Meter.dismiss(); }
     }
@@ -122,9 +124,9 @@ export component DropList inherits Rectangle {
         // a tap between the items stays in the list
         TouchArea {}
         for it[i] in Meter.list-items: Btn {
-            x: root.anchored ? 4px : it.x - Meter.list-x + 4px;
+            x: it.x - Meter.list-x + 4px;
             y: it.y - Meter.list-y + 4px;
-            width: root.anchored ? root.wide : it.w;
+            width: root.anchored && root.one-column ? root.wide : it.w;
             height: it.h;
             text: it.text;
             accessible-label: it.label;

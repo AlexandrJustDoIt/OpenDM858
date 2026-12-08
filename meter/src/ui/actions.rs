@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The Slint callbacks into the App's actions: each pushes its action to a queue the view runs right after the
-//! touch, one to one with what the hand-drawn screen's `hit` returns for the same control.
+//! touch: a control's action, or the one its place in a list or a menu (`layout`) has.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 
 use super::{MainWindow, Meter as UiMeter};
 use crate::app::{Action, Screen};
-use crate::screen;
+use super::layout;
 
 /// The actions behind what is on screen, as last bound: a callback with an index picks one.
 pub(super) struct Tables {
@@ -72,7 +72,7 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_range_button(move || q.borrow_mut().push(t.borrow().range));
     let q = queue.clone();
     g.on_function(move |i| {
-        if let Some(&f) = usize::try_from(i).ok().and_then(|i| screen::FN_ROW.get(i)) {
+        if let Some(&f) = usize::try_from(i).ok().and_then(|i| layout::FN_ROW.get(i)) {
             q.borrow_mut().push(Action::Function(f));
         }
     });

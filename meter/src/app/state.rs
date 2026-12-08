@@ -92,12 +92,8 @@ impl App {
                             self.value_font = *vf;
                         }
                     }
-                    "value_face" | "digits" => {
-                        let fonts = opendm858_render::Fonts::global();
-                        if fonts.values.iter().any(|vf| vf.name.eq_ignore_ascii_case(v.trim())) {
-                            self.value_face = v.trim().to_string();
-                        }
-                    }
+                    // checked against the faces there are once the UI has found them (App::set_value_faces)
+                    "value_face" | "digits" if !v.trim().is_empty() => self.value_face = v.trim().to_string(),
                     "boot_default" => {
                         self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }

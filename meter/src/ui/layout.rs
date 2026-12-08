@@ -1,0 +1,546 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! What the screens show and where: the lists, the menu's rows, the buttons of the screens in the body, the update
+//! browser and the keyboard's keys, each with its label, its action and its place in the window (1024 x 600). The
+//! Slint UI draws them (`bind.rs`), and a tap on one runs its action. The top bar, the read-outs and the function row
+//! are laid out in `ui/*.slint` itself.
+
+use opendm858_dmm::{Calculation, Function, Range, Rate};
+use opendm858_hal::dm858::range as hw_range;
+use opendm858_hal::dm858::sensor::SensorType;
+use opendm858_render::Rect;
+
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, ValueFont};
+use crate::keyboard::KbTarget;
+use crate::theme::ThemeId;
+
+pub const W: i32 = 1024;
+pub const H: i32 = 600;
+
+const TOP: Rect = Rect::new(0, 0, W, 46);
+const BOTTOM: Rect = Rect::new(0, H - 68, W, 68);
+const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
+const GAP: i32 = 8;
+
+/// A control: where it is, what it says (a second line after a newline), its value (a menu row's setting), what a
+/// tap runs, and whether it is the current choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub rect: Rect,
+    pub label: String,
+    pub value: String,
+    pub action: Action,
+    pub active: bool,
+}
+
+fn item(label: &str, action: Action, active: bool) -> Button {
+    Button { rect: Rect::new(0, 0, 0, 0), label: label.to_string(), value: String::new(), action, active }
+}
+
+/// The lists of the top bar's range and rate buttons hang under their button and take its place and width there
+/// (`DropList` in ui/overlays.slint): their items are placed from the button's left edge (x 0) and as wide as the
+/// list, one column.
+const TOP_LIST_W: i32 = 120;
+
+fn range_dropdown_items(app: &App) -> Vec<Button> {
+    let s = app.meter.settings();
+    // the items read like the top bar's buttons, 1.5 times their height
+    let (h, mut y) = (54, TOP.h + 2);
+    let mut out = Vec::new();
+    let mut push = |label: String, action: Action, active: bool| {
+        out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value: String::new(), action, active });
+        y += h + 2;
+    };
+    push("AUTO".into(), Action::Auto, s.range == Range::Auto);
+    for i in 0..hw_range::range_count(s.function.wire()) as u8 {
+        push(full_scale_label(s.function, i), Action::Range(i), s.range == Range::Index(i));
+    }
+    out
+}
+
+/// The reading rates, under the rate button.
+fn rate_dropdown_items(app: &App) -> Vec<Button> {
+    let cur = app.meter.settings().rate;
+    [Rate::Slow, Rate::Medium, Rate::Fast]
+        .into_iter()
+        .enumerate()
+        .map(|(i, rate)| Button {
+            rect: Rect::new(0, TOP.h + 2 + i as i32 * 56, TOP_LIST_W, 54),
+            label: rate.word().into(),
+            value: String::new(),
+            action: Action::RateSet(rate),
+            active: rate == cur,
+        })
+        .collect()
+}
+
+/// The sensor types (TC B..T, RTD, thermistor, user) under the range button in the Sensor function: eleven types in
+/// two columns of six rows, from the button's left edge, so the list stays well inside the screen.
+fn sensor_dropdown_items(app: &App) -> Vec<Button> {
+    let cur = app.meter.settings().sensor_type;
+    let col_w = 200;
+    SensorType::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &ty)| Button {
+            rect: Rect::new((i % 2) as i32 * (col_w + 8), TOP.h + 2 + (i / 2) as i32 * 48, col_w, 46),
+            label: ty.name().into(),
+            value: String::new(),
+            action: Action::SensorTypeSet(ty),
+            active: ty == cur,
+        })
+        .collect()
+}
+
+/// The value faces of the Display page (`App::value_faces`), to the left of the settings window: in as many columns
+/// as there is room for beside it, and with lower rows when there are more faces than those columns hold at the
+/// full height, so every face stays on the screen.
+fn value_face_dropdown_items(app: &App) -> Vec<Button> {
+    let dialog = menu_dialog_rect();
+    let (w, gap) = (220, 2);
+    let n = app.value_faces.len().max(1);
+    let fit = ((dialog.h + gap) / (40 + gap)).max(1) as usize;
+    let room = (dialog.x / (w + 8)).max(1) as usize;
+    let cols = n.div_ceil(fit).min(room);
+    let rows = n.div_ceil(cols);
+    let h = ((dialog.h + gap) / rows as i32 - gap).clamp(20, 40);
+    let x0 = dialog.x - cols as i32 * (w + 8);
+    app.value_faces
+        .iter()
+        .enumerate()
+        .map(|(i, face)| Button {
+            rect: Rect::new(x0 + (i / rows) as i32 * (w + 8), dialog.y + (i % rows) as i32 * (h + gap), w, h),
+            label: face.clone(),
+            value: String::new(),
+            action: Action::ValueFaceSet(i),
+            active: *face == app.value_face,
+        })
+        .collect()
+}
+
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for (i, b) in bytes.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+/// The bottom function row: one button per mode (mode glyphs, diode and continuity separate, as are
+/// frequency and the temperature sensor).
+pub(crate) const FN_ROW: [Function; 12] = [
+    Function::Dcv,
+    Function::Acv,
+    Function::Dci,
+    Function::Aci,
+    Function::Ohm2,
+    Function::Ohm4,
+    Function::Cap,
+    Function::Cont,
+    Function::Diode,
+    Function::Period,
+    Function::Freq,
+    Function::Sensor,
+];
+
+pub(crate) fn menu_items(app: &App) -> Vec<Button> {
+    let Some(page) = app.menu_page() else { return Vec::new() };
+    let d = menu_dialog_rect();
+    let x = d.x + 14;
+    let w = d.w - 28;
+    let mut y = d.y + 54;
+    let h = 40;
+    let gap = 4;
+    let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
+    match page {
+        MenuPage::Root => {
+            rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
+            rows.push(("Limit".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Limits), app.limit_on));
+            rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
+            rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
+            rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
+        }
+        MenuPage::Network => {
+            rows.push(("Ethernet Config".into(), String::new(), Action::Screen(Screen::Network), app.screen == Screen::Network));
+            rows.push(("Mode".into(), app.net.mode.name().into(), Action::NetModeToggle, false));
+            rows.push(("SSH".into(), if app.net.ssh_enabled { "On" } else { "Off" }.into(), Action::NetSshToggle, app.net.ssh_enabled));
+            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
+            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
+            rows.push(("IP".into(), app.net.ip.clone(), Action::Screen(Screen::Network), false));
+        }
+        MenuPage::Display => {
+            rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessSlider, false));
+            rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
+            rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
+            rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
+        }
+        MenuPage::System => {
+            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
+            rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
+            rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
+            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
+            rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
+            rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
+            rows.push(("About".into(), String::new(), Action::About, false));
+            rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
+        }
+        MenuPage::Limits => {
+            let status = match app.limit_pass { Some(true) => "PASS", Some(false) => "FAIL", None => "---" };
+            rows.push(("Limit test".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::LimitToggle, app.limit_on));
+            rows.push(("Low".into(), format!("{}", app.limit_lo), Action::KbOpen(KbTarget::LimitLo), false));
+            rows.push(("High".into(), format!("{}", app.limit_hi), Action::KbOpen(KbTarget::LimitHi), false));
+            rows.push(("Result".into(), status.into(), Action::Nop, matches!(app.limit_pass, Some(true))));
+        }
+    }
+    let mut out = Vec::new();
+    for (label, value, action, active) in rows {
+        if y + h > d.y + d.h - 12 { break; }
+        out.push(Button { rect: Rect::new(x, y, w, h), label, value, action, active });
+        y += h + gap;
+    }
+    out
+}
+
+fn grid(mut items: Vec<Button>, cols: i32, rows: i32, area: Rect) -> Vec<Button> {
+    let cw = (area.w - (cols - 1) * GAP) / cols;
+    let ch = (area.h - (rows - 1) * GAP) / rows;
+    for (i, b) in items.iter_mut().enumerate() {
+        let c = i as i32 % cols;
+        let r = i as i32 / cols;
+        b.rect = Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch);
+    }
+    items
+}
+
+pub fn body(app: &App) -> Vec<Button> {
+    match app.screen {
+        Screen::Main => Vec::new(),
+        Screen::Functions => {
+            // what the function needs beyond its range: the threshold, the sensor type
+            let s = app.meter.settings();
+            match s.function {
+                Function::Cont => {
+                    let thr = format!("THR\n{:.0}\u{3a9}", app.cont_threshold);
+                    let items = vec![
+                        item("\u{2212}", Action::ContThresholdDown, false),
+                        item("+", Action::ContThresholdUp, false),
+                        item(&thr, Action::ContThresholdUp, true),
+                        item("Back", Action::Back, false),
+                    ];
+                    grid(items, 2, 2, BODY)
+                }
+                Function::Sensor => {
+                    let cur = s.sensor_type;
+                    let mut items: Vec<Button> =
+                        SensorType::ALL.iter().map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur)).collect();
+                    items.push(item("Back", Action::Back, false));
+                    grid(items, 4, 4, BODY)
+                }
+                _ => {
+                    let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
+                    grid(vec![item("Back", Action::Back, false)], 1, 1, area)
+                }
+            }
+        }
+        Screen::Math => {
+            let c = app.meter.calculation();
+            let mut items: Vec<Button> = Calculation::ALL.iter().filter(|&&x| x != Calculation::Pf).map(|&x| item(x.name(), Action::Calc(x), x == c)).collect();
+            items.push(item("Clear", Action::TrendClear, false));
+            items.push(item("ZERO", Action::Zero, false));
+            items.push(item("Back", Action::Back, false));
+            // the statistics take the top strip, the calculations sit below
+            let area = Rect::new(BODY.x, BODY.y + 116, BODY.w, BODY.h - 116);
+            grid(items, 4, 3, area)
+        }
+        Screen::Trigger => {
+            let holding = app.meter.is_holding();
+            grid(vec![
+                item("Auto Trig", Action::Run, !holding),
+                item("Single", Action::Single, false),
+                item("Hold", Action::RunHold, holding),
+                item("Back", Action::Back, false),
+            ], 2, 2, BODY)
+        }
+        Screen::Second => {
+            let on = app.second.as_ref().map(|s| s.meter.settings().function);
+            let mut items = vec![item("Off", Action::Second(None), on.is_none())];
+            items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
+            items.push(item("Back", Action::Back, false));
+            grid(items, 4, 4, BODY)
+        }
+        Screen::About => {
+            let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
+            grid(vec![item("Back", Action::Back, false)], 1, 1, area)
+        }
+        Screen::Network => network_buttons(app),
+        Screen::Browse => Vec::new(),
+    }
+}
+
+fn network_buttons(app: &App) -> Vec<Button> {
+    let top_h = 156;
+    let area = Rect::new(BODY.x, BODY.y + top_h, BODY.w, BODY.h - top_h);
+    let cols = 4;
+    let rows = 3;
+    let cw = (area.w - (cols - 1) * GAP) / cols;
+    let ch = (area.h - (rows - 1) * GAP) / rows;
+    let mut out = Vec::new();
+    let mut push_at = |idx: i32, label: String, action: Action, active: bool| {
+        let c = idx % cols;
+        let r = idx / cols;
+        out.push(Button {
+            rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
+            label, value: String::new(), action, active,
+        });
+    };
+    push_at(0, format!("Mode: {}", app.net.mode.name()), Action::NetModeToggle, false);
+    push_at(1, format!("SSH: {}", if app.net.ssh_enabled { "On" } else { "Off" }), Action::NetSshToggle, app.net.ssh_enabled);
+    push_at(2, "Apply".to_string(), Action::NetApply, false);
+    push_at(3, "Refresh".to_string(), Action::NetRefresh, false);
+    // each field opens the on-screen keyboard with its value
+    push_at(4, format!("IP\n{}", app.net.ip), Action::KbOpen(KbTarget::Ip), false);
+    push_at(5, format!("Mask\n{}", app.net.mask), Action::KbOpen(KbTarget::Mask), false);
+    push_at(6, format!("GW\n{}", app.net.gw), Action::KbOpen(KbTarget::Gw), false);
+    push_at(7, format!("DNS\n{}", app.net.dns), Action::KbOpen(KbTarget::Dns), false);
+    push_at(8, "Back".to_string(), Action::Back, false);
+    out
+}
+
+/// The keyboard sheet's rect at the bottom of the screen.
+fn keyboard_rect() -> Rect {
+    Rect::new(12, H - 330, W - 24, 322)
+}
+
+/// The keys of the keyboard sheet, shared by its drawing and its hit test.
+pub(crate) fn keyboard_keys(app: &App) -> Vec<Button> {
+    let Some(kb) = app.keyboard() else { return Vec::new() };
+    let r = keyboard_rect();
+    kb.buttons(Rect::new(r.x + 10, r.y + 66, r.w - 20, r.h - 76))
+}
+
+/// The value-size dropdown of the Display settings page (public for the tests, like `body`).
+pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
+    // the list opens to the left of the settings window, like the font list
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
+    let cur = app.value_font;
+    ValueFont::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &vf)| Button {
+            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
+            label: vf.name().into(),
+            value: String::new(),
+            action: Action::ValueFontSet(vf),
+            active: vf == cur,
+        })
+        .collect()
+}
+
+/// The theme list of the Display settings page: it opens to the left of the settings window
+/// (public for the tests).
+pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
+    ThemeId::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| Button {
+            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
+            label: id.name().into(),
+            value: String::new(),
+            action: Action::Theme(id),
+            active: id == app.theme_id,
+        })
+        .collect()
+}
+
+fn menu_dialog_rect() -> Rect {
+    Rect::new(W - 430 - 12, TOP.h + 4, 430, H - TOP.h - BOTTOM.h - 8)
+}
+
+/// The items of an open list (public for the tests).
+pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
+    match kind {
+        ListKind::Range => range_dropdown_items(app),
+        ListKind::Rate => rate_dropdown_items(app),
+        ListKind::Sensor => sensor_dropdown_items(app),
+        ListKind::ValueSize => value_font_dropdown_items(app),
+        ListKind::ValueFace => value_face_dropdown_items(app),
+        ListKind::Theme => theme_dropdown_items(app),
+    }
+}
+
+pub(crate) fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
+    let s = range_label.strip_prefix("AUTO ").unwrap_or(range_label).trim();
+    if s.is_empty() || s == "AUTO" { return None; }
+    // "THR 10\u{3a9}" / "THR 10 \u{3a9}" - no bar scale
+    if s.starts_with("THR") { return None; }
+    let mut parts = s.split_whitespace();
+    let num = parts.next()?;
+    let unit = parts.next().unwrap_or("");
+    let v: f64 = num.replace(',', ".").parse().ok()?;
+    let mul = unit_mul(unit);
+    let base = match function {
+        Function::Ohm2 | Function::Ohm4 | Function::Cont => "\u{3a9}",
+        Function::Dcv | Function::Acv => "V",
+        Function::Dci | Function::Aci => "A",
+        Function::Cap => "F",
+        Function::Freq => "Hz",
+        Function::Period => "s",
+        Function::Diode => "V",
+        Function::Sensor => "\u{b0}C",
+    };
+    let _ = base;
+    Some(v * mul)
+}
+
+pub(crate) fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f64> {
+    if overload || !value.is_finite() || fs <= 0.0 { return None; }
+    let f = value / fs;
+    Some(if bipolar { f.clamp(-1.0, 1.0) } else { f.clamp(0.0, 1.0) })
+}
+
+/// One number format for the whole read panel: 5 significant digits, trailing zeros trimmed, so
+/// the trend's labels read like the big value ("99.996" under "099.996 mV").
+pub(crate) fn fmt_num(v: f64) -> String {
+    let a = v.abs();
+    let sign = if v < -1e-12 { "-" } else { "" };
+    if a == 0.0 || !a.is_finite() {
+        return format!("{sign}0");
+    }
+    if a < 1e-4 {
+        return format!("{sign}{a:.2e}");
+    }
+    let dec = (5.0 - a.log10().floor()).clamp(0.0, 5.0) as usize;
+    let mut s = format!("{a:.dec$}");
+    if s.contains('.') {
+        while s.ends_with('0') { s.pop(); }
+        if s.ends_with('.') { s.pop(); }
+    }
+    format!("{sign}{s}")
+}
+
+/// The multiplier of a unit's SI prefix ("mV" -> 1e-3): display units to base units.
+pub(crate) fn unit_mul(unit: &str) -> f64 {
+    if unit.starts_with('M') { 1e6 }
+    else if unit.starts_with('k') { 1e3 }
+    else if unit.starts_with('m') { 1e-3 }
+    else if unit.starts_with('\u{b5}') || unit.starts_with('u') { 1e-6 }
+    else if unit.starts_with('n') { 1e-9 }
+    else if unit.starts_with('p') { 1e-12 }
+    else { 1.0 }
+}
+
+pub(crate) fn fmt_seconds(v: f64) -> String {
+    if !v.is_finite() || v <= 0.0 { return "---".to_string(); }
+    let (scaled, prefix) = if v >= 1.0 { (v, "") }
+        else if v >= 1e-3 { (v * 1e3, "m") }
+        else if v >= 1e-6 { (v * 1e6, "\u{b5}") }
+        else if v >= 1e-9 { (v * 1e9, "n") }
+        else { (v * 1e12, "p") };
+    let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
+    format!("{scaled:.digits$} {prefix}s")
+}
+
+/// The update file browser listing: the current directory of the USB stick. The first cell
+/// goes up, the last closes; tapping an update file asks for confirmation.
+pub fn browse_items(app: &App) -> Vec<Button> {
+    let d = menu_dialog_rect();
+    let area = Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72);
+    // names are long (opendm858-p10-stock-recovery-19700101-003445.img): keep the head and
+    // the extension so the cells stay readable instead of overlapping
+    let fit = |name: &str| -> String {
+        const MAX: usize = 22;
+        if name.chars().count() <= MAX {
+            name.to_string()
+        } else {
+            let head: String = name.chars().take(MAX - 7).collect();
+            let tail: String = name.chars().skip(name.chars().count() - 6).collect();
+            format!("{head}\u{2026}{tail}")
+        }
+    };
+    let mut items = vec![item("..", Action::BrowseUp, false)];
+    for (i, (name, is_dir)) in app.browse_entries.iter().enumerate() {
+        let label = if *is_dir { format!("{}/", fit(name)) } else { fit(name) };
+        items.push(item(&label, Action::BrowseEntry(i), false));
+    }
+    items.push(item("Close", Action::BrowseCancel, false));
+    grid(items, 2, 8, area)
+}
+
+/// Install / cancel over the listing.
+pub fn browse_confirm_items() -> Vec<Button> {
+    let d = menu_dialog_rect();
+    let area = Rect::new(d.x + 40, d.y + d.h / 2 + 10, d.w - 80, 52);
+    grid(vec![
+        item("Install", Action::BrowseConfirm, true),
+        item("Cancel", Action::BrowseCancel, false),
+    ], 2, 1, area)
+}
+
+/// The statistics of the trend, or `None` while it holds no reading.
+pub(crate) fn trend_stats(app: &App) -> Option<(f64, f64, f64, usize)> {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut sum = 0.0;
+    let mut n = 0usize;
+    for &v in &app.trend {
+        if v.is_finite() {
+            let v = v as f64;
+            lo = lo.min(v);
+            hi = hi.max(v);
+            sum += v;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| (lo, hi, sum / n as f64, n))
+}
+
+/// What the About page lists: what runs here and how it is set.
+pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
+    let model = opendm858_hal::dm858::model::model();
+    let serial = opendm858_hal::dm858::model::serial();
+    let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
+    vec![
+        ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
+        ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
+        ("Serial".to_string(), if serial.is_empty() { "\u{2014}".to_string() } else { serial.to_string() }),
+        ("Front end".to_string(), mode.to_string()),
+        ("Value font".to_string(), app.value_face.clone()),
+        ("Theme".to_string(), format!("{} \u{b7} {}", app.theme_id.name(), app.value_font.name())),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_value_face_stays_on_the_screen() {
+        let mut app = App::new();
+        for n in [1, 11, 12, 22, 40] {
+            app.set_value_faces((0..n).map(|i| format!("Face {i}")).collect());
+            let items = list_items(&app, ListKind::ValueFace);
+            assert_eq!(items.len(), n);
+            for b in &items {
+                let r = b.rect;
+                assert!(r.x >= 0 && r.y >= TOP.h && r.x + r.w <= W && r.y + r.h <= H - BOTTOM.h, "{n} faces: {b:?}");
+            }
+            for (i, a) in items.iter().enumerate() {
+                assert!(items[i + 1..].iter().all(|b| !overlap(a.rect, b.rect)), "{n} faces: {} overlaps", a.label);
+            }
+        }
+    }
+
+    fn overlap(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+}

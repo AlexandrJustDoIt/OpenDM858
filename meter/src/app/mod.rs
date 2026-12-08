@@ -68,6 +68,10 @@ impl Screen {
     }
 }
 
+/// The value face the meter ships with: DSEG7 Classic (SIL Open Font License, ui/fonts). Faces a user adds are
+/// TrueType or OpenType files in the fonts folder (see `ui::fonts`).
+pub const DEFAULT_VALUE_FACE: &str = "DSEG7 Classic";
+
 /// The continuity threshold steps in ohm (the stock's short-circuit resistance, default 10 Ω).
 pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
 
@@ -203,8 +207,10 @@ pub struct App {
     pub browse_entries: Vec<(String, bool)>,
     /// The font size of the main value (the Display settings page).
     pub value_font: ValueFont,
-    /// The face the big value is drawn in (the name of an atlas value face).
+    /// The face the big value is drawn in: one of `value_faces`.
     pub value_face: String,
+    /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
+    pub value_faces: Vec<String>,
     /// Recent main-reading values for trend plot (OL/invalid = NaN).
     pub trend: Vec<f32>,
     /// Last time a trend sample was pushed (rate-limits trend scroll speed).
@@ -296,7 +302,8 @@ impl App {
             browse_dir: String::new(),
             browse_entries: Vec::new(),
             value_font: ValueFont::Mega,
-            value_face: "Audimat".to_string(),
+            value_face: DEFAULT_VALUE_FACE.to_string(),
+            value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: Vec::new(),
             trend_last_push: None,
             trend_ms: 0,
@@ -317,6 +324,16 @@ impl App {
         app.refresh_net_status();
         app.measure();
         app
+    }
+
+    /// The faces the UI can draw the value in. A saved face that is not among them (its file was removed) gives way
+    /// to the bundled one for now; the saved setting stays until the next change.
+    pub fn set_value_faces(&mut self, faces: Vec<String>) {
+        self.value_faces = faces;
+        match self.value_faces.iter().find(|f| f.eq_ignore_ascii_case(&self.value_face)) {
+            Some(f) => self.value_face = f.clone(),
+            None => self.value_face = DEFAULT_VALUE_FACE.to_string(),
+        }
     }
 
     pub fn set_theme(&mut self, id: ThemeId) {

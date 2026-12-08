@@ -3,14 +3,13 @@
 
 //! The framebuffer: putting a frame on the panel.
 
-use crate::screen;
 
 /// Puts a canvas on a 24-bit framebuffer (stride = 3 bytes per pixel, bytes B G R, as the stock panel expects).
 /// The disp2 fbdev has no fb_write, so the frame reaches the panel through an mmap of the framebuffer.
 pub(super) fn present(path: &str, cv: &opendm858_render::Canvas) -> std::io::Result<()> {
     use std::os::unix::io::AsRawFd;
     let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-    let frame = (screen::W * screen::H * 3) as usize;
+    let frame = (crate::ui::layout::W * crate::ui::layout::H * 3) as usize;
     let size = frame * 2; // double-buffered fb: write both so the pan always shows the meter
     let ptr = unsafe {
         libc::mmap(
@@ -55,7 +54,7 @@ impl Framebuffer {
     pub fn open(path: &str) -> std::io::Result<Self> {
         use std::os::unix::io::AsRawFd;
         let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
-        let frame = (screen::W * screen::H * 3) as usize;
+        let frame = (crate::ui::layout::W * crate::ui::layout::H * 3) as usize;
         let size = frame * 2;
         let ptr = unsafe {
             libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, f.as_raw_fd(), 0)
@@ -71,11 +70,11 @@ impl Framebuffer {
     /// buffers.
     pub fn write_rects(&mut self, src: &[u8], rects: &[opendm858_render::Rect]) {
         let dst = unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) };
-        let stride = (screen::W * 3) as usize;
+        let stride = (crate::ui::layout::W * 3) as usize;
         for r in rects {
-            let x0 = r.x.clamp(0, screen::W) as usize * 3;
-            let x1 = (r.x + r.w).clamp(0, screen::W) as usize * 3;
-            for y in r.y.clamp(0, screen::H)..(r.y + r.h).clamp(0, screen::H) {
+            let x0 = r.x.clamp(0, crate::ui::layout::W) as usize * 3;
+            let x1 = (r.x + r.w).clamp(0, crate::ui::layout::W) as usize * 3;
+            for y in r.y.clamp(0, crate::ui::layout::H)..(r.y + r.h).clamp(0, crate::ui::layout::H) {
                 let o = y as usize * stride;
                 dst[o + x0..o + x1].copy_from_slice(&src[o + x0..o + x1]);
                 dst[self.frame + o + x0..self.frame + o + x1].copy_from_slice(&src[o + x0..o + x1]);
@@ -92,11 +91,11 @@ impl Drop for Framebuffer {
 
 /// Four bands, red green blue white, for two seconds: shows the colour order of the panel.
 pub(super) fn fb_test(path: &str) {
-    let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
+    let mut cv = opendm858_render::Canvas::new(crate::ui::layout::W, crate::ui::layout::H);
     let colors = [opendm858_render::rgb(255, 0, 0), opendm858_render::rgb(0, 255, 0), opendm858_render::rgb(0, 0, 255), opendm858_render::rgb(255, 255, 255)];
     for (i, c) in colors.iter().enumerate() {
-        let w = screen::W / 4;
-        cv.fill(opendm858_render::Rect::new(i as i32 * w, 0, w, screen::H), *c);
+        let w = crate::ui::layout::W / 4;
+        cv.fill(opendm858_render::Rect::new(i as i32 * w, 0, w, crate::ui::layout::H), *c);
     }
     if let Err(e) = present(path, &cv) {
         eprintln!("opendm858: {path}: {e}");

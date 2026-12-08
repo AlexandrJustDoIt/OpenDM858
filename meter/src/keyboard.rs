@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The on-screen keyboard of the touch screen: a number pad for the IPv4 fields and a QWERTY pad for
-//! text (toggled with ABC / 123). It types into one named target and is drawn as a bottom sheet by
-//! `screen::draw_keyboard`.
+//! text (toggled with ABC / 123). It types into one named target; `ui/pages.slint` draws it as a bottom sheet.
 
 use crate::app::Action;
-use crate::screen::Button;
+use crate::ui::layout::Button;
 use opendm858_render::Rect;
 
 /// What the keyboard types into.
