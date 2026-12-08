@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenDM858 <opendm858@local>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: sunxi: start the R40's secondary cores without PSCI
+
+Mainline expects the R40's cores 1-3 to come up through U-Boot's PSCI,
+which exists only when U-Boot proper starts the kernel in non-secure mode.
+The DM858 starts the kernel in secure mode (falcon boot from the SPL, and
+bootm_boot_mode sec in U-Boot), so only cpu0 ran.
+
+Add an "allwinner,sun8i-r40" enable-method that powers a core up the way
+U-Boot's PSCI does on the R40: the entry address in the SRAM controller's
+soft entry register, the core and its L1 in reset, the power clamp released
+step by step, the power-off gate cleared, the reset released. The CPU
+config block (0x01c25c00) comes from an "allwinner,sun8i-r40-cpuconfig"
+node; the entry register sits after the system control node's registers.
+
+Signed-off-by: OpenDM858 <opendm858@local>
+---
+ arch/arm/mach-sunxi/platsmp.c | 99 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 99 insertions(+)
+
+diff --git a/arch/arm/mach-sunxi/platsmp.c b/arch/arm/mach-sunxi/platsmp.c
+--- a/arch/arm/mach-sunxi/platsmp.c
++++ b/arch/arm/mach-sunxi/platsmp.c
+@@ -192,3 +192,102 @@
+ 	.smp_boot_secondary	= sun8i_smp_boot_secondary,
+ };
+ CPU_METHOD_OF_DECLARE(sun8i_a23_smp, "allwinner,sun8i-a23", &sun8i_smp_ops);
++
++/*
++ * The R40 (A40i) keeps the A20's CPU configuration block with four cores: the
++ * per-core power clamps follow core 3's reset controls, and the secondary entry
++ * address lives in the SRAM controller. The same sequence as U-Boot's PSCI for
++ * the R40, for a kernel started in secure mode without PSCI.
++ */
++#define R40_CPUCFG_PWROFF_REG			0x110
++#define R40_CPUCFG_PWR_CLAMP_REG(cpu)		(((cpu) * 4) + 0x120)
++#define R40_SRAMC_SOFT_ENTRY_REG0		0xbc
++
++static void __iomem *r40_entry_membase;
++
++static void __init sun8i_r40_smp_prepare_cpus(unsigned int max_cpus)
++{
++	struct device_node *node;
++	struct resource res;
++
++	node = of_find_compatible_node(NULL, NULL,
++				       "allwinner,sun8i-r40-cpuconfig");
++	if (!node) {
++		pr_err("Missing R40 CPU config node in the device tree\n");
++		return;
++	}
++
++	cpucfg_membase = of_iomap(node, 0);
++	of_node_put(node);
++	if (!cpucfg_membase) {
++		pr_err("Couldn't map R40 CPU config registers\n");
++		return;
++	}
++
++	node = of_find_compatible_node(NULL, NULL,
++				       "allwinner,sun8i-r40-system-control");
++	if (!node || of_address_to_resource(node, 0, &res)) {
++		of_node_put(node);
++		pr_err("Missing R40 system control node in the device tree\n");
++		return;
++	}
++	of_node_put(node);
++
++	/* outside the system control node's registers: map only the one */
++	r40_entry_membase = ioremap(res.start + R40_SRAMC_SOFT_ENTRY_REG0, 4);
++	if (!r40_entry_membase)
++		pr_err("Couldn't map the R40 secondary entry register\n");
++}
++
++static int sun8i_r40_smp_boot_secondary(unsigned int cpu,
++					struct task_struct *idle)
++{
++	u32 reg;
++	int i;
++
++	if (!(cpucfg_membase && r40_entry_membase))
++		return -EFAULT;
++
++	spin_lock(&cpu_lock);
++
++	/* Set CPU boot address */
++	writel(__pa_symbol(secondary_startup), r40_entry_membase);
++
++	/* Assert the CPU core in reset */
++	writel(0, cpucfg_membase + CPUCFG_CPU_RST_CTRL_REG(cpu));
++
++	/* Assert the L1 cache in reset */
++	reg = readl(cpucfg_membase + CPUCFG_GEN_CTRL_REG);
++	writel(reg & ~BIT(cpu), cpucfg_membase + CPUCFG_GEN_CTRL_REG);
++
++	/* Disable external debug access */
++	reg = readl(cpucfg_membase + CPUCFG_DBG_CTL1_REG);
++	writel(reg & ~BIT(cpu), cpucfg_membase + CPUCFG_DBG_CTL1_REG);
++
++	/* Power up the CPU: release the power clamp step by step */
++	for (i = 0; i <= 8; i++)
++		writel(0xff >> i, cpucfg_membase + R40_CPUCFG_PWR_CLAMP_REG(cpu));
++	mdelay(10);
++
++	/* Clear CPU power-off gating */
++	reg = readl(cpucfg_membase + R40_CPUCFG_PWROFF_REG);
++	writel(reg & ~BIT(cpu), cpucfg_membase + R40_CPUCFG_PWROFF_REG);
++	mdelay(1);
++
++	/* Deassert the CPU core reset */
++	writel(3, cpucfg_membase + CPUCFG_CPU_RST_CTRL_REG(cpu));
++
++	/* Enable back the external debug accesses */
++	reg = readl(cpucfg_membase + CPUCFG_DBG_CTL1_REG);
++	writel(reg | BIT(cpu), cpucfg_membase + CPUCFG_DBG_CTL1_REG);
++
++	spin_unlock(&cpu_lock);
++
++	return 0;
++}
++
++static const struct smp_operations sun8i_r40_smp_ops __initconst = {
++	.smp_prepare_cpus	= sun8i_r40_smp_prepare_cpus,
++	.smp_boot_secondary	= sun8i_r40_smp_boot_secondary,
++};
++CPU_METHOD_OF_DECLARE(sun8i_r40_smp, "allwinner,sun8i-r40", &sun8i_r40_smp_ops);

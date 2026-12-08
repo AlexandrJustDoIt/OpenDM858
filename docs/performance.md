@@ -4,8 +4,9 @@ The core figures of OpenDM858 on the DM858 itself: boot, screen drawing, CPU loa
 Each table says when, on which build and how it was measured, so it can be measured again after a change. Add new
 figures the same way, and keep the old ones while they are worth comparing against.
 
-The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores of which only cpu0 runs today (see Cores), no
-cpufreq (the CPU runs at the clock the SPL sets), 2 GB RAM, a 1024 x 600 panel on the `disp2` framebuffer (no
+The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores (all four run since
+`kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), no cpufreq (the CPU
+runs at the clock the SPL sets), 2 GB RAM, a 1024 x 600 panel on the `disp2` framebuffer (no
 vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
 
 ## Boot
@@ -87,11 +88,28 @@ read every 10 s, room air, the meter closed on the bench.
 
 ## Cores
 
-Only cpu0 runs. The R40's device tree describes four cores without an `enable-method`: on this SoC mainline expects
-U-Boot's PSCI, which U-Boot installs (and adds to the device tree) only when it starts the kernel in non-secure
-mode. Our kernel starts in secure mode on both paths: the SPL's Falcon boot never runs U-Boot proper, and the
-U-Boot path sets `bootm_boot_mode sec`. Bringing up the other three cores is planned; every figure above is on one
-core.
+Until `kernel/sunxi/patches/0015-r40-smp.patch` only cpu0 ran, and every figure above (boot, drawing, temperature,
+memory) is from then. The R40's device tree describes four cores without an `enable-method`: on this SoC mainline
+expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in non-secure mode, and ours starts in
+secure mode on both paths. The patch powers the cores up from the kernel instead.
+
+2026-12-08, RAM boot over FEL (`feature/r40-smp`), the installed app running beside a load test: one busy loop
+pinned to each core (`taskset 1/2/4/8`) for 60 s.
+
+| | |
+|---|---|
+| Cores up | 4 (`smp: Brought up 1 node, 4 CPUs`, `/sys/devices/system/cpu/online` is `0-3`) |
+| Load on each core | 99-100 % |
+| SoC temperature | 55 to 71.1 in 60 s, still rising ~1 a 10 s; back to 62.8 a minute after |
+| Clocks | kernel time read on cpu 0, 1, 2, 3 in turn only increases (20 reads); the meter's clock advanced 60.1 s while the host's advanced 60.4 s (ssh included) |
+| The app, idle cores | its load spreads over cores 1-3; cpu0 stays almost idle |
+
+- With all cores busy the SoC heads for the 80 degree passive trip point, and without cpufreq nothing can throttle
+  it: only the critical trip (115) acts, by shutting down. The meter's own load is far lighter (one thread at 35-80 %
+  of a core), so cpufreq (an OPP table on the `vdd-cpua` regulator) is a follow-up, not a blocker.
+- The kernel counts on the physical timer (`arm,cpu-registers-not-fw-configured`, as no firmware sets the counter
+  offset of the cores). The vDSO reads the virtual counter, so it steps aside: `clock_gettime` is a system call
+  instead of a read in user space (not measured yet).
 
 ## How to measure
 
