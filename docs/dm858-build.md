@@ -63,7 +63,8 @@ kernel/sunxi/uboot/build.sh  # mainline U-Boot 2026.10: u-boot-sunxi-with-spl.bi
 ```
 
 Based on `Bananapi_M2_Ultra_defconfig` with `CONFIG_DRAM_CLK=480` (the DM858's DDR3 runs at 480 MHz, read from the
-stock device tree) and a fixed `bootcmd` for the FEL flow (`bootz 0x42000000 0x44000000:<size> 0x43000000`).
+stock device tree). Its `bootcmd` boots the eMMC (the recovery slot p10, else the stock p6); for the FEL flow
+`fel-boot.sh` loads a uEnv whose `bootcmd` is `bootz 0x42000000 0x41000000:<size> 0x43000000` instead.
 
 ## 5. The initramfs
 

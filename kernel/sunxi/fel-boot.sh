@@ -28,13 +28,17 @@ zimage="${ZIMAGE:-$out/Image}"
 dtb="${DTB:-$out/sun8i-r40-rigol-dm858.dtb}"
 initramfs="${INITRAMFS:-$here/initramfs.cpio.gz}"
 
-# Addresses (standard sunxi): U-Boot at 0x4a000000, kernel 0x42000000, DTB 0x43000000, initrd 0x41000000
-# (the U-Boot bootcmd has the ramdisk address hardcoded: bootz 0x42000000 0x41000000:0x800000 0x43000000.
-# The DTB /chosen window (0x41000000) is the stock-loader slot convention; bootz overrides it here).
+# Addresses (standard sunxi): U-Boot at 0x4a000000, kernel 0x42000000, DTB 0x43000000, initrd 0x41000000, uEnv 0x43100000.
+# U-Boot's own bootcmd boots the eMMC (the recovery slot p10, else the stock p6; see uboot/rigol_dm858_defconfig).
+# So the script also loads a uEnv whose bootcmd boots the three images above instead.
+# sunxi-fel hands its address to U-Boot, which imports it only when it was started over FEL.
+# Without it the loaded kernel is ignored: a unit without OpenDM858 in p10 boots the stock kernel and hangs, black.
+# (The DTB /chosen window (0x41000000) is the stock-loader slot convention; bootz overrides it here.)
 UBOOT_ADDR=0x4a000000
 KERNEL_ADDR=0x42000000
 DTB_ADDR=0x43000000
 INITRD_ADDR=0x41000000
+UENV_ADDR=0x43100000
 
 for f in "$uboot" "$zimage" "$dtb" "$initramfs"; do
 	[ -f "$f" ] || { echo "missing $f (run the build scripts)" >&2; exit 1; }
@@ -70,7 +74,17 @@ if [ ! -x "$fel_dir/sunxi-fel" ]; then
 fi
 
 initrd_size=$(stat -c %s "$initramfs")
-echo "FEL boot: SPL+U-Boot, kernel $KERNEL_ADDR, DTB $DTB_ADDR, initrd $INITRD_ADDR ($initrd_size bytes)" >&2
+# Each image must end below the next one: the initrd below the kernel, the DTB below the uEnv.
+[ "$initrd_size" -lt $((KERNEL_ADDR - INITRD_ADDR)) ] || { echo "$initramfs does not fit below $KERNEL_ADDR" >&2; exit 1; }
+[ "$(stat -c %s "$dtb")" -lt $((UENV_ADDR - DTB_ADDR)) ] || { echo "$dtb does not fit below $UENV_ADDR" >&2; exit 1; }
+
+# The uEnv: sunxi-fel knows one by its "#=uEnv" first line.
+# bootm_boot_mode sec is set as the eMMC bootcmd sets it (the decompressor crashes in non-secure mode).
+uenv=$(mktemp)
+trap 'rm -f "$uenv"' EXIT
+printf '#=uEnv\nbootcmd=setenv bootm_boot_mode sec; bootz %s %s:0x%x %s\n' \
+	"$KERNEL_ADDR" "$INITRD_ADDR" "$initrd_size" "$DTB_ADDR" >"$uenv"
+echo "FEL boot: SPL+U-Boot, kernel $KERNEL_ADDR, DTB $DTB_ADDR, initrd $INITRD_ADDR ($initrd_size bytes), uEnv $UENV_ADDR" >&2
 
 # The whole transfer runs as one fel session (a separate invocation would leave the FEL connection stale).
 LD_LIBRARY_PATH="$fel_dir" "$fel_dir/sunxi-fel" \
@@ -78,5 +92,6 @@ LD_LIBRARY_PATH="$fel_dir" "$fel_dir/sunxi-fel" \
 	write "$KERNEL_ADDR" "$zimage" \
 	write "$DTB_ADDR" "$dtb" \
 	write "$INITRD_ADDR" "$initramfs" \
+	write "$UENV_ADDR" "$uenv" \
 	exe "$UBOOT_ADDR" 2>&1
 echo "U-Boot launched; the kernel and opendm858 --live now boot (console on the panel if the display/backlight work, and on UART0)."

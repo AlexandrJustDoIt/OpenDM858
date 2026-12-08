@@ -98,7 +98,7 @@ LD_LIBRARY_PATH=kernel/sunxi/.fel-tool kernel/sunxi/.fel-tool/sunxi-fel version
 - `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`
 - `kernel/sunxi/initramfs.cpio.gz`
 
-Адреса загрузки (фиксированы в скрипте): U-Boot `0x4a000000`, kernel `0x42000000`, DTB `0x43000000`, initrd `0x44000000`.
+Адреса загрузки (фиксированы в скрипте): U-Boot `0x4a000000`, kernel `0x42000000`, DTB `0x43000000`, initrd `0x41000000`, uEnv `0x43100000`.
 
 ### 5.1 Вариант A — автоматический цикл (рекомендуется): `fel-cycle.sh`
 Делает: ожидание устройства (Android/FEL), при необходимости recovery из stale FEL, `adb connect` + `reboot efex`, ожидание готового FEL, запуск захвата UART, `fel-boot.sh`, стрим/сводка лога.
