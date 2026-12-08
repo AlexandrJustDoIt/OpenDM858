@@ -1,0 +1,125 @@
+# The main screen: the read-out of several functions with their symbols, the range and rate lists, an overload, HOLD,
+# the trend and its interval, REL, the 2ND, READ AD, the value size, the warm-up chip and the themes. Controls are
+# pressed by their labels, so the script runs on either UI (--ui slint too).
+
+# a varying input draws a trace
+input 0.0123456
+frames 20
+input 0.0623456
+frames 20
+input 0.0423456
+frames 20
+shot target/test-shots/main-screen-main-dcv.png
+
+# the functions, each a press on its symbol
+press ACV
+expect function ACV
+shot target/test-shots/main-screen-main-acv.png
+press 2WR
+expect function 2WR
+press CONT
+expect function CONT
+shot target/test-shots/main-screen-main-cont.png
+press DIODE
+expect function DIODE
+shot target/test-shots/main-screen-main-diode.png
+press FREQ
+expect function FREQ
+shot target/test-shots/main-screen-main-freq.png
+press SENSOR
+expect function SENSOR
+press SENSOR
+shot target/test-shots/main-screen-main-sensor.png
+
+# the range list, a fixed range, an overload
+press DCV
+press AUTO
+expect overlays list:range
+shot target/test-shots/main-screen-range-list.png
+press 100 mV
+expect range index 0
+expect overlays none
+input 1
+shot target/test-shots/main-screen-overload.png
+key auto
+input 0.0423456
+expect range auto
+
+# the rate list
+press Medium
+expect overlays list:rate
+shot target/test-shots/main-screen-rate-list.png
+press Slow
+expect rate S
+frames 10
+shot target/test-shots/main-screen-rate-slow.png
+press Slow
+press Medium
+expect rate M
+
+# HOLD, the trend interval, REL
+press RUN
+expect hold true
+shot target/test-shots/main-screen-hold.png
+press HOLD
+expect hold false
+press Auto
+expect toast Trend: 20 ms
+press 20 ms
+press 50 ms
+press 100 ms
+press 200 ms
+press 400 ms
+expect toast Trend: Auto
+press REL
+expect calc REL
+frames 10
+shot target/test-shots/main-screen-rel.png
+press REL
+expect calc NONE
+
+# the 2ND under the main read-out; a tap on it swaps the two
+input 2.5
+second acv
+expect second ACV
+frames 5
+shot target/test-shots/main-screen-second.png
+press 2ND
+expect function ACV
+expect second DCV
+second off
+press DCV
+
+# a screen the Slint UI does not draw yet stands in, with the way back
+press Math
+expect screen math
+shot target/test-shots/main-screen-not-yet.png
+press Back
+expect screen main
+
+# the raw acquisition bytes, the warm-up chip
+readad
+itemp 34
+shot target/test-shots/main-screen-readad-warmup.png
+
+# the smallest value size, through the menu
+press Menu
+press Display
+press Value size
+expect overlays menu:root menu:display list:size
+press Big
+press Close
+expect overlays none
+shot target/test-shots/main-screen-value-big.png
+press Menu
+press Display
+press Value size
+press Mega
+press Close
+
+# the themes
+theme light
+shot target/test-shots/main-screen-theme-light.png
+theme candy
+shot target/test-shots/main-screen-theme-candy.png
+theme dark

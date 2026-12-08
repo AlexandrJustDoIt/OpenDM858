@@ -54,7 +54,7 @@ fn mix(a: Rgb, b: Rgb, t: u8) -> Rgb {
     )
 }
 
-fn hex_bytes(bytes: &[u8]) -> String {
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 3);
     for (i, b) in bytes.iter().enumerate() {
         if i > 0 {
@@ -148,7 +148,7 @@ fn menu_icon_rect() -> Rect {
 
 /// The bottom function row: one button per mode (mode glyphs, diode and continuity separate, as are
 /// frequency and the temperature sensor).
-const FN_ROW: [Function; 12] = [
+pub(crate) const FN_ROW: [Function; 12] = [
     Function::Dcv,
     Function::Acv,
     Function::Dci,
@@ -164,7 +164,7 @@ const FN_ROW: [Function; 12] = [
 ];
 
 /// The bottom function bar: one button per mode, the way they sit on the keys.
-fn bottom_bar(app: &App) -> Vec<Button> {
+pub(crate) fn bottom_bar(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().function;
     let x0 = 10;
     let avail = W - 20;
@@ -333,7 +333,7 @@ fn menu_back_rect() -> Rect {
     Rect::new(d.x + 12, d.y + 7, 32, 32)
 }
 
-fn menu_items(app: &App) -> Vec<Button> {
+pub(crate) fn menu_items(app: &App) -> Vec<Button> {
     let Some(page) = app.menu_page() else { return Vec::new() };
     let d = menu_dialog_rect();
     let x = d.x + 14;
@@ -585,6 +585,61 @@ fn menu_hit(app: &App, x: i32, y: i32) -> Option<Action> {
     Some(Action::MenuToggle)
 }
 
+/// The controls a tap can reach by their labels, the topmost first, for the scripts' `press`: a list's items, a menu
+/// page's rows with Back and Close, the keyboard's keys; else the top bar, the trend's interval chip, the body, the
+/// 2ND panel and the function row. A two-line label reads as one line.
+pub fn labelled(app: &App) -> Vec<(String, Rect)> {
+    let named = |buttons: Vec<Button>| buttons.into_iter().map(|b| (b.label.replace('\n', " "), b.rect)).collect::<Vec<_>>();
+    match app.overlays().last() {
+        Some(Overlay::Keyboard(_)) => return named(keyboard_keys(app)),
+        Some(Overlay::InstallConfirm(_)) => return named(browse_confirm_items()),
+        Some(Overlay::List(kind)) => return named(list_items(app, *kind)),
+        Some(Overlay::Menu(_)) => {
+            let mut out = named(menu_items(app));
+            if app.menu_depth() > 1 {
+                out.push(("Back".into(), menu_back_rect()));
+            }
+            out.push(("Close".into(), menu_close_rect()));
+            return out;
+        }
+        None => {}
+    }
+    if app.screen == Screen::Browse {
+        return named(browse_items(app));
+    }
+    let f = opendm858_render::Fonts::global();
+    let s = app.meter.settings();
+    let range = match s.function {
+        Function::Cont => format!("THR {:.0}\u{3a9}", app.cont_threshold),
+        Function::Diode => "2.1 V".to_string(),
+        Function::Sensor => s.sensor_type.name().to_string(),
+        _ => match s.range {
+            Range::Auto => "AUTO".to_string(),
+            Range::Index(i) => full_scale_label(s.function, i),
+        },
+    };
+    let run = if app.meter.is_holding() { "HOLD" } else { "RUN" };
+    let mut out = vec![
+        ("Menu".to_string(), menu_icon_rect()),
+        (run.to_string(), run_pill_rect(app, &f.mb)),
+        ("Single".to_string(), single_btn_rect(app, &f.mb)),
+        (range, auto_btn_rect(app, &f.mb)),
+        (s.rate.word().to_string(), rate_btn_rect(app, &f.mb)),
+    ];
+    out.extend(named(top_buttons(app)));
+    if app.screen == Screen::Main {
+        let (num, _) = app.main_parts();
+        let (_, _, trend_r) = read_bands(main_rect(app), app, f, &num);
+        out.push((app.trend_interval_label(), trend_chip_rect_in(trend_r)));
+    }
+    out.extend(named(body(app)));
+    if let Some(b) = second_area(app) {
+        out.push(("2ND".into(), b.rect));
+    }
+    out.extend(bottom_bar(app).into_iter().map(|b| (b.label, b.rect)));
+    out
+}
+
 pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
     // the top of the overlay stack takes the tap: it is also what is drawn on top
     match app.overlays().last() {
@@ -625,6 +680,10 @@ pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
         return Some(Action::MenuToggle);
     }
     let f = opendm858_render::Fonts::global();
+    // the RUN/HOLD pill toggles HOLD, like the front panel's Run/Hold key
+    if run_pill_rect(app, &f.mb).contains(x, y) {
+        return Some(Action::RunHold);
+    }
     let single = single_btn_rect(app, &f.mb);
     if single.contains(x, y) {
         return Some(Action::Single);
@@ -925,7 +984,7 @@ fn draw_bottom(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     }
 }
 
-fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
+pub(crate) fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
     let s = range_label.strip_prefix("AUTO ").unwrap_or(range_label).trim();
     if s.is_empty() || s == "AUTO" { return None; }
     // "THR 10Ω" / "THR 10 Ω" - no bar scale
@@ -949,7 +1008,7 @@ fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> 
     Some(v * mul)
 }
 
-fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f64> {
+pub(crate) fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f64> {
     if overload || !value.is_finite() || fs <= 0.0 { return None; }
     let f = value / fs;
     Some(if bipolar { f.clamp(-1.0, 1.0) } else { f.clamp(0.0, 1.0) })
@@ -957,7 +1016,7 @@ fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f6
 
 /// One number format for the whole read panel: 5 significant digits, trailing zeros trimmed, so
 /// the trend's labels read like the big value ("99.996" under "099.996 mV").
-fn fmt_num(v: f64) -> String {
+pub(crate) fn fmt_num(v: f64) -> String {
     let a = v.abs();
     let sign = if v < -1e-12 { "-" } else { "" };
     if a == 0.0 || !a.is_finite() {
@@ -976,7 +1035,7 @@ fn fmt_num(v: f64) -> String {
 }
 
 /// The multiplier of a unit's SI prefix ("mV" -> 1e-3): display units to base units.
-fn unit_mul(unit: &str) -> f64 {
+pub(crate) fn unit_mul(unit: &str) -> f64 {
     if unit.starts_with('M') { 1e6 }
     else if unit.starts_with('k') { 1e3 }
     else if unit.starts_with('m') { 1e-3 }
@@ -1219,7 +1278,7 @@ fn value_metrics(base: &Font, max_w: i32, band_h: i32, fill: i32, s: &str) -> (i
     (xs, 1024, n, 1024, (slots * xs as f64 / 1024.0).round() as i32, (cap as f64 * k).round() as i32)
 }
 
-fn fmt_seconds(v: f64) -> String {
+pub(crate) fn fmt_seconds(v: f64) -> String {
     if !v.is_finite() || v <= 0.0 { return "---".to_string(); }
     let (scaled, prefix) = if v >= 1.0 { (v, "") }
         else if v >= 1e-3 { (v * 1e3, "m") }

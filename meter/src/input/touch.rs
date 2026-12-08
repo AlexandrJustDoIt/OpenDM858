@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The touch screen: the events of every /dev/input/event device, turned into taps.
+//! The touch screen: the events of every /dev/input/event device, turned into presses, moves and releases.
 
 use crate::screen;
 
@@ -16,6 +16,15 @@ const ABS_MT_POSITION_X: u16 = 0x35;
 const ABS_MT_POSITION_Y: u16 = 0x36;
 const ABS_MT_TRACKING_ID: u16 = 0x39;
 
+/// One step of a touch, reported once a whole evdev frame (up to SYN_REPORT) has arrived: the tracking id comes
+/// before the position, so a press is known only with its coordinates at the end of the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Touch {
+    Down(i32, i32),
+    Move(i32, i32),
+    Up(i32, i32),
+}
+
 pub(crate) struct TouchInput {
     fds: Vec<i32>,
     bufs: Vec<Vec<u8>>,
@@ -23,7 +32,8 @@ pub(crate) struct TouchInput {
     y: i32,
     down: bool,
     touch_active: bool,
-    tap: Option<(i32, i32)>,
+    /// The contact as last reported, and where.
+    reported: Option<(i32, i32)>,
 }
 
 impl TouchInput {
@@ -59,14 +69,45 @@ impl TouchInput {
             y: screen::H / 2,
             down: false,
             touch_active: false,
-            tap: None,
+            reported: None,
         }
     }
 
-    pub(crate) fn poll(&mut self) -> Option<(i32, i32)> {
-        self.tap = None;
+    /// Every touch step since the last call, in order.
+    pub(crate) fn poll_touches(&mut self) -> Vec<Touch> {
+        let mut out = Vec::new();
+        for ev in self.read_events() {
+            match ev.type_ {
+                EV_ABS => match ev.code {
+                    ABS_MT_POSITION_X | ABS_X => self.x = ev.value.clamp(0, screen::W - 1),
+                    ABS_MT_POSITION_Y | ABS_Y => self.y = ev.value.clamp(0, screen::H - 1),
+                    // either a lifted slot or BTN_TOUCH 0 ends the contact, as in `poll`
+                    ABS_MT_TRACKING_ID => (self.touch_active, self.down) = (ev.value != -1, ev.value != -1),
+                    _ => {}
+                },
+                EV_KEY if ev.code == BTN_TOUCH => (self.touch_active, self.down) = (ev.value != 0, ev.value != 0),
+                EV_SYN if ev.code == SYN_REPORT => {
+                    let contact = self.down || self.touch_active;
+                    let at = (self.x, self.y);
+                    match (self.reported, contact) {
+                        (None, true) => out.push(Touch::Down(at.0, at.1)),
+                        (Some(p), true) if p != at => out.push(Touch::Move(at.0, at.1)),
+                        (Some(_), false) => out.push(Touch::Up(at.0, at.1)),
+                        _ => {}
+                    }
+                    self.reported = contact.then_some(at);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The whole evdev events waiting on every device.
+    fn read_events(&mut self) -> Vec<libc::input_event> {
         let evsz = std::mem::size_of::<libc::input_event>();
         let mut tmp = [0u8; 256 * 24];
+        let mut out = Vec::new();
         for i in 0..self.fds.len() {
             loop {
                 let n = unsafe { libc::read(self.fds[i], tmp.as_mut_ptr() as *mut _, tmp.len()) };
@@ -76,53 +117,10 @@ impl TouchInput {
                 self.bufs[i].extend_from_slice(&tmp[..n as usize]);
             }
             while self.bufs[i].len() >= evsz {
-                let ev = unsafe { std::ptr::read_unaligned(self.bufs[i].as_ptr() as *const libc::input_event) };
+                out.push(unsafe { std::ptr::read_unaligned(self.bufs[i].as_ptr() as *const libc::input_event) });
                 self.bufs[i].drain(..evsz);
-                match ev.type_ as u16 {
-                    EV_ABS => match ev.code as u16 {
-                        ABS_MT_POSITION_X | ABS_X => self.x = ev.value.clamp(0, screen::W - 1),
-                        ABS_MT_POSITION_Y | ABS_Y => self.y = ev.value.clamp(0, screen::H - 1),
-                        ABS_MT_TRACKING_ID => {
-                            if ev.value == -1 {
-                                if self.touch_active {
-                                    self.tap = Some((self.x, self.y));
-                                }
-                                self.touch_active = false;
-                                self.down = false;
-                            } else {
-                                self.touch_active = true;
-                                self.down = true;
-                            }
-                        }
-                        _ => {}
-                    },
-                    EV_KEY => {
-                        if ev.code as u16 == BTN_TOUCH {
-                            if ev.value != 0 {
-                                self.down = true;
-                                self.touch_active = true;
-                            } else {
-                                if self.down || self.touch_active {
-                                    self.tap = Some((self.x, self.y));
-                                }
-                                self.down = false;
-                                self.touch_active = false;
-                            }
-                        }
-                    }
-                    EV_SYN => {
-                        if ev.code as u16 == SYN_REPORT {
-                            // state committed; tap already recorded on release if any
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            // drop oversized partial buffer defensively
-            if self.bufs[i].len() > evsz * 64 {
-                self.bufs[i].clear();
             }
         }
-        self.tap
+        out
     }
 }

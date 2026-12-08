@@ -43,6 +43,53 @@ pub(super) fn present(path: &str, cv: &opendm858_render::Canvas) -> std::io::Res
     Ok(())
 }
 
+/// The panel's framebuffer, mapped once for the life of the program: a frame goes to both of its buffers, as in
+/// [`present`], but only the rectangles that changed.
+pub struct Framebuffer {
+    ptr: *mut u8,
+    size: usize,
+    frame: usize,
+}
+
+impl Framebuffer {
+    pub fn open(path: &str) -> std::io::Result<Self> {
+        use std::os::unix::io::AsRawFd;
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let frame = (screen::W * screen::H * 3) as usize;
+        let size = frame * 2;
+        let ptr = unsafe {
+            libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, f.as_raw_fd(), 0)
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        // the mapping stays valid after the file is closed
+        Ok(Self { ptr: ptr as *mut u8, size, frame })
+    }
+
+    /// Copies the rectangles `rects` of `src` (a whole frame, 3 bytes a pixel in the panel's order) into both
+    /// buffers.
+    pub fn write_rects(&mut self, src: &[u8], rects: &[opendm858_render::Rect]) {
+        let dst = unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) };
+        let stride = (screen::W * 3) as usize;
+        for r in rects {
+            let x0 = r.x.clamp(0, screen::W) as usize * 3;
+            let x1 = (r.x + r.w).clamp(0, screen::W) as usize * 3;
+            for y in r.y.clamp(0, screen::H)..(r.y + r.h).clamp(0, screen::H) {
+                let o = y as usize * stride;
+                dst[o + x0..o + x1].copy_from_slice(&src[o + x0..o + x1]);
+                dst[self.frame + o + x0..self.frame + o + x1].copy_from_slice(&src[o + x0..o + x1]);
+            }
+        }
+    }
+}
+
+impl Drop for Framebuffer {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.ptr as *mut libc::c_void, self.size) };
+    }
+}
+
 /// Four bands, red green blue white, for two seconds: shows the colour order of the panel.
 pub(super) fn fb_test(path: &str) {
     let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);

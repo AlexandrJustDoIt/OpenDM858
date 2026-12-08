@@ -1,0 +1,161 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// What opens over the screen: a list under its button, the menu dialog, the toast; and the stand-in for a screen
+// the Slint UI does not draw yet. The lists and the menu take their items, and where they go, from the hand-drawn
+// screen's layout for now.
+
+import { Theme } from "theme.slint";
+import { Meter } from "meter.slint";
+import { Btn } from "widgets.slint";
+
+// A list under its button; a tap anywhere else closes it. Anchored to a button, it takes the button's place and
+// width.
+export component DropList inherits Rectangle {
+    in property <bool> anchored;
+    in property <length> anchor-x;
+    in property <length> anchor-width;
+    property <length> left: root.anchored ? root.anchor-x : Meter.list-x;
+    property <length> wide: root.anchored ? root.anchor-width : Meter.list-width;
+    TouchArea {
+        clicked => { Meter.dismiss(); }
+    }
+    Rectangle {
+        x: root.left - 4px;
+        y: Meter.list-y - 4px;
+        width: root.wide + 8px;
+        height: Meter.list-height + 8px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        border-radius: Theme.radius + 2px;
+        // a tap between the items stays in the list
+        TouchArea {}
+        for it[i] in Meter.list-items: Btn {
+            x: root.anchored ? 4px : it.x - Meter.list-x + 4px;
+            y: it.y - Meter.list-y + 4px;
+            width: root.anchored ? root.wide : it.w;
+            height: it.h;
+            text: it.label;
+            active: it.active;
+            font-size: 18px;
+            clicked => { Meter.list-pick(i); }
+        }
+    }
+}
+
+// The settings dialog on the right, over a dimmed screen; a tap outside it closes the menu.
+export component MenuDialog inherits Rectangle {
+    background: #0000008c;
+    TouchArea {
+        clicked => { Meter.menu-close(); }
+    }
+    Rectangle {
+        x: parent.width - 430px - 12px;
+        y: 50px;
+        width: 430px;
+        height: parent.height - 46px - 68px - 8px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        border-radius: 8px;
+        TouchArea {}
+        Rectangle {
+            y: 0px;
+            height: 46px;
+            background: Theme.bar;
+            border-radius: 8px;
+        }
+        if Meter.menu-back: Btn {
+            x: 12px;
+            y: 7px;
+            width: 32px;
+            height: 32px;
+            text: "<";
+            accessible-label: "Back";
+            clicked => { Meter.menu-back-clicked(); }
+        }
+        Text {
+            x: Meter.menu-back ? 52px : 16px;
+            y: 0px;
+            height: 46px;
+            text: Meter.menu-title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Btn {
+            x: parent.width - 44px;
+            y: 7px;
+            width: 32px;
+            height: 32px;
+            text: "x";
+            accessible-label: "Close";
+            clicked => { Meter.menu-close(); }
+        }
+        for row[i] in Meter.menu-rows: Btn {
+            x: 14px;
+            y: 54px + i * 44px;
+            width: parent.width - 28px;
+            height: 40px;
+            text: row.label;
+            value: row.value;
+            active: row.active;
+            align: left;
+            clicked => { Meter.menu-row(i); }
+        }
+    }
+}
+
+// A short message under the top bar, in the warning colour.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    width: label.preferred-width + 28px;
+    height: 28px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.warn;
+    background: Theme.toast-bg;
+    label := Text {
+        text: root.text;
+        color: Theme.warn;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A screen the Slint UI does not draw yet: its name, and the way back.
+export component NotYet inherits Rectangle {
+    border-radius: max(Theme.radius, 8px);
+    border-width: 1px;
+    border-color: Theme.panel-border;
+    background: Theme.panel;
+    TouchArea {}
+    Text {
+        y: root.height / 2 - 60px;
+        width: root.width;
+        text: Meter.screen-name;
+        color: Theme.text;
+        font-size: 26px;
+        horizontal-alignment: center;
+    }
+    Text {
+        y: root.height / 2 - 20px;
+        width: root.width;
+        text: "This screen is not in the Slint UI yet: the meter without --ui slint has it.";
+        color: Theme.dim;
+        font-size: 14px;
+        horizontal-alignment: center;
+    }
+    Btn {
+        x: (root.width - self.width) / 2;
+        y: root.height / 2 + 20px;
+        width: 160px;
+        height: 48px;
+        text: "Back";
+        font-size: 18px;
+        clicked => { Meter.back(); }
+    }
+}

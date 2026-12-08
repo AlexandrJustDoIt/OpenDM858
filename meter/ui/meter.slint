@@ -1,0 +1,134 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The meter as the screens see it: its state, set from Rust (src/ui/bind.rs) once per frame, and the callbacks a
+// touch fires, which Rust turns into the App's actions (src/ui/actions.rs).
+
+// A button of a repeated row (a list, the menu). The rectangle places it where Rust says (a list's items).
+export struct ButtonData {
+    label: string,
+    value: string,
+    active: bool,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+// One read-out: the main one or the 2ND.
+export struct Reading {
+    function: string,
+    // the range in the left column, in one or two lines ("AUTO" over "100 mV")
+    range1: string,
+    range2: string,
+    value: string,
+    unit: string,
+    color: color,
+    overload: bool,
+}
+
+export global Meter {
+    // "" on the main screen; else the name of a screen the Slint UI does not have yet
+    in property <string> screen-name;
+
+    // the top bar
+    in property <bool> holding;
+    in property <string> range-label: "AUTO";
+    in property <bool> range-open;
+    in property <string> rate-label: "Medium";
+    // the function fixes the rate: the button is dimmed
+    in property <bool> rate-fixed;
+    in property <bool> rate-open;
+    // the internal temperature and the warm-up state, once there is a sample
+    in property <bool> warmup-shown;
+    in property <bool> warmup-settled;
+    in property <string> warmup-value;
+    in property <bool> rel-on;
+    in property <bool> math-on;
+    in property <bool> trigger-on;
+    in property <bool> lan-up;
+    in property <string> lan-value: "not connected";
+    // the Network menu page is open
+    in property <bool> lan-active;
+    in property <bool> menu-open;
+
+    // the main read-out
+    in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", value: "100.00", unit: "mV", color: #f2f020 };
+    // the value's size: a share of the largest that fits (the Value size setting)
+    in property <float> value-fill: 0.7;
+    in property <string> range-caption: "AUTO RANGE";
+    in property <string> resolution: "4.5 digits";
+    // FREQ and PERIOD: the duty cycle, the pulse width and the reciprocal; empty otherwise
+    in property <string> duty;
+    in property <string> width;
+    in property <string> reciprocal;
+    // READ AD: the raw acquisition bytes, three lines; empty otherwise
+    in property <string> ad-text;
+
+    // the bar graph: 50 segments, those of bar-from up to (not including) bar-to lit
+    in property <bool> bar-bipolar: true;
+    in property <bool> bar-overload;
+    in property <int> bar-from;
+    in property <int> bar-to;
+    in property <string> bar-min;
+    in property <string> bar-mid;
+    in property <string> bar-max;
+
+    // the trend: the grid and the trace as an image the grid's size (MainWindow's trend-points and trend-rows); the
+    // scale and the statistics
+    in property <string> trend-interval: "Auto";
+    in property <image> trend-image;
+    // "no trend data" or "OL / no data" when there is no trace; empty otherwise
+    in property <string> trend-note: "no trend data";
+    in property <string> trend-hi;
+    in property <string> trend-mid;
+    in property <string> trend-lo;
+    in property <string> trend-max;
+    in property <string> trend-min;
+    in property <string> trend-rel: "---";
+    in property <bool> trend-rel-on;
+
+    // the 2ND read-out
+    in property <bool> second-on;
+    in property <Reading> second;
+
+    // the bottom row: the function of the main read-out, an index of the row's twelve
+    in property <int> function-index;
+
+    // the list on top (range, rate, sensor, ...): its items, each at its place, and the box around them
+    in property <bool> list-open;
+    in property <[ButtonData]> list-items;
+    in property <length> list-x;
+    in property <length> list-y;
+    in property <length> list-width;
+    in property <length> list-height;
+    // the list hangs under a top-bar button (1: the range button, 2: the rate button) at its place and width;
+    // 0: as placed
+    in property <int> list-anchor;
+
+    // the menu dialog
+    in property <bool> menu-shown;
+    in property <string> menu-title;
+    in property <bool> menu-back;
+    in property <[ButtonData]> menu-rows;
+
+    in property <string> toast;
+
+    callback run-hold();
+    callback single();
+    callback range-button();
+    callback rate-button();
+    callback rel();
+    callback math();
+    callback trigger();
+    callback menu-button();
+    callback function(int);
+    callback trend-interval-next();
+    callback swap();
+    callback back();
+    callback list-pick(int);
+    callback dismiss();
+    callback menu-row(int);
+    callback menu-back-clicked();
+    callback menu-close();
+}

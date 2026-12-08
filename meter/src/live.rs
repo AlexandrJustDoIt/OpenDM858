@@ -4,15 +4,37 @@
 //! The running meter: measure, read the inputs and redraw, until killed.
 
 use crate::app;
-use crate::fb::present;
+use crate::fb::Framebuffer;
 use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelInput};
 use crate::input::touch::TouchInput;
-use crate::{make_app, screen, script, HwOpts};
+use crate::view::{Classic, View};
+use crate::{make_app, script, HwOpts};
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
-/// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end.
-pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
-    let fonts = opendm858_render::Fonts::load();
+/// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end. `slint`: the
+/// Slint UI instead of the hand-drawn screen. With `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
+pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts, slint: bool) {
+    let started = std::time::Instant::now();
+    let mut view: Box<dyn View> = if slint {
+        match crate::ui::SlintView::new(false) {
+            Ok(v) => Box::new(v),
+            Err(e) => {
+                eprintln!("opendm858: {e}");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        Box::new(Classic::new())
+    };
+    let mut fb = fb.and_then(|p| match Framebuffer::open(p) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            eprintln!("opendm858: {p}: {e}");
+            None
+        }
+    });
+    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(Stats::new);
+    let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
@@ -27,7 +49,6 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
             app.run(a);
         }
     }
-    let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
     let mut touch = TouchInput::open();
     let mut panel = PanelInput::open("/dev/ttyS3");
     let mut panel_led_state: u32 = u32::MAX;
@@ -51,12 +72,8 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
         app.measure();
 
         // touch input (poll frequently for responsiveness)
-        while let Some((x, y)) = touch.poll() {
-            if let Some(a) = screen::hit(&app, x, y) {
-                app.run(a);
-            } else {
-                app.toast = format!("no control at {x},{y}");
-            }
+        for t in touch.poll_touches() {
+            view.touch(&mut app, t);
         }
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
         for f in panel.poll() {
@@ -91,7 +108,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
             if let Ok(line) = String::from_utf8(line_bytes) {
                 let line = line.trim();
                 if !line.is_empty() && !line.starts_with('#') {
-                    if let Err(e) = script::line(&mut app, &fonts, line) {
+                    if let Err(e) = script::line(&mut app, view.as_mut(), line) {
                         eprintln!("error: {e}");
                     }
                 }
@@ -108,11 +125,17 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
 
         let now = std::time::Instant::now();
         if now.duration_since(last_draw) >= draw_interval {
-            screen::draw(&app, &mut cv, &fonts);
-            if let Some(p) = fb {
-                if let Err(e) = present(p, &cv) {
-                    eprintln!("opendm858: {p}: {e}");
-                }
+            let (rects, frame) = view.frame(&app);
+            let drawn = now.elapsed();
+            if let Some(fb) = fb.as_mut() {
+                fb.write_rects(frame, &rects);
+            }
+            if first_frame {
+                eprintln!("opendm858: first frame {} ms after start", started.elapsed().as_millis());
+                first_frame = false;
+            }
+            if let Some(s) = stats.as_mut() {
+                s.add(drawn, now.elapsed(), rects.iter().map(|r| (r.w * r.h) as u64).sum());
             }
             last_draw = now;
         }
@@ -120,6 +143,69 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
         // Yield briefly to avoid pegging CPU; keep acquisition latency low (stock-like ~ms cadence).
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+}
+
+/// What the live loop's drawing costs, reported every 5 s: frames, the time to draw one and to copy it to the
+/// framebuffer, the pixels drawn, and the CPU the whole process used over the period.
+struct Stats {
+    since: std::time::Instant,
+    cpu: std::time::Duration,
+    frames: u32,
+    changed: u32,
+    draw: std::time::Duration,
+    draw_max: std::time::Duration,
+    total: std::time::Duration,
+    pixels: u64,
+}
+
+impl Stats {
+    fn new() -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            cpu: cpu_time(),
+            frames: 0,
+            changed: 0,
+            draw: Default::default(),
+            draw_max: Default::default(),
+            total: Default::default(),
+            pixels: 0,
+        }
+    }
+
+    fn add(&mut self, draw: std::time::Duration, total: std::time::Duration, pixels: u64) {
+        self.frames += 1;
+        self.changed += u32::from(pixels > 0);
+        self.draw += draw;
+        self.draw_max = self.draw_max.max(draw);
+        self.total += total;
+        self.pixels += pixels;
+        let wall = self.since.elapsed();
+        if wall.as_secs() >= 5 {
+            let cpu = cpu_time() - self.cpu;
+            let n = self.frames.max(1);
+            eprintln!(
+                "opendm858: ui {} frames ({} changed) in {:.1} s: draw avg {:.2} ms max {:.2} ms, with copy avg {:.2} ms, \
+                 {} px/frame, cpu {:.0}%",
+                self.frames,
+                self.changed,
+                wall.as_secs_f64(),
+                self.draw.as_secs_f64() * 1e3 / n as f64,
+                self.draw_max.as_secs_f64() * 1e3,
+                self.total.as_secs_f64() * 1e3 / n as f64,
+                self.pixels / n as u64,
+                cpu.as_secs_f64() * 100.0 / wall.as_secs_f64(),
+            );
+            *self = Self::new();
+        }
+    }
+}
+
+/// The CPU time this process has used, user and system.
+fn cpu_time() -> std::time::Duration {
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
+    let tv = |t: libc::timeval| std::time::Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+    tv(ru.ru_utime) + tv(ru.ru_stime)
 }
 
 fn set_nonblock_fd(fd: i32) {

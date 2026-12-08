@@ -1,0 +1,304 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The Slint UI (`--ui slint`): the screens of `ui/*.slint`, drawn by Slint's software renderer into a frame of our
+//! own that the meter copies to its framebuffer, fed from the [`App`] once per frame (`bind`), with its callbacks
+//! turned back into [`Action`]s (`actions`). No windowing system: the platform below is one window, the panel, and
+//! the same platform serves the scripts with time standing still.
+
+mod actions;
+mod bench;
+mod bind;
+mod plot;
+
+slint::include_modules!();
+
+pub use bench::bench;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use opendm858_render::{Canvas, Rect};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
+
+use crate::app::{Action, App};
+use crate::input::touch::Touch;
+use crate::screen::{H, W};
+use crate::view::View;
+
+/// The meter as a Slint platform: one window, the panel. Time is real on the meter; in scripts it is stepped by
+/// hand, so two runs draw the same.
+struct MeterPlatform {
+    window: Rc<MinimalSoftwareWindow>,
+    start: Instant,
+    fixed_time: Rc<Cell<Option<Duration>>>,
+}
+
+impl Platform for MeterPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.window.clone())
+    }
+
+    fn duration_since_start(&self) -> Duration {
+        self.fixed_time.get().unwrap_or_else(|| self.start.elapsed())
+    }
+}
+
+pub struct SlintView {
+    window: Rc<MinimalSoftwareWindow>,
+    ui: MainWindow,
+    binding: bind::Binding,
+    /// What the callbacks asked for while an event was dispatched; run on the App right after.
+    actions: Rc<RefCell<Vec<Action>>>,
+    /// The frame Slint draws into. Kept from one frame to the next, so only what changed is drawn again.
+    frame: Vec<Rgb8Pixel>,
+    fixed_time: Rc<Cell<Option<Duration>>>,
+    cv: Canvas,
+    /// The next frame is drawn whole.
+    whole: Cell<bool>,
+}
+
+impl SlintView {
+    /// The UI on this thread (one per thread: Slint's platform is set once). `scripted`: time stands still unless
+    /// the view steps it, for scripts and shots.
+    pub fn new(scripted: bool) -> Result<Self, String> {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        let fixed_time = Rc::new(Cell::new(scripted.then_some(Duration::ZERO)));
+        slint::platform::set_platform(Box::new(MeterPlatform {
+            window: window.clone(),
+            start: Instant::now(),
+            fixed_time: fixed_time.clone(),
+        }))
+        .map_err(|e| format!("slint platform: {e:?}"))?;
+        let ui = MainWindow::new().map_err(|e| format!("slint UI: {e}"))?;
+        window.set_size(PhysicalSize::new(W as u32, H as u32));
+        ui.show().map_err(|e| format!("slint UI: {e}"))?;
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let binding = bind::Binding::new(&ui);
+        actions::connect(&ui, &binding.tables, &actions);
+        Ok(Self {
+            window,
+            ui,
+            binding,
+            actions,
+            frame: vec![Rgb8Pixel::default(); (W * H) as usize],
+            fixed_time,
+            cv: Canvas::new(W, H),
+            whole: Cell::new(false),
+        })
+    }
+
+    /// Shows `app` and draws what changed since the last frame; returns the rectangles drawn (none: nothing changed).
+    pub fn render(&mut self, app: &App) -> Vec<Rect> {
+        self.binding.push(&self.ui, app);
+        slint::platform::update_timers_and_animations();
+        let mut drawn = Vec::new();
+        let frame = &mut self.frame;
+        let whole = self.whole.replace(false);
+        self.window.draw_if_needed(|r| {
+            if whole {
+                r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            }
+            let region = r.render(frame, W as usize);
+            if whole {
+                r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
+            drawn.extend(region.iter().map(|(p, s)| Rect::new(p.x, p.y, s.width as i32, s.height as i32)));
+        });
+        drawn
+    }
+
+    /// The whole frame next time, not just what changed (the framebuffer was drawn over, or for timing).
+    pub fn redraw_all(&self) {
+        self.whole.set(true);
+        self.window.request_redraw();
+    }
+
+    /// The frame as bytes, three a pixel in the order red, green, blue: the panel's.
+    pub fn frame_bytes(&self) -> &[u8] {
+        // SAFETY: Rgb8Pixel is a repr(C) struct of three u8 (size 3, align 1), so the frame is 3 bytes a pixel.
+        unsafe { std::slice::from_raw_parts(self.frame.as_ptr() as *const u8, self.frame.len() * 3) }
+    }
+
+    fn pointer(&self, x: i32, y: i32, ev: Pointer) {
+        let position = LogicalPosition::new(x as f32, y as f32);
+        let button = PointerEventButton::Left;
+        let w = self.window.window();
+        match ev {
+            Pointer::Down => {
+                w.dispatch_event(WindowEvent::PointerMoved { position });
+                w.dispatch_event(WindowEvent::PointerPressed { position, button });
+            }
+            Pointer::Move => w.dispatch_event(WindowEvent::PointerMoved { position }),
+            Pointer::Up => {
+                w.dispatch_event(WindowEvent::PointerReleased { position, button });
+                // a finger leaves no pointer behind to hover
+                w.dispatch_event(WindowEvent::PointerExited);
+            }
+        }
+    }
+
+    /// Runs what the callbacks asked for; returns how many actions ran.
+    fn run_actions(&mut self, app: &mut App) -> usize {
+        let actions: Vec<Action> = self.actions.borrow_mut().drain(..).collect();
+        for &a in &actions {
+            app.run(a);
+        }
+        actions.len()
+    }
+
+    /// Scripted time moves on a second for each tap, so two taps never count as a double click.
+    fn step_time(&self) {
+        if let Some(t) = self.fixed_time.get() {
+            self.fixed_time.set(Some(t + Duration::from_secs(1)));
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Pointer {
+    Down,
+    Move,
+    Up,
+}
+
+impl View for SlintView {
+    fn tap(&mut self, app: &mut App, x: i32, y: i32) {
+        self.step_time();
+        self.binding.push(&self.ui, app);
+        self.pointer(x, y, Pointer::Down);
+        self.pointer(x, y, Pointer::Up);
+        if self.run_actions(app) == 0 {
+            app.toast = format!("no control at {x},{y}");
+        }
+    }
+
+    fn press(&mut self, app: &mut App, label: &str) -> Result<(), String> {
+        use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+        self.binding.push(&self.ui, app);
+        // the last button with the label is the one drawn on top (a list over the bar, the menu over the screen)
+        let buttons = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .find_all();
+        let Some(el) = buttons.iter().rev().find(|b| b.accessible_label().is_some_and(|l| l == label)) else {
+            let on_screen: Vec<String> = buttons.iter().filter_map(|b| b.accessible_label()).map(|l| l.to_string()).collect();
+            return Err(format!("no button {label:?} on screen; there are: {}", on_screen.join(", ")));
+        };
+        let (p, s) = (el.absolute_position(), el.size());
+        self.tap(app, (p.x + s.width / 2.0) as i32, (p.y + s.height / 2.0) as i32);
+        Ok(())
+    }
+
+    fn canvas(&mut self, app: &App) -> &Canvas {
+        self.render(app);
+        for (d, s) in self.cv.px.iter_mut().zip(&self.frame) {
+            *d = (s.r as u32) << 16 | (s.g as u32) << 8 | s.b as u32;
+        }
+        &self.cv
+    }
+
+    /// What the finger reaches answers (a held button shows it), and the actions it asks for run on `app`.
+    fn touch(&mut self, app: &mut App, t: Touch) {
+        self.binding.push(&self.ui, app);
+        let (x, y, ev) = match t {
+            Touch::Down(x, y) => (x, y, Pointer::Down),
+            Touch::Move(x, y) => (x, y, Pointer::Move),
+            Touch::Up(x, y) => (x, y, Pointer::Up),
+        };
+        self.pointer(x, y, ev);
+        self.run_actions(app);
+    }
+
+    fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u8]) {
+        let drawn = self.render(app);
+        (drawn, self.frame_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Overlay, Screen};
+    use opendm858_dmm::Function;
+
+    fn view() -> SlintView {
+        SlintView::new(true).expect("the Slint UI starts")
+    }
+
+    #[test]
+    fn a_press_runs_what_the_button_stands_for() {
+        let (mut v, mut app) = (view(), App::new());
+        v.press(&mut app, "ACV").unwrap();
+        assert_eq!(app.meter.settings().function, Function::Acv);
+        v.press(&mut app, "Math").unwrap();
+        assert_eq!(app.screen, Screen::Math);
+        // the stand-in for the screen not drawn yet leads back
+        v.press(&mut app, "Back").unwrap();
+        assert_eq!(app.screen, Screen::Main);
+        let err = v.press(&mut app, "No such button").unwrap_err();
+        assert!(err.contains("there are: RUN, Single"), "{err}");
+    }
+
+    #[test]
+    fn a_tap_beside_an_open_list_only_closes_it() {
+        let (mut v, mut app) = (view(), App::new());
+        v.press(&mut app, "AUTO").unwrap();
+        assert!(matches!(app.overlays(), [Overlay::List(_)]));
+        // on the bottom row: the list takes the tap, the function stays
+        v.tap(&mut app, 400, 560);
+        assert!(app.overlays().is_empty());
+        assert_eq!(app.meter.settings().function, Function::Dcv);
+        // a tap on nothing says so
+        v.tap(&mut app, 600, 400);
+        assert_eq!(app.toast, "no control at 600,400");
+    }
+
+    #[test]
+    fn a_held_finger_shows_before_it_lifts_and_acts_once() {
+        let (mut v, mut app) = (view(), App::new());
+        let before = v.canvas(&app).px.clone();
+        // the ACV button, held: drawn pressed, nothing run yet
+        v.touch(&mut app, Touch::Down(130, 566));
+        let held = v.canvas(&app).px.clone();
+        assert_ne!(before, held);
+        assert_eq!(app.meter.settings().function, Function::Dcv);
+        v.touch(&mut app, Touch::Up(130, 566));
+        assert_eq!(app.meter.settings().function, Function::Acv);
+    }
+
+    #[test]
+    fn a_frame_draws_only_what_changed() {
+        let (mut v, mut app) = (view(), App::new());
+        let first = v.render(&app);
+        assert_eq!(first.iter().map(|r| r.w * r.h).sum::<i32>(), W * H, "the first frame is whole");
+        assert!(v.render(&app).is_empty(), "nothing changed, nothing drawn");
+        // a reading after the trend has started: the read-out changes, the top and bottom bars do not
+        app.set_input(0.05);
+        app.measure();
+        v.render(&app);
+        app.set_input(0.06);
+        app.measure();
+        let rects = v.render(&app);
+        assert!(!rects.is_empty());
+        for r in &rects {
+            assert!(r.y >= 46 && r.y + r.h <= 532, "a new reading redraws only the read-out: {rects:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_state_draws_the_same_screen() {
+        let mut app = App::new();
+        app.set_input(0.0123);
+        for _ in 0..20 {
+            app.measure();
+        }
+        let mut v = view();
+        let a = v.canvas(&app).px.clone();
+        v.redraw_all();
+        assert_eq!(a, v.canvas(&app).px, "a whole redraw matches the partial frames");
+    }
+}

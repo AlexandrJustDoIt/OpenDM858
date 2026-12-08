@@ -1,0 +1,399 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The App's state into the Slint globals, once per frame. A property set to the value it already has costs
+//! nothing and redraws nothing, so everything is simply set every frame; the repeated rows change only where they
+//! differ.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use opendm858_dmm::{Calculation, Function, Range, Rate, WarmupState};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use super::actions::Tables;
+use super::plot::Plot;
+use super::{ButtonData, MainWindow, Meter as UiMeter, Reading, Theme as UiTheme};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen};
+use crate::screen::{self, Button};
+use crate::theme::Theme;
+
+pub(super) struct Binding {
+    pub(super) tables: Rc<RefCell<Tables>>,
+    list: Rc<VecModel<ButtonData>>,
+    menu: Rc<VecModel<ButtonData>>,
+    /// what the trend's image shows now
+    plot: RefCell<Plot>,
+}
+
+impl Binding {
+    pub(super) fn new(ui: &MainWindow) -> Self {
+        let b = Self {
+            tables: Rc::new(RefCell::new(Tables::default())),
+            list: Rc::new(VecModel::default()),
+            menu: Rc::new(VecModel::default()),
+            plot: RefCell::new(Plot::default()),
+        };
+        let g = ui.global::<UiMeter>();
+        g.set_list_items(ModelRc::from(b.list.clone()));
+        g.set_menu_rows(ModelRc::from(b.menu.clone()));
+        b
+    }
+
+    /// Shows `app` in `ui`.
+    pub(super) fn push(&self, ui: &MainWindow, app: &App) {
+        set_theme(ui, &app.theme);
+        let g = ui.global::<UiMeter>();
+        let mut tables = self.tables.borrow_mut();
+        let top = app.overlays().last();
+
+        // a screen or an overlay the Slint UI does not draw yet stands in for itself
+        let not_yet = match top {
+            Some(Overlay::Keyboard(_)) => "Keyboard",
+            Some(Overlay::InstallConfirm(_)) => "Install update",
+            _ => screen_title(app.screen),
+        };
+        g.set_screen_name(not_yet.into());
+
+        push_top_bar(ui, app, &mut tables);
+        // the 2ND first: it changes the room the trend has
+        g.set_second_on(app.screen == Screen::Main && app.second.is_some());
+        if let Some(s) = app.second.as_ref() {
+            let (value, unit) = app.second_parts();
+            let color = if value == "OL" { app.theme.danger } else { app.theme.value };
+            let range = app.second_range_label();
+            g.set_second(reading(s.meter.settings().function.name(), &range, value, unit, color));
+        }
+        push_main(ui, app, &self.plot);
+        g.set_function_index(
+            screen::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
+        );
+
+        // the list on top; the menu under it
+        match top {
+            Some(Overlay::List(kind)) => {
+                let items = screen::list_items(app, *kind);
+                let x0 = items.iter().map(|b| b.rect.x).min().unwrap_or(0);
+                let y0 = items.iter().map(|b| b.rect.y).min().unwrap_or(0);
+                let x1 = items.iter().map(|b| b.rect.x + b.rect.w).max().unwrap_or(0);
+                let y1 = items.iter().map(|b| b.rect.y + b.rect.h).max().unwrap_or(0);
+                g.set_list_x(x0 as f32);
+                g.set_list_y(y0 as f32);
+                g.set_list_width((x1 - x0) as f32);
+                g.set_list_height((y1 - y0) as f32);
+                g.set_list_anchor(match kind {
+                    ListKind::Range | ListKind::Sensor => 1,
+                    ListKind::Rate => 2,
+                    _ => 0,
+                });
+                tables.list = sync(&self.list, &items);
+                g.set_list_open(true);
+            }
+            _ => {
+                tables.list = sync(&self.list, &[]);
+                g.set_list_open(false);
+            }
+        }
+        let menu = app.menu_page().filter(|_| matches!(top, Some(Overlay::Menu(_) | Overlay::List(_))));
+        g.set_menu_shown(menu.is_some());
+        if let Some(page) = menu {
+            g.set_menu_title(page.title().into());
+            g.set_menu_back(app.menu_depth() > 1);
+            tables.menu = sync(&self.menu, &screen::menu_items(app));
+        } else {
+            tables.menu = sync(&self.menu, &[]);
+        }
+        g.set_toast(app.toast.as_str().into());
+    }
+}
+
+/// The title of a screen the Slint UI does not draw yet; empty for the main screen.
+fn screen_title(s: Screen) -> &'static str {
+    match s {
+        Screen::Main => "",
+        Screen::Browse => "Update",
+        Screen::Functions => "Functions",
+        Screen::Math => "Math",
+        Screen::Trigger => "Trigger",
+        Screen::Second => "2ND Measurement",
+        Screen::Network => "Network",
+        Screen::About => "About",
+    }
+}
+
+fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
+    let g = ui.global::<UiMeter>();
+    let s = app.meter.settings();
+    g.set_holding(app.meter.is_holding());
+    let range_label = match s.function {
+        Function::Cont => format!("THR {:.0}\u{3a9}", app.cont_threshold),
+        Function::Diode => "2.1 V".to_string(),
+        Function::Sensor => s.sensor_type.name().to_string(),
+        _ => match s.range {
+            Range::Auto => "AUTO".to_string(),
+            Range::Index(i) => full_scale_label(s.function, i),
+        },
+    };
+    g.set_range_label(range_label.into());
+    g.set_range_open(app.list_open(ListKind::Range) || app.list_open(ListKind::Sensor));
+    tables.range = if s.function == Function::Sensor { Action::SensorTypeDropdown } else { Action::RangeDropdown };
+    let fixed = Rate::fixed_for(s.function);
+    g.set_rate_label(fixed.unwrap_or(s.rate).word().into());
+    g.set_rate_fixed(fixed.is_some());
+    g.set_rate_open(app.list_open(ListKind::Rate));
+    match app.warmup.temperature() {
+        Some(c) => {
+            g.set_warmup_shown(true);
+            g.set_warmup_settled(app.warmup.state() == WarmupState::Settled);
+            g.set_warmup_value(format!("{c:.1} \u{b0}C").into());
+        }
+        None => g.set_warmup_shown(false),
+    }
+    g.set_rel_on(app.meter.calculation() == Calculation::Rel);
+    g.set_math_on(app.screen == Screen::Math);
+    g.set_trigger_on(app.screen == Screen::Trigger);
+    let ip = app.net.ip.as_str();
+    let lan_up = app.net_status.to_ascii_lowercase().contains("link: up") || app.net_status.contains(ip);
+    g.set_lan_up(lan_up);
+    g.set_lan_value(if lan_up && !ip.is_empty() { ip } else { "not connected" }.into());
+    g.set_lan_active(app.menu_page() == Some(MenuPage::Network));
+    g.set_menu_open(app.menu_page().is_some());
+}
+
+/// The main read-out: the reading, the left column, the bar graph and the trend.
+fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
+    let g = ui.global::<UiMeter>();
+    let s = app.meter.settings();
+    let t = &app.theme;
+    let (value, unit) = app.main_parts();
+    let range = app.range_label();
+    let limit_fail = app.limit_on && matches!(app.limit_pass, Some(false));
+    let limit_pass = app.limit_on && matches!(app.limit_pass, Some(true));
+    let color = if value == "OL" || limit_fail { t.danger } else if limit_pass { t.accent } else { t.value };
+    g.set_main(reading(s.function.name(), &range, value, unit.clone(), color));
+    g.set_value_fill(app.value_font.fill() as f32 / 100.0);
+    g.set_range_caption(if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" }.into());
+    g.set_resolution(format!("{:.1} digits", s.rate.resolution_halves(s.function) as f64 / 2.0).into());
+    push_counter(ui, app);
+    g.set_ad_text(match app.ad.as_ref() {
+        Some(ad) => format!(
+            "AD1: {}\nAD2: {}\nRAW: {}",
+            screen::hex_bytes(ad.ad1()),
+            screen::hex_bytes(ad.ad2()),
+            screen::hex_bytes(ad.as_slice())
+        )
+        .into(),
+        None => SharedString::new(),
+    });
+    push_bar(ui, app, &range);
+    push_trend(ui, app, &unit, last_plot);
+}
+
+/// One read-out's texts: the range splits into two lines in the left column.
+fn reading(function: &str, range: &str, value: String, unit: String, color: u32) -> Reading {
+    let (range1, range2) = match range.strip_prefix("AUTO ") {
+        Some(rest) => ("AUTO", rest),
+        // a label-like head goes on its own line ("THR" over "10 ohm"); a number keeps its unit
+        None => match range.split_once(' ') {
+            Some((head, rest)) if !head.starts_with(|c: char| c.is_ascii_digit()) => (head, rest),
+            _ => (range, ""),
+        },
+    };
+    let overload = value == "OL";
+    Reading {
+        function: function.into(),
+        range1: range1.into(),
+        range2: range2.into(),
+        // seven segments show the overload as 0L (the face draws a letter O as a small o)
+        value: if overload { "0L".into() } else { value.into() },
+        overload,
+        unit: unit.into(),
+        color: color_of(color),
+    }
+}
+
+/// FREQ and PERIOD: the counter's duty cycle, the pulse width, and the reciprocal of the reading.
+fn push_counter(ui: &MainWindow, app: &App) {
+    let g = ui.global::<UiMeter>();
+    let func = app.meter.settings().function;
+    let last = app.last.as_ref().filter(|_| matches!(func, Function::Freq | Function::Period));
+    let Some((last, duty)) = last.and_then(|l| l.duty_pct.map(|d| (l, d))) else {
+        g.set_duty("".into());
+        g.set_width("".into());
+        g.set_reciprocal("".into());
+        return;
+    };
+    let period = if last.raw > 0.0 { if func == Function::Freq { 1.0 / last.raw } else { last.raw } } else { 0.0 };
+    g.set_duty(format!("Duty {duty:.1} %").into());
+    g.set_width(if period > 0.0 { format!("Width {}", screen::fmt_seconds(period * duty / 100.0)) } else { "Width ---".into() }.into());
+    let other = if func == Function::Freq {
+        if period > 0.0 { format!("Period {}", screen::fmt_seconds(period)) } else { "Period ---".into() }
+    } else if period > 0.0 {
+        let hz = 1.0 / period;
+        let (scaled, prefix) = if hz >= 1e6 { (hz / 1e6, "M") } else if hz >= 1e3 { (hz / 1e3, "k") } else { (hz, "") };
+        let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
+        format!("Freq {scaled:.digits$} {prefix}Hz")
+    } else {
+        "Freq ---".into()
+    };
+    g.set_reciprocal(other.into());
+}
+
+/// The bar graph: the reading as a share of the range's full scale, from the centre for DC.
+fn push_bar(ui: &MainWindow, app: &App, range: &str) {
+    const SEGS: i32 = 50;
+    let g = ui.global::<UiMeter>();
+    let func = app.meter.settings().function;
+    let bipolar = matches!(func, Function::Dcv | Function::Dci);
+    let fs_base = screen::parse_range_full_scale(range, func);
+    let last = app.last.as_ref();
+    let overload = last.is_some_and(|l| l.overload);
+    let frac = last.and_then(|l| {
+        let fs = fs_base.unwrap_or_else(|| l.value.abs().max(1.0));
+        screen::bar_fraction(l.value, fs, l.overload, bipolar)
+    });
+    let (from, to) = match frac {
+        _ if overload => (0, SEGS),
+        None => (0, 0),
+        Some(f) if bipolar => {
+            let half = SEGS / 2;
+            let k = ((f.abs() * half as f64) + 0.5) as i32;
+            let k = k.clamp(0, half);
+            if f >= 0.0 { (half, half + k) } else { (half - k, half) }
+        }
+        Some(f) => (0, (((f.abs() * SEGS as f64) + 0.5) as i32).clamp(0, SEGS)),
+    };
+    g.set_bar_bipolar(bipolar);
+    g.set_bar_overload(overload);
+    g.set_bar_from(from);
+    g.set_bar_to(to);
+    let clean = range.strip_prefix("AUTO ").unwrap_or(range);
+    let mut parts = clean.split_whitespace();
+    let fs = parts.next().and_then(|n| n.replace(',', ".").parse::<f64>().ok());
+    let unit = parts.next().unwrap_or("");
+    let with_unit = |s: &str| if unit.is_empty() { s.to_string() } else { format!("{s} {unit}") };
+    let (min, mid, max) = match fs {
+        Some(fs) if bipolar => (with_unit(&screen::fmt_num(-fs)), with_unit("0"), with_unit(&screen::fmt_num(fs))),
+        Some(fs) => (with_unit("0"), with_unit(&screen::fmt_num(fs / 2.0)), with_unit(&screen::fmt_num(fs))),
+        None => ("-".to_string(), "-".to_string(), "-".to_string()),
+    };
+    g.set_bar_min(min.into());
+    g.set_bar_mid(mid.into());
+    g.set_bar_max(max.into());
+}
+
+/// The trend: the samples the grid has room for, one a pixel, as a trace scaled to their range (padded 8 %); the
+/// scale and statistics in the reading's display units (`unit`); the REL reference. The grid's image is drawn again
+/// only when what it shows changed (`last_plot`).
+fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>) {
+    let plot = trend_plot(ui, app, unit);
+    if *last_plot.borrow() != plot {
+        ui.global::<UiMeter>().set_trend_image(plot.draw());
+        *last_plot.borrow_mut() = plot;
+    }
+}
+
+/// The trend's scale and statistics; returns its grid and trace.
+fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
+    let g = ui.global::<UiMeter>();
+    // read after the layout's inputs are set: the height follows the value size and the 2ND
+    let points = ui.get_trend_points().max(2) as usize;
+    let rows = ui.get_trend_rows().max(2);
+    let rgb = |c: Color| [c.red(), c.green(), c.blue()];
+    let mut plot = Plot {
+        w: points as u32,
+        h: rows as u32,
+        grid: rgb(ui.global::<UiTheme>().get_grid()),
+        trace: rgb(ui.global::<UiTheme>().get_plot()),
+        rows: Vec::new(),
+    };
+    g.set_trend_interval(app.trend_interval_label().into());
+    let slice = &app.trend[app.trend.len().saturating_sub(points)..];
+    let (mut lo, mut hi) = slice
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    if !lo.is_finite() {
+        g.set_trend_note(if slice.is_empty() { "no trend data" } else { "OL / no data" }.into());
+        return plot;
+    }
+    g.set_trend_note("".into());
+    let disp = 1.0 / screen::unit_mul(unit);
+    g.set_trend_max(screen::fmt_num(hi as f64 * disp).into());
+    g.set_trend_min(screen::fmt_num(lo as f64 * disp).into());
+    let rel = app.meter.reference();
+    g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| screen::fmt_num(r * disp)).into());
+    g.set_trend_rel_on(rel.is_some());
+    if (hi - lo).abs() < 1e-12 {
+        // a flat trace: a sliver around the value
+        let m = (lo.abs() * 0.05).max(1e-6);
+        lo -= m;
+        hi += m;
+    }
+    let pad = (hi - lo) * 0.08;
+    let (lo, hi) = (lo - pad, hi + pad);
+    g.set_trend_hi(screen::fmt_num(hi as f64 * disp).into());
+    g.set_trend_mid(screen::fmt_num((hi as f64 + lo as f64) / 2.0 * disp).into());
+    g.set_trend_lo(screen::fmt_num(lo as f64 * disp).into());
+
+    let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
+    plot.rows = slice.iter().map(|&v| v.is_finite().then(|| row(v))).collect();
+    plot
+}
+
+/// Makes `model` show `buttons`, touching only the rows that changed; returns their actions.
+fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
+    for (i, b) in buttons.iter().enumerate() {
+        let row = ButtonData {
+            label: b.label.replace('\n', " ").into(),
+            value: b.value.as_str().into(),
+            active: b.active,
+            x: b.rect.x as f32,
+            y: b.rect.y as f32,
+            w: b.rect.w as f32,
+            h: b.rect.h as f32,
+        };
+        if i < model.row_count() {
+            if model.row_data(i).as_ref() != Some(&row) {
+                model.set_row_data(i, row);
+            }
+        } else {
+            model.push(row);
+        }
+    }
+    while model.row_count() > buttons.len() {
+        model.remove(model.row_count() - 1);
+    }
+    buttons.iter().map(|b| b.action).collect()
+}
+
+fn color_of(v: u32) -> Color {
+    Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+fn set_theme(ui: &MainWindow, t: &Theme) {
+    let g = ui.global::<UiTheme>();
+    g.set_bg(color_of(t.bg));
+    g.set_bar(color_of(t.bar));
+    g.set_panel(color_of(t.panel));
+    g.set_panel_border(color_of(t.panel_border));
+    g.set_btn(color_of(t.btn));
+    g.set_btn_border(color_of(t.btn_border));
+    g.set_btn_active(color_of(t.btn_active));
+    g.set_btn_active_border(color_of(t.btn_active_border));
+    g.set_btn_on(color_of(t.btn_on));
+    g.set_btn_on_fg(color_of(t.btn_on_fg));
+    g.set_btn_on_border(color_of(t.btn_on_border));
+    g.set_text(color_of(t.text));
+    g.set_label(color_of(t.label));
+    g.set_dim(color_of(t.dim));
+    g.set_accent(color_of(t.accent));
+    g.set_reading(color_of(t.reading));
+    g.set_value(color_of(t.value));
+    g.set_plot(color_of(t.plot));
+    g.set_bar_fill(color_of(t.bar_fill));
+    g.set_ok(color_of(t.ok));
+    g.set_warn(color_of(t.warn));
+    g.set_danger(color_of(t.danger));
+    g.set_radius(t.radius as f32);
+}
