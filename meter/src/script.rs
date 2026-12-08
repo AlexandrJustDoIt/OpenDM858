@@ -13,10 +13,14 @@
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
+//!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
+//!                       refused on the meter, which reads its SoC sensor
+//!   warmup              print the warm-up state, the internal temperature and its drift
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
 //!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
-//!                       second_display (2ND read-out text), beeper (on|off), toast (contains)
+//!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
+//!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none)
 //!   echo TEXT           print a line
 //!   # ...               comment
 //!
@@ -150,6 +154,15 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
                 app.measure_unclocked();
             }
         }
+        "itemp" => {
+            let c: f64 = arg(1)?.parse().map_err(|_| "itemp: the temperature is not a number")?;
+            let minutes: f64 = match w.get(2) {
+                Some(m) => m.parse().map_err(|_| "itemp: the minutes are not a number")?,
+                None => 0.0,
+            };
+            app.feed_internal_temp(c, minutes)?;
+        }
+        "warmup" => println!("{}", app.warmup_text()),
         "shot" => {
             let path = arg(1)?;
             let mut cv = Canvas::new(screen::W, screen::H);
@@ -260,6 +273,8 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             (got, rest.to_ascii_uppercase())
         }
         "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "warmup" => (app.warmup.state().word().to_string(), rest.to_ascii_lowercase()),
+        "itemp" => (app.internal_temp_text(), rest.to_ascii_lowercase()),
         "toast" => {
             return if app.toast.contains(&rest) {
                 Ok(())
@@ -358,6 +373,21 @@ expect range auto
         let first = trend();
         assert!(first.len() >= 30, "{} samples", first.len());
         assert_eq!(first, trend());
+    }
+
+    #[test]
+    fn the_internal_temperature_and_the_warmup_are_scriptable() {
+        let mut app = App::new();
+        run(
+            &mut app,
+            "expect warmup unknown\nexpect itemp none\n\
+             itemp 30 5\nitemp 35 5\nexpect warmup warming\nexpect itemp 35.0\n\
+             itemp 38.24 10\nexpect warmup settled\nexpect itemp 38.2\n\
+             itemp 45 5\nexpect warmup warming\n",
+        )
+        .unwrap();
+        let err = run(&mut app, "itemp warm\n").unwrap_err();
+        assert!(err.contains("not a number"), "{err}");
     }
 
     #[test]

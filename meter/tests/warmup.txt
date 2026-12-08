@@ -1,0 +1,18 @@
+# the internal temperature and the warm-up indicator in the top bar
+expect warmup unknown
+expect itemp none
+# a cold start: the temperature climbs, the chip says WARMUP
+itemp 28.0 3
+itemp 31.5 3
+itemp 34.0 3
+expect warmup warming
+expect itemp 34.0
+shot target/test-shots/warmup-warming.png
+# a plateau for a whole window: SETTLED
+itemp 36.2 10
+expect warmup settled
+expect itemp 36.2
+shot target/test-shots/warmup-settled.png
+# a real change of temperature ends it (the function stays DCV: build.sh runs the scripts on one saved state)
+itemp 40.0 5
+expect warmup warming

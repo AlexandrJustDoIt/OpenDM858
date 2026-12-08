@@ -10,7 +10,7 @@
 use crate::app::{full_scale_label, Action, App, MenuPage, Screen, ValueFont};
 use crate::keyboard::KbTarget;
 use crate::theme::{Theme, ThemeId};
-use opendm858_dmm::{Calculation, Function, Range, Rate};
+use opendm858_dmm::{Calculation, Function, Range, Rate, WarmupState};
 use opendm858_hal::dm858::range as hw_range;
 use opendm858_hal::dm858::sensor::SensorType;
 use opendm858_render::{rgb, Canvas, Font, Fonts, Rect, Rgb};
@@ -107,6 +107,19 @@ pub fn rate_btn_rect(app: &App, f: &Font) -> Rect {
     let w = (f.width(label) + 46).max(110);
     let ar = auto_btn_rect(app, f);
     Rect::new(ar.x + ar.w + 12, 5, w, 36)
+}
+
+/// The internal-temperature chip in the gap between the rate button and the top buttons: the warm-up state over the temperature.
+/// Returns its rect and its two lines; `None` before the first sample, or when a wide range label leaves the gap too narrow.
+fn warmup_chip(app: &App, f: &Fonts) -> Option<(Rect, &'static str, String)> {
+    let c = app.warmup.temperature()?;
+    let label = if app.warmup.state() == WarmupState::Settled { "SETTLED" } else { "WARMUP" };
+    let value = format!("{c:.1} \u{b0}C");
+    let w = 30 + f.s.width(label).max(f.sb.width(&value)) + 12;
+    let rr = rate_btn_rect(app, &f.mb);
+    let left = rr.x + rr.w + 12;
+    let right = top_buttons(app).first().map_or(W, |b| b.rect.x) - 12;
+    (right - left >= w).then(|| (Rect::new(left, 5, w, 36), label, value))
 }
 
 pub fn top_buttons(app: &App) -> Vec<Button> {
@@ -756,6 +769,15 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let rx = (rr.x + rr.w) - 14;
     let ry = rr.y + 19;
     cv.triangle([(rx - 4, ry - 2), (rx + 4, ry - 2), (rx, ry + 3)], if r_active { t.accent } else { t.dim });
+
+    // internal temperature and warm-up state, styled like the LAN box: amber while warming, green once settled
+    if let Some((wr, label, value)) = warmup_chip(app, f) {
+        let settled = app.warmup.state() == WarmupState::Settled;
+        draw_btn(cv, wr, t.bar, t.btn_border);
+        cv.circle(wr.x + 14, wr.y + wr.h / 2, 6, if settled { t.ok } else { t.warn });
+        cv.text(&f.s, wr.x + 30, wr.y + 15, label, t.dim);
+        cv.text(&f.sb, wr.x + 30, wr.y + 30, &value, t.text);
+    }
 
     // top buttons
     draw_buttons(cv, &top_buttons(app), &f.mb, t);
@@ -1781,6 +1803,31 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_warmup_chip_fits_between_the_rate_button_and_the_top_buttons() {
+        let f = opendm858_render::Fonts::global();
+        let mut app = App::new();
+        // no sample yet: no chip, and the top bar looks as it always did
+        assert!(warmup_chip(&app, f).is_none());
+        app.feed_internal_temp(-12.5, 0.0).unwrap();
+        let fits = |app: &App, what: &str| {
+            let (r, ..) = warmup_chip(app, f).unwrap_or_else(|| panic!("{what}: no room for the chip"));
+            let rr = rate_btn_rect(app, &f.mb);
+            let rel = top_buttons(app)[0].rect;
+            assert!(r.x >= rr.x + rr.w + 12 && r.x + r.w <= rel.x - 12, "{what}: chip {r:?} between {rr:?} and {rel:?}");
+        };
+        for func in Function::ALL {
+            app.run(Action::Function(func));
+            fits(&app, func.name());
+        }
+        // the sensor type is the range button's label in the Sensor function, the widest labels the button shows
+        app.run(Action::Function(Function::Sensor));
+        for ty in SensorType::ALL {
+            app.run(Action::SensorTypeSet(ty));
+            fits(&app, ty.name());
+        }
+    }
 
     #[test]
     fn range_labels_stay_inside_their_column() {
