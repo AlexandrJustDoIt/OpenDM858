@@ -31,6 +31,9 @@ expect brightness 50
 shot target/test-shots/overlays-brightness.png
 tap 900 124
 expect brightness 98
+# A finger moved along the track: the slider follows it, and the value stays where the finger lifts.
+drag 780 124 834 124
+expect brightness 50
 key utility
 
 # The value-font list ran off the screen and its last faces could not be picked: it takes two columns now.

@@ -4,15 +4,31 @@
 // The meter as the screens see it: its state, set from Rust (src/ui/bind.rs) once per frame, and the callbacks a
 // touch fires, which Rust turns into the App's actions (src/ui/actions.rs).
 
-// A button of a repeated row (a list, the menu). The rectangle places it where Rust says (a list's items).
+// A button of a repeated row (a list, the menu, a screen's buttons, the keyboard's keys). The rectangle places it
+// where Rust says, in the window's coordinates.
 export struct ButtonData {
+    // its name on one line: what `press` finds it by
     label: string,
+    // what it shows, in one or two lines ("IP" over the address)
+    text: string,
     value: string,
     active: bool,
+    // a menu row: 0 a setting, 1 a page (its value before a ">"), 2 the brightness slider
+    kind: int,
     x: length,
     y: length,
     w: length,
     h: length,
+}
+
+// A line of text on a screen in the body, set on its baseline `base` (from the panel's top). `kind`: 0 a note (dim),
+// 1 and 2 the statistics (large: the reading's colour, the label's), 3 a name and its value (About), 4 a status
+// line (small).
+export struct PageLine {
+    key: string,
+    text: string,
+    kind: int,
+    base: length,
 }
 
 // One read-out: the main one or the 2ND.
@@ -28,9 +44,6 @@ export struct Reading {
 }
 
 export global Meter {
-    // "" on the main screen; else the name of a screen the Slint UI does not have yet
-    in property <string> screen-name;
-
     // the top bar
     in property <bool> holding;
     in property <string> range-label: "AUTO";
@@ -112,6 +125,30 @@ export global Meter {
     in property <bool> menu-back;
     in property <[ButtonData]> menu-rows;
 
+    // the menu's Brightness row, in percent
+    in property <int> brightness: 100;
+
+    // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
+    // text and its buttons
+    in property <bool> page-shown;
+    in property <string> page-title;
+    in property <[PageLine]> page-lines;
+    in property <[ButtonData]> page-items;
+
+    // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
+    in property <bool> browse-shown;
+    in property <string> browse-path;
+    in property <[ButtonData]> browse-items;
+    in property <string> browse-confirm;
+    in property <[ButtonData]> browse-confirm-items;
+
+    // the keyboard: what it types into, what is typed so far, the blinking caret, the keys of its page
+    in property <bool> kb-shown;
+    in property <string> kb-target;
+    in property <string> kb-text;
+    in property <bool> kb-caret;
+    in property <[ButtonData]> kb-keys;
+
     in property <string> toast;
 
     callback run-hold();
@@ -131,4 +168,13 @@ export global Meter {
     callback menu-row(int);
     callback menu-back-clicked();
     callback menu-close();
+    callback page-item(int);
+    // the brightness slider: while the finger moves (shown, not kept), and where it lifts (kept)
+    callback brightness-drag(int);
+    callback brightness-set(int);
+    callback browse-item(int);
+    callback browse-confirm-item(int);
+    callback kb-key(int);
+    // a tap on a dialog's background: taken, so it reaches nothing below
+    callback nop();
 }

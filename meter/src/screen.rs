@@ -512,7 +512,7 @@ fn keyboard_rect() -> Rect {
 }
 
 /// The keys of the keyboard sheet, shared by its drawing and its hit test.
-fn keyboard_keys(app: &App) -> Vec<Button> {
+pub(crate) fn keyboard_keys(app: &App) -> Vec<Button> {
     let Some(kb) = app.keyboard() else { return Vec::new() };
     let r = keyboard_rect();
     kb.buttons(Rect::new(r.x + 10, r.y + 66, r.w - 20, r.h - 76))
@@ -1606,7 +1606,7 @@ fn draw_func_settings(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
 }
 
 /// The statistics of the trend, or `None` while it holds no reading.
-fn trend_stats(app: &App) -> Option<(f64, f64, f64, usize)> {
+pub(crate) fn trend_stats(app: &App) -> Option<(f64, f64, f64, usize)> {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
     let mut sum = 0.0;
@@ -1645,24 +1645,28 @@ fn draw_math(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     draw_buttons(cv, &body(app), &f.mb, t);
 }
 
+/// What the About page lists: what runs here and how it is set.
+pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
+    let model = opendm858_hal::dm858::model::model();
+    let serial = opendm858_hal::dm858::model::serial();
+    let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
+    vec![
+        ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
+        ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
+        ("Serial".to_string(), if serial.is_empty() { "\u{2014}".to_string() } else { serial.to_string() }),
+        ("Front end".to_string(), mode.to_string()),
+        ("Value font".to_string(), app.value_face.clone()),
+        ("Theme".to_string(), format!("{} \u{b7} {}", app.theme_id.name(), app.value_font.name())),
+    ]
+}
+
 /// The About page: what runs here and how it is set.
 fn draw_about(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.round(BODY, t.radius.max(8), t.panel, 255);
     cv.round_outline(BODY, t.radius.max(8), t.panel_border);
     cv.text(&f.mb, BODY.x + 14, BODY.y + 28, "About", t.text);
-    let model = opendm858_hal::dm858::model::model();
-    let serial = opendm858_hal::dm858::model::serial();
-    let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
-    let rows = [
-        ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
-        ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
-        ("Serial".to_string(), if serial.is_empty() { "—".to_string() } else { serial.to_string() }),
-        ("Front end".to_string(), mode.to_string()),
-        ("Value font".to_string(), app.value_face.clone()),
-        ("Theme".to_string(), format!("{} · {}", app.theme_id.name(), app.value_font.name())),
-    ];
     let mut y = BODY.y + 68;
-    for (k, v) in rows {
+    for (k, v) in about_rows(app) {
         cv.text(&f.m, BODY.x + 14, y, &k, t.dim);
         cv.text(&f.mb, BODY.x + 220, y, &v, t.text);
         y += 38;

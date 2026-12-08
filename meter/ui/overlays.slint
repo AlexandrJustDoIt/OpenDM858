@@ -1,13 +1,103 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// What opens over the screen: a list under its button, the menu dialog, the toast; and the stand-in for a screen
-// the Slint UI does not draw yet. The lists and the menu take their items, and where they go, from the hand-drawn
-// screen's layout for now.
+// What opens over the screen: a list under its button, the menu dialog with its pages, the toast. The lists and the
+// menu take their items, and where they go, from the layout in src/screen.rs.
 
 import { Theme } from "theme.slint";
 import { Meter } from "meter.slint";
 import { Btn } from "widgets.slint";
+
+// The menu's Brightness row: a slider. The finger sets the value on its track (and a finger's width around it, as
+// `brightness_track` in src/screen.rs places it); while it moves the screen follows at once, and where it lifts the
+// value is kept. A tap on the row's name does nothing.
+component BrightnessRow inherits Rectangle {
+    property <length> track-x: 170px;
+    property <length> track-w: root.width - 170px - 96px;
+    property <length> fill: Math.floor(root.track-w * Meter.brightness / 100 / 1px) * 1px;
+    border-radius: 5px;
+    border-width: 2px;
+    border-color: Theme.btn-border;
+    background: Theme.btn;
+    accessible-role: button;
+    accessible-label: "Brightness";
+
+    // the value at `x` from the touch area's left, which starts a finger's width before the track
+    pure function at(x: length) -> int {
+        Math.clamp(Math.floor((x - 12px) * 100 / root.track-w), 0, 100)
+    }
+
+    Text {
+        x: 12px;
+        width: 150px;
+        height: parent.height;
+        text: "Brightness";
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: root.track-x;
+        y: (parent.height - self.height) / 2;
+        width: root.track-w;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.bar;
+    }
+    if Meter.brightness > 0: Rectangle {
+        x: root.track-x;
+        y: (parent.height - self.height) / 2;
+        width: root.fill;
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: root.track-x + root.fill - 10px;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.btn-border;
+    }
+    Rectangle {
+        x: root.track-x + root.fill - 7px;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.text;
+    }
+    Text {
+        x: parent.width - 88px;
+        width: 76px;
+        height: parent.height;
+        text: Meter.brightness + "%";
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        x: root.track-x - 12px;
+        width: root.track-w + 24px;
+        height: parent.height;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                Meter.brightness-drag(root.at(self.mouse-x));
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                Meter.brightness-set(root.at(self.mouse-x));
+            }
+        }
+        moved => {
+            if self.pressed {
+                Meter.brightness-drag(root.at(self.mouse-x));
+            }
+        }
+    }
+}
 
 // A list under its button; a tap anywhere else closes it. Anchored to a button, it takes the button's place and
 // width.
@@ -36,7 +126,8 @@ export component DropList inherits Rectangle {
             y: it.y - Meter.list-y + 4px;
             width: root.anchored ? root.wide : it.w;
             height: it.h;
-            text: it.label;
+            text: it.text;
+            accessible-label: it.label;
             active: it.active;
             font-size: 18px;
             clicked => { Meter.list-pick(i); }
@@ -94,16 +185,51 @@ export component MenuDialog inherits Rectangle {
             accessible-label: "Close";
             clicked => { Meter.menu-close(); }
         }
-        for row[i] in Meter.menu-rows: Btn {
+        for row[i] in Meter.menu-rows: Rectangle {
             x: 14px;
             y: 54px + i * 44px;
             width: parent.width - 28px;
             height: 40px;
-            text: row.label;
-            value: row.value;
-            active: row.active;
-            align: left;
-            clicked => { Meter.menu-row(i); }
+            if row.kind != 2: Btn {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: row.text;
+                accessible-label: row.label;
+                // a page shows its value before its ">", a setting at the right edge
+                value: row.kind == 1 ? "" : row.value;
+                active: row.active;
+                align: left;
+                clicked => { Meter.menu-row(i); }
+                if row.kind == 1: Text {
+                    x: parent.width - 150px;
+                    width: 116px;
+                    height: parent.height;
+                    text: row.value;
+                    color: Theme.dim;
+                    font-size: 12px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                if row.kind == 1: Text {
+                    x: parent.width - 26px;
+                    width: 16px;
+                    height: parent.height;
+                    text: ">";
+                    color: Theme.dim;
+                    font-size: 14px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if row.kind == 2: BrightnessRow {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+            }
         }
     }
 }
@@ -123,39 +249,5 @@ export component Toast inherits Rectangle {
         font-size: 12px;
         horizontal-alignment: center;
         vertical-alignment: center;
-    }
-}
-
-// A screen the Slint UI does not draw yet: its name, and the way back.
-export component NotYet inherits Rectangle {
-    border-radius: max(Theme.radius, 8px);
-    border-width: 1px;
-    border-color: Theme.panel-border;
-    background: Theme.panel;
-    TouchArea {}
-    Text {
-        y: root.height / 2 - 60px;
-        width: root.width;
-        text: Meter.screen-name;
-        color: Theme.text;
-        font-size: 26px;
-        horizontal-alignment: center;
-    }
-    Text {
-        y: root.height / 2 - 20px;
-        width: root.width;
-        text: "This screen is not in the Slint UI yet: the meter without --ui slint has it.";
-        color: Theme.dim;
-        font-size: 14px;
-        horizontal-alignment: center;
-    }
-    Btn {
-        x: (root.width - self.width) / 2;
-        y: root.height / 2 + 20px;
-        width: 160px;
-        height: 48px;
-        text: "Back";
-        font-size: 18px;
-        clicked => { Meter.back(); }
     }
 }

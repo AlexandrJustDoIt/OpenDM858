@@ -13,7 +13,7 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::actions::Tables;
 use super::plot::Plot;
-use super::{ButtonData, MainWindow, Meter as UiMeter, Reading, Theme as UiTheme};
+use super::{ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, Theme as UiTheme};
 use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen};
 use crate::screen::{self, Button};
 use crate::theme::Theme;
@@ -22,6 +22,11 @@ pub(super) struct Binding {
     pub(super) tables: Rc<RefCell<Tables>>,
     list: Rc<VecModel<ButtonData>>,
     menu: Rc<VecModel<ButtonData>>,
+    page: Rc<VecModel<ButtonData>>,
+    page_lines: Rc<VecModel<PageLine>>,
+    browse: Rc<VecModel<ButtonData>>,
+    confirm: Rc<VecModel<ButtonData>>,
+    keys: Rc<VecModel<ButtonData>>,
     /// what the trend's image shows now
     plot: RefCell<Plot>,
 }
@@ -32,11 +37,21 @@ impl Binding {
             tables: Rc::new(RefCell::new(Tables::default())),
             list: Rc::new(VecModel::default()),
             menu: Rc::new(VecModel::default()),
+            page: Rc::new(VecModel::default()),
+            page_lines: Rc::new(VecModel::default()),
+            browse: Rc::new(VecModel::default()),
+            confirm: Rc::new(VecModel::default()),
+            keys: Rc::new(VecModel::default()),
             plot: RefCell::new(Plot::default()),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
         g.set_menu_rows(ModelRc::from(b.menu.clone()));
+        g.set_page_items(ModelRc::from(b.page.clone()));
+        g.set_page_lines(ModelRc::from(b.page_lines.clone()));
+        g.set_browse_items(ModelRc::from(b.browse.clone()));
+        g.set_browse_confirm_items(ModelRc::from(b.confirm.clone()));
+        g.set_kb_keys(ModelRc::from(b.keys.clone()));
         b
     }
 
@@ -46,14 +61,6 @@ impl Binding {
         let g = ui.global::<UiMeter>();
         let mut tables = self.tables.borrow_mut();
         let top = app.overlays().last();
-
-        // a screen or an overlay the Slint UI does not draw yet stands in for itself
-        let not_yet = match top {
-            Some(Overlay::Keyboard(_)) => "Keyboard",
-            Some(Overlay::InstallConfirm(_)) => "Install update",
-            _ => screen_title(app.screen),
-        };
-        g.set_screen_name(not_yet.into());
 
         push_top_bar(ui, app, &mut tables);
         // the 2ND first: it changes the room the trend has
@@ -94,7 +101,8 @@ impl Binding {
                 g.set_list_open(false);
             }
         }
-        let menu = app.menu_page().filter(|_| matches!(top, Some(Overlay::Menu(_) | Overlay::List(_))));
+        // the page on show of the menu, under a list or the keyboard opened from it
+        let menu = app.menu_page();
         g.set_menu_shown(menu.is_some());
         if let Some(page) = menu {
             g.set_menu_title(page.title().into());
@@ -103,21 +111,94 @@ impl Binding {
         } else {
             tables.menu = sync(&self.menu, &[]);
         }
+        g.set_brightness(app.brightness as i32);
+
+        let shown = !matches!(app.screen, Screen::Main | Screen::Browse);
+        g.set_page_shown(shown);
+        let (title, lines) = if shown { page_text(app) } else { (String::new(), Vec::new()) };
+        g.set_page_title(title.into());
+        sync_lines(&self.page_lines, lines);
+        tables.page = sync(&self.page, &if shown { screen::body(app) } else { Vec::new() });
+
+        let browse = app.screen == Screen::Browse;
+        g.set_browse_shown(browse);
+        g.set_browse_path(app.browse_dir.as_str().into());
+        tables.browse = sync(&self.browse, &if browse { screen::browse_items(app) } else { Vec::new() });
+        let confirm = app.install_confirm().filter(|_| browse);
+        g.set_browse_confirm(confirm.unwrap_or("").into());
+        tables.confirm = sync(&self.confirm, &if confirm.is_some() { screen::browse_confirm_items() } else { Vec::new() });
+
+        match app.keyboard() {
+            Some(kb) => {
+                g.set_kb_shown(true);
+                g.set_kb_target(kb.target.name().into());
+                g.set_kb_text(kb.buf.as_str().into());
+                g.set_kb_caret((app.frames / 15).is_multiple_of(2));
+                tables.keys = sync(&self.keys, &screen::keyboard_keys(app));
+            }
+            None => {
+                g.set_kb_shown(false);
+                tables.keys = sync(&self.keys, &[]);
+            }
+        }
         g.set_toast(app.toast.as_str().into());
     }
 }
 
-/// The title of a screen the Slint UI does not draw yet; empty for the main screen.
-fn screen_title(s: Screen) -> &'static str {
-    match s {
-        Screen::Main => "",
-        Screen::Browse => "Update",
-        Screen::Functions => "Functions",
-        Screen::Math => "Math",
-        Screen::Trigger => "Trigger",
-        Screen::Second => "2ND Measurement",
-        Screen::Network => "Network",
-        Screen::About => "About",
+/// The title and the text of a screen in the body; its buttons are `screen::body`.
+fn page_text(app: &App) -> (String, Vec<PageLine>) {
+    let line = |key: &str, text: String, kind: i32, base: i32| PageLine {
+        key: key.into(),
+        text: text.into(),
+        kind,
+        base: base as f32,
+    };
+    match app.screen {
+        Screen::Functions => {
+            let func = app.meter.settings().function;
+            match func {
+                Function::Cont => ("Continuity settings".into(), Vec::new()),
+                Function::Sensor => ("Sensor settings".into(), Vec::new()),
+                other => (other.name().into(), vec![line("", "no settings for this function".into(), 0, 58)]),
+            }
+        }
+        Screen::Math => {
+            let (_, unit) = app.main_parts();
+            let disp = if unit.is_empty() { 1.0 } else { 1.0 / screen::unit_mul(&unit) };
+            let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
+            let lines = match screen::trend_stats(app) {
+                Some((lo, hi, avg, n)) => vec![
+                    line("", format!("MAX {}{u}    MIN {}{u}", screen::fmt_num(hi * disp), screen::fmt_num(lo * disp)), 1, 64),
+                    line(
+                        "",
+                        format!("AVG {}{u}    P-P {}{u}    n {n}", screen::fmt_num(avg * disp), screen::fmt_num((hi - lo) * disp)),
+                        2,
+                        94,
+                    ),
+                ],
+                None => vec![line("", "no statistics yet".into(), 0, 70)],
+            };
+            ("Math".into(), lines)
+        }
+        Screen::Trigger => ("Trigger".into(), Vec::new()),
+        Screen::Second => ("2ND Measurement".into(), Vec::new()),
+        Screen::Network => {
+            let lines = app.net_status.lines().take(4).enumerate().map(|(i, l)| line("", l.into(), 4, 50 + 18 * i as i32));
+            ("Network / Ethernet".into(), lines.collect())
+        }
+        Screen::About => {
+            let rows = screen::about_rows(app).into_iter().enumerate();
+            ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())
+        }
+        Screen::Main | Screen::Browse => (String::new(), Vec::new()),
+    }
+}
+
+/// Makes `model` show `lines`, touching it only if they differ.
+fn sync_lines(model: &VecModel<PageLine>, lines: Vec<PageLine>) {
+    let same = model.row_count() == lines.len() && lines.iter().enumerate().all(|(i, l)| model.row_data(i).as_ref() == Some(l));
+    if !same {
+        model.set_vec(lines);
     }
 }
 
@@ -346,8 +427,14 @@ fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
     for (i, b) in buttons.iter().enumerate() {
         let row = ButtonData {
             label: b.label.replace('\n', " ").into(),
+            text: b.label.as_str().into(),
             value: b.value.as_str().into(),
             active: b.active,
+            kind: match b.action {
+                Action::MenuOpen(_) => 1,
+                Action::BrightnessSlider => 2,
+                _ => 0,
+            },
             x: b.rect.x as f32,
             y: b.rect.y as f32,
             w: b.rect.w as f32,
