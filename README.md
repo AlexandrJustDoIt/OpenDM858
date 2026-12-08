@@ -263,7 +263,8 @@ The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog fron
 
 The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 display pipeline and the R40
 DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
-loaded over FEL or by the stock loader. How fast it runs - boot, screen drawing, CPU load, temperature, memory and
+loaded over FEL or by the stock loader. The meter's screen is drawn with Slint; how it is built, and how to add a
+screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing, CPU load, temperature, memory and
 size - is measured in [docs/performance.md](docs/performance.md).
 
 ## Repository layout
@@ -274,7 +275,7 @@ size - is measured in [docs/performance.md](docs/performance.md).
 | `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, SCPI (Rigol, Agilent 34401A, Fluke 45) |
 | `dmmd/` | `opendm858-dmmd`, the SCPI daemon |
 | `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
-| `render/` | `opendm858-render`, the software renderer: canvas, font atlas, PNG encoder |
+| `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
 | `docs/` | the reverse-engineering notes, the build instructions and the verification records |
 
@@ -310,19 +311,18 @@ the risk is yours. Do not use it for anything that matters.
   source of its Linux port to closely related hardware.
 - **Linux** and **Allwinner/Rockchip** for the kernel support, **U-Boot** for the loader, **BusyBox** for the
   userland, **Rust** for everything else.
-- **[Roboto](https://github.com/googlefonts/roboto-classic)** (Apache License 2.0) and the typefaces of
-  `render/tools/fonts/`, for the faces of the value.
-- **[Slint](https://slint.dev)** for the new UI (`--ui slint`), and **[DSEG](https://github.com/keshikan/DSEG)** by
-  keshikan (SIL Open Font License 1.1) for its seven-segment value.
+- **[Slint](https://slint.dev)** for the UI, **[Roboto](https://github.com/googlefonts/roboto-classic)** (Apache
+  License 2.0) for its text, and **[DSEG](https://github.com/keshikan/DSEG)** by keshikan (SIL Open Font License
+  1.1) for its seven-segment value.
 - Rigol, for the DM858 and the DM858 Series manuals - and to the calibrated Fluke and the DM40 on the bench
   that everything here was checked against.
 
 ## Licence
 
-[GPL-2.0-or-later](LICENSE). The font atlas embeds Roboto (Apache License 2.0, see `render/tools/fonts/`) and
-the meter's stock seven-segment face (`rigol.ttf`, RIGOL's asset, kept out of the repository - build the atlas
-with `render/tools/mkfont.py` and the fonts you own).
+[GPL-2.0-or-later](LICENSE).
 
 The meter program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3, so the
-`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). The Slint UI embeds
-Roboto and DSEG7 Classic (SIL Open Font License 1.1, `meter/ui/fonts/DSEG-LICENSE.txt`), and no RIGOL font.
+`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds two fonts,
+both in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0) and DSEG7 Classic (SIL Open Font License
+1.1). No font of the stock firmware is in the repository or the binary; other faces for the value are loaded on
+the meter from `/data/opendm858/fonts`, from files the user owns (`meter/README.md`).

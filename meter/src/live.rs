@@ -7,25 +7,14 @@ use crate::app;
 use crate::fb::Framebuffer;
 use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelInput};
 use crate::input::touch::TouchInput;
-use crate::view::{Classic, View};
+use crate::view::View;
 use crate::{make_app, script, HwOpts};
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
-/// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end. `slint`: the
-/// Slint UI instead of the hand-drawn screen. With `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
-pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts, slint: bool) {
+/// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end. With
+/// `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
+pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
     let started = std::time::Instant::now();
-    let mut view: Box<dyn View> = if slint {
-        match crate::ui::SlintView::new(false) {
-            Ok(v) => Box::new(v),
-            Err(e) => {
-                eprintln!("opendm858: {e}");
-                std::process::exit(2);
-            }
-        }
-    } else {
-        Box::new(Classic::new())
-    };
     let mut fb = fb.and_then(|p| match Framebuffer::open(p) {
         Ok(f) => Some(f),
         Err(e) => {
@@ -36,6 +25,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
     let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(Stats::new);
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
+    let mut view = crate::make_view(&mut app, false);
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
             app.set_input(v);
@@ -108,7 +98,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
             if let Ok(line) = String::from_utf8(line_bytes) {
                 let line = line.trim();
                 if !line.is_empty() && !line.starts_with('#') {
-                    if let Err(e) = script::line(&mut app, view.as_mut(), line) {
+                    if let Err(e) = script::line(&mut app, &mut view, line) {
                         eprintln!("error: {e}");
                     }
                 }

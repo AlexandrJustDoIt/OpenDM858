@@ -1,0 +1,86 @@
+# The meter's UI
+
+How the screen of `opendm858` (`meter/`) is built: the model it shows, the Slint screens, the code between them,
+how to add a screen, the fonts, and the scripts that test it.
+
+## The parts
+
+- **The model** (`meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
+  (`Screen`), and what is open over it as one stack (`app/overlay.rs`: the lists, the menu's pages, the keyboard,
+  the install question). Every input becomes an `Action`; `App::run` applies it and takes a measurement. The front
+  panel's keys, the touch screen, the scripts and the command FIFO all go this one way, and the UI never changes
+  the state itself.
+- **The screens** (`meter/ui/*.slint`), drawn by Slint's software renderer:
+
+  | File | What |
+  |---|---|
+  | `main.slint` | the window, 1024 x 600: the bars, the read-outs or a screen in their place, what opens over them, in drawing order |
+  | `meter.slint` | the `Meter` global: every property the screens show and every callback a touch fires |
+  | `theme.slint` | the colours (set from `src/theme.rs`) and the faces |
+  | `top_bar.slint`, `bottom_bar.slint` | the top bar (RUN, Single, range, rate, warm-up chip, REL, Math, Trigger, LAN, menu) and the function row |
+  | `readout.slint`, `bargraph.slint`, `trend.slint` | the read-out, its bar graph and its trend; the 2ND read-out |
+  | `overlays.slint` | the lists, the menu with its pages and the brightness slider, the toast |
+  | `pages.slint` | the screens in the body (Functions, Math, Trigger, 2ND, Network, About), the update browser, the keyboard |
+  | `widgets.slint` | the button (`Btn`), text on a baseline, the list chevron |
+  | `fonts/` | Roboto (Apache 2.0) and DSEG7 Classic (SIL OFL), with their licences |
+
+- **Between them** (`meter/src/ui/`):
+  - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
+    takes the touch and runs the actions it asked for.
+  - `bind.rs`: the `App` into the `Meter` global, once a frame. A property set to the value it has costs nothing
+    and redraws nothing, so everything is simply set every frame.
+  - `actions.rs`: each callback to its `Action`. A list's, a menu's or a screen's buttons call back with their index;
+    the action is looked up in the table `bind.rs` filled for what is on show.
+  - `layout.rs`: what the lists, the menu's rows, the screens in the body, the update browser and the keyboard show,
+    and where, as `Button`s (place, label, value, action, current choice). The bars and the read-outs are laid out
+    in the `.slint` files themselves.
+  - `plot.rs`: the trend's grid and trace as an image, drawn again only when they change (a noisy trace as a Slint
+    path cost some 35 ms a frame on the meter: the software renderer draws a path's whole outline whenever any of
+    it is dirty).
+  - `fonts.rs`: the value's faces (below). `bench.rs`: `--ui-bench`.
+
+## A frame, and a touch
+
+On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind.rs`
+sets the properties, Slint redraws what changed into a frame of our own, and only those rectangles are copied into
+the framebuffer's two buffers. A finger goes the other way: evdev (`src/input/touch.rs`) gives down, move and up;
+`SlintView::touch` hands them to Slint as pointer events, so a held button shows pressed and a slider follows the
+finger; the callbacks they fire queue actions, which run on the `App` right after.
+
+## Adding a screen
+
+1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in
+   `layout::menu_items`, or a key in `src/input/panel.rs`).
+2. Its buttons in `layout::body`: the items with their actions, placed with `grid` in the body. A button's label
+   is what `press` finds it by; a second line goes after a newline.
+3. Its title and text in `bind::page_text`: lines on a baseline, as notes, statistics, name-and-value rows or status
+   lines (the `PageLine` kinds of `meter.slint`).
+4. If it needs a look of its own, a component in `pages.slint`, shown by a property of `Meter` that `bind.rs` sets.
+5. A script in `meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a `shot`.
+   CI runs every script and keeps the shots as the `ui-shots` artifact.
+
+A menu row is a line in `layout::menu_items` (a page's rows); a list is a `ListKind` (`app/overlay.rs`) with its
+items in `layout::list_items`.
+
+## The value's faces
+
+The value is drawn in DSEG7 Classic, bundled in bold italic. Faces a user owns are TrueType or OpenType files in
+`/data/opendm858/fonts` on the meter: `fonts::register` hands them to Slint's font collection at start (Slint's
+`unstable-fontique-012` feature; Slint is pinned to one version, so it cannot change under us), and they are in
+the Value font list by family name. `App::set_value_faces` gets the list; a saved face that is gone gives way to
+DSEG7. A script or a shot loads only DSEG7, so it draws the same on every machine; `OPEN_DM_FONTS_DIR` names
+another folder for both.
+
+## Scripts and tests
+
+The script language is at the top of `src/script.rs`. A script starts from the default settings, runs on a
+simulated clock (a measurement every 100 ms) and with Slint's time standing still, so two runs give the same
+pictures. `tap X Y` touches a place, `press LABEL` the control with that accessible label (a `Btn`'s text, its
+first line), `drag` moves a finger; `expect` checks the state and stops the script with its line number when it is
+wrong.
+
+- `cargo test` in `meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows,
+  a frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks).
+- `./build.sh test`: every script, the shots in `target/test-shots/`.
+- `cargo run -- --ui-bench`: what a frame costs on this machine; `OPEN_DM_UI_STATS=1` with `--live` logs it on the
+  meter. The figures are in [performance.md](performance.md).

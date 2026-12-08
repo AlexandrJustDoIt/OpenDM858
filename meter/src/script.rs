@@ -13,8 +13,7 @@
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
 //!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
-//!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider); the
-//!                       hand-drawn screen acts only where it lifts, as on a tap there
+//!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
@@ -38,18 +37,24 @@
 
 use crate::app::{Action, App, MenuPage, Screen};
 use crate::input::touch::Touch;
-#[cfg(test)]
-use crate::view::Classic;
 use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 
 /// The simulated time from one measurement of a script to the next.
 pub const FRAME: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Runs `text` on the hand-drawn screen; returns the first failure as `line N: message`.
+/// Runs `text` on the screen of this thread (one per thread: Slint's platform is set once); returns the first
+/// failure as `line N: message`.
 #[cfg(test)]
 pub fn run(app: &mut App, text: &str) -> Result<(), String> {
-    run_in(app, &mut Classic::new(), text)
+    thread_local! {
+        static VIEW: std::cell::RefCell<Option<crate::ui::SlintView>> = const { std::cell::RefCell::new(None) };
+    }
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let view = v.get_or_insert_with(|| crate::make_view(app, true));
+        run_in(app, view, text)
+    })
 }
 
 /// Runs `text` on `view`; returns the first failure as `line N: message`.
@@ -323,7 +328,6 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen;
 
     #[test]
     fn a_script_drives_the_meter_and_checks_it() {
@@ -363,9 +367,8 @@ expect range auto
     #[test]
     fn taps_go_through_the_same_controls_as_the_keys() {
         let mut app = App::new();
-        let trig = screen::top_buttons(&app).iter().find(|b| b.label == "Trigger").unwrap().rect;
-        run(&mut app, &format!("tap {} {}\nexpect screen trigger\n", trig.x + 4, trig.y + 4)).unwrap();
-        let single = screen::body(&app).iter().find(|b| b.label == "Single").unwrap().rect;
+        run(&mut app, "press Trigger\nexpect screen trigger\n").unwrap();
+        let single = crate::ui::layout::body(&app).into_iter().find(|b| b.label == "Single").unwrap().rect;
         run(&mut app, &format!("tap {} {}\nexpect hold true\n", single.x + 4, single.y + 4)).unwrap();
     }
 
@@ -384,12 +387,9 @@ expect range auto
     #[test]
     fn the_rate_button_opens_a_dropdown_that_sets_the_rate() {
         let mut app = App::new();
-        let f = opendm858_render::Fonts::load();
-        let rr = screen::rate_btn_rect(&app, &f.mb);
-        run(&mut app, &format!("tap {} {}", rr.x + 4, rr.y + 4)).unwrap();
+        run(&mut app, "press Medium").unwrap();
         assert!(app.list_open(crate::app::ListKind::Rate));
-        let fast = screen::rate_dropdown_items(&app).into_iter().find(|b| b.label == "Fast").unwrap();
-        run(&mut app, &format!("tap {} {}\nexpect rate F\n", fast.rect.x + 4, fast.rect.y + 4)).unwrap();
+        run(&mut app, "press Fast\nexpect rate F\n").unwrap();
         assert!(!app.list_open(crate::app::ListKind::Rate));
     }
 

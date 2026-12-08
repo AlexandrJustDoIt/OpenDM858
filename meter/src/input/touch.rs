@@ -3,7 +3,6 @@
 
 //! The touch screen: the events of every /dev/input/event device, turned into presses, moves and releases.
 
-use crate::screen;
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
@@ -65,8 +64,8 @@ impl TouchInput {
         Self {
             bufs: vec![Vec::new(); fds.len()],
             fds,
-            x: screen::W / 2,
-            y: screen::H / 2,
+            x: crate::ui::layout::W / 2,
+            y: crate::ui::layout::H / 2,
             down: false,
             touch_active: false,
             reported: None,
@@ -79,8 +78,8 @@ impl TouchInput {
         for ev in self.read_events() {
             match ev.type_ {
                 EV_ABS => match ev.code {
-                    ABS_MT_POSITION_X | ABS_X => self.x = ev.value.clamp(0, screen::W - 1),
-                    ABS_MT_POSITION_Y | ABS_Y => self.y = ev.value.clamp(0, screen::H - 1),
+                    ABS_MT_POSITION_X | ABS_X => self.x = ev.value.clamp(0, crate::ui::layout::W - 1),
+                    ABS_MT_POSITION_Y | ABS_Y => self.y = ev.value.clamp(0, crate::ui::layout::H - 1),
                     // either a lifted slot or BTN_TOUCH 0 ends the contact, as in `poll`
                     ABS_MT_TRACKING_ID => (self.touch_active, self.down) = (ev.value != -1, ev.value != -1),
                     _ => {}

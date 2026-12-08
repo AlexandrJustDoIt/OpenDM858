@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! opendm858: the DM858 meter screen (1024 x 600) with the OpenDM858 renderer.
+//! opendm858: the DM858 meter screen (1024 x 600), drawn with Slint (ui/*.slint, src/ui).
 //!
 //!   opendm858 --script FILE     run a test script headless (see src/script.rs); exit 1 on the first failed check
 //!   opendm858 --shot FILE.png   write the start screen as PNG and exit
@@ -19,7 +19,6 @@ mod input;
 mod live;
 mod probe;
 mod keyboard;
-mod screen;
 mod script;
 mod theme;
 mod net;
@@ -27,6 +26,7 @@ mod ui;
 mod view;
 
 use app::{App, Clock};
+use view::View;
 use fb::{fb_test, present};
 use live::live;
 use probe::hy3131_probe;
@@ -51,7 +51,7 @@ fn main() {
         if hw.device.is_none() && std::path::Path::new("/dev/spidev0.0").exists() {
             hw.device = Some("/dev/spidev0.0".into());
         }
-        live(Some("/dev/fb0"), None, None, hw, false);
+        live(Some("/dev/fb0"), None, None, hw);
         return;
     }
 
@@ -64,8 +64,8 @@ fn main() {
             }
         };
         let mut app = make_app(hw, App::state_path_from_env(), Clock::sim(script::FRAME));
-        let mut view = make_view(&value, true);
-        match script::run_in(&mut app, view.as_mut(), &text) {
+        let mut view = make_view(&mut app, true);
+        match script::run_in(&mut app, &mut view, &text) {
             Ok(()) => println!("ok {path}"),
             Err(e) => {
                 eprintln!("FAIL {path} {e}");
@@ -78,7 +78,6 @@ fn main() {
             value("--input").as_deref(),
             value("--function").as_deref(),
             hw,
-            value("--ui").as_deref() == Some("slint"),
         );
     } else if flag("--ui-bench") {
         ui_bench(hw);
@@ -92,10 +91,10 @@ fn main() {
         let count: usize = value("--count").and_then(|v| v.parse().ok()).unwrap_or(5);
         hy3131_probe(&dev, len, count);
     } else if flag("--repl") {
-        repl(value("--fb").as_deref(), hw, make_view(&value, false));
+        repl(value("--fb").as_deref(), hw);
     } else if let Some(path) = value("--shot") {
-        let app = make_app(hw, App::state_path_from_env(), Clock::sim(script::FRAME));
-        let mut view = make_view(&value, true);
+        let mut app = make_app(hw, App::state_path_from_env(), Clock::sim(script::FRAME));
+        let mut view = make_view(&mut app, true);
         if let Err(e) = std::fs::write(&path, opendm858_render::png::png_of(view.canvas(&app))) {
             eprintln!("opendm858: {path}: {e}");
             std::process::exit(2);
@@ -104,7 +103,6 @@ fn main() {
     } else {
         eprintln!(
             "opendm858: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --repl, --ui-bench, or --hy3131-probe\n\
-             UI: --ui slint (the Slint UI; default: the hand-drawn screen)\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"
@@ -113,19 +111,17 @@ fn main() {
     }
 }
 
-/// The UI `--ui` names: `slint`, or the hand-drawn screen. `scripted`: Slint's time stands still (scripts, shots).
-fn make_view(value: &dyn Fn(&str) -> Option<String>, scripted: bool) -> Box<dyn view::View> {
-    match value("--ui").as_deref() {
-        Some("slint") => match ui::SlintView::new(scripted) {
-            Ok(v) => Box::new(v),
-            Err(e) => {
-                eprintln!("opendm858: {e}");
-                std::process::exit(2);
-            }
-        },
-        None | Some("classic") => Box::new(view::Classic::new()),
-        Some(other) => {
-            eprintln!("opendm858: unknown --ui {other} (slint or classic)");
+/// The screen for `app`, which learns the value faces it can draw. `scripted`: time stands still unless the view
+/// steps it, and only the bundled value face is there (`ui::SlintView::new`), so scripts and shots come out the
+/// same everywhere.
+pub(crate) fn make_view(app: &mut App, scripted: bool) -> ui::SlintView {
+    match ui::SlintView::new(scripted) {
+        Ok(v) => {
+            app.set_value_faces(v.value_faces());
+            v
+        }
+        Err(e) => {
+            eprintln!("opendm858: {e}");
             std::process::exit(2);
         }
     }
@@ -176,9 +172,10 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
 
 /// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.
 /// With `fb`, the screen is drawn on that framebuffer after each command.
-fn repl(fb: Option<&str>, hw: HwOpts, mut view: Box<dyn view::View>) {
+fn repl(fb: Option<&str>, hw: HwOpts) {
     use std::io::BufRead;
     let mut app = make_app(hw, Some(App::default_state_path()), Clock::System);
+    let mut view = make_view(&mut app, false);
     let draw = |app: &App, view: &mut dyn view::View| {
         if let Some(p) = fb {
             if let Err(e) = present(p, view.canvas(app)) {
@@ -186,7 +183,7 @@ fn repl(fb: Option<&str>, hw: HwOpts, mut view: Box<dyn view::View>) {
             }
         }
     };
-    draw(&app, view.as_mut());
+    draw(&app, &mut view);
     println!("{}", app.status());
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -194,11 +191,11 @@ fn repl(fb: Option<&str>, hw: HwOpts, mut view: Box<dyn view::View>) {
         if line == "quit" || line == "exit" {
             break;
         }
-        match script::line(&mut app, view.as_mut(), line) {
+        match script::line(&mut app, &mut view, line) {
             Ok(()) => {}
             Err(e) => eprintln!("error: {e}"),
         }
-        draw(&app, view.as_mut());
+        draw(&app, &mut view);
         if !app.toast.is_empty() {
             println!("toast: {}", app.toast);
         }

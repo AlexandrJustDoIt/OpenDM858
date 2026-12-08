@@ -74,14 +74,17 @@ fn the_value_font_size_is_a_setting() {
 #[test]
 fn the_value_font_face_is_a_setting() {
     let mut app = App::new();
-    assert_eq!(app.value_face, "Audimat");
+    assert_eq!(app.value_face, "DSEG7 Classic");
+    app.set_value_faces(vec!["DSEG7 Classic".into(), "Some Face".into()]);
     press(&mut app, Action::ValueFaceDropdown);
     assert!(app.list_open(ListKind::ValueFace));
-    let name = opendm858_render::Fonts::global().values[1].name.clone();
     press(&mut app, Action::ValueFaceSet(1));
-    assert_eq!(app.value_face, name);
+    assert_eq!(app.value_face, "Some Face");
     assert!(!app.list_open(ListKind::ValueFace));
-    assert_eq!(app.toast, format!("Value font: {name}"));
+    assert_eq!(app.toast, "Value font: Some Face");
+    // a face whose file went away gives way to the bundled one
+    app.set_value_faces(vec!["DSEG7 Classic".into()]);
+    assert_eq!(app.value_face, "DSEG7 Classic");
 }
 
 #[test]

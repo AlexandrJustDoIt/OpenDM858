@@ -5,9 +5,10 @@
 // opens over them, drawn in the order the App's overlay stack has them. The model behind it is the App of src/app,
 // pushed into the `Meter` global every frame.
 
-// Roboto stays with the hand-drawn screen's font tools while that screen is here; DSEG7 (SIL OFL) is the value face
-import "../../render/tools/fonts/Roboto-Regular.ttf";
-import "../../render/tools/fonts/Roboto-Medium.ttf";
+// Roboto (Apache 2.0) for the text, DSEG7 Classic (SIL OFL) for the value; a user's own faces are registered at
+// start (src/ui/fonts.rs)
+import "fonts/Roboto-Regular.ttf";
+import "fonts/Roboto-Medium.ttf";
 import "fonts/DSEG7Classic-BoldItalic.ttf";
 
 import { Theme, Faces } from "theme.slint";

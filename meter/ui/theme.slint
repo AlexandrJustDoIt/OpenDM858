@@ -29,7 +29,7 @@ export global Theme {
     in property <color> danger: #f85149;
     in property <length> radius: 6px;
 
-    // The tints the screen mixes from these, as the hand-drawn screen did: `a.mix(b, f)` is f of a and 1 - f of b.
+    // The tints the screen mixes from these: `a.mix(b, f)` is f of a and 1 - f of b.
     out property <color> bar-graph-bg: root.panel.mix(root.bg, 175 / 255);
     out property <color> trend-bg: root.panel.mix(root.bg, 185 / 255);
     out property <color> grid: root.panel-border.mix(root.dim, 195 / 255);

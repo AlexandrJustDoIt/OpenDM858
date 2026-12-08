@@ -6,7 +6,7 @@
 
 import { Theme } from "theme.slint";
 
-// Text whose baseline sits at `base` (the hand-drawn screen placed its text by baseline).
+// Text whose baseline sits at `base`.
 export component BaseText inherits Text {
     in property <length> base;
     y: root.base - self.font-metrics.ascent;

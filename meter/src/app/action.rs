@@ -216,10 +216,10 @@ impl App {
             Action::ValueFaceDropdown => self.toggle_list(ListKind::ValueFace),
             Action::ValueFaceSet(i) => {
                 self.close_list(ListKind::ValueFace);
-                if let Some(vf) = opendm858_render::Fonts::global().values.get(i) {
-                    self.value_face = vf.name.clone();
+                if let Some(face) = self.value_faces.get(i).cloned() {
+                    self.toast = format!("Value font: {face}");
+                    self.value_face = face;
                     self.save_state();
-                    self.toast = format!("Value font: {}", vf.name);
                 }
             }
             Action::RunHold => {

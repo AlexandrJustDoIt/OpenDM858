@@ -36,15 +36,29 @@ drag 780 124 834 124
 expect brightness 50
 key utility
 
-# The value-font list ran off the screen and its last faces could not be picked: it takes two columns now.
+# The value-font list: here only the bundled face (a script loads no other), and the face picked is the one the
+# value is drawn in. Many faces take more columns, so the last one stays on screen (the ui tests).
 key display
 tap 700 212
 expect overlays menu:display list:face
 shot target/test-shots/overlays-value-faces.png
-tap 460 322
-expect toast Value font: Pfuk
+press DSEG7 Classic
+expect toast Value font: DSEG7 Classic
 expect overlays menu:display
 key utility
+
+# The sensor types hung under the range button in one column, so half of them lay hidden under the other half; the
+# list keeps its two columns.
+key sensor
+press TC K
+expect overlays list:sensor
+shot target/test-shots/overlays-sensor-types.png
+press TC B
+expect range label TC B
+press TC B
+press RTD
+expect range label RTD
+key dcv
 
 # Back closed only some overlays: it left the rate and sensor lists, the keyboard and the install question open.
 tap 330 23

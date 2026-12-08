@@ -24,27 +24,12 @@ jobs:
         run: |
           cd meter && cargo build --locked && mkdir -p target/test-shots
           for t in tests/*.txt; do ./target/debug/opendm858 --script "$t" || exit 1; done
-      - name: UI scripts on the Slint UI
-        # every script again on the Slint UI; run from target/slint, so their shots land in
-        # target/slint/target/test-shots
-        run: |
-          cd meter && mkdir -p target/slint/target/test-shots && cd target/slint
-          for t in ../../tests/*.txt; do
-            ../debug/opendm858 --ui slint --script "$t" || exit 1
-          done
       - name: UI screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ui-shots
           path: meter/target/test-shots/*.png
-          if-no-files-found: ignore
-      - name: UI screenshots, Slint
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ui-shots-slint
-          path: meter/target/slint/target/test-shots/*.png
           if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
         run: (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)

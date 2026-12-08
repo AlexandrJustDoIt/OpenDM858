@@ -1,6 +1,6 @@
 # The main screen: the read-out of several functions with their symbols, the range and rate lists, an overload, HOLD,
 # the trend and its interval, REL, the 2ND, READ AD, the value size, the warm-up chip and the themes. Controls are
-# pressed by their labels, so the script runs on either UI (--ui slint too).
+# pressed by their labels, so the script does not depend on where they sit.
 
 # a varying input draws a trace
 input 0.0123456

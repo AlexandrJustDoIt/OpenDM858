@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // The screens that take the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About), the
-// update browser and the on-screen keyboard. Their buttons come with their places from the layout in src/screen.rs
-// (`body`, `browse_items`, `keyboard_keys`), in the window's coordinates, so a tap lands on the same control
-// whichever screen draws it.
+// update browser and the on-screen keyboard. Their buttons come with their places from src/ui/layout.rs (`body`,
+// `browse_items`, `keyboard_keys`), in the window's coordinates.
 
 import { Theme } from "theme.slint";
 import { Meter } from "meter.slint";
