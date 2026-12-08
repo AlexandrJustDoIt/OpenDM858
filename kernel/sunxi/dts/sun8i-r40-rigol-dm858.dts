@@ -145,6 +145,33 @@
 	 */
 	timer {
 		clock-frequency = <24000000>;
+		/*
+		 * Nothing sets up the timer registers either: no firmware stays
+		 * resident, and the secondary cores start straight into the
+		 * kernel, so each core's virtual counter offset (CNTVOFF) is
+		 * whatever reset left. The kernel then counts on the physical
+		 * timer, the same on every core (and the vDSO, which reads the
+		 * virtual counter, steps aside).
+		 */
+		arm,cpu-registers-not-fw-configured;
+	};
+
+	/*
+	 * Cores 1-3. On the R40 mainline expects U-Boot's PSCI, which exists only
+	 * when U-Boot proper starts the kernel in non-secure mode. Ours starts in
+	 * secure mode on both paths (the SPL's falcon boot never runs U-Boot
+	 * proper; the U-Boot path sets bootm_boot_mode sec), so the kernel powers
+	 * the cores up itself (patches/0015-r40-smp.patch).
+	 */
+	cpus {
+		enable-method = "allwinner,sun8i-r40";
+	};
+
+	soc {
+		cpuconfig@1c25c00 {
+			compatible = "allwinner,sun8i-r40-cpuconfig";
+			reg = <0x01c25c00 0x400>;
+		};
 	};
 
 	/* Board 3V3: the eMMC's core supply. */
