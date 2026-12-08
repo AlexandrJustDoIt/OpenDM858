@@ -17,7 +17,7 @@ use opendm858_hal::dm858::frontend::{AdRaw, Sim};
 use opendm858_hal::dm858::thermal::SocThermal;
 
 use crate::theme::{Theme, ThemeId};
-use crate::keyboard::{KbTarget, Keyboard};
+use crate::keyboard::KbTarget;
 use crate::net::NetConfig;
 
 mod action;
@@ -25,6 +25,7 @@ mod beep;
 mod clock;
 mod front;
 mod measure;
+mod overlay;
 mod state;
 mod text;
 mod update;
@@ -35,6 +36,7 @@ mod tests;
 pub use action::Action;
 pub use clock::Clock;
 pub use front::Front;
+pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
 use update::boot_default_from_hardware;
 
@@ -170,8 +172,8 @@ pub struct App {
     pub net: NetConfig,
     /// Cached network status text for UI display.
     pub net_status: String,
-    /// The on-screen keyboard, when it is up.
-    pub keyboard: Option<Keyboard>,
+    /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
+    overlays: Vec<Overlay>,
     /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
     pub limit_on: bool,
     pub limit_lo: f64,
@@ -179,19 +181,11 @@ pub struct App {
     /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
     pub limit_pass: Option<bool>,
     limit_beep_output: bool,
-    /// Main-screen AUTO/range dropdown visible.
-    pub range_dropdown: bool,
-    /// Main-screen polling rate dropdown visible.
-    pub rate_dropdown: bool,
-    /// Main-screen sensor-type dropdown visible (Sensor function).
-    pub sensor_dropdown: bool,
     /// Display smoothing state: the running average of the readings and the last time the
     /// visible number moved. Bench-meter behaviour - the digits settle instead of flickering
     /// at every sample (the trend and the statistics keep the raw values).
     disp_ema: Option<f64>,
     disp_at: Option<std::time::Instant>,
-    /// Update file browser: current directory, its entries (name, is_dir), and the file
-    /// chosen for install (shown as a confirmation over the listing).
     /// The range of the last trend sample: a sample taken while the range is changing
     /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
     /// and lands in the chart and the MIN/MAX as an impossible value.
@@ -206,23 +200,13 @@ pub struct App {
     /// After a range change / OL / reconnect, hold off trend samples for a moment so the
     /// settling transient (and autorange walk) does not paint unreal min/max on the chart.
     trend_block_until: Option<std::time::Instant>,
+    /// Update file browser: the current directory and its entries (name, is_dir).
     pub browse_dir: String,
     pub browse_entries: Vec<(String, bool)>,
-    pub browse_confirm: Option<String>,
     /// The font size of the main value (the Display settings page).
     pub value_font: ValueFont,
-    /// Its dropdown visible.
-    pub value_font_dropdown: bool,
     /// The face the big value is drawn in (the name of an atlas value face).
     pub value_face: String,
-    /// The top bar's value-font combobox is open.
-    pub value_face_dropdown: bool,
-    /// The theme list is open.
-    pub theme_dropdown: bool,
-    /// Current menu page, if open.
-    pub menu_page: Option<MenuPage>,
-    /// Menu back stack.
-    pub menu_stack: Vec<MenuPage>,
     /// Recent main-reading values for trend plot (OL/invalid = NaN).
     pub trend: Vec<f32>,
     /// Last time a trend sample was pushed (rate-limits trend scroll speed).
@@ -303,10 +287,7 @@ impl App {
             ord_state_enabled: false,
             net: NetConfig::default(),
             net_status: String::new(),
-            keyboard: None,
-            range_dropdown: false,
-            rate_dropdown: false,
-            sensor_dropdown: false,
+            overlays: Vec::new(),
             disp_ema: None,
             disp_at: None,
             trend_range: None,
@@ -316,14 +297,8 @@ impl App {
             trend_block_until: None,
             browse_dir: String::new(),
             browse_entries: Vec::new(),
-            browse_confirm: None,
             value_font: ValueFont::Mega,
-            value_font_dropdown: false,
             value_face: "Audimat".to_string(),
-            value_face_dropdown: false,
-            theme_dropdown: false,
-            menu_page: None,
-            menu_stack: Vec::new(),
             trend: Vec::new(),
             trend_last_push: None,
             trend_ms: 0,

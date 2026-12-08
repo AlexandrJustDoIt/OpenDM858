@@ -42,20 +42,20 @@ fn the_network_mode_toggles() {
 fn the_keyboard_types_an_ip_address() {
     let mut app = App::new();
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
-    assert!(app.keyboard.is_some());
+    assert!(app.keyboard().is_some());
     press(&mut app, Action::KbClear);
     for c in "10.0.0.1".chars() {
         press(&mut app, Action::KbInput(c));
     }
     press(&mut app, Action::KbOk);
     assert_eq!(app.net.gw, "10.0.0.1");
-    assert!(app.keyboard.is_none());
+    assert!(app.keyboard().is_none());
     // an invalid address keeps the keyboard open
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Ip));
     press(&mut app, Action::KbClear);
     press(&mut app, Action::KbInput('9'));
     press(&mut app, Action::KbOk);
-    assert!(app.keyboard.is_some());
+    assert!(app.keyboard().is_some());
     assert_eq!(app.toast, "Not an IPv4 address");
 }
 
@@ -64,10 +64,10 @@ fn the_value_font_size_is_a_setting() {
     let mut app = App::new();
     assert_eq!(app.value_font, ValueFont::Mega);
     press(&mut app, Action::ValueFontDropdown);
-    assert!(app.value_font_dropdown);
+    assert!(app.list_open(ListKind::ValueSize));
     press(&mut app, Action::ValueFontSet(ValueFont::Big));
     assert_eq!(app.value_font, ValueFont::Big);
-    assert!(!app.value_font_dropdown);
+    assert!(!app.list_open(ListKind::ValueSize));
     assert_eq!(app.toast, "Value size: Big");
 }
 
@@ -76,11 +76,11 @@ fn the_value_font_face_is_a_setting() {
     let mut app = App::new();
     assert_eq!(app.value_face, "Audimat");
     press(&mut app, Action::ValueFaceDropdown);
-    assert!(app.value_face_dropdown);
+    assert!(app.list_open(ListKind::ValueFace));
     let name = opendm858_render::Fonts::global().values[1].name.clone();
     press(&mut app, Action::ValueFaceSet(1));
     assert_eq!(app.value_face, name);
-    assert!(!app.value_face_dropdown);
+    assert!(!app.list_open(ListKind::ValueFace));
     assert_eq!(app.toast, format!("Value font: {name}"));
 }
 
@@ -90,11 +90,11 @@ fn the_sensor_type_dropdown_replaces_auto_in_the_sensor_function() {
     let mut app = App::new();
     press(&mut app, Action::Function(Function::Sensor));
     press(&mut app, Action::SensorTypeDropdown);
-    assert!(app.sensor_dropdown);
-    assert!(!app.range_dropdown);
+    assert!(app.list_open(ListKind::Sensor));
+    assert!(!app.list_open(ListKind::Range));
     press(&mut app, Action::SensorTypeSet(SensorType::TcT));
     assert_eq!(app.meter.settings().sensor_type, SensorType::TcT);
-    assert!(!app.sensor_dropdown);
+    assert!(!app.list_open(ListKind::Sensor));
     assert_eq!(app.toast, "Sensor: TC T");
 }
 
@@ -103,10 +103,10 @@ fn the_rate_dropdown_sets_the_hy3131_polling() {
     let mut app = App::new();
     assert_eq!(app.meter.settings().rate, Rate::Medium);
     press(&mut app, Action::RateDropdown);
-    assert!(app.rate_dropdown);
+    assert!(app.list_open(ListKind::Rate));
     press(&mut app, Action::RateSet(Rate::Fast));
     assert_eq!(app.meter.settings().rate, Rate::Fast);
-    assert!(!app.rate_dropdown);
+    assert!(!app.list_open(ListKind::Rate));
     press(&mut app, Action::Rate);
     assert_eq!(app.meter.settings().rate, Rate::Slow);
     assert_eq!(app.toast, "Rate: Slow");
@@ -214,4 +214,54 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
     assert_eq!(fresh.theme_id, ThemeId::default());
+}
+
+#[test]
+fn back_closes_the_top_overlay_whatever_it_is() {
+    let mut app = App::new();
+    press(&mut app, Action::RateDropdown);
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "none");
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeDropdown);
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "none");
+    press(&mut app, Action::MenuToggle);
+    press(&mut app, Action::MenuOpen(MenuPage::Limits));
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::LimitLo));
+    assert_eq!(app.overlay_words(), "menu:root menu:limits keyboard");
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "menu:root menu:limits");
+    press(&mut app, Action::Back);
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "none");
+}
+
+#[test]
+fn closing_the_menu_closes_what_was_open_over_it() {
+    let mut app = App::new();
+    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    press(&mut app, Action::ValueFontDropdown);
+    assert_eq!(app.overlay_words(), "menu:display list:size");
+    press(&mut app, Action::MenuToggle);
+    assert_eq!(app.overlay_words(), "none");
+}
+
+#[test]
+fn a_list_replaces_its_sibling_and_a_menu_page_replaces_a_top_bar_list() {
+    let mut app = App::new();
+    press(&mut app, Action::RangeDropdown);
+    press(&mut app, Action::RateDropdown);
+    assert_eq!(app.overlay_words(), "list:rate");
+    // the panel's Display key opens the menu: the rate list must not stay under it and take its taps
+    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    assert_eq!(app.overlay_words(), "menu:display");
+    press(&mut app, Action::ThemeDropdown);
+    press(&mut app, Action::ValueFaceDropdown);
+    assert_eq!(app.overlay_words(), "menu:display list:face");
+    press(&mut app, Action::Dismiss);
+    assert_eq!(app.overlay_words(), "menu:display");
+    // Dismiss is for lists: it leaves a menu page alone
+    press(&mut app, Action::Dismiss);
+    assert_eq!(app.overlay_words(), "menu:display");
 }

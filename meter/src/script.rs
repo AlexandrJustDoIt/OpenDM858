@@ -20,7 +20,9 @@
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
 //!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
-//!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none)
+//!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
+//!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
+//!                       keyboard, confirm; or none), brightness (percent)
 //!   echo TEXT           print a line
 //!   # ...               comment
 //!
@@ -262,9 +264,11 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
         "menu" => {
-            let got = app.menu_page.map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
+            let got = app.menu_page().map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
             (got, rest.to_ascii_lowercase())
         }
+        "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
+        "brightness" => (app.brightness.to_string(), rest),
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),
@@ -357,10 +361,10 @@ expect range auto
         let f = opendm858_render::Fonts::load();
         let rr = screen::rate_btn_rect(&app, &f.mb);
         run(&mut app, &format!("tap {} {}", rr.x + 4, rr.y + 4)).unwrap();
-        assert!(app.rate_dropdown);
+        assert!(app.list_open(crate::app::ListKind::Rate));
         let fast = screen::rate_dropdown_items(&app).into_iter().find(|b| b.label == "Fast").unwrap();
         run(&mut app, &format!("tap {} {}\nexpect rate F\n", fast.rect.x + 4, fast.rect.y + 4)).unwrap();
-        assert!(!app.rate_dropdown);
+        assert!(!app.list_open(crate::app::ListKind::Rate));
     }
 
     #[test]

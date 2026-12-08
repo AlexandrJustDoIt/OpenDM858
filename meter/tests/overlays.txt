@@ -1,0 +1,66 @@
+# Lists, menu pages and the keyboard are one stack: the top takes the taps and the Back key, and what is drawn on top
+# is what a tap reaches. Each block below was a bug before the stack.
+# Taps are pixel positions of the 1024 x 600 layout (see tour.txt).
+
+# A panel key opened the menu over the open rate list, and the next tap still went to the hidden list.
+tap 330 23
+expect overlays list:rate
+key display
+expect overlays menu:display
+tap 700 256
+expect overlays menu:display list:theme
+tap 100 300
+expect overlays menu:display
+
+# Closing the menu left the value-size list armed but invisible: the next tap anywhere only closed it.
+tap 700 168
+expect overlays menu:display list:size
+key utility
+expect overlays none
+tap 984 23
+expect overlays menu:root
+key utility
+
+# The whole Brightness row was the slider: a tap on its label set 0 %. Only the track sets the value now.
+key display
+expect brightness 100
+tap 640 124
+expect brightness 100
+tap 834 124
+expect brightness 50
+shot target/test-shots/overlays-brightness.png
+tap 900 124
+expect brightness 98
+key utility
+
+# The value-font list ran off the screen and its last faces could not be picked: it takes two columns now.
+key display
+tap 700 212
+expect overlays menu:display list:face
+shot target/test-shots/overlays-value-faces.png
+tap 460 322
+expect toast Value font: Pfuk
+expect overlays menu:display
+key utility
+
+# Back closed only some overlays: it left the rate and sensor lists, the keyboard and the install question open.
+tap 330 23
+key back
+expect overlays none
+key sensor
+tap 224 23
+expect overlays list:sensor
+key back
+expect overlays none
+key dcv
+key utility
+tap 700 168
+tap 700 168
+expect overlays menu:root menu:limits keyboard
+key back
+expect overlays menu:root menu:limits
+key back
+expect overlays menu:root
+key back
+expect overlays none
+expect screen main
