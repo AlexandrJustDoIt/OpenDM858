@@ -5,8 +5,8 @@ Each table says when, on which build and how it was measured, so it can be measu
 figures the same way, and keep the old ones while they are worth comparing against.
 
 The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores (all four run since
-`kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), no cpufreq (the CPU
-runs at the clock the SPL sets), 2 GB RAM, a 1024 x 600 panel on the `disp2` framebuffer (no
+`kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), the CPU speed set
+by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on the `disp2` framebuffer (no
 vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
 
 ## Boot
@@ -104,12 +104,51 @@ pinned to each core (`taskset 1/2/4/8`) for 60 s.
 | Clocks | kernel time read on cpu 0, 1, 2, 3 in turn only increases (20 reads); the meter's clock advanced 60.1 s while the host's advanced 60.4 s (ssh included) |
 | The app, idle cores | its load spreads over cores 1-3; cpu0 stays almost idle |
 
-- With all cores busy the SoC heads for the 80 degree passive trip point, and without cpufreq nothing can throttle
-  it: only the critical trip (115) acts, by shutting down. The meter's own load is far lighter (one thread at 35-80 %
-  of a core), so cpufreq (an OPP table on the `vdd-cpua` regulator) is a follow-up, not a blocker.
+- With all cores busy the SoC heads for the 80 degree passive trip point. Without cpufreq nothing could throttle
+  it, only the critical trip (115) by shutting down; with it the kernel slows the CPU at 80 (see CPU speed).
 - The kernel counts on the physical timer (`arm,cpu-registers-not-fw-configured`, as no firmware sets the counter
   offset of the cores). The vDSO reads the virtual counter, so it steps aside: `clock_gettime` is a system call
   instead of a read in user space (not measured yet).
+
+## CPU speed
+
+Since `feature/cpufreq` the kernel sets the CPU's speed and voltage by the load: cpufreq-dt, the schedutil governor,
+one policy for the four cores. The speeds are mainline's R40 table (`sun8i-r40-cpu-opp.dtsi`, 720, 912, 1008, 1104
+and 1200 MHz). The voltages are the stock firmware's for this chip (1.04, 1.14, 1.18, 1.26 and 1.32 V), 20-40 mV
+above mainline's: the board DTS says why. Before, the CPU ran at the SPL's 1008 MHz and the rail stayed at 1.32 V,
+the stock voltage for 1200 MHz.
+
+2026-12-08, RAM boot over FEL, the app at 20 readings a second as in Drawing the screen, four phases of 6 minutes
+back to back (the app restarted for each), the temperature the mean of each phase's last 2 minutes. The speed
+limit is `scaling_max_freq`. The first row is the four-core kernel before cpufreq, earlier the same day.
+
+| UI | Speed limit | Where the governor ran | Draw | App CPU | SoC |
+|---|---|---|---|---|---|
+| Hand-drawn | none: fixed 1008 MHz, 1.32 V | | | | 57.5 |
+| Hand-drawn | 1200 MHz | 1200 MHz 95 %, 1104 MHz 4 % | 38 ms | 83 % | 57.2 |
+| Hand-drawn | 1008 MHz | 1008 MHz 98 % (1.18 V) | 44.5 ms | 95 % | 54.0 |
+| Slint | 1200 MHz | 912 MHz 65 %, the others 7-10 % each | 18 ms | 53 % | 48.8 |
+| Slint | 1008 MHz | 912 MHz 73 %, 1008 MHz 15 %, 720 MHz 10 % | 17 ms | 51 % | 48.2 |
+
+- The voltage alone: at the speed it ran before, the hand-drawn screen leaves the SoC 3.5 degrees cooler (54.0
+  against 57.5). Allowed up to 1200 MHz it draws about 15 % faster at the temperature it had before.
+- Slint keeps the CPU near 912 MHz and 1.14 V and the SoC under 49 degrees; the limit makes no difference there,
+  so the stock maximum stays.
+- The draw times here are slower than in Drawing the screen because the app draws slower the longer it runs, not
+  because of cpufreq. With that table's timing (90 s after start for the hand-drawn screen, 120 s for Slint) both
+  kernels at 1008 MHz give the same: 35.5 and 35.8 ms hand-drawn, 12.0 ms Slint on either. After 6 minutes the
+  hand-drawn screen takes 44.5 ms on the same kernel. What grows is not found yet.
+- The clock is what the kernel says: a shell loop that stays in the cache takes 12.0 s at 1008 MHz on either
+  kernel (the SPL and the kernel pick different PLL factors for 1008 MHz), 10.1 s at 1200 MHz and 16.9 s at
+  720 MHz. The AXI, AHB and MBUS dividers are the same on both.
+
+Throttling, the same boot: one busy loop pinned to each core at up to 1200 MHz for 300 s.
+
+| | |
+|---|---|
+| SoC temperature | 52.5 at the start, 80 after 167 s, then 78.4-80.3 |
+| Speed | 1200 MHz until the trip, then 1104 and 1008 MHz in turn (1200 MHz 247 s, 1104 MHz 49 s, 1008 MHz 4 s) |
+| Cooling device | `cpufreq-cpu0`, state 1 at the end; the rail at 1.26 V |
 
 ## How to measure
 
@@ -118,6 +157,10 @@ pinned to each core (`taskset 1/2/4/8`) for 60 s.
   (creation, first frame, whole frames, reading changes): on a PC only for comparing two builds.
 - **Temperature:** `cat /sys/class/thermal/thermal_zone0/temp` (thousandths of a degree) every 10 s; give each
   phase at least 5 minutes to settle, and repeat the first phase at the end to see any drift of the room.
+- **CPU speed:** `/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq` every second for the residency; write
+  the same speed to `scaling_max_freq` and `scaling_min_freq` to hold one. The CPU rail is the AXP221's DCDC2:
+  `i2cget -f -y 0 0x34 0x22 b` gives n, the rail is 600 + 20 n mV.
+- **Draw times** grow with the app's run time: compare runs at the same time after start.
 - **Memory:** `grep -E 'VmRSS|VmHWM' /proc/$(pidof opendm858)/status`.
 - **Size:** `zstd -19 -c opendm858 | wc -c` for what the boot image carries.
 - On the meter, a test build runs from `/tmp` (RAM) next to the installed one: stop the installed app, start the
