@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Julian Decker
+// Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The time the meter runs on: the system clock, or a simulated one for the test scripts.

@@ -19,6 +19,7 @@ impl App {
     pub fn measure(&mut self) {
         self.frames += 1;
         self.clock.tick();
+        self.sample_internal_temp();
         match self.meter.measure(&mut self.front) {
             // a phased read has not produced a reading yet - the screen keeps the last one
             Ok(None) => {}

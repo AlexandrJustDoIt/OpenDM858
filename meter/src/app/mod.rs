@@ -12,8 +12,9 @@
 
 use std::path::PathBuf;
 
-use opendm858_dmm::{Meter, Range, Reading};
+use opendm858_dmm::{Meter, Range, Reading, Warmup};
 use opendm858_hal::dm858::frontend::{AdRaw, Sim};
+use opendm858_hal::dm858::thermal::SocThermal;
 
 use crate::theme::{Theme, ThemeId};
 use crate::keyboard::{KbTarget, Keyboard};
@@ -27,6 +28,7 @@ mod measure;
 mod state;
 mod text;
 mod update;
+mod warmup;
 #[cfg(test)]
 mod tests;
 
@@ -231,6 +233,16 @@ pub struct App {
     state_file: Option<PathBuf>,
     /// The time the display smoothing and the trend run on.
     pub clock: Clock,
+    /// The internal temperature and its warm-up judgement: the SoC sensor on the meter, the `itemp` command in scripts.
+    pub warmup: Warmup,
+    /// The SoC thermal zone; `None` with the simulated front end, so a PC's own sensor never reaches the screen.
+    soc_thermal: Option<SocThermal>,
+    /// The start of the clock the SoC samples are timed on.
+    warmup_t0: std::time::Instant,
+    /// When the next SoC sample is due; `None` until the first one.
+    warmup_next: Option<std::time::Instant>,
+    /// The simulated clock of the `itemp` command, in seconds.
+    itemp_clock_s: f64,
 }
 
 impl Default for App {
@@ -253,6 +265,16 @@ impl App {
     /// A meter on `front` that reads its settings from `state_file` (if it exists), writes them back there on a
     /// change, and runs on `clock`.
     pub fn start(front: Front, state_file: Option<PathBuf>, clock: Clock) -> Self {
+        let soc_thermal = if front.is_sim() {
+            None
+        } else {
+            let sensor = SocThermal::discover();
+            match sensor.as_ref() {
+                Some(s) => eprintln!("opendm858: internal temperature from {}", s.path().display()),
+                None => eprintln!("opendm858: no SoC thermal zone; the warm-up indicator stays off"),
+            }
+            sensor
+        };
         let mut app = Self {
             meter: Meter::new(),
             front,
@@ -306,6 +328,11 @@ impl App {
             trend_last_push: None,
             trend_ms: 0,
             state_file,
+            warmup: Warmup::new(),
+            soc_thermal,
+            warmup_t0: clock.now(),
+            warmup_next: None,
+            itemp_clock_s: 0.0,
             clock,
         };
         if app.state_file.is_some() {

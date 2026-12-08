@@ -18,6 +18,7 @@ pub mod range;
 pub mod sensor;
 pub mod stock_config;
 pub mod tc_tables;
+pub mod thermal;
 
 #[cfg(target_os = "linux")]
 pub mod stock_hw;
