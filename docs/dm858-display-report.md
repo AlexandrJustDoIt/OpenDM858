@@ -76,7 +76,7 @@
 - `kernel/sunxi/disp2-src/disp/de/lowlevel_v2x/de_rtmx.c` — `de_rtmx_calc_chnrect` (размер слоя = crop), `de_rtmx_set_lay_cfg` (lay_size = w-1,h-1).
 - `kernel/sunxi/disp2-src/disp/de/lowlevel_v2x/de_gsu.c` — `de_gsu_calc_scaler_para` (crop_fix = `crop.w >> 32`).
 - `kernel/sunxi/loader.c` — `/init`: загрузка модулей + exec `opendm858`.
-- `meter/src/main.rs` — `present()` через mmap (оба буфера); `meter/.cargo/config.toml` — ARM-линкер.
+- `meter/src/fb.rs` — `present()` через mmap (оба буфера); `meter/.cargo/config.toml` — ARM-линкер.
 - `kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts` — `lcd_dsi_if=2` (burst), timing, backlight.
 - `kernel/sunxi/patches/0008-dm858-regdump.patch` — точечный дампер регистров (DM858REG).
 
