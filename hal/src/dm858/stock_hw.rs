@@ -1505,7 +1505,7 @@ mod tests {
         let mut bytes = [0u8; 16];
         bytes[..3].copy_from_slice(&1000i32.to_le_bytes()[..3]);
         let ad = AdRaw { bytes, len: 16 };
-        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK };
+        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true };
         let (v, ov) = decode_reading(cfg, &ad, &mut String::new()).unwrap();
         assert!((v - 1000.0 * 100e-6 / 8_388_607.0).abs() < 1e-12);
         assert!(!ov);
