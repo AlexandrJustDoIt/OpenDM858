@@ -205,6 +205,8 @@ pub enum Action {
     NetModeToggle,
     /// Toggle SSH server enable/disable.
     NetSshToggle,
+    /// Toggle AD1 chopper (DC/ohm offset vs drift tradeoff).
+    ChopToggle,
     /// Apply current network settings to the system (and save).
     NetApply,
     /// Refresh network status display.
@@ -639,6 +641,10 @@ impl App {
                     "boot_default" => {
                         self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    "chop" => {
+                        let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                        self.meter.set_chop(chop);
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -663,7 +669,7 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nchop={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
@@ -673,7 +679,8 @@ impl App {
             self.meter.settings().sensor_type.name(),
             self.value_font.name(),
             self.value_face,
-            if self.boot_default { "on" } else { "off" }
+            if self.boot_default { "on" } else { "off" },
+            if self.meter.settings().chop { "on" } else { "off" }
         );
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
@@ -1409,6 +1416,13 @@ impl App {
                 self.save_state();
                 self.refresh_net_status();
                 self.toast = format!("SSH: {}", if self.net.ssh_enabled { "on" } else { "off" });
+            }
+            Action::ChopToggle => {
+                let on = !self.meter.settings().chop;
+                self.meter.set_chop(on);
+                self.meter.clear_stats();
+                self.save_state();
+                self.toast = format!("AD1 chop: {}", if on { "on" } else { "off" });
             }
             Action::NetApply => {
                 self.save_state();

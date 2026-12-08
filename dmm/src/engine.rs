@@ -200,6 +200,10 @@ impl Meter {
         (self.stats.count, self.stats.min, self.stats.max, self.stats.average())
     }
 
+    pub fn clear_stats(&mut self) {
+        self.stats.reset();
+    }
+
     pub fn set_function(&mut self, function: Function) {
         if self.settings.function != function {
             self.settings.function = function;
@@ -232,6 +236,14 @@ impl Meter {
     pub fn set_sensor_type(&mut self, ty: opendm858_hal::dm858::sensor::SensorType) {
         if self.settings.sensor_type != ty {
             self.settings.sensor_type = ty;
+            self.configured = None;
+        }
+    }
+
+    /// Toggle AD1 chopper (R22 bits 4:3). Applies on next configure.
+    pub fn set_chop(&mut self, on: bool) {
+        if self.settings.chop != on {
+            self.settings.chop = on;
             self.configured = None;
         }
     }
@@ -398,6 +410,7 @@ impl Meter {
             range: range as i8,
             rate: self.settings.rate.wire(),
             sensor: self.settings.sensor_type,
+            chop: self.settings.chop,
         };
         if self.configured != Some(config) {
             front.configure(config)?;

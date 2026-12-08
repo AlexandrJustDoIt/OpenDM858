@@ -637,6 +637,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 range: 2,
                 rate: super::frontend::WireRate::Medium,
                 sensor: crate::dm858::sensor::SensorType::TcK,
+                chop: true,
             },
             m595_mode: None,
             last_stock: None,
@@ -695,6 +696,19 @@ impl<R: Shift595> StockFrontEnd<R> {
         // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: the chip-level FR-05
         // mapping (the DM858 stock's own rate mapping is not recovered — docs/dm858-hy3131.md).
         stock_config::apply_rate_r22(&mut stock.hy3131, ui.func, ui.rate);
+        // Optional: disable AD1CHOP (R22 bits 4:3) for DC/ohm to trade drift for less offset stepping.
+        if !cfg.chop {
+            let func = ui.func;
+            let chop_capable = matches!(func, 0 | 2 | 4 | 5); // DCV, DCI, OHM2, OHM4
+            if chop_capable {
+                for pair in 0..26 {
+                    if stock.hy3131[2 * pair] == 0x22 {
+                        stock.hy3131[2 * pair + 1] &= !0x18; // clear AD1CHOP[4:3]
+                        break;
+                    }
+                }
+            }
+        }
         Ok(stock)
     }
 

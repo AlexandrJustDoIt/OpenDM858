@@ -353,6 +353,7 @@ fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::System => {
             rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
+            rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
             rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
             rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
             rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
