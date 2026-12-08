@@ -203,6 +203,9 @@ impl View for SlintView {
 
     /// What the finger reaches answers (a held button shows it), and the actions it asks for run on `app`.
     fn touch(&mut self, app: &mut App, t: Touch) {
+        if matches!(t, Touch::Down(..)) {
+            self.step_time();
+        }
         self.binding.push(&self.ui, app);
         let (x, y, ev) = match t {
             Touch::Down(x, y) => (x, y, Pointer::Down),
@@ -222,7 +225,7 @@ impl View for SlintView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Overlay, Screen};
+    use crate::app::{MenuPage, Overlay, Screen};
     use opendm858_dmm::Function;
 
     fn view() -> SlintView {
@@ -241,6 +244,78 @@ mod tests {
         assert_eq!(app.screen, Screen::Main);
         let err = v.press(&mut app, "No such button").unwrap_err();
         assert!(err.contains("there are: RUN, Single"), "{err}");
+    }
+
+    #[test]
+    fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
+        let (mut v, mut app) = (view(), App::new());
+        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::Network, Screen::About] {
+            app.run(Action::Screen(s));
+            v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
+            assert_eq!(app.screen, Screen::Main, "{s:?}");
+        }
+        // a screen's own button acts: the 2ND's ACV starts the 2ND measurement, not the main function
+        app.run(Action::Screen(Screen::Second));
+        v.press(&mut app, "ACV").unwrap();
+        assert_eq!(app.second.as_ref().map(|s| s.meter.settings().function), Some(Function::Acv));
+        assert_eq!(app.meter.settings().function, Function::Dcv);
+    }
+
+    #[test]
+    fn the_brightness_follows_the_finger_and_stays_where_it_lifts() {
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::MenuOpen(MenuPage::Display));
+        // the row's name is no slider
+        v.tap(&mut app, 640, 124);
+        assert_eq!(app.brightness, 100);
+        assert_eq!(app.toast, "no control at 640,124");
+        // the track starts at x 766 and is 136 px wide
+        v.touch(&mut app, Touch::Down(780, 124));
+        assert_eq!(app.brightness, 10);
+        v.touch(&mut app, Touch::Move(834, 124));
+        assert_eq!(app.brightness, 50);
+        // past the end of the track: the most there is
+        v.touch(&mut app, Touch::Move(1000, 130));
+        assert_eq!(app.brightness, 100);
+        v.touch(&mut app, Touch::Up(900, 130));
+        assert_eq!(app.brightness, 98);
+        assert_eq!(app.menu_page(), Some(MenuPage::Display));
+    }
+
+    #[test]
+    fn the_keyboard_types_into_its_field() {
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::MenuOpen(MenuPage::Limits));
+        v.press(&mut app, "Low").unwrap();
+        assert!(app.keyboard().is_some());
+        // the menu stays under the keyboard; only the keys act
+        v.tap(&mut app, 700, 124);
+        assert!(app.keyboard().is_some());
+        for key in ["C", "1", ".", "5", "OK"] {
+            v.press(&mut app, key).unwrap();
+        }
+        assert!(app.keyboard().is_none());
+        assert_eq!(app.limit_lo, 1.5);
+        assert_eq!(app.menu_page(), Some(MenuPage::Limits));
+    }
+
+    #[test]
+    fn the_update_browser_asks_before_it_installs() {
+        let (mut v, mut app) = (view(), App::new());
+        app.screen = Screen::Browse;
+        app.browse_dir = "/nonexistent".into();
+        app.browse_entries = vec![("opendm858-update.img".into(), false)];
+        v.press(&mut app, "opendm858-update.img").unwrap();
+        assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
+        // only Install and Cancel act while it asks; a tap beside them is taken without a word
+        v.tap(&mut app, 700, 160);
+        assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
+        assert!(app.toast.is_empty(), "{}", app.toast);
+        v.press(&mut app, "Cancel").unwrap();
+        assert_eq!(app.install_confirm(), None);
+        assert_eq!(app.screen, Screen::Browse);
+        v.press(&mut app, "Close").unwrap();
+        assert_eq!(app.screen, Screen::Main);
     }
 
     #[test]

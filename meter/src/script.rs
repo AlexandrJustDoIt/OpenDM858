@@ -13,6 +13,8 @@
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
 //!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
+//!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider); the
+//!                       hand-drawn screen acts only where it lifts, as on a tap there
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
@@ -35,6 +37,7 @@
 //! the trend come out the same on every machine and every run.
 
 use crate::app::{Action, App, MenuPage, Screen};
+use crate::input::touch::Touch;
 #[cfg(test)]
 use crate::view::Classic;
 use crate::view::View;
@@ -133,6 +136,17 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
             let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;
             view.tap(app, x, y);
+        }
+        "drag" => {
+            let n = |i: usize| -> Result<i32, String> {
+                arg(i)?.parse().map_err(|_| format!("drag: argument {i} is not a number"))
+            };
+            let (x0, y0, x1, y1) = (n(1)?, n(2)?, n(3)?, n(4)?);
+            view.touch(app, Touch::Down(x0, y0));
+            for k in 1..=8 {
+                view.touch(app, Touch::Move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
+            }
+            view.touch(app, Touch::Up(x1, y1));
         }
         "press" => {
             let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();

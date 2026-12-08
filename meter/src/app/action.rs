@@ -101,8 +101,10 @@ pub enum Action {
     /// Increase display brightness (percent).
     /// The brightness slider row: set by tapping it.
     BrightnessSlider,
-    /// Set the brightness in percent (0..=100).
+    /// Set the brightness in percent (0..=100) and keep it.
     BrightnessSet(u8),
+    /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
+    BrightnessPreview(u8),
     BrightnessUp,
     /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
@@ -404,7 +406,12 @@ impl App {
             Action::BrightnessSlider => {}
             Action::BrightnessSet(v) => {
                 self.brightness = v.min(100);
+                self.apply_brightness();
                 self.save_state();
+            }
+            Action::BrightnessPreview(v) => {
+                self.brightness = v.min(100);
+                self.apply_brightness();
             }
             Action::ContThresholdDown => {
                 self.step_cont_threshold(-1);

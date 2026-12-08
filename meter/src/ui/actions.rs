@@ -19,11 +19,26 @@ pub(super) struct Tables {
     pub(super) range: Action,
     pub(super) list: Vec<Action>,
     pub(super) menu: Vec<Action>,
+    /// The buttons of the screen in the body.
+    pub(super) page: Vec<Action>,
+    /// The update browser's entries, and its Install and Cancel while it asks.
+    pub(super) browse: Vec<Action>,
+    pub(super) confirm: Vec<Action>,
+    /// The keyboard's keys.
+    pub(super) keys: Vec<Action>,
 }
 
 impl Default for Tables {
     fn default() -> Self {
-        Self { range: Action::RangeDropdown, list: Vec::new(), menu: Vec::new() }
+        Self {
+            range: Action::RangeDropdown,
+            list: Vec::new(),
+            menu: Vec::new(),
+            page: Vec::new(),
+            browse: Vec::new(),
+            confirm: Vec::new(),
+            keys: Vec::new(),
+        }
     }
 }
 
@@ -47,6 +62,11 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_dismiss(fixed(Action::Dismiss));
     g.on_menu_back_clicked(fixed(Action::MenuBack));
     g.on_menu_close(fixed(Action::MenuToggle));
+    g.on_nop(fixed(Action::Nop));
+    let q = queue.clone();
+    g.on_brightness_drag(move |pct| q.borrow_mut().push(Action::BrightnessPreview(pct.clamp(0, 100) as u8)));
+    let q = queue.clone();
+    g.on_brightness_set(move |pct| q.borrow_mut().push(Action::BrightnessSet(pct.clamp(0, 100) as u8)));
 
     let (q, t) = (queue.clone(), tables.clone());
     g.on_range_button(move || q.borrow_mut().push(t.borrow().range));
@@ -66,6 +86,34 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     let (q, t) = (queue.clone(), tables.clone());
     g.on_menu_row(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().menu.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_page_item(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().page.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_browse_item(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().browse.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_browse_confirm_item(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().confirm.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_kb_key(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().keys.get(i).copied());
         if let Some(a) = a {
             q.borrow_mut().push(a);
         }

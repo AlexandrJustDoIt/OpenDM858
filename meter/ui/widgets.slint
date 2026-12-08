@@ -37,9 +37,11 @@ export component Btn inherits Rectangle {
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
 
+    // a text too long for the button ends in an ellipsis inside the frame
     label := Text {
-        x: root.align == TextHorizontalAlignment.left ? root.text-left : 0px;
-        width: root.align == TextHorizontalAlignment.left ? parent.width - root.text-left : parent.width;
+        x: root.align == TextHorizontalAlignment.left ? root.text-left : 6px;
+        width: root.align == TextHorizontalAlignment.left ? parent.width - root.text-left : parent.width - 12px;
+        overflow: elide;
         text: root.text;
         color: !root.enabled ? Theme.dim : root.on ? Theme.btn-on-fg : Theme.text;
         font-size: root.font-size;

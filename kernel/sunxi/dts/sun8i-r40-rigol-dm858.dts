@@ -68,6 +68,8 @@
 	 * Backlight: PWM0 on PB2, 25 kHz (from the stock lcd_pwm_ch/freq/pol). The stock DT has an EMPTY
 	 * lcd_bl_en, so there is no separate backlight-enable line; the panel/backlight is held on by the
 	 * lcd_gpio_0/1 lines (PA16/PA17, gpio-hogs below) and brightness is PWM0 only.
+	 * The backlight goes dark near full duty: 98 % lights it, 99.9 % and 100 % do not, so the top
+	 * level (always 100 % in pwm-backlight) is dark; the meter stops below it (hal brightness.rs).
 	 */
 	backlight: backlight {
 		compatible = "pwm-backlight";

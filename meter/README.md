@@ -41,11 +41,15 @@ trend's grid and trace. Slint redraws only what changed, and `--live` copies onl
 (`OPEN_DM_UI_STATS=1` logs the frame times and CPU load every 5 s; the figures are in
 [docs/performance.md](../docs/performance.md)).
 
-It draws the main screen so far: the top bar, the read-out with its bar graph and trend, the 2ND, the function row,
-the range, rate and menu lists, the toast; the other screens show a stand-in with the way back. The scripts that
-cover these parts run on it in CI (`.github/workflows/ci.yml`); a script finds controls by their labels with
-`press`, so it runs on either UI. Fonts: Roboto, and DSEG7 Classic (SIL Open Font License, `ui/fonts/`) for the
-value.
+It draws every screen: the top bar, the read-out with its bar graph and trend, the 2ND, the function row, all the
+lists, the menu with its pages and the brightness slider, the Functions, Math, Trigger, 2ND, Network and About
+screens, the update browser with its install question, the on-screen keyboard and the toast (`ui/pages.slint` has
+the screens in the body, the browser and the keyboard). Where a control sits still comes from the layout in
+`src/screen.rs` (`body`, `menu_items`, `list_items`, `browse_items`, `keyboard_keys`), so a tap lands on the same
+control on either UI. Every script runs on it in CI (`.github/workflows/ci.yml`); a script finds a control by its
+label with `press`, and moves a finger with `drag`. Fonts: Roboto, and DSEG7 Classic (SIL Open Font License,
+`ui/fonts/`) for the value; the Value font setting still lists the hand-drawn screen's faces, which the Slint UI
+does not draw.
 
 ## Screens
 

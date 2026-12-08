@@ -20,12 +20,12 @@ jobs:
           cd meter && cargo build --locked && mkdir -p target/test-shots
           for t in tests/*.txt; do ./target/debug/opendm858 --script "$t" || exit 1; done
       - name: UI scripts on the Slint UI
-        # the scripts of what the Slint UI draws so far (the other screens and the menu pages follow); run from
-        # target/slint, so their shots land in target/slint/target/test-shots
+        # every script again on the Slint UI; run from target/slint, so their shots land in
+        # target/slint/target/test-shots
         run: |
           cd meter && mkdir -p target/slint/target/test-shots && cd target/slint
-          for t in start second warmup gallery math refusals main-screen; do
-            ../debug/opendm858 --ui slint --script "../../tests/$t.txt" || exit 1
+          for t in ../../tests/*.txt; do
+            ../debug/opendm858 --ui slint --script "$t" || exit 1
           done
       - name: UI screenshots
         if: always()
