@@ -21,7 +21,9 @@ From [dm858-boot.md](dm858-boot.md) (UART timestamps, our SPL in Falcon mode):
 | **UI on the panel** | **~3.9 s** (the stock loader took ~10 s) |
 
 The app's own start, from the process start to its first frame on the panel (2026-12-08, the
-`first frame N ms after start` line of `--live`): 0.59 s with the hand-drawn screen, 0.56 s with Slint.
+`first frame N ms after start` line of `--live`): 0.59 s with the hand-drawn screen, 0.56 s with Slint. With the CPU
+speed scaling it took 0.85-0.92 s, and 0.59-0.65 s once the governor changes the speed at most every 20 ms (see CPU
+speed).
 
 ## Drawing the screen
 
@@ -85,7 +87,8 @@ read every 10 s, room air, the meter closed on the bench.
   TrueType fonts (Roboto and DSEG7, about 0.7 MB).
 - The element debug info that the scripts' `press` needs costs 8 KB.
 - The boot image (the p10 slot holds 32 MiB): zImage 6.8 MB, initramfs 2.5 MB with the `develop` binary (about
-  6.7 MB with Slint), DTB 29 KB: about 13.6 MB with Slint.
+  6.7 MB with Slint), DTB 29 KB: about 13.6 MB with Slint. Measured with `feature/slint-ui-default`'s app: initramfs
+  6.3 MB, so 13.1 MB in all; the initramfs has an 8 MiB window (`linux,initrd-end` in the DTS, U-Boot's bootz).
 
 ## Cores
 
@@ -150,6 +153,26 @@ Throttling, the same boot: one busy loop pinned to each core at up to 1200 MHz f
 | SoC temperature | 52.5 at the start, 80 after 167 s, then 78.4-80.3 |
 | Speed | 1200 MHz until the trip, then 1104 and 1008 MHz in turn (1200 MHz 247 s, 1104 MHz 49 s, 1008 MHz 4 s) |
 | Cooling device | `cpufreq-cpu0`, state 1 at the end; the rail at 1.26 V |
+
+How often the governor may change the speed (2026-12-09, RAM boot over FEL, the Slint UI at 20 readings a second):
+schedutil's default is 1.5 times the transition latency, 3.3 ms here, and each change writes the PMIC over I2C and
+relocks the CPU's PLL (the CPU runs from the 24 MHz oscillator meanwhile). With the default it changed the speed in
+76 of 100 samples 0.1 s apart. `rate_limit_us` in `/sys/devices/system/cpu/cpufreq/schedutil/`, set per run; the
+first frame of three starts each, the rest 25 s after a start; the PMIC's writes are its I2C bus's interrupts
+(i2c0, five or so a write).
+
+| Rate limit | First frame | PMIC bus interrupts | Draw | App CPU |
+|---|---|---|---|---|
+| 3.3 ms (the default) | 849-870 ms | 148 a second | 16.5 ms | 52 % |
+| 20 ms | 665-670 ms | 46 a second | 15.8 ms | 47 % |
+| 50 ms | 625-641 ms | 22 a second | 16.3 ms | 46 % |
+| none: speed fixed at 1008 MHz | 562 ms | | | |
+
+- The changes themselves cost the start about 0.2 s and the running app ~5 % CPU; the frame barely moves, as the
+  speed it runs at matters more than the changing. The rest of the start's gap to 1008 MHz is the start running at
+  720-912 MHz.
+- The init script sets 20 ms (`kernel/sunxi/initramfs.sh`). The boot image with it: the first frame 0.59 s at boot,
+  0.63-0.65 s on a restart, 35 bus interrupts a second, a 16.0 ms frame at 46 % CPU, the SoC at 48.0 degrees.
 
 ## How to measure
 
