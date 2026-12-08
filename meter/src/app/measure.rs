@@ -18,6 +18,7 @@ impl App {
     /// One measurement of each active meter, as one frame of the stock app.
     pub fn measure(&mut self) {
         self.frames += 1;
+        self.clock.tick();
         match self.meter.measure(&mut self.front) {
             // a phased read has not produced a reading yet - the screen keeps the last one
             Ok(None) => {}
@@ -91,16 +92,17 @@ impl App {
                             }
                         }
                     }
+                    let now = self.clock.now();
                     if step {
-                        self.disp_at = Some(std::time::Instant::now());
+                        self.disp_at = Some(now);
                     } else if let Some(t) = self.disp_at {
-                        if t.elapsed().as_millis() as u64 >= min_ms {
-                            self.disp_at = Some(std::time::Instant::now());
+                        if now.duration_since(t).as_millis() as u64 >= min_ms {
+                            self.disp_at = Some(now);
                         } else {
                             show = false;
                         }
                     } else {
-                        self.disp_at = Some(std::time::Instant::now());
+                        self.disp_at = Some(now);
                     }
                 }
                 if show {
@@ -110,7 +112,7 @@ impl App {
                 // samples - a noisy chart under a frozen number was confusing. On an open
                 // circuit the chart freezes (after the debounce, so a contact blip does not
                 // stop it) and resumes with the input.
-                let now = std::time::Instant::now();
+                let now = self.clock.now();
                 let was_hold = self.trend_hold;
                 if r_overload {
                     self.ol_frames = self.ol_frames.saturating_add(1);
@@ -161,7 +163,7 @@ impl App {
                 // draw what has aged past the delay
                 let mut i = 0;
                 while i < self.trend_pending.len() {
-                    if self.trend_pending[i].0.elapsed().as_millis() >= 200 {
+                    if now.duration_since(self.trend_pending[i].0).as_millis() >= 200 {
                         let (_, v) = self.trend_pending.remove(i);
                         self.trend.push(v);
                         if self.trend.len() > 600 {

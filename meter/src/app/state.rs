@@ -12,25 +12,30 @@ use crate::theme::ThemeId;
 use super::{App, ValueFont};
 
 impl App {
-    pub(super) fn state_path() -> Option<PathBuf> {
-        if let Ok(p) = std::env::var("OPEN_DM_STATE_PATH") {
-            if !p.is_empty() {
-                return Some(PathBuf::from(p));
-            }
+    /// The settings file given by `OPEN_DM_STATE_PATH`, if any.
+    pub fn state_path_from_env() -> Option<PathBuf> {
+        std::env::var("OPEN_DM_STATE_PATH").ok().filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
+    /// Where the running meter keeps its settings: `OPEN_DM_STATE_PATH`, else the first of the known places whose
+    /// folder exists.
+    pub fn default_state_path() -> PathBuf {
+        if let Some(p) = Self::state_path_from_env() {
+            return p;
         }
         for p in ["/data/opendm858/state.txt", "/var/lib/opendm858/state.txt", "/tmp/opendm858-state.txt"] {
             // prefer existing parent or writable-looking locations; saving will also try to create dirs
             if std::path::Path::new(p).exists() || std::path::Path::new(p).parent().map(|d| d.exists()).unwrap_or(false) {
-                return Some(PathBuf::from(p));
+                return PathBuf::from(p);
             }
         }
         // default to /data/opendm858/state.txt; save will be best-effort
-        Some(PathBuf::from("/data/opendm858/state.txt"))
+        PathBuf::from("/data/opendm858/state.txt")
     }
 
     pub(super) fn restore_saved_state(&mut self) {
-        let Some(path) = Self::state_path() else { return };
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let Some(path) = self.state_file.as_ref() else { return };
+        let Ok(text) = std::fs::read_to_string(path) else { return };
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -121,10 +126,7 @@ impl App {
     }
 
     pub(super) fn save_state(&self) {
-        if cfg!(test) {
-            return;
-        }
-        let Some(path) = Self::state_path() else { return };
+        let Some(path) = self.state_file.as_ref() else { return };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }

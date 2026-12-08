@@ -24,7 +24,7 @@ mod script;
 mod theme;
 mod net;
 
-use app::App;
+use app::{App, Clock};
 use fb::{fb_test, present};
 use live::live;
 use probe::hy3131_probe;
@@ -61,7 +61,7 @@ fn main() {
                 std::process::exit(2);
             }
         };
-        let mut app = make_app(hw);
+        let mut app = make_app(hw, App::state_path_from_env(), Clock::sim(script::FRAME));
         match script::run(&mut app, &text) {
             Ok(()) => println!("ok {path}"),
             Err(e) => {
@@ -88,7 +88,7 @@ fn main() {
     } else if flag("--repl") {
         repl(value("--fb").as_deref(), hw);
     } else if let Some(path) = value("--shot") {
-        let app = make_app(hw);
+        let app = make_app(hw, App::state_path_from_env(), Clock::sim(script::FRAME));
         let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
         screen::draw(&app, &mut cv, &opendm858_render::Fonts::load());
         if let Err(e) = std::fs::write(&path, opendm858_render::png::png_of(&cv)) {
@@ -116,7 +116,8 @@ fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn 
     }
 }
 
-fn make_app(hw: HwOpts) -> App {
+/// The meter on the front end `hw` asks for, keeping its settings in `state` (none: the defaults, nothing saved).
+fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App {
     if let Some(dev) = hw.device.as_deref() {
         #[cfg(target_os = "linux")]
         {
@@ -126,7 +127,7 @@ fn make_app(hw: HwOpts) -> App {
                         "opendm858: hardware front end {dev} (hy3131={}, 595={})",
                         hw.actuate_hy3131, hw.actuate_595
                     );
-                    return App::with_front(front);
+                    return App::start(front, state, clock);
                 }
                 Err(e) => {
                     eprintln!("opendm858: hardware init failed: {e}");
@@ -141,7 +142,7 @@ fn make_app(hw: HwOpts) -> App {
             std::process::exit(2);
         }
     }
-    App::new()
+    App::start(app::Front::sim_default(), state, clock)
 }
 
 /// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.
@@ -149,7 +150,7 @@ fn make_app(hw: HwOpts) -> App {
 fn repl(fb: Option<&str>, hw: HwOpts) {
     use std::io::BufRead;
     let fonts = opendm858_render::Fonts::load();
-    let mut app = make_app(hw);
+    let mut app = make_app(hw, Some(App::default_state_path()), Clock::System);
     let mut cv = opendm858_render::Canvas::new(screen::W, screen::H);
     let draw = |app: &App, cv: &mut opendm858_render::Canvas| {
         screen::draw(app, cv, &fonts);

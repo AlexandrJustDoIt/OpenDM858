@@ -21,11 +21,18 @@
 //!   # ...               comment
 //!
 //! A failing `expect` stops the script with the line number; the exit status is then 1.
+//!
+//! `opendm858 --script` starts from the default settings and saves none, unless `OPEN_DM_STATE_PATH` names a settings
+//! file. It runs on a simulated clock: each measurement is [`FRAME`] after the one before, so the display smoothing and
+//! the trend come out the same on every machine and every run.
 
 use crate::app::{Action, App, MenuPage, Screen};
 use crate::screen;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_render::{Canvas, Fonts};
+
+/// The simulated time from one measurement of a script to the next.
+pub const FRAME: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Runs `text`; returns the first failure as `line N: message`.
 pub fn run(app: &mut App, text: &str) -> Result<(), String> {
@@ -339,6 +346,18 @@ expect range auto
         let fast = screen::rate_dropdown_items(&app).into_iter().find(|b| b.label == "Fast").unwrap();
         run(&mut app, &format!("tap {} {}\nexpect rate F\n", fast.rect.x + 4, fast.rect.y + 4)).unwrap();
         assert!(!app.rate_dropdown);
+    }
+
+    #[test]
+    fn a_script_on_the_simulated_clock_fills_the_trend_the_same_way_every_run() {
+        let trend = || {
+            let mut app = App::start(crate::app::Front::sim_default(), None, crate::app::Clock::sim(FRAME));
+            run(&mut app, "input 0.05\nframes 20\ninput 0.07\nframes 20\nkey rate\n").unwrap();
+            app.trend.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        };
+        let first = trend();
+        assert!(first.len() >= 30, "{} samples", first.len());
+        assert_eq!(first, trend());
     }
 
     #[test]
