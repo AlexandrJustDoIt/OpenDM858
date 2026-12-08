@@ -268,3 +268,13 @@ fn a_list_replaces_its_sibling_and_a_menu_page_replaces_a_top_bar_list() {
     press(&mut app, Action::Dismiss);
     assert_eq!(app.overlay_words(), "menu:display");
 }
+
+#[test]
+fn the_boot_choice_is_not_switched_from_a_pc() {
+    // it writes the eMMC's loader area: on a PC /dev/mmcblk0 may be a card in a reader
+    let mut app = App::new();
+    let before = app.boot_default;
+    press(&mut app, Action::BootDefaultToggle);
+    assert_eq!(app.boot_default, before);
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+}

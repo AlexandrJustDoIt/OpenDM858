@@ -36,4 +36,7 @@ jobs:
       - name: Shell syntax
         run: |
           for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
+          bash -n kernel/sunxi/gel/do_extract.sh
           python3 -m py_compile kernel/sunxi/mkboot.py
+      - name: The boot choice on fake disks (emmc-install.sh, the GEL install)
+        run: sh kernel/sunxi/test-boot-choice.sh

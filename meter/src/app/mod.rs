@@ -22,6 +22,7 @@ use crate::net::NetConfig;
 
 mod action;
 mod beep;
+mod boot;
 mod clock;
 mod front;
 mod measure;
@@ -38,7 +39,7 @@ pub use clock::Clock;
 pub use front::Front;
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
-use update::boot_default_from_hardware;
+use boot::{boots_opendm858, BootDisk};
 
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +271,7 @@ impl App {
             last: None,
             second: None,
             beeper: false,
-            boot_default: boot_default_from_hardware(),
+            boot_default: boots_opendm858(&BootDisk::meter()),
             toast: String::new(),
             ad: None,
             frames: 0,
@@ -317,8 +318,8 @@ impl App {
         };
         if app.state_file.is_some() {
             app.restore_saved_state();
-            // the boot choice reflects the flag on the device, not what was saved last time
-            app.boot_default = boot_default_from_hardware();
+            // the boot choice is what the meter boots at power-on (its loader and flags), not what was saved
+            app.boot_default = boots_opendm858(&BootDisk::meter());
         }
         app.apply_brightness();
         app.refresh_net_status();

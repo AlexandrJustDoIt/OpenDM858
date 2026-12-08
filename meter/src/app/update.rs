@@ -85,12 +85,6 @@ pub(super) fn install_update_from(img: &std::path::Path, p10: &str) -> Result<St
     Ok(format!("Update installed: {} ({} bytes, backup {})", img.display(), len, bak.display()))
 }
 
-/// The persistent default-boot flag (docs/dm858-boot.md). On: every power-on boots OpenDM858 -
-/// the stock loader's normal path fails its image check (the magic of the stock boot image in p6
-/// becomes "OPEN858!") and falls through to the recovery slot where OpenDM858 lives, and the
-/// misc partition carries the boot-recovery command for the loader that reads it (the OOS switch
-/// trick). Off: "ANDROID!" goes back and misc is cleared, so a normal boot gives the stock
-/// system again. Both partitions are written directly; nothing else of the stock is touched.
 /// The block device of a partition: /dev/mmcblk0pN on our devtmpfs, the Android /dev/block
 /// link on the stock.
 pub(super) fn blkdev(part: &str) -> String {
@@ -107,35 +101,14 @@ impl App {
     /// that has something in it.
     pub(super) fn browse_open(&mut self) {
         self.close_install_confirm();
-        let _ = std::process::Command::new("mkdir").args(["-p", "/mnt/usb"]).status();
-        for dev in ["/dev/sda1", "/dev/sda", "/dev/sdb1", "/dev/sdc1"] {
-            let _ = std::process::Command::new("mount").args(["-t", "vfat", dev, "/mnt/usb"]).status();
-        }
-        // the browser is the USB stick: the block-device mounts first, and only a stick
-        // that is actually there - the internal UDISK backups are not update files
-        let mut roots: Vec<String> = Vec::new();
-        if std::path::Path::new("/mnt/usb").is_dir()
-            && std::fs::read_dir("/mnt/usb").map(|mut d| d.next().is_some()).unwrap_or(false)
-        {
-            roots.push("/mnt/usb".to_string());
-        }
-        for pat in ["/media", "/mnt/media_rw"] {
-            if let Ok(rd) = std::fs::read_dir(pat) {
-                for e in rd.flatten() {
-                    let p = e.path();
-                    if p.is_dir() && std::fs::read_dir(&p).map(|mut d| d.next().is_some()).unwrap_or(false) {
-                        roots.push(p.display().to_string());
-                    }
-                }
-            }
-        }
-        if roots.is_empty() {
+        // the browser is the USB stick - the internal UDISK backups are not update files
+        let Some(root) = usb_roots().into_iter().next() else {
             self.toast = "USB stick not found".to_string();
             self.browse_dir.clear();
             self.browse_entries.clear();
             return;
-        }
-        self.browse_dir = roots[0].clone();
+        };
+        self.browse_dir = root.display().to_string();
         self.browse_reload();
     }
 
@@ -185,72 +158,22 @@ impl App {
     }
 }
 
-/// What the flag in misc says right now: the GEL install and `default us` set it, so on the
-/// first boot after an install the menu must show OpenDM858, not the saved default of Stock.
-pub(super) fn boot_default_from_hardware() -> bool {
-    std::fs::read(blkdev("p9"))
-        .map(|b| b.len() >= 14 && &b[..14] == b"boot-recovery")
-        .unwrap_or(false)
-}
-
-pub(super) fn set_boot_default(on: bool) -> Result<(), String> {
-    use std::io::{Seek, SeekFrom, Write};
-    fn write_at(path: &str, off: u64, bytes: &[u8]) -> Result<(), String> {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .map_err(|e| format!("{path}: {e}"))?;
-        f.seek(SeekFrom::Start(off)).map_err(|e| format!("{path}: {e}"))?;
-        f.write_all(bytes).map_err(|e| format!("{path}: {e}"))?;
-        f.sync_all().ok();
-        Ok(())
+/// The USB sticks with something on them: mounted at /mnt/usb if the system has not mounted one, then the places the
+/// stock Android mounts them.
+pub(super) fn usb_roots() -> Vec<std::path::PathBuf> {
+    let _ = std::process::Command::new("mkdir").args(["-p", "/mnt/usb"]).status();
+    for dev in ["/dev/sda1", "/dev/sda", "/dev/sdb1", "/dev/sdc1"] {
+        let _ = std::process::Command::new("mount").args(["-t", "vfat", dev, "/mnt/usb"]).status();
     }
-    let misc = blkdev("p9");
-    let boot = blkdev("p6");
-    // The loader swap: our falcon loader boots the recovery slot unconditionally, so the
-    // misc/p6 flag alone cannot bring the stock back - sector 16 must hold the stock loader
-    // again (and vice versa: `default us` puts ours back from the kept copy).
-    let disk = blkdev("");
-    fn write_file_at(path: &str, off: u64, data: &[u8]) -> Result<(), String> {
-        use std::io::{Seek, SeekFrom, Write};
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .map_err(|e| format!("{path}: {e}"))?;
-        f.seek(SeekFrom::Start(off)).map_err(|e| format!("{path}: {e}"))?;
-        f.write_all(data).map_err(|e| format!("{path}: {e}"))?;
-        f.sync_all().ok();
-        Ok(())
+    let has_files = |p: &std::path::Path| p.is_dir() && std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
+    let mut roots = Vec::new();
+    if has_files(std::path::Path::new("/mnt/usb")) {
+        roots.push("/mnt/usb".into());
     }
-    if on {
-        // both candidate command offsets: the AOSP field at 0 and the 16 KiB one some stock
-        // loaders read (OOS's Rockchip loader did)
-        write_at(&misc, 0, b"boot-recovery")?;
-        write_at(&misc, 16 * 1024, b"boot-recovery")?;
-        write_at(&boot, 0, b"OPEN858!")?;
-        let ub = std::fs::read("/data/opendm858/u-boot-sunxi-with-spl.bin")
-            .map_err(|_| "no /data/opendm858/u-boot-sunxi-with-spl.bin (loader install keeps one)".to_string())?;
-        if ub.len() < 12 || &ub[4..12] != b"eGON.BT0" {
-            return Err("the kept U-Boot is not a sunxi SPL image".into());
+    for pat in ["/media", "/mnt/media_rw"] {
+        if let Ok(rd) = std::fs::read_dir(pat) {
+            roots.extend(rd.flatten().map(|e| e.path()).filter(|p| has_files(p)));
         }
-        write_file_at(&disk, 8 * 1024, &ub)
-    } else {
-        write_at(&boot, 0, b"ANDROID!")?;
-        write_at(&misc, 0, &[0u8; 512])?;
-        write_at(&misc, 16 * 1024, &[0u8; 512])?;
-        // the stock loader goes back to user-area sector 16 from its backup
-        let mut bak: Option<Vec<u8>> = None;
-        for p in [
-            "/data/media/sdcard/dm858-stock-loader-latest.img",
-            "/data/media/sdcard/opendm858-stock-loader.img",
-            "/data/opendm858/dm858-stock-loader-latest.img",
-        ] {
-            if let Ok(v) = std::fs::read(p) {
-                bak = Some(v);
-                break;
-            }
-        }
-        let bak = bak.ok_or("no stock loader backup (loader restore FILE)")?;
-        write_file_at(&disk, 0, &bak)
     }
+    roots
 }
