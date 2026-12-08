@@ -7,7 +7,7 @@
 //! Body: main measurement readout or dialogs.
 //! Bottom: compact menu/quick bar.
 
-use crate::app::{full_scale_label, Action, App, MenuPage, Screen, ValueFont};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen, ValueFont};
 use crate::keyboard::KbTarget;
 use crate::theme::{Theme, ThemeId};
 use opendm858_dmm::{Calculation, Function, Range, Rate, WarmupState};
@@ -186,7 +186,7 @@ fn bottom_bar(app: &App) -> Vec<Button> {
 
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
-    let auto_r = auto_btn_rect(app, &opendm858_render::Fonts::global().s);
+    let auto_r = auto_btn_rect(app, &opendm858_render::Fonts::global().mb);
     // The dropdown items read like the top bar's buttons: the same width as the button that
     // opens the list, 1.5x its height, with a correspondingly larger bold label.
     let w = auto_r.w;
@@ -290,18 +290,27 @@ pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
 }
 
 /// The value-font dropdown of the Display settings page: it opens to the left of the settings
-/// window (public for the tests).
+/// window, in as many columns as it takes to keep every face on the screen (public for the tests).
 pub fn value_face_dropdown_items(app: &App) -> Vec<Button> {
     let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
+    let (w, h, gap) = (220, 40, 2);
     let fonts = opendm858_render::Fonts::global();
+    let n = fonts.values.len().max(1);
+    let fit = ((dialog.h + gap) / (h + gap)).max(1) as usize;
+    let cols = n.div_ceil(fit);
+    let rows = n.div_ceil(cols);
+    let x0 = dialog.x - cols as i32 * (w + 8);
     fonts
         .values
         .iter()
         .enumerate()
         .map(|(i, vf)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 42, w, 40),
+            rect: Rect::new(
+                x0 + (i / rows) as i32 * (w + 8),
+                dialog.y + (i % rows) as i32 * (h + gap),
+                w,
+                h,
+            ),
             label: vf.name.clone(),
             value: String::new(),
             action: Action::ValueFaceSet(i),
@@ -325,7 +334,7 @@ fn menu_back_rect() -> Rect {
 }
 
 fn menu_items(app: &App) -> Vec<Button> {
-    let Some(page) = app.menu_page else { return Vec::new() };
+    let Some(page) = app.menu_page() else { return Vec::new() };
     let d = menu_dialog_rect();
     let x = d.x + 14;
     let w = d.w - 28;
@@ -504,14 +513,14 @@ fn keyboard_rect() -> Rect {
 
 /// The keys of the keyboard sheet, shared by its drawing and its hit test.
 fn keyboard_keys(app: &App) -> Vec<Button> {
-    let Some(kb) = &app.keyboard else { return Vec::new() };
+    let Some(kb) = app.keyboard() else { return Vec::new() };
     let r = keyboard_rect();
     kb.buttons(Rect::new(r.x + 10, r.y + 66, r.w - 20, r.h - 76))
 }
 
 /// The on-screen keyboard: the entry line with what is typed (a blinking caret), then the keys.
 fn draw_keyboard(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    let Some(kb) = &app.keyboard else { return };
+    let Some(kb) = app.keyboard() else { return };
     cv.blend(Rect::new(0, 0, W, H), rgb(0, 0, 0), 120);
     let r = keyboard_rect();
     cv.round(r, 8, t.panel, 255);
@@ -538,102 +547,78 @@ fn second_area(app: &App) -> Option<Button> {
     })
 }
 
-pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
-    // the keyboard takes every tap on its keys
-    if app.keyboard.is_some() {
-        return keyboard_keys(app).into_iter().find(|b| b.rect.contains(x, y)).map(|b| b.action);
+/// The items of an open list (public for the tests).
+pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
+    match kind {
+        ListKind::Range => range_dropdown_items(app),
+        ListKind::Rate => rate_dropdown_items(app),
+        ListKind::Sensor => sensor_dropdown_items(app),
+        ListKind::ValueSize => value_font_dropdown_items(app),
+        ListKind::ValueFace => value_face_dropdown_items(app),
+        ListKind::Theme => theme_dropdown_items(app),
     }
-    // the update file browser takes every tap on its screen
-    if app.screen == Screen::Browse {
-        // taps on the background do nothing: only the buttons act, so the browser (and the
-        // install confirmation) cannot be dismissed by accident
-        if app.browse_confirm.is_some() {
+}
+
+/// A tap while a menu page is on top: its rows, its back and close buttons; a tap outside the dialog closes the menu.
+fn menu_hit(app: &App, x: i32, y: i32) -> Option<Action> {
+    if let Some(b) = menu_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
+        // the brightness row is a slider: only its track (and a finger's width around it) sets the value
+        if b.action == Action::BrightnessSlider {
+            let track = brightness_track(b.rect);
+            let grab = Rect::new(track.x - 12, b.rect.y, track.w + 24, b.rect.h);
+            return grab.contains(x, y).then(|| {
+                let pct = ((x - track.x) * 100 / track.w.max(1)).clamp(0, 100) as u8;
+                Action::BrightnessSet(pct)
+            });
+        }
+        return Some(b.action);
+    }
+    if menu_close_rect().contains(x, y) {
+        return Some(Action::MenuToggle);
+    }
+    if menu_back_rect().contains(x, y) && app.menu_depth() > 1 {
+        return Some(Action::MenuBack);
+    }
+    if menu_dialog_rect().contains(x, y) {
+        return None;
+    }
+    Some(Action::MenuToggle)
+}
+
+pub fn hit(app: &App, x: i32, y: i32) -> Option<Action> {
+    // the top of the overlay stack takes the tap: it is also what is drawn on top
+    match app.overlays().last() {
+        // the keyboard takes every tap on its keys
+        Some(Overlay::Keyboard(_)) => {
+            return keyboard_keys(app).into_iter().find(|b| b.rect.contains(x, y)).map(|b| b.action);
+        }
+        // only the buttons act, so the install question cannot be dismissed by accident
+        Some(Overlay::InstallConfirm(_)) => {
             return browse_confirm_items()
                 .into_iter()
                 .find(|b| b.rect.contains(x, y))
                 .map(|b| b.action)
                 .or(Some(Action::Nop));
         }
+        // a list takes a tap on an item; any other tap, on its own button too, closes it
+        Some(Overlay::List(kind)) => {
+            return list_items(app, *kind)
+                .into_iter()
+                .find(|b| b.rect.contains(x, y))
+                .map(|b| b.action)
+                .or(Some(Action::Dismiss));
+        }
+        Some(Overlay::Menu(_)) => return menu_hit(app, x, y),
+        None => {}
+    }
+    // the update file browser takes every tap on its screen
+    if app.screen == Screen::Browse {
+        // taps on the background do nothing: only the buttons act, so the browser cannot be dismissed by accident
         return browse_items(app)
             .into_iter()
             .find(|b| b.rect.contains(x, y))
             .map(|b| b.action)
             .or(Some(Action::Nop));
-    }
-    // popups first
-    if app.value_font_dropdown {
-        if let Some(b) = value_font_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        return Some(Action::ValueFontDropdown); // any other tap closes it
-    }
-    if app.value_face_dropdown {
-        if let Some(b) = value_face_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        return Some(Action::ValueFaceDropdown); // any other tap closes it
-    }
-    if app.theme_dropdown {
-        if let Some(b) = theme_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        return Some(Action::ThemeDropdown); // any other tap closes it
-    }
-    if app.range_dropdown {
-        if let Some(b) = range_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        // click on AUTO button toggles; click elsewhere closes
-        let f = opendm858_render::Fonts::global();
-        if auto_btn_rect(app, &f.mb).contains(x, y) {
-            return Some(Action::RangeDropdown);
-        }
-        return Some(Action::RangeDropdown); // close
-    }
-    if app.rate_dropdown {
-        if let Some(b) = rate_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        // click on the rate button toggles; click elsewhere closes
-        let f = opendm858_render::Fonts::global();
-        if rate_btn_rect(app, &f.mb).contains(x, y) {
-            return Some(Action::RateDropdown);
-        }
-        return Some(Action::RateDropdown); // close
-    }
-    if app.sensor_dropdown {
-        if let Some(b) = sensor_dropdown_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        // click on the AUTO button toggles; click elsewhere closes
-        let f = opendm858_render::Fonts::global();
-        if auto_btn_rect(app, &f.mb).contains(x, y) {
-            return Some(Action::SensorTypeDropdown);
-        }
-        return Some(Action::SensorTypeDropdown); // close
-    }
-    if app.menu_page.is_some() {
-        // the brightness slider sets the value where its track is tapped
-        if let Some(b) = menu_items(app).into_iter().find(|b| b.action == Action::BrightnessSlider) {
-            if b.rect.contains(x, y) {
-                let track = brightness_track(b.rect);
-                let pct = ((x - track.x) * 100 / track.w.max(1)).clamp(0, 100) as u8;
-                return Some(Action::BrightnessSet(pct));
-            }
-        }
-        if let Some(b) = menu_items(app).into_iter().find(|b| b.rect.contains(x, y)) {
-            return Some(b.action);
-        }
-        if menu_close_rect().contains(x, y) {
-            return Some(Action::MenuToggle);
-        }
-        if menu_back_rect().contains(x, y) && !app.menu_stack.is_empty() {
-            return Some(Action::MenuBack);
-        }
-        if menu_dialog_rect().contains(x, y) {
-            return None;
-        }
-        return Some(Action::MenuToggle);
     }
 
     if menu_icon_rect().contains(x, y) {
@@ -758,7 +743,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     // HY3131 polling rate button (Slow/Medium/Fast), styled like AUTO, with its dropdown. Where
     // the manual fixes the rate (cont, diode, sensor, freq/period, cap) it is locked and dimmed.
     let rr = rate_btn_rect(app, &f.mb);
-    let r_active = app.rate_dropdown;
+    let r_active = app.list_open(ListKind::Rate);
     let fixed = Rate::fixed_for(app.meter.settings().function);
     let r_border = if r_active { t.btn_active_border } else { t.btn_border };
     let r_fill = if r_active { t.btn_active } else { t.btn };
@@ -786,7 +771,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     let mr = menu_icon_rect();
     let status_w = 140;
     let sr = Rect::new(mr.x - 8 - status_w, 5, status_w, 36);
-    let menu_open = app.menu_page == Some(crate::app::MenuPage::Network);
+    let menu_open = app.menu_page() == Some(MenuPage::Network);
     draw_btn(cv, sr, t.bar, if menu_open { t.accent } else { t.btn_border });
     let lan_ip = app.net.ip.clone();
     let lan_on = app.net_status.to_ascii_lowercase().contains("link: up") || app.net_status.contains(lan_ip.as_str());
@@ -797,7 +782,7 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.text(&f.sb, sr.x + 30, sr.y + 30, &ip, if lan_on { t.text } else { t.dim });
 
     // Menu icon (hamburger), top-right
-    let menu_active = app.menu_page.is_some();
+    let menu_active = app.menu_page().is_some();
     let m_border = if menu_active { t.btn_active_border } else { t.btn_border };
     let m_fill = if menu_active { t.btn_active } else { t.btn };
     draw_btn(cv, mr, m_fill, m_border);
@@ -1523,7 +1508,7 @@ fn draw_browse(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         draw_btn(cv, b.rect, fill, border);
         cv.text_in(&f.lb, b.rect, 1, &b.label, t.text);
     }
-    if let Some(name) = &app.browse_confirm {
+    if let Some(name) = app.install_confirm() {
         let c = Rect::new(d.x + 30, d.y + d.h / 2 - 110, d.w - 60, 180);
         cv.round(c, 8, t.panel, 255);
         cv.round_outline(c, 8, t.accent);
@@ -1685,16 +1670,8 @@ fn draw_dropdown_panel(items: &[Button], cv: &mut Canvas, f: &Fonts, t: &Theme) 
     }
 }
 
-fn draw_range_dropdown(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    draw_dropdown_panel(&range_dropdown_items(app), cv, f, t);
-}
-
-fn draw_rate_dropdown(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    draw_dropdown_panel(&rate_dropdown_items(app), cv, f, t);
-}
-
-fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
-    let Some(page) = app.menu_page else { return };
+/// The menu dialog with `page`, the page on show.
+fn draw_menu(app: &App, page: MenuPage, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.blend(Rect::new(0, 0, W, H), rgb(0, 0, 0), 140);
     let d = menu_dialog_rect();
     // panel
@@ -1706,7 +1683,7 @@ fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     cv.fill(Rect::new(d.x, d.y + 8, d.w, 38), t.bar);
     cv.hline(d.x + 1, d.x + d.w - 2, d.y + 45, t.panel_border);
 
-    if !app.menu_stack.is_empty() {
+    if app.menu_depth() > 1 {
         let br = menu_back_rect();
         draw_btn(cv, br, t.btn, t.btn_border);
         cv.text_in(&f.mb, br, 1, "<", t.text);
@@ -1715,7 +1692,7 @@ fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     draw_btn(cv, cr, t.btn, t.btn_border);
     cv.text_in(&f.mb, cr, 1, "x", t.text);
 
-    let title_x = if app.menu_stack.is_empty() { d.x + 16 } else { d.x + 52 };
+    let title_x = if app.menu_depth() > 1 { d.x + 52 } else { d.x + 16 };
     cv.text(&f.mb, title_x, d.y + 30, page.title(), t.text);
 
     let items = menu_items(app);
@@ -1738,12 +1715,6 @@ fn draw_menu(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
         } else if !b.value.is_empty() {
             cv.text_in(&f.s, Rect::new(b.rect.x + b.rect.w - 136, b.rect.y, 124, b.rect.h), 2, &b.value, t.dim);
         }
-    }
-    if app.value_font_dropdown {
-        draw_dropdown_panel(&value_font_dropdown_items(app), cv, f, t);
-    }
-    if app.theme_dropdown {
-        draw_dropdown_panel(&theme_dropdown_items(app), cv, f, t);
     }
 }
 
@@ -1772,23 +1743,21 @@ pub fn draw(app: &App, cv: &mut Canvas, f: &Fonts) {
 
     draw_bottom(app, cv, f, t);
 
-    if app.range_dropdown {
-        draw_range_dropdown(app, cv, f, t);
-    }
-    if app.rate_dropdown {
-        draw_rate_dropdown(app, cv, f, t);
-    }
-    if app.sensor_dropdown {
-        draw_dropdown_panel(&sensor_dropdown_items(app), cv, f, t);
-    }
-    if app.menu_page.is_some() {
-        draw_menu(app, cv, f, t);
-    }
-    if app.value_face_dropdown {
-        draw_dropdown_panel(&value_face_dropdown_items(app), cv, f, t);
-    }
-    if app.keyboard.is_some() {
-        draw_keyboard(app, cv, f, t);
+    // the overlays bottom to top, so what is drawn on top is what a tap reaches
+    let overlays = app.overlays();
+    for (i, o) in overlays.iter().enumerate() {
+        match o {
+            Overlay::List(kind) => draw_dropdown_panel(&list_items(app, *kind), cv, f, t),
+            // a page with another page over it is the way back, not on show
+            Overlay::Menu(page) => {
+                if !overlays[i + 1..].iter().any(|o| matches!(o, Overlay::Menu(_))) {
+                    draw_menu(app, *page, cv, f, t);
+                }
+            }
+            Overlay::Keyboard(_) => draw_keyboard(app, cv, f, t),
+            // the browser draws its question inside its own dialog
+            Overlay::InstallConfirm(_) => {}
+        }
     }
 
     if !app.toast.is_empty() {

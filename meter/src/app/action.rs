@@ -12,7 +12,7 @@ use crate::net::NetMode;
 use crate::theme::ThemeId;
 
 use super::update::{install_package, install_update, set_boot_default};
-use super::{App, Front, MenuPage, Screen, Second, ValueFont, CONT_THRESHOLD_STEPS};
+use super::{App, Front, ListKind, MenuPage, Overlay, Screen, Second, ValueFont, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,8 @@ pub enum Action {
     BrowseCancel,
     /// Do nothing (a tap on the background of a dialog).
     Nop,
+    /// Close the top list: a tap outside it.
+    Dismiss,
     /// Reboot into whatever the boot flag selects (the new version after an update).
     Reboot,
     /// Shows the version line.
@@ -163,12 +165,12 @@ impl App {
             Action::Auto => {
                 self.meter.set_calculation(Calculation::None).map_err(String::from)?;
                 self.meter.set_range(Range::Auto).map_err(String::from)?;
-                self.range_dropdown = false;
+                self.close_list(ListKind::Range);
                 self.screen = Screen::Main;
             }
             Action::Range(i) => {
                 self.meter.set_range(Range::Index(i)).map_err(String::from)?;
-                self.range_dropdown = false;
+                self.close_list(ListKind::Range);
                 self.screen = Screen::Main;
             }
             Action::RangeUp => self.step_range(1)?,
@@ -187,55 +189,39 @@ impl App {
                 // where the manual fixes the rate (5.2 remarks) there is nothing to pick: those
                 // rows run their own timing and the rate writes nothing to the chip
                 if let Some(rate) = Rate::fixed_for(self.meter.settings().function) {
-                    self.rate_dropdown = false;
+                    self.close_list(ListKind::Rate);
                     self.toast = format!("rate is fixed: {}", rate.word());
                     return Ok(());
                 }
-                self.rate_dropdown = !self.rate_dropdown;
-                if self.rate_dropdown {
-                    self.range_dropdown = false;
-                    self.sensor_dropdown = false;
-                }
-                self.menu_page = None;
-                self.menu_stack.clear();
+                self.toggle_list(ListKind::Rate);
                 self.screen = Screen::Main;
             }
             Action::RateSet(rate) => {
                 self.meter.set_rate(rate);
-                self.rate_dropdown = false;
+                self.close_list(ListKind::Rate);
                 self.save_state();
                 self.toast = format!("Rate: {}", rate.word());
             }
             Action::SensorTypeDropdown => {
-                self.sensor_dropdown = !self.sensor_dropdown;
-                if self.sensor_dropdown {
-                    self.range_dropdown = false;
-                    self.rate_dropdown = false;
-                }
-                self.menu_page = None;
-                self.menu_stack.clear();
+                self.toggle_list(ListKind::Sensor);
                 self.screen = Screen::Main;
             }
             Action::SensorTypeSet(ty) => {
                 self.meter.set_sensor_type(ty);
-                self.sensor_dropdown = false;
+                self.close_list(ListKind::Sensor);
                 self.save_state();
                 self.toast = format!("Sensor: {}", ty.name());
             }
-            Action::ValueFontDropdown => {
-                self.value_font_dropdown = !self.value_font_dropdown;
-            }
+            Action::ValueFontDropdown => self.toggle_list(ListKind::ValueSize),
             Action::ValueFontSet(vf) => {
                 self.value_font = vf;
-                self.value_font_dropdown = false;
+                self.close_list(ListKind::ValueSize);
                 self.save_state();
                 self.toast = format!("Value size: {}", vf.name());
             }
-            Action::ValueFaceDropdown => {
-                self.value_face_dropdown = !self.value_face_dropdown;
-            }
+            Action::ValueFaceDropdown => self.toggle_list(ListKind::ValueFace),
             Action::ValueFaceSet(i) => {
-                self.value_face_dropdown = false;
+                self.close_list(ListKind::ValueFace);
                 if let Some(vf) = opendm858_render::Fonts::global().values.get(i) {
                     self.value_face = vf.name.clone();
                     self.save_state();
@@ -346,16 +332,16 @@ impl App {
                 }
             }
             Action::UpdateBrowse => {
-                self.browse_open();
                 // the settings dialog would sit on top of the browser and eat every tap
-                self.menu_page = None;
-                self.menu_stack.clear();
+                self.close_overlays();
+                self.browse_open();
                 self.screen = Screen::Browse;
             }
             Action::BrowseUp => self.browse_up(),
             Action::BrowseEntry(i) => self.browse_pick(i),
             Action::BrowseConfirm => {
-                if let Some(name) = self.browse_confirm.take() {
+                if let Some(name) = self.install_confirm().map(str::to_string) {
+                    self.close_install_confirm();
                     let path = std::path::Path::new(&self.browse_dir).join(&name);
                     match install_package(&path) {
                         Ok(msg) => {
@@ -375,13 +361,16 @@ impl App {
                 }
             }
             Action::BrowseCancel => {
-                if self.browse_confirm.is_some() {
-                    self.browse_confirm = None;
-                } else {
+                if !self.close_install_confirm() {
                     self.screen = Screen::Main;
                 }
             }
             Action::Nop => {}
+            Action::Dismiss => {
+                if matches!(self.overlays().last(), Some(Overlay::List(_))) {
+                    self.pop_overlay();
+                }
+            }
             Action::Reboot => {
                 self.toast = "Rebooting...".into();
                 // the toast never shows on screen; sync and go
@@ -393,8 +382,7 @@ impl App {
             }
             Action::About => {
                 // like the update browser: the settings dialog would sit on top of it
-                self.menu_page = None;
-                self.menu_stack.clear();
+                self.close_overlays();
                 self.screen = Screen::About;
             }
             Action::ReadAd => match self.front.read_ad_raw() {
@@ -409,12 +397,10 @@ impl App {
             },
             Action::Theme(id) => {
                 self.set_theme(id);
-                self.theme_dropdown = false;
+                self.close_list(ListKind::Theme);
                 self.screen = Screen::Main;
             }
-            Action::ThemeDropdown => {
-                self.theme_dropdown = !self.theme_dropdown;
-            }
+            Action::ThemeDropdown => self.toggle_list(ListKind::Theme),
             Action::BrightnessSlider => {}
             Action::BrightnessSet(v) => {
                 self.brightness = v.min(100);
@@ -504,10 +490,10 @@ impl App {
                     KbTarget::LimitHi => format!("{}", self.limit_hi),
                     t => self.net_field_mut(t).cloned().unwrap_or_default(),
                 };
-                self.keyboard = Some(Keyboard::new(target, cur));
+                self.push_overlay(Overlay::Keyboard(Keyboard::new(target, cur)));
             }
             Action::KbInput(c) => {
-                if let Some(kb) = &mut self.keyboard {
+                if let Some(kb) = self.keyboard_mut() {
                     if kb.shift && c.is_alphabetic() {
                         kb.shift = false;
                     }
@@ -515,27 +501,27 @@ impl App {
                 }
             }
             Action::KbDel => {
-                if let Some(kb) = &mut self.keyboard {
+                if let Some(kb) = self.keyboard_mut() {
                     kb.buf.pop();
                 }
             }
             Action::KbClear => {
-                if let Some(kb) = &mut self.keyboard {
+                if let Some(kb) = self.keyboard_mut() {
                     kb.buf.clear();
                 }
             }
             Action::KbShift => {
-                if let Some(kb) = &mut self.keyboard {
+                if let Some(kb) = self.keyboard_mut() {
                     kb.shift = !kb.shift;
                 }
             }
             Action::KbToggleLetters => {
-                if let Some(kb) = &mut self.keyboard {
+                if let Some(kb) = self.keyboard_mut() {
                     kb.letters = !kb.letters;
                 }
             }
             Action::KbOk => {
-                if let Some(kb) = self.keyboard.take() {
+                if let Some(kb) = self.take_keyboard() {
                     let value = kb.buf.trim().to_string();
                     match kb.target {
                         KbTarget::ContThreshold => match value.parse::<f64>() {
@@ -545,7 +531,7 @@ impl App {
                                 self.toast = format!("CONT threshold: {v:.3} Ω");
                             }
                             _ => {
-                                self.keyboard = Some(kb); // out of band keeps the keyboard open
+                                self.push_overlay(Overlay::Keyboard(kb)); // out of band keeps the keyboard open
                                 self.toast = "0.000 – 1000.000 Ω".into();
                             }
                         },
@@ -556,7 +542,7 @@ impl App {
                                 self.toast = format!("Limit low: {v}");
                             }
                             _ => {
-                                self.keyboard = Some(kb);
+                                self.push_overlay(Overlay::Keyboard(kb));
                                 self.toast = "enter a number".into();
                             }
                         },
@@ -567,7 +553,7 @@ impl App {
                                 self.toast = format!("Limit high: {v}");
                             }
                             _ => {
-                                self.keyboard = Some(kb);
+                                self.push_overlay(Overlay::Keyboard(kb));
                                 self.toast = "enter a number".into();
                             }
                         },
@@ -581,7 +567,7 @@ impl App {
                                 self.refresh_net_status();
                                 self.toast = format!("{name}: {}", self.net_field_mut(t).map(|f| f.as_str()).unwrap_or(""));
                             } else {
-                                self.keyboard = Some(kb); // an invalid address keeps the keyboard open
+                                self.push_overlay(Overlay::Keyboard(kb)); // an invalid address keeps the keyboard open
                                 self.toast = "Not an IPv4 address".into();
                             }
                         }
@@ -589,75 +575,38 @@ impl App {
                 }
             }
             Action::KbCancel => {
-                self.keyboard = None;
+                self.take_keyboard();
             }
             Action::RangeDropdown => {
-                self.range_dropdown = !self.range_dropdown;
-                if self.range_dropdown {
-                    self.rate_dropdown = false;
-                    self.sensor_dropdown = false;
-                }
-                self.menu_page = None;
-                self.menu_stack.clear();
+                self.toggle_list(ListKind::Range);
                 self.screen = Screen::Main;
             }
             Action::MenuToggle => {
-                if self.menu_page.is_some() {
-                    self.menu_page = None;
-                    self.menu_stack.clear();
+                if self.menu_page().is_some() {
+                    self.close_menu();
                 } else {
-                    self.menu_page = Some(MenuPage::Root);
-                    self.menu_stack.clear();
+                    self.close_overlays();
+                    self.open_menu_page(MenuPage::Root);
                 }
-                self.range_dropdown = false;
-                self.rate_dropdown = false;
-                self.sensor_dropdown = false;
-                self.value_face_dropdown = false;
-                self.theme_dropdown = false;
                 self.screen = Screen::Main;
             }
             Action::MenuOpen(p) => {
-                if let Some(cur) = self.menu_page {
-                    self.menu_stack.push(cur);
-                }
-                self.menu_page = Some(p);
-                self.range_dropdown = false;
+                self.open_menu_page(p);
                 self.screen = Screen::Main;
             }
-            Action::MenuBack => {
-                if let Some(prev) = self.menu_stack.pop() {
-                    self.menu_page = Some(prev);
-                } else {
-                    self.menu_page = None;
-                }
-                self.range_dropdown = false;
-            }
+            Action::MenuBack => self.menu_back(),
             Action::Screen(s) => {
-                self.range_dropdown = false;
-                self.menu_page = None;
-                self.menu_stack.clear();
+                self.close_overlays();
                 self.screen = s;
                 if s == Screen::Network {
                     self.refresh_net_status();
                 }
             }
             Action::Back => {
-                if self.range_dropdown {
-                    self.range_dropdown = false;
-                } else if self.value_face_dropdown {
-                    self.value_face_dropdown = false;
-                } else if self.theme_dropdown {
-                    self.theme_dropdown = false;
-                } else if self.menu_page.is_some() {
-                    if let Some(prev) = self.menu_stack.pop() {
-                        self.menu_page = Some(prev);
-                    } else {
-                        self.menu_page = None;
-                    }
-                } else {
+                if !self.pop_overlay() {
                     self.screen = Screen::Main;
                 }
-            },
+            }
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
         }
         Ok(())

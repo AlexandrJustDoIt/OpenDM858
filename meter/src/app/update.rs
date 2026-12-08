@@ -3,7 +3,7 @@
 
 //! Installing an update from the USB stick, the file browser, and the default-boot flag.
 
-use super::App;
+use super::{App, Overlay};
 
 /// Installs the OpenDM858 update found on the UDISK volume into the recovery slot (p10). The
 /// running system lives in RAM (FEL boot or the recovery slot loaded by the stock loader), so
@@ -140,7 +140,7 @@ impl App {
     /// Bring up the USB stick if the system has not mounted it, and open the first root
     /// that has something in it.
     pub(super) fn browse_open(&mut self) {
-        self.browse_confirm = None;
+        self.close_install_confirm();
         let _ = std::process::Command::new("mkdir").args(["-p", "/mnt/usb"]).status();
         for dev in ["/dev/sda1", "/dev/sda", "/dev/sdb1", "/dev/sdc1"] {
             let _ = std::process::Command::new("mount").args(["-t", "vfat", dev, "/mnt/usb"]).status();
@@ -212,7 +212,7 @@ impl App {
         if is_backup {
             self.toast = format!("{name}: this is a backup, not an update");
         } else if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
-            self.browse_confirm = Some(name);
+            self.push_overlay(Overlay::InstallConfirm(name));
         } else {
             self.toast = format!("{name}: not an update file");
         }
