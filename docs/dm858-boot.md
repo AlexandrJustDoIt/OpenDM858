@@ -349,6 +349,10 @@ bootable meter if it stops half way: to the stock, the loader first, then the fl
 OpenDM858 by the flags until they change); to OpenDM858, the flags first, then our loader. With the stock loader
 still at sector 16 (installed without ours), the flags alone switch, and no backup is needed.
 
-After switching to the stock, **power the meter off and on**: a warm restart out of OpenDM858 can leave the
-stock's screen dark (`[DISP] disp_lcd_pwm_enable: pwm device hdl is NULL` - the stock's display driver does not
-set up the backlight PWM; its loader does at power-on).
+After switching to the stock, restart the meter. OpenDM858 restarts and switches off through the front-panel MCU,
+which owns the meter's power (`kernel/sunxi/meter-power.sh`, run by init's shutdown): `reboot`, *System → Reboot*
+and the restart after an update power-cycle the whole meter, and `poweroff` switches it off as its power key does.
+A reset of the SoC alone leaves the panel powered, still holding the setup our panel driver sent it; Rigol's loader
+sets the panel up as if from power-on, so the stock would come up with the backlight on and no picture (its
+`pwm device hdl is NULL` messages are there on every boot and are not the cause). `reboot efex` still resets the
+SoC alone, as FEL needs.

@@ -16,6 +16,7 @@ kernel from kernel.org instead:
 | `layout.env` | where each part goes in RAM: U-Boot's standard sunxi addresses; `check-layout.sh` holds the DTS, the loaders and the tools to it |
 | `mkbootimg.py` / `build-gel.py` | the boot image (`out/opendm858-boot.img`: the exact initramfs range in the appended DTB) and the update (`out/OpenDM858Update.GEL`: image + loader); `test_mkbootimg.py` |
 | `emmc-install.sh` / `gel/do_extract.sh` | the installs; `test-boot-choice.sh` runs them on files standing in for the eMMC |
+| `meter-power.sh` | `/sbin/meter-power`: init's shutdown restarts or switches off the whole meter through the front-panel MCU, so the panel restarts too; `test-meter-power.sh` checks its frames |
 | `draw-layout.py` | draws the layout picture in `docs/dm858-boot.md` from `layout.env`; `--check` (run by `check-layout.sh`) fails when the committed one is stale |
 | `fuzz-installs.py` | cuts the power, or fails the write, at every write of every install and update path on fake meters, and checks what the meter would boot (CI: `--quick`) |
 | `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC); `IMG=` boots an install image as an installed meter does |

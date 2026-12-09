@@ -480,7 +480,7 @@ cmd_default() {
 		fi
 		flags_set off
 		say "default boot: stock (p6 magic=$(dd if=$P6 bs=1 count=8 2>/dev/null), misc cleared)"
-		say "switch the meter off and on: a restart out of OpenDM858 can leave the stock's screen dark"
+		say "the stock starts at the next restart"
 		;;
 	*)	die "default wants us or stock" ;;
 	esac

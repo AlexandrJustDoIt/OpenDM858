@@ -329,8 +329,8 @@ until a good backup is found: 4 MiB with the stock loader in it, not one taken a
 the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
 stays as it is.
 
-Then **switch the meter off and on** rather than restarting it: a restart out of OpenDM858 can leave the stock's
-screen dark (the stock's display driver does not set up the backlight itself).
+Then restart it (*System → Reboot*): OpenDM858 restarts through the front-panel microcontroller, which
+power-cycles the whole meter, so the stock comes up as from power-on.
 
 ## Updating
 

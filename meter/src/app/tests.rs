@@ -359,3 +359,11 @@ fn the_boot_choice_is_not_switched_from_a_pc() {
     assert_eq!(app.boot_default, before);
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
 }
+
+#[test]
+fn reboot_restarts_only_a_meter() {
+    // the simulated front end runs on a PC: Reboot says so and restarts nothing
+    let mut app = App::new();
+    press(&mut app, Action::Reboot);
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+}
