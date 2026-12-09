@@ -30,6 +30,7 @@ real and verified against a calibrated Fluke.
 - [Status](#status)
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
+- [The meter on the network](#the-meter-on-the-network)
 - [Choosing what boots](#choosing-what-boots)
 - [Back to the stock](#back-to-the-stock)
 - [Updating](#updating)
@@ -229,6 +230,27 @@ adb reboot recovery
 To make OpenDM858 the boot of every power-on: *System → Boot Default* on. That switch is complete - it also
 puts the OpenDM858 loader back into the boot area of the eMMC (the fast ~6 s boot), and switching it off hands
 that area back to the stock loader.
+
+## The meter on the network
+
+The meter is a little Linux box on the LAN - the *LAN* chip in the top bar shows its address (DHCP by default; a
+fixed address under *System → Network*, e.g. `192.168.50.147`).
+
+- **A shell** - logs, scripts, the restore kit ([Restoring the stock firmware](#restoring-the-stock-firmware)):
+
+  ```sh
+  ssh root@192.168.50.147        # no password - a trusted network is assumed
+  ```
+
+- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/`.
+  The meter's screen at about 30 frames a second, the mouse as the touch screen - panel and browser work side by
+  side - and a command box that runs script lines (`input 1.2`, `press FREQ`, `theme candy`, ...). It is off by
+  default and has no password, like the SSH above; `OPEN_DM_REMOTE_ADDR` changes the address when 8080 is taken.
+  Use the release build - the debug one draws the browser's frames three times slower.
+
+- **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
+  internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
+  `--device /dev/spidev0.0` while the meter app is not running.
 
 ## Choosing what boots
 
