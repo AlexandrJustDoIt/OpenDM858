@@ -55,6 +55,22 @@ coordinates (a tap goes the same `SlintView::touch` path as a finger on the pane
 lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). Nothing is persisted - the app runs without a
 settings file. A developer tool for looking at and driving the UI without a meter.
 
+On the meter the same server is a menu switch: *System → Remote UI* starts it on `0.0.0.0:8080`
+(`OPEN_DM_REMOTE_ADDR` changes the address) and the running meter serves its own screen - panel and browser work
+side by side, and a browser's tap takes the same path as a finger. It is off by default and has no password, like
+the meter's SSH; the screen is only encoded when a browser polls for one, so a meter nobody watches pays nothing
+for it.
+
+The page polls as fast as the screen changes: a poll that finds the screen unchanged answers `304` with no body
+(only the frame's ETag travels), and frames are encoded at most 30 a second - a reading appears in the browser
+well under a tenth of a second after the meter shows it. Run the release build: the debug one encodes three times
+slower.
+
+The page also installs updates over the network: its *Upload & install* row sends the GEL (or image) to
+`POST /update`, and the meter asks "Install this update?" on its screen - the same question and the same refusals
+(backups, unknown names) as the file browser. The same goes through the command FIFO: `install PATH` is a script
+line like any other.
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in

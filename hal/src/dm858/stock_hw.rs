@@ -881,6 +881,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             overload: false,
             timestamp_ns: 0,
             duty_pct: if self.freq_hz > 0.0 { Some(self.freq_duty) } else { None },
+            internal_temp_c: None,
         })
     }
 
@@ -1035,6 +1036,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 overload: true,
                 timestamp_ns: 0,
             duty_pct: None,
+            internal_temp_c: None,
             });
         }
         // DM40 rhythm: the reading is the whole periods of the window, published a few times a
@@ -1142,6 +1144,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     overload,
                     timestamp_ns: 0,
             duty_pct: None,
+            internal_temp_c: None,
                 })
             }
             None => {
@@ -1237,6 +1240,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             overload: ol,
             timestamp_ns: 0,
             duty_pct: None,
+            // the cold junction is this reading's own internal temperature - what the two CJ codes above measured
+            internal_temp_c: Some(seq.cj as f64),
         }))
     }
 
@@ -1300,6 +1305,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             overload,
             timestamp_ns: 0,
             duty_pct: None,
+            internal_temp_c: None,
         })
     }
 }
@@ -1403,6 +1409,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     overload,
                     timestamp_ns: 0,
             duty_pct: None,
+            internal_temp_c: None,
                 }))
             }
             None => {

@@ -65,7 +65,7 @@ export component MainWindow inherits Window {
         width: parent.width - 24px;
         height: 470px;
     }
-    if Meter.browse-shown: BrowseDialog {}
+    if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
 
     if Meter.menu-shown: MenuDialog {}
     // a list opened from the menu sits over it

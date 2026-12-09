@@ -65,6 +65,9 @@ pub enum Action {
     /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
     /// off restores "ANDROID!" and clears misc, so a normal boot gives the stock system.
     BootDefaultToggle,
+    /// Serve this meter's screen to a browser on the network (System > Remote UI). The server runs in `live`;
+    /// on the PC and in scripts this only keeps the setting.
+    RemoteToggle,
     /// Open the file browser (the USB stick) and pick an update package by hand.
     UpdateBrowse,
     /// Enter/choose a browser entry (index into the listing).
@@ -321,6 +324,20 @@ impl App {
                     Err(e) => self.toast = format!("Boot default: {e}"),
                 }
             }
+            Action::RemoteToggle => {
+                self.remote_on = !self.remote_on;
+                self.save_state();
+                self.toast = if self.remote_on {
+                    match self.net.ip.as_str() {
+                        ip if !ip.is_empty() && ip != "0.0.0.0" => {
+                            format!("Remote UI: on - http://{ip}:8080/ (no password)")
+                        }
+                        _ => "Remote UI: on - no network".to_string(),
+                    }
+                } else {
+                    "Remote UI: off".to_string()
+                };
+            }
             Action::UpdateBrowse => {
                 // the settings dialog would sit on top of the browser and eat every tap
                 self.close_overlays();
@@ -332,7 +349,11 @@ impl App {
             Action::BrowseConfirm => {
                 if let Some(name) = self.install_confirm().map(str::to_string) {
                     self.close_install_confirm();
-                    let path = std::path::Path::new(&self.browse_dir).join(&name);
+                    // a network (or script) install brings its own path; the browser's file is under its directory
+                    let path = match self.pending_install.take() {
+                        Some(p) => p,
+                        None => std::path::Path::new(&self.browse_dir).join(&name),
+                    };
                     match install_package(&path) {
                         Ok(msg) => {
                             // like the stock updater: install done -> the meter restarts itself
@@ -351,6 +372,7 @@ impl App {
                 }
             }
             Action::BrowseCancel => {
+                self.pending_install = None;
                 if !self.close_install_confirm() {
                     self.screen = Screen::Main;
                 }

@@ -401,6 +401,7 @@ impl Meter {
             calculation,
             timestamp_ns: raw.timestamp_ns,
             duty_pct: raw.duty_pct,
+            internal_temp_c: raw.internal_temp_c,
         }))
     }
 
@@ -504,6 +505,40 @@ mod tests {
         assert_eq!(r.range, Range::Index(2)); // 10 V range for 1.5 V
         assert!((r.value - 1.5).abs() < 1e-9);
         assert_eq!(r.unit, Unit::Volt);
+    }
+
+    /// A front end that tags every reading with the chip's cold-junction temperature.
+    struct CjFront {
+        sim: Sim,
+    }
+
+    impl FrontEnd for CjFront {
+        fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+            self.sim.configure(config)
+        }
+
+        fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+            Ok(self.sim.read()?.map(|mut r| {
+                r.internal_temp_c = Some(31.5);
+                r
+            }))
+        }
+
+        fn config(&self) -> Config {
+            self.sim.config()
+        }
+
+        fn read_ad_raw(&mut self) -> Result<opendm858_hal::dm858::frontend::AdRaw, FrontEndError> {
+            self.sim.read_ad_raw()
+        }
+    }
+
+    #[test]
+    fn the_cold_junction_temperature_reaches_the_reading() {
+        let mut m = Meter::new();
+        let mut fe = CjFront { sim: sim_dcv(1.5) };
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert_eq!(r.internal_temp_c, Some(31.5));
     }
 
     #[test]

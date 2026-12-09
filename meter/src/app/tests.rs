@@ -207,6 +207,44 @@ fn beeper_toggles_its_state() {
 }
 
 #[test]
+fn a_network_install_asks_the_same_question_and_cancels_cleanly() {
+    let dir = std::env::temp_dir().join(format!("opendm858-install-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let gel = dir.join("OpenDM858Update.GEL");
+    std::fs::write(&gel, b"not really a gel").unwrap();
+    let mut app = App::new();
+    assert!(app.install_from(gel.to_str().unwrap()).is_ok());
+    assert_eq!(app.install_confirm(), Some("OpenDM858Update.GEL"));
+    press(&mut app, Action::BrowseCancel);
+    assert_eq!(app.install_confirm(), None);
+    assert!(app.pending_install.is_none());
+    // backups are refused, exactly like in the file browser
+    let backup = dir.join("dm858-p10-stock-recovery.img");
+    std::fs::write(&backup, b"x").unwrap();
+    assert!(app.install_from(backup.to_str().unwrap()).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_ui_toggles_and_survives_a_restart() {
+    let mut app = App::new();
+    press(&mut app, Action::RemoteToggle);
+    assert!(app.remote_on);
+    assert!(app.toast.contains("Remote UI: on"));
+    press(&mut app, Action::RemoteToggle);
+    assert!(!app.remote_on);
+    // the setting is kept through the state file
+    let path = std::env::temp_dir().join(format!("opendm858-remote-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::RemoteToggle);
+    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let _ = std::fs::remove_file(&path);
+    assert!(again.remote_on);
+}
+
+#[test]
 fn the_settings_survive_a_restart_only_through_a_state_file() {
     let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);

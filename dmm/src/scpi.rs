@@ -11,8 +11,9 @@
 //!
 //! The implemented subset is what a meter needs to be useful over the wire: identification, reset, error queue,
 //! function/range/rate selection, autorange, digits, trigger source and count, sample count, `READ?`/`FETCh?`, the
-//! calculation selection, the relative reference, display and beeper. Commands that are not in the subset are rejected
-//! with an error instead of being ignored, so a client notices.
+//! calculation selection, the relative reference, display and beeper, and the internal and cold-junction
+//! temperatures (`SYST:TEMP?`, `SYST:TEMP:CJ?`) so a logger can record a reading together with the temperature.
+//! Commands that are not in the subset are rejected with an error instead of being ignored, so a client notices.
 
 use crate::engine::{Calculation, TriggerSource};
 use crate::settings::{Function, Range, Rate};
@@ -109,6 +110,11 @@ pub enum Request {
     GetDisplay,
     SetBeep(bool),
     GetBeep,
+
+    /// `SYST:TEMP?`: the internal (SoC) temperature in degrees C - logged with the readings for tempco work.
+    GetInternalTemp,
+    /// `SYST:TEMP:CJ?`: the chip's cold-junction temperature, from the Sensor function's sequence.
+    GetColdJunctionTemp,
 }
 
 impl Request {
@@ -133,6 +139,8 @@ impl Request {
                 | Self::GetReference
                 | Self::GetDisplay
                 | Self::GetBeep
+                | Self::GetInternalTemp
+                | Self::GetColdJunctionTemp
         )
     }
 }
@@ -412,6 +420,11 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
             }
         }
         "SYST:BEEP?" | "SYST:BEEP:STAT?" | "SYSTEM:BEEP?" => return Ok(Some(Request::GetBeep)),
+        "SYST:TEMP?" | "SYST:TEMPERATURE?" | "SYSTEM:TEMP?" | "SYSTEM:TEMPERATURE?" => {
+            return Ok(Some(Request::GetInternalTemp))
+        }
+        "SYST:TEMP:CJ?" | "SYST:TEMP:COLDJUNCTION?" | "SYST:TEMPERATURE:COLDJUNCTION?"
+        | "SYSTEM:TEMP:CJ?" | "SYSTEM:TEMPERATURE:COLDJUNCTION?" => return Ok(Some(Request::GetColdJunctionTemp)),
         "SYST:ERR?" | "SYST:ERROR?" | "SYSTEM:ERR?" | "SYSTEM:ERROR?" => return Ok(Some(Request::Error)),
         _ => {}
     }
@@ -679,6 +692,16 @@ mod tests {
         assert_eq!(CommandSet::Fluke.app_value(), 2);
         for set in [CommandSet::Rigol, CommandSet::Agilent, CommandSet::Fluke] {
             assert_eq!(CommandSet::from_app_value(set.app_value()), Some(set));
+        }
+    }
+
+    #[test]
+    fn temperature_queries_work_in_every_set() {
+        for set in [CommandSet::Rigol, CommandSet::Agilent, CommandSet::Fluke] {
+            assert_eq!(one(set, "SYST:TEMP?"), Request::GetInternalTemp);
+            assert_eq!(one(set, ":SYSTEM:TEMPERATURE?"), Request::GetInternalTemp);
+            assert_eq!(one(set, "SYST:TEMP:CJ?"), Request::GetColdJunctionTemp);
+            assert_eq!(one(set, "SYSTEM:TEMPERATURE:COLDJUNCTION?"), Request::GetColdJunctionTemp);
         }
     }
 

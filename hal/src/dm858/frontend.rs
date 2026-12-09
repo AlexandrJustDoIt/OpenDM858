@@ -110,11 +110,14 @@ pub struct RawReading {
     pub timestamp_ns: u64,
     /// Duty cycle in percent (0..100) when the counter measures frequency/period; None otherwise.
     pub duty_pct: Option<f64>,
+    /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
+    /// function's cold-junction sequence, the only time AD1 is switched over to the chip's own sensor; None otherwise.
+    pub internal_temp_c: Option<f64>,
 }
 
 impl RawReading {
     pub const fn from_value(function: WireFunction, range: i8, value: f64, timestamp_ns: u64) -> Self {
-        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None }
+        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None, internal_temp_c: None }
     }
 }
 
@@ -459,6 +462,7 @@ impl FrontEnd for Sim {
             overload,
             timestamp_ns: self.n * 1_000_000,
             duty_pct: None,
+            internal_temp_c: None,
         }))
     }
 

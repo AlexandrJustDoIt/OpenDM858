@@ -30,6 +30,7 @@ real and verified against a calibrated Fluke.
 - [Status](#status)
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
+- [The meter on the network](#the-meter-on-the-network)
 - [Choosing what boots](#choosing-what-boots)
 - [Back to the stock](#back-to-the-stock)
 - [Updating](#updating)
@@ -56,6 +57,9 @@ real and verified against a calibrated Fluke.
 - **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
+- **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
+  for tempco work), and *System → Remote UI*: the meter's screen in a web browser on the network, where the
+  mouse is the touch screen.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
 
@@ -227,6 +231,27 @@ To make OpenDM858 the boot of every power-on: *System → Boot Default* on. That
 puts the OpenDM858 loader back into the boot area of the eMMC (the fast ~6 s boot), and switching it off hands
 that area back to the stock loader.
 
+## The meter on the network
+
+The meter is a little Linux box on the LAN - the *LAN* chip in the top bar shows its address (DHCP by default; a
+fixed address under *System → Network*, e.g. `192.168.50.147`).
+
+- **A shell** - logs, scripts, the restore kit ([Restoring the stock firmware](#restoring-the-stock-firmware)):
+
+  ```sh
+  ssh root@192.168.50.147        # no password - a trusted network is assumed
+  ```
+
+- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/`.
+  The meter's screen at about 30 frames a second, the mouse as the touch screen - panel and browser work side by
+  side - and a command box that runs script lines (`input 1.2`, `press FREQ`, `theme candy`, ...). It is off by
+  default and has no password, like the SSH above; `OPEN_DM_REMOTE_ADDR` changes the address when 8080 is taken.
+  Use the release build - the debug one draws the browser's frames three times slower.
+
+- **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
+  internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
+  `--device /dev/spidev0.0` while the meter app is not running.
+
 ## Choosing what boots
 
 Two things decide it. The **loader** at sector 16 of the eMMC, which the boot ROM starts: the stock loader, or
@@ -302,6 +327,19 @@ The app updates itself: put `OpenDM858Update.GEL` (or `opendm858-update.img`) on
 *System → Install Update*, pick the file in the browser and confirm. The recovery slot is rewritten - the system
 runs from RAM, so this is safe - and the meter restarts into the new version. The stock-side GEL installer
 updates the same way. See [docs/dm858-boot.md](docs/dm858-boot.md).
+
+Over the network, no stick needed: with [Remote UI](#the-meter-on-the-network) on, pick the file in the page's
+*Upload & install* row - the meter asks "Install this update?" on its screen (panel and browser) and installs it
+on confirm. Or push a file over SSH and let the meter ask:
+
+```sh
+scp OpenDM858Update.GEL root@192.168.50.147:/tmp/
+ssh root@192.168.50.147 'echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd'
+```
+
+<p align="center">
+  <img src="docs/images/update-web.png" alt="Installing an update over the network: the Remote UI page's Upload & install row sends the file to the meter, and the meter asks Install this update? on its screen">
+</p>
 
 ## How OpenDM858 is made
 

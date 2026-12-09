@@ -12,6 +12,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,80 +23,137 @@ use crate::input::touch::Touch;
 use crate::view::View;
 use crate::{make_app, make_view, script, HwOpts};
 
-/// What the HTTP threads share with the meter loop.
-struct Shared {
+/// What the HTTP threads share with the meter loop: the screen out, the touches and commands in. Lives with the
+/// loop - `--serve` runs its own, and `--live` has one behind System > Remote UI.
+pub(super) struct Shared {
     /// The screen as it was last drawn, as PNG.
     png: Mutex<Vec<u8>>,
     /// Touches from the browser, applied in order on the next turn.
     touches: Mutex<Vec<Touch>>,
     /// Script lines from the page's command box, with where each answer goes.
     cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
+    /// Serving at all: System > Remote UI switches it off and on (`--serve` keeps it on).
+    on: AtomicBool,
+    /// A browser asked for a frame since the last one was drawn - the loop only encodes PNGs then, so a meter
+    /// nobody watches over the network pays nothing.
+    wanted: AtomicBool,
+    /// The frame counter: the ETag the browser's polls carry, so an unchanged screen answers 304 with no body.
+    seq: AtomicU64,
+    /// The last encoded frame: the loop encodes at most 30 a second, whatever the poll rate.
+    last_encode: Mutex<Instant>,
+}
+
+impl Shared {
+    pub(super) fn new() -> Self {
+        Self {
+            png: Mutex::new(Vec::new()),
+            touches: Mutex::new(Vec::new()),
+            cmds: Mutex::new(Vec::new()),
+            on: AtomicBool::new(false),
+            wanted: AtomicBool::new(true),
+            seq: AtomicU64::new(0),
+            last_encode: Mutex::new(Instant::now() - Duration::from_secs(1)),
+        }
+    }
+
+    pub(super) fn set_on(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
+    /// The loop draws a frame when this is true: none was drawn yet, or a browser asked and one was not drawn in
+    /// the last 33 ms (the encoding rate cap, whatever the poll rate).
+    pub(super) fn needs_frame(&self) -> bool {
+        if self.png.lock().unwrap().is_empty() {
+            return true;
+        }
+        if !self.wanted.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+        let mut last = self.last_encode.lock().unwrap();
+        if last.elapsed() < Duration::from_millis(33) {
+            return false;
+        }
+        *last = Instant::now();
+        true
+    }
+
+    /// The screen the next polls answer with.
+    pub(super) fn push_frame(&self, png: Vec<u8>) {
+        *self.png.lock().unwrap() = png;
+        self.seq.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The frame counter: changes with every pushed frame, so a browser can ask for "the frame I already have".
+    pub(super) fn frame_seq(&self) -> u64 {
+        self.seq.load(Ordering::Relaxed)
+    }
+
+    /// Every touch since the last call, in order.
+    pub(super) fn drain_touches(&self) -> Vec<Touch> {
+        self.touches.lock().unwrap().drain(..).collect()
+    }
+
+    /// Every command from the command box since the last call, with where its answer goes.
+    pub(super) fn drain_cmds(&self) -> Vec<(String, mpsc::Sender<String>)> {
+        self.cmds.lock().unwrap().drain(..).collect()
+    }
+}
+
+/// Binds `addr` and serves in background threads; `shared` connects them to the meter loop.
+pub(super) fn start_server(addr: &str, shared: Arc<Shared>) -> Result<(), String> {
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(s) => {
+                    let shared = Arc::clone(&shared);
+                    thread::spawn(move || {
+                        let _ = handle(shared, s);
+                    });
+                }
+                Err(e) => eprintln!("opendm858: serve: accept failed: {e}"),
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Serves the meter on `addr` (default 127.0.0.1:8080) until killed. Like `--live`: the simulated front end (or the
 /// hardware one with `--device`) measures for real, the clock runs, the trend fills; only the glass is the browser.
 pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     let addr = addr.unwrap_or("127.0.0.1:8080");
-    let listener = match TcpListener::bind(addr) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("opendm858: --serve {addr}: {e}");
-            std::process::exit(2);
-        }
-    };
-    eprintln!("opendm858: the meter in the browser at http://{addr}/");
-    let shared = Arc::new(Shared {
-        png: Mutex::new(Vec::new()),
-        touches: Mutex::new(Vec::new()),
-        cmds: Mutex::new(Vec::new()),
-    });
-    {
-        let shared = Arc::clone(&shared);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                match stream {
-                    Ok(s) => {
-                        let shared = Arc::clone(&shared);
-                        thread::spawn(move || {
-                            let _ = handle(shared, s);
-                        });
-                    }
-                    Err(e) => eprintln!("opendm858: serve: accept failed: {e}"),
-                }
-            }
-        });
+    let shared = Arc::new(Shared::new());
+    shared.set_on(true);
+    if let Err(e) = start_server(addr, Arc::clone(&shared)) {
+        eprintln!("opendm858: --serve {e}");
+        std::process::exit(2);
     }
+    eprintln!("opendm858: the meter in the browser at http://{addr}/");
 
     let mut app = make_app(hw, None, crate::app::Clock::System);
     let mut view = make_view(&mut app, false);
-    let mut last_png = Instant::now() - Duration::from_secs(1);
     loop {
         app.measure();
-        for t in shared.touches.lock().unwrap().drain(..) {
+        for t in shared.drain_touches() {
             view.touch(&mut app, t);
         }
-        for (line, reply) in shared.cmds.lock().unwrap().drain(..) {
+        for (line, reply) in shared.drain_cmds() {
             let answer = match script::line(&mut app, &mut view, &line) {
                 Ok(()) => String::new(),
                 Err(e) => e,
             };
             let _ = reply.send(answer);
         }
-        // the screen as PNG: only when it changed, and at most ten times a second (a full frame per PNG anyway)
-        let (drawn, _) = view.frame(&app);
-        let now = Instant::now();
-        if (!drawn.is_empty() && now.duration_since(last_png) >= Duration::from_millis(100))
-            || shared.png.lock().unwrap().is_empty()
-        {
-            *shared.png.lock().unwrap() = png_of(view.canvas(&app));
-            last_png = now;
+        if shared.needs_frame() {
+            shared.push_frame(png_of(view.canvas(&app)));
         }
         thread::sleep(Duration::from_millis(50));
     }
 }
 
 /// One HTTP request. GET / the page, GET /frame.png the screen, GET /touch?e=down|move|up&x=&y= one touch step in
-/// panel coordinates, POST /cmd one script line (the answer is its error, if any).
+/// panel coordinates, POST /cmd one script line (the answer is its error, if any), POST /update?name=FILE an
+/// update file - the meter then asks "Install this update?" on its screen, like for a file picked on a stick.
 fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut buf = Vec::new();
@@ -117,9 +175,32 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     let method = words.next().unwrap_or("").to_string();
     let target = words.next().unwrap_or("/").to_string();
     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    if !shared.on.load(Ordering::Relaxed) {
+        return respond(&mut s, "503 Service Unavailable", "text/plain", b"the remote UI is off");
+    }
     match (method.as_str(), path) {
         ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
-        ("GET", "/frame.png") => respond(&mut s, "200 OK", "image/png", &shared.png.lock().unwrap()),
+        ("GET", "/frame.png") => {
+            // the loop draws a frame for the next poll only when a poll came in
+            shared.wanted.store(true, Ordering::Relaxed);
+            let etag = format!("\"{}\"", shared.frame_seq());
+            let have = head.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().eq_ignore_ascii_case("if-none-match").then(|| v.trim().to_string())
+            });
+            if have.as_deref() == Some(etag.as_str()) {
+                // the browser already has this frame: nothing changed, answer without a body
+                write!(s, "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nConnection: close\r\n\r\n")?;
+                return Ok(());
+            }
+            let png = shared.png.lock().unwrap();
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nETag: {etag}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                png.len()
+            )?;
+            s.write_all(&png)
+        }
         ("GET", "/touch") => {
             let q = query_map(query);
             let at = |k: &str| q.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
@@ -144,6 +225,41 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 .unwrap_or_else(|_| "no answer: the meter loop is busy".to_string());
             respond(&mut s, "200 OK", "text/plain", answer.as_bytes())
         }
+        ("POST", "/update") => {
+            if content_length(&head) > 512 * 1024 * 1024 {
+                return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
+            }
+            let body = read_body(&mut s, &head, &buf[head_end..])?;
+            if body.is_empty() {
+                return respond(&mut s, "400 Bad Request", "text/plain", b"empty upload");
+            }
+            let raw = query_map(query).get("name").cloned().unwrap_or_else(|| "OpenDM858Update.GEL".to_string());
+            let name: String = raw
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(&raw)
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                .collect();
+            let name = if name.is_empty() { "OpenDM858Update.GEL".to_string() } else { name };
+            let dir = std::path::Path::new("/tmp/opendm858-updates");
+            let path = dir.join(&name);
+            if std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, &body)).is_err() {
+                return respond(&mut s, "500 Internal Server Error", "text/plain", b"cannot keep the upload");
+            }
+            // the question is the meter's, on its screen: "Install this update?"
+            let (tx, rx) = mpsc::channel();
+            shared.cmds.lock().unwrap().push((format!("install {}", path.display()), tx));
+            let answer = rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| "no answer: the meter loop is busy".to_string());
+            if answer.is_empty() {
+                let msg = format!("{name} uploaded - answer \"Install this update?\" on the meter's screen");
+                respond(&mut s, "200 OK", "text/plain", msg.as_bytes())
+            } else {
+                respond(&mut s, "400 Bad Request", "text/plain", answer.as_bytes())
+            }
+        }
         _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
     }
 }
@@ -158,15 +274,19 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io
     s.write_all(body)
 }
 
-/// The request body of a POST: `Content-Length` bytes, `already` being what came with the head.
-fn read_body(s: &mut TcpStream, head: &str, already: &[u8]) -> std::io::Result<Vec<u8>> {
-    let len = head
-        .lines()
+/// The request's `Content-Length`, 0 when absent or not a number.
+fn content_length(head: &str) -> usize {
+    head.lines()
         .find_map(|l| {
             let l = l.to_ascii_lowercase();
             l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())
         })
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// The request body of a POST: `Content-Length` bytes, `already` being what came with the head.
+fn read_body(s: &mut TcpStream, head: &str, already: &[u8]) -> std::io::Result<Vec<u8>> {
+    let len = content_length(head);
     let mut body = already.to_vec();
     body.truncate(len.min(body.len()));
     let mut tmp = [0u8; 1024];
@@ -234,13 +354,30 @@ e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, 
   <button id="send">Run</button>
   <span id="resp"></span>
 </div>
+<div class="row">
+  <input id="up" type="file" accept=".gel,.img,.gz,.GEL,.IMG,.GZ">
+  <button id="upgo">Upload &amp; install</button>
+  <span id="upresp"></span>
+</div>
 <script>
 const scr = document.getElementById('scr');
-function tick() {
-  const img = new Image();
-  img.onload = () => { scr.src = img.src; setTimeout(tick, 80); };
-  img.onerror = () => setTimeout(tick, 500);
-  img.src = '/frame.png?t=' + Date.now();
+// Polls as fast as the screen changes: a frame is fetched again only when the ETag says it is new,
+// so an unchanged screen answers 304 with no body and the polls are nearly free.
+let etag = null;
+let objUrl = null;
+async function tick() {
+  try {
+    const r = await fetch('/frame.png', etag ? { headers: { 'If-None-Match': etag } } : undefined);
+    if (r.status === 200) {
+      etag = r.headers.get('ETag');
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      objUrl = URL.createObjectURL(await r.blob());
+      scr.src = objUrl;
+    }
+    setTimeout(tick, 20);
+  } catch (e) {
+    setTimeout(tick, 500);
+  }
 }
 tick();
 function at(e) {
@@ -264,6 +401,23 @@ function run(cmd) {
 document.getElementById('send').addEventListener('click', () => run(document.getElementById('cmd').value));
 document.getElementById('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') run(e.target.value); });
 for (const b of document.querySelectorAll('button[data-cmd]')) b.addEventListener('click', () => run(b.dataset.cmd));
+// An update over the network: the file lands on the meter and the meter asks "Install this update?" on its
+// screen - the same question as for a file picked on a USB stick.
+document.getElementById('upgo').addEventListener('click', async () => {
+  const f = document.getElementById('up').files[0];
+  const out = document.getElementById('upresp');
+  if (!f) { out.textContent = 'choose a file first'; out.className = 'err'; return; }
+  out.className = '';
+  out.textContent = 'uploading ' + f.name + '...';
+  try {
+    const r = await fetch('/update?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    out.textContent = await r.text();
+    out.className = r.ok ? '' : 'err';
+  } catch (e) {
+    out.textContent = 'upload failed';
+    out.className = 'err';
+  }
+});
 </script>
 </body>
 </html>

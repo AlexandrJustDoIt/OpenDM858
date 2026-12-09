@@ -8,7 +8,9 @@ use crate::fb::Framebuffer;
 use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelInput};
 use crate::input::touch::TouchInput;
 use crate::view::View;
-use crate::{make_app, script, HwOpts};
+use crate::{make_app, script, serve, HwOpts};
+use opendm858_render::png::png_of;
+use std::sync::Arc;
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
 /// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end. With
@@ -26,6 +28,10 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     let mut view = crate::make_view(&mut app, false);
+    // the remote UI (System > Remote UI): a browser gets this meter's screen and a finger on it
+    let remote = Arc::new(serve::Shared::new());
+    let mut remote_tried = false;
+    let mut remote_running = false;
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
             app.set_input(v);
@@ -105,6 +111,34 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
             }
         }
 
+        // the remote UI: the server starts on the first tick Remote UI is on; the browser's touches and
+        // commands go the same way as the panel's and the FIFO's
+        if app.remote_on && !remote_tried {
+            remote_tried = true;
+            let addr = std::env::var("OPEN_DM_REMOTE_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+            match serve::start_server(&addr, Arc::clone(&remote)) {
+                Ok(()) => {
+                    remote_running = true;
+                    eprintln!("opendm858: remote UI at http://{addr}/");
+                }
+                Err(e) => {
+                    eprintln!("opendm858: remote UI: {e}");
+                    app.toast = format!("Remote UI: {e}");
+                }
+            }
+        }
+        remote.set_on(app.remote_on && remote_running);
+        for t in remote.drain_touches() {
+            view.touch(&mut app, t);
+        }
+        for (line, reply) in remote.drain_cmds() {
+            let answer = match script::line(&mut app, &mut view, &line) {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            };
+            let _ = reply.send(answer);
+        }
+
         let cur_fn = app.meter.settings().function;
         if cur_fn != panel_last_fn {
             panel_shift = false;
@@ -128,6 +162,11 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
                 s.add(drawn, now.elapsed(), rects.iter().map(|r| (r.w * r.h) as u64).sum());
             }
             last_draw = now;
+        }
+
+        // the browser's frame (System > Remote UI): only encoded when a poll is waiting for one
+        if remote_running && remote.needs_frame() {
+            remote.push_frame(png_of(view.canvas(&app)));
         }
 
         // Yield briefly to avoid pegging CPU; keep acquisition latency low (stock-like ~ms cadence).

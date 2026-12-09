@@ -13,6 +13,7 @@ use opendm858_dmm::scpi::{self, CommandSet, Extreme, Request};
 use opendm858_dmm::{scpi_number, Function, Meter, Range, Rate, Reading};
 use opendm858_hal::dm858::frontend::{AdRaw, Config, FrontEnd, FrontEndError, RawReading, Sim};
 use opendm858_hal::dm858::range as hal_range;
+use opendm858_hal::dm858::thermal::SocThermal;
 
 #[cfg(target_os = "linux")]
 use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
@@ -158,6 +159,8 @@ pub struct Session {
     /// The display is on by default; `DISP OFF` stops the measurement-loop printout.
     pub display: bool,
     pub beep: bool,
+    /// The SoC temperature sensor for `SYST:TEMP?` (`None` where the kernel exposes no zone); replaceable in tests.
+    pub thermal: Option<SocThermal>,
     errors: VecDeque<(i32, String)>,
 }
 
@@ -173,6 +176,7 @@ impl Session {
             command_set,
             display: true,
             beep: true,
+            thermal: SocThermal::discover(),
             errors: VecDeque::new(),
         }
     }
@@ -359,6 +363,15 @@ impl Session {
                 Ok(None)
             }
             Request::GetBeep => Ok(Some(bool_num(self.beep))),
+
+            Request::GetInternalTemp => match self.thermal.as_ref().and_then(|t| t.read_celsius()) {
+                Some(c) => Ok(Some(scpi_number(c, 2))),
+                None => Err("no internal temperature sensor".into()),
+            },
+            Request::GetColdJunctionTemp => match self.meter.last().and_then(|r| r.internal_temp_c) {
+                Some(c) => Ok(Some(scpi_number(c, 2))),
+                None => Err("no cold-junction data (Sensor function only)".into()),
+            },
         }
     }
 
@@ -612,6 +625,33 @@ mod tests {
         assert_eq!(s.execute_line("*IDN?"), vec![IDN.to_string()]);
         assert_eq!(s.execute_line("*OPC?"), vec!["1".to_string()]);
         assert_eq!(s.execute_line("*CLS"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn internal_temperature_comes_from_the_soc_zone() {
+        let root = std::env::temp_dir().join(format!("opendm858-session-temp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let zone = root.join("thermal_zone0");
+        std::fs::create_dir_all(&zone).unwrap();
+        std::fs::write(zone.join("type"), "cpu-thermal").unwrap();
+        std::fs::write(zone.join("temp"), "42375").unwrap();
+        let mut s = Session { thermal: SocThermal::discover_in(&root), ..Default::default() };
+        assert_eq!(s.execute_line("SYST:TEMP?"), vec![scpi_number(42.375, 2)]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn temperatures_without_a_sensor_are_reported_as_errors() {
+        let mut s = Session { thermal: None, ..Default::default() };
+        assert_eq!(
+            s.execute_line("SYST:TEMP?"),
+            vec!["-222,\"no internal temperature sensor\"".to_string()]
+        );
+        // the cold junction only exists in the Sensor function's sequence
+        assert_eq!(
+            s.execute_line("SYST:TEMP:CJ?"),
+            vec!["-222,\"no cold-junction data (Sensor function only)\"".to_string()]
+        );
     }
 
     #[test]
