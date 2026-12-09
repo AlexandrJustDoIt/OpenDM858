@@ -31,6 +31,7 @@ real and verified against a calibrated Fluke.
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
 - [The meter on the network](#the-meter-on-the-network)
+- [Remote UI](#remote-ui)
 - [Choosing what boots](#choosing-what-boots)
 - [Back to the stock](#back-to-the-stock)
 - [Updating](#updating)
@@ -250,15 +251,46 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   WiFi Config* sets the network and password; *Apply* joins it. The top bar shows the WLAN address as a
   second line under LAN while the dongle is in.
 
-- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/`.
-  The meter's screen at about 30 frames a second, the mouse as the touch screen - panel and browser work side by
-  side - and a command box that runs script lines (`input 1.2`, `press FREQ`, `theme candy`, ...). It is off by
-  default and has no password, like the SSH above; `OPEN_DM_REMOTE_ADDR` changes the address when 8080 is taken.
-  Use the release build - the debug one draws the browser's frames three times slower.
+- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/` -
+  see [Remote UI](#remote-ui).
 
 - **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
   internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
   `--device /dev/spidev0.0` while the meter app is not running.
+
+## Remote UI
+
+The meter's screen in a browser on your PC or phone - the same picture as the panel, and the mouse (or the
+touch screen) is the meter's touch screen. Panel and browser work side by side; what one does, the other shows.
+
+**How to connect:**
+
+1. On the meter: *System → Remote UI* → **On** (it is off by default; the setting is remembered).
+2. On your PC or phone, open the meter's page in any browser:
+
+   ```
+   http://192.168.50.147:8080/
+   ```
+
+   Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen
+   (or *System → Network*). The port is `8080`; `OPEN_DM_REMOTE_ADDR` on the meter's command line moves it
+   when 8080 is taken.
+
+**What the page gives:**
+
+- the screen live at about 30 frames a second (use the release build - the debug one draws browser frames
+  three times slower);
+- the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
+- a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
+  `expect function DCV`, ...) - handy for testing and automation;
+- *Upload & install* for updates without a USB stick - see [Updating](#updating).
+
+There is no password, like the SSH above - a trusted network is assumed. Turn *System → Remote UI* off to
+stop the page.
+
+<p align="center">
+  <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
+</p>
 
 ## Choosing what boots
 
@@ -311,12 +343,20 @@ while an update writes leaves the previous system, the new one or the stock; onl
 the loader's first sectors take leaves the meter waiting on USB for a PC (FEL). See
 [docs/dm858-boot.md](docs/dm858-boot.md#updating-opendm858).
 
-Over the network, no stick needed: with [Remote UI](#the-meter-on-the-network) on, pick the file in the page's
-*Upload & install* row - the meter asks "Install this update?" on its screen (panel and browser) and installs it
-on confirm. Or push a file over SSH and let the meter ask:
+Over the network, no stick needed - **update through Remote UI** ([what it is](#remote-ui)):
+
+1. On the meter: *System → Remote UI* → **On** (it is off by default).
+2. On your PC, open the meter's page in a browser: **`http://192.168.50.147:8080/`**
+   (your meter's IP is the *LAN* chip in the top bar; the port is `8080`).
+3. In the *Upload & install* row at the bottom of the page press *Choose file*, pick `OpenDM858Update.GEL`,
+   then *Upload & install*.
+4. The meter asks "Install this update?" on its screen (panel and browser) - confirm with *Install*. The meter
+   installs it and restarts into the new version.
+
+Or push a file over SSH and let the meter ask (its dropbear has no scp/sftp - the file goes through the shell):
 
 ```sh
-scp OpenDM858Update.GEL root@192.168.50.147:/tmp/
+ssh root@192.168.50.147 "cat > /tmp/OpenDM858Update.GEL" < OpenDM858Update.GEL
 ssh root@192.168.50.147 'echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd'
 ```
 

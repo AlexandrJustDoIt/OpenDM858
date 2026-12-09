@@ -111,6 +111,9 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
             }
         }
 
+        // the network workers' answers (Apply, the WiFi scan) and the fresh link lamps
+        app.poll_net();
+
         // the remote UI: the server starts on the first tick Remote UI is on; the browser's touches and
         // commands go the same way as the panel's and the FIFO's
         if app.remote_on && !remote_tried {

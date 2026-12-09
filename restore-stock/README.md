@@ -28,7 +28,9 @@ stock-loader backup on the device, the menu cannot restore stock by itself.
 ## What you need
 
 - The meter running **OpenDM858** and reachable over the network (its IP is shown on the OpenDM858 screen).
-- A PC on the same network with `ssh`/`scp` (Linux/macOS: built in; Windows 10/11: built-in OpenSSH `ssh`/`scp`).
+- A PC on the same network with `ssh` (Linux/macOS: built in; Windows 10/11: built-in OpenSSH `ssh.exe`).
+  Only `ssh` is needed - the meter's dropbear has no scp/sftp of its own, so the scripts push files
+  through `ssh ... "cat > file"`.
 - The files in this folder: [`dm858-stock-loader.img`](dm858-stock-loader.img) and the
   restore script ([`restore-stock.sh`](restore-stock.sh) for Linux/macOS,
   [`restore-stock.bat`](restore-stock.bat) for Windows). The checksum is in
@@ -93,7 +95,8 @@ If you prefer to do it by hand over an SSH root shell into OpenDM858 (all comman
 
 ```sh
 # 1) copy dm858-stock-loader.img to the meter, e.g. /tmp/dm858-stock-loader.img
-#    (from your PC: scp restore-stock/dm858-stock-loader.img root@<METER_IP>:/tmp/)
+#    (the meter has no scp/sftp - push it through the shell from your PC:
+#     ssh root@<METER_IP> "cat > /tmp/dm858-stock-loader.img" < restore-stock/dm858-stock-loader.img)
 #    then verify it: size must be 4194304 bytes and sha256 must match SHA256SUMS
 
 # 2) confirm the device node (OpenDM858: /dev/mmcblk0)

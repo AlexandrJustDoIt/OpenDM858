@@ -369,12 +369,13 @@ fi
         NET_IF=$(basename "$_n")
         break
     done
-    # Apply saved network config if present, else default Static (192.168.50.147)
+    # Apply saved network config if present, else default DHCP
     STATE_FILE=""
     for _s in "$OPEN_DM_STATE_PATH" /data/opendm858/state.txt /var/lib/opendm858/state.txt /tmp/opendm858-state.txt; do
         [ -n "$_s" ] && [ -f "$_s" ] && STATE_FILE="$_s" && break
     done
-    NET_MODE="static"; NET_IP="192.168.50.147"; NET_MASK="255.255.255.0"; NET_GW="192.168.50.1"; NET_DNS="8.8.8.8"; SSH_ENABLED="1"
+    NET_MODE="dhcp"; NET_IP="192.168.50.147"; NET_MASK="255.255.255.0"; NET_GW="192.168.50.1"; NET_DNS="8.8.8.8"; SSH_ENABLED="1"
+    WIFI_ON=""; WIFI_SSID=""; WIFI_PSK=""
     if [ -n "$STATE_FILE" ]; then
         NET_MODE=$(grep '^net_mode=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
         NET_IP=$(grep '^net_ip=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
@@ -382,7 +383,10 @@ fi
         NET_GW=$(grep '^net_gw=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
         NET_DNS=$(grep '^net_dns=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
         SSH_ENABLED=$(grep '^ssh_enabled=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
-        [ -n "$NET_MODE" ] || NET_MODE="static"
+        WIFI_ON=$(grep '^wifi_on=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        WIFI_SSID=$(grep '^wifi_ssid=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        WIFI_PSK=$(grep '^wifi_psk=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+        [ -n "$NET_MODE" ] || NET_MODE="dhcp"
         [ -n "$NET_IP" ] || NET_IP="192.168.50.147"
         [ -n "$NET_MASK" ] || NET_MASK="255.255.255.0"
         [ -n "$NET_GW" ] || NET_GW="192.168.50.1"
@@ -410,6 +414,38 @@ fi
         fi
     else
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
+    fi
+    # WiFi (a USB dongle): rejoin the last network on boot - what the app's Apply (WiFi Config) saved.
+    # The dongle needs a moment to probe after USB, so wait up to 5 s for its interface.
+    if [ "$WIFI_ON" = "1" ] && [ -n "$WIFI_SSID" ]; then
+        WLAN=""
+        for _i in 1 2 3 4 5; do
+            for _n in /sys/class/net/wl*; do
+                [ -e "$_n" ] && WLAN=$(basename "$_n") && break
+            done
+            [ -n "$WLAN" ] && break
+            sleep 1
+        done
+        if [ -n "$WLAN" ]; then
+            echo "opendm858 init: wifi $WLAN -> $WIFI_SSID" >/dev/ttyS0 2>&1
+            {
+                echo "ctrl_interface=/var/run/wpa_supplicant"
+                echo "update_config=1"
+                echo "network={"
+                printf '\tssid="%s"\n' "$WIFI_SSID"
+                if [ -n "$WIFI_PSK" ]; then
+                    printf '\tpsk="%s"\n' "$WIFI_PSK"
+                    printf '\tkey_mgmt=WPA-PSK\n'
+                else
+                    printf '\tkey_mgmt=NONE\n'
+                fi
+                echo "}"
+            } > /etc/wpa_supplicant.conf
+            wpa_supplicant -B -i "$WLAN" -c /etc/wpa_supplicant.conf >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$WLAN" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
+        else
+            echo "opendm858 init: wifi dongle not found (wifi_on=1)" >/dev/ttyS0 2>&1
+        fi
     fi
     if [ "$SSH_ENABLED" != "0" ] && [ -x /usr/sbin/dropbear ]; then
         # The host key is generated once and kept on the eMMC: keygen waits for the kernel
@@ -471,12 +507,18 @@ if os.path.exists(_iw):
     add_file("usr/sbin/iw", _iw, 0o755)
 
 # the dongles' firmware (optional): kernel/sunxi/firmware/... -> /lib/firmware/...
+# the directory entries matter: the kernel's initramfs unpacker does not create
+# parents for file entries (the files silently vanish without them)
 _fw = os.path.join(os.path.dirname(out), "firmware")
 if os.path.isdir(_fw):
+    add_dir("lib")
+    add_dir("lib/firmware")
     for _root, _dirs, _files in os.walk(_fw):
+        for _d in sorted(_dirs):
+            add_dir("lib/firmware/" + os.path.relpath(os.path.join(_root, _d), _fw).replace(os.sep, "/"))
         for _name in sorted(_files):
             _src = os.path.join(_root, _name)
-            add_file(os.path.join("lib/firmware", os.path.relpath(_src, _fw)), _src, 0o644)
+            add_file("lib/firmware/" + os.path.relpath(_src, _fw).replace(os.sep, "/"), _src, 0o644)
 
 # optional strace for on-device ioctl tracing (CONT timing, etc.)
 for _st in (os.path.join(os.path.dirname(out), "strace-arm"), "/tmp/strace-arm", "strace-arm", "strace"):

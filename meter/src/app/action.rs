@@ -7,7 +7,7 @@ use opendm858_dmm::{Calculation, Function, Meter, Range, Rate, Unit};
 use opendm858_hal::dm858::frontend::Sim;
 use opendm858_hal::dm858::range;
 
-use crate::keyboard::{KbTarget, Keyboard};
+use crate::keyboard::{KbPage, KbTarget, Keyboard};
 use crate::net::NetMode;
 use crate::theme::ThemeId;
 
@@ -136,8 +136,8 @@ pub enum Action {
     KbOk,
     /// Discard the typed value and close.
     KbCancel,
-    /// Toggle the number pad / QWERTY pages of the keyboard.
-    KbToggleLetters,
+    /// Switch the keyboard to a page: the number pad (123), QWERTY (ABC) or the symbols pad (Sym).
+    KbPage(KbPage),
     /// Toggle AUTO/range dropdown on the main screen.
     RangeDropdown,
     /// Toggle main menu overlay.
@@ -504,16 +504,11 @@ impl App {
             }
             Action::NetApply => {
                 self.save_state();
-                match self.net.apply_runtime() {
-                    Ok(iface) => {
-                        self.refresh_net_status();
-                        self.toast = format!("Network applied on {iface}");
-                    }
-                    Err(e) => {
-                        self.refresh_net_status();
-                        self.toast = e;
-                    }
-                }
+                // wpa_supplicant, udhcpc and dropbear take seconds: run them off the UI thread and
+                // pick the answer up in `poll_net` - the interface must not freeze while they work
+                self.net_busy = true;
+                self.toast = "Applying network settings...".into();
+                crate::net::spawn_apply(self.net.clone(), self.net_tx.clone());
             }
             Action::NetRefresh => {
                 self.refresh_net_status();
@@ -551,9 +546,10 @@ impl App {
                     kb.shift = !kb.shift;
                 }
             }
-            Action::KbToggleLetters => {
+            Action::KbPage(page) => {
                 if let Some(kb) = self.keyboard_mut() {
-                    kb.letters = !kb.letters;
+                    kb.page = page;
+                    kb.shift = false;
                 }
             }
             Action::KbOk => {
