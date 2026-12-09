@@ -116,6 +116,8 @@ impl ValueFont {
 pub enum MenuPage {
     Root,
     Network,
+    /// WiFi (a USB dongle): on/off, the network to join and its password.
+    Wifi,
     Display,
     System,
     Limits,
@@ -126,6 +128,7 @@ impl MenuPage {
         match self {
             Self::Root => "Menu",
             Self::Network => "Network",
+            Self::Wifi => "WiFi",
             Self::Display => "Display",
             Self::System => "System",
             Self::Limits => "Limit",
@@ -152,6 +155,12 @@ pub struct App {
     pub boot_default: bool,
     /// Serve this meter's screen to a browser on the network (System > Remote UI); the server itself runs in `live`.
     pub remote_on: bool,
+    /// The wired interface as the top bar shows it; refreshed with `refresh_net_status`.
+    pub lan_state: crate::net::LinkStatus,
+    /// The WiFi dongle's interface; `None` when the meter has none (no second line in the top bar).
+    pub wlan_state: Option<crate::net::LinkStatus>,
+    /// What the last WiFi scan saw, for the SSID list.
+    pub wifi_networks: Vec<String>,
     /// A network (or script) install waiting for its "Install this update?" answer: the file lives outside the
     /// browser, so its full path is kept here instead of the browser's directory.
     pub(super) pending_install: Option<std::path::PathBuf>,
@@ -278,6 +287,9 @@ impl App {
             beeper: false,
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
+            lan_state: crate::net::LinkStatus::default(),
+            wlan_state: None,
+            wifi_networks: Vec::new(),
             pending_install: None,
             toast: String::new(),
             ad: None,
@@ -372,6 +384,18 @@ impl App {
 
     pub fn refresh_net_status(&mut self) {
         self.net_status = self.net.status_text();
+        self.lan_state = self.net.eth_status();
+        self.wlan_state = self.net.wlan_status();
+    }
+
+    /// Rescans what the WiFi dongle sees (a couple of seconds on the meter) for the SSID list.
+    pub fn wifi_scan(&mut self) {
+        self.wifi_networks = crate::net::scan_wifi_networks();
+        self.toast = if self.wifi_networks.is_empty() {
+            "no networks found - type the SSID".to_string()
+        } else {
+            format!("{} networks", self.wifi_networks.len())
+        };
     }
 
     fn net_field_mut(&mut self, target: KbTarget) -> Option<&mut String> {
@@ -380,6 +404,8 @@ impl App {
             KbTarget::Mask => &mut self.net.mask,
             KbTarget::Gw => &mut self.net.gw,
             KbTarget::Dns => &mut self.net.dns,
+            KbTarget::WifiSsid => &mut self.net.wifi_ssid,
+            KbTarget::WifiPsk => &mut self.net.wifi_psk,
             KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
         })
     }

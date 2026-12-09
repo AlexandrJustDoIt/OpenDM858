@@ -172,6 +172,29 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Apply".into(), String::new(), Action::NetApply, false));
             rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
             rows.push(("IP".into(), app.net.ip.clone(), Action::Screen(Screen::Network), false));
+            rows.push(("WiFi Config".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Wifi), app.net.wifi_on));
+        }
+        MenuPage::Wifi => {
+            rows.push(("WiFi".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::WifiToggle, app.net.wifi_on));
+            rows.push((
+                "SSID".into(),
+                if app.net.wifi_ssid.is_empty() { "\u{2014}".to_string() } else { app.net.wifi_ssid.clone() },
+                Action::WifiSsidDropdown,
+                false,
+            ));
+            rows.push((
+                "Password".into(),
+                if app.net.wifi_psk.is_empty() { "\u{2014}".to_string() } else { "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}".to_string() },
+                Action::KbOpen(KbTarget::WifiPsk),
+                false,
+            ));
+            rows.push((
+                "WLAN IP".into(),
+                app.wlan_state.as_ref().map(|w| w.value().to_string()).unwrap_or_else(|| "no dongle".into()),
+                Action::NetRefresh,
+                false,
+            ));
+            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
         }
         MenuPage::Display => {
             rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessSlider, false));
@@ -344,6 +367,36 @@ pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
+/// The networks the dongle sees: the list opens to the left of the settings window, like the Value size one,
+/// with slightly smaller type (a network name is longer than "Mega") and a manual-entry row at the end. The
+/// scan lists the networks in its own order (strongest first on the meter); the screen holds eight.
+pub fn wifi_ssid_items(app: &App) -> Vec<Button> {
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
+    let mut out: Vec<Button> = app
+        .wifi_networks
+        .iter()
+        .take(8)
+        .enumerate()
+        .map(|(i, ssid)| Button {
+            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
+            label: ssid.clone(),
+            value: String::new(),
+            action: Action::WifiSsidSet(i),
+            active: *ssid == app.net.wifi_ssid,
+        })
+        .collect();
+    out.push(Button {
+        rect: Rect::new(x, dialog.y + out.len() as i32 * 56, w, 54),
+        label: "Enter manually\u{2026}".into(),
+        value: String::new(),
+        action: Action::KbOpen(KbTarget::WifiSsid),
+        active: false,
+    });
+    out
+}
+
 /// The theme list of the Display settings page: it opens to the left of the settings window
 /// (public for the tests).
 pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
@@ -376,6 +429,7 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
         ListKind::ValueSize => value_font_dropdown_items(app),
         ListKind::ValueFace => value_face_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
+        ListKind::WifiSsid => wifi_ssid_items(app),
     }
 }
 

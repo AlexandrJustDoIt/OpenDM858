@@ -68,3 +68,17 @@ CONFIG_ARM_APPENDED_DTB=y
 # Fast boot: decompress the kernel with LZ4 instead of gzip (forum SK-A40i, same R40):
 # the decompression stage of boot is much cheaper; zImage wrapper supports lz4_with_size.
 CONFIG_KERNEL_LZ4=y
+
+# WiFi: USB dongles on the meter's USB host, joined from Menu -> Network -> WiFi Config.
+# rtl8xxxu covers the common Realtek RTL8188EU/8192CU sticks, mt7601u the MediaTek MT7601U ones
+# and ath9k_htc the Atheros AR9271; their firmware lives in kernel/sunxi/firmware/ and is packed
+# into the initramfs (/lib/firmware).
+CONFIG_WLAN=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
+CONFIG_WLAN_VENDOR_REALTEK=y
+CONFIG_RTL8XXXU=y
+CONFIG_WLAN_VENDOR_MEDIATEK=y
+CONFIG_MT7601U=y
+CONFIG_WLAN_VENDOR_ATH=y
+CONFIG_ATH9K_HTC=y

@@ -71,6 +71,11 @@ The page also installs updates over the network: its *Upload & install* row send
 (backups, unknown names) as the file browser. The same goes through the command FIFO: `install PATH` is a script
 line like any other.
 
+The WiFi settings live in the menu (*Network -> WiFi Config*): the SSID row lists the networks the dongle sees
+(the `iw` scan; the last row types the SSID by hand), the password is typed on the keyboard, and the top bar
+carries the WLAN line under LAN while WiFi is on. `OPEN_DM_FAKE_WLAN=1` reports a dongle on a PC - for the UI
+previews and the scripts (`=1.2.3.4` sets its address).
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in

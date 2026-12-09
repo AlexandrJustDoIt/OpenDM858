@@ -207,6 +207,45 @@ fn beeper_toggles_its_state() {
 }
 
 #[test]
+fn wifi_settings_type_and_survive_a_restart() {
+    let path = std::env::temp_dir().join(format!("opendm858-wifi-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::WifiToggle);
+    assert!(app.net.wifi_on);
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::WifiSsid));
+    for c in "Lab-2G".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    assert_eq!(app.net.wifi_ssid, "Lab-2G");
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::WifiPsk));
+    for c in "secret123".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    assert_eq!(app.net.wifi_psk, "secret123");
+    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let _ = std::fs::remove_file(&path);
+    assert!(again.net.wifi_on);
+    assert_eq!(again.net.wifi_ssid, "Lab-2G");
+    assert_eq!(again.net.wifi_psk, "secret123");
+}
+
+#[test]
+fn the_ssid_list_picks_a_network_and_offers_typing() {
+    let mut app = App::new();
+    app.wifi_networks = vec!["Lab-2G".to_string(), "Home".to_string()];
+    press(&mut app, Action::WifiSsidSet(1));
+    assert_eq!(app.net.wifi_ssid, "Home");
+    // the list's last row types the SSID by hand
+    let items = crate::ui::layout::wifi_ssid_items(&app);
+    assert_eq!(items.len(), 3);
+    assert!(items[2].label.starts_with("Enter manually"));
+    assert_eq!(items[2].action, Action::KbOpen(crate::keyboard::KbTarget::WifiSsid));
+}
+
+#[test]
 fn a_network_install_asks_the_same_question_and_cancels_cleanly() {
     let dir = std::env::temp_dir().join(format!("opendm858-install-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

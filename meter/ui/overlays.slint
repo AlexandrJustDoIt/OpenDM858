@@ -131,7 +131,7 @@ export component DropList inherits Rectangle {
             text: it.text;
             accessible-label: it.label;
             active: it.active;
-            font-size: 18px;
+            font-size: Meter.list-font;
             clicked => { Meter.list-pick(i); }
         }
     }

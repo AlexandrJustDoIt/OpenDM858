@@ -9,6 +9,39 @@ import { Meter } from "meter.slint";
 import { BaseText, Btn, Chevron } from "widgets.slint";
 
 // A status chip: a coloured dot, a small caption over a value (the LAN address, the warm-up state).
+// one line of the network status block: the dot, what interface, the address it has
+component NetRow inherits Rectangle {
+    in property <string> caption;
+    in property <string> value;
+    in property <color> dot;
+    in property <color> value-color: Theme.text;
+    height: 18px;
+    Rectangle {
+        x: 6px;
+        y: 4px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.dot;
+    }
+    BaseText {
+        x: 22px;
+        base: 13px;
+        text: root.caption;
+        color: Theme.dim;
+        font-size: 10px;
+        font-weight: 500;
+    }
+    BaseText {
+        x: 60px;
+        base: 13px;
+        text: root.value;
+        color: root.value-color;
+        font-size: 11px;
+        font-weight: 500;
+    }
+}
+
 component Chip inherits Rectangle {
     in property <string> caption;
     in property <string> value;
@@ -147,15 +180,31 @@ export component TopBar inherits Rectangle {
         active: Meter.menu-open;
         clicked => { Meter.menu-button(); }
     }
-    lan := Chip {
+    // the network status block: LAN always, the WiFi dongle's WLAN under it when one is present
+    lan := Rectangle {
         x: menu.x - 8px - self.width;
         y: 5px;
-        width: 140px;
-        caption: "LAN";
-        value: Meter.lan-value;
-        dot: Meter.lan-up ? Theme.ok : Theme.dim;
-        value-color: Meter.lan-up ? Theme.text : Theme.dim;
-        active: Meter.lan-active;
+        width: 150px;
+        height: 36px;
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: Meter.lan-active ? Theme.accent : Theme.btn-border;
+        background: Theme.bar;
+        l1 := NetRow {
+            y: Meter.wlan-shown ? 0px : 9px;
+            caption: "LAN";
+            value: Meter.lan-value;
+            dot: Meter.lan-up ? Theme.ok : Theme.dim;
+            value-color: Meter.lan-up ? Theme.text : Theme.dim;
+        }
+        l2 := NetRow {
+            visible: Meter.wlan-shown;
+            y: 18px;
+            caption: "WLAN";
+            value: Meter.wlan-value;
+            dot: Meter.wlan-up ? Theme.ok : Theme.dim;
+            value-color: Meter.wlan-up ? Theme.text : Theme.dim;
+        }
     }
     trigger := Btn {
         x: lan.x - 6px - self.width;

@@ -242,6 +242,10 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   ssh root@192.168.50.147        # no password - a trusted network is assumed
   ```
 
+- **WiFi** (a USB dongle - Realtek/MediaTek/Atheros, with its firmware in the image): *System → Network →
+  WiFi Config* sets the network and password; *Apply* joins it. The top bar shows the WLAN address as a
+  second line under LAN while the dongle is in.
+
 - **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/`.
   The meter's screen at about 30 frames a second, the mouse as the touch screen - panel and browser work side by
   side - and a command box that runs script lines (`input 1.2`, `press FREQ`, `theme candy`, ...). It is off by

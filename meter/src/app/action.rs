@@ -110,6 +110,12 @@ pub enum Action {
     NetModeToggle,
     /// Toggle SSH server enable/disable.
     NetSshToggle,
+    /// Toggle WiFi (a USB dongle) on and off; the network to join is set in the WiFi page, connected with Apply.
+    WifiToggle,
+    /// Open the list of networks the dongle sees (scans first); its last row types the SSID by hand.
+    WifiSsidDropdown,
+    /// Set the SSID from that list (an index into the scan).
+    WifiSsidSet(usize),
     /// Toggle AD1 chopper (DC/ohm offset vs drift tradeoff).
     ChopToggle,
     /// Apply current network settings to the system (and save).
@@ -468,6 +474,27 @@ impl App {
                 self.refresh_net_status();
                 self.toast = format!("SSH: {}", if self.net.ssh_enabled { "on" } else { "off" });
             }
+            Action::WifiToggle => {
+                self.net.wifi_on = !self.net.wifi_on;
+                self.save_state();
+                self.toast = if self.net.wifi_on {
+                    "WiFi: on - set the SSID, then Apply".to_string()
+                } else {
+                    "WiFi: off".to_string()
+                };
+            }
+            Action::WifiSsidDropdown => {
+                self.wifi_scan();
+                self.toggle_list(ListKind::WifiSsid);
+            }
+            Action::WifiSsidSet(i) => {
+                self.close_list(ListKind::WifiSsid);
+                if let Some(ssid) = self.wifi_networks.get(i).cloned() {
+                    self.net.wifi_ssid = ssid;
+                    self.save_state();
+                    self.toast = format!("WiFi SSID: {}", self.net.wifi_ssid);
+                }
+            }
             Action::ChopToggle => {
                 let on = !self.meter.settings().chop;
                 self.meter.set_chop(on);
@@ -566,6 +593,20 @@ impl App {
                                 self.toast = "enter a number".into();
                             }
                         },
+                        KbTarget::WifiSsid => {
+                            self.net.wifi_ssid = value;
+                            self.save_state();
+                            self.toast = format!("WiFi SSID: {}", self.net.wifi_ssid);
+                        }
+                        KbTarget::WifiPsk => {
+                            self.net.wifi_psk = value;
+                            self.save_state();
+                            self.toast = if self.net.wifi_psk.is_empty() {
+                                "WiFi password: cleared".to_string()
+                            } else {
+                                format!("WiFi password: {} characters", self.net.wifi_psk.len())
+                            };
+                        }
                         t => {
                             if crate::keyboard::valid_ipv4(&value) {
                                 let name = t.name();
