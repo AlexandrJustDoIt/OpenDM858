@@ -337,6 +337,10 @@ scp OpenDM858Update.GEL root@192.168.50.147:/tmp/
 ssh root@192.168.50.147 'echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd'
 ```
 
+<p align="center">
+  <img src="docs/images/update-web.png" alt="Installing an update over the network: the Remote UI page's Upload & install row sends the file to the meter, and the meter asks Install this update? on its screen">
+</p>
+
 ## How OpenDM858 is made
 
 The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog front end. It shipped with Android
