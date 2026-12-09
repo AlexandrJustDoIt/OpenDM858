@@ -393,8 +393,8 @@ pub(crate) fn parse_range_full_scale(range_label: &str, function: Function) -> O
         Function::Dcv | Function::Acv => "V",
         Function::Dci | Function::Aci => "A",
         Function::Cap => "F",
-        Function::Freq => "Hz",
-        Function::Period => "s",
+        // the input's amplitude ranges (the data sheet's Range column), not hertz/seconds
+        Function::Freq | Function::Period => "V",
         Function::Diode => "V",
         Function::Sensor => "\u{b0}C",
     };

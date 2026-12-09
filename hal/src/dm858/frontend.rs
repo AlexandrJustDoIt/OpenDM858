@@ -444,8 +444,13 @@ impl FrontEnd for Sim {
         let fs = self.full_scale();
         let noise = self.noise * fs * self.jitter();
         let value = self.input + noise;
-        // Data Sheet: 20% over range except the top ranges (range::overrange).
-        let overload = fs > 0.0
+        // Data Sheet: 20% over range except the top ranges (range::overrange). Frequency and period are counted,
+        // not measured against their range: the range is the input's amplitude (the data sheet's Range column,
+        // "100 mV to 750 V") while the value is hertz/seconds - it cannot exceed it. The simulator models the
+        // counter's value only, so a frequency never overloads.
+        let counted = matches!(self.config.function, WireFunction::Freq | WireFunction::Period);
+        let overload = !counted
+            && fs > 0.0
             && value.abs() > fs * super::range::overrange(self.config.function, self.config.range);
         Ok(Some(RawReading {
             function: self.config.function,

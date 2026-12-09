@@ -25,6 +25,10 @@ fn full_scale_labels_match_the_stock_ones() {
     assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
     assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
     assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
+    // frequency and period count on the input's amplitude ranges - the data sheet's Range column
+    assert_eq!(full_scale_label(Function::Freq, 0), "100 mV");
+    assert_eq!(full_scale_label(Function::Freq, 4), "750 V");
+    assert_eq!(full_scale_label(Function::Period, 0), "100 mV");
 }
 
 #[test]

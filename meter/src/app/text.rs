@@ -156,7 +156,13 @@ pub fn full_scale_label(f: Function, index: u8) -> String {
             _ => "AUTO".into(),
         };
     }
-    let unit = f.unit();
+    // Frequency and period are counted on the input's amplitude ranges (the data sheet's "Frequency and Period
+    // Characteristics": Range "100 mV to 750 V", while "Frequency Range" is its own column) - a range is volts
+    // there; hertz and seconds are what the counter reads, not what a range measures.
+    let unit = match f {
+        Function::Freq | Function::Period => Unit::Volt,
+        _ => f.unit(),
+    };
     let (factor, prefix) = if fs < 1.0 {
         if fs < 1e-3 {
             (1e-6, "µ")
