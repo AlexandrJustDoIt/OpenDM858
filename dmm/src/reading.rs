@@ -53,6 +53,9 @@ pub struct Reading {
     pub timestamp_ns: u64,
     /// Duty cycle in percent, when measured (frequency/period counter mode).
     pub duty_pct: Option<f64>,
+    /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
+    /// function's cold-junction sequence; `None` otherwise.
+    pub internal_temp_c: Option<f64>,
 }
 
 impl Reading {
@@ -68,6 +71,7 @@ impl Reading {
             calculation: None,
             timestamp_ns,
             duty_pct: None,
+            internal_temp_c: None,
         }
     }
 
