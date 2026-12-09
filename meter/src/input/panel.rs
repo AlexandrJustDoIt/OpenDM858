@@ -202,7 +202,7 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
     }
 
     let shift_active = *shift;
-    // Clear shift on mode change/combo; keep for non-mode keys? "2-е/смена режима off".
+    // Clear shift on mode change/combo; keep for non-mode keys? "2nd/mode change off".
     let mut clear_shift = false;
 
     let action = match f.code {

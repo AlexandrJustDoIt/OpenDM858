@@ -1,212 +1,212 @@
-# Запуск и загрузка OpenDM858 через FEL из стока (DM858)
+# Launching and booting OpenDM858 over FEL from stock (DM858)
 
-Инструкция для репозитория OpenDM858: сборка userspace/initramfs и загрузка Linux 6.12 + `opendm858` в RAM через Allwinner FEL **из стокового Android** на Rigol DM858 (A40i/R40).
+A guide for the OpenDM858 repository: building userspace/initramfs and booting Linux 6.12 + `opendm858` in RAM over Allwinner FEL **from the stock Android** on the Rigol DM858 (A40i/R40).
 
-**Важно:** FEL-загрузка ничего не пишет в eMMC; питание/перезагрузка возвращает стоковую систему. Все действия — на свой риск, с учётом аппаратных ограничений (актуирование 595 по умолчанию выключено, диапазоны **10A / current range 6** и **Ω 2WR range 6** всегда запрещены).
+**Important:** FEL boot writes nothing to eMMC; a power cycle/reboot returns the stock system. You act at your own risk, taking the hardware limits into account (595 actuation is on by default, see 3.2; the ranges **10A / current range 6** and **Ω 2WR range 6** are always forbidden).
 
-## 1. Что нужно на хосте
-- Linux-хост с USB-доступом к прибору.
-- Репозиторий OpenDM858 (актуальная ветка `main`).
-- Инструменты:
-  - `adb` (Android platform-tools) — для входа в FEL из стока (`reboot efex`).
-  - `lsusb`, `python3`, `docker` — для `kernel/sunxi/fel-boot.sh` / `kernel/sunxi/fel-cycle.sh` (при первом запуске подготавливается/собирается `sunxi-fel`; в репозитории может быть готовый `kernel/sunxi/.fel-tool/sunxi-fel`).
-  - UART-адаптер на консоль SoC (обычно `/dev/ttyUSB0`, CH340, 115200 8N1) — для лога/отладки (`kernel/sunxi/uart-capture.sh`).
-  - Для пересборки userspace/initramfs: Rust target `armv7-unknown-linux-musleabihf`, `arm-linux-gnueabihf-gcc`, `python3` (см. `kernel/sunxi/initramfs.sh`).
-  - Для пересборки ядра/модулей: `docker` и скрипты `kernel/sunxi/build.sh` / `kernel/sunxi/build-fast.sh`.
-- Права на USB/UART (udev или запуск с нужными правами). FEL использует USB-устройство `1f3a:efe8`.
+## 1. What you need on the host
+- A Linux host with USB access to the instrument.
+- The OpenDM858 repository (current branch `main`).
+- Tools:
+  - `adb` (Android platform-tools) - to enter FEL from stock (`reboot efex`).
+  - `lsusb`, `python3`, `docker` - for `kernel/sunxi/fel-boot.sh` / `kernel/sunxi/fel-cycle.sh` (on first run `sunxi-fel` is prepared/built; the repository may already contain a ready `kernel/sunxi/.fel-tool/sunxi-fel`).
+  - A UART adapter on the SoC console (usually `/dev/ttyUSB0`, CH340, 115200 8N1) - for logging/debugging (`kernel/sunxi/uart-capture.sh`).
+  - To rebuild userspace/initramfs: Rust target `armv7-unknown-linux-musleabihf`, `arm-linux-gnueabihf-gcc`, `python3` (see `kernel/sunxi/initramfs.sh`).
+  - To rebuild the kernel/modules: `docker` and the scripts `kernel/sunxi/build.sh` / `kernel/sunxi/build-fast.sh`.
+- Permissions for USB/UART (udev, or run with the required privileges). FEL uses the USB device `1f3a:efe8`.
 
-## 2. Состояния USB-устройства (как отличать)
+## 2. USB device states (how to tell them apart)
 
-Проверка:
+Check:
 ```bash
 lsusb | grep -E '1ab1|1f3a'
 ```
 
-| USB ID | Состояние | Что делать |
+| USB ID | State | What to do |
 |---|---|---|
-| `1ab1:210a` Rigol Technologies DM858 | Стоковый Android работает | Подключиться по ADB и отправить в FEL (`reboot efex`) или войти в FEL аппаратно |
-| `1f3a:efe8` Allwinner FEL | Режим FEL (загрузчик SoC по USB) | Можно сразу выполнять `fel-boot.sh` |
-| Нет обоих | Нет связи/выключен/перезагружается/проблема с кабелем | Проверить кабель, питание, UART, повторить |
+| `1ab1:210a` Rigol Technologies DM858 | Stock Android is running | Connect over ADB and send it to FEL (`reboot efex`) or enter FEL in hardware |
+| `1f3a:efe8` Allwinner FEL | FEL mode (SoC USB bootloader) | You can run `fel-boot.sh` right away |
+| Neither | No link/powered off/rebooting/cable problem | Check the cable, power, UART, then retry |
 
-Power-cycle из FEL/кастомной загрузки возвращает прибор в сток.
+A power cycle from FEL/custom boot returns the instrument to stock.
 
-## 3. Сборка (перед загрузкой)
+## 3. Build (before booting)
 
-### 3.1 Userspace (`opendm858`, `opendm858-dmmd`) для ARM
-Из корня репозитория:
+### 3.1 Userspace (`opendm858`, `opendm858-dmmd`) for ARM
+From the repository root:
 ```bash
 cd meter && cargo build --release --target armv7-unknown-linux-musleabihf
 cd ../dmmd && cargo build --release --target armv7-unknown-linux-musleabihf
 ```
-Артефакты:
+Artifacts:
 - `meter/target/armv7-unknown-linux-musleabihf/release/opendm858`
 - `dmmd/target/armv7-unknown-linux-musleabihf/release/opendm858-dmmd`
 
-### 3.2 Initramfs (обязательно после изменения `opendm858`/rcS)
-`fel-boot.sh` загружает initramfs, в котором лежат `opendm858` и модули дисплея (из `out/base/modules.tar.gz`). Если initramfs старее собранных модулей, `fel-boot.sh` (по умолчанию) откажется запускаться.
+### 3.2 Initramfs (required after changing `opendm858`/rcS)
+`fel-boot.sh` loads an initramfs that contains `opendm858` and the display modules (from `out/base/modules.tar.gz`). If the initramfs is older than the built modules, `fel-boot.sh` (by default) refuses to run.
 ```bash
 kernel/sunxi/initramfs.sh
-# результат: kernel/sunxi/initramfs.cpio.zst (его грузит fel-boot.sh и несёт образ установки) и .cpio.gz
+# result: kernel/sunxi/initramfs.cpio.zst (fel-boot.sh loads it and the install image carries it) and .cpio.gz
 ```
-Текущий `rcS` в initramfs: поднимает окружение, выставляет PE5 (analog_power), делает passive HY3131-probe, ждёт `/dev/fb0`, затем запускает  
-`/opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (актуирование 595 **on** по умолчанию, аппаратно проверено), если найден spidev. Переопределение/доп. аргументы: `OPEN_DM_EXTRA_ARGS`.
+The current `rcS` in the initramfs: sets up the environment, sets PE5 (analog_power), does a passive HY3131 probe, waits for `/dev/fb0`, then starts  
+`/opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (595 actuation **on** by default, verified on hardware) if a spidev is found. Override/extra arguments: `OPEN_DM_EXTRA_ARGS`.
 
-### 3.3 Ядро/DTB/модули (если менялись kernel/patches/dts)
-- Первый полный билд (один раз, заполняет docker volume): `kernel/sunxi/build.sh`
-- Инкрементальный цикл (пересобирает и обновляет initramfs): `kernel/sunxi/build-fast.sh`
+### 3.3 Kernel/DTB/modules (if kernel/patches/dts changed)
+- First full build (once, fills the docker volume): `kernel/sunxi/build.sh`
+- Incremental cycle (rebuilds and updates the initramfs): `kernel/sunxi/build-fast.sh`
 
-Артефакты по умолчанию: `kernel/sunxi/out/base/zImage`, `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`, `kernel/sunxi/out/base/System.map`, модули в `kernel/sunxi/out/base/modules/`.
+Default artifacts: `kernel/sunxi/out/base/zImage`, `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`, `kernel/sunxi/out/base/System.map`, modules in `kernel/sunxi/out/base/modules/`.
 
-## 4. Вход в FEL из стока (основной способ — ADB)
+## 4. Entering FEL from stock (main method - ADB)
 
-### 4.1 Подключение ADB
-1. Подключите DM858 по USB к хосту; убедитесь, что прибор в стоке: `lsusb` показывает `1ab1:210a`.
-2. Подключите ADB (в скриптах проекта используется сетевой ADB):  
+### 4.1 Connecting ADB
+1. Connect the DM858 to the host over USB; make sure the instrument is in stock: `lsusb` shows `1ab1:210a`.
+2. Connect ADB (the project scripts use network ADB):  
    ```bash
    adb connect 192.168.50.147:55555
    adb devices
    ```  
-   Ожидается: `192.168.50.147:55555    device`.
-3. Если ADB не поднимается: проверьте, что прибор в стоке, адрес/сеть доступны, ADB-сервер в порядке (`adb kill-server && adb start-server`), и что на приборе включён сетевой ADB. Адрес может отличаться от указанного в `kernel/sunxi/fel-cycle.sh`.
+   Expected: `192.168.50.147:55555    device`.
+3. If ADB does not come up: check that the instrument is in stock, that the address/network are reachable, that the ADB server is fine (`adb kill-server && adb start-server`), and that network ADB is enabled on the instrument. The address may differ from the one given in `kernel/sunxi/fel-cycle.sh`.
 
-> Примечание: `kernel/sunxi/fel-cycle.sh` жёстко использует `192.168.50.147:55555`. Если IP другой — выполните шаги вручную (см. ниже) или временно адаптируйте скрипт.
+> Note: `kernel/sunxi/fel-cycle.sh` hard-codes `192.168.50.147:55555`. If the IP is different, do the steps by hand (see below) or adapt the script temporarily.
 
-### 4.2 Перевод стока в FEL
-Из стока по ADB:
+### 4.2 Switching stock to FEL
+From stock over ADB:
 ```bash
 adb -s 192.168.50.147:55555 shell reboot efex
 ```
-Через несколько секунд USB должен смениться на FEL:
+After a few seconds the USB device should change to FEL:
 ```bash
 lsusb | grep -E '1ab1|1f3a'
-# ожидаемо: 1f3a:efe8 Allwinner ...
+# expected: 1f3a:efe8 Allwinner ...
 ```
-При необходимости убедитесь, что `sunxi-fel` видит устройство:
+If needed, make sure `sunxi-fel` sees the device:
 ```bash
 LD_LIBRARY_PATH=kernel/sunxi/.fel-tool kernel/sunxi/.fel-tool/sunxi-fel version
 ```
 
-### 4.3 Альтернативы (если ADB недоступен)
-- Аппаратный вход в FEL/bootloader при включении (если на плате есть соответствующая кнопка/площадка) — зависит от ревизии; без ADB это основной ручной путь. После появления `1f3a:efe8` используйте `fel-boot.sh`.
-- Если SoC застрял в «грязной» FEL-сессии после зависшего бута, `fel-cycle.sh` умеет делать USB reset FEL-устройства (через `lsusb`/`USBDEVFS_RESET`) и ждать возврата в Android — но для автоматического повторного `reboot efex` всё равно нужен ADB.
+### 4.3 Alternatives (if ADB is unavailable)
+- Hardware entry to FEL/bootloader at power-on (if the board has a suitable button/pad) - depends on the revision; without ADB this is the main manual path. Once `1f3a:efe8` appears, use `fel-boot.sh`.
+- If the SoC is stuck in a "dirty" FEL session after a hung boot, `fel-cycle.sh` can do a USB reset of the FEL device (via `lsusb`/`USBDEVFS_RESET`) and wait for the return to Android - but an automatic repeated `reboot efex` still needs ADB.
 
-## 5. Загрузка образов по FEL
+## 5. Loading images over FEL
 
-Необходимые файлы (пути по умолчанию, см. `fel-boot.sh`):  
+Required files (default paths, see `fel-boot.sh`):  
 - `kernel/sunxi/uboot/out/u-boot-sunxi-with-spl.bin`
-- `kernel/sunxi/out/base/zImage` (без DTB в хвосте)
+- `kernel/sunxi/out/base/zImage` (without a DTB appended)
 - `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`
 - `kernel/sunxi/initramfs.cpio.zst`
 
-Адреса загрузки - стандартная раскладка U-Boot для sunxi, из `kernel/sunxi/layout.env`: U-Boot `0x4a000000`, kernel `0x42000000`, DTB `0x43000000`, uEnv `0x43100000`, initrd `0x43400000`. U-Boot ничего не копирует (`initrd_high`, `fdt_high`): ядро распаковывает архив там, куда его загрузили, как на установленном приборе. `IMG=out/opendm858-boot.img kernel/sunxi/fel-boot.sh` грузит образ установки по адресам из его заголовка.
+Load addresses - the standard U-Boot layout for sunxi, from `kernel/sunxi/layout.env`: U-Boot `0x4a000000`, kernel `0x42000000`, DTB `0x43000000`, uEnv `0x43100000`, initrd `0x43400000`. U-Boot copies nothing (`initrd_high`, `fdt_high`): the kernel unpacks the archive where it was loaded, as on an installed instrument. `IMG=out/opendm858-boot.img kernel/sunxi/fel-boot.sh` loads the install image at the addresses from its header.
 
-### 5.1 Вариант A — автоматический цикл (рекомендуется): `fel-cycle.sh`
-Делает: ожидание устройства (Android/FEL), при необходимости recovery из stale FEL, `adb connect` + `reboot efex`, ожидание готового FEL, запуск захвата UART, `fel-boot.sh`, стрим/сводка лога.
+### 5.1 Option A - automatic cycle (recommended): `fel-cycle.sh`
+It does: wait for the device (Android/FEL), recovery from a stale FEL if needed, `adb connect` + `reboot efex`, wait for a ready FEL, start UART capture, `fel-boot.sh`, log stream/summary.
 ```bash
-# из корня репозитория
+# from the repository root
 kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log
 ```
-- Требует доступный ADB по `192.168.50.147:55555`, когда устройство в стоке.
-- По завершении/простою выведет хвост лога с маркерами (`opendm858 init`, `disp_init finish`, panic/trace и т.д.).
+- Requires ADB reachable at `192.168.50.147:55555` when the device is in stock.
+- On completion/idle it prints the log tail with markers (`opendm858 init`, `disp_init finish`, panic/trace, etc.).
 
-### 5.2 Вариант B — только FEL-загрузка (устройство уже в `1f3a:efe8`)
+### 5.2 Option B - FEL boot only (the device is already in `1f3a:efe8`)
 ```bash
 kernel/sunxi/fel-boot.sh
 ```
-- Проверит наличие файлов; откажется, если дефолтный initramfs старее `out/base/modules.tar.gz` (защита от загрузки старого драйвера). Переопределения путей: `UBOOT=... ZIMAGE=... DTB=... INITRAMFS=...`.
-- Передача выполняется одной сессией `sunxi-fel`: `spl` → `write` kernel/dtb/initrd → `exe` U-Boot.
+- Checks that the files exist; refuses if the default initramfs is older than `out/base/modules.tar.gz` (protection against loading an old driver). Path overrides: `UBOOT=... ZIMAGE=... DTB=... INITRAMFS=...`.
+- The transfer is done in one `sunxi-fel` session: `spl` -> `write` kernel/dtb/initrd -> `exe` U-Boot.
 
-### 5.3 Подключение по UART
+### 5.3 Connecting over UART
 
-Консоль ядра/пользовательского окружения — **UART0** SoC (на целевой системе `ttyS0`), **115200 8N1**, без аппаратного/программного управления потоком.
+The kernel/userspace console is the SoC's **UART0** (`ttyS0` on the target system), **115200 8N1**, with no hardware/software flow control.
 
-#### Аппаратное подключение
-- Подключите USB-UART адаптер (например CH340/CP2102/FTDI в режиме **3.3V TTL**) к выводам UART0 консоли на плате DM858: **GND–GND**, RX адаптера → TX платы, TX адаптера → RX платы (перекрестно).
-- Уровни — **3.3V TTL**. Не используйте интерфейсы с уровнями RS-232 (±12 В) и не подавайте 5V на входы, если адаптер/плата не рассчитаны на это.
-- Точное расположение контактов/тестпойнтов UART0 зависит от ревизии платы; уточняйте по маркировке/схеме/измерениям. Не замыкайте соседние выводы.
+#### Hardware connection
+- Connect a USB-UART adapter (for example CH340/CP2102/FTDI in **3.3V TTL** mode) to the UART0 console pins on the DM858 board: **GND-GND**, adapter RX -> board TX, adapter TX -> board RX (crossed).
+- Levels are **3.3V TTL**. Do not use interfaces with RS-232 levels (+/-12 V) and do not apply 5V to the inputs unless the adapter/board are rated for it.
+- The exact location of the UART0 pins/test points depends on the board revision; check the markings/schematic/measurements. Do not short adjacent pins.
 
-#### Устройство на хосте и права
-- После подключения адаптер обычно появляется как `/dev/ttyUSB0` (иногда `/dev/ttyUSB1`, `/dev/ttyACM0` и т.д.). Проверка: `dmesg | tail`, `ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`.
-- Нужны права на последовательный порт (группа `dialout`/`uucp` или правила udev; либо запуск с повышенными правами).
+#### Host device and permissions
+- After connecting, the adapter usually appears as `/dev/ttyUSB0` (sometimes `/dev/ttyUSB1`, `/dev/ttyACM0`, etc.). Check: `dmesg | tail`, `ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`.
+- You need permissions on the serial port (group `dialout`/`uucp` or udev rules; or run with elevated privileges).
 
-#### Неинтерактивный захват лога
-Для записи лога в файл (без интерактивного ввода) используйте скрипт:
+#### Non-interactive log capture
+To record the log to a file (without interactive input), use the script:
 ```bash
-# [секунды] [файл], устройство по умолчанию /dev/ttyUSB0
+# [seconds] [file], the device defaults to /dev/ttyUSB0
 kernel/sunxi/uart-capture.sh 120 /tmp/opendm858-uart.log
-# или с другим портом
+# or with another port
 UART=/dev/ttyUSB1 kernel/sunxi/uart-capture.sh 120 /tmp/opendm858-uart.log
 ```
-Не запускайте захват и интерактивный терминал одновременно на одном и том же порту.
+Do not run capture and an interactive terminal on the same port at the same time.
 
-### 5.4 Интерактивный доступ к shell после загрузки нашего ядра
+### 5.4 Interactive shell access after booting our kernel
 
-Для интерактивной работы подключитесь терминальной программой к тому же UART-порту (115200 8N1), **до** или во время загрузки:
+For interactive work, connect a terminal program to the same UART port (115200 8N1), **before** or during boot:
 
 ```bash
-# примеры (выберите установленную утилиту, порт при необходимости замените)
-picocom -b 115200 /dev/ttyUSB0          # выход: Ctrl-A, затем Ctrl-X
-screen /dev/ttyUSB0 115200              # выход: Ctrl-A, затем k (y)
+# examples (pick the utility you have installed, change the port if needed)
+picocom -b 115200 /dev/ttyUSB0          # exit: Ctrl-A, then Ctrl-X
+screen /dev/ttyUSB0 115200              # exit: Ctrl-A, then k (y)
 tio /dev/ttyUSB0 -b 115200
 minicom -D /dev/ttyUSB0 -b 115200
-python3 -m serial.tools.miniterm /dev/ttyUSB0 115200  # требует pyserial
+python3 -m serial.tools.miniterm /dev/ttyUSB0 115200  # needs pyserial
 ```
 
-Что ожидать после успешной FEL-загрузки:
-- В консоли видны сообщения U-Boot, ядра Linux 6.12 (`console` на UART0) и initramfs (`opendm858 init: ...`).
-- В нашем initramfs busybox init запускает `/etc/init.d/rcS`, а затем постоянно перезапускает оболочку на последовательной консоли: `ttyS0::respawn:/bin/sh`.
-- После завершения инициализации выводится маркер `opendm858 init: shell available on ttyS0` — на `ttyS0` доступен интерактивный shell (busybox `sh`) для отладки.
+What to expect after a successful FEL boot:
+- The console shows messages from U-Boot, the Linux 6.12 kernel (`console` on UART0) and the initramfs (`opendm858 init: ...`).
+- In our initramfs the busybox init runs `/etc/init.d/rcS`, and then keeps respawning the shell on the serial console: `ttyS0::respawn:/bin/sh`.
+- When initialization finishes, the marker `opendm858 init: shell available on ttyS0` is printed - an interactive shell (busybox `sh`) is available on `ttyS0` for debugging.
 
-Практические замечания:
-- `opendm858` (UI на `/dev/fb0`) запускается в фоне, его stdout/stderr направлены в `/dev/ttyS0`, поэтому вывод UI может перемежаться с приглашением/командами. Нажмите Enter, чтобы увидеть приглашение, и вводите команды как обычно.
-- Для привычного окружения можно выполнить `. /etc/profile` (PATH, приглашение `dm858#`).
-- Полезные команды: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, а также имеющиеся в initramfs утилиты (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm858`, `reboot-efex` и т.д.). Учитывайте, что основной экземпляр `opendm858` уже может быть запущен.
-- Для перехода в FEL из нашего Linux можно выполнить `reboot efex` (или `reboot fel`): ядро записывает FEL-magic в RTC и перезагружается в режим FEL.
-- `fel-cycle.sh` сам открывает UART-лог на время цикла; для ручной интерактивной сессии удобнее использовать `fel-boot.sh` отдельно и держать терминал подключённым к UART.
+Practical notes:
+- `opendm858` (UI on `/dev/fb0`) starts in the background, and its stdout/stderr go to `/dev/ttyS0`, so UI output can be interleaved with the prompt/commands. Press Enter to see the prompt, and type commands as usual.
+- For the usual environment you can run `. /etc/profile` (PATH, prompt `dm858#`).
+- Useful commands: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, and the utilities present in the initramfs (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm858`, `reboot-efex`, etc.). Note that the main `opendm858` instance may already be running.
+- To go to FEL from our Linux you can run `reboot efex` (or `reboot fel`): the kernel writes the FEL magic to the RTC and reboots into FEL mode.
+- `fel-cycle.sh` opens the UART log itself for the duration of the cycle; for a manual interactive session it is more convenient to use `fel-boot.sh` separately and keep a terminal connected to the UART.
 
-### 5.5 Подключение по SSH (Ethernet)
+### 5.5 Connecting over SSH (Ethernet)
 
-После загрузки initramfs поднимает сеть и, если SSH включён в конфигурации OpenDM858, запускает `dropbear` на порту 22 (`opendm858 init: dropbear SSH started (port 22)` в UART-логе).
+After boot the initramfs brings up the network and, if SSH is enabled in the OpenDM858 configuration, starts `dropbear` on port 22 (`opendm858 init: dropbear SSH started (port 22)` in the UART log).
 
-Параметры по умолчанию (см. `kernel/sunxi/initramfs.sh` / `meter/src/net.rs`):
-- **IP:** `192.168.50.147/24` (статика по умолчанию; можно изменить в UI `Utility -> NET`)
-- **Порт:** `22`
-- **Пользователь:** `root`
-- **Пароль:** пустой (dropbear запускается с `-B`, blank-password login разрешён)
+Default parameters (see `kernel/sunxi/initramfs.sh` / `meter/src/net.rs`):
+- **IP:** `192.168.50.147/24` (static by default; can be changed in the UI `Utility -> NET`)
+- **Port:** `22`
+- **User:** `root`
+- **Password:** empty (dropbear is started with `-B`, blank-password login is allowed)
 
-Подключение с хоста:
+Connecting from the host:
 ```bash
 ssh root@192.168.50.147
 ```
 
-Если SSH-клиент отказывается от пустого пароля или сначала пробует ключи:
+If the SSH client rejects an empty password or tries keys first:
 ```bash
 ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168.50.147
 ```
 
-Примечания:
-- Хост должен иметь маршрут в сеть `192.168.50.0/24` (например, IP `192.168.50.x/24` на интерфейсе хоста).
-- Host key ed25519 генерируется при загрузке, если его нет в `/etc/dropbear`; при FEL/RAM-загрузке без сохранённого состояния ключ может меняться между загрузками, поэтому SSH-клиент может предупредить о смене ключа.
-- SSH можно отключить/включить и настроить сеть в UI `Utility -> NET`; настройки сохраняются в state-файл OpenDM858, если он доступен.
+Notes:
+- The host must have a route to the network `192.168.50.0/24` (for example, an IP `192.168.50.x/24` on a host interface).
+- The ed25519 host key is generated at boot if it is not in `/etc/dropbear`; with a FEL/RAM boot and no saved state the key may change between boots, so the SSH client may warn about a changed key.
+- SSH can be disabled/enabled and the network configured in the UI `Utility -> NET`; the settings are saved to the OpenDM858 state file if it is available.
 
-## 6. Что должно произойти после загрузки
-- Грузятся U-Boot → kernel (6.12, `-opendm858`) → initramfs `/init` (busybox).
-- `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), сброс дисплейного тракта и modprobe модулей дисплея (mainline DRM), `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
-- На UART: сообщения загрузки, логи `opendm858 init: ...`, маркер `opendm858 init: shell available on ttyS0` и доступный интерактивный shell на `ttyS0` (см. 5.4). На экране (при рабочем display) запускается UI.
-- При наличии spidev UI стартует с аппаратным фронтендом (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
-- `opendm858` применяет stock-конфигурации HY3131+595 (по реализованной логике) при выборе режимов/диапазонов. Кнопка **Utility → Read AD** читает сырые AD1/AD2/RAW.
-- Декодированные измерения (`read`/`:READ?`) могут быть недоступны (`NotImplemented`) — это ожидаемое ограничение текущей реализации; конфиг-применение и raw AD при этом работают.
+## 6. What should happen after boot
+- U-Boot -> kernel (6.12, `-opendm858`) -> initramfs `/init` (busybox) load in turn.
+- `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), reset the display path and modprobe the display modules (mainline DRM), `devmem` PE5=HIGH, passive HY3131 probe/scan (if `/dev/spidev*` exists), wait for `/dev/fb0`, `kdgraphics`, start the UI.
+- On UART: boot messages, `opendm858 init: ...` logs, the marker `opendm858 init: shell available on ttyS0` and an interactive shell available on `ttyS0` (see 5.4). On the screen (if the display works) the UI starts.
+- If a spidev is present, the UI starts with the hardware front end (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
+- `opendm858` applies the stock HY3131+595 configurations (as implemented) when modes/ranges are selected. The button **Utility -> Read AD** reads the raw AD1/AD2/RAW.
+- Decoded measurements (`read`/`:READ?`) may be unavailable (`NotImplemented`) - this is an expected limitation of the current implementation; config application and raw AD work meanwhile.
 
-## 7. Типовые проблемы
-- **`adb devices` пусто / `Connection refused` к `192.168.50.147:55555`**: нет связи с ADB прибора; `fel-cycle.sh` не сможет сделать `reboot efex`. Подключите ADB к правильному адресу/транспорту или войдите в FEL аппаратно, затем `fel-boot.sh`.
-- **`no usable FEL` / stale FEL**: устройство в `1f3a:efe8`, но `sunxi-fel version` не проходит — нужен USB reset/переподключение (см. логику `fel-cycle.sh`), затем повтор.
-- **`error: initramfs.cpio.zst is older than .../modules.tar.gz`**: пересоберите initramfs (`kernel/sunxi/initramfs.sh` или `kernel/sunxi/build-fast.sh`).
-- **`missing .../u-boot-sunxi-with-spl.bin` / `zImage` / `dtb` / `initramfs`**: соберите недостающие артефакты (см. раздел 3 и `kernel/sunxi/README.md`).
-- **Нет `/dev/ttyUSB0` или пустой UART-лог**: укажите `UART=/dev/ttyUSBx`, проверьте права/кабель/скорость 115200.
-- **Панель чёрная, но UART живой**: проблема display/backlight/init — смотрите UART и `docs/dm858-display.md`.
-- **Запись в 595**: по умолчанию включена в initramfs (`--actuate-595`), так как аппаратно проверена пользователем. При необходимости можно изменить запуск через `OPEN_DM_EXTRA_ARGS` или пересобрать initramfs. Диапазоны **10A / current range 6** и **Ω 2WR range 6** по-прежнему программно запрещены.
+## 7. Common problems
+- **`adb devices` is empty / `Connection refused` to `192.168.50.147:55555`**: no connection to the instrument's ADB; `fel-cycle.sh` cannot do `reboot efex`. Connect ADB to the right address/transport or enter FEL in hardware, then run `fel-boot.sh`.
+- **`no usable FEL` / stale FEL**: the device is in `1f3a:efe8`, but `sunxi-fel version` does not succeed - a USB reset/reconnect is needed (see the `fel-cycle.sh` logic), then retry.
+- **`error: initramfs.cpio.zst is older than .../modules.tar.gz`**: rebuild the initramfs (`kernel/sunxi/initramfs.sh` or `kernel/sunxi/build-fast.sh`).
+- **`missing .../u-boot-sunxi-with-spl.bin` / `zImage` / `dtb` / `initramfs`**: build the missing artifacts (see section 3 and `kernel/sunxi/README.md`).
+- **No `/dev/ttyUSB0` or an empty UART log**: set `UART=/dev/ttyUSBx`, check permissions/cable/the 115200 speed.
+- **The panel is black, but UART is alive**: a display/backlight/init problem - check the UART and `docs/dm858-display.md`.
+- **Writing to 595**: enabled in the initramfs by default (`--actuate-595`), since it was verified on hardware by the user. If needed, you can change the start-up via `OPEN_DM_EXTRA_ARGS` or rebuild the initramfs. The ranges **10A / current range 6** and **Ω 2WR range 6** are still forbidden in software.
 
-## 8. Безопасность
-- Только RAM/FEL, eMMC не модифицируется; возврат в сток — перезагрузкой/питанием.
-- Не актуируйте 595 без подтверждённой раскладки/безопасного состояния (начальное состояние latch неизвестно). Конфигурации HY3131 и выбор режимов применяются согласно реализованной stock-логике с действующими ограничениями.
-- Запрещённые диапазоны (**10A/r6**, **Ω 2WR r6**) блокируются программно. Не пытайтесь обходить защиту.
+## 8. Safety
+- RAM/FEL only, eMMC is not modified; return to stock by reboot/power cycle.
+- Do not actuate 595 without a confirmed layout/safe state (the initial latch state is unknown). HY3131 configurations and mode selection are applied according to the implemented stock logic with the limits in force.
+- Forbidden ranges (**10A/r6**, **Ω 2WR r6**) are blocked in software. Do not try to bypass the protection.
