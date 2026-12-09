@@ -17,7 +17,7 @@ real and verified against a calibrated Fluke.
 <td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
 </tr>
 <tr>
-<td><img src="docs/images/freq-dark.png" alt="Frequency of a 1 kHz generator"></td>
+<td><img src="docs/images/freq-dark.png" alt="Frequency of a 500 Hz generator"></td>
 <td><img src="docs/images/menu-display.png" alt="The Display settings: value size, value font and theme"></td>
 </tr>
 </table>
