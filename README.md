@@ -56,6 +56,9 @@ real and verified against a calibrated Fluke.
 - **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
+- **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
+  for tempco work), and *System → Remote UI*: the meter's screen in a web browser on the network, where the
+  mouse is the touch screen.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
 

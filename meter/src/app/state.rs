@@ -97,6 +97,9 @@ impl App {
                     "boot_default" => {
                         self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    "remote" => {
+                        self.remote_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
                     "chop" => {
                         let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
                         self.meter.set_chop(chop);
@@ -127,7 +130,7 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
@@ -138,6 +141,7 @@ impl App {
             self.value_font.name(),
             self.value_face,
             if self.boot_default { "on" } else { "off" },
+            if self.remote_on { "on" } else { "off" },
             if self.meter.settings().chop { "on" } else { "off" },
             if self.limit_on { "on" } else { "off" },
             self.limit_lo,

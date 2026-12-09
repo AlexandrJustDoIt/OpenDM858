@@ -55,6 +55,12 @@ coordinates (a tap goes the same `SlintView::touch` path as a finger on the pane
 lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). Nothing is persisted - the app runs without a
 settings file. A developer tool for looking at and driving the UI without a meter.
 
+On the meter the same server is a menu switch: *System → Remote UI* starts it on `0.0.0.0:8080`
+(`OPEN_DM_REMOTE_ADDR` changes the address) and the running meter serves its own screen - panel and browser work
+side by side, and a browser's tap takes the same path as a finger. It is off by default and has no password, like
+the meter's SSH; the screen is only encoded when a browser polls for one, so a meter nobody watches pays nothing
+for it.
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in

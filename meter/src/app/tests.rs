@@ -207,6 +207,24 @@ fn beeper_toggles_its_state() {
 }
 
 #[test]
+fn remote_ui_toggles_and_survives_a_restart() {
+    let mut app = App::new();
+    press(&mut app, Action::RemoteToggle);
+    assert!(app.remote_on);
+    assert!(app.toast.contains("Remote UI: on"));
+    press(&mut app, Action::RemoteToggle);
+    assert!(!app.remote_on);
+    // the setting is kept through the state file
+    let path = std::env::temp_dir().join(format!("opendm858-remote-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::RemoteToggle);
+    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let _ = std::fs::remove_file(&path);
+    assert!(again.remote_on);
+}
+
+#[test]
 fn the_settings_survive_a_restart_only_through_a_state_file() {
     let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);

@@ -12,9 +12,10 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use opendm858_render::png::png_of;
 
@@ -22,73 +23,105 @@ use crate::input::touch::Touch;
 use crate::view::View;
 use crate::{make_app, make_view, script, HwOpts};
 
-/// What the HTTP threads share with the meter loop.
-struct Shared {
+/// What the HTTP threads share with the meter loop: the screen out, the touches and commands in. Lives with the
+/// loop - `--serve` runs its own, and `--live` has one behind System > Remote UI.
+pub(super) struct Shared {
     /// The screen as it was last drawn, as PNG.
     png: Mutex<Vec<u8>>,
     /// Touches from the browser, applied in order on the next turn.
     touches: Mutex<Vec<Touch>>,
     /// Script lines from the page's command box, with where each answer goes.
     cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
+    /// Serving at all: System > Remote UI switches it off and on (`--serve` keeps it on).
+    on: AtomicBool,
+    /// A browser asked for a frame since the last one was drawn - the loop only encodes PNGs then, so a meter
+    /// nobody watches over the network pays nothing.
+    wanted: AtomicBool,
+}
+
+impl Shared {
+    pub(super) fn new() -> Self {
+        Self {
+            png: Mutex::new(Vec::new()),
+            touches: Mutex::new(Vec::new()),
+            cmds: Mutex::new(Vec::new()),
+            on: AtomicBool::new(false),
+            wanted: AtomicBool::new(true),
+        }
+    }
+
+    pub(super) fn set_on(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
+    /// The loop draws a frame when this is true: a browser asked, or none was drawn yet.
+    pub(super) fn needs_frame(&self) -> bool {
+        self.wanted.swap(false, Ordering::Relaxed) || self.png.lock().unwrap().is_empty()
+    }
+
+    /// The screen the next polls answer with.
+    pub(super) fn push_frame(&self, png: Vec<u8>) {
+        *self.png.lock().unwrap() = png;
+    }
+
+    /// Every touch since the last call, in order.
+    pub(super) fn drain_touches(&self) -> Vec<Touch> {
+        self.touches.lock().unwrap().drain(..).collect()
+    }
+
+    /// Every command from the command box since the last call, with where its answer goes.
+    pub(super) fn drain_cmds(&self) -> Vec<(String, mpsc::Sender<String>)> {
+        self.cmds.lock().unwrap().drain(..).collect()
+    }
+}
+
+/// Binds `addr` and serves in background threads; `shared` connects them to the meter loop.
+pub(super) fn start_server(addr: &str, shared: Arc<Shared>) -> Result<(), String> {
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(s) => {
+                    let shared = Arc::clone(&shared);
+                    thread::spawn(move || {
+                        let _ = handle(shared, s);
+                    });
+                }
+                Err(e) => eprintln!("opendm858: serve: accept failed: {e}"),
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Serves the meter on `addr` (default 127.0.0.1:8080) until killed. Like `--live`: the simulated front end (or the
 /// hardware one with `--device`) measures for real, the clock runs, the trend fills; only the glass is the browser.
 pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     let addr = addr.unwrap_or("127.0.0.1:8080");
-    let listener = match TcpListener::bind(addr) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("opendm858: --serve {addr}: {e}");
-            std::process::exit(2);
-        }
-    };
-    eprintln!("opendm858: the meter in the browser at http://{addr}/");
-    let shared = Arc::new(Shared {
-        png: Mutex::new(Vec::new()),
-        touches: Mutex::new(Vec::new()),
-        cmds: Mutex::new(Vec::new()),
-    });
-    {
-        let shared = Arc::clone(&shared);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                match stream {
-                    Ok(s) => {
-                        let shared = Arc::clone(&shared);
-                        thread::spawn(move || {
-                            let _ = handle(shared, s);
-                        });
-                    }
-                    Err(e) => eprintln!("opendm858: serve: accept failed: {e}"),
-                }
-            }
-        });
+    let shared = Arc::new(Shared::new());
+    shared.set_on(true);
+    if let Err(e) = start_server(addr, Arc::clone(&shared)) {
+        eprintln!("opendm858: --serve {e}");
+        std::process::exit(2);
     }
+    eprintln!("opendm858: the meter in the browser at http://{addr}/");
 
     let mut app = make_app(hw, None, crate::app::Clock::System);
     let mut view = make_view(&mut app, false);
-    let mut last_png = Instant::now() - Duration::from_secs(1);
     loop {
         app.measure();
-        for t in shared.touches.lock().unwrap().drain(..) {
+        for t in shared.drain_touches() {
             view.touch(&mut app, t);
         }
-        for (line, reply) in shared.cmds.lock().unwrap().drain(..) {
+        for (line, reply) in shared.drain_cmds() {
             let answer = match script::line(&mut app, &mut view, &line) {
                 Ok(()) => String::new(),
                 Err(e) => e,
             };
             let _ = reply.send(answer);
         }
-        // the screen as PNG: only when it changed, and at most ten times a second (a full frame per PNG anyway)
-        let (drawn, _) = view.frame(&app);
-        let now = Instant::now();
-        if (!drawn.is_empty() && now.duration_since(last_png) >= Duration::from_millis(100))
-            || shared.png.lock().unwrap().is_empty()
-        {
-            *shared.png.lock().unwrap() = png_of(view.canvas(&app));
-            last_png = now;
+        if shared.needs_frame() {
+            shared.push_frame(png_of(view.canvas(&app)));
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -117,9 +150,16 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     let method = words.next().unwrap_or("").to_string();
     let target = words.next().unwrap_or("/").to_string();
     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    if !shared.on.load(Ordering::Relaxed) {
+        return respond(&mut s, "503 Service Unavailable", "text/plain", b"the remote UI is off");
+    }
     match (method.as_str(), path) {
         ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
-        ("GET", "/frame.png") => respond(&mut s, "200 OK", "image/png", &shared.png.lock().unwrap()),
+        ("GET", "/frame.png") => {
+            // the loop draws a frame for the next poll only when a poll came in
+            shared.wanted.store(true, Ordering::Relaxed);
+            respond(&mut s, "200 OK", "image/png", &shared.png.lock().unwrap())
+        }
         ("GET", "/touch") => {
             let q = query_map(query);
             let at = |k: &str| q.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
