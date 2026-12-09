@@ -34,12 +34,12 @@ fn full_scale_labels_match_the_stock_ones() {
 #[test]
 fn the_network_mode_toggles() {
     let mut app = App::new();
+    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
+    press(&mut app, Action::NetModeToggle);
     assert_eq!(app.net.mode, crate::net::NetMode::Static);
+    assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Static.name()));
     press(&mut app, Action::NetModeToggle);
     assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
-    assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Dhcp.name()));
-    press(&mut app, Action::NetModeToggle);
-    assert_eq!(app.net.mode, crate::net::NetMode::Static);
 }
 
 #[test]
