@@ -3,42 +3,78 @@
 
 //! Installing an update from the USB stick, the file browser, and the default-boot flag.
 
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use super::boot::{self, BootDisk, OUR_LOADER};
 use super::{App, Overlay};
 
-/// Install an update package the user picked: a boot image directly, or a GEL (the stock
-/// updater's gzip tar) with the image inside.
-pub(super) fn install_package(pkg: &std::path::Path) -> Result<String, String> {
-    let p10 = blkdev("p10");
-    if pkg.extension().is_some_and(|x| x == "img") {
-        return install_update_from(pkg, &p10);
-    }
-    // unpack the package (the stock updater's gzip tar) and use the image inside it
-    let tmp = std::path::PathBuf::from("/tmp/opendm858-update");
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).map_err(|e| format!("{e}"))?;
-    let status = std::process::Command::new("tar")
-        .args(["-xzf"])
-        .arg(pkg)
-        .args(["-C"])
-        .arg(&tmp)
-        .status()
-        .map_err(|e| format!("tar: {e}"))?;
-    if !status.success() {
-        return Err(format!("{}: unpack failed", pkg.display()));
-    }
-    let img = walk_img(&tmp).ok_or("no boot image in the package")?;
-    install_update_from(&img, &p10)
+/// Install an update package the user picked: a GEL (the stock updater's gzip tar) or a boot image, with the loader
+/// of its release (in the GEL, or next to the image); see `install_package_on`.
+pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
+    install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"))
 }
 
-pub(super) fn walk_img(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+/// Install an update on the meter `d`, unpacking a package in `tmp`: the loader of its release first (kept in the
+/// meter, and at sector 16 when ours is there: `boot::take_update_loader`), then the image into the recovery slot.
+/// A GEL holds the image as tools/opendm858-boot.img, next to the loader; a bare image takes the loader next to it.
+pub(super) fn install_package_on(d: &BootDisk, pkg: &Path, tmp: &Path) -> Result<String, String> {
+    let name = pkg.to_string_lossy().to_lowercase();
+    let (img, loader) = if name.ends_with(".img") {
+        let next_to = pkg.with_file_name(OUR_LOADER);
+        (pkg.to_path_buf(), next_to.is_file().then_some(next_to))
+    } else {
+        let _ = std::fs::remove_dir_all(tmp);
+        std::fs::create_dir_all(tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let status = std::process::Command::new("tar")
+            .args(["-xzf"])
+            .arg(pkg)
+            .args(["-C"])
+            .arg(tmp)
+            .status()
+            .map_err(|e| format!("tar: {e}"))?;
+        if !status.success() {
+            return Err(format!("{}: unpack failed", pkg.display()));
+        }
+        let img = find_file(tmp, &|p| p.extension().is_some_and(|x| x == "img")).ok_or("no boot image in the package")?;
+        (img, find_file(tmp, &|p| p.file_name().is_some_and(|n| n == OUR_LOADER)))
+    };
+    let mut head = vec![0u8; 64];
+    std::fs::File::open(&img)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .map_err(|e| format!("{}: {e}", img.display()))?;
+    if &head[..8] != b"ANDROID!" {
+        return Err(format!("{}: not a boot image", img.display()));
+    }
+    let loader = match &loader {
+        Some(p) => Some(std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?),
+        None => None,
+    };
+    // an image without its loader goes in only if the loader at sector 16 boots it: one whose addresses are outside
+    // what our loader takes needs the loader of its release
+    if loader.is_none() && boot::ours_at_sector_16(d) && !boot::falcon_takes(&head) {
+        return Err(format!(
+            "{}: the loader at sector 16 does not boot this image - put the {OUR_LOADER} of its release next to it",
+            img.display()
+        ));
+    }
+    let new_loader = match &loader {
+        Some(l) => boot::take_update_loader(d, l)?,
+        None => false,
+    };
+    let msg = install_update_from(d, &img)?;
+    Ok(if new_loader { format!("{msg}, new loader") } else { msg })
+}
+
+/// The first file under `dir` that `want` takes.
+fn find_file(dir: &Path, want: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
-        let ok = std::fs::read_dir(&d).ok()?;
-        for e in ok.flatten() {
+        for e in std::fs::read_dir(&d).ok()?.flatten() {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "img") {
+            } else if want(&p) {
                 return Some(p);
             }
         }
@@ -46,42 +82,43 @@ pub(super) fn walk_img(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
-pub(super) fn install_update_from(img: &std::path::Path, p10: &str) -> Result<String, String> {
-    use std::io::{Read, Write};
-    let mut f = std::fs::File::open(img).map_err(|e| format!("{}: {e}", img.display()))?;
-    let mut magic = [0u8; 8];
-    f.read_exact(&mut magic).map_err(|e| format!("{}: {e}", img.display()))?;
-    if &magic != b"ANDROID!" {
-        return Err(format!("{}: not a boot image", img.display()));
+/// The size of the recovery slot: a file standing in for it in the tests, the block device's sysfs size on the meter.
+fn slot_size(p10: &Path) -> u64 {
+    if let Ok(m) = std::fs::metadata(p10) {
+        if m.is_file() {
+            return m.len();
+        }
     }
-    let len = f.metadata().map_err(|e| format!("{e}"))?.len();
-    // the slot must fit the image: 32 MiB on the stock table
-    let slot = std::fs::read_to_string("/sys/class/block/mmcblk0p10/size")
+    let name = p10.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    std::fs::read_to_string(format!("/sys/class/block/{name}/size"))
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .map(|sectors| sectors * 512)
-        .unwrap_or(32 * 1024 * 1024);
+        .unwrap_or(32 * 1024 * 1024)
+}
+
+/// The image into the recovery slot, after keeping the slot's content in the meter: `boot::write_recovery`, which
+/// never leaves a half-written image that boots, and puts the slot back as it was when a write fails.
+pub(super) fn install_update_from(d: &BootDisk, img: &Path) -> Result<String, String> {
+    let data = std::fs::read(img).map_err(|e| format!("{}: {e}", img.display()))?;
+    if !data.starts_with(b"ANDROID!") {
+        return Err(format!("{}: not a boot image", img.display()));
+    }
+    let len = data.len() as u64;
+    // the slot must fit the image: 32 MiB on the stock table
+    let slot = slot_size(&d.recovery);
     if len > slot {
         return Err(format!("image {len} bytes does not fit the {slot}-byte slot"));
     }
-    // keep the slot's previous content inside the meter (one file, overwritten each time):
-    // next to the update it sat on the USB stick looking exactly like an update, and picking
-    // it "installed" the old system back
-    let _ = std::fs::create_dir_all("/data/opendm858");
-    let bak = std::path::PathBuf::from("/data/opendm858/opendm858-p10-backup.img");
-    if let (Ok(mut src), Ok(mut dst)) = (
-        std::fs::File::open(p10),
-        std::fs::File::create(&bak),
-    ) {
-        std::io::copy(&mut src, &mut dst).ok();
-    }
-    let data = std::fs::read(img).map_err(|e| format!("{}: {e}", img.display()))?;
-    let mut dev = std::fs::OpenOptions::new()
-        .write(true)
-        .open(p10)
-        .map_err(|e| format!("{p10}: {e}"))?;
-    dev.write_all(&data).map_err(|e| format!("{p10}: {e}"))?;
-    dev.sync_all().ok();
+    let mut old = Vec::with_capacity(slot as usize);
+    std::fs::File::open(&d.recovery)
+        .and_then(|f| f.take(slot).read_to_end(&mut old))
+        .map_err(|e| format!("{}: {e}", d.recovery.display()))?;
+    // the slot's previous content, kept in the meter (one file, overwritten each time): next to the update it sat on
+    // the USB stick looking exactly like an update, and picking it "installed" the old system back
+    let bak = d.keep.join("opendm858-p10-backup.img");
+    let _ = boot::keep_file(&bak, &old);
+    boot::write_recovery(d, &data, &old)?;
     Ok(format!("Update installed: {} ({} bytes, backup {})", img.display(), len, bak.display()))
 }
 

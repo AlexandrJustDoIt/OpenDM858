@@ -12,13 +12,19 @@ kernel from kernel.org instead:
 | `build.sh` | full Docker build, results in `out/base/` |
 | `build-fast.sh` | incremental rebuild of `out/base/` in the same Docker volume (the debug loop) |
 | `docker.sh` | the build images: tagged by the hash of their Dockerfile, the base image pinned by its digest |
-| `initramfs.sh` | packs `/init` (loader.c), `opendm858` and the built modules into `initramfs.cpio.gz` |
-| `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC) |
+| `initramfs.sh` | packs busybox (`/init` is busybox init, running `/etc/init.d/rcS`), `opendm858` and the built modules into `initramfs.cpio.zst` (the install image and the FEL boot) and `initramfs.cpio.gz` |
+| `layout.env` | where each part goes in RAM: U-Boot's standard sunxi addresses; `check-layout.sh` holds the DTS, the loaders and the tools to it |
+| `mkbootimg.py` / `build-gel.py` | the boot image (`out/opendm858-boot.img`: the exact initramfs range in the appended DTB) and the update (`out/OpenDM858Update.GEL`: image + loader); `test_mkbootimg.py` |
+| `emmc-install.sh` / `gel/do_extract.sh` | the installs; `test-boot-choice.sh` runs them on files standing in for the eMMC |
+| `draw-layout.py` | draws the layout picture in `docs/dm858-boot.md` from `layout.env`; `--check` (run by `check-layout.sh`) fails when the committed one is stale |
+| `fuzz-installs.py` | cuts the power, or fails the write, at every write of every install and update path on fake meters, and checks what the meter would boot (CI: `--quick`) |
+| `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC); `IMG=` boots an install image as an installed meter does |
 
 ```sh
 kernel/sunxi/build.sh
-# out/base/Image             zImage, ARMv7
+# out/base/zImage            the kernel, ARMv7 (mkbootimg.py appends the DTB for the install image)
 # out/base/*.dtb             board DT
+# out/base/System.map        where the unpacked kernel ends: check-layout.sh holds it below the zImage
 # out/base/config            the resolved kernel configuration
 # out/base/kernel.release    module directory name
 # out/base/modules.tar.gz    modules_install tree
@@ -30,14 +36,15 @@ The first build is `build.sh` (it fills the Docker volume with the kernel tree).
 that use the incremental loop:
 
 ```sh
-kernel/sunxi/build-fast.sh                        # Image, DTB, disp.ko + initramfs
+kernel/sunxi/build-fast.sh                        # zImage, DTB, disp.ko + initramfs
 kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log  # Android -> reboot efex -> FEL boot, UART to the log
 ```
 
-`build-fast.sh` resets only the files the patches and the `disp2-src/` copy touch, re-applies
-them, rebuilds, and then re-runs `initramfs.sh`. That last step matters: the FEL boot loads
-`disp.ko` **from the initramfs**, so a stale `initramfs.cpio.gz` silently boots the previous
-driver. `fel-boot.sh` refuses the default initramfs when it is older than the built module.
+`build-fast.sh` unpacks the source again (the files keep their dates, so make rebuilds only what
+the patches touch), re-applies the patches, rebuilds, and then re-runs `initramfs.sh`. That last
+step matters: the FEL boot loads `disp.ko` **from the initramfs**, so a stale `initramfs.cpio.zst`
+silently boots the previous driver. `fel-boot.sh` refuses the default initramfs when it is older
+than the built module.
 
 A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture, troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
 

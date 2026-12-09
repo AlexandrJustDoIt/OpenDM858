@@ -46,7 +46,7 @@ cd ../dmmd && cargo build --release --target armv7-unknown-linux-musleabihf
 `fel-boot.sh` загружает initramfs, в котором лежат `opendm858` и модули (`disp.ko` и др.). Если initramfs старее собранного модуля, `fel-boot.sh` (по умолчанию) откажется запускаться.
 ```bash
 kernel/sunxi/initramfs.sh
-# результат: kernel/sunxi/initramfs.cpio.gz
+# результат: kernel/sunxi/initramfs.cpio.zst (его грузит fel-boot.sh и несёт образ установки) и .cpio.gz
 ```
 Текущий `rcS` в initramfs: поднимает окружение, выставляет PE5 (analog_power), делает passive HY3131-probe, ждёт `/dev/fb0`, затем запускает  
 `/opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (актуирование 595 **on** по умолчанию, аппаратно проверено), если найден spidev. Переопределение/доп. аргументы: `OPEN_DM_EXTRA_ARGS`.
@@ -55,7 +55,7 @@ kernel/sunxi/initramfs.sh
 - Первый полный билд (один раз, заполняет docker volume): `kernel/sunxi/build.sh`
 - Инкрементальный цикл (пересобирает и обновляет initramfs): `kernel/sunxi/build-fast.sh`
 
-Артефакты по умолчанию: `kernel/sunxi/out/base/Image`, `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`, модули в `kernel/sunxi/out/base/modules/`.
+Артефакты по умолчанию: `kernel/sunxi/out/base/zImage`, `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`, `kernel/sunxi/out/base/System.map`, модули в `kernel/sunxi/out/base/modules/`.
 
 ## 4. Вход в FEL из стока (основной способ — ADB)
 
@@ -94,11 +94,11 @@ LD_LIBRARY_PATH=kernel/sunxi/.fel-tool kernel/sunxi/.fel-tool/sunxi-fel version
 
 Необходимые файлы (пути по умолчанию, см. `fel-boot.sh`):  
 - `kernel/sunxi/uboot/out/u-boot-sunxi-with-spl.bin`
-- `kernel/sunxi/out/base/Image`
+- `kernel/sunxi/out/base/zImage` (без DTB в хвосте)
 - `kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`
-- `kernel/sunxi/initramfs.cpio.gz`
+- `kernel/sunxi/initramfs.cpio.zst`
 
-Адреса загрузки (фиксированы в скрипте): U-Boot `0x4a000000`, kernel `0x42000000`, DTB `0x43000000`, initrd `0x41000000`, uEnv `0x43100000`.
+Адреса загрузки - стандартная раскладка U-Boot для sunxi, из `kernel/sunxi/layout.env`: U-Boot `0x4a000000`, kernel `0x42000000`, DTB `0x43000000`, uEnv `0x43100000`, initrd `0x43400000`. U-Boot ничего не копирует (`initrd_high`, `fdt_high`): ядро распаковывает архив там, куда его загрузили, как на установленном приборе. `IMG=out/opendm858-boot.img kernel/sunxi/fel-boot.sh` грузит образ установки по адресам из его заголовка.
 
 ### 5.1 Вариант A — автоматический цикл (рекомендуется): `fel-cycle.sh`
 Делает: ожидание устройства (Android/FEL), при необходимости recovery из stale FEL, `adb connect` + `reboot efex`, ожидание готового FEL, запуск захвата UART, `fel-boot.sh`, стрим/сводка лога.
@@ -200,8 +200,8 @@ ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168
 ## 7. Типовые проблемы
 - **`adb devices` пусто / `Connection refused` к `192.168.50.147:55555`**: нет связи с ADB прибора; `fel-cycle.sh` не сможет сделать `reboot efex`. Подключите ADB к правильному адресу/транспорту или войдите в FEL аппаратно, затем `fel-boot.sh`.
 - **`no usable FEL` / stale FEL**: устройство в `1f3a:efe8`, но `sunxi-fel version` не проходит — нужен USB reset/переподключение (см. логику `fel-cycle.sh`), затем повтор.
-- **`error: initramfs.cpio.gz is older than .../disp.ko`**: пересоберите initramfs (`kernel/sunxi/initramfs.sh` или `kernel/sunxi/build-fast.sh`).
-- **`missing .../u-boot-sunxi-with-spl.bin` / `Image` / `dtb` / `initramfs`**: соберите недостающие артефакты (см. раздел 3 и `kernel/sunxi/README.md`).
+- **`error: initramfs.cpio.zst is older than .../disp.ko`**: пересоберите initramfs (`kernel/sunxi/initramfs.sh` или `kernel/sunxi/build-fast.sh`).
+- **`missing .../u-boot-sunxi-with-spl.bin` / `zImage` / `dtb` / `initramfs`**: соберите недостающие артефакты (см. раздел 3 и `kernel/sunxi/README.md`).
 - **Нет `/dev/ttyUSB0` или пустой UART-лог**: укажите `UART=/dev/ttyUSBx`, проверьте права/кабель/скорость 115200.
 - **Панель чёрная, но UART живой**: проблема display/backlight/init — смотрите UART и `docs/dm858-diagnostics.md`.
 - **Запись в 595**: по умолчанию включена в initramfs (`--actuate-595`), так как аппаратно проверена пользователем. При необходимости можно изменить запуск через `OPEN_DM_EXTRA_ARGS` или пересобрать initramfs. Диапазоны **10A / current range 6** и **Ω 2WR range 6** по-прежнему программно запрещены.

@@ -8,10 +8,15 @@ the table the stock system uses; nothing here has been written to the unit.
 - `mmcblk0`: 31.2 GB **eMMC**, 61 071 360 sectors of 512 bytes.
 - Controller: `/dev/block/platform/soc.0/1c11000.sdmmc`, that is **SDC2** (`mmc@1c11000`), not MMC0 (SD, `1c0f000`).
   The device tree therefore enables `&mmc2` as 8-bit, and `mmc0` is aliased to it so the name is `mmcblk0`.
-- Hardware boot partitions: `mmcblk0boot0` and `mmcblk0boot1`, 4 MiB each. Their content is not read yet.
+- Hardware boot partitions: `mmcblk0boot0` and `mmcblk0boot1`, 4 MiB each: all zeros (read 2026-12-09), and the R40's
+  boot ROM never boots from them.
 - Partition table: **MBR (msdos)**, not GPT. Logical partitions 5..17 sit inside extended partition 3.
-- The area before partition 2 (sectors 1..73727, about 36 MiB) is not in any partition. This is where an Allwinner boot
-  loader would live, but the stock content there has not been read.
+- The area before partition 2 (sectors 1..73727, about 36 MiB) is not in any partition: the boot area. Read on the unit
+  (read-only, 2026-12-09): sectors 0-13 the partition table (the MBR and 13 extended records, one per logical
+  partition); the stock boot0 (32 KiB) at 8 KiB, where the boot ROM starts, and its spare copy at 128 KiB; the stock
+  U-Boot package (`sunxi-package`, ~1.1 MiB) at 12 MiB and its copy at ~16 MiB; 64 KiB of stock data at 20 MiB;
+  zeros in between and up to p2. Details and what OpenDM858 writes there: dm858-boot.md, Back to the stock loader.
+- The partitions follow each other with no gaps, and p1 ends with the eMMC.
 
 ## Partitions
 
@@ -19,7 +24,7 @@ Sizes from `/proc/partitions` (KiB). `by-name` links are the names the stock ini
 
 | Part | by-name | Start sector | Size | FS / label | Mounted at (stock) | Note |
 |---|---|---|---|---|---|---|
-| p1 | UDISK | 39 657 472 | 10.26 GiB | vfat, `T3` | `/data/media/sdcard` | user storage (FAT), not an SD slot |
+| p1 | UDISK | 39 657 472 | 10.21 GiB | vfat, `T3` | `/data/media/sdcard` | user storage (FAT), not an SD slot |
 | p2 | bootloader | 73 728 | 32 MiB | vfat (msdos), `Volumn` | `/bootloader` | FAT16 |
 | p3 | (extended) | 1 | 18.9 GiB | container | | holds p5..p17 |
 | p5 | env | 139 264 | 16 MiB | raw | | boot environment, probably U-Boot env |
@@ -43,7 +48,8 @@ starts after rounding.
 
 - **The stock DTB is in p6.** An Android boot image carries the DTB, so reading p6 gives the DTB the DTS skeleton is
   waiting for: DRAM, PMIC, eMMC pins and bus width, Ethernet, USB, display, and the front-panel and relay GPIOs.
-- **p5 (env) and the unpartitioned area** hold the stock boot chain. Dump them before writing anything there.
+- **p5 (env) and the unpartitioned area** hold the stock boot chain. OpenDM858's loader replaces only the stock
+  boot0 and its spare copy (8 KiB to 558 KiB), after keeping the first 4 MiB (dm858-boot.md).
 - **p2 is a FAT16 partition with a boot-related label.** Its files are not read yet.
 - **p15 `rigol`** holds data that a replacement must keep if the user wants to return to stock: calibration and
   licence files. Do not format or overwrite it.

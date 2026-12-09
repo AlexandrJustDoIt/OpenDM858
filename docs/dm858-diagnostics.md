@@ -34,19 +34,20 @@ working even when `/init` is broken.
 2. **The external initramfs is not being unpacked.** The UART log shows
    `Loading Ramdisk to 49f00000, end 4a000000 ... OK` followed by
    `Initramfs unpacking failed: invalid magic at start of compressed archive`.
-   The file written over FEL must be a gzip-compressed newc cpio; check it on
-   the host with:
+   The file written over FEL must be a compressed newc cpio (zstd, or gzip);
+   check it on the host with:
    ```sh
-   file kernel/sunxi/initramfs.cpio.gz
-   gzip -t kernel/sunxi/initramfs.cpio.gz
-   gzip -dc kernel/sunxi/initramfs.cpio.gz | cpio -t | head
+   file kernel/sunxi/initramfs.cpio.zst
+   zstd -t kernel/sunxi/initramfs.cpio.zst
+   zstd -dc kernel/sunxi/initramfs.cpio.zst | cpio -t | head
    ```
-   Also check the size in the `bootz`. The initramfs now carries the
-   loader, `opendm858` and the modules, so it no longer fits in 1 MiB;
+   Also check the size in the `bootz`. The initramfs now carries
+   `opendm858`, busybox and the modules, so it no longer fits in 1 MiB;
    `fel-boot.sh` passes the exact size in the uEnv it loads
-   (`bootz 0x42000000 0x41000000:<size> 0x43000000`). Declaring more room than the
-   gzip stream uses is safe; declaring less truncates it. The register dumper
-   does not depend on the initramfs.
+   (`bootz 0x42000000 0x43400000:<size> 0x43000000`), and the install image
+   carries it in the DTB appended to the zImage. Declaring less than the
+   archive truncates it. The register dumper does not depend on the
+   initramfs.
 3. **The `замечание.txt` hypothesis is obsolete.** TCON-TOP reset deassert and
    the bus clock are already moved from `bind()` to `probe()` before
    `component_add()` by `0005-tcon-top-clocks.patch`.

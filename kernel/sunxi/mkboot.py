@@ -5,9 +5,11 @@
 
   mkboot.py OUT.img ZIMAGE DTB INIT [--cmdline TEXT]
 
-ZIMAGE is kernel/sunxi/out/base/Image, DTB the matching sun8i-r40-rigol-dm858.dtb, INIT the program that becomes /init
+ZIMAGE is kernel/sunxi/out/base/zImage, DTB the matching sun8i-r40-rigol-dm858.dtb, INIT the program that becomes /init
 (the meter: meter/target/armv7-unknown-linux-musleabihf/release/opendm858). The kernel is built with
-CONFIG_ARM_APPENDED_DTB, so the DTB behind the zImage is found without a loader that passes one.
+CONFIG_ARM_APPENDED_DTB, so the DTB behind the zImage is found without a loader that passes one; mkbootimg.py's
+set_initrd writes the ramdisk's exact range into it (the DTS holds an empty placeholder). The install image is
+mkbootimg.py's.
 
 Addresses and page size are the ones of the stock DM858 boot image (kernel 0x40008000, ramdisk 0x41000000, page 2048).
 Nothing here is written to a device; the image is a candidate for the test described in docs/dm858-kernel.md.
@@ -17,6 +19,9 @@ import hashlib
 import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mkbootimg import set_initrd  # noqa: E402
 
 PAGE = 2048
 KERNEL_ADDR = 0x40008000
@@ -56,9 +61,10 @@ def main(argv):
     cmdline = DEFAULT_CMDLINE
     if "--cmdline" in argv:
         cmdline = argv[argv.index("--cmdline") + 1]
-    kernel = open(zimage, "rb").read() + open(dtb, "rb").read()
+    kernel_only = open(zimage, "rb").read()
     init_data = open(init, "rb").read()
     ramdisk = gzip.compress(cpio_newc([("init", init_data, 0o100755)]), 9)
+    kernel = kernel_only + set_initrd(open(dtb, "rb").read(), RAMDISK_ADDR, RAMDISK_ADDR + len(ramdisk))
 
     h = bytearray(PAGE)
     h[0:8] = b"ANDROID!"

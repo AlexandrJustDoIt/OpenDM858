@@ -88,7 +88,8 @@ read every 10 s, room air, the meter closed on the bench.
 - The element debug info that the scripts' `press` needs costs 8 KB.
 - The boot image (the p10 slot holds 32 MiB): zImage 6.8 MB, initramfs 2.5 MB with the `develop` binary (about
   6.7 MB with Slint), DTB 29 KB: about 13.6 MB with Slint. Measured with `feature/slint-ui-default`'s app: initramfs
-  6.3 MB, so 13.1 MB in all; the initramfs has an 8 MiB window (`linux,initrd-end` in the DTS, U-Boot's bootz).
+  6.3 MB, so 13.1 MB in all; `mkbootimg.py` prints what the 32 MiB slot leaves at every build. Every boot
+  unpacks exactly the archive: its range is written into the DTB appended to the zImage (dm858-boot.md).
 
 ## Cores
 

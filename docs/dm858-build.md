@@ -63,19 +63,32 @@ kernel/sunxi/uboot/build.sh  # mainline U-Boot 2026.10: u-boot-sunxi-with-spl.bi
 ```
 
 Based on `Bananapi_M2_Ultra_defconfig` with `CONFIG_DRAM_CLK=480` (the DM858's DDR3 runs at 480 MHz, read from the
-stock device tree). Its `bootcmd` boots the eMMC (the recovery slot p10, else the stock p6); for the FEL flow
-`fel-boot.sh` loads a uEnv whose `bootcmd` is `bootz 0x42000000 0x41000000:<size> 0x43000000` instead.
+stock device tree). Its `bootcmd` boots the eMMC (the recovery slot p10, at the addresses the image header names,
+else the stock p6); for the FEL flow `fel-boot.sh` loads a uEnv whose `bootcmd` is
+`bootz 0x42000000 0x43400000:<size> 0x43000000` instead, with `initrd_high` and `fdt_high` off so nothing is copied.
+The addresses are U-Boot's standard sunxi layout, in `kernel/sunxi/layout.env` (docs/dm858-boot.md, The install
+image). The falcon SPL's address check is `uboot/dm858-falcon.h`; `uboot/test-falcon.c` runs it on the PC.
 
 ## 5. The initramfs
 
 ```sh
-kernel/sunxi/initramfs.sh    # opendm858 as /init -> kernel/sunxi/initramfs.cpio.gz
+kernel/sunxi/initramfs.sh    # -> kernel/sunxi/initramfs.cpio.zst (the install image, the FEL boot) and .cpio.gz
 ```
 
-The script builds `loader.c` statically if needed, then packs `/init`, `opendm858`
-and the `disp2`/`cfb` modules from `kernel/sunxi/out/base/modules/`. `/init`
-loads the modules with `finit_module`, draws colour bars on `/dev/fb0`, logs to
-`/dev/ttyS0` and idles. `opendm858` is included for the next step.
+The script packs busybox (`/init` is busybox init, which runs `/etc/init.d/rcS`), `opendm858` (the release build
+for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`fbserv`, `kdgraphics`, `mmc-bootcfg`,
+`reboot-efex`), dropbear and the `disp2`/`cfb` modules from `kernel/sunxi/out/base/modules/`. `rcS` mounts the
+meter's partitions, loads the display modules and starts `opendm858 --live`.
+
+## 5b. The boot image and the update
+
+```sh
+python3 kernel/sunxi/mkbootimg.py   # out/base/zImage + initramfs.cpio.zst + the DTB -> out/opendm858-boot.img
+python3 kernel/sunxi/build-gel.py   # the image + uboot/out/u-boot-sunxi-with-spl.bin -> out/OpenDM858Update.GEL
+```
+
+`mkbootimg.py` appends the DTB to the zImage after writing the initramfs's exact range into it, and checks that
+every part fits (`kernel/sunxi/test_mkbootimg.py`); `build-gel.py` packs the loader with it.
 
 ## 6. Boot over FEL (no write to the eMMC)
 
