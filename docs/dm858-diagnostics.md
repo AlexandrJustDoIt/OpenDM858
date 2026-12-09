@@ -41,10 +41,10 @@ working even when `/init` is broken.
    gzip -t kernel/sunxi/initramfs.cpio.gz
    gzip -dc kernel/sunxi/initramfs.cpio.gz | cpio -t | head
    ```
-   Also check the size in the U-Boot `bootcmd`. The initramfs now carries the
-   loader, `opendm858` and the modules, so it no longer fits in 1 MiB; this
-   repository passes `bootz 0x42000000 0x44000000:0x800000 0x43000000`
-   (`kernel/sunxi/uboot/rigol_dm858_defconfig`). Declaring more room than the
+   Also check the size in the `bootz`. The initramfs now carries the
+   loader, `opendm858` and the modules, so it no longer fits in 1 MiB;
+   `fel-boot.sh` passes the exact size in the uEnv it loads
+   (`bootz 0x42000000 0x41000000:<size> 0x43000000`). Declaring more room than the
    gzip stream uses is safe; declaring less truncates it. The register dumper
    does not depend on the initramfs.
 3. **The `замечание.txt` hypothesis is obsolete.** TCON-TOP reset deassert and
@@ -62,12 +62,15 @@ working even when `/init` is broken.
    `[sync:sp done]` / `[bsp_sp done 0,0,0]`, depending on the run). The exact
    stop point moves between boots, which points at a race on the live DE/AXI
    path, not at a single bad read.
-6. **The liveness heartbeat must run on cpu0.** Mainline `sun8i-r40.dtsi`
-   describes only `cpu0`, so SMP brings up a single CPU
-   (`smp: Brought up 1 node, 1 CPU`) and `add_timer_on(t, 1)` never fires.
+6. **The liveness heartbeat must run on a CPU that is up.** Mainline
+   `sun8i-r40.dtsi` describes four cores but no `enable-method` (on the R40 it
+   comes from U-Boot's PSCI, which our secure-mode boot does not install), so
+   before `patches/0015-r40-smp.patch` SMP brought up a single CPU
+   (`smp: Brought up 1 node, 1 CPU`) and `add_timer_on(t, 1)` never fired.
    Every earlier "no `[hb]`, so the CPU is dead" reading was an artefact of
    that. Pinned to cpu0 the heartbeat prints normally; it still separates
-   "spinning with IRQs on" from "IRQs off / bus hang".
+   "spinning with IRQs on" from "IRQs off / bus hang". With the patch all four
+   cores run (`smp: Brought up 1 node, 4 CPUs`).
 7. **The DRM TCON/DSI bus gates are never enabled.** Mainline sun4i TCON/DSI
    are disabled in the board DTS, so `CLK_BUS_TCON_LCD0` (CCU `0x064` bit 26)
    and `CLK_BUS_MIPI_DSI` (CCU `0x060` bit 1) stay off while `disp2` pokes

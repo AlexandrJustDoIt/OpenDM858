@@ -1,0 +1,83 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The meter's screen, 1024 x 600: the top bar, the read-outs or a screen in their place, the function row, and what
+// opens over them, drawn in the order the App's overlay stack has them. The model behind it is the App of src/app,
+// pushed into the `Meter` global every frame.
+
+// Roboto (Apache 2.0) for the text, DSEG7 Classic (SIL OFL) for the value; a user's own faces are registered at
+// start (src/ui/fonts.rs)
+import "fonts/Roboto-Regular.ttf";
+import "fonts/Roboto-Medium.ttf";
+import "fonts/DSEG7Classic-BoldItalic.ttf";
+
+import { Theme, Faces } from "theme.slint";
+import { Meter, ButtonData, PageLine, Reading } from "meter.slint";
+import { TopBar } from "top_bar.slint";
+import { MainPanel, SecondPanel } from "readout.slint";
+import { BottomBar } from "bottom_bar.slint";
+import { DropList, MenuDialog, Toast } from "overlays.slint";
+import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
+
+export { Theme, Meter, ButtonData, PageLine, Reading }
+
+export component MainWindow inherits Window {
+    // the trend's grid in pixels, for the trace
+    out property <int> trend-points: main.trend-points;
+    out property <int> trend-rows: main.trend-rows;
+
+    width: 1024px;
+    height: 600px;
+    background: Theme.bg;
+    default-font-family: Faces.text;
+
+    top := TopBar {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+    }
+    // the body between the bars; the main read-out takes its upper part when the 2ND is on
+    main := MainPanel {
+        // drawn only on the main screen; it keeps its size for the trend's grid
+        visible: !Meter.page-shown && !Meter.browse-shown;
+        x: 12px;
+        y: 54px;
+        width: parent.width - 24px;
+        height: Meter.second-on ? 290px : 470px;
+        reading: Meter.main;
+    }
+    if Meter.second-on: SecondPanel {
+        x: 12px;
+        y: 352px;
+        width: parent.width - 24px;
+        height: 172px;
+        reading: Meter.second;
+    }
+    BottomBar {
+        x: 0px;
+        y: parent.height - 68px;
+        width: parent.width;
+    }
+    // after the function row: a screen's own buttons (the 2ND's DCV, ...) are the ones `press` finds first
+    if Meter.page-shown: Page {
+        x: 12px;
+        y: 54px;
+        width: parent.width - 24px;
+        height: 470px;
+    }
+    if Meter.browse-shown: BrowseDialog {}
+
+    if Meter.menu-shown: MenuDialog {}
+    // a list opened from the menu sits over it
+    if Meter.list-open: DropList {
+        anchored: Meter.list-anchor != 0;
+        anchor-x: Meter.list-anchor == 2 ? top.rate-x : top.range-x;
+        anchor-width: Meter.list-anchor == 2 ? top.rate-width : top.range-width;
+    }
+    if Meter.kb-shown: KeyboardSheet {}
+    if Meter.toast != "": Toast {
+        x: (parent.width - self.width) / 2;
+        y: 54px;
+        text: Meter.toast;
+    }
+}

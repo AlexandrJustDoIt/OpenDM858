@@ -125,9 +125,10 @@ If the stock loader backup is already on the device, you do not need this folder
 - over SSH: `emmc-install.sh loader restore` / `emmc-install.sh default stock`.
 
 The backup is looked up at:
+`/data/opendm858/opendm858-stock-loader.img`,
+`/data/opendm858/dm858-stock-loader-latest.img`,
 `/data/media/sdcard/dm858-stock-loader-latest.img`,
-`/data/media/sdcard/opendm858-stock-loader.img`,
-`/data/opendm858/dm858-stock-loader-latest.img`.
+`/data/media/sdcard/opendm858-stock-loader.img`.
 
 If none of these exist, use this recovery folder (that is exactly the case this solves).
 

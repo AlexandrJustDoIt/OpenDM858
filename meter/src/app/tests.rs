@@ -1,0 +1,284 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+use opendm858_dmm::{Calculation, Function, Rate};
+
+use super::*;
+
+fn press(app: &mut App, a: Action) {
+    app.run(a);
+}
+
+#[test]
+fn starts_like_the_reference_picture() {
+    let app = App::new();
+    assert_eq!(app.main_text(), "100.00 mV");
+    assert_eq!(app.range_label(), "AUTO 100 mV");
+    assert_eq!(app.screen, Screen::Main);
+    assert_eq!(app.second_text(), "off");
+}
+
+#[test]
+fn full_scale_labels_match_the_stock_ones() {
+    assert_eq!(full_scale_label(Function::Dcv, 0), "100 mV");
+    assert_eq!(full_scale_label(Function::Dcv, 4), "1000 V");
+    assert_eq!(full_scale_label(Function::Dci, 0), "100 µA");
+    assert_eq!(full_scale_label(Function::Ohm2, 2), "10 kΩ");
+    assert_eq!(full_scale_label(Function::Ohm2, 6), "50 MΩ");
+    // frequency and period count on the input's amplitude ranges - the data sheet's Range column
+    assert_eq!(full_scale_label(Function::Freq, 0), "100 mV");
+    assert_eq!(full_scale_label(Function::Freq, 4), "750 V");
+    assert_eq!(full_scale_label(Function::Period, 0), "100 mV");
+}
+
+#[test]
+fn the_network_mode_toggles() {
+    let mut app = App::new();
+    assert_eq!(app.net.mode, crate::net::NetMode::Static);
+    press(&mut app, Action::NetModeToggle);
+    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
+    assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Dhcp.name()));
+    press(&mut app, Action::NetModeToggle);
+    assert_eq!(app.net.mode, crate::net::NetMode::Static);
+}
+
+#[test]
+fn the_keyboard_types_an_ip_address() {
+    let mut app = App::new();
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    assert!(app.keyboard().is_some());
+    press(&mut app, Action::KbClear);
+    for c in "10.0.0.1".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    assert_eq!(app.net.gw, "10.0.0.1");
+    assert!(app.keyboard().is_none());
+    // an invalid address keeps the keyboard open
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Ip));
+    press(&mut app, Action::KbClear);
+    press(&mut app, Action::KbInput('9'));
+    press(&mut app, Action::KbOk);
+    assert!(app.keyboard().is_some());
+    assert_eq!(app.toast, "Not an IPv4 address");
+}
+
+#[test]
+fn the_value_font_size_is_a_setting() {
+    let mut app = App::new();
+    assert_eq!(app.value_font, ValueFont::Mega);
+    press(&mut app, Action::ValueFontDropdown);
+    assert!(app.list_open(ListKind::ValueSize));
+    press(&mut app, Action::ValueFontSet(ValueFont::Big));
+    assert_eq!(app.value_font, ValueFont::Big);
+    assert!(!app.list_open(ListKind::ValueSize));
+    assert_eq!(app.toast, "Value size: Big");
+}
+
+#[test]
+fn the_value_font_face_is_a_setting() {
+    let mut app = App::new();
+    assert_eq!(app.value_face, "DSEG7 Classic");
+    app.set_value_faces(vec!["DSEG7 Classic".into(), "Some Face".into()]);
+    press(&mut app, Action::ValueFaceDropdown);
+    assert!(app.list_open(ListKind::ValueFace));
+    press(&mut app, Action::ValueFaceSet(1));
+    assert_eq!(app.value_face, "Some Face");
+    assert!(!app.list_open(ListKind::ValueFace));
+    assert_eq!(app.toast, "Value font: Some Face");
+    // a face whose file went away gives way to the bundled one
+    app.set_value_faces(vec!["DSEG7 Classic".into()]);
+    assert_eq!(app.value_face, "DSEG7 Classic");
+}
+
+#[test]
+fn the_sensor_type_dropdown_replaces_auto_in_the_sensor_function() {
+    use opendm858_hal::dm858::sensor::SensorType;
+    let mut app = App::new();
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeDropdown);
+    assert!(app.list_open(ListKind::Sensor));
+    assert!(!app.list_open(ListKind::Range));
+    press(&mut app, Action::SensorTypeSet(SensorType::TcT));
+    assert_eq!(app.meter.settings().sensor_type, SensorType::TcT);
+    assert!(!app.list_open(ListKind::Sensor));
+    assert_eq!(app.toast, "Sensor: TC T");
+}
+
+#[test]
+fn the_rate_dropdown_sets_the_hy3131_polling() {
+    let mut app = App::new();
+    assert_eq!(app.meter.settings().rate, Rate::Medium);
+    press(&mut app, Action::RateDropdown);
+    assert!(app.list_open(ListKind::Rate));
+    press(&mut app, Action::RateSet(Rate::Fast));
+    assert_eq!(app.meter.settings().rate, Rate::Fast);
+    assert!(!app.list_open(ListKind::Rate));
+    press(&mut app, Action::Rate);
+    assert_eq!(app.meter.settings().rate, Rate::Slow);
+    assert_eq!(app.toast, "Rate: Slow");
+}
+
+#[test]
+fn math_is_refused_in_auto_and_for_current_db() {
+    let mut app = App::new();
+    press(&mut app, Action::Calc(Calculation::Rel));
+    assert_eq!(app.toast, "math is off in AUTO range");
+    press(&mut app, Action::Function(Function::Dci));
+    press(&mut app, Action::Auto);
+    press(&mut app, Action::RangeDown);
+    press(&mut app, Action::Calc(Calculation::Db));
+    assert_eq!(app.toast, "dB and dBm are for voltage only");
+}
+
+#[test]
+fn range_keys_step_and_stop_at_the_ends() {
+    let mut app = App::new();
+    press(&mut app, Action::RangeDown);
+    assert_eq!(app.meter.settings().range, Range::Index(0));
+    press(&mut app, Action::RangeDown);
+    assert_eq!(app.meter.settings().range, Range::Index(0));
+    for _ in 0..10 {
+        press(&mut app, Action::RangeUp);
+    }
+    assert_eq!(app.meter.settings().range, Range::Index(4)); // 1000 V, the top DCV range
+}
+
+#[test]
+fn single_takes_one_reading_and_holds() {
+    let mut app = App::new();
+    let before = app.frames;
+    press(&mut app, Action::Single);
+    assert!(app.meter.is_holding());
+    let held = app.frames;
+    press(&mut app, Action::RunHold);
+    assert!(!app.meter.is_holding());
+    assert_eq!(held, before + 1);
+}
+
+#[test]
+fn second_measures_the_same_input_in_its_own_function() {
+    let mut app = App::new();
+    app.set_input(2.5);
+    press(&mut app, Action::Second(Some(Function::Acv)));
+    assert_eq!(app.screen, Screen::Main);
+    assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
+    assert_eq!(app.second_text(), "002.50 V");
+    press(&mut app, Action::Second(None));
+    assert_eq!(app.second_text(), "off");
+}
+
+#[test]
+fn swap_exchanges_the_two_measurements_and_needs_2nd() {
+    let mut app = App::new();
+    press(&mut app, Action::Swap);
+    assert_eq!(app.toast, "2ND is off");
+    press(&mut app, Action::Second(Some(Function::Ohm2)));
+    let main_before = app.main_text();
+    let second_before = app.second_text();
+    press(&mut app, Action::Swap);
+    assert_eq!(app.main_text(), second_before);
+    assert_eq!(app.second_text(), main_before);
+}
+
+#[test]
+fn hold_applies_to_both_meters() {
+    let mut app = App::new();
+    press(&mut app, Action::Second(Some(Function::Acv)));
+    press(&mut app, Action::RunHold);
+    assert!(app.meter.is_holding());
+    assert!(app.second.as_ref().unwrap().meter.is_holding());
+}
+
+#[test]
+fn unsupported_controls_say_so() {
+    let mut app = App::new();
+    press(&mut app, Action::Unsupported("Display"));
+    assert_eq!(app.toast, "Display is not in the debug UI yet");
+}
+
+#[test]
+fn beeper_toggles_its_state() {
+    let mut app = App::new();
+    press(&mut app, Action::Beeper);
+    assert!(app.beeper);
+    press(&mut app, Action::Beeper);
+    assert!(!app.beeper);
+}
+
+#[test]
+fn the_settings_survive_a_restart_only_through_a_state_file() {
+    let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::Acv));
+    press(&mut app, Action::Theme(ThemeId::Light));
+    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(again.meter.settings().function, Function::Acv);
+    assert_eq!(again.theme_id, ThemeId::Light);
+    // without a state file nothing is read back
+    let fresh = App::new();
+    assert_eq!(fresh.meter.settings().function, Function::Dcv);
+    assert_eq!(fresh.theme_id, ThemeId::default());
+}
+
+#[test]
+fn back_closes_the_top_overlay_whatever_it_is() {
+    let mut app = App::new();
+    press(&mut app, Action::RateDropdown);
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "none");
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeDropdown);
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "none");
+    press(&mut app, Action::MenuToggle);
+    press(&mut app, Action::MenuOpen(MenuPage::Limits));
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::LimitLo));
+    assert_eq!(app.overlay_words(), "menu:root menu:limits keyboard");
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "menu:root menu:limits");
+    press(&mut app, Action::Back);
+    press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "none");
+}
+
+#[test]
+fn closing_the_menu_closes_what_was_open_over_it() {
+    let mut app = App::new();
+    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    press(&mut app, Action::ValueFontDropdown);
+    assert_eq!(app.overlay_words(), "menu:display list:size");
+    press(&mut app, Action::MenuToggle);
+    assert_eq!(app.overlay_words(), "none");
+}
+
+#[test]
+fn a_list_replaces_its_sibling_and_a_menu_page_replaces_a_top_bar_list() {
+    let mut app = App::new();
+    press(&mut app, Action::RangeDropdown);
+    press(&mut app, Action::RateDropdown);
+    assert_eq!(app.overlay_words(), "list:rate");
+    // the panel's Display key opens the menu: the rate list must not stay under it and take its taps
+    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    assert_eq!(app.overlay_words(), "menu:display");
+    press(&mut app, Action::ThemeDropdown);
+    press(&mut app, Action::ValueFaceDropdown);
+    assert_eq!(app.overlay_words(), "menu:display list:face");
+    press(&mut app, Action::Dismiss);
+    assert_eq!(app.overlay_words(), "menu:display");
+    // Dismiss is for lists: it leaves a menu page alone
+    press(&mut app, Action::Dismiss);
+    assert_eq!(app.overlay_words(), "menu:display");
+}
+
+#[test]
+fn the_boot_choice_is_not_switched_from_a_pc() {
+    // it writes the eMMC's loader area: on a PC /dev/mmcblk0 may be a card in a reader
+    let mut app = App::new();
+    let before = app.boot_default;
+    press(&mut app, Action::BootDefaultToggle);
+    assert_eq!(app.boot_default, before);
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+}

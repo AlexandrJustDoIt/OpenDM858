@@ -27,6 +27,7 @@
 #include <dt-bindings/clock/sun8i-tcon-top.h>
 #include <dt-bindings/reset/sun8i-r40-ccu.h>
 #include "sun8i-r40.dtsi"
+#include "sun8i-r40-cpu-opp.dtsi"
 
 / {
 	model = "Rigol DM858 (bring-up skeleton)";
@@ -67,6 +68,8 @@
 	 * Backlight: PWM0 on PB2, 25 kHz (from the stock lcd_pwm_ch/freq/pol). The stock DT has an EMPTY
 	 * lcd_bl_en, so there is no separate backlight-enable line; the panel/backlight is held on by the
 	 * lcd_gpio_0/1 lines (PA16/PA17, gpio-hogs below) and brightness is PWM0 only.
+	 * The backlight goes dark near full duty: 98 % lights it, 99.9 % and 100 % do not, so the top
+	 * level (always 100 % in pwm-backlight) is dark; the meter stops below it (hal brightness.rs).
 	 */
 	backlight: backlight {
 		compatible = "pwm-backlight";
@@ -145,6 +148,33 @@
 	 */
 	timer {
 		clock-frequency = <24000000>;
+		/*
+		 * Nothing sets up the timer registers either: no firmware stays
+		 * resident, and the secondary cores start straight into the
+		 * kernel, so each core's virtual counter offset (CNTVOFF) is
+		 * whatever reset left. The kernel then counts on the physical
+		 * timer, the same on every core (and the vDSO, which reads the
+		 * virtual counter, steps aside).
+		 */
+		arm,cpu-registers-not-fw-configured;
+	};
+
+	/*
+	 * Cores 1-3. On the R40 mainline expects U-Boot's PSCI, which exists only
+	 * when U-Boot proper starts the kernel in non-secure mode. Ours starts in
+	 * secure mode on both paths (the SPL's falcon boot never runs U-Boot
+	 * proper; the U-Boot path sets bootm_boot_mode sec), so the kernel powers
+	 * the cores up itself (patches/0015-r40-smp.patch).
+	 */
+	cpus {
+		enable-method = "allwinner,sun8i-r40";
+	};
+
+	soc {
+		cpuconfig@1c25c00 {
+			compatible = "allwinner,sun8i-r40-cpuconfig";
+			reg = <0x01c25c00 0x400>;
+		};
 	};
 
 	/* Board 3V3: the eMMC's core supply. */
@@ -548,11 +578,59 @@
 	regulator-always-on;
 };
 
+/*
+ * The CPU rail follows the CPU clock (cpufreq-dt, the OPPs of
+ * sun8i-r40-cpu-opp.dtsi). The range is the stock DVFS table's, below.
+ *
+ * DCDC2's slope control is off (PMIC register 0x27 reads 0x04 on the unit;
+ * AXP221 datasheet rev 1.2, REG 27H: bit 2 set = DC-DC2 VRC off), so the rail
+ * steps to a new voltage as fast as the converter settles. The driver adds no
+ * wait of its own, so after each rise the kernel waits as long as the largest
+ * step (1.04 to 1.32 V) takes at the datasheet's 1.6 mV/us, 175 us, before
+ * the faster clock follows. (A regulator-ramp-delay would say the same, but
+ * the AXP driver can set a ramp only on the AXP209, and with one the rail
+ * fails to register.)
+ */
 &reg_dcdc2 {
 	regulator-name = "vdd-cpua";
-	regulator-min-microvolt = <1320000>;
+	regulator-min-microvolt = <1040000>;
 	regulator-max-microvolt = <1320000>;
+	regulator-settling-time-up-us = <175>;
 	regulator-always-on;
+};
+
+&cpu0 {
+	cpu-supply = <&reg_dcdc2>;
+};
+
+/*
+ * The voltages of the stock DVFS table this chip uses, 20-40 mV above
+ * mainline's (which are the stock firmware's other table). The stock device
+ * tree carries two tables, "dvfs_table" (720 MHz 1.00 V ... 1200 MHz 1.30 V)
+ * and "dvfs_table1" (1.04 V ... 1.32 V), and the BSP uses one of them. Its
+ * boot settings start the CPU at 1008 MHz and 1.10 V; on the running stock
+ * system the rail read 1.32 V, a value only dvfs_table1 has.
+ */
+&cpu0_opp_table {
+	opp-720000000 {
+		opp-microvolt = <1040000 1040000 1320000>;
+	};
+
+	opp-912000000 {
+		opp-microvolt = <1140000 1140000 1320000>;
+	};
+
+	opp-1008000000 {
+		opp-microvolt = <1180000 1180000 1320000>;
+	};
+
+	opp-1104000000 {
+		opp-microvolt = <1260000 1260000 1320000>;
+	};
+
+	opp-1200000000 {
+		opp-microvolt = <1320000 1320000 1320000>;
+	};
 };
 
 &reg_dcdc3 {

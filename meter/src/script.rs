@@ -11,45 +11,74 @@
 //!   zero                REL/dB reference from the current reading
 //!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
+//!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
+//!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
+//!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
+//!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
+//!                       refused on the meter, which reads its SoC sensor
+//!   warmup              print the warm-up state, the internal temperature and its drift
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
 //!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
-//!                       second_display (2ND read-out text), beeper (on|off), toast (contains)
+//!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
+//!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
+//!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
+//!                       keyboard, confirm; or none), brightness (percent)
 //!   echo TEXT           print a line
 //!   # ...               comment
 //!
 //! A failing `expect` stops the script with the line number; the exit status is then 1.
+//!
+//! `opendm858 --script` starts from the default settings and saves none, unless `OPEN_DM_STATE_PATH` names a settings
+//! file. It runs on a simulated clock: each measurement is [`FRAME`] after the one before, so the display smoothing and
+//! the trend come out the same on every machine and every run.
 
 use crate::app::{Action, App, MenuPage, Screen};
-use crate::screen;
+use crate::input::touch::Touch;
+use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
-use opendm858_render::{Canvas, Fonts};
 
-/// Runs `text`; returns the first failure as `line N: message`.
+/// The simulated time from one measurement of a script to the next.
+pub const FRAME: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Runs `text` on the screen of this thread (one per thread: Slint's platform is set once); returns the first
+/// failure as `line N: message`.
+#[cfg(test)]
 pub fn run(app: &mut App, text: &str) -> Result<(), String> {
-    let fonts = Fonts::load();
+    thread_local! {
+        static VIEW: std::cell::RefCell<Option<crate::ui::SlintView>> = const { std::cell::RefCell::new(None) };
+    }
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let view = v.get_or_insert_with(|| crate::make_view(app, true));
+        run_in(app, view, text)
+    })
+}
+
+/// Runs `text` on `view`; returns the first failure as `line N: message`.
+pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), String> {
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        command(app, &fonts, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+        command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
     }
     Ok(())
 }
 
 /// One command, as the REPL and the scripts run it.
-pub fn line(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
+pub fn line(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Ok(());
     }
-    command(app, fonts, line)
+    command(app, view, line)
 }
 
-fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
+fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
     let w: Vec<&str> = line.split_whitespace().collect();
     let arg = |n: usize| w.get(n).copied().ok_or_else(|| format!("missing argument {n}"));
     match w[0] {
@@ -111,10 +140,25 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
             let y: i32 = arg(2)?.parse().map_err(|_| "tap Y is not a number")?;
-            match screen::hit(app, x, y) {
-                Some(a) => app.run(a),
-                None => app.toast = format!("no control at {x},{y}"),
+            view.tap(app, x, y);
+        }
+        "drag" => {
+            let n = |i: usize| -> Result<i32, String> {
+                arg(i)?.parse().map_err(|_| format!("drag: argument {i} is not a number"))
+            };
+            let (x0, y0, x1, y1) = (n(1)?, n(2)?, n(3)?, n(4)?);
+            view.touch(app, Touch::Down(x0, y0));
+            for k in 1..=8 {
+                view.touch(app, Touch::Move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
             }
+            view.touch(app, Touch::Up(x1, y1));
+        }
+        "press" => {
+            let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();
+            if label.is_empty() {
+                return Err("missing argument 1".into());
+            }
+            view.press(app, label)?;
         }
         "second" => {
             let f = match arg(1)?.to_ascii_lowercase().as_str() {
@@ -143,11 +187,19 @@ fn command(app: &mut App, fonts: &Fonts, line: &str) -> Result<(), String> {
                 app.measure_unclocked();
             }
         }
+        "itemp" => {
+            let c: f64 = arg(1)?.parse().map_err(|_| "itemp: the temperature is not a number")?;
+            let minutes: f64 = match w.get(2) {
+                Some(m) => m.parse().map_err(|_| "itemp: the minutes are not a number")?,
+                None => 0.0,
+            };
+            app.feed_internal_temp(c, minutes)?;
+        }
+        "warmup" => println!("{}", app.warmup_text()),
         "shot" => {
             let path = arg(1)?;
-            let mut cv = Canvas::new(screen::W, screen::H);
-            screen::draw(app, &mut cv, fonts);
-            std::fs::write(path, opendm858_render::png::png_of(&cv)).map_err(|e| format!("{path}: {e}"))?;
+            let cv = view.canvas(app);
+            std::fs::write(path, opendm858_render::png::png_of(cv)).map_err(|e| format!("{path}: {e}"))?;
             println!("shot {path}");
         }
         "expect" => expect(app, &w[1..])?,
@@ -242,9 +294,11 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
         "menu" => {
-            let got = app.menu_page.map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
+            let got = app.menu_page().map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
             (got, rest.to_ascii_lowercase())
         }
+        "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
+        "brightness" => (app.brightness.to_string(), rest),
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),
@@ -253,6 +307,8 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             (got, rest.to_ascii_uppercase())
         }
         "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "warmup" => (app.warmup.state().word().to_string(), rest.to_ascii_lowercase()),
+        "itemp" => (app.internal_temp_text(), rest.to_ascii_lowercase()),
         "toast" => {
             return if app.toast.contains(&rest) {
                 Ok(())
@@ -311,9 +367,8 @@ expect range auto
     #[test]
     fn taps_go_through_the_same_controls_as_the_keys() {
         let mut app = App::new();
-        let trig = screen::top_buttons(&app).iter().find(|b| b.label == "Trigger").unwrap().rect;
-        run(&mut app, &format!("tap {} {}\nexpect screen trigger\n", trig.x + 4, trig.y + 4)).unwrap();
-        let single = screen::body(&app).iter().find(|b| b.label == "Single").unwrap().rect;
+        run(&mut app, "press Trigger\nexpect screen trigger\n").unwrap();
+        let single = crate::ui::layout::body(&app).into_iter().find(|b| b.label == "Single").unwrap().rect;
         run(&mut app, &format!("tap {} {}\nexpect hold true\n", single.x + 4, single.y + 4)).unwrap();
     }
 
@@ -332,13 +387,37 @@ expect range auto
     #[test]
     fn the_rate_button_opens_a_dropdown_that_sets_the_rate() {
         let mut app = App::new();
-        let f = opendm858_render::Fonts::load();
-        let rr = screen::rate_btn_rect(&app, &f.mb);
-        run(&mut app, &format!("tap {} {}", rr.x + 4, rr.y + 4)).unwrap();
-        assert!(app.rate_dropdown);
-        let fast = screen::rate_dropdown_items(&app).into_iter().find(|b| b.label == "Fast").unwrap();
-        run(&mut app, &format!("tap {} {}\nexpect rate F\n", fast.rect.x + 4, fast.rect.y + 4)).unwrap();
-        assert!(!app.rate_dropdown);
+        run(&mut app, "press Medium").unwrap();
+        assert!(app.list_open(crate::app::ListKind::Rate));
+        run(&mut app, "press Fast\nexpect rate F\n").unwrap();
+        assert!(!app.list_open(crate::app::ListKind::Rate));
+    }
+
+    #[test]
+    fn a_script_on_the_simulated_clock_fills_the_trend_the_same_way_every_run() {
+        let trend = || {
+            let mut app = App::start(crate::app::Front::sim_default(), None, crate::app::Clock::sim(FRAME));
+            run(&mut app, "input 0.05\nframes 20\ninput 0.07\nframes 20\nkey rate\n").unwrap();
+            app.trend.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        };
+        let first = trend();
+        assert!(first.len() >= 30, "{} samples", first.len());
+        assert_eq!(first, trend());
+    }
+
+    #[test]
+    fn the_internal_temperature_and_the_warmup_are_scriptable() {
+        let mut app = App::new();
+        run(
+            &mut app,
+            "expect warmup unknown\nexpect itemp none\n\
+             itemp 30 5\nitemp 35 5\nexpect warmup warming\nexpect itemp 35.0\n\
+             itemp 38.24 10\nexpect warmup settled\nexpect itemp 38.2\n\
+             itemp 45 5\nexpect warmup warming\n",
+        )
+        .unwrap();
+        let err = run(&mut app, "itemp warm\n").unwrap_err();
+        assert!(err.contains("not a number"), "{err}");
     }
 
     #[test]

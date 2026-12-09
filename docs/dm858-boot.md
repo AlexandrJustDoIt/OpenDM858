@@ -81,8 +81,10 @@ slot (p10)** as an Android boot image; **p6 (the stock boot) is never written**.
 `boot-recovery` command into `misc` **and** breaks the magic of the stock boot image in p6 (`ANDROID!` →
 `OPEN858!`): the loader's normal path fails its image check and falls through to the recovery slot - the trick
 OOS uses on the DHO stock card (`switch.py` writes `OOSK` over `KRNL` there). `default stock` restores
-`ANDROID!` and clears `misc`, so the meter boots the stock again - the bytes to put back are the well-known
-magic, nothing needs keeping. The meter menu checkbox does the same writes directly.
+`ANDROID!` and clears `misc`, so the stock loader boots the stock again - the bytes to put back are the
+well-known magic. With our falcon loader at sector 16 the flags are not enough: it boots the recovery slot
+whatever they say ([below](#back-to-the-stock-loader)), so `default stock` and the menu's Boot Default also put
+the stock loader back from its backup, and `default us` puts ours back. The menu does the same writes directly.
 
 Safety: `emmc-install.sh` backs p10 up to the UDISK volume (p1) before writing anything, refuses images that do
 not start with `ANDROID!` or do not fit, and dry-runs without `--yes`. The stock recovery image that p10 holds
@@ -132,20 +134,26 @@ address - the two paths differ only in who loads them.
 
 Two paths, both writing only the recovery slot:
 
-**From our system** - System menu → *Install Update*: put `opendm858-update.img` (or
-`opendm858-update.GEL`) on the UDISK volume (copy it over the network, `scp`, or from a USB stick our kernel
-mounts). The app checks the `ANDROID!` magic and the slot size, backs the current slot up to
-`opendm858-p10-backup.img` next to the update, writes p10 and asks for a reboot. The running system is in RAM,
-so rewriting the slot underneath it is safe. *Reboot* in the same menu starts the new version. Versions of the
-app itself are in About.
+**From our system** - System menu → *Install Update* opens a file browser on the USB stick (the app mounts
+`/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
+UDISK volume holds backups, not updates. Picking a `.GEL`, `.img` or `.tar.gz` asks *Install this update?*
+(files named like backups are refused); a GEL or tar is unpacked to `/tmp` and the boot image inside it is
+used. The app checks the `ANDROID!` magic and the slot size, backs the current slot up inside the meter
+(`/data/opendm858/opendm858-p10-backup.img`, one file, overwritten each time - on the stick it looked like an
+update), writes p10 and restarts the meter. The running system is in RAM, so rewriting the slot underneath it
+is safe. Without a stick, `emmc-install.sh` over ssh writes the slot too. Versions of the app itself are in
+About.
 
 **From the stock system** - the stock Rigol updater: `kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` -
 a gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks
 it to `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our
-`do_extract.sh` first copies everything critical to the stick: the recovery slot (p10), the small raw
-partitions (boot p6, env p5, misc p9, metadata p12, private p13, frp p14 - boot0/boot1 are empty on this unit)
-and `/rigol/data` (calibration, licence, productconfig, timestamped), then writes the image and sets the
-default-boot flag unless the stick carries `opendm858-stock-default.txt` or `opendm858-no-flag.txt`. The stock
+`do_extract.sh` checks its files first (the image and its size, our loader), then backs up: the recovery slot
+(p10) and `/rigol/data` (calibration, licence, productconfig) to the stick, and this meter's stock loader (the
+first 4 MiB of the user area) into the meter, `/data/opendm858/opendm858-stock-loader.img`, and onto the stick.
+Then it writes the image to p10, our loader to sector 16 - only if that copy of the stock loader was kept - and
+the default-boot flag. Files on the stick change that: `opendm858-stock-default.txt` (no flag, and the stock
+loader stays), `opendm858-no-flag.txt` (no flag), `opendm858-no-loader.txt` (the stock loader stays).
+`kernel/sunxi/test-boot-choice.sh` runs it, and `emmc-install.sh`, on files standing in for the eMMC. The stock
 also has `force_update_gel.sh`,
 which updates from a `<model>Update.GEL` on a USB stick when a flag file is present - install without touching
 the UI at all. Which stock UI entry takes the GEL (`Storage > Upgrade` on the DHO) is to be confirmed on the
@@ -189,7 +197,7 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
 7. **The stock updater and the GEL**: find the stock UI entry that installs `OpenDM858Update.GEL` from a USB
    stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
    so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
-   `sys.rigol.upstate` progress on screen. Then System → Install Update in our app with `opendm858-update.img`.
+   `sys.rigol.upstate` progress on screen. Then System → Install Update in our app, picking the GEL on the stick.
 
 ## Related
 
@@ -219,5 +227,43 @@ DTB /chosen initrd window is static), dtb 0x43000000 in r2 -> Linux. Measured on
 
 Notes: the falcon path only runs when SPL is the BROM payload (a FEL boot always runs full
 U-Boot - that is the rescue path, `fel-boot.sh`); if falcon fails to parse the image it
-falls back to full U-Boot automatically. `default stock`/`default us` keep working through
-misc+p6 as before - `loader restore` returns the stock loader for a stock boot.
+falls back to full U-Boot automatically. The SPL never reads misc or p6 (`spl_start_uboot`
+only looks for `c` on the serial console), so with our loader at sector 16 the meter boots
+OpenDM858 whatever the flags say: the stock comes back only with the stock loader.
+
+### Back to the stock loader
+
+The first 4 MiB of the user area, as read on the unit (read-only, 2026-12-09):
+
+| Where | What |
+|---|---|
+| sector 0 | the MBR (`55 aa`): p1 UDISK (FAT32) from sector 39657472, p2 from sector 73728, an extended partition from sector 1 |
+| sector 1 | the first extended record |
+| sector 16 (8 KiB) | the loader. Stock boot0: `eGON.BT0` at 4, its header length (`30 00 00 00`) at 0x14, `4.0` at 0x2c. Ours (a mainline U-Boot SPL): `eGON.BT0` at 4, `SPL` at 0x14 |
+| up to 36 MiB | the rest of the boot area; the first partition (p2) starts there |
+
+A stock loader backup is these 4 MiB taken while the stock loader is in place. Every tool tells the two loaders
+apart by the `SPL` at 0x14, and refuses a "backup" that holds ours (one taken after the install) - it would bring
+nothing back. A backup is written back **only from sector 16 on** (`bs=512 skip=16 seek=16 count=8176`): our
+install never touches sectors 0-15, and writing them would replace the partition table with whatever the file
+holds - harmless with this meter's own backup, destructive with another meter's. A whole eMMC dump of the meter
+serves too: only its first 4 MiB are used.
+
+Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter - the GEL install, `loader
+install` and the menu's Boot Default (on) keep it, refreshed each time the stock loader is about to be replaced;
+`opendm858-stock-loader.img` on the install stick (a stick that holds one already - another meter's, or from an
+earlier install - keeps it, and this one goes next to it with the date in its name); and `dm858-stock-loader-latest.img` in the UDISK folder from
+`emmc-install.sh`. The menu's Boot Default (off) and `emmc-install.sh default stock` look in the meter first,
+then on the USB sticks; without a good backup they write nothing. Each switch writes in the order that leaves a
+bootable meter if it stops half way: to the stock, the loader first, then the flags (the stock loader boots
+OpenDM858 by the flags until they change); to OpenDM858, the flags first, then our loader. With the stock loader
+still at sector 16 (installed without ours), the flags alone switch, and no backup is needed.
+
+0.0.1 and 0.0.2 kept the backup only on the stick, and their Boot Default looked only in the meter, after it had
+already changed the flags: it answered "no stock loader backup", or showed Stock while the meter booted
+OpenDM858. The recovery for those meters is in the README (Back to the stock).
+
+After switching to the stock, **power the meter off and on**: a warm restart out of OpenDM858 can leave the
+stock's screen dark (`[DISP] disp_lcd_pwm_enable: pwm device hdl is NULL` - the stock's display driver does not
+set up the backlight PWM; its loader does at power-on). Seen in a community rescue of a meter installed with
+0.0.1.

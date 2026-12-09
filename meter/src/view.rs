@@ -1,0 +1,29 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! What draws the meter and turns a touch into actions (the Slint UI, `ui/`). The scripts, the REPL and the
+//! command FIFO go through this.
+
+use opendm858_render::{Canvas, Rect};
+
+use crate::app::App;
+use crate::input::touch::Touch;
+
+pub trait View {
+    /// A tap at (x, y), as a script gives it: a press and a release at one spot. Applies what it asks for; a tap
+    /// that reaches no control says so in the toast.
+    fn tap(&mut self, app: &mut App, x: i32, y: i32);
+
+    /// A tap on the control whose label is `label`, at its centre; `Err` when no control on screen has it.
+    fn press(&mut self, app: &mut App, label: &str) -> Result<(), String>;
+
+    /// The screen for `app`, drawn whole.
+    fn canvas(&mut self, app: &App) -> &Canvas;
+
+    /// One step of a finger on the panel.
+    fn touch(&mut self, app: &mut App, t: Touch);
+
+    /// The running meter's frame: draws what changed since the last call; returns the rectangles that did, and the
+    /// whole frame, three bytes a pixel in the panel's order (red, green, blue).
+    fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u8]);
+}

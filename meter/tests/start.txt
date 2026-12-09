@@ -1,6 +1,6 @@
-# the start screen: DCV, auto range, 99.996 mV
+# the start screen: DCV, auto range, 99.996 mV in, shown at the Medium rate's 4.5 digits
 expect function DCV
-expect display 099.996 mV
+expect display 100.00 mV
 expect screen main
 expect hold false
 shot target/test-shots/start.png

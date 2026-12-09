@@ -3,8 +3,9 @@
 
 //! Network configuration state and (on Linux) runtime apply helpers for Ethernet/SSH.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NetMode {
+    #[default]
     Dhcp,
     Static,
 }
@@ -30,12 +31,6 @@ impl NetMode {
             "static" => Some(Self::Static),
             _ => None,
         }
-    }
-}
-
-impl Default for NetMode {
-    fn default() -> Self {
-        Self::Dhcp
     }
 }
 
@@ -293,8 +288,8 @@ mod linux {
             let mut req: IfReq = std::mem::zeroed();
             let name = iface.as_bytes();
             let n = name.len().min(libc::IFNAMSIZ - 1);
-            for i in 0..n {
-                req.ifr_name[i] = name[i] as libc::c_char;
+            for (dst, &b) in req.ifr_name.iter_mut().zip(&name[..n]) {
+                *dst = b as libc::c_char;
             }
             // SIOCGIFADDR = 0x8915 on Linux
             const SIOCGIFADDR: libc::c_ulong = 0x8915;

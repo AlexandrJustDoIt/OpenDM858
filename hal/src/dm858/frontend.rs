@@ -110,13 +110,11 @@ pub struct RawReading {
     pub timestamp_ns: u64,
     /// Duty cycle in percent (0..100) when the counter measures frequency/period; None otherwise.
     pub duty_pct: Option<f64>,
-    /// Internal (cold-junction / die) temperature in deg C, when sampled (Sensor path).
-    pub internal_temp_c: Option<f64>,
 }
 
 impl RawReading {
     pub const fn from_value(function: WireFunction, range: i8, value: f64, timestamp_ns: u64) -> Self {
-        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None, internal_temp_c: None }
+        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None }
     }
 }
 
@@ -446,8 +444,13 @@ impl FrontEnd for Sim {
         let fs = self.full_scale();
         let noise = self.noise * fs * self.jitter();
         let value = self.input + noise;
-        // Data Sheet: 20% over range except the top ranges (range::overrange).
-        let overload = fs > 0.0
+        // Data Sheet: 20% over range except the top ranges (range::overrange). Frequency and period are counted,
+        // not measured against their range: the range is the input's amplitude (the data sheet's Range column,
+        // "100 mV to 750 V") while the value is hertz/seconds - it cannot exceed it. The simulator models the
+        // counter's value only, so a frequency never overloads.
+        let counted = matches!(self.config.function, WireFunction::Freq | WireFunction::Period);
+        let overload = !counted
+            && fs > 0.0
             && value.abs() > fs * super::range::overrange(self.config.function, self.config.range);
         Ok(Some(RawReading {
             function: self.config.function,
@@ -456,7 +459,6 @@ impl FrontEnd for Sim {
             overload,
             timestamp_ns: self.n * 1_000_000,
             duty_pct: None,
-            internal_temp_c: None,
         }))
     }
 
@@ -529,7 +531,7 @@ mod tests {
         let rx = [0x00, 0b1010_1010, 0b1100_0011, 0b0000_1111];
         let mut out = [0u8; 2];
         spidev::unpack_read_data(&rx, &mut out);
-        assert_eq!(out[0], (0b1010_1010u8 << 1) | (0b1100_0011u8 >> 7));
-        assert_eq!(out[1], (0b1100_0011u8 << 1) | (0b0000_1111u8 >> 7));
+        // (1010_1010 << 1) | (1100_0011 >> 7) and (1100_0011 << 1) | (0000_1111 >> 7)
+        assert_eq!(out, [0b0101_0101, 0b1000_0110]);
     }
 }

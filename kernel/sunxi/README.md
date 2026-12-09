@@ -77,6 +77,9 @@ the card layout are still unknown, so no boot image is built here yet. See `../.
 | `uart0` (PB22/PB23) | debug console | common R40 wiring, not measured |
 | `uart3` (PG6/PG7) | front-panel MCU | the stock app opens `/dev/ttyS3` |
 | `mmc2` (PC5..PC15) | eMMC, `mmcblk0` | stock `/proc/partitions`; bus width 8 is the assumption |
+| `cpus`, `cpuconfig@1c25c00` | the kernel starts cores 1-3 itself (`enable-method = "allwinner,sun8i-r40"`, patch 0015): it runs in secure mode, so there is no PSCI | U-Boot's R40 PSCI sequence; all four cores up on the unit (RAM boot over FEL, 2026-12-08) |
+| `cpu0`, `cpu0_opp_table`, `reg_dcdc2` | cpufreq: mainline's R40 speeds (`sun8i-r40-cpu-opp.dtsi`, 720-1200 MHz) at the stock voltages for this chip (1.04-1.32 V) on the AXP221's DCDC2, 175 us settling after each rise | the stock device tree's `dvfs_table1`, the 1.32 V the running stock system showed; on the unit (RAM boot over FEL, 2026-12-08): the governor, the clock and the throttling at 80 degrees |
+| `timer` | `arm,cpu-registers-not-fw-configured`: no firmware sets the counter offset, so the kernel counts on the physical timer | kernel time read in turn on each core only increases; 60 s under load on all cores kept pace with the host |
 
 The memory size, PMIC/regulators, NAND, Ethernet, USB, display, touch, HY3131 bus and relay GPIOs are not in the
 DT. Add them from the stock DTB (or from measurements), one at a time, and keep the stock boot path intact.

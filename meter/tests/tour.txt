@@ -1,0 +1,208 @@
+# A tour of every screen, popup and menu page, each one shot: the visual reference for changes to the UI code.
+# A refactor that keeps the UI keeps every picture byte-identical (compare the PNGs before and after).
+# Taps are pixel positions of the current 1024 x 600 layout; the checks after them catch a tap that missed.
+# The update browser is left out: opening it runs mount on the host.
+
+expect function DCV
+shot target/test-shots/tour-main-dcv.png
+
+# every function's main screen
+key acv
+shot target/test-shots/tour-main-acv.png
+key dci
+shot target/test-shots/tour-main-dci.png
+key aci
+shot target/test-shots/tour-main-aci.png
+key 2wr
+shot target/test-shots/tour-main-2wr.png
+key 4wr
+shot target/test-shots/tour-main-4wr.png
+key cap
+shot target/test-shots/tour-main-cap.png
+key cont
+shot target/test-shots/tour-main-cont.png
+key diode
+shot target/test-shots/tour-main-diode.png
+key period
+shot target/test-shots/tour-main-period.png
+key freq
+shot target/test-shots/tour-main-freq.png
+key sensor
+shot target/test-shots/tour-main-sensor.png
+
+# the AUTO button's range list, a fixed range, an overload
+key dcv
+tap 224 23
+shot target/test-shots/tour-range-dropdown.png
+tap 224 131
+expect range index 0
+input 1
+shot target/test-shots/tour-overload.png
+key auto
+input 0.099996
+expect range auto
+
+# the rate list
+tap 330 23
+shot target/test-shots/tour-rate-dropdown.png
+tap 339 75
+expect rate S
+shot target/test-shots/tour-rate-slow.png
+tap 330 23
+tap 339 131
+expect rate M
+
+# the sensor-type list of the Sensor function
+key sensor
+tap 224 23
+shot target/test-shots/tour-sensor-dropdown.png
+tap 900 400
+shot target/test-shots/tour-sensor-dropdown-closed.png
+key dcv
+
+# hold, and a toast
+key runhold
+expect hold true
+shot target/test-shots/tour-hold.png
+key run
+expect hold false
+key rate
+expect toast Rate
+shot target/test-shots/tour-toast.png
+key rate
+key rate
+expect rate M
+
+# the screens
+key math
+expect screen math
+shot target/test-shots/tour-screen-math.png
+key back
+key trig
+expect screen trigger
+shot target/test-shots/tour-screen-trigger.png
+tap 260 408
+expect hold true
+key run
+key back
+key measure
+expect screen functions
+shot target/test-shots/tour-screen-functions-dcv.png
+key cont
+key measure
+shot target/test-shots/tour-screen-functions-cont.png
+key sensor
+key measure
+shot target/test-shots/tour-screen-functions-sensor.png
+key dcv
+key 2nd
+expect screen second
+shot target/test-shots/tour-screen-second.png
+second acv
+expect screen main
+shot target/test-shots/tour-main-second.png
+tap 500 450
+expect function ACV
+shot target/test-shots/tour-main-second-swapped.png
+second off
+key dcv
+expect second off
+
+# the menu and its pages
+key utility
+expect menu root
+shot target/test-shots/tour-menu-root.png
+tap 700 212
+expect menu display
+shot target/test-shots/tour-menu-display.png
+tap 700 168
+shot target/test-shots/tour-dropdown-value-size.png
+tap 100 300
+tap 700 212
+shot target/test-shots/tour-dropdown-value-font.png
+tap 100 300
+tap 700 256
+shot target/test-shots/tour-dropdown-theme.png
+tap 100 300
+tap 800 124
+shot target/test-shots/tour-menu-display-brightness.png
+tap 610 73
+expect menu root
+tap 700 300
+expect menu system
+shot target/test-shots/tour-menu-system.png
+tap 610 73
+tap 700 256
+expect menu network
+shot target/test-shots/tour-menu-network.png
+tap 610 73
+tap 700 168
+expect menu limits
+shot target/test-shots/tour-menu-limits.png
+
+# the keyboard over the menu: the low limit becomes 1, the limit test goes on, the reading fails it
+tap 700 168
+shot target/test-shots/tour-keyboard.png
+tap 142 364
+tap 632 547
+expect toast Limit low
+tap 700 124
+shot target/test-shots/tour-menu-limits-on.png
+tap 984 73
+expect menu none
+shot target/test-shots/tour-limit-fail.png
+key utility
+tap 700 168
+tap 700 124
+tap 984 73
+expect menu none
+
+# the network screen and the keyboard of its IP field
+key utility
+tap 700 256
+tap 700 124
+expect screen network
+shot target/test-shots/tour-screen-network.png
+tap 134 366
+shot target/test-shots/tour-keyboard-ip.png
+tap 877 547
+key back
+expect screen main
+
+# the About screen
+key utility
+tap 700 300
+tap 700 388
+expect screen about
+shot target/test-shots/tour-screen-about.png
+key back
+expect screen main
+
+# the AD debug lines
+readad
+shot target/test-shots/tour-main-readad.png
+
+# the themes
+theme light
+shot target/test-shots/tour-theme-light.png
+key utility
+shot target/test-shots/tour-theme-light-menu.png
+key utility
+theme candy
+shot target/test-shots/tour-theme-candy.png
+theme dark
+
+# the smallest value size
+key utility
+tap 700 212
+tap 700 168
+tap 464 77
+tap 984 73
+expect menu none
+shot target/test-shots/tour-value-big.png
+key utility
+tap 700 212
+tap 700 168
+tap 464 245
+tap 984 73
+expect menu none

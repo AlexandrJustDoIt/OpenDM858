@@ -1,0 +1,379 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The meter's state and what the front panel and the touch screen can ask it to do.
+//!
+//! Every input (a key, a tap, a script line) becomes an [`Action`]; [`App::run`] applies it and takes one measurement,
+//! as one frame of the stock app does. The front end is the simulator by default, or real hardware on Linux.
+//!
+//! The 2ND measurement is a second meter with its own simulator. Both see the same simulated input, so the 2ND read-out
+//! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
+//! only supported with the simulated front end.
+
+use std::path::PathBuf;
+
+use opendm858_dmm::{Meter, Range, Reading, Warmup};
+use opendm858_hal::dm858::frontend::{AdRaw, Sim};
+use opendm858_hal::dm858::thermal::SocThermal;
+
+use crate::theme::{Theme, ThemeId};
+use crate::keyboard::KbTarget;
+use crate::net::NetConfig;
+
+mod action;
+mod beep;
+mod boot;
+mod clock;
+mod front;
+mod measure;
+mod overlay;
+mod state;
+mod text;
+mod update;
+mod warmup;
+#[cfg(test)]
+mod tests;
+
+pub use action::Action;
+pub use clock::Clock;
+pub use front::Front;
+pub use overlay::{ListKind, Overlay};
+pub use text::full_scale_label;
+use boot::{boots_opendm858, BootDisk};
+
+/// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Main,
+    Browse,
+    Functions,
+    Math,
+    Trigger,
+    Second,
+    Network,
+    About,
+}
+
+impl Screen {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Browse => "browse",
+            Self::Functions => "functions",
+            Self::Math => "math",
+            Self::Trigger => "trigger",
+            Self::Second => "second",
+            Self::Network => "network",
+            Self::About => "about",
+        }
+    }
+}
+
+/// The value face the meter ships with: DSEG7 Classic (SIL Open Font License, ui/fonts). Faces a user adds are
+/// TrueType or OpenType files in the fonts folder (see `ui::fonts`).
+pub const DEFAULT_VALUE_FACE: &str = "DSEG7 Classic";
+
+/// The continuity threshold steps in ohm (the stock's short-circuit resistance, default 10 Ω).
+pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+
+/// The selectable size of the main value. X-Huge is what the screen drew before the setting existed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueFont {
+    Big,
+    Huge,
+    Xhuge,
+    Mega,
+}
+
+impl ValueFont {
+    pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
+
+    /// The share of the face's largest size this setting means, in percent: every face keeps its
+    /// proportions and the setting stays effective on wide and narrow faces alike. Mega is the
+    /// largest proportional size the value field fits and the steps below it are visible ones -
+    /// the old 78/93/97/100 ran two pairs almost alike.
+    pub fn fill(self) -> i32 {
+        match self {
+            Self::Big => 55,
+            Self::Huge => 70,
+            Self::Xhuge => 85,
+            Self::Mega => 100,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Big => "Big",
+            Self::Huge => "Huge",
+            Self::Xhuge => "X-Huge",
+            Self::Mega => "Mega",
+        }
+    }
+}
+
+/// Pages in the main menu overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuPage {
+    Root,
+    Network,
+    Display,
+    System,
+    Limits,
+}
+
+impl MenuPage {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Root => "Menu",
+            Self::Network => "Network",
+            Self::Display => "Display",
+            Self::System => "System",
+            Self::Limits => "Limit",
+        }
+    }
+}
+
+/// The 2ND measurement: its own meter and front end, and its last reading (simulated only).
+pub struct Second {
+    pub meter: Meter,
+    pub sim: Sim,
+    pub last: Option<Reading>,
+}
+
+pub struct App {
+    pub meter: Meter,
+    pub front: Front,
+    pub screen: Screen,
+    /// The last reading the meter produced; `None` before the first measurement.
+    pub last: Option<Reading>,
+    pub second: Option<Second>,
+    pub beeper: bool,
+    /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
+    pub boot_default: bool,
+    /// One line of feedback: an refused action, or a note on an unsupported control.
+    pub toast: String,
+    /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
+    pub ad: Option<AdRaw>,
+    /// Measurements taken so far, shown in the status bar and checked by scripts.
+    pub frames: u64,
+    pub theme_id: ThemeId,
+    pub theme: Theme,
+    /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold).
+    pub cont_threshold: f64,
+    /// Display brightness in percent (1..100), stock-like scaling applied on set.
+    pub brightness: u8,
+    /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
+    cont_beep_output: bool,
+    /// Last DIODE beep range: 0=none, 1=0.030..0.75V, 2=0.75..2.0V.
+    diode_beep_range: u8,
+    #[cfg(target_os = "linux")]
+    ord_gpio: Option<std::fs::File>,
+    /// Cached ord_gpio_ctl beeper state flag (STATE_SET). Driver starts disabled; tracked for stock-like SWITCH-only transitions.
+    #[cfg(target_os = "linux")]
+    ord_state_enabled: bool,
+    /// Ethernet/network configuration (persisted).
+    pub net: NetConfig,
+    /// Cached network status text for UI display.
+    pub net_status: String,
+    /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
+    overlays: Vec<Overlay>,
+    /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
+    pub limit_on: bool,
+    pub limit_lo: f64,
+    pub limit_hi: f64,
+    /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
+    pub limit_pass: Option<bool>,
+    limit_beep_output: bool,
+    /// Display smoothing state: the running average of the readings and the last time the
+    /// visible number moved. Bench-meter behaviour - the digits settle instead of flickering
+    /// at every sample (the trend and the statistics keep the raw values).
+    disp_ema: Option<f64>,
+    disp_at: Option<std::time::Instant>,
+    /// The range of the last trend sample: a sample taken while the range is changing
+    /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
+    /// and lands in the chart and the MIN/MAX as an impossible value.
+    trend_range: Option<Range>,
+    /// OL debounce: an open circuit freezes the trend after a few overloaded samples
+    /// (a single one is a contact blip), and the trace resumes when the input returns.
+    ol_frames: u32,
+    trend_hold: bool,
+    /// Samples wait here ~200 ms before the chart draws them: the window where an open
+    /// circuit (or a range change) cancels them, so no transition garbage reaches the trend.
+    trend_pending: Vec<(std::time::Instant, f32)>,
+    /// After a range change / OL / reconnect, hold off trend samples for a moment so the
+    /// settling transient (and autorange walk) does not paint unreal min/max on the chart.
+    trend_block_until: Option<std::time::Instant>,
+    /// Update file browser: the current directory and its entries (name, is_dir).
+    pub browse_dir: String,
+    pub browse_entries: Vec<(String, bool)>,
+    /// The font size of the main value (the Display settings page).
+    pub value_font: ValueFont,
+    /// The face the big value is drawn in: one of `value_faces`.
+    pub value_face: String,
+    /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
+    pub value_faces: Vec<String>,
+    /// Recent main-reading values for trend plot (OL/invalid = NaN).
+    pub trend: Vec<f32>,
+    /// Last time a trend sample was pushed (rate-limits trend scroll speed).
+    trend_last_push: Option<std::time::Instant>,
+    /// Trend sample interval in ms; 0 = auto (follows measurement rate).
+    pub trend_ms: u64,
+    /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
+    state_file: Option<PathBuf>,
+    /// The time the display smoothing and the trend run on.
+    pub clock: Clock,
+    /// The internal temperature and its warm-up judgement: the SoC sensor on the meter, the `itemp` command in scripts.
+    pub warmup: Warmup,
+    /// The SoC thermal zone; `None` with the simulated front end, so a PC's own sensor never reaches the screen.
+    soc_thermal: Option<SocThermal>,
+    /// The start of the clock the SoC samples are timed on.
+    warmup_t0: std::time::Instant,
+    /// When the next SoC sample is due; `None` until the first one.
+    warmup_next: Option<std::time::Instant>,
+    /// The simulated clock of the `itemp` command, in seconds.
+    itemp_clock_s: f64,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl App {
+    /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value).
+    pub fn new() -> Self {
+        Self::with_front(Front::sim_default())
+    }
+
+    /// A meter on `front` with the default settings, on the system clock, keeping no settings.
+    pub fn with_front(front: Front) -> Self {
+        Self::start(front, None, Clock::System)
+    }
+
+    /// A meter on `front` that reads its settings from `state_file` (if it exists), writes them back there on a
+    /// change, and runs on `clock`.
+    pub fn start(front: Front, state_file: Option<PathBuf>, clock: Clock) -> Self {
+        let soc_thermal = if front.is_sim() {
+            None
+        } else {
+            let sensor = SocThermal::discover();
+            match sensor.as_ref() {
+                Some(s) => eprintln!("opendm858: internal temperature from {}", s.path().display()),
+                None => eprintln!("opendm858: no SoC thermal zone; the warm-up indicator stays off"),
+            }
+            sensor
+        };
+        let mut app = Self {
+            meter: Meter::new(),
+            front,
+            screen: Screen::Main,
+            last: None,
+            second: None,
+            beeper: false,
+            boot_default: boots_opendm858(&BootDisk::meter()),
+            toast: String::new(),
+            ad: None,
+            frames: 0,
+            theme_id: ThemeId::default(),
+            theme: Theme::default(),
+            cont_threshold: 10.0,
+            limit_on: false,
+            limit_lo: 0.0,
+            limit_hi: 1.0,
+            limit_pass: None,
+            limit_beep_output: false,
+            brightness: 100,
+            cont_beep_output: false,
+            diode_beep_range: 0,
+            #[cfg(target_os = "linux")]
+            ord_gpio: None,
+            #[cfg(target_os = "linux")]
+            ord_state_enabled: false,
+            net: NetConfig::default(),
+            net_status: String::new(),
+            overlays: Vec::new(),
+            disp_ema: None,
+            disp_at: None,
+            trend_range: None,
+            ol_frames: 0,
+            trend_hold: false,
+            trend_pending: Vec::new(),
+            trend_block_until: None,
+            browse_dir: String::new(),
+            browse_entries: Vec::new(),
+            value_font: ValueFont::Mega,
+            value_face: DEFAULT_VALUE_FACE.to_string(),
+            value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
+            trend: Vec::new(),
+            trend_last_push: None,
+            trend_ms: 0,
+            state_file,
+            warmup: Warmup::new(),
+            soc_thermal,
+            warmup_t0: clock.now(),
+            warmup_next: None,
+            itemp_clock_s: 0.0,
+            clock,
+        };
+        if app.state_file.is_some() {
+            app.restore_saved_state();
+            // the boot choice is what the meter boots at power-on (its loader and flags), not what was saved
+            app.boot_default = boots_opendm858(&BootDisk::meter());
+        }
+        app.apply_brightness();
+        app.refresh_net_status();
+        app.measure();
+        app
+    }
+
+    /// The faces the UI can draw the value in. A saved face that is not among them (its file was removed) gives way
+    /// to the bundled one for now; the saved setting stays until the next change.
+    pub fn set_value_faces(&mut self, faces: Vec<String>) {
+        self.value_faces = faces;
+        match self.value_faces.iter().find(|f| f.eq_ignore_ascii_case(&self.value_face)) {
+            Some(f) => self.value_face = f.clone(),
+            None => self.value_face = DEFAULT_VALUE_FACE.to_string(),
+        }
+    }
+
+    pub fn set_theme(&mut self, id: ThemeId) {
+        self.theme_id = id;
+        self.theme = id.theme();
+        self.save_state();
+    }
+
+    /// Sets the simulated input of the main (and 2ND, if sim) measurements.
+    pub fn set_input(&mut self, v: f64) {
+        if let Err(e) = self.front.set_input(v) {
+            self.toast = e;
+            return;
+        }
+        if let Some(s) = self.second.as_mut() {
+            s.sim.set_input(v);
+        }
+    }
+
+    /// Applies an action and takes a measurement. A refused action leaves the state as it was and says why in `toast`.
+    pub fn run(&mut self, a: Action) {
+        self.toast.clear();
+        if let Err(e) = self.apply(a) {
+            self.toast = e;
+        }
+        self.measure();
+    }
+
+    pub fn refresh_net_status(&mut self) {
+        self.net_status = self.net.status_text();
+    }
+
+    fn net_field_mut(&mut self, target: KbTarget) -> Option<&mut String> {
+        Some(match target {
+            KbTarget::Ip => &mut self.net.ip,
+            KbTarget::Mask => &mut self.net.mask,
+            KbTarget::Gw => &mut self.net.gw,
+            KbTarget::Dns => &mut self.net.dns,
+            KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+        })
+    }
+}

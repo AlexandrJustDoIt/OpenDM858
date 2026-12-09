@@ -63,7 +63,8 @@ kernel/sunxi/uboot/build.sh  # mainline U-Boot 2026.10: u-boot-sunxi-with-spl.bi
 ```
 
 Based on `Bananapi_M2_Ultra_defconfig` with `CONFIG_DRAM_CLK=480` (the DM858's DDR3 runs at 480 MHz, read from the
-stock device tree) and a fixed `bootcmd` for the FEL flow (`bootz 0x42000000 0x44000000:<size> 0x43000000`).
+stock device tree). Its `bootcmd` boots the eMMC (the recovery slot p10, else the stock p6); for the FEL flow
+`fel-boot.sh` loads a uEnv whose `bootcmd` is `bootz 0x42000000 0x41000000:<size> 0x43000000` instead.
 
 ## 5. The initramfs
 
@@ -97,3 +98,19 @@ roles, the missing R40 DSI/TCON drivers are now in `patches/`).
 The kernel build is reproducible (fixed `SOURCE_DATE_EPOCH` and `KBUILD_BUILD_TIMESTAMP`, see `kernel/sunxi/build.sh`),
 and both the kernel and U-Boot build entirely inside the pinned Docker images. The resolved kernel config is not
 checked in; `kernel/sunxi/config.fragment` is the authoritative delta.
+
+## Version and releases
+
+The version lives in one place: `meter/Cargo.toml`. The meter's About screen shows it as *Firmware*, next to *Build* -
+the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the tree was not
+clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
+
+A release is that version as a GitHub release:
+
+1. set the version in `meter/Cargo.toml` (and commit),
+2. tag that commit `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag,
+3. make the GitHub release from the tag, with the artifacts (the kernel, `opendm858`, the initramfs, the GEL).
+
+CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and the About screen cannot drift
+apart. The version on a device is what About says it is: a binary built from any other commit still names its own
+commit in *Build*.

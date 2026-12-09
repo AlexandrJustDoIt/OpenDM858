@@ -1,0 +1,182 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The meter as the screens see it: its state, set from Rust (src/ui/bind.rs) once per frame, and the callbacks a
+// touch fires, which Rust turns into the App's actions (src/ui/actions.rs).
+
+// A button of a repeated row (a list, the menu, a screen's buttons, the keyboard's keys). The rectangle places it
+// where Rust says, in the window's coordinates.
+export struct ButtonData {
+    // its name on one line: what `press` finds it by
+    label: string,
+    // what it shows, in one or two lines ("IP" over the address)
+    text: string,
+    value: string,
+    active: bool,
+    // a menu row: 0 a setting, 1 a page (its value before a ">"), 2 the brightness slider
+    kind: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+// A line of text on a screen in the body, set on its baseline `base` (from the panel's top). `kind`: 0 a note (dim),
+// 1 and 2 the statistics (large: the reading's colour, the label's), 3 a name and its value (About), 4 a status
+// line (small).
+export struct PageLine {
+    key: string,
+    text: string,
+    kind: int,
+    base: length,
+}
+
+// One read-out: the main one or the 2ND.
+export struct Reading {
+    function: string,
+    // the range in the left column, in one or two lines ("AUTO" over "100 mV")
+    range1: string,
+    range2: string,
+    value: string,
+    unit: string,
+    color: color,
+    overload: bool,
+}
+
+export global Meter {
+    // the top bar
+    in property <bool> holding;
+    in property <string> range-label: "AUTO";
+    in property <bool> range-open;
+    in property <string> rate-label: "Medium";
+    // the function fixes the rate: the button is dimmed
+    in property <bool> rate-fixed;
+    in property <bool> rate-open;
+    // the internal temperature and the warm-up state, once there is a sample
+    in property <bool> warmup-shown;
+    in property <bool> warmup-settled;
+    in property <string> warmup-value;
+    in property <bool> rel-on;
+    in property <bool> math-on;
+    in property <bool> trigger-on;
+    in property <bool> lan-up;
+    in property <string> lan-value: "not connected";
+    // the Network menu page is open
+    in property <bool> lan-active;
+    in property <bool> menu-open;
+
+    // the main read-out
+    in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", value: "100.00", unit: "mV", color: #f2f020 };
+    // the value's size: a share of the largest that fits (the Value size setting)
+    in property <float> value-fill: 0.7;
+    // the value's face, by family name (the Value font setting): the bundled DSEG7, or one a user added
+    in property <string> value-face: "DSEG7 Classic";
+    in property <string> range-caption: "AUTO RANGE";
+    in property <string> resolution: "4.5 digits";
+    // FREQ and PERIOD: the duty cycle, the pulse width and the reciprocal; empty otherwise
+    in property <string> duty;
+    in property <string> width;
+    in property <string> reciprocal;
+    // READ AD: the raw acquisition bytes, three lines; empty otherwise
+    in property <string> ad-text;
+
+    // the bar graph: 50 segments, those of bar-from up to (not including) bar-to lit
+    in property <bool> bar-bipolar: true;
+    in property <bool> bar-overload;
+    in property <int> bar-from;
+    in property <int> bar-to;
+    in property <string> bar-min;
+    in property <string> bar-mid;
+    in property <string> bar-max;
+
+    // the trend: the grid and the trace as an image the grid's size (MainWindow's trend-points and trend-rows); the
+    // scale and the statistics
+    in property <string> trend-interval: "Auto";
+    in property <image> trend-image;
+    // "no trend data" or "OL / no data" when there is no trace; empty otherwise
+    in property <string> trend-note: "no trend data";
+    in property <string> trend-hi;
+    in property <string> trend-mid;
+    in property <string> trend-lo;
+    in property <string> trend-max;
+    in property <string> trend-min;
+    in property <string> trend-rel: "---";
+    in property <bool> trend-rel-on;
+
+    // the 2ND read-out
+    in property <bool> second-on;
+    in property <Reading> second;
+
+    // the bottom row: the function of the main read-out, an index of the row's twelve
+    in property <int> function-index;
+
+    // the list on top (range, rate, sensor, ...): its items, each at its place, and the box around them
+    in property <bool> list-open;
+    in property <[ButtonData]> list-items;
+    in property <length> list-x;
+    in property <length> list-y;
+    in property <length> list-width;
+    in property <length> list-height;
+    // the list hangs under a top-bar button (1: the range button, 2: the rate button) at its place and width;
+    // 0: as placed
+    in property <int> list-anchor;
+
+    // the menu dialog
+    in property <bool> menu-shown;
+    in property <string> menu-title;
+    in property <bool> menu-back;
+    in property <[ButtonData]> menu-rows;
+
+    // the menu's Brightness row, in percent
+    in property <int> brightness: 100;
+
+    // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
+    // text and its buttons
+    in property <bool> page-shown;
+    in property <string> page-title;
+    in property <[PageLine]> page-lines;
+    in property <[ButtonData]> page-items;
+
+    // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
+    in property <bool> browse-shown;
+    in property <string> browse-path;
+    in property <[ButtonData]> browse-items;
+    in property <string> browse-confirm;
+    in property <[ButtonData]> browse-confirm-items;
+
+    // the keyboard: what it types into, what is typed so far, the blinking caret, the keys of its page
+    in property <bool> kb-shown;
+    in property <string> kb-target;
+    in property <string> kb-text;
+    in property <bool> kb-caret;
+    in property <[ButtonData]> kb-keys;
+
+    in property <string> toast;
+
+    callback run-hold();
+    callback single();
+    callback range-button();
+    callback rate-button();
+    callback rel();
+    callback math();
+    callback trigger();
+    callback menu-button();
+    callback function(int);
+    callback trend-interval-next();
+    callback swap();
+    callback back();
+    callback list-pick(int);
+    callback dismiss();
+    callback menu-row(int);
+    callback menu-back-clicked();
+    callback menu-close();
+    callback page-item(int);
+    // the brightness slider: while the finger moves (shown, not kept), and where it lifts (kept)
+    callback brightness-drag(int);
+    callback brightness-set(int);
+    callback browse-item(int);
+    callback browse-confirm-item(int);
+    callback kb-key(int);
+    // a tap on a dialog's background: taken, so it reaches nothing below
+    callback nop();
+}

@@ -1,0 +1,149 @@
+// Copyright (C) 2026 Julian Decker
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The settings kept across restarts: where they live, reading them back and writing them.
+
+use std::path::PathBuf;
+
+use opendm858_dmm::{Function, Rate};
+
+use crate::theme::ThemeId;
+
+use super::{App, ValueFont};
+
+impl App {
+    /// The settings file given by `OPEN_DM_STATE_PATH`, if any.
+    pub fn state_path_from_env() -> Option<PathBuf> {
+        std::env::var("OPEN_DM_STATE_PATH").ok().filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
+    /// Where the running meter keeps its settings: `OPEN_DM_STATE_PATH`, else the first of the known places whose
+    /// folder exists.
+    pub fn default_state_path() -> PathBuf {
+        if let Some(p) = Self::state_path_from_env() {
+            return p;
+        }
+        for p in ["/data/opendm858/state.txt", "/var/lib/opendm858/state.txt", "/tmp/opendm858-state.txt"] {
+            // prefer existing parent or writable-looking locations; saving will also try to create dirs
+            if std::path::Path::new(p).exists() || std::path::Path::new(p).parent().map(|d| d.exists()).unwrap_or(false) {
+                return PathBuf::from(p);
+            }
+        }
+        // default to /data/opendm858/state.txt; save will be best-effort
+        PathBuf::from("/data/opendm858/state.txt")
+    }
+
+    pub(super) fn restore_saved_state(&mut self) {
+        let Some(path) = self.state_file.as_ref() else { return };
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                match k.trim() {
+                    "function" => {
+                        let v = v.trim();
+                        if let Some(f) = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(v)) {
+                            if self.meter.settings().function != f {
+                                self.meter.set_function(f);
+                            }
+                        }
+                    }
+                    "theme" => {
+                        if let Some(id) = ThemeId::parse(v.trim()) {
+                            self.theme_id = id;
+                            self.theme = id.theme();
+                        }
+                    }
+                    "cont_threshold" => {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            if v.is_finite() && v > 0.0 {
+                                self.cont_threshold = v;
+                            }
+                        }
+                    }
+                    "brightness" => {
+                        if let Ok(v) = v.trim().parse::<i32>() {
+                            self.brightness = v.clamp(1, 100) as u8;
+                        }
+                    }
+                    "trend_ms" => {
+                        if let Ok(v) = v.trim().parse::<u64>() {
+                            self.trend_ms = match v { 0 | 20 | 50 | 100 | 200 | 400 => v, _ => 0 };
+                        }
+                    }
+                    "rate" => {
+                        if let Some(r) = Rate::parse(v) {
+                            self.meter.set_rate(r);
+                        }
+                    }
+                    "sensor" => {
+                        if let Some(t) = opendm858_hal::dm858::sensor::SensorType::ALL
+                            .iter()
+                            .find(|t| t.name().eq_ignore_ascii_case(v.trim()))
+                        {
+                            self.meter.set_sensor_type(*t);
+                        }
+                    }
+                    "value_font" => {
+                        if let Some(vf) = ValueFont::ALL.iter().find(|vf| vf.name().eq_ignore_ascii_case(v.trim())) {
+                            self.value_font = *vf;
+                        }
+                    }
+                    // checked against the faces there are once the UI has found them (App::set_value_faces)
+                    "value_face" | "digits" if !v.trim().is_empty() => self.value_face = v.trim().to_string(),
+                    "boot_default" => {
+                        self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "chop" => {
+                        let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                        self.meter.set_chop(chop);
+                    }
+                    "limit_on" => {
+                        self.limit_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
+                    "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
+                    _ => {
+                        self.net.apply_kv(k.trim(), v);
+                    }
+                }
+            } else {
+                // backward compat: bare function name on first line
+                if let Some(f) = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(line)) {
+                    if self.meter.settings().function != f {
+                        self.meter.set_function(f);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn save_state(&self) {
+        let Some(path) = self.state_file.as_ref() else { return };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut content = format!(
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            self.meter.settings().function.name(),
+            self.theme_id.key(),
+            self.cont_threshold,
+            self.brightness,
+            self.trend_ms,
+            self.meter.settings().rate.word(),
+            self.meter.settings().sensor_type.name(),
+            self.value_font.name(),
+            self.value_face,
+            if self.boot_default { "on" } else { "off" },
+            if self.meter.settings().chop { "on" } else { "off" },
+            if self.limit_on { "on" } else { "off" },
+            self.limit_lo,
+            self.limit_hi
+        );
+        content.push_str(&self.net.save_lines());
+        let _ = std::fs::write(path, content);
+    }
+}

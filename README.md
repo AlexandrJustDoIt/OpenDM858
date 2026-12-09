@@ -17,7 +17,7 @@ real and verified against a calibrated Fluke.
 <td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
 </tr>
 <tr>
-<td><img src="docs/images/freq-dark.png" alt="Frequency of a 1 kHz generator"></td>
+<td><img src="docs/images/freq-dark.png" alt="Frequency of a 500 Hz generator"></td>
 <td><img src="docs/images/menu-display.png" alt="The Display settings: value size, value font and theme"></td>
 </tr>
 </table>
@@ -31,6 +31,7 @@ real and verified against a calibrated Fluke.
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
 - [Choosing what boots](#choosing-what-boots)
+- [Back to the stock](#back-to-the-stock)
 - [Updating](#updating)
 - [How OpenDM858 is made](#how-opendm858-is-made)
 - [Repository layout](#repository-layout)
@@ -138,8 +139,9 @@ The display shows the meter screen; `ssh -p ... root@192.168.50.147` (or the ser
 The stock loader knows two boot paths - the stock `boot` partition and its `recovery` slot - so OpenDM858
 installs the way OOS does on the DHO scopes: into the recovery slot, with the stock system untouched. Normal
 boot gives the stock meter, the recovery slot gives OpenDM858. The install also puts the OpenDM858 loader
-(the fast boot) into the boot area of the eMMC - that part is one press back (`Boot Default` off) from the
-stock loader again. Every method below ends with the same on-device state.
+(the fast boot) into the boot area of the eMMC, after keeping a copy of the stock loader in the meter - that
+part is one press back (`Boot Default` off, see [Back to the stock](#back-to-the-stock)). Every method below
+ends with the same on-device state.
 
 ### 1. From the stock firmware, with a USB stick (no PC needed)
 
@@ -148,20 +150,26 @@ stick into the meter and run the stock updater (System/Utility → Update). The 
 GEL and runs its `shell/do_extract.sh` as root. The screen shows the progress to 100% and the meter reboots
 itself into OpenDM858.
 
-The install backs up to the stick first: `opendm858-p10-stock-recovery.img` (the stock recovery slot) and
-`opendm858-stock-loader.img` (the stock loader). Files next to the GEL change what happens:
+The install backs up first: the stock recovery slot to the stick (`opendm858-p10-stock-recovery.img`), and this
+meter's stock loader into the meter (`/data/opendm858/opendm858-stock-loader.img`, where *Boot Default* finds it)
+and onto the stick (`opendm858-stock-loader.img`; a stick that already holds one - another meter's, or from an
+earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next to the GEL change what
+happens:
 
 | File on the stick | Effect |
 |---|---|
-| `opendm858-stock-default.txt` | install, but keep the stock as the default boot |
+| `opendm858-stock-default.txt` | install, but keep the stock as the default boot (and the stock loader) |
 | `opendm858-no-flag.txt` | install only: leave the default-boot flag alone |
 | `opendm858-no-loader.txt` | keep the stock loader (no fast boot) |
 
 ### 2. From OpenDM858 itself (System → Install Update)
 
-Put `opendm858-update.img` (or `opendm858-update.GEL`) on the UDISK volume and press *System → Install
-Update*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and *Reboot* starts the
-new version. For a full install with the loader, use method 1 or 3.
+Put `OpenDM858Update.GEL` (or a boot image, `opendm858-update.img`) on a USB stick, plug it in and press
+*System → Install Update*: the app opens the stick in a file browser. Pick the file and confirm *Install this
+update?*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts
+into the new version. The slot's previous content is kept in the meter (`/data/opendm858/opendm858-p10-backup.img`).
+Only the USB stick is listed, not the UDISK volume; without a stick, use method 3. For a full install with the
+loader, use method 1 or 3.
 
 ### 3. From a PC over adb or ssh (`emmc-install.sh`)
 
@@ -199,7 +207,7 @@ the SPL prompt gives a full U-Boot shell (env, `efex`, mmc).
 | right after the GEL install | nothing - the meter reboots into OpenDM858 itself |
 | the meter boots the stock | `adb connect <ip>:55555` then `adb reboot recovery` |
 | OpenDM858 on every power-on | *System → Boot Default* on - it also puts the fast loader back |
-| the stock on every power-on | *Boot Default* off - the stock loader comes back from its backup |
+| the stock on every power-on | *Boot Default* off - the stock loader comes back from its backup ([Back to the stock](#back-to-the-stock)) |
 | recovery key at power-on | hold the recovery key while powering on (the stock loader's own path) |
 
 The whole story, including the boot chain and what to verify on a new unit, is in
@@ -221,29 +229,79 @@ that area back to the stock loader.
 
 ## Choosing what boots
 
-The stock loader reads a command in the `misc` partition (p9): `boot-recovery` sends it to the recovery slot -
-where OpenDM858 lives - anything else to the stock `boot` partition. With the OpenDM858 loader installed the
-fast falcon boot goes straight to the recovery slot and the same flag is what *Boot Default* flips. Every way
-of flipping it writes the same thing:
+Two things decide it. The **loader** at sector 16 of the eMMC, which the boot ROM starts: the stock loader, or
+the OpenDM858 loader the install puts there. And the **flags** the stock loader reads: the `boot-recovery`
+command in the `misc` partition (p9) and the magic of the stock `boot` partition (p6), which send it to the
+recovery slot - where OpenDM858 lives - instead of the stock system. The OpenDM858 loader boots the recovery
+slot whatever the flags say, so with it in place only putting the stock loader back brings the stock back.
+*Boot Default* sets both:
 
 | Goal | Do this |
 |---|---|
-| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Reboot* in OpenDM858 with the flag set |
+| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Reboot* in OpenDM858 |
 | OpenDM858 on every power-on | *System → Boot Default* on, or `kernel/sunxi/emmc-install.sh default us` |
-| The stock on every power-on | *System → Boot Default* off (one press), or `emmc-install.sh default stock` |
-| The stock right now | `emmc-install.sh switch normal`, or power on with the flag off |
+| The stock on every power-on | *System → Boot Default* off, or `emmc-install.sh default stock` ([Back to the stock](#back-to-the-stock)) |
+| The stock right now | with the stock loader in place: `emmc-install.sh switch normal`; with the OpenDM858 loader: *Boot Default* off |
 | FEL (boot over USB, no install) | `adb reboot efex` from the stock, `/sbin/reboot-efex` from OpenDM858, or `efex` in the U-Boot serial shell |
 
-The flag does not clear itself - *Boot Default* is what holds it - so with it off the meter is exactly the
-stock again, and the recovery slot sits unused next to it. `emmc-install.sh show` prints the current state of
-both the slot and the command.
+Nothing clears itself, so with *Boot Default* off the meter is exactly the stock again, and the recovery slot
+sits unused next to it. In OpenDM858, *System → Boot Default* shows what the meter boots at power-on, read from
+the loader and the flags; `emmc-install.sh show` and `emmc-install.sh loader show` print both.
+
+## Restoring the stock firmware
+
+If the meter keeps booting OpenDM858 and *Boot Default -> Stock* does not bring the stock
+firmware back (and you have no stock-loader backup on the device), use the self-contained
+recovery kit in [`restore-stock/`](restore-stock/) (`dm858-stock-loader.img` + script + guide).
+It restores the stock loader over SSH from a running OpenDM858 and is a dry run by default.
+
+## Back to the stock
+
+*System → Boot Default* off makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
+puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter, or
+`opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
+until a good backup is found: 4 MiB with the stock loader in it, not one taken after the install (that holds
+the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
+stays as it is.
+
+Then **switch the meter off and on** rather than restarting it: a restart out of OpenDM858 can leave the stock's
+screen dark (the stock's display driver does not set up the backlight itself).
+
+### If your meter keeps booting OpenDM858 (installed with 0.0.1 or 0.0.2)
+
+The GEL install of 0.0.1 and 0.0.2 kept the stock loader's backup only on the USB stick, and their *Boot
+Default* never looks there: it answers "no stock loader backup", or shows *Stock* while the meter still boots
+OpenDM858. Nothing of the stock is lost - the stock system, its calibration and its licences are untouched, and
+the backup is on your install stick. Any of these brings the stock back; then switch the meter off and on.
+
+- **Update first, then switch** (0.0.2): install the current release with *System → Install Update*, plug in
+  the install stick and press *Boot Default* until it says *Stock*. 0.0.1 cannot install from a stick; use one of
+  the next two ways.
+- **Copy the backup where 0.0.1 and 0.0.2 look** (OpenDM858 answers on `ssh root@<ip>` without a password; its
+  address is 192.168.50.147 unless you changed it), then press *Boot Default* until it says *Stock*:
+  ```
+  ssh root@192.168.50.147 mkdir -p /data/media/sdcard
+  scp opendm858-stock-loader.img root@192.168.50.147:/data/media/sdcard/
+  ```
+  Their switch writes the file's first 4 MiB back whole, the partition table included: right with this meter's
+  own backup, wrong with another meter's.
+- **With the current `emmc-install.sh`** (a release asset), which checks the backup first and writes only from
+  sector 16 on:
+  ```
+  scp emmc-install.sh opendm858-stock-loader.img root@192.168.50.147:/tmp/
+  ssh root@192.168.50.147 sh /tmp/emmc-install.sh loader restore /tmp/opendm858-stock-loader.img --yes
+  ssh root@192.168.50.147 sh /tmp/emmc-install.sh default stock --yes
+  ```
+
+Use the `opendm858-stock-loader.img` from **this** meter's install stick. A stick that installed two meters with
+0.0.1 or 0.0.2 holds only the first one's; the current install puts each meter's next to the ones already there.
 
 ## Updating
 
-The app updates itself: put `opendm858-update.img` (or `opendm858-update.GEL`) on the UDISK volume and press
-*System → Install Update*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and
-*Reboot* starts the new version. The stock-side GEL installer updates the same way. See
-[docs/dm858-boot.md](docs/dm858-boot.md).
+The app updates itself: put `OpenDM858Update.GEL` (or `opendm858-update.img`) on a USB stick, press
+*System → Install Update*, pick the file in the browser and confirm. The recovery slot is rewritten - the system
+runs from RAM, so this is safe - and the meter restarts into the new version. The stock-side GEL installer
+updates the same way. See [docs/dm858-boot.md](docs/dm858-boot.md).
 
 ## How OpenDM858 is made
 
@@ -260,7 +318,9 @@ The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog fron
 
 The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 display pipeline and the R40
 DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
-loaded over FEL or by the stock loader.
+loaded over FEL or by the stock loader. The meter's screen is drawn with Slint; how it is built, and how to add a
+screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing, CPU load, temperature, memory and
+size - is measured in [docs/performance.md](docs/performance.md).
 
 ## Repository layout
 
@@ -270,7 +330,7 @@ loaded over FEL or by the stock loader.
 | `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, SCPI (Rigol, Agilent 34401A, Fluke 45) |
 | `dmmd/` | `opendm858-dmmd`, the SCPI daemon |
 | `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
-| `render/` | `opendm858-render`, the software renderer: canvas, font atlas, PNG encoder |
+| `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
 | `docs/` | the reverse-engineering notes, the build instructions and the verification records |
 
@@ -278,16 +338,13 @@ loaded over FEL or by the stock loader.
 
 - `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
   the tests and the viewer use.
+- `meter/build.sh test` runs every UI script in `meter/tests/` (screenshots in `meter/target/test-shots/`); CI runs
+  them too and keeps the screenshots as an artifact. A script starts from the default settings, saves none (unless
+  `OPEN_DM_STATE_PATH` names a settings file) and runs on a simulated clock, so every run gives the same pictures.
 - `python3 meter/tools/ui-server.py` serves the screen of a running build in a browser at
   `http://localhost:8123` and drives it over the script commands - the way the screenshots above were made.
 - `echo dbg > /tmp/opendm858-cmd` on the unit dumps the front end's last decode trace to `/tmp/opendm858.log`;
   `reg rr [vv]` reads and writes HY3131 registers live (`rawcfg` writes a whole configuration row).
-
-## Restoring the stock firmware
-
-If the meter keeps booting OpenDM858 and *Boot Default -> Stock* does not bring the stock
-firmware back (and you have no stock-loader backup on the device), use the self-contained
-recovery kit in [`restore-stock/`](restore-stock/) (`dm858-stock-loader.img` + script + guide).
 
 ## Disclaimer
 
@@ -309,13 +366,18 @@ the risk is yours. Do not use it for anything that matters.
   source of its Linux port to closely related hardware.
 - **Linux** and **Allwinner/Rockchip** for the kernel support, **U-Boot** for the loader, **BusyBox** for the
   userland, **Rust** for everything else.
-- **[Roboto](https://github.com/googlefonts/roboto-classic)** (Apache License 2.0) and the typefaces of
-  `render/tools/fonts/`, for the faces of the value.
+- **[Slint](https://slint.dev)** for the UI, **[Roboto](https://github.com/googlefonts/roboto-classic)** (Apache
+  License 2.0) for its text, and **[DSEG](https://github.com/keshikan/DSEG)** by keshikan (SIL Open Font License
+  1.1) for its seven-segment value.
 - Rigol, for the DM858 and the DM858 Series manuals - and to the calibrated Fluke and the DM40 on the bench
   that everything here was checked against.
 
 ## Licence
 
-[GPL-2.0-or-later](LICENSE). The font atlas embeds Roboto (Apache License 2.0, see `render/tools/fonts/`) and
-the meter's stock seven-segment face (`rigol.ttf`, RIGOL's asset, kept out of the repository - build the atlas
-with `render/tools/mkfont.py` and the fonts you own).
+[GPL-2.0-or-later](LICENSE).
+
+The meter program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3, so the
+`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds two fonts,
+both in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0) and DSEG7 Classic (SIL Open Font License
+1.1). No font of the stock firmware is in the repository or the binary; other faces for the value are loaded on
+the meter from `/data/opendm858/fonts`, from files the user owns (`meter/README.md`).

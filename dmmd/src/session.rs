@@ -23,8 +23,9 @@ pub const IDN: &str = "RIGOL TECHNOLOGIES,DM858,DM858000000000,0.1.0-oos";
 /// Measurement front end: simulator or real hardware.
 pub enum Front {
     Sim(Sim),
+    // boxed: the hardware front end is many times the simulator's size
     #[cfg(target_os = "linux")]
-    Hw(StockFrontEnd<Box<dyn Shift595>>),
+    Hw(Box<StockFrontEnd<Box<dyn Shift595>>>),
 }
 
 impl Front {
@@ -51,7 +52,7 @@ impl Front {
         };
         let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
             .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
-        Ok(Front::Hw(hw))
+        Ok(Front::Hw(Box::new(hw)))
     }
 
     pub fn is_sim(&self) -> bool {
@@ -69,6 +70,7 @@ impl Front {
         }
     }
 
+    #[cfg(test)]
     pub fn input(&self) -> Option<f64> {
         match self {
             Front::Sim(s) => Some(s.input()),

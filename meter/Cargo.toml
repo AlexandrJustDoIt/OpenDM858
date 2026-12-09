@@ -1,6 +1,6 @@
 [package]
 name = "opendm858"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 repository = "https://github.com/AlexandrJustDoIt/OpenDM858"
 description = "OpenDM858 meter screen for the Rigol DM858 (1024 x 600): software renderer, test mode with scripts and screenshots"
@@ -11,6 +11,17 @@ libc = "0.2"
 opendm858-dmm = { path = "../dmm" }
 opendm858-hal = { path = "../hal" }
 opendm858-render = { path = "../render" }
+# The UI toolkit (spike): its software renderer, path drawing for icons and the trend, and TrueType fonts
+# rendered at run time. No windowing backend: the meter drives Slint through its own platform (src/ui).
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-fontique-012"] }
+# Finds the Slint UI's controls by their accessible label, for the scripts' `press`; part of Slint, same licence.
+i-slint-backend-testing = { version = "=1.19.1", default-features = false }
+# Slint's font database would link fontconfig, a C library a static musl binary cannot carry: loaded at run time
+# instead, it is simply absent on the meter, and the UI uses only the fonts it registers itself.
+fontique = { version = "=0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
 
 [profile.release]
 opt-level = 3

@@ -21,10 +21,11 @@ __pycache__/
 *.swp
 .DS_Store
 
-# The value fonts: RIGOL's rigol.ttf and the user's candidates (proprietary, not redistributable);
-# only Roboto (Apache License 2.0) is committed
-render/tools/fonts/*.ttf
-!render/tools/fonts/Roboto-*.ttf
+# Fonts: only the bundled ones are committed (meter/ui/fonts: Roboto, Apache License 2.0; DSEG7, SIL OFL). Value
+# faces of your own go to /data/opendm858/fonts on the meter, never into the repository.
+*.ttf
+*.otf
+!meter/ui/fonts/*.ttf
 
 # editor lock files
 .~lock.*#

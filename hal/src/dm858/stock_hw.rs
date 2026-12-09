@@ -484,19 +484,13 @@ impl Shift595 for Sysfs595 {
     }
 }
 
-/// Safety/actuation policy for [`StockFrontEnd`].
-#[derive(Clone, Copy, Debug)]
+/// Safety/actuation policy for [`StockFrontEnd`]. The default allows nothing.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ActuationPolicy {
     /// Allow writing HY3131 configuration registers over SPI.
     pub hy3131: bool,
     /// Allow writing/latching the 595 byte. **DANGEROUS**: semantics/state unconfirmed.
     pub shift595: bool,
-}
-
-impl Default for ActuationPolicy {
-    fn default() -> Self {
-        Self { hy3131: false, shift595: false }
-    }
 }
 
 impl ActuationPolicy {
@@ -803,21 +797,6 @@ fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
 }
 
 impl<R: Shift595> StockFrontEnd<R> {
-    /// The HY3131 counter gate is preset (CTA = 0xFC0000, 53.3 ms) and the
-    /// counter restarted (ENCTR is R20 bit 1), so each reading covers the window since the previous
-    /// one. ENCTR 0 -> 1 alone would run on from a stale gate.
-    fn ctr_restart(&mut self) {
-        let Some(r20) = self.last_r20 else { return };
-        let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
-        let _ = self.spi.write(&[0x1b << 1, 0x00]);
-        let _ = self.spi.write(&[0x1c << 1, 0x00]);
-        let _ = self.spi.write(&[0x1d << 1, 0xfc]);
-        if let Some(r25) = self.last_r25 {
-            let _ = self.spi.write(&[0x25 << 1, r25]);
-        }
-        let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
-    }
-
     /// The CAP counter preset is 0 (not the freq gate's 0xfc0000) and
     /// the window runs until CTA passes 8e6 (~1.6 s), accumulating period/tick sums.
     fn cap_ctr_restart(&mut self) {
@@ -902,7 +881,6 @@ impl<R: Shift595> StockFrontEnd<R> {
             overload: false,
             timestamp_ns: 0,
             duty_pct: if self.freq_hz > 0.0 { Some(self.freq_duty) } else { None },
-            internal_temp_c: None,
         })
     }
 
@@ -1057,7 +1035,6 @@ impl<R: Shift595> StockFrontEnd<R> {
                 overload: true,
                 timestamp_ns: 0,
             duty_pct: None,
-            internal_temp_c: None,
             });
         }
         // DM40 rhythm: the reading is the whole periods of the window, published a few times a
@@ -1093,10 +1070,6 @@ impl<R: Shift595> StockFrontEnd<R> {
                 }
             }
         }
-        let (win_cta, win_ctb) = self
-            .cap_win
-            .iter()
-            .fold((0.0f64, 0u64), |(a, b), (_, da, db)| (a + *da as f64, b + *db as u64));
         let win_span = self
             .cap_win
             .front()
@@ -1169,7 +1142,6 @@ impl<R: Shift595> StockFrontEnd<R> {
                     overload,
                     timestamp_ns: 0,
             duty_pct: None,
-            internal_temp_c: None,
                 })
             }
             None => {
@@ -1261,11 +1233,10 @@ impl<R: Shift595> StockFrontEnd<R> {
         Ok(Some(RawReading {
             function: self.config.function,
             range: self.config.range,
-            value: t as f64,
+            value: t,
             overload: ol,
             timestamp_ns: 0,
             duty_pct: None,
-            internal_temp_c: Some(seq.cj as f64),
         }))
     }
 
@@ -1329,7 +1300,6 @@ impl<R: Shift595> StockFrontEnd<R> {
             overload,
             timestamp_ns: 0,
             duty_pct: None,
-            internal_temp_c: None,
         })
     }
 }
@@ -1433,7 +1403,6 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     overload,
                     timestamp_ns: 0,
             duty_pct: None,
-            internal_temp_c: None,
                 }))
             }
             None => {
@@ -1511,7 +1480,7 @@ mod tests {
         let mut bytes = [0u8; 16];
         bytes[..3].copy_from_slice(&1000i32.to_le_bytes()[..3]);
         let ad = AdRaw { bytes, len: 16 };
-        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK };
+        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true };
         let (v, ov) = decode_reading(cfg, &ad, &mut String::new()).unwrap();
         assert!((v - 1000.0 * 100e-6 / 8_388_607.0).abs() < 1e-12);
         assert!(!ov);
