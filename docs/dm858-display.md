@@ -1,0 +1,98 @@
+# DM858 display
+
+The DM858's 7-inch 1024 x 600 panel runs on mainline Linux DRM:
+
+```
+DE2 mixer0 -> TCON-TOP -> TCON-LCD0 -> MIPI DSI (4 lanes, non-burst video) -> D-PHY -> JD9365 panel
+                                                                              PWM0 -> backlight
+```
+
+Every setting below was checked against the registers of the stock firmware running on the unit, read with its
+`sunxi_dump` interface (`echo start,end > /sys/class/sunxi_dump/dump; cat /sys/class/sunxi_dump/dump`), which reads
+without writing anything.
+
+## The pieces
+
+- **Drivers**, modules from `kernel/sunxi/config.fragment`: `sun4i-drm`, `sun8i-mixer`, `sun8i_tcon_top`,
+  `sun4i-tcon`, `sun6i_mipi_dsi`, `phy-sun6i-mipi-dphy` and `panel-rigol-jd9365`, with `drm_dma_helper` and
+  `sun4i-frontend` as their dependencies.
+- **Device tree** (`kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts`): the `tcon_lcd0`, `dsi` and `dphy` nodes the R40
+  dtsi lacks, the panel on the DSI host with the backlight linked to it (it lights once the panel shows the video and
+  goes dark when the display is blanked), the stock panel lines PA16/PA17/PI5 held high, and the clock parents the
+  stock uses: tcon-lcd0 from pll-mipi, the DE from pll-de.
+- **Init** (`kernel/sunxi/initramfs.sh`, rcS): resets the display blocks first, because the stock loader leaves the
+  whole path running for its logo (the FEL boot and our own SPL leave it off, and the reset gives the driver the same
+  state on every path), then loads the modules with `modprobe`. The DRM device binds once the DSI host with its panel,
+  the TCONs and the mixer are all there.
+- **Framebuffer**: `/dev/fb0` is the DRM fbdev emulation, XRGB8888. `opendm858` reads its geometry from the driver
+  and draws the changed rectangles there (`meter/src/fb.rs`); rcS puts the console in graphics mode first, so fbcon
+  stops drawing over it.
+
+## The panel
+
+A Jadard JD9365 (panel ID 93 65 04), 4 DSI lanes, RGB888.
+
+**Setup sequence.** The stock kernel's `lcd0` uses `default_lcd`, whose panel init is empty: the stock loader (Rigol's
+U-Boot) sets the panel up before the kernel starts, and a FEL boot or our own SPL never runs it. The loader keeps the
+sequence as a table of entries `{ u32 command, u32 count, u8 parameters[64] }`: the JD9365 password (`E0 00`,
+`E1 93`, `E2 65`, `E3 F8`), the registers of pages 0 to 4, then sleep-out, 200 ms, display-on, 5 ms and an end
+marker. The panel driver (`kernel/sunxi/patches/0002-panel-jd9365.patch`) sends the same register writes in the same
+order, then sleep-out, and display-on 200 ms later once the video runs.
+
+The sequence matters beyond waking the panel: another unit's JD9365 sequence (the DHO900's) also lights it, but with
+a different gate-in-panel map, VCOM and gamma the picture flickers and looks washed out.
+
+**Timings**, the stock `lcd0` values (Allwinner's back porches include the sync):
+
+| | value |
+|---|---|
+| Horizontal | 1024 active, 160 back porch with 10 sync, 1344 total |
+| Vertical | 600 active, 23 back porch with 1 sync, 635 total |
+| Pixel clock | 68.0625 MHz: pll-mipi at 408.375 MHz (297 MHz x 11 x 2 / 16), the TCON dclk a quarter of it |
+| Frame rate | 79.75 Hz |
+| DSI | non-burst video, TCON_DRQ 0x10000069 |
+
+## What the R40 needs on top of mainline
+
+The R40 shares this display IP with the A64, but mainline only has its TV TCONs. The patches in
+`kernel/sunxi/patches/`:
+
+| Patch | What | Why |
+|---|---|---|
+| `0001-r40-dsi` | R40 TCON-LCD and DSI compatibles | reuses the A83T/A64 quirks |
+| `0002-panel-jd9365` | the panel driver | the stock loader's setup sequence and the stock timings |
+| `0004-r40-dsi-video` | TCON trigger interface for DSI on the R40 | the TRI FIFO flush stays set until cleared (stock CPU_IF `0x10000005`); the start delay with the 297 MHz DE clock (stock TRI2 `0x4a85000a`); the frames are counted on the DSI's video vblank interrupt, as the TCON raises none in DSI mode; the DSI is enabled after its setup; the 4-lane `vblk` padding (stock 2) |
+| `0005-tcon-top-clocks` | TCON-TOP gates registered at probe | the DSI's clock is one of them and is needed before the DRM device binds |
+| `0006-r40-dphy-clock` | D-PHY at 148.5 MHz | the stock rate (pll-video / 2) |
+| `0007-r40-tcon-dclk` | all four TCON0 DCLK gate bits | the R40 gates the DSI pixel clock with bits 31:28, not bit 31 alone |
+| `0016-r40-tcon-lcd-keep-parent` | the TCON-LCD keeps its assigned parent | otherwise a rate request moves it onto pll-video0 and retunes that shared PLL |
+| `0017-r40-dsi-bus-clock` | the DSI bus clock runs while the DSI does | mainline gates it between register accesses; without it the R40's DSI raises no vblank interrupt and never starts the TCON's frames (the TCON sends one line and stalls) |
+| `0018-sunxi-ng-nkm-64bit-rate` | 64-bit rate arithmetic in the NKM clocks | `parent * n * k` overflows 32 bits: pll-mipi was set to 1018 MHz while reported as 404.7 MHz, and the panel ran at 200 Hz |
+
+One stock setting is left out on purpose: the stock sets bit 12 of the mixer's GLB_CTL (`rtwb_port`, the write-back
+port), which the display output does not need.
+
+## Checking it on the unit
+
+| Check | Expected |
+|---|---|
+| `cat /proc/fb` | `0 sun4i-drmdrmfb` |
+| `ls /dev/dri` | `card1` is the display (`card0` and `renderD128` are the Mali GPU) |
+| `1ca0000.dsi` in `/proc/interrupts` | grows by 80 a second: one DSI vblank a frame |
+| `devmem 0x01c71164` (TCON TRI1) | the upper half (the current line) changes between reads |
+| `devmem 0x01c20040` (pll-mipi) | `0x90C00A1F`: the stock `0x80C00A1F` with the lock bit |
+| `devmem 0x01c20110` (tcon-lcd0 clock) | `0x84000000`: from pll-mipi |
+| `devmem 0x01c71060` (TCON CPU_IF) | `0x10000005` |
+| `devmem 0x01ca007c` (DSI TCON_DRQ) | `0x10000069` |
+
+`kernel/sunxi/kmsflip.c` checks the KMS side with no library: it finds the connector and its mode, then page-flips
+between two buffers on every frame (a white bar sweeps across colour bars) and reports how far the vblank counter
+stepped between the flip events. Every flip should land one vblank after the last, at 79.75 Hz:
+
+```sh
+arm-linux-gnueabihf-gcc -O2 -static -o /tmp/kmsflip kernel/sunxi/kmsflip.c
+ssh root@<meter> 'cat > /tmp/kmsflip && chmod +x /tmp/kmsflip' < /tmp/kmsflip
+ssh root@<meter> /tmp/kmsflip 400
+```
+
+While it runs it is the DRM master, so the meter's picture comes back when it exits.

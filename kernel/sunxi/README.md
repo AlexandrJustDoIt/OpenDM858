@@ -37,21 +37,21 @@ The first build is `build.sh` (it fills the Docker volume with the kernel tree).
 that use the incremental loop:
 
 ```sh
-kernel/sunxi/build-fast.sh                        # zImage, DTB, disp.ko + initramfs
+kernel/sunxi/build-fast.sh                        # zImage, DTB, modules + initramfs
 kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log  # Android -> reboot efex -> FEL boot, UART to the log
 ```
 
 `build-fast.sh` unpacks the source again (the files keep their dates, so make rebuilds only what
 the patches touch), re-applies the patches, rebuilds, and then re-runs `initramfs.sh`. That last
-step matters: the FEL boot loads `disp.ko` **from the initramfs**, so a stale `initramfs.cpio.zst`
+step matters: the FEL boot loads the display modules **from the initramfs**, so a stale `initramfs.cpio.zst`
 silently boots the previous driver. `fel-boot.sh` refuses the default initramfs when it is older
-than the built module.
+than the built modules.
 
 A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture, troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
 
-The panel (Jadard JD9365, 1024x600) is initialised from Linux by
-`disp2-src/disp/lcd/jd9365_dm858.c`; see `../../docs/dm858-diagnostics.md` for why the stock
-`default_lcd` node does not do it and what the FEL boot has to send instead.
+The display runs on mainline DRM; the panel (Jadard JD9365, 1024x600) gets the stock loader's setup sequence from
+its driver (`patches/0002-panel-jd9365.patch`). See [../../docs/dm858-display.md](../../docs/dm858-display.md) for the
+whole path, the R40 patches and how to check it on the unit.
 
 Everything here is **unverified on a DM858**. The stock Android system is the reference: its `/proc/config.gz`,
 `/sys/firmware/fdt` (or the DTB partition) and its partition table decide what the board really is. Until those are
@@ -61,9 +61,9 @@ absent rather than guessed.
 ## Status
 
 The build has run end to end (Ubuntu 26.04 container, gcc 15.2.0 `arm-linux-gnueabihf`): `Image` is a 32-bit ARM
-zImage (5.6 MiB), `sun8i-r40-rigol-dm858.dtb` compiles (28 KB), `kernel.release` is `6.12.121-opendm858`. The resolved
+zImage, `sun8i-r40-rigol-dm858.dtb` compiles, `kernel.release` is `6.12.121-opendm858`. The resolved
 config enables SCSI/USB storage, the edt-ft5x06 touch controller (`focaltech,ft5422`, patch 0013), GPIO and spidev;
-the out-of-tree modules (`disp2`, `ord_gpio_ctl`) build beside it. This verifies the toolchain, config and DTS, not
+the out-of-tree module (`ord_gpio_ctl`) builds beside it. This verifies the toolchain, config and DTS, not
 the board.
 
 ## Why mainline and not the vendor tree

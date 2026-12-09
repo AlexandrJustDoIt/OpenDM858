@@ -132,13 +132,9 @@ exactly the A64 layout. The R40 CCU provides `CLK_BUS_MIPI_DSI` (29), `CLK_BUS_T
 
 Done: the `tcon_lcd0` (`sun8i-r40-tcon-lcd`), `dsi` (`sun8i-r40-mipi-dsi`) and `dphy` (A64) nodes are in the board DTS
 (via `&{/soc}`), wired to the existing `tcon_top` LCD endpoints. The driver compatibles are in `patches/0001-r40-dsi.patch`
-(reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver with the DHO init sequence is in
-`patches/0002-panel-jd9365.patch` (`CONFIG_DRM_PANEL_RIGOL_JD9365`). The kernel builds and the DTB carries the nodes.
-
-This mainline DRM path is kept as an alternative; in the current build the board DTS disables the
-mainline TCON/DSI/DPHY nodes and the active path is the ported Allwinner `disp2` fbdev driver
-(`CONFIG_DISP2_SUNXI=m`, `disp2-src/`), loaded from `/init`. Do not compare register dumps across
-the two stacks; see [dm858-diagnostics.md](dm858-diagnostics.md).
+(reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver is in `patches/0002-panel-jd9365.patch`
+(`CONFIG_DRM_PANEL_RIGOL_JD9365`). The display runs on this mainline DRM path; the rest of what the R40 needed, and
+how to check it on the unit, is in [dm858-display.md](dm858-display.md).
 
 Resolved since: the backlight is PWM0/PB2, driven by the mainline `pwm-backlight`; the panel
 power/switch lines are `lcd_gpio_0` = PA16 (power), `lcd_gpio_1` = PA17 (reset), `lcd_switch` =
@@ -153,13 +149,11 @@ RTC: `rigol,rtc-rx8010` on I2C2 at `0x32`. Confirmed in the stock tree.
 
 Pin cells: the pio node has `#gpio-cells = 6`, so the first cell is the port (0 = PA, 1 = PB, ... 8 = PI).
 
-## The panel is the DHO's JD9365 (same as OOS)
+## The panel: JD9365
 
-The DM858 panel is the same 7-inch 1024 x 600 JD9365 panel as the DHO900. `kernel/dts/rk3399-rigol-dho900.dts` has the
-working description: `simple-panel-dsi`, 4 lanes, RGB888, video burst mode, and a `panel-init-sequence` of the JD9365
-registers that the DHO runs. That sequence is reusable on the DM858.
-
-Timings differ between the two units, and the DM858 stock values are the ones that run on this unit:
+The DM858 panel is a 7-inch 1024 x 600 Jadard JD9365, the controller of the DHO900's panel too
+(`kernel/dts/rk3399-rigol-dho900.dts` notes its ID 93 65 04). The two units run it differently, and the DM858's own
+values are the ones that work on this unit:
 
 | | DM858 stock | DHO900 OOS |
 |---|---|---|
@@ -168,24 +162,14 @@ Timings differ between the two units, and the DM858 stock values are the ones th
 | Vertical (active, back, front, sync) | 600, 23, 11, 1 | 600, 10, 30, 4 |
 | Frame rate | 79.7 Hz | 99 Hz |
 
-So the DM858 uses the stock timings, and the JD9365 init sequence comes from the DHO file.
+So the DM858 uses the stock timings. The setup sequence is the DM858's own too: the stock kernel node is
+`default_lcd` with an empty `LCD_panel_init`, because the stock loader (Rigol's U-Boot) sets the panel up before the
+kernel starts. A FEL boot or our own SPL never runs that loader, so the panel driver sends the loader's sequence from
+Linux; the DHO's sequence lights the panel as well, but with the wrong gate-in-panel map, VCOM and gamma. Details are
+in [dm858-display.md](dm858-display.md).
 
-Because the stock kernel node is `default_lcd` with an empty `LCD_panel_init`, the kernel never
-sends that sequence: in the stock boot the loader (boot0/U-Boot) brings the panel up first. A
-chain-load over FEL skips the loader, so the sequence has to be sent from Linux. It is
-implemented in the ported `disp2` fbdev driver (`disp2-src/disp/lcd/jd9365_dm858.c`, panel name
-`jd9365_dm858`), byte-for-byte identical to the DHO `panel-init-sequence`. Details and the
-build/loader pitfalls are in [dm858-diagnostics.md](dm858-diagnostics.md).
-
-What is **not** in mainline for R40, and blocks the display:
-
-- The R40 device tree has `de`, the mixers and `tcon_top` with a DSI output, but **no `dsi` node and no `tcon_lcd0` node**.
-- `sun6i_mipi_dsi.c` supports A31, A64 and A100 DSI only. `sun4i_tcon.c` has TCON-LCD quirks for A83T, A31, A80, D1, but **none for R40** (its R40 entry is TV only).
-- The stock DT has no DSI node either: its DSI is driven by the BSP through the `mipidsi` and `pll_mipi` clocks and the `lcd0` node. The DSI register block is not visible in the `/proc/iomem` snapshot, so the IP generation is unknown; checking it is the first step.
-
-Panel pins: the stock `lcd0` node lists `lcd_gpio_0` = PA16, `lcd_gpio_1` = PA17, `lcd_switch` = PI5 without names. The
-reset and enable roles are not assigned in the tree. Confirm them before enabling the panel, because a wrong output could
-drive something else on the board.
+Panel pins: the stock `lcd0` node lists `lcd_gpio_0` = PA16, `lcd_gpio_1` = PA17, `lcd_switch` = PI5 without roles.
+The stock drives all three high, and so do gpio-hogs in our DTS; the panel driver toggles none of them.
 
 ## Kernel configuration
 
@@ -255,11 +239,7 @@ DHO's Rockchip loader offsets.
 
 ## Bring-up status (test boot candidate)
 
-> The display investigation has moved on since this list was written. See
-> [docs/dm858-diagnostics.md](dm858-diagnostics.md) for the current register
-> findings, the R40 DCLK quirk and the UART register dumper. In particular,
-> the TCON-TOP reset/clock issue in the old hypothesis is already fixed by
-> `0005-tcon-top-clocks.patch`.
+> The display runs on mainline DRM; see [dm858-display.md](dm858-display.md).
 
 Done, verified on the host:
 
@@ -281,7 +261,5 @@ Not done (in the order they block a test on the unit):
    the stock eMMC backup (`boot`, `gap`, `boot0`, `boot1`, `env`) in hand.
 3. **PMIC.** The AXP221 (`x-powers,axp221`, I2C0 `0x34`) and its regulators are not in the DTS. Without them the
    supplies for touch and the panel are not controlled by the kernel.
-4. **Display.** The R40 DSI and TCON-LCD path is not in mainline 6.12 or in `sunxi-next`; the panel (JD9365, 1024x600)
-   and its init sequence are known. The kernel work comes first.
-5. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`). FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
-6. **Hardware.** HY3131 and the relays are not implemented; the calibration files are not decoded.
+4. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`). FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
+5. **Hardware.** HY3131 and the relays are not implemented; the calibration files are not decoded.

@@ -1,0 +1,20 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] phy: sun6i-mipi-dphy: run the D-PHY at 148.5 MHz
+
+148.5 MHz (pll-video / 2) is the D-PHY clock the stock DM858 firmware runs.
+
+---
+diff --git a/drivers/phy/allwinner/phy-sun6i-mipi-dphy.c b/drivers/phy/allwinner/phy-sun6i-mipi-dphy.c
+index 36eab95..7f28794 100644
+--- a/drivers/phy/allwinner/phy-sun6i-mipi-dphy.c
++++ b/drivers/phy/allwinner/phy-sun6i-mipi-dphy.c
+@@ -203,7 +203,8 @@ static int sun6i_dphy_init(struct phy *phy)
+ 
+ 	reset_control_deassert(dphy->reset);
+ 	clk_prepare_enable(dphy->mod_clk);
+-	clk_set_rate_exclusive(dphy->mod_clk, 150000000);
++	/* 148.5 MHz (pll-video / 2), the D-PHY clock the stock DM858 runs */
++	clk_set_rate_exclusive(dphy->mod_clk, 148500000);
+ 
+ 	return 0;
+ }

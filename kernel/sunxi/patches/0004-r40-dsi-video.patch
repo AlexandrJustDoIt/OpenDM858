@@ -1,0 +1,227 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] drm/sun4i: r40: DSI video through the TCON trigger interface
+
+The R40 drives a DSI panel through the TCON's CPU (trigger) interface, as the
+A64 does, with the differences below. They come from the Allwinner BSP and
+are checked against the registers of the stock DM858 firmware:
+
+- The TRI FIFO flush that sun4i_tcon0_mode_set_cpu() sets stays set on the
+  R40 until it is cleared once the TCON runs (stock CPU_IF: 0x10000005).
+- The trigger start delay is the BSP's, with the R40's 297 MHz DE clock
+  (stock TRI2: 0x4a85000a).
+- The TCON raises no interrupt of its own in DSI mode, so the frames (the
+  vblank count and the page-flip events) come from the DSI's video vblank
+  interrupt, as in the BSP.
+- The DSI block is enabled once it is configured, as the BSP does.
+- vblk pads the frame to whole 4-lane words, as the BSP computes it for
+  4-lane links (stock: 2).
+
+---
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+index bcbd842..ea03c7f 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+@@ -109,6 +109,15 @@ static void sun4i_tcon_channel_set_status(struct sun4i_tcon *tcon, int channel,
+ 	if (enabled) {
+ 		clk_prepare_enable(clk);
+ 		clk_rate_exclusive_get(clk);
++
++		/*
++		 * The TRI FIFO flush that mode_set_cpu() sets is a one-shot in the
++		 * Allwinner BSP; on the R40 it stays set, and keeps flushing, until
++		 * cleared once the TCON runs (the stock leaves CPU_IF at 0x10000005).
++		 */
++		if (channel == 0)
++			regmap_update_bits(tcon->regs, SUN4I_TCON0_CPU_IF_REG,
++					   SUN4I_TCON0_CPU_IF_TRI_FIFO_FLUSH, 0);
+ 	} else {
+ 		clk_rate_exclusive_put(clk);
+ 		clk_disable_unprepare(clk);
+@@ -402,8 +411,13 @@ static void sun4i_tcon0_mode_set_cpu(struct sun4i_tcon *tcon,
+ 	regmap_write(tcon->regs, SUN4I_TCON0_CPU_TRI1_REG,
+ 		     SUN4I_TCON0_CPU_TRI1_BLOCK_NUM(mode->vdisplay));
+ 
+-	start_delay = (mode->crtc_vtotal - mode->crtc_vdisplay - 10 - 1);
+-	start_delay = start_delay * mode->crtc_htotal * 149;
++	/*
++	 * The start delay as the Allwinner BSP computes it for the R40,
++	 * (vt - y - 8 - 1) * ht * de_clk / dclk / 8, with its 297 MHz DE clock:
++	 * the value the stock DM858 runs (TRI2 0x4a85000a).
++	 */
++	start_delay = (mode->crtc_vtotal - mode->crtc_vdisplay - 8 - 1);
++	start_delay = start_delay * mode->crtc_htotal * 297;
+ 	start_delay = start_delay / (mode->crtc_clock / 1000) / 8;
+ 	regmap_write(tcon->regs, SUN4I_TCON0_CPU_TRI2_REG,
+ 		     SUN4I_TCON0_CPU_TRI2_TRANS_START_SET(10) |
+@@ -738,8 +752,8 @@ void sun4i_tcon_mode_set(struct sun4i_tcon *tcon,
+ }
+ EXPORT_SYMBOL(sun4i_tcon_mode_set);
+ 
+-static void sun4i_tcon_finish_page_flip(struct drm_device *dev,
+-					struct sun4i_crtc *scrtc)
++void sun4i_tcon_finish_page_flip(struct drm_device *dev,
++				 struct sun4i_crtc *scrtc)
+ {
+ 	unsigned long flags;
+ 
+@@ -751,6 +765,7 @@ static void sun4i_tcon_finish_page_flip(struct drm_device *dev,
+ 	}
+ 	spin_unlock_irqrestore(&dev->event_lock, flags);
+ }
++EXPORT_SYMBOL(sun4i_tcon_finish_page_flip);
+ 
+ static irqreturn_t sun4i_tcon_handler(int irq, void *private)
+ {
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+index fa23aa2..328895c 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+@@ -292,6 +292,7 @@ struct drm_bridge *sun4i_tcon_find_bridge(struct device_node *node);
+ struct drm_panel *sun4i_tcon_find_panel(struct device_node *node);
+ 
+ void sun4i_tcon_enable_vblank(struct sun4i_tcon *tcon, bool enable);
++void sun4i_tcon_finish_page_flip(struct drm_device *dev, struct sun4i_crtc *scrtc);
+ void sun4i_tcon_mode_set(struct sun4i_tcon *tcon,
+ 			 const struct drm_encoder *encoder,
+ 			 const struct drm_display_mode *mode);
+diff --git a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+index 37b558e..8b4dce2 100644
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+@@ -25,6 +25,7 @@
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
++#include <drm/drm_vblank.h>
+ 
+ #include "sun4i_crtc.h"
+ #include "sun4i_tcon.h"
+@@ -35,6 +36,10 @@
+ #define SUN6I_DSI_CTL_REG		0x000
+ #define SUN6I_DSI_CTL_EN			BIT(0)
+ 
++#define SUN6I_DSI_GINT0_REG		0x004
++#define SUN6I_DSI_GINT0_VIDEO_VBLK_EN		BIT(2)
++#define SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG		BIT(18)
++
+ #define SUN6I_DSI_BASIC_CTL_REG		0x00c
+ #define SUN6I_DSI_BASIC_CTL_TRAIL_INV(n)		(((n) & 0xf) << 4)
+ #define SUN6I_DSI_BASIC_CTL_TRAIL_FILL		BIT(3)
+@@ -588,12 +593,17 @@ static void sun6i_dsi_setup_timings(struct sun6i_dsi *dsi,
+ 			   HBLK_PACKET_OVERHEAD);
+ 
+ 		/*
+-		 * And I'm not entirely sure what vblk is about. The driver in
+-		 * Allwinner BSP is using a rather convoluted calculation
+-		 * there only for 4 lanes. However, using 0 (the !4 lanes
+-		 * case) even with a 4 lanes screen seems to work...
++		 * vblk pads each frame to a whole number of 4-lane words, as the
++		 * Allwinner BSP computes it for 4-lane links (the stock DM858 runs
++		 * vblk = 2); other lane counts leave it at 0.
+ 		 */
+-		vblk = 0;
++		if (device->lanes == 4) {
++			u32 frame = (mode->htotal * Bpp) * mode->vtotal - (4 + hblk + 2);
++
++			vblk = device->lanes - (frame % device->lanes);
++		} else {
++			vblk = 0;
++		}
+ 	}
+ 
+ 	/* How many bytes do we need to send all payloads? */
+@@ -713,6 +723,34 @@ static int sun6i_dsi_start(struct sun6i_dsi *dsi,
+ 	return 0;
+ }
+ 
++/*
++ * The R40's TCON raises no interrupt of its own in DSI mode: the frames are
++ * counted on the DSI's video vblank, as the Allwinner BSP does.
++ */
++static irqreturn_t sun6i_dsi_irq(int irq, void *private)
++{
++	struct sun6i_dsi *dsi = private;
++	struct drm_crtc *crtc = dsi->encoder.crtc;
++	struct sun4i_crtc *scrtc;
++	u32 status;
++
++	regmap_read(dsi->regs, SUN6I_DSI_GINT0_REG, &status);
++	if (!(status & SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG))
++		return IRQ_NONE;
++
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG,
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG |
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
++
++	if (crtc) {
++		scrtc = container_of(crtc, struct sun4i_crtc, crtc);
++		drm_crtc_handle_vblank(crtc);
++		sun4i_tcon_finish_page_flip(crtc->dev, scrtc);
++	}
++
++	return IRQ_HANDLED;
++}
++
+ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ {
+ 	struct drm_display_mode *mode = &encoder->crtc->state->adjusted_mode;
+@@ -733,10 +771,9 @@ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ 	clk_prepare_enable(dsi->mod_clk);
+ 
+ 	/*
+-	 * Enable the DSI block.
++	 * The DSI block is enabled once it is configured, below, as the BSP
++	 * does (dsi_en is set at the end of its dsi_basic_cfg).
+ 	 */
+-	regmap_write(dsi->regs, SUN6I_DSI_CTL_REG, SUN6I_DSI_CTL_EN);
+-
+ 	regmap_write(dsi->regs, SUN6I_DSI_BASIC_CTL0_REG,
+ 		     SUN6I_DSI_BASIC_CTL0_ECC_EN | SUN6I_DSI_BASIC_CTL0_CRC_EN);
+ 
+@@ -759,6 +796,8 @@ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ 	sun6i_dsi_setup_format(dsi, mode);
+ 	sun6i_dsi_setup_timings(dsi, mode);
+ 
++	regmap_write(dsi->regs, SUN6I_DSI_CTL_REG, SUN6I_DSI_CTL_EN);
++
+ 	phy_init(dsi->dphy);
+ 
+ 	phy_mipi_dphy_get_default_config(mode->clock * 1000,
+@@ -791,6 +830,10 @@ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ 
+ 	udelay(1000);
+ 
++	/* count the frames from here (sun6i_dsi_irq) */
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG,
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
++
+ 	sun6i_dsi_start(dsi, DSI_START_HSD);
+ }
+ 
+@@ -800,6 +843,8 @@ static void sun6i_dsi_encoder_disable(struct drm_encoder *encoder)
+ 
+ 	DRM_DEBUG_DRIVER("Disabling DSI output\n");
+ 
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG, 0);
++
+ 	if (dsi->panel) {
+ 		drm_panel_disable(dsi->panel);
+ 		drm_panel_unprepare(dsi->panel);
+@@ -1175,6 +1220,17 @@ static int sun6i_dsi_probe(struct platform_device *pdev)
+ 		goto err_unprotect_clk;
+ 	}
+ 
++	ret = platform_get_irq(pdev, 0);
++	if (ret < 0)
++		goto err_unprotect_clk;
++
++	ret = devm_request_irq(dev, ret, sun6i_dsi_irq, IRQF_SHARED,
++			       dev_name(dev), dsi);
++	if (ret) {
++		dev_err(dev, "Couldn't request the DSI interrupt\n");
++		goto err_unprotect_clk;
++	}
++
+ 	ret = mipi_dsi_host_register(&dsi->host);
+ 	if (ret) {
+ 		dev_err(dev, "Couldn't register MIPI-DSI host\n");

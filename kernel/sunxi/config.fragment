@@ -28,27 +28,29 @@ CONFIG_GPIO_SYSFS=y
 CONFIG_RTC_CLASS=y
 CONFIG_RTC_DRV_RX8010=y
 
-# JD9365 1024x600 DSI panel (the DHO800/DHO900 panel), driver added by patches/0002-panel-jd9365.patch
-CONFIG_DRM_PANEL_RIGOL_JD9365=y
+# The display on mainline DRM: the DE2 mixers, TCON-TOP, the TCON-LCD, the R40 DSI host and its D-PHY, and the
+# JD9365 1024x600 DSI panel (driver added by patches/0002-panel-jd9365.patch). Modules: the init loads them once it
+# has reset the display path the stock loader leaves running (initramfs.sh). No HDMI on the meter.
+CONFIG_DRM_SUN4I=m
+CONFIG_DRM_SUN8I_MIXER=m
+CONFIG_DRM_SUN8I_TCON_TOP=m
+CONFIG_DRM_SUN6I_DSI=m
+CONFIG_PHY_SUN6I_MIPI_DPHY=m
+CONFIG_DRM_PANEL_RIGOL_JD9365=m
+# CONFIG_DRM_SUN4I_HDMI is not set
+# CONFIG_DRM_SUN8I_DW_HDMI is not set
 
 # Framebuffer console and DRM fbdev emulation: /dev/fb0 on the panel (opendm858 --fb) and boot messages without UART
 CONFIG_DRM_FBDEV_EMULATION=y
 CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FB=y
+CONFIG_FB_DEVICE=y
 CONFIG_PWM=y
 CONFIG_PWM_SUN4I=y
 # R40 8-channel PWM controller (drives the panel backlight), driver added by patches/0003-r40-pwm.patch
 CONFIG_PWM_SUN8I_R40=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_BACKLIGHT_PWM=y
-
-# Legacy framebuffer core + /dev/fb* device, needed by the disp2 (BSP) driver.
-# (sunxi_defconfig uses DRM; disp2 is a classic fbdev driver.)
-CONFIG_FB=y
-CONFIG_FB_DEVICE=y
-
-# disp2 (BSP) framebuffer driver, ported for the R40 DSI panel (patches + disp2-src/).
-# Built as a module and loaded from the initramfs.
-CONFIG_DISP2_SUNXI=m
 
 # Allow rebooting into FEL/efex from Linux (RTC magic + reset).
 CONFIG_POWER_RESET=y

@@ -56,16 +56,6 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	for d in /k/dts/*.dts; do
 		printf "dtb-\$(CONFIG_ARCH_SUNXI) += %s.dtb\n" "$(basename "$d" .dts)" >> "$K/arch/arm/boot/dts/allwinner/Makefile"
 	done
-	# disp2 (Allwinner BSP fbdev driver ported for the R40 DSI panel)
-	rm -rf "$K/drivers/video/fbdev/sunxi"
-	mkdir -p "$K/drivers/video/fbdev/sunxi"
-	cp -r /k/disp2-src/disp "$K/drivers/video/fbdev/sunxi/disp"
-	cp /k/disp2-src/sunxi/Kconfig /k/disp2-src/sunxi/Makefile "$K/drivers/video/fbdev/sunxi/"
-	cp /k/disp2-src/sunxi_display2.h /k/disp2-src/sunxi_metadata.h "$K/include/video/"
-	grep -q "fbdev/sunxi/Kconfig" "$K/drivers/video/fbdev/Kconfig" || \
-		echo "source \"drivers/video/fbdev/sunxi/Kconfig\"" >> "$K/drivers/video/fbdev/Kconfig"
-	grep -q "CONFIG_DISP2_SUNXI" "$K/drivers/video/fbdev/Makefile" || \
-		echo "obj-\$(CONFIG_DISP2_SUNXI) += sunxi/" >> "$K/drivers/video/fbdev/Makefile"
 	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
 	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
 	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=opendm858 KBUILD_BUILD_HOST=opendm858
@@ -114,7 +104,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 # the unpacked kernel must end below the zImage it unpacks from (layout.env)
 "$here/check-layout.sh"
 
-# The FEL boot takes disp.ko from the initramfs, so pack the freshly built
+# The FEL boot takes the display modules from the initramfs, so pack the freshly built
 # modules right away; otherwise the next boot silently runs the previous driver.
 if [ -x "$here/initramfs.sh" ]; then
 	"$here/initramfs.sh" || echo "warning: initramfs rebuild failed; run kernel/sunxi/initramfs.sh" >&2

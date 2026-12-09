@@ -6,7 +6,7 @@
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz and .cpio.zst (for the boot image)
 #
 # Contents: busybox (shell, grep, coreutils, devmem, ...), a tiny kdgraphics
-# helper, the disp2 fbdev modules, and opendm858.  /init is busybox init:
+# helper, the display modules (mainline DRM), and opendm858.  /init is busybox init:
 # rcS mounts /proc,/sys,/dev, loads the display modules, shows the boot log on
 # the panel for a while, switches fbcon to graphics mode, and starts the meter
 # UI; a shell is respawned on ttyS0 for debugging.
@@ -14,6 +14,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm858"
 moddir="$here/out/base/modules"
+modtar="$here/out/base/modules.tar.gz"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
 reboot_efex="$here/reboot-efex"
@@ -39,8 +40,8 @@ if [ ! -x "$bootcfg" ] || [ "$here/mmc-bootcfg.c" -nt "$bootcfg" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$bootcfg" "$here/mmc-bootcfg.c"
 fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$bootcfg" "$out" <<'PY'
-import gzip, os, stat, sys
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$bootcfg" "$out" "$modtar" <<'PY'
+import gzip, os, stat, sys, tarfile
 
 meter, moddir, busybox, kdgraphics, reboot_efex, fbserv, bootcfg, out = sys.argv[1:9]
 
@@ -212,13 +213,13 @@ else
 fi
 
 # The stock loader leaves the whole display path - DE2 mixer, TCON, the DSI instruction
-# engine and the DPHY - RUNNING mid-frame for its logo/console. The disp driver then writes
-# its setup on top of live state machines and the DSI video engine freezes mid-frame (the
-# video counter sticks at line 504 of 635 and no restart helps): backlight on, screen black.
-# The FEL boot path, where the loader never touches the display, starts from a powered-off
-# pipeline and works. Pulse the CCU bus resets (sun8i-r40: 0x2c0 bit1 = MIPI DSI; 0x2c4
-# bit12/26/30 = DE / TCON-LCD0 / TCON-TOP; 1 = out of reset) so the display driver finds
-# exactly the FEL state. Everything else in those registers is preserved.
+# engine and the DPHY - RUNNING mid-frame for its logo/console. A display driver that writes
+# its setup on top of live state machines freezes the DSI video engine mid-frame (the video
+# counter sticks at a line and no restart helps): backlight on, screen black. The FEL boot
+# path and our own SPL, which never touch the display, start from a powered-off pipeline and
+# work. Pulse the CCU bus resets (sun8i-r40: 0x2c0 bit1 = MIPI DSI; 0x2c4 bit12/26/30 =
+# DE / TCON-LCD0 / TCON-TOP; 1 = out of reset) so the display driver finds exactly that state.
+# Everything else in those registers is preserved.
 r0=$(devmem 0x01c22c00 32 2>/dev/null)
 r1=$(devmem 0x01c22c04 32 2>/dev/null)
 g0=$(devmem 0x01ca0004 32 2>/dev/null)
@@ -229,8 +230,7 @@ if [ -n "$r0" ] && [ -n "$r1" ]; then
     devmem 0x01c22c00 32 $((r0 | 0x00000002)) 2>/dev/null
     devmem 0x01c22c04 32 $((r1 | 0x44001000)) 2>/dev/null
     # Stale IRQ state too: the loader leaves a VIDEO_VBLK flag pending (GINT0 = 0x00060004),
-    # so the first "vsync" the driver sees is a lie - it starts the per-frame TCON trigger
-    # in the middle of a line and the video engine wedges at a random line. Flags are W1C.
+    # which would count as a first vblank that never happened. Flags are W1C.
     devmem 0x01ca0004 32 0xffff0000 2>/dev/null
     devmem 0x01c71004 32 0x0000ffff 2>/dev/null
     msg="display engines reset (ccu0=$r0 ccu1=$r1 gint0=$g0)"
@@ -241,11 +241,13 @@ echo "opendm858 init: $msg"
 echo "<3>opendm858: $msg" > /dev/kmsg 2>/dev/null || true
 echo "$msg gint0-after=$(devmem 0x01ca0004 32 2>/dev/null)" >> /data/opendm858/display-reset.log 2>/dev/null || true
 
+# The display on mainline DRM: modprobe pulls in what each module needs (modules.dep), and the
+# DRM device binds once the DSI host with its panel, the TCONs and the mixers are all there; its
+# fbdev emulation is /dev/fb0.
 echo "opendm858 init: loading display modules"
-insmod /cfbfillrect.ko 2>/dev/null || true
-insmod /cfbcopyarea.ko 2>/dev/null || true
-insmod /cfbimgblt.ko   2>/dev/null || true
-insmod /disp.ko        2>/dev/null || echo "opendm858 init: insmod disp.ko failed"
+for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-jd9365 sun6i_mipi_dsi sun4i-drm; do
+    modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
+done
 
 # Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
 if [ -f /ord_gpio_ctl.ko ]; then
@@ -552,10 +554,35 @@ elif os.path.exists("/tmp/opencode/hy3131_rd"):
 # load order in hal/src/dm858/stock_hw.rs prefers that folder.
 
 # kernel modules at /
-for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko", "ord_gpio_ctl.ko"):
+for m in ("ord_gpio_ctl.ko",):
     p = os.path.join(moddir, m)
     if os.path.exists(p):
         add_file(m, p, 0o644)
+
+# The display modules, where modprobe finds them: lib/modules/<release>/ with the kernel's own
+# modules.dep, taken from the modules_install tree build.sh packs.
+display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "sun4i-tcon", "sun4i-frontend",
+                   "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
+with tarfile.open(sys.argv[9]) as t:
+    members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
+    found = set()
+    for name, m in sorted(members.items()):
+        base = os.path.basename(name)
+        keep = base in ("modules.dep", "modules.alias", "modules.softdep", "modules.builtin", "modules.order")
+        if base.endswith(".ko") and base[:-3] in display_modules:
+            keep = True
+            found.add(base[:-3])
+        if not keep:
+            continue
+        parts = name.split("/")
+        for i in range(1, len(parts)):
+            d = "/".join(parts[:i])
+            if not any(e[0] == d for e in entries):
+                add_dir(d)
+        add_file_data(name, t.extractfile(m).read(), 0o644)
+    missing = set(display_modules) - found
+    if missing:
+        sys.exit("initramfs.sh: display modules missing from the build: " + " ".join(sorted(missing)))
 
 def cpio_newc(entries):
     buf = bytearray()
