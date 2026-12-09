@@ -6,7 +6,7 @@ figures the same way, and keep the old ones while they are worth comparing again
 
 The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores (all four run since
 `kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), the CPU speed set
-by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on the `disp2` framebuffer (no
+by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on a framebuffer (no
 vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
 
 ## Boot
@@ -42,8 +42,11 @@ filled the grid (after 80 s); a range is the spread of several 5 s windows.
 | Pixels drawn a frame | 614 400 (all) | ~360 000 | ~220 000 |
 | **CPU load** | **69-79 %** | 91-94 % | **34-37 %** |
 
-- "Draw" is rendering into the kept frame; "with the copy" adds copying the changed parts into both framebuffers.
-  CPU load is the process's CPU time over the window's wall time (`getrusage`).
+- "Draw" is rendering into the kept frame; "with the copy" adds copying the changed parts into both framebuffers
+  (two buffers, three bytes a pixel). CPU load is the process's CPU time over the window's wall time (`getrusage`).
+- 2026-12-09, the same command on the mainline DRM framebuffer (one buffer, XRGB8888, mapped write-combined; see
+  [dm858-display.md](dm858-display.md)): Slint 15-16 ms a frame, 18-19 ms with the copy, 47-50 % CPU at
+  ~220 000 pixels a frame. The copy turns each changed pixel into four bytes, written a word at a time.
 - The hand-drawn screen draws and copies the whole screen every frame. Slint redraws only what changed.
 - The middle column is why the trend's grid and trace are drawn in `meter/src/ui/plot.rs`: Slint's software
   renderer rasterizes a path's whole outline again whenever any part of it is redrawn, and a noisy trace of ~600

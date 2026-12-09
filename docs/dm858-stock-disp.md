@@ -44,9 +44,8 @@ fb0_format=9, fb0 1024x600
 init-последовательность панели НЕ отправляет. В стоке панель поднимает загрузчик (boot0/U-Boot)
 до передачи управления ядру — поэтому виден BOOTLOGO.BMP. При цепочной загрузке через FEL
 загрузчик не выполняется, панель остаётся в sleep (подсветка горит, изображения нет). Значит
-последовательность надо слать из Linux: см. `disp2-src/disp/lcd/jd9365_dm858.c` (JD9365,
-1024x600; байт-в-байт совпадает с `panel-init-sequence` DHO900 из OOS и с
-`patches/0002-panel-jd9365.patch`).
+последовательность надо слать из Linux: её шлёт драйвер панели (`patches/0002-panel-jd9365.patch`) — та же
+таблица регистров, что у стокового загрузчика (Rigol U-Boot), см. [dm858-display.md](dm858-display.md).
 
 ## GPIO (живой дамп PIO)
 
@@ -68,10 +67,10 @@ pll_video0 297 MHz ─┬─ mipidsi 148.5 MHz (= /2)   <- DSI
 - `0x104 (de)        = 0x81000000`; `0x60/0x64 gates = 0xFEA24462 / 0x44101000`
 - `0x2c0/0x2c4 resets= 0xFEA24462 / 0x44101000`
 
-**Критично:** disp2-драйвер ставит только *частоту* родителя tcon-lcd0 (`clk_set_rate(parent, 408МГц)`),
-а не самого родителя. Если родитель = pll-video0 (mux 0, дефолт mainline), драйвер загонит pll-video0
-в 408 МГц и сломает общий pll-video0, нужный DSI/tcon_top на 297 МГц. Поэтому в DTS родитель
-tcon-lcd0 переключён на pll-mipi (`assigned-clock-parents`), как в стоке.
+**Критично:** если родитель tcon-lcd0 = pll-video0 (mux 0, дефолт mainline), запрос 408 МГц для TCON
+загонит pll-video0 в 408 МГц и сломает общий pll-video0, нужный DSI/tcon_top на 297 МГц. Поэтому в DTS
+родитель tcon-lcd0 переключён на pll-mipi (`assigned-clock-parents`), как в стоке, а
+`patches/0016-r40-tcon-lcd-keep-parent.patch` не даёт драйверу тактов сменить его обратно.
 
 ## Живые регистры (эталон для diff, снято 2026-11-18)
 

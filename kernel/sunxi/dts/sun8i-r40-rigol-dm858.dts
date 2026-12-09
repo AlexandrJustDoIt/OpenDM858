@@ -51,7 +51,7 @@
 	chosen {
 		/* Debug console assumption, see above. */
 		stdout-path = "serial0:115200n8";
-		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 random.trust_cpu=on rdinit=/init rootwait panic=10 drm.debug=0x1f";
+		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 random.trust_cpu=on rdinit=/init rootwait panic=10";
 		/*
 		 * The initramfs: at U-Boot's standard ramdisk address (kernel/sunxi/layout.env).
 		 * The installed boots pass the kernel no initrd of their own (the stock loader's boota
@@ -208,23 +208,23 @@
 };
 
 /*
- * Display: DE2 -> mixer0 -> TCON top -> TCON-LCD -> DSI -> JD9365 panel. The panel is the DHO800/DHO900's 7-inch
- * 1024x600 JD9365 (see docs/dm858-kernel.md); the timings are the stock DM858 ones. The R40 shares this display IP
- * with the A64/A83T. Backlight is not wired yet: the DM858's backlight PWM pin is not known from the stock DT.
+ * Display: DE2 -> mixer0 -> TCON top -> TCON-LCD -> DSI -> JD9365 panel, on mainline DRM. The panel is a 7-inch
+ * 1024x600 JD9365; its driver sends the stock loader's setup and runs the stock timings (see docs/dm858-kernel.md).
+ * The R40 shares this display IP with the A64/A83T. The backlight is PWM0 (the backlight node above).
  */
 &de {
-	status = "disabled";
+	status = "okay";
 };
 
 &tcon_top {
-	status = "disabled";
+	status = "okay";
 };
 
 /*
  * Stock DM858 runs tcon-lcd0 from pll-mipi (CCU reg 0x110 = 0x84000000, mux 4), leaving pll-video0 at
- * 297 MHz for the DSI dphy (mipidsi = pll-video0/2 = 148.5 MHz) and the tcon-top/de. The disp2 driver
- * only sets the *rate* of tcon-lcd0's parent, so with the mainline default parent (pll-video0, mux 0)
- * it would drive pll-video0 to 408 MHz and corrupt the DSI clock. Reparent tcon-lcd0 to pll-mipi so
+ * 297 MHz for the DSI dphy (mipidsi = pll-video0/2 = 148.5 MHz) and the tcon-top/de. With the mainline
+ * default parent (pll-video0, mux 0) the TCON's 408 MHz would retune pll-video0 and corrupt the DSI clock.
+ * Reparent tcon-lcd0 to pll-mipi (patches/0016-r40-tcon-lcd-keep-parent.patch keeps it there) so
  * pll-video0 stays at 297 MHz, exactly like the stock. (142 = CLK_TCON_LCD0, 21 = CLK_PLL_MIPI; the
  * latter is only in the driver's private ccu-sun8i-r40.h, hence the raw numbers.)
  *
@@ -249,7 +249,7 @@
 		#clock-cells = <0>;
 		resets = <&ccu RST_BUS_TCON_LCD0>;
 		reset-names = "lcd";
-		status = "disabled";
+		status = "okay";
 
 		ports {
 			#address-cells = <1>;
@@ -293,7 +293,7 @@
 		resets = <&ccu RST_BUS_MIPI_DSI>;
 		phys = <&dphy>;
 		phy-names = "dphy";
-		status = "disabled";
+		status = "okay";
 		#address-cells = <1>;
 		#size-cells = <0>;
 
@@ -313,104 +313,8 @@
 			 <&ccu CLK_DSI_DPHY>;
 		clock-names = "bus", "mod";
 		resets = <&ccu RST_BUS_MIPI_DSI>;
-		status = "disabled";
+		status = "okay";
 		#phy-cells = <0>;
-	};
-
-	disp: disp@01000000 {
-		compatible = "allwinner,sun50i-disp";
-		reg = <0x01000000 0x300000>,/* de */
-			<0x01c70000 0xfff>,/* tcon top */
-			<0x01c71000 0xfff>,/* tcon0/lcd0 */
-			<0x01c72000 0xfff>,/* tcon1/lcd1 */
-			<0x01c73000 0xfff>,/* tcon2/tv0 */
-			<0x01c74000 0xfff>,/* tcon3/tv1 */
-			<0x01ca0000 0x10fc>;/* dsi */
-		interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>,
-			<GIC_SPI 45 IRQ_TYPE_LEVEL_HIGH>,
-			<GIC_SPI 51 IRQ_TYPE_LEVEL_HIGH>,
-			<GIC_SPI 52 IRQ_TYPE_LEVEL_HIGH>,
-			<GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>;
-		clocks = <&ccu CLK_DE>,
-			<&ccu CLK_BUS_TCON_TOP>,
-			<&ccu CLK_TCON_LCD0>,
-			<&ccu CLK_TCON_LCD1>,
-			<&ccu CLK_TCON_TV0>,
-			<&ccu CLK_TCON_TV1>,
-			<&ccu CLK_DSI_DPHY>,
-			<&ccu CLK_BUS_TCON_LCD0>,
-			<&ccu CLK_BUS_MIPI_DSI>;
-		clock-names = "de", "tcon-top",
-			"tcon-lcd0", "tcon-lcd1",
-			"tcon-tv0", "tcon-tv1",
-			"dsi-dphy",
-			"bus-tcon-lcd0", "bus-mipi-dsi";
-		/*
-		 * The mainline TCON/TCON-TOP/DSI/DE drivers normally deassert
-		 * these resets from their probe.  They are disabled here, and
-		 * disp2 only drives the DE2 CCU, so nothing would release the
-		 * TCON/DSI blocks and every register in them reads back as 0.
-		 */
-		resets = <&ccu RST_BUS_DE>,
-			<&ccu RST_BUS_TCON_TOP>,
-			<&ccu RST_BUS_TCON_LCD0>,
-			<&ccu RST_BUS_MIPI_DSI>;
-		reset-names = "de", "tcon-top", "tcon-lcd0", "mipi-dsi";
-		status = "okay";
-
-		disp_init_enable = <1>;
-		disp_mode = <0>;
-		screen0_output_type = <1>; /* LCD */
-		screen0_output_mode = <4>; /* DSI */
-		screen0_output_format = <0>;
-		screen0_output_bits = <0>;
-		screen0_output_eotf = <0>;
-		screen0_output_cs = <0>;
-		screen1_output_type = <0>; /* NONE (single display) */
-		screen1_output_mode = <0>;
-		fb0_format = <9>;  /* BGR888, 24bpp */
-		fb0_width = <1024>;
-		fb0_height = <600>;
-		fb1_format = <0>;
-		fb1_width = <0>;
-		fb1_height = <0>;
-		lcd0_backlight = <70>;
-		lcd0_bright = <50>;
-		lcd0_contrast = <50>;
-		lcd0_saturation = <57>;
-		lcd0_hue = <50>;
-	};
-
-	lcd0: lcd0@01c0c000 {
-		compatible = "allwinner,sunxi-lcd0";
-		pinctrl-names = "active", "sleep";
-		status = "okay";
-		lcd_used = <1>;
-		lcd_driver_name = "jd9365_dm858";
-		lcd_backlight = <70>;
-		lcd_if = <4>;           /* DSI */
-		lcd_x = <1024>;
-		lcd_y = <600>;
-		lcd_width = <1024>;
-		lcd_height = <600>;
-		lcd_dclk_freq = <68>;
-		lcd_pwm_used = <1>;
-		lcd_pwm_ch = <0>;
-		lcd_pwm_freq = <25000>;
-		lcd_pwm_pol = <0>;
-		lcd_pwm_max_limit = <100>;
-		lcd_hbp = <160>;
-		lcd_ht = <1344>;
-		lcd_hspw = <10>;
-		lcd_vbp = <23>;
-		lcd_vt = <635>;
-		lcd_vspw = <1>;
-		lcd_frm = <0>;
-		lcd_dsi_if = <0>;       /* video mode (LCD_DSI_IF_VIDEO_MODE=0 in disp2 v2x): matches stock reg config */
-		lcd_dsi_lane = <4>;
-		lcd_dsi_format = <0>;   /* RGB888 */
-		lcd_dsi_te = <0>;
-		lcd_rb_swap = <0>;
 	};
 
 	pwm: pwm@1c23400 {
@@ -447,7 +351,7 @@
 	};
 
 	/*
-	 * Panel control lines from the stock DM858 DTB (disp2 lcd_gpio_0/1 + lcd_switch). The stock drives
+	 * Panel control lines from the stock DM858 DTB (its lcd0 lcd_gpio_0/1 + lcd_switch). The stock drives
 	 * all three high and keeps them there (live PA_CFG2/PA_DAT confirms PA16/PA17 are outputs set high).
 	 * With the default_lcd panel driver (which does not toggle them) these simply hold the panel out of
 	 * reset/standby and powered. The mainline pio uses 3-cell GPIOs (bank, pin, flags); the previous
@@ -526,16 +430,8 @@
 	panel@0 {
 		compatible = "rigol,jd9365-lt070";
 		reg = <0>;
-		reset-gpios = <&pio 0 17 GPIO_ACTIVE_LOW>; /* PA17 = lcd_gpio_1; unverified */
-		/*
-		 * Deliberately NOT "backlight = <&backlight>".  pwm-backlight
-		 * treats a phandle reference as "a panel driver will enable the
-		 * backlight at the right time" and then leaves it off
-		 * (BACKLIGHT_POWER_OFF, brightness 0).  The display is driven by
-		 * the ported disp2 stack, not by this mainline panel driver, so
-		 * nothing would ever turn it on.  Without the reference
-		 * pwm-backlight powers the backlight on itself at probe time.
-		 */
+		/* the panel switches the backlight with itself: lit once it shows the video, dark when blanked */
+		backlight = <&backlight>;
 	};
 };
 

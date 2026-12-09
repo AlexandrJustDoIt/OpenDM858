@@ -1,17 +1,17 @@
-diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
---- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-10-30 17:05:25.000000000 +0500
-+++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c	2026-11-16 22:57:57.203561641 +0500
-@@ -109,6 +109,9 @@
- 
- 	parent_name = of_clk_get_parent_name(dev->of_node, index);
- 
-+	dev_info(dev, "DBG tcon-top gate \"%s\": index=%d parent=\"%s\"\n",
-+		 parent, index, parent_name);
-+
- 	ret = of_property_read_string_index(dev->of_node,
- 					    "clock-output-names", name_index,
- 					    &clk_name);
-@@ -124,7 +127,22 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] drm/sun4i: tcon-top: register the gates at probe
+
+The DSI's clock is a TCON-TOP gate. With the gates registered in bind(), the
+DSI host, itself a component of the same DRM device, cannot get its clock
+before the DRM device binds, and the bind waits for the DSI host. Take the
+reset, the bus clock and the gates at probe and add the component after them.
+
+---
+diff --git a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
+index a1ca391..780125c 100644
+--- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
++++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
+@@ -124,7 +124,22 @@ static struct clk_hw *sun8i_tcon_top_register_gate(struct device *dev,
  static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
  			       void *data)
  {
@@ -35,7 +35,7 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i
  	struct clk_hw_onecell_data *clk_data;
  	struct sun8i_tcon_top *tcon_top;
  	const struct sun8i_tcon_top_quirks *quirks;
-@@ -221,7 +239,7 @@
+@@ -221,7 +236,7 @@ static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
  
  	dev_set_drvdata(dev, tcon_top);
  
@@ -44,7 +44,7 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i
  
  err_unregister_gates:
  	for (i = 0; i < CLK_NUM; i++)
-@@ -234,9 +252,9 @@
+@@ -234,9 +249,9 @@ err_assert_reset:
  	return ret;
  }
  
@@ -56,7 +56,7 @@ diff -ruN a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i
  	struct sun8i_tcon_top *tcon_top = dev_get_drvdata(dev);
  	struct clk_hw_onecell_data *clk_data = tcon_top->clk_data;
  	int i;
-@@ -248,22 +266,10 @@
+@@ -248,22 +263,10 @@ static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
  
  	clk_disable_unprepare(tcon_top->bus);
  	reset_control_assert(tcon_top->rst);

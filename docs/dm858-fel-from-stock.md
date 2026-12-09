@@ -43,7 +43,7 @@ cd ../dmmd && cargo build --release --target armv7-unknown-linux-musleabihf
 - `dmmd/target/armv7-unknown-linux-musleabihf/release/opendm858-dmmd`
 
 ### 3.2 Initramfs (обязательно после изменения `opendm858`/rcS)
-`fel-boot.sh` загружает initramfs, в котором лежат `opendm858` и модули (`disp.ko` и др.). Если initramfs старее собранного модуля, `fel-boot.sh` (по умолчанию) откажется запускаться.
+`fel-boot.sh` загружает initramfs, в котором лежат `opendm858` и модули дисплея (из `out/base/modules.tar.gz`). Если initramfs старее собранных модулей, `fel-boot.sh` (по умолчанию) откажется запускаться.
 ```bash
 kernel/sunxi/initramfs.sh
 # результат: kernel/sunxi/initramfs.cpio.zst (его грузит fel-boot.sh и несёт образ установки) и .cpio.gz
@@ -51,7 +51,7 @@ kernel/sunxi/initramfs.sh
 Текущий `rcS` в initramfs: поднимает окружение, выставляет PE5 (analog_power), делает passive HY3131-probe, ждёт `/dev/fb0`, затем запускает  
 `/opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (актуирование 595 **on** по умолчанию, аппаратно проверено), если найден spidev. Переопределение/доп. аргументы: `OPEN_DM_EXTRA_ARGS`.
 
-### 3.3 Ядро/DTB/модули (если менялись kernel/patches/disp2/dts)
+### 3.3 Ядро/DTB/модули (если менялись kernel/patches/dts)
 - Первый полный билд (один раз, заполняет docker volume): `kernel/sunxi/build.sh`
 - Инкрементальный цикл (пересобирает и обновляет initramfs): `kernel/sunxi/build-fast.sh`
 
@@ -113,7 +113,7 @@ kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log
 ```bash
 kernel/sunxi/fel-boot.sh
 ```
-- Проверит наличие файлов; откажется, если дефолтный initramfs старее `out/base/modules/disp.ko` (защита от загрузки старого драйвера). Переопределения путей: `UBOOT=... ZIMAGE=... DTB=... INITRAMFS=...`.
+- Проверит наличие файлов; откажется, если дефолтный initramfs старее `out/base/modules.tar.gz` (защита от загрузки старого драйвера). Переопределения путей: `UBOOT=... ZIMAGE=... DTB=... INITRAMFS=...`.
 - Передача выполняется одной сессией `sunxi-fel`: `spl` → `write` kernel/dtb/initrd → `exe` U-Boot.
 
 ### 5.3 Подключение по UART
@@ -191,7 +191,7 @@ ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168
 
 ## 6. Что должно произойти после загрузки
 - Грузятся U-Boot → kernel (6.12, `-opendm858`) → initramfs `/init` (busybox).
-- `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), insmod disp/cfb*, `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
+- `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), сброс дисплейного тракта и modprobe модулей дисплея (mainline DRM), `devmem` PE5=HIGH, passive HY3131 probe/scan (если есть `/dev/spidev*`), ожидание `/dev/fb0`, `kdgraphics`, запуск UI.
 - На UART: сообщения загрузки, логи `opendm858 init: ...`, маркер `opendm858 init: shell available on ttyS0` и доступный интерактивный shell на `ttyS0` (см. 5.4). На экране (при рабочем display) запускается UI.
 - При наличии spidev UI стартует с аппаратным фронтендом (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
 - `opendm858` применяет stock-конфигурации HY3131+595 (по реализованной логике) при выборе режимов/диапазонов. Кнопка **Utility → Read AD** читает сырые AD1/AD2/RAW.
@@ -200,10 +200,10 @@ ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168
 ## 7. Типовые проблемы
 - **`adb devices` пусто / `Connection refused` к `192.168.50.147:55555`**: нет связи с ADB прибора; `fel-cycle.sh` не сможет сделать `reboot efex`. Подключите ADB к правильному адресу/транспорту или войдите в FEL аппаратно, затем `fel-boot.sh`.
 - **`no usable FEL` / stale FEL**: устройство в `1f3a:efe8`, но `sunxi-fel version` не проходит — нужен USB reset/переподключение (см. логику `fel-cycle.sh`), затем повтор.
-- **`error: initramfs.cpio.zst is older than .../disp.ko`**: пересоберите initramfs (`kernel/sunxi/initramfs.sh` или `kernel/sunxi/build-fast.sh`).
+- **`error: initramfs.cpio.zst is older than .../modules.tar.gz`**: пересоберите initramfs (`kernel/sunxi/initramfs.sh` или `kernel/sunxi/build-fast.sh`).
 - **`missing .../u-boot-sunxi-with-spl.bin` / `zImage` / `dtb` / `initramfs`**: соберите недостающие артефакты (см. раздел 3 и `kernel/sunxi/README.md`).
 - **Нет `/dev/ttyUSB0` или пустой UART-лог**: укажите `UART=/dev/ttyUSBx`, проверьте права/кабель/скорость 115200.
-- **Панель чёрная, но UART живой**: проблема display/backlight/init — смотрите UART и `docs/dm858-diagnostics.md`.
+- **Панель чёрная, но UART живой**: проблема display/backlight/init — смотрите UART и `docs/dm858-display.md`.
 - **Запись в 595**: по умолчанию включена в initramfs (`--actuate-595`), так как аппаратно проверена пользователем. При необходимости можно изменить запуск через `OPEN_DM_EXTRA_ARGS` или пересобрать initramfs. Диапазоны **10A / current range 6** и **Ω 2WR range 6** по-прежнему программно запрещены.
 
 ## 8. Безопасность

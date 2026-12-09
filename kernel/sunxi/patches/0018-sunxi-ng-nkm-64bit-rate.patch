@@ -1,0 +1,69 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] clk: sunxi-ng: nkm: compute the rate in 64 bits
+
+parent * n * k overflows an unsigned long on 32-bit SoCs: on the R40,
+pll-mipi from a 297 MHz pll-video0 with n * k = 24 is 7.1 GHz before the
+divide. The wrapped products made the search pick, and recalc report,
+n = 12, k = 2, m = 7 as 404.7 MHz for a 408 MHz request while the PLL ran at
+1018 MHz, so the DSI panel ran at 200 Hz instead of 80 Hz. Multiply in 64
+bits.
+
+---
+diff --git a/drivers/clk/sunxi-ng/ccu_nkm.c b/drivers/clk/sunxi-ng/ccu_nkm.c
+index 1168d89..e3f3b4e 100644
+--- a/drivers/clk/sunxi-ng/ccu_nkm.c
++++ b/drivers/clk/sunxi-ng/ccu_nkm.c
+@@ -6,6 +6,7 @@
+ 
+ #include <linux/clk-provider.h>
+ #include <linux/io.h>
++#include <linux/math64.h>
+ 
+ #include "ccu_gate.h"
+ #include "ccu_nkm.h"
+@@ -30,6 +31,18 @@ static bool ccu_nkm_is_valid_rate(struct ccu_common *common, unsigned long paren
+ 	return true;
+ }
+ 
++/*
++ * parent * n * k overflows an unsigned long on 32-bit SoCs (a 297 MHz parent with n * k = 24 is 7.1 GHz), and
++ * the wrapped rate then picks, and reports, factors that run the PLL far off the requested rate.
++ */
++static unsigned long ccu_nkm_calc_rate(unsigned long parent, unsigned long n, unsigned long k, unsigned long m)
++{
++	u64 rate = (u64)parent * n * k;
++
++	do_div(rate, m);
++	return rate;
++}
++
+ static unsigned long ccu_nkm_find_best_with_parent_adj(struct ccu_common *common,
+ 						       struct clk_hw *parent_hw,
+ 						       unsigned long *parent, unsigned long rate,
+@@ -49,7 +62,7 @@ static unsigned long ccu_nkm_find_best_with_parent_adj(struct ccu_common *common
+ 				if (!ccu_nkm_is_valid_rate(common, tmp_parent, _n, _m))
+ 					continue;
+ 
+-				tmp_rate = tmp_parent * _n * _k / _m;
++				tmp_rate = ccu_nkm_calc_rate(tmp_parent, _n, _k, _m);
+ 
+ 				if (ccu_is_better_rate(common, rate, tmp_rate, best_rate) ||
+ 				    (tmp_parent == *parent && tmp_rate == best_rate)) {
+@@ -87,7 +100,7 @@ static unsigned long ccu_nkm_find_best(unsigned long parent, unsigned long rate,
+ 
+ 				unsigned long tmp_rate;
+ 
+-				tmp_rate = parent * _n * _k / _m;
++				tmp_rate = ccu_nkm_calc_rate(parent, _n, _k, _m);
+ 
+ 				if (ccu_is_better_rate(common, rate, tmp_rate, best_rate)) {
+ 					best_rate = tmp_rate;
+@@ -154,7 +167,7 @@ static unsigned long ccu_nkm_recalc_rate(struct clk_hw *hw,
+ 	if (!m)
+ 		m++;
+ 
+-	rate = parent_rate * n  * k / m;
++	rate = ccu_nkm_calc_rate(parent_rate, n, k, m);
+ 
+ 	if (nkm->common.features & CCU_FEATURE_FIXED_POSTDIV)
+ 		rate /= nkm->fixed_post_div;
