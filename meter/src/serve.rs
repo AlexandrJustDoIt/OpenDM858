@@ -12,10 +12,10 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use opendm858_render::png::png_of;
 
@@ -37,6 +37,10 @@ pub(super) struct Shared {
     /// A browser asked for a frame since the last one was drawn - the loop only encodes PNGs then, so a meter
     /// nobody watches over the network pays nothing.
     wanted: AtomicBool,
+    /// The frame counter: the ETag the browser's polls carry, so an unchanged screen answers 304 with no body.
+    seq: AtomicU64,
+    /// The last encoded frame: the loop encodes at most 30 a second, whatever the poll rate.
+    last_encode: Mutex<Instant>,
 }
 
 impl Shared {
@@ -47,6 +51,8 @@ impl Shared {
             cmds: Mutex::new(Vec::new()),
             on: AtomicBool::new(false),
             wanted: AtomicBool::new(true),
+            seq: AtomicU64::new(0),
+            last_encode: Mutex::new(Instant::now() - Duration::from_secs(1)),
         }
     }
 
@@ -54,14 +60,32 @@ impl Shared {
         self.on.store(on, Ordering::Relaxed);
     }
 
-    /// The loop draws a frame when this is true: a browser asked, or none was drawn yet.
+    /// The loop draws a frame when this is true: none was drawn yet, or a browser asked and one was not drawn in
+    /// the last 33 ms (the encoding rate cap, whatever the poll rate).
     pub(super) fn needs_frame(&self) -> bool {
-        self.wanted.swap(false, Ordering::Relaxed) || self.png.lock().unwrap().is_empty()
+        if self.png.lock().unwrap().is_empty() {
+            return true;
+        }
+        if !self.wanted.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+        let mut last = self.last_encode.lock().unwrap();
+        if last.elapsed() < Duration::from_millis(33) {
+            return false;
+        }
+        *last = Instant::now();
+        true
     }
 
     /// The screen the next polls answer with.
     pub(super) fn push_frame(&self, png: Vec<u8>) {
         *self.png.lock().unwrap() = png;
+        self.seq.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The frame counter: changes with every pushed frame, so a browser can ask for "the frame I already have".
+    pub(super) fn frame_seq(&self) -> u64 {
+        self.seq.load(Ordering::Relaxed)
     }
 
     /// Every touch since the last call, in order.
@@ -158,7 +182,23 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         ("GET", "/frame.png") => {
             // the loop draws a frame for the next poll only when a poll came in
             shared.wanted.store(true, Ordering::Relaxed);
-            respond(&mut s, "200 OK", "image/png", &shared.png.lock().unwrap())
+            let etag = format!("\"{}\"", shared.frame_seq());
+            let have = head.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().eq_ignore_ascii_case("if-none-match").then(|| v.trim().to_string())
+            });
+            if have.as_deref() == Some(etag.as_str()) {
+                // the browser already has this frame: nothing changed, answer without a body
+                write!(s, "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nConnection: close\r\n\r\n")?;
+                return Ok(());
+            }
+            let png = shared.png.lock().unwrap();
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nETag: {etag}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                png.len()
+            )?;
+            s.write_all(&png)
         }
         ("GET", "/touch") => {
             let q = query_map(query);
@@ -276,11 +316,23 @@ e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, 
 </div>
 <script>
 const scr = document.getElementById('scr');
-function tick() {
-  const img = new Image();
-  img.onload = () => { scr.src = img.src; setTimeout(tick, 80); };
-  img.onerror = () => setTimeout(tick, 500);
-  img.src = '/frame.png?t=' + Date.now();
+// Polls as fast as the screen changes: a frame is fetched again only when the ETag says it is new,
+// so an unchanged screen answers 304 with no body and the polls are nearly free.
+let etag = null;
+let objUrl = null;
+async function tick() {
+  try {
+    const r = await fetch('/frame.png', etag ? { headers: { 'If-None-Match': etag } } : undefined);
+    if (r.status === 200) {
+      etag = r.headers.get('ETag');
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      objUrl = URL.createObjectURL(await r.blob());
+      scr.src = objUrl;
+    }
+    setTimeout(tick, 20);
+  } catch (e) {
+    setTimeout(tick, 500);
+  }
 }
 tick();
 function at(e) {

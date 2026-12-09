@@ -61,6 +61,11 @@ side by side, and a browser's tap takes the same path as a finger. It is off by 
 the meter's SSH; the screen is only encoded when a browser polls for one, so a meter nobody watches pays nothing
 for it.
 
+The page polls as fast as the screen changes: a poll that finds the screen unchanged answers `304` with no body
+(only the frame's ETag travels), and frames are encoded at most 30 a second - a reading appears in the browser
+well under a tenth of a second after the meter shows it. Run the release build: the debug one encodes three times
+slower.
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in
