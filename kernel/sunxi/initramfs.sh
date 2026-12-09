@@ -108,7 +108,8 @@ applets = [
     # kernel/modules/boot
     "dmesg", "lsmod", "insmod", "rmmod", "modprobe", "modinfo", "depmod",
     "klogd", "syslogd", "logread", "logger",
-    "reboot", "poweroff", "halt",
+    # reboot and poweroff are the wrappers in sbin/ (below): they go through the MCU
+    "halt",
     # networking
     "ifconfig", "ip", "route", "arp", "netstat", "ping", "ping6",
     "traceroute", "traceroute6", "nslookup", "wget", "nc", "telnet", "telnetd",
@@ -129,7 +130,7 @@ applets = unique_applets
 for a in applets:
     add_link("bin/" + a, "busybox")
 # common sbin names
-for a in ["init", "getty", "poweroff", "halt", "switch_root",
+for a in ["init", "getty", "halt", "switch_root",
           "mdev", "syslogd", "klogd", "udhcpc", "ifconfig", "route",
           "modprobe", "insmod", "rmmod", "lsmod", "depmod"]:
     add_link("sbin/" + a, "../bin/busybox")
@@ -142,7 +143,7 @@ inittab = """\
 ::sysinit:/bin/sh /etc/init.d/rcS
 ttyS0::respawn:/bin/sh
 ::ctrlaltdel:/sbin/reboot
-::shutdown:/bin/umount -a -r
+::shutdown:/sbin/meter-power shutdown
 """
 add_file_data("etc/inittab", inittab, 0o644)
 
@@ -438,6 +439,9 @@ add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
 add_file("sbin/fbserv", fbserv, 0o755)
 add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
+# reboot and poweroff: the MCU restarts or switches off the whole meter, the panel included, at
+# the end of the shutdown (meter-power.sh); reboot efex resets the SoC alone, as FEL needs
+add_file("sbin/meter-power", os.path.join(os.path.dirname(reboot_efex), "meter-power.sh"), 0o755)
 add_file_data("sbin/reboot", """#!/bin/sh
 case "$1" in
   efex|fel)
@@ -445,8 +449,15 @@ case "$1" in
     exec /sbin/reboot-efex "${1:-efex}"
     ;;
 esac
+/sbin/meter-power intent restart
 exec /bin/busybox reboot "$@"
 """, 0o755)
+add_file_data("sbin/poweroff", """#!/bin/sh
+/sbin/meter-power intent off
+exec /bin/busybox poweroff "$@"
+""", 0o755)
+add_link("bin/reboot", "../sbin/reboot")
+add_link("bin/poweroff", "../sbin/poweroff")
 add_file("opendm858", meter, 0o755)
 
 # dropbear SSH server/client keygen (optional, for Ethernet shell access)
