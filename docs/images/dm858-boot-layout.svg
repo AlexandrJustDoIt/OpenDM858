@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="732" viewBox="0 0 1000 732">
+<defs>
+<marker id="mkernel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#0969da"/></marker>
+<linearGradient id="fkernel" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#0969da" stop-opacity="0.35"/><stop offset="0.55" stop-color="#0969da" stop-opacity="0.08"/><stop offset="1" stop-color="#0969da" stop-opacity="0"/></linearGradient>
+<marker id="mzimage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#bc4c00"/></marker>
+<linearGradient id="fzimage" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#bc4c00" stop-opacity="0.35"/><stop offset="0.55" stop-color="#bc4c00" stop-opacity="0.08"/><stop offset="1" stop-color="#bc4c00" stop-opacity="0"/></linearGradient>
+<marker id="minitrd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1a7f37"/></marker>
+<linearGradient id="finitrd" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#1a7f37" stop-opacity="0.35"/><stop offset="0.55" stop-color="#1a7f37" stop-opacity="0.08"/><stop offset="1" stop-color="#1a7f37" stop-opacity="0"/></linearGradient>
+<marker id="mgrey" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker>
+<linearGradient id="fgrey" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#57606a" stop-opacity="0.35"/><stop offset="0.55" stop-color="#57606a" stop-opacity="0.08"/><stop offset="1" stop-color="#57606a" stop-opacity="0"/></linearGradient>
+<marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="999" height="731" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="24.0" y="34.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">DM858 boot layout: the recovery slot, where each part goes in RAM, and where it grows</text>
+<text x="24.0" y="54.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">The addresses are fixed (kernel/sunxi/layout.env) and drawn to scale, 4.6 px per MiB, except the long stretch below U-Boot.</text>
+<text x="24.0" y="70.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">The sizes change with every build and are not drawn: each part starts at its address and grows up.</text>
+<text x="575.0" y="92.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1f2328" text-anchor="middle">RAM</text>
+<rect x="500.0" y="104.0" width="150.0" height="36.8" rx="3" fill="#ffe1e1" stroke="#cf222e" stroke-width="1.2"/>
+<text x="490.0" y="144.8" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">0x4A000000</text>
+<text x="664.0" y="122.4" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#cf222e" text-anchor="start">U-Boot (FEL boots only)</text>
+<text x="664.0" y="137.4" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="start">bootm_size: nothing we load may reach it</text>
+<rect x="500.0" y="140.8" width="150.0" height="224.0" rx="3" fill="#f6f8fa" stroke="#afb8c1" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="500.6" y="141.4" width="148.8" height="222.8" rx="3" fill="url(#finitrd)"/>
+<path d="M500 364.8 H650" stroke="#1a7f37" stroke-width="2.4"/>
+<path d="M626 360.8 V320.8" fill="none" stroke="#1a7f37" stroke-width="2.4" marker-end="url(#minitrd)"/>
+<path d="M494 190.6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6" fill="none" stroke="#8c959f" stroke-width="1.2"/>
+<path d="M494 198.6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6 l12 6 l12 -6" fill="none" stroke="#8c959f" stroke-width="1.2"/>
+<rect x="492" y="194.6" width="166" height="6" fill="#ffffff"/>
+<text x="490.0" y="368.8" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">0x43400000</text>
+<text x="664.0" y="324.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">initramfs: grows up</text>
+<text x="664.0" y="339.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="start">the RAM allows up to U-Boot; the slot stops it first</text>
+<text x="664.0" y="354.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="start">linux,initrd-start/-end in the appended DTB: exactly the archive</text>
+<rect x="500.0" y="364.8" width="150.0" height="9.2" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="500.0" y="374.0" width="150.0" height="4.6" rx="3" fill="#fff8c5" stroke="#9a6700" stroke-width="1.2" stroke-dasharray="5 3"/>
+<text x="664.0" y="373.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">uEnv at 0x43100000 (FEL boots); then 2 unused MiB</text>
+<rect x="500.0" y="378.6" width="150.0" height="4.6" rx="3" fill="#eddeff" stroke="#8250df" stroke-width="1.2"/>
+<text x="664.0" y="396.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">DTB at 0x43000000, passed in r2: 1 MiB of room</text>
+<rect x="500.0" y="383.2" width="150.0" height="73.6" rx="3" fill="#f6f8fa" stroke="#afb8c1" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="500.6" y="383.8" width="148.8" height="72.4" rx="3" fill="url(#fzimage)"/>
+<path d="M500 456.8 H650" stroke="#bc4c00" stroke-width="2.4"/>
+<path d="M626 452.8 V412.8" fill="none" stroke="#bc4c00" stroke-width="2.4" marker-end="url(#mzimage)"/>
+<text x="490.0" y="460.8" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">0x42000000</text>
+<text x="664.0" y="434.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">zImage, with the DTB appended: grows up</text>
+<text x="664.0" y="449.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="start">to the DTB: 16 MiB of room</text>
+<rect x="500.0" y="456.8" width="150.0" height="147.1" rx="3" fill="#f6f8fa" stroke="#afb8c1" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="500.6" y="457.4" width="148.8" height="145.9" rx="3" fill="url(#fkernel)"/>
+<path d="M500 603.9 H650" stroke="#0969da" stroke-width="2.4"/>
+<path d="M626 599.9 V559.9" fill="none" stroke="#0969da" stroke-width="2.4" marker-end="url(#mkernel)"/>
+<text x="490.0" y="607.9" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">0x40008000</text>
+<text x="490.0" y="622.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">0x40000000</text>
+<text x="664.0" y="563.9" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">Linux kernel, unpacked: grows up</text>
+<text x="664.0" y="578.9" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="start">fixed start (AUTO_ZRELADDR); must end below the zImage</text>
+<path d="M526 458.8 V502.8" fill="none" stroke="#0969da" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#ma)"/>
+<text x="534.0" y="486.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#0969da" text-anchor="start">the zImage unpacks it here</text>
+<text x="210.0" y="434.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1f2328" text-anchor="middle">recovery slot p10</text>
+<text x="210.0" y="449.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="middle">32 MiB on the eMMC; sizes not to scale</text>
+<rect x="150.0" y="460.8" width="120.0" height="147.2" rx="3" fill="#f6f8fa" stroke="#afb8c1" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="150.0" y="602.1" width="120.0" height="5.9" rx="3" fill="#eaeef2" stroke="#57606a" stroke-width="1.2"/>
+<text x="142.0" y="609.1" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">header</text>
+<rect x="150.0" y="569.7" width="120.0" height="32.4" rx="3" fill="#fff1d6" stroke="#bc4c00" stroke-width="1.2"/>
+<text x="210.0" y="590.4" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="middle">zImage + DTB</text>
+<rect x="150.0" y="537.3" width="120.0" height="32.4" rx="3" fill="#d3f5dc" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="210.0" y="558.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="middle">initramfs</text>
+<rect x="150.0" y="531.5" width="120.0" height="5.9" rx="3" fill="#eddeff" stroke="#8250df" stroke-width="1.2"/>
+<text x="142.0" y="538.4" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="normal" fill="#57606a" text-anchor="end">DTB</text>
+<path d="M210.0 528.5 V505.5" fill="none" stroke="#57606a" stroke-width="2.4" marker-end="url(#mgrey)"/>
+<text x="210.0" y="488.1" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="middle">free</text>
+<text x="142.0" y="476.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="normal" fill="#57606a" text-anchor="end">packed in order, each</text>
+<text x="142.0" y="490.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="normal" fill="#57606a" text-anchor="end">page-aligned: a part</text>
+<text x="142.0" y="504.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="normal" fill="#57606a" text-anchor="end">that grows moves the</text>
+<text x="142.0" y="518.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="normal" fill="#57606a" text-anchor="end">ones after it up</text>
+<text x="210.0" y="626.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="normal" fill="#57606a" text-anchor="middle">Android v0, page 2048: the</text>
+<text x="210.0" y="640.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="normal" fill="#57606a" text-anchor="middle">header says where each goes</text>
+<path d="M272 585.9 C340.0 585.9 340.0 446.8 408 446.8 H496" fill="none" stroke="#bc4c00" stroke-width="1.6" marker-end="url(#ma)"/>
+<path d="M272 553.5 C340.0 553.5 340.0 354.8 408 354.8 H496" fill="none" stroke="#1a7f37" stroke-width="1.6" marker-end="url(#ma)"/>
+<path d="M272 534.4 C340.0 534.4 340.0 380.9 408 380.9 H496" fill="none" stroke="#8250df" stroke-width="1.6" marker-end="url(#ma)"/>
+<text x="24.0" y="680.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">Every loader reads the header: the falcon SPL, our U-Boot and the stock boota; FEL boots (fel-boot.sh) load the same parts to the same</text>
+<text x="24.0" y="696.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">addresses. The slot holds the header, the zImage, the initramfs and the DTB in 32 MiB: that, not the RAM, is what limits the initramfs.</text>
+<text x="24.0" y="712.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">The sizes of a build: mkbootimg.py prints them and the room left, and refuses an image that does not fit; check-layout.sh checks the kernel's end.</text>
+</svg>

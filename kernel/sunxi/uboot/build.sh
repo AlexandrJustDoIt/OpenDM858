@@ -29,9 +29,14 @@ image=$(opendm858_uboot_image) || exit 1
 base=$(opendm858_kbuild_image) || exit 1
 opendm858_prune "$image" "$base"
 mkdir -p "$out"
-docker run --rm -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -euc '
+docker run --rm -e VER="$ver" -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -euc '
   stamp=$(cat /k/patches/*.patch 2>/dev/null | sha256sum | cut -c1-12)
   if [ "$(cat .opendm858-patches 2>/dev/null)" != "$stamp" ]; then
+    # a tree patched with other patches is unpacked again: the patches apply to the pristine source only
+    if [ -e .opendm858-patches ]; then
+      find /u -mindepth 1 -delete
+      tar -xzf "/k/src/u-boot-$VER.tar.gz" -C /u --strip-components=1
+    fi
     for p in /k/patches/*.patch; do
       [ -e "$p" ] || continue
       patch -p1 < "$p" || exit 1
@@ -40,6 +45,8 @@ docker run --rm -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -
   fi
   cp /k/rigol_dm858_defconfig configs/
   cp /k/sun8i-r40-rigol-dm858.dts arch/arm/dts/
+  # the address check of the falcon SPL: the patch includes it, test-falcon.c runs it on the PC
+  cp /k/dm858-falcon.h include/
   ulimit -f 2097152
   make rigol_dm858_defconfig >/dev/null </dev/null
   make CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" </dev/null >/tmp/mk.log 2>&1 || { tail -30 /tmp/mk.log; exit 1; }

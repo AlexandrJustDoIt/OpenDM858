@@ -91,13 +91,14 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	R=$(cat "$O/include/config/kernel.release")
 	# modules_install points build/source at the build tree; those links are meaningless outside the container
 	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
-	# two kernels from one build: the pure zImage (the FEL boot passes the DTB in r2 and that
-	# one carries the loader initrd addresses) and the zImage with the DTB appended (the stock
-	# loader boota passes no DTB at all; CONFIG_ARM_APPENDED_DTB makes the kernel find this one,
-	# and its /chosen describes the initramfs window statically - see the DTS)
+	# the zImage and the DTB apart: the FEL boot passes the DTB in r2, and mkbootimg.py appends
+	# it to the zImage for the installed boots (CONFIG_ARM_APPENDED_DTB: the boota of the stock loader
+	# passes only a BSP tree of its own), after writing the exact range of the initramfs into its /chosen; the
+	# System.map tells check-layout.sh where the unpacked kernel ends
 	cp "$O/arch/arm/boot/zImage" /out/zImage
-	cat /out/zImage "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" > /out/Image
 	cp "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" /out
+	cp "$O/System.map" /out
+	rm -f /out/Image
 	cp "$O/.config" /out/config
 	printf "%s\n" "$R" > /out/kernel.release
 	tar -C "$W/modroot" -czf /out/modules.tar.gz .
@@ -105,10 +106,13 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	rm -rf /out/modules && mkdir -p /out/modules
 	find "$O" -name "*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
 	find "$W" -path "$W/mod-*/*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
-	(cd /out && sha256sum Image *.dtb > SHA256SUMS)
+	(cd /out && sha256sum zImage *.dtb > SHA256SUMS)
 	chown -R "$OUT_OWNER" /out
 	ls -la /out
 '
+
+# the unpacked kernel must end below the zImage it unpacks from (layout.env)
+"$here/check-layout.sh"
 
 # The FEL boot takes disp.ko from the initramfs, so pack the freshly built
 # modules right away; otherwise the next boot silently runs the previous driver.

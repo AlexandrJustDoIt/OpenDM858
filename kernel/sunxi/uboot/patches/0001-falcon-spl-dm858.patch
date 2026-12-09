@@ -1,22 +1,26 @@
 From: OpenDM858
 Subject: spl: falcon boot of our Android-v0 recovery image on the DM858
 
-SPL reads the p10 recovery image header itself and jumps straight to Linux:
-kernel 0x42000000, ramdisk 0x41000000 (the DTB /chosen initrd window is static,
-zero-filled past the archive so the kernel does not see DRAM garbage), dtb
-0x43000000 in r2. Full U-Boot stays reachable with c at the SPL prompt.
+SPL reads the p10 recovery image header itself and jumps straight to Linux. The
+header says where the kernel, the ramdisk and the DTB go (as the stock loader's
+boota reads it); dm858-falcon.h checks the addresses before anything is loaded.
+The kernel finds the
+initramfs's exact range in the DTB appended to the zImage; the DTB here goes to
+it in r2.
+Full U-Boot stays reachable with c at the SPL prompt.
 
 --- a/common/spl/spl_mmc.c
 +++ b/common/spl/spl_mmc.c
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,8 @@
  #include <mmc.h>
  #include <image.h>
  #include <imx_container.h>
 +#include <serial.h>
++#include <dm858-falcon.h>
  
  static ulong h_spl_load_read(struct spl_load_info *load, ulong off,
  			     ulong size, void *buf)
-@@ -146,30 +147,56 @@
+@@ -146,30 +148,65 @@
  				 struct spl_boot_device *bootdev,
  				 struct mmc *mmc)
  {
@@ -26,15 +30,17 @@ zero-filled past the archive so the kernel does not see DRAM garbage), dtb
 -		CONFIG_SYS_MMCSD_RAW_MODE_KERNEL_SECTOR);
 -	if (ret)
 -		return ret;
-+	/* FALCON-DM858: the recovery slot holds our Android-v0 boot image (page 2048):
-+	 * header, kernel, ramdisk, dtb. Read the header block first and load each segment
-+	 * to the fixed addresses the kernel DTB expects: kernel 0x42000000, ramdisk
-+	 * 0x41000000 (/chosen linux,initrd-start/end is static), dtb 0x43000000 handed to
-+	 * the kernel in r2 like bootz. The kernel sector points at the first kernel block;
-+	 * the header is the 4 blocks before it (page 2048). */
++	/* FALCON-DM858: the recovery slot holds our Android-v0 boot image: a header, the
++	 * kernel (the zImage with its DTB appended), the ramdisk and the DTB, each padded to the
++	 * header's page. The header says where each goes, as the stock loader's boota reads it
++	 * (kernel_addr at 12, ramdisk_addr at 20, second_addr at 28); dm858_falcon_layout_ok()
++	 * keeps them inside the RAM the boot may use and apart, or full U-Boot takes over. The
++	 * kernel finds the initramfs's exact range in its appended DTB; the DTB here goes to it
++	 * in r2 like bootz. The kernel sector points at the first kernel block; the header is
++	 * the 4 blocks before it (page 2048). */
 +	struct blk_desc *bd = mmc_get_blk_desc(mmc);
 +	unsigned char hdr[512];
-+	u32 kernel_size, ramdisk_size, dtb_size, page;
++	u32 kernel_size, kernel_addr, ramdisk_size, ramdisk_addr, dtb_size, dtb_addr, page;
 +	unsigned long ksec = CONFIG_SYS_MMCSD_RAW_MODE_KERNEL_SECTOR - 4;
 +	unsigned long kblk, rblk, dblk, kcnt, rcnt, dcnt;
  
@@ -48,20 +54,7 @@ zero-filled past the archive so the kernel does not see DRAM garbage), dtb
 +		puts("falcon: no Android boot image at the recovery slot\n");
  		return -ENOENT;
  	}
-+	memcpy(&kernel_size, hdr + 8, 4);
-+	memcpy(&ramdisk_size, hdr + 16, 4);
-+	memcpy(&dtb_size, hdr + 24, 4);
-+	memcpy(&page, hdr + 36, 4);
-+	if (!page)
-+		page = 2048;
-+
-+	kcnt = ALIGN(kernel_size, page) >> 9;
-+	rcnt = ALIGN(ramdisk_size, page) >> 9;
-+	dcnt = ALIGN(dtb_size, page) >> 9;
-+	kblk = ksec + (page >> 9);
-+	rblk = kblk + kcnt;
-+	dblk = rblk + rcnt;
- 
+-
 -#if defined(CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTOR)
 -	unsigned long count;
 -
@@ -71,28 +64,49 @@ zero-filled past the archive so the kernel does not see DRAM garbage), dtb
 -		(void *)CONFIG_SPL_PAYLOAD_ARGS_ADDR);
 -	if (count != CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTORS) {
 -		puts("mmc_load_image_raw_os: mmc block read error\n");
-+	if (blk_dread(bd, kblk, kcnt, (void *)0x42000000) != kcnt)
- 		return -EIO;
--	}
+-		return -EIO;
++	memcpy(&kernel_size, hdr + 8, 4);
++	memcpy(&kernel_addr, hdr + 12, 4);
++	memcpy(&ramdisk_size, hdr + 16, 4);
++	memcpy(&ramdisk_addr, hdr + 20, 4);
++	memcpy(&dtb_size, hdr + 24, 4);
++	memcpy(&dtb_addr, hdr + 28, 4);
++	memcpy(&page, hdr + 36, 4);
++	if (!page)
++		page = 2048;
++	if (!dm858_falcon_page_ok(page)) {
++		puts(DM858_FALCON_BAD_ADDRESSES);
++		return -EINVAL;
++	}
++
++	kcnt = ALIGN(kernel_size, page) >> 9;
++	rcnt = ALIGN(ramdisk_size, page) >> 9;
++	dcnt = ALIGN(dtb_size, page) >> 9;
++	kblk = ksec + (page >> 9);
++	rblk = kblk + kcnt;
++	dblk = rblk + rcnt;
++
++	if (!dm858_falcon_layout_ok(kernel_addr, kcnt << 9, ramdisk_addr, rcnt << 9,
++				    dtb_addr, dcnt << 9)) {
++		puts(DM858_FALCON_BAD_ADDRESSES);
++		return -EINVAL;
+ 	}
 -#endif	/* CONFIG_SYS_MMCSD_RAW_MODE_ARGS_SECTOR */
-+	if (blk_dread(bd, rblk, rcnt, (void *)0x41000000) != rcnt)
++	if (blk_dread(bd, kblk, kcnt, (void *)(uintptr_t)kernel_addr) != kcnt)
 +		return -EIO;
-+	/* zero the rest of the initrd window (DTB /chosen: 0x41000000-0x41800000):
-+	 * the kernel unpacks up to linux,initrd-end and DRAM garbage after the
-+	 * archive gets reported as a corrupt initramfs */
-+	if (rcnt < (0x700000 >> 9))
-+		memset((void *)(0x41000000UL + (rcnt << 9)), 0, 0x700000 - (rcnt << 9));
-+	if (blk_dread(bd, dblk, dcnt, (void *)0x43000000) != dcnt)
++	if (blk_dread(bd, rblk, rcnt, (void *)(uintptr_t)ramdisk_addr) != rcnt)
++		return -EIO;
++	if (blk_dread(bd, dblk, dcnt, (void *)(uintptr_t)dtb_addr) != dcnt)
 +		return -EIO;
 +
-+	spl_image->entry_point = 0x42000000;
-+	spl_image->load_addr = 0x42000000;
-+	spl_image->arg = (void *)0x43000000;
++	spl_image->entry_point = kernel_addr;
++	spl_image->load_addr = kernel_addr;
++	spl_image->arg = (void *)(uintptr_t)dtb_addr;
 +	spl_image->os = IH_OS_LINUX;
  
  	return 0;
  }
-@@ -182,12 +209,11 @@
+@@ -182,12 +219,11 @@
  }
  #endif
  

@@ -12,30 +12,60 @@ updater does not care about the stem) and of rigol/shell/do_update.sh, which als
 script's `product_name=DM2058` line. Our do_extract.sh keeps that contract and installs the
 OpenDM858 boot image into the recovery slot (p10), see docs/dm858-boot.md.
 
-Usage: build-gel.py [BOOTIMG]     (default: the image mkbootimg.py wrote to /tmp/opendm858-boot.img)
+It carries the boot image and its falcon loader, which reads where the image's header puts each part
+(U-Boot's standard addresses): the install puts both in.
+
+Usage: build-gel.py [BOOTIMG] [--loader FILE] [--out FILE]
+    BOOTIMG  default: out/opendm858-boot.img (mkbootimg.py)
+    FILE     default: uboot/out/u-boot-sunxi-with-spl.bin, out/OpenDM858Update.GEL
 """
+import argparse
 import gzip
 import io
 import os
-import shutil
-import subprocess
+import struct
 import sys
 import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def egon_ok(b):
+    """The boot ROM's check of a loader (eGON): its length (at 0x10) of 32-bit words, with the checksum field (at 0xc)
+    counted as 0x5F0A6C39, adds up to that checksum."""
+    if len(b) < 0x20:
+        return False
+    chk, n = struct.unpack_from("<II", b, 12)
+    if n < 512 or n > 65536 or n % 512 or n > len(b):
+        return False
+    words = list(struct.unpack_from("<%dI" % (n // 4), b))
+    words[3] = 0x5F0A6C39
+    return sum(words) & 0xFFFFFFFF == chk
 OUTDIR = os.path.join(HERE, "out")
 OUT = os.path.join(OUTDIR, "OpenDM858Update.GEL")
 
 
 def main() -> None:
-    img = sys.argv[1] if len(sys.argv) > 1 else "/tmp/opendm858-boot.img"
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("img", nargs="?", default=os.path.join(OUTDIR, "opendm858-boot.img"))
+    ap.add_argument("--loader", default=os.path.join(HERE, "uboot", "out", "u-boot-sunxi-with-spl.bin"))
+    ap.add_argument("--out", default=OUT)
+    a = ap.parse_args()
+    img, uboot = a.img, a.loader
     if not os.path.exists(img):
         sys.exit(f"missing {img}: run mkbootimg.py first")
     data = open(img, "rb").read()
     if data[:8] != b"ANDROID!":
         sys.exit(f"{img} is not an Android boot image")
+    if not os.path.exists(uboot):
+        sys.exit(f"missing {uboot}: run uboot/build.sh first")
+    loader = open(uboot, "rb").read()
+    if loader[4:12] != b"eGON.BT0" or loader[0x14:0x17] != b"SPL":
+        sys.exit(f"{uboot} is not the OpenDM858 falcon loader (a mainline U-Boot SPL)")
+    if not egon_ok(loader):
+        sys.exit(f"{uboot}: the boot ROM's checksum fails - a damaged loader")
     hook = os.path.join(HERE, "gel", "do_extract.sh")
-    os.makedirs(OUTDIR, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
 
     def add(t: tarfile.TarFile, name: str, path: str, mode: int) -> None:
         blob = open(path, "rb").read()
@@ -58,12 +88,10 @@ def main() -> None:
             i.size, i.mode, i.mtime = len(data), 0o644, int(os.path.getmtime(img))
             t.addfile(i, io.BytesIO(data))
             # the falcon loader: do_extract.sh puts it at user-area sector 16 (the stock
-            # loader's place) after backing the stock one up to the stick
-            uboot = os.path.join(HERE, "uboot", "out", "u-boot-sunxi-with-spl.bin")
-            if os.path.exists(uboot):
-                add(t, "tools/u-boot-sunxi-with-spl.bin", uboot, 0o644)
-    open(OUT, "wb").write(buf.getvalue())
-    print(f"{OUT}: {os.path.getsize(OUT)} bytes (boot image {len(data)} bytes inside)")
+            # loader's place) after keeping a copy of the stock one
+            add(t, "tools/u-boot-sunxi-with-spl.bin", uboot, 0o644)
+    open(a.out, "wb").write(buf.getvalue())
+    print(f"{a.out}: {os.path.getsize(a.out)} bytes (boot image {len(data)} bytes and the loader inside)")
 
 
 if __name__ == "__main__":
