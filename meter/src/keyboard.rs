@@ -21,6 +21,10 @@ pub enum KbTarget {
     LimitLo,
     /// Pass/fail limit high bound.
     LimitHi,
+    /// The WiFi network's name (SSID).
+    WifiSsid,
+    /// The WiFi network's password (WPA-PSK passphrase).
+    WifiPsk,
 }
 
 impl KbTarget {
@@ -33,6 +37,8 @@ impl KbTarget {
             Self::ContThreshold => "CONT threshold",
             Self::LimitLo => "Limit low",
             Self::LimitHi => "Limit high",
+            Self::WifiSsid => "WiFi SSID",
+            Self::WifiPsk => "WiFi password",
         }
     }
 }

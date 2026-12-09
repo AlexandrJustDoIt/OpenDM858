@@ -93,6 +93,11 @@ impl Binding {
                     ListKind::Rate => 2,
                     _ => 0,
                 });
+                // network names are longer than "Mega" - the WiFi list's type is smaller
+                g.set_list_font(match kind {
+                    ListKind::WifiSsid => 16.0,
+                    _ => 18.0,
+                });
                 tables.list = sync(&self.list, &items);
                 g.set_list_open(true);
             }
@@ -184,7 +189,8 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
         Screen::Trigger => ("Trigger".into(), Vec::new()),
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
         Screen::Network => {
-            let lines = app.net_status.lines().take(4).enumerate().map(|(i, l)| line("", l.into(), 4, 50 + 18 * i as i32));
+            // the status text carries the WiFi line too (the dongle's interface and address)
+            let lines = app.net_status.lines().take(8).enumerate().map(|(i, l)| line("", l.into(), 4, 50 + 18 * i as i32));
             ("Network / Ethernet".into(), lines.collect())
         }
         Screen::About => {
@@ -234,11 +240,18 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_rel_on(app.meter.calculation() == Calculation::Rel);
     g.set_math_on(app.screen == Screen::Math);
     g.set_trigger_on(app.screen == Screen::Trigger);
-    let ip = app.net.ip.as_str();
-    let lan_up = app.net_status.to_ascii_lowercase().contains("link: up") || app.net_status.contains(ip);
-    g.set_lan_up(lan_up);
-    g.set_lan_value(if lan_up && !ip.is_empty() { ip } else { "not connected" }.into());
-    g.set_lan_active(app.menu_page() == Some(MenuPage::Network));
+    g.set_lan_up(app.lan_state.up);
+    g.set_lan_value(app.lan_state.value().into());
+    g.set_lan_active(app.menu_page() == Some(MenuPage::Network) || app.menu_page() == Some(MenuPage::Wifi));
+    // the WLAN line only shows while WiFi is on and a dongle is in
+    match app.wlan_state.as_ref().filter(|_| app.net.wifi_on) {
+        Some(w) => {
+            g.set_wlan_shown(true);
+            g.set_wlan_up(w.up);
+            g.set_wlan_value(w.value().into());
+        }
+        None => g.set_wlan_shown(false),
+    }
     g.set_menu_open(app.menu_page().is_some());
 }
 

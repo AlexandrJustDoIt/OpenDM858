@@ -63,6 +63,10 @@ export global Meter {
     in property <string> lan-value: "not connected";
     // the Network menu page is open
     in property <bool> lan-active;
+    // the WiFi dongle's line under LAN: only when the meter has a wlan interface
+    in property <bool> wlan-shown;
+    in property <bool> wlan-up;
+    in property <string> wlan-value: "not connected";
     in property <bool> menu-open;
 
     // the main read-out
@@ -120,6 +124,8 @@ export global Meter {
     // the list hangs under a top-bar button (1: the range button, 2: the rate button) at its place and width;
     // 0: as placed
     in property <int> list-anchor;
+    // the type in its rows: smaller for long names (the WiFi networks)
+    in property <length> list-font: 18px;
 
     // the menu dialog
     in property <bool> menu-shown;

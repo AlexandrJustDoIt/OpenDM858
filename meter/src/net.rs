@@ -34,6 +34,24 @@ impl NetMode {
     }
 }
 
+/// What the top bar shows for one interface: link up and the address it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinkStatus {
+    pub up: bool,
+    pub ip: String,
+}
+
+impl LinkStatus {
+    /// The line the top bar's chip shows: the address, or "not connected".
+    pub fn value(&self) -> &str {
+        if self.up && !self.ip.is_empty() {
+            self.ip.as_str()
+        } else {
+            "not connected"
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetConfig {
     pub mode: NetMode,
@@ -42,6 +60,10 @@ pub struct NetConfig {
     pub gw: String,
     pub dns: String,
     pub ssh_enabled: bool,
+    /// WiFi (a USB dongle): on/off, and the network it joins - what wpa_supplicant is started with on Apply.
+    pub wifi_on: bool,
+    pub wifi_ssid: String,
+    pub wifi_psk: String,
 }
 
 impl Default for NetConfig {
@@ -53,6 +75,9 @@ impl Default for NetConfig {
             gw: "192.168.50.1".into(),
             dns: "8.8.8.8".into(),
             ssh_enabled: true,
+            wifi_on: false,
+            wifi_ssid: String::new(),
+            wifi_psk: String::new(),
         }
     }
 }
@@ -60,13 +85,16 @@ impl Default for NetConfig {
 impl NetConfig {
     pub fn save_lines(&self) -> String {
         format!(
-            "net_mode={}\nnet_ip={}\nnet_mask={}\nnet_gw={}\nnet_dns={}\nssh_enabled={}\n",
+            "net_mode={}\nnet_ip={}\nnet_mask={}\nnet_gw={}\nnet_dns={}\nssh_enabled={}\nwifi_on={}\nwifi_ssid={}\nwifi_psk={}\n",
             self.mode.key(),
             self.ip,
             self.mask,
             self.gw,
             self.dns,
-            if self.ssh_enabled { 1 } else { 0 }
+            if self.ssh_enabled { 1 } else { 0 },
+            if self.wifi_on { 1 } else { 0 },
+            self.wifi_ssid,
+            self.wifi_psk
         )
     }
 
@@ -85,6 +113,12 @@ impl NetConfig {
                 let v = v.trim().to_ascii_lowercase();
                 self.ssh_enabled = matches!(v.as_str(), "1" | "true" | "yes" | "on");
             }
+            "wifi_on" => {
+                let v = v.trim().to_ascii_lowercase();
+                self.wifi_on = matches!(v.as_str(), "1" | "true" | "yes" | "on");
+            }
+            "wifi_ssid" => self.wifi_ssid = v.trim().to_string(),
+            "wifi_psk" => self.wifi_psk = v.trim().to_string(),
             _ => {}
         }
     }
@@ -111,6 +145,71 @@ impl NetConfig {
             format!("Mode: {}\nSSH: {}", self.mode.name(), if self.ssh_enabled { "on" } else { "off" })
         }
     }
+
+    /// The wired interface as the top bar shows it.
+    pub fn eth_status(&self) -> LinkStatus {
+        #[cfg(target_os = "linux")]
+        {
+            linux::link_status(linux::first_eth_iface().as_deref())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = self;
+            LinkStatus::default()
+        }
+    }
+
+    /// The WiFi interface (a USB dongle); `None` when the meter has none. `OPEN_DM_FAKE_WLAN=1` reports one
+    /// anyway - for the UI previews and the scripts on a PC.
+    pub fn wlan_status(&self) -> Option<LinkStatus> {
+        #[cfg(target_os = "linux")]
+        {
+            match linux::wifi_iface() {
+                Some(iface) => Some(linux::link_status(Some(&iface))),
+                None => fake_wlan(),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            fake_wlan()
+        }
+    }
+}
+
+/// The pretend dongle for the UI previews: `OPEN_DM_FAKE_WLAN=1` (optionally `=1.2.3.4` for the address).
+fn fake_wlan() -> Option<LinkStatus> {
+    let v = std::env::var("OPEN_DM_FAKE_WLAN").ok()?;
+    let ip = if v.is_empty() || v == "1" { "192.168.50.55".to_string() } else { v };
+    Some(LinkStatus { up: true, ip })
+}
+
+/// The networks the WiFi dongle can see, for the SSID list: `iw`'s scan (the strongest first), or the
+/// pretend list with `OPEN_DM_FAKE_WLAN`. Empty when there is no dongle - the list then offers typing
+/// the SSID by hand.
+pub fn scan_wifi_networks() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(wlan) = linux::wifi_iface() {
+            if let Ok(out) = std::process::Command::new("iw").args(["dev", &wlan, "scan"]).output() {
+                if out.status.success() {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    let mut names: Vec<String> = text
+                        .lines()
+                        .filter_map(|l| l.trim().strip_prefix("SSID: ").map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    names.sort();
+                    names.dedup();
+                    return names;
+                }
+            }
+        }
+    }
+    if std::env::var("OPEN_DM_FAKE_WLAN").is_ok() {
+        ["MyWiFi", "Lab-2G", "Lab-5G", "Home", "Guest"].iter().map(|s| s.to_string()).collect()
+    } else {
+        Vec::new()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -131,7 +230,7 @@ mod linux {
         let _ = Command::new(cmd).args(args).status();
     }
 
-    fn first_eth_iface() -> Option<String> {
+    pub(super) fn first_eth_iface() -> Option<String> {
         if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
             let mut names: Vec<String> = entries
                 .flatten()
@@ -148,6 +247,68 @@ mod linux {
             }
         }
         std::path::Path::new("/sys/class/net/eth0").exists().then(|| "eth0".to_string())
+    }
+
+    /// The WiFi interface the dongle shows up as (wlan0, or wl*/wlp* with predictable names).
+    pub(super) fn wifi_iface() -> Option<String> {
+        let mut names: Vec<String> = std::fs::read_dir("/sys/class/net")
+            .ok()?
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.starts_with("wl"))
+            .collect();
+        names.sort();
+        names.into_iter().next()
+    }
+
+    /// One interface as the top bar shows it: carrier (or operstate) and the IPv4 address.
+    pub(super) fn link_status(iface: Option<&str>) -> super::LinkStatus {
+        let Some(iface) = iface else { return super::LinkStatus::default() };
+        let carrier = std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier"))
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false)
+            || std::fs::read_to_string(format!("/sys/class/net/{iface}/operstate"))
+                .map(|s| s.trim() == "up")
+                .unwrap_or(false);
+        let ip = read_iface_ipv4(iface).unwrap_or_default();
+        super::LinkStatus { up: carrier && !ip.is_empty(), ip }
+    }
+
+    /// Joins the WiFi network (a USB dongle) with wpa_supplicant and gives the interface an address the same
+    /// way as the wire. The dongle and wpa_supplicant have to be there - the image carries both since 0.0.3.
+    pub(super) fn apply_wifi(cfg: &super::NetConfig, wlan: &str) -> Result<String, String> {
+        if cfg.wifi_ssid.trim().is_empty() {
+            return Err("WiFi: no SSID set (Menu -> Network -> WiFi Config)".into());
+        }
+        // an open network keeps no psk line (key_mgmt NONE), a WPA-PSK one keeps the passphrase
+        let mut conf = String::from("ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\nnetwork={\n\tssid=\"");
+        conf.push_str(cfg.wifi_ssid.trim());
+        conf.push_str("\"\n");
+        if cfg.wifi_psk.is_empty() {
+            conf.push_str("\tkey_mgmt=NONE\n");
+        } else {
+            conf.push_str(&format!("\tpsk=\"{}\"\n\tkey_mgmt=WPA-PSK\n", cfg.wifi_psk));
+        }
+        conf.push_str("}\n");
+        let _ = std::fs::create_dir_all("/etc");
+        std::fs::write("/etc/wpa_supplicant.conf", conf).map_err(|e| format!("wpa_supplicant.conf: {e}"))?;
+        run_ok("killall", &["wpa_supplicant"]);
+        run("wpa_supplicant", &["-B", "-i", wlan, "-c", "/etc/wpa_supplicant.conf"])
+            .map_err(|e| format!("{e} - is wpa_supplicant in the image?"))?;
+        run_ok("ip", &["link", "set", wlan, "up"]);
+        match cfg.mode {
+            super::NetMode::Dhcp => {
+                run_ok("ip", &["addr", "flush", "dev", wlan]);
+                run("udhcpc", &["-i", wlan, "-b"]).map_err(|e| format!("WiFi DHCP: {e}"))?;
+            }
+            super::NetMode::Static => {
+                run_ok("ip", &["addr", "flush", "dev", wlan]);
+                let cidr = mask_to_prefix(&cfg.mask).unwrap_or(24);
+                let addr = format!("{}/{}", cfg.ip.trim(), cidr);
+                run("ip", &["addr", "add", &addr, "dev", wlan]).map_err(|e| format!("WiFi set IP: {e}"))?;
+            }
+        }
+        Ok(wlan.to_string())
     }
 
     pub fn apply(cfg: &NetConfig) -> Result<String, String> {
@@ -207,8 +368,17 @@ mod linux {
             }
         }
 
+        // a WiFi dongle joins the same way as the wire, when WiFi is on
+        let mut done = iface;
+        if cfg.wifi_on {
+            let wlan = wifi_iface().ok_or("no WiFi interface (dongle not present)")?;
+            let wlan = apply_wifi(cfg, &wlan)?;
+            done.push('+');
+            done.push_str(&wlan);
+        }
+
         apply_ssh(cfg.ssh_enabled)?;
-        Ok(iface)
+        Ok(done)
     }
 
     pub fn apply_ssh(enabled: bool) -> Result<(), String> {
@@ -262,6 +432,17 @@ mod linux {
             s.push_str(&format!("\nCfg IP: {}\nMask: {}\nGW: {}\nDNS: {}", cfg.ip, cfg.mask, cfg.gw, cfg.dns));
         }
         s.push_str(&format!("\nSSH: {} (port 22)", if cfg.ssh_enabled { "on" } else { "off" }));
+        // the dongle's line: the interface it got and its address
+        match wifi_iface() {
+            Some(w) => {
+                let ip = read_iface_ipv4(&w).unwrap_or_else(|| "-".into());
+                s.push_str(&format!("\nWLAN: {w} {ip}"));
+            }
+            None => match super::fake_wlan() {
+                Some(f) => s.push_str(&format!("\nWLAN: (simulated) {}", f.ip)),
+                None => s.push_str("\nWLAN: (no dongle)"),
+            },
+        }
         s
     }
 

@@ -355,7 +355,9 @@ e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, 
   <span id="resp"></span>
 </div>
 <div class="row">
-  <input id="up" type="file" accept=".gel,.img,.gz,.GEL,.IMG,.GZ">
+  <input id="up" type="file" accept=".gel,.img,.gz,.GEL,.IMG,.GZ" hidden>
+  <button id="uppick">Choose file</button>
+  <span id="upname">No file chosen</span>
   <button id="upgo">Upload &amp; install</button>
   <span id="upresp"></span>
 </div>
@@ -402,7 +404,13 @@ document.getElementById('send').addEventListener('click', () => run(document.get
 document.getElementById('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') run(e.target.value); });
 for (const b of document.querySelectorAll('button[data-cmd]')) b.addEventListener('click', () => run(b.dataset.cmd));
 // An update over the network: the file lands on the meter and the meter asks "Install this update?" on its
-// screen - the same question as for a file picked on a USB stick.
+// screen - the same question as for a file picked on a USB stick. The native picker's own words follow the
+// browser's language, so it is hidden behind a button and a name of our own.
+document.getElementById('uppick').addEventListener('click', () => document.getElementById('up').click());
+document.getElementById('up').addEventListener('change', e => {
+  const f = e.target.files[0];
+  document.getElementById('upname').textContent = f ? f.name : 'No file chosen';
+});
 document.getElementById('upgo').addEventListener('click', async () => {
   const f = document.getElementById('up').files[0];
   const out = document.getElementById('upresp');

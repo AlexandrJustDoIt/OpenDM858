@@ -29,6 +29,8 @@ pub enum ListKind {
     ValueFace,
     /// The themes, from the Display page.
     Theme,
+    /// The WiFi networks the dongle sees, from the WiFi page.
+    WifiSsid,
 }
 
 impl ListKind {
@@ -46,6 +48,7 @@ impl ListKind {
             ListKind::ValueSize => "size",
             ListKind::ValueFace => "face",
             ListKind::Theme => "theme",
+            ListKind::WifiSsid => "wifi",
         }
     }
 }
