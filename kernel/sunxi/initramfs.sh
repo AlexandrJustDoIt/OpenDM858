@@ -459,6 +459,25 @@ if os.path.exists(_dropbearkey):
     add_dir("usr/bin")
     add_file("usr/bin/dropbearkey", _dropbearkey, 0o755)
 
+# wpa_supplicant for the WiFi dongle (optional, built by build-wpa-supplicant.sh)
+_wpa = os.path.join(os.path.dirname(out), "wpa_supplicant-arm")
+if os.path.exists(_wpa):
+    add_dir("usr/sbin")
+    add_file("usr/sbin/wpa_supplicant", _wpa, 0o755)
+# iw, the scanner behind the SSID list (optional, same build)
+_iw = os.path.join(os.path.dirname(out), "iw-arm")
+if os.path.exists(_iw):
+    add_dir("usr/sbin")
+    add_file("usr/sbin/iw", _iw, 0o755)
+
+# the dongles' firmware (optional): kernel/sunxi/firmware/... -> /lib/firmware/...
+_fw = os.path.join(os.path.dirname(out), "firmware")
+if os.path.isdir(_fw):
+    for _root, _dirs, _files in os.walk(_fw):
+        for _name in sorted(_files):
+            _src = os.path.join(_root, _name)
+            add_file(os.path.join("lib/firmware", os.path.relpath(_src, _fw)), _src, 0o644)
+
 # optional strace for on-device ioctl tracing (CONT timing, etc.)
 for _st in (os.path.join(os.path.dirname(out), "strace-arm"), "/tmp/strace-arm", "strace-arm", "strace"):
     if os.path.exists(_st):
