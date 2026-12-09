@@ -7,6 +7,8 @@
 //!   opendm858 --shot FILE.png   write the start screen as PNG and exit
 //!   opendm858 --fb-test PATH    colour bands on a framebuffer (red, green, blue, white), to check the colour order
 //!   opendm858 --repl [--fb PATH]  commands from stdin
+//!   opendm858 --serve [ADDR]    the running meter in a web browser (default 127.0.0.1:8080): the screen as PNG,
+//!                               the mouse as the touch screen, a command box for script lines (src/serve.rs)
 //!   opendm858 --live [--fb PATH] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
@@ -20,6 +22,7 @@ mod live;
 mod probe;
 mod keyboard;
 mod script;
+mod serve;
 mod theme;
 mod net;
 mod ui;
@@ -79,6 +82,13 @@ fn main() {
             value("--function").as_deref(),
             hw,
         );
+    } else if flag("--serve") {
+        let addr = args
+            .iter()
+            .position(|a| a == "--serve")
+            .and_then(|i| args.get(i + 1))
+            .filter(|a| !a.starts_with("--"));
+        serve::serve(addr.map(String::as_str), hw);
     } else if flag("--ui-bench") {
         ui_bench(hw);
     } else if let Some(path) = value("--fb-test") {
@@ -102,7 +112,7 @@ fn main() {
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm858: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --repl, --ui-bench, or --hy3131-probe\n\
+            "opendm858: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --serve [ADDR], --repl, --ui-bench, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"

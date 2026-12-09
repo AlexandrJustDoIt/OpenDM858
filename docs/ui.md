@@ -47,6 +47,14 @@ the framebuffer's two buffers. A finger goes the other way: evdev (`src/input/to
 `SlintView::touch` hands them to Slint as pointer events, so a held button shows pressed and a slider follows the
 finger; the callbacks they fire queue actions, which run on the `App` right after.
 
+## The meter in a browser
+
+`opendm858 --serve [ADDR]` (default `127.0.0.1:8080`) runs the app like `--live` and serves the screen over HTTP
+(`src/serve.rs`): the page polls the screen as PNG, the mouse and the fingers are the touch screen in panel
+coordinates (a tap goes the same `SlintView::touch` path as a finger on the panel), and its command box runs script
+lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). Nothing is persisted - the app runs without a
+settings file. A developer tool for looking at and driving the UI without a meter.
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in

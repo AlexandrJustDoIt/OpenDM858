@@ -1,0 +1,270 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The meter's screen in a web browser: `--serve [ADDR]` runs the app like `--live`, but instead of the panel it
+//! serves the screen over HTTP and turns the browser's mouse into the touch screen. A developer tool: look at and
+//! drive the UI without a meter and without a framebuffer - the same code paths a finger on the panel takes.
+//!
+//! The page polls `/frame.png` (the screen as it was last drawn), sends `/touch?e=down|move|up&x=&y=` for each
+//! pointer step in panel coordinates (1024 x 600), and `/cmd` runs one script line (`src/script.rs`: `input 1.2`,
+//! `press FREQ`, `expect function DCV`, ...); its answer is the error, if any. Nothing is persisted: the app runs
+//! without a settings file.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use opendm858_render::png::png_of;
+
+use crate::input::touch::Touch;
+use crate::view::View;
+use crate::{make_app, make_view, script, HwOpts};
+
+/// What the HTTP threads share with the meter loop.
+struct Shared {
+    /// The screen as it was last drawn, as PNG.
+    png: Mutex<Vec<u8>>,
+    /// Touches from the browser, applied in order on the next turn.
+    touches: Mutex<Vec<Touch>>,
+    /// Script lines from the page's command box, with where each answer goes.
+    cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
+}
+
+/// Serves the meter on `addr` (default 127.0.0.1:8080) until killed. Like `--live`: the simulated front end (or the
+/// hardware one with `--device`) measures for real, the clock runs, the trend fills; only the glass is the browser.
+pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
+    let addr = addr.unwrap_or("127.0.0.1:8080");
+    let listener = match TcpListener::bind(addr) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("opendm858: --serve {addr}: {e}");
+            std::process::exit(2);
+        }
+    };
+    eprintln!("opendm858: the meter in the browser at http://{addr}/");
+    let shared = Arc::new(Shared {
+        png: Mutex::new(Vec::new()),
+        touches: Mutex::new(Vec::new()),
+        cmds: Mutex::new(Vec::new()),
+    });
+    {
+        let shared = Arc::clone(&shared);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(s) => {
+                        let shared = Arc::clone(&shared);
+                        thread::spawn(move || {
+                            let _ = handle(shared, s);
+                        });
+                    }
+                    Err(e) => eprintln!("opendm858: serve: accept failed: {e}"),
+                }
+            }
+        });
+    }
+
+    let mut app = make_app(hw, None, crate::app::Clock::System);
+    let mut view = make_view(&mut app, false);
+    let mut last_png = Instant::now() - Duration::from_secs(1);
+    loop {
+        app.measure();
+        for t in shared.touches.lock().unwrap().drain(..) {
+            view.touch(&mut app, t);
+        }
+        for (line, reply) in shared.cmds.lock().unwrap().drain(..) {
+            let answer = match script::line(&mut app, &mut view, &line) {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            };
+            let _ = reply.send(answer);
+        }
+        // the screen as PNG: only when it changed, and at most ten times a second (a full frame per PNG anyway)
+        let (drawn, _) = view.frame(&app);
+        let now = Instant::now();
+        if (!drawn.is_empty() && now.duration_since(last_png) >= Duration::from_millis(100))
+            || shared.png.lock().unwrap().is_empty()
+        {
+            *shared.png.lock().unwrap() = png_of(view.canvas(&app));
+            last_png = now;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One HTTP request. GET / the page, GET /frame.png the screen, GET /touch?e=down|move|up&x=&y= one touch step in
+/// panel coordinates, POST /cmd one script line (the answer is its error, if any).
+fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
+    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 1024];
+    let head_end = loop {
+        let n = s.read(&mut tmp)?;
+        if n == 0 {
+            return Ok(());
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        match find(&buf, b"\r\n\r\n") {
+            Some(i) => break i + 4,
+            None if buf.len() > 65536 => return respond(&mut s, "431 Request Header Fields Too Large", "text/plain", b""),
+            None => {}
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut words = head.split_whitespace();
+    let method = words.next().unwrap_or("").to_string();
+    let target = words.next().unwrap_or("/").to_string();
+    let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    match (method.as_str(), path) {
+        ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
+        ("GET", "/frame.png") => respond(&mut s, "200 OK", "image/png", &shared.png.lock().unwrap()),
+        ("GET", "/touch") => {
+            let q = query_map(query);
+            let at = |k: &str| q.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+            let t = match q.get("e").map(String::as_str) {
+                Some("down") => Some(Touch::Down(at("x"), at("y"))),
+                Some("move") => Some(Touch::Move(at("x"), at("y"))),
+                Some("up") => Some(Touch::Up(at("x"), at("y"))),
+                _ => None,
+            };
+            if let Some(t) = t {
+                shared.touches.lock().unwrap().push(t);
+            }
+            respond(&mut s, "200 OK", "text/plain", b"ok")
+        }
+        ("POST", "/cmd") => {
+            let body = read_body(&mut s, &head, &buf[head_end..])?;
+            let line = String::from_utf8_lossy(&body).trim().to_string();
+            let (tx, rx) = mpsc::channel();
+            shared.cmds.lock().unwrap().push((line, tx));
+            let answer = rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| "no answer: the meter loop is busy".to_string());
+            respond(&mut s, "200 OK", "text/plain", answer.as_bytes())
+        }
+        _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
+    }
+}
+
+/// Writes one answer and closes the connection (the page's polls open a new one each time).
+fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    write!(
+        s,
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    s.write_all(body)
+}
+
+/// The request body of a POST: `Content-Length` bytes, `already` being what came with the head.
+fn read_body(s: &mut TcpStream, head: &str, already: &[u8]) -> std::io::Result<Vec<u8>> {
+    let len = head
+        .lines()
+        .find_map(|l| {
+            let l = l.to_ascii_lowercase();
+            l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    let mut body = already.to_vec();
+    body.truncate(len.min(body.len()));
+    let mut tmp = [0u8; 1024];
+    while body.len() < len {
+        let n = s.read(&mut tmp)?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&tmp[..n.min(len - body.len())]);
+    }
+    Ok(body)
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// `x=1&y=2` as it comes in; the page sends plain numbers, so nothing is percent-decoded.
+fn query_map(query: &str) -> std::collections::HashMap<String, String> {
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+/// The page. The image is polled through a throwaway `Image` (no half-frame flicker), the mouse and the fingers
+/// are the touch screen in panel coordinates, and the command box runs script lines.
+const PAGE: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDM858 - live UI</title>
+<style>
+  body { background: #14171c; color: #d7dde4; font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  p.sub { color: #8b96a3; margin: 0 0 12px; font-size: 13px; }
+  code { color: #c9d4e0; }
+  #scr { width: 100%; max-width: 1024px; display: block; border: 1px solid #2a313b; border-radius: 6px;
+         touch-action: none; user-select: none; -webkit-user-drag: none; cursor: pointer; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  button, input { background: #1c2128; color: #d7dde4; border: 1px solid #2a313b; border-radius: 6px;
+                  padding: 8px 12px; font-size: 14px; }
+  button { cursor: pointer; } button:hover { background: #262c35; }
+  input { flex: 1; min-width: 260px; }
+  #resp { font-size: 13px; color: #8fd18f; } #resp.err { color: #e88; }
+</style>
+</head>
+<body>
+<h1>OpenDM858 - live UI (simulated front end)</h1>
+<p class="sub">Click or tap the screen: the mouse is the touch screen. The command box runs script lines,
+e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, <code>expect function DCV</code>.</p>
+<img id="scr" src="/frame.png" draggable="false" alt="meter screen">
+<div class="row">
+  <button data-cmd="input 1.2">input 1.2</button>
+  <button data-cmd="input 0.05">input 0.05</button>
+  <button data-cmd="input 0">input 0</button>
+  <button data-cmd="press FREQ">FREQ</button>
+  <button data-cmd="press SENSOR">SENSOR</button>
+  <button data-cmd="theme candy">theme</button>
+</div>
+<div class="row">
+  <input id="cmd" placeholder="script line..." autocomplete="off">
+  <button id="send">Run</button>
+  <span id="resp"></span>
+</div>
+<script>
+const scr = document.getElementById('scr');
+function tick() {
+  const img = new Image();
+  img.onload = () => { scr.src = img.src; setTimeout(tick, 80); };
+  img.onerror = () => setTimeout(tick, 500);
+  img.src = '/frame.png?t=' + Date.now();
+}
+tick();
+function at(e) {
+  const r = scr.getBoundingClientRect();
+  return [Math.round((e.clientX - r.left) * 1024 / r.width), Math.round((e.clientY - r.top) * 600 / r.height)];
+}
+function touch(kind, e) { const [x, y] = at(e); fetch('/touch?e=' + kind + '&x=' + x + '&y=' + y); }
+let down = false;
+scr.addEventListener('mousedown', e => { down = true; touch('down', e); e.preventDefault(); });
+window.addEventListener('mousemove', e => { if (down) touch('move', e); });
+window.addEventListener('mouseup', e => { if (down) { down = false; touch('up', e); } });
+scr.addEventListener('touchstart', e => { touch('down', e.touches[0]); e.preventDefault(); }, { passive: false });
+scr.addEventListener('touchmove', e => { touch('move', e.touches[0]); e.preventDefault(); }, { passive: false });
+scr.addEventListener('touchend', e => { touch('up', e.changedTouches[0]); e.preventDefault(); }, { passive: false });
+const resp = document.getElementById('resp');
+function run(cmd) {
+  fetch('/cmd', { method: 'POST', body: cmd })
+    .then(r => r.text())
+    .then(t => { resp.textContent = t ? t : 'ok'; resp.className = t ? 'err' : ''; });
+}
+document.getElementById('send').addEventListener('click', () => run(document.getElementById('cmd').value));
+document.getElementById('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') run(e.target.value); });
+for (const b of document.querySelectorAll('button[data-cmd]')) b.addEventListener('click', () => run(b.dataset.cmd));
+</script>
+</body>
+</html>
+"#;
