@@ -2118,22 +2118,23 @@ fn set_boot_default(on: bool) -> Result<(), String> {
         Ok(())
     }
     if on {
-        // both candidate command offsets: the AOSP field at 0 and the 16 KiB one some stock
-        // loaders read (OOS's Rockchip loader did)
-        write_at(&misc, 0, b"boot-recovery")?;
-        write_at(&misc, 16 * 1024, b"boot-recovery")?;
-        write_at(&boot, 0, b"OPEN858!")?;
+        // Read/validate the falcon loader BEFORE mutating boot flags, so a missing/bad
+        // image cannot leave misc/p6 and sector 16 in a conflicting state.
         let ub = std::fs::read("/data/opendm858/u-boot-sunxi-with-spl.bin")
             .map_err(|_| "no /data/opendm858/u-boot-sunxi-with-spl.bin (loader install keeps one)".to_string())?;
         if ub.len() < 12 || &ub[4..12] != b"eGON.BT0" {
             return Err("the kept U-Boot is not a sunxi SPL image".into());
         }
+        // both candidate command offsets: the AOSP field at 0 and the 16 KiB one some stock
+        // loaders read (OOS's Rockchip loader did)
+        write_at(&misc, 0, b"boot-recovery")?;
+        write_at(&misc, 16 * 1024, b"boot-recovery")?;
+        write_at(&boot, 0, b"OPEN858!")?;
         write_file_at(&disk, 8 * 1024, &ub)
     } else {
-        write_at(&boot, 0, b"ANDROID!")?;
-        write_at(&misc, 0, &[0u8; 512])?;
-        write_at(&misc, 16 * 1024, &[0u8; 512])?;
-        // the stock loader goes back to user-area sector 16 from its backup
+        // Find and validate the stock loader backup BEFORE mutating p6/misc. Otherwise a
+        // missing backup would clear misc + mark p6 as stock but leave the falcon loader at
+        // sector 16, which ignores misc and keeps booting OpenDM858 while the menu shows "Stock".
         let mut bak: Option<Vec<u8>> = None;
         for p in [
             "/data/media/sdcard/dm858-stock-loader-latest.img",
@@ -2147,6 +2148,16 @@ fn set_boot_default(on: bool) -> Result<(), String> {
             }
         }
         let bak = bak.ok_or("no stock loader backup (loader restore FILE)")?;
+        if bak.len() != 4 * 1024 * 1024
+            || bak.get(8196..8204) != Some(b"eGON.BT0")
+            || bak.get(8236..8239) != Some(b"4.0")
+        {
+            return Err("stock loader backup is invalid (wrong size/signature)".into());
+        }
+        write_at(&boot, 0, b"ANDROID!")?;
+        write_at(&misc, 0, &[0u8; 512])?;
+        write_at(&misc, 16 * 1024, &[0u8; 512])?;
+        // the stock loader goes back to user-area sector 16 from its backup
         write_file_at(&disk, 0, &bak)
     }
 }
