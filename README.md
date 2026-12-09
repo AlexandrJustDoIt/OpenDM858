@@ -248,6 +248,13 @@ Nothing clears itself, so with *Boot Default* off the meter is exactly the stock
 sits unused next to it. In OpenDM858, *System → Boot Default* shows what the meter boots at power-on, read from
 the loader and the flags; `emmc-install.sh show` and `emmc-install.sh loader show` print both.
 
+## Restoring the stock firmware
+
+If the meter keeps booting OpenDM858 and *Boot Default -> Stock* does not bring the stock
+firmware back (and you have no stock-loader backup on the device), use the self-contained
+recovery kit in [`restore-stock/`](restore-stock/) (`dm858-stock-loader.img` + script + guide).
+It restores the stock loader over SSH from a running OpenDM858 and is a dry run by default.
+
 ## Back to the stock
 
 *System → Boot Default* off makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
