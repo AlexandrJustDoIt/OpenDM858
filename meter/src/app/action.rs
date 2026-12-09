@@ -11,7 +11,8 @@ use crate::keyboard::{KbTarget, Keyboard};
 use crate::net::NetMode;
 use crate::theme::ThemeId;
 
-use super::update::{install_package, set_boot_default};
+use super::boot::{self, BootDisk};
+use super::update::{install_package, usb_roots};
 use super::{App, Front, ListKind, MenuPage, Overlay, Screen, Second, ValueFont, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
@@ -301,12 +302,20 @@ impl App {
                 // If continuity output is active, keep driver state enabled; utility setting will be applied on next idle transition/toggle.
             }
             Action::BootDefaultToggle => {
+                // it writes the eMMC's loader area: never on a PC (a card reader there is /dev/mmcblk0 too)
+                if self.front.is_sim() {
+                    return Err("Boot default: only on the meter, not with the simulated front end".into());
+                }
                 let want = !self.boot_default;
-                match set_boot_default(want) {
-                    Ok(()) => {
+                match boot::switch(&BootDisk::meter(), want, &usb_roots) {
+                    Ok(what) => {
                         self.boot_default = want;
-                        self.toast =
-                            format!("Boot default: {}", if want { "OpenDM858" } else { "Stock" });
+                        // a restart out of OpenDM858 can leave the stock's backlight off
+                        self.toast = if want {
+                            format!("Boot default: {what}")
+                        } else {
+                            format!("Boot default: {what} - switch the meter off and on")
+                        };
                         self.save_state();
                     }
                     Err(e) => self.toast = format!("Boot default: {e}"),

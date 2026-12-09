@@ -31,6 +31,7 @@ real and verified against a calibrated Fluke.
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
 - [Choosing what boots](#choosing-what-boots)
+- [Back to the stock](#back-to-the-stock)
 - [Updating](#updating)
 - [How OpenDM858 is made](#how-opendm858-is-made)
 - [Repository layout](#repository-layout)
@@ -138,8 +139,9 @@ The display shows the meter screen; `ssh -p ... root@192.168.50.147` (or the ser
 The stock loader knows two boot paths - the stock `boot` partition and its `recovery` slot - so OpenDM858
 installs the way OOS does on the DHO scopes: into the recovery slot, with the stock system untouched. Normal
 boot gives the stock meter, the recovery slot gives OpenDM858. The install also puts the OpenDM858 loader
-(the fast boot) into the boot area of the eMMC - that part is one press back (`Boot Default` off) from the
-stock loader again. Every method below ends with the same on-device state.
+(the fast boot) into the boot area of the eMMC, after keeping a copy of the stock loader in the meter - that
+part is one press back (`Boot Default` off, see [Back to the stock](#back-to-the-stock)). Every method below
+ends with the same on-device state.
 
 ### 1. From the stock firmware, with a USB stick (no PC needed)
 
@@ -148,12 +150,15 @@ stick into the meter and run the stock updater (System/Utility → Update). The 
 GEL and runs its `shell/do_extract.sh` as root. The screen shows the progress to 100% and the meter reboots
 itself into OpenDM858.
 
-The install backs up to the stick first: `opendm858-p10-stock-recovery.img` (the stock recovery slot) and
-`opendm858-stock-loader.img` (the stock loader). Files next to the GEL change what happens:
+The install backs up first: the stock recovery slot to the stick (`opendm858-p10-stock-recovery.img`), and this
+meter's stock loader into the meter (`/data/opendm858/opendm858-stock-loader.img`, where *Boot Default* finds it)
+and onto the stick (`opendm858-stock-loader.img`; a stick that already holds one - another meter's, or from an
+earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next to the GEL change what
+happens:
 
 | File on the stick | Effect |
 |---|---|
-| `opendm858-stock-default.txt` | install, but keep the stock as the default boot |
+| `opendm858-stock-default.txt` | install, but keep the stock as the default boot (and the stock loader) |
 | `opendm858-no-flag.txt` | install only: leave the default-boot flag alone |
 | `opendm858-no-loader.txt` | keep the stock loader (no fast boot) |
 
@@ -202,7 +207,7 @@ the SPL prompt gives a full U-Boot shell (env, `efex`, mmc).
 | right after the GEL install | nothing - the meter reboots into OpenDM858 itself |
 | the meter boots the stock | `adb connect <ip>:55555` then `adb reboot recovery` |
 | OpenDM858 on every power-on | *System → Boot Default* on - it also puts the fast loader back |
-| the stock on every power-on | *Boot Default* off - the stock loader comes back from its backup |
+| the stock on every power-on | *Boot Default* off - the stock loader comes back from its backup ([Back to the stock](#back-to-the-stock)) |
 | recovery key at power-on | hold the recovery key while powering on (the stock loader's own path) |
 
 The whole story, including the boot chain and what to verify on a new unit, is in
@@ -224,22 +229,65 @@ that area back to the stock loader.
 
 ## Choosing what boots
 
-The stock loader reads a command in the `misc` partition (p9): `boot-recovery` sends it to the recovery slot -
-where OpenDM858 lives - anything else to the stock `boot` partition. With the OpenDM858 loader installed the
-fast falcon boot goes straight to the recovery slot and the same flag is what *Boot Default* flips. Every way
-of flipping it writes the same thing:
+Two things decide it. The **loader** at sector 16 of the eMMC, which the boot ROM starts: the stock loader, or
+the OpenDM858 loader the install puts there. And the **flags** the stock loader reads: the `boot-recovery`
+command in the `misc` partition (p9) and the magic of the stock `boot` partition (p6), which send it to the
+recovery slot - where OpenDM858 lives - instead of the stock system. The OpenDM858 loader boots the recovery
+slot whatever the flags say, so with it in place only putting the stock loader back brings the stock back.
+*Boot Default* sets both:
 
 | Goal | Do this |
 |---|---|
-| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Reboot* in OpenDM858 with the flag set |
+| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Reboot* in OpenDM858 |
 | OpenDM858 on every power-on | *System → Boot Default* on, or `kernel/sunxi/emmc-install.sh default us` |
-| The stock on every power-on | *System → Boot Default* off (one press), or `emmc-install.sh default stock` |
-| The stock right now | `emmc-install.sh switch normal`, or power on with the flag off |
+| The stock on every power-on | *System → Boot Default* off, or `emmc-install.sh default stock` ([Back to the stock](#back-to-the-stock)) |
+| The stock right now | with the stock loader in place: `emmc-install.sh switch normal`; with the OpenDM858 loader: *Boot Default* off |
 | FEL (boot over USB, no install) | `adb reboot efex` from the stock, `/sbin/reboot-efex` from OpenDM858, or `efex` in the U-Boot serial shell |
 
-The flag does not clear itself - *Boot Default* is what holds it - so with it off the meter is exactly the
-stock again, and the recovery slot sits unused next to it. `emmc-install.sh show` prints the current state of
-both the slot and the command.
+Nothing clears itself, so with *Boot Default* off the meter is exactly the stock again, and the recovery slot
+sits unused next to it. In OpenDM858, *System → Boot Default* shows what the meter boots at power-on, read from
+the loader and the flags; `emmc-install.sh show` and `emmc-install.sh loader show` print both.
+
+## Back to the stock
+
+*System → Boot Default* off makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
+puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter, or
+`opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
+until a good backup is found: 4 MiB with the stock loader in it, not one taken after the install (that holds
+the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
+stays as it is.
+
+Then **switch the meter off and on** rather than restarting it: a restart out of OpenDM858 can leave the stock's
+screen dark (the stock's display driver does not set up the backlight itself).
+
+### If your meter keeps booting OpenDM858 (installed with 0.0.1 or 0.0.2)
+
+The GEL install of 0.0.1 and 0.0.2 kept the stock loader's backup only on the USB stick, and their *Boot
+Default* never looks there: it answers "no stock loader backup", or shows *Stock* while the meter still boots
+OpenDM858. Nothing of the stock is lost - the stock system, its calibration and its licences are untouched, and
+the backup is on your install stick. Any of these brings the stock back; then switch the meter off and on.
+
+- **Update first, then switch** (0.0.2): install the current release with *System → Install Update*, plug in
+  the install stick and press *Boot Default* until it says *Stock*. 0.0.1 cannot install from a stick; use one of
+  the next two ways.
+- **Copy the backup where 0.0.1 and 0.0.2 look** (OpenDM858 answers on `ssh root@<ip>` without a password; its
+  address is 192.168.50.147 unless you changed it), then press *Boot Default* until it says *Stock*:
+  ```
+  ssh root@192.168.50.147 mkdir -p /data/media/sdcard
+  scp opendm858-stock-loader.img root@192.168.50.147:/data/media/sdcard/
+  ```
+  Their switch writes the file's first 4 MiB back whole, the partition table included: right with this meter's
+  own backup, wrong with another meter's.
+- **With the current `emmc-install.sh`** (a release asset), which checks the backup first and writes only from
+  sector 16 on:
+  ```
+  scp emmc-install.sh opendm858-stock-loader.img root@192.168.50.147:/tmp/
+  ssh root@192.168.50.147 sh /tmp/emmc-install.sh loader restore /tmp/opendm858-stock-loader.img --yes
+  ssh root@192.168.50.147 sh /tmp/emmc-install.sh default stock --yes
+  ```
+
+Use the `opendm858-stock-loader.img` from **this** meter's install stick. A stick that installed two meters with
+0.0.1 or 0.0.2 holds only the first one's; the current install puts each meter's next to the ones already there.
 
 ## Updating
 
