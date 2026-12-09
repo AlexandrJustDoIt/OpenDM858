@@ -40,3 +40,14 @@ jobs:
           python3 -m py_compile kernel/sunxi/mkboot.py
       - name: The boot choice on fake disks (emmc-install.sh, the GEL install)
         run: sh kernel/sunxi/test-boot-choice.sh
+  # A release tag is the version the meter shows: `v0.0.3` for meter/Cargo.toml 0.0.3. A tag that is not that is
+  # refused, so the GitHub release and the About screen cannot drift apart.
+  release-tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version in meter/Cargo.toml
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' meter/Cargo.toml | head -1)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match meter/Cargo.toml version $v"; exit 1; }

@@ -2653,7 +2653,7 @@ dependencies = [
 
 [[package]]
 name = "opendm858"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "fontique",
  "i-slint-backend-testing",

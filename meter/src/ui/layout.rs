@@ -511,6 +511,7 @@ pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
     let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
     vec![
         ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
+        ("Build".to_string(), env!("OPENDM858_GIT").to_string()),
         ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
         ("Serial".to_string(), if serial.is_empty() { "\u{2014}".to_string() } else { serial.to_string() }),
         ("Front end".to_string(), mode.to_string()),
