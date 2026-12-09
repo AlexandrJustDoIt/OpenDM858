@@ -283,6 +283,12 @@ loaded over FEL or by the stock loader.
 - `echo dbg > /tmp/opendm858-cmd` on the unit dumps the front end's last decode trace to `/tmp/opendm858.log`;
   `reg rr [vv]` reads and writes HY3131 registers live (`rawcfg` writes a whole configuration row).
 
+## Restoring the stock firmware
+
+If the meter keeps booting OpenDM858 and *Boot Default -> Stock* does not bring the stock
+firmware back (and you have no stock-loader backup on the device), use the self-contained
+recovery kit in [`restore-stock/`](restore-stock/) (`dm858-stock-loader.img` + script + guide).
+
 ## Disclaimer
 
 This is experimental software for a piece of test equipment. It can and will be wrong; it is not calibrated to
