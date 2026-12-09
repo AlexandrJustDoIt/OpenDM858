@@ -243,7 +243,11 @@ cmd_loader() {
 		say "backing up the stock loader (first 4 MiB of the user area) to $out"
 		dd if=$DEV of="$out" bs=1048576 count=4 2>/dev/null
 		md5sum "$out"
-		say "keep this file: loader restore puts it back"
+		# also keep a copy on the device so "Boot Default -> Stock" / loader restore can find it
+		mkdir -p /data/opendm858 2>/dev/null
+		cp "$out" /data/opendm858/dm858-stock-loader-latest.img 2>/dev/null || true
+		[ -f /data/opendm858/opendm858-stock-loader.img ] || cp "$out" /data/opendm858/opendm858-stock-loader.img 2>/dev/null || true
+		say "keep this file: loader restore puts it back (also copied to /data/opendm858/)"
 		;;
 	install)
 		img="${2:-}"

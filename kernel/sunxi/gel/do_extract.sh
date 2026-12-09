@@ -63,9 +63,26 @@ if [ -n "$STICK" ] && [ -d /rigol/data ] && [ ! -d "$STICK/opendm858-rigol-data-
 	mkdir -p "$STICK/opendm858-rigol-data-backup" 2>/dev/null && cp -a /rigol/data/. "$STICK/opendm858-rigol-data-backup/" 2>/dev/null || true
 fi
 pct 35
-if [ -n "$STICK" ] && [ -f "$UBOOT" ] && [ ! -f "$STICK/opendm858-stock-loader.img" ] \
-	&& [ ! -f "$STICK/opendm858-no-loader.txt" ]; then
-	dd if=/dev/block/mmcblk0 of="$STICK/opendm858-stock-loader.img" bs=1m count=4 2>/dev/null
+# back up the stock loader (first 4 MiB of user area, contains boot0 at sector 16) BEFORE
+# overwriting it, but only when sector 16 still holds the stock loader (eGON.BT0 v"4.0",
+# not the falcon "SPL"). Keep it on the stick AND on the device so "Boot Default -> Stock"
+# / loader restore can find it even without the stick.
+if [ -f "$UBOOT" ] && [ ! -f "$STICK/opendm858-no-loader.txt" ]; then
+	_loader_sig=$(dd if=/dev/block/mmcblk0 bs=1 skip=8196 count=8 2>/dev/null)
+	_loader_ver=$(dd if=/dev/block/mmcblk0 bs=1 skip=8236 count=3 2>/dev/null)
+	if [ "$_loader_sig" = "eGON.BT0" ] && [ "$_loader_ver" = "4.0" ]; then
+		if [ -n "$STICK" ] && [ ! -f "$STICK/opendm858-stock-loader.img" ]; then
+			dd if=/dev/block/mmcblk0 of="$STICK/opendm858-stock-loader.img" bs=1m count=4 2>/dev/null
+		fi
+		mkdir -p /data/opendm858 2>/dev/null
+		if [ ! -f /data/opendm858/dm858-stock-loader-latest.img ]; then
+			dd if=/dev/block/mmcblk0 of=/data/opendm858/dm858-stock-loader-latest.img bs=1m count=4 2>/dev/null
+		fi
+		# name also looked up by the on-device menu / restore docs
+		if [ ! -f /data/opendm858/opendm858-stock-loader.img ] && [ -f /data/opendm858/dm858-stock-loader-latest.img ]; then
+			cp /data/opendm858/dm858-stock-loader-latest.img /data/opendm858/opendm858-stock-loader.img 2>/dev/null || true
+		fi
+	fi
 fi
 
 pct 55
@@ -80,6 +97,24 @@ if [ ! -f "$STICK/opendm858-no-loader.txt" ] && [ -f "$UBOOT" ]; then
 	# keep a copy for the System menu's boot choice (it swaps the loader both ways)
 	mkdir -p /data/opendm858 2>/dev/null
 	cp "$UBOOT" /data/opendm858/u-boot-sunxi-with-spl.bin 2>/dev/null || true
+fi
+# ensure the on-device stock-loader backup exists even on units that already had the falcon
+# loader (so the sector-16 signature check above could not copy it). If a real stock-loader
+# image is present on the stick (or we just made one), mirror it to /data/opendm858 for the menu.
+if [ ! -f /data/opendm858/dm858-stock-loader-latest.img ]; then
+	for _sl in "$STICK/opendm858-stock-loader.img" "$STICK/dm858-stock-loader.img" /data/media/sdcard/opendm858-stock-loader.img /data/media/sdcard/dm858-stock-loader-latest.img; do
+		if [ -f "$_sl" ]; then
+			_sig=$(dd if="$_sl" bs=1 skip=8196 count=8 2>/dev/null)
+			_ver=$(dd if="$_sl" bs=1 skip=8236 count=3 2>/dev/null)
+			if [ "$_sig" = "eGON.BT0" ] && [ "$_ver" = "4.0" ]; then
+				mkdir -p /data/opendm858 2>/dev/null
+				cp "$_sl" /data/opendm858/dm858-stock-loader-latest.img 2>/dev/null && break
+			fi
+		fi
+	done
+fi
+if [ -f /data/opendm858/dm858-stock-loader-latest.img ] && [ ! -f /data/opendm858/opendm858-stock-loader.img ]; then
+	cp /data/opendm858/dm858-stock-loader-latest.img /data/opendm858/opendm858-stock-loader.img 2>/dev/null || true
 fi
 
 pct 90

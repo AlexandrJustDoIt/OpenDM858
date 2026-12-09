@@ -2139,6 +2139,7 @@ fn set_boot_default(on: bool) -> Result<(), String> {
             "/data/media/sdcard/dm858-stock-loader-latest.img",
             "/data/media/sdcard/opendm858-stock-loader.img",
             "/data/opendm858/dm858-stock-loader-latest.img",
+            "/data/opendm858/opendm858-stock-loader.img",
         ] {
             if let Ok(v) = std::fs::read(p) {
                 bak = Some(v);

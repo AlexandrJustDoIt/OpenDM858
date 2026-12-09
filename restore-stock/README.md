@@ -31,15 +31,19 @@ stock-loader backup on the device, the menu cannot restore stock by itself.
   (when stock Android is running / reachable).
 - Network access to the meter (Wi-Fi/LAN). OpenDM858 shows its IP on screen; stock uses
   `adb connect <ip>:55555`.
-- The files in this folder: [`dm858-stock-loader.img`](dm858-stock-loader.img) and
-  [`restore-stock.sh`](restore-stock.sh) (the checksum is in [`SHA256SUMS`](SHA256SUMS)).
+- The files in this folder: [`dm858-stock-loader.img`](dm858-stock-loader.img) and the
+  restore script ([`restore-stock.sh`](restore-stock.sh) for Linux/macOS,
+  [`restore-stock.bat`](restore-stock.bat) for Windows). The checksum is in
+  [`SHA256SUMS`](SHA256SUMS)).
 
 ## Quick recovery (recommended)
 
 Run the script from this folder on your PC. It is a **dry run by default** and writes nothing
 until you pass `--yes`.
 
-### When OpenDM858 is running (SSH)
+### Linux / macOS
+
+When OpenDM858 is running (SSH):
 
 ```sh
 ./restore-stock.sh --ssh root@<METER_IP> --yes
@@ -53,12 +57,24 @@ If you use the stock OpenDM858 SSH key:
 ./restore-stock.sh --ssh root@<METER_IP> --key ~/.ssh/id_ed25519_dm858 --yes
 ```
 
-### When stock/ADB is reachable
+When stock/ADB is reachable:
 
 ```sh
 adb connect <METER_IP>:55555
 ./restore-stock.sh --adb --yes
 ```
+
+### Windows
+
+Use `restore-stock.bat` (needs `adb.exe` for ADB mode, or built-in Windows `ssh`/`scp` for SSH mode).
+Run it from `cmd.exe` in this folder:
+
+```bat
+restore-stock.bat --adb --yes
+restore-stock.bat --ssh root@192.168.50.147 --yes
+```
+
+It is also a dry run by default (omit `--yes` to only inspect the device).
 
 The script verifies the image, shows the current loader/p6/misc state, copies the image to the
 device, writes the stock loader back to the first 4 MiB of the eMMC user area, restores the
@@ -156,7 +172,8 @@ If none of these exist, use this recovery folder (that is exactly the case this 
 |---|---|
 | `dm858-stock-loader.img` | Stock DM858 loader (first 4 MiB of eMMC user area, `eGON.BT0` v4.0). Same for all units. |
 | `SHA256SUMS` | Checksum of the image. |
-| `restore-stock.sh` | PC-side restore script (ssh/adb, dry-run by default). |
+| `restore-stock.sh` | PC-side restore script for Linux/macOS (ssh/adb, dry-run by default). |
+| `restore-stock.bat` | PC-side restore script for Windows (ssh/adb, dry-run by default). |
 | `README.md` | This document. |
 
 ## Reference
