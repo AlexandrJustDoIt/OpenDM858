@@ -167,11 +167,7 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::Network => {
             rows.push(("Ethernet Config".into(), String::new(), Action::Screen(Screen::Network), app.screen == Screen::Network));
-            rows.push(("Mode".into(), app.net.mode.name().into(), Action::NetModeToggle, false));
-            rows.push(("SSH".into(), if app.net.ssh_enabled { "On" } else { "Off" }.into(), Action::NetSshToggle, app.net.ssh_enabled));
-            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
             rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
-            rows.push(("IP".into(), app.net.ip.clone(), Action::Screen(Screen::Network), false));
             rows.push(("WiFi Config".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Wifi), app.net.wifi_on));
         }
         MenuPage::Wifi => {

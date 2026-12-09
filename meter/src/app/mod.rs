@@ -189,6 +189,14 @@ pub struct App {
     pub net: NetConfig,
     /// Cached network status text for UI display.
     pub net_status: String,
+    /// The network worker threads' report channel: Apply and the WiFi scan run off the UI thread
+    /// (they take seconds) and answer through here; `poll_net` picks the answers up.
+    net_tx: std::sync::mpsc::Sender<crate::net::NetEvent>,
+    net_rx: std::sync::mpsc::Receiver<crate::net::NetEvent>,
+    /// An Apply is running (the toast says so until the worker answers).
+    net_busy: bool,
+    /// When the top-bar link lamps were last refreshed (they track the cable and DHCP every 2 s).
+    net_refresh_at: std::time::Instant,
     /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
     overlays: Vec<Overlay>,
     /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
@@ -278,6 +286,7 @@ impl App {
             }
             sensor
         };
+        let (net_tx, net_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             meter: Meter::new(),
             front,
@@ -311,6 +320,10 @@ impl App {
             ord_state_enabled: false,
             net: NetConfig::default(),
             net_status: String::new(),
+            net_tx,
+            net_rx,
+            net_busy: false,
+            net_refresh_at: std::time::Instant::now(),
             overlays: Vec::new(),
             disp_ema: None,
             disp_at: None,
@@ -379,6 +392,7 @@ impl App {
         if let Err(e) = self.apply(a) {
             self.toast = e;
         }
+        self.poll_net();
         self.measure();
     }
 
@@ -388,14 +402,53 @@ impl App {
         self.wlan_state = self.net.wlan_status();
     }
 
-    /// Rescans what the WiFi dongle sees (a couple of seconds on the meter) for the SSID list.
+    /// Rescans what the WiFi dongle sees for the SSID list. On the meter the scan takes a couple of
+    /// seconds, so it runs on a worker thread and the list refreshes itself when the answer arrives
+    /// (`poll_net`); the pretend dongle of the previews and the scripts answers at once and stays
+    /// synchronous.
     pub fn wifi_scan(&mut self) {
-        self.wifi_networks = crate::net::scan_wifi_networks();
-        self.toast = if self.wifi_networks.is_empty() {
-            "no networks found - type the SSID".to_string()
-        } else {
-            format!("{} networks", self.wifi_networks.len())
-        };
+        if crate::net::fake_wlan().is_some() {
+            self.wifi_networks = crate::net::scan_wifi_networks();
+            self.toast = if self.wifi_networks.is_empty() {
+                "no networks found - type the SSID".to_string()
+            } else {
+                format!("{} networks", self.wifi_networks.len())
+            };
+            return;
+        }
+        self.toast = "scanning networks...".into();
+        crate::net::spawn_scan(self.net_tx.clone());
+    }
+
+    /// Picks up what the network worker threads finished (Apply and the scan run off the UI thread -
+    /// they take seconds), and keeps the top-bar link lamps fresh while it is here.
+    pub fn poll_net(&mut self) {
+        while let Ok(ev) = self.net_rx.try_recv() {
+            match ev {
+                crate::net::NetEvent::Applied(r) => {
+                    self.net_busy = false;
+                    self.refresh_net_status();
+                    self.toast = match r {
+                        Ok(iface) => format!("Network applied on {iface}"),
+                        Err(e) => e,
+                    };
+                }
+                crate::net::NetEvent::Scanned(v) => {
+                    self.wifi_networks = v;
+                    self.toast = if self.wifi_networks.is_empty() {
+                        "no networks found - type the SSID".to_string()
+                    } else {
+                        format!("{} networks", self.wifi_networks.len())
+                    };
+                }
+            }
+        }
+        // the lamps track the cable and the DHCP lease: refresh them every couple of seconds
+        if self.net_refresh_at.elapsed() >= std::time::Duration::from_secs(2) {
+            self.net_refresh_at = std::time::Instant::now();
+            self.lan_state = self.net.eth_status();
+            self.wlan_state = self.net.wlan_status();
+        }
     }
 
     fn net_field_mut(&mut self, target: KbTarget) -> Option<&mut String> {

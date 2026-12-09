@@ -69,7 +69,8 @@ pub struct NetConfig {
 impl Default for NetConfig {
     fn default() -> Self {
         Self {
-            mode: NetMode::Static,
+            // DHCP on a fresh install: the static values below are the template a Static switch uses
+            mode: NetMode::Dhcp,
             ip: "192.168.50.147".into(),
             mask: "255.255.255.0".into(),
             gw: "192.168.50.1".into(),
@@ -177,7 +178,7 @@ impl NetConfig {
 }
 
 /// The pretend dongle for the UI previews: `OPEN_DM_FAKE_WLAN=1` (optionally `=1.2.3.4` for the address).
-fn fake_wlan() -> Option<LinkStatus> {
+pub(crate) fn fake_wlan() -> Option<LinkStatus> {
     let v = std::env::var("OPEN_DM_FAKE_WLAN").ok()?;
     let ip = if v.is_empty() || v == "1" { "192.168.50.55".to_string() } else { v };
     Some(LinkStatus { up: true, ip })
@@ -190,17 +191,21 @@ pub fn scan_wifi_networks() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         if let Some(wlan) = linux::wifi_iface() {
-            if let Ok(out) = std::process::Command::new("iw").args(["dev", &wlan, "scan"]).output() {
-                if out.status.success() {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    let mut names: Vec<String> = text
-                        .lines()
-                        .filter_map(|l| l.trim().strip_prefix("SSID: ").map(|s| s.trim().to_string()))
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    names.sort();
-                    names.dedup();
-                    return names;
+            // the scan needs the interface up; iw may also sit outside the app's PATH
+            let _ = std::process::Command::new("ip").args(["link", "set", &wlan, "up"]).status();
+            for iw in ["iw", "/usr/sbin/iw"] {
+                if let Ok(out) = std::process::Command::new(iw).args(["dev", &wlan, "scan"]).output() {
+                    if out.status.success() {
+                        let text = String::from_utf8_lossy(&out.stdout);
+                        let mut names: Vec<String> = text
+                            .lines()
+                            .filter_map(|l| l.trim().strip_prefix("SSID: ").map(|s| s.trim().to_string()))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        names.sort();
+                        names.dedup();
+                        return names;
+                    }
                 }
             }
         }
@@ -210,6 +215,29 @@ pub fn scan_wifi_networks() -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// What a background network worker finished. Apply and the WiFi scan take seconds (wpa_supplicant,
+/// udhcpc, `iw`) and must not freeze the UI thread, so they run in worker threads and report back
+/// through the channel `App` keeps; `App::poll_net` picks the events up on its next pass.
+#[derive(Debug)]
+pub enum NetEvent {
+    Applied(Result<String, String>),
+    Scanned(Vec<String>),
+}
+
+/// Runs the blocking network work (the whole Apply: the wire, WiFi, SSH) off the UI thread.
+pub fn spawn_apply(cfg: NetConfig, tx: std::sync::mpsc::Sender<NetEvent>) {
+    std::thread::spawn(move || {
+        let _ = tx.send(NetEvent::Applied(cfg.apply_runtime()));
+    });
+}
+
+/// Runs the dongle's scan (`iw` takes a couple of seconds on the meter) off the UI thread.
+pub fn spawn_scan(tx: std::sync::mpsc::Sender<NetEvent>) {
+    std::thread::spawn(move || {
+        let _ = tx.send(NetEvent::Scanned(scan_wifi_networks()));
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -228,6 +256,25 @@ mod linux {
 
     fn run_ok(cmd: &str, args: &[&str]) {
         let _ = Command::new(cmd).args(args).status();
+    }
+
+    /// Where udhcpc's script lives: busybox udhcpc configures nothing itself - the lease reaches an
+    /// interface through this script on its events.
+    const UDHCPC_SCRIPT: &str = "/etc/udhcpc.script";
+
+    /// Writes the minimal udhcpc script once; the wire's DHCP and the dongle's both need it. Without
+    /// `-s` udhcpc runs a default path the image does not carry and the interface never gets an address.
+    fn ensure_udhcpc_script() {
+        if std::path::Path::new(UDHCPC_SCRIPT).exists() {
+            return;
+        }
+        let body = b"#!/bin/sh\ncase \"$1\" in\n  deconfig) ip addr flush dev \"$interface\" ;; \n  bound|renew) ip addr flush dev \"$interface\"; ip addr add \"$ip/${mask:-24}\" dev \"$interface\"; [ -n \"$router\" ] && ip route add default via \"$router\" dev \"$interface\"; if [ -n \"$dns\" ]; then : > /etc/resolv.conf; for ns in $dns; do echo nameserver $ns >> /etc/resolv.conf; done; fi ;; \nesac\n";
+        let _ = std::fs::write(UDHCPC_SCRIPT, body);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(UDHCPC_SCRIPT, std::fs::Permissions::from_mode(0o755));
+        }
     }
 
     pub(super) fn first_eth_iface() -> Option<String> {
@@ -274,40 +321,36 @@ mod linux {
         super::LinkStatus { up: carrier && !ip.is_empty(), ip }
     }
 
-    /// Joins the WiFi network (a USB dongle) with wpa_supplicant and gives the interface an address the same
-    /// way as the wire. The dongle and wpa_supplicant have to be there - the image carries both since 0.0.3.
+    /// Joins the WiFi network (a USB dongle) with wpa_supplicant and brings the interface up. The
+    /// addressing is always DHCP: the static settings belong to the wire - the same address on two
+    /// interfaces is what switched the LAN off when WiFi went on.
     pub(super) fn apply_wifi(cfg: &super::NetConfig, wlan: &str) -> Result<String, String> {
         if cfg.wifi_ssid.trim().is_empty() {
             return Err("WiFi: no SSID set (Menu -> Network -> WiFi Config)".into());
         }
-        // an open network keeps no psk line (key_mgmt NONE), a WPA-PSK one keeps the passphrase
+        // an open network keeps no psk line (key_mgmt NONE), a WPA-PSK one keeps the passphrase;
+        // a quote or a backslash in a value escapes, as the conf requires
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let mut conf = String::from("ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\nnetwork={\n\tssid=\"");
-        conf.push_str(cfg.wifi_ssid.trim());
+        conf.push_str(&esc(cfg.wifi_ssid.trim()));
         conf.push_str("\"\n");
         if cfg.wifi_psk.is_empty() {
             conf.push_str("\tkey_mgmt=NONE\n");
         } else {
-            conf.push_str(&format!("\tpsk=\"{}\"\n\tkey_mgmt=WPA-PSK\n", cfg.wifi_psk));
+            conf.push_str(&format!("\tpsk=\"{}\"\n\tkey_mgmt=WPA-PSK\n", esc(&cfg.wifi_psk)));
         }
         conf.push_str("}\n");
         let _ = std::fs::create_dir_all("/etc");
         std::fs::write("/etc/wpa_supplicant.conf", conf).map_err(|e| format!("wpa_supplicant.conf: {e}"))?;
         run_ok("killall", &["wpa_supplicant"]);
+        run_ok("ip", &["link", "set", wlan, "up"]);
         run("wpa_supplicant", &["-B", "-i", wlan, "-c", "/etc/wpa_supplicant.conf"])
             .map_err(|e| format!("{e} - is wpa_supplicant in the image?"))?;
-        run_ok("ip", &["link", "set", wlan, "up"]);
-        match cfg.mode {
-            super::NetMode::Dhcp => {
-                run_ok("ip", &["addr", "flush", "dev", wlan]);
-                run("udhcpc", &["-i", wlan, "-b"]).map_err(|e| format!("WiFi DHCP: {e}"))?;
-            }
-            super::NetMode::Static => {
-                run_ok("ip", &["addr", "flush", "dev", wlan]);
-                let cidr = mask_to_prefix(&cfg.mask).unwrap_or(24);
-                let addr = format!("{}/{}", cfg.ip.trim(), cidr);
-                run("ip", &["addr", "add", &addr, "dev", wlan]).map_err(|e| format!("WiFi set IP: {e}"))?;
-            }
-        }
+        run_ok("ip", &["addr", "flush", "dev", wlan]);
+        // without its script udhcpc gets a lease and throws it away: the interface keeps no address
+        ensure_udhcpc_script();
+        let wpid = format!("/var/run/udhcpc.{wlan}.pid");
+        run("udhcpc", &["-i", wlan, "-s", UDHCPC_SCRIPT, "-p", &wpid, "-b"]).map_err(|e| format!("WiFi DHCP: {e}"))?;
         Ok(wlan.to_string())
     }
 
@@ -330,18 +373,8 @@ mod linux {
             NetMode::Dhcp => {
                 run_ok("ip", &["addr", "flush", "dev", &iface]);
                 run_ok("ip", &["link", "set", &iface, "up"]);
-                let script = "/etc/udhcpc.script";
-                if !std::path::Path::new(script).exists() {
-                    // try to run without script? busybox udhcpc usually needs a script; create minimal
-                    let body = b"#!/bin/sh\ncase \"$1\" in\n  deconfig) ip addr flush dev \"$interface\" ;; \n  bound|renew) ip addr flush dev \"$interface\"; ip addr add \"$ip/${mask:-24}\" dev \"$interface\"; [ -n \"$router\" ] && ip route add default via \"$router\" dev \"$interface\"; if [ -n \"$dns\" ]; then : > /etc/resolv.conf; for ns in $dns; do echo nameserver $ns >> /etc/resolv.conf; done; fi ;; \nesac\n";
-                    let _ = std::fs::write(script, body);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755));
-                    }
-                }
-                run("udhcpc", &["-i", &iface, "-s", script, "-p", &pid, "-b"]).map_err(|e| format!("DHCP start: {e}"))?;
+                ensure_udhcpc_script();
+                run("udhcpc", &["-i", &iface, "-s", UDHCPC_SCRIPT, "-p", &pid, "-b"]).map_err(|e| format!("DHCP start: {e}"))?;
             }
             NetMode::Static => {
                 run_ok("ip", &["addr", "flush", "dev", &iface]);

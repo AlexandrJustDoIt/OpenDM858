@@ -110,6 +110,11 @@ SET_POWERNORMAL=7`.
 
 `INFORM=0, DOWN=1, CANCEL=2, RESTART=3`.
 
+Confirmed on the unit: `RESTART` (`FA 03 03 00 6C AF`) power-cycles the whole meter at once - the power is gone
+0.3 s after the frame - and it starts again; `DOWN` (`FA 03 01 00 7A AF`) switches it off into standby (power key
+red), and one press starts it. OpenDM858's shutdown sends them (`kernel/sunxi/meter-power.sh`) after everything is
+on the eMMC.
+
 ## 3. Measurement model
 
 ### Functions (`ProtoData`, `TYPE_*`)

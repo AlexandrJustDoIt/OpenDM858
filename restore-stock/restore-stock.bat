@@ -16,8 +16,11 @@ rem
 rem Examples:
 rem   restore-stock.bat root@192.168.50.147 --yes
 rem
-rem Needs: ssh.exe and scp.exe (built into Windows 10/11). The meter must be running OpenDM858.
+rem Needs: ssh.exe (built into Windows 10/11). The meter must be running OpenDM858.
 rem The dm858-stock-loader.img file must be in the same folder as this .bat.
+rem
+rem This file must keep CRLF line endings: cmd.exe mis-parses a LF-only .bat (the for
+rem blocks and variable captures come out garbled). Git keeps it as-is on purpose.
 
 set "DIR=%~dp0"
 if "%DIR:~-1%"=="\" set "DIR=%DIR:~0,-1%"
@@ -29,13 +32,14 @@ set "SSH_OPTS=-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o HostKe
 
 :parse
 if "%~1"=="" goto done_parse
-if /i "%~1"=="--ssh"    (set "TARGET=%~2" & shift & shift & goto parse)
-if /i "%~1"=="--key"    (set "KEY=%~2" & shift & shift & goto parse)
-if /i "%~1"=="--image"  (set "IMG=%~2" & shift & shift & goto parse)
-if /i "%~1"=="--yes"    (set "YES=1" & shift & goto parse)
-if /i "%~1"=="-h"       goto usage
-if /i "%~1"=="--help"   goto usage
-if "%~1:~0,1%"=="-" (
+set "A1=%~1"
+if /i "%A1%"=="--ssh"    (set "TARGET=%~2" & shift & shift & goto parse)
+if /i "%A1%"=="--key"    (set "KEY=%~2" & shift & shift & goto parse)
+if /i "%A1%"=="--image"  (set "IMG=%~2" & shift & shift & goto parse)
+if /i "%A1%"=="--yes"    (set "YES=1" & shift & goto parse)
+if /i "%A1%"=="-h"       goto usage
+if /i "%A1%"=="--help"   goto usage
+if "%A1:~0,1%"=="-" (
   echo error: unknown argument: %~1
   echo Run: restore-stock.bat --help
   exit /b 1
@@ -72,16 +76,16 @@ if errorlevel 1 (
   exit /b 1
 )
 
-rem detect device paths
-set "DEV="
-for /f "usebackq delims=" %%D in (`ssh %SSH_OPTS% "%TARGET%" "if [ -b /dev/mmcblk0 ]; then echo /dev/mmcblk0; elif [ -b /dev/block/mmcblk0 ]; then echo /dev/block/mmcblk0; fi" 2^>nul`) do set "DEV=%%D"
-rem trim spaces/CR
-for /f "tokens=1 delims= " %%A in ("%DEV%") do set "DEV=%%A"
+rem detect the block device (the meter's busybox answers /dev/mmcblk0 or /dev/block/mmcblk0).
+rem The answer goes through a temp file and set /p: a for /f capture of ssh output comes back
+rem empty on some Windows shells (the FOR parser mangles the quoted remote command).
+set "DEVFILE=%TEMP%\opendm858-dev.txt"
+ssh %SSH_OPTS% "%TARGET%" "test -b /dev/mmcblk0 && echo /dev/mmcblk0 || echo /dev/block/mmcblk0" > "%DEVFILE%" 2>nul
+set "DEVRAW="
+set /p DEVRAW=<"%DEVFILE%"
+set "DEV=%DEVRAW%"
 set "DEV=%DEV: =%"
-if "%DEV%"=="" (
-  echo error: cannot find mmcblk0 on the device
-  exit /b 1
-)
+if /i not "%DEV%"=="/dev/mmcblk0" if /i not "%DEV%"=="/dev/block/mmcblk0" goto no_dev
 set "P6=%DEV%p6"
 set "P9=%DEV%p9"
 
@@ -109,21 +113,25 @@ if not "%YES%"=="1" (
 
 set "RIMG=/tmp/dm858-stock-loader.img"
 echo == copying loader image to the device ...
-scp %SSH_OPTS% "%IMG%" "%TARGET%:%RIMG%"
+rem the meter's dropbear has no scp/sftp of its own (and a modern scp asks for the sftp
+rem subsystem first), so push the file through the shell instead: busybox cat is there
+ssh %SSH_OPTS% "%TARGET%" "cat > %RIMG%" < "%IMG%"
 if errorlevel 1 (
   echo error: failed to copy image to device
   exit /b 1
 )
 
 echo == verifying copy on device ...
+set "SZFILE=%TEMP%\opendm858-sz.txt"
+ssh %SSH_OPTS% "%TARGET%" "wc -c < %RIMG%" > "%SZFILE%" 2>nul
 set "RSZ="
-for /f "usebackq delims=" %%S in (`ssh %SSH_OPTS% "%TARGET%" "wc -c < %RIMG%" 2^>nul`) do set "RSZ=%%S"
-for /f "tokens=1 delims= " %%A in ("%RSZ%") do set "RSZ=%%A"
+set /p RSZ=<"%SZFILE%"
 set "RSZ=%RSZ: =%"
-if not "%RSZ%"=="4194304" (
-  echo error: copy size mismatch on device: %RSZ%
-  exit /b 1
-)
+rem no parens inside an if-block here: an unescaped ")" in echo text ends the block early
+if "%RSZ%"=="4194304" goto size_ok
+echo error: copy size mismatch on device: "%RSZ%" (expected 4194304)
+exit /b 1
+:size_ok
 
 echo == writing stock loader to %DEV% (first 4 MiB^) ...
 ssh %SSH_OPTS% "%TARGET%" "dd if=%RIMG% of=%DEV% bs=1048576 count=4 conv=notrunc && sync"
@@ -150,6 +158,13 @@ echo == done. Now COLD power cycle the meter (power off, wait ~10 s, power on^).
 echo == It should boot the stock Rigol firmware. OpenDM858 remains in p10 (recovery slot p10).
 exit /b 0
 
+:no_dev
+echo error: cannot find mmcblk0 on the device
+echo The meter answered: "%DEVRAW%"
+echo Device nodes on the meter:
+ssh %SSH_OPTS% "%TARGET%" "ls -l /dev/mmcblk0 /dev/block/mmcblk0 2>/dev/null; echo ---; cat /proc/partitions 2>/dev/null"
+exit /b 1
+
 :usage
 echo.
 echo Restore stock Rigol DM858 boot loader (Windows, over SSH)
@@ -161,7 +176,7 @@ echo Examples:
 echo   restore-stock.bat root@192.168.50.147 --yes
 echo   restore-stock.bat root@192.168.50.147 --key C:\Users\me\.ssh\id_ed25519_dm858 --yes
 echo.
-echo The meter must be running OpenDM858 (SSH). ssh/scp are built into Windows 10/11.
+echo The meter must be running OpenDM858 (SSH). ssh.exe is built into Windows 10/11.
 echo The dm858-stock-loader.img file must be in the same folder as this .bat.
 echo DRY RUN by default - nothing is written until you pass --yes.
 echo.

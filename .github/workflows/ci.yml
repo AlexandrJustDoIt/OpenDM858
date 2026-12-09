@@ -38,8 +38,18 @@ jobs:
           for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
           bash -n kernel/sunxi/gel/do_extract.sh
           python3 -m py_compile kernel/sunxi/mkboot.py
-      - name: The boot choice on fake disks (emmc-install.sh, the GEL install)
+      - name: The boot layout, the image packer and the falcon address check
+        run: |
+          sh kernel/sunxi/check-layout.sh
+          python3 -m py_compile kernel/sunxi/mkbootimg.py kernel/sunxi/build-gel.py
+          python3 -m unittest kernel/sunxi/test_mkbootimg.py
+          cc -Wall -Werror -o /tmp/test-falcon kernel/sunxi/uboot/test-falcon.c && /tmp/test-falcon
+      - name: The boot choice and the installs on fake disks (emmc-install.sh, the GEL install, build-gel.py)
         run: sh kernel/sunxi/test-boot-choice.sh
+      - name: Restarts and power-off through the front-panel MCU (meter-power.sh)
+        run: sh kernel/sunxi/test-meter-power.sh
+      - name: Power cuts and write errors at every write of every install and update (fake meters)
+        run: python3 kernel/sunxi/fuzz-installs.py --quick
   # A release tag is the version the meter shows: `v0.0.3` for meter/Cargo.toml 0.0.3. A tag that is not that is
   # refused, so the GitHub release and the About screen cannot drift apart.
   release-tag:

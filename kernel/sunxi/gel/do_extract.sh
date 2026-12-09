@@ -15,7 +15,9 @@
 # What this install does: puts the OpenDM858 boot image into the recovery slot (p10), the
 # OpenDM858 falcon loader into the boot area of the user partition (sector 16, where the
 # stock boot0 lives - the R40 BROM ignores eMMC boot partitions), and - unless told
-# otherwise - makes it the default boot. Only these two are written, and both are backed up
+# otherwise - makes it the default boot. The image puts its parts where its header says (U-Boot's
+# standard addresses, kernel/sunxi/layout.env): the stock loader and our falcon loader
+# read the header. Only these two are written, and both are backed up
 # first: p10 to the stick; the stock loader (the first 4 MiB of the user area) into the meter
 # (/data/opendm858, where the System menu's boot choice finds it) and to the stick. Our loader
 # goes in only if that copy of the stock one was kept: it boots the recovery slot whatever
@@ -83,9 +85,9 @@ psz=$(blockdev --getsize64 $P10 2>/dev/null || wc -c < $P10)
 # our loader: wanted unless the stick says otherwise, checked before anything is written
 NOW=$(loader_kind $DISK 8192)
 echo "loader at sector 16: $NOW"
+[ ! -f "$UBOOT" ] || [ "$(loader_kind "$UBOOT" 0)" = ours ] || err "not the OpenDM858 loader" 2
 LOADER=
 if [ -f "$UBOOT" ] && [ ! -f "$STICK/opendm858-no-loader.txt" ] && [ ! -f "$STICK/opendm858-stock-default.txt" ]; then
-	[ "$(loader_kind "$UBOOT" 0)" = ours ] || err "not the OpenDM858 loader" 2
 	case "$NOW" in
 	stock|ours) LOADER=1 ;;
 	*) echo "no loader at sector 16 to replace: the loader stays" ;;
@@ -133,7 +135,10 @@ pct 75
 if [ -n "$LOADER" ]; then
 	dd if="$UBOOT" of=$DISK bs=1024 seek=8 $NOTRUNC 2>&1 || err "loader write failed" 3
 	sync
-	# keep a copy for the System menu's boot choice (it swaps the loader both ways)
+fi
+# a copy for the System menu's boot choice, which puts it at sector 16 when it switches to
+# OpenDM858 - the GEL's, also when the stock loader stays
+if [ -f "$UBOOT" ]; then
 	mkdir -p "$KEEP" 2>/dev/null
 	cp "$UBOOT" "$KEEP/u-boot-sunxi-with-spl.bin" 2>/dev/null || true
 fi

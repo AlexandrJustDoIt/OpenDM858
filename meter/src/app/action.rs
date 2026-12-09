@@ -7,7 +7,7 @@ use opendm858_dmm::{Calculation, Function, Meter, Range, Rate, Unit};
 use opendm858_hal::dm858::frontend::Sim;
 use opendm858_hal::dm858::range;
 
-use crate::keyboard::{KbTarget, Keyboard};
+use crate::keyboard::{KbPage, KbTarget, Keyboard};
 use crate::net::NetMode;
 use crate::theme::ThemeId;
 
@@ -136,8 +136,8 @@ pub enum Action {
     KbOk,
     /// Discard the typed value and close.
     KbCancel,
-    /// Toggle the number pad / QWERTY pages of the keyboard.
-    KbToggleLetters,
+    /// Switch the keyboard to a page: the number pad (123), QWERTY (ABC) or the symbols pad (Sym).
+    KbPage(KbPage),
     /// Toggle AUTO/range dropdown on the main screen.
     RangeDropdown,
     /// Toggle main menu overlay.
@@ -153,6 +153,21 @@ pub enum Action {
 }
 
 impl App {
+    /// Restarts the meter through `/sbin/reboot`: the shutdown stops this app, puts everything on the eMMC and asks the
+    /// front-panel MCU to power-cycle the whole meter (kernel/sunxi/meter-power.sh), so whatever starts next - the
+    /// stock included - finds the panel as at power-on. Never on a PC.
+    fn restart_meter(&mut self) {
+        if self.front.is_sim() {
+            self.toast = "Reboot: only on the meter, not with the simulated front end".into();
+            return;
+        }
+        match std::process::Command::new("/sbin/reboot").status() {
+            Ok(s) if s.success() => {}
+            Ok(s) => self.toast = format!("Reboot: /sbin/reboot failed ({s})"),
+            Err(e) => self.toast = format!("Reboot: /sbin/reboot: {e}"),
+        }
+    }
+
     pub(super) fn apply(&mut self, a: Action) -> Result<(), String> {
         match a {
             Action::Function(f) => {
@@ -319,12 +334,7 @@ impl App {
                 match boot::switch(&BootDisk::meter(), want, &usb_roots) {
                     Ok(what) => {
                         self.boot_default = want;
-                        // a restart out of OpenDM858 can leave the stock's backlight off
-                        self.toast = if want {
-                            format!("Boot default: {what}")
-                        } else {
-                            format!("Boot default: {what} - switch the meter off and on")
-                        };
+                        self.toast = format!("Boot default: {what} - from the next start (System > Reboot)");
                         self.save_state();
                     }
                     Err(e) => self.toast = format!("Boot default: {e}"),
@@ -364,11 +374,7 @@ impl App {
                         Ok(msg) => {
                             // like the stock updater: install done -> the meter restarts itself
                             self.toast = format!("{msg} - rebooting");
-                            std::process::Command::new("sync").status().ok();
-                            #[cfg(target_os = "linux")]
-                            unsafe {
-                                libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
-                            }
+                            self.restart_meter();
                         }
                         Err(e) => {
                             self.toast = format!("Update: {e}");
@@ -391,12 +397,7 @@ impl App {
             }
             Action::Reboot => {
                 self.toast = "Rebooting...".into();
-                // the toast never shows on screen; sync and go
-                std::process::Command::new("sync").status().ok();
-                #[cfg(target_os = "linux")]
-                unsafe {
-                    libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
-                }
+                self.restart_meter();
             }
             Action::About => {
                 // like the update browser: the settings dialog would sit on top of it
@@ -504,16 +505,11 @@ impl App {
             }
             Action::NetApply => {
                 self.save_state();
-                match self.net.apply_runtime() {
-                    Ok(iface) => {
-                        self.refresh_net_status();
-                        self.toast = format!("Network applied on {iface}");
-                    }
-                    Err(e) => {
-                        self.refresh_net_status();
-                        self.toast = e;
-                    }
-                }
+                // wpa_supplicant, udhcpc and dropbear take seconds: run them off the UI thread and
+                // pick the answer up in `poll_net` - the interface must not freeze while they work
+                self.net_busy = true;
+                self.toast = "Applying network settings...".into();
+                crate::net::spawn_apply(self.net.clone(), self.net_tx.clone());
             }
             Action::NetRefresh => {
                 self.refresh_net_status();
@@ -551,9 +547,10 @@ impl App {
                     kb.shift = !kb.shift;
                 }
             }
-            Action::KbToggleLetters => {
+            Action::KbPage(page) => {
                 if let Some(kb) = self.keyboard_mut() {
-                    kb.letters = !kb.letters;
+                    kb.page = page;
+                    kb.shift = false;
                 }
             }
             Action::KbOk => {

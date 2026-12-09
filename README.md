@@ -31,6 +31,7 @@ real and verified against a calibrated Fluke.
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
 - [The meter on the network](#the-meter-on-the-network)
+- [Remote UI](#remote-ui)
 - [Choosing what boots](#choosing-what-boots)
 - [Back to the stock](#back-to-the-stock)
 - [Updating](#updating)
@@ -124,7 +125,9 @@ cargo test                                           # the Rust crates
 kernel/sunxi/build.sh                                # Linux 6.12 for the R40
 kernel/sunxi/uboot/build.sh                          # U-Boot
 (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
-kernel/sunxi/initramfs.sh                            # the image: kernel + U-Boot + opendm858
+kernel/sunxi/initramfs.sh                            # the initramfs: opendm858 and its tools
+python3 kernel/sunxi/mkbootimg.py                    # the boot image: out/opendm858-boot.img
+python3 kernel/sunxi/build-gel.py                    # the update: out/OpenDM858Update.GEL (image + loader)
 ```
 
 To run it on the meter without writing anything to it:
@@ -168,12 +171,13 @@ happens:
 
 ### 2. From OpenDM858 itself (System → Install Update)
 
-Put `OpenDM858Update.GEL` (or a boot image, `opendm858-update.img`) on a USB stick, plug it in and press
-*System → Install Update*: the app opens the stick in a file browser. Pick the file and confirm *Install this
-update?*. The recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts
-into the new version. The slot's previous content is kept in the meter (`/data/opendm858/opendm858-p10-backup.img`).
-Only the USB stick is listed, not the UDISK volume; without a stick, use method 3. For a full install with the
-loader, use method 1 or 3.
+Put `OpenDM858Update.GEL` on a USB stick, plug it in and press *System → Install Update*: the app opens the
+stick in a file browser. Pick the file and confirm *Install this update?*. When the meter boots with our loader and
+the update brings another, that goes in first (the one it replaces is kept until the new one reads back right);
+then the recovery slot is rewritten - the system runs from RAM, so
+this is safe - and the meter restarts into the new version. A stock loader stays. The slot's previous content is kept
+in the meter (`/data/opendm858/opendm858-p10-backup.img`). Only the USB stick is listed, not the UDISK volume;
+without a stick, use method 3.
 
 ### 3. From a PC over adb or ssh (`emmc-install.sh`)
 
@@ -181,7 +185,7 @@ The installer script covers everything, run on the meter (stock: `adb push` + `a
 `ssh`, root):
 
 ```
-emmc-install.sh install opendm858-boot.img --yes    # the recovery slot (backs the old one up first)
+emmc-install.sh install opendm858-boot.img --yes    # the recovery slot (backed up first), after the loader beside it
 emmc-install.sh loader install u-boot-sunxi-with-spl.bin --yes   # the fast loader at sector 16
 emmc-install.sh default us --yes                    # OpenDM858 on every power-on (flag + loader)
 emmc-install.sh default stock --yes                 # the stock on every power-on (restores both)
@@ -189,7 +193,7 @@ emmc-install.sh loader restore --yes                # the stock loader back, not
 emmc-install.sh show                                # what is installed right now
 ```
 
-Everything is a dry run until `--yes`. Release assets: `opendm858-boot.img`, `u-boot-sunxi-with-spl.bin`,
+Everything is a dry run until `--yes`. Release assets: `OpenDM858Update.GEL`, `opendm858-boot.img`, `u-boot-sunxi-with-spl.bin`,
 `emmc-install.sh`.
 
 ### 4. Without installing: boot over USB (FEL/RAM)
@@ -199,6 +203,7 @@ For trying things out - nothing is written to the eMMC and a power cycle returns
 ```
 adb reboot efex                       # or /sbin/reboot-efex, or `efex` in the U-Boot shell
 kernel/sunxi/fel-boot.sh              # SPL + kernel + initramfs straight into RAM
+IMG=opendm858-boot.img kernel/sunxi/fel-boot.sh   # a release image, booted as an installed meter boots it
 ```
 
 The `u-boot-sunxi-with-spl.bin` from the release boots the same way (`sunxi-fel uboot ...`); pressing `c` at
@@ -246,15 +251,46 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   WiFi Config* sets the network and password; *Apply* joins it. The top bar shows the WLAN address as a
   second line under LAN while the dongle is in.
 
-- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/`.
-  The meter's screen at about 30 frames a second, the mouse as the touch screen - panel and browser work side by
-  side - and a command box that runs script lines (`input 1.2`, `press FREQ`, `theme candy`, ...). It is off by
-  default and has no password, like the SSH above; `OPEN_DM_REMOTE_ADDR` changes the address when 8080 is taken.
-  Use the release build - the debug one draws the browser's frames three times slower.
+- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/` -
+  see [Remote UI](#remote-ui).
 
 - **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
   internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
   `--device /dev/spidev0.0` while the meter app is not running.
+
+## Remote UI
+
+The meter's screen in a browser on your PC or phone - the same picture as the panel, and the mouse (or the
+touch screen) is the meter's touch screen. Panel and browser work side by side; what one does, the other shows.
+
+**How to connect:**
+
+1. On the meter: *System → Remote UI* → **On** (it is off by default; the setting is remembered).
+2. On your PC or phone, open the meter's page in any browser:
+
+   ```
+   http://192.168.50.147:8080/
+   ```
+
+   Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen
+   (or *System → Network*). The port is `8080`; `OPEN_DM_REMOTE_ADDR` on the meter's command line moves it
+   when 8080 is taken.
+
+**What the page gives:**
+
+- the screen live at about 30 frames a second (use the release build - the debug one draws browser frames
+  three times slower);
+- the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
+- a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
+  `expect function DCV`, ...) - handy for testing and automation;
+- *Upload & install* for updates without a USB stick - see [Updating](#updating).
+
+There is no password, like the SSH above - a trusted network is assumed. Turn *System → Remote UI* off to
+stop the page.
+
+<p align="center">
+  <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
+</p>
 
 ## Choosing what boots
 
@@ -293,51 +329,34 @@ until a good backup is found: 4 MiB with the stock loader in it, not one taken a
 the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
 stays as it is.
 
-Then **switch the meter off and on** rather than restarting it: a restart out of OpenDM858 can leave the stock's
-screen dark (the stock's display driver does not set up the backlight itself).
-
-### If your meter keeps booting OpenDM858 (installed with 0.0.1 or 0.0.2)
-
-The GEL install of 0.0.1 and 0.0.2 kept the stock loader's backup only on the USB stick, and their *Boot
-Default* never looks there: it answers "no stock loader backup", or shows *Stock* while the meter still boots
-OpenDM858. Nothing of the stock is lost - the stock system, its calibration and its licences are untouched, and
-the backup is on your install stick. Any of these brings the stock back; then switch the meter off and on.
-
-- **Update first, then switch** (0.0.2): install the current release with *System → Install Update*, plug in
-  the install stick and press *Boot Default* until it says *Stock*. 0.0.1 cannot install from a stick; use one of
-  the next two ways.
-- **Copy the backup where 0.0.1 and 0.0.2 look** (OpenDM858 answers on `ssh root@<ip>` without a password; its
-  address is 192.168.50.147 unless you changed it), then press *Boot Default* until it says *Stock*:
-  ```
-  ssh root@192.168.50.147 mkdir -p /data/media/sdcard
-  scp opendm858-stock-loader.img root@192.168.50.147:/data/media/sdcard/
-  ```
-  Their switch writes the file's first 4 MiB back whole, the partition table included: right with this meter's
-  own backup, wrong with another meter's.
-- **With the current `emmc-install.sh`** (a release asset), which checks the backup first and writes only from
-  sector 16 on:
-  ```
-  scp emmc-install.sh opendm858-stock-loader.img root@192.168.50.147:/tmp/
-  ssh root@192.168.50.147 sh /tmp/emmc-install.sh loader restore /tmp/opendm858-stock-loader.img --yes
-  ssh root@192.168.50.147 sh /tmp/emmc-install.sh default stock --yes
-  ```
-
-Use the `opendm858-stock-loader.img` from **this** meter's install stick. A stick that installed two meters with
-0.0.1 or 0.0.2 holds only the first one's; the current install puts each meter's next to the ones already there.
+Then restart it (*System → Reboot*): OpenDM858 restarts through the front-panel microcontroller, which
+power-cycles the whole meter, so the stock comes up as from power-on.
 
 ## Updating
 
-The app updates itself: put `OpenDM858Update.GEL` (or `opendm858-update.img`) on a USB stick, press
-*System → Install Update*, pick the file in the browser and confirm. The recovery slot is rewritten - the system
-runs from RAM, so this is safe - and the meter restarts into the new version. The stock-side GEL installer
-updates the same way. See [docs/dm858-boot.md](docs/dm858-boot.md).
+The app updates itself: put `OpenDM858Update.GEL` on a USB stick, press *System → Install Update*, pick the
+file in the browser and confirm. The update's loader goes in first when the meter boots with ours and it differs;
+then the recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts into the
+new version. The stock-side GEL installer updates the same way, and so does `emmc-install.sh install
+opendm858-boot.img --yes` over ssh (method 3), with `u-boot-sunxi-with-spl.bin` in the same folder. A power cut
+while an update writes leaves the previous system, the new one or the stock; only a cut in the few milliseconds
+the loader's first sectors take leaves the meter waiting on USB for a PC (FEL). See
+[docs/dm858-boot.md](docs/dm858-boot.md#updating-opendm858).
 
-Over the network, no stick needed: with [Remote UI](#the-meter-on-the-network) on, pick the file in the page's
-*Upload & install* row - the meter asks "Install this update?" on its screen (panel and browser) and installs it
-on confirm. Or push a file over SSH and let the meter ask:
+Over the network, no stick needed - **update through Remote UI** ([what it is](#remote-ui)):
+
+1. On the meter: *System → Remote UI* → **On** (it is off by default).
+2. On your PC, open the meter's page in a browser: **`http://192.168.50.147:8080/`**
+   (your meter's IP is the *LAN* chip in the top bar; the port is `8080`).
+3. In the *Upload & install* row at the bottom of the page press *Choose file*, pick `OpenDM858Update.GEL`,
+   then *Upload & install*.
+4. The meter asks "Install this update?" on its screen (panel and browser) - confirm with *Install*. The meter
+   installs it and restarts into the new version.
+
+Or push a file over SSH and let the meter ask (its dropbear has no scp/sftp - the file goes through the shell):
 
 ```sh
-scp OpenDM858Update.GEL root@192.168.50.147:/tmp/
+ssh root@192.168.50.147 "cat > /tmp/OpenDM858Update.GEL" < OpenDM858Update.GEL
 ssh root@192.168.50.147 'echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd'
 ```
 
