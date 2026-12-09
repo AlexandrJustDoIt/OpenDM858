@@ -70,9 +70,10 @@ rsh() {
 }
 
 rcp() {
-	# rcp local remote
+	# rcp local remote - the meter's dropbear has no scp/sftp of its own (and a modern scp asks
+	# for the sftp subsystem first), so push the file through the shell instead: busybox cat is there
 	# shellcheck disable=SC2086
-	scp $SSH_OPTS "$1" "$TARGET:$2"
+	ssh $SSH_OPTS "$TARGET" "cat > '$2'" < "$1"
 }
 
 say "checking SSH connection to $TARGET ..."
