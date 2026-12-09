@@ -36,7 +36,7 @@ pub enum ListKind {
 impl ListKind {
     /// Opened from a menu page (so it stays over the menu), rather than from the top bar.
     pub fn in_menu(self) -> bool {
-        matches!(self, ListKind::ValueSize | ListKind::ValueFace | ListKind::Theme)
+        matches!(self, ListKind::ValueSize | ListKind::ValueFace | ListKind::Theme | ListKind::WifiSsid)
     }
 
     /// The word scripts use: `range`, `rate`, `sensor`, `size`, `face`, `theme`.

@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The on-screen keyboard of the touch screen: a number pad for the IPv4 fields and a QWERTY pad for
-//! text (toggled with ABC / 123). It types into one named target; `ui/pages.slint` draws it as a bottom sheet.
+//! The on-screen keyboard of the touch screen: a number pad for the IPv4 fields, a QWERTY pad for text
+//! and a symbols pad that covers every printable symbol of a WPA passphrase (ABC / 123 / Sym switch
+//! pages). It types into one named target; `ui/pages.slint` draws it as a bottom sheet.
 
 use crate::app::Action;
 use crate::ui::layout::Button;
@@ -43,6 +44,18 @@ impl KbTarget {
     }
 }
 
+/// The page of keys on screen: the number pad, the QWERTY pad and the symbols pad - a WPA passphrase
+/// mixes case, digits and symbols, so the password keyboard offers all three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KbPage {
+    /// Digits and the dot of an IPv4 address (the default for the numeric fields).
+    Numbers,
+    /// QWERTY (the default for the text fields: the SSID and the password).
+    Letters,
+    /// Every printable ASCII symbol a password may carry.
+    Symbols,
+}
+
 /// A keyboard on screen: its target, the buffer it types and the key states.
 #[derive(Clone, Debug)]
 pub struct Keyboard {
@@ -50,21 +63,26 @@ pub struct Keyboard {
     pub buf: String,
     /// The letter keys type upper case.
     pub shift: bool,
-    /// The QWERTY page is up (the number pad is the default).
-    pub letters: bool,
+    /// The pad on show.
+    pub page: KbPage,
 }
 
 impl Keyboard {
     pub fn new(target: KbTarget, buf: String) -> Self {
-        Self { target, buf, shift: false, letters: false }
+        // the SSID and the password are words: start on the letters, not on the number pad
+        let page = match target {
+            KbTarget::WifiSsid | KbTarget::WifiPsk => KbPage::Letters,
+            _ => KbPage::Numbers,
+        };
+        Self { target, buf, shift: false, page }
     }
 
     /// The keys of the current page over `area` (after the entry line).
     pub fn buttons(&self, area: Rect) -> Vec<Button> {
-        if self.letters {
-            self.text_keys(area)
-        } else {
-            self.number_keys(area)
+        match self.page {
+            KbPage::Numbers => self.number_keys(area),
+            KbPage::Letters => self.text_keys(area),
+            KbPage::Symbols => self.symbol_keys(area),
         }
     }
 
@@ -94,7 +112,9 @@ impl Keyboard {
             "Cancel" => Action::KbCancel,
             "Shift" => Action::KbShift,
             "Space" => Action::KbInput(' '),
-            "ABC" | "123" => Action::KbToggleLetters,
+            "ABC" => Action::KbPage(KbPage::Letters),
+            "123" => Action::KbPage(KbPage::Numbers),
+            "Sym" => Action::KbPage(KbPage::Symbols),
             _ => Action::KbInput(label.chars().next().unwrap_or(' ')),
         }
     }
@@ -106,7 +126,7 @@ impl Keyboard {
                 &["1", "2", "3", "."],
                 &["4", "5", "6", "-"],
                 &["7", "8", "9", "Del"],
-                &["C", "0", "OK", "Cancel"],
+                &["C", "0", "ABC", "OK", "Cancel"],
             ],
             area,
         )
@@ -135,8 +155,8 @@ impl Keyboard {
                 });
             }
         }
-        // the bottom row: Shift, Space, Del, 123, OK, Cancel
-        let row = ["Shift", "Space", "Del", "123", "OK", "Cancel"];
+        // the bottom row: Shift, Space, Del, Sym, OK, Cancel
+        let row = ["Shift", "Sym", "Space", "Del", "OK", "Cancel"];
         let y = area.y + 4 * h;
         let mut x = area.x;
         for label in row.iter() {
@@ -151,6 +171,21 @@ impl Keyboard {
             x += w;
         }
         out
+    }
+
+    /// The symbols pad: every printable ASCII symbol a WPA passphrase may carry (the letters are on
+    /// the QWERTY page; the digits are on the number pad).
+    fn symbol_keys(&self, area: Rect) -> Vec<Button> {
+        Self::key_grid(
+            &[
+                &["!", "@", "#", "$", "%", "^", "&", "*"],
+                &["(", ")", "_", "-", "+", "=", "[", "]"],
+                &["{", "}", "\\", "|", ":", ";", "\"", "'"],
+                &["<", ">", ",", ".", "?", "/", "`", "~"],
+                &["ABC", "123", "Space", "Del", "OK", "Cancel"],
+            ],
+            area,
+        )
     }
 }
 
@@ -168,11 +203,10 @@ mod tests {
     fn the_pads_cover_their_area_without_overlap() {
         let kb = Keyboard::new(KbTarget::Ip, "192.168.50.1".into());
         let area = Rect::new(0, 0, 400, 200);
-        for keys in [kb.buttons(area), {
+        for page in [KbPage::Numbers, KbPage::Letters, KbPage::Symbols] {
             let mut k = kb.clone();
-            k.letters = true;
-            k.buttons(area)
-        }] {
+            k.page = page;
+            let keys = k.buttons(area);
             assert!(!keys.is_empty());
             for (i, a) in keys.iter().enumerate() {
                 assert!(area.x <= a.rect.x && a.rect.x + a.rect.w <= area.x + area.w + 4, "{}", a.label);
@@ -184,6 +218,27 @@ mod tests {
                     assert!(!overlap, "{} and {} overlap", a.label, b.label);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_password_keyboard_offers_letters_and_every_symbol() {
+        let kb = Keyboard::new(KbTarget::WifiPsk, String::new());
+        assert_eq!(kb.page, KbPage::Letters);
+        let area = Rect::new(0, 0, 400, 200);
+        let mut keys: Vec<String> = Vec::new();
+        for page in [KbPage::Numbers, KbPage::Letters, KbPage::Symbols] {
+            for shift in [false, true] {
+                let mut k = kb.clone();
+                k.page = page;
+                k.shift = shift;
+                keys.extend(k.buttons(area).into_iter().map(|b| {
+                    if b.label == "Space" { " ".to_string() } else { b.label }
+                }));
+            }
+        }
+        for c in "AaZz09!@#$%^&*()_-+=[]{}\\|:;\"'<> ,.?/`~".chars() {
+            assert!(keys.iter().any(|l| l == &c.to_string()), "no key for {:?}", c);
         }
     }
 
