@@ -18,7 +18,7 @@ image=$(opendm858_kbuild_image) || exit 1
 mkdir -p "$out"
 
 docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v "$here:/k:ro" -v "$out:/out" "$image" sh -euc '
-	W=/w/work; K=$W/linux-6.12.119; O=$W/kbuild-6.12-dm858
+	W=/w/work; K=$W/linux-6.12.121; O=$W/kbuild-6.12-dm858
 	[ -d "$K" ] || { echo "no source in volume, run build.sh first" >&2; exit 1; }
 	[ -f "$O/.config" ] || { echo "no .config in volume, run build.sh first" >&2; exit 1; }
 
@@ -43,7 +43,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	  drivers/power/reset/Kconfig \
 	  drivers/power/reset/Makefile"
 	for f in $RESET; do
-		tar -xJf /k/src/linux-6.12.119.tar.xz -C "$K" "linux-6.12.119/$f" --strip-components=1
+		tar -xJf /k/src/linux-6.12.121.tar.xz -C "$K" "linux-6.12.121/$f" --strip-components=1
 	done
 	rm -f "$K/drivers/gpu/drm/panel/panel-rigol-jd9365.c" "$K/drivers/pwm/pwm-sun8i-r40.c" \
 	      "$K/drivers/misc/rigol-dm858-regdump.c" \

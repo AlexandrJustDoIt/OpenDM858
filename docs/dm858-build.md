@@ -42,7 +42,7 @@ display. As init it defaults to `--live --fb /dev/fb0`.
 ## 3. The mainline kernel
 
 ```sh
-kernel/sunxi/build.sh        # Linux 6.12.119 for the R40: Image (zImage) + sun8i-r40-rigol-dm858.dtb
+kernel/sunxi/build.sh        # Linux 6.12.121 for the R40: Image (zImage) + sun8i-r40-rigol-dm858.dtb
 ```
 
 The build extracts the kernel.org source, applies `kernel/sunxi/patches/*.patch` (the R40 TCON-LCD/DSI compatibles,
