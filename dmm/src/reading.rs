@@ -53,6 +53,8 @@ pub struct Reading {
     pub timestamp_ns: u64,
     /// Duty cycle in percent, when measured (frequency/period counter mode).
     pub duty_pct: Option<f64>,
+    /// Internal (cold-junction / die) temperature in deg C, when sampled.
+    pub internal_temp_c: Option<f64>,
 }
 
 impl Reading {
@@ -68,6 +70,7 @@ impl Reading {
             calculation: None,
             timestamp_ns,
             duty_pct: None,
+            internal_temp_c: None,
         }
     }
 

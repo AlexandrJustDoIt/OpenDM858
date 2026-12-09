@@ -401,6 +401,7 @@ impl Meter {
             calculation,
             timestamp_ns: raw.timestamp_ns,
             duty_pct: raw.duty_pct,
+            internal_temp_c: raw.internal_temp_c,
         }))
     }
 

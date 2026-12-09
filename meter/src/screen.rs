@@ -760,6 +760,14 @@ fn draw_top(app: &App, cv: &mut Canvas, f: &Fonts, t: &Theme) {
     // top buttons
     draw_buttons(cv, &top_buttons(app), &f.mb, t);
 
+    // SETTLED / warming indicator (issue #1) + internal temp when known (Sensor/CJ)
+    let (settle_txt, settle_col) = if app.settled {
+        if let Some(ti) = app.internal_temp_c() { (format!("SETTLED  {ti:.1}C"), t.ok) } else { ("SETTLED".to_string(), t.ok) }
+    } else {
+        if let Some(ti) = app.internal_temp_c() { (format!("WARMING  {ti:.1}C"), t.warn) } else { ("WARMING".to_string(), t.dim) }
+    };
+    cv.text(&f.sb, W - 360, 30, &settle_txt, settle_col);
+
     // LAN/status box (2-line)
     let mr = menu_icon_rect();
     let status_w = 140;

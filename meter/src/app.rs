@@ -442,6 +442,11 @@ pub struct App {
     /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
     pub limit_pass: Option<bool>,
     limit_beep_output: bool,
+    /// Internal (CJ/die) temperature samples (deg C, time) for warm-up/settled indicator.
+    pub internal_temps: Vec<(std::time::Instant, f64)>,
+    /// Reading stability tracking for "SETTLED" indicator.
+    settle_window: Vec<(std::time::Instant, f64)>,
+    pub settled: bool,
     /// Main-screen AUTO/range dropdown visible.
     pub range_dropdown: bool,
     /// Main-screen polling rate dropdown visible.
@@ -526,6 +531,9 @@ impl App {
             limit_hi: 1.0,
             limit_pass: None,
             limit_beep_output: false,
+            internal_temps: Vec::new(),
+            settle_window: Vec::new(),
+            settled: false,
             brightness: 100,
             cont_beep_output: false,
             diode_beep_range: 0,
@@ -860,6 +868,8 @@ impl App {
                     self.trend_pending.clear();
                     self.trend_range = Some(r_range);
                     self.trend_block_until = Some(now + std::time::Duration::from_secs(1));
+                    self.settle_window.clear();
+                    self.settled = false;
                 }
                 let blocked = self.trend_block_until.is_some_and(|t| now < t);
                 let push = self.trend_last_push.map_or(true, |t| now.duration_since(t).as_millis() as u64 >= interval_ms)
@@ -891,8 +901,15 @@ impl App {
                         i += 1;
                     }
                 }
+                if let Some(t) = r.internal_temp_c {
+                    if t.is_finite() {
+                        self.internal_temps.push((now, t));
+                        if self.internal_temps.len() > 600 { let drop = self.internal_temps.len()-600; self.internal_temps.drain(0..drop); }
+                    }
+                }
                 self.check_continuity();
                 self.update_limit();
+                self.update_settled(now);
             }
             Ok(None) => {}
             Err(e) => {
@@ -1106,6 +1123,39 @@ impl App {
         }
     }
 
+    pub fn internal_temp_c(&self) -> Option<f64> {
+        self.internal_temps.last().map(|(_, t)| *t)
+    }
+
+    fn update_settled(&mut self, now: std::time::Instant) {
+        // "Settled" (issue #1): reading value has been stable over a recent window.
+        // Conservative: needs a minimum window and enough samples; OL/NaN clears it.
+        const WINDOW_S: u64 = 20;
+        const MIN_SAMPLES: usize = 6;
+        let Some(r) = self.last.as_ref() else { self.settled = false; self.settle_window.clear(); return; };
+        if r.overload || !r.value.is_finite() {
+            self.settled = false;
+            self.settle_window.clear();
+            return;
+        }
+        self.settle_window.push((now, r.value));
+        let cutoff = now.checked_sub(std::time::Duration::from_secs(WINDOW_S)).unwrap_or(now);
+        while self.settle_window.first().map(|(t, _)| *t < cutoff).unwrap_or(false) {
+            self.settle_window.remove(0);
+        }
+        if self.settle_window.len() < MIN_SAMPLES {
+            self.settled = false;
+            return;
+        }
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for (_, v) in &self.settle_window { if *v < min { min = *v; } if *v > max { max = *v; } }
+        let span = (max - min).abs();
+        let base = max.abs().max(min.abs()).max(1e-12);
+        // stable if within 0.02% of value or 2e-6 of base (covers small ranges)
+        self.settled = span <= base * 0.0002 + 2e-6;
+    }
+
     fn update_limit(&mut self) {
         if !self.limit_on {
             self.limit_pass = None;
@@ -1188,6 +1238,8 @@ impl App {
                 self.last = None;
                 self.disp_ema = None;
                 self.disp_at = None;
+                self.settle_window.clear();
+                self.settled = false;
                 self.save_state();
             }
             Action::Auto => {
