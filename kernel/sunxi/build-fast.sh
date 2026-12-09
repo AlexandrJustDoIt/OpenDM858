@@ -4,8 +4,8 @@
 # build-fast.sh - incremental rebuild of the DM858 kernel for the debug loop.
 #
 # Unlike build.sh (full: extract + defconfig + zImage + modules), this reuses the
-# volume's already-extracted source and build tree, resets only the files our
-# patches touch, re-applies the patches and runs an incremental make (no modules).
+# volume's build tree: it unpacks the source again (the files keep their dates),
+# applies the patches and runs an incremental make (no modules).
 # Run build.sh once first so the volume has the full tree + .config.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,35 +22,13 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	[ -d "$K" ] || { echo "no source in volume, run build.sh first" >&2; exit 1; }
 	[ -f "$O/.config" ] || { echo "no .config in volume, run build.sh first" >&2; exit 1; }
 
-	# Reset the files our patches modify: re-extract the patched sources and
-	# drop the files that the patches create.
-	RESET="\
-	  drivers/gpu/drm/sun4i/sun4i_tcon.c \
-	  drivers/gpu/drm/sun4i/sun4i_tcon.h \
-	  drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c \
-	  drivers/gpu/drm/sun4i/sun8i_tcon_top.c \
-	  drivers/gpu/drm/sun4i/sun8i_mixer.c \
-	  drivers/gpu/drm/sun4i/sun4i_tcon_dclk.c \
-	  drivers/misc/Makefile \
-	  drivers/gpu/drm/panel/Kconfig \
-	  drivers/gpu/drm/panel/Makefile \
-	  drivers/pwm/Kconfig \
-	  drivers/pwm/Makefile \
-	  drivers/phy/allwinner/phy-sun6i-mipi-dphy.c \
-	  drivers/net/ethernet/allwinner/sun4i-emac.c \
-	  drivers/net/mdio/mdio-sun4i.c \
-	  drivers/input/touchscreen/edt-ft5x06.c \
-	  drivers/power/reset/Kconfig \
-	  drivers/power/reset/Makefile"
-	for f in $RESET; do
-		tar -xJf /k/src/linux-6.12.121.tar.xz -C "$K" "linux-6.12.121/$f" --strip-components=1
-	done
-	rm -f "$K/drivers/gpu/drm/panel/panel-rigol-jd9365.c" "$K/drivers/pwm/pwm-sun8i-r40.c" \
-	      "$K/drivers/misc/rigol-dm858-regdump.c" \
-	      "$K/drivers/power/reset/sunxi-fel-reboot.c"
-
+	# The source fresh from the tarball, then every patch: unpacked files keep their dates, so make
+	# rebuilds only what the patches and the DTS touch. (A list of the patched files to reset fell
+	# behind the patches, and patch -N then stopped the build without a word.)
+	rm -rf "$K" && mkdir -p "$K"
+	tar -xJf /k/src/linux-6.12.121.tar.xz -C "$K" --strip-components=1
 	for p in /k/patches/*.patch; do
-		(cd "$K" && patch -p1 -N < "$p") >/dev/null
+		(cd "$K" && patch -p1 < "$p") >/dev/null || { echo "$p does not apply" >&2; exit 1; }
 	done
 	cp /k/dts/*.dts "$K/arch/arm/boot/dts/allwinner/"
 	grep -q "sun8i-r40-rigol-dm858" "$K/arch/arm/boot/dts/allwinner/Makefile" || \
@@ -85,15 +63,19 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-opendm858
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules > "$W/make-fast.log" 2>&1 || { tail -n 40 "$W/make-fast.log"; exit 1; }
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb >> "$W/make-fast.log" 2>&1 || { tail -n 30 "$W/make-fast.log"; exit 1; }
-	cp "$O/arch/arm/boot/zImage" /out/Image
+	cp "$O/arch/arm/boot/zImage" /out/zImage
 	cp "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" /out
+	cp "$O/System.map" /out
+	rm -f /out/Image
 	# copy the disp2 module (and any other built modules) to /out/modules
 	rm -rf /out/modules && mkdir -p /out/modules
 	find "$O" -name "*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
 	chown -R "$OUT_OWNER" /out
 '
 echo "fast build done"
-ls -l "$out/Image" "$out/sun8i-r40-rigol-dm858.dtb"
+ls -l "$out/zImage" "$out/sun8i-r40-rigol-dm858.dtb"
+# the unpacked kernel must end below the zImage it unpacks from (layout.env)
+"$here/check-layout.sh"
 
 # The FEL boot loads the initramfs, and the initramfs packs disp.ko.  Rebuild it
 # here so the freshly built module is what actually boots: a stale initramfs

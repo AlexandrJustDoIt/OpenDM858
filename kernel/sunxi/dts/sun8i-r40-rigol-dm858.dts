@@ -53,15 +53,16 @@
 		stdout-path = "serial0:115200n8";
 		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 random.trust_cpu=on rdinit=/init rootwait panic=10 drm.debug=0x1f";
 		/*
-		 * The initramfs window, fixed: 0x41000000 everywhere - the stock loader's boota
-		 * honors the mkbootimg header addresses (its log confirms the load address) and our
-		 * U-Boot's bootcmd is built with the same address. The stock loader's boota passes no
-		 * DTB at all - the kernel finds this one appended to the zImage - so the initrd has to
-		 * be described here rather than by the loader. The window is generous (8 MiB): the
-		 * kernel stops at the end of the cpio stream and only warns about the tail.
+		 * The initramfs: at U-Boot's standard ramdisk address (kernel/sunxi/layout.env).
+		 * The installed boots pass the kernel no initrd of their own (the stock loader's boota
+		 * passes only its own BSP tree, and the DTB appended to the zImage wins over what a
+		 * loader passes in r2), so mkbootimg.py writes the archive's exact range here, in the copy it
+		 * appends; on FEL boots U-Boot writes it. The empty range here means "not packed": a
+		 * kernel booted with this DTB as it is gets no initramfs, rather than one with garbage
+		 * after it.
 		 */
-		linux,initrd-start = <0x41000000>;
-		linux,initrd-end = <0x41800000>;
+		linux,initrd-start = <0x43400000>;
+		linux,initrd-end = <0x43400000>;
 	};
 
 	/*
