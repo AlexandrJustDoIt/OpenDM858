@@ -328,6 +328,15 @@ The app updates itself: put `OpenDM858Update.GEL` (or `opendm858-update.img`) on
 runs from RAM, so this is safe - and the meter restarts into the new version. The stock-side GEL installer
 updates the same way. See [docs/dm858-boot.md](docs/dm858-boot.md).
 
+Over the network, no stick needed: with [Remote UI](#the-meter-on-the-network) on, pick the file in the page's
+*Upload & install* row - the meter asks "Install this update?" on its screen (panel and browser) and installs it
+on confirm. Or push a file over SSH and let the meter ask:
+
+```sh
+scp OpenDM858Update.GEL root@192.168.50.147:/tmp/
+ssh root@192.168.50.147 'echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd'
+```
+
 ## How OpenDM858 is made
 
 The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog front end. It shipped with Android

@@ -66,6 +66,11 @@ The page polls as fast as the screen changes: a poll that finds the screen uncha
 well under a tenth of a second after the meter shows it. Run the release build: the debug one encodes three times
 slower.
 
+The page also installs updates over the network: its *Upload & install* row sends the GEL (or image) to
+`POST /update`, and the meter asks "Install this update?" on its screen - the same question and the same refusals
+(backups, unknown names) as the file browser. The same goes through the command FIFO: `install PATH` is a script
+line like any other.
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in

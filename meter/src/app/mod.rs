@@ -152,6 +152,9 @@ pub struct App {
     pub boot_default: bool,
     /// Serve this meter's screen to a browser on the network (System > Remote UI); the server itself runs in `live`.
     pub remote_on: bool,
+    /// A network (or script) install waiting for its "Install this update?" answer: the file lives outside the
+    /// browser, so its full path is kept here instead of the browser's directory.
+    pub(super) pending_install: Option<std::path::PathBuf>,
     /// One line of feedback: an refused action, or a note on an unsupported control.
     pub toast: String,
     /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
@@ -275,6 +278,7 @@ impl App {
             beeper: false,
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
+            pending_install: None,
             toast: String::new(),
             ad: None,
             frames: 0,

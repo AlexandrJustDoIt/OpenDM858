@@ -152,7 +152,8 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
 }
 
 /// One HTTP request. GET / the page, GET /frame.png the screen, GET /touch?e=down|move|up&x=&y= one touch step in
-/// panel coordinates, POST /cmd one script line (the answer is its error, if any).
+/// panel coordinates, POST /cmd one script line (the answer is its error, if any), POST /update?name=FILE an
+/// update file - the meter then asks "Install this update?" on its screen, like for a file picked on a stick.
 fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut buf = Vec::new();
@@ -224,6 +225,41 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 .unwrap_or_else(|_| "no answer: the meter loop is busy".to_string());
             respond(&mut s, "200 OK", "text/plain", answer.as_bytes())
         }
+        ("POST", "/update") => {
+            if content_length(&head) > 512 * 1024 * 1024 {
+                return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
+            }
+            let body = read_body(&mut s, &head, &buf[head_end..])?;
+            if body.is_empty() {
+                return respond(&mut s, "400 Bad Request", "text/plain", b"empty upload");
+            }
+            let raw = query_map(query).get("name").cloned().unwrap_or_else(|| "OpenDM858Update.GEL".to_string());
+            let name: String = raw
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(&raw)
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                .collect();
+            let name = if name.is_empty() { "OpenDM858Update.GEL".to_string() } else { name };
+            let dir = std::path::Path::new("/tmp/opendm858-updates");
+            let path = dir.join(&name);
+            if std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, &body)).is_err() {
+                return respond(&mut s, "500 Internal Server Error", "text/plain", b"cannot keep the upload");
+            }
+            // the question is the meter's, on its screen: "Install this update?"
+            let (tx, rx) = mpsc::channel();
+            shared.cmds.lock().unwrap().push((format!("install {}", path.display()), tx));
+            let answer = rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| "no answer: the meter loop is busy".to_string());
+            if answer.is_empty() {
+                let msg = format!("{name} uploaded - answer \"Install this update?\" on the meter's screen");
+                respond(&mut s, "200 OK", "text/plain", msg.as_bytes())
+            } else {
+                respond(&mut s, "400 Bad Request", "text/plain", answer.as_bytes())
+            }
+        }
         _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
     }
 }
@@ -238,15 +274,19 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io
     s.write_all(body)
 }
 
-/// The request body of a POST: `Content-Length` bytes, `already` being what came with the head.
-fn read_body(s: &mut TcpStream, head: &str, already: &[u8]) -> std::io::Result<Vec<u8>> {
-    let len = head
-        .lines()
+/// The request's `Content-Length`, 0 when absent or not a number.
+fn content_length(head: &str) -> usize {
+    head.lines()
         .find_map(|l| {
             let l = l.to_ascii_lowercase();
             l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())
         })
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// The request body of a POST: `Content-Length` bytes, `already` being what came with the head.
+fn read_body(s: &mut TcpStream, head: &str, already: &[u8]) -> std::io::Result<Vec<u8>> {
+    let len = content_length(head);
     let mut body = already.to_vec();
     body.truncate(len.min(body.len()));
     let mut tmp = [0u8; 1024];
@@ -314,6 +354,11 @@ e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, 
   <button id="send">Run</button>
   <span id="resp"></span>
 </div>
+<div class="row">
+  <input id="up" type="file" accept=".gel,.img,.gz,.GEL,.IMG,.GZ">
+  <button id="upgo">Upload &amp; install</button>
+  <span id="upresp"></span>
+</div>
 <script>
 const scr = document.getElementById('scr');
 // Polls as fast as the screen changes: a frame is fetched again only when the ETag says it is new,
@@ -356,6 +401,23 @@ function run(cmd) {
 document.getElementById('send').addEventListener('click', () => run(document.getElementById('cmd').value));
 document.getElementById('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') run(e.target.value); });
 for (const b of document.querySelectorAll('button[data-cmd]')) b.addEventListener('click', () => run(b.dataset.cmd));
+// An update over the network: the file lands on the meter and the meter asks "Install this update?" on its
+// screen - the same question as for a file picked on a USB stick.
+document.getElementById('upgo').addEventListener('click', async () => {
+  const f = document.getElementById('up').files[0];
+  const out = document.getElementById('upresp');
+  if (!f) { out.textContent = 'choose a file first'; out.className = 'err'; return; }
+  out.className = '';
+  out.textContent = 'uploading ' + f.name + '...';
+  try {
+    const r = await fetch('/update?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    out.textContent = await r.text();
+    out.className = r.ok ? '' : 'err';
+  } catch (e) {
+    out.textContent = 'upload failed';
+    out.className = 'err';
+  }
+});
 </script>
 </body>
 </html>

@@ -349,7 +349,11 @@ impl App {
             Action::BrowseConfirm => {
                 if let Some(name) = self.install_confirm().map(str::to_string) {
                     self.close_install_confirm();
-                    let path = std::path::Path::new(&self.browse_dir).join(&name);
+                    // a network (or script) install brings its own path; the browser's file is under its directory
+                    let path = match self.pending_install.take() {
+                        Some(p) => p,
+                        None => std::path::Path::new(&self.browse_dir).join(&name),
+                    };
                     match install_package(&path) {
                         Ok(msg) => {
                             // like the stock updater: install done -> the meter restarts itself
@@ -368,6 +372,7 @@ impl App {
                 }
             }
             Action::BrowseCancel => {
+                self.pending_install = None;
                 if !self.close_install_confirm() {
                     self.screen = Screen::Main;
                 }

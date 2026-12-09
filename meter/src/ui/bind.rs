@@ -124,7 +124,8 @@ impl Binding {
         g.set_browse_shown(browse);
         g.set_browse_path(app.browse_dir.as_str().into());
         tables.browse = sync(&self.browse, &if browse { layout::browse_items(app) } else { Vec::new() });
-        let confirm = app.install_confirm().filter(|_| browse);
+        // the install question draws over any screen: the browser's, or the main one after a network upload
+        let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
         tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
 

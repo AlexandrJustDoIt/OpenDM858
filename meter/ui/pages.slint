@@ -90,7 +90,7 @@ export component BrowseDialog inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        Text {
+        if Meter.browse-shown : Text {
             x: 12px;
             y: 32px;
             width: parent.width - 24px;

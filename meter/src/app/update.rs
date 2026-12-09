@@ -146,15 +146,42 @@ impl App {
             self.browse_reload();
             return;
         }
-        let lower = name.to_lowercase();
-        let is_backup = lower.contains("backup") || lower.contains("stock-loader") || lower.starts_with("dm858-");
-        if is_backup {
-            self.toast = format!("{name}: this is a backup, not an update");
-        } else if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
-            self.push_overlay(Overlay::InstallConfirm(name));
-        } else {
-            self.toast = format!("{name}: not an update file");
+        match update_file_kind(&name) {
+            Ok(()) => self.push_overlay(Overlay::InstallConfirm(name)),
+            Err(e) => self.toast = e,
         }
+    }
+
+    /// An install request with a full path - over the network (Remote UI's upload, the command FIFO) or from a
+    /// script's `install` command. The same "Install this update?" question as the file browser, and the same
+    /// refusals; the file lives outside the browser, so the path is kept until the question is answered.
+    pub fn install_from(&mut self, path: &str) -> Result<(), String> {
+        let p = std::path::Path::new(path);
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| format!("{path}: no file name"))?;
+        if !p.is_file() {
+            return Err(format!("{path}: no such file"));
+        }
+        update_file_kind(&name)?;
+        self.pending_install = Some(p.to_path_buf());
+        self.push_overlay(Overlay::InstallConfirm(name));
+        Ok(())
+    }
+}
+
+/// What may be installed, by a file's name: the update files, never the backups that sit next to them (picking a
+/// backup would install the old system back - the report of an update that changed nothing).
+fn update_file_kind(name: &str) -> Result<(), String> {
+    let lower = name.to_lowercase();
+    if lower.contains("backup") || lower.contains("stock-loader") || lower.starts_with("dm858-") {
+        return Err(format!("{name}: this is a backup, not an update"));
+    }
+    if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
+        Ok(())
+    } else {
+        Err(format!("{name}: not an update file"))
     }
 }
 

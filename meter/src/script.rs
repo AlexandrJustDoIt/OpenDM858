@@ -172,6 +172,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.set_input(v);
             app.measure();
         }
+        "install" => {
+            // install PATH: the "Install this update?" question on a file that is already on the meter - what the
+            // network upload and `echo install ... > /tmp/opendm858-cmd` end up running.
+            app.install_from(arg(1)?)?;
+        }
         "model" => {
             use opendm858_hal::dm858::model::{model, set_model, Model};
             match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
