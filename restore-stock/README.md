@@ -27,54 +27,47 @@ stock-loader backup on the device, the menu cannot restore stock by itself.
 
 ## What you need
 
-- A PC with `ssh` and `scp` (recommended, when OpenDM858 is running), **or** `adb`
-  (when stock Android is running / reachable).
-- Network access to the meter (Wi-Fi/LAN). OpenDM858 shows its IP on screen; stock uses
-  `adb connect <ip>:55555`.
+- The meter running **OpenDM858** and reachable over the network (its IP is shown on the OpenDM858 screen).
+- A PC on the same network with `ssh`/`scp` (Linux/macOS: built in; Windows 10/11: built-in OpenSSH `ssh`/`scp`).
 - The files in this folder: [`dm858-stock-loader.img`](dm858-stock-loader.img) and the
   restore script ([`restore-stock.sh`](restore-stock.sh) for Linux/macOS,
   [`restore-stock.bat`](restore-stock.bat) for Windows). The checksum is in
-  [`SHA256SUMS`](SHA256SUMS)).
+  [`SHA256SUMS`](SHA256SUMS).
 
 ## Quick recovery (recommended)
 
-Run the script from this folder on your PC. It is a **dry run by default** and writes nothing
-until you pass `--yes`.
+Run the script from this folder on your PC while the meter is running OpenDM858.
+It is a **dry run by default** and writes nothing until you pass `--yes`.
 
 ### Linux / macOS
 
-When OpenDM858 is running (SSH):
-
 ```sh
-./restore-stock.sh --ssh root@<METER_IP> --yes
+./restore-stock.sh root@<METER_IP> --yes
 # example:
-./restore-stock.sh --ssh root@192.168.50.147 --yes
+./restore-stock.sh root@192.168.50.147 --yes
 ```
 
-If you use the stock OpenDM858 SSH key:
+If you use a specific SSH key:
 
 ```sh
-./restore-stock.sh --ssh root@<METER_IP> --key ~/.ssh/id_ed25519_dm858 --yes
-```
-
-When stock/ADB is reachable:
-
-```sh
-adb connect <METER_IP>:55555
-./restore-stock.sh --adb --yes
+./restore-stock.sh root@<METER_IP> --key ~/.ssh/id_ed25519_dm858 --yes
 ```
 
 ### Windows
 
-Use `restore-stock.bat` (needs `adb.exe` for ADB mode, or built-in Windows `ssh`/`scp` for SSH mode).
-Run it from `cmd.exe` in this folder:
+Run `restore-stock.bat` from `cmd.exe` in this folder (uses built-in Windows OpenSSH):
 
 ```bat
-restore-stock.bat --adb --yes
-restore-stock.bat --ssh root@192.168.50.147 --yes
+restore-stock.bat root@192.168.50.147 --yes
 ```
 
-It is also a dry run by default (omit `--yes` to only inspect the device).
+With a specific key:
+
+```bat
+restore-stock.bat root@192.168.50.147 --key C:\Users\me\.ssh\id_ed25519_dm858 --yes
+```
+
+Omit `--yes` to only inspect the current state (dry run).
 
 The script verifies the image, shows the current loader/p6/misc state, copies the image to the
 device, writes the stock loader back to the first 4 MiB of the eMMC user area, restores the
@@ -90,31 +83,21 @@ screen stays black). A cold power cycle re-initialises it. This is required.
 
 ## Verify
 
-The meter should boot the stock Rigol firmware. From a PC:
+After the cold power cycle the meter should boot the stock Rigol firmware (stock UI).
 
-```sh
-adb connect <METER_IP>:55555
-adb shell getprop ro.build.version.release   # 7.1.1
-adb shell getprop ro.product.model           # QUAD-CORE T3 p3
-```
-
-OpenDM858 is **still present** in the recovery slot (`p10`) and can be started with:
-
-```sh
-adb reboot recovery
-```
+OpenDM858 is **still present** in the recovery slot (`p10`) (it is not erased by this restore).
 
 ## Manual recovery (without the script)
 
-If you prefer to do it by hand over an SSH/adb root shell (all commands run **on the meter**):
+If you prefer to do it by hand over an SSH root shell into OpenDM858 (all commands below run **on the meter**):
 
 ```sh
 # 1) copy dm858-stock-loader.img to the meter, e.g. /tmp/dm858-stock-loader.img
-#    then verify it:
-#    md5/sha256 must match SHA256SUMS; size must be 4194304 bytes
+#    (from your PC: scp restore-stock/dm858-stock-loader.img root@<METER_IP>:/tmp/)
+#    then verify it: size must be 4194304 bytes and sha256 must match SHA256SUMS
 
-# 2) confirm the device node (OpenDM858: /dev/mmcblk0, stock Android: /dev/block/mmcblk0)
-DEV=/dev/mmcblk0        # or /dev/block/mmcblk0 on stock
+# 2) confirm the device node (OpenDM858: /dev/mmcblk0)
+DEV=/dev/mmcblk0
 
 # 3) write the stock loader (first 4 MiB = includes sector 16 boot0)
 dd if=/tmp/dm858-stock-loader.img of=$DEV bs=1048576 count=4 conv=notrunc
@@ -152,12 +135,12 @@ If none of these exist, use this recovery folder (that is exactly the case this 
 
 - the stock system partitions and the stock boot image content (`p6`) except the 8-byte magic;
 - calibration and licence data (`/rigol/data`, `p15`) — never written;
-- the OpenDM858 image in the recovery slot (`p10`) — it stays bootable via `adb reboot recovery`;
+- the OpenDM858 image in the recovery slot (`p10`) — it stays in the recovery slot (p10);
 - UDISK / user data.
 
 ## If something goes wrong
 
-- **Black screen but the meter answers on adb/ssh** — boot is fine, display backlight did not
+- **Black screen but the meter still answers on SSH** — boot is fine, display backlight did not
   init on a warm reboot. Do a **cold** power cycle.
 - **Still boots OpenDM858** — the sector-16 write did not take; re-run and confirm the verify
   step shows `eGON.BT0` / `4.0` at the loader offset.
@@ -172,8 +155,8 @@ If none of these exist, use this recovery folder (that is exactly the case this 
 |---|---|
 | `dm858-stock-loader.img` | Stock DM858 loader (first 4 MiB of eMMC user area, `eGON.BT0` v4.0). Same for all units. |
 | `SHA256SUMS` | Checksum of the image. |
-| `restore-stock.sh` | PC-side restore script for Linux/macOS (ssh/adb, dry-run by default). |
-| `restore-stock.bat` | PC-side restore script for Windows (ssh/adb, dry-run by default). |
+| `restore-stock.sh` | PC-side restore script for Linux/macOS (SSH, dry-run by default). |
+| `restore-stock.bat` | PC-side restore script for Windows (SSH, dry-run by default). |
 | `README.md` | This document. |
 
 ## Reference
