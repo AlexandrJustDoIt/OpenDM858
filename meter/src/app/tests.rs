@@ -388,3 +388,23 @@ fn the_thr_list_is_sorted_unique_and_takes_the_one_set_by_hand() {
     assert_eq!(ohm_text(1000.0), "1 k\u{3a9}");
     assert_eq!(ohm_text(2.5), "2.5 \u{3a9}");
 }
+
+#[test]
+fn a_quick_touch_stops_beeping_when_its_hold_ends_without_a_new_reading() {
+    use opendm858_dmm::Function;
+    let mut app = App::new();
+    press(&mut app, Action::Function(Function::Cont));
+    // the probes apart (the simulator starts at a short)
+    app.set_input(1e9);
+    app.measure();
+    let t = std::time::Instant::now();
+    // a touch, then the probes apart: the hold of the touch runs
+    app.cont_sample(0.3, false, t);
+    app.cont_sample(f64::INFINITY, true, t + std::time::Duration::from_millis(10));
+    app.update_continuity_beep();
+    assert!(app.cont_beep_output, "the hold beeps");
+    // the hold over and no new reading: a measure() without one still ends the beep
+    app.cont_until = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+    app.measure();
+    assert!(!app.cont_beep_output, "the beep ends with its hold");
+}

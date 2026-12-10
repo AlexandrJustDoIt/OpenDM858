@@ -263,6 +263,12 @@ impl App {
                 }
             }
         }
+        // the beep follows time too, not only new readings: the hold of a quick touch ends while the probes are apart,
+        // and an open input brings only repeats of one OL reading (dropped above) - without this the beep stayed on
+        // until the next touch
+        if self.meter.settings().function == Function::Cont || self.cont_beep_output {
+            self.update_continuity_beep();
+        }
         if let Some(s) = self.second.as_mut() {
             match s.meter.measure(&mut s.sim) {
                 Ok(Some(r)) => s.last = Some(r),
