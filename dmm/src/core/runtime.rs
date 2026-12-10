@@ -227,32 +227,34 @@ where
     let shared = Arc::new(Shared { snap: Mutex::new(inst.snapshot()), bar, cv: Condvar::new(), memory, clock });
     let (tx, rx) = mpsc::channel::<Msg>();
     let core = Arc::clone(&shared);
-    let publish = move |inst: &Instrument<C>| {
-        *core.snap.lock().unwrap_or_else(|e| e.into_inner()) = inst.snapshot();
-        core.cv.notify_all();
-    };
-    let handle = move |inst: &mut Instrument<C>, msg: Msg| match msg {
-        Msg::Cmd(cmd, reply) => {
-            let r = inst.apply(cmd, now());
-            if let Some(tx) = reply {
-                let _ = tx.send(r);
-            }
-        }
-        Msg::Debug(req, tx) => {
-            let _ = tx.send(inst.debug(req));
-        }
-    };
     thread::Builder::new()
         .name("core".into())
         .spawn(move || {
+            let publish = |inst: &Instrument<C>| {
+                *core.snap.lock().unwrap_or_else(|e| e.into_inner()) = inst.snapshot();
+                core.cv.notify_all();
+            };
+            // the snapshot is published before the reply: a caller sees what its command did (dmmd's READ? arms
+            // the model and looks at once - the snapshot from before had it idle with nothing taken)
+            let handle = |inst: &mut Instrument<C>, msg: Msg| match msg {
+                Msg::Cmd(cmd, reply) => {
+                    let r = inst.apply(cmd, now());
+                    publish(inst);
+                    if let Some(tx) = reply {
+                        let _ = tx.send(r);
+                    }
+                }
+                Msg::Debug(req, tx) => {
+                    let r = inst.debug(req);
+                    publish(inst);
+                    let _ = tx.send(r);
+                }
+            };
             on_start();
             loop {
                 loop {
                     match rx.try_recv() {
-                        Ok(msg) => {
-                            handle(&mut inst, msg);
-                            publish(&inst);
-                        }
+                        Ok(msg) => handle(&mut inst, msg),
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => return,
                     }
@@ -270,10 +272,7 @@ where
                     }
                 };
                 match rx.recv_timeout(wait) {
-                    Ok(msg) => {
-                        handle(&mut inst, msg);
-                        publish(&inst);
-                    }
+                    Ok(msg) => handle(&mut inst, msg),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
@@ -308,6 +307,17 @@ mod tests {
             let p = self.sim.poll(now_ns);
             self.lost.store(self.sim.lost(), Ordering::Relaxed);
             p
+        }
+    }
+
+    #[test]
+    fn a_command_returns_once_the_snapshot_shows_it() {
+        // dmmd's READ? arms the model and looks at the snapshot straight after: it must not see the one before
+        let core = spawn(SimConverter::new(Profile::Ideal, 1), Setup::default(), || {}, None).unwrap();
+        for i in 0..600 {
+            let rate = [Rate::Fast, Rate::Medium, Rate::Slow][i % 3];
+            core.call(Command::Rate(rate)).unwrap();
+            assert_eq!(core.snapshot().setup.rate, rate, "call {i}");
         }
     }
 

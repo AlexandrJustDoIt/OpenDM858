@@ -255,6 +255,11 @@ fn patch_byte(p: &[u8], idx: i32) -> u8 {
 /// Returns `Ok(StockConfig)` when a config buffer is produced. For the TBH2 default path (9b26c)
 /// stock logs and does not call ADCInitial nor update 595; we return `Err(NoConfig)`.
 pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
+    compute_for(input, super::model::model())
+}
+
+/// [`compute`] on model `m` (the top current rows differ: `top_current_row`).
+pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockConfig, StockError> {
     if input.range < 0 {
         return Err(StockError::AutoRangeUnresolved);
     }
@@ -270,12 +275,7 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
     // ACI is different in one way: the RMS path normalizes every range to one count space (the
     // cali_3_* adc points all top near 10M), so 3A and 10A share the same row and only the cal
     // file scales them (cali_3_5 = 3 A, cali_3_6 = 10 A from a non-E).
-    let (byte_i, row_i) = match (ct, input.range) {
-        (2, 5) => (6usize, 6usize), // DCI "3A": the 10A byte, the fine row
-        (2, 6) => (6usize, 5usize), // DCI "10A": the 10A byte, the coarse row
-        (3, 5) | (3, 6) => (6usize, 5usize), // ACI 3A/10A: the 10A byte and row
-        _ => (r, r),
-    };
+    let (byte_i, row_i) = top_current_row(ct, input.range, m).unwrap_or((r, r));
     let r = byte_i;
 
     // TBH1: select 595 byte sl and dispatch
@@ -490,6 +490,18 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     Ok(stock)
 }
 
+/// The 595 byte's and the HY3131 row's indices of the top current ranges on model `m`; `None` for any other
+/// configuration. DCI "3A" is the fine row on the DM858E - its stock's top range, calibrated there by `cali_2_5` - but
+/// on the DM858 the stock has no 3 A and calibrates the coarse row to 10 A: our 3 A there is that range, its row and
+/// its file, with a 3 A full scale. 10 A is the coarse row. ACI's 3 A and 10 A share one row, the file scales them.
+fn top_current_row(ct: i32, range: i32, m: super::model::Model) -> Option<(usize, usize)> {
+    match (ct, range) {
+        (2, 5) if m == super::model::Model::DM858E => Some((6, 6)),
+        (2, 5) | (2, 6) | (3, 5) | (3, 6) => Some((6, 5)),
+        _ => None,
+    }
+}
+
 /// R33's SFT1 (bits 3:2): the resistor of AD1's pre-filter - 100 kOhm (00), 10 kOhm (01), 0 or none.
 const SFT1_MASK: u8 = 0b11 << 2;
 /// Continuity's pre-filter: 10 kOhm, where the stock row has 100 kOhm. Ours: a contact's reading settles with a time
@@ -569,9 +581,14 @@ mod tests {
 
     /// A computed row with the scan rate applied.
     fn row(func: u8, range: u8, rate: u8) -> StockConfig {
+        row_on(func, range, rate, super::super::model::Model::DM858)
+    }
+
+    /// A row on model `m` (other tests set the global model now and then).
+    fn row_on(func: u8, range: u8, rate: u8, m: super::super::model::Model) -> StockConfig {
         let input =
             ui_to_stock(&UiConfig { func, range, rate, autorange: false, bmaincfg: true }).unwrap();
-        let mut s = compute(&input).unwrap();
+        let mut s = compute_for(&input, m).unwrap();
         apply_rate_r22(&mut s.hy3131, func, rate);
         s
     }
@@ -579,6 +596,20 @@ mod tests {
     /// The R22 value of a row (register 0x22's pair).
     fn r22(s: &StockConfig) -> u8 {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x22).unwrap().1
+    }
+
+    #[test]
+    fn the_top_current_rows_follow_the_model() {
+        use super::super::model::Model;
+        // DCI 3 A: the fine row on the DM858E, the 10 A range's coarse row on the DM858; 10 A and ACI: the coarse
+        assert_eq!(top_current_row(2, 5, Model::DM858E), Some((6, 6)));
+        assert_eq!(top_current_row(2, 5, Model::DM858), Some((6, 5)));
+        assert_eq!(top_current_row(2, 6, Model::DM858), Some((6, 5)));
+        assert_eq!(top_current_row(3, 5, Model::DM858E), Some((6, 5)));
+        assert_eq!(top_current_row(3, 6, Model::DM858), Some((6, 5)));
+        assert_eq!(top_current_row(2, 4, Model::DM858), None);
+        // the two models' 3 A rows convert at the same rate: the timing table needs no model
+        assert_eq!(r22(&row_on(2, 5, 1, Model::DM858)), r22(&row_on(2, 5, 1, Model::DM858E)));
     }
 
     #[test]
@@ -638,7 +669,8 @@ mod tests {
         assert_eq!(g24(&row(2, 2, 1)), 0x35); // DCI 10 mA: row B
         assert_eq!(g24(&row(2, 3, 1)), 0x95); // DCI 100 mA: row B'
         assert_eq!(g24(&row(2, 4, 1)), 0x35); // DCI 1 A: row B
-        assert_eq!(g24(&row(2, 5, 1)), 0x35); // DCI 3 A: the fine row (stock index 6) — the E's
+        assert_eq!(g24(&row(2, 5, 1)), 0x95); // DCI 3 A on the DM858: the 10 A range's coarse row (stock index 5)
+        assert_eq!(g24(&row_on(2, 5, 1, super::super::model::Model::DM858E)), 0x35); // on the DM858E: the fine row
         assert_eq!(g24(&row(2, 6, 1)), 0x95); // DCI 10 A: the coarse 10A row (stock index 5)
     }
 
