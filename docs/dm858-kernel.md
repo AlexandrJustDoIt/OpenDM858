@@ -9,6 +9,9 @@ The port therefore lives in `kernel/sunxi/` and builds **mainline Linux 6.12.121
 `kernel/sunxi/README.md` for the build commands; this file records why the port looks like it does and what is still
 unknown.
 
+The SoC's registers, clocks, DMA request lines and pins are in the R40 User Manual (revision 1.0):
+[docs/datasheet/Allwinner_R40_User_Manual_V1.0.pdf](datasheet/Allwinner_R40_User_Manual_V1.0.pdf).
+
 ## Why mainline
 
 | | DHO (RK3399) | DM858 (R40) |
