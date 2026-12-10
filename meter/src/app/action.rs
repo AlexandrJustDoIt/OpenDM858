@@ -81,6 +81,12 @@ pub enum Action {
     BrowseCancel,
     /// Do nothing (a tap on the background of a dialog).
     Nop,
+    /// The controls back from a SCPI client (the REMOTE box, the BACK key in remote).
+    GoLocal,
+    /// What *IDN? answers: the DM858, or an HP 34401A.
+    ScpiIdnToggle,
+    /// The next continuity beep hold (Off, 100 ... 500 ms).
+    ContHoldNext,
     /// Close the top list: a tap outside it.
     Dismiss,
     /// Reboot into whatever the boot flag selects (the new version after an update).
@@ -391,6 +397,21 @@ impl App {
                 }
             }
             Action::Nop => {}
+            Action::GoLocal => {
+                self.go_local()?;
+                self.toast = "LOCAL: the panel has the controls".into();
+            }
+            Action::ScpiIdnToggle => {
+                self.scpi_idn_hp = !self.scpi_idn_hp;
+                self.save_state();
+                self.toast = format!("SCPI *IDN?: {}", if self.scpi_idn_hp { "HP 34401A" } else { "DM858" });
+            }
+            Action::ContHoldNext => {
+                let i = super::CONT_HOLD_STEPS.iter().position(|&h| h == self.cont_hold_ms).unwrap_or(0);
+                self.cont_hold_ms = super::CONT_HOLD_STEPS[(i + 1) % super::CONT_HOLD_STEPS.len()];
+                self.save_state();
+                self.toast = format!("Beep hold: {}", super::cont_hold_label(self.cont_hold_ms));
+            }
             Action::Dismiss => {
                 if matches!(self.overlays().last(), Some(Overlay::List(_))) {
                     self.pop_overlay();

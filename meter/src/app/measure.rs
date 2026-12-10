@@ -24,6 +24,13 @@ impl App {
             // a phased read has not produced a reading yet - the screen keeps the last one
             Ok(None) => {}
             Ok(Some(r)) => {
+                // SCPI reads the raw readings; continuity sees every raw sample before the display smoothing
+                // below, which must not delay or swallow a quick touch of the probes
+                self.log_raw(r);
+                let now_c = self.clock.now();
+                if r.function == Function::Cont {
+                    self.cont_sample(r.raw, r.overload, now_c);
+                }
                 let interval_ms = if self.trend_ms > 0 {
                     self.trend_ms
                 } else {
@@ -105,6 +112,10 @@ impl App {
                     } else {
                         self.disp_at = Some(now);
                     }
+                }
+                // a quick touch keeps its reading on screen while its beep holds, not the OL of the probes apart
+                if r.function == Function::Cont && r_overload && self.cont_holding(now_c) {
+                    show = false;
                 }
                 if show {
                     self.last = Some(r);

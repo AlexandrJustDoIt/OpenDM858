@@ -52,9 +52,11 @@ mod script;
 mod serve;
 mod theme;
 mod net;
+mod remote;
 mod sysinfo;
 mod ui;
 mod view;
+mod vxi11;
 
 use app::{App, Clock};
 use view::View;

@@ -108,6 +108,14 @@ impl App {
                         self.limit_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
                     "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
+                    "cont_hold_ms" => {
+                        if let Ok(n) = v.trim().parse::<u32>() {
+                            if super::CONT_HOLD_STEPS.contains(&n) {
+                                self.cont_hold_ms = n;
+                            }
+                        }
+                    }
+                    "scpi_idn" => self.scpi_idn_hp = v.trim().eq_ignore_ascii_case("34401A"),
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
@@ -147,6 +155,11 @@ impl App {
             self.limit_lo,
             self.limit_hi
         );
+        content.push_str(&format!(
+            "cont_hold_ms={}\nscpi_idn={}\n",
+            self.cont_hold_ms,
+            if self.scpi_idn_hp { "34401A" } else { "DM858" }
+        ));
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
     }

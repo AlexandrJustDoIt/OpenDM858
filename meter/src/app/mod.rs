@@ -24,6 +24,7 @@ mod action;
 mod beep;
 mod boot;
 mod clock;
+mod control;
 mod front;
 mod measure;
 mod overlay;
@@ -36,6 +37,7 @@ mod tests;
 
 pub use action::Action;
 pub use clock::Clock;
+pub use control::{cont_hold_label, RemoteMode, CONT_HOLD_STEPS};
 pub use front::Front;
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
@@ -178,6 +180,24 @@ pub struct App {
     pub theme: Theme,
     /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold).
     pub cont_threshold: f64,
+    /// The continuity detector: the probes touch now (every raw sample, before the display smoothing, so a touch
+    /// of a few ms is seen).
+    cont_contact: bool,
+    /// The beep of the last contact lasts at least until then (the beep hold).
+    cont_until: Option<std::time::Instant>,
+    /// The continuity beep hold in ms (one of `CONT_HOLD_STEPS`; 0 = the stock behaviour).
+    pub cont_hold_ms: u32,
+    /// Who controls the meter: the panel, or a SCPI client (VXI-11, the socket).
+    pub remote: RemoteMode,
+    /// What a SCPI client shows on the screen (DISPlay:TEXT).
+    pub remote_text: Option<String>,
+    /// *IDN? answers as an HP 34401A (for programs that look for one) instead of the DM858.
+    pub scpi_idn_hp: bool,
+    /// The SCPI engine runs an action past the remote lock.
+    remote_bypass: bool,
+    /// The raw readings for SCPI, numbered (`raw_seq` is the last number).
+    pub raw_log: std::collections::VecDeque<(u64, Reading)>,
+    pub raw_seq: u64,
     /// Display brightness in percent (1..100), stock-like scaling applied on set.
     pub brightness: u8,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
@@ -314,6 +334,15 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             cont_threshold: 10.0,
+            cont_contact: false,
+            cont_until: None,
+            cont_hold_ms: 200,
+            remote: RemoteMode::Local,
+            remote_text: None,
+            scpi_idn_hp: false,
+            remote_bypass: false,
+            raw_log: control::raw_log(),
+            raw_seq: 0,
             limit_on: false,
             limit_lo: 0.0,
             limit_hi: 1.0,
@@ -399,6 +428,12 @@ impl App {
     /// Applies an action and takes a measurement. A refused action leaves the state as it was and says why in `toast`.
     pub fn run(&mut self, a: Action) {
         self.toast.clear();
+        // a SCPI client controls the meter: the panel's and the screen's actions wait for LOCAL
+        let Some(a) = self.remote_filter(a) else {
+            self.poll_net();
+            self.measure();
+            return;
+        };
         if let Err(e) = self.apply(a) {
             self.toast = e;
         }

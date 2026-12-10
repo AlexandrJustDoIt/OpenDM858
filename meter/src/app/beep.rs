@@ -28,16 +28,14 @@ impl App {
         }
     }
 
+    /// Continuity beeps: the raw samples see the probes touch, or the hold of a quick touch runs (`cont_sample`).
     pub(super) fn continuity_active(&self) -> bool {
-        if self.meter.settings().function != Function::Cont {
-            return false;
-        }
-        let Some(r) = self.last.as_ref() else { return false };
-        if r.overload || !r.value.is_finite() {
-            return false;
-        }
-        let ohms = r.raw;
-        ohms.is_finite() && ohms <= self.cont_threshold
+        self.meter.settings().function == Function::Cont && self.cont_beep_wanted(self.clock.now())
+    }
+
+    /// Continuity is beeping now (the screen shows it too: a PC has no buzzer).
+    pub fn cont_beeping(&self) -> bool {
+        self.continuity_active()
     }
 
     pub(super) fn diode_low_continuity(&self) -> bool {

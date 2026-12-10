@@ -17,6 +17,8 @@ echo === [1/3] the meter app for the DM858 (ARMv7, static)
 pushd meter
 rustup target add armv7-unknown-linux-musleabihf >nul 2>nul
 set CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
+rem musl keeps dlopen in libc.a; the font library still asks for -ldl: an empty libdl.a answers it
+set CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-L native=%~dp0tools\dm858\musl-stub
 cargo build --release --target armv7-unknown-linux-musleabihf
 if errorlevel 1 (
     popd
