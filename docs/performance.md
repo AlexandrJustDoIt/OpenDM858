@@ -133,11 +133,12 @@ pinned to each core (`taskset 1/2/4/8`) for 60 s.
 
 ## CPU speed
 
-Since `feature/cpufreq` the kernel sets the CPU's speed and voltage by the load: cpufreq-dt, the schedutil governor,
-one policy for the four cores. The speeds are mainline's R40 table (`sun8i-r40-cpu-opp.dtsi`, 720, 912, 1008, 1104
-and 1200 MHz). The voltages are the stock firmware's for this chip (1.04, 1.14, 1.18, 1.26 and 1.32 V), 20-40 mV
-above mainline's: the board DTS says why. Before, the CPU ran at the SPL's 1008 MHz and the rail stayed at 1.32 V,
-the stock voltage for 1200 MHz.
+The kernel can set the CPU's speed and voltage by the load: cpufreq-dt, the schedutil governor, one policy for the
+four cores. The init script runs the CPU at one speed instead, its highest:
+[components/CPUFreq.md](components/CPUFreq.md) says why. The measurements below are with scaling on. The speeds are
+mainline's R40 table (`sun8i-r40-cpu-opp.dtsi`, 720, 912, 1008, 1104 and 1200 MHz). The voltages are the stock
+firmware's for this chip (1.04, 1.14, 1.18, 1.26 and 1.32 V), 20-40 mV above mainline's: the board DTS says why.
+Before, the CPU ran at the SPL's 1008 MHz and the rail stayed at 1.32 V, the stock voltage for 1200 MHz.
 
 2026-12-08, RAM boot over FEL, the app at 20 readings a second as in Drawing the screen, four phases of 6 minutes
 back to back (the app restarted for each), the temperature the mean of each phase's last 2 minutes. The speed
@@ -188,8 +189,8 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
 - The changes themselves cost the start about 0.2 s and the running app ~5 % CPU; the frame barely moves, as the
   speed it runs at matters more than the changing. The rest of the start's gap to 1008 MHz is the start running at
   720-912 MHz.
-- The init script sets 20 ms (`kernel/sunxi/initramfs.sh`). The boot image with it: the first frame 0.59 s at boot,
-  0.63-0.65 s on a restart, 35 bus interrupts a second, a 16.0 ms frame at 46 % CPU, the SoC at 48.0 degrees.
+- 20 ms is the limit to use with scaling on. The boot image with it: the first frame 0.59 s at boot, 0.63-0.65 s on
+  a restart, 35 bus interrupts a second, a 16.0 ms frame at 46 % CPU, the SoC at 48.0 degrees.
 
 ## How to measure
 

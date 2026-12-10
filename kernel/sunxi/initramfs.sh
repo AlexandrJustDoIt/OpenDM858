@@ -166,10 +166,11 @@ mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
 dmesg -n 1 2>/dev/null || true
 echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 
-# The CPU speed governor (schedutil) may change the speed every 3.3 ms (1.5 times the transition latency), and each
-# change writes the PMIC over I2C and relocks the CPU's PLL: at ~100 changes a second that cost the meter app ~5 %
-# CPU and 0.2 s of its start. Every 20 ms keeps what scaling saves (docs/performance.md, CPU speed).
-echo 20000 > /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us 2>/dev/null || true
+# The CPU at one speed, its highest (1200 MHz): a change of speed writes the PMIC over I2C and relocks the CPU's PLL,
+# every core on the 24 MHz oscillator meanwhile, and that holds the measurement's reads of the HY3131 up for
+# milliseconds. cpufreq stays in the kernel, and its cooling device still slows the CPU at the 80 degree trip
+# (docs/components/CPUFreq.md).
+echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null || true
 
 # fallback device nodes if devtmpfs is unavailable
 [ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
