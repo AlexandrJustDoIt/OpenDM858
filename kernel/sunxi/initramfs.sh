@@ -245,6 +245,17 @@ for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-j
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
 done
 
+# USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, and the rtw88/rtw89 drivers cover the
+# faster Realtek sticks (kernel/sunxi/modules/); modprobe pulls in what each needs (modules.dep).
+# A stick plugged in later comes up through the kernel's uevent helper (/sbin/hotplug, above).
+if [ -w /proc/sys/kernel/hotplug ]; then
+    echo /sbin/hotplug > /proc/sys/kernel/hotplug
+fi
+echo "opendm858 init: loading WLAN modules"
+for m in rtw88_8821au rtw89_8851bu; do
+    modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
+done
+
 # Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
 if [ -f /ord_gpio_ctl.ko ]; then
     insmod /ord_gpio_ctl.ko 2>/dev/null && echo "opendm858 init: ord_gpio_ctl loaded" || echo "opendm858 init: insmod ord_gpio_ctl failed"
@@ -467,6 +478,14 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
 add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
+# The kernel's uevent helper: load the module a hot-plugged device asks for - the WLAN sticks
+# plugged in after boot come this way. devtmpfs makes the device nodes by itself.
+add_file_data("sbin/hotplug", """#!/bin/sh
+if [ -n "$MODALIAS" ]; then
+    modprobe -q "$MODALIAS" 2>/dev/null
+fi
+exit 0
+""", 0o755)
 # reboot and poweroff: the MCU restarts or switches off the whole meter, the panel included, at
 # the end of the shutdown (meter-power.sh); reboot efex resets the SoC alone, as FEL needs
 add_file("sbin/meter-power", os.path.join(os.path.dirname(reboot_efex), "meter-power.sh"), 0o755)
@@ -553,13 +572,17 @@ for m in ("ord_gpio_ctl.ko",):
 # modules.dep, taken from the modules_install tree build.sh packs.
 display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "sun4i-tcon", "sun4i-frontend",
                    "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
+# The WLAN drivers of a newer kernel for the Realtek USB sticks (kernel/sunxi/modules/):
+# rtw88 for the RTL8821AU/8811AU, rtw89 for the RTL8851BU. rtl8xxxu (RTL8188EU) is in the kernel.
+wifi_modules = ("rtw88_core", "rtw88_usb", "rtw88_88xxa", "rtw88_8821a", "rtw88_8821au",
+                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu")
 with tarfile.open(sys.argv[8]) as t:
     members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
     found = set()
     for name, m in sorted(members.items()):
         base = os.path.basename(name)
         keep = base in ("modules.dep", "modules.alias", "modules.softdep", "modules.builtin", "modules.order")
-        if base.endswith(".ko") and base[:-3] in display_modules:
+        if base.endswith(".ko") and (base[:-3] in display_modules or base[:-3] in wifi_modules):
             keep = True
             found.add(base[:-3])
         if not keep:
@@ -570,9 +593,9 @@ with tarfile.open(sys.argv[8]) as t:
             if not any(e[0] == d for e in entries):
                 add_dir(d)
         add_file_data(name, t.extractfile(m).read(), 0o644)
-    missing = set(display_modules) - found
+    missing = (set(display_modules) | set(wifi_modules)) - found
     if missing:
-        sys.exit("initramfs.sh: display modules missing from the build: " + " ".join(sorted(missing)))
+        sys.exit("initramfs.sh: modules missing from the build: " + " ".join(sorted(missing)))
 
 def cpio_newc(entries):
     buf = bytearray()

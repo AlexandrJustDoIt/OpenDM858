@@ -25,6 +25,7 @@ mod script;
 mod serve;
 mod theme;
 mod net;
+mod sysinfo;
 mod ui;
 mod view;
 

@@ -247,9 +247,17 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   ssh root@192.168.50.147        # no password - a trusted network is assumed
   ```
 
-- **WiFi** (a USB dongle - Realtek/MediaTek/Atheros, with its firmware in the image): *System → Network →
-  WiFi Config* sets the network and password; *Apply* joins it. The top bar shows the WLAN address as a
-  second line under LAN while the dongle is in.
+- **WiFi** (a USB dongle): *System → Network → WiFi Config* sets the network and password; *Apply* joins
+  it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
+  driver comes up with it. The top bar shows the WLAN address as a
+  second line under LAN while the dongle is in. Supported sticks (tested with the OOS project's drivers,
+  built from a newer kernel beside ours):
+
+  | Stick | Driver | Real throughput |
+  |---|---|---|
+  | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
+  | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
+  | RTL8188EU (2.4 GHz, N150) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
 
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
@@ -421,7 +429,8 @@ the risk is yours. Do not use it for anything that matters.
 
 - **[OOS](https://github.com/dekajoule/oos)** (dekajoule), the open replacement for the Rigol DHO800/DHO900
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
-  package, the switch back to stock) and its README are the template this project follows.
+  package, the switch back to stock) and its README are the template this project follows - and its
+  `rtw88`/`rtw89` WLAN drivers and stick-testing are what the meter's WiFi runs on.
 - **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
   measurement rhythm of the readings (the capacitance output stands and updates the way the DM40's does) and
   the numbers everything here was checked against.

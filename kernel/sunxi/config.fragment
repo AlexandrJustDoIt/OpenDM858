@@ -13,6 +13,9 @@ CONFIG_BLK_DEV_SD=y
 CONFIG_USB_STORAGE=y
 # Touch controller OOS also carries for the DHO (docs/dm858.md); the panel node is still unknown.
 CONFIG_TOUCHSCREEN_EDT_FT5X06=y
+# The kernel's uevent helper: /sbin/hotplug loads the module a hot-plugged device asks for (a
+# WLAN stick plugged in after boot); devtmpfs makes the device nodes by itself.
+CONFIG_UEVENT_HELPER=y
 # GPIO and spidev for the HY3131/relay bring-up. The bus wiring itself is not in the DTS yet.
 CONFIG_GPIOLIB=y
 CONFIG_SPI_SPIDEV=y
