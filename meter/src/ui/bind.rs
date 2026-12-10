@@ -31,7 +31,7 @@ pub(super) struct Binding {
     plot: RefCell<Plot>,
     preview: RefCell<Plot>,
     /// the value's image when it is stretched: the reading and colour it shows
-    value_image: RefCell<Option<(String, [u8; 3])>>,
+    value_image: RefCell<Option<(String, [u8; 3], i32, i32)>>,
 }
 
 impl Binding {
@@ -299,7 +299,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
 }
 
 /// The main read-out: the reading, the left column, the bar graph and the trend.
-fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview: &RefCell<Plot>, last_value: &RefCell<Option<(String, [u8; 3])>>) {
+fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview: &RefCell<Plot>, last_value: &RefCell<Option<(String, [u8; 3], i32, i32)>>) {
     let g = ui.global::<UiMeter>();
     let s = app.meter.settings();
     let t = &app.theme;
@@ -312,18 +312,19 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview
     let pct = app.value_fill.map_or(app.value_font.fill() as u16, |p| p as u16);
     g.set_value_fill(pct.min(100) as f32 / 100.0);
     g.set_value_stretch(pct.max(100) as f32 / 100.0);
-    // stretched: the digits as an image (made again only when the reading or its colour changes)
+    // stretched: the digits as an image at the layout's size and stretch (made again only when one of them, the
+    // reading or its colour changes)
     if pct > 100 {
         let (v, _) = app.main_parts();
         let rgb = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
-        let key = (v.clone(), rgb);
+        let (px, stretch) = (ui.get_value_font_px(), ui.get_value_stretch_used());
+        let key = (v.clone(), rgb, px.round() as i32, (stretch * 1000.0).round() as i32);
         let mut cache = last_value.borrow_mut();
-        if cache.as_ref() != Some(&key) {
-            if let Some((img, w, h)) = super::stretch::value_image(&v, rgb) {
+        if stretch > 1.0 && cache.as_ref() != Some(&key) {
+            if let Some((img, w, h)) = super::stretch::value_image(&v, rgb, px, stretch) {
                 g.set_value_image(img);
                 g.set_value_image_w(w);
                 g.set_value_image_h(h);
-                g.set_value_image_ref(super::stretch::REF_PX);
             }
             *cache = Some(key);
         }

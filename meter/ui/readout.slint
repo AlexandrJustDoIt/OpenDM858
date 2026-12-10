@@ -47,7 +47,8 @@ component Value inherits Rectangle {
     // past the largest size the digits stretch up and down only (1: none), up to `max-h` high
     in property <float> stretch: 1.0;
     in property <length> max-h: 10000px;
-    property <float> stretch-used: max(1.0, min(root.stretch, root.max-h / max(value.font-size, 1px)));
+    out property <float> stretch-used: max(1.0, min(root.stretch, root.max-h / max(value.font-size, 1px)));
+    out property <length> font-px: value.font-size;
     // the digit height drawn, which is also where the baseline is
     out property <length> digit-h: value.font-size * root.stretch-used;
     // DSEG7 is bundled in bold italic only; a user's face is drawn as it comes
@@ -88,13 +89,11 @@ component Value inherits Rectangle {
     }
     // the value stretched vertically: the same digits as an image, as wide as the text and taller
     if root.stretch-used > 1.0 && root.bundled: Image {
-        property <float> k: value.font-size / 1px / Meter.value-image-ref;
-        width: Meter.value-image-w * self.k * 1px;
+        width: Meter.value-image-w * 1px;
         x: root.width - self.width;
         y: 0px;
-        height: Meter.value-image-h * self.k * 1px * root.stretch-used;
+        height: Meter.value-image-h * 1px;
         source: Meter.value-image;
-        image-fit: ImageFit.fill;
     }
 }
 
@@ -102,6 +101,9 @@ export component MainPanel inherits Rectangle {
     in property <Reading> reading;
     // the trend's grid in pixels, for the trace
     out property <int> trend-points: trend.points;
+    // the value's size and vertical stretch, for its image when stretched
+    out property <length> value-font-px: value.font-px;
+    out property <float> value-stretch-used: value.stretch-used;
     out property <int> trend-rows: trend.rows;
 
     border-radius: max(Theme.radius, 8px);
