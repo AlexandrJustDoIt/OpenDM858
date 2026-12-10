@@ -108,7 +108,20 @@ impl App {
                     } else {
                         self.disp_at = Some(now);
                     }
+                } else if !cfg!(test) && r.overload && self.meter.settings().function != Function::Cont {
+                    // OL shows when it holds for a second sample: one stray overloaded sample (a floating input, the
+                    // edge of a range) leaves the averaged value on screen
+                    self.ol_run = self.ol_run.saturating_add(1);
+                    let shown_ol = self.last.as_ref().is_some_and(|l| l.overload && l.function == r.function);
+                    if self.ol_run < 2 && !shown_ol && self.last.as_ref().is_some_and(|l| l.function == r.function) {
+                        show = false;
+                    } else {
+                        self.disp_sum = 0.0;
+                        self.disp_n = 0;
+                        self.disp_at = Some(self.clock.now());
+                    }
                 } else if !cfg!(test) && !r.overload {
+                    self.ol_run = 0;
                     // The rate is the stock's software averaging here (the chip runs as it does; only the ohm rows
                     // change R22): the digits show the mean of the raw samples over the rate's interval - Slow 1 s,
                     // Medium 500 ms, Fast 200 ms; the bar graph and the chart follow every reading (`live`). A real change (over a tenth of the range: a probe touching, another
