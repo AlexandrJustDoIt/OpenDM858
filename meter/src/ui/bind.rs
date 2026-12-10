@@ -487,6 +487,7 @@ fn set_theme(ui: &MainWindow, t: &Theme) {
     g.set_accent(color_of(t.accent));
     g.set_reading(color_of(t.reading));
     g.set_value(color_of(t.value));
+    g.set_value_fg(color_of(t.value_fg));
     g.set_plot(color_of(t.plot));
     g.set_bar_fill(color_of(t.bar_fill));
     g.set_ok(color_of(t.ok));

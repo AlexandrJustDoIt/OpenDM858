@@ -72,6 +72,9 @@ pub struct Theme {
     pub accent: Rgb,
     pub reading: Rgb,
     pub value: Rgb,
+    /// The settings' values at the right edge of a menu row: green on the dark themes, the light
+    /// theme's dark blue on paper (green does not read on white).
+    pub value_fg: Rgb,
     pub plot: Rgb,
     pub gauge: Rgb,
     pub bar_fill: Rgb,
@@ -104,6 +107,7 @@ impl Theme {
             accent: rgb(0xf4, 0xf4, 0xf4),
             reading: rgb(0xf2, 0xf0, 0x20),
             value: rgb(0xf2, 0xf0, 0x20),
+            value_fg: rgb(0x40, 0xff, 0x40),
             plot: rgb(0xf2, 0xf0, 0x20),
             gauge: rgb(0x33, 0xa8, 0xe6),
             bar_fill: rgb(0x35, 0xb0, 0xee),
@@ -136,6 +140,7 @@ impl Theme {
             accent: rgb(0xff, 0xe8, 0x5e),
             reading: rgb(0xb8, 0xff, 0x4a),
             value: rgb(0xb8, 0xff, 0x4a),
+            value_fg: rgb(0x40, 0xff, 0x40),
             plot: rgb(0xff, 0xe8, 0x5e),
             gauge: rgb(0x66, 0xd9, 0xef),
             bar_fill: rgb(0x66, 0xd9, 0xef),
@@ -168,6 +173,7 @@ impl Theme {
             accent: rgb(0x26, 0x57, 0xc9),
             reading: rgb(0x26, 0x57, 0xc9),
             value: rgb(0x3d, 0x2b, 0x1f),
+            value_fg: rgb(0x26, 0x57, 0xc9),
             plot: rgb(0x26, 0x57, 0xc9),
             gauge: rgb(0x2b, 0x86, 0xc2),
             bar_fill: rgb(0xb2, 0xb8, 0xbf),

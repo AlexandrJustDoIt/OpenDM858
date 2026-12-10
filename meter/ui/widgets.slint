@@ -54,9 +54,9 @@ export component Btn inherits Rectangle {
         x: parent.width - self.width - 14px;
         width: 160px;
         text: root.value;
-        // the setting or the reading at the right edge: bright green, 16 px Medium (the fattest
-        // bundled face) so the strokes are more than a pixel of half-covered antialiasing
-        color: #40ff40;
+        // the setting or the reading at the right edge: the theme's value colour (green on the dark
+        // themes), 16 px Medium so the strokes are more than a pixel of half-covered antialiasing
+        color: Theme.value-fg;
         font-size: 16px;
         font-weight: 500;
         horizontal-alignment: right;
