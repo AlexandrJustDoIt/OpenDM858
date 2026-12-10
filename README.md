@@ -248,7 +248,8 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   ```
 
 - **WiFi** (a USB dongle): *System → Network → WiFi Config* sets the network and password; *Apply* joins
-  it, and the meter **rejoins the saved network at every start**. The top bar shows the WLAN address as a
+  it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
+  driver comes up with it. The top bar shows the WLAN address as a
   second line under LAN while the dongle is in. Supported sticks (tested with the OOS project's drivers,
   built from a newer kernel beside ours):
 

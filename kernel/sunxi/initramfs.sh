@@ -251,6 +251,10 @@ done
 
 # USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, and the rtw88/rtw89 drivers cover the
 # faster Realtek sticks (kernel/sunxi/modules/); modprobe pulls in what each needs (modules.dep).
+# A stick plugged in later comes up through the kernel's uevent helper (/sbin/hotplug, above).
+if [ -w /proc/sys/kernel/hotplug ]; then
+    echo /sbin/hotplug > /proc/sys/kernel/hotplug
+fi
 echo "opendm858 init: loading WLAN modules"
 for m in rtw88_8821au rtw89_8851bu; do
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
@@ -484,6 +488,14 @@ add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
 add_file("sbin/fbserv", fbserv, 0o755)
 add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
+# The kernel's uevent helper: load the module a hot-plugged device asks for - the WLAN sticks
+# plugged in after boot come this way. devtmpfs makes the device nodes by itself.
+add_file_data("sbin/hotplug", """#!/bin/sh
+if [ -n "$MODALIAS" ]; then
+    modprobe -q "$MODALIAS" 2>/dev/null
+fi
+exit 0
+""", 0o755)
 # reboot and poweroff: the MCU restarts or switches off the whole meter, the panel included, at
 # the end of the shutdown (meter-power.sh); reboot efex resets the SoC alone, as FEL needs
 add_file("sbin/meter-power", os.path.join(os.path.dirname(reboot_efex), "meter-power.sh"), 0o755)
