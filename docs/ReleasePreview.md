@@ -1,110 +1,91 @@
-# OpenDM858 0.0.4
+# OpenDM858 0.0.5
 
 Release notes. The version lives in `meter/Cargo.toml` (CI checks the tag); *About* shows the version and
-the build commit. 80 commits since `v0.0.2`. The boot chain, the screen, measurements and the power
-control are the work of **Stefanos (FireDeveloper)**, merged from his branches and PRs (#23-#26, #29-#31);
-the network (WiFi, Remote UI, updates) and the recovery kit are the rest of the project's work.
+the build commit. 25 commits since `v0.0.4`. The display, the remote screen, the network identity and the
+DMA findings are **FireDeveloper**'s work (PRs #33-#36, #38, #40, #44); the WLAN drivers, the hardware page
+and the legibility pass are the rest of the project's.
 
-## What's new since 0.0.2
+## What's new since 0.0.4
 
-**WiFi (USB dongles)**
-- Common Realtek/MediaTek/Atheros sticks (drivers, firmware, wpa_supplicant and iw in the image):
-  *System -> Network -> WiFi Config* scans the networks, offers the SSID from a list and takes the password
-  on a full keyboard (123 / ABC / Sym pages - every printable symbol of a WPA passphrase).
-- The dongle joins with one *Apply* (the screen never waits for it - the network work runs in the
-  background), and **rejoins the saved network at every start** - no setup after a power cycle.
-- WiFi is always DHCP, so the wired LAN keeps its address (the same IP on two interfaces used to switch
-  the LAN off). The top bar shows WLAN under LAN; both refresh live.
+**The display on mainline DRM** (FireDeveloper)
+- The 1024x600 panel runs on mainline DRM (DE2 -> TCON -> DSI), the BSP display stack is gone (about
+  107 000 lines out). The meter draws **straight into KMS buffers** and flips at the vblank: no tearing,
+  the console can no longer draw over the meter, and the screen is paced by the display - the readings
+  land every 4th vblank (19.9 a second), 599 of 600 flips exactly on time. `--display` replaces `--fb`.
 
-**Power and restarts** (FireDeveloper)
-- Restarts and power-offs go through the front-panel MCU, which owns the meter's power: `reboot` and
-  *System -> Reboot* power-cycle the whole meter, the panel included, and `poweroff` goes to standby
-  (red LED; one press of the power key starts it). The stock no longer starts with a dark screen after a
-  restart out of OpenDM858. `reboot efex` (FEL) is unchanged.
+**One remote screen** (FireDeveloper)
+- The Remote UI runs from the start on **port 80** (fbserv is gone): anyone on the network may watch,
+  and *System > Remote control* (the former Remote UI switch) lets the browser use the meter - touches,
+  commands and uploads are refused while it is off. The page streams **the changed rectangles of every
+  drawn frame** (RLE + deflate): 1.8 KB per change against the 69 KB PNG of 0.0.4, at ~20 fps, with the
+  meter's CPU at 12-18% while a browser watches.
 
-**Boot and recovery** (fixes the 0.0.1/0.0.2 reports)
-- *Boot Default* checks everything before it writes (refused = nothing written), the stock loader is kept
-  inside the meter, and the menu shows what will actually boot. "Shows Stock but boots OpenDM858" is fixed.
-- `restore-stock/` - a stock-restoration kit for stuck units (the loader image + scripts, dry run by
-  default). **Verified working on Linux and on Windows** (the .bat needs nothing but the built-in
-  `ssh.exe`; the meter has no scp/sftp of its own).
-- The GEL install keeps a backup of the loader in `/data/opendm858/` and `/rigol/data` on the stick.
+**The meter tells the router who it is** (FireDeveloper)
+- The **factory MAC** from Rigol's `/rigol/data/mac.conf` (as the stock's `eth.sh` did), and the name
+  `DM858-<serial>` / `DM858E-<serial>` from `productconfig.ini` - the router sees the meter as the stock
+  saw it, and gives it the same address.
 
-**Screen and performance** (FireDeveloper)
-- The UI is on Slint (all screens, Roboto/DSEG7) - faster and cooler; the hand-drawn renderer and the 9 MB
-  font atlas are gone.
-- All four R40 cores now run, with CPU frequency/voltage scaling (720 MHz-1.2 GHz, throttling at 80 C).
-- `WARMUP`/`SETTLED` from the drift of the internal temperature, and the temperature on screen.
-- Menu/popup fixes, capacitance (averaging, steady readings), honest resolution digits (4.5/5.5), continuity,
-  MIN/MAX/trend protected from OL and range changes.
+**WLAN sticks**
+- The **rtw88/rtw89** drivers of a newer kernel for the faster Realtek sticks (RTL8821AU/8811AU and
+  RTL8851BU - the same way the OOS project carries them for its scopes): about 20-30 Mbit/s through the
+  RTL8811AU and up to ~80 through the RTL8851BU. The RTL8188EU stays on `rtl8xxxu`.
+- A stick **plugged in after boot finds its driver** (the kernel's uevent helper answers a MODALIAS with
+  a modprobe).
+- The Motorcomm **YT8512 PHY** (the same one the DHO924S has) negotiates again after its set-up: the link
+  no longer comes up at 10 Mbit/s until the cable is replugged (OOS's fix).
 
-**Measurements** (FireDeveloper)
-- Duty cycle and pulse width on FREQ/PERIOD; LIMIT (PASS/FAIL, colour, beeper); AD1CHOP on/off.
-- FREQ/PERIOD ranges are shown in volts, as the data sheet has them (they said "hertz" before).
+**The UI reads from across the room**
+- The button names and the settings' values go **16 px Medium**: at 12-14 px every stroke was one pixel of
+  half-covered antialiasing and read as torn on the panel. The small captions join in Medium, the 2 and 4
+  of the ohm keys match their omega, and the top bar says **SINGLE** and **SLOW / MEDIUM / FAST**.
+- The values take **the theme's colour**: green on the dark themes, the light theme's dark brown.
 
-**Network**
-- *Remote UI* - the meter's screen in a browser at `http://<meter>:8080/` (turn *System -> Remote UI* on),
-  ~30 fps, the mouse as the touch screen (panel and browser work side by side) and a script command box.
-- Updates over the network: *Upload & install* in the browser, or `echo install ... > /tmp/opendm858-cmd`
-  over SSH; the meter asks "Install this update?" like it does for a file on a stick.
-- SCPI: `SYST:TEMP?` / `SYST:TEMP:CJ?` - the temperature in the log for tempco work.
+**System > Hardware**
+- What the meter says about itself: the CPU load and the fastest core's clock, the SoC temperature, the
+  memory in use (with the percent), the room left in `/data`, the uptime and the dongle's signal.
 
-**Kernel**
-- Updated **6.12.119 -> 6.12.121** - the current point release of the 6.12 LTS branch (stable-branch fixes);
-  `kernel.release = 6.12.121-opendm858`.
+**The settings in one style**
+- *Ethernet Config* becomes a menu page like *WiFi Config* (Mode, the addresses through the keyboard,
+  SSH, Apply, the LAN IP); the Network menu reads Ethernet Config, WiFi Config, Refresh Status.
 
-**System** (FireDeveloper)
-- `fel-boot.sh` boots the kernel it loads, not the one found on the eMMC.
-- CI: tests + clippy + repeatable UI scripts + boot-logic checks; the version tied to the tag and the commit.
+**Engineering** (FireDeveloper)
+- `docs/components/DMA.md`: every DMA finding of this cycle - the request lines, why the EMAC's FIFO DMA
+  modes do not work with this DMAC, the measured costs (there is no Ethernet ceiling: the CPU copy runs at
+  87/91 Mbit/s and the 3.5 Mbit/s was the old remote screen's encoding), why SPI DMA never runs, and the
+  `sun6i-dma` channel 8-15 bug. The Allwinner R40 User Manual joins the docs, the docs are English
+  throughout, and `build-fast.sh` rebuilds what a dropped patch had changed.
 
 ## Installing
 
 ### 1. From a stock meter
 1. Put `OpenDM858Update.GEL` from this release in the root of a USB stick (FAT32).
 2. On the meter: *System/Utility -> Update*, pick the GEL - the stock updater flashes it itself.
-3. Check: *About* = `0.0.4`; `/data/opendm858/opendm858-stock-loader.img` exists
-   (`ssh root@<ip> ls -l /data/opendm858/`).
 
-Only the recovery slot (p10) and the loader (sector 16) are written; the stock system, calibration and
-licence are untouched, and everything overwritten is backed up first. Try before installing:
-`kernel/sunxi/fel-boot.sh` boots the build over FEL/RAM without writing anything.
+### 2. From a meter with 0.0.4
+Any way you like - they all work:
+- *System -> Install Update* from a USB stick;
+- *Remote UI -> Upload & install* at `http://<meter>:8080/`... the Remote UI now lives at
+  **`http://<meter>/`** (port 80) - *System -> Remote control* lets the browser use the meter;
+- over SSH: `ssh root@<ip> "cat > /tmp/OpenDM858Update.GEL" < OpenDM858Update.GEL` and then
+  `echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd`.
 
-### 2. From a meter with 0.0.1 / 0.0.2
-1. First bring the stock loader's backup into the meter (those versions kept it only on the stick):
+From 0.0.1 / 0.0.2 first bring the stock loader's backup into `/data/opendm858/` (those versions kept it
+only on the stick) - see the 0.0.4 notes.
 
-   ```sh
-   ssh root@192.168.50.147 "cat > /data/opendm858/opendm858-stock-loader.img" < restore-stock/dm858-stock-loader.img
-   ```
-
-   (or `dm858-stock-loader-latest.img` from your install stick; only a verified image is accepted. The
-   meter has no scp/sftp - the file goes through the shell.)
-2. Update - any way you like: *System -> Install Update* from the stick - or *Remote UI ->
-   Upload & install* at `http://<meter>:8080/` - or over SSH:
-   `ssh root@<ip> "cat > /tmp/OpenDM858Update.GEL" < OpenDM858Update.GEL` and then
-   `echo install /tmp/OpenDM858Update.GEL > /tmp/opendm858-cmd`.
-3. Check: *About* = `0.0.4`; *Boot Default* switches both ways (a restart is enough - since 0.0.4 the
-   meter power-cycles itself through the MCU).
-
-### 3. If the meter is stuck (0.0.1/0.0.2)
-1. `./restore-stock.sh root@192.168.50.147 --yes` (Windows: `restore-stock.bat root@192.168.50.147 --yes`)
-   - the stock loader comes back (dry run by default).
-2. Power off, ~10 s, power on - the meter is stock again.
-3. Install 0.0.4 as in scenario 1.
-
-### Back to stock
-*System -> Boot Default -> Stock* (needs the backup in `/data/opendm858/`) + a restart; no backup -
-`restore-stock/`.
+### 3. If the meter is stuck
+`./restore-stock.sh root@<ip> --yes` (Windows: `restore-stock.bat root@<ip> --yes`), cold power cycle,
+then install as in scenario 1.
 
 ## Verified on hardware for this release
-- Install from stock from a USB stick (the loader backup lands in `/data/opendm858/`).
-- Update 0.0.2 -> 0.0.4 from a stick and over the network (*Upload & install*).
-- *Boot Default* both ways; restarts and power-offs through the MCU (full power cycle, standby + one press).
-- `restore-stock/` on a stuck unit - dry run and `--yes`, on Linux and on Windows.
-- *Remote UI* from a PC; an update through *Upload & install*.
-- WiFi dongle (RTL8188EU): the WLAN line, joining from *WiFi Config*, an IP and SSH over WiFi, and
-  rejoining the saved network after a power cycle.
+- The KMS display: no tearing, the console stays out, the flips land on their vblanks.
+- The remote screen: 197 frames in 10 s at 1814 B each, the meter's CPU 12-18%.
+- TCP over the wire: 72 Mbit/s out and 35 in with the app drawing (87/91 stopped - the CPU copy is not
+  the ceiling; see `docs/components/DMA.md`).
+- The factory MAC and the `DM858-<serial>` name.
+- WiFi: the RTL8188EU joins and rejoins the saved network after a power cycle; the hot-plug path brings
+  a stick up when it is plugged in after boot.
+- The legibility pass on the panel: the small text reads at working distance.
 
 ## Artifacts
 `OpenDM858Update.GEL`, `opendm858-boot.img`, `u-boot-sunxi-with-spl.bin`, `emmc-install.sh`, and the
-restore kit `restore-stock.sh` / `restore-stock.bat` / `dm858-stock-loader.img` (SHA256SUMS in the
-repository).
+restore kit `restore-stock.sh` / `restore-stock.bat` / `dm858-stock-loader.img`.
