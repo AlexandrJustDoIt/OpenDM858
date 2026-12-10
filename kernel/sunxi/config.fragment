@@ -83,6 +83,9 @@ CONFIG_CFG80211=y
 CONFIG_MAC80211=y
 CONFIG_WLAN_VENDOR_REALTEK=y
 CONFIG_RTL8XXXU=y
+# the RTL8188CUS/8192CU sticks (Edimax EW-7811Un 7392:7811 and the like) are only in rtl8xxxu's table, and its
+# 8192c code only built, with the "untested" ones - several of them, the Edimax among them, are marked tested there
+CONFIG_RTL8XXXU_UNTESTED=y
 CONFIG_WLAN_VENDOR_MEDIATEK=y
 CONFIG_MT7601U=y
 CONFIG_WLAN_VENDOR_ATH=y

@@ -126,7 +126,9 @@ impl App {
                         },
                     );
                     let now = self.clock.now();
-                    let shown = self.last.as_ref().filter(|l| !l.overload && l.function == r.function && l.range == r.range);
+                    // the shown value stays comparable across an autorange step (both are in base units): only a new
+                    // function (or nothing shown yet, or OL) starts afresh
+                    let shown = self.last.as_ref().filter(|l| !l.overload && l.function == r.function);
                     // a step must hold: the next sample lands where this one did (within 5 % of the range) - a real
                     // change does, noise that strays over a tenth of the range for one sample does not
                     let far = shown.is_some_and(|l| (r.value - l.value).abs() > fs.abs() * 0.10);
