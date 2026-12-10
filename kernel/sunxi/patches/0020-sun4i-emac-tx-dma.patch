@@ -1,0 +1,219 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] net: emac: send frames with the SoC DMA too
+
+The driver moved received frames with the SoC DMA but always wrote
+transmitted ones from the CPU, word by word into the TX FIFO - about
+3.5 Mbit/s of the 100 Mbit link. Mirror the receive DMA for the send
+direction (EMAC_TX is request line 20 of the DMAC, EMAC_RX is 19): the
+DMAC fills the FIFO and the completion sets the packet length and asks
+for the line, as the CPU path does. Without the channels (no dmas in
+the DTS) or on any DMA error the CPU path runs exactly as before.
+
+--- a/drivers/net/ethernet/allwinner/sun4i-emac.c
++++ b/drivers/net/ethernet/allwinner/sun4i-emac.c
+@@ -88,15 +88,18 @@
+ 
+ 	phy_interface_t		phy_interface;
+ 	struct dma_chan	*rx_chan;
++	struct dma_chan	*tx_chan;
+ 	phys_addr_t emac_rx_fifo;
++	phys_addr_t emac_tx_fifo;
+ };
+ 
+ struct emac_dma_req {
+ 	struct emac_board_info *db;
+ 	struct dma_async_tx_descriptor *desc;
+ 	struct sk_buff *skb;
+-	dma_addr_t rxbuf;
++	dma_addr_t buf;
+ 	int count;
++	int channel;
+ };
+ 
+ static void emac_update_speed(struct net_device *dev)
+@@ -219,7 +222,7 @@
+ static struct emac_dma_req *
+ emac_alloc_dma_req(struct emac_board_info *db,
+ 		   struct dma_async_tx_descriptor *desc, struct sk_buff *skb,
+-		   dma_addr_t rxbuf, int count)
++		   dma_addr_t buf, int count)
+ {
+ 	struct emac_dma_req *req;
+ 
+@@ -230,7 +233,7 @@
+ 	req->db = db;
+ 	req->desc = desc;
+ 	req->skb = skb;
+-	req->rxbuf = rxbuf;
++	req->buf = buf;
+ 	req->count = count;
+ 	return req;
+ }
+@@ -249,7 +252,7 @@
+ 	int rxlen = req->count;
+ 	u32 reg_val;
+ 
+-	dma_unmap_single(db->dev, req->rxbuf, rxlen, DMA_FROM_DEVICE);
++	dma_unmap_single(db->dev, req->buf, rxlen, DMA_FROM_DEVICE);
+ 
+ 	skb->protocol = eth_type_trans(skb, dev);
+ 	netif_rx(skb);
+@@ -327,6 +330,93 @@
+ 	return ret;
+ }
+ 
++static void emac_dma_out_done_callback(void *arg)
++{
++	struct emac_dma_req *req = arg;
++	struct emac_board_info *db = req->db;
++	struct net_device *dev = db->ndev;
++	unsigned long flags;
++	int channel = req->channel;
++
++	dma_unmap_single(db->dev, req->buf, req->count, DMA_TO_DEVICE);
++
++	/* the whole frame sits in the FIFO now: set its length and ask for the
++	 * line, exactly what the CPU path does right after its own writes */
++	spin_lock_irqsave(&db->lock, flags);
++	if (channel == 0) {
++		writel(req->count, db->membase + EMAC_TX_PL0_REG);
++		writel(readl(db->membase + EMAC_TX_CTL0_REG) | 1,
++		       db->membase + EMAC_TX_CTL0_REG);
++	} else {
++		writel(req->count, db->membase + EMAC_TX_PL1_REG);
++		writel(readl(db->membase + EMAC_TX_CTL1_REG) | 1,
++		       db->membase + EMAC_TX_CTL1_REG);
++	}
++	netif_trans_update(dev);
++	spin_unlock_irqrestore(&db->lock, flags);
++
++	dev->stats.tx_bytes += req->count;
++	dev_consume_skb_any(req->skb);
++	emac_free_dma_req(req);
++}
++
++static int emac_dma_outblk_32bit(struct emac_board_info *db,
++		struct sk_buff *skb, void *wrptr, int count, int channel)
++{
++	struct dma_async_tx_descriptor *desc;
++	struct emac_dma_req *req;
++	dma_addr_t txbuf;
++	dma_cookie_t cookie;
++	int ret = 0;
++
++	txbuf = dma_map_single(db->dev, wrptr, count, DMA_TO_DEVICE);
++	ret = dma_mapping_error(db->dev, txbuf);
++	if (ret) {
++		dev_err(db->dev, "dma mapping error.\n");
++		return ret;
++	}
++
++	desc = dmaengine_prep_slave_single(db->tx_chan, txbuf, count,
++					   DMA_MEM_TO_DEV,
++					   DMA_PREP_INTERRUPT | DMA_CTRL_ACK);
++	if (!desc) {
++		dev_err(db->dev, "prepare slave single failed\n");
++		ret = -ENOMEM;
++		goto prepare_err;
++	}
++
++	req = emac_alloc_dma_req(db, desc, skb, txbuf, count);
++	if (!req) {
++		dev_err(db->dev, "alloc emac dma req error.\n");
++		ret = -ENOMEM;
++		goto alloc_req_err;
++	}
++	req->channel = channel;
++
++	desc->callback_param = req;
++	desc->callback = emac_dma_out_done_callback;
++
++	cookie = dmaengine_submit(desc);
++	ret = dma_submit_error(cookie);
++	if (ret) {
++		dev_err(db->dev, "dma submit error.\n");
++		goto submit_err;
++	}
++
++	dma_async_issue_pending(db->tx_chan);
++	return ret;
++
++submit_err:
++	emac_free_dma_req(req);
++
++alloc_req_err:
++	dmaengine_desc_free(desc);
++
++prepare_err:
++	dma_unmap_single(db->dev, txbuf, count, DMA_TO_DEVICE);
++	return ret;
++}
++
+ /* ethtool ops */
+ static void emac_get_drvinfo(struct net_device *dev,
+ 			      struct ethtool_drvinfo *info)
+@@ -554,6 +644,20 @@
+ 
+ 	writel(channel, db->membase + EMAC_TX_INS_REG);
+ 
++	if (db->tx_chan &&
++	    !emac_dma_outblk_32bit(db, skb, skb->data, skb->len, channel)) {
++		/* the DMAC fills the FIFO and the completion asks for the line;
++		 * the skb goes with it. On any failure just below the CPU path
++		 * writes the frame itself, as before. */
++		db->tx_fifo_stat |= 1 << channel;
++		if ((db->tx_fifo_stat & 3) == 3) {
++			/* Second packet */
++			netif_stop_queue(dev);
++		}
++		spin_unlock_irqrestore(&db->lock, flags);
++		return NETDEV_TX_OK;
++	}
++
+ 	emac_outblk_32bit(db->membase + EMAC_TX_IO_DATA_REG,
+ 			skb->data, skb->len);
+ 	dev->stats.tx_bytes += skb->len;
+@@ -926,6 +1030,7 @@
+ 	netdev_info(ndev, "get io resource from device: %pa, size = %u\n",
+ 		    &regs->start, (unsigned int)resource_size(regs));
+ 	db->emac_rx_fifo = regs->start + EMAC_RX_IO_DATA_REG;
++	db->emac_tx_fifo = regs->start + EMAC_TX_IO_DATA_REG;
+ 
+ 	db->rx_chan = dma_request_chan(&pdev->dev, "rx");
+ 	if (IS_ERR(db->rx_chan)) {
+@@ -950,7 +1055,34 @@
+ 		goto out_slave_configure_err;
+ 	}
+ 
+-	return err;
++	/* the same FIFO port on the transmit request line (Table 3-3 of the
++	 * R40 manual: EMAC_TX); without it frames leave through the CPU and
++	 * the wire tops out around 3.5 Mbit/s. Optional: the CPU path stays.
++	 */
++	db->tx_chan = dma_request_chan(&pdev->dev, "tx");
++	if (IS_ERR(db->tx_chan)) {
++		netdev_err(ndev, "failed to request tx dma channel. tx dma is disabled\n");
++		db->tx_chan = NULL;
++		return 0;
++	}
++
++	memset(&conf, 0, sizeof(conf));
++	conf.direction = DMA_MEM_TO_DEV;
++	conf.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
++	conf.src_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
++	conf.dst_addr = db->emac_tx_fifo;
++	conf.dst_maxburst = 4;
++	conf.src_maxburst = 4;
++	conf.device_fc = false;
++
++	err = dmaengine_slave_config(db->tx_chan, &conf);
++	if (err) {
++		netdev_err(ndev, "config tx dma slave failed. tx dma is disabled\n");
++		dma_release_channel(db->tx_chan);
++		db->tx_chan = NULL;
++	}
++
++	return 0;
+ 
+ out_slave_configure_err:
+ 	dma_release_channel(db->rx_chan);

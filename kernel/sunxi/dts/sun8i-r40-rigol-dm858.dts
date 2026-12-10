@@ -594,6 +594,11 @@
 			resets = <&ccu RST_BUS_EMAC>;
 			phy-handle = <&phy0>;
 			allwinner,sram = <&emac_sram 1>;
+			/* SoC DMAC request lines (Table 3-3 of the R40 manual): EMAC_RX
+			 * is 19, EMAC_TX is 20. Without them the driver moves every
+			 * byte through the CPU - about 3.5 Mbit/s of the 100 Mbit link. */
+			dmas = <&dma 19>, <&dma 20>;
+			dma-names = "rx", "tx";
 			pinctrl-names = "default";
 			pinctrl-0 = <&emac_ph_pins>;
 			status = "okay";
