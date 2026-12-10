@@ -11,7 +11,8 @@ unknown.
 
 The SoC's registers, clocks, DMA request lines and pins are in the R40 User Manual (revision 1.0):
 [docs/datasheet/Allwinner_R40_User_Manual_V1.0.pdf](datasheet/Allwinner_R40_User_Manual_V1.0.pdf). What the DM858 uses
-the DMA controller for - nothing, and why - is in [components/DMA.md](components/DMA.md).
+the DMA controller for - nothing, and why - is in [components/DMA.md](components/DMA.md); why the CPU runs at one speed,
+cpufreq built but not scaling, in [components/CPUFreq.md](components/CPUFreq.md).
 
 ## Why mainline
 
