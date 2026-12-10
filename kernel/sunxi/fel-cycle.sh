@@ -105,4 +105,4 @@ while kill -0 "$cap" 2>/dev/null; do
 done
 wait "$cap" 2>/dev/null
 echo "=== trace tail:"
-grep -a 'DBGU\|DBG \|no boot_fb0\|disp_init finish\|opendm858 init\|Kernel panic\|Unable to handle\|Call trace' "$log" | tail -80 | cat -v
+grep -a 'DBGU\|DBG \|opendm858 init\|Kernel panic\|Unable to handle\|Call trace' "$log" | tail -80 | cat -v

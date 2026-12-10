@@ -2658,6 +2658,7 @@ dependencies = [
  "fontique",
  "i-slint-backend-testing",
  "libc",
+ "miniz_oxide 0.9.1",
  "opendm858-dmm",
  "opendm858-hal",
  "opendm858-render",

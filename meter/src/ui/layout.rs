@@ -207,7 +207,7 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("About".into(), String::new(), Action::About, false));
             rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
-            rows.push(("Remote UI".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
+            rows.push(("Remote control".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
         }
         MenuPage::Hardware => {
             let s = &app.sys;

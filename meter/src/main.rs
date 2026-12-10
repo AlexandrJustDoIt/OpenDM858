@@ -5,19 +5,19 @@
 //!
 //!   opendm858 --script FILE     run a test script headless (see src/script.rs); exit 1 on the first failed check
 //!   opendm858 --shot FILE.png   write the start screen as PNG and exit
-//!   opendm858 --fb-test PATH    colour bands on a framebuffer (red, green, blue, white), to check the colour order
-//!   opendm858 --repl [--fb PATH]  commands from stdin
+//!   opendm858 --display-test    colour bands on the panel (red, green, blue, white), to check the colour order
+//!   opendm858 --repl [--display]  commands from stdin
 //!   opendm858 --serve [ADDR]    the running meter in a web browser (default 127.0.0.1:8080): the screen as PNG,
 //!                               the mouse as the touch screen, a command box for script lines (src/serve.rs)
-//!   opendm858 --live [--fb PATH] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
+//!   opendm858 --live [--display] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
 //! No display or panel backend exists yet: without one of the options above the program refuses to start, as
 //! `opendm858-dmmd` refuses `--device` until the front end is real.
 
 mod app;
-mod fb;
 mod input;
+mod kms;
 mod live;
 mod probe;
 mod keyboard;
@@ -31,7 +31,7 @@ mod view;
 
 use app::{App, Clock};
 use view::View;
-use fb::{fb_test, present};
+use kms::{display_test, Display};
 use live::live;
 use probe::hy3131_probe;
 
@@ -55,7 +55,7 @@ fn main() {
         if hw.device.is_none() && std::path::Path::new("/dev/spidev0.0").exists() {
             hw.device = Some("/dev/spidev0.0".into());
         }
-        live(Some("/dev/fb0"), None, None, hw);
+        live(true, None, None, hw);
         return;
     }
 
@@ -78,7 +78,7 @@ fn main() {
         }
     } else if flag("--live") {
         live(
-            value("--fb").as_deref(),
+            flag("--display"),
             value("--input").as_deref(),
             value("--function").as_deref(),
             hw,
@@ -92,8 +92,8 @@ fn main() {
         serve::serve(addr.map(String::as_str), hw);
     } else if flag("--ui-bench") {
         ui_bench(hw);
-    } else if let Some(path) = value("--fb-test") {
-        fb_test(&path);
+    } else if flag("--display-test") {
+        display_test();
     } else if flag("--hy3131-probe") {
         let dev = value("--spidev")
             .or_else(|| hw.device.clone())
@@ -102,7 +102,7 @@ fn main() {
         let count: usize = value("--count").and_then(|v| v.parse().ok()).unwrap_or(5);
         hy3131_probe(&dev, len, count);
     } else if flag("--repl") {
-        repl(value("--fb").as_deref(), hw);
+        repl(flag("--display"), hw);
     } else if let Some(path) = value("--shot") {
         let mut app = make_app(hw, App::state_path_from_env(), Clock::sim(script::FRAME));
         let mut view = make_view(&mut app, true);
@@ -113,7 +113,7 @@ fn main() {
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm858: use --script FILE, --shot FILE.png, --live [--fb /dev/fb0], --serve [ADDR], --repl, --ui-bench, or --hy3131-probe\n\
+            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"
@@ -182,15 +182,23 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
 }
 
 /// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.
-/// With `fb`, the screen is drawn on that framebuffer after each command.
-fn repl(fb: Option<&str>, hw: HwOpts) {
+/// With `display`, the screen is shown on the panel after each command.
+fn repl(display: bool, hw: HwOpts) {
     use std::io::BufRead;
     let mut app = make_app(hw, Some(App::default_state_path()), Clock::System);
     let mut view = make_view(&mut app, false);
-    let draw = |app: &App, view: &mut dyn view::View| {
-        if let Some(p) = fb {
-            if let Err(e) = present(p, view.canvas(app)) {
-                eprintln!("opendm858: {p}: {e}");
+    // kept open for the whole session: the panel shows the console again once the display is closed
+    let mut display = display.then(|| Display::open(None)).and_then(|d| match d {
+        Ok(d) => Some(d),
+        Err(e) => {
+            eprintln!("opendm858: display: {e}");
+            None
+        }
+    });
+    let mut draw = |app: &App, view: &mut dyn view::View| {
+        if let Some(d) = display.as_mut() {
+            if let Err(e) = d.show(view.canvas(app)) {
+                eprintln!("opendm858: display: {e}");
             }
         }
     };

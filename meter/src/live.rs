@@ -4,22 +4,23 @@
 //! The running meter: measure, read the inputs and redraw, until killed.
 
 use crate::app;
-use crate::fb::Framebuffer;
+use crate::kms::{now_us, Display};
 use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelInput};
 use crate::input::touch::TouchInput;
 use crate::view::View;
 use crate::{make_app, script, serve, HwOpts};
+use opendm858_render::Rect;
 use std::sync::Arc;
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
-/// set the initial state; `--fb` puts it on a framebuffer. Works with simulated or hardware front end. With
-/// `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
-pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
+/// set the initial state; with `display` it is shown on the panel (`kms`). Works with simulated or hardware front end.
+/// With `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
+pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
     let started = std::time::Instant::now();
-    let mut fb = fb.and_then(|p| match Framebuffer::open(p) {
-        Ok(f) => Some(f),
+    let mut display = display.then(|| Display::open(None)).and_then(|d| match d {
+        Ok(d) => Some(d),
         Err(e) => {
-            eprintln!("opendm858: {p}: {e}");
+            eprintln!("opendm858: display: {e}");
             None
         }
     });
@@ -27,10 +28,20 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     let mut view = crate::make_view(&mut app, false);
-    // the remote UI (System > Remote UI): a browser gets this meter's screen and a finger on it
+    // The meter's screen in a browser on the network, from the start: anyone on the network may watch it, and System >
+    // Remote control lets the browser use it (touches, commands, uploads). OPEN_DM_REMOTE_ADDR moves the server.
     let remote = Arc::new(serve::Shared::new());
-    let mut remote_tried = false;
-    let mut remote_running = false;
+    let remote_addr = std::env::var("OPEN_DM_REMOTE_ADDR").unwrap_or_else(|_| "0.0.0.0:80".to_string());
+    let remote_running = match serve::start_server(&remote_addr, Arc::clone(&remote)) {
+        Ok(()) => {
+            eprintln!("opendm858: the screen at http://{remote_addr}/");
+            true
+        }
+        Err(e) => {
+            eprintln!("opendm858: remote screen: {e}");
+            false
+        }
+    };
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
             app.set_input(v);
@@ -59,16 +70,28 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
     };
     let mut stdin_buf = Vec::new();
     let mut stdin_tmp = [0u8; 512];
-    let mut last_draw = std::time::Instant::now()
-        .checked_sub(std::time::Duration::from_millis(100))
-        .unwrap_or_else(std::time::Instant::now);
-    let draw_interval = std::time::Duration::from_millis(50);
+    // The display paces the screen. What the measurements change is shown every PACE vblanks (19.9 frames a second
+    // at the panel's 79.75 Hz, plenty for readings, and the drawing shares this thread with them), counted from the
+    // vblank the last frame landed on: the frame is drawn a vblank after that, held, and flipped in just after the
+    // vblank before its slot, so frames that take 15 or 30 ms to draw land alike. What the user does is drawn and
+    // shown at once (the next vblank), and the count starts again from there. Without a display (a PC), the same
+    // pace on a nominal 12.5 ms.
+    const PACE: u64 = 4;
+    let period = display.as_ref().map_or(12_500, |d| d.period_us());
+    let mut grid = now_us(); // the vblank the last frame landed on (or its slot, when nothing changed)
+    let mut drawn_for = 0u64; // the slot the last paced frame was drawn for
+    let mut held: Vec<Rect> = Vec::new(); // drawn, not shown yet
+    let mut held_at = 0u64; // when the held frame is flipped in
+    let mut held_draw = std::time::Duration::ZERO;
+    let mut held_draw_cpu = std::time::Duration::ZERO; // the loop thread's own CPU in the drawing
     loop {
         app.measure();
+        let mut user = false;
 
         // touch input (poll frequently for responsiveness)
         for t in touch.poll_touches() {
             view.touch(&mut app, t);
+            user = true;
         }
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
         for f in panel.poll() {
@@ -78,6 +101,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
                 use std::io::Write;
                 let _ = writeln!(logf, "panel {msg}");
             }
+            user = true;
             if let Some(a) = panel_action(&app, f, &mut panel_shift) {
                 if matches!(a, app::Action::Single) {
                     panel_single = true;
@@ -106,6 +130,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
                     if let Err(e) = script::line(&mut app, &mut view, line) {
                         eprintln!("error: {e}");
                     }
+                    user = true;
                 }
             }
         }
@@ -113,25 +138,11 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
         // the network workers' answers (Apply, the WiFi scan) and the fresh link lamps
         app.poll_net();
 
-        // the remote UI: the server starts on the first tick Remote UI is on; the browser's touches and
-        // commands go the same way as the panel's and the FIFO's
-        if app.remote_on && !remote_tried {
-            remote_tried = true;
-            let addr = std::env::var("OPEN_DM_REMOTE_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
-            match serve::start_server(&addr, Arc::clone(&remote)) {
-                Ok(()) => {
-                    remote_running = true;
-                    eprintln!("opendm858: remote UI at http://{addr}/");
-                }
-                Err(e) => {
-                    eprintln!("opendm858: remote UI: {e}");
-                    app.toast = format!("Remote UI: {e}");
-                }
-            }
-        }
-        remote.set_on(app.remote_on && remote_running);
+        // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
+        remote.set_control(app.remote_on);
         for t in remote.drain_touches() {
             view.touch(&mut app, t);
+            user = true;
         }
         for (line, reply) in remote.drain_cmds() {
             let answer = match script::line(&mut app, &mut view, &line) {
@@ -139,6 +150,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
                 Err(e) => e,
             };
             let _ = reply.send(answer);
+            user = true;
         }
 
         let cur_fn = app.meter.settings().function;
@@ -149,26 +161,61 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
         }
         panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift, panel_single);
 
-        let now = std::time::Instant::now();
-        if now.duration_since(last_draw) >= draw_interval {
+        // the pace follows the frames that land, and moves on by itself while nothing changes
+        if let Some(l) = display.as_mut().and_then(|d| d.landed()) {
+            grid = grid.max(l);
+        }
+        let now = now_us();
+        while held.is_empty() && now > grid + (PACE + 1) * period {
+            grid += PACE * period;
+        }
+        let slot = grid + PACE * period;
+        if user || (held.is_empty() && drawn_for != slot && now >= grid + period) {
+            let t = std::time::Instant::now();
+            let c = thread_cpu();
             let (rects, frame) = view.frame(&app);
-            let drawn = now.elapsed();
-            if let Some(fb) = fb.as_mut() {
-                fb.write_rects(frame, &rects);
+            held_draw += t.elapsed();
+            held_draw_cpu += thread_cpu() - c;
+            // the same changes for the browsers on the network, kept only while one watches
+            if remote_running {
+                let t = std::time::Instant::now();
+                remote.drawn(&rects, frame, crate::ui::layout::W as usize);
+                if let Some(s) = stats.as_mut() {
+                    s.remote(t.elapsed());
+                }
+            }
+            held.extend_from_slice(&rects);
+            if !user {
+                drawn_for = slot;
+                held_at = slot - period + 1500;
+            }
+        }
+        if !held.is_empty() && (user || now_us() >= held_at) {
+            let t = std::time::Instant::now();
+            if let Some(d) = display.as_mut() {
+                if let Err(e) = d.present(view.frame_words(), crate::ui::layout::W as usize, &held) {
+                    eprintln!("opendm858: display: {e}");
+                }
             }
             if first_frame {
                 eprintln!("opendm858: first frame {} ms after start", started.elapsed().as_millis());
                 first_frame = false;
             }
             if let Some(s) = stats.as_mut() {
-                s.add(drawn, now.elapsed(), rects.iter().map(|r| (r.w * r.h) as u64).sum());
+                s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), held.iter().map(|r| (r.w * r.h) as u64).sum());
             }
-            last_draw = now;
+            held.clear();
+            held_draw = std::time::Duration::ZERO;
+            held_draw_cpu = std::time::Duration::ZERO;
         }
 
-        // the browser's frame (System > Remote UI): only encoded when a poll is waiting for one
-        if remote_running && remote.needs_frame() {
-            remote.push_frame(view.canvas(&app));
+        // a browser that is new or too far behind gets the whole screen as last drawn (no drawing of its own)
+        if remote_running && remote.wants_whole() {
+            let t = std::time::Instant::now();
+            remote.whole(view.frame_words(), crate::ui::layout::W as usize);
+            if let Some(s) = stats.as_mut() {
+                s.whole(t.elapsed());
+            }
         }
 
         // Yield briefly to avoid pegging CPU; keep acquisition latency low (stock-like ~ms cadence).
@@ -176,17 +223,24 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
     }
 }
 
-/// What the live loop's drawing costs, reported every 5 s: frames, the time to draw one and to copy it to the
-/// framebuffer, the pixels drawn, and the CPU the whole process used over the period.
+/// What the live loop's drawing costs, reported every 5 s: frames, the time to draw one (and, for the slowest, the
+/// CPU the loop thread spent on it: the rest it was not running) and to copy it to the framebuffer, the pixels drawn,
+/// what the loop spent on the Remote UI, the loop thread's context switches, and the CPU the whole process used.
 struct Stats {
     since: std::time::Instant,
     cpu: std::time::Duration,
+    switches: (i64, i64),
     frames: u32,
     changed: u32,
     draw: std::time::Duration,
     draw_max: std::time::Duration,
+    draw_max_cpu: std::time::Duration,
     total: std::time::Duration,
     pixels: u64,
+    remote: std::time::Duration,
+    remote_max: std::time::Duration,
+    wholes: u32,
+    whole_max: std::time::Duration,
 }
 
 impl Stats {
@@ -194,41 +248,84 @@ impl Stats {
         Self {
             since: std::time::Instant::now(),
             cpu: cpu_time(),
+            switches: thread_switches(),
             frames: 0,
             changed: 0,
             draw: Default::default(),
             draw_max: Default::default(),
+            draw_max_cpu: Default::default(),
             total: Default::default(),
             pixels: 0,
+            remote: Default::default(),
+            remote_max: Default::default(),
+            wholes: 0,
+            whole_max: Default::default(),
         }
     }
 
-    fn add(&mut self, draw: std::time::Duration, total: std::time::Duration, pixels: u64) {
+    fn remote(&mut self, t: std::time::Duration) {
+        self.remote += t;
+        self.remote_max = self.remote_max.max(t);
+    }
+
+    fn whole(&mut self, t: std::time::Duration) {
+        self.wholes += 1;
+        self.whole_max = self.whole_max.max(t);
+    }
+
+    fn add(&mut self, draw: std::time::Duration, draw_cpu: std::time::Duration, total: std::time::Duration, pixels: u64) {
         self.frames += 1;
         self.changed += u32::from(pixels > 0);
         self.draw += draw;
-        self.draw_max = self.draw_max.max(draw);
+        if draw > self.draw_max {
+            self.draw_max = draw;
+            self.draw_max_cpu = draw_cpu;
+        }
         self.total += total;
         self.pixels += pixels;
         let wall = self.since.elapsed();
         if wall.as_secs() >= 5 {
             let cpu = cpu_time() - self.cpu;
+            let (vol, invol) = thread_switches();
             let n = self.frames.max(1);
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             eprintln!(
-                "opendm858: ui {} frames ({} changed) in {:.1} s: draw avg {:.2} ms max {:.2} ms, with copy avg {:.2} ms, \
-                 {} px/frame, cpu {:.0}%",
+                "opendm858: ui {} frames ({} changed) in {:.1} s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
+                 with copy avg {:.2} ms, {} px/frame, remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
+                 switches {}+{} forced, cpu {:.0}%",
                 self.frames,
                 self.changed,
                 wall.as_secs_f64(),
-                self.draw.as_secs_f64() * 1e3 / n as f64,
-                self.draw_max.as_secs_f64() * 1e3,
-                self.total.as_secs_f64() * 1e3 / n as f64,
+                ms(self.draw) / n as f64,
+                ms(self.draw_max),
+                ms(self.draw_max_cpu),
+                ms(self.total) / n as f64,
                 self.pixels / n as u64,
+                ms(self.remote) / n as f64,
+                ms(self.remote_max),
+                self.wholes,
+                ms(self.whole_max),
+                vol - self.switches.0,
+                invol - self.switches.1,
                 cpu.as_secs_f64() * 100.0 / wall.as_secs_f64(),
             );
             *self = Self::new();
         }
     }
+}
+
+/// The CPU time the calling thread has used.
+fn thread_cpu() -> std::time::Duration {
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+/// The calling thread's context switches so far: voluntary (it waited) and forced (it was preempted).
+fn thread_switches() -> (i64, i64) {
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut ru) };
+    (ru.ru_nvcsw as i64, ru.ru_nivcsw as i64)
 }
 
 /// The CPU time this process has used, user and system.

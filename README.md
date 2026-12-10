@@ -59,8 +59,8 @@ real and verified against a calibrated Fluke.
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
 - **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
-  for tempco work), and *System → Remote UI*: the meter's screen in a web browser on the network, where the
-  mouse is the touch screen.
+  for tempco work), and the meter's screen in a web browser on the network (`http://<meter>/`), where
+  *System → Remote control* makes the mouse the touch screen.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
 
@@ -259,8 +259,8 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
   | RTL8188EU (2.4 GHz, N150) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
 
-- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/` -
-  see [Remote UI](#remote-ui).
+- **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
+  browser use the meter - see [Remote UI](#remote-ui).
 
 - **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
   internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
@@ -268,33 +268,35 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
 
 ## Remote UI
 
-The meter's screen in a browser on your PC or phone - the same picture as the panel, and the mouse (or the
-touch screen) is the meter's touch screen. Panel and browser work side by side; what one does, the other shows.
+The meter's screen in a browser on your PC or phone - the same picture as the panel. Anyone on the network can
+watch it; to use the meter from the browser (the mouse as its touch screen, commands, updates), turn on
+*System → Remote control* on the meter. Panel and browser then work side by side; what one does, the other shows.
 
-**How to connect:**
+**How to connect:** open the meter's page in any browser:
 
-1. On the meter: *System → Remote UI* → **On** (it is off by default; the setting is remembered).
-2. On your PC or phone, open the meter's page in any browser:
+```
+http://192.168.50.147/
+```
 
-   ```
-   http://192.168.50.147:8080/
-   ```
-
-   Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen
-   (or *System → Network*). The port is `8080`; `OPEN_DM_REMOTE_ADDR` on the meter's command line moves it
-   when 8080 is taken.
+Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen (or
+*System → Network*). `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
 
 **What the page gives:**
 
-- the screen live at about 30 frames a second (use the release build - the debug one draws browser frames
-  three times slower);
+- the screen live, frame by frame as the meter draws it (20 a second): only the parts that changed travel,
+  so a watching browser costs the meter little and the page keeps up even with a busy trend; a status line
+  under it shows the page's frames a second (and frames merged when it fell behind), the data per frame and on
+  the wire, and the decode time;
+
+and with *System → Remote control* **On** (off by default; the setting is remembered):
+
 - the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
 - a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
   `expect function DCV`, ...) - handy for testing and automation;
 - *Upload & install* for updates without a USB stick - see [Updating](#updating).
 
-There is no password, like the SSH above - a trusted network is assumed. Turn *System → Remote UI* off to
-stop the page.
+There is no password, like the SSH above - a trusted network is assumed. With *Remote control* off the page
+only shows the screen, and the meter refuses the browser's touches, commands and uploads.
 
 <p align="center">
   <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
@@ -353,9 +355,9 @@ the loader's first sectors take leaves the meter waiting on USB for a PC (FEL). 
 
 Over the network, no stick needed - **update through Remote UI** ([what it is](#remote-ui)):
 
-1. On the meter: *System → Remote UI* → **On** (it is off by default).
-2. On your PC, open the meter's page in a browser: **`http://192.168.50.147:8080/`**
-   (your meter's IP is the *LAN* chip in the top bar; the port is `8080`).
+1. On the meter: *System → Remote control* → **On** (it is off by default).
+2. On your PC, open the meter's page in a browser: **`http://192.168.50.147/`**
+   (your meter's IP is the *LAN* chip in the top bar).
 3. In the *Upload & install* row at the bottom of the page press *Choose file*, pick `OpenDM858Update.GEL`,
    then *Upload & install*.
 4. The meter asks "Install this update?" on its screen (panel and browser) - confirm with *Install*. The meter
