@@ -56,7 +56,13 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_math(fixed(Action::Screen(Screen::Math)));
     g.on_trigger(fixed(Action::Screen(Screen::Trigger)));
     g.on_menu_button(fixed(Action::MenuToggle));
-    g.on_trend_interval_next(fixed(Action::TrendIntervalNext));
+    g.on_trend_span_open(fixed(Action::TrendSpanDropdown));
+    g.on_trend_clear(fixed(Action::TrendClear));
+    g.on_trend_live(fixed(Action::TrendLive));
+    let q = queue.clone();
+    g.on_trend_tap(move |x, width| q.borrow_mut().push(Action::TrendTap { x, width }));
+    let q = queue.clone();
+    g.on_trend_pan(move |dx, width| q.borrow_mut().push(Action::TrendPan { dx, width }));
     g.on_swap(fixed(Action::Swap));
     g.on_back(fixed(Action::Back));
     g.on_dismiss(fixed(Action::Dismiss));

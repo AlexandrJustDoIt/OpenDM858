@@ -12,9 +12,10 @@ use opendm858_dmm::{Calculation, Function, Range, Rate, WarmupState};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::actions::Tables;
-use super::plot::Plot;
-use super::{ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, Theme as UiTheme};
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen, DEFAULT_VALUE_FACE};
+use super::plot::{Buffers, ColPx, Plot};
+use super::scale::{self, AxisHold};
+use super::{AxisLabel, ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, StatRow, Theme as UiTheme, TimeLabel};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen, TrendScale, DEFAULT_VALUE_FACE};
 use super::layout::{self, Button};
 use crate::theme::Theme;
 
@@ -31,8 +32,27 @@ pub(super) struct Binding {
     main_cells: Rc<VecModel<SharedString>>,
     second_cells: Rc<VecModel<SharedString>>,
     bar_cells: Rc<VecModel<i32>>,
-    /// what the trend's image shows now
-    plot: RefCell<Plot>,
+    /// the trend's columns, its axis and what its image shows now
+    chart: RefCell<TrendChart>,
+    /// the trend's scale labels and statistics
+    ylabels: Rc<VecModel<AxisLabel>>,
+    tlabels: Rc<VecModel<TimeLabel>>,
+    stats: Rc<VecModel<StatRow>>,
+}
+
+/// What the trend chart keeps from one frame to the next.
+#[derive(Default)]
+struct TrendChart {
+    cols: opendm858_dmm::core::columns::Columns,
+    hold: AxisHold,
+    plot: Plot,
+    bufs: Buffers,
+    /// the statistics of the window the two cursors set, and what they were taken for: the segment, the window and
+    /// the first reading after it (a reading landing in the window moves it)
+    window: Option<((u64, u64, u64, u64), opendm858_dmm::core::stats::Stats)>,
+    /// the memory, its segment, the REL offset and the column width the axis was held for: another one (a swap, a
+    /// clear, REL, another span) starts it afresh
+    held_for: (u64, u64, u64, u64),
 }
 
 impl Binding {
@@ -49,7 +69,10 @@ impl Binding {
             main_cells: Rc::new(VecModel::default()),
             second_cells: Rc::new(VecModel::default()),
             bar_cells: Rc::new(VecModel::default()),
-            plot: RefCell::new(Plot::default()),
+            chart: RefCell::new(TrendChart::default()),
+            ylabels: Rc::new(VecModel::default()),
+            tlabels: Rc::new(VecModel::default()),
+            stats: Rc::new(VecModel::default()),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -62,10 +85,18 @@ impl Binding {
         g.set_main_cells(ModelRc::from(b.main_cells.clone()));
         g.set_second_cells(ModelRc::from(b.second_cells.clone()));
         g.set_bar_cells(ModelRc::from(b.bar_cells.clone()));
+        g.set_trend_ylabels(ModelRc::from(b.ylabels.clone()));
+        g.set_trend_tlabels(ModelRc::from(b.tlabels.clone()));
+        g.set_trend_stats(ModelRc::from(b.stats.clone()));
         b
     }
 
     /// Shows `app` in `ui`.
+    /// The bargraph alone: what a frame between the paced ones shows (live.rs).
+    pub(super) fn push_bar(&self, ui: &MainWindow, app: &App) {
+        push_bar(ui, app, &app.range_label(), &self.bar_cells);
+    }
+
     pub(super) fn push(&self, ui: &MainWindow, app: &App) {
         set_theme(ui, &app.theme);
         let g = ui.global::<UiMeter>();
@@ -82,7 +113,7 @@ impl Binding {
             g.set_second(reading(s.meter.settings().function.name(), &range, &value, unit, color));
             sync_rows(&self.second_cells, cells(&shown(&value)));
         }
-        push_main(ui, app, &self.main_cells, &self.bar_cells, &self.plot);
+        push_main(ui, app, &self.main_cells, &self.bar_cells, self);
         g.set_function_index(
             layout::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
         );
@@ -90,7 +121,16 @@ impl Binding {
         // the list on top; the menu under it
         match top {
             Some(Overlay::List(kind)) => {
-                let items = layout::list_items(app, *kind);
+                let mut items = layout::list_items(app, *kind);
+                if *kind == ListKind::TrendSpan {
+                    // the spans rise from the trend's chip, wherever the value size and the 2ND put it
+                    let h = items.iter().map(|b| b.rect.y + b.rect.h).max().unwrap_or(0);
+                    let (x, y) = (ui.get_trend_list_x() as i32, ui.get_trend_list_y() as i32 - h - 4);
+                    for b in &mut items {
+                        b.rect.x += x;
+                        b.rect.y += y.max(layout::TOP.h + 2);
+                    }
+                }
                 let x0 = items.iter().map(|b| b.rect.x).min().unwrap_or(0);
                 let y0 = items.iter().map(|b| b.rect.y).min().unwrap_or(0);
                 let x1 = items.iter().map(|b| b.rect.x + b.rect.w).max().unwrap_or(0);
@@ -180,15 +220,30 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             }
         }
         Screen::Math => {
+            // the statistics as the read-out writes them: its prefix and its range's resolution
             let (_, unit) = app.main_parts();
+            let places = app.places();
+            let symbol = match app.meter.calculation() {
+                Calculation::Db => "dB",
+                Calculation::Dbm => "dBm",
+                _ => app.meter.settings().function.unit().symbol(),
+            };
+            let unit = places.map_or(unit, |p| format!("{}{symbol}", p.prefix));
             let disp = if unit.is_empty() { 1.0 } else { 1.0 / layout::unit_mul(&unit) };
             let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
+            let num = |v: f64| places.map_or_else(|| layout::fmt_num(v * disp), |p| p.text(v));
             let lines = match layout::trend_stats(app) {
-                Some((lo, hi, avg, n)) => vec![
-                    line("", format!("MAX {}{u}    MIN {}{u}", layout::fmt_num(hi * disp), layout::fmt_num(lo * disp)), 1, 64),
+                Some(s) => vec![
+                    line("", format!("MAX {}{u}    MIN {}{u}", num(s.max), num(s.min)), 1, 64),
                     line(
                         "",
-                        format!("AVG {}{u}    P-P {}{u}    n {n}", layout::fmt_num(avg * disp), layout::fmt_num((hi - lo) * disp)),
+                        format!(
+                            "AVG {}{u}    SDEV {}{u}    P-P {}{u}    n {}",
+                            num(s.mean),
+                            num(s.sdev()),
+                            num(s.span()),
+                            s.n
+                        ),
                         2,
                         94,
                     ),
@@ -267,7 +322,7 @@ fn push_main(
     app: &App,
     value_cells: &VecModel<SharedString>,
     bar_cells: &VecModel<i32>,
-    last_plot: &RefCell<Plot>,
+    trend: &Binding,
 ) {
     let g = ui.global::<UiMeter>();
     let s = app.meter.settings();
@@ -280,7 +335,8 @@ fn push_main(
     g.set_main(reading(s.function.name(), &range, &value, unit.clone(), color));
     let value = shown(&value);
     sync_rows(value_cells, cells(&value));
-    g.set_main_shape(value.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect::<String>().into());
+    // every cell an 8 (a point has no cell of its own): the size follows the range's places, not the reading
+    g.set_main_shape(value.chars().map(|c| if matches!(c, '.' | ',') { c } else { '8' }).collect::<String>().into());
     g.set_value_fill(app.value_font.fill() as f32 / 100.0);
     g.set_value_face(app.value_face.as_str().into());
     g.set_value_reach(value_reach(&app.value_face));
@@ -298,7 +354,7 @@ fn push_main(
         None => SharedString::new(),
     });
     push_bar(ui, app, &range, bar_cells);
-    push_trend(ui, app, &unit, last_plot);
+    push_trend(ui, app, &unit, trend);
 }
 
 /// How far a value face's ink reaches past a character's advance, as a share of its size: a cell's text is drawn
@@ -380,12 +436,26 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str, segments: &VecModel<i32>) {
     let func = app.meter.settings().function;
     let bipolar = matches!(func, Function::Dcv | Function::Dci);
     let fs_base = layout::parse_range_full_scale(range, func);
-    let last = app.last.as_ref();
-    let overload = last.is_some_and(|l| l.overload);
-    let frac = last.and_then(|l| {
-        let fs = fs_base.unwrap_or_else(|| l.value.abs().max(1.0));
-        layout::bar_fraction(l.value, fs, l.overload, bipolar)
+    // every frame the core's newest conversion (a contact between overloads kept, continuity's lowest - core/bar.rs),
+    // on the range it was taken on; before one, the newest reading
+    let sample = app.bar.filter(|b| b.function == func).map(|b| {
+        let fs = match func {
+            Function::Cont => Some(1000.0),
+            Function::Diode => Some(2.0),
+            f => Some(opendm858_hal::dm858::range::full_scale(f.wire(), b.range as i8)).filter(|fs| *fs > 0.0),
+        };
+        (b.value, b.overload, fs.or(fs_base))
     });
+    let (value, overload, fs) = match sample {
+        Some(s) => s,
+        None => match app.newest.as_ref().or(app.last.as_ref()) {
+            Some(l) => (l.value, l.overload, fs_base),
+            None => (f64::NAN, false, fs_base),
+        },
+    };
+    let frac = (value.is_finite() || overload)
+        .then(|| layout::bar_fraction(value, fs.unwrap_or_else(|| value.abs().max(1.0)), overload, bipolar))
+        .flatten();
     let (from, to) = match frac {
         _ if overload => (0, SEGS),
         None => (0, 0),
@@ -415,63 +485,281 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str, segments: &VecModel<i32>) {
     g.set_bar_max(max.into());
 }
 
-/// The trend: the samples the grid has room for, one a pixel, as a trace scaled to their range (padded 8 %); the
-/// scale and statistics in the reading's display units (`unit`); the REL reference. The grid's image is drawn again
-/// only when what it shows changed (`last_plot`).
-fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>) {
-    let plot = trend_plot(ui, app, unit);
-    if *last_plot.borrow() != plot {
-        ui.global::<UiMeter>().set_trend_image(plot.draw());
-        *last_plot.borrow_mut() = plot;
+/// The trend: the readings in columns of time over a grid fixed to now (the right edge), on a value axis that holds
+/// still (scale.rs), REL drawn as an offset; the scale labels; the statistics since the last clear and the REL
+/// reference in the axis's units (before there is one, the read-out's: `unit`). The image is drawn again only when
+/// what it shows changed.
+fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
+    let g = ui.global::<UiMeter>();
+    g.set_trend_span(app.trend.span.label().into());
+    let n = ui.get_trend_points().max(2) as usize;
+    let rows = ui.get_trend_rows().max(2) as u32;
+    let mut chart = b.chart.borrow_mut();
+    let mem = app.meter.memory();
+    let span = mem.span();
+    let now_ns = app.meter.now_ns();
+    let t = now_ns as f64 * 1e-9;
+    let first = mem.get(span.first).map(|r| r.t_ns as f64 * 1e-9);
+    let dt = app.trend.column_seconds(n, t, first);
+    // live the right edge is now; looking back, where the finger left it
+    let right_ns = app.trend.right_ns(now_ns);
+    let right = opendm858_dmm::core::columns::slot(right_ns, dt);
+    let behind = (now_ns - right_ns) as f64 * 1e-9;
+
+    // the readings on show, as the read-out shows them (REL subtracted)
+    let off = layout::trend_offset(app);
+    let held_for = (std::sync::Arc::as_ptr(&mem) as u64, span.generation, off.to_bits(), dt.to_bits());
+    if chart.held_for != held_for {
+        if chart.held_for.0 != held_for.0 {
+            // the other read-out's memory (a swap): its columns are not these
+            chart.cols.invalidate();
+        }
+        chart.hold.clear();
+        chart.held_for = held_for;
     }
+    chart.cols.update(&mem, right, dt, n);
+    let shown = chart.cols.cols.iter().filter(|c| c.n > 0);
+    let data = shown.fold(None, |acc: Option<(f64, f64)>, c| {
+        let (lo, hi) = (c.min - off, c.max - off);
+        Some(acc.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))))
+    });
+    g.set_trend_note(
+        if span.is_empty() {
+            "no trend data"
+        } else if data.is_none() && chart.cols.cols.iter().any(|c| c.ol) {
+            "OL / no data"
+        } else {
+            ""
+        }
+        .into(),
+    );
+    // the limits while they are on, and REL's zero: lines across the chart (in the values as shown)
+    let mut marks: Vec<(f64, Color)> = Vec::new();
+    let theme = ui.global::<UiTheme>();
+    if app.limit_on {
+        marks.push((app.limit_lo, theme.get_danger()));
+        marks.push((app.limit_hi, theme.get_danger()));
+    }
+    if app.meter.calculation() == Calculation::Rel {
+        marks.push((0.0, theme.get_accent()));
+    }
+    let min_span = trend_min_span(app);
+    let axis = match app.trend.scale {
+        // the readings, and the limits while they are on
+        TrendScale::Auto => {
+            let lim = app.limit_on.then(|| (app.limit_lo.min(app.limit_hi), app.limit_lo.max(app.limit_hi)));
+            let both = match (data, lim) {
+                (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+                (d, None) => d,
+                (None, l) => l,
+            };
+            chart.hold.update(both, min_span, t)
+        }
+        TrendScale::Hold => chart.hold.current().or_else(|| chart.hold.update(data, min_span, t)),
+        TrendScale::Range => match range_extent(app) {
+            Some((lo, hi)) => {
+                let a = scale::nice_axis(lo - off, hi - off, min_span);
+                chart.hold.clear();
+                Some(a)
+            }
+            None => chart.hold.update(data, min_span, t),
+        },
+    };
+
+    // the chart: value to row on the axis, the time lines at fixed distances from now
+    let rgb = |c: Color| [c.red(), c.green(), c.blue()];
+    let left = right - n as i64 + 1;
+    let column = |t_ns: u64| opendm858_dmm::core::columns::slot(t_ns, dt) - left;
+    let mut plot = Plot {
+        w: n as u32,
+        h: rows,
+        grid: rgb(theme.get_grid()),
+        trace: rgb(theme.get_plot()),
+        ol: rgb(theme.get_danger()),
+        hlines: Vec::new(),
+        vlines: Vec::new(),
+        cursors: app
+            .trend
+            .cursors
+            .iter()
+            .flatten()
+            .map(|&c| column(c))
+            .filter(|&x| (0..n as i64).contains(&x))
+            .map(|x| x as u32)
+            .collect(),
+        cursor: rgb(theme.get_accent()),
+        marks: Vec::new(),
+        cols: vec![ColPx::default(); n],
+    };
+    let step = scale::time_step(dt * n as f64);
+    let vlines: Vec<(u32, f64)> = (1..)
+        .map(|i| (i, (n - 1) as f64 - (i as f64 * step / dt).round()))
+        .take_while(|&(_, x)| x >= 0.0)
+        .map(|(i, x)| (x as u32, i as f64 * step + behind))
+        .collect();
+    plot.vlines = vlines.iter().map(|&(x, _)| x).collect();
+    if let Some(a) = axis {
+        let row = |v: f64| (((a.hi() - (v - off)) / a.span() * (rows - 1) as f64).round().clamp(0.0, (rows - 1) as f64)) as u32;
+        plot.hlines = (1..scale::DIVISIONS).map(|i| row(a.value(i) + off)).collect();
+        // a mark on the chart, not one pinned to its edge
+        plot.marks = marks
+            .iter()
+            .filter(|(v, _)| a.contains(*v, *v))
+            .map(|&(v, c)| (row(v + off), rgb(c)))
+            .collect();
+        for (px, c) in plot.cols.iter_mut().zip(&chart.cols.cols) {
+            *px = ColPx {
+                data: c.n > 0,
+                first: row(c.first),
+                last: row(c.last),
+                top: row(c.max),
+                bottom: row(c.min),
+                mean: c.mean().map_or(0, row),
+                ol: c.ol,
+                gap: c.gap,
+            };
+        }
+    }
+    if chart.plot != plot {
+        g.set_trend_image(plot.draw(&mut chart.bufs));
+        chart.plot = plot;
+    }
+
+    // the labels: the value scale's (the unit on the top one; a short trend keeps the ends), the time scale's
+    let mut ylabels = Vec::new();
+    if let Some(a) = axis {
+        let db = app.meter.calculation();
+        // the read-out's prefix, so the labels, the statistics and the digits read alike
+        let (factor, prefix) = match app.places() {
+            _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
+            Some(p) => (p.factor, p.prefix),
+            None => scale::axis_prefix(&a),
+        };
+        let symbol = match db {
+            Calculation::Db => "dB",
+            Calculation::Dbm => "dBm",
+            _ => app.meter.settings().function.unit().symbol(),
+        };
+        let texts = scale::axis_labels(&a, factor);
+        let compact = ui.get_trend_compact();
+        for (i, text) in texts.iter().enumerate().rev() {
+            let i = i as u32;
+            if compact && i != 0 && i != scale::DIVISIONS {
+                continue;
+            }
+            let y = (scale::DIVISIONS - i) as f32 * (rows - 1) as f32 / scale::DIVISIONS as f32;
+            let (text, base) = if i == scale::DIVISIONS {
+                (format!("{text} {prefix}{symbol}"), 10.0)
+            } else if i == 0 {
+                (text.clone(), rows as f32)
+            } else {
+                (text.clone(), y.round() + 4.0)
+            };
+            ylabels.push(AxisLabel { text: text.into(), y: base });
+        }
+    }
+    sync_rows(&b.ylabels, ylabels);
+    sync_rows(
+        &b.tlabels,
+        vlines.iter().map(|&(x, ago)| TimeLabel { text: scale::time_label(ago).into(), x: x as f32 }),
+    );
+
+    // the statistics since the last clear and the cursor's value as the read-out writes them - its prefix (the axis
+    // labels' too) and its range's resolution; before a reading, in the axis's units
+    let places = app.places();
+    let disp = match axis {
+        Some(a) if !matches!(app.meter.calculation(), Calculation::Db | Calculation::Dbm) => 1.0 / scale::axis_prefix(&a).0,
+        _ => 1.0 / layout::unit_mul(unit),
+    };
+    let num = |v: f64| match places {
+        Some(p) => p.text(v),
+        None if v.is_finite() => layout::fmt_num(v * disp),
+        None => "---".to_string(),
+    };
+    // two cursors: the statistics of the readings between them; else those since the last clear
+    let window = app.trend.window().map(|(lo, hi)| {
+        let key = (span.generation, lo, hi, mem.seek(hi));
+        if chart.window.as_ref().is_none_or(|(k, _)| *k != key) {
+            let mut s = opendm858_dmm::core::stats::Stats::default();
+            for r in mem.range(mem.seek(lo), key.3) {
+                s.add(&r);
+            }
+            chart.window = Some((key, s));
+        }
+        (hi - lo, chart.window.as_ref().map(|(_, s)| *s).unwrap_or_default())
+    });
+    let st = match window {
+        Some((_, s)) => Some(s.shifted(off).welford()).filter(|w| w.n > 0),
+        None => layout::trend_stats(app),
+    };
+    // what the cursors read: one, the time and the column's average there; two, how far apart they are
+    let cursor = match (app.trend.cursors, window) {
+        (_, Some((d, _))) => format!("\u{394} {}", scale::time_label(d as f64 * 1e-9).trim_start_matches('-')),
+        ([Some(c), None], _) => {
+            let x = column(c);
+            let col = usize::try_from(x).ok().and_then(|x| chart.cols.cols.get(x));
+            let v = col.and_then(|c| c.mean()).map_or("---".to_string(), |m| num(m - off));
+            format!("{}  {v}", scale::time_label(now_ns.saturating_sub(c) as f64 * 1e-9))
+        }
+        _ => String::new(),
+    };
+    g.set_trend_paused(app.trend.is_paused());
+    g.set_trend_cursor(cursor.into());
+    let (max, min, avg, sdev, pp, n) = match st {
+        Some(s) => (num(s.max), num(s.min), num(s.mean), num(s.sdev()), num(s.span()), s.n),
+        None => (num(f64::NAN), num(f64::NAN), num(f64::NAN), num(f64::NAN), num(f64::NAN), 0),
+    };
+    let mut rows = vec![("MAX", max), ("MIN", min), ("AVG", avg), ("SDEV", sdev)];
+    if !ui.get_trend_compact() {
+        rows.push(("P-P", pp));
+    }
+    sync_rows(&b.stats, rows.into_iter().map(|(c, v)| StatRow { caption: c.into(), value: v.into() }));
+    g.set_trend_count(format!("n {n}").into());
+    let since = match window {
+        Some((d, _)) => d / 1_000_000_000,
+        None => app.meter.statistics().first_t_ns.map_or(0.0, |s0| (t - s0 as f64 * 1e-9).max(0.0)) as u64,
+    };
+    g.set_trend_since(if since >= 3600 {
+        format!("{}:{:02}:{:02}", since / 3600, since / 60 % 60, since % 60)
+    } else {
+        format!("{}:{:02}", since / 60, since % 60)
+    }
+    .into());
+    g.set_trend_rel(match (app.meter.calculation(), app.meter.reference()) {
+        (Calculation::Rel, Some(r)) => num(r).into(),
+        _ => SharedString::new(),
+    });
 }
 
-/// The trend's scale and statistics; returns its grid and trace.
-fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
-    let g = ui.global::<UiMeter>();
-    // read after the layout's inputs are set: the height follows the value size and the 2ND
-    let points = ui.get_trend_points().max(2) as usize;
-    let rows = ui.get_trend_rows().max(2);
-    let rgb = |c: Color| [c.red(), c.green(), c.blue()];
-    let mut plot = Plot {
-        w: points as u32,
-        h: rows as u32,
-        grid: rgb(ui.global::<UiTheme>().get_grid()),
-        trace: rgb(ui.global::<UiTheme>().get_plot()),
-        rows: Vec::new(),
-    };
-    g.set_trend_interval(app.trend_interval_label().into());
-    let slice = &app.trend[app.trend.len().saturating_sub(points)..];
-    let (mut lo, mut hi) = slice
-        .iter()
-        .filter(|v| v.is_finite())
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    if !lo.is_finite() {
-        g.set_trend_note(if slice.is_empty() { "no trend data" } else { "OL / no data" }.into());
-        return plot;
+/// What the range on show can read, in its function's units: its full scale, both signs for DC. `None` without a
+/// reading, without a range table, or in dB.
+fn range_extent(app: &App) -> Option<(f64, f64)> {
+    let snap = app.meter.snapshot();
+    let cfg = snap.config?;
+    if !matches!(cfg.quantity, opendm858_dmm::core::math::Quantity::Measured) {
+        return None;
     }
-    g.set_trend_note("".into());
-    let disp = 1.0 / layout::unit_mul(unit);
-    g.set_trend_max(layout::fmt_num(hi as f64 * disp).into());
-    g.set_trend_min(layout::fmt_num(lo as f64 * disp).into());
-    let rel = app.meter.reference();
-    g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| layout::fmt_num(r * disp)).into());
-    g.set_trend_rel_on(rel.is_some());
-    if (hi - lo).abs() < 1e-12 {
-        // a flat trace: a sliver around the value
-        let m = (lo.abs() * 0.05).max(1e-6);
-        lo -= m;
-        hi += m;
+    let fs = opendm858_hal::dm858::range::full_scale(cfg.function.wire(), cfg.range as i8);
+    if fs <= 0.0 {
+        return None;
     }
-    let pad = (hi - lo) * 0.08;
-    let (lo, hi) = (lo - pad, hi + pad);
-    g.set_trend_hi(layout::fmt_num(hi as f64 * disp).into());
-    g.set_trend_mid(layout::fmt_num((hi as f64 + lo as f64) / 2.0 * disp).into());
-    g.set_trend_lo(layout::fmt_num(lo as f64 * disp).into());
+    Some(if matches!(cfg.function, Function::Dcv | Function::Dci) { (-fs, fs) } else { (0.0, fs) })
+}
 
-    let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
-    plot.rows = slice.iter().map(|&v| v.is_finite().then(|| row(v))).collect();
-    plot
+/// The narrowest value axis: ten counts of the read-out, so noise below its resolution is not blown up to fill the
+/// chart (a count: the range's full scale over 10 000 at Medium and Fast, 4.5 digits, over 100 000 at Slow).
+fn trend_min_span(app: &App) -> f64 {
+    if matches!(app.meter.calculation(), Calculation::Db | Calculation::Dbm) {
+        return 0.01;
+    }
+    let s = app.meter.settings();
+    let index = match app.last.as_ref().map(|r| r.range) {
+        Some(Range::Index(i)) => i,
+        _ => 0,
+    };
+    let fs = opendm858_hal::dm858::range::full_scale(s.function.wire(), index as i8);
+    let counts = if s.rate == Rate::Slow { 100_000.0 } else { 10_000.0 };
+    if fs > 0.0 { 10.0 * fs / counts } else { 0.0 }
 }
 
 /// Makes `model` show `rows`, touching only the rows that changed: only their items are drawn again.

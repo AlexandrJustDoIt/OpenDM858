@@ -31,15 +31,29 @@ pub enum ListKind {
     Theme,
     /// The WiFi networks the dongle sees, from the WiFi page.
     WifiSsid,
+    /// The trend's spans, from its chip.
+    TrendSpan,
+    /// The trend's value scales, from the Display page.
+    TrendScale,
+    /// The filters, from the Display page.
+    Filter,
 }
 
 impl ListKind {
     /// Opened from a menu page (so it stays over the menu), rather than from the top bar.
     pub fn in_menu(self) -> bool {
-        matches!(self, ListKind::ValueSize | ListKind::ValueFace | ListKind::Theme | ListKind::WifiSsid)
+        matches!(
+            self,
+            ListKind::ValueSize
+                | ListKind::ValueFace
+                | ListKind::Theme
+                | ListKind::WifiSsid
+                | ListKind::TrendScale
+                | ListKind::Filter
+        )
     }
 
-    /// The word scripts use: `range`, `rate`, `sensor`, `size`, `face`, `theme`.
+    /// The word scripts use: `range`, `rate`, `sensor`, `size`, `face`, `theme`, `wifi`, `span`, `scale`, `filter`.
     pub fn word(self) -> &'static str {
         match self {
             ListKind::Range => "range",
@@ -49,6 +63,9 @@ impl ListKind {
             ListKind::ValueFace => "face",
             ListKind::Theme => "theme",
             ListKind::WifiSsid => "wifi",
+            ListKind::TrendSpan => "span",
+            ListKind::TrendScale => "scale",
+            ListKind::Filter => "filter",
         }
     }
 }

@@ -1,0 +1,163 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Overload and autorange from one table. A range overloads above its full scale times the smaller of its documented
+//! overrange and its converter's ceiling; autorange moves up when a reading overloads (straight to the smallest range
+//! that fits it) and down when the reading fits a smaller range. "Fits" is the full scale, or 90 % of the overload
+//! point where that is lower (ranges without overrange), so a reading that made autorange move up never makes it move
+//! back down: there is no range a reading bounces between. Like Keysight's 120 % / 10 % on decade ranges.
+
+use opendm858_hal::dm858::range;
+
+use crate::settings::Function;
+
+/// The ranges a function has (0 for those with a fixed range).
+pub fn count(f: Function) -> u8 {
+    range::range_count(f.wire()) as u8
+}
+
+/// A range's full scale in base units.
+pub fn full_scale(f: Function, r: u8) -> f64 {
+    range::full_scale(f.wire(), r as i8)
+}
+
+/// The reading above which range `r` overloads. Continuity, diode and sensor have no range table and the counters'
+/// range is the input amplitude, not the reading: none of them has an overload point on the reading, the front end
+/// flags theirs.
+pub fn overload_at(f: Function, r: u8) -> f64 {
+    if count(f) == 0 || matches!(f, Function::Freq | Function::Period) {
+        return f64::INFINITY;
+    }
+    let w = f.wire();
+    full_scale(f, r) * range::overrange(w, r as i8).min(range::ceiling(w, r as i8))
+}
+
+/// The largest reading range `r` takes when autorange moves down to it.
+pub fn fit(f: Function, r: u8) -> f64 {
+    full_scale(f, r).min(0.9 * overload_at(f, r))
+}
+
+/// A reading of `v` overloads range `r`.
+pub fn overloads(f: Function, r: u8, v: f64) -> bool {
+    v.is_nan() || v.abs() > overload_at(f, r)
+}
+
+/// The range autorange moves to from `r` after a reading of `v` there (`saturated`: the converter's code was at its
+/// rail, so the value says only "too much"). Frequency and period stay on their first range: theirs is the input
+/// amplitude, not the reading.
+pub fn autorange(f: Function, r: u8, v: f64, saturated: bool) -> u8 {
+    let n = count(f);
+    if n <= 1 || matches!(f, Function::Freq | Function::Period) {
+        return 0;
+    }
+    let top = n - 1;
+    let r = r.min(top);
+    let a = v.abs();
+    if saturated || !a.is_finite() {
+        return (r + 1).min(top);
+    }
+    if a > overload_at(f, r) {
+        return (r + 1..=top).find(|&i| a <= fit(f, i)).unwrap_or(top);
+    }
+    (0..=r).find(|&i| a <= fit(f, i)).unwrap_or(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RANGED: [Function; 8] = [
+        Function::Dcv,
+        Function::Acv,
+        Function::Dci,
+        Function::Aci,
+        Function::Ohm2,
+        Function::Ohm4,
+        Function::Cap,
+        Function::Freq,
+    ];
+
+    /// Readings from a millionth of the smallest full scale to twice the largest, in fine steps.
+    fn grid(f: Function) -> Vec<f64> {
+        let lo = full_scale(f, 0) * 1e-6;
+        let hi = full_scale(f, count(f) - 1) * 2.0;
+        let mut v = Vec::new();
+        let mut x = lo;
+        while x < hi {
+            v.push(x);
+            v.push(-x);
+            x *= 1.013;
+        }
+        v
+    }
+
+    #[test]
+    fn autorange_settles_in_one_move_and_never_on_an_overload() {
+        for f in RANGED {
+            let top = count(f) - 1;
+            for v in grid(f) {
+                for r in 0..=top {
+                    let t = autorange(f, r, v, false);
+                    if f == Function::Freq {
+                        assert_eq!(t, 0);
+                        continue;
+                    }
+                    assert_eq!(autorange(f, t, v, false), t, "{f:?}: {v} from range {r} goes to {t} and moves on");
+                    assert!(t == top || !overloads(f, t, v), "{f:?}: {v} lands on range {t}, which overloads");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decade_ranges_switch_at_120_and_10_percent() {
+        // 1 V range: up above 1.2 V; the 10 V range comes back down below 1 V (10 % of itself)
+        assert_eq!(autorange(Function::Dcv, 1, 1.19, false), 1);
+        assert_eq!(autorange(Function::Dcv, 1, 1.21, false), 2);
+        assert_eq!(autorange(Function::Dcv, 2, 1.1, false), 2, "between 100 and 120 % of the range below: stays");
+        assert_eq!(autorange(Function::Dcv, 2, 0.99, false), 1);
+        assert_eq!(autorange(Function::Dcv, 4, 0.05, false), 0, "straight down to the smallest that fits");
+        assert_eq!(autorange(Function::Dcv, 0, 5.0, false), 2, "straight up to the smallest that fits");
+        assert_eq!(autorange(Function::Dcv, 1, f64::INFINITY, true), 2, "a saturated code goes one up");
+    }
+
+    #[test]
+    fn ranges_without_overrange_do_not_bounce() {
+        // 3 A has no overrange: 3.1 A goes to 10 A, and comes back only below 90 % of 3 A
+        assert!(overloads(Function::Dci, 5, 3.1));
+        assert_eq!(autorange(Function::Dci, 5, 3.1, false), 6);
+        assert_eq!(autorange(Function::Dci, 6, 3.1, false), 6);
+        assert_eq!(autorange(Function::Dci, 6, 2.6, false), 5);
+        // ACV 100 mV to 10 V overload at the RMS converter's rail, about 105 %
+        assert!(overloads(Function::Acv, 1, 1.06) && !overloads(Function::Acv, 1, 1.04));
+        assert_eq!(autorange(Function::Acv, 2, 1.04, false), 2, "1.04 V would overload 1 V's fit: it stays on 10 V");
+    }
+
+    #[test]
+    fn fixed_and_counter_functions_stay() {
+        assert_eq!(autorange(Function::Cont, 0, 5.0, false), 0);
+        assert_eq!(autorange(Function::Freq, 0, 1e6, false), 0);
+        assert!(!overloads(Function::Freq, 0, 1e6) && !overloads(Function::Cont, 0, 5e3), "the front end flags theirs");
+        assert!(overloads(Function::Dcv, 0, f64::NAN), "no number is no reading within the range");
+    }
+
+    #[test]
+    fn the_overload_points_are_the_documented_overrange() {
+        // 20 % over range everywhere but DCV 1000 V, ACV 750 V and 3 A/10 A (the data sheet), and the ACV ranges the
+        // RMS converter's rail cuts short
+        for f in RANGED {
+            for r in 0..count(f) {
+                let w = f.wire();
+                let documented = full_scale(f, r) * range::overrange(w, r as i8);
+                let at = overload_at(f, r);
+                match f {
+                    Function::Freq => assert!(at.is_infinite()),
+                    Function::Acv if r <= 2 => assert!(at < documented && at >= full_scale(f, r)),
+                    _ => assert_eq!(at, documented, "{f:?} range {r}"),
+                }
+            }
+        }
+        assert_eq!(overload_at(Function::Dcv, 4), 1000.0);
+        assert_eq!(overload_at(Function::Dcv, 3), 120.0);
+    }
+}

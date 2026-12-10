@@ -39,7 +39,8 @@ component FitText inherits Rectangle {
 
 // A value in seven segments (or the face the user chose), right-aligned, a cell a character: a new reading redraws
 // only the cells that changed, and the digits stay put. The cells are the characters of `cells`; a decimal point
-// shares its digit's cell, as DSEG7 draws it left of where it stands, with no width of its own.
+// shares its digit's cell, as DSEG7 draws it left of where it stands, with no width of its own. A cell is an 8's
+// width at least, so the sign's cell and a blank place hold their places in any face.
 component Digits inherits Rectangle {
     in property <[string]> cells;
     in property <length> size;
@@ -48,10 +49,18 @@ component Digits inherits Rectangle {
     property <bool> bundled: Meter.value-face == Faces.value;
     // a cell's text is drawn inside its box only, so the box reaches past the cell as far as the face's ink does
     property <length> pad: Math.ceil(root.size * Meter.value-reach / 1px) * 1px;
+    eight := Text {
+        visible: false;
+        text: "8";
+        font-family: Meter.value-face;
+        font-size: root.size;
+        font-weight: root.bundled ? 700 : 400;
+        font-italic: root.bundled;
+    }
     HorizontalLayout {
         alignment: end;
         for cell in root.cells: Rectangle {
-            width: probe.preferred-width;
+            width: max(probe.preferred-width, eight.preferred-width);
             probe := Text {
                 visible: false;
                 text: cell;
@@ -127,9 +136,12 @@ export component MainPanel inherits Rectangle {
     in property <Reading> reading;
     in property <[string]> cells;
     in property <string> shape;
-    // the trend's grid in pixels, for the trace
+    // the trend's grid in pixels, for the chart; where its span chip is, for the span list
     out property <int> trend-points: trend.points;
     out property <int> trend-rows: trend.rows;
+    out property <length> trend-chip-x: trend.x + trend.chip-x;
+    out property <length> trend-chip-y: trend.y + trend.chip-y;
+    out property <bool> trend-compact: trend.compact;
 
     border-radius: max(Theme.radius, 8px);
     border-width: 1px;

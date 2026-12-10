@@ -5,11 +5,11 @@ key 2nd
 expect screen second
 second acv
 expect second ACV
-expect second_display 002.50 V
+expect second_display 2.500 V
 shot target/test-shots/second.png
 key swap
 expect function ACV
-expect display 002.50 V
+expect display 2.500 V
 expect second DCV
 key display
 expect menu display

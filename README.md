@@ -382,9 +382,13 @@ The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog fron
 7.1.1, a stock meter app and a native daemon; this project recovered from those:
 
 - the HY3131 SPI protocol and its 52-byte configuration rows, including the counter windows the capacitance,
-  frequency and period measurements live on ([docs/dm858-hy3131.md](docs/dm858-hy3131.md));
+  frequency and period measurements live on ([docs/dm858-hy3131.md](docs/dm858-hy3131.md); the chip's datasheet is
+  [docs/datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf](docs/datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf));
 - the calibration file format (`cali_{func}_{range}.cal`) and the per-unit data of the rigol partition
   ([docs/dm858-storage.md](docs/dm858-storage.md));
+- the measurement core that makes, keeps and judges every reading - the rate as an averaging window, settling,
+  autorange, the statistics and the reading memory the trend draws
+  ([docs/dm858-measurement.md](docs/dm858-measurement.md));
 - the stock loader's environment and boot paths, and the update package format
   ([docs/dm858-boot.md](docs/dm858-boot.md));
 - the front panel keyboard protocol over UART3 (`FA .. AF` frames, CRC-7/MMC).
@@ -393,7 +397,8 @@ The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 di
 DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
 loaded over FEL or by the stock loader. The meter's screen is drawn with Slint; how it is built, and how to add a
 screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing, CPU load, temperature, memory and
-size - is measured in [docs/performance.md](docs/performance.md). What the SoC's parts are used for and what not, with
+size - is measured in [docs/performance.md](docs/performance.md). How many digits each range shows, and what more
+would take, is in [docs/resolution.md](docs/resolution.md). What the SoC's parts are used for and what not, with
 the measurements behind it, is in [docs/components/](docs/components/) - e.g. why neither the Ethernet nor the SPI uses
 DMA ([docs/components/DMA.md](docs/components/DMA.md)), and why the CPU runs at one speed
 ([docs/components/CPUFreq.md](docs/components/CPUFreq.md)).

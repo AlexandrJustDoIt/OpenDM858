@@ -34,7 +34,7 @@ pub fn bench(mut app: App) {
 
     let mut part = Vec::new();
     for i in 0..60 {
-        if app.front.is_sim() {
+        if app.meter.is_sim() {
             app.set_input(0.012345 + i as f64 * 0.0011);
         }
         app.measure();

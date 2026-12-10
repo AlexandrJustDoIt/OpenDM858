@@ -13,6 +13,7 @@ mod bind;
 pub(crate) mod fonts;
 pub(crate) mod layout;
 mod plot;
+mod scale;
 mod xrgb;
 
 slint::include_modules!();
@@ -110,6 +111,11 @@ impl SlintView {
     pub fn render(&mut self, app: &App) -> Vec<Rect> {
         self.binding.push(&self.ui, app);
         slint::platform::update_timers_and_animations();
+        self.draw()
+    }
+
+    /// Draws what changed since the last frame; the rectangles drawn.
+    fn draw(&mut self) -> Vec<Rect> {
         let mut drawn = Vec::new();
         let frame = &mut self.frame;
         let whole = self.whole.replace(false);
@@ -230,6 +236,12 @@ impl View for SlintView {
 
     fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
         let drawn = self.render(app);
+        (drawn, self.frame_words())
+    }
+
+    fn bar_frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        self.binding.push_bar(&self.ui, app);
+        let drawn = self.draw();
         (drawn, self.frame_words())
     }
 }
@@ -358,9 +370,9 @@ mod tests {
         v.tap(&mut app, 400, 560);
         assert!(app.overlays().is_empty());
         assert_eq!(app.meter.settings().function, Function::Dcv);
-        // a tap on nothing says so
-        v.tap(&mut app, 600, 400);
-        assert_eq!(app.toast, "no control at 600,400");
+        // a tap on nothing (the digits) says so
+        v.tap(&mut app, 600, 150);
+        assert_eq!(app.toast, "no control at 600,150");
     }
 
     #[test]
@@ -403,10 +415,12 @@ mod tests {
             app.measure();
         }
         v.render(&app);
-        // the same shape, other digits: the left column, the unit and the unchanged digits stay
+        // the same shape, other digits: the left column, the unit and the unchanged digits stay (the trend box, which
+        // takes every reading as it comes, redraws apart)
         app.set_input(0.0517);
         app.measure();
-        let area: i32 = v.render(&app).iter().map(|r| r.w * r.h).sum();
+        let in_trend = |r: &&crate::ui::Rect| r.x >= 300 && r.y >= 280 && r.y + r.h <= 525;
+        let area: i32 = v.render(&app).iter().filter(|r| !in_trend(r)).map(|r| r.w * r.h).sum();
         assert!(area > 0 && area < 60_000, "a new last digit redraws {area} px");
     }
 
@@ -432,6 +446,80 @@ mod tests {
                 assert!(partial == v.canvas(&app).px, "{face}, input {x}: the frames differ from a whole frame");
             }
         }
+    }
+
+    /// A meter on the simulated clock: a reading every 100 ms, as in the scripts.
+    fn scripted_app() -> App {
+        App::start(
+            crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, crate::app::SIM_INPUT),
+            None,
+            crate::app::Clock::sim(crate::script::FRAME),
+        )
+    }
+
+    #[test]
+    fn a_scroll_redraws_only_the_trend_box() {
+        // a steady input: the value stays, the trend's readings move left under the grid
+        let (mut v, mut app) = (view(), scripted_app());
+        app.set_input(0.05);
+        for _ in 0..30 {
+            app.measure();
+        }
+        v.render(&app);
+        let mut drawn = 0;
+        for _ in 0..20 {
+            app.measure();
+            for r in v.render(&app) {
+                drawn += r.w * r.h;
+                assert!(r.x >= 300 && r.y >= 280 && r.y + r.h <= 525, "a scroll redraws the trend only: {r:?}");
+            }
+        }
+        assert!(drawn > 0, "the readings moved");
+    }
+
+    #[test]
+    fn the_trend_frames_add_up_to_a_whole_frame() {
+        // every span, a noisy input with overloads and holds: what the frames leave is what a whole frame draws
+        let (mut v, mut app) = (view(), scripted_app());
+        app.set_noise(0.01).unwrap();
+        let mut seed = 777u32;
+        for span in crate::app::TrendSpan::ALL {
+            app.run(Action::TrendSpanSet(span));
+            for i in 0..120 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                match seed >> 28 {
+                    0 => app.set_input(2000.0),
+                    1 if i % 2 == 0 => app.run(Action::RunHold),
+                    _ => app.set_input(0.04 + (seed >> 8) as f64 / (1u32 << 24) as f64 * 0.02),
+                }
+                app.measure();
+                if i % 30 == 29 {
+                    let partial = v.canvas(&app).px.clone();
+                    v.redraw_all();
+                    assert!(partial == v.canvas(&app).px, "{}: the frames differ from a whole frame", span.label());
+                }
+            }
+            if app.meter.is_holding() {
+                app.run(Action::RunHold);
+            }
+        }
+    }
+
+    #[test]
+    fn an_overload_is_a_red_tick_at_the_top_of_the_trend() {
+        let (mut v, mut app) = (view(), scripted_app());
+        app.set_input(0.05);
+        for _ in 0..20 {
+            app.measure();
+        }
+        app.set_input(2000.0);
+        for _ in 0..5 {
+            app.measure();
+        }
+        let px = v.canvas(&app).px.clone();
+        let danger = app.theme.danger;
+        let ticks = (300..906).filter(|&x| (280..330).any(|y| px[(y * W + x) as usize] == danger)).count();
+        assert!(ticks > 0, "a red tick at the top of the chart");
     }
 
     #[test]

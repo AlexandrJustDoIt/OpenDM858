@@ -22,9 +22,12 @@ import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
 export { Theme, Meter, ButtonData, PageLine, Reading }
 
 export component MainWindow inherits Window {
-    // the trend's grid in pixels, for the trace
+    // the trend's grid in pixels, for the chart; the screen point the span list drops from
     out property <int> trend-points: main.trend-points;
     out property <int> trend-rows: main.trend-rows;
+    out property <length> trend-list-x: main.x + main.trend-chip-x;
+    out property <length> trend-list-y: main.y + main.trend-chip-y;
+    out property <bool> trend-compact: main.trend-compact;
 
     width: 1024px;
     height: 600px;

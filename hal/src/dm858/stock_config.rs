@@ -456,6 +456,56 @@ pub fn rate_r22(func: u8, rate: u8) -> Option<u8> {
     }
 }
 
+/// The HY3131 row and 595 byte a configuration writes: the computed stock row with the scan rate's R22 (the ohm rows)
+/// and, with the chopper off, AD1CHOP cleared on the DC and ohm rows. Autorange (-1) has no row.
+pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
+    if cfg.range < 0 {
+        return Err(StockError::AutoRangeUnresolved);
+    }
+    let ui = UiConfig {
+        func: cfg.function as u8,
+        range: cfg.range as u8,
+        rate: cfg.rate as u8,
+        autorange: false,
+        bmaincfg: true,
+    };
+    let input = ui_to_stock(&ui).ok_or(StockError::NoConfig)?;
+    let mut stock = compute(&input)?;
+    // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: the chip-level FR-05
+    // mapping (the DM858 stock's own rate mapping is not recovered - docs/dm858-hy3131.md).
+    apply_rate_r22(&mut stock.hy3131, ui.func, ui.rate);
+    if ui.func == 7 {
+        set_reg_bits(&mut stock.hy3131, 0x33, SFT1_MASK, CONT_SFT1);
+    }
+    // Optional: disable AD1CHOP (R22 bits 4:3) for DC/ohm to trade drift for less offset stepping.
+    if !cfg.chop && matches!(ui.func, 0 | 2 | 4 | 5) {
+        // DCV, DCI, OHM2, OHM4
+        for pair in 0..26 {
+            if stock.hy3131[2 * pair] == 0x22 {
+                stock.hy3131[2 * pair + 1] &= !0x18; // clear AD1CHOP[4:3]
+                break;
+            }
+        }
+    }
+    Ok(stock)
+}
+
+/// R33's SFT1 (bits 3:2): the resistor of AD1's pre-filter - 100 kOhm (00), 10 kOhm (01), 0 or none.
+const SFT1_MASK: u8 = 0b11 << 2;
+/// Continuity's pre-filter: 10 kOhm, where the stock row has 100 kOhm. Ours: a contact's reading settles with a time
+/// constant of some 2 ms in place of 5 ms (measured on the meter, the probes touched: the conversions after a contact
+/// fall by half every 1.56 ms where they fell by a quarter), so a short is one within a few conversions; a held short
+/// reads the same, the AD1 inputs being buffered (R23).
+const CONT_SFT1: u8 = 0b01 << 2;
+
+/// Sets the `mask` bits of register `reg`'s pair in a row to `bits`.
+fn set_reg_bits(hy3131: &mut [u8; 52], reg: u8, mask: u8, bits: u8) {
+    if let Some(pair) = (0..26).find(|&i| hy3131[2 * i] == reg) {
+        let v = &mut hy3131[2 * pair + 1];
+        *v = (*v & !mask) | (bits & mask);
+    }
+}
+
 /// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code: on the DC and ohm
 /// rows the rate's R22 takes the place of the row's own (the DC V / mV / A rows run at the rate's
 /// R22). Returns the previous value when the row changed.
@@ -529,6 +579,19 @@ mod tests {
     /// The R22 value of a row (register 0x22's pair).
     fn r22(s: &StockConfig) -> u8 {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x22).unwrap().1
+    }
+
+    #[test]
+    fn continuity_runs_the_stock_rate_through_a_short_pre_filter() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use crate::dm858::sensor::SensorType;
+        for rate in [WireRate::Slow, WireRate::Medium, WireRate::Fast] {
+            let cfg = Config { function: WireFunction::Cont, range: 0, rate, sensor: SensorType::TcK, chop: true };
+            let row = row_for(&cfg).unwrap();
+            let reg = |r: u8| (0..26).map(|i| (row.hy3131[2 * i], row.hy3131[2 * i + 1])).find(|p| p.0 == r).unwrap().1;
+            // the stock's AD1 over 256, a result every 1.5625 ms; the pre-filter's 10 kOhm, the rest of R33 the stock's
+            assert_eq!((reg(0x22), reg(0x33)), (0x00, 0x24), "{rate:?}");
+        }
     }
 
     #[test]

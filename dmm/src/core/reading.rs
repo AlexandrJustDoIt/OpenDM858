@@ -1,0 +1,134 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The reading record: what was measured, when, in which configuration, and how it came out.
+
+use super::config::ConfigKey;
+
+/// What a reading's status says, as bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Status(u16);
+
+impl Status {
+    /// Nothing to say: a measurement.
+    pub const NONE: Status = Status(0);
+    /// Beyond the range's overload point. `value` keeps the signed value as converted (infinite when saturated).
+    pub const OVERLOAD: Status = Status(1 << 0);
+    /// The converter's code was at its rail: the value says only "too much".
+    pub const SATURATED: Status = Status(1 << 1);
+    /// A counter saw no edge in its gate: there is no frequency to report (not 0 Hz).
+    pub const NO_SIGNAL: Status = Status(1 << 2);
+    /// No calibration for the range: the value comes from a nominal scale.
+    pub const UNCAL: Status = Status(1 << 3);
+    /// Outside the calibration points: the value comes from extending the outer segment.
+    pub const EXTRAPOLATED: Status = Status(1 << 4);
+    /// The filter has not yet averaged its full count.
+    pub const FILTER_FILLING: Status = Status(1 << 5);
+    /// The filter started over at this reading (it left the window, or the configuration changed).
+    pub const FILTER_RESET: Status = Status(1 << 6);
+    /// Not contiguous with the reading before: a configuration change, a hold or a trigger wait came between.
+    pub const GAP: Status = Status(1 << 7);
+    /// Conversions were missed before this reading.
+    pub const LOST: Status = Status(1 << 8);
+    /// Below the lower limit.
+    pub const LIMIT_LO: Status = Status(1 << 9);
+    /// Above the upper limit.
+    pub const LIMIT_HI: Status = Status(1 << 10);
+
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    pub const fn from_bits(bits: u16) -> Status {
+        Status(bits)
+    }
+
+    /// Every bit of `other` is set.
+    pub const fn contains(self, other: Status) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Some bit of `other` is set.
+    pub const fn intersects(self, other: Status) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub fn insert(&mut self, other: Status) {
+        self.0 |= other.0;
+    }
+
+    pub fn remove(&mut self, other: Status) {
+        self.0 &= !other.0;
+    }
+
+    /// The reading carries a value the statistics count: no overload, no saturation, a signal.
+    pub const fn is_measurement(self) -> bool {
+        !self.intersects(Status(Self::OVERLOAD.0 | Self::SATURATED.0 | Self::NO_SIGNAL.0))
+    }
+}
+
+impl std::ops::BitOr for Status {
+    type Output = Status;
+
+    fn bitor(self, rhs: Status) -> Status {
+        Status(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for Status {
+    fn bitor_assign(&mut self, rhs: Status) {
+        self.0 |= rhs.0;
+    }
+}
+
+/// One reading of the core. It is never changed once emitted: everything that follows from it - what the read-out
+/// shows, the statistics, a limit verdict - is computed from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    /// The reading's number in its session: one more for every reading, no gaps.
+    pub seq: u64,
+    /// When its aperture began, in the core's monotonic nanoseconds.
+    pub t_ns: u64,
+    /// From its first conversion's start to its last one's end: the time it integrated when they follow each other
+    /// (a thermocouple's cold-junction phase may fall between).
+    pub aperture_ns: u64,
+    /// The conversions it combines.
+    pub n: u16,
+    /// The configuration it was taken in (see [`super::config::ConfigTable`]).
+    pub cfg: ConfigKey,
+    /// The value in SI units (volts, amperes, ohms, farads, hertz, seconds, degrees Celsius), or in dB for a decibel
+    /// quantity. Calibrated, averaged over the block and the filter, never clamped or zeroed.
+    pub value: f64,
+    pub status: Status,
+    /// A second value the reading came with: the cold-junction temperature of a thermocouple, a counter's duty cycle.
+    pub aux: Option<f32>,
+}
+
+impl Reading {
+    /// The reading counts in the statistics.
+    pub const fn is_measurement(&self) -> bool {
+        self.status.is_measurement()
+    }
+
+    /// When its last conversion ended.
+    pub const fn end_ns(&self) -> u64 {
+        self.t_ns + self.aperture_ns
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_bits_combine() {
+        let mut s = Status::OVERLOAD | Status::GAP;
+        assert!(s.contains(Status::OVERLOAD) && s.contains(Status::GAP) && !s.contains(Status::LOST));
+        assert!(!s.is_measurement());
+        s.remove(Status::OVERLOAD);
+        assert!(s.is_measurement(), "a gap mark does not stop a reading from counting");
+        assert!(!Status::NO_SIGNAL.is_measurement() && !Status::SATURATED.is_measurement());
+        assert!((Status::UNCAL | Status::EXTRAPOLATED).is_measurement(), "flagged, but still a value");
+        assert_eq!(Status::from_bits(s.bits()), s);
+    }
+}

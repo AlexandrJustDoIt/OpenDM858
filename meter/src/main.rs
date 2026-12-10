@@ -152,18 +152,20 @@ fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn 
     }
 }
 
-/// The meter on the front end `hw` asks for, keeping its settings in `state` (none: the defaults, nothing saved).
+/// The meter on the front end `hw` asks for, keeping its settings in `state` (none: the defaults, nothing saved). The
+/// measurement core runs on a thread of its own - or, on a simulated clock (scripts, shots, the bench), on that clock,
+/// a frame at a time, so a run is the same on every machine.
 fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App {
     if let Some(dev) = hw.device.as_deref() {
         #[cfg(target_os = "linux")]
         {
-            match app::Front::hardware(dev, hw.actuate_hy3131, hw.actuate_595) {
-                Ok(front) => {
+            match app::CoreMeter::hardware(dev, hw.actuate_hy3131, hw.actuate_595) {
+                Ok(meter) => {
                     eprintln!(
                         "opendm858: hardware front end {dev} (hy3131={}, 595={})",
                         hw.actuate_hy3131, hw.actuate_595
                     );
-                    return App::start(front, state, clock);
+                    return App::start(meter, state, clock);
                 }
                 Err(e) => {
                     eprintln!("opendm858: hardware init failed: {e}");
@@ -178,7 +180,17 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
             std::process::exit(2);
         }
     }
-    App::start(app::Front::sim_default(), state, clock)
+    let profile = opendm858_hal::dm858::sim::Profile::Ideal;
+    if matches!(clock, Clock::Sim { .. }) {
+        return App::start(app::CoreMeter::stepped(profile, app::SIM_INPUT), state, clock);
+    }
+    match app::CoreMeter::simulated(profile, app::SIM_INPUT) {
+        Ok(meter) => App::start(meter, state, clock),
+        Err(e) => {
+            eprintln!("opendm858: the simulated meter: {e}");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.

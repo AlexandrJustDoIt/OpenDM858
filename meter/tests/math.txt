@@ -10,3 +10,15 @@ calc rel
 expect calc REL
 key auto
 expect calc NONE
+# AVERAGE on a fixed range, then another range: the statistics count from the clear and survive the range change
+# (the average was of nothing after a range change, and the display then showed "---" for good)
+input 0.05
+key down
+key down
+key down
+press Clear trend
+calc average
+frames 3
+key up
+frames 3
+expect display 0.0500 V

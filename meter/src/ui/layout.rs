@@ -11,14 +11,14 @@ use opendm858_hal::dm858::range as hw_range;
 use opendm858_hal::dm858::sensor::SensorType;
 use opendm858_render::Rect;
 
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, ValueFont};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, TrendSpan, ValueFont};
 use crate::keyboard::KbTarget;
 use crate::theme::ThemeId;
 
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
-const TOP: Rect = Rect::new(0, 0, W, 46);
+pub(crate) const TOP: Rect = Rect::new(0, 0, W, 46);
 const BOTTOM: Rect = Rect::new(0, H - 68, W, 68);
 const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
 const GAP: i32 = 8;
@@ -197,6 +197,8 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
             rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
+            rows.push(("Trend scale".into(), app.trend.scale.name().into(), Action::TrendScaleDropdown, false));
+            rows.push(("Filter".into(), crate::app::filter_name(&app.meter.filter()), Action::FilterDropdown, false));
         }
         MenuPage::System => {
             rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
@@ -385,6 +387,24 @@ pub fn wifi_ssid_items(app: &App) -> Vec<Button> {
 
 /// The theme list of the Display settings page: it opens to the left of the settings window
 /// (public for the tests).
+/// A list opened from a menu page: its entries left of the menu's dialog, as the theme list.
+fn menu_list(entries: Vec<(String, Action, bool)>) -> Vec<Button> {
+    let dialog = menu_dialog_rect();
+    let w = 220;
+    let x = dialog.x - 8 - w;
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, action, active))| Button {
+            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
+            label,
+            value: String::new(),
+            action,
+            active,
+        })
+        .collect()
+}
+
 pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
     let dialog = menu_dialog_rect();
     let w = 220;
@@ -416,7 +436,39 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
         ListKind::ValueFace => value_face_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
         ListKind::WifiSsid => wifi_ssid_items(app),
+        ListKind::TrendSpan => trend_span_items(app),
+        ListKind::TrendScale => menu_list(
+            crate::app::TrendScale::ALL
+                .iter()
+                .map(|&s| (s.name().to_string(), Action::TrendScaleSet(s), s == app.trend.scale))
+                .collect(),
+        ),
+        ListKind::Filter => {
+            let on = crate::app::filter_name(&app.meter.filter());
+            menu_list(
+                crate::app::FILTERS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, _, _))| (name.to_string(), Action::FilterSet(i as u8), *name == on))
+                    .collect(),
+            )
+        }
     }
+}
+
+/// The trend's spans, three columns of three, from (0, 0): the binding moves them over the trend's chip.
+fn trend_span_items(app: &App) -> Vec<Button> {
+    TrendSpan::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &span)| Button {
+            rect: Rect::new((i % 3) as i32 * 112, (i / 3) as i32 * 52, 110, 50),
+            label: span.label().into(),
+            value: String::new(),
+            action: Action::TrendSpanSet(span),
+            active: span == app.trend.span,
+        })
+        .collect()
 }
 
 pub(crate) fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
@@ -527,29 +579,28 @@ pub fn browse_confirm_items() -> Vec<Button> {
     ], 2, 1, area)
 }
 
-/// The statistics of the trend, or `None` while it holds no reading.
-pub(crate) fn trend_stats(app: &App) -> Option<(f64, f64, f64, usize)> {
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
-    let mut sum = 0.0;
-    let mut n = 0usize;
-    for &v in &app.trend {
-        if v.is_finite() {
-            let v = v as f64;
-            lo = lo.min(v);
-            hi = hi.max(v);
-            sum += v;
-            n += 1;
-        }
+/// The core's statistics since the last clear, as the read-out shows values (REL subtracted); `None` while there is no
+/// reading.
+pub(crate) fn trend_stats(app: &App) -> Option<opendm858_dmm::core::stats::Welford> {
+    let s = app.meter.statistics().shifted(trend_offset(app)).welford();
+    (s.n > 0).then_some(s)
+}
+
+/// What the trend subtracts from its readings to show them: the REL reference while REL is on (the trend keeps the
+/// readings themselves, so REL on, off or zeroed keeps the history).
+pub(crate) fn trend_offset(app: &App) -> f64 {
+    if app.meter.calculation() == opendm858_dmm::Calculation::Rel {
+        app.meter.reference().unwrap_or(0.0)
+    } else {
+        0.0
     }
-    (n > 0).then(|| (lo, hi, sum / n as f64, n))
 }
 
 /// What the About page lists: what runs here and how it is set.
 pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
     let model = opendm858_hal::dm858::model::model();
     let serial = opendm858_hal::dm858::model::serial();
-    let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
+    let mode = if app.meter.is_sim() { "simulated front end" } else { "hardware front end" };
     vec![
         ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
         ("Build".to_string(), env!("OPENDM858_GIT").to_string()),

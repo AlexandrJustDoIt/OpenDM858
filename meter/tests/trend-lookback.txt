@@ -1,0 +1,20 @@
+# Looking back in the trend: a tap stops the chart where it is and sets a cursor, a second tap a second one (the
+# statistics then cover the readings between them), a drag pans through the history, Live returns to now.
+input 0.05
+frames 100
+input 0.07
+frames 100
+expect trend_view live
+tap 820 400
+expect trend_view paused
+expect trend_cursors 1
+shot target/test-shots/trend-cursor.png
+tap 520 400
+expect trend_cursors 2
+shot target/test-shots/trend-window.png
+drag 500 400 800 400
+expect trend_view paused
+shot target/test-shots/trend-panned.png
+press Live
+expect trend_view live
+expect trend_cursors 0

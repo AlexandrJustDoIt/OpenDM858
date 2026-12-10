@@ -155,6 +155,8 @@ pub enum FrontEndError {
     /// The real register map or relay mapping is not implemented for this build.
     NotImplemented,
     Bus,
+    /// A configuration the front end cannot take: autorange (the core resolves it) or a range the function lacks.
+    Invalid,
 }
 
 impl fmt::Display for FrontEndError {
@@ -162,6 +164,7 @@ impl fmt::Display for FrontEndError {
         match self {
             Self::NotImplemented => f.write_str("front end not implemented; use the simulator"),
             Self::Bus => f.write_str("front-end bus error"),
+            Self::Invalid => f.write_str("configuration not valid for the front end"),
         }
     }
 }
@@ -197,6 +200,201 @@ pub trait FrontEnd {
 
     /// Debug: reads one HY3131 register. Default: not implemented.
     fn read_reg(&mut self, _reg: u8) -> Result<u8, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Reads `out.len()` HY3131 registers from `addr` in one transfer. Default: not implemented (no chip to watch; the
+    /// old `read` serves).
+    fn read_regs(&mut self, _addr: u8, _out: &mut [u8]) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Decodes an acquisition block (registers 00h-0Fh as `read_ad_raw` gives them) for the current configuration:
+    /// a DC function's value from AD1, an AC one's from the RMS converter; `at_ns` stamps the reading. `None` when
+    /// the block holds nothing to decode. Default: not implemented.
+    fn decode_block(&mut self, _block: &AdRaw, _at_ns: u64) -> Result<Option<RawReading>, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: the last error the front end met, if it keeps one.
+    fn last_error(&self) -> Option<String> {
+        None
+    }
+
+    /// The calibration the configured readings are decoded with: a checksum of its points; 0 when there is none (a
+    /// nominal scale). Default: 1, a front end that needs none.
+    fn calibration_id(&self) -> u32 {
+        1
+    }
+
+    /// Debug: the trace of the last decode, if it keeps one.
+    fn last_debug(&self) -> Option<String> {
+        None
+    }
+}
+
+// The front end as the measurement core drives it (contract v2): configure it, then poll it for conversions. It never
+// blocks and never sleeps; time comes from the caller, so a simulator runs on any clock and a test replays exactly.
+
+/// How a reading combines the conversions of its window, each weighted by its aperture (`T`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combine {
+    /// The mean, sum(v T) / sum(T): DC values, and frequencies (events over time, so the mean of gates of any length
+    /// is the events over the whole time).
+    Mean,
+    /// The root of the mean square, sqrt(sum(v^2 T) / sum(T)): RMS values.
+    Rms,
+    /// The harmonic mean, sum(T) / sum(T / v): periods and capacitance (time over events: the whole time over all
+    /// the events).
+    Harmonic,
+}
+
+/// A configuration's timing as the front end runs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    /// The converter's period: one conversion, or one counter gate (a gate ends on a whole input cycle, so it can
+    /// run longer).
+    pub period_ns: u64,
+    /// How long after a configure the input needs before a conversion counts: relays, the input's RC, the coupling.
+    /// A conversion counts when its aperture began this long after the configure.
+    pub settle_ns: u64,
+    /// The conversions that count to drop after that as well: the converter's digital filter still holds input from
+    /// before.
+    pub discard: u16,
+    pub combine: Combine,
+}
+
+/// What a configure did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Configured {
+    /// One more for every configure: each conversion carries the epoch it was taken in.
+    pub epoch: u32,
+    pub timing: Timing,
+    /// The calibration the conversions are decoded with: a checksum of its points, 0 for none (a nominal scale).
+    pub cal: u32,
+}
+
+/// What a front end says about a conversion, as bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ConvFlags(pub u8);
+
+impl ConvFlags {
+    pub const NONE: ConvFlags = ConvFlags(0);
+    /// The code was at the converter's rail: the value says only "too much".
+    pub const SATURATED: ConvFlags = ConvFlags(1 << 0);
+    /// A counter gate without a whole input cycle: no frequency, not 0 Hz.
+    pub const NO_SIGNAL: ConvFlags = ConvFlags(1 << 1);
+    /// No calibration for the range: the value comes from a nominal scale.
+    pub const UNCAL: ConvFlags = ConvFlags(1 << 2);
+    /// Outside the calibration points: the value comes from extending the outer segment.
+    pub const EXTRAPOLATED: ConvFlags = ConvFlags(1 << 3);
+    /// The front end's own overload, for the functions without a range table (continuity, diode, sensor).
+    pub const OVERLOAD: ConvFlags = ConvFlags(1 << 4);
+    /// The same code as the conversion before: a steady input, or a new conversion a phase tracker could not tell.
+    pub const SAME_CODE: ConvFlags = ConvFlags(1 << 5);
+
+    pub const fn contains(self, other: ConvFlags) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn intersects(self, other: ConvFlags) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub fn insert(&mut self, other: ConvFlags) {
+        self.0 |= other.0;
+    }
+}
+
+impl std::ops::BitOr for ConvFlags {
+    type Output = ConvFlags;
+
+    fn bitor(self, rhs: ConvFlags) -> ConvFlags {
+        ConvFlags(self.0 | rhs.0)
+    }
+}
+
+/// What a simulator really put in, for tests to check the core against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Truth {
+    /// The value an ideal converter would have read: the input's mean over the aperture.
+    pub value: f64,
+    /// The configuration had settled before the aperture began: the conversion measured what its epoch says.
+    pub settled: bool,
+}
+
+/// One conversion: the converter's result, or one counter gate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Conversion {
+    pub epoch: u32,
+    /// Counts the epoch's conversions from 0: a jump means conversions were lost before this one.
+    pub index: u64,
+    /// When it ended (the caller's clock) and how long it integrated: it began at `t_end_ns - aperture_ns`.
+    pub t_end_ns: u64,
+    pub aperture_ns: u64,
+    /// The value in SI units: volts, amperes, ohms, farads, hertz, seconds; for a thermocouple its EMF in volts.
+    pub value: f64,
+    /// The converter's raw code, for debugging.
+    pub code: i64,
+    pub flags: ConvFlags,
+    /// A second value: a thermocouple's cold-junction temperature (degrees C), a counter's duty cycle (%).
+    pub aux: Option<f32>,
+    /// From a simulator only.
+    pub truth: Option<Truth>,
+}
+
+impl Conversion {
+    /// When its aperture began.
+    pub const fn t_start_ns(&self) -> u64 {
+        self.t_end_ns.saturating_sub(self.aperture_ns)
+    }
+}
+
+/// What a poll found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Poll {
+    /// A conversion not reported before.
+    New(Conversion),
+    /// Nothing new; the next conversion is due at `due_ns`.
+    Pending { due_ns: u64 },
+}
+
+/// A debug request: raw access for hardware experiments, through whoever owns the front end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Debug {
+    /// The raw acquisition bytes (AD1/AD2).
+    ReadAd,
+    /// An arbitrary HY3131 row (26 `{reg, val}` pairs) and a 595 byte.
+    ApplyRaw([u8; 52], u8),
+    WriteReg(u8, u8),
+    ReadReg(u8),
+    /// The last error the front end met.
+    LastError,
+    /// The trace of its last decode.
+    LastDebug,
+}
+
+/// The answer to a [`Debug`] request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DebugReply {
+    Done,
+    Ad(AdRaw),
+    Reg(u8),
+    Text(Option<String>),
+}
+
+/// A front end as the measurement core drives it.
+///
+/// - `configure` takes a concrete range (no autorange: the core resolves it) and starts a new epoch.
+/// - `poll` reports each conversion once, in order, and never one from an epoch before the last configure; a
+///   conversion the front end could not fetch in time is lost, which the index shows.
+/// - Neither blocks: both take the time from the caller.
+pub trait Converter {
+    fn configure(&mut self, cfg: Config, now_ns: u64) -> Result<Configured, FrontEndError>;
+    fn poll(&mut self, now_ns: u64) -> Result<Poll, FrontEndError>;
+
+    /// Raw access for hardware experiments. Default: not implemented.
+    fn debug(&mut self, _req: Debug) -> Result<DebugReply, FrontEndError> {
         Err(FrontEndError::NotImplemented)
     }
 }

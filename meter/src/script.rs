@@ -15,7 +15,10 @@
 //!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
-//!   frames N            N measurements without a control (time passing)
+//!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
+//!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
+//!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
+//!   frames N            N frames without a control, each FRAME of time on the meter's clock
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
 //!                       refused on the meter, which reads its SoC sensor
 //!   warmup              print the warm-up state, the internal temperature and its drift
@@ -25,16 +28,26 @@
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
 //!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
-//!                       keyboard, confirm; or none), brightness (percent)
+//!                       keyboard, confirm; or none), brightness (percent), trend_span (the chip's text, e.g. 1 min),
+//!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
+//!                       (0, 1 or 2), trend_scale (auto|range|hold), filter (its name: Off, Moving 10, ...),
+//!                       readings (the core's readings so far),
+//!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
+//!                       (their mean within TOL, 1e-9 by default)
 //!   echo TEXT           print a line
 //!   # ...               comment
+//!
+//! After a line that acts on the meter (key, press, tap, drag, calc, zero, second, input, sim) the script waits, as a
+//! person reading the display does, until each running read-out shows a reading taken after it (ten frames at most).
 //!
 //! A failing `expect` stops the script with the line number; the exit status is then 1.
 //!
 //! `opendm858 --script` starts from the default settings and saves none, unless `OPEN_DM_STATE_PATH` names a settings
-//! file. It runs on a simulated clock: each measurement is [`FRAME`] after the one before, so the display smoothing and
-//! the trend come out the same on every machine and every run.
+//! file. It runs on a simulated clock: each frame is [`FRAME`] after the one before, on the app's clock and on the
+//! measurement core's, so the read-out and the trend come out the same on every machine and every run.
 
+use opendm858_hal::dm858::frontend::{Debug, DebugReply};
+use opendm858_hal::dm858::sim::Profile;
 use crate::app::{Action, App, MenuPage, Screen};
 use crate::input::touch::Touch;
 use crate::view::View;
@@ -65,6 +78,11 @@ pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), Stri
             continue;
         }
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+        // after a key or a new input the script waits for the display, as a person does
+        let acts = ["key", "press", "tap", "drag", "calc", "zero", "second", "input", "sim"];
+        if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
+            app.settle();
+        }
     }
     Ok(())
 }
@@ -102,11 +120,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "dbg" => {
             // The hardware front end's last decode trace (cap cta/ctb, cal path, ...).
-            match app.front.hw_last_debug() {
-                Some(d) => println!("{d}"),
-                None => println!("dbg: none"),
+            match app.meter.debug(Debug::LastDebug) {
+                Ok(DebugReply::Text(Some(d))) => println!("{d}"),
+                _ => println!("dbg: none"),
             }
-            if let Some(e) = app.front.hw_last_error() {
+            if let Ok(DebugReply::Text(Some(e))) = app.meter.debug(Debug::LastError) {
                 println!("dbg error: {e}");
             }
         }
@@ -122,7 +140,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| "rawcfg: bad hex")?;
             }
             let byte = u8::from_str_radix(arg(2)?, 16).map_err(|_| "rawcfg: bad 595 byte")?;
-            app.front.apply_raw(row, byte).map_err(|e| format!("rawcfg: {e}"))?;
+            app.meter.debug(Debug::ApplyRaw(row, byte)).map_err(|e| format!("rawcfg: {e}"))?;
             println!("rawcfg applied 595={byte:02x}");
         }
         "reg" => {
@@ -130,11 +148,13 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             let r = u8::from_str_radix(arg(1)?, 16).map_err(|_| "reg: register is not hex")?;
             if w.len() > 2 {
                 let v = u8::from_str_radix(arg(2)?, 16).map_err(|_| "reg: value is not hex")?;
-                app.front.write_reg(r, v).map_err(|e| format!("reg: {e}"))?;
+                app.meter.debug(Debug::WriteReg(r, v)).map_err(|e| format!("reg: {e}"))?;
                 println!("reg {r:02x} = {v:02x}");
             } else {
-                let v = app.front.read_reg(r).map_err(|e| format!("reg: {e}"))?;
-                println!("reg {r:02x} -> {v:02x}");
+                match app.meter.debug(Debug::ReadReg(r)).map_err(|e| format!("reg: {e}"))? {
+                    DebugReply::Reg(v) => println!("reg {r:02x} -> {v:02x}"),
+                    other => println!("reg {r:02x}: {other:?}"),
+                }
             }
         }
         "tap" => {
@@ -172,6 +192,18 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.set_input(v);
             app.measure();
         }
+        "noise" => {
+            let v: f64 = arg(1)?.parse().map_err(|_| "noise is not a number")?;
+            app.set_noise(v)?;
+        }
+        "sim" => {
+            let profile = match (arg(1)?, arg(2)?.to_ascii_lowercase().as_str()) {
+                ("profile", "ideal") => Profile::Ideal,
+                ("profile", "dm858") => Profile::Dm858,
+                _ => return Err("sim profile ideal|dm858".into()),
+            };
+            app.use_simulator(profile);
+        }
         "install" => {
             // install PATH: the "Install this update?" question on a file that is already on the meter - what the
             // network upload and `echo install ... > /tmp/opendm858-cmd` end up running.
@@ -189,7 +221,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         "frames" => {
             let n: u32 = arg(1)?.parse().map_err(|_| "frames is not a number")?;
             for _ in 0..n {
-                app.measure_unclocked();
+                app.measure();
             }
         }
         "itemp" => {
@@ -304,6 +336,28 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
         "brightness" => (app.brightness.to_string(), rest),
+        "trend_span" => (app.trend.span.label().to_string(), rest.clone()),
+        "trend_points" => (app.meter.memory().span().len().to_string(), rest.clone()),
+        "trend_view" => {
+            let got = if app.trend.is_paused() { "paused" } else { "live" };
+            (got.to_string(), rest.to_ascii_lowercase())
+        }
+        "trend_cursors" => (app.trend.cursors.iter().flatten().count().to_string(), rest.clone()),
+        "trend_scale" => (app.trend.scale.word().to_string(), rest.to_ascii_lowercase()),
+        "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),
+        "readings" => (app.meter.snapshot().counters.readings.to_string(), rest.clone()),
+        "lost" => (app.meter.snapshot().counters.lost.to_string(), rest.clone()),
+        "stats_n" => (app.meter.statistics().n().to_string(), rest.clone()),
+        "stats_mean" => {
+            let want: f64 = w.get(1).ok_or("stats_mean V [TOL]")?.parse().map_err(|_| "stats_mean: V is not a number")?;
+            let tol: f64 = w.get(2).map_or(Ok(1e-9), |t| t.parse()).map_err(|_| "stats_mean: TOL is not a number")?;
+            let got = app.meter.statistics().mean();
+            return if (got - want).abs() <= tol {
+                Ok(())
+            } else {
+                Err(format!("stats_mean is {got}, expected {want} within {tol}"))
+            };
+        }
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),
@@ -345,11 +399,11 @@ input 10
 expect function DCV
 expect range auto
 expect range label AUTO 10 V
-expect display 010.00 V
+expect display 10.000 V
 key up
 expect range index 3
 expect range label 100 V
-expect display 010.00 V
+expect display 10.00 V
 key math
 expect screen math
 calc rel
@@ -382,7 +436,7 @@ expect range auto
         let mut app = App::new();
         run(
             &mut app,
-            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.50 V\n\
+            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 2.500 V\n\
              key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper on\nkey beeper\nexpect beeper off\n",
         )
         .unwrap();
@@ -401,9 +455,15 @@ expect range auto
     #[test]
     fn a_script_on_the_simulated_clock_fills_the_trend_the_same_way_every_run() {
         let trend = || {
-            let mut app = App::start(crate::app::Front::sim_default(), None, crate::app::Clock::sim(FRAME));
+            let mut app = App::start(
+                crate::app::CoreMeter::stepped(Profile::Dm858, crate::app::SIM_INPUT),
+                None,
+                crate::app::Clock::sim(FRAME),
+            );
             run(&mut app, "input 0.05\nframes 20\ninput 0.07\nframes 20\nkey rate\n").unwrap();
-            app.trend.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            let mem = app.meter.memory();
+            let span = mem.span();
+            mem.range(span.first, span.total).map(|r| (r.t_ns, r.value.to_bits(), r.status)).collect::<Vec<_>>()
         };
         let first = trend();
         assert!(first.len() >= 30, "{} samples", first.len());

@@ -3,25 +3,32 @@
 
 //! The reading and the range as text, as the screen shows them.
 
-use opendm858_dmm::{Function, Meter, Range, Rate, Reading, Unit};
+use opendm858_dmm::{Function, Range, Rate, Reading, Unit};
 use opendm858_hal::dm858::range;
 
 use super::App;
 
 impl App {
-    /// Number part and unit part of the main read-out, e.g. `("099.996", "mV")`.
+    /// Number part and unit part of the main read-out in its fixed places, e.g. `("- 12.34", "mV")`.
     pub fn main_parts(&self) -> (String, String) {
         read_parts(self.last.as_ref(), self.meter.settings().rate)
     }
 
-    /// The main read-out as one string, `100.00 mV`; the form scripts compare against.
+    /// The main read-out as one string without its blank places, `-12.34 mV`; the form scripts compare against.
     pub fn main_text(&self) -> String {
-        join(self.main_parts())
+        join(compact(self.main_parts()))
     }
 
     /// Number part and unit part of the 2ND read-out; empty when 2ND is off.
     pub fn second_parts(&self) -> (String, String) {
         self.second.as_ref().map_or_else(|| (String::new(), String::new()), |s| read_parts(s.last.as_ref(), s.meter.settings().rate))
+    }
+
+    /// The places the read-out writes in now, for the statistics and the trend: the reading on show's, else the
+    /// newest's; `None` before a reading (or a counter's overload).
+    pub fn places(&self) -> Option<Places> {
+        let r = self.last.as_ref().or(self.newest.as_ref())?;
+        places(r, self.meter.settings().rate)
     }
 
     /// One line for the REPL: screen, read-outs, range, math, hold and the frame count.
@@ -43,15 +50,8 @@ impl App {
     /// The 2ND read-out as one string, or `off`.
     pub fn second_text(&self) -> String {
         match self.second.as_ref() {
-            Some(_) => join(self.second_parts()),
+            Some(_) => join(compact(self.second_parts())),
             None => "off".into(),
-        }
-    }
-
-    pub fn trend_interval_label(&self) -> String {
-        match self.trend_ms {
-            0 => "Auto".to_string(),
-            ms => format!("{ms} ms"),
         }
     }
 
@@ -91,8 +91,19 @@ pub(super) fn join((n, u): (String, String)) -> String {
     }
 }
 
-/// Six digits in three integer and three decimal places, with an SI prefix: `100.00 mV`, `001.234 kΩ`.
-/// The Slow rate is the high-resolution one and shows a fourth decimal: `099.9960 mV`.
+/// The number without its blank places: `- 12.34` is `-12.34`.
+fn compact((n, u): (String, String)) -> (String, String) {
+    (n.split_whitespace().collect(), u)
+}
+
+/// The read-out's number in fixed places, and its unit. A sign cell (`-` or a blank), the integer places the range
+/// takes with its overrange right-aligned with the leading zeros blank, the point, and the range's resolution: its
+/// decade over the counts of the rate's digits (10^5 at 5.5, 10^4 at 4.5, 10^3 at 3.5 - the manual's resolution per
+/// rate and function), so the leading place is the half digit. At 5.5: 100 mV reads `119.999` mV at most, 1 V
+/// `1.00000`, 1000 V `1000.00`, 750 V `750.00`, 3 A `3.0000`, 50 MOhm `50.000` MOhm; at 4.5 a place less. The sign
+/// and the point stay where they are whatever the reading; another range moves them. Continuity reads its 1 kOhm in
+/// ohms, a temperature to a hundredth of a degree; the counters have no range of their own: their value picks the
+/// prefix and the point, to the digits of the resolution (`1.23456` kHz).
 pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     let Some(r) = r else {
         return ("---".into(), String::new());
@@ -100,27 +111,136 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     if r.overload {
         return ("OL".into(), String::new());
     }
-    if !r.value.is_finite() {
+    let Some(p) = places(r, rate).filter(|_| r.value.is_finite()) else {
         return ("---".into(), String::new());
-    }
-    if matches!(r.calculation, Some("dB" | "dBm")) {
-        return (format!("{:.3}", r.value), r.calculation.unwrap_or("").into());
-    }
-    if r.function == Function::Diode {
-        let s = format!("{:.6}", r.value.abs());
-        let sign = if r.value.is_sign_negative() { "-" } else { "" };
-        return (format!("{sign}{s}"), "V".into());
-    }
-    let (scaled, prefix) = si_prefix(r.value);
-    // three integer places + the decimals of the advertised resolution: Slow is 5.5 digits
-    // (six shown), Medium and Fast are 4.5 (five). One digit more (as this was) shows the
-    // ADC noise in the extra place and the reading looks much noisier than it is.
-    let dec = if rate == Rate::Slow { 3 } else { 2 };
-    let width = dec + 4;
-    (format!("{scaled:0width$.dec$}"), format!("{prefix}{}", r.unit.symbol()))
+    };
+    let unit = match r.calculation {
+        Some(c @ ("dB" | "dBm")) => c.to_string(),
+        _ => format!("{}{}", p.prefix, r.unit.symbol()),
+    };
+    (fixed(r.value / p.factor, p.int, p.dec), unit)
 }
 
-pub(super) fn range_text(meter: &Meter, last: Option<&Reading>) -> String {
+/// How the read-out writes a value: the SI prefix (and its factor), the integer places and the decimals.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Places {
+    pub factor: f64,
+    pub prefix: &'static str,
+    pub int: usize,
+    pub dec: usize,
+}
+
+impl Places {
+    /// `v` (in base units) as the read-out would show it, without its blank places: the statistics, the cursor.
+    pub fn text(&self, v: f64) -> String {
+        if !v.is_finite() {
+            return "---".into();
+        }
+        fixed(v / self.factor, self.int, self.dec).split_whitespace().collect()
+    }
+}
+
+/// The places a reading is written in (see [`read_parts`]): its range's, whatever its value - an overload's too; a
+/// counter's (and a TOTAL's) from its value, so `None` for a counter without one.
+pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
+    if matches!(r.calculation, Some("dB" | "dBm")) {
+        return Some(Places { factor: 1.0, prefix: "", int: 3, dec: 3 });
+    }
+    let halves = rate.resolution_halves(r.function);
+    let index = match r.range {
+        Range::Index(i) => i as i8,
+        Range::Auto => -1,
+    };
+    let fs = match r.function {
+        // continuity's 1 kOhm and the diode's 2 V, as the front end decodes them
+        Function::Cont => 1000.0,
+        Function::Diode => 2.0,
+        f => range::full_scale(f.wire(), index),
+    };
+    match r.function {
+        Function::Sensor => Some(Places { factor: 1.0, prefix: "", int: 4, dec: 2 }),
+        Function::Freq | Function::Period => counter_places(r.value, halves),
+        // TOTAL adds the readings up: it outgrows any range
+        _ if fs <= 0.0 || r.calculation == Some("TOTAL") => counter_places(r.value, halves),
+        f => {
+            let (factor, prefix) = if f == Function::Cont { (1.0, "") } else { range_prefix(f, fs) };
+            let int = integer_places(fs * range::overrange(f.wire(), index.max(0)) / factor);
+            Some(Places { factor, prefix, int, dec: range_decimals(fs, factor, halves) })
+        }
+    }
+}
+
+/// The decimals of a range's resolution in its prefix: its decade over the counts of `halves` digits.
+fn range_decimals(fs: f64, factor: f64, halves: u8) -> usize {
+    let decade = (fs.log10() - 1e-9).ceil() as i32;
+    let counts = i32::from(halves.saturating_sub(1) / 2);
+    let prefix = factor.log10().round() as i32;
+    usize::try_from(prefix - decade + counts).unwrap_or(0)
+}
+
+/// `v` in fixed places: a sign cell (`-` or a blank), `int` integer places right-aligned with the leading zeros
+/// blank, the point and `dec` decimals. A value larger than the places takes the integer places it needs; one that
+/// rounds to zero has no sign.
+pub(super) fn fixed(v: f64, int: usize, dec: usize) -> String {
+    let digits = format!("{:.dec$}", v.abs());
+    let sign = if v < 0.0 && digits.bytes().any(|b| matches!(b, b'1'..=b'9')) { '-' } else { ' ' };
+    let whole = digits.split('.').next().map_or(0, str::len);
+    let width = int.max(whole) + digits.len() - whole;
+    format!("{sign}{digits:>width$}")
+}
+
+/// A value without a range of its own: its magnitude picks the SI prefix and the point, to the digits of `halves`
+/// (six at 5.5): `1.23456` kHz, `12.3456` kHz, `123.456` kHz - the digits keep their cells, the point moves.
+fn counter_places(v: f64, halves: u8) -> Option<Places> {
+    if !v.is_finite() {
+        return None;
+    }
+    let digits = usize::from(halves.saturating_sub(1) / 2) + 1;
+    let (mut scaled, mut prefix) = si_prefix(v);
+    let whole = |x: f64, dec: usize| format!("{:.dec$}", x.abs()).split('.').next().map_or(1, str::len);
+    let mut int = (x_trunc(scaled).to_string().len()).min(digits);
+    // rounding can carry into another place (9.999996 to 10.0000, 999.9996 Hz to 1.00000 kHz)
+    if whole(scaled, digits.saturating_sub(int)) > int {
+        int += 1;
+        if int > 3 {
+            if let Some((s, p)) = si_prefix_up(scaled, prefix) {
+                (scaled, prefix, int) = (s, p, 1);
+            }
+        }
+    }
+    let factor = if scaled == 0.0 { 1.0 } else { v / scaled };
+    Some(Places { factor, prefix, int, dec: digits.saturating_sub(int) })
+}
+
+/// The integer part of a value's magnitude.
+fn x_trunc(x: f64) -> u64 {
+    x.abs().trunc() as u64
+}
+
+/// The SI prefix a range is written in, as its label writes it: `100 mV`, `1 kOhm`, `1000 V`, `10 nF`.
+fn range_prefix(f: Function, fs: f64) -> (f64, &'static str) {
+    let ohm = f.unit() == Unit::Ohm;
+    if fs < 1e-6 {
+        (1e-9, "n")
+    } else if fs < 1e-3 {
+        (1e-6, "\u{b5}")
+    } else if fs < 1.0 {
+        (1e-3, "m")
+    } else if ohm && fs >= 1e6 {
+        (1e6, "M")
+    } else if ohm && fs >= 1e3 {
+        (1e3, "k")
+    } else {
+        (1.0, "")
+    }
+}
+
+/// The integer places of a full scale in its prefix: 1 for 1 and 3, 2 for 10 and 50, 3 for 100 and 750, 4 for 1000.
+fn integer_places(x: f64) -> usize {
+    (x.round().max(1.0) as u64).to_string().len()
+}
+
+pub(super) fn range_text(meter: &super::CoreMeter, last: Option<&Reading>) -> String {
     let s = meter.settings();
     match s.range {
         Range::Auto => match last.map(|r| r.range) {
@@ -146,6 +266,12 @@ pub(super) fn si_prefix(v: f64) -> (f64, &'static str) {
     (v / 1e-12, "p")
 }
 
+/// The value scaled to the next SI prefix up, when there is one.
+fn si_prefix_up(scaled: f64, prefix: &str) -> Option<(f64, &'static str)> {
+    const UP: [(&str, &str); 6] = [("p", "n"), ("n", "\u{b5}"), ("\u{b5}", "m"), ("m", ""), ("", "k"), ("k", "M")];
+    UP.iter().find(|(from, _)| *from == prefix).map(|&(_, to)| (scaled / 1000.0, to))
+}
+
 /// Full scale of a fixed range as the stock labels write it: `100 mV`, `1000 V`, `10 kΩ`, `50 MΩ`.
 pub fn full_scale_label(f: Function, index: u8) -> String {
     let fs = range::full_scale(f.wire(), index as i8);
@@ -163,19 +289,7 @@ pub fn full_scale_label(f: Function, index: u8) -> String {
         Function::Freq | Function::Period => Unit::Volt,
         _ => f.unit(),
     };
-    let (factor, prefix) = if fs < 1.0 {
-        if fs < 1e-3 {
-            (1e-6, "µ")
-        } else {
-            (1e-3, "m")
-        }
-    } else if unit == Unit::Ohm && fs >= 1e6 {
-        (1e6, "M")
-    } else if unit == Unit::Ohm && fs >= 1e3 {
-        (1e3, "k")
-    } else {
-        (1.0, "")
-    };
+    let (factor, prefix) = range_prefix(f, fs);
     let n = (fs / factor * 1e6).round() / 1e6;
     format!("{n} {prefix}{}", unit.symbol())
 }

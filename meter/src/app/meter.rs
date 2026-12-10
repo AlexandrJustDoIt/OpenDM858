@@ -1,0 +1,454 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The app's view of the measurement core, through the calls the screens were written against.
+//!
+//! Every reading, statistic and verdict comes from the core (`opendm858_dmm::core`): it runs on a thread of its own on
+//! the meter and in `--live`/`--serve`, and on a clock that moves a frame at a time in scripts and tests. This keeps
+//! the core's last snapshot, turns the screens' requests into core commands, and gives the newest reading in the form
+//! the read-outs format.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use opendm858_dmm::core::acquire::Setup;
+use opendm858_dmm::core::bar::Bar;
+use opendm858_dmm::core::beeper::Sound;
+use opendm858_dmm::core::config::{FilterKind, FilterSpec};
+use opendm858_dmm::core::instrument::{Command, CommandError, Snapshot, Stepper};
+use opendm858_dmm::core::limits::Limits;
+use opendm858_dmm::core::math::{Calculation, Quantity};
+use opendm858_dmm::core::memory::{Memory, CAPACITY};
+use opendm858_dmm::core::reading::Status;
+use opendm858_dmm::core::runtime::{self, Core, SteppedCore};
+use opendm858_dmm::core::stats::Stats;
+use opendm858_dmm::core::trigger;
+use opendm858_dmm::{Function, Range, Rate, Reading, Settings, Unit};
+use opendm858_hal::dm858::frontend::{Converter, Debug, DebugReply, FrontEndError};
+use opendm858_hal::dm858::range as hal_range;
+use opendm858_hal::dm858::sensor::SensorType;
+use opendm858_hal::dm858::sim::{Profile, SimConverter, SimRemote};
+
+/// The simulated input the meter starts with: the reference picture's 99.996 mV.
+pub const SIM_INPUT: f64 = 0.099_996;
+
+/// The filters the Display page offers (the core's, Keithley's model): an average of readings that starts over when a
+/// reading leaves 1 % of the range's full scale.
+pub const FILTERS: [(&str, FilterKind, u8); 4] = [
+    ("Off", FilterKind::Off, 10),
+    ("Moving 10", FilterKind::Moving, 10),
+    ("Moving 50", FilterKind::Moving, 50),
+    ("Repeating 10", FilterKind::Repeating, 10),
+];
+
+/// A filter of [`FILTERS`].
+pub fn filter_spec(i: usize) -> FilterSpec {
+    let (_, kind, count) = FILTERS[i.min(FILTERS.len() - 1)];
+    FilterSpec { kind, count, window_pct: Some(1.0) }
+}
+
+/// The name of a filter as the Display page shows it.
+pub fn filter_name(f: &FilterSpec) -> String {
+    match FILTERS.iter().find(|(_, k, n)| *k == f.kind && (f.kind == FilterKind::Off || *n == f.count)) {
+        Some((name, _, _)) => name.to_string(),
+        None => format!("{:?} {}", f.kind, f.count),
+    }
+}
+
+/// A core the app measures with.
+pub struct CoreMeter {
+    core: Arc<dyn Core>,
+    /// the simulator's inputs, when the core runs one
+    sim: Option<SimRemote>,
+    /// a core on a frame clock (scripts, tests): the app moves it on
+    stepped: Option<Arc<SteppedCore<SimConverter>>>,
+    snap: Snapshot,
+    settings: Settings,
+    /// readings before this one were taken in a function or sensor type left since: the read-out shows none of them
+    fresh_from: u64,
+    /// the simulator's profile and the input it was last given
+    profile: Option<Profile>,
+    input: f64,
+}
+
+impl CoreMeter {
+    fn with(core: Arc<dyn Core>, sim: Option<SimRemote>, stepped: Option<Arc<SteppedCore<SimConverter>>>) -> Self {
+        let snap = core.snapshot();
+        let mut m = Self {
+            core,
+            sim,
+            stepped,
+            snap,
+            settings: Settings::default(),
+            fresh_from: 0,
+            profile: None,
+            input: 0.0,
+        };
+        m.refresh();
+        m
+    }
+
+    fn simulator(profile: Profile, input: f64) -> SimConverter {
+        let mut sim = SimConverter::new(profile, 1);
+        if profile == Profile::Dm858 {
+            sim.set_noise(1e-6);
+        }
+        sim.remote().set_all(input);
+        sim
+    }
+
+    /// The simulated meter on a clock that moves a frame at a time ([`Self::advance`]): a run is the same every time.
+    /// Like a meter switched on a moment before its screen, it has its first reading.
+    pub fn stepped(profile: Profile, input: f64) -> Self {
+        let sim = Self::simulator(profile, input);
+        let remote = sim.remote();
+        let stepper = Stepper::new(sim, Setup::default(), Arc::new(Memory::new(CAPACITY))).expect("the simulator");
+        let core = Arc::new(SteppedCore::new(stepper));
+        let mut m = Self { profile: Some(profile), input, ..Self::with(core.clone(), Some(remote), Some(core)) };
+        m.warm_up();
+        m
+    }
+
+    /// Runs a frame-clocked core until it has a reading (two seconds at most).
+    fn warm_up(&mut self) {
+        for _ in 0..200 {
+            self.refresh();
+            if self.snap.last.is_some() {
+                return;
+            }
+            self.advance(Duration::from_millis(10));
+        }
+    }
+
+    /// The simulated meter on a thread of its own, on the system clock.
+    pub fn simulated(profile: Profile, input: f64) -> Result<Self, String> {
+        let sim = Self::simulator(profile, input);
+        let remote = sim.remote();
+        let core = runtime::spawn(sim, Setup::default(), || {}, None).map_err(|e| e.to_string())?;
+        Ok(Self { profile: Some(profile), input, ..Self::with(Arc::new(core), Some(remote), None) })
+    }
+
+    /// Another simulated meter like this one - on the same kind of clock, with the same profile and input - for the
+    /// 2ND read-out.
+    pub fn sibling(&self) -> Result<Self, String> {
+        let profile = self.profile.ok_or("2ND is only supported with the simulated front end")?;
+        if self.stepped.is_some() {
+            Ok(Self::stepped(profile, self.input))
+        } else {
+            Self::simulated(profile, self.input)
+        }
+    }
+
+    /// The simulated input last given.
+    pub fn input(&self) -> f64 {
+        self.input
+    }
+
+    /// The simulated input of every function.
+    pub fn set_input(&mut self, v: f64) -> Result<(), &'static str> {
+        let sim = self.sim.as_ref().ok_or("input is only supported with the simulated front end")?;
+        sim.set_all(v);
+        self.input = v;
+        Ok(())
+    }
+
+    /// A front end on a thread of its own; `on_start` runs on that thread first (real-time priority on the meter), and
+    /// the beeper tells `sound` from it.
+    pub fn spawn<C, F>(fe: C, on_start: F, sound: Option<Sound>) -> Result<Self, String>
+    where
+        C: Converter + Send + 'static,
+        F: FnOnce() + Send + 'static,
+    {
+        let core = runtime::spawn(fe, Setup::default(), on_start, sound).map_err(|e| e.to_string())?;
+        Ok(Self::with(Arc::new(core), None, None))
+    }
+
+    /// The HY3131 front end over SPI (through its first interface) on a thread of its own, at real-time priority
+    /// where the meter allows it: a slow frame or a busy socket cannot make it miss a conversion.
+    #[cfg(target_os = "linux")]
+    pub fn hardware(spi_path: &str, actuate_hy3131: bool, actuate_595: bool) -> Result<Self, String> {
+        use opendm858_hal::dm858::native::Native;
+        use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
+        let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
+        let shift: Box<dyn Shift595> = if actuate_595 {
+            Box::new(Sysfs595::new_default().map_err(|e| format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}"))?)
+        } else {
+            Box::new(Noop595::default())
+        };
+        let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
+            .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
+        Self::spawn(Native::new(hw), realtime, super::beep::buzzer())
+    }
+
+    pub fn is_sim(&self) -> bool {
+        self.sim.is_some()
+    }
+
+    /// The simulator's inputs.
+    pub fn sim(&self) -> Option<&SimRemote> {
+        self.sim.as_ref()
+    }
+
+    /// The reading memory.
+    pub fn memory(&self) -> Arc<Memory> {
+        self.core.memory()
+    }
+
+    /// The bargraph's conversion since the last take: the conversions, faster than the readings.
+    pub fn take_bar(&self) -> Option<Bar> {
+        self.core.take_bar()
+    }
+
+    /// The core's clock now, on the time scale of its readings.
+    pub fn now_ns(&self) -> u64 {
+        self.core.now_ns()
+    }
+
+    /// Moves a frame-clocked core on by `dt`; a core on its own thread runs by itself.
+    pub fn advance(&self, dt: Duration) {
+        if let Some(s) = self.stepped.as_ref() {
+            s.advance(dt);
+        }
+    }
+
+    /// Takes the core's state as it is now.
+    pub fn refresh(&mut self) {
+        self.snap = self.core.snapshot();
+        let s = self.snap.setup;
+        self.settings = Settings {
+            function: s.function,
+            range: s.range,
+            rate: s.rate,
+            sensor_type: s.sensor,
+            chop: s.chop,
+            ..Settings::default()
+        };
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snap
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn calculation(&self) -> Calculation {
+        self.snap.calc
+    }
+
+    pub fn reference(&self) -> Option<f64> {
+        self.snap.reference
+    }
+
+    /// No trigger model runs: Hold, or a Single that took its reading.
+    pub fn is_holding(&self) -> bool {
+        self.snap.trigger == trigger::State::Idle
+    }
+
+    /// A Single is armed and has not taken its reading yet.
+    pub fn is_single_armed(&self) -> bool {
+        self.snap.model.count == Some(1) && !self.is_holding()
+    }
+
+    /// The statistics since the last clear.
+    pub fn statistics(&self) -> Stats {
+        self.snap.stats
+    }
+
+    fn call(&mut self, c: Command) -> Result<(), CommandError> {
+        let r = self.core.call(c);
+        self.refresh();
+        r
+    }
+
+    /// The next reading the core makes: what came before it was taken in another setting.
+    fn fresh(&mut self) {
+        self.fresh_from = self.core.memory().span().total;
+    }
+
+    /// A reading of the function and sensor type on show (not of one left since).
+    pub fn is_fresh(&self, r: &opendm858_dmm::core::reading::Reading) -> bool {
+        r.seq >= self.fresh_from
+    }
+
+    pub fn set_function(&mut self, f: Function) {
+        if f != self.settings.function {
+            let _ = self.call(Command::Function(f));
+            self.fresh();
+        }
+    }
+
+    pub fn set_range(&mut self, range: Range) -> Result<(), &'static str> {
+        if let Range::Index(i) = range {
+            if !hal_range::is_valid(self.settings.function.wire(), i as i8) {
+                return Err("range index out of range for this function");
+            }
+        }
+        self.call(Command::Range(range)).map_err(|_| "the front end refused the range")
+    }
+
+    pub fn set_rate(&mut self, rate: Rate) {
+        let _ = self.call(Command::Rate(rate));
+    }
+
+    pub fn set_sensor_type(&mut self, ty: SensorType) {
+        if ty != self.settings.sensor_type {
+            let _ = self.call(Command::Sensor(ty));
+            self.fresh();
+        }
+    }
+
+    pub fn set_chop(&mut self, on: bool) {
+        let _ = self.call(Command::Chop(on));
+    }
+
+    pub fn set_calculation(&mut self, c: Calculation) -> Result<(), &'static str> {
+        if c == Calculation::Pf {
+            return Err("PF is not implemented for the DM858 yet");
+        }
+        self.call(Command::Calc(c)).map_err(|_| "the calculation was refused")
+    }
+
+    /// Takes the last reading as the REL and dB reference.
+    pub fn zero(&mut self) -> Result<(), &'static str> {
+        self.call(Command::Zero).map_err(|e| match e {
+            CommandError::NoReading => "no reading to use as reference",
+            CommandError::NotAValue => "the reading is not a value: no reference taken",
+            CommandError::FrontEnd(_) => "the front end refused the reference",
+        })
+    }
+
+    pub fn hold(&mut self) {
+        let _ = self.call(Command::Hold);
+    }
+
+    pub fn resume(&mut self) {
+        let _ = self.call(Command::Run);
+    }
+
+    /// Takes one reading, then holds.
+    pub fn single(&mut self) {
+        let _ = self.call(Command::Single(1));
+    }
+
+    /// Clears the reading memory and the statistics: a new segment.
+    pub fn clear(&mut self) {
+        let _ = self.call(Command::Clear);
+    }
+
+    /// The filter the core averages readings with.
+    pub fn filter(&self) -> FilterSpec {
+        self.snap.setup.filter
+    }
+
+    pub fn set_filter(&mut self, f: FilterSpec) {
+        let _ = self.call(Command::Filter(f));
+    }
+
+    pub fn set_limits(&mut self, limits: Limits) {
+        let _ = self.call(Command::Limits(limits));
+    }
+
+    /// The continuity threshold, ohms.
+    pub fn set_continuity(&mut self, ohm: f64) {
+        let _ = self.call(Command::Continuity(ohm));
+    }
+
+    /// Raw access to the front end, for hardware experiments.
+    pub fn debug(&self, req: Debug) -> Result<DebugReply, FrontEndError> {
+        self.core.debug(req)
+    }
+
+    /// The newest reading as the read-outs format it: its value through the calculation (REL subtracted, the
+    /// statistics' MIN/MAX/AVERAGE/TOTAL), labelled with the configuration it was taken in.
+    pub fn reading(&self) -> Option<Reading> {
+        let r = self.snap.last.filter(|r| self.is_fresh(r))?;
+        let cfg = self.snap.config?;
+        let f = cfg.function;
+        let (unit, calculation) = match (self.snap.calc, cfg.quantity) {
+            (_, Quantity::Db { .. }) => (Unit::None, Some("dB")),
+            (_, Quantity::Dbm { .. }) => (Unit::None, Some("dBm")),
+            (Calculation::Rel, _) => (f.unit(), Some("REL")),
+            (Calculation::Min, _) => (f.unit(), Some("MIN")),
+            (Calculation::Max, _) => (f.unit(), Some("MAX")),
+            (Calculation::Average, _) => (f.unit(), Some("AVERAGE")),
+            (Calculation::Total, _) => (f.unit(), Some("TOTAL")),
+            _ => (f.unit(), None),
+        };
+        let counter = matches!(f, Function::Freq | Function::Period);
+        Some(Reading {
+            raw: r.value,
+            value: self.snap.shown,
+            function: f,
+            range: Range::Index(cfg.range),
+            overload: r.status.intersects(Status::OVERLOAD | Status::SATURATED),
+            unit,
+            calculation,
+            timestamp_ns: r.t_ns,
+            duty_pct: r.aux.filter(|_| counter).map(f64::from),
+            internal_temp_c: r.aux.filter(|_| f == Function::Sensor).map(f64::from),
+        })
+    }
+}
+
+/// Raises the calling thread (the core's) to real-time priority, below the kernel's interrupt threads.
+#[cfg(target_os = "linux")]
+fn realtime() {
+    fifo(40, "the measurement core");
+}
+
+/// Raises the calling thread, `what`, to real-time `priority`; says so when the system does not allow it (not root).
+#[cfg(target_os = "linux")]
+pub(super) fn fifo(priority: i32, what: &str) {
+    // musl's sched_param has more fields than glibc's: start from zero, set the priority
+    // SAFETY: sched_param is plain old data; all zero is a valid value of it
+    let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+    param.sched_priority = priority;
+    // per thread: musl has no sched_setscheduler (it is ENOSYS there, Linux's call being per thread anyway)
+    // SAFETY: pthread_self is the calling thread; `param` lives across the call
+    let r = unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param) };
+    if r != 0 {
+        eprintln!("opendm858: {what} runs at normal priority: {}", std::io::Error::from_raw_os_error(r));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: Duration = Duration::from_millis(100);
+
+    #[test]
+    fn the_read_out_is_the_core_s_reading() {
+        let mut m = CoreMeter::stepped(Profile::Ideal, 1.5);
+        m.set_range(Range::Index(2)).unwrap();
+        for _ in 0..3 {
+            m.advance(FRAME);
+        }
+        m.refresh();
+        let r = m.reading().unwrap();
+        assert_eq!((r.value, r.raw, r.function, r.range, r.overload), (1.5, 1.5, Function::Dcv, Range::Index(2), false));
+        assert_eq!(m.set_range(Range::Index(9)), Err("range index out of range for this function"));
+        // REL: the reading stays, the read-out shows the difference
+        m.zero().unwrap();
+        m.set_calculation(Calculation::Rel).unwrap();
+        m.advance(FRAME);
+        m.refresh();
+        let r = m.reading().unwrap();
+        assert_eq!((r.raw, r.value, r.calculation), (1.5, 0.0, Some("REL")));
+    }
+
+    #[test]
+    fn hold_and_single_are_the_core_s_trigger() {
+        let mut m = CoreMeter::stepped(Profile::Ideal, 1.0);
+        assert!(!m.is_holding());
+        m.hold();
+        assert!(m.is_holding());
+        m.single();
+        assert!(m.is_single_armed());
+        m.advance(FRAME * 3);
+        m.refresh();
+        assert!(m.is_holding() && !m.is_single_armed(), "the single reading taken, it holds");
+    }
+}
