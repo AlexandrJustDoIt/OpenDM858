@@ -153,7 +153,7 @@ pub struct App {
     pub beeper: bool,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
-    /// Serve this meter's screen to a browser on the network (System > Remote UI); the server itself runs in `live`.
+    /// A browser on the network may use the meter (System > Remote control); the screen is served either way, by `live`.
     pub remote_on: bool,
     /// The wired interface as the top bar shows it; refreshed with `refresh_net_status`.
     pub lan_state: crate::net::LinkStatus,

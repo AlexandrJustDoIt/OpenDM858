@@ -50,15 +50,17 @@ finger; the callbacks they fire queue actions, which run on the `App` right afte
 ## The meter in a browser
 
 `opendm858 --serve [ADDR]` (default `127.0.0.1:8080`) runs the app like `--live` and serves the screen over HTTP
-(`src/serve.rs`): the page polls the screen as PNG, the mouse and the fingers are the touch screen in panel
+(`src/serve.rs`): the page asks for the rectangles that changed after its frame (run-length encoded, answered as
+soon as a newer frame is drawn), the mouse and the fingers are the touch screen in panel
 coordinates (a tap goes the same `SlintView::touch` path as a finger on the panel), and its command box runs script
 lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). Nothing is persisted - the app runs without a
 settings file. A developer tool for looking at and driving the UI without a meter.
 
-On the meter the same server is a menu switch: *System → Remote UI* starts it on `0.0.0.0:8080`
-(`OPEN_DM_REMOTE_ADDR` changes the address) and the running meter serves its own screen - panel and browser work
-side by side, and a browser's tap takes the same path as a finger. It is off by default and has no password, like
-the meter's SSH; the screen is only encoded when a browser polls for one, so a meter nobody watches pays nothing
+On the meter the same server runs from the start on `0.0.0.0:80` (`OPEN_DM_REMOTE_ADDR` changes the address): anyone
+on the network may watch the screen, and *System → Remote control* lets the browser use the meter - panel and
+browser work side by side, and a browser's tap takes the same path as a finger. Control is off by default; without
+it the server refuses touches, commands and uploads, and the page only shows the screen. No password, like the
+meter's SSH; the changed rectangles are only encoded while a browser watches, so a meter nobody watches pays nothing
 for it.
 
 The page polls as fast as the screen changes: a poll that finds the screen unchanged answers `304` with no body

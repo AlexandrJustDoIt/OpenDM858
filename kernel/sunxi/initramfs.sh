@@ -18,7 +18,6 @@ modtar="$here/out/base/modules.tar.gz"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
 reboot_efex="$here/reboot-efex"
-fbserv="$here/fbserv"
 out="$here/initramfs.cpio.gz"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
@@ -32,18 +31,15 @@ fi
 if [ ! -x "$reboot_efex" ] || [ "$here/reboot-efex.c" -nt "$reboot_efex" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$reboot_efex" "$here/reboot-efex.c"
 fi
-if [ ! -x "$fbserv" ] || [ "$here/fbserv.c" -nt "$fbserv" ]; then
-	arm-linux-gnueabihf-gcc -static -O2 -o "$fbserv" "$here/fbserv.c"
-fi
 bootcfg="$here/mmc-bootcfg"
 if [ ! -x "$bootcfg" ] || [ "$here/mmc-bootcfg.c" -nt "$bootcfg" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$bootcfg" "$here/mmc-bootcfg.c"
 fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$bootcfg" "$out" "$modtar" <<'PY'
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$bootcfg" "$out" "$modtar" <<'PY'
 import gzip, os, stat, sys, tarfile
 
-meter, moddir, busybox, kdgraphics, reboot_efex, fbserv, bootcfg, out = sys.argv[1:9]
+meter, moddir, busybox, kdgraphics, reboot_efex, bootcfg, out = sys.argv[1:8]
 
 S_IFDIR = 0o040000
 S_IFLNK = 0o120000
@@ -243,7 +239,7 @@ echo "$msg gint0-after=$(devmem 0x01ca0004 32 2>/dev/null)" >> /data/opendm858/d
 
 # The display on mainline DRM: modprobe pulls in what each module needs (modules.dep), and the
 # DRM device binds once the DSI host with its panel, the TCONs and the mixers are all there; its
-# fbdev emulation is /dev/fb0.
+# fbdev emulation (/dev/fb0) shows the console until the meter takes the panel.
 echo "opendm858 init: loading display modules"
 for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-jd9365 sun6i_mipi_dsi sun4i-drm; do
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
@@ -303,7 +299,8 @@ if [ ! -e /dev/fb0 ]; then
 fi
 [ -e /dev/fb0 ] || mknod -m 666 /dev/fb0 c 29 0 2>/dev/null || true
 
-# Stop fbcon from repainting the console over the meter UI, then start UI ASAP.
+# The console in graphics mode: fbcon stops drawing (the meter shows its own buffers through KMS), then
+# start the UI as soon as possible.
 if /sbin/kdgraphics; then
     echo "opendm858 init: console in graphics mode"
 else
@@ -338,7 +335,7 @@ UDHCPC
 fi
 
 # Start meter UI ASAP (after display is ready) so boot feels fast.
-echo "opendm858 init: starting the meter UI on /dev/fb0"
+echo "opendm858 init: starting the meter UI on the panel"
 # Run the meter with real hardware front end when available.
 # HY3131 and 595 actuation enabled by default (validated on hardware). 10A/r6 and Ω 2WR r6 remain blocked in software.
 # Override/extend via OPEN_DM_EXTRA_ARGS if needed.
@@ -352,16 +349,10 @@ OPEN_DM_EXTRA_ARGS="${OPEN_DM_EXTRA_ARGS:-}"
 mkfifo /tmp/opendm858-cmd 2>/dev/null || true
 if [ -n "$HY_DEV" ]; then
     echo "opendm858 init: hardware $HY_DEV (actuate-hy3131, actuate-595)"
-    /opendm858 --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
+    /opendm858 --live --display --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 else
     echo "opendm858 init: no spidev, starting in simulated mode"
-    /opendm858 --live --fb /dev/fb0 </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
-fi
-
-# The panel over HTTP: the meter serves its own screen on the network (http://<ip>/).
-if [ -x /sbin/fbserv ]; then
-    /sbin/fbserv 80 </dev/null >/dev/null 2>&1 &
-    echo "opendm858 init: screen over HTTP on :80"
+    /opendm858 --live --display </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 fi
 
 # Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
@@ -475,7 +466,6 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
-add_file("sbin/fbserv", fbserv, 0o755)
 add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
 # reboot and poweroff: the MCU restarts or switches off the whole meter, the panel included, at
 # the end of the shutdown (meter-power.sh); reboot efex resets the SoC alone, as FEL needs
@@ -563,7 +553,7 @@ for m in ("ord_gpio_ctl.ko",):
 # modules.dep, taken from the modules_install tree build.sh packs.
 display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "sun4i-tcon", "sun4i-frontend",
                    "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
-with tarfile.open(sys.argv[9]) as t:
+with tarfile.open(sys.argv[8]) as t:
     members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
     found = set()
     for name, m in sorted(members.items()):

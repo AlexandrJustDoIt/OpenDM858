@@ -24,9 +24,24 @@ without writing anything.
   whole path running for its logo (the FEL boot and our own SPL leave it off, and the reset gives the driver the same
   state on every path), then loads the modules with `modprobe`. The DRM device binds once the DSI host with its panel,
   the TCONs and the mixer are all there.
-- **Framebuffer**: `/dev/fb0` is the DRM fbdev emulation, XRGB8888. `opendm858` reads its geometry from the driver
-  and draws the changed rectangles there (`meter/src/fb.rs`); rcS puts the console in graphics mode first, so fbcon
-  stops drawing over it.
+- **Output** (`meter/src/kms.rs`): `opendm858 --display` is the DRM master. Slint draws into a frame of the
+  display's own format (XRGB8888); the meter copies what changed into the one of its two KMS buffers that is not on
+  screen (this frame's changes and the last one's, since that buffer is two frames old) and flips it in at the
+  vblank: no tearing, and the console cannot draw over the meter. Before the meter starts, the DRM fbdev emulation
+  (`/dev/fb0`) shows the boot console.
+- **Pace** (`meter/src/live.rs`): the display paces the screen, not a timer. What the measurements change is shown on
+  every 4th vblank (19.9 frames a second), counted from the vblank the last frame landed on (the flip event gives it):
+  the frame is drawn a vblank after that, held, and flipped in just after the vblank before its slot, so frames that
+  take 15 or 30 ms to draw land alike. What the user does (a touch, a key, the Remote UI) is drawn and shown at the
+  next vblank, and the count starts again from there. A 50 ms timer instead put only about half the frames 4 vblanks
+  apart, the rest 3 to 9: a visible stutter.
+- **The screen over the network** is the app's Remote UI (`http://<meter>/`, port 80, `meter/src/serve.rs`; anyone may
+  watch, and *System -> Remote control* lets the browser use the meter): while a browser watches, the loop copies the
+  rectangles each drawn frame changed from the app's own frame in RAM, and an encoder thread run-length encodes them
+  and keeps them for a moment; the browser asks for everything after the frame it has and gets it as soon as a newer
+  one is encoded. It gets the whole screen when it is new, or when what it missed is no longer kept or would be larger
+  than the whole screen. Reading back the buffer on screen instead would be slow, as it is mapped write-combined
+  (2.4 MB take about 65 ms, against about 4 ms from RAM).
 
 ## The panel
 
@@ -95,4 +110,5 @@ ssh root@<meter> 'cat > /tmp/kmsflip && chmod +x /tmp/kmsflip' < /tmp/kmsflip
 ssh root@<meter> /tmp/kmsflip 400
 ```
 
-While it runs it is the DRM master, so the meter's picture comes back when it exits.
+Only one program drives the panel: stop the meter first (`killall opendm858`). After kmsflip the panel shows the
+console until the meter runs again.
