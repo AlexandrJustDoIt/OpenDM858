@@ -125,7 +125,7 @@ impl App {
                             }
                         }
                     }
-                    "value_fill" => self.value_fill = v.trim().parse::<u8>().ok().filter(|p| (30..=100).contains(p)),
+                    "value_fill" => self.value_fill = v.trim().parse::<u16>().ok().filter(|p| (30..=300).contains(p)),
                     "bargraph" => self.bargraph = !matches!(v.trim(), "0" | "false" | "off" | "no"),
                     "scpi_idn" => self.scpi_idn_hp = v.trim().eq_ignore_ascii_case("34401A"),
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }

@@ -77,6 +77,13 @@ export global Meter {
     in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", value: "100.00", unit: "mV", color: #f2f020 };
     // the value's size: a share of the largest that fits (the Value size setting)
     in property <float> value-fill: 0.7;
+    // past the largest size (the grip pulled further down) the digits stretch vertically by this
+    in property <float> value-stretch: 1.0;
+    // the value drawn as an image for that (Slint stretches images, not text): its size at the reference size
+    in property <image> value-image;
+    in property <float> value-image-w;
+    in property <float> value-image-h;
+    in property <float> value-image-ref: 220;
     // the value's face, by family name (the Value font setting): the bundled DSEG7, or one a user added
     in property <string> value-face: "DSEG7 Classic";
     in property <string> range-caption: "AUTO RANGE";

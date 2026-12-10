@@ -139,24 +139,29 @@ impl TouchInput {
                     self.slotted = true;
                     self.slot = usize::try_from(value).unwrap_or(usize::MAX);
                 }
-                ABS_MT_POSITION_X | ABS_X => {
+                // ABS_X/ABS_Y are the driver's pointer emulation: always the FIRST finger, sent after the slots. They
+                // belong to the single-finger path only - written into the slot last addressed (the second finger's)
+                // they made it jump onto the first one in every frame, and the pinch's distance with it.
+                ABS_MT_POSITION_X => {
                     let v = value.clamp(0, crate::ui::layout::W - 1);
                     if let Some(s) = self.slots.get_mut(self.slot) {
                         s.x = v;
                     }
-                    if !self.slotted || self.slot == 0 || code == ABS_X {
+                    if !self.slotted || self.slot == 0 {
                         self.x = v;
                     }
                 }
-                ABS_MT_POSITION_Y | ABS_Y => {
+                ABS_MT_POSITION_Y => {
                     let v = value.clamp(0, crate::ui::layout::H - 1);
                     if let Some(s) = self.slots.get_mut(self.slot) {
                         s.y = v;
                     }
-                    if !self.slotted || self.slot == 0 || code == ABS_Y {
+                    if !self.slotted || self.slot == 0 {
                         self.y = v;
                     }
                 }
+                ABS_X => self.x = value.clamp(0, crate::ui::layout::W - 1),
+                ABS_Y => self.y = value.clamp(0, crate::ui::layout::H - 1),
                 // either a lifted slot or BTN_TOUCH 0 ends the contact, as in `poll`
                 ABS_MT_TRACKING_ID => {
                     if let Some(s) = self.slots.get_mut(self.slot) {
@@ -290,6 +295,20 @@ mod tests {
         // and a fresh touch is a touch again
         let out = feed(&mut t, &[(EV_ABS, ABS_MT_TRACKING_ID, 3), (EV_ABS, ABS_MT_POSITION_X, 10), (EV_ABS, ABS_MT_POSITION_Y, 20), SYN]);
         assert_eq!(out, vec![Touch::Down(10, 20)]);
+    }
+
+    #[test]
+    fn the_pointer_emulation_does_not_move_the_second_finger() {
+        // what the FT5422 sends: the slots, then ABS_X/ABS_Y of the first finger, then SYN
+        let mut t = TouchInput::open_none();
+        feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 0), (EV_ABS, ABS_MT_TRACKING_ID, 1), (EV_ABS, ABS_MT_POSITION_X, 400), (EV_ABS, ABS_MT_POSITION_Y, 300), (EV_KEY, BTN_TOUCH, 1), (EV_ABS, ABS_X, 400), (EV_ABS, ABS_Y, 300), SYN]);
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 1), (EV_ABS, ABS_MT_TRACKING_ID, 2), (EV_ABS, ABS_MT_POSITION_X, 600), (EV_ABS, ABS_MT_POSITION_Y, 300), (EV_ABS, ABS_X, 400), (EV_ABS, ABS_Y, 300), SYN]);
+        assert_eq!(out.last(), Some(&Touch::PinchStart(500, 300)));
+        // the second finger moves out; the emulation keeps repeating the first one's place
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 800), (EV_ABS, ABS_X, 400), (EV_ABS, ABS_Y, 300), SYN]);
+        assert_eq!(out, vec![Touch::Pinch(600, 300, 2000)], "400 px apart against 200: twice, zoom in");
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 500), (EV_ABS, ABS_X, 400), (EV_ABS, ABS_Y, 300), SYN]);
+        assert_eq!(out, vec![Touch::Pinch(450, 300, 500)], "100 px apart: half, zoom out");
     }
 
     #[test]

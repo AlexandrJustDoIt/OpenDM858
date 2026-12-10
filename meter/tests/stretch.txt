@@ -1,0 +1,4 @@
+# The grip pulled past the largest size: the digits stretch vertically, as wide as before.
+frames 30
+drag 990 232 990 330
+shot target/test-shots/stretch-down.png

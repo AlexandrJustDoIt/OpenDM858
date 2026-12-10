@@ -44,8 +44,12 @@ component Value inherits Rectangle {
     in property <color> fg;
     in property <length> band-h;
     in property <float> fill: 1.0;
+    // past the largest size the digits stretch up and down only (1: none), up to `max-h` high
+    in property <float> stretch: 1.0;
+    in property <length> max-h: 10000px;
+    property <float> stretch-used: max(1.0, min(root.stretch, root.max-h / max(value.font-size, 1px)));
     // the digit height drawn, which is also where the baseline is
-    out property <length> digit-h: value.font-size;
+    out property <length> digit-h: value.font-size * root.stretch-used;
     // DSEG7 is bundled in bold italic only; a user's face is drawn as it comes
     property <bool> bundled: Meter.value-face == Faces.value;
     // the widest normal reading, which sets the size: a sign, six digits and the point (5.5 digits)
@@ -79,6 +83,18 @@ component Value inherits Rectangle {
         font-italic: root.bundled;
         horizontal-alignment: right;
         vertical-alignment: top;
+        // stretched, the image below draws the digits
+        visible: root.stretch-used <= 1.0 || !root.bundled;
+    }
+    // the value stretched vertically: the same digits as an image, as wide as the text and taller
+    if root.stretch-used > 1.0 && root.bundled: Image {
+        property <float> k: value.font-size / 1px / Meter.value-image-ref;
+        width: Meter.value-image-w * self.k * 1px;
+        x: root.width - self.width;
+        y: 0px;
+        height: Meter.value-image-h * self.k * 1px * root.stretch-used;
+        source: Meter.value-image;
+        image-fit: ImageFit.fill;
     }
 }
 
@@ -238,6 +254,9 @@ export component MainPanel inherits Rectangle {
         height: self.digit-h;
         band-h: root.short ? root.height * 0.3 : root.height / 2;
         fill: Meter.value-fill;
+        stretch: Meter.value-stretch;
+        // the chart keeps some 70 px under the stretched digits
+        max-h: root.height - 216px;
         text: root.reading.value;
         fg: root.reading.color;
     }

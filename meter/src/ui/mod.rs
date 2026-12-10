@@ -13,6 +13,7 @@ mod bind;
 pub(crate) mod fonts;
 pub(crate) mod layout;
 mod plot;
+mod stretch;
 mod xrgb;
 
 slint::include_modules!();

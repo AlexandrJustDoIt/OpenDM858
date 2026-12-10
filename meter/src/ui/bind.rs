@@ -30,6 +30,8 @@ pub(super) struct Binding {
     /// what the trend's image shows now, and the preview of the other view
     plot: RefCell<Plot>,
     preview: RefCell<Plot>,
+    /// the value's image when it is stretched: the reading and colour it shows
+    value_image: RefCell<Option<(String, [u8; 3])>>,
 }
 
 impl Binding {
@@ -45,6 +47,7 @@ impl Binding {
             keys: Rc::new(VecModel::default()),
             plot: RefCell::new(Plot::default()),
             preview: RefCell::new(Plot::default()),
+            value_image: RefCell::new(None),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -73,7 +76,7 @@ impl Binding {
             let range = app.second_range_label();
             g.set_second(reading(s.meter.settings().function.name(), &range, value, unit, color));
         }
-        push_main(ui, app, &self.plot, &self.preview);
+        push_main(ui, app, &self.plot, &self.preview, &self.value_image);
         g.set_function_index(
             layout::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
         );
@@ -296,7 +299,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
 }
 
 /// The main read-out: the reading, the left column, the bar graph and the trend.
-fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview: &RefCell<Plot>) {
+fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview: &RefCell<Plot>, last_value: &RefCell<Option<(String, [u8; 3])>>) {
     let g = ui.global::<UiMeter>();
     let s = app.meter.settings();
     let t = &app.theme;
@@ -306,7 +309,25 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview
     let limit_pass = app.limit_on && matches!(app.limit_pass, Some(true));
     let color = if value == "OL" || limit_fail { t.danger } else if limit_pass { t.accent } else { t.value };
     g.set_main(reading(s.function.name(), &range, value, unit.clone(), color));
-    g.set_value_fill(app.value_fill.map_or(app.value_font.fill() as u8, |p| p) as f32 / 100.0);
+    let pct = app.value_fill.map_or(app.value_font.fill() as u16, |p| p as u16);
+    g.set_value_fill(pct.min(100) as f32 / 100.0);
+    g.set_value_stretch(pct.max(100) as f32 / 100.0);
+    // stretched: the digits as an image (made again only when the reading or its colour changes)
+    if pct > 100 {
+        let (v, _) = app.main_parts();
+        let rgb = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
+        let key = (v.clone(), rgb);
+        let mut cache = last_value.borrow_mut();
+        if cache.as_ref() != Some(&key) {
+            if let Some((img, w, h)) = super::stretch::value_image(&v, rgb) {
+                g.set_value_image(img);
+                g.set_value_image_w(w);
+                g.set_value_image_h(h);
+                g.set_value_image_ref(super::stretch::REF_PX);
+            }
+            *cache = Some(key);
+        }
+    }
     g.set_value_face(app.value_face.as_str().into());
     g.set_range_caption(if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" }.into());
     g.set_resolution(format!("{:.1} digits", s.rate.resolution_halves(s.function) as f64 / 2.0).into());

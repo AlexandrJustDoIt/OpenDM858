@@ -439,8 +439,10 @@ impl App {
             }
             Action::ValueGripDrag(dy) => {
                 // the value's band is half the panel (some 230 px): a pixel is half a percent
-                let cur = self.value_fill.unwrap_or(self.value_font.fill() as u8) as i32;
-                self.value_fill = Some((cur + dy as i32 / 2).clamp(30, 100) as u8);
+                // past 100 % the digits only stretch vertically: a pixel is a little more there
+                let cur = self.value_fill.unwrap_or(self.value_font.fill() as u16) as i32;
+                let step = if cur >= 100 && dy > 0 || cur > 100 { dy as i32 * 3 / 4 } else { dy as i32 / 2 };
+                self.value_fill = Some((cur + step).clamp(30, 300) as u16);
             }
             Action::ValueGripDone => {
                 self.save_state();

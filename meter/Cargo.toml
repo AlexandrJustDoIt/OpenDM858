@@ -26,6 +26,8 @@ i-slint-backend-testing = { version = "=1.19.1", default-features = false }
 fontique = { version = "=0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
 # Deflate for the Remote UI's frames (the browser inflates them itself): pure Rust, already in the tree via flate2.
 miniz_oxide = "0.9"
+# The value as an image when it stretches vertically (src/ui/stretch.rs); Slint brings it along already.
+swash = "=0.2.10"
 
 [build-dependencies]
 slint-build = "=1.19.1"

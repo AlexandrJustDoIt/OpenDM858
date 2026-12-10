@@ -2710,6 +2710,7 @@ dependencies = [
  "opendm858-render",
  "slint",
  "slint-build",
+ "swash",
 ]
 
 [[package]]
