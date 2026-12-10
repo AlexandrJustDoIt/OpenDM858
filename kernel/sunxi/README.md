@@ -41,8 +41,10 @@ kernel/sunxi/build-fast.sh                        # zImage, DTB, modules + initr
 kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log  # Android -> reboot efex -> FEL boot, UART to the log
 ```
 
-`build-fast.sh` unpacks the source again (the files keep their dates, so make rebuilds only what
-the patches touch), re-applies the patches, rebuilds, and then re-runs `initramfs.sh`. That last
+`build-fast.sh` unpacks the source again and re-applies the patches. The unpacked files keep their
+dates, so make rebuilds only what the patches touch; a file that the patches of the build before changed
+and these do not is touched too, so a dropped patch leaves no object behind (both scripts record the files
+the patches change, hence `build.sh` first). It then rebuilds and re-runs `initramfs.sh`. That last
 step matters: the FEL boot loads the display modules **from the initramfs**, so a stale `initramfs.cpio.zst`
 silently boots the previous driver. `fel-boot.sh` refuses the default initramfs when it is older
 than the built modules.
