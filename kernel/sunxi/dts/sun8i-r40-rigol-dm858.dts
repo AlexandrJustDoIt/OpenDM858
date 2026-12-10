@@ -594,11 +594,11 @@
 			resets = <&ccu RST_BUS_EMAC>;
 			phy-handle = <&phy0>;
 			allwinner,sram = <&emac_sram 1>;
-			/* SoC DMAC request lines (Table 3-3 of the R40 manual): EMAC_RX
-			 * is 19, EMAC_TX is 20. Without them the driver moves every
-			 * byte through the CPU - about 3.5 Mbit/s of the 100 Mbit link. */
-			dmas = <&dma 19>, <&dma 20>;
-			dma-names = "rx", "tx";
+			/*
+			 * No DMA: the FIFO's own DMA modes do not work with the R40's DMA controller, and the CPU
+			 * copy already reaches the 100 Mbit line rate. The EMAC's request line is 22, not 19 or 20.
+			 * Measurements and what DMA would take: docs/components/DMA.md.
+			 */
 			pinctrl-names = "default";
 			pinctrl-0 = <&emac_ph_pins>;
 			status = "okay";

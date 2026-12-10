@@ -393,7 +393,9 @@ The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 di
 DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
 loaded over FEL or by the stock loader. The meter's screen is drawn with Slint; how it is built, and how to add a
 screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing, CPU load, temperature, memory and
-size - is measured in [docs/performance.md](docs/performance.md).
+size - is measured in [docs/performance.md](docs/performance.md). What the SoC's parts are used for and what not, with
+the measurements behind it, is in [docs/components/](docs/components/) - e.g. why neither the Ethernet nor the SPI uses
+DMA ([docs/components/DMA.md](docs/components/DMA.md)).
 
 ## Repository layout
 
