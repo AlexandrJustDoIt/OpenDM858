@@ -167,6 +167,15 @@ pub fn png(w: u32, h: u32, px: &[u32]) -> Vec<u8> {
     out
 }
 
+/// A zlib stream (RFC 1950) of `raw`, picture rows of `stride` bytes (matches against the left pixel and the row
+/// above, as in the PNG). Browsers inflate it natively (`DecompressionStream('deflate')`): the web screen uses it.
+pub fn zlib_rows(raw: &[u8], stride: usize) -> Vec<u8> {
+    let mut z = vec![0x78, 0x01];
+    z.extend_from_slice(&deflate_rows(raw, stride));
+    z.extend_from_slice(&adler32(raw).to_be_bytes());
+    z
+}
+
 /// PNG of a canvas.
 pub fn png_of(cv: &Canvas) -> Vec<u8> {
     png(cv.w as u32, cv.h as u32, &cv.px)

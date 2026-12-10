@@ -27,3 +27,11 @@ __pycache__/
 
 # editor lock files
 .~lock.*#
+
+# the PC preview (run.bat): its settings and its saves (CSV, PNG)
+meter/opendm858-state.txt
+meter/saves/
+meter/opendm858-crash.txt
+
+# the firmware build output (build-firmware.bat)
+firmware/

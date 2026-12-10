@@ -1,0 +1,55 @@
+DM858 backup - how to bring the meter back
+==========================================
+
+This folder is a raw, checksum-verified copy of the meter's eMMC partitions, taken by
+OpenDM858's dm858-backup.bat from the running stock (Rigol) system over adb. manifest.json lists
+every file with its device and MD5. It holds the meter's CALIBRATION and LICENCE (p15-rigol):
+keep it safe, keep it private, and keep it even after things work.
+
+What the OpenDM858 install changes
+----------------------------------
+Only the recovery slot p10 (and, when OpenDM858 runs, the misc boot command p9 and a folder
+/data/opendm858 on the data partition). The stock loader, boot image, system, calibration and
+licence are never written by dm858-install.bat.
+
+1. The meter boots the Rigol software normally (the usual case)
+   Everything can be put back from the PC, over the network:
+
+     dm858-restore.bat                      the recovery slot p10 (removes OpenDM858)
+     dm858-restore.bat -Partitions misc     the boot command (p9)
+     dm858-restore.bat -Partitions boot     the stock boot image (p6)
+     dm858-restore.bat -Partitions env      the U-Boot environment (p5)
+     dm858-restore.bat -Partitions loader   the stock loader (first 4 MiB of the eMMC)
+
+   Several at once: -Partitions recovery,misc . Each file is checked against the manifest
+   before it is written and read back afterwards.
+
+2. The meter boots OpenDM858 and you want the Rigol software back
+   In OpenDM858: Menu > System > Boot Default = Stock, then Reboot.
+   Or from the PC: dm858-boot.bat stock   (ssh to OpenDM858, user root, empty password).
+
+3. The meter boots neither
+   The R40 always has its FEL USB mode as a way in (it cannot be overwritten):
+   - Connect the meter's USB device port to a Linux PC (or WSL with usbipd).
+   - Enter FEL: from a serial console on UART0 (115200 8N1) type `efex` in the U-Boot prompt
+     (kernel/sunxi/uart-react.sh helps to hit the 2 s window), or hold the FEL condition at
+     power-on as described in docs/dm858-fel-from-stock.md.
+   - kernel/sunxi/fel-boot.sh boots OpenDM858 into RAM without touching the eMMC; from its
+     shell (ssh or serial) the images of this folder can be written back with dd, e.g.
+       dd if=p10-recovery.img of=/dev/mmcblk0p10 bs=1M
+       dd if=loader-0-36MiB.img of=/dev/mmcblk0 bs=1M count=4 conv=notrunc
+   - p7-system.img and p15-rigol.img go back the same way (dd to mmcblk0p7 / p15) while
+     those partitions are not mounted.
+
+Files
+-----
+  loader-0-36MiB.img   the eMMC from sector 0: MBR, boot0/SPL, the stock U-Boot
+  mmcblk0boot0/1.img   the eMMC hardware boot partitions (if the meter has them)
+  p2-bootloader.img    FAT16 "Volumn"
+  p5-env.img           U-Boot environment
+  p6-boot.img          the stock boot image
+  p7-system.img        the Android system
+  p9-misc.img          boot command
+  p10-recovery.img     the recovery slot as it was (the stock recovery)
+  p12..p16             metadata, private, frp, rigol (calibration!), empty
+  partitions.txt, getprop.txt, rigol-files.txt, rigol-data.tar (if the meter had tar)

@@ -424,14 +424,9 @@ fi
         [ -z "$HOST_MAC" ] || ip link set "$NET_IF" address "$HOST_MAC" 2>/dev/null || true
         ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
-            # convert dotted mask to prefix length via simple cases/common default
-            PREFIX="24"
-            case "$NET_MASK" in
-                255.0.0.0) PREFIX="8" ;; 255.255.0.0) PREFIX="16" ;; 255.255.255.0) PREFIX="24" ;;
-                255.255.255.128) PREFIX="25" ;; 255.255.255.192) PREFIX="26" ;; 255.255.255.224) PREFIX="27" ;;
-                255.255.255.240) PREFIX="28" ;; 255.255.255.248) PREFIX="29" ;; 255.255.255.252) PREFIX="30" ;;
-                "") PREFIX="24" ;;
-            esac
+            # dotted mask -> prefix length, any valid mask (255.255.252.0 -> 22); 24 when empty or malformed
+            PREFIX=$(echo "${NET_MASK:-255.255.255.0}" | awk -F. 'NF==4 { p=0; for (i=1;i<=4;i++) { o=$i+0; while (o>=128) { p++; o=(o-128)*2 } } print p }')
+            case "$PREFIX" in ''|0) PREFIX="24" ;; esac
             ip addr flush dev "$NET_IF" 2>/dev/null || true
             ip addr add "$NET_IP/$PREFIX" dev "$NET_IF" 2>/dev/null || ifconfig "$NET_IF" "$NET_IP" netmask "${NET_MASK:-255.255.255.0}" 2>/dev/null || true
             if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi

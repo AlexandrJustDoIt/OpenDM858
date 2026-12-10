@@ -196,6 +196,20 @@ impl Meter {
         self.single
     }
 
+    /// The reference resistance of dBm (ohm; 50 by default).
+    pub fn dbm_reference_ohm(&self) -> f64 {
+        self.dbm_reference_ohm
+    }
+
+    /// Sets the dBm reference resistance (ohm, > 0).
+    pub fn set_dbm_reference_ohm(&mut self, ohm: f64) -> Result<(), &'static str> {
+        if !(ohm.is_finite() && ohm > 0.0) {
+            return Err("the dBm reference must be a positive resistance");
+        }
+        self.dbm_reference_ohm = ohm;
+        Ok(())
+    }
+
     pub fn statistics(&self) -> (u64, f64, f64, f64) {
         (self.stats.count, self.stats.min, self.stats.max, self.stats.average())
     }

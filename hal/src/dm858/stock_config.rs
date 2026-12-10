@@ -101,6 +101,10 @@ impl core::fmt::Display for StockError {
 pub const SEL_53144: [u8; 16] = [0x03,0x03,0x07,0x07,0x07,0x00,0x04,0x04,0x04,0x04,0x1e,0x1e,0x2e,0x2e,0x06,0x06];
 pub const SEL_53149: [u8; 12] = [0x00,0x04,0x04,0x04,0x04,0x1e,0x1e,0x2e,0x2e,0x06,0x06,0x02];
 pub const SEL_5314E: [u8; 12] = [0x1e,0x1e,0x2e,0x2e,0x06,0x06,0x02,0x02,0x02,0x02,0x02,0x02];
+/// ACI's 595 bytes per range, as the stock sets them (docs/dm858-hy3131.md, the FM_UpdateConfig /
+/// Switch595 capture): like DCI up to 100 mA, but the 1 A range stays on the mA path (`0x2e`) and the
+/// 3 A range takes `0x06` - not DCI's bytes. 10 A (not captured, DM858 only) keeps the 10A path `0x02`.
+pub const SEL_ACI: [u8; 7] = [0x1e, 0x1e, 0x2e, 0x2e, 0x2e, 0x06, 0x02];
 pub const SEL_53154: [u8; 12] = [0x02,0x02,0x02,0x02,0x02,0x02,0x02,0x02,0x02,0x02,0x02,0x02];
 pub const SEL_5315B: [u8; 8]  = [0x02,0x02,0x02,0x02,0x02,0x02,0x02,0x02];
 
@@ -267,13 +271,14 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
     // DM858 non-E's cali_2_5 to 0.5 %); its 595 byte is the 10A byte for both. The model file
     // will pick the labels later (docs/dm858-595-map.md).
     //
-    // ACI is different in one way: the RMS path normalizes every range to one count space (the
-    // cali_3_* adc points all top near 10M), so 3A and 10A share the same row and only the cal
-    // file scales them (cali_3_5 = 3 A, cali_3_6 = 10 A from a non-E).
+    // ACI 3A and 10A share stock row 5 (the captured 3A row matches it) but not the shunt: the
+    // stock's 3A is `0x06`, and its factory cal proves the two paths differ - 3 A sits at count
+    // 9.58M in cali_3_5 but at 2.99M in cali_3_6 (10 A). The 10A range keeps the 10A path.
     let (byte_i, row_i) = match (ct, input.range) {
         (2, 5) => (6usize, 6usize), // DCI "3A": the 10A byte, the fine row
         (2, 6) => (6usize, 5usize), // DCI "10A": the 10A byte, the coarse row
-        (3, 5) | (3, 6) => (6usize, 5usize), // ACI 3A/10A: the 10A byte and row
+        (3, 5) => (5usize, 5usize), // ACI 3A: the stock's 0x06, row 5
+        (3, 6) => (6usize, 5usize), // ACI 10A: the 10A byte, row 5
         _ => (r, r),
     };
     let r = byte_i;
@@ -286,9 +291,9 @@ pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
         }
         1 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 1),
         2 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 2),
-        // ACI routes the same shunts as DCI (the stock observations show 1e/2e/06 there, not the
-        // all-02 SEL_53154 the RE defaults to): the mA/A input path does not care about AC or DC.
-        3 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 3),
+        // ACI: the stock's own bytes (SEL_ACI), not the all-02 SEL_53154 the RE defaults to, and
+        // not DCI's either - its 1 A and 3 A ranges route differently (see SEL_ACI).
+        3 => (sel_byte(&SEL_ACI, r).ok_or(StockError::RangeOutOfBounds)?, 3),
         4 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 4),
         5 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 5),
         6 => (sel_byte(&SEL_5315B, r).ok_or(StockError::RangeOutOfBounds)?, 6),
@@ -492,7 +497,9 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         // amp's input offset showed up as ~+19 mA of real offset current through the loop; 0x10
         // sets the chopped R22=0x13, whose ~zero residuals the factory cal zeros imply.
         cfg16: if func == 2 { 1 } else { 0 },
-        cfg20: if func == 1 { 1 } else { 0 },
+        // cfg+20 picks the RMS engine bits of R29 (PATCH_528E9): index 1 gives R29=0xE0, what the
+        // stock writes in ACV and in every captured ACI row; index 0 gave ACI 0xF0 (one bit off).
+        cfg20: if func == 1 || func == 3 { 1 } else { 0 },
         bmaincfg: ui.bmaincfg,
         flag72: false,
         flag92: false,
@@ -579,9 +586,8 @@ mod tests {
         assert_eq!(g24(&row(2, 6, 1)), 0x95); // DCI 10 A: the coarse 10A row (stock index 5)
     }
 
-    /// ACI's 3A and 10A are one hardware range: the RMS path normalizes every range to one count
-    /// space (all cali_3_* adc points top near 10M), so both take stock row 5 and only the cal
-    /// file scales them (cali_3_5 = 3 A on the E, cali_3_6 = 10 A from a non-E).
+    /// ACI's 3A and 10A take stock row 5 (the captured 3A row is row 5); they differ in the 595
+    /// byte (see SEL_ACI).
     #[test]
     fn the_aci_top_ranges_share_the_10a_row() {
         let g25 = |func: u8, range: u8| {
@@ -591,6 +597,26 @@ mod tests {
         assert_eq!(g25(3, 4), 0xd3); // ACI 1 A: row 4
         assert_eq!(g25(3, 5), 0xd0); // ACI 3 A: row 5
         assert_eq!(g25(3, 6), 0xd0); // ACI 10 A: the same row
+    }
+
+    /// The two ACI rows captured from the stock (docs/dm858-595-hy3131-pairs-observed.md: ACI Auto
+    /// on range 0, and range 5) are reproduced register for register - R29 included, the RMS
+    /// engine's 0xE0, which ACI had wrong (0xF0) before.
+    #[test]
+    fn the_aci_rows_match_the_captured_stock_rows() {
+        let regs = |func: u8, range: u8| -> Vec<(u8, u8)> {
+            let s = row(func, range, 1);
+            (0..23).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).collect()
+        };
+        let parse = |s: &str| -> Vec<(u8, u8)> {
+            s.split_whitespace()
+                .map(|w| (u8::from_str_radix(&w[..2], 16).unwrap(), u8::from_str_radix(&w[2..], 16).unwrap()))
+                .collect()
+        };
+        let auto_r0 = "1400 1e00 1f00 2052 21dd 2207 2303 2400 2593 2680 2725 2811 29e0 2a00 2b00 2c00 2d00 2e00 2f90 3080 31c7 323d 3328";
+        let r5 = "1400 1e00 1f00 2092 21dd 2207 2303 2452 25d0 2690 2725 2811 29e0 2a00 2b00 2c00 2d00 2e00 2f90 3080 31c7 323d 3328";
+        assert_eq!(regs(3, 0), parse(auto_r0));
+        assert_eq!(regs(3, 5), parse(r5));
     }
 
     #[test]
@@ -619,10 +645,13 @@ mod tests {
         assert_eq!(m595(2, 4), 0x06); // DCI 1 A: Q2, Q1
         assert_eq!(m595(2, 5), 0x02); // DCI 3 A: the 10A circuit (Q1) — no 3A hardware on the DM858
         assert_eq!(m595(2, 6), 0x02); // DCI 10 A: Q1
-        assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
-        assert_eq!(m595(3, 4), 0x06); // ACI 1 A
-        assert_eq!(m595(3, 5), 0x02); // ACI 3 A: the 10A circuit
-        assert_eq!(m595(3, 6), 0x02); // ACI 10 A
+        assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA
+        assert_eq!(m595(3, 1), 0x1e); // ACI 1 mA
+        assert_eq!(m595(3, 2), 0x2e); // ACI 10 mA
+        assert_eq!(m595(3, 3), 0x2e); // ACI 100 mA
+        assert_eq!(m595(3, 4), 0x2e); // ACI 1 A: the stock stays on the mA path (DCI: 0x06)
+        assert_eq!(m595(3, 5), 0x06); // ACI 3 A: the stock's 0x06 (DCI: the 10A circuit)
+        assert_eq!(m595(3, 6), 0x02); // ACI 10 A: the 10A circuit (not captured)
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1

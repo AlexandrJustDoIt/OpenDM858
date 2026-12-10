@@ -450,11 +450,14 @@ impl FrontEnd for Sim {
         // Data Sheet: 20% over range except the top ranges (range::overrange). Frequency and period are counted,
         // not measured against their range: the range is the input's amplitude (the data sheet's Range column,
         // "100 mV to 750 V") while the value is hertz/seconds - it cannot exceed it. The simulator models the
-        // counter's value only, so a frequency never overloads.
+        // counter's value only, so a frequency never overloads. Continuity has no range table; its fixed range is
+        // 1 kOhm (the manual), so an open circuit reads OL.
         let counted = matches!(self.config.function, WireFunction::Freq | WireFunction::Period);
-        let overload = !counted
-            && fs > 0.0
-            && value.abs() > fs * super::range::overrange(self.config.function, self.config.range);
+        let overload = if self.config.function == WireFunction::Cont {
+            value.abs() > 1200.0
+        } else {
+            !counted && fs > 0.0 && value.abs() > fs * super::range::overrange(self.config.function, self.config.range)
+        };
         Ok(Some(RawReading {
             function: self.config.function,
             range: self.config.range,
