@@ -31,15 +31,11 @@ impl App {
                 if r.function == Function::Cont {
                     self.cont_sample(r.raw, r.overload, now_c);
                 }
-                let interval_ms = if self.trend_ms > 0 {
-                    self.trend_ms
-                } else {
-                    match self.meter.settings().rate {
-                        Rate::Slow => 800u64,
-                        Rate::Medium => 400u64,
-                        Rate::Fast => 200u64,
-                    }
-                };
+                // the chart follows the measurement quickly whatever the rate (the rate slows the digits only):
+                // Auto is a sample every 100 ms
+                let interval_ms = if self.trend_ms > 0 { self.trend_ms } else { 100 };
+                // the bar graph and the chart take the reading as measured; the digits average it (below)
+                self.live = Some(r);
                 // Display smoothing: an EMA per rate plus a move throttle, so "Slow" behaves
                 // like a bench meter instead of a nervous 20 Hz readout. Overload always shows
                 // immediately; the trend and statistics above keep the raw sample.
@@ -47,7 +43,7 @@ impl App {
                 let r_range = r.range;
                 let r_overload = r.overload;
                 let mut show = true;
-                if !cfg!(test) && !r.overload {
+                if !cfg!(test) && !r.overload && self.meter.settings().function == Function::Cont {
                     let cont = self.meter.settings().function == Function::Cont;
                     let (alpha, min_ms) = if cont {
                         // continuity is the buzzer mode: its raw noise at a short is +-0.3 Ohm
@@ -112,6 +108,48 @@ impl App {
                     } else {
                         self.disp_at = Some(now);
                     }
+                } else if !cfg!(test) && !r.overload {
+                    // The rate is the stock's software averaging here (the chip runs as it does; only the ohm rows
+                    // change R22): the digits show the mean of the raw samples over the rate's interval - Slow 1 s,
+                    // Medium 500 ms, Fast 200 ms; the bar graph and the chart follow every reading (`live`). A real change (over a tenth of the range: a probe touching, another
+                    // resistor) shows at once and starts a new mean; noise is averaged whatever its size.
+                    let period_ms: u64 = match self.meter.settings().rate {
+                        Rate::Slow => 1000,
+                        Rate::Medium => 500,
+                        Rate::Fast => 200,
+                    };
+                    let fs = opendm858_hal::dm858::range::full_scale(
+                        r.function.wire(),
+                        match r.range {
+                            Range::Index(i) => i as i8,
+                            _ => 0,
+                        },
+                    );
+                    let now = self.clock.now();
+                    let shown = self.last.as_ref().filter(|l| !l.overload && l.function == r.function && l.range == r.range);
+                    let step = shown.is_some_and(|l| (r.value - l.value).abs() > fs.abs() * 0.10);
+                    if step || shown.is_none() {
+                        self.disp_sum = 0.0;
+                        self.disp_n = 0;
+                        self.disp_at = Some(now);
+                    } else {
+                        self.disp_sum += r.value;
+                        self.disp_n += 1;
+                        match self.disp_at {
+                            Some(t) if (now.duration_since(t).as_millis() as u64) < period_ms => show = false,
+                            _ => {
+                                r.value = self.disp_sum / self.disp_n as f64;
+                                self.disp_sum = 0.0;
+                                self.disp_n = 0;
+                                self.disp_at = Some(now);
+                            }
+                        }
+                    }
+                    // Resistance cannot be negative (a probe-contact transient decodes below zero); REL keeps its sign.
+                    let ohm = r.calculation.is_none() && matches!(r.function, Function::Ohm2 | Function::Ohm4);
+                    if ohm && r.value < 0.0 {
+                        r.value = 0.0;
+                    }
                 }
                 // a quick touch keeps its reading on screen while its beep holds, not the OL of the probes apart
                 if r.function == Function::Cont && r_overload && self.cont_holding(now_c) {
@@ -163,7 +201,7 @@ impl App {
                     && !blocked;
                 if push {
                     self.trend_range = Some(r_range);
-                    let v = match self.last.as_ref() {
+                    let v = match self.live.as_ref() {
                         Some(l) if !l.overload => l.value as f32,
                         _ => f32::NAN,
                     };

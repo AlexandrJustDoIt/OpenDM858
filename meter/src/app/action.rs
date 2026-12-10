@@ -214,6 +214,7 @@ impl App {
                 // a reading carries the unit of the function it was taken in: drop it, or the
                 // new function shows the old value with the old unit (ohms on the Sensor screen)
                 self.last = None;
+                self.live = None;
                 self.disp_ema = None;
                 self.disp_at = None;
                 self.save_state();
@@ -552,6 +553,7 @@ impl App {
                 self.limit_pass = None;
                 self.clear_trend();
                 self.last = None;
+                self.live = None;
                 self.screen = Screen::Main;
                 self.save_state();
                 self.toast = "PRESET: DCV, auto range, medium rate".into();

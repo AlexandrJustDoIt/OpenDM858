@@ -404,7 +404,8 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str) {
     let func = app.meter.settings().function;
     let bipolar = matches!(func, Function::Dcv | Function::Dci);
     let fs_base = layout::parse_range_full_scale(range, func);
-    let last = app.last.as_ref();
+    // the bar graph follows every reading; the digits above it average
+    let last = app.live.as_ref().filter(|l| Some(l.function) == app.last.as_ref().map(|r| r.function)).or(app.last.as_ref());
     let overload = last.is_some_and(|l| l.overload);
     let frac = last.and_then(|l| {
         let fs = fs_base.unwrap_or_else(|| l.value.abs().max(1.0));

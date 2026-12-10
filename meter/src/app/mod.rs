@@ -39,9 +39,9 @@ mod tests;
 
 pub use action::Action;
 pub use history::save_dir;
-pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS, HISTORY_CAP};
+pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS};
 pub use clock::Clock;
-pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS, CONT_THRESHOLD_CHOICES};
+pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS};
 pub use front::Front;
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
@@ -165,6 +165,8 @@ pub struct App {
     pub screen: Screen,
     /// The last reading the meter produced; `None` before the first measurement.
     pub last: Option<Reading>,
+    /// The last reading as measured, before the digits' averaging: the bar graph and the chart follow it.
+    pub live: Option<Reading>,
     pub second: Option<Second>,
     pub beeper: bool,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
@@ -248,6 +250,9 @@ pub struct App {
     /// visible number moved. Bench-meter behaviour - the digits settle instead of flickering
     /// at every sample (the trend and the statistics keep the raw values).
     disp_ema: Option<f64>,
+    /// The raw samples summed since the digits last moved (the rate's averaging outside continuity).
+    disp_sum: f64,
+    disp_n: u32,
     disp_at: Option<std::time::Instant>,
     /// The range of the last trend sample: a sample taken while the range is changing
     /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
@@ -346,6 +351,7 @@ impl App {
             front,
             screen: Screen::Main,
             last: None,
+            live: None,
             second: None,
             beeper: false,
             boot_default: boots_opendm858(&BootDisk::meter()),
@@ -392,6 +398,8 @@ impl App {
             sys_refresh_at: std::time::Instant::now(),
             overlays: Vec::new(),
             disp_ema: None,
+            disp_sum: 0.0,
+            disp_n: 0,
             disp_at: None,
             trend_range: None,
             ol_frames: 0,
