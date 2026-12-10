@@ -24,7 +24,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             None
         }
     });
-    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(Stats::new);
+    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(Default::default()));
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     let mut view = crate::make_view(&mut app, false);
@@ -202,7 +202,12 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
                 first_frame = false;
             }
             if let Some(s) = stats.as_mut() {
-                s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), held.iter().map(|r| (r.w * r.h) as u64).sum());
+                let pixels = held.iter().map(|r| (r.w * r.h) as u64).sum();
+                s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), pixels, || Snapshot {
+                    enc: remote.encoder_load(),
+                    soc_c: app.warmup.temperature(),
+                    cpu_mhz: crate::sysinfo::cpu_mhz(std::path::Path::new("/sys/devices/system/cpu")),
+                });
             }
             held.clear();
             held_draw = std::time::Duration::ZERO;
@@ -225,10 +230,14 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
 /// What the live loop's drawing costs, reported every 5 s: frames, the time to draw one (and, for the slowest, the
 /// CPU the loop thread spent on it: the rest it was not running) and to copy it to the framebuffer, the pixels drawn,
-/// what the loop spent on the Remote UI, the loop thread's context switches, and the CPU the whole process used.
+/// what the loop spent on the Remote UI and what the encoder thread did, the loop thread's context switches, the CPU
+/// the whole process used, and the SoC's temperature and fastest core clock (what a draw time depends on besides the
+/// screen).
 struct Stats {
     since: std::time::Instant,
     cpu: std::time::Duration,
+    /// the encoder thread's work at the window's start
+    enc: serve::EncoderLoad,
     switches: (i64, i64),
     frames: u32,
     changed: u32,
@@ -244,10 +253,11 @@ struct Stats {
 }
 
 impl Stats {
-    fn new() -> Self {
+    fn new(enc: serve::EncoderLoad) -> Self {
         Self {
             since: std::time::Instant::now(),
             cpu: cpu_time(),
+            enc,
             switches: thread_switches(),
             frames: 0,
             changed: 0,
@@ -273,7 +283,14 @@ impl Stats {
         self.whole_max = self.whole_max.max(t);
     }
 
-    fn add(&mut self, draw: std::time::Duration, draw_cpu: std::time::Duration, total: std::time::Duration, pixels: u64) {
+    fn add(
+        &mut self,
+        draw: std::time::Duration,
+        draw_cpu: std::time::Duration,
+        total: std::time::Duration,
+        pixels: u64,
+        now: impl FnOnce() -> Snapshot,
+    ) {
         self.frames += 1;
         self.changed += u32::from(pixels > 0);
         self.draw += draw;
@@ -285,6 +302,7 @@ impl Stats {
         self.pixels += pixels;
         let wall = self.since.elapsed();
         if wall.as_secs() >= 5 {
+            let Snapshot { enc, soc_c, cpu_mhz } = now();
             let cpu = cpu_time() - self.cpu;
             let (vol, invol) = thread_switches();
             let n = self.frames.max(1);
@@ -292,7 +310,7 @@ impl Stats {
             eprintln!(
                 "opendm858: ui {} frames ({} changed) in {:.1} s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
                  with copy avg {:.2} ms, {} px/frame, remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
-                 switches {}+{} forced, cpu {:.0}%",
+                 encoder {} encoded {} skipped {} wholes cpu {:.1}%, switches {}+{} forced, cpu {:.0}%, soc {}, clock {}",
                 self.frames,
                 self.changed,
                 wall.as_secs_f64(),
@@ -305,17 +323,31 @@ impl Stats {
                 ms(self.remote_max),
                 self.wholes,
                 ms(self.whole_max),
+                enc.encoded - self.enc.encoded,
+                enc.skipped - self.enc.skipped,
+                enc.wholes - self.enc.wholes,
+                (enc.cpu.saturating_sub(self.enc.cpu)).as_secs_f64() * 100.0 / wall.as_secs_f64(),
                 vol - self.switches.0,
                 invol - self.switches.1,
                 cpu.as_secs_f64() * 100.0 / wall.as_secs_f64(),
+                soc_c.map_or_else(|| "-".to_string(), |c| format!("{c:.1} C")),
+                if cpu_mhz > 0 { format!("{cpu_mhz} MHz") } else { "-".to_string() },
             );
-            *self = Self::new();
+            *self = Self::new(enc);
         }
     }
 }
 
+/// What the statistics read only when they report: the encoder thread's work, the SoC temperature (the last warm-up
+/// sample) and the fastest core's clock.
+struct Snapshot {
+    enc: serve::EncoderLoad,
+    soc_c: Option<f64>,
+    cpu_mhz: u32,
+}
+
 /// The CPU time the calling thread has used.
-fn thread_cpu() -> std::time::Duration {
+pub(crate) fn thread_cpu() -> std::time::Duration {
     let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
     unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
     std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)

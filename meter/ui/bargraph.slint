@@ -23,13 +23,13 @@ export component BarGraph inherits Rectangle {
     property <length> x0: 4px + Math.floor((root.inner-w - root.total-w) / 2 / 1px) * 1px;
     property <length> short: Math.floor(root.inner-h / 4 / 1px) * 1px;
 
-    for i in 50: Rectangle {
+    for lit[i] in Meter.bar-cells: Rectangle {
         property <bool> major: Math.mod(i, 5) == 0 || i == 49 || (Meter.bar-bipolar && i == 24);
         x: root.x0 + i * (root.seg-w + root.gap);
         y: 4px + (self.major ? 0px : root.short);
         width: root.seg-w;
         height: root.inner-h - (self.major ? 0px : root.short);
-        background: i >= Meter.bar-from && i < Meter.bar-to ? (Meter.bar-overload ? Theme.danger : Theme.bar-fill) : Theme.grid;
+        background: lit == 2 ? Theme.danger : lit == 1 ? Theme.bar-fill : Theme.grid;
     }
     if Meter.bar-bipolar: Rectangle {
         x: root.x0 + 25 * (root.seg-w + root.gap) - 1px;

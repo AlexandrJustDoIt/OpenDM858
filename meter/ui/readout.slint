@@ -37,15 +37,59 @@ component FitText inherits Rectangle {
     }
 }
 
+// A value in seven segments (or the face the user chose), right-aligned, a cell a character: a new reading redraws
+// only the cells that changed, and the digits stay put. The cells are the characters of `cells`; a decimal point
+// shares its digit's cell, as DSEG7 draws it left of where it stands, with no width of its own.
+component Digits inherits Rectangle {
+    in property <[string]> cells;
+    in property <length> size;
+    in property <color> fg;
+    // DSEG7 is bundled in bold italic only; a user's face is drawn as it comes
+    property <bool> bundled: Meter.value-face == Faces.value;
+    // a cell's text is drawn inside its box only, so the box reaches past the cell as far as the face's ink does
+    property <length> pad: Math.ceil(root.size * Meter.value-reach / 1px) * 1px;
+    HorizontalLayout {
+        alignment: end;
+        for cell in root.cells: Rectangle {
+            width: probe.preferred-width;
+            probe := Text {
+                visible: false;
+                text: cell;
+                font-family: Meter.value-face;
+                font-size: root.size;
+                font-weight: root.bundled ? 700 : 400;
+                font-italic: root.bundled;
+            }
+            // its own line height, as one text's: the face's ink may reach below the font size
+            Text {
+                x: -root.pad;
+                y: 0px;
+                width: parent.width + 2 * root.pad;
+                text: cell;
+                color: root.fg;
+                font-family: Meter.value-face;
+                font-size: root.size;
+                font-weight: root.bundled ? 700 : 400;
+                font-italic: root.bundled;
+                horizontal-alignment: center;
+                vertical-alignment: top;
+            }
+        }
+    }
+}
+
 // The value in seven segments, as large as `fill` of the largest size whose digits fit `band-h` and whose widest
 // reading fits the width. Right-aligned, so the digits stay put while the reading changes.
 component Value inherits Rectangle {
-    in property <string> text;
+    in property <[string]> cells;
+    // the value with every digit an 8: what its size is measured on, so the size changes with the reading's shape
+    // only, not with every reading
+    in property <string> shape;
     in property <color> fg;
     in property <length> band-h;
     in property <float> fill: 1.0;
     // the digit height drawn, which is also where the baseline is
-    out property <length> digit-h: value.font-size;
+    out property <length> digit-h: root.size;
     // DSEG7 is bundled in bold italic only; a user's face is drawn as it comes
     property <bool> bundled: Meter.value-face == Faces.value;
     // the widest normal reading, which sets the size: a sign, six digits and the point (5.5 digits)
@@ -57,10 +101,10 @@ component Value inherits Rectangle {
         font-weight: root.bundled ? 700 : 400;
         font-italic: root.bundled;
     }
-    // the reading itself, which only shrinks the value when it is wider still (a diode's seven digits)
+    // the reading's shape, which only shrinks the value when it is wider still (a diode's seven digits)
     actual := Text {
         visible: false;
-        text: root.text;
+        text: root.shape;
         font-family: Meter.value-face;
         font-size: 100px;
         font-weight: root.bundled ? 700 : 400;
@@ -68,22 +112,21 @@ component Value inherits Rectangle {
     }
     property <length> largest: min(root.band-h, 100px * root.width / budget.preferred-width);
     property <length> fits: 100px * root.width / max(actual.preferred-width, 1px);
-    value := Text {
+    property <length> size: Math.floor(min(root.largest * root.fill, root.fits) / 1px) * 1px;
+    Digits {
         y: 0px;
         width: root.width;
-        text: root.text;
-        color: root.fg;
-        font-family: Meter.value-face;
-        font-size: Math.floor(min(root.largest * root.fill, root.fits) / 1px) * 1px;
-        font-weight: root.bundled ? 700 : 400;
-        font-italic: root.bundled;
-        horizontal-alignment: right;
-        vertical-alignment: top;
+        height: root.size;
+        cells: root.cells;
+        size: root.size;
+        fg: root.fg;
     }
 }
 
 export component MainPanel inherits Rectangle {
     in property <Reading> reading;
+    in property <[string]> cells;
+    in property <string> shape;
     // the trend's grid in pixels, for the trace
     out property <int> trend-points: trend.points;
     out property <int> trend-rows: trend.rows;
@@ -198,7 +241,8 @@ export component MainPanel inherits Rectangle {
         height: self.digit-h;
         band-h: root.short ? root.height * 0.3 : root.height / 2;
         fill: Meter.value-fill;
-        text: root.reading.value;
+        cells: root.cells;
+        shape: root.shape;
         fg: root.reading.color;
     }
     unit := Text {
@@ -251,6 +295,7 @@ export component MainPanel inherits Rectangle {
 
 export component SecondPanel inherits Rectangle {
     in property <Reading> reading;
+    in property <[string]> cells;
 
     border-radius: max(Theme.radius, 8px);
     border-width: 1px;
@@ -310,22 +355,18 @@ export component SecondPanel inherits Rectangle {
         fg: Theme.reading;
         max-size: 18px;
     }
-    value := Text {
+    value := Digits {
         x: 198px;
-        y: (root.height - self.font-size) / 2;
+        y: (root.height - self.size) / 2;
         width: root.width - 190px - 120px;
-        text: root.reading.value;
-        color: root.reading.color;
-        font-family: Meter.value-face;
-        font-size: 64px;
-        font-weight: Meter.value-face == Faces.value ? 700 : 400;
-        font-italic: Meter.value-face == Faces.value;
-        horizontal-alignment: right;
-        vertical-alignment: top;
+        height: self.size;
+        cells: root.cells;
+        size: 64px;
+        fg: root.reading.color;
     }
     Text {
         x: root.width - 8px - self.width;
-        y: value.y + value.font-size - self.font-metrics.ascent;
+        y: value.y + value.size - self.font-metrics.ascent;
         text: root.reading.unit;
         color: Theme.reading;
         font-size: 26px;

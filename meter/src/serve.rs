@@ -15,7 +15,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -196,6 +196,21 @@ pub(super) struct Shared {
     /// The browser may control the meter - touches, commands, uploads: System > Remote control switches it (`--serve`
     /// keeps it on). The screen is shown either way.
     control: AtomicBool,
+    /// What the encoder thread has done, for the loop's statistics: frames encoded, frames skipped (nobody watched),
+    /// whole screens encoded, and its CPU time in nanoseconds as of its last job.
+    encoded: AtomicU64,
+    skipped: AtomicU64,
+    wholes: AtomicU64,
+    encoder_cpu_ns: AtomicU64,
+}
+
+/// What the encoder thread has done so far (`Shared::encoder_load`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct EncoderLoad {
+    pub encoded: u64,
+    pub skipped: u64,
+    pub wholes: u64,
+    pub cpu: Duration,
 }
 
 impl Shared {
@@ -209,6 +224,20 @@ impl Shared {
             touches: Mutex::new(Vec::new()),
             cmds: Mutex::new(Vec::new()),
             control: AtomicBool::new(false),
+            encoded: AtomicU64::new(0),
+            skipped: AtomicU64::new(0),
+            wholes: AtomicU64::new(0),
+            encoder_cpu_ns: AtomicU64::new(0),
+        }
+    }
+
+    /// What the encoder thread has done so far.
+    pub(super) fn encoder_load(&self) -> EncoderLoad {
+        EncoderLoad {
+            encoded: self.encoded.load(Ordering::Relaxed),
+            skipped: self.skipped.load(Ordering::Relaxed),
+            wholes: self.wholes.load(Ordering::Relaxed),
+            cpu: Duration::from_nanos(self.encoder_cpu_ns.load(Ordering::Relaxed)),
         }
     }
 
@@ -288,6 +317,7 @@ impl Shared {
                     f.seq += 1;
                     f.recent.clear();
                     f.words = 0;
+                    self.skipped.fetch_add(1, Ordering::Relaxed);
                 }
                 Job::Frame(rects, px) => {
                     let mut enc = Vec::new();
@@ -308,6 +338,7 @@ impl Shared {
                             None => break,
                         }
                     }
+                    self.encoded.fetch_add(1, Ordering::Relaxed);
                 }
                 Job::Whole(px, w) => {
                     let mut enc = Vec::new();
@@ -317,9 +348,11 @@ impl Shared {
                     f.whole_words = enc.len();
                     f.whole = Some(Delta::new(f.seq, enc));
                     f.whole_queued = false;
+                    self.wholes.fetch_add(1, Ordering::Relaxed);
                 }
             }
             self.changed.notify_all();
+            self.encoder_cpu_ns.store(crate::live::thread_cpu().as_nanos() as u64, Ordering::Relaxed);
         }
     }
 

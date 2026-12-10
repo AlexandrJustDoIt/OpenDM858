@@ -170,7 +170,7 @@ fn wifi_dbm(text: &str) -> Option<i32> {
 }
 
 /// The highest core clock in MHz, from the cpufreq tables under `root`.
-fn cpu_mhz(root: &Path) -> u32 {
+pub(crate) fn cpu_mhz(root: &Path) -> u32 {
     let mut best = 0;
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;

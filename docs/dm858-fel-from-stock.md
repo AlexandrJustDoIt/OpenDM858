@@ -2,7 +2,7 @@
 
 A guide for the OpenDM858 repository: building userspace/initramfs and booting Linux 6.12 + `opendm858` in RAM over Allwinner FEL **from the stock Android** on the Rigol DM858 (A40i/R40).
 
-**Important:** FEL boot writes nothing to eMMC; a power cycle/reboot returns the stock system. You act at your own risk, taking the hardware limits into account (595 actuation is on by default, see 3.2; the ranges **10A / current range 6** and **Ω 2WR range 6** are always forbidden).
+**Important:** FEL boot installs nothing; a power cycle/reboot returns the stock system. It does write the data partition (`/data/opendm858`), except from a test image (section 8). You act at your own risk, taking the hardware limits into account (595 actuation is on by default, see 3.2; the ranges **10A / current range 6** and **Ω 2WR range 6** are always forbidden).
 
 ## 1. What you need on the host
 - A Linux host with USB access to the instrument.
@@ -115,6 +115,8 @@ kernel/sunxi/fel-boot.sh
 ```
 - Checks that the files exist; refuses if the default initramfs is older than `out/base/modules.tar.gz` (protection against loading an old driver). Path overrides: `UBOOT=... ZIMAGE=... DTB=... INITRAMFS=...`.
 - The transfer is done in one `sunxi-fel` session: `spl` -> `write` kernel/dtb/initrd -> `exe` U-Boot.
+- A test image writes nothing and comes back to FEL when the host stops answering: `kernel/sunxi/test-image.sh`, then
+  `INITRAMFS=kernel/sunxi/out/test/initramfs.cpio.zst kernel/sunxi/fel-boot.sh` (see section 8).
 
 ### 5.3 Connecting over UART
 
@@ -207,6 +209,10 @@ Notes:
 - **Writing to 595**: enabled in the initramfs by default (`--actuate-595`), since it was verified on hardware by the user. If needed, you can change the start-up via `OPEN_DM_EXTRA_ARGS` or rebuild the initramfs. The ranges **10A / current range 6** and **Ω 2WR range 6** are still forbidden in software.
 
 ## 8. Safety
-- RAM/FEL only, eMMC is not modified; return to stock by reboot/power cycle.
+- RAM/FEL only: nothing is installed, and a power cycle boots what the eMMC holds. The development boot does write
+  the data partition (p8): the settings in `/data/opendm858` and, at the first boot, the calibration copy.
+- A change that could cut the meter off (the network, the kernel, the init script), or a meter that nobody can
+  power-cycle: boot a test image (`kernel/sunxi/test-image.sh`). It sets the eMMC read-only before anything mounts
+  it, and reboots into FEL when the host gives no answer, so the next `fel-boot.sh` reaches the meter again.
 - Do not actuate 595 without a confirmed layout/safe state (the initial latch state is unknown). HY3131 configurations and mode selection are applied according to the implemented stock logic with the limits in force.
 - Forbidden ranges (**10A/r6**, **Ω 2WR r6**) are blocked in software. Do not try to bypass the protection.

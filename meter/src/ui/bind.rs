@@ -14,7 +14,7 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::actions::Tables;
 use super::plot::Plot;
 use super::{ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, Theme as UiTheme};
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen, DEFAULT_VALUE_FACE};
 use super::layout::{self, Button};
 use crate::theme::Theme;
 
@@ -27,6 +27,10 @@ pub(super) struct Binding {
     browse: Rc<VecModel<ButtonData>>,
     confirm: Rc<VecModel<ButtonData>>,
     keys: Rc<VecModel<ButtonData>>,
+    /// the values, a character a cell, and the bar graph's segments
+    main_cells: Rc<VecModel<SharedString>>,
+    second_cells: Rc<VecModel<SharedString>>,
+    bar_cells: Rc<VecModel<i32>>,
     /// what the trend's image shows now
     plot: RefCell<Plot>,
 }
@@ -42,6 +46,9 @@ impl Binding {
             browse: Rc::new(VecModel::default()),
             confirm: Rc::new(VecModel::default()),
             keys: Rc::new(VecModel::default()),
+            main_cells: Rc::new(VecModel::default()),
+            second_cells: Rc::new(VecModel::default()),
+            bar_cells: Rc::new(VecModel::default()),
             plot: RefCell::new(Plot::default()),
         };
         let g = ui.global::<UiMeter>();
@@ -52,6 +59,9 @@ impl Binding {
         g.set_browse_items(ModelRc::from(b.browse.clone()));
         g.set_browse_confirm_items(ModelRc::from(b.confirm.clone()));
         g.set_kb_keys(ModelRc::from(b.keys.clone()));
+        g.set_main_cells(ModelRc::from(b.main_cells.clone()));
+        g.set_second_cells(ModelRc::from(b.second_cells.clone()));
+        g.set_bar_cells(ModelRc::from(b.bar_cells.clone()));
         b
     }
 
@@ -69,9 +79,10 @@ impl Binding {
             let (value, unit) = app.second_parts();
             let color = if value == "OL" { app.theme.danger } else { app.theme.value };
             let range = app.second_range_label();
-            g.set_second(reading(s.meter.settings().function.name(), &range, value, unit, color));
+            g.set_second(reading(s.meter.settings().function.name(), &range, &value, unit, color));
+            sync_rows(&self.second_cells, cells(&shown(&value)));
         }
-        push_main(ui, app, &self.plot);
+        push_main(ui, app, &self.main_cells, &self.bar_cells, &self.plot);
         g.set_function_index(
             layout::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
         );
@@ -251,7 +262,13 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
 }
 
 /// The main read-out: the reading, the left column, the bar graph and the trend.
-fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
+fn push_main(
+    ui: &MainWindow,
+    app: &App,
+    value_cells: &VecModel<SharedString>,
+    bar_cells: &VecModel<i32>,
+    last_plot: &RefCell<Plot>,
+) {
     let g = ui.global::<UiMeter>();
     let s = app.meter.settings();
     let t = &app.theme;
@@ -260,9 +277,13 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
     let limit_fail = app.limit_on && matches!(app.limit_pass, Some(false));
     let limit_pass = app.limit_on && matches!(app.limit_pass, Some(true));
     let color = if value == "OL" || limit_fail { t.danger } else if limit_pass { t.accent } else { t.value };
-    g.set_main(reading(s.function.name(), &range, value, unit.clone(), color));
+    g.set_main(reading(s.function.name(), &range, &value, unit.clone(), color));
+    let value = shown(&value);
+    sync_rows(value_cells, cells(&value));
+    g.set_main_shape(value.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect::<String>().into());
     g.set_value_fill(app.value_font.fill() as f32 / 100.0);
     g.set_value_face(app.value_face.as_str().into());
+    g.set_value_reach(value_reach(&app.value_face));
     g.set_range_caption(if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" }.into());
     g.set_resolution(format!("{:.1} digits", s.rate.resolution_halves(s.function) as f64 / 2.0).into());
     push_counter(ui, app);
@@ -276,12 +297,36 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
         .into(),
         None => SharedString::new(),
     });
-    push_bar(ui, app, &range);
+    push_bar(ui, app, &range, bar_cells);
     push_trend(ui, app, &unit, last_plot);
 }
 
-/// One read-out's texts: the range splits into two lines in the left column.
-fn reading(function: &str, range: &str, value: String, unit: String, color: u32) -> Reading {
+/// How far a value face's ink reaches past a character's advance, as a share of its size: a cell's text is drawn
+/// only inside its box, which reaches that far on both sides. DSEG7's digits stay inside their advance; its decimal
+/// point, which shares its digit's cell, reaches 0.018 past it. A face a user added may be italic and reach further.
+fn value_reach(face: &str) -> f32 {
+    if face == DEFAULT_VALUE_FACE { 0.05 } else { 0.2 }
+}
+
+/// A value as drawn: seven segments show the overload as 0L (the face draws a letter O as a small o).
+fn shown(value: &str) -> String {
+    if value == "OL" { "0L".into() } else { value.into() }
+}
+
+/// A value's cells: a character each, a decimal point with the digit before it.
+fn cells(value: &str) -> Vec<SharedString> {
+    let mut cells: Vec<String> = Vec::new();
+    for c in value.chars() {
+        match cells.last_mut() {
+            Some(last) if matches!(c, '.' | ',') => last.push(c),
+            _ => cells.push(c.to_string()),
+        }
+    }
+    cells.into_iter().map(SharedString::from).collect()
+}
+
+/// One read-out's texts but the value: the range splits into two lines in the left column.
+fn reading(function: &str, range: &str, value: &str, unit: String, color: u32) -> Reading {
     let (range1, range2) = match range.strip_prefix("AUTO ") {
         Some(rest) => ("AUTO", rest),
         // a label-like head goes on its own line ("THR" over "10 ohm"); a number keeps its unit
@@ -295,8 +340,6 @@ fn reading(function: &str, range: &str, value: String, unit: String, color: u32)
         function: function.into(),
         range1: range1.into(),
         range2: range2.into(),
-        // seven segments show the overload as 0L (the face draws a letter O as a small o)
-        value: if overload { "0L".into() } else { value.into() },
         overload,
         unit: unit.into(),
         color: color_of(color),
@@ -331,7 +374,7 @@ fn push_counter(ui: &MainWindow, app: &App) {
 }
 
 /// The bar graph: the reading as a share of the range's full scale, from the centre for DC.
-fn push_bar(ui: &MainWindow, app: &App, range: &str) {
+fn push_bar(ui: &MainWindow, app: &App, range: &str, segments: &VecModel<i32>) {
     const SEGS: i32 = 50;
     let g = ui.global::<UiMeter>();
     let func = app.meter.settings().function;
@@ -355,9 +398,8 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str) {
         Some(f) => (0, (((f.abs() * SEGS as f64) + 0.5) as i32).clamp(0, SEGS)),
     };
     g.set_bar_bipolar(bipolar);
-    g.set_bar_overload(overload);
-    g.set_bar_from(from);
-    g.set_bar_to(to);
+    let lit = if overload { 2 } else { 1 };
+    sync_rows(segments, (0..SEGS).map(|i| if i >= from && i < to { lit } else { 0 }));
     let clean = range.strip_prefix("AUTO ").unwrap_or(range);
     let mut parts = clean.split_whitespace();
     let fs = parts.next().and_then(|n| n.replace(',', ".").parse::<f64>().ok());
@@ -432,10 +474,29 @@ fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
     plot
 }
 
+/// Makes `model` show `rows`, touching only the rows that changed: only their items are drawn again.
+fn sync_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: impl IntoIterator<Item = T>) {
+    let mut n = 0;
+    for (i, row) in rows.into_iter().enumerate() {
+        if i < model.row_count() {
+            if model.row_data(i).as_ref() != Some(&row) {
+                model.set_row_data(i, row);
+            }
+        } else {
+            model.push(row);
+        }
+        n = i + 1;
+    }
+    while model.row_count() > n {
+        model.remove(model.row_count() - 1);
+    }
+}
+
 /// Makes `model` show `buttons`, touching only the rows that changed; returns their actions.
 fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
-    for (i, b) in buttons.iter().enumerate() {
-        let row = ButtonData {
+    sync_rows(
+        model,
+        buttons.iter().map(|b| ButtonData {
             label: b.label.replace('\n', " ").into(),
             text: b.label.as_str().into(),
             value: b.value.as_str().into(),
@@ -449,18 +510,8 @@ fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
             y: b.rect.y as f32,
             w: b.rect.w as f32,
             h: b.rect.h as f32,
-        };
-        if i < model.row_count() {
-            if model.row_data(i).as_ref() != Some(&row) {
-                model.set_row_data(i, row);
-            }
-        } else {
-            model.push(row);
-        }
-    }
-    while model.row_count() > buttons.len() {
-        model.remove(model.row_count() - 1);
-    }
+        }),
+    );
     buttons.iter().map(|b| b.action).collect()
 }
 
