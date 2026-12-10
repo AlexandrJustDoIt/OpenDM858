@@ -37,7 +37,7 @@ cargo build --release --target armv7-unknown-linux-musleabihf
 ```
 
 On a PC (headless), `cargo run -- --shot out.png` writes a screenshot and `--repl` / `--script` run the UI without a
-display. As init it defaults to `--live --fb /dev/fb0`.
+display. As init it defaults to `--live --display`.
 
 ## 3. The mainline kernel
 
@@ -77,7 +77,7 @@ kernel/sunxi/initramfs.sh    # -> kernel/sunxi/initramfs.cpio.zst (the install i
 ```
 
 The script packs busybox (`/init` is busybox init, which runs `/etc/init.d/rcS`), `opendm858` (the release build
-for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`fbserv`, `kdgraphics`, `mmc-bootcfg`,
+for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`kdgraphics`, `mmc-bootcfg`,
 `reboot-efex`), dropbear and the display modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`.
 `rcS` mounts the meter's partitions, resets the display path, loads the display modules and starts `opendm858 --live`.
 

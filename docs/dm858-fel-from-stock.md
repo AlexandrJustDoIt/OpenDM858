@@ -48,8 +48,8 @@ Artifacts:
 kernel/sunxi/initramfs.sh
 # result: kernel/sunxi/initramfs.cpio.zst (fel-boot.sh loads it and the install image carries it) and .cpio.gz
 ```
-The current `rcS` in the initramfs: sets up the environment, sets PE5 (analog_power), does a passive HY3131 probe, waits for `/dev/fb0`, then starts  
-`/opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (595 actuation **on** by default, verified on hardware) if a spidev is found. Override/extra arguments: `OPEN_DM_EXTRA_ARGS`.
+The current `rcS` in the initramfs: sets up the environment, sets PE5 (analog_power), does a passive HY3131 probe, waits for the display (`/dev/fb0`, its console), then starts  
+`/opendm858 --live --display --device /dev/spidev0.0 --actuate-hy3131 --actuate-595` (595 actuation **on** by default, verified on hardware) if a spidev is found. Override/extra arguments: `OPEN_DM_EXTRA_ARGS`.
 
 ### 3.3 Kernel/DTB/modules (if kernel/patches/dts changed)
 - First full build (once, fills the docker volume): `kernel/sunxi/build.sh`
@@ -158,7 +158,7 @@ What to expect after a successful FEL boot:
 - When initialization finishes, the marker `opendm858 init: shell available on ttyS0` is printed - an interactive shell (busybox `sh`) is available on `ttyS0` for debugging.
 
 Practical notes:
-- `opendm858` (UI on `/dev/fb0`) starts in the background, and its stdout/stderr go to `/dev/ttyS0`, so UI output can be interleaved with the prompt/commands. Press Enter to see the prompt, and type commands as usual.
+- `opendm858` (UI on the panel, `--display`) starts in the background, and its stdout/stderr go to `/dev/ttyS0`, so UI output can be interleaved with the prompt/commands. Press Enter to see the prompt, and type commands as usual.
 - For the usual environment you can run `. /etc/profile` (PATH, prompt `dm858#`).
 - Useful commands: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, and the utilities present in the initramfs (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm858`, `reboot-efex`, etc.). Note that the main `opendm858` instance may already be running.
 - To go to FEL from our Linux you can run `reboot efex` (or `reboot fel`): the kernel writes the FEL magic to the RTC and reboots into FEL mode.

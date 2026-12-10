@@ -24,6 +24,6 @@ pub trait View {
     fn touch(&mut self, app: &mut App, t: Touch);
 
     /// The running meter's frame: draws what changed since the last call; returns the rectangles that did, and the
-    /// whole frame, three bytes a pixel in the panel's order (red, green, blue).
-    fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u8]);
+    /// whole frame, one word a pixel: 0x00RRGGBB, the display's XRGB8888.
+    fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]);
 }
