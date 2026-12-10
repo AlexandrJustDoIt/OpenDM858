@@ -209,9 +209,10 @@ export component MenuDialog inherits Rectangle {
                     width: 116px;
                     height: parent.height;
                     text: row.value;
-                    // bright green, like the settings' values in Btn
+                    // bright green, like the settings' values in Btn; 16 px Medium for the panel
                     color: #40ff40;
-                    font-size: 12px;
+                    font-size: 16px;
+                    font-weight: 500;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                 }
@@ -250,6 +251,7 @@ export component Toast inherits Rectangle {
         text: root.text;
         color: Theme.warn;
         font-size: 12px;
+        font-weight: 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }

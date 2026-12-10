@@ -36,6 +36,7 @@ export component Page inherits Rectangle {
             text: line.key;
             color: Theme.dim;
             font-size: 14px;
+            font-weight: 500;
         }
         BaseText {
             x: line.kind == 3 ? 220px : 14px;
@@ -44,7 +45,7 @@ export component Page inherits Rectangle {
             color: line.kind == 1 ? Theme.reading : line.kind == 2 || line.kind == 4 ? Theme.label
                 : line.kind == 3 ? Theme.text : Theme.dim;
             font-size: line.kind == 1 || line.kind == 2 ? 20px : line.kind == 4 ? 12px : 14px;
-            font-weight: line.kind == 3 ? 500 : 400;
+            font-weight: 500;
         }
     }
     for it[i] in Meter.page-items: Btn {

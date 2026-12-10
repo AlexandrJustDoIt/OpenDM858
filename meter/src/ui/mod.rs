@@ -255,7 +255,7 @@ mod tests {
         v.press(&mut app, "Back").unwrap();
         assert_eq!(app.screen, Screen::Main);
         let err = v.press(&mut app, "No such button").unwrap_err();
-        assert!(err.contains("there are: RUN, Single"), "{err}");
+        assert!(err.contains("there are: RUN, SINGLE"), "{err}");
     }
 
     #[test]

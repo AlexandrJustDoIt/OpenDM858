@@ -221,7 +221,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_range_open(app.list_open(ListKind::Range) || app.list_open(ListKind::Sensor));
     tables.range = if s.function == Function::Sensor { Action::SensorTypeDropdown } else { Action::RangeDropdown };
     let fixed = Rate::fixed_for(s.function);
-    g.set_rate_label(fixed.unwrap_or(s.rate).word().into());
+    g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
     g.set_rate_open(app.list_open(ListKind::Rate));
     match app.warmup.temperature() {
