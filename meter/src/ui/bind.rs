@@ -194,6 +194,32 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             let rows = layout::about_rows(app).into_iter().enumerate();
             ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())
         }
+        Screen::Save => {
+            let (start, end) = app.chart_window(app.chart_points.get());
+            let mut lines = vec![
+                line("", format!("Folder: {}", crate::app::save_dir().display()), 4, 64),
+                line("", format!("History: {} samples over {}", app.trend.len(), fmt_duration(app.window_seconds((0, app.trend.len())))), 4, 96),
+                line("", format!("Chart window: {} samples over {}", end - start, fmt_duration(app.window_seconds((start, end)))), 4, 124),
+            ];
+            if let Some(p) = &app.last_save {
+                lines.push(line("", format!("Last saved: {p}"), 0, 160));
+            }
+            ("Save".into(), lines)
+        }
+        Screen::Help => {
+            let text = [
+                "Keys: DCV ... FREQ the functions, SHIFT for the blue ones (4WR, DIODE, SENSOR, PERIOD, PRESET)",
+                "RUN/HOLD freezes the reading, SINGLE takes one; AUTO the auto range, UP/DOWN a range step",
+                "MATH, TRIG, MEAS (settings of the function), UTILITY (the menu), SAVE (CSV, screenshot), BACK",
+                "The chart: drag = scroll back in the history, -/+ = zoom, double tap or LIVE = newest",
+                "The small chart in the left column is the other view (trend / histogram): tap to swap",
+                "Clear on the chart (twice) clears the history; the chip left of the chart: interval / bins",
+                "Continuity: the THR list on the range button; Beep hold (MEAS) for quick touches",
+                "Remote: a SCPI client (VXI-11, port 5025) shows REMOTE; tap it or BACK for local",
+                "Web page: http://<meter address>/  -  SCPI command list there under SCPI commands",
+            ];
+            ("Help".into(), text.iter().enumerate().map(|(i, t)| line("", t.to_string(), 4, 60 + 34 * i as i32)).collect())
+        }
         Screen::Main | Screen::Browse => (String::new(), Vec::new()),
     }
 }
@@ -215,6 +241,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
         crate::app::RemoteMode::Lockout => 2,
     });
     g.set_remote_text(app.remote_text.as_deref().unwrap_or("").into());
+    g.set_bargraph_shown(app.bargraph);
     g.set_holding(app.meter.is_holding());
     let range_label = match s.function {
         Function::Cont => format!("THR {:.0}\u{3a9}", app.cont_threshold),
@@ -396,6 +423,7 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
     let theme = ui.global::<UiTheme>();
     let rgb = |c: Color| [c.red(), c.green(), c.blue()];
     let colors = (rgb(theme.get_grid()), rgb(theme.get_plot()));
+    app.chart_points.set(points);
     let win = app.chart_window(points);
     let hist = app.chart.view == ChartView::Histogram;
     g.set_chart_histogram(hist);

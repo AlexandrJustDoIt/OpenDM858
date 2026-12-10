@@ -276,14 +276,16 @@ export component MainPanel inherits Rectangle {
         }
     }
     bar := BarGraph {
+        visible: Meter.bargraph-shown;
         x: root.rx;
         y: value.y + value.digit-h + (root.short ? 28px : 40px);
         width: root.rw;
         height: (root.height < 340px ? 26px : 28px) + 18px;
     }
+    // without the bar graph the chart takes its room
     trend := Trend {
         x: root.rx;
-        y: bar.y + bar.height + 8px;
+        y: Meter.bargraph-shown ? bar.y + bar.height + 8px : bar.y;
         width: root.rw;
         height: max(root.height - 10px - self.y, 40px);
     }

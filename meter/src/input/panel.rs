@@ -234,7 +234,7 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
         }
         key::SECOND => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Unsupported("PRESET (panel)") }
+            if shift_active { app::Action::Preset }
             else { app::Action::Screen(app::Screen::Second) }
         }
         key::ACV => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Acv) }
@@ -260,9 +260,9 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
         key::TRIG => app::Action::Screen(app::Screen::Trigger),
         key::UTILITY => app::Action::MenuToggle,
         key::MATH => app::Action::Screen(app::Screen::Math),
-        key::SAVE => app::Action::Unsupported("SAVE (panel)"),
+        key::SAVE => app::Action::Screen(app::Screen::Save),
         key::MEAS => app::Action::Screen(app::Screen::Functions),
-        key::HELP => app::Action::Unsupported("HELP (panel)"),
+        key::HELP => app::Action::Screen(app::Screen::Help),
         key::RUN_HOLD => app::Action::RunHold,
         key::SINGLE => app::Action::Single,
         key::UP => {

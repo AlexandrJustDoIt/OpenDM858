@@ -1,0 +1,25 @@
+# SAVE: the history as CSV (into OPEN_DM_SAVE_DIR or ./saves), the screenshot; HELP; PRESET
+frames 50
+key save
+expect screen save
+shot target/test-shots/save.png
+press History CSV all samples
+expect toast saved
+press Chart CSV the window on show
+expect toast -window.csv
+key help
+expect screen help
+shot target/test-shots/help.png
+key back
+key acv
+key preset
+expect function DCV
+expect toast PRESET
+# the bar graph off gives its room to the chart
+key utility
+press Display
+press Bar graph
+expect toast Bar graph: off
+key back
+key back
+shot target/test-shots/no-bargraph.png

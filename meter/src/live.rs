@@ -159,6 +159,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             let t = std::time::Instant::now();
             let c = thread_cpu();
             let (rects, frame) = view.frame(&app);
+            app.take_shot(frame, crate::ui::layout::W as usize, crate::ui::layout::H as usize);
             held_draw += t.elapsed();
             held_draw_cpu += thread_cpu() - c;
             // the same frame for the browsers on the network

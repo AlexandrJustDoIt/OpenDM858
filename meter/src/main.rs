@@ -123,7 +123,35 @@ struct HwOpts {
     actuate_595: bool,
 }
 
+/// A crash leaves its message, place and backtrace in `/data/opendm858/crash.log` on the meter (the working folder's
+/// `opendm858-crash.log` elsewhere), appended, so it can be read after the restart.
+fn install_crash_log() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default(info);
+        let bt = std::backtrace::Backtrace::force_capture();
+        let text = format!(
+            "=== opendm858 {} crashed at {} UTC\nargs: {:?}\n{info}\n{bt}\n",
+            env!("CARGO_PKG_VERSION"),
+            web::file_stamp(std::time::SystemTime::now()),
+            std::env::args().collect::<Vec<_>>()
+        );
+        let path = if std::path::Path::new("/data/opendm858").is_dir() {
+            std::path::PathBuf::from("/data/opendm858/crash.log")
+        } else {
+            std::path::PathBuf::from("opendm858-crash.log")
+        };
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(text.as_bytes());
+            let _ = f.sync_all();
+            eprintln!("opendm858: the crash is logged in {}", path.display());
+        }
+    }));
+}
+
 fn main() {
+    install_crash_log();
     let args: Vec<String> = std::env::args().collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
     let flag = |name: &str| args.iter().any(|a| a == name);

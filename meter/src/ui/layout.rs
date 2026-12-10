@@ -208,6 +208,7 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
             rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
+            rows.push(("Bar graph".into(), if app.bargraph { "On" } else { "Off" }.into(), Action::BargraphToggle, app.bargraph));
         }
         MenuPage::System => {
             rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
@@ -327,9 +328,19 @@ pub fn body(app: &App) -> Vec<Button> {
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, BODY)
         }
-        Screen::About => {
+        Screen::About | Screen::Help => {
             let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
             grid(vec![item("Back", Action::Back, false)], 1, 1, area)
+        }
+        Screen::Save => {
+            let area = Rect::new(BODY.x, BODY.y + BODY.h - 150, BODY.w, 140);
+            let items = vec![
+                item("History CSV\nall samples", Action::SaveCsvAll, false),
+                item("Chart CSV\nthe window on show", Action::SaveCsvView, false),
+                item("Screenshot\nPNG of the screen", Action::SaveScreenshot, false),
+                item("Back", Action::Back, false),
+            ];
+            grid(items, 4, 1, area)
         }
         Screen::Browse => Vec::new(),
     }

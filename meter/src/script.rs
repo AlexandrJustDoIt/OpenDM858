@@ -5,7 +5,7 @@
 //!
 //!   key NAME            a front-panel key (dcv, acv, dci, aci, 2wr, 4wr, cap, cont, diode, freq, period, sensor,
 //!                       auto, up, down, rate, runhold, run, single, math, trig, measure, display, utility, 2nd,
-//!                       swap, back)
+//!                       swap, back, save, help, preset)
 //!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
 //!   second NAME|off     the 2ND measurement: a function name, or off
 //!   zero                REL/dB reference from the current reading
@@ -281,6 +281,9 @@ fn key(name: &str) -> Option<Action> {
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
         "back" => Action::Back,
+        "save" => Action::Screen(Screen::Save),
+        "help" => Action::Screen(Screen::Help),
+        "preset" => Action::Preset,
         _ => return None,
     })
 }

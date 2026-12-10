@@ -38,6 +38,7 @@ mod warmup;
 mod tests;
 
 pub use action::Action;
+pub use history::save_dir;
 pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS, HISTORY_CAP};
 pub use clock::Clock;
 pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS, CONT_THRESHOLD_CHOICES};
@@ -56,6 +57,10 @@ pub enum Screen {
     Trigger,
     Second,
     About,
+    /// The SAVE key: the history and the chart's window as CSV, a screenshot.
+    Save,
+    /// The HELP key: what the keys and the chart's gestures do.
+    Help,
 }
 
 impl Screen {
@@ -68,6 +73,8 @@ impl Screen {
             Self::Trigger => "trigger",
             Self::Second => "second",
             Self::About => "about",
+            Self::Save => "save",
+            Self::Help => "help",
         }
     }
 }
@@ -272,6 +279,14 @@ pub struct App {
     trend_t0: Option<std::time::Instant>,
     /// The chart: trend or histogram, its window of the history, its bins.
     pub chart: Chart,
+    /// The chart's width in pixel columns as last drawn (the window a CSV of the chart takes).
+    pub chart_points: std::cell::Cell<usize>,
+    /// A screenshot is wanted: the display loop writes the next frame (`take_shot`).
+    pub shot_request: bool,
+    /// Where the last SAVE went.
+    pub last_save: Option<String>,
+    /// The bar graph under the value (Display > Bar graph); off gives its room to the chart.
+    pub bargraph: bool,
     /// Last time a trend sample was pushed (rate-limits trend scroll speed).
     trend_last_push: Option<std::time::Instant>,
     /// Trend sample interval in ms; 0 = auto (follows measurement rate).
@@ -388,6 +403,10 @@ impl App {
             trend_t: Vec::new(),
             trend_t0: None,
             chart: Chart::default(),
+            chart_points: std::cell::Cell::new(600),
+            shot_request: false,
+            last_save: None,
+            bargraph: true,
             trend_last_push: None,
             trend_ms: 0,
             state_file,

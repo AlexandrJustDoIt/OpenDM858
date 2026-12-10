@@ -87,6 +87,8 @@ pub enum Action {
     ScpiIdnToggle,
     /// The next continuity beep hold (Off, 100 ... 500 ms).
     ContHoldNext,
+    /// The bar graph under the value on or off.
+    BargraphToggle,
     /// Close the top list: a tap outside it.
     Dismiss,
     /// Reboot into whatever the boot flag selects (the new version after an update).
@@ -127,6 +129,13 @@ pub enum Action {
     ChartBins,
     /// The chart's Clear: a second tap within 3 s clears the history.
     ChartClear,
+    /// SAVE: the whole history as CSV, or the chart's window.
+    SaveCsvAll,
+    SaveCsvView,
+    /// SAVE: the screen as PNG (written by the display loop, after the Save screen has closed).
+    SaveScreenshot,
+    /// PRESET (SHIFT + 2ND): DCV, auto range, medium rate, math and limits off, running.
+    Preset,
     /// Toggle network mode between DHCP and Static.
     NetModeToggle,
     /// Toggle SSH server enable/disable.
@@ -420,6 +429,11 @@ impl App {
                 self.save_state();
                 self.toast = format!("SCPI *IDN?: {}", if self.scpi_idn_hp { "HP 34401A" } else { "DM858" });
             }
+            Action::BargraphToggle => {
+                self.bargraph = !self.bargraph;
+                self.save_state();
+                self.toast = format!("Bar graph: {}", if self.bargraph { "on" } else { "off" });
+            }
             Action::ContHoldNext => {
                 let i = super::CONT_HOLD_STEPS.iter().position(|&h| h == self.cont_hold_ms).unwrap_or(0);
                 self.cont_hold_ms = super::CONT_HOLD_STEPS[(i + 1) % super::CONT_HOLD_STEPS.len()];
@@ -495,6 +509,30 @@ impl App {
                 self.save_state();
             }
             Action::ChartClear => self.chart_clear_tap(),
+            Action::SaveCsvAll | Action::SaveCsvView => {
+                let msg = self.save_csv(a == Action::SaveCsvView)?;
+                self.toast = msg;
+            }
+            Action::SaveScreenshot => {
+                // the shot shows the meter, not this screen
+                self.screen = Screen::Main;
+                self.shot_request = true;
+            }
+            Action::Preset => {
+                self.meter.set_function(Function::Dcv);
+                self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                self.meter.set_range(Range::Auto).map_err(String::from)?;
+                self.meter.set_rate(Rate::Medium);
+                self.set_hold(false);
+                self.second = None;
+                self.limit_on = false;
+                self.limit_pass = None;
+                self.clear_trend();
+                self.last = None;
+                self.screen = Screen::Main;
+                self.save_state();
+                self.toast = "PRESET: DCV, auto range, medium rate".into();
+            }
             Action::TrendClear => {
                 self.clear_trend();
                 self.trend_pending.clear();

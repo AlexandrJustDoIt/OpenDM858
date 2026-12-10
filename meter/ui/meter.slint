@@ -88,6 +88,8 @@ export global Meter {
     // READ AD: the raw acquisition bytes, three lines; empty otherwise
     in property <string> ad-text;
 
+    // the bar graph under the value is shown (Display > Bar graph)
+    in property <bool> bargraph-shown: true;
     // the bar graph: 50 segments, those of bar-from up to (not including) bar-to lit
     in property <bool> bar-bipolar: true;
     in property <bool> bar-overload;

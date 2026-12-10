@@ -181,6 +181,7 @@ impl Pc {
     /// Draws what changed and hands it to the page.
     fn draw(&mut self) {
         let (_, frame) = self.view.frame(&self.app);
+        self.app.take_shot(frame, W as usize, H as usize);
         if let Some(w) = self.web.as_mut() {
             w.publish(frame, W as usize, H as usize);
             if self.state_at.elapsed() >= Duration::from_millis(100) {
