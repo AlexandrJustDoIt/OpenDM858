@@ -224,6 +224,13 @@ impl View for SlintView {
 
     /// What the finger reaches answers (a held button shows it), and the actions it asks for run on `app`.
     fn touch(&mut self, app: &mut App, t: Touch) {
+        if let Touch::Pinch(x, y, steps) = t {
+            // two fingers zoom the chart: one wheel notch a step
+            for _ in 0..steps.unsigned_abs().min(8) {
+                self.zoom(app, x, y, if steps > 0 { 1.25 } else { 0.8 });
+            }
+            return;
+        }
         if matches!(t, Touch::Down(..)) {
             self.step_time();
         }
@@ -232,6 +239,7 @@ impl View for SlintView {
             Touch::Down(x, y) => (x, y, Pointer::Down),
             Touch::Move(x, y) => (x, y, Pointer::Move),
             Touch::Up(x, y) => (x, y, Pointer::Up),
+            Touch::Pinch(..) => return,
         };
         self.pointer(x, y, ev);
         self.run_actions(app);

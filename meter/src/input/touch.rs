@@ -14,6 +14,9 @@ const ABS_Y: u16 = 0x01;
 const ABS_MT_POSITION_X: u16 = 0x35;
 const ABS_MT_POSITION_Y: u16 = 0x36;
 const ABS_MT_TRACKING_ID: u16 = 0x39;
+const ABS_MT_SLOT: u16 = 0x2f;
+/// A pinch zooms one step each time the fingers' distance changes by this factor.
+const PINCH_STEP: f32 = 1.25;
 
 /// One step of a touch, reported once a whole evdev frame (up to SYN_REPORT) has arrived: the tracking id comes
 /// before the position, so a press is known only with its coordinates at the end of the frame.
@@ -22,6 +25,16 @@ pub(crate) enum Touch {
     Down(i32, i32),
     Move(i32, i32),
     Up(i32, i32),
+    /// Two fingers spread (steps > 0: zoom in) or closed around (x, y), in steps of `PINCH_STEP`.
+    Pinch(i32, i32, i32),
+}
+
+/// One finger of a multi-touch screen (an evdev slot).
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    active: bool,
+    x: i32,
+    y: i32,
 }
 
 /// An evdev event as `poll_touches` reads it (the PC build's stand-in for `libc::input_event`).
@@ -41,9 +54,23 @@ pub(crate) struct TouchInput {
     touch_active: bool,
     /// The contact as last reported, and where.
     reported: Option<(i32, i32)>,
+    /// The multi-touch slots (two fingers), the one the events speak of, and whether the device uses slots at all.
+    slots: [Slot; 2],
+    slot: usize,
+    slotted: bool,
+    /// A pinch runs: the fingers' distance at its start and the zoom steps reported so far; single-finger events wait
+    /// until every finger is lifted after it.
+    pinch: Option<(f32, i32)>,
+    after_pinch: bool,
 }
 
 impl TouchInput {
+    /// No device: for the tests.
+    #[cfg(test)]
+    fn open_none() -> Self {
+        Self::with_fds(Vec::new())
+    }
+
     pub(crate) fn open() -> Self {
         #[allow(unused_mut)]
         let mut fds = Vec::new();
@@ -73,6 +100,10 @@ impl TouchInput {
             }
         }
         }
+        Self::with_fds(fds)
+    }
+
+    fn with_fds(fds: Vec<i32>) -> Self {
         Self {
             bufs: vec![Vec::new(); fds.len()],
             fds,
@@ -81,6 +112,11 @@ impl TouchInput {
             down: false,
             touch_active: false,
             reported: None,
+            slots: [Slot::default(); 2],
+            slot: 0,
+            slotted: false,
+            pinch: None,
+            after_pinch: false,
         }
     }
 
@@ -88,30 +124,102 @@ impl TouchInput {
     pub(crate) fn poll_touches(&mut self) -> Vec<Touch> {
         let mut out = Vec::new();
         for ev in self.read_events() {
-            match ev.type_ {
-                EV_ABS => match ev.code {
-                    ABS_MT_POSITION_X | ABS_X => self.x = ev.value.clamp(0, crate::ui::layout::W - 1),
-                    ABS_MT_POSITION_Y | ABS_Y => self.y = ev.value.clamp(0, crate::ui::layout::H - 1),
-                    // either a lifted slot or BTN_TOUCH 0 ends the contact, as in `poll`
-                    ABS_MT_TRACKING_ID => (self.touch_active, self.down) = (ev.value != -1, ev.value != -1),
-                    _ => {}
-                },
-                EV_KEY if ev.code == BTN_TOUCH => (self.touch_active, self.down) = (ev.value != 0, ev.value != 0),
-                EV_SYN if ev.code == SYN_REPORT => {
-                    let contact = self.down || self.touch_active;
-                    let at = (self.x, self.y);
-                    match (self.reported, contact) {
-                        (None, true) => out.push(Touch::Down(at.0, at.1)),
-                        (Some(p), true) if p != at => out.push(Touch::Move(at.0, at.1)),
-                        (Some(_), false) => out.push(Touch::Up(at.0, at.1)),
-                        _ => {}
-                    }
-                    self.reported = contact.then_some(at);
-                }
-                _ => {}
-            }
+            self.event(ev.type_, ev.code, ev.value, &mut out);
         }
         out
+    }
+
+    /// One evdev event; a frame's touch steps go to `out` at its SYN_REPORT.
+    fn event(&mut self, type_: u16, code: u16, value: i32, out: &mut Vec<Touch>) {
+        match type_ {
+            EV_ABS => match code {
+                ABS_MT_SLOT => {
+                    self.slotted = true;
+                    self.slot = usize::try_from(value).unwrap_or(usize::MAX);
+                }
+                ABS_MT_POSITION_X | ABS_X => {
+                    let v = value.clamp(0, crate::ui::layout::W - 1);
+                    if let Some(s) = self.slots.get_mut(self.slot) {
+                        s.x = v;
+                    }
+                    if !self.slotted || self.slot == 0 || code == ABS_X {
+                        self.x = v;
+                    }
+                }
+                ABS_MT_POSITION_Y | ABS_Y => {
+                    let v = value.clamp(0, crate::ui::layout::H - 1);
+                    if let Some(s) = self.slots.get_mut(self.slot) {
+                        s.y = v;
+                    }
+                    if !self.slotted || self.slot == 0 || code == ABS_Y {
+                        self.y = v;
+                    }
+                }
+                // either a lifted slot or BTN_TOUCH 0 ends the contact, as in `poll`
+                ABS_MT_TRACKING_ID => {
+                    if let Some(s) = self.slots.get_mut(self.slot) {
+                        s.active = value != -1;
+                    }
+                    if !self.slotted {
+                        (self.touch_active, self.down) = (value != -1, value != -1);
+                    }
+                }
+                _ => {}
+            },
+            EV_KEY if code == BTN_TOUCH => (self.touch_active, self.down) = (value != 0, value != 0),
+            EV_SYN if code == SYN_REPORT => self.frame(out),
+            _ => {}
+        }
+    }
+
+    /// The end of an evdev frame: one finger is a touch as ever, two a pinch.
+    fn frame(&mut self, out: &mut Vec<Touch>) {
+        let fingers: Vec<Slot> = self.slots.iter().copied().filter(|s| s.active).collect();
+        if self.slotted && fingers.len() >= 2 {
+            let (a, b) = (fingers[0], fingers[1]);
+            let d = (((a.x - b.x) as f32).powi(2) + ((a.y - b.y) as f32).powi(2)).sqrt().max(1.0);
+            let (cx, cy) = ((a.x + b.x) / 2, (a.y + b.y) / 2);
+            match self.pinch {
+                None => {
+                    // the first finger's touch ends where it is: no tap, no drag goes on under the pinch
+                    if let Some(p) = self.reported.take() {
+                        out.push(Touch::Up(p.0, p.1));
+                    }
+                    self.pinch = Some((d, 0));
+                }
+                Some((d0, done)) => {
+                    // a step is complete at its boundary (0.8 is exactly one step out, not 0.99999 of one)
+                    let r = (d / d0).ln() / PINCH_STEP.ln();
+                    let steps = (r + r.signum() * 1e-3).trunc() as i32;
+                    if steps != done {
+                        out.push(Touch::Pinch(cx, cy, steps - done));
+                        self.pinch = Some((d0, steps));
+                    }
+                }
+            }
+            self.after_pinch = true;
+            return;
+        }
+        self.pinch = None;
+        let contact = if self.slotted { !fingers.is_empty() } else { self.down || self.touch_active };
+        if self.after_pinch {
+            // a finger left from the pinch is no tap: wait until all are lifted
+            if !contact {
+                self.after_pinch = false;
+            }
+            return;
+        }
+        let at = match (self.slotted, fingers.first()) {
+            (true, Some(f)) => (f.x, f.y),
+            _ => (self.x, self.y),
+        };
+        match (self.reported, contact) {
+            (None, true) => out.push(Touch::Down(at.0, at.1)),
+            (Some(p), true) if p != at => out.push(Touch::Move(at.0, at.1)),
+            (Some(_), false) => out.push(Touch::Up(at.0, at.1)),
+            _ => {}
+        }
+        self.reported = contact.then_some(at);
     }
 
     /// The whole evdev events waiting on every device (none on a PC).
@@ -140,5 +248,50 @@ impl TouchInput {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(t: &mut TouchInput, evs: &[(u16, u16, i32)]) -> Vec<Touch> {
+        let mut out = Vec::new();
+        for &(ty, code, v) in evs {
+            t.event(ty, code, v, &mut out);
+        }
+        out
+    }
+
+    const SYN: (u16, u16, i32) = (EV_SYN, SYN_REPORT, 0);
+
+    #[test]
+    fn one_finger_is_a_touch_and_two_a_pinch() {
+        let mut t = TouchInput::open_none();
+        // one finger down and moved, slot 0
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 0), (EV_ABS, ABS_MT_TRACKING_ID, 1), (EV_ABS, ABS_MT_POSITION_X, 400), (EV_ABS, ABS_MT_POSITION_Y, 300), SYN]);
+        assert_eq!(out, vec![Touch::Down(400, 300)]);
+        // the second finger: the first one's touch ends, the pinch starts at 200 px apart
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 1), (EV_ABS, ABS_MT_TRACKING_ID, 2), (EV_ABS, ABS_MT_POSITION_X, 600), (EV_ABS, ABS_MT_POSITION_Y, 300), SYN]);
+        assert_eq!(out, vec![Touch::Up(400, 300)]);
+        // spread to 320 px apart: 1.6 = two steps of 1.25 in, around the middle
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 720), SYN]);
+        assert_eq!(out, vec![Touch::Pinch(560, 300, 2)]);
+        // closed to 160 px: back past the start, three steps out (0.8 = -1)
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 560), SYN]);
+        assert_eq!(out, vec![Touch::Pinch(480, 300, -3)]);
+        // one finger lifted: nothing (no tap), the other lifted: still nothing
+        assert!(feed(&mut t, &[(EV_ABS, ABS_MT_TRACKING_ID, -1), SYN]).is_empty());
+        assert!(feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 0), (EV_ABS, ABS_MT_TRACKING_ID, -1), SYN]).is_empty());
+        // and a fresh touch is a touch again
+        let out = feed(&mut t, &[(EV_ABS, ABS_MT_TRACKING_ID, 3), (EV_ABS, ABS_MT_POSITION_X, 10), (EV_ABS, ABS_MT_POSITION_Y, 20), SYN]);
+        assert_eq!(out, vec![Touch::Down(10, 20)]);
+    }
+
+    #[test]
+    fn a_device_without_slots_still_taps() {
+        let mut t = TouchInput::open_none();
+        let out = feed(&mut t, &[(EV_KEY, BTN_TOUCH, 1), (EV_ABS, ABS_X, 50), (EV_ABS, ABS_Y, 60), SYN, (EV_KEY, BTN_TOUCH, 0), SYN]);
+        assert_eq!(out, vec![Touch::Down(50, 60), Touch::Up(50, 60)]);
     }
 }
