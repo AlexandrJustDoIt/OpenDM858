@@ -69,9 +69,20 @@ impl App {
                             self.brightness = v.clamp(1, 100) as u8;
                         }
                     }
-                    "trend_ms" => {
-                        if let Ok(v) = v.trim().parse::<u64>() {
-                            self.trend_ms = match v { 0 | 20 | 50 | 100 | 200 | 400 => v, _ => 0 };
+                    "trend_scale" => {
+                        if let Some(scale) = super::TrendScale::parse(v) {
+                            self.trend.scale = scale;
+                        }
+                    }
+                    "filter" => {
+                        let word = |n: &str| n.to_ascii_lowercase().replace(' ', "");
+                        if let Some(i) = super::FILTERS.iter().position(|(n, _, _)| word(n) == v.trim()) {
+                            self.meter.set_filter(super::filter_spec(i));
+                        }
+                    }
+                    "trend_span" => {
+                        if let Some(span) = super::TrendSpan::parse(v) {
+                            self.trend.span = span;
                         }
                     }
                     "rate" => {
@@ -130,12 +141,14 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nfilter={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
             self.brightness,
-            self.trend_ms,
+            self.trend.span.word(),
+            self.trend.scale.word(),
+            super::filter_name(&self.meter.filter()).to_ascii_lowercase().replace(' ', ""),
             self.meter.settings().rate.word(),
             self.meter.settings().sensor_type.name(),
             self.value_font.name(),

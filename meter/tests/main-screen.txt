@@ -63,14 +63,17 @@ expect hold true
 shot target/test-shots/main-screen-hold.png
 press HOLD
 expect hold false
-press Auto
-expect toast Trend: 20 ms
-press 20 ms
-press 50 ms
-press 100 ms
-press 200 ms
-press 400 ms
-expect toast Trend: Auto
+# the trend's span chip opens the spans; one is picked and kept, the list closes
+expect trend_span 1 min
+press 1 min
+expect overlays list:span
+press 10 min
+expect toast Trend: 10 min
+expect trend_span 10 min
+expect overlays none
+press 10 min
+press 1 min
+expect trend_span 1 min
 press REL
 expect calc REL
 frames 10

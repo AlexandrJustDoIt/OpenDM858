@@ -1,7 +1,9 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! A measurement reading and its formatting.
+//! A reading as a read-out shows it, and its formatting: a core reading (`crate::core::reading`) through the active
+//! calculation, labelled with its function, range and unit. The app builds it from the core's snapshot; the number
+//! format SCPI shares lives here too ([`scpi_number`]).
 
 use crate::settings::{Function, Range};
 

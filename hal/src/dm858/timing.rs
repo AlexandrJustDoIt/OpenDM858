@@ -1,0 +1,209 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The DM858's timing per configuration: the converter's period, how long a configure needs to settle, and how a
+//! reading combines conversions.
+//!
+//! The periods follow from the stock register rows and the datasheet's rate formulas (docs/dm858-hy3131.md, "From the
+//! datasheet"): AD1 converts every OSR1 x 30 SYSCLK ticks, twice that chopped (AD1CHOP = 1x); the RMS converter every
+//! OSR2 x (2 or 4) x OSR4 ticks, twice that with AD2's chopper. A test holds the table to the rows. The counter gates
+//! are ours: the stock gives frequency, period and capacitance no rate, so a gate is the rate's averaging window.
+//!
+//! The settle times are provisional seeds, generous for the relays and the input's RC, to be measured on the meter and
+//! tightened per range.
+
+use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
+
+/// The HY3131's clock: the 4.9152 MHz crystal every rate and count derives from.
+pub const SYSCLK_HZ: u64 = 4_915_200;
+
+const MS: u64 = 1_000_000;
+
+/// SYSCLK ticks in nanoseconds, rounded.
+pub const fn ticks_ns(ticks: u64) -> u64 {
+    ((ticks as u128 * 1_000_000_000 + SYSCLK_HZ as u128 / 2) / SYSCLK_HZ as u128) as u64
+}
+
+/// AD1's period in ticks for an R22 (AD1OS[7:5] AD1CHOP[4:3] AD1OSR[2:0]): OSR1 = 256 x 2^AD1OSR at SYSCLK / 30,
+/// twice as long when AD1CHOP = 1x chops the input (01 inverts the offset and does not chop).
+pub const fn ad1_ticks(r22: u8) -> u64 {
+    let osr = 256u64 << (r22 & 0x07);
+    let chop = if r22 & 0x10 != 0 { 2 } else { 1 };
+    osr * 30 * chop
+}
+
+/// The RMS converter's period in ticks for an R26 (ENAD2, ENCHOPAD2, AD2RG, SAD2CLK, AD2OSR[2:0]) and an R29 (ENRMS,
+/// ENLPF, LPFBW[5:3]): OSR2 = 32 x 2^AD2OSR (1024 at most) times OSR4 = 128 x 2^LPFBW SYSCLK ticks. Measured on the
+/// meter: the ACV rows (R26 = B0h, R29 = E0h) give a new RMS result 75 times a second, the ACI rows (80h, F0h) 18.75 -
+/// twice the rate the datasheet's formula gives for AD2 at SYSCLK / 2, and AD2's chopper (on in the ACV rows) does not
+/// halve it. Every stock AC row runs AD2 at SYSCLK / 2 (`SAD2CLK` = 0): / 4 is not measured.
+pub const fn rms_ticks(r26: u8, r29: u8) -> u64 {
+    let code = if r26 & 0x07 > 5 { 5 } else { r26 & 0x07 };
+    let osr2 = 32u64 << code;
+    let osr4 = 128u64 << ((r29 >> 3) & 0x07);
+    osr2 * osr4
+}
+
+/// A counter gate: the rate's averaging window, 25, 100 or 400 ms.
+pub const fn gate_ticks(rate: WireRate) -> u64 {
+    match rate {
+        WireRate::Fast => SYSCLK_HZ / 40,
+        WireRate::Medium => SYSCLK_HZ / 10,
+        WireRate::Slow => SYSCLK_HZ * 2 / 5,
+    }
+}
+
+/// The R22 a configuration's AD1 runs (the scan rate's on the ohm rows, AD1CHOP cleared with the chopper off);
+/// `None` for the AC rows and the counters.
+fn ad1_r22(cfg: &Config) -> Option<u8> {
+    use WireFunction as F;
+    let chop = |r22: u8| if cfg.chop { r22 } else { r22 & !0x18 };
+    Some(match cfg.function {
+        F::Dcv | F::Sensor => 0x02,
+        F::Dci => chop(0x13),
+        F::Ohm2 | F::Ohm4 => chop(if cfg.rate == WireRate::Slow { 0x16 } else { 0x13 }),
+        F::Diode => 0x14,
+        // the stock row's: AD1 over 256, the chip's fastest, a result every 1.5625 ms - the beeper judges each one
+        F::Cont => 0x00,
+        F::Acv | F::Aci | F::Freq | F::Period | F::Cap => return None,
+    })
+}
+
+/// A configuration's period in SYSCLK ticks: the R22 the DC and ohm rows run, the RMS converter of the AC rows, or a
+/// counter gate.
+pub fn period_ticks(cfg: &Config) -> u64 {
+    use WireFunction as F;
+    if let Some(r22) = ad1_r22(cfg) {
+        return ad1_ticks(r22);
+    }
+    match cfg.function {
+        F::Acv => rms_ticks(0xb0, 0xe0),
+        F::Aci => rms_ticks(0x80, 0xf0),
+        _ => gate_ticks(cfg.rate),
+    }
+}
+
+/// What the chopper adds to each AD1 conversion: 128 AD1 clocks (0.78 ms). Measured on the meter: the chopped rows
+/// give a result every 25.787 ms (R22 = 13h) and 50.777 ms (14h) where the formula gives 25 and 50.
+pub const CHOP_SETTLE_TICKS: u64 = 128 * 30;
+
+/// A configuration's period as the chip runs it: the table's, and the chopper's settling on the chopped AD1 rows.
+/// The table keeps the formula's period, which the rate's blocks count on; a reader that times the chip's results by
+/// its own clock takes this one.
+pub fn running_period_ns(cfg: &Config) -> u64 {
+    let chopped = ad1_r22(cfg).is_some_and(|r22| r22 & 0x10 != 0);
+    ticks_ns(period_ticks(cfg) + if chopped { CHOP_SETTLE_TICKS } else { 0 })
+}
+
+/// The settling a configure needs (seeds) and the conversions to discard after it: at least one, as the first
+/// conversion after a switch may have begun before it.
+pub fn settle(cfg: &Config) -> (u64, u16) {
+    use WireFunction as F;
+    match cfg.function {
+        F::Dcv | F::Dci | F::Diode | F::Sensor => (50 * MS, 2),
+        // the high ohm ranges charge the cable's capacitance through megohms
+        F::Ohm2 | F::Ohm4 => match cfg.range {
+            5 => (150 * MS, 2),
+            6 => (400 * MS, 2),
+            _ => (50 * MS, 2),
+        },
+        // continuity answers fast; its reading is a go/no-go
+        F::Cont => (10 * MS, 2),
+        // the input's coupling capacitor and the RMS converter's filter
+        F::Acv | F::Aci => (500 * MS, 1),
+        F::Freq | F::Period => (200 * MS, 1),
+        F::Cap => (0, 1),
+    }
+}
+
+/// How a function's reading combines its conversions.
+pub const fn combine(f: WireFunction) -> Combine {
+    match f {
+        WireFunction::Acv | WireFunction::Aci => Combine::Rms,
+        WireFunction::Period | WireFunction::Cap => Combine::Harmonic,
+        _ => Combine::Mean,
+    }
+}
+
+/// A configuration's timing on the DM858.
+pub fn timing(cfg: &Config) -> Timing {
+    let (settle_ns, discard) = settle(cfg);
+    Timing { period_ns: ticks_ns(period_ticks(cfg)), settle_ns, discard, combine: combine(cfg.function) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dm858::range;
+    use crate::dm858::sensor::SensorType;
+    use crate::dm858::stock_config;
+
+    const RATES: [WireRate; 3] = [WireRate::Slow, WireRate::Medium, WireRate::Fast];
+
+    fn configs() -> Vec<Config> {
+        let mut v = Vec::new();
+        for f in WireFunction::ALL {
+            for r in 0..range::range_count(f).max(1) {
+                for rate in RATES {
+                    for chop in [true, false] {
+                        v.push(Config { function: f, range: r as i8, rate, sensor: SensorType::TcK, chop });
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    fn reg(row: &[u8; 52], r: u8) -> u8 {
+        (0..26).find(|&p| row[2 * p] == r).map(|p| row[2 * p + 1]).unwrap_or_else(|| panic!("no R{r:02x}"))
+    }
+
+    #[test]
+    fn the_table_runs_what_the_rows_say() {
+        for cfg in configs() {
+            let row = stock_config::row_for(&cfg).unwrap_or_else(|e| panic!("{cfg:?}: {e:?}")).hy3131;
+            let from_row = match cfg.function {
+                WireFunction::Acv | WireFunction::Aci => {
+                    assert!(reg(&row, 0x29) & 0x80 != 0, "{cfg:?}: the row runs no RMS converter");
+                    rms_ticks(reg(&row, 0x26), reg(&row, 0x29))
+                }
+                WireFunction::Freq | WireFunction::Period | WireFunction::Cap => continue,
+                _ => ad1_ticks(reg(&row, 0x22)),
+            };
+            assert_eq!(period_ticks(&cfg), from_row, "{cfg:?}");
+        }
+    }
+
+    #[test]
+    fn the_periods_are_the_datasheet_s() {
+        let cfg = |function, rate| Config { function, range: 1, rate, sensor: SensorType::TcK, chop: true };
+        let ms = |c: Config| timing(&c).period_ns as f64 / 1e6;
+        assert_eq!(ms(cfg(WireFunction::Dcv, WireRate::Medium)), 6.25);
+        assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Slow)), 200.0);
+        assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Fast)), 25.0);
+        assert_eq!(ms(Config { chop: false, ..cfg(WireFunction::Ohm2, WireRate::Fast) }), 12.5);
+        // continuity at DCV's AD1 rate, not the stock row's 1.5625 ms (stock_config::rate_r22)
+        assert_eq!(ms(cfg(WireFunction::Cont, WireRate::Medium)), 1.5625);
+        // the chopped rows as the chip runs them: the formula's period and 128 AD1 clocks
+        assert_eq!(running_period_ns(&cfg(WireFunction::Ohm2, WireRate::Fast)), 25_781_250);
+        assert_eq!(running_period_ns(&cfg(WireFunction::Diode, WireRate::Medium)), 50_781_250);
+        assert_eq!(running_period_ns(&cfg(WireFunction::Dcv, WireRate::Medium)), 6_250_000);
+        assert_eq!(running_period_ns(&Config { chop: false, ..cfg(WireFunction::Ohm2, WireRate::Fast) }), 12_500_000);
+        // the RMS results as the meter gives them: 32 x 2048 ticks for ACV (75 a second), 32 x 8192 for ACI
+        assert_eq!(timing(&cfg(WireFunction::Acv, WireRate::Medium)).period_ns, 13_333_333);
+        assert_eq!(timing(&cfg(WireFunction::Aci, WireRate::Medium)).period_ns, 53_333_333);
+        assert_eq!(ad1_ticks(0x0e), ad1_ticks(0x06), "AD1CHOP = 01 does not chop");
+        for (rate, gate) in [(WireRate::Fast, 25.0), (WireRate::Medium, 100.0), (WireRate::Slow, 400.0)] {
+            assert_eq!(ms(cfg(WireFunction::Freq, rate)), gate);
+        }
+    }
+
+    #[test]
+    fn a_configure_never_trusts_its_first_conversion() {
+        for cfg in configs() {
+            let t = timing(&cfg);
+            assert!(t.discard >= 1, "{cfg:?}");
+            assert!(t.period_ns > 0);
+        }
+    }
+}

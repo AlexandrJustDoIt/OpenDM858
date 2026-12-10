@@ -1,0 +1,291 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! A chart's columns over the reading memory: the readings of each slot of `dt` seconds, slots fixed in absolute time
+//! (`floor(t / dt)`, so a reading never changes column as time passes), each as its first, last, lowest and highest
+//! value - enough to draw a pixel-exact line through all of them (the M4 reduction) - and their average. [`Columns`]
+//! keeps a chart's columns up to date with the readings that came since it last looked, so a frame costs the new
+//! readings, not the whole span.
+
+use super::memory::Memory;
+use super::reading::{Reading, Status};
+
+/// The readings of one slot of time, as a chart draws them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Column {
+    /// readings with a value
+    pub n: u32,
+    pub first: f64,
+    pub last: f64,
+    pub min: f64,
+    pub max: f64,
+    pub sum: f64,
+    /// an overload fell in the slot
+    pub ol: bool,
+    /// the trace breaks in the slot: it is not joined to the column before
+    pub gap: bool,
+}
+
+impl Column {
+    /// Takes one more reading of the slot, in time order. A reading without a value (an overload, no signal) is a mark,
+    /// not a point: an overload is drawn as one, and the trace breaks around either.
+    pub fn add(&mut self, r: &Reading) {
+        if r.status.intersects(Status::GAP | Status::NO_SIGNAL) {
+            self.gap = true;
+        }
+        if !r.is_measurement() || !r.value.is_finite() {
+            self.ol |= r.status.contains(Status::OVERLOAD);
+            return;
+        }
+        let v = r.value;
+        if self.n == 0 {
+            self.first = v;
+            self.min = v;
+            self.max = v;
+        } else {
+            self.min = self.min.min(v);
+            self.max = self.max.max(v);
+        }
+        self.last = v;
+        self.sum += v;
+        self.n += 1;
+    }
+
+    /// The average of the slot's readings.
+    pub fn mean(&self) -> Option<f64> {
+        (self.n > 0).then(|| self.sum / self.n as f64)
+    }
+
+    /// Nothing fell in the slot.
+    pub fn is_empty(&self) -> bool {
+        self.n == 0 && !self.ol && !self.gap
+    }
+}
+
+/// The slot a reading that began at `t_ns` falls in, for slots of `dt` seconds.
+pub fn slot(t_ns: u64, dt: f64) -> i64 {
+    (t_ns as f64 * 1e-9 / dt).floor() as i64
+}
+
+/// The `n` columns of `dt` seconds ending with slot `right`, from the memory, into `out`.
+pub fn build(mem: &Memory, right: i64, dt: f64, n: usize, out: &mut Vec<Column>) {
+    out.clear();
+    out.resize(n, Column::default());
+    let left = right - n as i64 + 1;
+    let t0 = (left as f64 * dt * 1e9).max(0.0) as u64;
+    let span = mem.span();
+    for r in mem.range(mem.seek(t0), span.total) {
+        let k = slot(r.t_ns, dt);
+        if k > right {
+            break;
+        }
+        if k >= left {
+            out[(k - left) as usize].add(&r);
+        }
+    }
+}
+
+/// What a chart must draw again after [`Columns::update`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Changed {
+    /// nothing
+    None,
+    /// readings came into the columns on show
+    Live,
+    /// the columns moved on (time passed a slot) or were built anew
+    Scroll,
+}
+
+/// A chart's columns, kept up to date with the memory.
+#[derive(Clone, Debug, Default)]
+pub struct Columns {
+    pub cols: Vec<Column>,
+    dt: f64,
+    right: i64,
+    generation: u64,
+    seen: u64,
+    built: bool,
+}
+
+impl Columns {
+    /// The slot of the rightmost column.
+    pub fn right(&self) -> i64 {
+        self.right
+    }
+
+    /// Brings the columns to `n` slots of `dt` seconds ending with slot `right`, from what changed in the memory since
+    /// the last call: the readings that came since, and a shift when time passed a slot.
+    pub fn update(&mut self, mem: &Memory, right: i64, dt: f64, n: usize) -> Changed {
+        let span = mem.span();
+        let shift = right - self.right;
+        if !self.built
+            || dt != self.dt
+            || n != self.cols.len()
+            || span.generation != self.generation
+            || shift < 0
+            || shift >= n as i64
+            || self.seen < span.first
+        {
+            build(mem, right, dt, n, &mut self.cols);
+            self.dt = dt;
+            self.right = right;
+            self.generation = span.generation;
+            self.seen = span.total;
+            self.built = true;
+            return Changed::Scroll;
+        }
+        let mut changed = Changed::None;
+        if shift > 0 {
+            let s = shift as usize;
+            self.cols.rotate_left(s);
+            for c in &mut self.cols[n - s..] {
+                *c = Column::default();
+            }
+            self.right = right;
+            changed = Changed::Scroll;
+        }
+        let left = right - n as i64 + 1;
+        for r in mem.range(self.seen, span.total) {
+            let k = slot(r.t_ns, dt);
+            if (left..=right).contains(&k) {
+                self.cols[(k - left) as usize].add(&r);
+                if changed == Changed::None {
+                    changed = Changed::Live;
+                }
+            }
+        }
+        self.seen = span.total;
+        changed
+    }
+
+    /// Forgets the columns: the next update builds them anew.
+    pub fn invalidate(&mut self) {
+        self.built = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::config::ConfigKey;
+
+    const S: f64 = 1e9;
+
+    fn reading(seq: u64, t: f64, value: f64, status: Status) -> Reading {
+        Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+    }
+
+    /// A noisy, spiky series at irregular times, with overloads and gaps.
+    fn series(mem: &Memory) -> Vec<Reading> {
+        let mut seed = 99u32;
+        let mut t = 0.0;
+        (0..5000u64)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                t += 0.01 + (seed >> 24) as f64 / 255.0 * 0.2;
+                let spike = if i.is_multiple_of(777) { 50.0 } else { 0.0 };
+                let status = if i.is_multiple_of(1013) {
+                    Status::OVERLOAD
+                } else if i.is_multiple_of(907) {
+                    Status::GAP
+                } else {
+                    Status::NONE
+                };
+                let r = reading(i, t, ((seed >> 8) % 1000) as f64 / 100.0 + spike, status);
+                mem.push(&r);
+                r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn columns_equal_brute_force_m4() {
+        let mem = Memory::new(8192);
+        let all = series(&mem);
+        for dt in [0.05, 0.37, 2.0, 30.0] {
+            let n = 200;
+            let right = slot(all.last().unwrap().t_ns, dt);
+            let mut cols = Vec::new();
+            build(&mem, right, dt, n, &mut cols);
+            let left = right - n as i64 + 1;
+            for (i, c) in cols.iter().enumerate() {
+                let k = left + i as i64;
+                let inside: Vec<&Reading> = all.iter().filter(|r| slot(r.t_ns, dt) == k).collect();
+                let vals: Vec<f64> = inside.iter().filter(|r| r.is_measurement()).map(|r| r.value).collect();
+                assert_eq!(c.n as usize, vals.len(), "dt {dt} column {i}");
+                if let (Some(&first), Some(&last)) = (vals.first(), vals.last()) {
+                    assert_eq!((c.first, c.last), (first, last));
+                    assert_eq!(c.min, vals.iter().cloned().fold(f64::INFINITY, f64::min));
+                    assert_eq!(c.max, vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+                    let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+                    assert!((c.mean().unwrap() - mean).abs() < 1e-9);
+                }
+                assert_eq!(c.ol, inside.iter().any(|r| r.status.contains(Status::OVERLOAD)));
+                assert_eq!(c.gap, inside.iter().any(|r| r.status.contains(Status::GAP)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_spike_between_samples_is_in_its_column_at_every_dt() {
+        let mem = Memory::new(65_536);
+        for i in 0..36_000u64 {
+            let v = if i == 12_345 { 9.0 } else { 1.0 };
+            mem.push(&reading(i, i as f64 * 0.1, v, Status::NONE));
+        }
+        for dt in [0.1, 1.0, 6.0, 60.0] {
+            let n = 596;
+            let right = slot((3599.9 * S) as u64, dt);
+            let mut cols = Vec::new();
+            build(&mem, right, dt, n, &mut cols);
+            let at = cols.iter().filter(|c| c.max == 9.0).count();
+            let shown = slot((1234.5 * S) as u64, dt) > right - n as i64;
+            assert_eq!(at, usize::from(shown), "dt {dt}");
+        }
+    }
+
+    #[test]
+    fn a_reading_never_changes_column_as_time_passes() {
+        let mem = Memory::new(4096);
+        let mut cols = Columns::default();
+        let dt = 0.1;
+        let mut t = 0.0;
+        for i in 0..2000u64 {
+            t += 0.033;
+            mem.push(&reading(i, t, (i % 17) as f64, Status::NONE));
+            let right = slot((t * S) as u64, dt);
+            cols.update(&mem, right, dt, 300);
+            let mut fresh = Vec::new();
+            build(&mem, right, dt, 300, &mut fresh);
+            assert_eq!(cols.cols, fresh, "the incremental columns are the ones built anew, at reading {i}");
+        }
+    }
+
+    #[test]
+    fn columns_say_what_changed() {
+        let mem = Memory::new(64);
+        let mut cols = Columns::default();
+        mem.push(&reading(0, 0.05, 1.0, Status::NONE));
+        assert_eq!(cols.update(&mem, 0, 0.1, 10), Changed::Scroll, "the first build");
+        assert_eq!(cols.update(&mem, 0, 0.1, 10), Changed::None);
+        mem.push(&reading(1, 0.07, 2.0, Status::NONE));
+        assert_eq!(cols.update(&mem, 0, 0.1, 10), Changed::Live);
+        assert_eq!(cols.update(&mem, 1, 0.1, 10), Changed::Scroll, "time passed a slot");
+        mem.clear();
+        assert_eq!(cols.update(&mem, 1, 0.1, 10), Changed::Scroll, "a clear builds anew");
+        assert!(cols.cols.iter().all(Column::is_empty));
+    }
+
+    #[test]
+    fn a_ring_that_laps_the_chart_builds_it_anew() {
+        let mem = Memory::new(16);
+        let mut cols = Columns::default();
+        mem.push(&reading(0, 0.0, 1.0, Status::NONE));
+        cols.update(&mem, 0, 1.0, 4);
+        for i in 1..40u64 {
+            mem.push(&reading(i, i as f64 * 0.01, 2.0, Status::NONE));
+        }
+        assert_eq!(cols.update(&mem, 0, 1.0, 4), Changed::Scroll, "readings it missed are gone: start over");
+        assert_eq!(cols.cols[3].n, 16, "the ring's 16 newest");
+    }
+}

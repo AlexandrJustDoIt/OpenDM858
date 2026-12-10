@@ -34,9 +34,9 @@ how to add a screen, the fonts, and the scripts that test it.
   - `layout.rs`: what the lists, the menu's rows, the screens in the body, the update browser and the keyboard show,
     and where, as `Button`s (place, label, value, action, current choice). The bars and the read-outs are laid out
     in the `.slint` files themselves.
-  - `plot.rs`: the trend's grid and trace as an image, drawn again only when they change (a noisy trace as a Slint
-    path cost some 35 ms a frame on the meter: the software renderer draws a path's whole outline whenever any of
-    it is dirty).
+  - `plot.rs`: the trend's grid and readings as an image, drawn again only when they change (a noisy trace as a
+    Slint path cost some 35 ms a frame on the meter: the software renderer draws a path's whole outline whenever any
+    of it is dirty). `scale.rs`: the trend's value axis (round 1-2-5 steps, held steady) and time grid.
   - `fonts.rs`: the value's faces (below). `bench.rs`: `--ui-bench`.
 
 ## A frame, and a touch
@@ -118,7 +118,15 @@ redraw a frame, merging the rest into their bounding boxes. Two consequences sha
 A text is drawn inside its box only. A cell's box reaches past it by `value-reach`, a share of the size: DSEG7's
 digits stay inside their advance and its point, in its digit's cell, reaches 0.018 past it (0.05); a face a user
 added may be italic (0.2). The tests hold the frames to what a whole frame draws, over random readings in both
-faces. The trend's image changes with every sample: once its grid is full, every sample moves the whole trace.
+faces.
+
+The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), kept by `Columns` in
+`dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one, and
+moves the columns on when time passes a slot. Its image is drawn again when a column changed: once a column holds a reading, every slot that passes moves the
+whole chart one pixel left - Slint has no blit, so the whole image is redrawn - but a steady reading that already
+fills the chart moves nothing and redraws nothing. The scale's labels are models (`trend-ylabels`, `trend-tlabels`):
+the time labels never change while the span stays, the value labels only when the axis does. The scripts set the
+simulator's noise with `noise F` and check the trend with `expect trend_span` and `expect trend_points`.
 
 ## Scripts and tests
 

@@ -1,46 +1,150 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The DM858 daemon: one [`Meter`] and one front end, shared by the SCPI server, the measurement loop and panel input.
+//! The DM858 daemon's session: SCPI and panel commands on the measurement core, shared by the SCPI server, the
+//! measurement printout and panel input.
 //!
-//! Runs against the simulated front end on a PC, or a real [`StockFrontEnd`] on the target (Linux) when built with
-//! hardware support.
+//! The core runs on a thread of its own, over the simulated front end on a PC or the HY3131 front end on the target
+//! (Linux) when built with hardware support; tests run it on a virtual clock ([`SteppedCore`]).
+//!
+//! SCPI as meters have it: `READ?` stops the trigger model, arms it and returns the readings it takes - fresh ones,
+//! taken after any configuration change and its settling; `INIT` arms it and `FETC?` returns what it took, or the
+//! newest reading while the meter runs on its own, or -230 when there is none of the present configuration.
+//! `TRIG:COUN` and `SAMP:COUN` count apart; `READ?` waiting for a bus trigger is -214. An overload reads 9.9E+37 by its
+//! sign, a reading without a number 9.91E+37.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
 
-use opendm858_dmm::engine::Calculation;
+use opendm858_dmm::core::acquire::Setup;
+use opendm858_dmm::core::config::FilterSpec;
+use opendm858_dmm::core::format;
+use opendm858_dmm::core::instrument::{Command, CommandError, Snapshot, Stepper};
+use opendm858_dmm::core::limits::Limits;
+use opendm858_dmm::core::math::{Calculation, Quantity};
+use opendm858_dmm::core::memory::Memory;
+use opendm858_dmm::core::reading::{Reading, Status};
+use opendm858_dmm::core::runtime::{self, Core, SteppedCore};
+use opendm858_dmm::core::timing::window_ns;
+use opendm858_dmm::core::trigger::{self, Source, TriggerModel};
 use opendm858_dmm::scpi::{self, CommandSet, Extreme, Request};
-use opendm858_dmm::{scpi_number, Function, Meter, Range, Rate, Reading};
-use opendm858_hal::dm858::frontend::{AdRaw, Config, FrontEnd, FrontEndError, RawReading, Sim};
+use opendm858_dmm::{scpi_number, Function, Range, Rate};
+use opendm858_hal::dm858::frontend::WireFunction;
 use opendm858_hal::dm858::range as hal_range;
+use opendm858_hal::dm858::sim::{Profile, SimConverter, SimRemote};
 use opendm858_hal::dm858::thermal::SocThermal;
 
+#[cfg(target_os = "linux")]
+use opendm858_hal::dm858::native::Native;
 #[cfg(target_os = "linux")]
 use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
 
 /// What the daemon answers to `*IDN?`. The serial and firmware strings are placeholders until a unit is probed.
 pub const IDN: &str = "RIGOL TECHNOLOGIES,DM858,DM858000000000,0.1.0-oos";
 
-/// Measurement front end: simulator or real hardware.
-pub enum Front {
-    Sim(Sim),
-    // boxed: the hardware front end is many times the simulator's size
-    #[cfg(target_os = "linux")]
-    Hw(Box<StockFrontEnd<Box<dyn Shift595>>>),
+/// The trigger model after `*RST`: one reading per `READ?`.
+const SCPI_MODEL: TriggerModel = TriggerModel { source: Source::Immediate, count: Some(1), samples: 1, delay_ns: 0 };
+
+/// A SCPI error: its code and text.
+type Fail = (i32, String);
+
+/// An execution error (the code the daemon has always used for them).
+fn exec(text: impl Into<String>) -> Fail {
+    (-222, text.into())
 }
 
-impl Front {
-    pub fn sim(input: f64) -> Self {
-        let mut s = Sim::new();
-        s.set_input(input);
-        Front::Sim(s)
+fn refused(e: CommandError) -> Fail {
+    exec(match e {
+        CommandError::NoReading => "no reading yet".to_string(),
+        CommandError::NotAValue => "the reading is not a value: no reference taken".to_string(),
+        CommandError::FrontEnd(e) => e.to_string(),
+    })
+}
+
+/// Shared daemon state.
+pub struct Session {
+    core: Arc<dyn Core>,
+    /// the simulator's inputs, when it is simulated
+    sim: Option<SimRemote>,
+    /// what the hardware front end was opened with
+    hw: Option<String>,
+    pub command_set: CommandSet,
+    /// The display is on by default; `DISP OFF` stops the measurement-loop printout.
+    pub display: bool,
+    pub beep: bool,
+    /// The SoC temperature sensor for `SYST:TEMP?` (`None` where the kernel exposes no zone); replaceable in tests.
+    pub thermal: Option<SocThermal>,
+    /// `CALC:AVER[:STAT]`: the statistics queries answer only while it is on (the stock's rule; off at power-on).
+    statistics: bool,
+    digits: u8,
+    /// the trigger model `READ?` and `INIT` arm
+    model: TriggerModel,
+    /// the first reading of the last `INIT` or `READ?`: what `FETC?` returns
+    init_from: Option<u64>,
+    /// readings before this one were taken in another configuration
+    valid_from: u64,
+    /// the last reading the printout showed
+    printed: Option<u64>,
+    errors: VecDeque<(i32, String)>,
+}
+
+impl Session {
+    /// A session on a core already running.
+    pub fn with_core(command_set: CommandSet, core: Arc<dyn Core>, sim: Option<SimRemote>, hw: Option<String>) -> Self {
+        Self {
+            core,
+            sim,
+            hw,
+            command_set,
+            display: true,
+            beep: true,
+            thermal: SocThermal::discover(),
+            statistics: false,
+            digits: 6,
+            model: SCPI_MODEL,
+            init_from: None,
+            valid_from: 0,
+            printed: None,
+            errors: VecDeque::new(),
+        }
     }
 
+    fn simulator(profile: Profile, input: f64) -> SimConverter {
+        let mut sim = SimConverter::new(profile, 1);
+        if profile == Profile::Dm858 {
+            sim.set_noise(1e-6);
+        }
+        for f in WireFunction::ALL {
+            sim.set_input(f, input, 0);
+        }
+        sim
+    }
+
+    /// The simulated meter on a thread of its own, every input at `input`.
+    pub fn simulated(command_set: CommandSet, profile: Profile, input: f64, setup: Setup) -> Result<Self, String> {
+        let sim = Self::simulator(profile, input);
+        let remote = sim.remote();
+        let core = runtime::spawn(sim, setup, || {}, None).map_err(|e| e.to_string())?;
+        Ok(Self::with_core(command_set, Arc::new(core), Some(remote), None))
+    }
+
+    /// The simulated meter on a virtual clock that moves only while a query waits: the same run every time.
+    pub fn stepped(command_set: CommandSet, profile: Profile, input: f64) -> Self {
+        let sim = Self::simulator(profile, input);
+        let remote = sim.remote();
+        let stepper = Stepper::new(sim, Setup::default(), Arc::new(Memory::new(1 << 16))).expect("the simulator");
+        Self::with_core(command_set, Arc::new(SteppedCore::new(stepper)), Some(remote), None)
+    }
+
+    /// The HY3131 front end over SPI, on a thread of its own.
     #[cfg(target_os = "linux")]
     pub fn hardware(
+        command_set: CommandSet,
         spi_path: &str,
         actuate_hy3131: bool,
         actuate_595: bool,
+        setup: Setup,
     ) -> Result<Self, String> {
         let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
         let shift: Box<dyn Shift595> = if actuate_595 {
@@ -53,132 +157,15 @@ impl Front {
         };
         let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
             .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
-        Ok(Front::Hw(Box::new(hw)))
+        let info = format!("HW {spi_path}, hy3131={actuate_hy3131}, 595={actuate_595}");
+        let core = runtime::spawn(Native::new(hw), setup, || {}, None).map_err(|e| e.to_string())?;
+        Ok(Self::with_core(command_set, Arc::new(core), None, Some(info)))
     }
 
-    pub fn is_sim(&self) -> bool {
-        matches!(self, Front::Sim(_))
-    }
-
-    pub fn set_input(&mut self, v: f64) -> Result<(), String> {
-        match self {
-            Front::Sim(s) => {
-                s.set_input(v);
-                Ok(())
-            }
-            #[cfg(target_os = "linux")]
-            Front::Hw(_) => Err("input is only supported with the simulated front end".into()),
-        }
-    }
-
+    /// The instrument as it stands.
     #[cfg(test)]
-    pub fn input(&self) -> Option<f64> {
-        match self {
-            Front::Sim(s) => Some(s.input()),
-            #[cfg(target_os = "linux")]
-            Front::Hw(_) => None,
-        }
-    }
-
-    pub fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
-        match self {
-            Front::Sim(s) => s.read_ad_raw(),
-            #[cfg(target_os = "linux")]
-            Front::Hw(h) => h.read_ad_raw(),
-        }
-    }
-
-    pub fn hw_last_error(&self) -> Option<&str> {
-        #[cfg(target_os = "linux")]
-        {
-            match self {
-                Front::Hw(h) => h.last_error.as_deref(),
-                _ => None,
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn hw_info(&self) -> Option<String> {
-        match self {
-            Front::Hw(h) => {
-                let p = h.policy();
-                let mut s = format!("hy3131={}, 595={}", p.hy3131, p.shift595);
-                if let Some(st) = h.last_stock.as_ref() {
-                    s.push_str(&format!(", m_595=0x{:02x}", st.m595));
-                }
-                if let Some(e) = h.last_error.as_ref() {
-                    s.push_str(&format!(", last_error={e}"));
-                }
-                Some(s)
-            }
-            _ => None,
-        }
-    }
-}
-
-impl FrontEnd for Front {
-    fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
-        match self {
-            Front::Sim(s) => s.configure(config),
-            #[cfg(target_os = "linux")]
-            Front::Hw(h) => h.configure(config),
-        }
-    }
-
-    fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
-        match self {
-            Front::Sim(s) => s.read(),
-            #[cfg(target_os = "linux")]
-            Front::Hw(h) => h.read(),
-        }
-    }
-
-    fn config(&self) -> Config {
-        match self {
-            Front::Sim(s) => s.config(),
-            #[cfg(target_os = "linux")]
-            Front::Hw(h) => h.config(),
-        }
-    }
-
-    fn read_ad_raw(&mut self) -> Result<AdRaw, FrontEndError> {
-        Front::read_ad_raw(self)
-    }
-}
-
-/// Shared daemon state.
-pub struct Session {
-    pub meter: Meter,
-    pub front: Front,
-    pub command_set: CommandSet,
-    /// The display is on by default; `DISP OFF` stops the measurement-loop printout.
-    pub display: bool,
-    pub beep: bool,
-    /// The SoC temperature sensor for `SYST:TEMP?` (`None` where the kernel exposes no zone); replaceable in tests.
-    pub thermal: Option<SocThermal>,
-    errors: VecDeque<(i32, String)>,
-}
-
-impl Session {
-    pub fn new(command_set: CommandSet, input: f64) -> Self {
-        Self::with_front(command_set, Front::sim(input))
-    }
-
-    pub fn with_front(command_set: CommandSet, front: Front) -> Self {
-        Self {
-            meter: Meter::new(),
-            front,
-            command_set,
-            display: true,
-            beep: true,
-            thermal: SocThermal::discover(),
-            errors: VecDeque::new(),
-        }
+    pub fn snapshot(&self) -> Snapshot {
+        self.core.snapshot()
     }
 
     /// Executes one SCPI line and returns the answers of its queries, one string per query.
@@ -197,10 +184,10 @@ impl Session {
             match self.execute(request) {
                 Ok(Some(answer)) => out.push(answer),
                 Ok(None) => {}
-                Err(message) => {
-                    self.push_error(-222, &message);
+                Err((code, message)) => {
+                    self.push_error(code, &message);
                     if query {
-                        out.push(format!("-222,\"{}\"", escape(&message)));
+                        out.push(format!("{code},\"{}\"", escape(&message)));
                     }
                 }
             }
@@ -208,16 +195,23 @@ impl Session {
         out
     }
 
-    fn execute(&mut self, request: Request) -> Result<Option<String>, String> {
+    fn call(&self, cmd: Command) -> Result<(), Fail> {
+        self.core.call(cmd).map_err(refused)
+    }
+
+    /// A command that changes what the readings are: what was taken before is stale for `FETC?`.
+    fn configure(&mut self, cmd: Command) -> Result<(), Fail> {
+        self.call(cmd)?;
+        self.valid_from = self.core.memory().span().total;
+        self.init_from = None;
+        Ok(())
+    }
+
+    fn execute(&mut self, request: Request) -> Result<Option<String>, Fail> {
+        let snap = self.core.snapshot();
         match request {
             Request::Identify => Ok(Some(IDN.into())),
-            Request::Reset => {
-                self.meter = Meter::new();
-                self.display = true;
-                self.beep = true;
-                self.errors.clear();
-                Ok(None)
-            }
+            Request::Reset => self.reset().map(|_| None),
             Request::ClearStatus => {
                 self.errors.clear();
                 Ok(None)
@@ -228,129 +222,148 @@ impl Session {
                 Ok(Some(format!("{code},\"{}\"", escape(&text))))
             }
 
-            Request::SetFunction(f) => {
-                self.meter.set_function(f);
-                Ok(None)
-            }
-            Request::GetFunction => Ok(Some(function_name(self.command_set, self.meter.settings().function))),
+            Request::SetFunction(f) => self.configure(Command::Function(f)).map(|_| None),
+            Request::GetFunction => Ok(Some(function_name(self.command_set, snap.setup.function))),
             Request::Configure(f, range) => {
-                self.meter.set_function(f);
-                if let Some(range) = range {
-                    self.meter.set_range(range)?;
+                self.configure(Command::Function(f))?;
+                if let Some(r) = range {
+                    self.configure(Command::Range(r))?;
                 }
                 Ok(None)
             }
             Request::Measure { function, range } => {
                 if let Some(f) = function {
-                    self.meter.set_function(f);
+                    self.configure(Command::Function(f))?;
                 }
                 if let Some(r) = range {
-                    self.meter.set_range(r)?;
+                    self.configure(Command::Range(r))?;
                 }
-                Ok(Some(self.read_block()?))
+                self.read()
             }
 
             Request::SetRange { function, range } => {
                 if let Some(f) = function {
-                    self.meter.set_function(f);
+                    self.configure(Command::Function(f))?;
                 }
-                self.meter.set_range(range)?;
-                Ok(None)
+                self.configure(Command::Range(range)).map(|_| None)
             }
             Request::SetRangeValue(value) => {
-                let f = self.meter.settings().function;
-                let index = resolve_range(f, value)?;
-                self.meter.set_range(Range::Index(index))?;
-                Ok(None)
+                let index = resolve_range(snap.setup.function, value).map_err(exec)?;
+                self.configure(Command::Range(Range::Index(index))).map(|_| None)
             }
             Request::SetRangeExtreme(extreme) => {
-                let f = self.meter.settings().function;
+                let f = snap.setup.function;
                 let count = hal_range::range_count(f.wire());
                 if count == 0 {
-                    return Err(format!("no range table for {}", f.name()));
+                    return Err(exec(format!("no range table for {}", f.name())));
                 }
                 let index = match extreme {
                     Extreme::Min => 0,
                     Extreme::Max => (count - 1) as u8,
                 };
-                self.meter.set_range(Range::Index(index))?;
-                Ok(None)
+                self.configure(Command::Range(Range::Index(index))).map(|_| None)
             }
-            Request::GetRange(_) => {
-                // The prototype keeps one range setting, not one per function; the function path is accepted but the
-                // current setting is what a query returns.
-                let range = self.meter.settings().range;
-                Ok(Some(match range {
-                    Range::Auto => "AUTO".into(),
-                    Range::Index(i) => {
-                        let fs = hal_range::full_scale(self.meter.settings().function.wire(), i as i8);
-                        if fs > 0.0 {
-                            scpi_number(fs, 6)
-                        } else {
-                            i.to_string()
-                        }
+            Request::GetRange(_) => Ok(Some(match snap.setup.range {
+                Range::Auto => "AUTO".into(),
+                Range::Index(i) => {
+                    let fs = hal_range::full_scale(snap.setup.function.wire(), i as i8);
+                    if fs > 0.0 {
+                        scpi_number(fs, 6)
+                    } else {
+                        i.to_string()
                     }
-                }))
-            }
+                }
+            })),
             Request::SetAutoRange(on) => {
-                let range = if on { Range::Auto } else { Range::Index(0) };
-                self.meter.set_range(range)?;
-                Ok(None)
+                // off keeps the range autorange found
+                let range = if on { Range::Auto } else { Range::Index(snap.range) };
+                self.configure(Command::Range(range)).map(|_| None)
             }
-            Request::GetAutoRange => {
-                Ok(Some(if self.meter.settings().range == Range::Auto { "1" } else { "0" }.into()))
-            }
+            Request::GetAutoRange => Ok(Some(bool_num(snap.setup.range == Range::Auto))),
 
-            Request::SetRate(rate) => {
-                self.meter.set_rate(rate);
-                Ok(None)
-            }
-            Request::GetRate => Ok(Some(self.meter.settings().rate.name().to_string())),
+            Request::SetRate(rate) => self.configure(Command::Rate(rate)).map(|_| None),
+            Request::GetRate => Ok(Some(snap.setup.rate.name().to_string())),
             Request::SetDigits(digits) => {
-                self.meter.set_digits(digits);
+                self.digits = digits;
                 Ok(None)
             }
-            Request::GetDigits => Ok(Some(self.meter.settings().digits.to_string())),
+            Request::GetDigits => Ok(Some(self.digits.to_string())),
 
             Request::SetTriggerSource(source) => {
-                self.meter.set_trigger_source(source);
+                self.model.source = source;
                 Ok(None)
             }
-            Request::GetTriggerSource => Ok(Some(self.meter.trigger_source().name().into())),
-            Request::SetSampleCount(n) => {
-                self.meter.set_sample_count(n)?;
-                Ok(None)
-            }
-            Request::GetSampleCount => Ok(Some(self.meter.sample_count().to_string())),
-
-            Request::Read => Ok(Some(self.read_block()?)),
-            Request::Fetch => match self.meter.last() {
-                Some(r) => Ok(Some(r.scpi(self.meter.settings().digits))),
-                None => Err("no reading yet".into()),
-            },
-            Request::Trigger => {
-                let _ = self.meter.measure(&mut self.front).map_err(|e| e.to_string())?;
-                Ok(None)
-            }
-
-            Request::SetCalculation(c) => {
-                self.meter.set_calculation(c)?;
-                Ok(None)
-            }
-            Request::GetCalculation => Ok(Some(self.meter.calculation().name().into())),
-            Request::SetReference(reference) => {
-                match reference {
-                    Some(v) => self.meter.set_reference(v),
-                    None => self.meter.clear_reference(),
+            Request::GetTriggerSource => Ok(Some(self.model.source.name().into())),
+            Request::SetTriggerCount(count) => {
+                if count == Some(0) {
+                    return Err(exec("trigger count out of range (1..=100000 or INF)"));
                 }
+                self.model.count = count;
                 Ok(None)
             }
-            Request::Zero => {
-                self.meter.zero()?;
+            Request::GetTriggerCount => {
+                Ok(Some(self.model.count.map_or_else(|| scpi_number(format::OVERLOAD, 6), |n| n.to_string())))
+            }
+            Request::SetTriggerDelay(s) => {
+                self.model.delay_ns = (s * 1e9).round() as u64;
                 Ok(None)
             }
-            Request::GetReference => {
-                Ok(Some(scpi_number(self.meter.reference().unwrap_or(0.0), 6)))
+            Request::GetTriggerDelay => Ok(Some(scpi_number(self.model.delay_ns as f64 * 1e-9, 6))),
+            Request::SetSampleCount(n) => {
+                if !(1..=100_000).contains(&n) {
+                    return Err(exec("sample count out of range (1..=100000)"));
+                }
+                self.model.samples = n;
+                Ok(None)
+            }
+            Request::GetSampleCount => Ok(Some(self.model.samples.to_string())),
+
+            Request::Init => self.arm().map(|_| None),
+            Request::Abort => self.call(Command::Abort).map(|_| None),
+            Request::Read => self.read(),
+            Request::Fetch => self.fetch(),
+            Request::Trigger => self.call(Command::BusTrigger).map(|_| None),
+
+            Request::SetCalculation(c) => self.call(Command::Calc(c)).map(|_| None),
+            Request::GetCalculation => Ok(Some(snap.calc.name().into())),
+            Request::SetReference(reference) => self.call(Command::Reference(reference)).map(|_| None),
+            Request::Zero => self.call(Command::Zero).map(|_| None),
+            Request::GetReference => Ok(Some(scpi_number(snap.reference.unwrap_or(0.0), 6))),
+
+            Request::SetStatistics(on) => {
+                if on && snap.setup.range == Range::Auto {
+                    return Err(exec("statistics are not available in auto range"));
+                }
+                // they count from switching on
+                if on && !self.statistics {
+                    self.call(Command::ClearStats)?;
+                }
+                self.statistics = on;
+                Ok(None)
+            }
+            Request::GetStatistics => Ok(Some(bool_num(self.statistics))),
+            Request::ClearStatistics => self.call(Command::ClearStats).map(|_| None),
+            Request::StatisticsAll
+            | Request::StatisticsAverage
+            | Request::StatisticsCount
+            | Request::StatisticsMaximum
+            | Request::StatisticsMinimum
+            | Request::StatisticsDeviation => {
+                if !self.statistics {
+                    return Err(exec("statistics are off: CALC:AVER ON"));
+                }
+                let st = snap.stats;
+                let num = |x: f64| format::scpi_value(x, Status::NONE, 8);
+                Ok(Some(match request {
+                    Request::StatisticsAll => {
+                        format!("{},{},{},{}", num(st.mean()), num(st.sdev()), num(st.min()), num(st.max()))
+                    }
+                    Request::StatisticsAverage => num(st.mean()),
+                    Request::StatisticsCount => st.n().to_string(),
+                    Request::StatisticsMaximum => num(st.max()),
+                    Request::StatisticsMinimum => num(st.min()),
+                    _ => num(st.sdev()),
+                }))
             }
 
             Request::SetDisplay(on) => {
@@ -366,63 +379,152 @@ impl Session {
 
             Request::GetInternalTemp => match self.thermal.as_ref().and_then(|t| t.read_celsius()) {
                 Some(c) => Ok(Some(scpi_number(c, 2))),
-                None => Err("no internal temperature sensor".into()),
+                None => Err(exec("no internal temperature sensor")),
             },
-            Request::GetColdJunctionTemp => match self.meter.last().and_then(|r| r.internal_temp_c) {
-                Some(c) => Ok(Some(scpi_number(c, 2))),
-                None => Err("no cold-junction data (Sensor function only)".into()),
-            },
+            Request::GetColdJunctionTemp => {
+                match snap.last.and_then(|r| r.aux).filter(|_| snap.setup.function == Function::Sensor) {
+                    Some(c) => Ok(Some(scpi_number(f64::from(c), 2))),
+                    None => Err(exec("no cold-junction data (Sensor function only)")),
+                }
+            }
         }
     }
 
-    /// Takes one block of readings and formats it as SCPI.
-    fn read_block(&mut self) -> Result<String, String> {
-        let readings = self.meter.measure_block(&mut self.front).map_err(|e| e.to_string())?;
-        if readings.is_empty() {
-            return Err("meter is holding".into());
+    /// `*RST`: the power-on settings, the readings and the statistics cleared, the meter running.
+    fn reset(&mut self) -> Result<(), Fail> {
+        for c in [
+            Command::Abort,
+            Command::Function(Function::Dcv),
+            Command::Range(Range::Auto),
+            Command::Rate(Rate::Medium),
+            Command::Calc(Calculation::None),
+            Command::Reference(None),
+            Command::Filter(FilterSpec::default()),
+            Command::Limits(Limits::default()),
+            Command::Clear,
+            Command::Run,
+        ] {
+            self.configure(c)?;
         }
-        let digits = self.meter.settings().digits;
-        Ok(readings.iter().map(|r| r.scpi(digits)).collect::<Vec<_>>().join(","))
+        self.display = true;
+        self.beep = true;
+        self.statistics = false;
+        self.digits = 6;
+        self.model = SCPI_MODEL;
+        self.errors.clear();
+        Ok(())
     }
 
-    /// One tick of the measurement loop; `None` while holding or with the display off.
-    /// On hardware front ends, decoded reads may be unavailable (NotImplemented) while configuration is still applied.
+    /// Readings per arming of the model; `None` without an end.
+    fn expected(&self) -> Option<usize> {
+        Some(self.model.count? as usize * self.model.samples as usize)
+    }
+
+    /// Stops the model, arms it from the next reading on, and returns that reading's number.
+    fn arm(&mut self) -> Result<u64, Fail> {
+        self.call(Command::Abort)?;
+        let from = self.core.memory().span().total;
+        self.call(Command::Trigger(self.model))?;
+        self.call(Command::Init)?;
+        self.init_from = Some(from);
+        Ok(from)
+    }
+
+    /// The longest `n` readings may take: three windows each, half a second for a counter gate's whole cycles, and
+    /// time for a configure to settle.
+    fn timeout(&self, n: usize) -> Duration {
+        let rate = self.core.snapshot().setup.rate;
+        let each = 3 * window_ns(rate) + 500_000_000;
+        Duration::from_nanos(3_000_000_000 + self.model.delay_ns + n as u64 * each)
+    }
+
+    /// `n` readings from reading `from` on, waiting for them; fewer when the model stopped before.
+    fn collect(&self, from: u64, n: usize) -> Result<Vec<Reading>, Fail> {
+        let mem = self.core.memory();
+        let timeout = self.timeout(n);
+        let mut out = Vec::with_capacity(n);
+        let mut next = from;
+        loop {
+            let span = mem.span();
+            while next < span.total && out.len() < n {
+                out.push(mem.get(next).ok_or_else(|| (-230, "readings overwritten before they were fetched".into()))?);
+                next += 1;
+            }
+            if out.len() == n {
+                return Ok(out);
+            }
+            if self.core.snapshot().trigger == trigger::State::Idle && mem.span().total == span.total {
+                return if out.is_empty() {
+                    Err((-230, "data stale: the trigger model took no reading".into()))
+                } else {
+                    Ok(out)
+                };
+            }
+            if self.core.wait(next.checked_sub(1), timeout).is_none() {
+                return Err((-230, "no reading within the timeout".into()));
+            }
+        }
+    }
+
+    /// `READ?`: a fresh set of readings of the model, then the meter runs on.
+    fn read(&mut self) -> Result<Option<String>, Fail> {
+        if self.model.source == Source::Bus {
+            return Err((-214, "trigger deadlock: READ? would wait for a bus trigger".into()));
+        }
+        let n = self
+            .expected()
+            .ok_or_else(|| (-221, "settings conflict: READ? with an infinite trigger count".to_string()))?;
+        let from = self.arm()?;
+        let readings = self.collect(from, n);
+        self.call(Command::Run)?;
+        Ok(Some(self.answer(&readings?)))
+    }
+
+    /// `FETC?`: what the last arming took, or the newest reading while the meter runs on its own.
+    fn fetch(&mut self) -> Result<Option<String>, Fail> {
+        if let Some(from) = self.init_from {
+            let n = self.expected().unwrap_or(1);
+            return Ok(Some(self.answer(&self.collect(from, n)?)));
+        }
+        match self.core.snapshot().last.filter(|r| r.seq >= self.valid_from) {
+            Some(r) => Ok(Some(self.answer(&[r]))),
+            None => Err((-230, "data stale: no reading of the present configuration".into())),
+        }
+    }
+
+    /// Readings as SCPI writes them: through REL, overloads and readings without a number as their codes.
+    fn answer(&self, readings: &[Reading]) -> String {
+        let snap = self.core.snapshot();
+        let rel = if snap.calc == Calculation::Rel { snap.reference.unwrap_or(0.0) } else { 0.0 };
+        readings.iter().map(|r| format::scpi_value(r.value - rel, r.status, self.digits)).collect::<Vec<_>>().join(",")
+    }
+
+    /// One look at the measurement for the printout: a line for a reading not shown yet, while the display is on.
     pub fn tick(&mut self) -> Option<String> {
         if !self.display {
             return None;
         }
-        match self.meter.measure(&mut self.front) {
-            Ok(Some(reading)) => Some(self.status_line(&reading)),
-            Ok(None) => None,
-            Err(FrontEndError::NotImplemented) if !self.front.is_sim() => {
-                // Config may have been applied; report state instead of a decoded reading.
-                let s = self.meter.settings();
-                let range = match s.range {
-                    Range::Auto => "auto".to_string(),
-                    Range::Index(i) => format!("#{i}"),
-                };
-                if let Some(e) = self.front.hw_last_error() {
-                    Some(format!("[{}] config error: {e}  {range}  {}", s.function.name(), s.rate.name()))
-                } else {
-                    Some(format!("[{}] (no decoded read)  {range}  {}", s.function.name(), s.rate.name()))
-                }
-            }
-            Err(_) => None,
+        let snap = self.core.snapshot();
+        let r = snap.last?;
+        if self.printed.is_some_and(|p| r.seq <= p) {
+            return None;
         }
+        self.printed = Some(r.seq);
+        Some(self.status_line(&snap, &r))
     }
 
-    /// The line the prototype prints for a reading: function, value, range, rate, calculation.
-    pub fn status_line(&self, reading: &Reading) -> String {
-        let s = self.meter.settings();
+    /// The line the daemon prints for a reading: function, value, range, rate, calculation.
+    pub fn status_line(&self, snap: &Snapshot, r: &Reading) -> String {
+        let s = snap.setup;
         let range = match s.range {
-            Range::Auto => "auto".to_string(),
+            Range::Auto => format!("auto #{}", snap.range),
             Range::Index(i) => format!("#{i}"),
         };
-        let calc = match self.meter.calculation() {
+        let calc = match snap.calc {
             Calculation::None => String::new(),
             c => format!("  {}", c.name()),
         };
-        format!("[{}] {:>12}  {range:>4}  {}{calc}", s.function.name(), reading.display(), s.rate.name())
+        format!("[{}] {:>14}  {range:>7}  {}{calc}", s.function.name(), display(snap, r), s.rate.name())
     }
 
     /// Applies a panel-style key/command from stdin. Returns a short status text for the user.
@@ -436,108 +538,71 @@ impl Session {
             None => (line, ""),
         };
         let lower = cmd.to_ascii_lowercase();
-        let result: Result<Option<String>, String> = match lower.as_str() {
+        let snap = self.core.snapshot();
+        let result: Result<Option<String>, Fail> = match lower.as_str() {
             "dcv" | "acv" | "dci" | "aci" | "ohm" | "ohm2" | "ohm4" | "cap" | "cont" | "diode" | "period"
-            | "freq" | "sensor" | "2wr" | "4wr" | "temp" => scpi::parse_function(cmd)
-                .map(|f| {
-                    self.meter.set_function(f);
-                    None
-                })
-                .map_err(|e| e.to_string()),
+            | "freq" | "sensor" | "2wr" | "4wr" | "temp" => match scpi::parse_function(cmd) {
+                Ok(f) => self.configure(Command::Function(f)).map(|_| None),
+                Err(e) => Err(exec(e.to_string())),
+            },
             "range" => {
-                if arg.eq_ignore_ascii_case("auto") {
-                    self.meter.set_range(Range::Auto).map(|_| None).map_err(str::to_string)
+                let range = if arg.eq_ignore_ascii_case("auto") {
+                    Ok(Range::Auto)
                 } else {
-                    arg.parse::<u8>()
-                        .map_err(|_| "range expects an index or auto".to_string())
-                        .and_then(|i| self.meter.set_range(Range::Index(i)).map(|_| None).map_err(str::to_string))
-                }
+                    arg.parse::<u8>().map(Range::Index).map_err(|_| exec("range expects an index or auto"))
+                };
+                range.and_then(|r| self.configure(Command::Range(r))).map(|_| None)
             }
             "auto" => {
-                let next = if self.meter.settings().range == Range::Auto {
-                    Range::Index(0)
-                } else {
-                    Range::Auto
-                };
-                self.meter.set_range(next).map(|_| None).map_err(str::to_string)
+                let next = if snap.setup.range == Range::Auto { Range::Index(snap.range) } else { Range::Auto };
+                self.configure(Command::Range(next)).map(|_| None)
             }
-            "rate" => Rate::parse(arg)
-                .map(|r| {
-                    self.meter.set_rate(r);
-                    None
-                })
-                .ok_or_else(|| "rate expects S, M or F".to_string()),
+            "rate" => match Rate::parse(arg) {
+                Some(r) => self.configure(Command::Rate(r)).map(|_| None),
+                None => Err(exec("rate expects S, M or F")),
+            },
             "digits" => arg
                 .parse::<u8>()
                 .map(|d| {
-                    self.meter.set_digits(d);
+                    self.digits = d.clamp(4, 7);
                     None
                 })
-                .map_err(|_| "digits expects a number".to_string()),
-            "run" | "resume" => {
-                self.meter.resume();
-                Ok(None)
-            }
-            "hold" => {
-                self.meter.hold();
-                Ok(None)
-            }
-            "single" => {
-                self.meter.single();
-                Ok(None)
-            }
-            "rel" | "zero" => match self.meter.zero() {
-                Ok(_) => Ok(None),
-                Err(e) => Err(e.into()),
+                .map_err(|_| exec("digits expects a number")),
+            "run" | "resume" => self.call(Command::Run).map(|_| None),
+            "hold" => self.call(Command::Hold).map(|_| None),
+            "single" => self.call(Command::Single(1)).map(|_| None),
+            "rel" | "zero" => self.call(Command::Zero).map(|_| None),
+            "reloff" => self.call(Command::Reference(None)).map(|_| None),
+            "calc" => match Calculation::parse(arg) {
+                Some(c) => self.call(Command::Calc(c)).map(|_| None),
+                None => Err(exec(format!("calc expects one of NONE REL DB DBM MIN MAX AVERAGE TOTAL; got {arg}"))),
             },
-            "reloff" => {
-                self.meter.clear_reference();
-                Ok(None)
-            }
-            "calc" => Calculation::parse(arg)
-                .ok_or_else(|| format!("calc expects one of NONE REL DB DBM MIN MAX AVERAGE TOTAL; got {arg}"))
-                .and_then(|c| self.meter.set_calculation(c).map(|_| None).map_err(str::to_string)),
-            "input" => arg
-                .parse::<f64>()
-                .map_err(|_| "input expects a number".to_string())
-                .and_then(|v| self.front.set_input(v).map(|_| None)),
+            "input" => match (arg.parse::<f64>(), self.sim.as_ref()) {
+                (Ok(v), Some(sim)) => {
+                    sim.set_input(snap.setup.function.wire(), v);
+                    Ok(None)
+                }
+                (Err(_), _) => Err(exec("input expects a number")),
+                (_, None) => Err(exec("input is only supported with the simulated front end")),
+            },
             "display" => {
                 self.display = !self.display;
                 Ok(None)
             }
-            "adraw" => match self.front.read_ad_raw() {
-                Ok(ad) => {
-                    let hex = ad.as_slice().iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-                    Ok(Some(format!("AD: {hex}")))
-                }
-                Err(e) => Err(format!("adraw: {e}")),
-            },
-            "hw" => {
-                #[cfg(target_os = "linux")]
-                {
-                    if let Some(info) = self.front.hw_info() {
-                        Ok(Some(info))
-                    } else {
-                        Ok(Some("simulated front end".into()))
-                    }
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    Ok(Some(if self.front.is_sim() { "simulated front end".into() } else { "hardware".into() }))
-                }
-            }
+            "adraw" => Err(exec("raw AD bytes are not available while the measurement core owns the front end")),
+            "hw" => Ok(Some(self.hw.clone().unwrap_or_else(|| "simulated front end".into()))),
             "help" => Ok(Some(
                 "keys: dcv acv dci aci 2wr 4wr cap cont diode period freq sensor | \
                  range <n|auto> auto rate <S|M|F> digits <n> | run hold single | rel reloff calc <name> | \
-                 input <value> display adraw hw quit"
+                 input <value> display hw quit"
                     .into(),
             )),
-            _ => Err(format!("unknown panel command: {cmd}")),
+            _ => Err(exec(format!("unknown panel command: {cmd}"))),
         };
         match result {
             Ok(Some(text)) => text,
             Ok(None) => String::new(),
-            Err(e) => format!("error: {e}"),
+            Err((_, e)) => format!("error: {e}"),
         }
     }
 
@@ -547,6 +612,28 @@ impl Session {
         }
         self.errors.push_back((code, text.to_string()));
     }
+}
+
+/// A reading as the printout shows it: through REL, with an SI prefix and its unit; OL, or --- without a number.
+fn display(snap: &Snapshot, r: &Reading) -> String {
+    if r.status.intersects(Status::OVERLOAD | Status::SATURATED) {
+        return "OL".into();
+    }
+    let rel = if snap.calc == Calculation::Rel { snap.reference.unwrap_or(0.0) } else { 0.0 };
+    let v = r.value - rel;
+    if !v.is_finite() {
+        return "---".into();
+    }
+    let unit = match snap.setup.quantity {
+        Quantity::Db { .. } => return format!("{v:.3} dB"),
+        Quantity::Dbm { .. } => return format!("{v:.3} dBm"),
+        Quantity::Measured => snap.setup.function.unit().symbol(),
+    };
+    const STEPS: [(f64, &str); 7] =
+        [(1e9, "G"), (1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "u"), (1e-9, "n")];
+    let (scale, prefix) = STEPS.iter().copied().find(|&(s, _)| v.abs() >= s).unwrap_or((1e-12, "p"));
+    let (scale, prefix) = if v == 0.0 { (1.0, "") } else { (scale, prefix) };
+    format!("{:.5} {prefix}{unit}", v / scale)
 }
 
 /// Turns a range value into the index of the smallest range that covers it.
@@ -611,7 +698,7 @@ fn escape(s: &str) -> String {
 
 impl Default for Session {
     fn default() -> Self {
-        Self::new(CommandSet::Rigol, 1.234_567)
+        Self::stepped(CommandSet::Rigol, Profile::Ideal, 1.234_567)
     }
 }
 
@@ -619,12 +706,19 @@ impl Default for Session {
 mod tests {
     use super::*;
 
+    fn number(s: &str) -> f64 {
+        s.parse::<f64>().unwrap_or_else(|_| panic!("not a number: {s}"))
+    }
+
     #[test]
     fn identify_and_reset() {
         let mut s = Session::default();
         assert_eq!(s.execute_line("*IDN?"), vec![IDN.to_string()]);
         assert_eq!(s.execute_line("*OPC?"), vec!["1".to_string()]);
         assert_eq!(s.execute_line("*CLS"), Vec::<String>::new());
+        s.execute_line(":FUNC ACV;:SAMP:COUN 5");
+        s.execute_line("*RST");
+        assert_eq!(s.execute_line(":FUNC?;:SAMP:COUN?"), vec!["DCV".to_string(), "1".to_string()]);
     }
 
     #[test]
@@ -643,10 +737,7 @@ mod tests {
     #[test]
     fn temperatures_without_a_sensor_are_reported_as_errors() {
         let mut s = Session { thermal: None, ..Default::default() };
-        assert_eq!(
-            s.execute_line("SYST:TEMP?"),
-            vec!["-222,\"no internal temperature sensor\"".to_string()]
-        );
+        assert_eq!(s.execute_line("SYST:TEMP?"), vec!["-222,\"no internal temperature sensor\"".to_string()]);
         // the cold junction only exists in the Sensor function's sequence
         assert_eq!(
             s.execute_line("SYST:TEMP:CJ?"),
@@ -659,8 +750,89 @@ mod tests {
         let mut s = Session::default();
         let out = s.execute_line(":READ?");
         assert_eq!(out.len(), 1);
-        assert!(out[0].contains('E'), "{}", out[0]);
-        assert!(!out[0].starts_with('-'), "{}", out[0]);
+        assert_eq!(number(&out[0]), 1.234_567, "{}", out[0]);
+    }
+
+    #[test]
+    fn read_after_a_function_change_is_a_settled_reading_of_it() {
+        let mut s = Session::stepped(CommandSet::Rigol, Profile::Dm858, 1.0);
+        s.sim.as_ref().unwrap().set_input(WireFunction::Ohm2, 470.0);
+        assert!((number(&s.execute_line(":READ?")[0]) - 1.0).abs() < 1e-4);
+        s.execute_line(":FUNC 2WR");
+        let v = number(&s.execute_line(":READ?")[0]);
+        assert!((v - 470.0).abs() < 0.01, "a settled ohms reading, not the volts before: {v}");
+        assert_eq!(s.snapshot().config.unwrap().function, Function::Ohm2);
+        // MEAS? the same, through its settling
+        let v = number(&s.execute_line(":MEAS:VOLT:DC?")[0]);
+        assert!((v - 1.0).abs() < 1e-4, "{v}");
+    }
+
+    #[test]
+    fn init_and_fetch_take_samples_times_triggers() {
+        let mut s = Session::default();
+        s.execute_line(":SAMP:COUN 4;:TRIG:COUN 3");
+        assert_eq!(s.execute_line(":SAMP:COUN?;:TRIG:COUN?"), vec!["4".to_string(), "3".to_string()]);
+        s.execute_line(":INIT");
+        let out = s.execute_line(":FETC?");
+        assert_eq!(out[0].split(',').count(), 12, "{}", out[0]);
+        // the readings were consecutive: one model, nothing between
+        let mem = s.core.memory();
+        let from = s.init_from.unwrap();
+        let seqs: Vec<u64> = mem.range(from, from + 12).map(|r| r.seq).collect();
+        assert_eq!(seqs, (from..from + 12).collect::<Vec<_>>());
+        // READ? takes them afresh, and FETC? returns the same again
+        let read = s.execute_line(":READ?");
+        assert_eq!(read[0].split(',').count(), 12);
+        assert_eq!(s.execute_line(":FETC?"), read);
+    }
+
+    #[test]
+    fn fetch_without_data_of_the_configuration_is_stale() {
+        let mut s = Session::default();
+        s.execute_line(":FUNC ACV");
+        let out = s.execute_line(":FETC?");
+        assert!(out[0].starts_with("-230"), "{}", out[0]);
+    }
+
+    #[test]
+    fn read_cannot_wait_for_a_bus_trigger_and_bus_triggers_go_through() {
+        let mut s = Session::default();
+        s.execute_line(":TRIG:SOUR BUS");
+        assert!(s.execute_line(":READ?")[0].starts_with("-214"));
+        s.execute_line(":SAMP:COUN 2;:INIT;*TRG");
+        assert_eq!(s.execute_line(":FETC?")[0].split(',').count(), 2);
+    }
+
+    #[test]
+    fn statistics_are_those_of_the_memory() {
+        let mut s = Session::stepped(CommandSet::Rigol, Profile::Dm858, 1.0);
+        s.execute_line(":RANG 10;:CALC:AVER ON;:SAMP:COUN 20;:READ?");
+        let all: Vec<f64> = s.execute_line(":CALC:AVER:ALL?")[0].split(',').map(number).collect();
+        let mem = s.core.memory();
+        let span = mem.span();
+        let mut again = opendm858_dmm::core::stats::Stats::default();
+        for r in mem.range(span.first, span.total) {
+            again.add(&r);
+        }
+        assert!(again.n() >= 20);
+        let want = [again.mean(), again.sdev(), again.min(), again.max()];
+        for (got, want) in all.iter().zip(want) {
+            assert!((got - want).abs() <= want.abs() * 1e-7, "{all:?} vs {want}");
+        }
+        assert_eq!(number(&s.execute_line(":CALC:AVER:COUN?")[0]) as u64, again.n());
+    }
+
+    #[test]
+    fn no_signal_is_no_data_and_an_overload_its_sign() {
+        let mut s = Session::default();
+        s.sim.as_ref().unwrap().set_input(WireFunction::Freq, 0.0);
+        s.execute_line(":FUNC FREQ");
+        assert_eq!(s.execute_line(":READ?"), vec!["9.910000E+37".to_string()]);
+        s.execute_line(":FUNC DCV;:RANG 1");
+        s.sim.as_ref().unwrap().set_input(WireFunction::Dcv, -5.0);
+        assert_eq!(s.execute_line(":READ?"), vec!["-9.900000E+37".to_string()]);
+        s.execute_line(":CALC:AVER OFF;:RANG 10;:CALC:AVER ON");
+        assert_eq!(s.execute_line(":CALC:AVER:AVER?"), vec!["9.91000000E+37".to_string()], "no readings yet");
     }
 
     #[test]
@@ -669,7 +841,7 @@ mod tests {
         s.execute_line(":FUNC ACV");
         assert_eq!(s.execute_line(":FUNC?"), vec!["ACV".to_string()]);
         s.execute_line(":RANG 10");
-        assert_eq!(s.meter.settings().range, Range::Index(2));
+        assert_eq!(s.snapshot().setup.range, Range::Index(2));
         s.execute_line(":RANG:AUTO ON");
         assert_eq!(s.execute_line(":RANG?"), vec!["AUTO".to_string()]);
         assert_eq!(s.execute_line(":RANG:AUTO?"), vec!["1".to_string()]);
@@ -679,9 +851,9 @@ mod tests {
     fn engineering_range_value_is_resolved() {
         let mut s = Session::default();
         s.execute_line(":RANG 0.5");
-        assert_eq!(s.meter.settings().range, Range::Index(1));
+        assert_eq!(s.snapshot().setup.range, Range::Index(1));
         s.execute_line(":RANG 800");
-        assert_eq!(s.meter.settings().range, Range::Index(4)); // 1000 V
+        assert_eq!(s.snapshot().setup.range, Range::Index(4)); // 1000 V
     }
 
     #[test]
@@ -689,13 +861,13 @@ mod tests {
         let mut s = Session::default();
         s.execute_line(":FUNC ACV");
         s.execute_line(":VOLT:DC:RANG 0.5");
-        assert_eq!(s.meter.settings().function, Function::Dcv);
-        assert_eq!(s.meter.settings().range, Range::Index(1));
+        assert_eq!(s.snapshot().setup.function, Function::Dcv);
+        assert_eq!(s.snapshot().setup.range, Range::Index(1));
     }
 
     #[test]
     fn fluke_commands_reach_the_meter() {
-        let mut s = Session::new(CommandSet::Fluke, 2.5);
+        let mut s = Session::stepped(CommandSet::Fluke, Profile::Ideal, 2.5);
         s.execute_line("VDC");
         let r = s.execute_line("VAL?");
         assert!(r[0].starts_with("2.5"), "{}", r[0]);
@@ -728,38 +900,38 @@ mod tests {
     }
 
     #[test]
-    fn holding_blocks_reads() {
-        let mut s = Session::default();
-        s.execute_line(":READ?");
-        s.panel_command("hold");
-        let out = s.execute_line(":READ?");
-        assert!(out[0].starts_with("-222"), "{}", out[0]);
-        s.panel_command("run");
-        assert!(!s.execute_line(":READ?")[0].starts_with('-'));
-    }
-
-    #[test]
     fn rel_uses_last_reading() {
         let mut s = Session::default();
-        s.front.set_input(5.0).unwrap();
+        s.sim.as_ref().unwrap().set_input(WireFunction::Dcv, 5.0);
         s.execute_line(":READ?");
         s.execute_line(":CALC:REL:STAT ON");
-        assert_eq!(s.meter.reference(), Some(5.0));
+        assert_eq!(s.snapshot().reference, Some(5.0));
         s.execute_line(":CALC:FUNC REL");
         let out = s.execute_line(":READ?");
-        assert!(out[0].starts_with("0.0"), "{}", out[0]);
+        assert_eq!(number(&out[0]), 0.0, "{}", out[0]);
     }
 
     #[test]
     fn panel_keys_select_functions() {
         let mut s = Session::default();
         s.panel_command("4wr");
-        assert_eq!(s.meter.settings().function, Function::Ohm4);
+        assert_eq!(s.snapshot().setup.function, Function::Ohm4);
         s.panel_command("rate f");
-        assert_eq!(s.meter.settings().rate, Rate::Fast);
+        assert_eq!(s.snapshot().setup.rate, Rate::Fast);
         s.panel_command("range auto");
-        assert_eq!(s.meter.settings().range, Range::Auto);
+        assert_eq!(s.snapshot().setup.range, Range::Auto);
         s.panel_command("input 12.5");
-        assert_eq!(s.front.input(), Some(12.5));
+        assert_eq!(number(&s.execute_line(":READ?")[0]), 12.5);
+        assert!(s.panel_command("hold").is_empty());
+        assert_eq!(s.panel_command("hw"), "simulated front end");
+    }
+
+    #[test]
+    fn the_printout_shows_each_reading_once() {
+        let mut s = Session::default();
+        s.execute_line(":READ?");
+        let line = s.tick().unwrap();
+        assert!(line.starts_with("[DCV]") && line.contains("1.23457 V"), "{line}");
+        assert_eq!(s.tick(), None);
     }
 }

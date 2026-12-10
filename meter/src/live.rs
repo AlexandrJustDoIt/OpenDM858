@@ -24,7 +24,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             None
         }
     });
-    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(Default::default()));
+    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(0, Default::default()));
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     let mut view = crate::make_view(&mut app, false);
@@ -43,7 +43,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         }
     };
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
-        if app.front.is_sim() {
+        if app.meter.is_sim() {
             app.set_input(v);
             app.measure();
         } else {
@@ -84,6 +84,12 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut held_at = 0u64; // when the held frame is flipped in
     let mut held_draw = std::time::Duration::ZERO;
     let mut held_draw_cpu = std::time::Duration::ZERO; // the loop thread's own CPU in the drawing
+    // The bar is not paced: when its conversion changes it is drawn alone and flipped in at the next vblank, with a
+    // frame held for its slot if there is one, and never waits for a flip on its way. Its own flips leave the pace be.
+    let mut bar_drawn = None; // the bar's conversion last drawn
+    let mut held_bar_only = false; // what is held is the bar alone
+    let mut flipped_bar_only = false; // so was the last flip
+    let mut landed_at = 0u64;
     loop {
         app.measure();
         let mut user = false;
@@ -163,7 +169,12 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
         // the pace follows the frames that land, and moves on by itself while nothing changes
         if let Some(l) = display.as_mut().and_then(|d| d.landed()) {
-            grid = grid.max(l);
+            if l != landed_at {
+                landed_at = l;
+                if !flipped_bar_only {
+                    grid = grid.max(l);
+                }
+            }
         }
         let now = now_us();
         while held.is_empty() && now > grid + (PACE + 1) * period {
@@ -185,12 +196,34 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
                 }
             }
             held.extend_from_slice(&rects);
+            held_bar_only = false;
             if !user {
                 drawn_for = slot;
                 held_at = slot - period + 1500;
             }
         }
-        if !held.is_empty() && (user || now_us() >= held_at) {
+        if display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            app.take_bar();
+        }
+        if app.bar != bar_drawn && display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            bar_drawn = app.bar;
+            let t = std::time::Instant::now();
+            let c = thread_cpu();
+            let (rects, frame) = view.bar_frame(&app);
+            held_draw += t.elapsed();
+            held_draw_cpu += thread_cpu() - c;
+            if !rects.is_empty() {
+                if remote_running {
+                    remote.drawn(&rects, frame, crate::ui::layout::W as usize);
+                }
+                if held.is_empty() {
+                    held_bar_only = true;
+                }
+                held.extend_from_slice(&rects);
+                held_at = 0;
+            }
+        }
+        if !held.is_empty() && (user || now_us() >= held_at) && display.as_mut().is_none_or(|d| !d.flip_pending()) {
             let t = std::time::Instant::now();
             if let Some(d) = display.as_mut() {
                 if let Err(e) = d.present(view.frame_words(), crate::ui::layout::W as usize, &held) {
@@ -204,12 +237,15 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             if let Some(s) = stats.as_mut() {
                 let pixels = held.iter().map(|r| (r.w * r.h) as u64).sum();
                 s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), pixels, || Snapshot {
+                    readings: app.readings,
                     enc: remote.encoder_load(),
                     soc_c: app.warmup.temperature(),
                     cpu_mhz: crate::sysinfo::cpu_mhz(std::path::Path::new("/sys/devices/system/cpu")),
                 });
             }
+            flipped_bar_only = held_bar_only;
             held.clear();
+            held_bar_only = false;
             held_draw = std::time::Duration::ZERO;
             held_draw_cpu = std::time::Duration::ZERO;
         }
@@ -236,7 +272,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 struct Stats {
     since: std::time::Instant,
     cpu: std::time::Duration,
-    /// the encoder thread's work at the window's start
+    /// the readings and the encoder thread's work at the window's start
+    readings: u64,
     enc: serve::EncoderLoad,
     switches: (i64, i64),
     frames: u32,
@@ -253,10 +290,11 @@ struct Stats {
 }
 
 impl Stats {
-    fn new(enc: serve::EncoderLoad) -> Self {
+    fn new(readings: u64, enc: serve::EncoderLoad) -> Self {
         Self {
             since: std::time::Instant::now(),
             cpu: cpu_time(),
+            readings,
             enc,
             switches: thread_switches(),
             frames: 0,
@@ -302,18 +340,19 @@ impl Stats {
         self.pixels += pixels;
         let wall = self.since.elapsed();
         if wall.as_secs() >= 5 {
-            let Snapshot { enc, soc_c, cpu_mhz } = now();
+            let Snapshot { readings, enc, soc_c, cpu_mhz } = now();
             let cpu = cpu_time() - self.cpu;
             let (vol, invol) = thread_switches();
             let n = self.frames.max(1);
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             eprintln!(
-                "opendm858: ui {} frames ({} changed) in {:.1} s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
+                "opendm858: ui {} frames ({} changed) in {:.1} s, {:.1} readings/s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
                  with copy avg {:.2} ms, {} px/frame, remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
                  encoder {} encoded {} skipped {} wholes cpu {:.1}%, switches {}+{} forced, cpu {:.0}%, soc {}, clock {}",
                 self.frames,
                 self.changed,
                 wall.as_secs_f64(),
+                (readings - self.readings) as f64 / wall.as_secs_f64(),
                 ms(self.draw) / n as f64,
                 ms(self.draw_max),
                 ms(self.draw_max_cpu),
@@ -333,14 +372,16 @@ impl Stats {
                 soc_c.map_or_else(|| "-".to_string(), |c| format!("{c:.1} C")),
                 if cpu_mhz > 0 { format!("{cpu_mhz} MHz") } else { "-".to_string() },
             );
-            *self = Self::new(enc);
+            *self = Self::new(readings, enc);
         }
     }
 }
 
-/// What the statistics read only when they report: the encoder thread's work, the SoC temperature (the last warm-up
-/// sample) and the fastest core's clock.
+/// What the statistics read only when they report: the readings so far, the encoder thread's work, the SoC
+/// temperature (the last warm-up sample) and the fastest core's clock.
 struct Snapshot {
+    /// the readings the main meter produced so far
+    readings: u64,
     enc: serve::EncoderLoad,
     soc_c: Option<f64>,
     cpu_mhz: u32,

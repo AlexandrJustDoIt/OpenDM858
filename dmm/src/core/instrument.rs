@@ -1,0 +1,819 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The instrument: the acquisition with everything that follows from its readings - the memory, the statistics since
+//! a clear, the calculation and its reference - driven by [`Command`]s and seen through [`Snapshot`]s. The runtime
+//! runs one on its own thread; a [`Stepper`] runs one on the caller's, on a clock the caller advances.
+//!
+//! What clears what: a new function, sensor, chopper setting or stored quantity (dB or dBm on or off, a new dB
+//! reference) starts a new memory segment and new statistics; a new range, rate, filter, REL or statistics view keeps
+//! both (the readings mark the gap); Clear clears both.
+//!
+//! The beeper hears each conversion the acquisition takes (continuity, a diode) and each reading (the limits), and
+//! tells the buzzer at once, from this thread ([`Instrument::set_sound`]).
+
+use std::sync::Arc;
+
+use opendm858_hal::dm858::frontend::{ConvFlags, Converter, Debug, DebugReply, FrontEndError, Timing};
+use opendm858_hal::dm858::sensor::SensorType;
+
+use super::acquire::{Acquisition, Counters, Phase, Setup, Step};
+use super::bar::{Bar, BarSlot};
+use super::beeper::{Beeper, Heard, Sound};
+use super::config::{FilterSpec, MeasConfig};
+use super::limits::{Limits, Verdict};
+use super::math::{self, Calculation, Quantity, DBM_REFERENCE_OHM};
+use super::memory::{Memory, Span};
+use super::ranges;
+use super::reading::{Reading, Status};
+use super::sensor::SensorParams;
+use super::stats::Stats;
+use super::trigger::{self, Source, TriggerModel};
+use crate::settings::{Function, Range, Rate};
+
+/// What the instrument can be told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    /// A function; the same one again changes nothing. Math goes off and autorange on.
+    Function(Function),
+    Sensor(SensorType),
+    SensorParams(SensorParams),
+    Range(Range),
+    Rate(Rate),
+    Chop(bool),
+    Filter(FilterSpec),
+    /// The read-out's calculation. REL without a reference takes the next reading as one.
+    Calc(Calculation),
+    /// REL's and dB's reference from the last reading.
+    Zero,
+    /// REL's and dB's reference as given; `None` clears it.
+    Reference(Option<f64>),
+    /// The impedance dBm refers to.
+    DbmOhm(f64),
+    Limits(Limits),
+    /// The continuity threshold, ohms.
+    Continuity(f64),
+    ClearStats,
+    /// The memory and the statistics.
+    Clear,
+    /// Readings without end.
+    Run,
+    /// No readings until the next Run.
+    Hold,
+    /// That many readings, then hold.
+    Single(u32),
+    /// A trigger model, idle until Init.
+    Trigger(TriggerModel),
+    /// Arms the trigger model.
+    Init,
+    /// Stops the trigger model.
+    Abort,
+    /// A bus trigger.
+    BusTrigger,
+}
+
+/// Why a command was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandError {
+    /// A reference needs a reading.
+    NoReading,
+    /// The reading is no value (an overload, no signal).
+    NotAValue,
+    FrontEnd(FrontEndError),
+}
+
+impl From<FrontEndError> for CommandError {
+    fn from(e: FrontEndError) -> Self {
+        Self::FrontEnd(e)
+    }
+}
+
+/// The instrument as it stands: everything a screen or a remote needs, copied out at once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Snapshot {
+    pub last: Option<Reading>,
+    /// what the last reading was taken in
+    pub config: Option<MeasConfig>,
+    /// the read-out's value: the last reading through the calculation
+    pub shown: f64,
+    pub verdict: Option<Verdict>,
+    pub setup: Setup,
+    pub calc: Calculation,
+    pub reference: Option<f64>,
+    pub stats: Stats,
+    /// the range running, and where the acquisition is
+    pub range: u8,
+    pub phase: Phase,
+    pub timing: Timing,
+    pub block: u16,
+    pub trigger: trigger::State,
+    pub model: TriggerModel,
+    pub counters: Counters,
+    pub memory: Span,
+    /// the front end's last error, if the last step failed
+    pub fault: Option<FrontEndError>,
+    /// the buzzer sounds
+    pub beep: bool,
+}
+
+pub struct Instrument<C> {
+    acq: Acquisition<C>,
+    memory: Arc<Memory>,
+    stats: Stats,
+    calc: Calculation,
+    reference: Option<f64>,
+    zero_pending: bool,
+    dbm_ohm: f64,
+    fault: Option<FrontEndError>,
+    beeper: Beeper,
+    sound: Option<Sound>,
+    bar: Arc<BarSlot>,
+}
+
+impl<C: Converter> Instrument<C> {
+    /// An instrument over `fe`, configured at `now`, holding until Run.
+    pub fn new(fe: C, setup: Setup, memory: Arc<Memory>, now: u64) -> Result<Self, FrontEndError> {
+        let acq = Acquisition::new(fe, setup, now)?;
+        memory.sync_configs(acq.configs());
+        Ok(Self {
+            acq,
+            memory,
+            stats: Stats::default(),
+            calc: Calculation::None,
+            reference: None,
+            zero_pending: false,
+            dbm_ohm: DBM_REFERENCE_OHM,
+            fault: None,
+            beeper: Beeper::default(),
+            sound: None,
+            bar: Arc::new(BarSlot::default()),
+        })
+    }
+
+    /// The bargraph's conversion to show, for the screen to take a frame at a time.
+    pub fn bar(&self) -> &Arc<BarSlot> {
+        &self.bar
+    }
+
+    /// The buzzer the beeper tells, on this thread, at each change (`None`: no buzzer).
+    pub fn set_sound(&mut self, sound: Option<Sound>) {
+        self.sound = sound;
+    }
+
+    fn sound(&mut self, change: Option<bool>) {
+        if let (Some(on), Some(sound)) = (change, self.sound.as_mut()) {
+            sound(on);
+        }
+    }
+
+    pub fn acquisition(&self) -> &Acquisition<C> {
+        &self.acq
+    }
+
+    pub fn acquisition_mut(&mut self) -> &mut Acquisition<C> {
+        &mut self.acq
+    }
+
+    pub fn memory(&self) -> &Arc<Memory> {
+        &self.memory
+    }
+
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    fn quantity(&self, calc: Calculation, reference: Option<f64>) -> Quantity {
+        Quantity::of(calc, reference, self.dbm_ohm)
+    }
+
+    /// A new segment: the memory and the statistics start over.
+    fn new_segment(&mut self) {
+        self.memory.clear();
+        self.stats = Stats::default();
+    }
+
+    /// Applies the calculation and reference to the acquisition's setup; a new quantity starts a new segment.
+    fn apply_math(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
+        let quantity = self.quantity(self.calc, self.reference);
+        let rel = (self.calc == Calculation::Rel).then_some(self.reference).flatten();
+        let changed = quantity != setup.quantity;
+        self.acq.set(Setup { quantity, rel, ..setup }, now)?;
+        if changed {
+            self.new_segment();
+        }
+        Ok(())
+    }
+
+    pub fn apply(&mut self, cmd: Command, now: u64) -> Result<(), CommandError> {
+        let mut s = *self.acq.setup();
+        match cmd {
+            Command::Function(f) if f == s.function => {}
+            Command::Function(f) => {
+                s.function = f;
+                s.range = Range::Auto;
+                self.calc = Calculation::None;
+                self.reference = None;
+                self.zero_pending = false;
+                let quiet = self.beeper.silence();
+                self.sound(quiet);
+                self.bar.clear();
+                self.apply_math(s, now)?;
+                self.new_segment();
+            }
+            Command::Sensor(t) => {
+                let measuring = s.function == Function::Sensor && t != s.sensor;
+                s.sensor = t;
+                self.acq.set(s, now)?;
+                if measuring {
+                    self.new_segment();
+                }
+            }
+            Command::SensorParams(p) => {
+                let measuring = s.function == Function::Sensor
+                    && matches!(s.sensor, SensorType::Rtd | SensorType::Thermistor)
+                    && p != s.sensor_params;
+                s.sensor_params = p;
+                self.acq.set(s, now)?;
+                if measuring {
+                    self.new_segment();
+                }
+            }
+            Command::Range(r) => {
+                s.range = r;
+                self.acq.set(s, now)?;
+            }
+            Command::Rate(r) => {
+                s.rate = r;
+                self.acq.set(s, now)?;
+            }
+            Command::Chop(on) => {
+                s.chop = on;
+                self.acq.set(s, now)?;
+                self.new_segment();
+            }
+            Command::Filter(f) => {
+                s.filter = f;
+                self.acq.set(s, now)?;
+            }
+            Command::Limits(l) => {
+                s.limits = l;
+                self.acq.set(s, now)?;
+                if !l.on {
+                    let quiet = self.beeper.limit(false, now);
+                    self.sound(quiet);
+                }
+            }
+            Command::Continuity(ohm) => {
+                if ohm.is_finite() {
+                    s.continuity = ohm;
+                    self.acq.set(s, now)?;
+                }
+            }
+            Command::Calc(c) => {
+                self.calc = c;
+                if c == Calculation::Rel && self.reference.is_none() {
+                    match math::zero(self.acq.last()) {
+                        Ok(v) => self.reference = Some(v),
+                        Err(_) => self.zero_pending = true,
+                    }
+                }
+                self.apply_math(s, now)?;
+            }
+            Command::Zero => {
+                let r = self.acq.last().ok_or(CommandError::NoReading)?;
+                let v = math::zero(Some(r)).map_err(|_| CommandError::NotAValue)?;
+                self.reference = Some(v);
+                self.zero_pending = false;
+                self.apply_math(s, now)?;
+            }
+            Command::Reference(v) => {
+                self.reference = v.filter(|x| x.is_finite());
+                self.zero_pending = false;
+                self.apply_math(s, now)?;
+            }
+            Command::DbmOhm(ohm) => {
+                if ohm.is_finite() && ohm > 0.0 {
+                    self.dbm_ohm = ohm;
+                }
+                self.apply_math(s, now)?;
+            }
+            Command::ClearStats => self.stats = Stats::default(),
+            Command::Clear => self.new_segment(),
+            Command::Run => self.acq.run(now),
+            Command::Hold | Command::Abort => self.acq.hold(),
+            Command::Single(n) => self.acq.single(n.max(1), now),
+            Command::Trigger(m) => self.acq.set_trigger_model(m),
+            Command::Init => self.acq.init(now),
+            Command::BusTrigger => {
+                self.acq.signal(Source::Bus, now);
+            }
+        }
+        self.memory.sync_configs(self.acq.configs());
+        Ok(())
+    }
+
+    /// Raw access to the front end, for hardware experiments.
+    pub fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
+        self.acq.front_end_mut().debug(req)
+    }
+
+    /// Takes the front end's next conversion; a reading goes into the memory and the statistics. The beeper hears
+    /// the conversion, and the reading, at once; a wait ends when a beep does.
+    pub fn step(&mut self, now: u64) -> Result<Step, FrontEndError> {
+        let over = self.beeper.tick(now);
+        self.sound(over);
+        let step = self.acq.step(now);
+        self.fault = step.as_ref().err().copied();
+        if let Some(c) = self.acq.taken().copied() {
+            let s = *self.acq.setup();
+            let open = c.flags.contains(ConvFlags::SATURATED)
+                || c.flags.contains(ConvFlags::OVERLOAD)
+                || !c.value.is_finite()
+                || ranges::overloads(s.function, self.acq.range(), c.value);
+            let heard = Heard {
+                function: s.function,
+                value: (!open).then_some(c.value),
+                period_ns: self.acq.timing().period_ns,
+            };
+            let change = self.beeper.conversion(heard, s.continuity, now);
+            self.sound(change);
+            self.bar.offer(Bar { function: s.function, range: self.acq.range(), value: c.value, overload: open });
+        }
+        if let Ok(Step::Reading(r)) = step {
+            let outside = r.status.intersects(Status::LIMIT_LO | Status::LIMIT_HI);
+            let change = self.beeper.limit(outside, now);
+            self.sound(change);
+            self.memory.sync_configs(self.acq.configs());
+            self.memory.push(&r);
+            self.stats.add(&r);
+            if self.zero_pending && r.is_measurement() && r.value.is_finite() {
+                self.zero_pending = false;
+                self.reference = Some(r.value);
+                let s = *self.acq.setup();
+                self.apply_math(s, now)?;
+            }
+        }
+        match step {
+            Ok(Step::Wait { due_ns }) => Ok(Step::Wait { due_ns: self.beeper.due().map_or(due_ns, |d| d.min(due_ns)) }),
+            other => other,
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let last = self.acq.last().copied();
+        let verdict = last.and_then(|r| {
+            if r.status.contains(Status::LIMIT_LO) {
+                Some(Verdict::Low)
+            } else if r.status.contains(Status::LIMIT_HI) {
+                Some(Verdict::High)
+            } else {
+                (self.acq.setup().limits.on && r.is_measurement()).then_some(Verdict::Pass)
+            }
+        });
+        Snapshot {
+            last,
+            config: last.and_then(|r| self.acq.configs().get(r.cfg).copied()),
+            shown: last.map_or(f64::NAN, |r| math::shown(self.calc, self.reference, r.value, &self.stats)),
+            verdict,
+            setup: *self.acq.setup(),
+            calc: self.calc,
+            reference: self.reference,
+            stats: self.stats,
+            range: self.acq.range(),
+            phase: self.acq.phase(),
+            timing: self.acq.timing(),
+            block: self.acq.block_len(),
+            trigger: self.acq.trigger().state(),
+            model: self.acq.trigger().model(),
+            counters: self.acq.counters(),
+            memory: self.memory.span(),
+            fault: self.fault,
+            beep: self.beeper.is_on(),
+        }
+    }
+}
+
+/// An instrument on the caller's thread, on a clock the caller advances: scripts and tests run it deterministically.
+pub struct Stepper<C> {
+    inst: Instrument<C>,
+    now: u64,
+}
+
+impl<C: Converter> Stepper<C> {
+    /// A running instrument at time 0.
+    pub fn new(fe: C, setup: Setup, memory: Arc<Memory>) -> Result<Self, FrontEndError> {
+        let mut inst = Instrument::new(fe, setup, memory, 0)?;
+        inst.apply(Command::Run, 0).map_err(|_| FrontEndError::Invalid)?;
+        Ok(Self { inst, now: 0 })
+    }
+
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+
+    pub fn apply(&mut self, cmd: Command) -> Result<(), CommandError> {
+        self.inst.apply(cmd, self.now)
+    }
+
+    /// Runs `dt_ns` on, stepping as each conversion falls due; the readings it made.
+    pub fn advance(&mut self, dt_ns: u64) -> Result<Vec<Reading>, FrontEndError> {
+        let until = self.now + dt_ns;
+        let mut out = Vec::new();
+        loop {
+            match self.inst.step(self.now)? {
+                Step::Reading(r) => out.push(r),
+                Step::Busy => {}
+                Step::Wait { due_ns } if due_ns <= until => self.now = due_ns.max(self.now),
+                Step::Wait { .. } => break,
+            }
+        }
+        self.now = until;
+        Ok(out)
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.inst.snapshot()
+    }
+
+    pub fn instrument(&self) -> &Instrument<C> {
+        &self.inst
+    }
+
+    pub fn instrument_mut(&mut self) -> &mut Instrument<C> {
+        &mut self.inst
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opendm858_hal::dm858::sim::{Profile, SimConverter};
+
+    use super::*;
+    use crate::core::beeper;
+
+    const S: u64 = 1_000_000_000;
+
+    fn stepper(profile: Profile, seed: u64) -> Stepper<SimConverter> {
+        let mut sim = SimConverter::new(profile, seed);
+        sim.set_noise(1e-5);
+        Stepper::new(sim, Setup::default(), Arc::new(Memory::new(1 << 16))).unwrap()
+    }
+
+    fn input(s: &mut Stepper<SimConverter>, f: Function, v: f64) {
+        let now = s.now();
+        s.instrument_mut().acquisition_mut().front_end_mut().set_input(f.wire(), v, now);
+    }
+
+    /// A script of commands and inputs, the same every time.
+    fn script(s: &mut Stepper<SimConverter>) -> Vec<Reading> {
+        let mut all = Vec::new();
+        let steps: [(Option<Command>, f64); 8] = [
+            (None, 1.5),
+            (Some(Command::Range(Range::Index(3))), 2.5),
+            (Some(Command::Rate(Rate::Fast)), 0.2),
+            (Some(Command::Calc(Calculation::Rel)), 0.25),
+            (Some(Command::Filter(FilterSpec::default())), 0.3),
+            (Some(Command::Range(Range::Auto)), 7.0),
+            (Some(Command::Hold), 7.0),
+            (Some(Command::Run), 0.01),
+        ];
+        for (cmd, v) in steps {
+            if let Some(c) = cmd {
+                s.apply(c).unwrap();
+            }
+            input(s, Function::Dcv, v);
+            all.extend(s.advance(2 * S).unwrap());
+        }
+        all
+    }
+
+    #[test]
+    fn two_runs_are_bit_identical() {
+        let a = script(&mut stepper(Profile::Dm858, 42));
+        let b = script(&mut stepper(Profile::Dm858, 42));
+        assert!(a.len() > 50);
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!((x.seq, x.t_ns, x.value.to_bits(), x.status), (y.seq, y.t_ns, y.value.to_bits(), y.status));
+        }
+    }
+
+    #[test]
+    fn the_statistics_are_those_of_the_memory() {
+        let mut s = stepper(Profile::Dm858, 7);
+        let made = script(&mut s);
+        let inst = s.instrument();
+        let span = inst.memory().span();
+        let mut again = Stats::default();
+        for r in inst.memory().range(span.first, span.total) {
+            again.add(&r);
+        }
+        assert_eq!(again.n(), inst.stats().n());
+        assert_eq!(again.mean().to_bits(), inst.stats().mean().to_bits());
+        assert_eq!(again.sdev().to_bits(), inst.stats().sdev().to_bits());
+        assert_eq!((again.overloads, again.no_signal), (inst.stats().overloads, inst.stats().no_signal));
+        assert_eq!(span.total, made.len() as u64, "every reading went into the memory");
+    }
+
+    #[test]
+    fn what_clears_what() {
+        let mut s = stepper(Profile::Ideal, 1);
+        input(&mut s, Function::Dcv, 1.0);
+        s.advance(S).unwrap();
+        let n = s.snapshot().stats.n();
+        assert!(n > 5);
+        // a range or a rate keeps the memory and the statistics
+        s.apply(Command::Range(Range::Index(2))).unwrap();
+        s.apply(Command::Rate(Rate::Fast)).unwrap();
+        s.advance(S).unwrap();
+        let snap = s.snapshot();
+        assert!(snap.stats.n() > n && snap.memory.first == 0, "{snap:?}");
+        // REL is a lens: kept, and the readings stay what was measured
+        s.apply(Command::Calc(Calculation::Rel)).unwrap();
+        s.advance(S).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.memory.first, 0);
+        assert!((snap.last.unwrap().value - 1.0).abs() < 1e-12 && snap.shown.abs() < 1e-12);
+        // dB is another quantity: a new segment
+        s.apply(Command::Calc(Calculation::Db)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.stats.n(), snap.memory.len()), (0, 0));
+        s.advance(S).unwrap();
+        let snap = s.snapshot();
+        assert!(snap.last.unwrap().value.abs() < 1e-9, "1 V against its own 1 V reference: 0 dB");
+        // a new function: a new segment, math off
+        s.apply(Command::Function(Function::Ohm2)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.stats.n(), snap.memory.len(), snap.calc), (0, 0, Calculation::None));
+        // the same function again changes nothing
+        s.advance(S).unwrap();
+        let before = s.snapshot();
+        s.apply(Command::Function(Function::Ohm2)).unwrap();
+        assert_eq!(s.snapshot().memory, before.memory);
+        // clear: both
+        s.apply(Command::Clear).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.stats.n(), snap.memory.len()), (0, 0));
+    }
+
+    #[test]
+    fn rel_without_a_reading_takes_the_next() {
+        let mut s = stepper(Profile::Ideal, 1);
+        input(&mut s, Function::Dcv, 2.0);
+        s.apply(Command::Calc(Calculation::Rel)).unwrap();
+        assert_eq!(s.snapshot().reference, None);
+        s.advance(S).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.reference, Some(2.0));
+        assert!(snap.shown.abs() < 1e-12);
+        assert_eq!(s.apply(Command::Function(Function::Dcv)), Ok(()));
+    }
+
+    #[test]
+    fn zero_refuses_an_overload() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Range(Range::Index(1))).unwrap();
+        input(&mut s, Function::Dcv, 5.0);
+        assert_eq!(s.apply(Command::Zero), Err(CommandError::NoReading));
+        s.advance(S).unwrap();
+        assert_eq!(s.apply(Command::Zero), Err(CommandError::NotAValue));
+    }
+
+    #[test]
+    fn single_and_hold_through_commands() {
+        let mut s = stepper(Profile::Ideal, 1);
+        input(&mut s, Function::Dcv, 1.0);
+        s.apply(Command::Hold).unwrap();
+        assert!(s.advance(S).unwrap().is_empty());
+        s.apply(Command::Single(3)).unwrap();
+        assert_eq!(s.advance(S).unwrap().len(), 3);
+        s.apply(Command::Trigger(TriggerModel { source: Source::Bus, count: Some(1), samples: 2, delay_ns: 0 }))
+            .unwrap();
+        s.apply(Command::Init).unwrap();
+        assert!(s.advance(S).unwrap().is_empty(), "waiting for the bus trigger");
+        s.apply(Command::BusTrigger).unwrap();
+        assert_eq!(s.advance(S).unwrap().len(), 2);
+    }
+
+    const MS: u64 = 1_000_000;
+    /// open probes, ohms or volts: beyond every rail
+    const OPEN: f64 = 1e6;
+
+    /// An instrument on the simulated DM858, stepped as the core's thread steps it: the buzzer's words and the
+    /// conversions it took, timed.
+    struct Bench {
+        inst: Instrument<SimConverter>,
+        now: u64,
+        heard: Arc<std::sync::Mutex<Vec<bool>>>,
+        /// when the buzzer was told on or off
+        words: Vec<(u64, bool)>,
+        /// when each conversion was taken, and its value
+        taken: Vec<(u64, f64)>,
+        readings: Vec<Reading>,
+    }
+
+    impl Bench {
+        /// `f` measuring `open` for a second, quietly.
+        fn new(f: Function, open: f64, seed: u64) -> Self {
+            let mut sim = SimConverter::new(Profile::Dm858, seed);
+            sim.set_noise(1e-5);
+            let mut inst = Instrument::new(sim, Setup::default(), Arc::new(Memory::new(1 << 16)), 0).unwrap();
+            inst.apply(Command::Run, 0).unwrap();
+            let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let h = Arc::clone(&heard);
+            inst.set_sound(Some(Box::new(move |on| h.lock().unwrap().push(on))));
+            let mut b = Self { inst, now: 0, heard, words: Vec::new(), taken: Vec::new(), readings: Vec::new() };
+            b.apply(Command::Function(f));
+            b.input(open);
+            b.run(S);
+            assert!(b.words.is_empty(), "open probes are quiet");
+            b.taken.clear();
+            b
+        }
+
+        fn input(&mut self, v: f64) {
+            let (f, now) = (self.inst.acquisition().setup().function, self.now);
+            self.inst.acquisition_mut().front_end_mut().set_input(f.wire(), v, now);
+        }
+
+        fn apply(&mut self, cmd: Command) {
+            self.inst.apply(cmd, self.now).unwrap();
+            self.collect();
+        }
+
+        fn collect(&mut self) {
+            let now = self.now;
+            self.words.extend(self.heard.lock().unwrap().drain(..).map(|on| (now, on)));
+        }
+
+        fn period(&self) -> u64 {
+            self.inst.acquisition().timing().period_ns
+        }
+
+        /// Runs `dt` on as the core's thread does: a step when a conversion or the beeper is due.
+        fn run(&mut self, dt: u64) {
+            let until = self.now + dt;
+            loop {
+                let step = self.inst.step(self.now).unwrap();
+                if let Some(c) = self.inst.acquisition().taken() {
+                    self.taken.push((self.now, c.value));
+                }
+                if let Step::Reading(r) = step {
+                    self.readings.push(r);
+                }
+                self.collect();
+                match step {
+                    Step::Wait { due_ns } if due_ns <= until => self.now = due_ns.max(self.now),
+                    Step::Wait { .. } => break,
+                    _ => {}
+                }
+            }
+            self.now = until;
+        }
+
+        /// When the conversions taken were within `band`: the first and the last.
+        fn within(&self, band: std::ops::Range<f64>) -> Option<(u64, u64)> {
+            let mut t = self.taken.iter().filter(|(_, v)| band.contains(v)).map(|&(t, _)| t);
+            let first = t.next()?;
+            Some((first, t.next_back().unwrap_or(first)))
+        }
+    }
+
+    /// Closed: at or under the continuity threshold the core starts with.
+    const CLOSED: std::ops::Range<f64> = -1.0..beeper::CONT_OHM + 1e-9;
+
+    #[test]
+    fn continuity_beeps_with_the_first_closed_conversion_and_stops_after_the_last() {
+        let mut b = Bench::new(Function::Cont, OPEN, 3);
+        let p = b.period();
+        assert_eq!(p, 1_562_500);
+        for k in 0..8 {
+            // the probes touch at another moment of a conversion each time
+            b.run(k * 222_222 + 200 * MS);
+            let t0 = b.now;
+            b.taken.clear();
+            b.words.clear();
+            b.input(2.0);
+            b.run(300 * MS);
+            let (first, _) = b.within(CLOSED).expect("closed conversions");
+            assert_eq!(b.words, [(first, true)], "on in the step that took the first closed conversion, and on");
+            // the rest is the simulated chip's: its input's RC, its filter
+            assert!(first - t0 <= 20 * MS, "the simulated chip saw the contact {} ms late", (first - t0) / MS);
+            b.input(OPEN);
+            b.run(100 * MS);
+            let (_, last) = b.within(CLOSED).unwrap();
+            assert!(b.taken.iter().all(|&(t, v)| t <= last || v > beeper::CONT_OHM));
+            assert_eq!(b.words, [(first, true), (last + beeper::hold_ns(p), false)], "off a hold after the last");
+        }
+    }
+
+    #[test]
+    fn a_touch_beeps_from_its_first_closed_conversion_and_the_shortest_beep_at_least() {
+        let mut b = Bench::new(Function::Cont, OPEN, 4);
+        let p = b.period();
+        let mut shortest = 0;
+        for touch in (5..=60).map(|ms| ms * MS + 333_333) {
+            b.taken.clear();
+            b.words.clear();
+            b.input(2.0);
+            b.run(touch);
+            b.input(OPEN);
+            b.run(200 * MS);
+            match b.within(CLOSED) {
+                None => assert!(b.words.is_empty(), "{touch}: no closed conversion, no beep"),
+                Some((first, last)) => {
+                    let end = (first + beeper::MIN_ON_NS).max(last + beeper::hold_ns(p));
+                    assert_eq!(b.words, [(first, true), (end, false)], "a touch of {touch} ns");
+                    if end - first == beeper::MIN_ON_NS {
+                        shortest += 1;
+                    }
+                }
+            }
+        }
+        assert!(shortest > 0, "some touch was short enough for the shortest beep");
+    }
+
+    #[test]
+    fn the_threshold_decides_and_is_the_cores() {
+        let mut b = Bench::new(Function::Cont, OPEN, 5);
+        b.apply(Command::Continuity(1.0));
+        assert_eq!(b.inst.snapshot().setup.continuity, 1.0);
+        b.input(2.0);
+        b.run(300 * MS);
+        assert!(b.words.is_empty(), "2 ohms is over a 1 ohm threshold");
+        b.apply(Command::Continuity(5.0));
+        let t = b.now;
+        b.run(100 * MS);
+        assert_eq!(b.words.len(), 1);
+        assert!(b.words[0].1 && b.words[0].0 <= t + b.period(), "on at the next conversion: {:?}", b.words);
+    }
+
+    #[test]
+    fn another_function_or_hold_ends_a_beep() {
+        let mut b = Bench::new(Function::Cont, OPEN, 6);
+        b.input(2.0);
+        b.run(500 * MS);
+        assert_eq!(b.words.len(), 1);
+        b.apply(Command::Function(Function::Dcv));
+        assert_eq!(b.words[1], (b.now, false), "at once");
+        assert!(!b.inst.snapshot().beep);
+        b.apply(Command::Function(Function::Cont));
+        b.run(500 * MS);
+        assert!(b.words.len() == 3 && b.words[2].1, "the contact again: {:?}", b.words);
+        b.taken.clear();
+        b.apply(Command::Hold);
+        b.run(500 * MS);
+        assert!(b.taken.is_empty(), "nothing taken in hold");
+        assert!(b.words.len() == 4 && !b.words[3].1, "quiet in hold: {:?}", b.words);
+    }
+
+    #[test]
+    fn a_good_diode_chirps_once_and_a_short_beeps_on() {
+        let mut b = Bench::new(Function::Diode, OPEN, 7);
+        let p = b.period();
+        b.input(0.62);
+        b.run(2 * S);
+        let good: Vec<u64> = b.taken.iter().filter(|(_, v)| (0.030..2.0).contains(v)).map(|&(t, _)| t).collect();
+        let second = good.windows(2).find(|w| w[1] - w[0] <= p + MS).expect("two good conversions in a row")[1];
+        assert_eq!(b.words, [(second, true), (second + beeper::CHIRP_NS, false)], "one chirp");
+        b.taken.clear();
+        b.words.clear();
+        b.input(0.0);
+        b.run(S);
+        let (first, _) = b.within(-0.030..0.030).expect("short conversions");
+        assert_eq!(b.words, [(first, true)]);
+        b.input(OPEN);
+        b.run(S);
+        let (_, last) = b.within(-0.040..0.040).unwrap();
+        assert_eq!(b.words, [(first, true), (last + beeper::hold_ns(p), false)]);
+    }
+
+    #[test]
+    fn a_touch_too_short_for_a_reading_shows_on_the_bar() {
+        let mut b = Bench::new(Function::Cont, OPEN, 9);
+        let _ = b.inst.bar().take();
+        b.readings.clear();
+        b.input(2.0);
+        b.run(20 * MS);
+        b.input(OPEN);
+        b.run(30 * MS);
+        // the frame after the touch: the bar shows its lowest conversion
+        let shown = b.inst.bar().take().expect("conversions since the last frame");
+        assert!(b.words.first().is_some_and(|w| w.1), "the beeper heard the touch: {:?}", b.words);
+        assert!(!shown.overload && shown.value <= beeper::CONT_OHM, "{shown:?}");
+        b.run(300 * MS);
+        assert!(!b.readings.is_empty(), "readings came");
+        assert!(b.readings.iter().all(|r| r.status.contains(Status::OVERLOAD)), "none of them could show the touch");
+        assert!(b.inst.bar().take().is_some_and(|s| s.overload), "open again");
+    }
+
+    #[test]
+    fn a_reading_outside_the_limits_beeps_until_the_limits_go_off() {
+        let mut b = Bench::new(Function::Dcv, 1.5, 8);
+        b.apply(Command::Limits(Limits { on: true, lo: 0.0, hi: 1.0 }));
+        b.run(S);
+        assert!(b.words.len() == 1 && b.words[0].1, "{:?}", b.words);
+        b.apply(Command::Limits(Limits { on: false, lo: 0.0, hi: 1.0 }));
+        assert_eq!(b.words[1], (b.now, false), "at once");
+    }
+}

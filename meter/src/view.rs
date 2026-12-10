@@ -26,4 +26,10 @@ pub trait View {
     /// The running meter's frame: draws what changed since the last call; returns the rectangles that did, and the
     /// whole frame, one word a pixel: 0x00RRGGBB, the display's XRGB8888.
     fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]);
+
+    /// The bargraph alone, drawn as soon as its conversion changes; the rest waits for [`Self::frame`]. A view
+    /// without one draws the whole frame.
+    fn bar_frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        self.frame(app)
+    }
 }

@@ -3,17 +3,18 @@
 
 //! The meter's state and what the front panel and the touch screen can ask it to do.
 //!
-//! Every input (a key, a tap, a script line) becomes an [`Action`]; [`App::run`] applies it and takes one measurement,
-//! as one frame of the stock app does. The front end is the simulator by default, or real hardware on Linux.
+//! Every input (a key, a tap, a script line) becomes an [`Action`]; [`App::run`] applies it and draws one frame. The
+//! readings come from the measurement core ([`CoreMeter`]) over the simulator by default, or real hardware on Linux.
 //!
-//! The 2ND measurement is a second meter with its own simulator. Both see the same simulated input, so the 2ND read-out
+//! The 2ND measurement is a second core with its own simulator. Both see the same simulated input, so the 2ND read-out
 //! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
 //! only supported with the simulated front end.
 
 use std::path::PathBuf;
 
-use opendm858_dmm::{Meter, Range, Reading, Warmup};
-use opendm858_hal::dm858::frontend::{AdRaw, Sim};
+use opendm858_dmm::{Reading, Warmup};
+use opendm858_hal::dm858::frontend::AdRaw;
+use opendm858_hal::dm858::sim::Profile;
 use opendm858_hal::dm858::thermal::SocThermal;
 
 use crate::theme::{Theme, ThemeId};
@@ -24,11 +25,13 @@ mod action;
 mod beep;
 mod boot;
 mod clock;
-mod front;
 mod measure;
+mod meter;
 mod overlay;
+mod smooth;
 mod state;
 mod text;
+mod trend;
 mod update;
 mod warmup;
 #[cfg(test)]
@@ -36,9 +39,10 @@ mod tests;
 
 pub use action::Action;
 pub use clock::Clock;
-pub use front::Front;
+pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
+pub use trend::{ChartAt, TrendScale, TrendSpan};
 use boot::{boots_opendm858, BootDisk};
 
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
@@ -140,20 +144,32 @@ impl MenuPage {
     }
 }
 
-/// The 2ND measurement: its own meter and front end, and its last reading (simulated only).
+/// The 2ND measurement: its own core, and its last reading (simulated only).
 pub struct Second {
-    pub meter: Meter,
-    pub sim: Sim,
+    pub meter: CoreMeter,
     pub last: Option<Reading>,
 }
 
+impl Second {
+    /// When the reading on show began, if there is one.
+    fn shown_t(&self) -> Option<u64> {
+        self.last.as_ref().and(self.meter.snapshot().last.map(|r| r.t_ns))
+    }
+}
+
 pub struct App {
-    pub meter: Meter,
-    pub front: Front,
+    /// The measurement core, through the calls the screens use.
+    pub meter: CoreMeter,
     pub screen: Screen,
     /// The last reading the meter produced; `None` before the first measurement.
     pub last: Option<Reading>,
+    /// The core's newest reading at this frame (the digits change at most every refresh period: `last`).
+    pub newest: Option<Reading>,
+    /// The bargraph's conversion: the core's, taken when the bar can be drawn (`take_bar`; core/bar.rs).
+    pub bar: Option<opendm858_dmm::core::bar::Bar>,
     pub second: Option<Second>,
+    /// Utility > Beeper as set (the state only: the core's beeper sounds for continuity, a diode and the limits
+    /// whatever it says).
     pub beeper: bool,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
@@ -172,23 +188,19 @@ pub struct App {
     pub toast: String,
     /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
     pub ad: Option<AdRaw>,
-    /// Measurements taken so far, shown in the status bar and checked by scripts.
+    /// Frames drawn so far, shown in the status bar and checked by scripts.
     pub frames: u64,
+    /// Readings the core made so far.
+    pub readings: u64,
+    /// The number of the reading on the read-out, and when it began.
+    shown: Option<(u64, u64)>,
     pub theme_id: ThemeId,
     pub theme: Theme,
-    /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold).
+    /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold); the core judges each conversion
+    /// by it.
     pub cont_threshold: f64,
     /// Display brightness in percent (1..100), stock-like scaling applied on set.
     pub brightness: u8,
-    /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
-    cont_beep_output: bool,
-    /// Last DIODE beep range: 0=none, 1=0.030..0.75V, 2=0.75..2.0V.
-    diode_beep_range: u8,
-    #[cfg(target_os = "linux")]
-    ord_gpio: Option<std::fs::File>,
-    /// Cached ord_gpio_ctl beeper state flag (STATE_SET). Driver starts disabled; tracked for stock-like SWITCH-only transitions.
-    #[cfg(target_os = "linux")]
-    ord_state_enabled: bool,
     /// Ethernet/network configuration (persisted).
     pub net: NetConfig,
     /// Cached network status text for UI display.
@@ -213,26 +225,8 @@ pub struct App {
     pub limit_hi: f64,
     /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
     pub limit_pass: Option<bool>,
-    limit_beep_output: bool,
-    /// Display smoothing state: the running average of the readings and the last time the
-    /// visible number moved. Bench-meter behaviour - the digits settle instead of flickering
-    /// at every sample (the trend and the statistics keep the raw values).
-    disp_ema: Option<f64>,
-    disp_at: Option<std::time::Instant>,
-    /// The range of the last trend sample: a sample taken while the range is changing
-    /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
-    /// and lands in the chart and the MIN/MAX as an impossible value.
-    trend_range: Option<Range>,
-    /// OL debounce: an open circuit freezes the trend after a few overloaded samples
-    /// (a single one is a contact blip), and the trace resumes when the input returns.
-    ol_frames: u32,
-    trend_hold: bool,
-    /// Samples wait here ~200 ms before the chart draws them: the window where an open
-    /// circuit (or a range change) cancels them, so no transition garbage reaches the trend.
-    trend_pending: Vec<(std::time::Instant, f32)>,
-    /// After a range change / OL / reconnect, hold off trend samples for a moment so the
-    /// settling transient (and autorange walk) does not paint unreal min/max on the chart.
-    trend_block_until: Option<std::time::Instant>,
+    /// How often the read-out's digits change (smooth.rs): at most every refresh period.
+    display: smooth::Throttle,
     /// Update file browser: the current directory and its entries (name, is_dir).
     pub browse_dir: String,
     pub browse_entries: Vec<(String, bool)>,
@@ -242,12 +236,8 @@ pub struct App {
     pub value_face: String,
     /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
     pub value_faces: Vec<String>,
-    /// Recent main-reading values for trend plot (OL/invalid = NaN).
-    pub trend: Vec<f32>,
-    /// Last time a trend sample was pushed (rate-limits trend scroll speed).
-    trend_last_push: Option<std::time::Instant>,
-    /// Trend sample interval in ms; 0 = auto (follows measurement rate).
-    pub trend_ms: u64,
+    /// The span the main read-out's trend chart shows (trend.rs); its readings are the core's memory.
+    pub trend: trend::Trend,
     /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
     state_file: Option<PathBuf>,
     /// The time the display smoothing and the trend run on.
@@ -271,20 +261,21 @@ impl Default for App {
 }
 
 impl App {
-    /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value).
+    /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value), on a core that moves a
+    /// frame at a time.
     pub fn new() -> Self {
-        Self::with_front(Front::sim_default())
+        Self::with_meter(CoreMeter::stepped(Profile::Ideal, SIM_INPUT))
     }
 
-    /// A meter on `front` with the default settings, on the system clock, keeping no settings.
-    pub fn with_front(front: Front) -> Self {
-        Self::start(front, None, Clock::System)
+    /// A meter on `meter` with the default settings, on the system clock, keeping no settings.
+    pub fn with_meter(meter: CoreMeter) -> Self {
+        Self::start(meter, None, Clock::System)
     }
 
-    /// A meter on `front` that reads its settings from `state_file` (if it exists), writes them back there on a
+    /// A meter on `meter` that reads its settings from `state_file` (if it exists), writes them back there on a
     /// change, and runs on `clock`.
-    pub fn start(front: Front, state_file: Option<PathBuf>, clock: Clock) -> Self {
-        let soc_thermal = if front.is_sim() {
+    pub fn start(meter: CoreMeter, state_file: Option<PathBuf>, clock: Clock) -> Self {
+        let soc_thermal = if meter.is_sim() {
             None
         } else {
             let sensor = SocThermal::discover();
@@ -296,10 +287,11 @@ impl App {
         };
         let (net_tx, net_rx) = std::sync::mpsc::channel();
         let mut app = Self {
-            meter: Meter::new(),
-            front,
+            meter,
             screen: Screen::Main,
             last: None,
+            newest: None,
+            bar: None,
             second: None,
             beeper: false,
             boot_default: boots_opendm858(&BootDisk::meter()),
@@ -311,6 +303,8 @@ impl App {
             toast: String::new(),
             ad: None,
             frames: 0,
+            readings: 0,
+            shown: None,
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             cont_threshold: 10.0,
@@ -318,14 +312,7 @@ impl App {
             limit_lo: 0.0,
             limit_hi: 1.0,
             limit_pass: None,
-            limit_beep_output: false,
             brightness: 100,
-            cont_beep_output: false,
-            diode_beep_range: 0,
-            #[cfg(target_os = "linux")]
-            ord_gpio: None,
-            #[cfg(target_os = "linux")]
-            ord_state_enabled: false,
             net: NetConfig::default(),
             net_status: String::new(),
             net_tx,
@@ -335,21 +322,13 @@ impl App {
             sys: crate::sysinfo::SysInfo::default(),
             sys_refresh_at: std::time::Instant::now(),
             overlays: Vec::new(),
-            disp_ema: None,
-            disp_at: None,
-            trend_range: None,
-            ol_frames: 0,
-            trend_hold: false,
-            trend_pending: Vec::new(),
-            trend_block_until: None,
+            display: smooth::Throttle::default(),
             browse_dir: String::new(),
             browse_entries: Vec::new(),
             value_font: ValueFont::Mega,
             value_face: DEFAULT_VALUE_FACE.to_string(),
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
-            trend: Vec::new(),
-            trend_last_push: None,
-            trend_ms: 0,
+            trend: trend::Trend::default(),
             state_file,
             warmup: Warmup::new(),
             soc_thermal,
@@ -385,18 +364,61 @@ impl App {
         self.save_state();
     }
 
-    /// Sets the simulated input of the main (and 2ND, if sim) measurements.
+    /// What a touch on a trend chart `width` columns wide means now.
+    pub fn chart_at(&self, width: i32) -> ChartAt {
+        let mem = self.meter.memory();
+        let first_ns = mem.get(mem.span().first).map(|r| r.t_ns);
+        ChartAt { now_ns: self.meter.now_ns(), first_ns, width: width.max(2) as usize }
+    }
+
+    /// A simulated meter of `profile` in place of this one, with the same input, from its power-on settings (scripts:
+    /// `sim profile`).
+    pub fn use_simulator(&mut self, profile: Profile) {
+        self.meter = CoreMeter::stepped(profile, self.meter.input());
+        self.second = None;
+        self.last = None;
+        self.display.reset();
+    }
+
+    /// Sets the simulated noise of the main measurement: each conversion off by `f` of the range's full scale (rms;
+    /// the DM858 profile of the simulator).
+    pub fn set_noise(&mut self, f: f64) -> Result<(), String> {
+        let sim = self.meter.sim().ok_or("noise is only supported with the simulated front end")?;
+        sim.set_noise(f);
+        Ok(())
+    }
+
+    /// Sets the simulated input of the main (and 2ND) measurements: one signal each function reads its own way.
     pub fn set_input(&mut self, v: f64) {
-        if let Err(e) = self.front.set_input(v) {
-            self.toast = e;
+        if let Err(e) = self.meter.set_input(v) {
+            self.toast = e.into();
             return;
         }
         if let Some(s) = self.second.as_mut() {
-            s.sim.set_input(v);
+            let _ = s.meter.set_input(v);
         }
     }
 
-    /// Applies an action and takes a measurement. A refused action leaves the state as it was and says why in `toast`.
+    /// Draws frames until each running read-out shows a reading that began after now, ten frames at most: what a
+    /// person waits for after a key before reading the display. A holding read-out waits for nothing.
+    pub fn settle(&mut self) {
+        let main = self.meter.now_ns();
+        let second = self.second.as_ref().map(|s| s.meter.now_ns());
+        for _ in 0..10 {
+            let main_done = self.meter.is_holding() || self.shown.is_some_and(|(_, t)| t >= main);
+            let second_done = match (self.second.as_ref(), second) {
+                (Some(s), Some(from)) => s.meter.is_holding() || s.shown_t().is_some_and(|t| t >= from),
+                _ => true,
+            };
+            if main_done && second_done {
+                return;
+            }
+            self.measure();
+        }
+    }
+
+    /// Applies an action and draws a frame. A refused action leaves the state as it was and says why in `toast`. What
+    /// starts a new segment of the trend (another function, sensor type or quantity) is the core's to say.
     pub fn run(&mut self, a: Action) {
         self.toast.clear();
         if let Err(e) = self.apply(a) {

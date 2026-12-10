@@ -1,0 +1,27 @@
+# The measurement core on the simulated DM858 - its conversion timing, settling and noise: one reading per window of
+# the rate, nothing lost while the screen draws, and the statistics the readings' own.
+sim profile dm858
+input 1.0
+press Clear trend
+frames 50
+expect lost 0
+expect range label AUTO 1 V
+expect stats_mean 1.0 0.00001
+# Medium: a reading per 100 ms window
+expect stats_n 53
+press MEDIUM
+press FAST
+expect rate F
+press Clear trend
+frames 10
+# Fast: a reading per 25 ms window
+expect stats_n 48
+expect lost 0
+shot target/test-shots/core-dm858-fast.png
+# 1 V on the fixed 100 mV range: an overload, shown as one
+press AUTO
+press 100 mV
+expect range index 0
+frames 5
+expect display OL
+shot target/test-shots/core-dm858-ol.png

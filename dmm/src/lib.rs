@@ -4,19 +4,21 @@
 //! Measurement domain of the Rigol DM858.
 //!
 //! The crate is platform independent: [`Function`], [`Range`] and [`Rate`] mirror the values the stock app sends to its
-//! hardware daemon; [`Meter`] turns front-end samples into readings, autoranges and applies the user calculations that
-//! the app offers (`REL`, `dB`, `dBm`, min/max/average, total); [`scpi`] parses and formats the three command sets the
-//! app knows (Rigol, Agilent 34401A, Fluke 45).
+//! hardware daemon; [`core`] is the measurement core - the acquisition that owns the front end, the readings, their
+//! memory and statistics, the user calculations the app offers (`REL`, `dB`, `dBm`, min/max/average, total) - and the
+//! one source of every number the meter shows or answers; [`scpi`] parses the three command sets the app knows (Rigol,
+//! Agilent 34401A, Fluke 45).
 //!
-//! Hardware access is behind `opendm858_hal::dm858::frontend::FrontEnd`, so the whole crate runs and is tested on a PC.
+//! Hardware access is behind `opendm858_hal::dm858::frontend::Converter`, so the whole crate runs and is tested on a PC.
 
-pub mod engine;
+pub mod core;
 pub mod reading;
 pub mod scpi;
 pub mod settings;
 pub mod warmup;
 
-pub use engine::{Calculation, Meter, TriggerSource};
+pub use crate::core::math::Calculation;
+pub use crate::core::trigger::Source as TriggerSource;
 pub use reading::{scpi_number, Reading, Unit};
 pub use settings::{Function, Range, Rate, Settings};
 pub use warmup::{Warmup, WarmupState};

@@ -35,6 +35,11 @@ without writing anything.
   take 15 or 30 ms to draw land alike. What the user does (a touch, a key, the Remote UI) is drawn and shown at the
   next vblank, and the count starts again from there. A 50 ms timer instead put only about half the frames 4 vblanks
   apart, the rest 3 to 9: a visible stutter.
+- **The bar graph is not paced:** it shows the measurement's conversions, not its readings (`dmm/src/core/bar.rs`:
+  between two frames the core keeps the newest, a value over an overload, in continuity the lowest - every contact
+  the beeper hears reaches the bar). When its conversion changes, the loop draws the bar alone and flips it in at the
+  next vblank, with a frame held for its slot if there is one, and never while a flip is on its way; the bar's own
+  flips leave the count be.
 - **The screen over the network** is the app's Remote UI (`http://<meter>/`, port 80, `meter/src/serve.rs`; anyone may
   watch, and *System -> Remote control* lets the browser use the meter): while a browser watches, the loop copies the
   rectangles each drawn frame changed from the app's own frame in RAM, and an encoder thread run-length encodes them

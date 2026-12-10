@@ -31,6 +31,24 @@ export struct PageLine {
     base: length,
 }
 
+// A label of the trend's value scale: its text and its baseline from the grid's top.
+export struct AxisLabel {
+    text: string,
+    y: length,
+}
+
+// A line of the trend's statistics: its caption and its value.
+export struct StatRow {
+    caption: string,
+    value: string,
+}
+
+// A label of the trend's time scale: its text and the column of its line from the grid's left.
+export struct TimeLabel {
+    text: string,
+    x: length,
+}
+
 // One read-out: the main one or the 2ND, all but its value. The value is apart (`main-cells`, `second-cells`): it
 // changes every reading, and whatever reads a struct is drawn again when any of its fields changes.
 export struct Reading {
@@ -72,7 +90,7 @@ export global Meter {
     // the main read-out
     in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", unit: "mV", color: #f2f020 };
     // its value, a character a cell (a decimal point shares its digit's), so a new reading redraws only the
-    // characters that changed; and its shape, the value with every digit an 8, which sets the size
+    // characters that changed; and its shape, the value with every cell an 8, which sets the size
     in property <[string]> main-cells;
     in property <string> main-shape;
     // the value's size: a share of the largest that fits (the Value size setting)
@@ -98,19 +116,25 @@ export global Meter {
     in property <string> bar-mid;
     in property <string> bar-max;
 
-    // the trend: the grid and the trace as an image the grid's size (MainWindow's trend-points and trend-rows); the
+    // the trend: the grid and the readings as an image the grid's size (MainWindow's trend-points and trend-rows); the
     // scale and the statistics
-    in property <string> trend-interval: "Auto";
+    // the span chip's text
+    in property <string> trend-span: "1 min";
     in property <image> trend-image;
     // "no trend data" or "OL / no data" when there is no trace; empty otherwise
     in property <string> trend-note: "no trend data";
-    in property <string> trend-hi;
-    in property <string> trend-mid;
-    in property <string> trend-lo;
-    in property <string> trend-max;
-    in property <string> trend-min;
-    in property <string> trend-rel: "---";
-    in property <bool> trend-rel-on;
+    // the value scale's labels (the top one with the unit) and the time scale's
+    in property <[AxisLabel]> trend-ylabels;
+    in property <[TimeLabel]> trend-tlabels;
+    // the statistics since the last clear, in the value scale's units; how many readings and how long they cover;
+    // the REL reference while REL is on (empty otherwise)
+    in property <[StatRow]> trend-stats;
+    in property <string> trend-count;
+    in property <string> trend-since;
+    in property <string> trend-rel;
+    // looking back: the chart stays where a finger stopped it (Live returns to now); what the cursors read
+    in property <bool> trend-paused;
+    in property <string> trend-cursor;
 
     // the 2ND read-out, and its value as `main-cells`
     in property <bool> second-on;
@@ -174,7 +198,12 @@ export global Meter {
     callback trigger();
     callback menu-button();
     callback function(int);
-    callback trend-interval-next();
+    callback trend-span-open();
+    callback trend-clear();
+    // a tap or a drag on the trend's chart: the pixel, or the pixels moved to the right, and the chart's width
+    callback trend-tap(int, int);
+    callback trend-pan(int, int);
+    callback trend-live();
     callback swap();
     callback back();
     callback list-pick(int);

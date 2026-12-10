@@ -3,8 +3,8 @@
 
 //! What a key, a tap or a script line asks the meter to do ([`Action`]), and [`App::apply`], which does it.
 
-use opendm858_dmm::{Calculation, Function, Meter, Range, Rate, Unit};
-use opendm858_hal::dm858::frontend::Sim;
+use opendm858_dmm::{Calculation, Function, Range, Rate, Unit};
+use opendm858_hal::dm858::frontend::{Debug, DebugReply};
 use opendm858_hal::dm858::range;
 
 use crate::keyboard::{KbPage, KbTarget, Keyboard};
@@ -13,7 +13,7 @@ use crate::theme::ThemeId;
 
 use super::boot::{self, BootDisk};
 use super::update::{install_package, usb_roots};
-use super::{App, Front, ListKind, MenuPage, Overlay, Screen, Second, ValueFont, CONT_THRESHOLD_STEPS};
+use super::{App, ListKind, MenuPage, Overlay, Screen, Second, TrendScale, TrendSpan, ValueFont, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub enum Action {
     Second(Option<Function>),
     /// The switch-over icon of the 2ND display: main and 2ND swap places.
     Swap,
-    /// The beeper on or off (the state only; the meter has no beeper driver yet).
+    /// Utility > Beeper on or off (the state only: the core's beeper sounds whatever it says).
     Beeper,
     /// Boot OpenDM858 by default: sets the boot-recovery command in misc and breaks the magic
     /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
@@ -103,10 +103,24 @@ pub enum Action {
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
     BrightnessPreview(u8),
-    /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
-    TrendIntervalNext,
+    /// Open or close the list of the trend's spans.
+    TrendSpanDropdown,
+    /// Show this span of time in the trend, and keep it.
+    TrendSpanSet(TrendSpan),
     /// Clear the trend and the statistics of the Math page.
     TrendClear,
+    /// A tap on the trend chart, `x` pixels from its left on a chart `width` wide: it stops there with a cursor.
+    TrendTap { x: i32, width: i32 },
+    /// A drag on the trend chart, `dx` pixels to the right on a chart `width` wide: it looks further back.
+    TrendPan { dx: i32, width: i32 },
+    /// The trend follows the readings again.
+    TrendLive,
+    /// The trend's value scales, from the Display page.
+    TrendScaleDropdown,
+    TrendScaleSet(TrendScale),
+    /// The filters, from the Display page; one of `FILTERS`.
+    FilterDropdown,
+    FilterSet(u8),
     /// Toggle network mode between DHCP and Static.
     NetModeToggle,
     /// Toggle SSH server enable/disable.
@@ -158,7 +172,7 @@ impl App {
     /// front-panel MCU to power-cycle the whole meter (kernel/sunxi/meter-power.sh), so whatever starts next - the
     /// stock included - finds the panel as at power-on. Never on a PC.
     fn restart_meter(&mut self) {
-        if self.front.is_sim() {
+        if self.meter.is_sim() {
             self.toast = "Reboot: only on the meter, not with the simulated front end".into();
             return;
         }
@@ -172,15 +186,16 @@ impl App {
     pub(super) fn apply(&mut self, a: Action) -> Result<(), String> {
         match a {
             Action::Function(f) => {
-                self.meter.set_function(f);
+                // pressing the function the meter is in changes nothing: the trend and the read-out stay
+                if f != self.meter.settings().function {
+                    self.meter.set_function(f);
+                    // a reading carries the unit of the function it was taken in: drop it, or the
+                    // new function shows the old value with the old unit (ohms on the Sensor screen)
+                    self.last = None;
+                    self.display.reset();
+                    self.save_state();
+                }
                 self.screen = Screen::Main;
-                self.trend.clear();
-                // a reading carries the unit of the function it was taken in: drop it, or the
-                // new function shows the old value with the old unit (ohms on the Sensor screen)
-                self.last = None;
-                self.disp_ema = None;
-                self.disp_at = None;
-                self.save_state();
             }
             Action::Auto => {
                 self.meter.set_calculation(Calculation::None).map_err(String::from)?;
@@ -281,15 +296,13 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Second(Some(f)) => {
-                if !self.front.is_sim() {
+                if !self.meter.is_sim() {
                     return Err("2ND is only supported with the simulated front end".into());
                 }
-                let input = self.front.input().unwrap_or(0.0);
                 match self.second.as_mut() {
                     Some(s) => s.meter.set_function(f),
                     None => {
-                        let mut s = Second { meter: Meter::new(), sim: Sim::new(), last: None };
-                        s.sim.set_input(input);
+                        let mut s = Second { meter: self.meter.sibling()?, last: None };
                         s.meter.set_function(f);
                         self.second = Some(s);
                     }
@@ -297,38 +310,19 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Swap => {
-                if !self.front.is_sim() {
+                if !self.meter.is_sim() {
                     return Err("2ND swap is only supported with the simulated front end".into());
                 }
                 let s = self.second.as_mut().ok_or("2ND is off")?;
+                // each read-out has its core: the swap trades them, with their trends
                 std::mem::swap(&mut self.meter, &mut s.meter);
-                // swap front ends: main must be sim here
-                match &mut self.front {
-                    Front::Sim(main_sim) => std::mem::swap(main_sim, &mut s.sim),
-                    #[cfg(target_os = "linux")]
-                    Front::Hw(_) => return Err("2ND swap is only supported with the simulated front end".into()),
-                }
                 std::mem::swap(&mut self.last, &mut s.last);
+                self.display.reset();
             }
-            Action::Beeper => {
-                self.beeper = !self.beeper;
-                // Don't disrupt active continuity beep output. When idle, reflect utility beeper setting in driver state.
-                if !self.cont_beep_output {
-                    #[cfg(target_os = "linux")]
-                    {
-                        const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
-                        let en = self.beeper;
-                        if let Some(fd) = self.ord_fd() {
-                            Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, if en { 1 } else { 0 });
-                            self.ord_state_enabled = en;
-                        }
-                    }
-                }
-                // If continuity output is active, keep driver state enabled; utility setting will be applied on next idle transition/toggle.
-            }
+            Action::Beeper => self.beeper = !self.beeper,
             Action::BootDefaultToggle => {
                 // it writes the eMMC's loader area: never on a PC (a card reader there is /dev/mmcblk0 too)
-                if self.front.is_sim() {
+                if self.meter.is_sim() {
                     return Err("Boot default: only on the meter, not with the simulated front end".into());
                 }
                 let want = !self.boot_default;
@@ -405,11 +399,12 @@ impl App {
                 self.close_overlays();
                 self.screen = Screen::About;
             }
-            Action::ReadAd => match self.front.read_ad_raw() {
-                Ok(ad) => {
+            Action::ReadAd => match self.meter.debug(Debug::ReadAd) {
+                Ok(DebugReply::Ad(ad)) => {
                     self.ad = Some(ad);
                     self.toast = "AD read ok".into();
                 }
+                Ok(_) => self.toast = "AD read: no answer".into(),
                 Err(e) => {
                     self.ad = None;
                     self.toast = format!("AD read: {e}");
@@ -440,26 +435,44 @@ impl App {
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
             }
             Action::TrendClear => {
-                self.trend.clear();
-                self.trend_pending.clear();
-                self.trend_last_push = None;
-                self.trend_range = None;
-                self.trend_hold = false;
-                self.trend_block_until = None;
-                self.ol_frames = 0;
+                // the trend and MIN/MAX/AVERAGE/TOTAL are one set of statistics to the user: the core's
+                self.meter.clear();
+                self.trend.live();
                 self.toast = "statistics cleared".to_string();
             }
-            Action::TrendIntervalNext => {
-                self.trend_ms = match self.trend_ms {
-                    0 => 20,
-                    20 => 50,
-                    50 => 100,
-                    100 => 200,
-                    200 => 400,
-                    _ => 0,
-                };
+            Action::TrendTap { x, width } => {
+                let at = self.chart_at(width);
+                self.trend.tap(x, &at);
+            }
+            Action::TrendPan { dx, width } => {
+                let at = self.chart_at(width);
+                self.trend.pan(dx, &at);
+            }
+            Action::TrendLive => self.trend.live(),
+            Action::TrendScaleDropdown => self.toggle_list(ListKind::TrendScale),
+            Action::TrendScaleSet(scale) => {
+                self.trend.scale = scale;
+                self.close_list(ListKind::TrendScale);
                 self.save_state();
-                self.toast = format!("Trend: {}", self.trend_interval_label());
+                self.toast = format!("Trend scale: {}", scale.name());
+            }
+            Action::FilterDropdown => self.toggle_list(ListKind::Filter),
+            Action::FilterSet(i) => {
+                let f = super::filter_spec(i as usize);
+                self.meter.set_filter(f);
+                self.close_list(ListKind::Filter);
+                self.save_state();
+                self.toast = format!("Filter: {}", super::filter_name(&f));
+            }
+            Action::TrendSpanDropdown => {
+                self.toggle_list(ListKind::TrendSpan);
+                self.screen = Screen::Main;
+            }
+            Action::TrendSpanSet(span) => {
+                self.trend.set_span(span, self.meter.now_ns());
+                self.close_list(ListKind::TrendSpan);
+                self.save_state();
+                self.toast = format!("Trend: {}", span.label());
             }
             Action::NetModeToggle => {
                 self.net.mode = match self.net.mode {
@@ -499,8 +512,8 @@ impl App {
             }
             Action::ChopToggle => {
                 let on = !self.meter.settings().chop;
+                // the chopper moves the offset: the core starts a new segment of readings and statistics
                 self.meter.set_chop(on);
-                self.meter.clear_stats();
                 self.save_state();
                 self.toast = format!("AD1 chop: {}", if on { "on" } else { "off" });
             }

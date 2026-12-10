@@ -79,6 +79,17 @@ pub fn overrange(function: WireFunction, range: i8) -> f64 {
     }
 }
 
+/// Where the converter itself runs out, as a share of the range's full scale: a reading beyond it is not a number but
+/// "too much". The ACV ranges 100 mV to 10 V read through the RMS converter, whose output rails at about 105 % of full
+/// scale (`SQ_FS` in the decode), below their documented 20 % overrange; elsewhere the overrange is the limit.
+/// Provisional until the overload points are measured on the meter.
+pub fn ceiling(function: WireFunction, range: i8) -> f64 {
+    match function {
+        WireFunction::Acv if (0..=2).contains(&range) => 1.05,
+        _ => f64::INFINITY,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

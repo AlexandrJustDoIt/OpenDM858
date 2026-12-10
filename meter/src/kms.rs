@@ -367,6 +367,14 @@ impl Display {
         self.landed_us
     }
 
+    /// A flip is on its way: presenting now would wait for it to land.
+    pub fn flip_pending(&mut self) -> bool {
+        if self.pending {
+            let _ = self.read_events(0);
+        }
+        self.pending
+    }
+
     /// Shows a frame (`frame_w` words a row) in which `rects` changed since the last one: the first frame whole, with
     /// a mode set; then a flip at the next vblank. Waits for the flip before this one to land first.
     pub fn present(&mut self, frame: &[u32], frame_w: usize, rects: &[Rect]) -> io::Result<()> {
