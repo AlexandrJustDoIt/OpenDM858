@@ -85,7 +85,8 @@ export component Trend inherits Rectangle {
                 }
             }
             moved => {
-                if (self.pressed && Math.abs(self.mouse-x - self.last-x) >= 2px) {
+                if (self.pressed && self.mouse-x >= 0px && self.mouse-x <= self.width && self.mouse-y >= 0px
+                    && self.mouse-y <= self.height && Math.abs(self.mouse-x - self.last-x) >= 2px) {
                     Meter.chart-pan(Math.round((self.mouse-x - self.last-x) / 1px));
                     self.last-x = self.mouse-x;
                 }

@@ -15,8 +15,8 @@ const ABS_MT_POSITION_X: u16 = 0x35;
 const ABS_MT_POSITION_Y: u16 = 0x36;
 const ABS_MT_TRACKING_ID: u16 = 0x39;
 const ABS_MT_SLOT: u16 = 0x2f;
-/// A pinch zooms one step each time the fingers' distance changes by this factor.
-const PINCH_STEP: f32 = 1.25;
+/// Where a touch that a pinch interrupts is let go: off the screen, so it is no tap on whatever it started on.
+pub(crate) const NOWHERE: i32 = -10_000;
 
 /// One step of a touch, reported once a whole evdev frame (up to SYN_REPORT) has arrived: the tracking id comes
 /// before the position, so a press is known only with its coordinates at the end of the frame.
@@ -25,7 +25,9 @@ pub(crate) enum Touch {
     Down(i32, i32),
     Move(i32, i32),
     Up(i32, i32),
-    /// Two fingers spread (steps > 0: zoom in) or closed around (x, y), in steps of `PINCH_STEP`.
+    /// Two fingers came down; (x, y) is between them.
+    PinchStart(i32, i32),
+    /// The fingers' distance against the start, in permille (2000: twice as far apart), (x, y) between them.
     Pinch(i32, i32, i32),
 }
 
@@ -58,8 +60,8 @@ pub(crate) struct TouchInput {
     slots: [Slot; 2],
     slot: usize,
     slotted: bool,
-    /// A pinch runs: the fingers' distance at its start and the zoom steps reported so far; single-finger events wait
-    /// until every finger is lifted after it.
+    /// A pinch runs: the fingers' distance at its start and the scale last reported (permille); single-finger events
+    /// wait until every finger is lifted after it.
     pinch: Option<(f32, i32)>,
     after_pinch: bool,
 }
@@ -181,19 +183,20 @@ impl TouchInput {
             let (cx, cy) = ((a.x + b.x) / 2, (a.y + b.y) / 2);
             match self.pinch {
                 None => {
-                    // the first finger's touch ends where it is: no tap, no drag goes on under the pinch
-                    if let Some(p) = self.reported.take() {
-                        out.push(Touch::Up(p.0, p.1));
+                    // the first finger's touch is let go off the screen: no tap, no double tap, nothing it started on
+                    if self.reported.take().is_some() {
+                        out.push(Touch::Move(NOWHERE, NOWHERE));
+                        out.push(Touch::Up(NOWHERE, NOWHERE));
                     }
-                    self.pinch = Some((d, 0));
+                    out.push(Touch::PinchStart(cx, cy));
+                    self.pinch = Some((d, 1000));
                 }
-                Some((d0, done)) => {
-                    // a step is complete at its boundary (0.8 is exactly one step out, not 0.99999 of one)
-                    let r = (d / d0).ln() / PINCH_STEP.ln();
-                    let steps = (r + r.signum() * 1e-3).trunc() as i32;
-                    if steps != done {
-                        out.push(Touch::Pinch(cx, cy, steps - done));
-                        self.pinch = Some((d0, steps));
+                Some((d0, last)) => {
+                    let scale = (d / d0 * 1000.0).round() as i32;
+                    // the fingers jitter: a change of 1 % or more is worth a frame
+                    if (scale - last).abs() >= 10 {
+                        out.push(Touch::Pinch(cx, cy, scale));
+                        self.pinch = Some((d0, scale));
                     }
                 }
             }
@@ -271,15 +274,16 @@ mod tests {
         // one finger down and moved, slot 0
         let out = feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 0), (EV_ABS, ABS_MT_TRACKING_ID, 1), (EV_ABS, ABS_MT_POSITION_X, 400), (EV_ABS, ABS_MT_POSITION_Y, 300), SYN]);
         assert_eq!(out, vec![Touch::Down(400, 300)]);
-        // the second finger: the first one's touch ends, the pinch starts at 200 px apart
+        // the second finger: the first one's touch is let go off the screen, the pinch starts at 200 px apart
         let out = feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 1), (EV_ABS, ABS_MT_TRACKING_ID, 2), (EV_ABS, ABS_MT_POSITION_X, 600), (EV_ABS, ABS_MT_POSITION_Y, 300), SYN]);
-        assert_eq!(out, vec![Touch::Up(400, 300)]);
-        // spread to 320 px apart: 1.6 = two steps of 1.25 in, around the middle
+        assert_eq!(out, vec![Touch::Move(NOWHERE, NOWHERE), Touch::Up(NOWHERE, NOWHERE), Touch::PinchStart(500, 300)]);
+        // spread to 320 px apart: 1.6 times, around the middle
         let out = feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 720), SYN]);
-        assert_eq!(out, vec![Touch::Pinch(560, 300, 2)]);
-        // closed to 160 px: back past the start, three steps out (0.8 = -1)
+        assert_eq!(out, vec![Touch::Pinch(560, 300, 1600)]);
+        // a pixel of jitter is no frame; closed to 160 px: 0.8
+        assert!(feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 721), SYN]).is_empty());
         let out = feed(&mut t, &[(EV_ABS, ABS_MT_POSITION_X, 560), SYN]);
-        assert_eq!(out, vec![Touch::Pinch(480, 300, -3)]);
+        assert_eq!(out, vec![Touch::Pinch(480, 300, 800)]);
         // one finger lifted: nothing (no tap), the other lifted: still nothing
         assert!(feed(&mut t, &[(EV_ABS, ABS_MT_TRACKING_ID, -1), SYN]).is_empty());
         assert!(feed(&mut t, &[(EV_ABS, ABS_MT_SLOT, 0), (EV_ABS, ABS_MT_TRACKING_ID, -1), SYN]).is_empty());

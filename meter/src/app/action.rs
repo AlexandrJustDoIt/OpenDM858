@@ -126,6 +126,10 @@ pub enum Action {
     ChartPan(i16, u16),
     /// The chart back to the newest samples.
     ChartLive,
+    /// A pinch starts with its anchor at permille of the chart's width, on a chart that many pixels wide.
+    ChartPinchStart(u16, u16),
+    /// The pinch's scale in permille against its start.
+    ChartPinch(u32),
     /// Trend and histogram swap places (the preview in the left column is the other one).
     ChartSwap,
     /// The histogram's next bin count.
@@ -511,6 +515,8 @@ impl App {
             Action::ChartZoom(steps, points) => self.chart_zoom(steps as i32, points as usize),
             Action::ChartPan(dx, points) => self.chart_pan(dx as i32, points as usize),
             Action::ChartLive => self.chart_go_live(),
+            Action::ChartPinchStart(frac, points) => self.chart_pinch_start(frac as f32 / 1000.0, points as usize),
+            Action::ChartPinch(scale) => self.chart_pinch(scale as f32 / 1000.0),
             Action::ChartSwap => {
                 self.chart.view = match self.chart.view {
                     super::ChartView::Trend => super::ChartView::Histogram,

@@ -46,11 +46,14 @@ pub struct Chart {
     pub bins: u32,
     /// Clear was tapped once: a second tap before then clears.
     pub clear_armed: Option<Instant>,
+    /// A pinch (or a wheel zoom) runs: the window at its start (span, start, end of the history then, chart width) and
+    /// where between the window's ends its anchor lies (0 left, 1 right).
+    pub pinch_from: Option<(usize, usize, usize, usize, f32)>,
 }
 
 impl Default for Chart {
     fn default() -> Self {
-        Self { view: ChartView::Trend, span: 0, end: None, bins: 32, clear_armed: None }
+        Self { view: ChartView::Trend, span: 0, end: None, bins: 32, clear_armed: None, pinch_from: None }
     }
 }
 
@@ -67,7 +70,7 @@ pub struct Histogram {
 
 impl App {
     /// A sample into the history, at `at`.
-    pub(super) fn push_trend(&mut self, v: f32, at: Instant) {
+    pub(crate) fn push_trend(&mut self, v: f32, at: Instant) {
         let t0 = *self.trend_t0.get_or_insert(at);
         self.trend.push(v);
         self.trend_t.push(at.saturating_duration_since(t0).as_secs_f32());
@@ -121,6 +124,27 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A pinch starts with its anchor at `frac` of the window's width (0 left, 1 right) on a chart `points` wide.
+    pub(super) fn chart_pinch_start(&mut self, frac: f32, points: usize) {
+        let (start, end) = self.chart_window(points);
+        let span = (end - start).max(1).max(if self.chart.span == 0 { points } else { self.chart.span });
+        self.chart.pinch_from = Some((span, start, self.trend.len(), points, frac.clamp(0.0, 1.0)));
+    }
+
+    /// The pinch at `scale` (the fingers' distance against the start; 2: zoomed in twice): the sample under the
+    /// anchor stays where it is; a window that reaches the newest sample is live.
+    pub(super) fn chart_pinch(&mut self, scale: f32) {
+        let Some((span0, start0, len0, points, frac)) = self.chart.pinch_from else { return };
+        let len = self.trend.len();
+        let span = ((span0 as f32 / scale.max(0.01)).round() as usize).clamp(MIN_SPAN, len.max(points).max(MIN_SPAN));
+        let anchor = start0 as f32 + frac * span0 as f32;
+        let start = (anchor - frac * span as f32).round().max(0.0) as usize;
+        let end = start + span;
+        self.chart.span = if span == points { 0 } else { span };
+        // live while the window takes in the newest sample (of the history as the pinch began: it grows meanwhile)
+        self.chart.end = if end >= len0.min(len) { None } else { Some(end) };
     }
 
     /// Scroll the window by `dx` pixel columns of a chart `points` wide: a drag to the right goes back in time.
@@ -269,6 +293,24 @@ mod tests {
         assert_eq!(app.chart_window(600), (0, 10_000));
         app.chart_go_live();
         assert_eq!(app.chart_window(600), (9_400, 10_000));
+    }
+
+    #[test]
+    fn a_pinch_keeps_the_sample_between_the_fingers_in_place() {
+        let mut app = filled(10_000);
+        app.chart_zoom(-3, 600); // 2025 samples, live: 7975..10000
+        assert_eq!(app.chart_window(600), (7975, 10_000));
+        // fingers in the middle, spread twice as far: half the samples around the same middle one
+        app.chart_pinch_start(0.5, 600);
+        app.chart_pinch(2.0);
+        let (s, e) = app.chart_window(600);
+        assert_eq!(e - s, 1013);
+        assert_eq!((s + e) / 2, (7975 + 10_000) / 2, "the middle stays");
+        assert!(!app.chart_live());
+        // closed again past the start: wider than before, back to the newest: live
+        app.chart_pinch(0.5);
+        assert!(app.chart_live());
+        assert_eq!(app.chart_window(600).1 - app.chart_window(600).0, 4050);
     }
 
     #[test]

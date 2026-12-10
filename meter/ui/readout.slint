@@ -315,7 +315,8 @@ export component MainPanel inherits Rectangle {
                 }
             }
             moved => {
-                if (self.pressed && Math.abs(self.absolute-position.y + self.mouse-y - self.last-y) >= 2px) {
+                if (self.pressed && self.mouse-y > -200px && self.mouse-y < 200px
+                    && Math.abs(self.absolute-position.y + self.mouse-y - self.last-y) >= 2px) {
                     Meter.grip-drag(Math.round((self.absolute-position.y + self.mouse-y - self.last-y) / 1px));
                     self.last-y = self.absolute-position.y + self.mouse-y;
                 }

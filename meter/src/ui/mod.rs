@@ -66,6 +66,8 @@ pub struct SlintView {
     whole: Cell<bool>,
     /// The faces the value can be drawn in (`fonts`).
     faces: Vec<String>,
+    /// The chart as it was when the last finger came down (a pinch puts it back).
+    chart_at_down: Option<crate::app::Chart>,
 }
 
 impl SlintView {
@@ -98,7 +100,22 @@ impl SlintView {
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
             faces,
+            chart_at_down: None,
         })
+    }
+
+    /// The chart is on show and takes a zoom (the main screen, nothing open over it).
+    fn chart_shown(&self, app: &App) -> bool {
+        app.screen == crate::app::Screen::Main && app.overlays().is_empty()
+    }
+
+    /// The start of a zoom about `x`: where it lies across the chart's grid (the grid starts 310 px from the left:
+    /// the panel's 12, the read-out's 240, the scale's 58); outside it the right end.
+    fn pinch_start(&self, x: i32) -> Action {
+        let points = self.ui.get_trend_points().clamp(2, u16::MAX as i32);
+        let frac = (x - 310) as f32 / points as f32;
+        let frac = if (0.0..=1.0).contains(&frac) { frac } else { 1.0 };
+        Action::ChartPinchStart((frac * 1000.0).round() as u16, points as u16)
     }
 
     /// The faces the value can be drawn in: the bundled one first.
@@ -180,13 +197,13 @@ enum Pointer {
 }
 
 impl View for SlintView {
-    /// The wheel over the main screen zooms the chart (one step a notch).
-    fn zoom(&mut self, app: &mut App, _x: i32, _y: i32, scale: f32) {
-        if app.screen != crate::app::Screen::Main || !app.overlays().is_empty() || scale == 1.0 {
+    /// The wheel over the main screen zooms the chart about the pointer (`scale` a notch).
+    fn zoom(&mut self, app: &mut App, x: i32, _y: i32, scale: f32) {
+        if !self.chart_shown(app) || scale == 1.0 {
             return;
         }
-        let points = self.ui.get_trend_points().clamp(2, u16::MAX as i32) as u16;
-        app.run(Action::ChartZoom(if scale > 1.0 { 1 } else { -1 }, points));
+        app.run(self.pinch_start(x));
+        app.run(Action::ChartPinch((scale * 1000.0).round().max(1.0) as u32));
     }
 
     fn tap(&mut self, app: &mut App, x: i32, y: i32) {
@@ -224,22 +241,36 @@ impl View for SlintView {
 
     /// What the finger reaches answers (a held button shows it), and the actions it asks for run on `app`.
     fn touch(&mut self, app: &mut App, t: Touch) {
-        if let Touch::Pinch(x, y, steps) = t {
-            // two fingers zoom the chart: one wheel notch a step
-            for _ in 0..steps.unsigned_abs().min(8) {
-                self.zoom(app, x, y, if steps > 0 { 1.25 } else { 0.8 });
+        match t {
+            // two fingers zoom the chart about the point between them; the first finger may have dragged it a little
+            // before the second came down: the chart goes back to how it was then
+            Touch::PinchStart(x, _) => {
+                if let Some(c) = self.chart_at_down.take() {
+                    app.chart = c;
+                }
+                if self.chart_shown(app) {
+                    app.run(self.pinch_start(x));
+                }
+                return;
             }
-            return;
-        }
-        if matches!(t, Touch::Down(..)) {
-            self.step_time();
+            Touch::Pinch(_, _, permille) => {
+                if self.chart_shown(app) {
+                    app.run(Action::ChartPinch(permille.max(1) as u32));
+                }
+                return;
+            }
+            Touch::Down(..) => {
+                self.step_time();
+                self.chart_at_down = Some(app.chart.clone());
+            }
+            _ => {}
         }
         self.binding.push(&self.ui, app);
         let (x, y, ev) = match t {
             Touch::Down(x, y) => (x, y, Pointer::Down),
             Touch::Move(x, y) => (x, y, Pointer::Move),
             Touch::Up(x, y) => (x, y, Pointer::Up),
-            Touch::Pinch(..) => return,
+            Touch::Pinch(..) | Touch::PinchStart(..) => return,
         };
         self.pointer(x, y, ev);
         self.run_actions(app);
@@ -259,6 +290,44 @@ mod tests {
 
     fn view() -> SlintView {
         SlintView::new(true).expect("the Slint UI starts")
+    }
+
+    #[test]
+    fn a_pinch_zooms_about_the_fingers_and_clicks_nothing() {
+        use crate::input::touch::NOWHERE;
+        let mut app = App::new();
+        let mut v = view();
+        let t0 = std::time::Instant::now();
+        // a long history: zoomed out so the window is 2025 samples, live
+        app.trend.clear();
+        app.trend_t.clear();
+        for i in 0..20_000 {
+            app.push_trend(i as f32, t0 + std::time::Duration::from_millis(100 * i as u64));
+        }
+        let _ = v.frame(&app);
+        let points = v.ui.get_trend_points() as usize;
+        app.run(Action::ChartZoom(-3, points as u16));
+        let before = app.chart_window(points);
+        let mid_x = 310 + points as i32 / 2;
+        for round in 0..2 {
+            let (s0, e0) = app.chart_window(points);
+            // the first finger lands on the chart and drags a little before the second one comes
+            v.touch(&mut app, Touch::Down(mid_x - 100, 420));
+            v.touch(&mut app, Touch::Move(mid_x - 60, 420));
+            assert_ne!(app.chart_window(points), (s0, e0), "round {round}: the finger alone pans");
+            v.touch(&mut app, Touch::Move(NOWHERE, NOWHERE));
+            v.touch(&mut app, Touch::Up(NOWHERE, NOWHERE));
+            v.touch(&mut app, Touch::PinchStart(mid_x, 420));
+            assert_eq!(app.chart_window(points), (s0, e0), "round {round}: the pan before the pinch is undone");
+            v.touch(&mut app, Touch::Pinch(mid_x, 420, 2000));
+            let (s, e) = app.chart_window(points);
+            assert_eq!(e - s, (e0 - s0) / 2 + (e0 - s0) % 2, "round {round}: twice as far apart, half the window");
+            assert!(((s + e) as i64 - (s0 + e0) as i64).abs() <= 2, "round {round}: about the fingers' middle");
+            assert_eq!(app.screen, Screen::Main);
+            assert!(app.toast.is_empty(), "round {round}: nothing was tapped: {:?}", app.toast);
+        }
+        assert!(!app.chart_live(), "no double tap took the chart back to live");
+        assert_ne!(app.chart_window(points), before);
     }
 
     #[test]
