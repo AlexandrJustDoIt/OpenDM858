@@ -182,7 +182,32 @@ export component TopBar inherits Rectangle {
         clicked => { Meter.menu-button(); }
     }
     // the network status block: LAN always, the WiFi dongle's WLAN under it when one is present
+    // in remote the network block's place is the REMOTE box: a tap is LOCAL (refused while locked out)
+    remote := Btn {
+        visible: Meter.remote-mode != 0;
+        x: lan.x;
+        y: 5px;
+        width: lan.width;
+        height: 36px;
+        text: "REMOTE";
+        on: Meter.remote-mode == 1;
+        background: self.pressed ? Theme.btn-border : Meter.remote-mode == 2 ? Theme.warn : Theme.btn-on;
+        border-color: Meter.remote-mode == 2 ? Theme.warn : Theme.btn-on-border;
+        align: left;
+        text-left: 10px;
+        clicked => { Meter.go-local(); }
+        Text {
+            x: parent.width - self.width - 10px;
+            text: Meter.remote-mode == 2 ? "LOCKED" : "LOCAL >";
+            color: Meter.remote-mode == 2 ? #000000 : Theme.btn-on-fg;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+            height: parent.height;
+        }
+    }
     lan := Rectangle {
+        visible: Meter.remote-mode == 0;
         x: menu.x - 8px - self.width;
         y: 5px;
         width: 150px;

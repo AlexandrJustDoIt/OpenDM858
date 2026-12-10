@@ -53,6 +53,27 @@ export component MainWindow inherits Window {
         height: 172px;
         reading: Meter.second;
     }
+    // DISPlay:TEXT of a SCPI client, over the top of the chart: the reading stays in view and keeps measuring
+    if Meter.remote-text != "" && !Meter.page-shown && !Meter.browse-shown: Rectangle {
+        x: 260px;
+        y: main.y + main.height - 226px;
+        width: parent.width - 286px;
+        height: 56px;
+        border-radius: 8px;
+        background: Theme.btn-on;
+        Text {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            text: Meter.remote-text;
+            color: Theme.btn-on-fg;
+            font-size: 30px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
     BottomBar {
         x: 0px;
         y: parent.height - 68px;

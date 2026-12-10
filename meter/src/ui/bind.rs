@@ -207,6 +207,12 @@ fn sync_lines(model: &VecModel<PageLine>, lines: Vec<PageLine>) {
 fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
     let g = ui.global::<UiMeter>();
     let s = app.meter.settings();
+    g.set_remote_mode(match app.remote {
+        crate::app::RemoteMode::Local => 0,
+        crate::app::RemoteMode::Remote => 1,
+        crate::app::RemoteMode::Lockout => 2,
+    });
+    g.set_remote_text(app.remote_text.as_deref().unwrap_or("").into());
     g.set_holding(app.meter.is_holding());
     let range_label = match s.function {
         Function::Cont => format!("THR {:.0}\u{3a9}", app.cont_threshold),

@@ -56,6 +56,7 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_math(fixed(Action::Screen(Screen::Math)));
     g.on_trigger(fixed(Action::Screen(Screen::Trigger)));
     g.on_menu_button(fixed(Action::MenuToggle));
+    g.on_go_local(fixed(Action::GoLocal));
     g.on_trend_interval_next(fixed(Action::TrendIntervalNext));
     g.on_swap(fixed(Action::Swap));
     g.on_back(fixed(Action::Back));

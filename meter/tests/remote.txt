@@ -1,0 +1,33 @@
+# Remote control by a SCPI client: the REMOTE box in the top bar, the panel and the screen locked, LOCAL back.
+# The SCPI side itself is tested in src/remote.rs; here what the screen shows.
+expect remote local
+scpi SYST:REM
+expect remote remote
+shot target/test-shots/remote-box.png
+# a tap elsewhere is refused with a note, the function stays
+press ACV
+expect function DCV
+expect toast REMOTE: tap REMOTE or press BACK for local
+# the message of the client over the reading
+scpi DISP:TEXT 'PROBE TP3'
+shot target/test-shots/remote-text.png
+# LOCAL by the box
+press REMOTE
+expect remote local
+press ACV
+expect function ACV
+# locked out: the box says so and LOCAL stays refused
+scpi SYST:RWL
+expect remote lockout
+shot target/test-shots/remote-lockout.png
+press REMOTE
+expect remote lockout
+key back
+expect remote lockout
+scpi SYST:LOC
+expect remote local
+# the beep hold of the continuity settings
+key cont
+key measure
+press Beep hold 200 ms
+expect toast Beep hold: 300 ms

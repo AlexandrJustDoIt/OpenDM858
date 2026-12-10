@@ -25,7 +25,8 @@
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
 //!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
-//!                       keyboard, confirm; or none), brightness (percent)
+//!                       keyboard, confirm; or none), brightness (percent), remote (local|remote|lockout)
+//!   scpi LINE           a SCPI program message, as VXI-11 or the socket would send it (the answer is printed)
 //!   echo TEXT           print a line
 //!   # ...               comment
 //!
@@ -78,10 +79,45 @@ pub fn line(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String
     command(app, view, line)
 }
 
+thread_local! {
+    /// The SCPI engine of `scpi` lines: one per script (thread), as one VXI-11 client would have it.
+    static SCPI: std::cell::RefCell<Option<(std::sync::mpsc::Sender<crate::remote::Msg>, crate::remote::Scpi)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A SCPI program message through the engine VXI-11 and the socket use; its answer (empty for a command).
+fn scpi(app: &mut App, text: &str) -> Result<String, String> {
+    use crate::remote::{Msg, Scpi, Shared};
+    SCPI.with(|c| {
+        let mut c = c.borrow_mut();
+        let (tx, eng) = c.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            (tx, Scpi::new(rx, std::sync::Arc::new(Shared { stb: std::sync::atomic::AtomicU8::new(0) })))
+        });
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        tx.send(Msg::Line { text: text.to_string(), reply: rtx }).map_err(|e| e.to_string())?;
+        // a measuring query takes measurements: the engine runs on the frames as on the meter's loop
+        for _ in 0..5000 {
+            eng.poll(app);
+            if let Ok(a) = rrx.try_recv() {
+                return Ok(a);
+            }
+            app.measure();
+        }
+        Err(format!("scpi {text}: no answer"))
+    })
+}
+
 fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
     let w: Vec<&str> = line.split_whitespace().collect();
     let arg = |n: usize| w.get(n).copied().ok_or_else(|| format!("missing argument {n}"));
     match w[0] {
+        "scpi" => {
+            let answer = scpi(app, line[w[0].len()..].trim())?;
+            if !answer.is_empty() {
+                println!("{answer}");
+            }
+        }
         "key" => app.run(key(arg(1)?).ok_or_else(|| format!("unknown key {}", arg(1).unwrap_or("")))?),
         "theme" => {
             let name = arg(1)?;
@@ -304,6 +340,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
         "brightness" => (app.brightness.to_string(), rest),
+        "remote" => (app.remote.name().to_string(), rest.to_ascii_lowercase()),
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),

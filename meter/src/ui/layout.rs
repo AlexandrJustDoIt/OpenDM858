@@ -169,6 +169,8 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Ethernet Config".into(), String::new(), Action::MenuOpen(MenuPage::Ethernet), false));
             rows.push(("WiFi Config".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Wifi), app.net.wifi_on));
             rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
+            // what *IDN? answers over VXI-11 and the SCPI socket
+            rows.push(("SCPI ID".into(), if app.scpi_idn_hp { "HP 34401A" } else { "DM858" }.into(), Action::ScpiIdnToggle, app.scpi_idn_hp));
         }
         MenuPage::Wifi => {
             rows.push(("WiFi".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::WifiToggle, app.net.wifi_on));
@@ -266,13 +268,16 @@ pub fn body(app: &App) -> Vec<Button> {
             match s.function {
                 Function::Cont => {
                     let thr = format!("THR\n{:.0}\u{3a9}", app.cont_threshold);
+                    // every new contact beeps at least this long, so a quick touch of the probes is heard
+                    let hold = format!("Beep hold\n{}", crate::app::cont_hold_label(app.cont_hold_ms));
                     let items = vec![
                         item("\u{2212}", Action::ContThresholdDown, false),
                         item("+", Action::ContThresholdUp, false),
                         item(&thr, Action::ContThresholdUp, true),
+                        item(&hold, Action::ContHoldNext, app.cont_hold_ms > 0),
                         item("Back", Action::Back, false),
                     ];
-                    grid(items, 2, 2, BODY)
+                    grid(items, 3, 2, BODY)
                 }
                 Function::Sensor => {
                     let cur = s.sensor_type;

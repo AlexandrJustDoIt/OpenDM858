@@ -68,6 +68,10 @@ export global Meter {
     in property <bool> wlan-up;
     in property <string> wlan-value: "not connected";
     in property <bool> menu-open;
+    // a SCPI client controls the meter: 0 local, 1 remote, 2 remote with LOCAL locked out
+    in property <int> remote-mode;
+    // what the SCPI client shows on the screen (DISPlay:TEXT); empty: nothing
+    in property <string> remote-text;
 
     // the main read-out
     in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", value: "100.00", unit: "mV", color: #f2f020 };
@@ -167,6 +171,8 @@ export global Meter {
     callback math();
     callback trigger();
     callback menu-button();
+    // the REMOTE box: the controls back to the panel
+    callback go-local();
     callback function(int);
     callback trend-interval-next();
     callback swap();
