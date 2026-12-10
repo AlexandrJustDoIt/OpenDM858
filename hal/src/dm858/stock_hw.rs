@@ -21,6 +21,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::frontend::{spidev, Config, FrontEnd, FrontEndError, RawReading, WireFunction, WireRate};
+use super::model;
 use super::range;
 use super::stock_config::{self, StockConfig};
 
@@ -150,13 +151,26 @@ fn parse_cal_points(b: &[u8], func: u8, range: u8) -> Option<Vec<CalPoint>> {
 }
 
 /// Which calibration file a configuration's decode uses: `None` for those that need none (the counters' frequency is
-/// a count against the crystal). The sensor has none yet: its circuit constants are provisional.
+/// a count against the crystal). The sensor has none yet: its circuit constants are provisional. The two top current
+/// ranges, 3 A and 10 A, share the stock's top file, index 5 - neither model has a sixth: the DM858E's is its 3 A
+/// calibration (the fine row), the DM858's its 10 A one (the coarse row).
 fn cal_file_of(cfg: &Config) -> Option<(u8, u8)> {
     match cfg.function {
         WireFunction::Freq | WireFunction::Period => None,
         WireFunction::Cont => Some((WireFunction::Cont as u8, 0)),
         WireFunction::Diode => Some((WireFunction::Diode as u8, 0)),
+        f @ (WireFunction::Dci | WireFunction::Aci) if cfg.range >= 5 => Some((f as u8, 5)),
         f => Some((f as u8, cfg.range.max(0) as u8)),
+    }
+}
+
+/// The full scale the configuration's calibration file writes its references for (`decode_points` rescales by it):
+/// its range's, but the top current file's is the model's top range - 10 A on the DM858, 3 A on the DM858E - for
+/// whichever of the two ranges reads through it.
+fn cal_full_scale(cfg: &Config, m: model::Model) -> f64 {
+    match cfg.function {
+        f @ (WireFunction::Dci | WireFunction::Aci) if cfg.range >= 5 => range::full_scale(f, m.top_current() as i8),
+        f => range::full_scale(f, cfg.range),
     }
 }
 
@@ -359,16 +373,29 @@ fn decode_cal(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool
         dbg.push_str(&format!("fs=invalid func={func} range={range}"));
         return None;
     }
-    let (pts, path) = load_cal_points(func, range)?;
+    let (file_func, file) = cal_file_of(&config)?;
+    let (pts, path) = load_cal_points(file_func, file)?;
     decode_points(config, count, &pts, &path, dbg)
 }
 
 /// A count through calibration points to the value as measured - nothing zeroed or clamped - and the overload.
 fn decode_points(config: Config, count: f64, pts: &[CalPoint], path: &str, dbg: &mut String) -> Option<(f64, bool)> {
+    decode_points_as(config, count, pts, path, dbg, model::model())
+}
+
+/// [`decode_points`] for model `m`.
+fn decode_points_as(
+    config: Config,
+    count: f64,
+    pts: &[CalPoint],
+    path: &str,
+    dbg: &mut String,
+    m: model::Model,
+) -> Option<(f64, bool)> {
     let fs = range::full_scale(config.function, config.range);
     let max_ref = pts.iter().map(|p| p.ref_value.abs()).fold(0.0f64, f64::max);
     let refv = interp_cal(count, pts)?;
-    let v = ref_to_ohms(fs, refv, max_ref)?;
+    let v = ref_to_ohms(cal_full_scale(&config, m), refv, max_ref)?;
     if !v.is_finite() {
         dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
         return Some((f64::INFINITY, true));
@@ -1331,15 +1358,18 @@ impl<R: Shift595> StockFrontEnd<R> {
         const SQ_FS: f64 = 131_072.0;
         let mut value = sq / SQ_FS * fs;
         let mut overload = sq > SQ_FS;
-        if let Some((pts, path)) = load_cal_points(self.config.function as u8, self.config.range as u8) {
+        let file = cal_file_of(&self.config).unwrap_or((self.config.function as u8, self.config.range.max(0) as u8));
+        if let Some((pts, path)) = load_cal_points(file.0, file.1) {
             let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
+            // the full scale the file's references are written for: the model's top range for 3 A and 10 A
+            let file_fs = cal_full_scale(&self.config, model::model());
             // ACV RMS sq is in a common 0..SQ_FS space across ranges; cali adc points are in the
             // same ADC count space. Use fixed scale 100.0 (empirically matches stock/DM across ranges).
             let scale = 100.0_f64;
             let count = sq * scale;
             dbg.push_str(&format!("cal={path} count={count:.0} scale={scale:.4} "));
             if let Some(refv) = interp_cal(count, &pts) {
-                if let Some(v) = ref_to_ohms(fs, refv, max_ref) {
+                if let Some(v) = ref_to_ohms(file_fs, refv, max_ref) {
                     value = v;
                     dbg.push_str(&format!("ref={refv:.6} v={v:.6} "));
                 }
@@ -1551,6 +1581,36 @@ mod tests {
     fn cal_fixture(func: u8, range: u8) -> Vec<CalPoint> {
         let path = format!("{}/../kernel/sunxi/caldata/cali_{func}_{range}.cal", env!("CARGO_MANIFEST_DIR"));
         parse_cal_points(&std::fs::read(path).unwrap(), func, range).unwrap()
+    }
+
+    #[test]
+    fn the_top_current_ranges_read_through_the_models_top_file() {
+        use super::model::Model;
+        // both read the stock's top file, index 5
+        assert_eq!(cal_file_of(&cfg(WireFunction::Dci, 5)), Some((2, 5)));
+        assert_eq!(cal_file_of(&cfg(WireFunction::Dci, 6)), Some((2, 5)));
+        assert_eq!(cal_file_of(&cfg(WireFunction::Aci, 6)), Some((3, 5)));
+        // a DM858's cali_2_5 (a unit's points): the coarse row calibrated to 10 A, some 187,700 counts an ampere
+        let pts: Vec<CalPoint> = [(225.0, 0.0), (563_168.0, 3.0), (1_313_985.0, 7.0), (1_877_502.0, 10.0),
+            (-562_905.0, -3.0), (-1_313_798.0, -7.0), (-1_877_297.0, -10.0)]
+            .map(|(adc, ref_value)| CalPoint { adc, ref_value })
+            .to_vec();
+        let read = |range: i8, amps: f64| {
+            let count = 225.0 + amps * 187_727.7;
+            decode_points_as(cfg(WireFunction::Dci, range), count, &pts, "t", &mut String::new(), Model::DM858).unwrap()
+        };
+        for range in [5, 6] {
+            let (v, over) = read(range, 1.0);
+            assert!((v - 1.0).abs() < 1e-3 && !over, "range {range}: {v} A for 1 A");
+        }
+        assert!(read(5, 4.0).1, "4 A is over the 3 A range");
+        assert!(!read(6, 4.0).1, "but not the 10 A one");
+        // a DM858E's cali_2_5 (the repository's): the fine row calibrated to 3 A, its 3 A range reads it as written
+        let file = std::fs::read(format!("{}/../kernel/sunxi/caldata/cali_2_5.cal", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let e = parse_cal_points(&file, 2, 5).unwrap();
+        let one = e.iter().find(|p| p.ref_value == 1.0).unwrap().adc;
+        let (v, _) = decode_points_as(cfg(WireFunction::Dci, 5), one, &e, "t", &mut String::new(), Model::DM858E).unwrap();
+        assert!((v - 1.0).abs() < 1e-9, "{v}");
     }
 
     fn cfg(function: WireFunction, range: i8) -> Config {

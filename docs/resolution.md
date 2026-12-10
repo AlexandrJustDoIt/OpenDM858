@@ -165,8 +165,79 @@ readings resolves about the standard deviation over the square root of n.
 
 **How to measure it:** a shorted input (and a stable source near full scale), 200 readings per range and rate, ours
 and the stock's on the same wiring; the standard deviation in counts of the present rating and of the proposed one;
-a run of hours for the Allan deviation; the Fluke alongside for linearity. Measured so far: nothing per range and
-rate yet - the noise per range and rate is among the meter sessions still to run (`docs/dm858-measurement.md`).
+a run of hours for the Allan deviation; the Fluke alongside for linearity.
+
+## The noise measured
+
+2026-12-10, on a 4-wire (Kelvin) short at the input terminals, the current inputs open; the meter on for hours (the
+SoC at 52-54 degrees). Our firmware through SCPI (`dmmd`, `CONF`, `RATE`, `SAMP:COUN`, `READ?`): 200 readings a rate
+on DCV and 4WR, 100 (Slow 50) elsewhere, the first 5 of each set dropped. The table gives the readings' standard
+deviation in counts of the rating the read-out shows at that rate - 4.5 digits at Fast and Medium, 5.5 at Slow - and
+at Slow also in counts of 6.5 digits; the offset is the mean at Slow in 5.5-digit counts. A digit is honest while
+the scatter stays within half a count of it.
+
+| Function | Range | Fast, 4.5 | Medium, 4.5 | Slow, 5.5 | Slow, 6.5 | Offset at Slow, 5.5 |
+|---|---|---|---|---|---|---|
+| DCV | 100 mV | 0.21 | 0.10 | 0.52 | 5.18 | -2.7 |
+| DCV | 1 V | 0.17 | 0.09 | 0.42 | 4.16 | +1.0 |
+| DCV | 10 V | 0.20 | 0.09 | 0.48 | 4.79 | -1.7 |
+| DCV | 100 V | 0.18 | 0.08 | 0.37 | 3.71 | -0.7 |
+| DCV | 1000 V | 0.17 | 0.09 | 0.40 | 4.02 | +0.1 |
+| 4WR | 100 Ohm | 0.44 | 0.29 | 1.45 | 14.46 | -0.1 |
+| 4WR | 1 kOhm | 0.32 | 0.22 | 1.08 | 10.82 | +0.8 |
+| 4WR | 10 kOhm | 0.30 | 0.22 | 0.99 | 9.85 | +0.1 |
+| 4WR | 100 kOhm | 0.89 | 0.53 | 2.61 | 26.09 | +0.1 |
+| 4WR | 1 MOhm | 0.53 | 0.38 | 1.77 | 17.65 | -0.1 |
+| 4WR | 10 MOhm | 0.07 | 0.04 | 0.18 | 1.81 | -0.2 |
+| 4WR | 50 MOhm | 0.03 | 0.02 | 0.11 | 1.07 | +0.0 |
+| 2WR | 100 Ohm | 0.43 | 0.27 | 1.07 | 10.68 | +44.0 |
+| 2WR | 1 kOhm | 0.38 | 0.21 | 1.15 | 11.47 | +6.3 |
+| 2WR | 10 kOhm | 0.28 | 0.19 | 0.92 | 9.20 | +2.0 |
+| 2WR | 100 kOhm | 0.77 | 0.54 | 2.73 | 27.25 | +1.4 |
+| 2WR | 1 MOhm | 0.78 | 0.50 | 2.26 | 22.59 | -1.6 |
+| 2WR | 10 MOhm | 0.11 | 0.05 | 0.18 | 1.82 | +0.1 |
+| 2WR | 50 MOhm | 0.03 | 0.02 | 0.10 | 1.00 | +0.1 |
+| DCI | 100 uA | 0.18 | 0.13 | 0.73 | 7.33 | -1.1 |
+| DCI | 1 mA | 0.18 | 0.12 | 0.53 | 5.27 | -0.9 |
+| DCI | 10 mA | 0.18 | 0.10 | 0.56 | 5.60 | -2.4 |
+| DCI | 100 mA | 0.15 | 0.11 | 0.55 | 5.47 | -0.3 |
+| DCI | 1 A | 0.61 | 0.38 | 1.59 | 15.93 | -6.1 |
+| DCI | 3 A | 0.50 | 0.35 | 1.92 | 19.22 | -3.1 |
+| DCI | 10 A | 0.52 | 0.35 | 1.65 | 16.47 | -3.0 |
+| ACV | 100 mV | 0.82 | 0.06 | 0.33 | 3.32 | +1.5 |
+| ACV | 1 V | 0.17 | 0.07 | 0.37 | 3.74 | +39.7 |
+| ACV | 10 V | 0.07 | 0.04 | 0.19 | 1.94 | +2.5 |
+| ACV | 100 V | 0.05 | 0.03 | 0.16 | 1.60 | +1.0 |
+| ACV | 750 V | 0.06 | 0.03 | 0.18 | 1.85 | +1.0 |
+| ACI | 100 uA | 0.05 | 0.05 | 0.26 | 2.57 | +45.9 |
+| ACI | 1 mA | 0.06 | 0.05 | 0.30 | 3.02 | +98.7 |
+| ACI | 10 mA | 0.04 | 0.03 | 0.22 | 2.20 | +0.6 |
+| ACI | 100 mA | 0.04 | 0.04 | 0.21 | 2.06 | +0.7 |
+| ACI | 1 A | 0.11 | 0.08 | 0.42 | 4.19 | +4.1 |
+| ACI | 3 A | 0.07 | 0.06 | 0.35 | 3.45 | +6.2 |
+| ACI | 10 A | 0.07 | 0.07 | 0.39 | 3.94 | +6.2 |
+
+What it says:
+
+- **5.5 digits at Slow hold** on DCV (0.37-0.52 counts: the last digit moves by about one), DCI up to 100 mA
+  (0.53-0.73), ACV (0.16-0.37) and ACI (0.11-0.42).
+- **Not on the ohm ranges at Slow:** 2WR and 4WR from 100 Ohm to 1 MOhm scatter 1.0-2.7 counts - the last digit is
+  noise. A Slow ohm reading averages two conversions of 200.78 ms, 400 ms as DCV's 64 of 6.25 ms; the ohm
+  measurement is noisier over the same time, and an honest last digit would take 4 to 30 times the window
+  (a window of four conversions cuts the scatter by the square root of two only). 10 and 50 MOhm hold (0.1-0.2).
+- **Nor on DCI's 1 A, 3 A and 10 A at Slow** (1.6-1.9 counts): 3 A and 10 A read the 10 A circuit's coarse row,
+  some 188 converter counts a milliampere.
+- **These ranges keep 5.5 digits at Slow,** as the stock shows them (decided 2026-12-11): their last place carries
+  the scatter, which the statistics column shows as SDEV.
+- **4.5 digits at Medium hold everywhere** (0.02-0.54 counts); at Fast the 100 kOhm and 1 MOhm ohm ranges (0.5-0.9),
+  DCI 1 A (0.61) and ACV 100 mV (0.82) move their last digit.
+- **6.5 digits are far off:** at Slow DCV scatters 3.7-5.2 counts of 6.5 digits; white noise falls with the square
+  root of the conversions averaged, so a tenth of it takes a hundred times the window - some 40 s a reading.
+- **Offsets:** DCV within 3 counts (2.7 uV on 100 mV), the 4-wire ohms within 1; 2WR shows the short's leads (some
+  44 mOhm on 100 Ohm). DCI 1 A reads -6.1 counts with nothing connected (-61 uA): the meter's own - the stock reads
+  -63 uA there. 3 A and 10 A read -0.31 and -0.29 mA, the stock -0.24 mA on its 10 A range (a DM858's stock has no
+  3 A). The AC offsets are the RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA,
+  3 A and 10 A 0.6 mA).
 
 ## Where the rules live in the code
 
@@ -184,5 +255,5 @@ rate yet - the noise per range and rate is among the meter sessions still to run
 
 - **SCPI** writes a reading in scientific notation with a settable number of decimals (six by default), whatever
   the range; the stock's format is not recorded.
-- **The noise per range and rate:** not measured yet (how: "More digits than 5.5" above).
+- **The noise against the stock** on the same short, and near full scale (gain noise) - not measured yet.
 - **The diode's range label** reads 2.1 V (`full_scale_label`), its decode's full scale is 2 V (`stock_hw.rs`).
