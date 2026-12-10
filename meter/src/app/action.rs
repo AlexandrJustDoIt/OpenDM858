@@ -645,9 +645,6 @@ impl App {
             Action::Screen(s) => {
                 self.close_overlays();
                 self.screen = s;
-                if s == Screen::Network {
-                    self.refresh_net_status();
-                }
             }
             Action::Back => {
                 if !self.pop_overlay() {

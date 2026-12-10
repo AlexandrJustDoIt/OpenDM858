@@ -188,11 +188,6 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
         }
         Screen::Trigger => ("Trigger".into(), Vec::new()),
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
-        Screen::Network => {
-            // the status text carries the WiFi line too (the dongle's interface and address)
-            let lines = app.net_status.lines().take(8).enumerate().map(|(i, l)| line("", l.into(), 4, 50 + 18 * i as i32));
-            ("Network / Ethernet".into(), lines.collect())
-        }
         Screen::About => {
             let rows = layout::about_rows(app).into_iter().enumerate();
             ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())

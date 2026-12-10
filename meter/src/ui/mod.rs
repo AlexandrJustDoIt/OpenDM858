@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
         let (mut v, mut app) = (view(), App::new());
-        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::Network, Screen::About] {
+        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::About] {
             app.run(Action::Screen(s));
             v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
             assert_eq!(app.screen, Screen::Main, "{s:?}");

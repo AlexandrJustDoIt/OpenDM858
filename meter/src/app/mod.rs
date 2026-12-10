@@ -50,7 +50,6 @@ pub enum Screen {
     Math,
     Trigger,
     Second,
-    Network,
     About,
 }
 
@@ -63,7 +62,6 @@ impl Screen {
             Self::Math => "math",
             Self::Trigger => "trigger",
             Self::Second => "second",
-            Self::Network => "network",
             Self::About => "about",
         }
     }
@@ -122,6 +120,8 @@ pub enum MenuPage {
     System,
     /// What the meter says about itself: the CPU, the SoC temperature, memory, storage, uptime, WiFi signal.
     Hardware,
+    /// The wired network: the addressing mode, the addresses, SSH, and the Apply.
+    Ethernet,
     Limits,
 }
 
@@ -134,6 +134,7 @@ impl MenuPage {
             Self::Display => "Display",
             Self::System => "System",
             Self::Hardware => "Hardware",
+            Self::Ethernet => "Ethernet",
             Self::Limits => "Limit",
         }
     }
