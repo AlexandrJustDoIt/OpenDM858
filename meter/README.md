@@ -66,8 +66,45 @@ both see the same simulated input, so the 2ND value is that input in its own fun
 Refusals show in a toast under the top bar and leave the state unchanged, for example math in AUTO range, dB/dBm on
 a non-voltage function, or a range step on a function without a range table.
 
+## The chart, SAVE and HELP
+
+The trend keeps a long history: 200 000 samples (some 11 hours at the Fast rate's 200 ms). On the chart a drag
+scrolls back in time, the `-`/`+` chips (and the mouse wheel in the browser or the PC window) zoom, a double tap or
+the LIVE chip goes back to the newest samples; a window of more samples than pixels draws each column as the span of
+its samples, so no peak is lost. The small chart in the left column is the other view of the same window - trend or
+histogram (bins, MEAN, SDEV, N) - and a tap swaps the two. Clear on the chart asks for a second tap.
+
+SAVE writes the history (or the chart's window) as CSV with the time of each sample, or a screenshot as PNG: to a USB
+stick when one is in, else `/data/opendm858/saves`. HELP explains the keys and gestures, SHIFT+2ND is PRESET.
+*Display > Bar graph* switches the bar graph off (the chart takes its room). The value drops its leading zeros.
+Continuity beeps on the raw samples with a beep hold (MEAS: 0-500 ms), so a quick touch of the probes is heard; its
+range button lists the thresholds (1, 10, 100, 1000 ohm and the one set by hand).
+
+## Remote control: SCPI over VXI-11 and a socket
+
+The meter speaks the HP 34401A command set with DM858 extensions (`src/remote.rs`) over VXI-11
+(`TCPIP::<address>::inst0::INSTR`, found by VISA discovery: the portmapper answers on UDP and TCP port 111) and over a
+raw socket on port 5025 (`src/vxi11.rs`) - one engine, one error queue. A client takes the meter REMOTE: the screen
+keeps measuring, the panel and the touch screen are locked, and the REMOTE box in the top bar (or BACK) gives the
+controls back; `SYST:RWL` or a VXI-11 lock locks LOCAL out. `*IDN?` answers as the DM858 or, for programs that look
+for one, as an HP 34401A (*Menu > Network > SCPI ID*). The command list is on the web page (*SCPI commands*).
+
+## The web page
+
+On the meter `http://<address>/` (`src/web.rs`, `web/index.html`) shows the screen as lossless tiles over a WebSocket,
+the front panel with its LEDs, the reading, a screenshot, the history as CSV, the SCPI reference, and installs an
+update. Anyone may watch; keys, touches, commands, updates and the reboot need *System > Remote control* on.
+`--web PORT`, `--scpi PORT`, `--vxi11-ports PM,CORE`, `--no-web`, `--no-scpi`, `--no-vxi11` change the servers.
+
+## On a PC
+
+`build.bat`, `run.bat` (the preview window: `cargo run --features desktop -- --window`, with the front panel drawn
+under the screen and a simulated input that drifts, gets noise, goes open or touches) and `test.bat` (the unit tests
+and every script). `opendm858 --serve [PORT]` runs the same headless, for the browser and SCPI clients.
+`build-firmware.bat` builds the firmware in WSL, `dm858-*.bat` back the meter up, install, update and restore it.
+
 ## Not yet
 
-- The beeper has no driver: the setting is kept, but the meter stays silent.
-- The stock's Save/Storage, LXI and the custom menus.
+- The stock's LXI and the custom menus.
+- OK and the arrow keys do not move through lists and menus yet; a pinch (two fingers) does not zoom the chart.
 - The stock colours: the screen uses the OpenDM858 palettes (`src/theme.rs`), not the stock yellow read-out.

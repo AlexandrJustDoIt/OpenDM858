@@ -49,29 +49,19 @@ finger; the callbacks they fire queue actions, which run on the `App` right afte
 
 ## The meter in a browser
 
-`opendm858 --serve [ADDR]` (default `127.0.0.1:8080`) runs the app like `--live` and serves the screen over HTTP
-(`src/serve.rs`): the page asks for the rectangles that changed after its frame (run-length encoded, answered as
-soon as a newer frame is drawn), the mouse and the fingers are the touch screen in panel
-coordinates (a tap goes the same `SlintView::touch` path as a finger on the panel), and its command box runs script
-lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). Nothing is persisted - the app runs without a
-settings file. A developer tool for looking at and driving the UI without a meter.
+`opendm858 --serve [PORT]` (default 8080) runs the app on a PC like `--live` and serves it (`src/pc.rs`,
+`src/web.rs`); `--window` adds the preview window with the front panel (`--features desktop`). On the meter the same
+web server runs from the start on port 80 (`--web PORT` moves it), next to SCPI over VXI-11 and a socket
+(`src/remote.rs`, `src/vxi11.rs`; see meter/README.md).
 
-On the meter the same server runs from the start on `0.0.0.0:80` (`OPEN_DM_REMOTE_ADDR` changes the address): anyone
-on the network may watch the screen, and *System → Remote control* lets the browser use the meter - panel and
-browser work side by side, and a browser's tap takes the same path as a finger. Control is off by default; without
-it the server refuses touches, commands and uploads, and the page only shows the screen. No password, like the
-meter's SSH; the changed rectangles are only encoded while a browser watches, so a meter nobody watches pays nothing
-for it.
-
-The page polls as fast as the screen changes: a poll that finds the screen unchanged answers `304` with no body
-(only the frame's ETag travels), and frames are encoded at most 30 a second - a reading appears in the browser
-well under a tenth of a second after the meter shows it. Run the release build: the debug one encodes three times
-slower.
-
-The page also installs updates over the network: its *Upload & install* row sends the GEL (or image) to
-`POST /update`, and the meter asks "Install this update?" on its screen - the same question and the same refusals
-(backups, unknown names) as the file browser. The same goes through the command FIFO: `install PATH` is a script
-line like any other.
+The page gets the screen over a WebSocket as lossless 64 x 40 tiles: the live loop hands over each frame Slint drew,
+and every client gets the tiles that changed since what it has, in one zlib stream its browser inflates. It shows the
+front panel with its LEDs (`input::panel::led_mask`), the reading, a screenshot, the history as CSV and the SCPI
+reference. Anyone on the network may watch; *System > Remote control* lets the browser use the meter - its keys go
+through `panel_action` like the panel's, its pointer through `SlintView::touch` like a finger, its command box runs
+script lines - and install an update (`POST /update` with the header `X-OpenDM858-Confirm: install`, through the
+same install as the USB stick's). Control is off by default; without it the server refuses all of that with a 403.
+No password, like the meter's SSH and SCPI.
 
 The WiFi settings live in the menu (*Network -> WiFi Config*): the SSID row lists the networks the dongle sees
 (the `iw` scan; the last row types the SSID by hand), the password is typed on the keyboard, and the top bar
