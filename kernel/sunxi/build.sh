@@ -72,17 +72,26 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb </dev/null >> "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
 	# the files these patches change, for build-fast.sh: it touches them when its patches no longer do
 	sort -u "$W/patched-files.new" > "$W/patched-files"
-	# out-of-tree modules (e.g. ord_gpio_ctl)
+	# out-of-tree modules (e.g. ord_gpio_ctl, the rtw88/rtw89 WLAN drivers of a newer kernel)
 	if [ -d /k/modules ]; then
 		for m in /k/modules/*; do
 			[ -d "$m" ] || continue
 			name=$(basename "$m")
 			rm -rf "$W/mod-$name"; cp -r "$m" "$W/mod-$name"
+			# a module may carry a patch of its own (rtw88/rtw89 against the 6.12 mac80211)
+			if [ -f "/k/modules/$name-linux-6.12.patch" ]; then
+				patch -p1 -s -d "$W/mod-$name" --no-backup-if-mismatch < "/k/modules/$name-linux-6.12.patch"
+			fi
 			make -C "$O" M="$W/mod-$name" ARCH=arm CROSS_COMPILE=$CROSS modules </dev/null >> "$W/make.log" 2>&1 || { tail -n 40 "$W/make.log"; exit 1; }
 			cp "$W/mod-$name"/*.ko "$O/" 2>/dev/null || true
 		done
 	fi
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	# the out-of-tree modules install too - modprobe on the meter finds them through modules.dep
+	for m in "$W"/mod-*; do
+		[ -d "$m" ] || continue
+		make -C "$O" M="$m" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	done
 	R=$(cat "$O/include/config/kernel.release")
 	# modules_install points build/source at the build tree; those links are meaningless outside the container
 	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
