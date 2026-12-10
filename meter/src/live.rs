@@ -9,7 +9,6 @@ use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelIn
 use crate::input::touch::TouchInput;
 use crate::view::View;
 use crate::{make_app, script, serve, HwOpts};
-use opendm858_render::png::png_of;
 use std::sync::Arc;
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
@@ -169,7 +168,7 @@ pub(super) fn live(fb: Option<&str>, input: Option<&str>, function: Option<&str>
 
         // the browser's frame (System > Remote UI): only encoded when a poll is waiting for one
         if remote_running && remote.needs_frame() {
-            remote.push_frame(png_of(view.canvas(&app)));
+            remote.push_frame(view.canvas(&app));
         }
 
         // Yield briefly to avoid pegging CPU; keep acquisition latency low (stock-like ~ms cadence).

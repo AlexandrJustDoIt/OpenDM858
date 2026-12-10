@@ -5,53 +5,69 @@
 //! serves the screen over HTTP and turns the browser's mouse into the touch screen. A developer tool: look at and
 //! drive the UI without a meter and without a framebuffer - the same code paths a finger on the panel takes.
 //!
-//! The page polls `/frame.png` (the screen as it was last drawn), sends `/touch?e=down|move|up&x=&y=` for each
-//! pointer step in panel coordinates (1024 x 600), and `/cmd` runs one script line (`src/script.rs`: `input 1.2`,
-//! `press FREQ`, `expect function DCV`, ...); its answer is the error, if any. Nothing is persisted: the app runs
-//! without a settings file.
+//! The page polls `GET /frame?seq=N` and gets back only what changed since the frame it shows (dirty rectangles,
+//! RLE-coded), or a full PNG frame when it has none or fell behind; an unchanged screen is a header-only answer.
+//! That keeps the remote screen cheap on the meter's CPU and on the wire - a full PNG frame every time was the
+//! expensive part. `GET /frame.png` still gives the whole screen as PNG (for a quick look or a screenshot).
+//! The page sends `/touch?e=down|move|up&x=&y=` for each pointer step in panel coordinates (1024 x 600), and
+//! `/cmd` runs one script line (`src/script.rs`: `input 1.2`, `press FREQ`, `expect function DCV`, ...); its
+//! answer is the error, if any. Nothing is persisted: the app runs without a settings file.
+//!
+//! The frame protocol (little-endian): `"ODM1"`, u32 seq, u8 flags (bit 0 = full, bit 1 = unchanged), u16 rect
+//! count; per rect u16 x, y, w, h, u8 encoding (1 = RLE, 2 = PNG), u32 payload length, payload. An RLE payload is
+//! `[u16 run][u32 pixel 0x00RRGGBB]` pairs covering the rect row by row.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use opendm858_render::png::png_of;
+use opendm858_render::{png::png_of, Canvas};
 
 use crate::input::touch::Touch;
 use crate::view::View;
 use crate::{make_app, make_view, script, HwOpts};
 
+/// The screen as the browser knows it: the frame it shows, the one drawn since, and the counter that tells the
+/// two apart. `prev` is what the last delta was against - a browser one frame behind applies it, any other gets
+/// a full frame.
+#[derive(Default)]
+struct Frame {
+    seq: u64,
+    w: u32,
+    h: u32,
+    prev: Vec<u32>,
+    cur: Vec<u32>,
+}
+
 /// What the HTTP threads share with the meter loop: the screen out, the touches and commands in. Lives with the
 /// loop - `--serve` runs its own, and `--live` has one behind System > Remote UI.
 pub(super) struct Shared {
-    /// The screen as it was last drawn, as PNG.
-    png: Mutex<Vec<u8>>,
+    /// The screen as it was last drawn (0x00RRGGBB), and the one before it for the deltas.
+    frame: Mutex<Frame>,
     /// Touches from the browser, applied in order on the next turn.
     touches: Mutex<Vec<Touch>>,
     /// Script lines from the page's command box, with where each answer goes.
     cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
     /// Serving at all: System > Remote UI switches it off and on (`--serve` keeps it on).
     on: AtomicBool,
-    /// A browser asked for a frame since the last one was drawn - the loop only encodes PNGs then, so a meter
-    /// nobody watches over the network pays nothing.
+    /// A browser asked for a frame since the last one was drawn - the loop only draws then, so a meter nobody
+    /// watches over the network pays nothing.
     wanted: AtomicBool,
-    /// The frame counter: the ETag the browser's polls carry, so an unchanged screen answers 304 with no body.
-    seq: AtomicU64,
-    /// The last encoded frame: the loop encodes at most 30 a second, whatever the poll rate.
+    /// The last drawn frame: the loop draws at most 30 a second, whatever the poll rate.
     last_encode: Mutex<Instant>,
 }
 
 impl Shared {
     pub(super) fn new() -> Self {
         Self {
-            png: Mutex::new(Vec::new()),
+            frame: Mutex::new(Frame::default()),
             touches: Mutex::new(Vec::new()),
             cmds: Mutex::new(Vec::new()),
             on: AtomicBool::new(false),
             wanted: AtomicBool::new(true),
-            seq: AtomicU64::new(0),
             last_encode: Mutex::new(Instant::now() - Duration::from_secs(1)),
         }
     }
@@ -61,9 +77,9 @@ impl Shared {
     }
 
     /// The loop draws a frame when this is true: none was drawn yet, or a browser asked and one was not drawn in
-    /// the last 33 ms (the encoding rate cap, whatever the poll rate).
+    /// the last 33 ms (the drawing rate cap, whatever the poll rate).
     pub(super) fn needs_frame(&self) -> bool {
-        if self.png.lock().unwrap().is_empty() {
+        if self.frame.lock().unwrap().cur.is_empty() {
             return true;
         }
         if !self.wanted.swap(false, Ordering::Relaxed) {
@@ -78,14 +94,54 @@ impl Shared {
     }
 
     /// The screen the next polls answer with.
-    pub(super) fn push_frame(&self, png: Vec<u8>) {
-        *self.png.lock().unwrap() = png;
-        self.seq.fetch_add(1, Ordering::Relaxed);
+    pub(super) fn push_frame(&self, cv: &Canvas) {
+        let mut f = self.frame.lock().unwrap();
+        f.seq += 1;
+        f.w = cv.w as u32;
+        f.h = cv.h as u32;
+        f.prev = std::mem::take(&mut f.cur);
+        f.cur.clone_from(&cv.px);
     }
 
-    /// The frame counter: changes with every pushed frame, so a browser can ask for "the frame I already have".
+    /// The frame counter: changes with every drawn frame, so a browser can ask for "the frame I already have".
     pub(super) fn frame_seq(&self) -> u64 {
-        self.seq.load(Ordering::Relaxed)
+        self.frame.lock().unwrap().seq
+    }
+
+    /// The answer to a poll for `have` (the seq the browser shows): only what changed since, or a full frame
+    /// when the browser has none or fell more than one frame behind.
+    fn frame_response(&self, have: u64) -> Vec<u8> {
+        let f = self.frame.lock().unwrap();
+        if f.cur.is_empty() {
+            return header(f.seq, FLAG_NOOP, 0);
+        }
+        if have == f.seq {
+            return header(f.seq, FLAG_NOOP, 0);
+        }
+        let behind = have.saturating_add(1) == f.seq && !f.prev.is_empty() && f.prev.len() == f.cur.len();
+        if behind {
+            let rects = dirty_rects(&f.prev, &f.cur, f.w, f.h);
+            let changed: u64 = rects.iter().map(|r| r.2 as u64 * r.3 as u64).sum();
+            if changed * 20 < f.w as u64 * f.h as u64 * 11 {
+                // small enough to send as it is - the usual case: a value, a lamp, the trend's newest column
+                let mut out = header(f.seq, 0, rects.len() as u16);
+                for (x, y, w, h) in rects {
+                    rect(&mut out, x, y, w, h, ENC_RLE, &rle(&f.cur, f.w, x, y, w, h));
+                }
+                return out;
+            }
+        }
+        // the first frame, a browser that fell behind, or a whole-screen change: one full-frame PNG
+        let png = png_of(&Canvas { px: f.cur.clone(), w: f.w as i32, h: f.h as i32 });
+        let mut out = header(f.seq, FLAG_FULL, 1);
+        rect(&mut out, 0, 0, f.w, f.h, ENC_PNG, &png);
+        out
+    }
+
+    /// The whole screen as PNG (`GET /frame.png`).
+    fn png_response(&self) -> Vec<u8> {
+        let f = self.frame.lock().unwrap();
+        png_of(&Canvas { px: f.cur.clone(), w: f.w as i32, h: f.h as i32 })
     }
 
     /// Every touch since the last call, in order.
@@ -97,6 +153,86 @@ impl Shared {
     pub(super) fn drain_cmds(&self) -> Vec<(String, mpsc::Sender<String>)> {
         self.cmds.lock().unwrap().drain(..).collect()
     }
+}
+
+const ENC_RLE: u8 = 1;
+const ENC_PNG: u8 = 2;
+const FLAG_FULL: u8 = 1;
+const FLAG_NOOP: u8 = 2;
+
+fn header(seq: u64, flags: u8, rects: u16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(11);
+    out.extend_from_slice(b"ODM1");
+    out.extend_from_slice(&(seq as u32).to_le_bytes());
+    out.push(flags);
+    out.extend_from_slice(&rects.to_le_bytes());
+    out
+}
+
+fn rect(out: &mut Vec<u8>, x: u32, y: u32, w: u32, h: u32, enc: u8, payload: &[u8]) {
+    for v in [x as u16, y as u16, w as u16, h as u16] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.push(enc);
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+}
+
+/// The rectangles where `cur` differs from `prev`: a 64-px tile grid, changed tiles merged into row runs.
+fn dirty_rects(prev: &[u32], cur: &[u32], w: u32, h: u32) -> Vec<(u32, u32, u32, u32)> {
+    const TILE: u32 = 64;
+    let changed = |x0: u32, x1: u32, y0: u32, y1: u32| {
+        (y0..y1).any(|y| {
+            let o = (y * w) as usize;
+            prev[o + x0 as usize..o + x1 as usize] != cur[o + x0 as usize..o + x1 as usize]
+        })
+    };
+    let cols = w.div_ceil(TILE);
+    let rows = h.div_ceil(TILE);
+    let mut rects = Vec::new();
+    for ty in 0..rows {
+        let (y0, y1) = (ty * TILE, ((ty + 1) * TILE).min(h));
+        let mut tx = 0;
+        while tx < cols {
+            let (x0, x1) = (tx * TILE, ((tx + 1) * TILE).min(w));
+            if changed(x0, x1, y0, y1) {
+                // the whole run of changed tiles next to it is one rectangle
+                let mut x2 = x1;
+                while x2 < w {
+                    let (nx0, nx1) = (x2, (x2 + TILE).min(w));
+                    if !changed(nx0, nx1, y0, y1) {
+                        break;
+                    }
+                    x2 = nx1;
+                }
+                rects.push((x0, y0, x2 - x0, y1 - y0));
+                tx = x2.div_ceil(TILE);
+            } else {
+                tx += 1;
+            }
+        }
+    }
+    rects
+}
+
+/// `[u16 run][u32 pixel]` pairs over the rect, row by row (a run never crosses a row).
+fn rle(px: &[u32], w: u32, x: u32, y: u32, rw: u32, rh: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for row in y..y + rh {
+        let o = (row * w + x) as usize;
+        let mut i = 0usize;
+        while i < rw as usize {
+            let v = px[o + i];
+            let mut run = 1usize;
+            while i + run < rw as usize && run < u16::MAX as usize && px[o + i + run] == v {
+                run += 1;
+            }
+            out.extend_from_slice(&(run as u16).to_le_bytes());
+            out.extend_from_slice(&v.to_le_bytes());
+            i += run;
+        }
+    }
+    out
 }
 
 /// Binds `addr` and serves in background threads; `shared` connects them to the meter loop.
@@ -145,15 +281,16 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
             let _ = reply.send(answer);
         }
         if shared.needs_frame() {
-            shared.push_frame(png_of(view.canvas(&app)));
+            shared.push_frame(view.canvas(&app));
         }
         thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// One HTTP request. GET / the page, GET /frame.png the screen, GET /touch?e=down|move|up&x=&y= one touch step in
-/// panel coordinates, POST /cmd one script line (the answer is its error, if any), POST /update?name=FILE an
-/// update file - the meter then asks "Install this update?" on its screen, like for a file picked on a stick.
+/// One HTTP request. GET / the page, GET /frame the screen (the delta protocol above), GET /frame.png the whole
+/// screen as PNG, GET /touch?e=down|move|up&x=&y= one touch step in panel coordinates, POST /cmd one script line
+/// (the answer is its error, if any), POST /update?name=FILE an update file - the meter then asks "Install this
+/// update?" on its screen, like for a file picked on a stick.
 fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut buf = Vec::new();
@@ -180,8 +317,19 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     }
     match (method.as_str(), path) {
         ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
-        ("GET", "/frame.png") => {
+        ("GET", "/frame") => {
             // the loop draws a frame for the next poll only when a poll came in
+            shared.wanted.store(true, Ordering::Relaxed);
+            let have = query_map(query).get("seq").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let body = shared.frame_response(have);
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                body.len()
+            )?;
+            s.write_all(&body)
+        }
+        ("GET", "/frame.png") => {
             shared.wanted.store(true, Ordering::Relaxed);
             let etag = format!("\"{}\"", shared.frame_seq());
             let have = head.lines().find_map(|l| {
@@ -193,7 +341,7 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 write!(s, "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nConnection: close\r\n\r\n")?;
                 return Ok(());
             }
-            let png = shared.png.lock().unwrap();
+            let png = shared.png_response();
             write!(
                 s,
                 "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nETag: {etag}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -313,8 +461,9 @@ fn query_map(query: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-/// The page. The image is polled through a throwaway `Image` (no half-frame flicker), the mouse and the fingers
-/// are the touch screen in panel coordinates, and the command box runs script lines.
+/// The page. A canvas is painted with what each poll brings - the changed rectangles arrive RLE-coded and are
+/// put in place at once (no half-frame flicker), a full frame arrives as a PNG; the mouse and the fingers are
+/// the touch screen in panel coordinates, and the command box runs script lines.
 const PAGE: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -340,7 +489,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
 <h1>OpenDM858 - live UI (simulated front end)</h1>
 <p class="sub">Click or tap the screen: the mouse is the touch screen. The command box runs script lines,
 e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, <code>expect function DCV</code>.</p>
-<img id="scr" src="/frame.png" draggable="false" alt="meter screen">
+<canvas id="scr" width="1024" height="600"></canvas>
 <div class="row">
   <button data-cmd="input 1.2">input 1.2</button>
   <button data-cmd="input 0.05">input 0.05</button>
@@ -363,18 +512,44 @@ e.g. <code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, 
 </div>
 <script>
 const scr = document.getElementById('scr');
-// Polls as fast as the screen changes: a frame is fetched again only when the ETag says it is new,
-// so an unchanged screen answers 304 with no body and the polls are nearly free.
-let etag = null;
-let objUrl = null;
+const ctx = scr.getContext('2d');
+// Polls as fast as the screen changes; each answer carries only what changed since the frame on show, so an
+// unchanged screen is a header-only answer and the polls are nearly free.
+let seq = 0;
+function rle(dv, w, h) {
+  const out = new Uint8ClampedArray(w * h * 4);
+  let p = 0, o = 0;
+  while (o + 6 <= dv.byteLength) {
+    let run = dv.getUint16(o, true); o += 2;
+    const v = dv.getUint32(o, true); o += 4;
+    const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+    while (run-- > 0) { out[p++] = r; out[p++] = g; out[p++] = b; out[p++] = 255; }
+  }
+  return new ImageData(out, w, h);
+}
 async function tick() {
   try {
-    const r = await fetch('/frame.png', etag ? { headers: { 'If-None-Match': etag } } : undefined);
-    if (r.status === 200) {
-      etag = r.headers.get('ETag');
-      if (objUrl) URL.revokeObjectURL(objUrl);
-      objUrl = URL.createObjectURL(await r.blob());
-      scr.src = objUrl;
+    const r = await fetch('/frame?seq=' + seq);
+    const ab = await r.arrayBuffer();
+    const dv = new DataView(ab);
+    if (ab.byteLength < 11 || dv.getUint32(0, true) !== 0x314d444f) throw new Error('bad frame');
+    seq = dv.getUint32(4, true);
+    const n = dv.getUint16(9, true);
+    let off = 11;
+    for (let i = 0; i < n; i++) {
+      const x = dv.getUint16(off, true), y = dv.getUint16(off + 2, true);
+      const w = dv.getUint16(off + 4, true), h = dv.getUint16(off + 6, true);
+      const enc = dv.getUint8(off + 8), len = dv.getUint32(off + 9, true);
+      off += 13;
+      const pl = new DataView(ab, off, len);
+      off += len;
+      if (enc === 1) {
+        ctx.putImageData(rle(pl, w, h), x, y);
+      } else {
+        const bmp = await createImageBitmap(new Blob([pl], { type: 'image/png' }));
+        ctx.drawImage(bmp, x, y);
+        bmp.close();
+      }
     }
     setTimeout(tick, 20);
   } catch (e) {
@@ -430,3 +605,66 @@ document.getElementById('upgo').addEventListener('click', async () => {
 </body>
 </html>
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_answers_only_what_changed() {
+        let base = vec![0x112233u32; 256 * 256];
+        let mut cur = base.clone();
+        cur[256 * 70 + 70] = 0xFFFFFF; // one pixel inside the second tile
+        let rects = dirty_rects(&base, &cur, 256, 256);
+        assert_eq!(rects, vec![(64, 64, 64, 64)]);
+    }
+
+    #[test]
+    fn two_far_apart_changes_are_two_rectangles() {
+        let base = vec![0u32; 1024 * 600];
+        let mut cur = base.clone();
+        cur[0] = 1;
+        cur[1024 * 599 + 1023] = 1;
+        let rects = dirty_rects(&base, &cur, 1024, 600);
+        assert_eq!(rects.len(), 2);
+        assert_eq!((rects[0].0, rects[0].1), (0, 0));
+        assert_eq!((rects[1].0 + rects[1].2, rects[1].1 + rects[1].3), (1024, 600));
+    }
+
+    #[test]
+    fn rle_runs_do_not_cross_rows() {
+        // 4x2 pixels: a run of 6 same pixels is 4 on the first row and 2 on the second
+        let px = vec![7u32; 8];
+        let out = rle(&px, 4, 0, 0, 4, 2);
+        let mut counts = Vec::new();
+        let mut o = 0;
+        while o < out.len() {
+            counts.push(u16::from_le_bytes([out[o], out[o + 1]]));
+            assert_eq!(&out[o + 2..o + 6], &7u32.to_le_bytes());
+            o += 6;
+        }
+        assert_eq!(counts, vec![4, 4]);
+    }
+
+    #[test]
+    fn the_protocol_head_says_what_it_is() {
+        let shared = Shared::new();
+        let mut cv = Canvas::new(256, 256);
+        cv.fill(opendm858_render::Rect::new(0, 0, 256, 256), 0x00FF00);
+        shared.push_frame(&cv);
+        // the browser has no frame: a full one; then the same seq: nothing; then it is behind: the delta
+        let full = shared.frame_response(0);
+        assert_eq!(&full[..4], b"ODM1");
+        assert_eq!(full[8], FLAG_FULL);
+        let noop = shared.frame_response(shared.frame_seq());
+        assert_eq!(noop[8], FLAG_NOOP);
+        assert_eq!(noop.len(), 11);
+        let mut cv2 = Canvas::new(256, 256);
+        cv2.fill(opendm858_render::Rect::new(0, 0, 256, 256), 0x00FF00);
+        cv2.fill(opendm858_render::Rect::new(0, 0, 1, 1), 0xFF0000); // one pixel
+        shared.push_frame(&cv2);
+        let delta = shared.frame_response(shared.frame_seq() - 1);
+        assert_eq!(delta[8], 0);
+        assert_eq!(u16::from_le_bytes([delta[9], delta[10]]), 1);
+    }
+}
