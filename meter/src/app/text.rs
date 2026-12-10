@@ -117,7 +117,19 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     // ADC noise in the extra place and the reading looks much noisier than it is.
     let dec = if rate == Rate::Slow { 3 } else { 2 };
     let width = dec + 4;
-    (format!("{scaled:0width$.dec$}"), format!("{prefix}{}", r.unit.symbol()))
+    (no_leading_zeros(&format!("{scaled:0width$.dec$}")), format!("{prefix}{}", r.unit.symbol()))
+}
+
+/// The leading zeros of the integer places go, as on a meter's display (the value is right-aligned, so the digits
+/// stay where they are): `002.50` -> `2.50`, `-000.123` -> `-0.123`, `100.00` stays.
+pub fn no_leading_zeros(s: &str) -> String {
+    let (sign, digits) = match s.strip_prefix('-') {
+        Some(d) => ("-", d),
+        None => ("", s),
+    };
+    let int_len = digits.find('.').unwrap_or(digits.len());
+    let zeros = digits[..int_len].bytes().take_while(|&b| b == b'0').count().min(int_len.saturating_sub(1));
+    format!("{sign}{}", &digits[zeros..])
 }
 
 pub(super) fn range_text(meter: &Meter, last: Option<&Reading>) -> String {

@@ -31,3 +31,9 @@ key cont
 key measure
 press Beep hold 200 ms
 expect toast Beep hold: 300 ms
+# the THR list of the top bar in continuity
+key back
+press THR 10Ω
+press 100 Ω
+expect toast CONT threshold: 100 Ω
+shot target/test-shots/cont-thr.png

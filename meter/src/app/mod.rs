@@ -40,7 +40,7 @@ mod tests;
 pub use action::Action;
 pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS, HISTORY_CAP};
 pub use clock::Clock;
-pub use control::{cont_hold_label, RemoteMode, CONT_HOLD_STEPS};
+pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS, CONT_THRESHOLD_CHOICES};
 pub use front::Front;
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;

@@ -34,6 +34,32 @@ impl RemoteMode {
     }
 }
 
+/// The continuity thresholds the THR list of the top bar offers (ohm); the one set by hand joins them.
+pub const CONT_THRESHOLD_CHOICES: [f64; 4] = [1.0, 10.0, 100.0, 1000.0];
+
+/// The THR list: the choices and the threshold set now, ascending, each once.
+pub fn cont_threshold_list(current: f64) -> Vec<f64> {
+    let mut v: Vec<f64> = CONT_THRESHOLD_CHOICES.to_vec();
+    if current.is_finite() && !v.iter().any(|&c| (c - current).abs() < 1e-9) {
+        v.push(current);
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    v
+}
+
+/// An ohm value as the THR list shows it: `1 Ω`, `2.5 Ω`, `1 kΩ`.
+pub fn ohm_text(ohm: f64) -> String {
+    let trim = |v: f64| {
+        let s = format!("{v:.3}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    if ohm >= 1000.0 {
+        format!("{} k\u{3a9}", trim(ohm / 1000.0))
+    } else {
+        format!("{} \u{3a9}", trim(ohm))
+    }
+}
+
 /// The continuity beep-hold choices in ms: every new contact beeps at least this long, so a quick touch of the
 /// probes is heard (0 = the beep lasts exactly as long as the contact, as the stock).
 pub const CONT_HOLD_STEPS: [u32; 5] = [0, 100, 200, 300, 500];

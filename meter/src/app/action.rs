@@ -103,6 +103,8 @@ pub enum Action {
     ContThresholdDown,
     /// Increase continuity threshold (Ω).
     ContThresholdUp,
+    /// Set the continuity threshold, in milliohm (the THR list of the top bar).
+    ContThresholdSet(u32),
     /// The brightness slider row: set by tapping it.
     BrightnessSlider,
     /// Set the brightness in percent (0..=100) and keep it.
@@ -467,6 +469,11 @@ impl App {
             Action::ContThresholdDown => {
                 self.step_cont_threshold(-1);
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
+            }
+            Action::ContThresholdSet(mohm) => {
+                self.close_list(ListKind::Range);
+                self.set_cont_threshold(mohm as f64 / 1000.0);
+                self.toast = format!("CONT threshold: {}", super::ohm_text(self.cont_threshold));
             }
             Action::ContThresholdUp => {
                 self.step_cont_threshold(1);

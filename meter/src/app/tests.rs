@@ -163,7 +163,7 @@ fn second_measures_the_same_input_in_its_own_function() {
     press(&mut app, Action::Second(Some(Function::Acv)));
     assert_eq!(app.screen, Screen::Main);
     assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
-    assert_eq!(app.second_text(), "002.50 V");
+    assert_eq!(app.second_text(), "2.50 V");
     press(&mut app, Action::Second(None));
     assert_eq!(app.second_text(), "off");
 }
@@ -366,4 +366,23 @@ fn reboot_restarts_only_a_meter() {
     let mut app = App::new();
     press(&mut app, Action::Reboot);
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+}
+
+#[test]
+fn the_value_drops_its_leading_zeros() {
+    use super::text::no_leading_zeros;
+    assert_eq!(no_leading_zeros("002.50"), "2.50");
+    assert_eq!(no_leading_zeros("-000.123"), "-0.123");
+    assert_eq!(no_leading_zeros("100.00"), "100.00");
+    assert_eq!(no_leading_zeros("010.000"), "10.000");
+    assert_eq!(no_leading_zeros("000"), "0");
+}
+
+#[test]
+fn the_thr_list_is_sorted_unique_and_takes_the_one_set_by_hand() {
+    use super::{cont_threshold_list, ohm_text};
+    assert_eq!(cont_threshold_list(10.0), vec![1.0, 10.0, 100.0, 1000.0]);
+    assert_eq!(cont_threshold_list(25.0), vec![1.0, 10.0, 25.0, 100.0, 1000.0]);
+    assert_eq!(ohm_text(1000.0), "1 k\u{3a9}");
+    assert_eq!(ohm_text(2.5), "2.5 \u{3a9}");
 }

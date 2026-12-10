@@ -52,6 +52,15 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
         out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value: String::new(), action, active });
         y += h + 2;
     };
+    if s.function == Function::Cont {
+        // continuity has one range: its list is the beep threshold (THR), the usual ones and the one set by hand
+        for ohm in crate::app::cont_threshold_list(app.cont_threshold) {
+            let cur = (ohm - app.cont_threshold).abs() < 1e-9;
+            push(crate::app::ohm_text(ohm), Action::ContThresholdSet((ohm * 1000.0).round() as u32), cur);
+        }
+        push("Custom".into(), Action::KbOpen(KbTarget::ContThreshold), false);
+        return out;
+    }
     push("AUTO".into(), Action::Auto, s.range == Range::Auto);
     for i in 0..hw_range::range_count(s.function.wire()) as u8 {
         push(full_scale_label(s.function, i), Action::Range(i), s.range == Range::Index(i));
