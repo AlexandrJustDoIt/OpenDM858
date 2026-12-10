@@ -309,9 +309,11 @@ mod tests {
             data_free: 1200 * 1024 * 1024,
             data_total: 2048 * 1024 * 1024,
             uptime_s: 3 * 3600 + 12 * 60,
+            time: "2026-12-10 13:45".to_string(),
             wifi_dbm: Some(-61),
         };
         assert_eq!(s.cpu(), "12% \u{b7} 1200 MHz");
+        assert_eq!(s.clock(), "2026-12-10 13:45");
         assert_eq!(s.temp(), "54.2 \u{b0}C");
         assert_eq!(s.mem(), "128 / 512 MB \u{b7} 25%");
         assert_eq!(s.data(), "1.2 GB free");
