@@ -24,6 +24,14 @@ pub(crate) enum Touch {
     Up(i32, i32),
 }
 
+/// An evdev event as `poll_touches` reads it (the PC build's stand-in for `libc::input_event`).
+#[cfg(not(target_os = "linux"))]
+struct Event {
+    type_: u16,
+    code: u16,
+    value: i32,
+}
+
 pub(crate) struct TouchInput {
     fds: Vec<i32>,
     bufs: Vec<Vec<u8>>,
@@ -37,7 +45,10 @@ pub(crate) struct TouchInput {
 
 impl TouchInput {
     pub(crate) fn open() -> Self {
+        #[allow(unused_mut)]
         let mut fds = Vec::new();
+        #[cfg(target_os = "linux")]
+        {
         let mut paths: Vec<_> = std::fs::read_dir("/dev/input")
             .ok()
             .into_iter()
@@ -60,6 +71,7 @@ impl TouchInput {
                 eprintln!("opendm858: touch input {}", p.display());
                 fds.push(fd);
             }
+        }
         }
         Self {
             bufs: vec![Vec::new(); fds.len()],
@@ -102,7 +114,14 @@ impl TouchInput {
         out
     }
 
+    /// The whole evdev events waiting on every device (none on a PC).
+    #[cfg(not(target_os = "linux"))]
+    fn read_events(&mut self) -> Vec<Event> {
+        Vec::new()
+    }
+
     /// The whole evdev events waiting on every device.
+    #[cfg(target_os = "linux")]
     fn read_events(&mut self) -> Vec<libc::input_event> {
         let evsz = std::mem::size_of::<libc::input_event>();
         let mut tmp = [0u8; 256 * 24];

@@ -403,6 +403,7 @@ fn loader_on(disk: &Path) -> Result<Option<Loader>, String> {
 /// sees what was written, not what was meant to be.
 fn read_fresh(path: &Path, off: u64, len: usize) -> std::io::Result<Vec<u8>> {
     let mut f = std::fs::File::open(path)?;
+    #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;
         // SAFETY: a plain advice call on a descriptor we own; its result does not matter
@@ -750,7 +751,7 @@ mod tests {
         assert!((m.state(), std::fs::read(&m.d.recovery).unwrap()) == before);
         std::fs::remove_dir_all(m.d.keep.join(LOADER_BEFORE_UPDATE).with_extension("new")).unwrap();
         // sector 16 cannot be written (a read-only "eMMC"; root writes it anyway): the copy stays, named in the error
-        if unsafe { libc::geteuid() } != 0 {
+        if !is_root() {
             let mut ro = std::fs::metadata(&m.d.disk).unwrap().permissions();
             ro.set_readonly(true);
             std::fs::set_permissions(&m.d.disk, ro).unwrap();
@@ -877,7 +878,7 @@ mod tests {
         assert_eq!(slot(&m), image());
         assert_eq!((m.state().1, m.state().2), flags_before, "the flags are back as they were");
         // a slot that refuses writes (root writes anyway): nothing written, the flags back too
-        if unsafe { libc::geteuid() } != 0 {
+        if !is_root() {
             let mut ro = std::fs::metadata(&m.d.recovery).unwrap().permissions();
             ro.set_readonly(true);
             std::fs::set_permissions(&m.d.recovery, ro).unwrap();
@@ -887,5 +888,13 @@ mod tests {
             assert_eq!(std::fs::read(&m.d.recovery).unwrap(), held);
             assert_eq!((m.state().1, m.state().2), flags_before);
         }
+    }
+
+    /// Root may write a loop device; elsewhere (a PC, Windows) the tests that need it are skipped.
+    fn is_root() -> bool {
+        #[cfg(unix)]
+        return unsafe { libc::geteuid() } == 0;
+        #[cfg(not(unix))]
+        return false;
     }
 }

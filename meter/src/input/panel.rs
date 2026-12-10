@@ -66,6 +66,9 @@ impl PanelInput {
     pub(crate) fn poll(&mut self) -> Vec<opendm858_hal::dm858::panel::Frame> {
         let mut out = Vec::new();
         let Some(fd) = self.fd else { return out };
+        #[cfg(not(target_os = "linux"))]
+        let _ = fd;
+        #[cfg(target_os = "linux")]
         loop {
             let n = unsafe { libc::read(fd, self.buf.as_mut_ptr() as *mut _, self.buf.len()) };
             if n <= 0 {
@@ -92,9 +95,12 @@ impl PanelInput {
     fn send(&self, frame: &opendm858_hal::dm858::panel::Frame) {
         let Some(fd) = self.fd else { return };
         let buf = frame.encode();
+        #[cfg(target_os = "linux")]
         unsafe {
             libc::write(fd, buf.as_ptr() as *const _, buf.len());
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (fd, buf);
     }
 }
 

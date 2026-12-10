@@ -17,8 +17,35 @@
 
 mod app;
 mod input;
+#[cfg(target_os = "linux")]
 mod kms;
+#[cfg(target_os = "linux")]
 mod live;
+/// A PC has no panel: the display and the live loop of the meter say so (the preview window is `--window`).
+#[cfg(not(target_os = "linux"))]
+mod kms {
+    use opendm858_render::Canvas;
+    pub struct Display;
+    impl Display {
+        pub fn open(_: Option<&str>) -> std::io::Result<Self> {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "the panel is only on the meter (Linux)"))
+        }
+        pub fn show(&mut self, _: &Canvas) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    pub fn display_test() {
+        eprintln!("opendm858: --display-test runs on the meter only");
+        std::process::exit(2);
+    }
+}
+#[cfg(not(target_os = "linux"))]
+mod live {
+    pub(super) fn live(_display: bool, _input: Option<&str>, _function: Option<&str>, _hw: crate::HwOpts) {
+        eprintln!("opendm858: --live runs on the meter only (on a PC: --window)");
+        std::process::exit(2);
+    }
+}
 mod probe;
 mod keyboard;
 mod script;
