@@ -336,7 +336,14 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview
             *cache = Some(key);
         }
     }
-    g.set_value_face(app.value_face.as_str().into());
+    // Slint knows only the TrueType faces: one of value-faces.bin is drawn as an image, and Slint measures with the
+    // bundled face meanwhile (asked for a family it does not have, it finds no fallback on the meter and panics)
+    g.set_value_face(if atlas.is_some() || super::faces::get(&app.value_face).is_some() {
+        crate::app::DEFAULT_VALUE_FACE
+    } else {
+        app.value_face.as_str()
+    }
+    .into());
     g.set_range_caption(if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" }.into());
     g.set_resolution(format!("{:.1} digits", s.rate.resolution_halves(s.function) as f64 / 2.0).into());
     push_counter(ui, app);
