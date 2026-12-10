@@ -113,6 +113,18 @@ pub enum Action {
     TrendIntervalNext,
     /// Clear the trend and the statistics of the Math page.
     TrendClear,
+    /// The chart: zoom by steps (in > 0) for a chart that many pixels wide.
+    ChartZoom(i8, u16),
+    /// The chart: a drag by that many pixels (to the right: back in time) of a chart that many pixels wide.
+    ChartPan(i16, u16),
+    /// The chart back to the newest samples.
+    ChartLive,
+    /// Trend and histogram swap places (the preview in the left column is the other one).
+    ChartSwap,
+    /// The histogram's next bin count.
+    ChartBins,
+    /// The chart's Clear: a second tap within 3 s clears the history.
+    ChartClear,
     /// Toggle network mode between DHCP and Static.
     NetModeToggle,
     /// Toggle SSH server enable/disable.
@@ -180,7 +192,7 @@ impl App {
             Action::Function(f) => {
                 self.meter.set_function(f);
                 self.screen = Screen::Main;
-                self.trend.clear();
+                self.clear_trend();
                 // a reading carries the unit of the function it was taken in: drop it, or the
                 // new function shows the old value with the old unit (ohms on the Sensor screen)
                 self.last = None;
@@ -460,8 +472,24 @@ impl App {
                 self.step_cont_threshold(1);
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
             }
+            Action::ChartZoom(steps, points) => self.chart_zoom(steps as i32, points as usize),
+            Action::ChartPan(dx, points) => self.chart_pan(dx as i32, points as usize),
+            Action::ChartLive => self.chart_go_live(),
+            Action::ChartSwap => {
+                self.chart.view = match self.chart.view {
+                    super::ChartView::Trend => super::ChartView::Histogram,
+                    super::ChartView::Histogram => super::ChartView::Trend,
+                };
+                self.save_state();
+            }
+            Action::ChartBins => {
+                let i = super::BIN_STEPS.iter().position(|&b| b == self.chart.bins).unwrap_or(0);
+                self.chart.bins = super::BIN_STEPS[(i + 1) % super::BIN_STEPS.len()];
+                self.save_state();
+            }
+            Action::ChartClear => self.chart_clear_tap(),
             Action::TrendClear => {
-                self.trend.clear();
+                self.clear_trend();
                 self.trend_pending.clear();
                 self.trend_last_push = None;
                 self.trend_range = None;

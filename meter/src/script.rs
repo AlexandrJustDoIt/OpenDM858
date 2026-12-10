@@ -25,7 +25,8 @@
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
 //!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
-//!                       keyboard, confirm; or none), brightness (percent), remote (local|remote|lockout)
+//!                       keyboard, confirm; or none), brightness (percent), remote (local|remote|lockout),
+//!                       chart (trend|histogram live|back), bins (the histogram's)
 //!   scpi LINE           a SCPI program message, as VXI-11 or the socket would send it (the answer is printed)
 //!   echo TEXT           print a line
 //!   # ...               comment
@@ -341,6 +342,11 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
         "brightness" => (app.brightness.to_string(), rest),
         "remote" => (app.remote.name().to_string(), rest.to_ascii_lowercase()),
+        "chart" => (
+            format!("{} {}", app.chart.view.name(), if app.chart_live() { "live" } else { "back" }),
+            rest.to_ascii_lowercase(),
+        ),
+        "bins" => (app.chart.bins.to_string(), rest),
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),

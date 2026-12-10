@@ -23,6 +23,7 @@ use crate::net::NetConfig;
 mod action;
 mod beep;
 mod boot;
+mod chart;
 mod clock;
 mod control;
 mod front;
@@ -37,6 +38,7 @@ mod warmup;
 mod tests;
 
 pub use action::Action;
+pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS, HISTORY_CAP};
 pub use clock::Clock;
 pub use control::{cont_hold_label, RemoteMode, CONT_HOLD_STEPS};
 pub use front::Front;
@@ -263,8 +265,13 @@ pub struct App {
     pub value_face: String,
     /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
     pub value_faces: Vec<String>,
-    /// Recent main-reading values for trend plot (OL/invalid = NaN).
+    /// The history of the main reading the chart shows (OL/invalid = NaN), up to `HISTORY_CAP` samples ...
     pub trend: Vec<f32>,
+    /// ... and when each was taken, in seconds after `trend_t0`.
+    pub trend_t: Vec<f32>,
+    trend_t0: Option<std::time::Instant>,
+    /// The chart: trend or histogram, its window of the history, its bins.
+    pub chart: Chart,
     /// Last time a trend sample was pushed (rate-limits trend scroll speed).
     trend_last_push: Option<std::time::Instant>,
     /// Trend sample interval in ms; 0 = auto (follows measurement rate).
@@ -378,6 +385,9 @@ impl App {
             value_face: DEFAULT_VALUE_FACE.to_string(),
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: Vec::new(),
+            trend_t: Vec::new(),
+            trend_t0: None,
+            chart: Chart::default(),
             trend_last_push: None,
             trend_ms: 0,
             state_file,

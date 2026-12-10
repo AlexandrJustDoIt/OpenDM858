@@ -8,6 +8,31 @@ import { Theme } from "theme.slint";
 import { Meter } from "meter.slint";
 import { BaseText } from "widgets.slint";
 
+// A small chip of the chart: its text, a tap runs `clicked`; `label` is what the scripts press.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> warn;
+    callback clicked();
+    height: 22px;
+    border-radius: 4px;
+    background: ta.pressed ? Theme.btn-border : root.warn ? Theme.warn : Theme.btn;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: root.warn ? #000000 : Theme.text;
+        font-size: 12px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // A small caption over a reading, in the right-hand column; `base` is the caption's baseline in the trend.
 component Stat inherits Rectangle {
     in property <string> caption;
@@ -51,6 +76,22 @@ export component Trend inherits Rectangle {
         width: root.width - 58px - 92px - 4px;
         height: root.height - 12px;
 
+        // a finger dragged along the chart scrolls the history (to the right: back in time); a double tap: live
+        drag := TouchArea {
+            property <length> last-x;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.last-x = self.mouse-x;
+                }
+            }
+            moved => {
+                if (self.pressed && Math.abs(self.mouse-x - self.last-x) >= 2px) {
+                    Meter.chart-pan(Math.round((self.mouse-x - self.last-x) / 1px));
+                    self.last-x = self.mouse-x;
+                }
+            }
+            double-clicked => { Meter.chart-live(); }
+        }
         // the grid and the trace, drawn in Rust one sample a pixel (see src/ui/plot.rs)
         Image {
             x: 0px;
@@ -66,6 +107,34 @@ export component Trend inherits Rectangle {
             color: Theme.dim;
             font-size: 12px;
             font-weight: 500;
+        }
+        // what the window covers, along its top
+        BaseText {
+            x: (parent.width - self.width) / 2;
+            base: 12px;
+            text: Meter.trend-caption;
+            color: Theme.dim;
+            font-size: 11px;
+            font-weight: 500;
+        }
+        // scrolled back: the way to the newest samples
+        if !Meter.trend-live: Chip {
+            x: parent.width - self.width - 4px;
+            y: 2px;
+            width: 64px;
+            text: "LIVE >";
+            label: "LIVE";
+            clicked => { Meter.chart-live(); }
+        }
+        // Clear, with a confirming second tap
+        if !root.compact: Chip {
+            x: parent.width - self.width - 4px;
+            y: parent.height - self.height - 2px;
+            width: 64px;
+            text: Meter.clear-armed ? "Sure?" : "Clear";
+            label: "Clear";
+            warn: Meter.clear-armed;
+            clicked => { Meter.chart-clear(); }
         }
     }
 
@@ -84,11 +153,12 @@ export component Trend inherits Rectangle {
         height: 20px;
         border-radius: 4px;
         background: chip-touch.pressed ? Theme.btn-border : Theme.btn;
+        // the trace: its sample interval; the histogram: its bin count
         accessible-role: button;
-        accessible-label: Meter.trend-interval;
-        accessible-action-default => { Meter.trend-interval-next(); }
+        accessible-label: Meter.chart-histogram ? Meter.bins-label : Meter.trend-interval;
+        accessible-action-default => { if (Meter.chart-histogram) { Meter.chart-bins(); } else { Meter.trend-interval-next(); } }
         Text {
-            text: Meter.trend-interval;
+            text: Meter.chart-histogram ? Meter.bins-label : Meter.trend-interval;
             color: Theme.text;
             font-size: 12px;
             font-weight: 500;
@@ -96,8 +166,25 @@ export component Trend inherits Rectangle {
             vertical-alignment: center;
         }
         chip-touch := TouchArea {
-            clicked => { Meter.trend-interval-next(); }
+            clicked => { if (Meter.chart-histogram) { Meter.chart-bins(); } else { Meter.trend-interval-next(); } }
         }
+    }
+    // zoom: out and in, between the scale's middle and bottom labels
+    if !root.compact: Chip {
+        x: 3px;
+        y: grid.y + grid.height * 3 / 4 - 11px;
+        width: 25px;
+        text: "-";
+        label: "ZOOM-";
+        clicked => { Meter.chart-zoom(-1); }
+    }
+    if !root.compact: Chip {
+        x: 32px;
+        y: grid.y + grid.height * 3 / 4 - 11px;
+        width: 25px;
+        text: "+";
+        label: "ZOOM+";
+        clicked => { Meter.chart-zoom(1); }
     }
 
     if Meter.trend-note == "": Rectangle {
@@ -129,19 +216,19 @@ export component Trend inherits Rectangle {
         // the readings' range and the REL reference
         Stat {
             x: grid.x + grid.width + 6px;
-            caption: "MAX";
+            caption: Meter.stat-cap1;
             value: Meter.trend-max;
             base: grid.y + 10px;
         }
         Stat {
             x: grid.x + grid.width + 6px;
-            caption: "MIN";
+            caption: Meter.stat-cap2;
             value: Meter.trend-min;
             base: root.compact ? grid.y + grid.height - 26px : grid.y + Math.floor(grid.height / 2 / 1px) * 1px + 2px;
         }
         if !root.compact: Stat {
             x: grid.x + grid.width + 6px;
-            caption: "REL";
+            caption: Meter.stat-cap3;
             value: Meter.trend-rel;
             value-color: Meter.trend-rel-on ? Theme.accent : Theme.dim;
             base: grid.y + grid.height - 26px;

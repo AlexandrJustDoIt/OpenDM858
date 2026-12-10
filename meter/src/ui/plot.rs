@@ -15,8 +15,13 @@ pub(super) struct Plot {
     pub h: u32,
     pub grid: [u8; 3],
     pub trace: [u8; 3],
-    /// the trace's row of each sample, one a pixel column from the left; `None` leaves a gap
-    pub rows: Vec<Option<u32>>,
+    /// the trace in each pixel column from the left: the rows its samples span (top, bottom; one sample: the same
+    /// row twice, many: their lowest and highest); `None` leaves a gap
+    pub rows: Vec<Option<(u32, u32)>>,
+    /// a histogram instead of the trace: each bar's height in pixels, the bars side by side across the width
+    pub bars: Vec<u32>,
+    /// a marker line down the histogram at this column (the mean)
+    pub marker: Option<u32>,
 }
 
 impl Plot {
@@ -46,17 +51,32 @@ impl Plot {
                 fill(x, y, x + 1, y + 4, self.grid);
             }
         }
-        let mut prev: Option<usize> = None;
-        for (x, row) in self.rows.iter().enumerate() {
-            let Some(y) = row.map(|y| y as usize) else {
+        let mut prev: Option<(usize, usize)> = None;
+        for (x, span) in self.rows.iter().enumerate() {
+            let Some((top, bottom)) = span.map(|(a, b)| (a.min(b) as usize, a.max(b) as usize)) else {
                 prev = None;
                 continue;
             };
             match prev {
-                Some(p) => fill(x.saturating_sub(1), p.min(y).saturating_sub(1), x + 1, p.max(y) + 1, self.trace),
-                None => fill(x, y.saturating_sub(1), x + 2, y + 2, self.trace),
+                // from the last column's span to this one's: one band covering both, two columns wide
+                Some((pt, pb)) => fill(x.saturating_sub(1), pt.min(top).saturating_sub(1), x + 1, pb.max(bottom) + 1, self.trace),
+                None => fill(x, top.saturating_sub(1), x + 2, bottom + 2, self.trace),
             }
-            prev = Some(y);
+            prev = Some((top, bottom));
+        }
+        // the histogram: bars from the bottom, one pixel apart (when there is room for it)
+        let n = self.bars.len();
+        for (i, &bh) in self.bars.iter().enumerate() {
+            let (x0, x1) = (w * i / n, w * (i + 1) / n);
+            let x1 = if x1 - x0 > 2 { x1 - 1 } else { x1 };
+            let top = h.saturating_sub((bh as usize).min(h));
+            fill(x0, top, x1, h, self.trace);
+        }
+        if let Some(m) = self.marker {
+            let m = m as usize;
+            for y in (0..h).step_by(6) {
+                fill(m, y, m + 2, y + 4, self.grid);
+            }
         }
         Image::from_rgba8(buf)
     }
@@ -67,7 +87,8 @@ mod tests {
     use super::*;
 
     fn plot(rows: Vec<Option<u32>>) -> Vec<Rgba8Pixel> {
-        let p = Plot { w: 16, h: 16, grid: [1, 1, 1], trace: [9, 9, 9], rows };
+        let rows = rows.into_iter().map(|r| r.map(|y| (y, y))).collect();
+        let p = Plot { w: 16, h: 16, grid: [1, 1, 1], trace: [9, 9, 9], rows, ..Default::default() };
         p.draw().to_rgba8().unwrap().as_slice().to_vec()
     }
 
@@ -94,5 +115,17 @@ mod tests {
         assert!(!trace(3, 5), "the gap breaks the trace");
         // the lone sample after the gap: a dot
         assert!(trace(4, 14) && trace(5, 14) && !trace(6, 14));
+    }
+
+    #[test]
+    fn a_column_of_many_samples_spans_their_rows_and_bars_stand_on_the_bottom() {
+        let p = Plot { w: 16, h: 16, grid: [1, 1, 1], trace: [9, 9, 9], rows: vec![Some((3, 12))], ..Default::default() };
+        let px = p.draw().to_rgba8().unwrap().as_slice().to_vec();
+        assert!((2..=13).all(|y| px[y * 16].r == 9), "the column covers 3..12 and a row beyond each end");
+        let p = Plot { w: 16, h: 16, grid: [1, 1, 1], trace: [9, 9, 9], bars: vec![4, 16], ..Default::default() };
+        let px = p.draw().to_rgba8().unwrap().as_slice().to_vec();
+        let at = |x: usize, y: usize| px[y * 16 + x].r == 9;
+        assert!(at(0, 15) && at(0, 12) && !at(0, 11), "the first bar is 4 high");
+        assert!(at(8, 0) && at(14, 15) && !at(15, 15), "the second is full height, a gap at its right");
     }
 }

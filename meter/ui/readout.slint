@@ -102,6 +102,46 @@ export component MainPanel inherits Rectangle {
         height: root.height - 28px;
         background: Theme.panel-border;
     }
+    // the other view of the chart, small: a tap swaps trace and histogram (not when the 2ND makes the panel short)
+    if root.height >= 340px: Rectangle {
+        x: 16px;
+        y: 54px;
+        width: 202px;
+        height: 100px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        background: preview-touch.pressed ? Theme.btn : Theme.trend-bg;
+        accessible-role: button;
+        accessible-label: "PREVIEW";
+        accessible-action-default => { Meter.chart-swap(); }
+        BaseText {
+            x: 6px;
+            base: 13px;
+            text: Meter.preview-caption;
+            color: Theme.dim;
+            font-size: 10px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: parent.width - self.width - 6px;
+            base: 13px;
+            text: "tap to swap";
+            color: Theme.dim;
+            font-size: 10px;
+            font-weight: 500;
+        }
+        Image {
+            x: 1px;
+            y: 17px;
+            width: 200px;
+            height: 82px;
+            source: Meter.preview-image;
+        }
+        preview-touch := TouchArea {
+            clicked => { Meter.chart-swap(); }
+        }
+    }
     if root.reading.overload: Text {
         x: 16px;
         y: 18px;

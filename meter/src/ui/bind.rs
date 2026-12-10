@@ -14,7 +14,7 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::actions::Tables;
 use super::plot::Plot;
 use super::{ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, Theme as UiTheme};
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen};
+use crate::app::{fmt_duration, full_scale_label, Action, App, ChartView, Histogram, ListKind, MenuPage, Overlay, Screen};
 use super::layout::{self, Button};
 use crate::theme::Theme;
 
@@ -27,8 +27,9 @@ pub(super) struct Binding {
     browse: Rc<VecModel<ButtonData>>,
     confirm: Rc<VecModel<ButtonData>>,
     keys: Rc<VecModel<ButtonData>>,
-    /// what the trend's image shows now
+    /// what the trend's image shows now, and the preview of the other view
     plot: RefCell<Plot>,
+    preview: RefCell<Plot>,
 }
 
 impl Binding {
@@ -43,6 +44,7 @@ impl Binding {
             confirm: Rc::new(VecModel::default()),
             keys: Rc::new(VecModel::default()),
             plot: RefCell::new(Plot::default()),
+            preview: RefCell::new(Plot::default()),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -71,7 +73,7 @@ impl Binding {
             let range = app.second_range_label();
             g.set_second(reading(s.meter.settings().function.name(), &range, value, unit, color));
         }
-        push_main(ui, app, &self.plot);
+        push_main(ui, app, &self.plot, &self.preview);
         g.set_function_index(
             layout::FN_ROW.iter().position(|&f| f == app.meter.settings().function).map_or(-1, |i| i as i32),
         );
@@ -257,7 +259,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
 }
 
 /// The main read-out: the reading, the left column, the bar graph and the trend.
-fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
+fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview: &RefCell<Plot>) {
     let g = ui.global::<UiMeter>();
     let s = app.meter.settings();
     let t = &app.theme;
@@ -283,7 +285,7 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>) {
         None => SharedString::new(),
     });
     push_bar(ui, app, &range);
-    push_trend(ui, app, &unit, last_plot);
+    push_trend(ui, app, &unit, last_plot, last_preview);
 }
 
 /// One read-out's texts: the range splits into two lines in the left column.
@@ -382,45 +384,109 @@ fn push_bar(ui: &MainWindow, app: &App, range: &str) {
 /// The trend: the samples the grid has room for, one a pixel, as a trace scaled to their range (padded 8 %); the
 /// scale and statistics in the reading's display units (`unit`); the REL reference. The grid's image is drawn again
 /// only when what it shows changed (`last_plot`).
-fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>) {
-    let plot = trend_plot(ui, app, unit);
-    if *last_plot.borrow() != plot {
-        ui.global::<UiMeter>().set_trend_image(plot.draw());
-        *last_plot.borrow_mut() = plot;
-    }
-}
+/// The preview of the other view in the left column, in pixels (ui/readout.slint).
+const PREVIEW_W: usize = 200;
+const PREVIEW_H: u32 = 82;
 
-/// The trend's scale and statistics; returns its grid and trace.
-fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
+fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>, last_preview: &RefCell<Plot>) {
     let g = ui.global::<UiMeter>();
     // read after the layout's inputs are set: the height follows the value size and the 2ND
     let points = ui.get_trend_points().max(2) as usize;
-    let rows = ui.get_trend_rows().max(2);
+    let rows = ui.get_trend_rows().max(2) as u32;
+    let theme = ui.global::<UiTheme>();
     let rgb = |c: Color| [c.red(), c.green(), c.blue()];
-    let mut plot = Plot {
-        w: points as u32,
-        h: rows as u32,
-        grid: rgb(ui.global::<UiTheme>().get_grid()),
-        trace: rgb(ui.global::<UiTheme>().get_plot()),
-        rows: Vec::new(),
-    };
+    let colors = (rgb(theme.get_grid()), rgb(theme.get_plot()));
+    let win = app.chart_window(points);
+    let hist = app.chart.view == ChartView::Histogram;
+    g.set_chart_histogram(hist);
+    g.set_trend_live(app.chart_live());
+    g.set_clear_armed(app.chart_clear_armed());
+    g.set_bins_label(format!("{} bins", app.chart.bins).into());
     g.set_trend_interval(app.trend_interval_label().into());
-    let slice = &app.trend[app.trend.len().saturating_sub(points)..];
-    let (mut lo, mut hi) = slice
+    let disp = 1.0 / layout::unit_mul(unit);
+    let u = if unit.is_empty() { String::new() } else { format!(" {unit}") };
+    let n = win.1 - win.0;
+    // what the window covers: its time, its samples, and how far back it is
+    let mut caption = format!("{}  |  {} pts", fmt_duration(app.window_seconds(win)), n);
+    if !app.chart_live() {
+        caption.push_str(&format!("  |  {} ago", fmt_duration(app.window_age(win))));
+    }
+
+    let plot = if hist {
+        g.set_stat_cap1("MEAN".into());
+        g.set_stat_cap2("SDEV".into());
+        g.set_stat_cap3("N".into());
+        let (plot, h) = hist_plot(app, win, points, rows, app.chart.bins, colors);
+        match h {
+            Some(h) => {
+                g.set_trend_note("".into());
+                g.set_trend_max(layout::fmt_num(h.mean * disp).into());
+                g.set_trend_min(layout::fmt_num(h.sdev * disp).into());
+                g.set_trend_rel(h.n.to_string().into());
+                g.set_trend_rel_on(true);
+                let top = h.counts.iter().copied().max().unwrap_or(0);
+                g.set_trend_hi(top.to_string().into());
+                g.set_trend_mid("".into());
+                g.set_trend_lo("0".into());
+                caption = format!("{} ... {}{u}  |  {caption}", layout::fmt_num(h.lo * disp), layout::fmt_num(h.hi * disp));
+            }
+            None => g.set_trend_note(if n == 0 { "no data yet" } else { "OL / no data" }.into()),
+        }
+        plot
+    } else {
+        g.set_stat_cap1("MAX".into());
+        g.set_stat_cap2("MIN".into());
+        g.set_stat_cap3("REL".into());
+        let (plot, scale) = trace_plot(app, win, points, rows, colors);
+        match scale {
+            Some((lo, hi, min, max)) => {
+                g.set_trend_note("".into());
+                g.set_trend_max(layout::fmt_num(max * disp).into());
+                g.set_trend_min(layout::fmt_num(min * disp).into());
+                let rel = app.meter.reference();
+                g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| layout::fmt_num(r * disp)).into());
+                g.set_trend_rel_on(rel.is_some());
+                g.set_trend_hi(layout::fmt_num(hi * disp).into());
+                g.set_trend_mid(layout::fmt_num((hi + lo) / 2.0 * disp).into());
+                g.set_trend_lo(layout::fmt_num(lo * disp).into());
+            }
+            None => g.set_trend_note(if n == 0 { "no trend data" } else { "OL / no data" }.into()),
+        }
+        plot
+    };
+    g.set_trend_caption(if n == 0 { SharedString::new() } else { caption.into() });
+    if *last_plot.borrow() != plot {
+        g.set_trend_image(plot.draw());
+        *last_plot.borrow_mut() = plot;
+    }
+
+    // the other view of the same window, small, in the left column: a tap swaps the two
+    g.set_preview_caption(if hist { "TREND" } else { "HISTOGRAM" }.into());
+    let preview = if hist {
+        trace_plot(app, win, PREVIEW_W, PREVIEW_H, colors).0
+    } else {
+        hist_plot(app, win, PREVIEW_W, PREVIEW_H, app.chart.bins.min(32), colors).0
+    };
+    if *last_preview.borrow() != preview {
+        g.set_preview_image(preview.draw());
+        *last_preview.borrow_mut() = preview;
+    }
+}
+
+/// The trace of the window `win` in a grid `w` x `h`: one sample a column while they fit, else the span of the
+/// samples each column covers (so no peak gets lost). Returns the plot and its scale (low, high) with the samples'
+/// own lowest and highest, `None` without a finite sample.
+fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): ([u8; 3], [u8; 3])) -> (Plot, Option<(f64, f64, f64, f64)>) {
+    let mut plot = Plot { w: w as u32, h, grid, trace, ..Default::default() };
+    let slice = &app.trend[win.0..win.1];
+    let (min, max) = slice
         .iter()
         .filter(|v| v.is_finite())
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    if !lo.is_finite() {
-        g.set_trend_note(if slice.is_empty() { "no trend data" } else { "OL / no data" }.into());
-        return plot;
+    if !min.is_finite() {
+        return (plot, None);
     }
-    g.set_trend_note("".into());
-    let disp = 1.0 / layout::unit_mul(unit);
-    g.set_trend_max(layout::fmt_num(hi as f64 * disp).into());
-    g.set_trend_min(layout::fmt_num(lo as f64 * disp).into());
-    let rel = app.meter.reference();
-    g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| layout::fmt_num(r * disp)).into());
-    g.set_trend_rel_on(rel.is_some());
+    let (mut lo, mut hi) = (min, max);
     if (hi - lo).abs() < 1e-12 {
         // a flat trace: a sliver around the value
         let m = (lo.abs() * 0.05).max(1e-6);
@@ -429,13 +495,36 @@ fn trend_plot(ui: &MainWindow, app: &App, unit: &str) -> Plot {
     }
     let pad = (hi - lo) * 0.08;
     let (lo, hi) = (lo - pad, hi + pad);
-    g.set_trend_hi(layout::fmt_num(hi as f64 * disp).into());
-    g.set_trend_mid(layout::fmt_num((hi as f64 + lo as f64) / 2.0 * disp).into());
-    g.set_trend_lo(layout::fmt_num(lo as f64 * disp).into());
-
+    let rows = h as i32;
     let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
-    plot.rows = slice.iter().map(|&v| v.is_finite().then(|| row(v))).collect();
-    plot
+    let n = slice.len();
+    plot.rows = if n <= w {
+        slice.iter().map(|&v| v.is_finite().then(|| (row(v), row(v)))).collect()
+    } else {
+        (0..w)
+            .map(|c| {
+                let part = &slice[c * n / w..((c + 1) * n / w).max(c * n / w + 1)];
+                let (a, b) = part
+                    .iter()
+                    .filter(|v| v.is_finite())
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+                a.is_finite().then(|| (row(b), row(a)))
+            })
+            .collect()
+    };
+    (plot, Some((lo as f64, hi as f64, min as f64, max as f64)))
+}
+
+/// The histogram of the window `win` in a grid `w` x `h`, `bins` bars, the mean marked.
+fn hist_plot(app: &App, win: (usize, usize), w: usize, h: u32, bins: u32, (grid, trace): ([u8; 3], [u8; 3])) -> (Plot, Option<Histogram>) {
+    let mut plot = Plot { w: w as u32, h, grid, trace, ..Default::default() };
+    let Some(hist) = app.histogram(win, bins) else { return (plot, None) };
+    let top = hist.counts.iter().copied().max().unwrap_or(1).max(1) as f64;
+    // the tallest bar keeps a little room above it
+    plot.bars = hist.counts.iter().map(|&c| ((c as f64 / top) * (h as f64 - 4.0)).round() as u32).collect();
+    let m = (hist.mean - hist.lo) / (hist.hi - hist.lo) * w as f64;
+    plot.marker = (m.is_finite() && m >= 0.0).then(|| (m as u32).min(w as u32 - 1));
+    (plot, Some(hist))
 }
 
 /// Makes `model` show `buttons`, touching only the rows that changed; returns their actions.

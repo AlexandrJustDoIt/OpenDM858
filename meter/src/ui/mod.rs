@@ -180,6 +180,15 @@ enum Pointer {
 }
 
 impl View for SlintView {
+    /// The wheel over the main screen zooms the chart (one step a notch).
+    fn zoom(&mut self, app: &mut App, _x: i32, _y: i32, scale: f32) {
+        if app.screen != crate::app::Screen::Main || !app.overlays().is_empty() || scale == 1.0 {
+            return;
+        }
+        let points = self.ui.get_trend_points().clamp(2, u16::MAX as i32) as u16;
+        app.run(Action::ChartZoom(if scale > 1.0 { 1 } else { -1 }, points));
+    }
+
     fn tap(&mut self, app: &mut App, x: i32, y: i32) {
         self.step_time();
         self.binding.push(&self.ui, app);

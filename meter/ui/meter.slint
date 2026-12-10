@@ -110,6 +110,22 @@ export global Meter {
     in property <string> trend-min;
     in property <string> trend-rel: "---";
     in property <bool> trend-rel-on;
+    // the histogram instead of the trace (the same window of the history); its bins chip
+    in property <bool> chart-histogram;
+    in property <string> bins-label: "32 bins";
+    // the window follows the newest samples (false: scrolled back, the LIVE chip shows)
+    in property <bool> trend-live: true;
+    // what the window covers: its time and samples (and how far back)
+    in property <string> trend-caption;
+    // the right-hand column's captions: MAX, MIN, REL for the trace; MEAN, SDEV, N for the histogram
+    in property <string> stat-cap1: "MAX";
+    in property <string> stat-cap2: "MIN";
+    in property <string> stat-cap3: "REL";
+    // Clear was tapped once: the next tap clears
+    in property <bool> clear-armed;
+    // the other view, small, in the left column
+    in property <image> preview-image;
+    in property <string> preview-caption: "HISTOGRAM";
 
     // the 2ND read-out
     in property <bool> second-on;
@@ -175,6 +191,14 @@ export global Meter {
     callback go-local();
     callback function(int);
     callback trend-interval-next();
+    // the chart: zoom steps (in > 0), a drag in pixels (to the right: back in time), back to live, trace and
+    // histogram swapped, the next bin count, Clear
+    callback chart-zoom(int);
+    callback chart-pan(int);
+    callback chart-live();
+    callback chart-swap();
+    callback chart-bins();
+    callback chart-clear();
     callback swap();
     callback back();
     callback list-pick(int);

@@ -58,6 +58,21 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_menu_button(fixed(Action::MenuToggle));
     g.on_go_local(fixed(Action::GoLocal));
     g.on_trend_interval_next(fixed(Action::TrendIntervalNext));
+    g.on_chart_live(fixed(Action::ChartLive));
+    g.on_chart_swap(fixed(Action::ChartSwap));
+    g.on_chart_bins(fixed(Action::ChartBins));
+    g.on_chart_clear(fixed(Action::ChartClear));
+    // zoom and drag work in the chart's pixels: its width comes with them
+    let (q, w) = (queue.clone(), ui.as_weak());
+    g.on_chart_zoom(move |steps| {
+        let points = w.upgrade().map_or(600, |u| u.get_trend_points()).clamp(2, u16::MAX as i32) as u16;
+        q.borrow_mut().push(Action::ChartZoom(steps.clamp(-8, 8) as i8, points));
+    });
+    let (q, w) = (queue.clone(), ui.as_weak());
+    g.on_chart_pan(move |dx| {
+        let points = w.upgrade().map_or(600, |u| u.get_trend_points()).clamp(2, u16::MAX as i32) as u16;
+        q.borrow_mut().push(Action::ChartPan(dx.clamp(-2000, 2000) as i16, points));
+    });
     g.on_swap(fixed(Action::Swap));
     g.on_back(fixed(Action::Back));
     g.on_dismiss(fixed(Action::Dismiss));

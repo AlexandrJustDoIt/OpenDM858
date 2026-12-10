@@ -176,12 +176,8 @@ impl App {
                 let mut i = 0;
                 while i < self.trend_pending.len() {
                     if now.duration_since(self.trend_pending[i].0).as_millis() >= 200 {
-                        let (_, v) = self.trend_pending.remove(i);
-                        self.trend.push(v);
-                        if self.trend.len() > 600 {
-                            let drop = self.trend.len() - 600;
-                            self.trend.drain(0..drop);
-                        }
+                        let (at, v) = self.trend_pending.remove(i);
+                        self.push_trend(v, at);
                     } else {
                         i += 1;
                     }

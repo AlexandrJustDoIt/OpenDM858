@@ -1,0 +1,26 @@
+# The chart: a long history, zoomed and scrolled back, the histogram in its place, the preview swaps, Clear asks.
+frames 300
+shot target/test-shots/chart-trend.png
+expect chart trend live
+# zoom out: more samples in the window, still live
+press ZOOM-
+expect chart trend live
+# a drag to the right goes back in time: the LIVE chip shows
+drag 700 420 900 420
+expect chart trend back
+shot target/test-shots/chart-scrolled.png
+press LIVE
+expect chart trend live
+# the histogram of the same window, by the preview in the left column
+press PREVIEW
+expect chart histogram live
+press 32 bins
+expect bins 64
+shot target/test-shots/chart-histogram.png
+press PREVIEW
+expect chart trend live
+# Clear asks for a second tap
+press Clear
+expect toast tap Clear again
+press Clear
+expect toast history cleared

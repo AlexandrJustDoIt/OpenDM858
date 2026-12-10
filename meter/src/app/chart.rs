@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The chart under the reading: a long history of the samples the trend takes (200 000, hours at the usual
+//! intervals), the window of it on show - live at the newest sample, or scrolled back and zoomed - and the other
+//! view of the same window, the histogram.
+
+use std::time::{Duration, Instant};
+
+use super::App;
+
+/// The samples kept: some 11 hours at the 200 ms of the Fast rate.
+pub const HISTORY_CAP: usize = 200_000;
+/// The narrowest window a zoom goes to, in samples.
+const MIN_SPAN: usize = 16;
+/// One zoom step.
+const ZOOM_STEP: f64 = 1.5;
+/// How long the chart's Clear waits for the confirming tap.
+const CLEAR_CONFIRM: Duration = Duration::from_secs(3);
+/// The histogram's bin counts, as the bins chip cycles them.
+pub const BIN_STEPS: [u32; 5] = [8, 16, 32, 64, 128];
+
+/// What the chart shows of the samples in its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartView {
+    Trend,
+    Histogram,
+}
+
+impl ChartView {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Trend => "trend",
+            Self::Histogram => "histogram",
+        }
+    }
+}
+
+/// The chart's state: the view, its window and the histogram's bins.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chart {
+    pub view: ChartView,
+    /// The window's width in samples; 0: one sample a pixel column (the trend as it always was).
+    pub span: usize,
+    /// The window's end (exclusive), an index into the history; `None`: live, at the newest sample.
+    pub end: Option<usize>,
+    pub bins: u32,
+    /// Clear was tapped once: a second tap before then clears.
+    pub clear_armed: Option<Instant>,
+}
+
+impl Default for Chart {
+    fn default() -> Self {
+        Self { view: ChartView::Trend, span: 0, end: None, bins: 32, clear_armed: None }
+    }
+}
+
+/// A histogram of a window: the value range of the bins, their counts, and the statistics.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Histogram {
+    pub lo: f64,
+    pub hi: f64,
+    pub counts: Vec<u32>,
+    pub mean: f64,
+    pub sdev: f64,
+    pub n: usize,
+}
+
+impl App {
+    /// A sample into the history, at `at`.
+    pub(super) fn push_trend(&mut self, v: f32, at: Instant) {
+        let t0 = *self.trend_t0.get_or_insert(at);
+        self.trend.push(v);
+        self.trend_t.push(at.saturating_duration_since(t0).as_secs_f32());
+        if self.trend.len() > HISTORY_CAP {
+            let drop = self.trend.len() - HISTORY_CAP;
+            self.trend.drain(0..drop);
+            self.trend_t.drain(0..drop);
+            // a window scrolled back keeps its samples in view
+            if let Some(e) = self.chart.end.as_mut() {
+                *e = e.saturating_sub(drop).max(1);
+            }
+        }
+    }
+
+    /// The history, the window and the statistics start again.
+    pub(super) fn clear_trend(&mut self) {
+        self.trend.clear();
+        self.trend_t.clear();
+        self.trend_t0 = None;
+        self.chart.end = None;
+        self.chart.span = 0;
+        self.chart.clear_armed = None;
+    }
+
+    /// The window on show for a chart `points` pixel columns wide: (start, end) into the history.
+    pub fn chart_window(&self, points: usize) -> (usize, usize) {
+        let len = self.trend.len();
+        let span = if self.chart.span == 0 { points.max(1) } else { self.chart.span };
+        let end = self.chart.end.unwrap_or(len).min(len);
+        (end.saturating_sub(span), end)
+    }
+
+    /// The window follows the newest sample.
+    pub fn chart_live(&self) -> bool {
+        self.chart.end.is_none()
+    }
+
+    /// Zoom by `steps` (in > 0, out < 0) about the window's right end (live stays live), for a chart `points` wide.
+    pub(super) fn chart_zoom(&mut self, steps: i32, points: usize) {
+        let len = self.trend.len();
+        let cur = if self.chart.span == 0 { points.max(1) } else { self.chart.span } as f64;
+        let span = (cur / ZOOM_STEP.powi(steps)).round() as usize;
+        let span = span.clamp(MIN_SPAN, len.max(points).max(MIN_SPAN));
+        // back to one sample a column: the classic trend
+        self.chart.span = if span == points { 0 } else { span };
+        if steps < 0 {
+            if let Some(e) = self.chart.end {
+                // zoomed out past the newest sample: live again
+                if e + span / 2 >= len {
+                    self.chart.end = None;
+                }
+            }
+        }
+    }
+
+    /// Scroll the window by `dx` pixel columns of a chart `points` wide: a drag to the right goes back in time.
+    pub(super) fn chart_pan(&mut self, dx: i32, points: usize) {
+        let len = self.trend.len();
+        let (start, end) = self.chart_window(points);
+        let span = (end - start).max(1);
+        let per_col = span as f64 / points.max(1) as f64;
+        let shift = (dx as f64 * per_col.max(1.0)).round() as i64;
+        let new_end = (end as i64 - shift).clamp(span.min(len) as i64, len as i64) as usize;
+        if self.chart.span == 0 {
+            self.chart.span = span.max(MIN_SPAN);
+        }
+        self.chart.end = (new_end < len).then_some(new_end);
+    }
+
+    /// The window back to the newest samples at one sample a column.
+    pub(super) fn chart_go_live(&mut self) {
+        self.chart.end = None;
+        self.chart.span = 0;
+    }
+
+    /// The Clear of the chart: the first tap arms it, a second one within 3 s clears.
+    pub(super) fn chart_clear_tap(&mut self) {
+        let now = self.clock.now();
+        if self.chart.clear_armed.is_some_and(|t| now < t) {
+            self.clear_trend();
+            self.toast = "history cleared".into();
+        } else {
+            self.chart.clear_armed = Some(now + CLEAR_CONFIRM);
+            self.toast = "tap Clear again to clear the history".into();
+        }
+    }
+
+    /// Clear asks for its confirming tap now.
+    pub fn chart_clear_armed(&self) -> bool {
+        self.chart.clear_armed.is_some_and(|t| self.clock.now() < t)
+    }
+
+    /// The histogram of the window `(start, end)` in `bins` bins; `None` without a finite sample.
+    pub fn histogram(&self, (start, end): (usize, usize), bins: u32) -> Option<Histogram> {
+        let vals = self.trend.get(start..end)?.iter().filter(|v| v.is_finite()).map(|&v| v as f64);
+        let (mut lo, mut hi, mut n, mut sum, mut sq) = (f64::INFINITY, f64::NEG_INFINITY, 0usize, 0.0, 0.0);
+        for v in vals.clone() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+            n += 1;
+            sum += v;
+            sq += v * v;
+        }
+        if n == 0 {
+            return None;
+        }
+        let mean = sum / n as f64;
+        let sdev = if n > 1 { ((sq - sum * mean) / (n - 1) as f64).max(0.0).sqrt() } else { 0.0 };
+        if hi - lo < 1e-12 {
+            let m = (lo.abs() * 0.01).max(1e-9);
+            lo -= m;
+            hi += m;
+        }
+        let bins = bins.max(1);
+        let mut counts = vec![0u32; bins as usize];
+        for v in vals {
+            let i = (((v - lo) / (hi - lo)) * bins as f64).floor() as i64;
+            counts[i.clamp(0, bins as i64 - 1) as usize] += 1;
+        }
+        Some(Histogram { lo, hi, counts, mean, sdev, n })
+    }
+
+    /// The time the window `(start, end)` spans, in seconds.
+    pub fn window_seconds(&self, (start, end): (usize, usize)) -> f64 {
+        if end <= start + 1 {
+            return 0.0;
+        }
+        (self.trend_t[end - 1] - self.trend_t[start]) as f64
+    }
+
+    /// How far the window's end lies behind the newest sample, in seconds (0 when live).
+    pub fn window_age(&self, (_, end): (usize, usize)) -> f64 {
+        match (self.trend_t.last(), end.checked_sub(1).and_then(|i| self.trend_t.get(i))) {
+            (Some(&last), Some(&at)) if !self.chart_live() => (last - at) as f64,
+            _ => 0.0,
+        }
+    }
+}
+
+/// A duration for the chart: `850 ms`, `12.5 s`, `4:05 min`, `2:10 h`.
+pub fn fmt_duration(s: f64) -> String {
+    if !s.is_finite() || s <= 0.0 {
+        return "0 s".into();
+    }
+    if s < 1.0 {
+        format!("{:.0} ms", s * 1000.0)
+    } else if s < 60.0 {
+        format!("{s:.1} s")
+    } else if s < 3600.0 {
+        let m = (s / 60.0).floor();
+        format!("{}:{:02.0} min", m, (s - m * 60.0).floor())
+    } else {
+        let h = (s / 3600.0).floor();
+        format!("{}:{:02.0} h", h, ((s - h * 3600.0) / 60.0).floor())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+
+    fn filled(n: usize) -> App {
+        let mut app = App::new();
+        let t0 = Instant::now();
+        for i in 0..n {
+            app.push_trend(i as f32, t0 + Duration::from_millis(100 * i as u64));
+        }
+        app
+    }
+
+    #[test]
+    fn the_window_is_live_one_sample_a_column_until_zoomed_or_scrolled() {
+        let app = filled(1000);
+        assert_eq!(app.chart_window(600), (400, 1000));
+        assert!(app.chart_live());
+        let short = filled(100);
+        assert_eq!(short.chart_window(600), (0, 100));
+    }
+
+    #[test]
+    fn zoom_out_shows_more_and_a_drag_goes_back_in_time() {
+        let mut app = filled(10_000);
+        app.chart_zoom(-2, 600);
+        assert_eq!(app.chart_window(600), (10_000 - 1350, 10_000), "two steps out: 600 x 1.5^2");
+        assert!(app.chart_live());
+        // a drag 100 columns to the right: 100 x 1350/600 samples back
+        app.chart_pan(100, 600);
+        assert_eq!(app.chart_window(600), (10_000 - 1350 - 225, 10_000 - 225));
+        assert!(!app.chart_live());
+        assert!((app.window_age(app.chart_window(600)) - 22.5).abs() < 0.01);
+        // and back to the newest: live again
+        app.chart_pan(-1000, 600);
+        assert!(app.chart_live());
+        // zoom in to the narrowest, then all the way out: the whole history
+        app.chart_zoom(20, 600);
+        assert_eq!(app.chart.span, MIN_SPAN);
+        app.chart_zoom(-40, 600);
+        assert_eq!(app.chart_window(600), (0, 10_000));
+        app.chart_go_live();
+        assert_eq!(app.chart_window(600), (9_400, 10_000));
+    }
+
+    #[test]
+    fn the_history_keeps_its_cap_and_a_scrolled_window_its_samples() {
+        let mut app = filled(HISTORY_CAP);
+        app.chart_pan(300, 600);
+        let (_, end) = app.chart_window(600);
+        let t = Instant::now() + Duration::from_secs(100_000);
+        app.push_trend(1.0, t);
+        assert_eq!(app.trend.len(), HISTORY_CAP);
+        assert_eq!(app.chart_window(600).1, end - 1, "the window moves with its samples");
+    }
+
+    #[test]
+    fn the_histogram_counts_the_window_and_gives_mean_and_sdev() {
+        let app = filled(100);
+        let h = app.histogram((0, 100), 10).unwrap();
+        assert_eq!(h.counts, vec![10; 10]);
+        assert_eq!(h.n, 100);
+        assert!((h.mean - 49.5).abs() < 1e-9);
+        assert!((h.sdev - 29.011).abs() < 1e-3);
+        assert!(app.histogram((0, 0), 10).is_none());
+    }
+
+    #[test]
+    fn clear_needs_a_second_tap() {
+        let mut app = filled(50);
+        app.chart_clear_tap();
+        assert_eq!(app.trend.len(), 50);
+        assert!(app.chart_clear_armed());
+        app.chart_clear_tap();
+        assert!(app.trend.is_empty() && app.trend_t.is_empty());
+        assert!(!app.chart_clear_armed());
+    }
+
+    #[test]
+    fn durations_read_as_on_the_chart() {
+        assert_eq!(fmt_duration(0.85), "850 ms");
+        assert_eq!(fmt_duration(12.5), "12.5 s");
+        assert_eq!(fmt_duration(245.0), "4:05 min");
+        assert_eq!(fmt_duration(7800.0), "2:10 h");
+    }
+}
