@@ -23,6 +23,13 @@ impl App {
         match self.meter.measure(&mut self.front) {
             // a phased read has not produced a reading yet - the screen keeps the last one
             Ok(None) => {}
+            // the HY3131 front end hands the last conversion over again until the next one is done (some 150 reads a
+            // second, 40 conversions): a repeat is no new measurement - not for the digits' averaging (a repeat
+            // "confirmed" every jump of a noisy input as a step), the chart or SCPI
+            Ok(Some(r)) if !self.front.is_sim()
+                && self.raw_log.back().is_some_and(|(_, p)| {
+                    p.raw.to_bits() == r.raw.to_bits() && p.range == r.range && p.function == r.function && p.overload == r.overload
+                }) => {}
             Ok(Some(r)) => {
                 // SCPI reads the raw readings; continuity sees every raw sample before the display smoothing
                 // below, which must not delay or swallow a quick touch of the probes
