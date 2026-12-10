@@ -112,68 +112,68 @@ expect second off
 key utility
 expect menu root
 shot target/test-shots/tour-menu-root.png
-tap 700 212
+tap 700 256
 expect menu display
 shot target/test-shots/tour-menu-display.png
-tap 700 168
+tap 700 200
 shot target/test-shots/tour-dropdown-value-size.png
 tap 100 300
-tap 700 212
+tap 700 256
 shot target/test-shots/tour-dropdown-value-font.png
 tap 100 300
-tap 700 256
+tap 700 312
 shot target/test-shots/tour-dropdown-theme.png
 tap 100 300
-tap 800 124
+tap 800 144
 shot target/test-shots/tour-menu-display-brightness.png
-tap 610 73
+press Back
 expect menu root
-tap 700 300
+tap 700 368
 expect menu system
 shot target/test-shots/tour-menu-system.png
-tap 610 73
-tap 700 256
+press Back
+tap 700 312
 expect menu network
 shot target/test-shots/tour-menu-network.png
-tap 610 73
-tap 700 168
+press Back
+tap 700 200
 expect menu limits
 shot target/test-shots/tour-menu-limits.png
 
 # the keyboard over the menu: the low limit becomes 1, the limit test goes on, the reading fails it
-tap 700 168
+tap 700 200
 shot target/test-shots/tour-keyboard.png
 tap 142 364
 tap 632 547
 expect toast Limit low
-tap 700 124
+tap 700 144
 shot target/test-shots/tour-menu-limits-on.png
-tap 984 73
+press Close
 expect menu none
 shot target/test-shots/tour-limit-fail.png
 key utility
-tap 700 168
-tap 700 124
-tap 984 73
+tap 700 200
+tap 700 144
+press Close
 expect menu none
 
 # the Ethernet page of the menu and the keyboard of its IP field
 key utility
-tap 700 256
-tap 700 124
+tap 700 312
+tap 700 144
 expect menu ethernet
 shot target/test-shots/tour-screen-network.png
-tap 700 168
+press IP address
 shot target/test-shots/tour-keyboard-ip.png
 tap 877 547
-tap 984 73
+press Close
 expect menu none
 expect screen main
 
 # the About screen
 key utility
-tap 700 300
-tap 700 476
+tap 700 368
+press About
 expect screen about
 shot target/test-shots/tour-screen-about.png
 key back
@@ -195,15 +195,15 @@ theme dark
 
 # the smallest value size
 key utility
-tap 700 212
-tap 700 168
+tap 700 256
+tap 700 200
 tap 464 77
-tap 984 73
+press Close
 expect menu none
 shot target/test-shots/tour-value-big.png
 key utility
-tap 700 212
-tap 700 168
+tap 700 256
+tap 700 200
 tap 464 245
-tap 984 73
+press Close
 expect menu none

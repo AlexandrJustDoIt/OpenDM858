@@ -143,11 +143,11 @@ export component MenuDialog inherits Rectangle {
     TouchArea {
         clicked => { Meter.menu-close(); }
     }
-    Rectangle {
-        x: parent.width - 430px - 12px;
-        y: 50px;
-        width: 430px;
-        height: parent.height - 46px - 68px - 8px;
+    dialog := Rectangle {
+        x: parent.width - Meter.menu-width - 12px;
+        y: 64px;
+        width: Meter.menu-width;
+        height: parent.height - 60px - 68px - 8px;
         background: Theme.panel;
         border-width: 1px;
         border-color: Theme.panel-border;
@@ -188,16 +188,17 @@ export component MenuDialog inherits Rectangle {
             clicked => { Meter.menu-close(); }
         }
         for row[i] in Meter.menu-rows: Rectangle {
-            x: 14px;
-            y: 54px + i * 44px;
-            width: parent.width - 28px;
-            height: 40px;
+            x: row.x - dialog.x;
+            y: row.y - dialog.y;
+            width: row.w;
+            height: row.h;
             if row.kind != 2: Btn {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
                 height: parent.height;
                 text: row.text;
+                font-size: 18px;
                 accessible-label: row.label;
                 // a page shows its value before its ">", a setting at the right edge
                 value: row.kind == 1 ? "" : row.value;

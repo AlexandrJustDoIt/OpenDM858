@@ -18,7 +18,7 @@ use crate::theme::ThemeId;
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
-const TOP: Rect = Rect::new(0, 0, W, 46);
+const TOP: Rect = Rect::new(0, 0, W, 60);
 const BOTTOM: Rect = Rect::new(0, H - 68, W, 68);
 const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
 const GAP: i32 = 8;
@@ -159,12 +159,6 @@ pub(crate) const FN_ROW: [Function; 12] = [
 
 pub(crate) fn menu_items(app: &App) -> Vec<Button> {
     let Some(page) = app.menu_page() else { return Vec::new() };
-    let d = menu_dialog_rect();
-    let x = d.x + 14;
-    let w = d.w - 28;
-    let mut y = d.y + 54;
-    let h = 40;
-    let gap = 4;
     let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
     match page {
         MenuPage::Root => {
@@ -249,13 +243,43 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Result".into(), status.into(), Action::Nop, matches!(app.limit_pass, Some(true))));
         }
     }
-    let mut out = Vec::new();
-    for (label, value, action, active) in rows {
-        if y + h > d.y + d.h - 12 { break; }
-        out.push(Button { rect: Rect::new(x, y, w, h), label, value, action, active });
-        y += h + gap;
+    // finger-sized rows; a page with more than one column holds gets a second column (the dialog widens to the left)
+    let d = menu_dialog_rect_for(rows.len());
+    let (h, gap) = (MENU_ROW_H, 4);
+    let fit = menu_rows_per_col();
+    let cols = rows.len().div_ceil(fit).clamp(1, 2) as i32;
+    // the rows shared out evenly: eight are four and four, not seven and one
+    let per_col = rows.len().div_ceil(cols as usize).clamp(1, fit);
+    let w = (d.w - 28 - (cols - 1) * 10) / cols;
+    rows.into_iter()
+        .take(per_col * 2)
+        .enumerate()
+        .map(|(i, (label, value, action, active))| {
+            let (c, r) = ((i / per_col) as i32, (i % per_col) as i32);
+            let rect = Rect::new(d.x + 14 + c * (w + 10), d.y + 54 + r * (h + gap), w, h);
+            Button { rect, label, value, action, active }
+        })
+        .collect()
+}
+
+/// A menu row's height: a finger's.
+const MENU_ROW_H: i32 = 52;
+
+/// The rows one column of the menu holds.
+fn menu_rows_per_col() -> usize {
+    let d = menu_dialog_rect();
+    ((d.h - 54 - 12 + 4) / (MENU_ROW_H + 4)).max(1) as usize
+}
+
+/// The menu dialog for a page of `n` rows: one column, or two side by side.
+pub(crate) fn menu_dialog_rect_for(n: usize) -> Rect {
+    let one = menu_dialog_rect();
+    if n <= menu_rows_per_col() {
+        one
+    } else {
+        let w = one.w * 2 - 20;
+        Rect::new(W - w - 12, one.y, w, one.h)
     }
-    out
 }
 
 fn grid(mut items: Vec<Button>, cols: i32, rows: i32, area: Rect) -> Vec<Button> {

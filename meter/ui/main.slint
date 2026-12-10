@@ -41,9 +41,9 @@ export component MainWindow inherits Window {
         // drawn only on the main screen; it keeps its size for the trend's grid
         visible: !Meter.page-shown && !Meter.browse-shown;
         x: 12px;
-        y: 54px;
+        y: 68px;
         width: parent.width - 24px;
-        height: Meter.second-on ? 290px : 470px;
+        height: Meter.second-on ? 276px : 456px;
         reading: Meter.main;
     }
     if Meter.second-on: SecondPanel {
@@ -82,9 +82,9 @@ export component MainWindow inherits Window {
     // after the function row: a screen's own buttons (the 2ND's DCV, ...) are the ones `press` finds first
     if Meter.page-shown: Page {
         x: 12px;
-        y: 54px;
+        y: 68px;
         width: parent.width - 24px;
-        height: 470px;
+        height: 456px;
     }
     if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
 
@@ -98,7 +98,7 @@ export component MainWindow inherits Window {
     if Meter.kb-shown: KeyboardSheet {}
     if Meter.toast != "": Toast {
         x: (parent.width - self.width) / 2;
-        y: 54px;
+        y: 68px;
         text: Meter.toast;
     }
 }

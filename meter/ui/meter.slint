@@ -153,6 +153,8 @@ export global Meter {
     in property <bool> menu-shown;
     in property <string> menu-title;
     in property <bool> menu-back;
+    // the dialog's width: one column of rows, or two when the page has more than one holds
+    in property <length> menu-width: 430px;
     in property <[ButtonData]> menu-rows;
 
     // the menu's Brightness row, in percent

@@ -114,7 +114,10 @@ impl Binding {
         if let Some(page) = menu {
             g.set_menu_title(page.title().into());
             g.set_menu_back(app.menu_depth() > 1);
-            tables.menu = sync(&self.menu, &layout::menu_items(app));
+            let rows = layout::menu_items(app);
+            let d = layout::menu_dialog_rect_for(rows.len());
+            g.set_menu_width(d.w as f32);
+            tables.menu = sync(&self.menu, &rows);
         } else {
             tables.menu = sync(&self.menu, &[]);
         }

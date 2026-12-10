@@ -7,13 +7,13 @@ tap 330 23
 expect overlays list:rate
 key display
 expect overlays menu:display
-tap 700 256
+tap 700 312
 expect overlays menu:display list:theme
 tap 100 300
 expect overlays menu:display
 
 # Closing the menu left the value-size list armed but invisible: the next tap anywhere only closed it.
-tap 700 168
+tap 700 200
 expect overlays menu:display list:size
 key utility
 expect overlays none
@@ -24,12 +24,12 @@ key utility
 # The whole Brightness row was the slider: a tap on its label set 0 %. Only the track sets the value now.
 key display
 expect brightness 100
-tap 640 124
+tap 640 144
 expect brightness 100
-tap 834 124
+tap 834 144
 expect brightness 50
 shot target/test-shots/overlays-brightness.png
-tap 900 124
+tap 900 144
 expect brightness 98
 # A finger moved along the track: the slider follows it, and the value stays where the finger lifts.
 drag 780 124 834 124
@@ -39,7 +39,7 @@ key utility
 # The value-font list: here only the bundled face (a script loads no other), and the face picked is the one the
 # value is drawn in. Many faces take more columns, so the last one stays on screen (the ui tests).
 key display
-tap 700 212
+tap 700 256
 expect overlays menu:display list:face
 shot target/test-shots/overlays-value-faces.png
 press DSEG7 Classic
@@ -71,8 +71,8 @@ key back
 expect overlays none
 key dcv
 key utility
-tap 700 168
-tap 700 168
+tap 700 200
+tap 700 200
 expect overlays menu:root menu:limits keyboard
 key back
 expect overlays menu:root menu:limits
