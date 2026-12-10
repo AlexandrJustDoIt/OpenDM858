@@ -167,8 +167,8 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::Network => {
             rows.push(("Ethernet Config".into(), String::new(), Action::MenuOpen(MenuPage::Ethernet), false));
-            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
             rows.push(("WiFi Config".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Wifi), app.net.wifi_on));
+            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
         }
         MenuPage::Wifi => {
             rows.push(("WiFi".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::WifiToggle, app.net.wifi_on));
@@ -199,15 +199,15 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
         }
         MenuPage::System => {
-            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
             rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
+            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
             rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
-            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
-            rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
             rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
-            rows.push(("About".into(), String::new(), Action::About, false));
-            rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
             rows.push(("Remote control".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
+            rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
+            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
+            rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
+            rows.push(("About".into(), String::new(), Action::About, false));
         }
         MenuPage::Hardware => {
             let s = &app.sys;
