@@ -195,6 +195,9 @@ export global Meter {
     callback go-local();
     callback function(int);
     callback trend-interval-next();
+    // the grip between the value and the chart: moved by pixels (down: a bigger value), let go
+    callback grip-drag(int);
+    callback grip-done();
     // the chart: zoom steps (in > 0), a drag in pixels (to the right: back in time), back to live, trace and
     // histogram swapped, the next bin count, Clear
     callback chart-zoom(int);

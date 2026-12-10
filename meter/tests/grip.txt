@@ -1,0 +1,6 @@
+# The grip between the value and the chart: up makes the chart taller, down the value bigger; kept when let go.
+frames 30
+shot target/test-shots/grip-before.png
+drag 990 232 990 152
+expect toast Value size:
+shot target/test-shots/grip-up.png

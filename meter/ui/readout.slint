@@ -282,6 +282,46 @@ export component MainPanel inherits Rectangle {
         width: root.rw;
         height: (root.height < 340px ? 26px : 28px) + 18px;
     }
+    // the grip on the seam between the value and the chart: dragged down the value grows, up the chart does
+    if !root.short: Rectangle {
+        x: root.width - 64px;
+        y: (Meter.bargraph-shown ? bar.y : bar.y) - 14px;
+        width: 52px;
+        height: 12px;
+        border-radius: 6px;
+        background: grip.pressed ? Theme.accent : Theme.btn-border;
+        accessible-role: slider;
+        accessible-label: "GRIP";
+        for i in 3: Rectangle {
+            x: 14px + i * 9px;
+            y: 3px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.dim;
+        }
+        grip := TouchArea {
+            // a finger needs more than the 12 px it shows
+            y: -14px;
+            height: 40px;
+            // in window coordinates: the grip moves with the value it sizes
+            property <length> last-y;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.last-y = self.absolute-position.y + self.mouse-y;
+                }
+                if (e.kind == PointerEventKind.up) {
+                    Meter.grip-done();
+                }
+            }
+            moved => {
+                if (self.pressed && Math.abs(self.absolute-position.y + self.mouse-y - self.last-y) >= 2px) {
+                    Meter.grip-drag(Math.round((self.absolute-position.y + self.mouse-y - self.last-y) / 1px));
+                    self.last-y = self.absolute-position.y + self.mouse-y;
+                }
+            }
+        }
+    }
     // without the bar graph the chart takes its room
     trend := Trend {
         x: root.rx;

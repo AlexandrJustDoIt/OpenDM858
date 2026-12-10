@@ -299,7 +299,7 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview
     let limit_pass = app.limit_on && matches!(app.limit_pass, Some(true));
     let color = if value == "OL" || limit_fail { t.danger } else if limit_pass { t.accent } else { t.value };
     g.set_main(reading(s.function.name(), &range, value, unit.clone(), color));
-    g.set_value_fill(app.value_font.fill() as f32 / 100.0);
+    g.set_value_fill(app.value_fill.map_or(app.value_font.fill() as u8, |p| p) as f32 / 100.0);
     g.set_value_face(app.value_face.as_str().into());
     g.set_range_caption(if range.starts_with("AUTO") { "AUTO RANGE" } else { "MANUAL RANGE" }.into());
     g.set_resolution(format!("{:.1} digits", s.rate.resolution_halves(s.function) as f64 / 2.0).into());
@@ -530,7 +530,16 @@ fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): (
     let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
     let n = slice.len();
     plot.rows = if n <= w {
-        slice.iter().map(|&v| v.is_finite().then(|| (row(v), row(v)))).collect()
+        // fewer samples than columns: stretched over the whole width, a straight line from each sample to the next
+        (0..w)
+            .map(|c| {
+                let f = if n > 1 && w > 1 { c as f32 * (n - 1) as f32 / (w - 1) as f32 } else { 0.0 };
+                let i = (f.floor() as usize).min(n - 1);
+                let (a, b) = (slice[i], slice[(i + 1).min(n - 1)]);
+                let v = if a.is_finite() && b.is_finite() { a + (b - a) * (f - i as f32) } else { a };
+                v.is_finite().then(|| (row(v), row(v)))
+            })
+            .collect()
     } else {
         (0..w)
             .map(|c| {

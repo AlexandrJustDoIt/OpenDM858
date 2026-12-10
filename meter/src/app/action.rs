@@ -89,6 +89,9 @@ pub enum Action {
     ContHoldNext,
     /// The bar graph under the value on or off.
     BargraphToggle,
+    /// The grip between the value and the chart moved by that many pixels (down: a bigger value); kept when let go.
+    ValueGripDrag(i16),
+    ValueGripDone,
     /// Close the top list: a tap outside it.
     Dismiss,
     /// Reboot into whatever the boot flag selects (the new version after an update).
@@ -264,6 +267,7 @@ impl App {
             Action::ValueFontDropdown => self.toggle_list(ListKind::ValueSize),
             Action::ValueFontSet(vf) => {
                 self.value_font = vf;
+                self.value_fill = None;
                 self.close_list(ListKind::ValueSize);
                 self.save_state();
                 self.toast = format!("Value size: {}", vf.name());
@@ -428,6 +432,17 @@ impl App {
                 self.scpi_idn_hp = !self.scpi_idn_hp;
                 self.save_state();
                 self.toast = format!("SCPI *IDN?: {}", if self.scpi_idn_hp { "HP 34401A" } else { "DM858" });
+            }
+            Action::ValueGripDrag(dy) => {
+                // the value's band is half the panel (some 230 px): a pixel is half a percent
+                let cur = self.value_fill.unwrap_or(self.value_font.fill() as u8) as i32;
+                self.value_fill = Some((cur + dy as i32 / 2).clamp(30, 100) as u8);
+            }
+            Action::ValueGripDone => {
+                self.save_state();
+                if let Some(p) = self.value_fill {
+                    self.toast = format!("Value size: {p}%");
+                }
             }
             Action::BargraphToggle => {
                 self.bargraph = !self.bargraph;

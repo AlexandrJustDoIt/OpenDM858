@@ -59,6 +59,9 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_go_local(fixed(Action::GoLocal));
     g.on_trend_interval_next(fixed(Action::TrendIntervalNext));
     g.on_chart_live(fixed(Action::ChartLive));
+    g.on_grip_done(fixed(Action::ValueGripDone));
+    let q = queue.clone();
+    g.on_grip_drag(move |dy| q.borrow_mut().push(Action::ValueGripDrag(dy.clamp(-400, 400) as i16)));
     g.on_chart_swap(fixed(Action::ChartSwap));
     g.on_chart_bins(fixed(Action::ChartBins));
     g.on_chart_clear(fixed(Action::ChartClear));

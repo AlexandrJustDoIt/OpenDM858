@@ -287,6 +287,9 @@ pub struct App {
     pub last_save: Option<String>,
     /// The bar graph under the value (Display > Bar graph); off gives its room to the chart.
     pub bargraph: bool,
+    /// The value's size set with the grip between the value and the chart, in percent of the largest that fits
+    /// (30..100); `None`: the Value size setting's step.
+    pub value_fill: Option<u8>,
     /// Last time a trend sample was pushed (rate-limits trend scroll speed).
     trend_last_push: Option<std::time::Instant>,
     /// Trend sample interval in ms; 0 = auto (follows measurement rate).
@@ -408,6 +411,7 @@ impl App {
             shot_request: false,
             last_save: None,
             bargraph: true,
+            value_fill: None,
             trend_last_push: None,
             trend_ms: 0,
             state_file,
