@@ -398,8 +398,30 @@ fi
         [ -n "$NET_DNS" ] || NET_DNS="8.8.8.8"
         [ -n "$SSH_ENABLED" ] || SSH_ENABLED="1"
     fi
+    # The meter's name is its model and serial number, from Rigol's productconfig.ini on p15 (MODEL = 8458: DM858,
+    # 8459: DM858E; SN = ...): DM858-<serial>. Its wired MAC is the one the stock gives it (/system/bin/eth.sh), from
+    # Rigol's mac.conf, so the router sees the same device under both systems; without the file it stays U-Boot's
+    # (made from the SoC's ID).
+    HOST_NAME="DM858"; HOST_MAC=""
+    if [ -f /rigol/data/productconfig.ini ]; then
+        _code=$(grep -i '^ *MODEL *=' /rigol/data/productconfig.ini | head -1 | cut -d= -f2- | sed 's/^[^0-9]*\([0-9]*\).*/\1/')
+        [ "$_code" != 8459 ] || HOST_NAME="DM858E"
+        _sn=$(grep -i '^ *SN *=' /rigol/data/productconfig.ini | head -1 | cut -d= -f2- | tr -cd 'A-Za-z0-9-')
+        [ -z "$_sn" ] || HOST_NAME=$(echo "$HOST_NAME-$_sn" | cut -c1-63)
+    fi
+    if [ -f /rigol/data/mac.conf ]; then
+        _m=$(grep -i '^ *Mac Addr *=' /rigol/data/mac.conf | head -1 | cut -d= -f2- | tr -d ' :\r-' | tr 'A-F' 'a-f')
+        # 12 hex digits, unicast (the first octet even), not all zero
+        case "$_m" in
+            000000000000) ;;
+            [0-9a-f][02468ace][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+                HOST_MAC=$(echo "$_m" | sed 's/../&:/g; s/:$//') ;;
+        esac
+    fi
+    hostname "$HOST_NAME"
     if [ -n "$NET_IF" ]; then
-        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED" >/dev/ttyS0 2>&1
+        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED name=$HOST_NAME mac=${HOST_MAC:-U-Boot's}" >/dev/ttyS0 2>&1
+        [ -z "$HOST_MAC" ] || ip link set "$NET_IF" address "$HOST_MAC" 2>/dev/null || true
         ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
             # convert dotted mask to prefix length via simple cases/common default
@@ -415,7 +437,7 @@ fi
             if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
             if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
         else
-            udhcpc -i "$NET_IF" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$NET_IF" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
         fi
     else
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
@@ -447,7 +469,7 @@ fi
                 echo "}"
             } > /etc/wpa_supplicant.conf
             wpa_supplicant -B -i "$WLAN" -c /etc/wpa_supplicant.conf >/dev/ttyS0 2>&1 || true
-            udhcpc -i "$WLAN" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$WLAN" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
         else
             echo "opendm858 init: wifi dongle not found (wifi_on=1)" >/dev/ttyS0 2>&1
         fi
