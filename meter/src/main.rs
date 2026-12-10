@@ -7,10 +7,14 @@
 //!   opendm858 --shot FILE.png   write the start screen as PNG and exit
 //!   opendm858 --display-test    colour bands on the panel (red, green, blue, white), to check the colour order
 //!   opendm858 --repl [--display]  commands from stdin
-//!   opendm858 --serve [ADDR]    the running meter in a web browser (default 127.0.0.1:8080): the screen as PNG,
-//!                               the mouse as the touch screen, a command box for script lines (src/serve.rs)
+//!   opendm858 --serve [PORT]    the meter on a PC, headless: the web page on PORT (default 8080) and SCPI (src/pc.rs)
+//!   opendm858 --window          the PC preview window with the front panel (build with --features desktop)
 //!   opendm858 --live [--display] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
+//!
+//! The network, with --live, --serve and --window: the web page (src/web.rs), SCPI with the 34401A command set over a
+//! raw socket and VXI-11 (src/remote.rs, src/vxi11.rs). On the meter on by default (web 80, SCPI 5025, VXI-11 111 and
+//! 1024); --web PORT, --scpi PORT, --vxi11-ports PM,CORE move them, --no-web, --no-scpi, --no-vxi11 leave one out.
 //!
 //! No display or panel backend exists yet: without one of the options above the program refuses to start, as
 //! `opendm858-dmmd` refuses `--device` until the front end is real.
@@ -41,21 +45,22 @@ mod kms {
 }
 #[cfg(not(target_os = "linux"))]
 mod live {
-    pub(super) fn live(_display: bool, _input: Option<&str>, _function: Option<&str>, _hw: crate::HwOpts) {
+    pub(super) fn live(_display: bool, _input: Option<&str>, _function: Option<&str>, _hw: crate::HwOpts, _net: crate::NetOpts) {
         eprintln!("opendm858: --live runs on the meter only (on a PC: --window)");
         std::process::exit(2);
     }
 }
 mod probe;
 mod keyboard;
+mod pc;
 mod script;
-mod serve;
 mod theme;
 mod net;
 mod remote;
 mod sysinfo;
 mod ui;
 mod view;
+mod web;
 mod vxi11;
 
 use app::{App, Clock};
@@ -64,6 +69,52 @@ use kms::{display_test, Display};
 use live::live;
 use probe::hy3131_probe;
 
+
+/// Which network servers run, on which ports.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NetOpts {
+    pub web: Option<u16>,
+    pub scpi: Option<u16>,
+    /// VXI-11: the portmapper's port (111) and the core channel's (1024; the abort channel is the next one).
+    pub vxi11: Option<(u16, u16)>,
+}
+
+impl NetOpts {
+    /// From the command line, with `web` as the web page's default port.
+    fn parse(value: &dyn Fn(&str) -> Option<String>, flag: &dyn Fn(&str) -> bool, web: u16) -> Self {
+        let port = |name: &str, default: u16| value(name).and_then(|p| p.parse().ok()).unwrap_or(default);
+        let off = flag("--no-remote");
+        Self {
+            web: (!off && !flag("--no-web")).then(|| port("--web", web)),
+            scpi: (!off && !flag("--no-scpi")).then(|| port("--scpi", 5025)),
+            vxi11: (!off && !flag("--no-vxi11")).then(|| {
+                value("--vxi11-ports")
+                    .and_then(|v| {
+                        let (a, b) = v.split_once(',')?;
+                        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+                    })
+                    .unwrap_or((111, 1024))
+            }),
+        }
+    }
+
+    /// Starts them: the web server, and the SCPI engine the socket and VXI-11 feed.
+    pub(crate) fn start(&self) -> (Option<web::WebServer>, Option<remote::Scpi>) {
+        let web = self.web.and_then(|p| match web::WebServer::start(p) {
+            Ok(w) => {
+                eprintln!("opendm858: the web page on port {p}");
+                Some(w)
+            }
+            Err(e) => {
+                eprintln!("opendm858: web port {p}: {e}");
+                None
+            }
+        });
+        let ports = vxi11::Ports { socket: self.scpi, vxi11: self.vxi11 };
+        let scpi = (ports.socket.is_some() || ports.vxi11.is_some()).then(|| vxi11::start(ports));
+        (web, scpi)
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct HwOpts {
@@ -84,7 +135,7 @@ fn main() {
         if hw.device.is_none() && std::path::Path::new("/dev/spidev0.0").exists() {
             hw.device = Some("/dev/spidev0.0".into());
         }
-        live(true, None, None, hw);
+        live(true, None, None, hw, NetOpts::parse(&value, &flag, 80));
         return;
     }
 
@@ -111,14 +162,23 @@ fn main() {
             value("--input").as_deref(),
             value("--function").as_deref(),
             hw,
+            NetOpts::parse(&value, &flag, 80),
         );
+    } else if flag("--window") {
+        pc::window(hw, NetOpts::parse(&value, &flag, 8080), value("--input").as_deref(), value("--function").as_deref());
     } else if flag("--serve") {
-        let addr = args
+        // `--serve PORT` (a bare port; an address's port also does)
+        let port = args
             .iter()
             .position(|a| a == "--serve")
             .and_then(|i| args.get(i + 1))
-            .filter(|a| !a.starts_with("--"));
-        serve::serve(addr.map(String::as_str), hw);
+            .filter(|a| !a.starts_with("--"))
+            .and_then(|a| a.rsplit(':').next()?.parse::<u16>().ok());
+        let mut net = NetOpts::parse(&value, &flag, 8080);
+        if let Some(p) = port {
+            net.web = Some(p);
+        }
+        pc::serve(hw, net, value("--input").as_deref(), value("--function").as_deref());
     } else if flag("--ui-bench") {
         ui_bench(hw);
     } else if flag("--display-test") {
@@ -142,7 +202,7 @@ fn main() {
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, or --hy3131-probe\n\
+            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --window, --serve [PORT], --repl [--display], --display-test, --ui-bench, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"

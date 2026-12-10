@@ -26,4 +26,7 @@ pub trait View {
     /// The running meter's frame: draws what changed since the last call; returns the rectangles that did, and the
     /// whole frame, one word a pixel: 0x00RRGGBB, the display's XRGB8888.
     fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]);
+
+    /// The mouse wheel (or a pinch) at (x, y): zoom in for `scale` > 1, out below. Nothing where nothing zooms.
+    fn zoom(&mut self, _app: &mut App, _x: i32, _y: i32, _scale: f32) {}
 }

@@ -189,6 +189,23 @@ impl App {
         }
     }
 
+    /// Installs the update at `path` now - the web page's upload with its explicit confirmation (the page asked, and
+    /// so did `dm858-update`): the same install and refusals as the file browser's, without the question on the
+    /// screen. Never on a PC.
+    pub fn install_now(&mut self, path: &std::path::Path) -> Result<String, String> {
+        if self.front.is_sim() {
+            return Err("an update installs on the meter only, not with the simulated front end".into());
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        update_file_kind(&name)?;
+        let r = install_package(path);
+        self.toast = match &r {
+            Ok(m) => format!("{m} - reboot to start it"),
+            Err(e) => format!("Update: {e}"),
+        };
+        r
+    }
+
     /// An install request with a full path - over the network (Remote UI's upload, the command FIFO) or from a
     /// script's `install` command. The same "Install this update?" question as the file browser, and the same
     /// refusals; the file lives outside the browser, so the path is kept until the question is answered.

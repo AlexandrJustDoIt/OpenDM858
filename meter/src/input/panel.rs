@@ -147,7 +147,23 @@ pub(crate) fn panel_frame_log(f: opendm858_hal::dm858::panel::Frame) -> String {
 }
 
 pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool, single: bool) {
-    use opendm858_hal::dm858::panel::{led, send_group, Frame};
+    use opendm858_hal::dm858::panel::{send_group, Frame};
+    let want = led_mask(app, shift, single);
+    let bit = |id: u8| 1u32 << (id as u32);
+    if *last == want {
+        return;
+    }
+    *last = want;
+    // LED_MODE2: code=led id, event=on/off
+    for id in 0u8..=16u8 {
+        let on = (want & bit(id)) != 0;
+        panel.send(&Frame::new(send_group::LED_MODE2, id, if on { 1 } else { 0 }));
+    }
+}
+
+/// The front panel's LEDs for `app`, one bit a LED id (the web page shows the same).
+pub(crate) fn led_mask(app: &app::App, shift: bool, single: bool) -> u32 {
+    use opendm858_hal::dm858::panel::led;
     let f = app.meter.settings().function;
     let mut want: u32 = 0;
     let bit = |id: u8| 1u32 << (id as u32);
@@ -178,15 +194,7 @@ pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32,
     if shift {
         want |= bit(led::SHIFT);
     }
-    if *last == want {
-        return;
-    }
-    *last = want;
-    // LED_MODE2: code=led id, event=on/off
-    for id in 0u8..=16u8 {
-        let on = (want & bit(id)) != 0;
-        panel.send(&Frame::new(send_group::LED_MODE2, id, if on { 1 } else { 0 }));
-    }
+    want
 }
 
 pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame, shift: &mut bool) -> Option<app::Action> {

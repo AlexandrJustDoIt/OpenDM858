@@ -8,14 +8,13 @@ use crate::kms::{now_us, Display};
 use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelInput};
 use crate::input::touch::TouchInput;
 use crate::view::View;
-use crate::{make_app, script, serve, HwOpts};
+use crate::{make_app, script, HwOpts, NetOpts};
 use opendm858_render::Rect;
-use std::sync::Arc;
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
 /// set the initial state; with `display` it is shown on the panel (`kms`). Works with simulated or hardware front end.
 /// With `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
-pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
+pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, hw: HwOpts, net: NetOpts) {
     let started = std::time::Instant::now();
     let mut display = display.then(|| Display::open(None)).and_then(|d| match d {
         Ok(d) => Some(d),
@@ -28,20 +27,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     let mut view = crate::make_view(&mut app, false);
-    // The meter's screen in a browser on the network, from the start: anyone on the network may watch it, and System >
-    // Remote control lets the browser use it (touches, commands, uploads). OPEN_DM_REMOTE_ADDR moves the server.
-    let remote = Arc::new(serve::Shared::new());
-    let remote_addr = std::env::var("OPEN_DM_REMOTE_ADDR").unwrap_or_else(|_| "0.0.0.0:80".to_string());
-    let remote_running = match serve::start_server(&remote_addr, Arc::clone(&remote)) {
-        Ok(()) => {
-            eprintln!("opendm858: the screen at http://{remote_addr}/");
-            true
-        }
-        Err(e) => {
-            eprintln!("opendm858: remote screen: {e}");
-            false
-        }
-    };
+    // The meter on the network, from the start: the web page (anyone may watch; System > Remote control lets the
+    // browser use the meter) and SCPI with the 34401A command set over VXI-11 and a raw socket.
+    let (mut web, mut scpi) = net.start();
+    let mut state_at = std::time::Instant::now();
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
             app.set_input(v);
@@ -138,19 +127,15 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         // the network workers' answers (Apply, the WiFi scan) and the fresh link lamps
         app.poll_net();
 
-        // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
-        remote.set_control(app.remote_on);
-        for t in remote.drain_touches() {
-            view.touch(&mut app, t);
-            user = true;
+        // the browser's keys, touches and commands go the same way as the panel's and the FIFO's (while the meter
+        // allows them); a SCPI client's program messages run here too
+        if let Some(w) = web.as_mut() {
+            if w.poll(&mut app, &mut view, &mut panel_shift, &mut panel_single) {
+                user = true;
+            }
         }
-        for (line, reply) in remote.drain_cmds() {
-            let answer = match script::line(&mut app, &mut view, &line) {
-                Ok(()) => String::new(),
-                Err(e) => e,
-            };
-            let _ = reply.send(answer);
-            user = true;
+        if let Some(s) = scpi.as_mut() {
+            s.poll(&mut app);
         }
 
         let cur_fn = app.meter.settings().function;
@@ -176,10 +161,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             let (rects, frame) = view.frame(&app);
             held_draw += t.elapsed();
             held_draw_cpu += thread_cpu() - c;
-            // the same changes for the browsers on the network, kept only while one watches
-            if remote_running {
+            // the same frame for the browsers on the network
+            if let Some(w) = web.as_mut() {
                 let t = std::time::Instant::now();
-                remote.drawn(&rects, frame, crate::ui::layout::W as usize);
+                w.publish(frame, crate::ui::layout::W as usize, crate::ui::layout::H as usize);
                 if let Some(s) = stats.as_mut() {
                     s.remote(t.elapsed());
                 }
@@ -209,12 +194,11 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             held_draw_cpu = std::time::Duration::ZERO;
         }
 
-        // a browser that is new or too far behind gets the whole screen as last drawn (no drawing of its own)
-        if remote_running && remote.wants_whole() {
-            let t = std::time::Instant::now();
-            remote.whole(view.frame_words(), crate::ui::layout::W as usize);
-            if let Some(s) = stats.as_mut() {
-                s.whole(t.elapsed());
+        // the page's reading, LEDs and state, ten times a second
+        if let Some(w) = web.as_mut() {
+            if state_at.elapsed() >= std::time::Duration::from_millis(100) {
+                state_at = std::time::Instant::now();
+                w.publish_state(&app, panel_shift, panel_single);
             }
         }
 

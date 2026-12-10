@@ -26,6 +26,7 @@ mod boot;
 mod clock;
 mod control;
 mod front;
+mod history;
 mod measure;
 mod overlay;
 mod state;

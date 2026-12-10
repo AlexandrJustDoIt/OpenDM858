@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en" translate="no" class="notranslate">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta http-equiv="Content-Language" content="en">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DM858 - OpenDM858</title>
+<style>
+  :root { --bg:#111317; --panel:#1b1e24; --line:#2c313a; --text:#e6e8ec; --dim:#8a93a2; --accent:#2f8cff; --ok:#3ccf6e; --warn:#ffb020; --bad:#ff4d4d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0; font-weight:600; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--bad); margin-right:6px; vertical-align:middle; }
+  .dot.on { background:var(--ok); }
+  #reading { font:600 28px/1 ui-monospace,Consolas,monospace; letter-spacing:.5px; white-space:nowrap; }
+  /* a fixed box, right-aligned, digits of one width: the reading does not move as it changes */
+  #reading .num { display:inline-block; width:11ch; text-align:right; font-variant-numeric:tabular-nums; overflow:hidden; }
+  #reading .unit { display:inline-block; width:3.5ch; text-align:left; font-size:18px; color:var(--dim); margin-left:6px; }
+  .meta { color:var(--dim); font-size:13px; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:9px; font-size:12px; margin-left:6px; background:var(--line); color:var(--text); }
+  .badge.hold { background:var(--warn); color:#000; }
+  .badge.beep { background:var(--ok); color:#000; }
+  .grow { flex:1; }
+  main { padding:12px 16px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button, select, input { font:inherit; color:var(--text); background:#262a32; border:1px solid var(--line); border-radius:6px; padding:6px 11px; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button:active { background:#30353f; }
+  a.btn { text-decoration:none; color:var(--text); background:#262a32; border:1px solid var(--line); border-radius:6px; padding:6px 11px; }
+  a.btn:hover { border-color:var(--accent); }
+  #wrap { position:relative; display:inline-block; line-height:0; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:#000; }
+  #wrap:fullscreen { display:flex; align-items:center; justify-content:center; width:100vw; height:100vh; border:0; border-radius:0; }
+  #screen { display:block; touch-action:none; cursor:crosshair; }
+  #screen.crisp { image-rendering:pixelated; }
+  #overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.6);
+             font:16px system-ui; line-height:1.4; color:#fff; text-align:center; }
+  #overlay.hide { display:none; }
+  #panel { margin-top:12px; display:grid; gap:8px; grid-template-columns:repeat(12, minmax(56px, 1fr)); max-width:1024px; }
+  #panel.hide { display:none; }
+  .key { position:relative; height:52px; padding:4px 2px; font-size:13px; font-weight:600; line-height:1.15; background:#2a2e36; }
+  .key small { display:block; font-size:10px; font-weight:500; color:#5aa9ff; }
+  .key .led { position:absolute; top:5px; right:6px; width:7px; height:7px; border-radius:50%; background:#3a3f48; }
+  .key .led.on { background:#46e27c; box-shadow:0 0 6px #46e27c; }
+  .key.shift-on { outline:2px solid #5aa9ff; }
+  .key.wide { grid-column:span 2; }
+  .gap { grid-column:span 1; }
+  #cmdrow { display:flex; gap:8px; margin-top:12px; max-width:1024px; }
+  #cmd { flex:1; font-family:ui-monospace,Consolas,monospace; }
+  #log { margin-top:8px; max-width:1024px; height:96px; overflow:auto; background:#0c0d10; border:1px solid var(--line); border-radius:6px;
+         padding:6px 8px; font:12px/1.35 ui-monospace,Consolas,monospace; color:#b8c0cc; white-space:pre-wrap; }
+  details { margin-top:12px; max-width:1024px; color:var(--dim); }
+  #remotebar { display:none; margin-bottom:10px; padding:8px 12px; border-radius:6px; background:#163d7a; color:#fff; max-width:1024px; align-items:center; gap:12px; }
+  #remotebar.on { display:flex; }
+  #remotebar.lock { background:#7a4a00; }
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; width:min(980px, 94vw); height:min(86vh, 900px); padding:0; }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  dialog header { position:sticky; top:0; }
+  #scpiframe { width:100%; height:calc(100% - 52px); border:0; background:#fff; }
+  details kbd { background:#262a32; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:12px; color:var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot" id="dot"></span><span id="title">DM858</span></h1>
+  <div id="reading"><span class="num">---</span><span class="unit"></span></div>
+  <div class="meta" id="meta"></div>
+  <div class="grow"></div>
+  <div class="meta" id="net">connecting...</div>
+</header>
+<main>
+  <div class="bar">
+    <label class="meta">Size <select id="scale">
+      <option value="fit">Fit window</option><option value="0.5">50 %</option><option value="0.75">75 %</option>
+      <option value="1">100 %</option><option value="1.25">125 %</option><option value="1.5">150 %</option><option value="2">200 %</option>
+    </select></label>
+    <button id="fs" title="Fullscreen (F11)">Fullscreen</button>
+    <button id="shot" title="Save the screen as PNG">Screenshot</button>
+    <a class="btn" href="/history.csv" title="Every sample of the trend/histogram history">History CSV</a>
+    <a class="btn" href="/window.csv" title="The samples the chart shows now">Chart window CSV</a>
+    <button id="copy" title="Copy the reading">Copy reading</button>
+    <button id="togglepanel">Hide panel</button>
+    <button id="scpibtn" title="The SCPI commands of VXI-11 and the socket">SCPI commands</button>
+  </div>
+  <div id="remotebar"><b id="remotetitle">REMOTE</b><span id="remotemsg" class="grow"></span><button id="golocal">Go to local</button></div>
+  <div id="wrap"><canvas id="screen" width="1024" height="600"></canvas><div id="overlay">connecting to the meter...</div></div>
+  <div id="panel"></div>
+  <div id="cmdrow">
+    <input id="cmd" placeholder="command, e.g.  key acv   calc rel   readout 120   view histogram   (Enter)" autocomplete="off">
+    <button id="send">Send</button>
+  </div>
+  <div id="log"></div>
+  <details id="fwbox">
+    <summary>Firmware update</summary>
+    <p>An <code>opendm858-update.img</code> (from <code>build-firmware.bat</code>) goes into the recovery slot; it is read
+    back and compared before it counts. The Rigol software is not touched. The new version runs after a reboot.</p>
+    <p><input type="file" id="fwfile" accept=".img"> <button id="fwinstall">Install</button> <button id="reboot">Reboot the meter</button></p>
+  </details>
+  <details>
+    <summary>Keyboard and mouse</summary>
+    <p>Mouse on the screen: click = tap, drag on the chart = scroll the history, wheel = zoom, double click = live.
+    Keys (outside the command field): <kbd>arrows</kbd> <kbd>Enter</kbd>=OK <kbd>Esc</kbd>/<kbd>Backspace</kbd>=BACK
+    <kbd>Tab</kbd>=SHIFT <kbd>Space</kbd>=RUN/HOLD <kbd>F1</kbd> HELP <kbd>F2</kbd> SAVE <kbd>F3</kbd> MATH <kbd>F4</kbd> TRIG
+    <kbd>F5</kbd> UTILITY <kbd>F6</kbd> MEAS <kbd>F7</kbd> 2ND <kbd>F8</kbd> AUTO, <kbd>1</kbd>..<kbd>9</kbd> DCV ACV DCI ACI 2WR CONT CAP FREQ 2ND.</p>
+  </details>
+</main>
+<dialog id="scpidlg">
+  <header><h1>SCPI commands (34401A set)</h1><div class="grow"></div><button id="scpiclose">Close</button></header>
+  <iframe id="scpiframe" title="SCPI command reference"></iframe>
+</dialog>
+<script>
+"use strict";
+const W0 = 1024, H0 = 600;
+const cv = document.getElementById('screen');
+const ctx = cv.getContext('2d');
+let img = ctx.createImageData(W0, H0);
+for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+const $ = id => document.getElementById(id);
+let ws = null, state = {}, frames = 0, bytes = 0, connected = false, chain = Promise.resolve();
+
+// ---- the front panel: code, label, shift legend, LED ids ([own, shifted])
+const K = (code, label, shift = '', leds = [], cls = '') => ({ code, label, shift, leds, cls });
+const PANEL = [
+  K(1,'DCV','',[1]), K(6,'ACV','',[6]), K(2,'DCI','',[2]), K(7,'ACI','',[7]), K(3,'2WR','4WR',[3,13]), K(4,'CONT','DIODE',[4,14]),
+  K(8,'CAP','SENSOR',[8,16]), K(9,'FREQ','PERIOD',[9,15]), K(5,'2ND','PRESET',[5]), K(10,'SHIFT','',[12]), K(0x13,'RUN/HOLD','',[10]), K(0x14,'SINGLE','',[11]),
+  K(0x0d,'TRIG'), K(0x0e,'UTILITY'), K(0x0f,'MATH'), K(0x10,'SAVE'), K(0x11,'MEAS'), K(0x12,'HELP'), K(0x19,'AUTO'), K(0x0b,'BACK'),
+  K(0x16,'◀'), K(0x15,'▲'), K(0x18,'▼'), K(0x17,'▶'),
+  K(0x0c,'OK','',[],'wide'), K(0xff,'POWER','',[],'wide'),
+];
+const panel = $('panel');
+for (const k of PANEL) {
+  const b = document.createElement('button');
+  b.className = 'key ' + k.cls;
+  b.innerHTML = k.label + (k.shift ? '<small>' + k.shift + '</small>' : '') + (k.leds.length ? '<span class="led"></span>' : '');
+  b.onclick = () => send('key ' + k.code);
+  b.title = 'panel key 0x' + k.code.toString(16);
+  k.el = b;
+  panel.appendChild(b);
+}
+
+function send(s) { if (ws && ws.readyState === 1) ws.send(s); }
+function log(s) { const l = $('log'); l.textContent += s + '\n'; l.scrollTop = l.scrollHeight; }
+
+// ---- the screen: frames of changed tiles, applied all at once (no tearing)
+async function inflate(u8) {
+  const ds = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Uint8Array(await new Response(ds).arrayBuffer());
+}
+async function frame(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x3146444f) return; // "ODF1"
+  const w = dv.getUint16(8, true), h = dv.getUint16(10, true), tw = dv.getUint16(12, true), th = dv.getUint16(14, true);
+  const n = dv.getUint16(16, true);
+  if (w !== cv.width || h !== cv.height) { cv.width = w; cv.height = h; img = ctx.createImageData(w, h); for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255; fit(); }
+  const tilesX = Math.ceil(w / tw);
+  const raw = await inflate(new Uint8Array(buf, 18 + n * 2));
+  const d = img.data;
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const t = dv.getUint16(18 + i * 2, true);
+    const x0 = (t % tilesX) * tw, y0 = Math.floor(t / tilesX) * th;
+    const x1 = Math.min(x0 + tw, w), y1 = Math.min(y0 + th, h);
+    for (let y = y0; y < y1; y++) {
+      let o = (y * w + x0) * 4;
+      for (let x = x0; x < x1; x++, o += 4, s += 3) { d[o] = raw[s]; d[o + 1] = raw[s + 1]; d[o + 2] = raw[s + 2]; }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  frames++;
+}
+
+// ---- the state beside the screen
+let pageId = null;
+function showState(st) {
+  // the meter serves another page (a firmware update while this tab stayed open): load it
+  if (st.page) {
+    if (pageId === null) pageId = st.page;
+    else if (st.page !== pageId) { location.reload(); return; }
+  }
+  state = st;
+  $('title').textContent = (st.model || 'DM858') + (st.serial ? ' ' + st.serial : '') + (st.sim ? ' (simulated)' : '');
+  $('reading').querySelector('.num').textContent = st.num || '---';
+  $('reading').querySelector('.unit').textContent = st.unit || '';
+  let m = escapeHtml(st.function + '  ' + st.range + '  ' + st.rate);
+  if (st.calc && st.calc !== 'NONE') m += '  ' + escapeHtml(st.calc);
+  if (st.second) m += '  |  2ND ' + escapeHtml(st.second);
+  m += '  |  ' + st.samples + ' samples';
+  if (st.hold) m += '<span class="badge hold">HOLD</span>';
+  if (st.beep) m += '<span class="badge beep">BEEP</span>';
+  if (!st.live) m += '<span class="badge">chart paused</span>';
+  $('meta').innerHTML = m;
+  for (const k of PANEL) {
+    const led = k.el.querySelector('.led');
+    if (led) led.classList.toggle('on', k.leds.some(id => (st.leds >> id) & 1));
+  }
+  PANEL[9].el.classList.toggle('shift-on', !!st.shift);
+  const rb = $('remotebar');
+  rb.classList.toggle('on', st.remote !== 'local');
+  rb.classList.toggle('lock', st.remote === 'lockout');
+  $('remotetitle').textContent = st.remote === 'lockout' ? 'REMOTE - LOCAL LOCKED OUT' : 'REMOTE';
+  $('remotemsg').textContent = (st.remote === 'lockout'
+      ? 'A SCPI client locked the front panel (SYST:RWL / VXI-11 lock). '
+      : 'A SCPI client controls the meter; the panel and the touch screen are locked. ')
+      + (st.remote_text ? 'Message: ' + st.remote_text : '');
+  $('golocal').disabled = st.remote === 'lockout';
+  document.title = (st.num || '---') + ' ' + (st.unit || '') + ' - DM858';
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c])); }
+
+// ---- the connection
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { connected = true; $('dot').classList.add('on'); $('overlay').classList.add('hide'); };
+  ws.onmessage = e => {
+    if (typeof e.data === 'string') { try { showState(JSON.parse(e.data)); } catch (_) {} return; }
+    bytes += e.data.byteLength;
+    const buf = e.data;
+    chain = chain.then(() => frame(buf)).catch(err => log('frame: ' + err));
+  };
+  ws.onclose = () => {
+    connected = false; $('dot').classList.remove('on');
+    $('overlay').textContent = 'connection lost - reconnecting...'; $('overlay').classList.remove('hide');
+    setTimeout(connect, 1500);
+  };
+}
+setInterval(() => {
+  $('net').textContent = connected ? frames + ' fps  ' + (bytes / 1024).toFixed(0) + ' kB/s' : 'offline';
+  frames = 0; bytes = 0;
+}, 1000);
+
+// ---- touch on the screen: pointer = one finger, wheel = pinch
+function at(e) {
+  const r = cv.getBoundingClientRect();
+  return [((e.clientX - r.left) * cv.width / r.width).toFixed(1), ((e.clientY - r.top) * cv.height / r.height).toFixed(1)];
+}
+let down = false, lastMove = 0;
+cv.addEventListener('pointerdown', e => { down = true; cv.setPointerCapture(e.pointerId); send('down ' + at(e).join(' ')); e.preventDefault(); });
+cv.addEventListener('pointermove', e => {
+  if (!down) return;
+  const now = performance.now(); if (now - lastMove < 15) return; lastMove = now;
+  send('move ' + at(e).join(' '));
+});
+const up = e => { if (!down) return; down = false; send('move ' + at(e).join(' ')); send('up'); };
+cv.addEventListener('pointerup', up);
+cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => { e.preventDefault(); send('wheel ' + at(e).join(' ') + ' ' + (e.deltaY < 0 ? 1.15 : 1 / 1.15).toFixed(3)); }, { passive: false });
+
+// ---- size, fullscreen, panel
+function fit() {
+  const v = $('scale').value;
+  if (document.fullscreenElement) {
+    // fullscreen: always the whole screen, whatever the size setting
+    cv.classList.remove('crisp');
+    const s = Math.min(window.innerWidth / cv.width, window.innerHeight / cv.height);
+    cv.style.width = Math.floor(cv.width * s) + 'px'; cv.style.height = Math.floor(cv.height * s) + 'px';
+    return;
+  }
+  cv.classList.toggle('crisp', v !== 'fit' && Number(v) >= 1 && Number.isInteger(Number(v) * 2));
+  if (v === 'fit') {
+    const avail = Math.max(200, window.innerWidth - 34);
+    const availH = Math.max(150, window.innerHeight - (document.fullscreenElement ? 20 : 260));
+    const s = Math.min(avail / cv.width, availH / cv.height);
+    cv.style.width = Math.floor(cv.width * s) + 'px'; cv.style.height = Math.floor(cv.height * s) + 'px';
+  } else {
+    cv.style.width = cv.width * Number(v) + 'px'; cv.style.height = cv.height * Number(v) + 'px';
+  }
+}
+$('scale').value = localStorage.getItem('dm858.scale') || 'fit';
+$('scale').onchange = () => { localStorage.setItem('dm858.scale', $('scale').value); fit(); };
+window.addEventListener('resize', fit);
+document.addEventListener('fullscreenchange', fit);
+$('fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('wrap').requestFullscreen();
+function setPanel(show) { panel.classList.toggle('hide', !show); $('togglepanel').textContent = show ? 'Hide panel' : 'Show panel'; localStorage.setItem('dm858.panel', show ? '1' : '0'); }
+setPanel(localStorage.getItem('dm858.panel') !== '0');
+$('togglepanel').onclick = () => setPanel(panel.classList.contains('hide'));
+fit();
+
+// ---- screenshot, copy
+function stamp() { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
+$('shot').onclick = () => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'dm858-screen-' + stamp() + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }, 'image/png');
+$('copy').onclick = () => {
+  const t = (state.num || '') + ' ' + (state.unit || '');
+  const ta = document.createElement('textarea'); ta.value = t.trim(); document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); log('copied: ' + ta.value); } catch (_) {}
+  ta.remove();
+};
+
+// ---- the command field
+async function runCmd() {
+  const line = $('cmd').value.trim(); if (!line) return;
+  $('cmd').value = '';
+  log('> ' + line);
+  try { const r = await fetch('/cmd', { method: 'POST', body: line }); log((await r.text()).trim()); } catch (e) { log('error: ' + e); }
+}
+$('send').onclick = runCmd;
+$('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') runCmd(); });
+
+// ---- the PC keyboard: the panel keys
+const KEYS = { ArrowUp:0x15, ArrowDown:0x18, ArrowLeft:0x16, ArrowRight:0x17, Enter:0x0c, Escape:0x0b, Backspace:0x0b, Tab:0x0a, ' ':0x13,
+  F1:0x12, F2:0x10, F3:0x0f, F4:0x0d, F5:0x0e, F6:0x11, F7:0x05, F8:0x19,
+  '1':1, '2':6, '3':2, '4':7, '5':3, '6':4, '7':8, '8':9, '9':5 };
+document.addEventListener('keydown', e => {
+  if (e.target === $('cmd') || e.target.tagName === 'SELECT' || e.ctrlKey || e.altKey || e.metaKey) return;
+  const code = KEYS[e.key];
+  if (code !== undefined) { e.preventDefault(); send('key ' + code); }
+});
+
+// ---- remote: back to local; the SCPI reference
+$('golocal').onclick = async () => {
+  try { const r = await fetch('/local', { method: 'POST' }); if (!r.ok) log(await r.text()); } catch (e) { log('local: ' + e); }
+};
+$('scpibtn').onclick = () => { if (!$('scpiframe').src) $('scpiframe').src = '/scpi.html'; $('scpidlg').showModal(); };
+$('scpiclose').onclick = () => $('scpidlg').close();
+
+// ---- firmware update
+$('fwinstall').onclick = async () => {
+  const f = $('fwfile').files[0];
+  if (!f) { log('choose an opendm858-update.img first'); return; }
+  if (!confirm('Install ' + f.name + ' (' + (f.size / 1048576).toFixed(1) + ' MiB) into the recovery slot of the meter?')) return;
+  log('uploading ' + f.name + ' ...');
+  try {
+    const r = await fetch('/update', { method: 'POST', headers: { 'X-OpenDM858-Confirm': 'install' }, body: f });
+    const j = await r.json();
+    log((j.ok ? 'installed: ' : 'NOT installed: ') + j.message + ' (' + j.bytes + ' bytes, crc32 ' + j.crc32 + ')');
+    if (j.ok) log('reboot the meter to start the new version');
+  } catch (e) { log('update failed: ' + e); }
+};
+$('reboot').onclick = async () => {
+  if (!confirm('Reboot the meter now?')) return;
+  try { await fetch('/reboot', { method: 'POST', headers: { 'X-OpenDM858-Confirm': 'reboot' } }); log('rebooting ...'); } catch (e) { log('reboot: ' + e); }
+};
+
+if (typeof DecompressionStream === 'undefined') {
+  $('overlay').textContent = 'This browser is too old for the live screen (no DecompressionStream). Use a current Chrome, Edge, Firefox or Safari.';
+} else {
+  connect();
+}
+</script>
+</body>
+</html>
