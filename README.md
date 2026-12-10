@@ -239,7 +239,9 @@ that area back to the stock loader.
 ## The meter on the network
 
 The meter is a little Linux box on the LAN - the *LAN* chip in the top bar shows its address (DHCP by default; a
-fixed address under *System → Network*, e.g. `192.168.50.147`).
+fixed address under *System → Network*, e.g. `192.168.50.147`). It is the same device to the router as under the
+stock firmware - the wired MAC comes from Rigol's `/rigol/data/mac.conf`, so it gets the same entry and the same DHCP
+address - and it is named after its model and serial number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
 
 - **A shell** - logs, scripts, the restore kit ([Restoring the stock firmware](#restoring-the-stock-firmware)):
 

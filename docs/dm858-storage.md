@@ -52,7 +52,11 @@ starts after rounding.
   boot0 and its spare copy (8 KiB to 558 KiB), after keeping the first 4 MiB (dm858-boot.md).
 - **p2 is a FAT16 partition with a boot-related label.** Its files are not read yet.
 - **p15 `rigol`** holds data that a replacement must keep if the user wants to return to stock: calibration and
-  licence files. Do not format or overwrite it.
+  licence files, `data/productconfig.ini` with the model and serial number (`[PRODUCT]`, `SN = ...`, `MODEL = 8458`
+  for the DM858 or `8459` for the DM858E), and `data/mac.conf` with the meter's factory MAC (Rigol's prefix
+  `00:19:AF`) and a host name (`Host Name = rigol`, `Mac Addr = 0019AF...`). The stock sets that MAC at boot
+  (`/system/bin/eth.sh`, from the `nic_monitor` service), and so does OpenDM858's init, which names the meter
+  `DM858-<serial>` or `DM858E-<serial>` from productconfig.ini. Do not format or overwrite it.
 - Three partitions (p8, p11, p17) share one filesystem UUID. Mount them by device path, never by UUID.
 - Partition sizes are enough for the OOS kernel (Image about 5.8 MB, DTB 21 KB) in p6 (32 MiB), but a new layout
   is a separate decision. The stock recovery (p10) and misc (p9) should be left alone until the boot path is known.
