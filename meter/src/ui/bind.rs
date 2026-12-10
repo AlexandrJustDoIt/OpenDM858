@@ -312,16 +312,23 @@ fn push_main(ui: &MainWindow, app: &App, last_plot: &RefCell<Plot>, last_preview
     let pct = app.value_fill.map_or(app.value_font.fill() as u16, |p| p as u16);
     g.set_value_fill(pct.min(100) as f32 / 100.0);
     g.set_value_stretch(pct.max(100) as f32 / 100.0);
-    // stretched: the digits as an image at the layout's size and stretch (made again only when one of them, the
-    // reading or its colour changes)
-    if pct > 100 {
-        let (v, _) = app.main_parts();
+    // the value as an image: stretched (the bundled face, rasterized here), or in a face of value-faces.bin (always,
+    // at fixed width); made again only when the reading, its colour, the face, the size or the stretch changes
+    let (v, _) = app.main_parts();
+    let atlas = super::faces::get(&app.value_face).filter(|f| f.has_all(&v));
+    let (px, stretch, box_w) = (ui.get_value_font_px(), ui.get_value_stretch_used(), ui.get_value_box_w());
+    let image_on = atlas.is_some() || (pct > 100 && stretch > 1.0 && app.value_face == crate::app::DEFAULT_VALUE_FACE);
+    g.set_value_image_on(image_on);
+    if image_on {
         let rgb = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
-        let (px, stretch) = (ui.get_value_font_px(), ui.get_value_stretch_used());
-        let key = (v.clone(), rgb, px.round() as i32, (stretch * 1000.0).round() as i32);
+        let key = (format!("{}|{v}", app.value_face), rgb, px.round() as i32, (stretch * 1000.0).round() as i32 + 7 * box_w.round() as i32);
         let mut cache = last_value.borrow_mut();
-        if stretch > 1.0 && cache.as_ref() != Some(&key) {
-            if let Some((img, w, h)) = super::stretch::value_image(&v, rgb, px, stretch) {
+        if cache.as_ref() != Some(&key) {
+            let made = match atlas {
+                Some(f) => f.render(&v, rgb, px, stretch, box_w),
+                None => super::stretch::value_image(&v, rgb, px, stretch),
+            };
+            if let Some((img, w, h)) = made {
                 g.set_value_image(img);
                 g.set_value_image_w(w);
                 g.set_value_image_h(h);

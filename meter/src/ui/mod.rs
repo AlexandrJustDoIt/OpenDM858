@@ -10,6 +10,7 @@
 mod actions;
 mod bench;
 mod bind;
+mod faces;
 pub(crate) mod fonts;
 pub(crate) mod layout;
 mod plot;
@@ -84,7 +85,9 @@ impl SlintView {
             fixed_time: fixed_time.clone(),
         }))
         .map_err(|e| format!("slint platform: {e:?}"))?;
-        let faces = fonts::register(fonts::dir(scripted).as_deref());
+        let mut faces = fonts::register(fonts::dir(scripted).as_deref());
+        // the digit faces of value-faces.bin after the TrueType ones (none in scripts and shots)
+        faces.extend(faces::load(scripted));
         let ui = MainWindow::new().map_err(|e| format!("slint UI: {e}"))?;
         window.set_size(PhysicalSize::new(W as u32, H as u32));
         ui.show().map_err(|e| format!("slint UI: {e}"))?;

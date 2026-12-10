@@ -80,6 +80,8 @@ export global Meter {
     // past the largest size (the grip pulled further down) the digits stretch vertically by this
     in property <float> value-stretch: 1.0;
     // the value drawn as an image for that (Slint stretches images, not text): its size at the reference size
+    // the value is drawn from `value-image` (stretched, or in a face of value-faces.bin), not as text
+    in property <bool> value-image-on;
     in property <image> value-image;
     in property <float> value-image-w;
     in property <float> value-image-h;

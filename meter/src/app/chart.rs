@@ -161,10 +161,9 @@ impl App {
         self.chart.end = (new_end < len).then_some(new_end);
     }
 
-    /// The window back to the newest samples at one sample a column.
+    /// The window back to the newest samples; the zoom stays as it is.
     pub(super) fn chart_go_live(&mut self) {
         self.chart.end = None;
-        self.chart.span = 0;
     }
 
     /// The Clear of the chart: the first tap arms it, a second one within 3 s clears.
@@ -291,8 +290,11 @@ mod tests {
         assert_eq!(app.chart.span, MIN_SPAN);
         app.chart_zoom(-40, 600);
         assert_eq!(app.chart_window(600), (0, 10_000));
+        app.chart_zoom(2, 600);
+        app.chart_pan(200, 600);
+        let (s, e) = app.chart_window(600);
         app.chart_go_live();
-        assert_eq!(app.chart_window(600), (9_400, 10_000));
+        assert_eq!(app.chart_window(600), (10_000 - (e - s), 10_000), "live keeps the zoom");
     }
 
     #[test]

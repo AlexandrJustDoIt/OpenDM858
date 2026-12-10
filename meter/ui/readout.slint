@@ -84,11 +84,12 @@ component Value inherits Rectangle {
         font-italic: root.bundled;
         horizontal-alignment: right;
         vertical-alignment: top;
-        // stretched, the image below draws the digits
-        visible: root.stretch-used <= 1.0 || !root.bundled;
+        // the image below draws the digits when Rust made one (stretched, or a face of value-faces.bin)
+        visible: !Meter.value-image-on;
     }
-    // the value stretched vertically: the same digits as an image, as wide as the text and taller
-    if root.stretch-used > 1.0 && root.bundled: Image {
+    out property <length> box-w: root.width;
+    // the value as an image: as wide as the text (or its face's fixed cells), as tall as stretched
+    if Meter.value-image-on: Image {
         width: Meter.value-image-w * 1px;
         x: root.width - self.width;
         y: 0px;
@@ -103,6 +104,7 @@ export component MainPanel inherits Rectangle {
     out property <int> trend-points: trend.points;
     // the value's size and vertical stretch, for its image when stretched
     out property <length> value-font-px: value.font-px;
+    out property <length> value-box-w: value.box-w;
     out property <float> value-stretch-used: value.stretch-used;
     out property <int> trend-rows: trend.rows;
 
