@@ -211,6 +211,7 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::Hardware => {
             let s = &app.sys;
+            rows.push(("Time".into(), s.clock(), Action::Nop, false));
             rows.push(("CPU".into(), s.cpu(), Action::Nop, false));
             rows.push(("SoC temperature".into(), s.temp(), Action::Nop, false));
             rows.push(("Memory".into(), s.mem(), Action::Nop, false));

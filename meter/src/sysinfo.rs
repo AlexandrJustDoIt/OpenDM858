@@ -27,6 +27,8 @@ pub struct SysInfo {
     pub data_total: u64,
     /// Seconds since boot.
     pub uptime_s: u64,
+    /// The wall clock, "2026-12-10 13:45" (NTP sets it; the RTC keeps it).
+    pub time: String,
     /// The WiFi dongle's signal in dBm, where there is one.
     pub wifi_dbm: Option<i32>,
 }
@@ -38,6 +40,7 @@ impl SysInfo {
             temp_c: thermal.and_then(|t| t.read_celsius()),
             ..Self::default()
         };
+        s.time = wall_clock();
         #[cfg(target_os = "linux")]
         {
             if let Ok(t) = std::fs::read_to_string("/proc/loadavg") {
@@ -104,6 +107,11 @@ impl SysInfo {
             (0, h, m) => format!("{h} h {m} min"),
             (d, h, _) => format!("{d} d {h} h"),
         }
+    }
+
+    /// The time row.
+    pub fn clock(&self) -> String {
+        self.time.clone()
     }
 
     /// The WiFi row: the dongle's signal.
@@ -222,6 +230,32 @@ fn human_bytes(b: u64) -> String {
     }
 }
 
+/// The wall clock as "2026-12-10 13:45": the system time (NTP sets it, the RTC keeps it over a power
+/// cycle). The civil date comes from the days-since-epoch count, so no date crate is needed.
+fn wall_clock() -> String {
+    let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return String::new();
+    };
+    let secs = d.as_secs() as i64;
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    let (y, m, dd) = civil_from_days(days);
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", y, m, dd, rem / 3600, (rem % 3600) / 60)
+}
+
+/// Days since 1970-01-01 to a calendar date (Howard Hinnant's civil_from_days).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097); // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +288,14 @@ mod tests {
                    wlan0: 0000   54.  -56.  -256        0      0      0      0      0        0\n";
         assert_eq!(wifi_dbm(text), Some(-56));
         assert_eq!(wifi_dbm("Inter-| sta\nface | tus\n"), None);
+    }
+
+    #[test]
+    fn the_calendar_math_agrees_with_known_days() {
+        // 1970-01-01 is day 0, 2000-03-01 (a leap day after) is day 11017, 2026-12-10 is day 20797
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(11017), (2000, 3, 1));
+        assert_eq!(civil_from_days(20797), (2026, 12, 10));
     }
 
     #[test]

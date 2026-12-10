@@ -79,6 +79,7 @@ applets = [
     "touch", "stat", "readlink", "realpath", "basename", "dirname",
     "pwd", "which", "whoami", "id", "groups", "logname", "users", "who", "w",
     "date", "hwclock", "cal", "uptime",
+    "ntpd",
     "sync", "uname", "hostname", "hostid",
     "seq", "expr", "true", "false", "yes", "env", "printenv",
     "read", "tee", "xargs", "find", "install",
@@ -252,6 +253,13 @@ if [ -w /proc/sys/kernel/hotplug ]; then
     echo /sbin/hotplug > /proc/sys/kernel/hotplug
 fi
 echo "opendm858 init: loading WLAN modules"
+for m in rtw88_8821au rtw89_8851bu; do
+    modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
+done
+
+# The clock: busybox ntpd sets it from the network once one is up, and the RTC keeps it for the
+# next boot (the kernel sets the system clock from rtc0 at boot already). Never blocks the boot.
+( ntpd -q -p pool.ntp.org >/dev/null 2>&1; hwclock -w >/dev/null 2>&1 ) &
 for m in rtw88_8821au rtw89_8851bu; do
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
 done
