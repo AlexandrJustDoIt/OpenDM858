@@ -102,6 +102,24 @@ the Value font list by family name. `App::set_value_faces` gets the list; a save
 DSEG7. A script or a shot loads only DSEG7, so it draws the same on every machine; `OPEN_DM_FONTS_DIR` names
 another folder for both.
 
+## Drawing only what changed
+
+Slint redraws an item when a property it reads is set to a new value, and it keeps at most three rectangles to
+redraw a frame, merging the rest into their bounding boxes. Two consequences shape the main screen:
+
+- Whatever reads a struct property is redrawn when any of its fields changes. The value is therefore not in
+  `Reading` (the function, the range, the unit): a new reading would redraw the whole left column and the unit,
+  and their boxes merged with the value's into one band across the panel.
+- A model's rows are items of their own: `bind.rs` sets only the rows that differ (`sync_rows`). The value is a
+  model of cells, one a character (a decimal point shares its digit's cell), so a new reading redraws only the
+  digits that changed; its size is measured on its shape (`main-shape`, the digits as 8s), which changes only when
+  the format does. The bar graph's segments are a model too.
+
+A text is drawn inside its box only. A cell's box reaches past it by `value-reach`, a share of the size: DSEG7's
+digits stay inside their advance and its point, in its digit's cell, reaches 0.018 past it (0.05); a face a user
+added may be italic (0.2). The tests hold the frames to what a whole frame draws, over random readings in both
+faces. The trend's image changes with every sample: once its grid is full, every sample moves the whole trace.
+
 ## Scripts and tests
 
 The script language is at the top of `src/script.rs`. A script starts from the default settings, runs on a

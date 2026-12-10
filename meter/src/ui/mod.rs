@@ -396,6 +396,45 @@ mod tests {
     }
 
     #[test]
+    fn a_new_reading_redraws_only_the_digits_that_changed() {
+        let (mut v, mut app) = (view(), App::new());
+        app.set_input(0.0512);
+        for _ in 0..3 {
+            app.measure();
+        }
+        v.render(&app);
+        // the same shape, other digits: the left column, the unit and the unchanged digits stay
+        app.set_input(0.0517);
+        app.measure();
+        let area: i32 = v.render(&app).iter().map(|r| r.w * r.h).sum();
+        assert!(area > 0 && area < 60_000, "a new last digit redraws {area} px");
+    }
+
+    #[test]
+    fn the_frames_add_up_to_what_a_whole_frame_draws() {
+        // what each frame leaves on the screen is what drawing it whole gives: no ink of a cell drawn before stays
+        // behind, in the bundled face or in another (whose cells reach further), in the main read-out and the 2ND.
+        // The readings: every digit, the point moving, both signs, the ranges changing, the overload.
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::Second(Some(Function::Freq)));
+        let mut seed = 12345u32;
+        for face in ["DSEG7 Classic", "Roboto"] {
+            app.value_face = face.into();
+            v.render(&app);
+            for _ in 0..150 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let mantissa = (seed >> 8) as f64 / (1u32 << 24) as f64 * 2.0 - 1.0;
+                let x = mantissa * 10f64.powi((seed % 7) as i32 - 3);
+                app.set_input(x);
+                app.measure();
+                let partial = v.canvas(&app).px.clone();
+                v.redraw_all();
+                assert!(partial == v.canvas(&app).px, "{face}, input {x}: the frames differ from a whole frame");
+            }
+        }
+    }
+
+    #[test]
     fn the_same_state_draws_the_same_screen() {
         let mut app = App::new();
         app.set_input(0.0123);

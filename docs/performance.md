@@ -55,6 +55,12 @@ filled the grid (after 80 s); a range is the spread of several 5 s windows.
   browsers the draw stays 15-17 ms, its worst 28-33 ms and always on the CPU; every browser gets all 20 frames a
   second, 16-22 KB each; the process takes 79-95 % CPU. Encoding the whole screen as PNG instead took 50 ms a frame.
 - The hand-drawn screen draws and copies the whole screen every frame. Slint redraws only what changed.
+- 2026-12-10, what a new reading redraws (`--ui-bench`, the simulated input; the same on any machine): of the
+  ~220 000 pixels, 192 616 were the value, the function and range in the left column, the unit and the bar graph,
+  merged into one band (a new reading set the struct that holds them all), for 6 000-9 000 pixels that changed.
+  With the value a model of cells and the bar graph a model of segments, a new reading redraws 29 000-50 000
+  pixels: the digits that changed and the segments that changed. A frame where the trend takes a sample adds its
+  image, 596 x 213 = 126 948 pixels, while ~20 changed: the trend's image is drawn whole.
 - The middle column is why the trend's grid and trace are drawn in `meter/src/ui/plot.rs`: Slint's software
   renderer rasterizes a path's whole outline again whenever any part of it is redrawn, and a noisy trace of ~600
   points cost ~35 ms a frame. With a short trace (the first seconds) the same build drew in ~20 ms at 51-63 %.
@@ -189,8 +195,9 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
 
 - **Screen:** `OPEN_DM_UI_STATS=1` before `opendm858 --live ...` logs every 5 s: frames (changed), draw average and
   worst (with the worst's time on the CPU: the rest the loop was not running), with the copy, pixels a frame, the
-  time the loop takes to hand the Remote UI its frames and whole screens, the loop's context switches (voluntary and
-  forced) and CPU load. `opendm858 --ui-bench` times the Slint UI without hardware
+  time the loop takes to hand the Remote UI its frames and whole screens, what the encoder thread did (frames
+  encoded, frames skipped while nobody watched, whole screens, and its own CPU load), the loop's context switches
+  (voluntary and forced) and CPU load, the SoC temperature and the fastest core's clock. `opendm858 --ui-bench` times the Slint UI without hardware
   (creation, first frame, whole frames, reading changes): on a PC only for comparing two builds.
 - **Temperature:** `cat /sys/class/thermal/thermal_zone0/temp` (thousandths of a degree) every 10 s; give each
   phase at least 5 minutes to settle, and repeat the first phase at the end to see any drift of the room.

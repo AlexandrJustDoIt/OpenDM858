@@ -45,6 +45,8 @@ export component MainWindow inherits Window {
         width: parent.width - 24px;
         height: Meter.second-on ? 290px : 470px;
         reading: Meter.main;
+        cells: Meter.main-cells;
+        shape: Meter.main-shape;
     }
     if Meter.second-on: SecondPanel {
         x: 12px;
@@ -52,6 +54,7 @@ export component MainWindow inherits Window {
         width: parent.width - 24px;
         height: 172px;
         reading: Meter.second;
+        cells: Meter.second-cells;
     }
     BottomBar {
         x: 0px;

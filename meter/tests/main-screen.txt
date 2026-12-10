@@ -46,15 +46,15 @@ input 0.0423456
 expect range auto
 
 # the rate list
-press Medium
+press MEDIUM
 expect overlays list:rate
 shot target/test-shots/main-screen-rate-list.png
-press Slow
+press SLOW
 expect rate S
 frames 10
 shot target/test-shots/main-screen-rate-slow.png
-press Slow
-press Medium
+press SLOW
+press MEDIUM
 expect rate M
 
 # HOLD, the trend interval, REL
