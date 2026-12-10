@@ -192,7 +192,14 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             ("Math".into(), lines)
         }
         Screen::Trigger => ("Trigger".into(), Vec::new()),
-        Screen::Second => ("2ND Measurement".into(), Vec::new()),
+        Screen::Second => {
+            let note = if !app.front.is_sim() {
+                "the HY3131 front end measures one function at a time: no 2ND function here yet".to_string()
+            } else {
+                format!("the functions on the input jack of {}", app.meter.settings().function.name())
+            };
+            ("2ND Measurement".into(), vec![line("", note, 0, 50)])
+        }
         Screen::About => {
             let rows = layout::about_rows(app).into_iter().enumerate();
             ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())

@@ -293,6 +293,25 @@ fn grid(mut items: Vec<Button>, cols: i32, rows: i32, area: Rect) -> Vec<Button>
     items
 }
 
+/// The input jack a function measures on: V (voltage and frequency), A (current), or the ohm side.
+fn input_jack(f: Function) -> u8 {
+    match f {
+        Function::Dcv | Function::Acv | Function::Freq | Function::Period => 0,
+        Function::Dci | Function::Aci => 1,
+        Function::Ohm2 | Function::Ohm4 | Function::Cont | Function::Diode | Function::Cap | Function::Sensor => 2,
+    }
+}
+
+/// What can be the 2ND function now: nothing on the HY3131 front end (2ND runs on the simulator only), else the
+/// functions on the main one's input jack, the main one left out.
+pub(crate) fn second_choices(app: &App) -> Vec<Function> {
+    let main = app.meter.settings().function;
+    if !app.front.is_sim() {
+        return Vec::new();
+    }
+    Function::ALL.into_iter().filter(|&f| f != main && input_jack(f) == input_jack(main)).collect()
+}
+
 pub fn body(app: &App) -> Vec<Button> {
     match app.screen {
         Screen::Main => Vec::new(),
@@ -346,11 +365,13 @@ pub fn body(app: &App) -> Vec<Button> {
             ], 2, 2, BODY)
         }
         Screen::Second => {
+            // only what can be the 2ND now: the functions on the main function's input jack (and not the main one)
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
-            items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
+            items.extend(second_choices(app).into_iter().map(|f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 4, BODY)
+            let area = Rect::new(BODY.x, BODY.y + 56, BODY.w, BODY.h - 56);
+            grid(items, 4, 3, area)
         }
         Screen::About | Screen::Help => {
             let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
