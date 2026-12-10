@@ -67,7 +67,7 @@ fn rate_dropdown_items(app: &App) -> Vec<Button> {
         .enumerate()
         .map(|(i, rate)| Button {
             rect: Rect::new(0, TOP.h + 2 + i as i32 * 56, TOP_LIST_W, 54),
-            label: rate.word().into(),
+            label: rate.word().to_uppercase(),
             value: String::new(),
             action: Action::RateSet(rate),
             active: rate == cur,
