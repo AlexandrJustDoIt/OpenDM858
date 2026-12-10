@@ -267,12 +267,14 @@ fn a_network_install_asks_the_same_question_and_cancels_cleanly() {
 
 #[test]
 fn remote_control_toggles_and_survives_a_restart() {
+    // on by default: the web page may use the meter until it is switched off
     let mut app = App::new();
+    assert!(app.remote_on);
+    press(&mut app, Action::RemoteToggle);
+    assert!(!app.remote_on);
     press(&mut app, Action::RemoteToggle);
     assert!(app.remote_on);
     assert!(app.toast.contains("Remote control: on"));
-    press(&mut app, Action::RemoteToggle);
-    assert!(!app.remote_on);
     // the setting is kept through the state file
     let path = std::env::temp_dir().join(format!("opendm858-remote-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
@@ -280,7 +282,7 @@ fn remote_control_toggles_and_survives_a_restart() {
     press(&mut app, Action::RemoteToggle);
     let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
-    assert!(again.remote_on);
+    assert!(!again.remote_on, "switched off, it stays off");
 }
 
 #[test]

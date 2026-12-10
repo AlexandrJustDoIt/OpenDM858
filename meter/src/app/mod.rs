@@ -346,7 +346,8 @@ impl App {
             second: None,
             beeper: false,
             boot_default: boots_opendm858(&BootDisk::meter()),
-            remote_on: false,
+            // the web page may use the meter unless switched off (System > Remote control)
+            remote_on: true,
             lan_state: crate::net::LinkStatus::default(),
             wlan_state: None,
             wifi_networks: Vec::new(),

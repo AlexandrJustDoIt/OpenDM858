@@ -181,7 +181,21 @@ echo 20000 > /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us 2>/dev/null
 # and the data one (p8) keeps everything of ours in /data/opendm858: the calibration copy, the
 # settings, the state. Nothing baked into the image is trusted for calibration: one unit's
 # files would silently read another unit wrong.
+# The CPU at a fixed clock: with schedutil the R40's CPU PLL is retuned on every load change, and on the DM858 each
+# retune runs into the PLL lock timeout (sunxi-ng ccu_common.c: a busy wait and a WARN with a stack dump, several a
+# second) - the screen stalls in bursts. 1.2 GHz holds the SoC at some 55 C. OPEN_DM_GOVERNOR=schedutil puts it back.
+for _p in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -w "$_p/scaling_governor" ] && echo "${OPEN_DM_GOVERNOR:-performance}" > "$_p/scaling_governor" 2>/dev/null
+done
 mkdir -p /rigol /data
+# the eMMC's partitions appear when the MMC driver has scanned the card: with all four cores up this script can be
+# there first, and a missing p8 meant no settings (the network fell back to DHCP). Wait for them, up to 10 s.
+_w=0
+while [ "$_w" -lt 100 ] && { [ ! -b /dev/mmcblk0p8 ] || [ ! -b /dev/mmcblk0p15 ]; }; do
+    usleep 100000 2>/dev/null || sleep 1
+    _w=$((_w + 1))
+done
+[ "$_w" -gt 0 ] && echo "opendm858 init: waited $((_w / 10)).$((_w % 10)) s for the eMMC partitions"
 if [ -b /dev/mmcblk0p8 ]; then
     mount -t ext4 /dev/mmcblk0p8 /data 2>/dev/null \
         && echo "opendm858 init: data partition (p8) mounted at /data" \

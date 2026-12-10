@@ -401,8 +401,8 @@ fn serve(conn: TcpStream, sh: &Arc<Shared>, tx: &Sender<WebReq>) -> std::io::Res
                 Err(_) => respond(&mut out, "504 Gateway Timeout", "text/plain", "", b"the meter did not answer\n"),
             }
         }
-        // the rest uses the meter: only with Remote control on
-        ("POST", _) if !sh.control.load(Ordering::Relaxed) => {
+        // the rest uses the meter: only with Remote control on (LOCAL, which gives the panel its controls back, always)
+        ("POST", p) if p != "/local" && !sh.control.load(Ordering::Relaxed) => {
             respond(&mut out, "403 Forbidden", "text/plain; charset=utf-8", "", format!("{CONTROL_OFF}\n").as_bytes())
         }
         ("POST", "/update") => {
