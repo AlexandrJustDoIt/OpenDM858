@@ -127,7 +127,11 @@ impl App {
                     );
                     let now = self.clock.now();
                     let shown = self.last.as_ref().filter(|l| !l.overload && l.function == r.function && l.range == r.range);
-                    let step = shown.is_some_and(|l| (r.value - l.value).abs() > fs.abs() * 0.10);
+                    // a step must hold: the next sample lands where this one did (within 5 % of the range) - a real
+                    // change does, noise that strays over a tenth of the range for one sample does not
+                    let far = shown.is_some_and(|l| (r.value - l.value).abs() > fs.abs() * 0.10);
+                    let step = far && self.step_seen.is_some_and(|c| (r.value - c).abs() < fs.abs() * 0.05);
+                    self.step_seen = (far && !step).then_some(r.value);
                     if step || shown.is_none() {
                         self.disp_sum = 0.0;
                         self.disp_n = 0;

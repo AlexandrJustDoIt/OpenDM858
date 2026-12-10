@@ -253,6 +253,8 @@ pub struct App {
     /// The raw samples summed since the digits last moved (the rate's averaging outside continuity).
     disp_sum: f64,
     disp_n: u32,
+    /// A sample far from the shown value, waiting for the next one to confirm it as a step.
+    step_seen: Option<f64>,
     disp_at: Option<std::time::Instant>,
     /// The range of the last trend sample: a sample taken while the range is changing
     /// (the autorange walk on an open circuit) decodes against the wrong calibration curve
@@ -400,6 +402,7 @@ impl App {
             disp_ema: None,
             disp_sum: 0.0,
             disp_n: 0,
+            step_seen: None,
             disp_at: None,
             trend_range: None,
             ol_frames: 0,
