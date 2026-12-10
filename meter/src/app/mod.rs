@@ -120,6 +120,8 @@ pub enum MenuPage {
     Wifi,
     Display,
     System,
+    /// What the meter says about itself: the CPU, the SoC temperature, memory, storage, uptime, WiFi signal.
+    Hardware,
     Limits,
 }
 
@@ -131,6 +133,7 @@ impl MenuPage {
             Self::Wifi => "WiFi",
             Self::Display => "Display",
             Self::System => "System",
+            Self::Hardware => "Hardware",
             Self::Limits => "Limit",
         }
     }
@@ -197,6 +200,10 @@ pub struct App {
     net_busy: bool,
     /// When the top-bar link lamps were last refreshed (they track the cable and DHCP every 2 s).
     net_refresh_at: std::time::Instant,
+    /// What System > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
+    pub sys: crate::sysinfo::SysInfo,
+    /// When the Hardware figures were last read (once a second is plenty).
+    sys_refresh_at: std::time::Instant,
     /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
     overlays: Vec<Overlay>,
     /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
@@ -324,6 +331,8 @@ impl App {
             net_rx,
             net_busy: false,
             net_refresh_at: std::time::Instant::now(),
+            sys: crate::sysinfo::SysInfo::default(),
+            sys_refresh_at: std::time::Instant::now(),
             overlays: Vec::new(),
             disp_ema: None,
             disp_at: None,
@@ -448,6 +457,11 @@ impl App {
             self.net_refresh_at = std::time::Instant::now();
             self.lan_state = self.net.eth_status();
             self.wlan_state = self.net.wlan_status();
+        }
+        // System > Hardware: its figures are reads of /proc and /sys, once a second is plenty
+        if self.sys_refresh_at.elapsed() >= std::time::Duration::from_secs(1) {
+            self.sys_refresh_at = std::time::Instant::now();
+            self.sys = crate::sysinfo::SysInfo::collect(self.soc_thermal.as_ref());
         }
     }
 

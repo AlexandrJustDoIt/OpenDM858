@@ -206,8 +206,17 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
             rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("About".into(), String::new(), Action::About, false));
-            rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
+            rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
             rows.push(("Remote UI".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
+        }
+        MenuPage::Hardware => {
+            let s = &app.sys;
+            rows.push(("CPU".into(), s.cpu(), Action::Nop, false));
+            rows.push(("SoC temperature".into(), s.temp(), Action::Nop, false));
+            rows.push(("Memory".into(), s.mem(), Action::Nop, false));
+            rows.push(("Storage /data".into(), s.data(), Action::Nop, false));
+            rows.push(("Uptime".into(), s.uptime(), Action::Nop, false));
+            rows.push(("WiFi signal".into(), s.wifi(), Action::Nop, false));
         }
         MenuPage::Limits => {
             let status = match app.limit_pass { Some(true) => "PASS", Some(false) => "FAIL", None => "---" };
