@@ -1,8 +1,8 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The meter's screen: the screens of `ui/*.slint`, drawn by Slint's software renderer into a frame of our own that
-//! the meter copies to its framebuffer, fed from the [`App`] once per frame (`bind`), with its callbacks turned back
+//! The meter's screen: the screens of `ui/*.slint`, drawn by Slint's software renderer into a frame of our own
+//! (XRGB8888, the display's format) that the meter copies to the display, fed from the [`App`] once per frame (`bind`), with its callbacks turned back
 //! into [`Action`]s (`actions`); `layout` says what the lists, menus and screens show and where. No windowing
 //! system: the platform below is one window, the panel, and the same platform serves the scripts with time standing
 //! still.
@@ -13,6 +13,7 @@ mod bind;
 pub(crate) mod fonts;
 pub(crate) mod layout;
 mod plot;
+mod xrgb;
 
 slint::include_modules!();
 
@@ -25,12 +26,13 @@ use std::time::{Duration, Instant};
 use opendm858_render::{Canvas, Rect};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
+use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
 
 use crate::app::{Action, App};
 use crate::input::touch::Touch;
 use layout::{H, W};
 use crate::view::View;
+use xrgb::Xrgb8888;
 
 /// The meter as a Slint platform: one window, the panel. Time is real on the meter; in scripts it is stepped by
 /// hand, so two runs draw the same.
@@ -57,7 +59,7 @@ pub struct SlintView {
     /// What the callbacks asked for while an event was dispatched; run on the App right after.
     actions: Rc<RefCell<Vec<Action>>>,
     /// The frame Slint draws into. Kept from one frame to the next, so only what changed is drawn again.
-    frame: Vec<Rgb8Pixel>,
+    frame: Vec<Xrgb8888>,
     fixed_time: Rc<Cell<Option<Duration>>>,
     cv: Canvas,
     /// The next frame is drawn whole.
@@ -91,7 +93,7 @@ impl SlintView {
             ui,
             binding,
             actions,
-            frame: vec![Rgb8Pixel::default(); (W * H) as usize],
+            frame: vec![Xrgb8888::default(); (W * H) as usize],
             fixed_time,
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
@@ -130,10 +132,9 @@ impl SlintView {
         self.window.request_redraw();
     }
 
-    /// The frame as bytes, three a pixel in the order red, green, blue: the panel's.
-    pub fn frame_bytes(&self) -> &[u8] {
-        // SAFETY: Rgb8Pixel is a repr(C) struct of three u8 (size 3, align 1), so the frame is 3 bytes a pixel.
-        unsafe { std::slice::from_raw_parts(self.frame.as_ptr() as *const u8, self.frame.len() * 3) }
+    /// The frame as words, one a pixel: 0x00RRGGBB, the display's XRGB8888.
+    pub fn frame_words(&self) -> &[u32] {
+        xrgb::as_words(&self.frame)
     }
 
     fn pointer(&self, x: i32, y: i32, ev: Pointer) {
@@ -208,9 +209,7 @@ impl View for SlintView {
 
     fn canvas(&mut self, app: &App) -> &Canvas {
         self.render(app);
-        for (d, s) in self.cv.px.iter_mut().zip(&self.frame) {
-            *d = (s.r as u32) << 16 | (s.g as u32) << 8 | s.b as u32;
-        }
+        self.cv.px.copy_from_slice(xrgb::as_words(&self.frame));
         &self.cv
     }
 
@@ -229,9 +228,9 @@ impl View for SlintView {
         self.run_actions(app);
     }
 
-    fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u8]) {
+    fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
         let drawn = self.render(app);
-        (drawn, self.frame_bytes())
+        (drawn, self.frame_words())
     }
 }
 
@@ -256,13 +255,13 @@ mod tests {
         v.press(&mut app, "Back").unwrap();
         assert_eq!(app.screen, Screen::Main);
         let err = v.press(&mut app, "No such button").unwrap_err();
-        assert!(err.contains("there are: RUN, Single"), "{err}");
+        assert!(err.contains("there are: RUN, SINGLE"), "{err}");
     }
 
     #[test]
     fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
         let (mut v, mut app) = (view(), App::new());
-        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::Network, Screen::About] {
+        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::About] {
             app.run(Action::Screen(s));
             v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
             assert_eq!(app.screen, Screen::Main, "{s:?}");

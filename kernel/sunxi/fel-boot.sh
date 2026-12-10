@@ -74,14 +74,14 @@ if [ -z "${IMG:-}" ] && [ "$(stat -c %s "$zimage")" -gt "$zend" ]; then
 	exit 1
 fi
 
-# The initramfs packs disp.ko, so a stale one boots the previous driver without
-# any error.  Refuse the default initramfs when it predates the built module.
-# An explicit INITRAMFS= override is the caller's choice and is not checked.
+# The initramfs packs the display modules (from modules.tar.gz), so a stale one boots the
+# previous driver without any error.  Refuse the default initramfs when it predates the built
+# modules.  An explicit INITRAMFS= override is the caller's choice and is not checked.
 if [ -z "${INITRAMFS:-}" ] && [ -z "${IMG:-}" ]; then
-	mod="$out/modules/disp.ko"
+	mod="$out/modules.tar.gz"
 	if [ -f "$mod" ] && [ "$initramfs" -ot "$mod" ]; then
 		echo "error: $initramfs is older than $mod" >&2
-		echo "       the FEL boot would load the previous disp.ko; run kernel/sunxi/initramfs.sh (or build-fast.sh)" >&2
+		echo "       the FEL boot would load the previous display modules; run kernel/sunxi/initramfs.sh (or build-fast.sh)" >&2
 		exit 1
 	fi
 fi

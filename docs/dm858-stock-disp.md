@@ -1,36 +1,36 @@
-# Стоковая конфигурация дисплея DM858 (из живого DTB)
+# Stock DM858 display configuration (from the live DTB)
 
-Источник истины по панели/тактам/GPIO — это живой DTB стокового Android-ядра (BSP 3.10).
-Ниже — извлечённые факты и метод их получения.
+The source of truth for the panel, clocks and GPIO is the live DTB of the stock Android kernel (BSP 3.10).
+Below are the extracted facts and the method used to get them.
 
-## Как вытащить живой DTB
+## How to extract the live DTB
 
-Ядро BSP не экспортирует `/proc/device-tree` (CONFIG_PROC_DEVICETREE=n), но само DTB
-остаётся в DRAM. U-Boot генерирует его из fex на лету (`update dtb dram`), кладёт по
-`CONFIG_SUNXI_FDT_ADDR`, а ядро резервирует регион через memblock.
+The BSP kernel does not export `/proc/device-tree` (CONFIG_PROC_DEVICETREE=n), but the DTB itself
+stays in DRAM. U-Boot generates it from the fex on the fly (`update dtb dram`), places it at
+`CONFIG_SUNXI_FDT_ADDR`, and the kernel reserves the region via memblock.
 
-1. Адрес DTB: `cat /d/memblock/reserved` — регион вида `0x44000000..0x44018eff` (~100 КБ),
-   в начале лежит FDT magic `0xd00dfeed`.
-2. `/dev/mem` закрыт (STRICT_DEVMEM), читаем через BSP-дампер `/sys/class/sunxi_dump/dump`:
+1. DTB address: `cat /d/memblock/reserved` - a region like `0x44000000..0x44018eff` (~100 KB),
+   with the FDT magic `0xd00dfeed` at its start.
+2. `/dev/mem` is closed (STRICT_DEVMEM), so read through the BSP dumper `/sys/class/sunxi_dump/dump`:
    - `echo "0x<addr>,0x<end>" > /sys/class/sunxi_dump/dump; cat /sys/class/sunxi_dump/dump`
-   - вывод текстовый, по 4 слова/строка, за раз ≤ PAGE_SIZE (~1 КБ полезных).
-   - **Важно:** в стоковом mksh `printf "%x"` сломан и уводит дампер в ошибку — генерировать
-     команды `echo '0x..,0x..'` надо на хосте и скармливать одной `adb shell`-строкой.
-3. Склеить слова в бинарь, `dtc -I dtb -O dts`. Готовый скрипт: `/tmp/opencode/collect-live.sh`
-   (выкачивает DTB + CCU/PIO/PWM/TCON0/DSI/DPHY + debugfs).
+   - the output is text, 4 words per line, at most PAGE_SIZE per read (~1 KB of useful data).
+   - **Important:** in the stock mksh `printf "%x"` is broken and makes the dumper fail - generate
+     the `echo '0x..,0x..'` commands on the host and feed them in a single `adb shell` line.
+3. Join the words into a binary, then run `dtc -I dtb -O dts`. Ready-made script: `/tmp/opencode/collect-live.sh`
+   (pulls the DTB + CCU/PIO/PWM/TCON0/DSI/DPHY + debugfs).
 
-## Стоковый узел lcd0 (точные значения)
+## Stock lcd0 node (exact values)
 
 ```
-lcd_driver_name = "default_lcd";      // у ядра LCD_panel_init ПУСТ → DCS-init ядро не шлёт
+lcd_driver_name = "default_lcd";      // the kernel's LCD_panel_init is EMPTY -> the kernel sends no DCS init
 lcd_if          = 4 (DSI);  lcd_dsi_if = 0 (video mode);  lcd_dsi_lane = 4;  lcd_dsi_format = 0 (RGB888)
 lcd_x/y         = 1024 x 600
 lcd_dclk_freq   = 68 MHz
 lcd_hbp=160 lcd_ht=1344 lcd_hspw=10
 lcd_vbp=23  lcd_vt=635  lcd_vspw=1
 lcd_pwm_used=1 lcd_pwm_ch=0 lcd_pwm_freq=25000 lcd_pwm_pol=0 lcd_pwm_max_limit=100
-lcd_bl_en   = ПУСТО            // нет отдельной линии enable подсветки
-lcd_power   = ПУСТО            // нет отдельной линии питания панели
+lcd_bl_en   = EMPTY            // no separate backlight enable line
+lcd_power   = EMPTY            // no separate panel power line
 lcd_gpio_0  = PA16, out, data=1
 lcd_gpio_1  = PA17, out, data=1
 lcd_switch  = PI5,  out, data=1
@@ -38,23 +38,22 @@ boot_disp = 0x10a;  screen0_output_type=1 (LCD), screen0_output_mode=4 (DSI)
 fb0_format=9, fb0 1024x600
 ```
 
-Вывод: тайминги уже совпадают с нашими. Не хватает драйва линий PA16/PA17/PI5 (у стока они в 1).
+Conclusion: the timings already match ours. What is missing is driving the PA16/PA17/PI5 lines (the stock sets them to 1).
 
-**Важно (уточнено):** `default_lcd` — это заглушка с ПУСТОЙ `LCD_panel_init`, т.е. ядро
-init-последовательность панели НЕ отправляет. В стоке панель поднимает загрузчик (boot0/U-Boot)
-до передачи управления ядру — поэтому виден BOOTLOGO.BMP. При цепочной загрузке через FEL
-загрузчик не выполняется, панель остаётся в sleep (подсветка горит, изображения нет). Значит
-последовательность надо слать из Linux: см. `disp2-src/disp/lcd/jd9365_dm858.c` (JD9365,
-1024x600; байт-в-байт совпадает с `panel-init-sequence` DHO900 из OOS и с
-`patches/0002-panel-jd9365.patch`).
+**Important (clarified):** `default_lcd` is a stub with an EMPTY `LCD_panel_init`, i.e. the kernel
+does NOT send the panel init sequence. In the stock system the bootloader (boot0/U-Boot) brings up the panel
+before handing control to the kernel - that is why BOOTLOGO.BMP is visible. With chain loading via FEL
+the bootloader does not run, and the panel stays in sleep (the backlight is on, there is no image). So the
+sequence must be sent from Linux: the panel driver (`patches/0002-panel-jd9365.patch`) sends it - the same
+register table as the stock bootloader (Rigol U-Boot), see [dm858-display.md](dm858-display.md).
 
-## GPIO (живой дамп PIO)
+## GPIO (live PIO dump)
 
-- `PA_CFG2 = 0x00000011` → PA16/PA17 = выходы; `PA_DAT = 0x00034000` → PA14/PA16/PA17 = 1.
-- `PB_CFG0 = 0x77777322` → PB2 mux=3 = PWM0 (подсветка).
-- `PI5` в живом — вход, читается 1 (внешняя подтяжка); lcd_switch не используется BSP-кодом.
+- `PA_CFG2 = 0x00000011` -> PA16/PA17 = outputs; `PA_DAT = 0x00034000` -> PA14/PA16/PA17 = 1.
+- `PB_CFG0 = 0x77777322` -> PB2 mux=3 = PWM0 (backlight).
+- `PI5` is an input in the live system and reads 1 (external pull-up); lcd_switch is not used by the BSP code.
 
-## Тактовое дерево (живое)
+## Clock tree (live)
 
 ```
 pll_video0 297 MHz ─┬─ mipidsi 148.5 MHz (= /2)   <- DSI
@@ -62,23 +61,23 @@ pll_video0 297 MHz ─┬─ mipidsi 148.5 MHz (= /2)   <- DSI
                     └─ pll_mipi 408.375 MHz ─ tcon0 408.375 MHz
 ```
 
-Живые CCU:
+Live CCU:
 - `0x040 (pll-mipi)  = 0x80C00A1F` (ON, 408.375 MHz)
 - `0x110 (tcon-lcd0) = 0x84000000` (enable, mux=4 = pll-mipi)
 - `0x104 (de)        = 0x81000000`; `0x60/0x64 gates = 0xFEA24462 / 0x44101000`
 - `0x2c0/0x2c4 resets= 0xFEA24462 / 0x44101000`
 
-**Критично:** disp2-драйвер ставит только *частоту* родителя tcon-lcd0 (`clk_set_rate(parent, 408МГц)`),
-а не самого родителя. Если родитель = pll-video0 (mux 0, дефолт mainline), драйвер загонит pll-video0
-в 408 МГц и сломает общий pll-video0, нужный DSI/tcon_top на 297 МГц. Поэтому в DTS родитель
-tcon-lcd0 переключён на pll-mipi (`assigned-clock-parents`), как в стоке.
+**Critical:** if the parent of tcon-lcd0 is pll-video0 (mux 0, the mainline default), a 408 MHz request for TCON
+drives pll-video0 to 408 MHz and breaks the shared pll-video0, which DSI/tcon_top need at 297 MHz. So in the DTS
+the parent of tcon-lcd0 is switched to pll-mipi (`assigned-clock-parents`), as in the stock, and
+`patches/0016-r40-tcon-lcd-keep-parent.patch` stops the clock driver from switching it back.
 
-## Живые регистры (эталон для diff, снято 2026-11-18)
+## Live registers (reference for diff, captured 2026-11-18)
 
-DE2 (glb микшера0 = база DE 0x01000000 + 0x100000):
+DE2 (mixer0 glb = DE base 0x01000000 + 0x100000):
 ```
 0x01100000 GLB_CTL    0x00001001   rt_en=1, rtwb_port=1
-0x01100004 GLB_STATUS 0x00000010   busy_status=1  <- микшер сканирует
+0x01100004 GLB_STATUS 0x00000010   busy_status=1  <- the mixer is scanning
 0x01100008 GLB_DBUFF  0x00000000
 0x0110000c GLB_SIZE   0x025703ff   1024x600
 ```
@@ -86,7 +85,7 @@ DE2 (glb микшера0 = база DE 0x01000000 + 0x100000):
 TCON0 (0x01c71000):
 ```
 0x00 GCTL      0x80000000
-0x04 GINT0     0x00000a00   IRQ-флаги 9/11 (VSYNC/TRIF)
+0x04 GINT0     0x00000a00   IRQ flags 9/11 (VSYNC/TRIF)
 0x40 CTL       0x81000000   tcon0_en=1, tcon0_if=1 (CPU/tri)
 0x44 DCLK      0xf0000004
 0x48 BASIC0    0x03ff0257
@@ -100,10 +99,10 @@ TCON0 (0x01c71000):
 0xf8           0x00000008
 0xfc           0x20004000
 0x160 TRI0     0x03b803ff
-0x164 TRI1     0x01080257   block_current_num=0x108=264  <- счётчик ИДЁТ
+0x164 TRI1     0x01080257   block_current_num=0x108=264  <- the counter IS RUNNING
 0x168 TRI2     0x4a85000a   start_delay=0x4a85=19077
 ```
-BASIC1/2/3 = 0 ⇒ сток тоже в режиме `tcon0_cfg_mode_tri`, не `auto`.
+BASIC1/2/3 = 0 => the stock is also in `tcon0_cfg_mode_tri` mode, not `auto`.
 
 DPHY (0x01ca1000):
 ```
@@ -119,7 +118,7 @@ DPHY (0x01ca1000):
 0x5c ANA4      0x01f01555
 ```
 
-TCON-TOP (0x01c70000): всё 0, кроме `0x20 GATE_SRC = 0x00010000`.
+TCON-TOP (0x01c70000): everything is 0, except `0x20 GATE_SRC = 0x00010000`.
 
 CCU:
 ```
@@ -134,8 +133,8 @@ CCU:
 0x2c0/0x2c4 reset 0xfea24462 / 0x44101000
 ```
 
-## Подсветка
+## Backlight
 
-- Только PWM0/PB2 (25 кГц, полярность 0). `lcd_bl_en` пуст → enable подсветки прошит аппаратно.
-- В стоке тоже `pwm device hdl is NULL` (legacy `pwm_request` не работает и там), подсветка идёт
-  отдельным путём. У нас — mainline `pwm-backlight` на PWM0 (без enable-gpios).
+- Only PWM0/PB2 (25 kHz, polarity 0). `lcd_bl_en` is empty -> the backlight enable is hardwired.
+- In the stock, `pwm device hdl is NULL` also appears (legacy `pwm_request` does not work there either); the backlight goes
+  through a separate path. Ours uses the mainline `pwm-backlight` on PWM0 (without enable-gpios).

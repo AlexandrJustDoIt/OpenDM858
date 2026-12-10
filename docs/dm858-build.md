@@ -37,7 +37,7 @@ cargo build --release --target armv7-unknown-linux-musleabihf
 ```
 
 On a PC (headless), `cargo run -- --shot out.png` writes a screenshot and `--repl` / `--script` run the UI without a
-display. As init it defaults to `--live --fb /dev/fb0`.
+display. As init it defaults to `--live --display`.
 
 ## 3. The mainline kernel
 
@@ -45,10 +45,11 @@ display. As init it defaults to `--live --fb /dev/fb0`.
 kernel/sunxi/build.sh        # Linux 6.12.121 for the R40: Image (zImage) + sun8i-r40-rigol-dm858.dtb
 ```
 
-The build extracts the kernel.org source, applies `kernel/sunxi/patches/*.patch` (the R40 TCON-LCD/DSI compatibles,
-the JD9365 panel driver, the R40 PWM driver, the DCLK quirk and the diagnostic register dumper), copies the board DTS,
-copies the ported Allwinner `disp2` fbdev driver from `kernel/sunxi/disp2-src/`, and adds `config.fragment` on top of
-`sunxi_defconfig`. Results are in `kernel/sunxi/out/base/`, including a flat `modules/` directory for the initramfs.
+The build extracts the kernel.org source, applies `kernel/sunxi/patches/*.patch` (the R40 display path on mainline
+DRM, the JD9365 panel driver, the R40 PWM driver and the rest; see [dm858-display.md](dm858-display.md) for the display
+ones), copies the board DTS, and adds `config.fragment` on top of `sunxi_defconfig`. Results are in
+`kernel/sunxi/out/base/`, including the installed module tree (`modules.tar.gz`) and a flat `modules/` directory for
+the initramfs.
 
 For the fast edit/test loop after a first full build:
 
@@ -76,9 +77,9 @@ kernel/sunxi/initramfs.sh    # -> kernel/sunxi/initramfs.cpio.zst (the install i
 ```
 
 The script packs busybox (`/init` is busybox init, which runs `/etc/init.d/rcS`), `opendm858` (the release build
-for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`fbserv`, `kdgraphics`, `mmc-bootcfg`,
-`reboot-efex`), dropbear and the `disp2`/`cfb` modules from `kernel/sunxi/out/base/modules/`. `rcS` mounts the
-meter's partitions, loads the display modules and starts `opendm858 --live`.
+for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`kdgraphics`, `mmc-bootcfg`,
+`reboot-efex`), dropbear and the display modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`.
+`rcS` mounts the meter's partitions, resets the display path, loads the display modules and starts `opendm858 --live`.
 
 ## 5b. The boot image and the update
 

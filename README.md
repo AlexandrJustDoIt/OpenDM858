@@ -59,8 +59,8 @@ real and verified against a calibrated Fluke.
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
 - **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
-  for tempco work), and *System → Remote UI*: the meter's screen in a web browser on the network, where the
-  mouse is the touch screen.
+  for tempco work), and the meter's screen in a web browser on the network (`http://<meter>/`), where
+  *System → Remote control* makes the mouse the touch screen.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
 
@@ -239,7 +239,9 @@ that area back to the stock loader.
 ## The meter on the network
 
 The meter is a little Linux box on the LAN - the *LAN* chip in the top bar shows its address (DHCP by default; a
-fixed address under *System → Network*, e.g. `192.168.50.147`).
+fixed address under *System → Network*, e.g. `192.168.50.147`). It is the same device to the router as under the
+stock firmware - the wired MAC comes from Rigol's `/rigol/data/mac.conf`, so it gets the same entry and the same DHCP
+address - and it is named after its model and serial number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
 
 - **A shell** - logs, scripts, the restore kit ([Restoring the stock firmware](#restoring-the-stock-firmware)):
 
@@ -247,12 +249,20 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
   ssh root@192.168.50.147        # no password - a trusted network is assumed
   ```
 
-- **WiFi** (a USB dongle - Realtek/MediaTek/Atheros, with its firmware in the image): *System → Network →
-  WiFi Config* sets the network and password; *Apply* joins it. The top bar shows the WLAN address as a
-  second line under LAN while the dongle is in.
+- **WiFi** (a USB dongle): *System → Network → WiFi Config* sets the network and password; *Apply* joins
+  it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
+  driver comes up with it. The top bar shows the WLAN address as a
+  second line under LAN while the dongle is in. Supported sticks (tested with the OOS project's drivers,
+  built from a newer kernel beside ours):
 
-- **The screen in a browser (Remote UI)**: turn *System → Remote UI* on and open `http://192.168.50.147:8080/` -
-  see [Remote UI](#remote-ui).
+  | Stick | Driver | Real throughput |
+  |---|---|---|
+  | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
+  | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
+  | RTL8188EU (2.4 GHz, N150) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
+
+- **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
+  browser use the meter - see [Remote UI](#remote-ui).
 
 - **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
   internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
@@ -260,33 +270,35 @@ fixed address under *System → Network*, e.g. `192.168.50.147`).
 
 ## Remote UI
 
-The meter's screen in a browser on your PC or phone - the same picture as the panel, and the mouse (or the
-touch screen) is the meter's touch screen. Panel and browser work side by side; what one does, the other shows.
+The meter's screen in a browser on your PC or phone - the same picture as the panel. Anyone on the network can
+watch it; to use the meter from the browser (the mouse as its touch screen, commands, updates), turn on
+*System → Remote control* on the meter. Panel and browser then work side by side; what one does, the other shows.
 
-**How to connect:**
+**How to connect:** open the meter's page in any browser:
 
-1. On the meter: *System → Remote UI* → **On** (it is off by default; the setting is remembered).
-2. On your PC or phone, open the meter's page in any browser:
+```
+http://192.168.50.147/
+```
 
-   ```
-   http://192.168.50.147:8080/
-   ```
-
-   Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen
-   (or *System → Network*). The port is `8080`; `OPEN_DM_REMOTE_ADDR` on the meter's command line moves it
-   when 8080 is taken.
+Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen (or
+*System → Network*). `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
 
 **What the page gives:**
 
-- the screen live at about 30 frames a second (use the release build - the debug one draws browser frames
-  three times slower);
+- the screen live, frame by frame as the meter draws it (20 a second): only the parts that changed travel,
+  so a watching browser costs the meter little and the page keeps up even with a busy trend; a status line
+  under it shows the page's frames a second (and frames merged when it fell behind), the data per frame and on
+  the wire, and the decode time;
+
+and with *System → Remote control* **On** (off by default; the setting is remembered):
+
 - the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
 - a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
   `expect function DCV`, ...) - handy for testing and automation;
 - *Upload & install* for updates without a USB stick - see [Updating](#updating).
 
-There is no password, like the SSH above - a trusted network is assumed. Turn *System → Remote UI* off to
-stop the page.
+There is no password, like the SSH above - a trusted network is assumed. With *Remote control* off the page
+only shows the screen, and the meter refuses the browser's touches, commands and uploads.
 
 <p align="center">
   <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
@@ -345,9 +357,9 @@ the loader's first sectors take leaves the meter waiting on USB for a PC (FEL). 
 
 Over the network, no stick needed - **update through Remote UI** ([what it is](#remote-ui)):
 
-1. On the meter: *System → Remote UI* → **On** (it is off by default).
-2. On your PC, open the meter's page in a browser: **`http://192.168.50.147:8080/`**
-   (your meter's IP is the *LAN* chip in the top bar; the port is `8080`).
+1. On the meter: *System → Remote control* → **On** (it is off by default).
+2. On your PC, open the meter's page in a browser: **`http://192.168.50.147/`**
+   (your meter's IP is the *LAN* chip in the top bar).
 3. In the *Upload & install* row at the bottom of the page press *Choose file*, pick `OpenDM858Update.GEL`,
    then *Upload & install*.
 4. The meter asks "Install this update?" on its screen (panel and browser) - confirm with *Install*. The meter
@@ -381,7 +393,9 @@ The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 di
 DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
 loaded over FEL or by the stock loader. The meter's screen is drawn with Slint; how it is built, and how to add a
 screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing, CPU load, temperature, memory and
-size - is measured in [docs/performance.md](docs/performance.md).
+size - is measured in [docs/performance.md](docs/performance.md). What the SoC's parts are used for and what not, with
+the measurements behind it, is in [docs/components/](docs/components/) - e.g. why neither the Ethernet nor the SPI uses
+DMA ([docs/components/DMA.md](docs/components/DMA.md)).
 
 ## Repository layout
 
@@ -419,7 +433,8 @@ the risk is yours. Do not use it for anything that matters.
 
 - **[OOS](https://github.com/dekajoule/oos)** (dekajoule), the open replacement for the Rigol DHO800/DHO900
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
-  package, the switch back to stock) and its README are the template this project follows.
+  package, the switch back to stock) and its README are the template this project follows - and its
+  `rtw88`/`rtw89` WLAN drivers and stick-testing are what the meter's WiFi runs on.
 - **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
   measurement rhythm of the readings (the capacitance output stands and updates the way the DM40's does) and
   the numbers everything here was checked against.

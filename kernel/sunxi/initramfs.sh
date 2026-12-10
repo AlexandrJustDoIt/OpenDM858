@@ -6,7 +6,7 @@
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz and .cpio.zst (for the boot image)
 #
 # Contents: busybox (shell, grep, coreutils, devmem, ...), a tiny kdgraphics
-# helper, the disp2 fbdev modules, and opendm858.  /init is busybox init:
+# helper, the display modules (mainline DRM), and opendm858.  /init is busybox init:
 # rcS mounts /proc,/sys,/dev, loads the display modules, shows the boot log on
 # the panel for a while, switches fbcon to graphics mode, and starts the meter
 # UI; a shell is respawned on ttyS0 for debugging.
@@ -14,10 +14,10 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm858"
 moddir="$here/out/base/modules"
+modtar="$here/out/base/modules.tar.gz"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
 reboot_efex="$here/reboot-efex"
-fbserv="$here/fbserv"
 out="$here/initramfs.cpio.gz"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
@@ -31,18 +31,15 @@ fi
 if [ ! -x "$reboot_efex" ] || [ "$here/reboot-efex.c" -nt "$reboot_efex" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$reboot_efex" "$here/reboot-efex.c"
 fi
-if [ ! -x "$fbserv" ] || [ "$here/fbserv.c" -nt "$fbserv" ]; then
-	arm-linux-gnueabihf-gcc -static -O2 -o "$fbserv" "$here/fbserv.c"
-fi
 bootcfg="$here/mmc-bootcfg"
 if [ ! -x "$bootcfg" ] || [ "$here/mmc-bootcfg.c" -nt "$bootcfg" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$bootcfg" "$here/mmc-bootcfg.c"
 fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$fbserv" "$bootcfg" "$out" <<'PY'
-import gzip, os, stat, sys
+python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$bootcfg" "$out" "$modtar" <<'PY'
+import gzip, os, stat, sys, tarfile
 
-meter, moddir, busybox, kdgraphics, reboot_efex, fbserv, bootcfg, out = sys.argv[1:9]
+meter, moddir, busybox, kdgraphics, reboot_efex, bootcfg, out = sys.argv[1:8]
 
 S_IFDIR = 0o040000
 S_IFLNK = 0o120000
@@ -212,13 +209,13 @@ else
 fi
 
 # The stock loader leaves the whole display path - DE2 mixer, TCON, the DSI instruction
-# engine and the DPHY - RUNNING mid-frame for its logo/console. The disp driver then writes
-# its setup on top of live state machines and the DSI video engine freezes mid-frame (the
-# video counter sticks at line 504 of 635 and no restart helps): backlight on, screen black.
-# The FEL boot path, where the loader never touches the display, starts from a powered-off
-# pipeline and works. Pulse the CCU bus resets (sun8i-r40: 0x2c0 bit1 = MIPI DSI; 0x2c4
-# bit12/26/30 = DE / TCON-LCD0 / TCON-TOP; 1 = out of reset) so the display driver finds
-# exactly the FEL state. Everything else in those registers is preserved.
+# engine and the DPHY - RUNNING mid-frame for its logo/console. A display driver that writes
+# its setup on top of live state machines freezes the DSI video engine mid-frame (the video
+# counter sticks at a line and no restart helps): backlight on, screen black. The FEL boot
+# path and our own SPL, which never touch the display, start from a powered-off pipeline and
+# work. Pulse the CCU bus resets (sun8i-r40: 0x2c0 bit1 = MIPI DSI; 0x2c4 bit12/26/30 =
+# DE / TCON-LCD0 / TCON-TOP; 1 = out of reset) so the display driver finds exactly that state.
+# Everything else in those registers is preserved.
 r0=$(devmem 0x01c22c00 32 2>/dev/null)
 r1=$(devmem 0x01c22c04 32 2>/dev/null)
 g0=$(devmem 0x01ca0004 32 2>/dev/null)
@@ -229,8 +226,7 @@ if [ -n "$r0" ] && [ -n "$r1" ]; then
     devmem 0x01c22c00 32 $((r0 | 0x00000002)) 2>/dev/null
     devmem 0x01c22c04 32 $((r1 | 0x44001000)) 2>/dev/null
     # Stale IRQ state too: the loader leaves a VIDEO_VBLK flag pending (GINT0 = 0x00060004),
-    # so the first "vsync" the driver sees is a lie - it starts the per-frame TCON trigger
-    # in the middle of a line and the video engine wedges at a random line. Flags are W1C.
+    # which would count as a first vblank that never happened. Flags are W1C.
     devmem 0x01ca0004 32 0xffff0000 2>/dev/null
     devmem 0x01c71004 32 0x0000ffff 2>/dev/null
     msg="display engines reset (ccu0=$r0 ccu1=$r1 gint0=$g0)"
@@ -241,11 +237,24 @@ echo "opendm858 init: $msg"
 echo "<3>opendm858: $msg" > /dev/kmsg 2>/dev/null || true
 echo "$msg gint0-after=$(devmem 0x01ca0004 32 2>/dev/null)" >> /data/opendm858/display-reset.log 2>/dev/null || true
 
+# The display on mainline DRM: modprobe pulls in what each module needs (modules.dep), and the
+# DRM device binds once the DSI host with its panel, the TCONs and the mixers are all there; its
+# fbdev emulation (/dev/fb0) shows the console until the meter takes the panel.
 echo "opendm858 init: loading display modules"
-insmod /cfbfillrect.ko 2>/dev/null || true
-insmod /cfbcopyarea.ko 2>/dev/null || true
-insmod /cfbimgblt.ko   2>/dev/null || true
-insmod /disp.ko        2>/dev/null || echo "opendm858 init: insmod disp.ko failed"
+for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-jd9365 sun6i_mipi_dsi sun4i-drm; do
+    modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
+done
+
+# USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, and the rtw88/rtw89 drivers cover the
+# faster Realtek sticks (kernel/sunxi/modules/); modprobe pulls in what each needs (modules.dep).
+# A stick plugged in later comes up through the kernel's uevent helper (/sbin/hotplug, above).
+if [ -w /proc/sys/kernel/hotplug ]; then
+    echo /sbin/hotplug > /proc/sys/kernel/hotplug
+fi
+echo "opendm858 init: loading WLAN modules"
+for m in rtw88_8821au rtw89_8851bu; do
+    modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
+done
 
 # Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
 if [ -f /ord_gpio_ctl.ko ]; then
@@ -301,7 +310,8 @@ if [ ! -e /dev/fb0 ]; then
 fi
 [ -e /dev/fb0 ] || mknod -m 666 /dev/fb0 c 29 0 2>/dev/null || true
 
-# Stop fbcon from repainting the console over the meter UI, then start UI ASAP.
+# The console in graphics mode: fbcon stops drawing (the meter shows its own buffers through KMS), then
+# start the UI as soon as possible.
 if /sbin/kdgraphics; then
     echo "opendm858 init: console in graphics mode"
 else
@@ -336,7 +346,7 @@ UDHCPC
 fi
 
 # Start meter UI ASAP (after display is ready) so boot feels fast.
-echo "opendm858 init: starting the meter UI on /dev/fb0"
+echo "opendm858 init: starting the meter UI on the panel"
 # Run the meter with real hardware front end when available.
 # HY3131 and 595 actuation enabled by default (validated on hardware). 10A/r6 and Ω 2WR r6 remain blocked in software.
 # Override/extend via OPEN_DM_EXTRA_ARGS if needed.
@@ -350,16 +360,10 @@ OPEN_DM_EXTRA_ARGS="${OPEN_DM_EXTRA_ARGS:-}"
 mkfifo /tmp/opendm858-cmd 2>/dev/null || true
 if [ -n "$HY_DEV" ]; then
     echo "opendm858 init: hardware $HY_DEV (actuate-hy3131, actuate-595)"
-    /opendm858 --live --fb /dev/fb0 --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
+    /opendm858 --live --display --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 else
     echo "opendm858 init: no spidev, starting in simulated mode"
-    /opendm858 --live --fb /dev/fb0 </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
-fi
-
-# The panel over HTTP: the meter serves its own screen on the network (http://<ip>/).
-if [ -x /sbin/fbserv ]; then
-    /sbin/fbserv 80 </dev/null >/dev/null 2>&1 &
-    echo "opendm858 init: screen over HTTP on :80"
+    /opendm858 --live --display </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 fi
 
 # Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
@@ -394,8 +398,30 @@ fi
         [ -n "$NET_DNS" ] || NET_DNS="8.8.8.8"
         [ -n "$SSH_ENABLED" ] || SSH_ENABLED="1"
     fi
+    # The meter's name is its model and serial number, from Rigol's productconfig.ini on p15 (MODEL = 8458: DM858,
+    # 8459: DM858E; SN = ...): DM858-<serial>. Its wired MAC is the one the stock gives it (/system/bin/eth.sh), from
+    # Rigol's mac.conf, so the router sees the same device under both systems; without the file it stays U-Boot's
+    # (made from the SoC's ID).
+    HOST_NAME="DM858"; HOST_MAC=""
+    if [ -f /rigol/data/productconfig.ini ]; then
+        _code=$(grep -i '^ *MODEL *=' /rigol/data/productconfig.ini | head -1 | cut -d= -f2- | sed 's/^[^0-9]*\([0-9]*\).*/\1/')
+        [ "$_code" != 8459 ] || HOST_NAME="DM858E"
+        _sn=$(grep -i '^ *SN *=' /rigol/data/productconfig.ini | head -1 | cut -d= -f2- | tr -cd 'A-Za-z0-9-')
+        [ -z "$_sn" ] || HOST_NAME=$(echo "$HOST_NAME-$_sn" | cut -c1-63)
+    fi
+    if [ -f /rigol/data/mac.conf ]; then
+        _m=$(grep -i '^ *Mac Addr *=' /rigol/data/mac.conf | head -1 | cut -d= -f2- | tr -d ' :\r-' | tr 'A-F' 'a-f')
+        # 12 hex digits, unicast (the first octet even), not all zero
+        case "$_m" in
+            000000000000) ;;
+            [0-9a-f][02468ace][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+                HOST_MAC=$(echo "$_m" | sed 's/../&:/g; s/:$//') ;;
+        esac
+    fi
+    hostname "$HOST_NAME"
     if [ -n "$NET_IF" ]; then
-        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED" >/dev/ttyS0 2>&1
+        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED name=$HOST_NAME mac=${HOST_MAC:-U-Boot's}" >/dev/ttyS0 2>&1
+        [ -z "$HOST_MAC" ] || ip link set "$NET_IF" address "$HOST_MAC" 2>/dev/null || true
         ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
             # convert dotted mask to prefix length via simple cases/common default
@@ -411,7 +437,7 @@ fi
             if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
             if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
         else
-            udhcpc -i "$NET_IF" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$NET_IF" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
         fi
     else
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
@@ -443,7 +469,7 @@ fi
                 echo "}"
             } > /etc/wpa_supplicant.conf
             wpa_supplicant -B -i "$WLAN" -c /etc/wpa_supplicant.conf >/dev/ttyS0 2>&1 || true
-            udhcpc -i "$WLAN" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$WLAN" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
         else
             echo "opendm858 init: wifi dongle not found (wifi_on=1)" >/dev/ttyS0 2>&1
         fi
@@ -473,8 +499,15 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
-add_file("sbin/fbserv", fbserv, 0o755)
 add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
+# The kernel's uevent helper: load the module a hot-plugged device asks for - the WLAN sticks
+# plugged in after boot come this way. devtmpfs makes the device nodes by itself.
+add_file_data("sbin/hotplug", """#!/bin/sh
+if [ -n "$MODALIAS" ]; then
+    modprobe -q "$MODALIAS" 2>/dev/null
+fi
+exit 0
+""", 0o755)
 # reboot and poweroff: the MCU restarts or switches off the whole meter, the panel included, at
 # the end of the shutdown (meter-power.sh); reboot efex resets the SoC alone, as FEL needs
 add_file("sbin/meter-power", os.path.join(os.path.dirname(reboot_efex), "meter-power.sh"), 0o755)
@@ -552,10 +585,39 @@ elif os.path.exists("/tmp/opencode/hy3131_rd"):
 # load order in hal/src/dm858/stock_hw.rs prefers that folder.
 
 # kernel modules at /
-for m in ("cfbfillrect.ko", "cfbcopyarea.ko", "cfbimgblt.ko", "disp.ko", "ord_gpio_ctl.ko"):
+for m in ("ord_gpio_ctl.ko",):
     p = os.path.join(moddir, m)
     if os.path.exists(p):
         add_file(m, p, 0o644)
+
+# The display modules, where modprobe finds them: lib/modules/<release>/ with the kernel's own
+# modules.dep, taken from the modules_install tree build.sh packs.
+display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "sun4i-tcon", "sun4i-frontend",
+                   "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
+# The WLAN drivers of a newer kernel for the Realtek USB sticks (kernel/sunxi/modules/):
+# rtw88 for the RTL8821AU/8811AU, rtw89 for the RTL8851BU. rtl8xxxu (RTL8188EU) is in the kernel.
+wifi_modules = ("rtw88_core", "rtw88_usb", "rtw88_88xxa", "rtw88_8821a", "rtw88_8821au",
+                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu")
+with tarfile.open(sys.argv[8]) as t:
+    members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
+    found = set()
+    for name, m in sorted(members.items()):
+        base = os.path.basename(name)
+        keep = base in ("modules.dep", "modules.alias", "modules.softdep", "modules.builtin", "modules.order")
+        if base.endswith(".ko") and (base[:-3] in display_modules or base[:-3] in wifi_modules):
+            keep = True
+            found.add(base[:-3])
+        if not keep:
+            continue
+        parts = name.split("/")
+        for i in range(1, len(parts)):
+            d = "/".join(parts[:i])
+            if not any(e[0] == d for e in entries):
+                add_dir(d)
+        add_file_data(name, t.extractfile(m).read(), 0o644)
+    missing = (set(display_modules) | set(wifi_modules)) - found
+    if missing:
+        sys.exit("initramfs.sh: modules missing from the build: " + " ".join(sorted(missing)))
 
 def cpio_newc(entries):
     buf = bytearray()

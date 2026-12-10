@@ -188,11 +188,6 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
         }
         Screen::Trigger => ("Trigger".into(), Vec::new()),
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
-        Screen::Network => {
-            // the status text carries the WiFi line too (the dongle's interface and address)
-            let lines = app.net_status.lines().take(8).enumerate().map(|(i, l)| line("", l.into(), 4, 50 + 18 * i as i32));
-            ("Network / Ethernet".into(), lines.collect())
-        }
         Screen::About => {
             let rows = layout::about_rows(app).into_iter().enumerate();
             ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())
@@ -226,7 +221,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_range_open(app.list_open(ListKind::Range) || app.list_open(ListKind::Sensor));
     tables.range = if s.function == Function::Sensor { Action::SensorTypeDropdown } else { Action::RangeDropdown };
     let fixed = Rate::fixed_for(s.function);
-    g.set_rate_label(fixed.unwrap_or(s.rate).word().into());
+    g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
     g.set_rate_open(app.list_open(ListKind::Rate));
     match app.warmup.temperature() {
@@ -492,6 +487,7 @@ fn set_theme(ui: &MainWindow, t: &Theme) {
     g.set_accent(color_of(t.accent));
     g.set_reading(color_of(t.reading));
     g.set_value(color_of(t.value));
+    g.set_value_fg(color_of(t.value_fg));
     g.set_plot(color_of(t.plot));
     g.set_bar_fill(color_of(t.bar_fill));
     g.set_ok(color_of(t.ok));

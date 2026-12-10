@@ -67,7 +67,7 @@ fn rate_dropdown_items(app: &App) -> Vec<Button> {
         .enumerate()
         .map(|(i, rate)| Button {
             rect: Rect::new(0, TOP.h + 2 + i as i32 * 56, TOP_LIST_W, 54),
-            label: rate.word().into(),
+            label: rate.word().to_uppercase(),
             value: String::new(),
             action: Action::RateSet(rate),
             active: rate == cur,
@@ -166,9 +166,9 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
         }
         MenuPage::Network => {
-            rows.push(("Ethernet Config".into(), String::new(), Action::Screen(Screen::Network), app.screen == Screen::Network));
-            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
+            rows.push(("Ethernet Config".into(), String::new(), Action::MenuOpen(MenuPage::Ethernet), false));
             rows.push(("WiFi Config".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Wifi), app.net.wifi_on));
+            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
         }
         MenuPage::Wifi => {
             rows.push(("WiFi".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::WifiToggle, app.net.wifi_on));
@@ -199,15 +199,35 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
         }
         MenuPage::System => {
-            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
             rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
+            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
             rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
-            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
-            rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
             rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
+            rows.push(("Remote control".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
+            rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
+            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
+            rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
             rows.push(("About".into(), String::new(), Action::About, false));
-            rows.push(("Read AD".into(), String::new(), Action::ReadAd, false));
-            rows.push(("Remote UI".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
+        }
+        MenuPage::Hardware => {
+            let s = &app.sys;
+            rows.push(("CPU".into(), s.cpu(), Action::Nop, false));
+            rows.push(("SoC temperature".into(), s.temp(), Action::Nop, false));
+            rows.push(("Memory".into(), s.mem(), Action::Nop, false));
+            rows.push(("Storage /data".into(), s.data(), Action::Nop, false));
+            rows.push(("Uptime".into(), s.uptime(), Action::Nop, false));
+            rows.push(("WiFi signal".into(), s.wifi(), Action::Nop, false));
+        }
+        MenuPage::Ethernet => {
+            // the wired network: the same row style as WiFi Config
+            rows.push(("Mode".into(), app.net.mode.name().into(), Action::NetModeToggle, false));
+            rows.push(("IP address".into(), app.net.ip.clone(), Action::KbOpen(KbTarget::Ip), false));
+            rows.push(("Subnet mask".into(), app.net.mask.clone(), Action::KbOpen(KbTarget::Mask), false));
+            rows.push(("Gateway".into(), app.net.gw.clone(), Action::KbOpen(KbTarget::Gw), false));
+            rows.push(("DNS server".into(), app.net.dns.clone(), Action::KbOpen(KbTarget::Dns), false));
+            rows.push(("SSH".into(), if app.net.ssh_enabled { "On" } else { "Off" }.into(), Action::NetSshToggle, app.net.ssh_enabled));
+            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
+            rows.push(("LAN IP".into(), app.lan_state.value().to_string(), Action::NetRefresh, false));
         }
         MenuPage::Limits => {
             let status = match app.limit_pass { Some(true) => "PASS", Some(false) => "FAIL", None => "---" };
@@ -297,38 +317,8 @@ pub fn body(app: &App) -> Vec<Button> {
             let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
             grid(vec![item("Back", Action::Back, false)], 1, 1, area)
         }
-        Screen::Network => network_buttons(app),
         Screen::Browse => Vec::new(),
     }
-}
-
-fn network_buttons(app: &App) -> Vec<Button> {
-    let top_h = 156;
-    let area = Rect::new(BODY.x, BODY.y + top_h, BODY.w, BODY.h - top_h);
-    let cols = 4;
-    let rows = 3;
-    let cw = (area.w - (cols - 1) * GAP) / cols;
-    let ch = (area.h - (rows - 1) * GAP) / rows;
-    let mut out = Vec::new();
-    let mut push_at = |idx: i32, label: String, action: Action, active: bool| {
-        let c = idx % cols;
-        let r = idx / cols;
-        out.push(Button {
-            rect: Rect::new(area.x + c * (cw + GAP), area.y + r * (ch + GAP), cw, ch),
-            label, value: String::new(), action, active,
-        });
-    };
-    push_at(0, format!("Mode: {}", app.net.mode.name()), Action::NetModeToggle, false);
-    push_at(1, format!("SSH: {}", if app.net.ssh_enabled { "On" } else { "Off" }), Action::NetSshToggle, app.net.ssh_enabled);
-    push_at(2, "Apply".to_string(), Action::NetApply, false);
-    push_at(3, "Refresh".to_string(), Action::NetRefresh, false);
-    // each field opens the on-screen keyboard with its value
-    push_at(4, format!("IP\n{}", app.net.ip), Action::KbOpen(KbTarget::Ip), false);
-    push_at(5, format!("Mask\n{}", app.net.mask), Action::KbOpen(KbTarget::Mask), false);
-    push_at(6, format!("GW\n{}", app.net.gw), Action::KbOpen(KbTarget::Gw), false);
-    push_at(7, format!("DNS\n{}", app.net.dns), Action::KbOpen(KbTarget::Dns), false);
-    push_at(8, "Back".to_string(), Action::Back, false);
-    out
 }
 
 /// The keyboard sheet's rect at the bottom of the screen.

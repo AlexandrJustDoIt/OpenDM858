@@ -21,38 +21,32 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	W=/w/work; K=$W/linux-6.12.121; O=$W/kbuild-6.12-dm858
 	[ -d "$K" ] || { echo "no source in volume, run build.sh first" >&2; exit 1; }
 	[ -f "$O/.config" ] || { echo "no .config in volume, run build.sh first" >&2; exit 1; }
+	[ -f "$W/patched-files" ] || { echo "no record of the files the patches change, run build.sh first" >&2; exit 1; }
 
 	# The source fresh from the tarball, then every patch: unpacked files keep their dates, so make
-	# rebuilds only what the patches and the DTS touch. (A list of the patched files to reset fell
-	# behind the patches, and patch -N then stopped the build without a word.)
+	# rebuilds only what the patches and the DTS touch. A file that the patches of an earlier build changed
+	# and these do not is back to the text and date of the tarball, older than its object: make would keep the
+	# object, so the file is touched. patch itself names the files it changes (patched-files).
 	rm -rf "$K" && mkdir -p "$K"
 	tar -xJf /k/src/linux-6.12.121.tar.xz -C "$K" --strip-components=1
+	: > "$W/patched-files.new"
 	for p in /k/patches/*.patch; do
-		(cd "$K" && patch -p1 < "$p") >/dev/null || { echo "$p does not apply" >&2; exit 1; }
+		(cd "$K" && patch -p1 < "$p") > "$W/patch.out" || { echo "$p does not apply" >&2; exit 1; }
+		sed -n "s/^patching file //p" "$W/patch.out" >> "$W/patched-files.new"
 	done
+	# until this build succeeds, a file either set of patches changed may hold an object of the other
+	sort -u "$W/patched-files" "$W/patched-files.new" > "$W/patched-files.all"
+	mv "$W/patched-files.all" "$W/patched-files"
+	(cd "$K" && while read -r f; do [ ! -e "$f" ] || touch "$f"; done < "$W/patched-files")
 	cp /k/dts/*.dts "$K/arch/arm/boot/dts/allwinner/"
 	grep -q "sun8i-r40-rigol-dm858" "$K/arch/arm/boot/dts/allwinner/Makefile" || \
 		for d in /k/dts/*.dts; do printf "dtb-\$(CONFIG_ARCH_SUNXI) += %s.dtb\n" "$(basename "$d" .dts)" >> "$K/arch/arm/boot/dts/allwinner/Makefile"; done
-
-	# disp2 (BSP) source, headers and Kbuild wiring
-	rm -rf "$K/drivers/video/fbdev/sunxi"
-	mkdir -p "$K/drivers/video/fbdev/sunxi"
-	cp -r /k/disp2-src/disp "$K/drivers/video/fbdev/sunxi/disp"
-	cp /k/disp2-src/sunxi/Kconfig /k/disp2-src/sunxi/Makefile "$K/drivers/video/fbdev/sunxi/"
-	cp /k/disp2-src/sunxi_display2.h /k/disp2-src/sunxi_metadata.h "$K/include/video/"
-	grep -q "fbdev/sunxi/Kconfig" "$K/drivers/video/fbdev/Kconfig" || \
-		echo "source \"drivers/video/fbdev/sunxi/Kconfig\"" >> "$K/drivers/video/fbdev/Kconfig"
-	grep -q "CONFIG_DISP2_SUNXI" "$K/drivers/video/fbdev/Makefile" || \
-		echo "obj-\$(CONFIG_DISP2_SUNXI) += sunxi/" >> "$K/drivers/video/fbdev/Makefile"
 
 	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
 
 	# merge the config fragment so option changes apply to incremental builds too
 	cat /k/config.fragment >> "$O/.config"
-	# ensure CONFIG_FB=y + CONFIG_DISP2_SUNXI=m and resolve dependencies
-	grep -q "CONFIG_FB=y" "$O/.config" || echo "CONFIG_FB=y" >> "$O/.config"
-	grep -q "CONFIG_FB_DEVICE=y" "$O/.config" || echo "CONFIG_FB_DEVICE=y" >> "$O/.config"
-	grep -q "CONFIG_DISP2_SUNXI=m" "$O/.config" || echo "CONFIG_DISP2_SUNXI=m" >> "$O/.config"
+	# resolve the dependencies
 	grep -q "CONFIG_POWER_RESET=y" "$O/.config" || echo "CONFIG_POWER_RESET=y" >> "$O/.config"
 	grep -q "CONFIG_POWER_RESET_SUNXI_FEL=y" "$O/.config" || echo "CONFIG_POWER_RESET_SUNXI_FEL=y" >> "$O/.config"
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS olddefconfig >/dev/null 2>&1
@@ -63,11 +57,18 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	export KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=1793383866 LOCALVERSION=-opendm858
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules > "$W/make-fast.log" 2>&1 || { tail -n 40 "$W/make-fast.log"; exit 1; }
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb >> "$W/make-fast.log" 2>&1 || { tail -n 30 "$W/make-fast.log"; exit 1; }
+	sort -u "$W/patched-files.new" > "$W/patched-files"
 	cp "$O/arch/arm/boot/zImage" /out/zImage
 	cp "$O/arch/arm/boot/dts/allwinner/sun8i-r40-rigol-dm858.dtb" /out
 	cp "$O/System.map" /out
 	rm -f /out/Image
-	# copy the disp2 module (and any other built modules) to /out/modules
+	# the modules as build.sh leaves them: the installed tree with its modules.dep (initramfs.sh packs the
+	# display modules from it) and the flat directory
+	rm -rf "$W/modroot"
+	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	R=$(cat "$O/include/config/kernel.release")
+	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
+	tar -C "$W/modroot" -czf /out/modules.tar.gz .
 	rm -rf /out/modules && mkdir -p /out/modules
 	find "$O" -name "*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
 	chown -R "$OUT_OWNER" /out
@@ -77,8 +78,8 @@ ls -l "$out/zImage" "$out/sun8i-r40-rigol-dm858.dtb"
 # the unpacked kernel must end below the zImage it unpacks from (layout.env)
 "$here/check-layout.sh"
 
-# The FEL boot loads the initramfs, and the initramfs packs disp.ko.  Rebuild it
-# here so the freshly built module is what actually boots: a stale initramfs
+# The FEL boot loads the initramfs, and the initramfs packs the display modules.  Rebuild
+# it here so the freshly built modules are what actually boots: a stale initramfs
 # silently runs the previous driver (that is how a panel-driver change can look
 # like it had no effect at all).  initramfs.sh needs the meter binary and the
 # host ARM toolchain, so a failure here is only a warning.

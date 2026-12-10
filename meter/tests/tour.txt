@@ -157,22 +157,23 @@ tap 700 124
 tap 984 73
 expect menu none
 
-# the network screen and the keyboard of its IP field
+# the Ethernet page of the menu and the keyboard of its IP field
 key utility
 tap 700 256
 tap 700 124
-expect screen network
+expect menu ethernet
 shot target/test-shots/tour-screen-network.png
-tap 134 366
+tap 700 168
 shot target/test-shots/tour-keyboard-ip.png
 tap 877 547
-key back
+tap 984 73
+expect menu none
 expect screen main
 
 # the About screen
 key utility
 tap 700 300
-tap 700 388
+tap 700 476
 expect screen about
 shot target/test-shots/tour-screen-about.png
 key back

@@ -392,9 +392,9 @@ expect range auto
     #[test]
     fn the_rate_button_opens_a_dropdown_that_sets_the_rate() {
         let mut app = App::new();
-        run(&mut app, "press Medium").unwrap();
+        run(&mut app, "press MEDIUM").unwrap();
         assert!(app.list_open(crate::app::ListKind::Rate));
-        run(&mut app, "press Fast\nexpect rate F\n").unwrap();
+        run(&mut app, "press FAST\nexpect rate F\n").unwrap();
         assert!(!app.list_open(crate::app::ListKind::Rate));
     }
 

@@ -15,7 +15,7 @@ cargo run -- --script tests/menus.txt   # a script: keys, taps, checks, screensh
 cargo run -- --ui-bench                 # what drawing a frame costs on this machine
 ```
 
-On the meter, `opendm858 --live --fb /dev/fb0 --device /dev/spidev0.0 ...` runs the screen on the panel with touch
+On the meter, `opendm858 --live --display --device /dev/spidev0.0 ...` runs the screen on the panel with touch
 and the front panel's keys (`OPEN_DM_UI_STATS=1` logs the frame times and CPU load every 5 s; the figures are in
 [docs/performance.md](../docs/performance.md)). `--repl` takes script lines from stdin.
 

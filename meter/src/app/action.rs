@@ -65,8 +65,9 @@ pub enum Action {
     /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
     /// off restores "ANDROID!" and clears misc, so a normal boot gives the stock system.
     BootDefaultToggle,
-    /// Serve this meter's screen to a browser on the network (System > Remote UI). The server runs in `live`;
-    /// on the PC and in scripts this only keeps the setting.
+    /// Let a browser on the network use the meter - touches, commands, uploads (System > Remote control); the
+    /// screen itself is served either way. The server runs in `live`; on the PC and in scripts this only keeps the
+    /// setting.
     RemoteToggle,
     /// Open the file browser (the USB stick) and pick an update package by hand.
     UpdateBrowse,
@@ -346,12 +347,12 @@ impl App {
                 self.toast = if self.remote_on {
                     match self.net.ip.as_str() {
                         ip if !ip.is_empty() && ip != "0.0.0.0" => {
-                            format!("Remote UI: on - http://{ip}:8080/ (no password)")
+                            format!("Remote control: on - http://{ip}/ (no password)")
                         }
-                        _ => "Remote UI: on - no network".to_string(),
+                        _ => "Remote control: on - no network".to_string(),
                     }
                 } else {
-                    "Remote UI: off".to_string()
+                    "Remote control: off - the screen stays viewable".to_string()
                 };
             }
             Action::UpdateBrowse => {
@@ -645,9 +646,6 @@ impl App {
             Action::Screen(s) => {
                 self.close_overlays();
                 self.screen = s;
-                if s == Screen::Network {
-                    self.refresh_net_status();
-                }
             }
             Action::Back => {
                 if !self.pop_overlay() {

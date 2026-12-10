@@ -126,7 +126,7 @@ PAGE = """<!DOCTYPE html>
 </style>
 </head>
 <body>
-<h1>OpenDM858 UI — живой просмотр (1024×600)</h1>
+<h1>OpenDM858 UI - live view (1024x600)</h1>
 <div class="bar">
   <button class="acc" onclick="cmd('back')">Back</button>
   <button onclick="cmd('key measure')">Measure</button>
@@ -141,17 +141,17 @@ PAGE = """<!DOCTYPE html>
   <button onclick="cmd('key down')">Range ▼</button>
   <button onclick="cmd('key single')">Single</button>
   <button onclick="cmd('key runhold')">Run/Hold</button>
-  <button onclick="cmd('reset')">Сброс</button>
+  <button onclick="cmd('reset')">Reset</button>
 </div>
 <div class="bar">
-  <input id="entry" placeholder="строка скрипта: input 10 / calc rel / tap 100 200 / expect ..." />
-  <button onclick="sendEntry()">Выполнить</button>
+  <input id="entry" placeholder="script line: input 10 / calc rel / tap 100 200 / expect ..." />
+  <button onclick="sendEntry()">Run</button>
   <button onclick="cmd('input 10')">input 10</button>
   <button onclick="cmd('input 0.1')">input 0.1</button>
   <span id="xy"></span>
 </div>
 <img id="screen" src="/screen.png">
-<div class="bar"><div id="status">готово</div></div>
+<div class="bar"><div id="status">ready</div></div>
 <script>
 const img = document.getElementById("screen");
 img.addEventListener("click", e => {
@@ -222,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(n).decode() if n else ""
         if self.path == "/reset":
             self.repl.reset()
-            self._send(200, json.dumps({"ok": True, "status": "сброшено"}), "application/json")
+            self._send(200, json.dumps({"ok": True, "status": "reset done"}), "application/json")
             return
         if self.path != "/cmd":
             self._send(404, "not found", "text/plain")

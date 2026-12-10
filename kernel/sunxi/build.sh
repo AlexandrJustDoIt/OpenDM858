@@ -47,25 +47,18 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	arm-linux-gnueabihf-gcc --version | head -1
 	ulimit -f 2097152
 	W=/w/work; K=$W/linux-6.12.121; O=$W/kbuild-6.12-dm858
-	rm -rf "$K" "$O" "$W/modroot"; mkdir -p "$K" "$O"
+	rm -rf "$K" "$O" "$W/modroot" "$W/patched-files"; mkdir -p "$K" "$O"
 	tar -xJf /k/src/linux-6.12.121.tar.xz -C "$K" --strip-components=1
+	: > "$W/patched-files.new"
 	for p in /k/patches/*.patch; do
-		(cd "$K" && patch -p1 < "$p")
+		(cd "$K" && patch -p1 < "$p") > "$W/patch.out" || { cat "$W/patch.out"; echo "$p does not apply" >&2; exit 1; }
+		cat "$W/patch.out"
+		sed -n "s/^patching file //p" "$W/patch.out" >> "$W/patched-files.new"
 	done
 	cp /k/dts/*.dts "$K/arch/arm/boot/dts/allwinner/"
 	for d in /k/dts/*.dts; do
 		printf "dtb-\$(CONFIG_ARCH_SUNXI) += %s.dtb\n" "$(basename "$d" .dts)" >> "$K/arch/arm/boot/dts/allwinner/Makefile"
 	done
-	# disp2 (Allwinner BSP fbdev driver ported for the R40 DSI panel)
-	rm -rf "$K/drivers/video/fbdev/sunxi"
-	mkdir -p "$K/drivers/video/fbdev/sunxi"
-	cp -r /k/disp2-src/disp "$K/drivers/video/fbdev/sunxi/disp"
-	cp /k/disp2-src/sunxi/Kconfig /k/disp2-src/sunxi/Makefile "$K/drivers/video/fbdev/sunxi/"
-	cp /k/disp2-src/sunxi_display2.h /k/disp2-src/sunxi_metadata.h "$K/include/video/"
-	grep -q "fbdev/sunxi/Kconfig" "$K/drivers/video/fbdev/Kconfig" || \
-		echo "source \"drivers/video/fbdev/sunxi/Kconfig\"" >> "$K/drivers/video/fbdev/Kconfig"
-	grep -q "CONFIG_DISP2_SUNXI" "$K/drivers/video/fbdev/Makefile" || \
-		echo "obj-\$(CONFIG_DISP2_SUNXI) += sunxi/" >> "$K/drivers/video/fbdev/Makefile"
 	CROSS=arm-linux-gnueabihf-; JOBS=$(nproc)
 	export KCFLAGS="-ffile-prefix-map=$W/=" KAFLAGS="-ffile-prefix-map=$W/="
 	export KBUILD_BUILD_TIMESTAMP="Fri Oct 30 18:11:06 UTC 2026" KBUILD_BUILD_USER=opendm858 KBUILD_BUILD_HOST=opendm858
@@ -77,17 +70,28 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS -j"$JOBS" zImage modules </dev/null > "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
 	# the DTB target is relative to arch/arm/boot/dts, and the ARM build keeps one Makefile per vendor directory
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS allwinner/sun8i-r40-rigol-dm858.dtb </dev/null >> "$W/make.log" 2>&1 || { tail -n 30 "$W/make.log"; exit 1; }
-	# out-of-tree modules (e.g. ord_gpio_ctl)
+	# the files these patches change, for build-fast.sh: it touches them when its patches no longer do
+	sort -u "$W/patched-files.new" > "$W/patched-files"
+	# out-of-tree modules (e.g. ord_gpio_ctl, the rtw88/rtw89 WLAN drivers of a newer kernel)
 	if [ -d /k/modules ]; then
 		for m in /k/modules/*; do
 			[ -d "$m" ] || continue
 			name=$(basename "$m")
 			rm -rf "$W/mod-$name"; cp -r "$m" "$W/mod-$name"
+			# a module may carry a patch of its own (rtw88/rtw89 against the 6.12 mac80211)
+			if [ -f "/k/modules/$name-linux-6.12.patch" ]; then
+				patch -p1 -s -d "$W/mod-$name" --no-backup-if-mismatch < "/k/modules/$name-linux-6.12.patch"
+			fi
 			make -C "$O" M="$W/mod-$name" ARCH=arm CROSS_COMPILE=$CROSS modules </dev/null >> "$W/make.log" 2>&1 || { tail -n 40 "$W/make.log"; exit 1; }
 			cp "$W/mod-$name"/*.ko "$O/" 2>/dev/null || true
 		done
 	fi
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	# the out-of-tree modules install too - modprobe on the meter finds them through modules.dep
+	for m in "$W"/mod-*; do
+		[ -d "$m" ] || continue
+		make -C "$O" M="$m" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	done
 	R=$(cat "$O/include/config/kernel.release")
 	# modules_install points build/source at the build tree; those links are meaningless outside the container
 	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
@@ -114,7 +118,7 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 # the unpacked kernel must end below the zImage it unpacks from (layout.env)
 "$here/check-layout.sh"
 
-# The FEL boot takes disp.ko from the initramfs, so pack the freshly built
+# The FEL boot takes the display modules from the initramfs, so pack the freshly built
 # modules right away; otherwise the next boot silently runs the previous driver.
 if [ -x "$here/initramfs.sh" ]; then
 	"$here/initramfs.sh" || echo "warning: initramfs rebuild failed; run kernel/sunxi/initramfs.sh" >&2

@@ -266,11 +266,11 @@ fn a_network_install_asks_the_same_question_and_cancels_cleanly() {
 }
 
 #[test]
-fn remote_ui_toggles_and_survives_a_restart() {
+fn remote_control_toggles_and_survives_a_restart() {
     let mut app = App::new();
     press(&mut app, Action::RemoteToggle);
     assert!(app.remote_on);
-    assert!(app.toast.contains("Remote UI: on"));
+    assert!(app.toast.contains("Remote control: on"));
     press(&mut app, Action::RemoteToggle);
     assert!(!app.remote_on);
     // the setting is kept through the state file

@@ -19,6 +19,8 @@ i-slint-backend-testing = { version = "=1.19.1", default-features = false }
 # Slint's font database would link fontconfig, a C library a static musl binary cannot carry: loaded at run time
 # instead, it is simply absent on the meter, and the UI uses only the fonts it registers itself.
 fontique = { version = "=0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
+# Deflate for the Remote UI's frames (the browser inflates them itself): pure Rust, already in the tree via flate2.
+miniz_oxide = "0.9"
 
 [build-dependencies]
 slint-build = "=1.19.1"
