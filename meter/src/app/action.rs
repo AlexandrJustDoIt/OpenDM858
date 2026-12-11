@@ -114,6 +114,8 @@ pub enum Action {
     Dismiss,
     /// Reboot into whatever the boot flag selects (the new version after an update).
     Reboot,
+    /// Switch the meter off (standby, power key red): the panel's power key, pressed once.
+    PowerOff,
     /// Shows the version line.
     About,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
@@ -374,6 +376,23 @@ impl App {
             Ok(s) if s.success() => {}
             Ok(s) => self.toast = format!("Reboot: /sbin/reboot failed ({s})"),
             Err(e) => self.toast = format!("Reboot: /sbin/reboot: {e}"),
+        }
+    }
+
+    /// Switches the meter off through `/sbin/poweroff`: the same clean shutdown as the reboot (settings and
+    /// everything on the eMMC first), then the front-panel MCU puts the whole meter into standby; one press of the
+    /// power key starts it again. Before this the key did nothing and only holding it made the MCU cut the power,
+    /// without a shutdown. Never on a PC.
+    fn power_off_meter(&mut self) {
+        if self.front.is_sim() {
+            self.toast = "Power off: only on the meter, not with the simulated front end".into();
+            return;
+        }
+        self.save_state();
+        match std::process::Command::new("/sbin/poweroff").status() {
+            Ok(s) if s.success() => {}
+            Ok(s) => self.toast = format!("Power off: /sbin/poweroff failed ({s})"),
+            Err(e) => self.toast = format!("Power off: /sbin/poweroff: {e}"),
         }
     }
 
@@ -716,6 +735,10 @@ impl App {
             Action::Reboot => {
                 self.toast = "Rebooting...".into();
                 self.restart_meter();
+            }
+            Action::PowerOff => {
+                self.toast = "Switching off...".into();
+                self.power_off_meter();
             }
             Action::About => {
                 // like the update browser: the settings dialog would sit on top of it

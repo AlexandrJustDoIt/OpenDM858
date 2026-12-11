@@ -288,7 +288,7 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
             }
         }
         key::AUTO => app::Action::Auto,
-        key::POWER => app::Action::Unsupported("POWER (panel)"),
+        key::POWER => { clear_shift = true; app::Action::PowerOff }
         _ => return Some(app::Action::Unsupported("unknown panel key")),
     };
     if clear_shift {
