@@ -26,6 +26,16 @@ pub enum KbTarget {
     WifiSsid,
     /// The WiFi network's password (WPA-PSK passphrase).
     WifiPsk,
+    /// The NTC's resistance at 25 °C (ohm; `10k` and `1M` too).
+    NtcR25,
+    /// The NTC's B constant (K).
+    NtcBeta,
+    /// The diode sensor's Vf at its reference temperature (V).
+    DiodeVf,
+    /// The diode sensor's slope (mV/K).
+    DiodeTc,
+    /// The temperature the diode is at now, for its one-point calibration (°C).
+    DiodeCal,
 }
 
 impl KbTarget {
@@ -40,6 +50,11 @@ impl KbTarget {
             Self::LimitHi => "Limit high",
             Self::WifiSsid => "WiFi SSID",
             Self::WifiPsk => "WiFi password",
+            Self::NtcR25 => "NTC R25 (ohm, e.g. 10k)",
+            Self::NtcBeta => "NTC B constant (K)",
+            Self::DiodeVf => "Diode Vf at its ref. temperature (V)",
+            Self::DiodeTc => "Diode slope (mV/K)",
+            Self::DiodeCal => "Diode is at this temperature now (\u{b0}C)",
         }
     }
 }
@@ -187,6 +202,18 @@ impl Keyboard {
             area,
         )
     }
+}
+
+/// A resistance as typed: `10000`, `10k`, `2.252k`, `1M` (ohm).
+pub fn parse_ohm(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let (num, mul) = match s.chars().last()? {
+        'k' | 'K' => (&s[..s.len() - 1], 1e3),
+        'M' | 'm' => (&s[..s.len() - 1], 1e6),
+        _ => (s, 1.0),
+    };
+    let v = num.trim().parse::<f64>().ok()? * mul;
+    v.is_finite().then_some(v)
 }
 
 /// An IPv4 address: four decimal bytes with dots.

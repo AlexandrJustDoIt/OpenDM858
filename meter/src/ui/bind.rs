@@ -181,7 +181,19 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             let func = app.meter.settings().function;
             match func {
                 Function::Cont => ("Continuity settings".into(), Vec::new()),
-                Function::Sensor => ("Sensor settings".into(), Vec::new()),
+                Function::Sensor => {
+                    use opendm858_hal::dm858::sensor::SensorType;
+                    let s = app.meter.settings();
+                    let title = match s.sensor_type {
+                        SensorType::Thermistor => format!(
+                            "Sensor: NTC - {} (2-wire ohms)",
+                            s.ntc.preset().map_or_else(|| format!("own: R25 and B below"), |p| p.part.to_string())
+                        ),
+                        SensorType::Diode => "Sensor: 1N4148 - diode function; calibrate at a known temperature".into(),
+                        _ => "Sensor settings".into(),
+                    };
+                    (title, Vec::new())
+                }
                 other => (other.name().into(), vec![line("", "no settings for this function".into(), 0, 58)]),
             }
         }
@@ -268,7 +280,7 @@ fn push_top_bar(ui: &MainWindow, app: &App, tables: &mut Tables) {
     let range_label = match s.function {
         Function::Cont => format!("THR {:.0}\u{3a9}", app.cont_threshold),
         Function::Diode => "2.1 V".to_string(),
-        Function::Sensor => s.sensor_type.name().to_string(),
+        Function::Sensor => app.sensor_label(),
         _ => match s.range {
             Range::Auto => "AUTO".to_string(),
             Range::Index(i) => full_scale_label(s.function, i),

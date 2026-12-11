@@ -593,7 +593,7 @@ impl App {
             KbTarget::Dns => &mut self.net.dns,
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
-            KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            _ => return None,
         })
     }
 }

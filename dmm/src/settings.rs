@@ -241,6 +241,10 @@ pub struct Settings {
     pub auto_zero: bool,
     /// The sensor type of the Sensor function (the manual: TC B..T, RTD, thermistor, user).
     pub sensor_type: opendm858_hal::dm858::sensor::SensorType,
+    /// The NTC of the Thermistor sensor type: R25 and B.
+    pub ntc: opendm858_hal::dm858::sensor::NtcParams,
+    /// The diode of the 1N4148 sensor type: its calibrated Vf line.
+    pub diode: opendm858_hal::dm858::sensor::DiodeParams,
     /// AD1 input chopper (R22 bits 4:3). On by default; disabling can reduce offset steps but
     /// increases drift/noise. Exposed for DCV/DCI/ohm troubleshooting.
     pub chop: bool,
@@ -255,6 +259,8 @@ impl Default for Settings {
             digits: 6,
             auto_zero: true,
             sensor_type: opendm858_hal::dm858::sensor::SensorType::TcK,
+            ntc: Default::default(),
+            diode: Default::default(),
             chop: true,
         }
     }

@@ -408,3 +408,97 @@ fn a_quick_touch_stops_beeping_when_its_hold_ends_without_a_new_reading() {
     app.measure();
     assert!(!app.cont_beep_output, "the beep ends with its hold");
 }
+
+#[test]
+fn a_popular_ntc_from_the_list_reads_its_ohms_as_temperature() {
+    use opendm858_hal::dm858::sensor::{SensorType, NTC_PRESETS};
+    let mut app = App::new();
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeDropdown);
+    press(&mut app, Action::NtcPreset(1));
+    assert_eq!(app.meter.settings().sensor_type, SensorType::Thermistor);
+    assert_eq!(app.meter.settings().ntc, NTC_PRESETS[1].params);
+    assert_eq!(app.range_label(), "NTC 103AT-2");
+    assert!(app.toast.contains("Semitec"), "{}", app.toast);
+    // 10 kOhm on the input: its 25 °C
+    app.set_input(10_000.0);
+    for _ in 0..5 {
+        app.measure();
+    }
+    let r = app.last.unwrap();
+    assert!((r.value - 25.0).abs() < 0.05, "{}", r.value);
+    assert_eq!(app.meter.sensor_input(), Some(10_000.0));
+    // its own: R25 and B typed on the Sensor settings page
+    press(&mut app, Action::NtcPreset(255));
+    assert_eq!(app.screen, Screen::Functions);
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::NtcR25));
+    press(&mut app, Action::KbClear);
+    for c in "2.252k".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::NtcBeta));
+    press(&mut app, Action::KbClear);
+    for c in "3891".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    assert_eq!(app.range_label(), "NTC 2.252k/3891");
+    assert_eq!(app.overlay_words(), "none");
+    // out of its band the keyboard stays and says why
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::NtcBeta));
+    press(&mut app, Action::KbClear);
+    press(&mut app, Action::KbInput('5'));
+    press(&mut app, Action::KbOk);
+    assert_eq!(app.overlay_words(), "keyboard");
+    assert!(app.toast.contains("1000"));
+}
+
+#[test]
+fn the_1n4148_is_calibrated_at_a_known_temperature() {
+    use opendm858_hal::dm858::sensor::SensorType;
+    let mut app = App::new();
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeSet(SensorType::Diode));
+    assert_eq!(app.range_label(), "1N4148");
+    assert!(app.toast.contains("calibrate"));
+    app.set_input(0.6400);
+    for _ in 0..5 {
+        app.measure();
+    }
+    // the default line: 0.620 V at 25 °C, -2 mV/K - 0.640 V reads 15 °C
+    assert!((app.last.unwrap().value - 15.0).abs() < 0.05);
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::DiodeCal));
+    press(&mut app, Action::KbClear);
+    for c in "22.5".chars() {
+        press(&mut app, Action::KbInput(c));
+    }
+    press(&mut app, Action::KbOk);
+    assert!(app.toast.starts_with("Calibrated"), "{}", app.toast);
+    let d = app.meter.settings().diode;
+    assert_eq!((d.vf_uv, d.tref_mc), (640_000, 22_500));
+    for _ in 0..5 {
+        app.measure();
+    }
+    assert!((app.last.unwrap().value - 22.5).abs() < 0.05);
+}
+
+#[test]
+fn the_sensor_characteristics_survive_a_restart() {
+    use opendm858_hal::dm858::sensor::{DiodeParams, NtcParams, SensorType};
+    let path = std::env::temp_dir().join(format!("opendm858-sensor-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeSet(SensorType::Diode));
+    app.set_sensor_params(
+        Some(NtcParams { r25_ohm: 47_000, beta_k: 4050 }),
+        Some(DiodeParams { vf_uv: 612_300, tc_uv: -2_100, tref_mc: 21_000 }),
+    );
+    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let _ = std::fs::remove_file(&path);
+    let s = again.meter.settings();
+    assert_eq!(s.sensor_type, SensorType::Diode);
+    assert_eq!(s.ntc, NtcParams { r25_ohm: 47_000, beta_k: 4050 });
+    assert_eq!(s.diode, DiodeParams { vf_uv: 612_300, tc_uv: -2_100, tref_mc: 21_000 });
+}

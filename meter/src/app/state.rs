@@ -87,6 +87,21 @@ impl App {
                             self.meter.set_sensor_type(*t);
                         }
                     }
+                    "ntc_r25" | "ntc_beta" | "diode_vf_uv" | "diode_tc_uv" | "diode_tref_mc" => {
+                        let mut ntc = self.meter.settings().ntc;
+                        let mut d = self.meter.settings().diode;
+                        let n = v.trim().parse::<i64>().ok();
+                        match (k.trim(), n) {
+                            ("ntc_r25", Some(n)) if (10..=10_000_000).contains(&n) => ntc.r25_ohm = n as u32,
+                            ("ntc_beta", Some(n)) if (1000..=10_000).contains(&n) => ntc.beta_k = n as u32,
+                            ("diode_vf_uv", Some(n)) if (100_000..=1_500_000).contains(&n) => d.vf_uv = n as u32,
+                            ("diode_tc_uv", Some(n)) if (-10_000..=-100).contains(&n) => d.tc_uv = n as i32,
+                            ("diode_tref_mc", Some(n)) if (-50_000..=150_000).contains(&n) => d.tref_mc = n as i32,
+                            _ => {}
+                        }
+                        self.meter.set_ntc(ntc);
+                        self.meter.set_diode(d);
+                    }
                     "value_font" => {
                         if let Some(vf) = ValueFont::ALL.iter().find(|vf| vf.name().eq_ignore_ascii_case(v.trim())) {
                             self.value_font = *vf;
@@ -181,6 +196,11 @@ impl App {
             self.game_best,
             self.blocks_best,
             if self.game_sound { "on" } else { "off" }
+        ));
+        let (ntc, d) = (self.meter.settings().ntc, self.meter.settings().diode);
+        content.push_str(&format!(
+            "ntc_r25={}\nntc_beta={}\ndiode_vf_uv={}\ndiode_tc_uv={}\ndiode_tref_mc={}\n",
+            ntc.r25_ohm, ntc.beta_k, d.vf_uv, d.tc_uv, d.tref_mc
         ));
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);

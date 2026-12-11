@@ -8,7 +8,7 @@
 
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_hal::dm858::range as hw_range;
-use opendm858_hal::dm858::sensor::SensorType;
+use opendm858_hal::dm858::sensor::{fmt_ohm, SensorType, NTC_PRESETS};
 use opendm858_render::Rect;
 
 use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, ValueFont};
@@ -84,20 +84,39 @@ fn rate_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
-/// The sensor types (TC B..T, RTD, thermistor, user) under the range button in the Sensor function: eleven types in
-/// two columns of six rows, from the button's left edge, so the list stays well inside the screen.
-fn sensor_dropdown_items(app: &App) -> Vec<Button> {
-    let cur = app.meter.settings().sensor_type;
-    let col_w = 200;
-    SensorType::ALL
+/// The sensors as the lists offer them: the thermocouples, the RTD, the 1N4148, the popular NTCs, an NTC of one's
+/// own (R25 and B on the Sensor settings page) and User - (label, action, active).
+fn sensor_choices(app: &App) -> Vec<(String, Action, bool)> {
+    let s = app.meter.settings();
+    let ty = s.sensor_type;
+    let ntc_on = ty == SensorType::Thermistor;
+    let mut v: Vec<(String, Action, bool)> = SensorType::ALL
         .iter()
+        .filter(|t| t.is_tc() || matches!(t, SensorType::Rtd | SensorType::Diode))
+        .map(|&t| (t.name().to_string(), Action::SensorTypeSet(t), t == ty))
+        .collect();
+    let preset = s.ntc.preset();
+    for (i, p) in NTC_PRESETS.iter().enumerate() {
+        v.push((p.name.to_string(), Action::NtcPreset(i as u8), ntc_on && preset == Some(p)));
+    }
+    v.push(("NTC custom...".into(), Action::NtcPreset(255), ntc_on && preset.is_none()));
+    v.push((SensorType::User.name().into(), Action::SensorTypeSet(SensorType::User), ty == SensorType::User));
+    v
+}
+
+/// The sensors under the range button in the Sensor function: twenty in two columns of ten rows, from the button's
+/// left edge, so the list stays inside the screen.
+fn sensor_dropdown_items(app: &App) -> Vec<Button> {
+    let col_w = 250;
+    sensor_choices(app)
+        .into_iter()
         .enumerate()
-        .map(|(i, &ty)| Button {
+        .map(|(i, (label, action, active))| Button {
             rect: Rect::new((i % 2) as i32 * (col_w + 8), TOP.h + 2 + (i / 2) as i32 * 48, col_w, 46),
-            label: ty.name().into(),
+            label,
             value: String::new(),
-            action: Action::SensorTypeSet(ty),
-            active: ty == cur,
+            action,
+            active,
         })
         .collect()
 }
@@ -333,11 +352,43 @@ pub fn body(app: &App) -> Vec<Button> {
                     grid(items, 3, 2, BODY)
                 }
                 Function::Sensor => {
+                    // the types (an NTC as one), then the characteristics of an NTC or the diode, and Back
                     let cur = s.sensor_type;
-                    let mut items: Vec<Button> =
-                        SensorType::ALL.iter().map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur)).collect();
+                    let mut items: Vec<Button> = SensorType::ALL
+                        .iter()
+                        .map(|&ty| {
+                            let name = if ty == SensorType::Thermistor { "NTC" } else { ty.name() };
+                            item(name, Action::SensorTypeSet(ty), ty == cur)
+                        })
+                        .collect();
+                    let input = app.meter.sensor_input();
+                    match cur {
+                        SensorType::Thermistor => {
+                            let next = s.ntc.preset().and_then(|p| NTC_PRESETS.iter().position(|q| q == p)).map_or(0, |i| (i + 1) % NTC_PRESETS.len());
+                            let preset = s.ntc.preset().map_or("custom", |p| p.name);
+                            items.push(item(&format!("R25\n{} \u{3a9}", fmt_ohm(s.ntc.r25_ohm)), Action::KbOpen(KbTarget::NtcR25), true));
+                            items.push(item(&format!("B constant\n{} K", s.ntc.beta_k), Action::KbOpen(KbTarget::NtcBeta), true));
+                            items.push(item(&format!("Preset\n{preset}"), Action::NtcPreset(next as u8), false));
+                            let r = input.map_or("---".into(), |r| format!("{} \u{3a9}", fmt_ohm(r.round().clamp(0.0, 4e9) as u32)));
+                            items.push(item(&format!("Sensor reads\n{r}"), Action::Nop, false));
+                        }
+                        SensorType::Diode => {
+                            let d = s.diode;
+                            items.push(item(
+                                &format!("Vf at {:.1} \u{b0}C\n{:.4} V", d.tref_mc as f64 / 1e3, d.vf_uv as f64 / 1e6),
+                                Action::KbOpen(KbTarget::DiodeVf),
+                                true,
+                            ));
+                            items.push(item(&format!("Slope\n{:.2} mV/K", d.tc_uv as f64 / 1e3), Action::KbOpen(KbTarget::DiodeTc), true));
+                            items.push(item("Calibrate\nenter temp. now", Action::KbOpen(KbTarget::DiodeCal), false));
+                            let v = input.map_or("---".into(), |v| format!("{v:.4} V"));
+                            items.push(item(&format!("Sensor reads\n{v}"), Action::Nop, false));
+                        }
+                        _ => {}
+                    }
                     items.push(item("Back", Action::Back, false));
-                    grid(items, 4, 4, BODY)
+                    // under the page's title, which says what the sensor is and how it is read
+                    grid(items, 4, 5, Rect::new(BODY.x, BODY.y + 40, BODY.w, BODY.h - 40))
                 }
                 _ => {
                     let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);

@@ -24,14 +24,17 @@ pub enum SensorType {
     TcT,
     /// Platinum RTD (IEC 60751, the 385 coefficient).
     Rtd,
-    /// NTC thermistor (the beta model).
+    /// NTC thermistor (the beta model with the R25 and B of [`NtcParams`]): measured as 2-wire resistance.
     Thermistor,
     /// User-defined sensor (a raw source for now).
     User,
+    /// A silicon diode (1N4148) as sensor: its forward voltage in the diode function, falling about 2 mV/K
+    /// ([`DiodeParams`]).
+    Diode,
 }
 
 impl SensorType {
-    pub const ALL: [SensorType; 11] = [
+    pub const ALL: [SensorType; 12] = [
         SensorType::TcB,
         SensorType::TcE,
         SensorType::TcJ,
@@ -43,6 +46,7 @@ impl SensorType {
         SensorType::Rtd,
         SensorType::Thermistor,
         SensorType::User,
+        SensorType::Diode,
     ];
 
     /// The name as the menu writes it.
@@ -59,6 +63,7 @@ impl SensorType {
             Self::Rtd => "RTD",
             Self::Thermistor => "Thermistor",
             Self::User => "User",
+            Self::Diode => "1N4148",
         }
     }
 
@@ -126,6 +131,114 @@ pub fn pt_temp(x: f32) -> Option<f32> {
     }
 }
 
+/// An NTC's characteristics: its resistance at 25 °C and its B constant (the beta model).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NtcParams {
+    pub r25_ohm: u32,
+    pub beta_k: u32,
+}
+
+impl Default for NtcParams {
+    fn default() -> Self {
+        NTC_PRESETS[0].params
+    }
+}
+
+impl NtcParams {
+    /// R (ohm) -> °C, `None` outside -55..300 °C.
+    pub fn temp(self, r: f64) -> Option<f64> {
+        ntc_temp(r as f32, self.r25_ohm as f32, self.beta_k as f32).map(f64::from)
+    }
+
+    /// `10k B3950`
+    pub fn label(self) -> String {
+        format!("{} B{}", fmt_ohm(self.r25_ohm), self.beta_k)
+    }
+
+    /// The top bar's: the preset's short name, or `NTC 10k/3950`.
+    pub fn short(self) -> String {
+        match self.preset() {
+            Some(p) => p.short.to_string(),
+            None => format!("NTC {}/{}", fmt_ohm(self.r25_ohm), self.beta_k),
+        }
+    }
+
+    /// The preset these are, if any.
+    pub fn preset(self) -> Option<&'static NtcPreset> {
+        NTC_PRESETS.iter().find(|p| p.params == self)
+    }
+}
+
+/// `10k`, `2.252k`, `470`, `1M`
+pub fn fmt_ohm(r: u32) -> String {
+    let (v, p) = if r >= 1_000_000 { (r as f64 / 1e6, "M") } else if r >= 1000 { (r as f64 / 1e3, "k") } else { (r as f64, "") };
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    format!("{s}{p}")
+}
+
+/// A popular NTC: a name for the list, the part (maker and type), its R25 and B.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NtcPreset {
+    pub name: &'static str,
+    /// The top bar's short name.
+    pub short: &'static str,
+    pub part: &'static str,
+    pub params: NtcParams,
+}
+
+const fn ntc(name: &'static str, short: &'static str, part: &'static str, r25_ohm: u32, beta_k: u32) -> NtcPreset {
+    NtcPreset { name, short, part, params: NtcParams { r25_ohm, beta_k } }
+}
+
+/// The popular NTCs: the generic probes, and makers' parts with their datasheet B (the B25/xx their datasheet
+/// gives as the main constant).
+pub const NTC_PRESETS: [NtcPreset; 8] = [
+    ntc("NTC 10k B3950", "NTC 10k/3950", "generic probe (B25/50 3950 K)", 10_000, 3950),
+    ntc("NTC 10k 103AT-2", "NTC 103AT-2", "Semitec 103AT-2 (B25/85 3435 K)", 10_000, 3435),
+    ntc("NTC 10k NCP18XH103", "NTC NCP18XH", "Murata NCP18XH103 (B25/50 3380 K)", 10_000, 3380),
+    ntc("NTC 10k NTCLE100", "NTC NTCLE100", "Vishay NTCLE100E3103 (B25/85 3977 K)", 10_000, 3977),
+    ntc("NTC 10k B57861S", "NTC B57861S", "TDK B57861S0103 (B25/100 3988 K)", 10_000, 3988),
+    ntc("NTC 100k B3950", "NTC 100k/3950", "generic 3D-printer probe (3950 K)", 100_000, 3950),
+    ntc("NTC 100k B57560G", "NTC B57560G", "TDK B57560G104 (B25/100 4092 K)", 100_000, 4092),
+    ntc("NTC 100k 104GT-2", "NTC 104GT-2", "Semitec 104GT-2 (B25/85 4267 K)", 100_000, 4267),
+];
+
+/// A diode sensor's line: its forward voltage at a reference temperature (in the meter's diode function, i.e. at
+/// its test current) and the slope. A diode's own Vf differs by some 10 mV from part to part, so it is set with a
+/// one-point calibration at a known temperature; the slope of a 1N4148 is near -2 mV/K.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiodeParams {
+    /// Vf at `tref` in microvolts.
+    pub vf_uv: u32,
+    /// The slope in microvolts per kelvin (negative).
+    pub tc_uv: i32,
+    /// The reference temperature in milli-degrees C.
+    pub tref_mc: i32,
+}
+
+impl Default for DiodeParams {
+    fn default() -> Self {
+        Self { vf_uv: 620_000, tc_uv: -2_000, tref_mc: 25_000 }
+    }
+}
+
+impl DiodeParams {
+    /// Vf (V) -> °C, `None` outside -60..200 °C (or no slope).
+    pub fn temp(self, vf: f64) -> Option<f64> {
+        if self.tc_uv == 0 || !vf.is_finite() {
+            return None;
+        }
+        let t = self.tref_mc as f64 / 1000.0 + (vf * 1e6 - self.vf_uv as f64) / self.tc_uv as f64;
+        (-60.0..=200.0).contains(&t).then_some(t)
+    }
+
+    /// Calibrated: `vf` (V) is what the diode reads at `t` °C.
+    pub fn calibrated(self, vf: f64, t: f64) -> Self {
+        Self { vf_uv: (vf * 1e6).round().clamp(0.0, 4e9) as u32, tref_mc: (t * 1000.0).round() as i32, ..self }
+    }
+}
+
 /// NTC, Beta model: R (ohm) -> °C (`None` outside -55..300 °C).
 pub fn ntc_temp(r: f32, r25: f32, beta: f32) -> Option<f32> {
     if r <= 0.0 {
@@ -142,6 +255,32 @@ pub fn ntc_temp(r: f32, r25: f32, beta: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ntc_reads_25_c_at_its_r25_and_follows_its_b() {
+        let p = NtcParams { r25_ohm: 10_000, beta_k: 3950 };
+        assert!((p.temp(10_000.0).unwrap() - 25.0).abs() < 1e-3);
+        // the beta model's 0 °C point of a 10k/3950
+        let r0 = 10_000.0 * (3950.0f64 * (1.0 / 273.15 - 1.0 / 298.15)).exp();
+        assert!((p.temp(r0).unwrap()).abs() < 0.01);
+        assert!(p.temp(10.0).is_none(), "far beyond 300 °C");
+        assert_eq!(p.label(), "10k B3950");
+        assert_eq!(fmt_ohm(2252), "2.252k");
+        assert!(NTC_PRESETS[1].params.preset().is_some());
+        assert_eq!(NtcParams::default(), NTC_PRESETS[0].params);
+    }
+
+    #[test]
+    fn a_diode_reads_its_line_and_a_calibration_moves_it() {
+        let d = DiodeParams::default();
+        assert!((d.temp(0.620).unwrap() - 25.0).abs() < 1e-9);
+        // 2 mV less: a kelvin warmer
+        assert!((d.temp(0.618).unwrap() - 26.0).abs() < 1e-6);
+        assert!(d.temp(2.0).is_none(), "an open input is no temperature");
+        let c = d.calibrated(0.6431, 21.5);
+        assert!((c.temp(0.6431).unwrap() - 21.5).abs() < 1e-6);
+        assert!((c.temp(0.6231).unwrap() - 31.5).abs() < 1e-6);
+    }
 
     #[test]
     fn the_thermocouple_curves_follow_its90() {
@@ -170,7 +309,7 @@ mod tests {
 
     #[test]
     fn the_sensor_menu_lists_every_type() {
-        assert_eq!(SensorType::ALL.len(), 11);
+        assert_eq!(SensorType::ALL.len(), 12);
         assert_eq!(SensorType::TcK.name(), "TC K");
         assert!(SensorType::TcB.is_tc());
         assert!(!SensorType::Rtd.is_tc());

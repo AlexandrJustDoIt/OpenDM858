@@ -62,7 +62,7 @@ impl App {
         if s.function == Function::Cont {
             format!("THR {:.0}Ω", self.cont_threshold)
         } else if s.function == Function::Sensor {
-            s.sensor_type.name().to_string()
+            super::action::sensor_label(s)
         } else {
             range_text(&self.meter, self.last.as_ref())
         }
@@ -75,7 +75,7 @@ impl App {
             if ss.function == Function::Cont {
                 format!("THR {:.0}Ω", self.cont_threshold)
             } else if ss.function == Function::Sensor {
-                ss.sensor_type.name().to_string()
+                super::action::sensor_label(ss)
             } else {
                 range_text(&s.meter, s.last.as_ref())
             }

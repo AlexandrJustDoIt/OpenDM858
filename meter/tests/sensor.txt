@@ -1,0 +1,19 @@
+# Temperature sensors besides the thermocouples: the popular NTCs in the range button's list, an NTC's own R25 and B
+# and the 1N4148 with its calibration on the Sensor settings page (MEAS)
+key sensor
+press TC K
+expect overlays list:sensor
+shot target/test-shots/sensor-list.png
+press NTC 10k 103AT-2
+expect range label NTC 103AT-2
+key measure
+frames 2
+shot target/test-shots/sensor-ntc.png
+press 1N4148
+expect range label 1N4148
+frames 2
+shot target/test-shots/sensor-diode.png
+press NTC
+expect range label NTC 103AT-2
+press Back
+expect screen main

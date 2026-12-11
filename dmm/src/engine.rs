@@ -138,6 +138,8 @@ pub struct Meter {
     /// Range index autorange starts from and that the next measurement uses.
     auto_index: u8,
     configured: Option<Config>,
+    /// What the sensor itself read for the last temperature of an NTC (ohm) or a diode (V).
+    sensor_input: Option<f64>,
 }
 
 impl Default for Meter {
@@ -161,6 +163,7 @@ impl Meter {
             last: None,
             auto_index: 0,
             configured: None,
+            sensor_input: None,
         }
     }
 
@@ -251,6 +254,35 @@ impl Meter {
         if self.settings.sensor_type != ty {
             self.settings.sensor_type = ty;
             self.configured = None;
+            self.auto_index = 0;
+            self.sensor_input = None;
+            self.stats.reset();
+        }
+    }
+
+    /// The NTC's R25 and B (the Thermistor sensor type).
+    pub fn set_ntc(&mut self, p: opendm858_hal::dm858::sensor::NtcParams) {
+        self.settings.ntc = p;
+    }
+
+    /// The diode sensor's Vf line.
+    pub fn set_diode(&mut self, p: opendm858_hal::dm858::sensor::DiodeParams) {
+        self.settings.diode = p;
+    }
+
+    /// What the sensor read for the last temperature: ohm of an NTC, volts of a diode (`None` for the others).
+    pub fn sensor_input(&self) -> Option<f64> {
+        self.sensor_input
+    }
+
+    /// The function the front end measures with: the Sensor function's NTC as 2-wire resistance (autoranged), its
+    /// diode in the diode function; everything else as itself.
+    pub fn hw_function(&self) -> Function {
+        use opendm858_hal::dm858::sensor::SensorType;
+        match (self.settings.function, self.settings.sensor_type) {
+            (Function::Sensor, SensorType::Thermistor) => Function::Ohm2,
+            (Function::Sensor, SensorType::Diode) => Function::Diode,
+            (f, _) => f,
         }
     }
 
@@ -357,11 +389,14 @@ impl Meter {
     }
 
     fn measure_once(&mut self, front: &mut impl FrontEnd) -> Result<Option<Reading>, FrontEndError> {
-        let function = self.settings.function;
+        let shown = self.settings.function;
+        // a sensor read through another function (an NTC's ohms, a diode's volts) autoranges as that function
+        let function = self.hw_function();
+        let auto = self.settings.range == Range::Auto || function != shown;
         let count = range::range_count(function.wire());
         let mut index = match self.settings.range {
-            Range::Index(i) => i,
-            Range::Auto if count > 0 => {
+            Range::Index(i) if function == shown => i,
+            _ if auto && count > 0 => {
                 // FREQ/PERIOD readings are Hz/seconds, not volts: their input range is the
                 // signal's amplitude and cannot be picked from the value (doing so flip-flopped
                 // 0 <-> top range and reconfigured the input relay on every other read). The
@@ -374,14 +409,14 @@ impl Meter {
                     self.auto_index.min(count as u8 - 1)
                 }
             }
-            Range::Auto => 0,
+            _ => 0,
         };
 
         let mut raw = match self.read_at(front, index)? {
             Some(r) => r,
             None => return Ok(None),
         };
-        if self.settings.range == Range::Auto && count > 1 {
+        if auto && count > 1 {
             // Walk at most over every range: an overload moves one up, a readable value jumps to the smallest range
             // with 10 % headroom. The loop ends when the choice is stable, so noise cannot make it oscillate.
             // A read that is not ready yet (a fresh counter window) ends the walk but keeps the range:
@@ -404,12 +439,28 @@ impl Meter {
             self.auto_index = index;
         }
 
+        let mut range_out = Range::Index(index);
+        if function != shown {
+            // the sensor's own reading becomes the temperature; out of its curve it reads OL
+            use opendm858_hal::dm858::sensor::SensorType;
+            self.sensor_input = (!raw.overload).then_some(raw.value);
+            let t = if raw.overload {
+                None
+            } else if self.settings.sensor_type == SensorType::Thermistor {
+                self.settings.ntc.temp(raw.value)
+            } else {
+                self.settings.diode.temp(raw.value)
+            };
+            raw.value = t.unwrap_or(f64::NAN);
+            raw.overload = t.is_none();
+            range_out = Range::Index(0);
+        }
         let (value, unit, calculation) = self.apply_calculation(raw.value);
         Ok(Some(Reading {
             raw: raw.value,
             value,
-            function,
-            range: Range::Index(index),
+            function: shown,
+            range: range_out,
             overload: raw.overload,
             unit,
             calculation,
@@ -421,7 +472,7 @@ impl Meter {
 
     fn read_at(&mut self, front: &mut impl FrontEnd, range: u8) -> Result<Option<RawReading>, FrontEndError> {
         let config = Config {
-            function: self.settings.function.wire(),
+            function: self.hw_function().wire(),
             range: range as i8,
             rate: self.settings.rate.wire(),
             sensor: self.settings.sensor_type,
@@ -553,6 +604,28 @@ mod tests {
         let mut fe = CjFront { sim: sim_dcv(1.5) };
         let r = m.measure(&mut fe).unwrap().unwrap();
         assert_eq!(r.internal_temp_c, Some(31.5));
+    }
+
+    #[test]
+    fn an_ntc_and_a_diode_read_as_temperature_through_ohms_and_volts() {
+        use opendm858_hal::dm858::sensor::{NtcParams, SensorType};
+        let mut m = Meter::new();
+        m.set_function(Function::Sensor);
+        m.set_sensor_type(SensorType::Thermistor);
+        m.set_ntc(NtcParams { r25_ohm: 10_000, beta_k: 3950 });
+        let mut fe = Recording { sim: sim_dcv(10_000.0), seen: Vec::new() };
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert_eq!(r.function, Function::Sensor);
+        assert!(!r.overload);
+        assert!((r.value - 25.0).abs() < 0.01, "{}", r.value);
+        assert_eq!(m.sensor_input(), Some(10_000.0));
+        assert!(fe.seen.iter().all(|c| c.function == Function::Ohm2.wire()), "measured as 2-wire ohms");
+        // the diode: 2 mV under its 25 °C point is a kelvin warmer
+        m.set_sensor_type(SensorType::Diode);
+        let mut fe = Recording { sim: sim_dcv(0.618), seen: Vec::new() };
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert!((r.value - 26.0).abs() < 0.01, "{}", r.value);
+        assert_eq!(fe.seen.last().unwrap().function, Function::Diode.wire());
     }
 
     #[test]

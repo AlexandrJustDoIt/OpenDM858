@@ -13,6 +13,8 @@ use crate::theme::ThemeId;
 
 use super::boot::{self, BootDisk};
 use super::update::{install_package, usb_roots};
+use opendm858_hal::dm858::sensor::{DiodeParams, NtcParams, SensorType, NTC_PRESETS};
+
 use super::{App, Front, ListKind, MenuPage, Overlay, Screen, Second, ValueFont, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
@@ -35,6 +37,8 @@ pub enum Action {
     SensorTypeDropdown,
     /// Set the sensor type from that dropdown.
     SensorTypeSet(opendm858_hal::dm858::sensor::SensorType),
+    /// An NTC from the list of popular ones (`NTC_PRESETS`); 255: the NTC's own R25 and B (the Sensor settings page).
+    NtcPreset(u8),
     /// Toggle the value-size dropdown of the Display settings page.
     ValueFontDropdown,
     /// Set the main value's font size from that dropdown.
@@ -223,6 +227,70 @@ impl Action {
 }
 
 impl App {
+    /// The NTC's and the diode's characteristics, on both meters, kept.
+    pub(super) fn set_sensor_params(&mut self, ntc: Option<NtcParams>, diode: Option<DiodeParams>) {
+        for m in std::iter::once(&mut self.meter).chain(self.second.as_mut().map(|s| &mut s.meter)) {
+            if let Some(p) = ntc {
+                m.set_ntc(p);
+            }
+            if let Some(p) = diode {
+                m.set_diode(p);
+            }
+        }
+        self.save_state();
+    }
+
+    /// A value typed for the NTC or the diode: checked, set, said; an error keeps the keyboard open.
+    fn sensor_entry(&mut self, target: KbTarget, value: &str) -> Result<(), String> {
+        let num = || value.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let s = *self.meter.settings();
+        match target {
+            KbTarget::NtcR25 => {
+                let r = crate::keyboard::parse_ohm(value).filter(|r| (10.0..=10e6).contains(r)).ok_or("10 ohm - 10 Mohm (10k, 2.252k, 1M)")?;
+                let p = NtcParams { r25_ohm: r.round() as u32, ..s.ntc };
+                self.set_sensor_params(Some(p), None);
+                self.toast = format!("NTC R25: {} ohm", opendm858_hal::dm858::sensor::fmt_ohm(p.r25_ohm));
+            }
+            KbTarget::NtcBeta => {
+                let b = num().filter(|b| (1000.0..=10_000.0).contains(b)).ok_or("B: 1000 - 10000 K")?;
+                let p = NtcParams { beta_k: b.round() as u32, ..s.ntc };
+                self.set_sensor_params(Some(p), None);
+                self.toast = format!("NTC B: {} K", p.beta_k);
+            }
+            KbTarget::DiodeVf => {
+                let v = num().filter(|v| (0.1..=1.5).contains(v)).ok_or("Vf: 0.1 - 1.5 V")?;
+                let p = DiodeParams { vf_uv: (v * 1e6).round() as u32, ..s.diode };
+                self.set_sensor_params(None, Some(p));
+                self.toast = format!("Diode Vf: {v:.4} V at {:.1} \u{b0}C", p.tref_mc as f64 / 1e3);
+            }
+            KbTarget::DiodeTc => {
+                // the slope falls: a typed 2.0 is -2.0 mV/K
+                let v = num().map(|v| -v.abs()).filter(|v| (-10.0..=-0.1).contains(v)).ok_or("slope: -0.1 ... -10 mV/K")?;
+                let p = DiodeParams { tc_uv: (v * 1e3).round() as i32, ..s.diode };
+                self.set_sensor_params(None, Some(p));
+                self.toast = format!("Diode slope: {v:.2} mV/K");
+            }
+            KbTarget::DiodeCal => {
+                let t = num().filter(|t| (-50.0..=150.0).contains(t)).ok_or("-50 ... 150 \u{b0}C")?;
+                let vf = self
+                    .meter
+                    .sensor_input()
+                    .filter(|_| s.function == opendm858_dmm::Function::Sensor && s.sensor_type == SensorType::Diode)
+                    .ok_or("no diode reading yet - connect the 1N4148 first")?;
+                let p = s.diode.calibrated(vf, t);
+                self.set_sensor_params(None, Some(p));
+                self.toast = format!("Calibrated: {vf:.4} V is {t:.1} \u{b0}C");
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The sensor in the top bar: `TC K`, `NTC 103AT-2`, `NTC 10k/3950`, `1N4148`.
+    pub fn sensor_label(&self) -> String {
+        sensor_label(self.meter.settings())
+    }
+
     /// A game's screen is up: the picker, PROBE RUSH or FULL SCALE.
     pub fn in_game(&self) -> bool {
         self.game_pick || self.game.is_some() || self.blocks.is_some()
@@ -371,7 +439,27 @@ impl App {
                 self.meter.set_sensor_type(ty);
                 self.close_list(ListKind::Sensor);
                 self.save_state();
-                self.toast = format!("Sensor: {}", ty.name());
+                self.toast = match ty {
+                    SensorType::Diode => "Sensor: 1N4148 - calibrate it at a known temperature (MEAS)".into(),
+                    SensorType::Thermistor => format!("Sensor: NTC {}", self.meter.settings().ntc.label()),
+                    _ => format!("Sensor: {}", ty.name()),
+                };
+            }
+            Action::NtcPreset(i) => {
+                self.meter.set_sensor_type(SensorType::Thermistor);
+                self.close_list(ListKind::Sensor);
+                match NTC_PRESETS.get(i as usize) {
+                    Some(p) => {
+                        self.set_sensor_params(Some(p.params), None);
+                        self.toast = format!("Sensor: {} - {}", p.name, p.part);
+                    }
+                    None => {
+                        // its own: R25 and B on the Sensor settings page
+                        self.save_state();
+                        self.screen = Screen::Functions;
+                        self.toast = format!("NTC {} - set its R25 and B here", self.meter.settings().ntc.label());
+                    }
+                }
             }
             Action::ValueFontDropdown => self.toggle_list(ListKind::ValueSize),
             Action::ValueFontSet(vf) => {
@@ -433,6 +521,8 @@ impl App {
                         let mut s = Second { meter: Meter::new(), sim: Sim::new(), last: None };
                         s.sim.set_input(input);
                         s.meter.set_function(f);
+                        s.meter.set_ntc(self.meter.settings().ntc);
+                        s.meter.set_diode(self.meter.settings().diode);
                         self.second = Some(s);
                     }
                 }
@@ -796,6 +886,11 @@ impl App {
                     KbTarget::ContThreshold => format!("{:.3}", self.cont_threshold),
                     KbTarget::LimitLo => format!("{}", self.limit_lo),
                     KbTarget::LimitHi => format!("{}", self.limit_hi),
+                    KbTarget::NtcR25 => opendm858_hal::dm858::sensor::fmt_ohm(self.meter.settings().ntc.r25_ohm),
+                    KbTarget::NtcBeta => self.meter.settings().ntc.beta_k.to_string(),
+                    KbTarget::DiodeVf => format!("{:.4}", self.meter.settings().diode.vf_uv as f64 / 1e6),
+                    KbTarget::DiodeTc => format!("{:.2}", self.meter.settings().diode.tc_uv as f64 / 1e3),
+                    KbTarget::DiodeCal => format!("{:.1}", self.meter.settings().diode.tref_mc as f64 / 1e3),
                     t => self.net_field_mut(t).cloned().unwrap_or_default(),
                 };
                 self.push_overlay(Overlay::Keyboard(Keyboard::new(target, cur)));
@@ -866,6 +961,12 @@ impl App {
                                 self.toast = "enter a number".into();
                             }
                         },
+                        KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeVf | KbTarget::DiodeTc | KbTarget::DiodeCal => {
+                            if let Err(e) = self.sensor_entry(kb.target, &value) {
+                                self.push_overlay(Overlay::Keyboard(kb));
+                                self.toast = e;
+                            }
+                        }
                         KbTarget::WifiSsid => {
                             self.net.wifi_ssid = value;
                             self.save_state();
@@ -990,5 +1091,13 @@ impl App {
         idx = (idx + dir).clamp(0, STEPS.len() as i32 - 1);
         self.cont_threshold = STEPS[idx as usize];
         self.save_state();
+    }
+}
+
+/// The sensor of these settings as the top bar writes it.
+pub fn sensor_label(s: &opendm858_dmm::Settings) -> String {
+    match s.sensor_type {
+        SensorType::Thermistor => s.ntc.short(),
+        t => t.name().to_string(),
     }
 }
