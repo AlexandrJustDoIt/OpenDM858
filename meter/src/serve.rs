@@ -9,7 +9,8 @@
 //! as soon as a newer frame is drawn (or the whole screen when it is new or too far behind); it sends
 //! `/touch?e=down|move|up&x=&y=` for each
 //! pointer step in panel coordinates (1024 x 600), and `/cmd` runs one script line (`src/script.rs`: `input 1.2`,
-//! `press FREQ`, `expect function DCV`, ...); its answer is the error, if any. Nothing is persisted: the app runs
+//! `press FREQ`, `expect function DCV`, ...); its answer is the error, if any. `/trend.csv` downloads the readings the
+//! trend holds (`opendm858_dmm::core::csv`), for anyone who sees the screen. Nothing is persisted: the app runs
 //! without a settings file.
 
 use std::collections::VecDeque;
@@ -18,8 +19,10 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use opendm858_dmm::core::csv;
+use opendm858_dmm::core::memory::Memory;
 use opendm858_render::Rect;
 
 use crate::ui::layout::{H, W};
@@ -202,6 +205,9 @@ pub(super) struct Shared {
     skipped: AtomicU64,
     wholes: AtomicU64,
     encoder_cpu_ns: AtomicU64,
+    /// What `/trend.csv` reads: the core's reading memory, and the system clock's time of the core's time zero in Unix
+    /// nanoseconds. The loop sets both every turn, so a clock set later (by NTP) shows at once.
+    export: Mutex<Option<(Arc<Memory>, i128)>>,
 }
 
 /// What the encoder thread has done so far (`Shared::encoder_load`).
@@ -228,7 +234,14 @@ impl Shared {
             skipped: AtomicU64::new(0),
             wholes: AtomicU64::new(0),
             encoder_cpu_ns: AtomicU64::new(0),
+            export: Mutex::new(None),
         }
+    }
+
+    /// The loop's part of `/trend.csv`: the reading memory, and the core's clock now.
+    pub(super) fn set_export(&self, memory: Arc<Memory>, core_now_ns: u64) {
+        let epoch = unix_ns() - i128::from(core_now_ns);
+        *self.export.lock().unwrap() = Some((memory, epoch));
     }
 
     /// What the encoder thread has done so far.
@@ -450,6 +463,7 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     let mut view = make_view(&mut app, false);
     loop {
         app.measure();
+        shared.set_export(app.meter.memory(), app.meter.now_ns());
         for t in shared.drain_touches() {
             view.touch(&mut app, t);
         }
@@ -471,7 +485,8 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
 
 /// One HTTP request. GET / the page, GET /frame?since=N the screen after frame N, GET /touch?e=down|move|up&x=&y= one touch step in
 /// panel coordinates, POST /cmd one script line (the answer is its error, if any), POST /update?name=FILE an
-/// update file - the meter then asks "Install this update?" on its screen, like for a file picked on a stick.
+/// update file - the meter then asks "Install this update?" on its screen, like for a file picked on a stick -,
+/// GET /trend.csv the trend's readings.
 fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     // A browser's frame polls come one after another on one connection (keep-alive), not a connection and a thread on
     // the meter for every frame; any other request is answered and the connection closed.
@@ -583,10 +598,30 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                     respond(&mut s, "400 Bad Request", "text/plain", answer.as_bytes())
                 }
             }
+            ("GET", "/trend.csv") => {
+                // the readings are open to anyone who sees the screen; streamed, a long trend never sits in memory twice
+                let export = shared.export.lock().unwrap().clone();
+                let Some((memory, epoch)) = export else {
+                    return respond(&mut s, "503 Service Unavailable", "text/plain", b"no readings yet");
+                };
+                let name = format!("opendm858-trend-{}.csv", csv::timestamp(unix_ns())[..19].replace(':', "-"));
+                write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                )?;
+                let mut out = std::io::BufWriter::with_capacity(64 * 1024, &mut s);
+                csv::write(&mut out, &memory, epoch)?;
+                out.flush()
+            }
             _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
         };
         return answer;
     }
+}
+
+/// The system clock now, in Unix nanoseconds.
+fn unix_ns() -> i128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
 }
 
 /// Writes one answer and closes the connection (the page's polls open a new one each time).
@@ -661,6 +696,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
   input { flex: 1; min-width: 260px; }
   #resp { font-size: 13px; color: #8fd18f; } #resp.err { color: #e88; }
   #st { color: #9ab; font-family: monospace; font-size: 12px; margin-top: 8px; }
+  a.btn { background: #1c2128; color: #d7dde4; border: 1px solid #2a313b; border-radius: 6px; padding: 8px 12px;
+          font-size: 14px; text-decoration: none; } a.btn:hover { background: #262c35; }
 </style>
 </head>
 <body>
@@ -669,6 +706,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
 touch screen.</p>
 <canvas id="scr" width="1024" height="600"></canvas>
 <div id="st">connecting...</div>
+<div class="row"><a class="btn" href="/trend.csv" download>Trend as CSV</a>
+  <span class="sub">every reading the trend holds, with its time</span></div>
 <div id="ctl" hidden>
 <div class="row">
   <button data-cmd="input 1.2">input 1.2</button>
