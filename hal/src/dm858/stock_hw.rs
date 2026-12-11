@@ -824,10 +824,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             // spuriously "intend" to rewrite; callers can inspect last_stock.
             self.m595_mode = Some(stock.m595);
         }
-        if self.policy.hy3131 || (need_595 && self.policy.shift595) {
-            // Allow HY3131/relay settling after range/function change to avoid autorange chatter.
-            thread::sleep(Duration::from_millis(50));
-        }
+        // No sleep here for the relays and the converter to settle: the core waits the timing table's settle after a
+        // configure and discards the conversions before it (`timing::settle`); a sleep would only stall its thread at
+        // every range and function change, autorange's steps among them.
         Ok(())
     }
 }
