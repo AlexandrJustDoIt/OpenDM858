@@ -55,11 +55,14 @@ priority on the meter), so a slow frame of the screen does not make it miss one.
 
 ## Filter, quantity, REL, limits
 
-The filter (`core/filter.rs`, off by default) is Keithley's: the average of 10 or 50 readings, moving or repeating,
-starting over when a reading leaves 1 % of the range's full scale. dB and dBm are stored quantities: a reading is
-stored in dB. REL is a lens: the readings stay as measured and the reference is subtracted where they are shown, so
-REL on, off or zeroed keeps the history. A reference is never an overload or a reading without a number. The limits
-judge each reading as shown.
+The filter (`core/filter.rs`) is Keithley's: the average of 10 or 50 readings, moving or repeating, starting over when a
+reading leaves 1 % of the range's full scale. Its default, Auto (`FilterSpec::effective`), averages where the stock
+does, at Slow: DCI over 8 readings and the ohms over 16 (3.2 s and 6.4 s), moving, starting over when a reading strays
+ten counts of the 5.5 digits shown (0.01 % of the decade the range reads in: 1 mA on 3 A), so a step shows at once;
+elsewhere it leaves the readings as measured. A reading records the filter it went through (its configuration's
+`filter`). dB and dBm are stored quantities: a reading is stored in dB. REL is a lens: the readings stay as measured and
+the reference is subtracted where they are shown, so REL on, off or zeroed keeps the history. A reference is never an
+overload or a reading without a number. The limits judge each reading as shown.
 
 ## The beeper
 

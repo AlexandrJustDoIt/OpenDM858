@@ -3,8 +3,8 @@
 
 //! The user filter (Keithley's model): the average of `count` readings, moving (a new average with every reading) or
 //! repeating (one average per `count` readings). A reading further than `window_pct` percent of the range's full scale
-//! from the average starts it over, so a step in the input shows at once. Off by default: the digits show readings as
-//! measured.
+//! from the average starts it over, so a step in the input shows at once. Auto by default (`FilterSpec::effective`):
+//! at Slow DCI and the ohms averaged over seconds, as the stock averages them; elsewhere the readings as measured.
 
 use std::collections::VecDeque;
 
@@ -60,7 +60,8 @@ impl Filter {
     /// Takes a reading with a value (`scale`: the range's full scale for the window, 0 for none). `None`: a
     /// repeating filter not full yet gives no reading.
     pub fn push(&mut self, it: Item, scale: f64) -> Option<Out> {
-        if self.spec.kind == FilterKind::Off {
+        // Auto stands for its effective filter (`FilterSpec::effective`); given as such it filters nothing
+        if matches!(self.spec.kind, FilterKind::Off | FilterKind::Auto) {
             return Some(Out { item: it, status: Status::NONE });
         }
         if let (Some(w), false) = (self.spec.window_pct, self.buf.is_empty()) {
@@ -114,8 +115,26 @@ mod tests {
 
     #[test]
     fn off_passes_readings_through() {
-        let mut f = Filter::new(FilterSpec::default());
-        assert_eq!(f.push(it(1.5, 0), 10.0), Some(Out { item: it(1.5, 0), status: Status::NONE }));
+        // Auto given as such too: it stands for its effective filter
+        for kind in [FilterKind::Off, FilterKind::Auto] {
+            let mut f = Filter::new(FilterSpec { kind, ..FilterSpec::default() });
+            assert_eq!(f.push(it(1.5, 0), 10.0), Some(Out { item: it(1.5, 0), status: Status::NONE }));
+        }
+    }
+
+    #[test]
+    fn autos_window_is_ten_counts_on_a_range_that_is_not_a_decade() {
+        // 3 A reads to 100 uA at Slow: a scatter of two counts either way never starts the average over, a step of
+        // twenty counts does
+        let spec = FilterSpec::default().effective(crate::settings::Function::Dci, crate::settings::Rate::Slow, 3.0);
+        let mut f = Filter::new(spec);
+        for k in 0..40 {
+            let v = if k % 2 == 0 { 1.0002 } else { 0.9998 };
+            let o = f.push(it(v, k), 3.0).unwrap();
+            assert!(!o.status.contains(Status::FILTER_RESET), "reading {k}: {o:?}");
+        }
+        let o = f.push(it(1.002, 40), 3.0).unwrap();
+        assert!(o.status.contains(Status::FILTER_RESET) && o.item.value == 1.002, "{o:?}");
     }
 
     #[test]

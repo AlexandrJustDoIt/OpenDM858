@@ -128,6 +128,11 @@ pub struct Acquisition<C> {
     taken: Option<Conversion>,
 }
 
+/// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them.
+fn filter_for(setup: &Setup, range: u8) -> Filter {
+    Filter::new(setup.filter.effective(setup.function, setup.rate, ranges::full_scale(setup.function, range)))
+}
+
 impl<C: Converter> Acquisition<C> {
     /// An acquisition of `setup` on `fe`, configured at `now`; idle until a trigger model runs ([`Self::run`]).
     pub fn new(fe: C, setup: Setup, now: u64) -> Result<Self, FrontEndError> {
@@ -148,7 +153,7 @@ impl<C: Converter> Acquisition<C> {
             next_index: 0,
             seq: 0,
             mark: Status::NONE,
-            filter: Filter::new(setup.filter),
+            filter: filter_for(&setup, 0),
             trigger: Trigger::new(TriggerModel::RUN),
             counters: Counters::default(),
             last: None,
@@ -305,7 +310,8 @@ impl<C: Converter> Acquisition<C> {
         self.phase = Phase::Settle { from: None };
         self.block_len = timing::block(timing::window_ns(s.rate), c.timing.period_ns);
         self.drop_block();
-        self.filter.reset();
+        // a new rate, function or range can mean another filter (Auto's)
+        self.filter = filter_for(&s, range);
         self.mark.insert(Status::GAP);
         self.rekey();
         Ok(())
@@ -321,7 +327,7 @@ impl<C: Converter> Acquisition<C> {
             period_ns: self.timing.period_ns,
             block: self.block_len,
             chop: s.chop,
-            filter: s.filter,
+            filter: self.filter.spec(),
             quantity: s.quantity,
             cal: CalId(self.cal),
         });
@@ -346,7 +352,7 @@ impl<C: Converter> Acquisition<C> {
             return self.configure(range, now);
         }
         if old.filter != setup.filter || old.quantity != setup.quantity {
-            self.filter = Filter::new(setup.filter);
+            self.filter = filter_for(&setup, self.range);
             self.mark.insert(Status::GAP);
         }
         if self.phase == Phase::Measure && self.auto() && old.range != Range::Auto {
