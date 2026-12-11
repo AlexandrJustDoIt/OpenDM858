@@ -46,6 +46,13 @@
 		/* eMMC as mmc0, so it is mmcblk0 as on the stock system and in the OOS boot scripts. */
 		mmc0 = &mmc2;
 		ethernet0 = &emac;
+		/*
+		 * The RX8010 keeps the time while the meter is off (the stock reads its boot time from it), so it is
+		 * the system clock's RTC, rtc0: the kernel sets the time from it at boot and writes it back every 11
+		 * minutes while chrony keeps the time synced. The SoC's own RTC, on its 32.768 kHz crystal, is rtc1.
+		 */
+		rtc0 = &rx8010;
+		rtc1 = &rtc;
 	};
 
 	chosen {
@@ -113,7 +120,7 @@
 	pinctrl-0 = <&i2c2_pins>;
 	status = "okay";
 
-	rtc@32 {
+	rx8010: rtc@32 {
 		compatible = "epson,rx8010";
 		reg = <0x32>;
 	};

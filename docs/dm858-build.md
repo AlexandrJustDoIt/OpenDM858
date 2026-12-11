@@ -78,8 +78,10 @@ kernel/sunxi/initramfs.sh    # -> kernel/sunxi/initramfs.cpio.zst (the install i
 
 The script packs busybox (`/init` is busybox init, which runs `/etc/init.d/rcS`), `opendm858` (the release build
 for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`kdgraphics`, `mmc-bootcfg`,
-`reboot-efex`), dropbear and the display modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`.
-`rcS` mounts the meter's partitions, resets the display path, loads the display modules and starts `opendm858 --live`.
+`reboot-efex`), dropbear, chrony (`chronyd` and `chronyc`, built by `kernel/sunxi/build-chrony.sh`) and the display
+modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`. `rcS` mounts the meter's partitions,
+resets the display path, loads the display modules and starts `opendm858 --live`; once the network is configured it
+starts `chronyd`, which sets the clock from NTP and keeps the RTC with it ([components/RTC.md](components/RTC.md)).
 
 ## 5b. The boot image and the update
 

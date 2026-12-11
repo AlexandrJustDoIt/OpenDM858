@@ -1,0 +1,93 @@
+# The clock: two RTCs and NTP
+
+The meter keeps the time in two real-time clocks and sets it from NTP when it is on a network. The time stamps the
+trend's CSV rows (`GET /trend.csv`) and shows on System > Hardware. This page is what the hardware is, how the stock
+firmware uses it, how ours does, and what was measured.
+
+## The two clocks
+
+| | RX8010 | The SoC's RTC |
+|---|---|---|
+| Chip | Epson RX8010SJ, an I2C real-time clock module with its 32.768 kHz crystal inside ([application manual](../datasheet/Epson_RX8010SJ_Application_Manual_ETM37E-08.pdf)) | the Allwinner R40's RTC block at `0x01C20400` ([R40 User Manual](../datasheet/Allwinner_R40_User_Manual_V1.0.pdf), RTC) |
+| Where | TWI2 (PB20/PB21), address `0x32` | in the SoC |
+| Oscillator | its own crystal | an external 32.768 kHz crystal: `LOSC_CTRL` (`0x01C20400`) bit 0 and `LOSC_AUTO_SWT_STA` (`0x01C20404`) bit 0 read 1 |
+| Through a power cut | keeps the time (below) | not known: the AXP221s's backup-cell charger is off (register `0x35` bit 7 is 0), so no rechargeable cell feeds it; a primary cell is not ruled out |
+| Linux (ours) | `rtc-rx8010` (`epson,rx8010`), `rtc0` | `rtc-sun6i`, `rtc1` |
+
+Both run on a crystal, so either keeps good time while it has power. The RX8010's voltage-low flag (`VLF`, flag
+register `0x1E` bit 1) was clear and its oscillator running (control register `0x1F` bit 6 clear): it has not lost
+power since its time was last set, through whatever power cuts the meter has seen since.
+
+## How the stock firmware uses them
+
+Read from the stock files on the eMMC (`/rigol`, mounted read-only) and the stock app's package:
+
+- **Its kernel** drives the RX8010 with its own driver (`rigol,rtc-rx8010`, built in: not among `/rigol/driver`'s
+  modules) as `rtc1`; the SoC's RTC is `rtc0`.
+- **At boot** `/rigol/shell/start_rigol_app.sh` sets the system time from the RX8010: `chmod 777 /dev/rtc1`, then
+  `hwclock -s -f /dev/rtc1`. Android's time from the network stays on (the line that would turn it off,
+  `settings put global auto_time 0`, is commented out), and so does its time zone (`setprop persist.sys.timezone
+  Asia/Shanghai` is commented out too).
+- **When the time is set** in the stock's menu (its date-time picker, `auto_time`, the `TIME_SET` broadcast), the
+  backend (`/rigol/tools/blueDamsel`) runs `date ...` and `hwclock --systohc`. With no `-f`, toybox's `hwclock`
+  writes `/dev/rtc0`, the SoC's RTC, in UTC (`-l` would make it local time).
+- **So the stock reads one clock and writes the other.** Nothing writes the RX8010: on this meter it was 9 h 57 min
+  33 s behind, the same at two readings half an hour apart (it runs right; it was set wrong once), while the SoC's
+  RTC held the right time. After a power cut the stock boots with the RX8010's time until the network or the menu
+  corrects it.
+
+Both clocks hold UTC on the stock: `hwclock` without `-l` reads and writes UTC.
+
+## How ours uses them
+
+**The RX8010 is the system clock's RTC.** The DTS aliases it `rtc0` and the SoC's RTC `rtc1`
+(`kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts`), so the kernel sets the time from it at boot
+(`CONFIG_RTC_HCTOSYS_DEVICE="rtc0"`) and writes it back every 11 minutes while the time is synced
+(`CONFIG_RTC_SYSTOHC_DEVICE="rtc0"`, chrony's `rtcsync`), in UTC - what the stock reads, so a stock boot after ours
+starts at the right time. The reboot into FEL (`patches/0012-sunxi-reboot-efex.patch`) writes its magic to the SoC
+RTC's register by address, whatever the numbering.
+
+**chronyd sets the time from NTP** (`kernel/sunxi/build-chrony.sh` builds it, static for ARMv7). `rcS` starts it once
+the network is configured, with `/etc/chrony.conf`:
+
+| Line | What for |
+|---|---|
+| `pool pool.ntp.org iburst maxsources 4` | four servers of the NTP pool, the first answers within seconds |
+| `sourcedir /run/chrony-dhcp` | the NTP servers a DHCP lease names (option 42; `udhcpc -O ntpsrv`, written there by `/etc/udhcpc.script`): a lab network may answer only its own |
+| `makestep 1 3` | a clock more than a second off is stepped in the first three updates (an RX8010 hours off), slewed after |
+| `rtcsync` | the kernel writes the RTC every 11 minutes while chronyd keeps the time synced |
+| `driftfile ...` | the clock's learnt rate: `/data/opendm858/chrony.drift` where `/data` takes writes (an installed meter), `/var/lib/chrony/drift` otherwise (a test image mounts `/data` read-only) |
+| `port 0`, `cmdport 0` | no NTP server and no remote `chronyc`: only the local socket the app asks |
+
+chronyd opens that socket only in a directory others cannot enter, so `rcS` makes `/run/chrony` mode 0770.
+
+**Why chrony and not BusyBox's ntpd:** it learns the clock's rate and keeps it (the drift file), steps a clock that
+booted far off once and slews after, copes with a network that comes and goes, and says how it stands
+(`chronyc tracking`). Its rate discipline is also what a frequency timebase calibrated against NTP needs: the
+HY3131's crystal measured against a clock whose rate chronyd holds to well under a ppm.
+
+**System > Hardware** shows *Time (UTC)*, *Time sync* (`Synced` with the offset, `Not synced (RTC)`, `Waiting for
+chronyd`, `No NTP client`) and *Time server*, from `chronyc -c -n tracking` every 10 s on a thread of its own
+(`meter/src/timesync.rs`). The meter has no time zone: the time and the CSV are UTC.
+
+## Measured
+
+2026-12-11, our image booted over FEL (`/data` read-only), the meter on a LAN whose DHCP lease names its router as an
+NTP server:
+
+- **The first boot with the alias:** the kernel set the time from the RX8010, 2026-12-10T22:10:01, almost ten hours
+  behind. chronyd stepped it once it followed a source, and the kernel wrote the RX8010 at once: it then read the
+  system time to the second.
+- **The next boot** started at the right time from the RX8010, 97 ms off (the RTC counts whole seconds); chronyd
+  slewed that out (below the step threshold). Within seconds it followed the router from the lease, at stratum 4,
+  within a few milliseconds and soon under one.
+- **The SoC's crystal** runs some 66-67 ppm fast (chronyd's frequency estimate); chronyd corrects the clock's rate.
+- **The static build resolves names:** `chronyd -Q 'pool pool.ntp.org iburst'` (measure, do not set) reached the
+  pool from the meter; glibc keeps its dns and files lookups inside libc. The clock had been 1.43 s fast.
+
+## Still open
+
+- **The SoC's RTC through a power cut:** whether it keeps the time without mains (a primary cell on the PMIC's
+  backup pin) or the RX8010 alone carries it. A power cut and a look at both before anything syncs answers it.
+- **The counter's timebase against NTP:** the frequency and period readings scale by the HY3131's crystal; measured
+  against the chrony-disciplined clock over minutes, its ppm error could be corrected.

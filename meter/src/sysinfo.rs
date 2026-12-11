@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! What the meter says about itself on System > Hardware: the load and the clock of its cores, the SoC
-//! temperature, the memory in use, the room in `/data` (the backups live there), how long it has been up
-//! and the dongle's signal. Everything is a read of `/proc`, `/sys` and one `statvfs`; the parsers are
+//! temperature, the memory in use, the room in `/data` (the backups live there), how long it has been up,
+//! the time and how chronyd keeps it (`crate::timesync`), and the dongle's signal. Everything is a read of `/proc`, `/sys` and one `statvfs`; the parsers are
 //! pure functions so the tests do not need a meter.
 
 use std::path::Path;
@@ -27,6 +27,11 @@ pub struct SysInfo {
     pub data_total: u64,
     /// Seconds since boot.
     pub uptime_s: u64,
+    /// The system clock, nanoseconds since 1970 (UTC).
+    pub unix_ns: i128,
+    /// How chronyd keeps the clock and whom it follows (`crate::timesync`), empty where nothing asks it.
+    pub sync: String,
+    pub server: String,
     /// The WiFi dongle's signal in dBm, where there is one.
     pub wifi_dbm: Option<i32>,
 }
@@ -36,6 +41,9 @@ impl SysInfo {
     pub fn collect(thermal: Option<&SocThermal>) -> Self {
         let mut s = Self {
             temp_c: thermal.and_then(|t| t.read_celsius()),
+            unix_ns: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as i128),
             ..Self::default()
         };
         #[cfg(target_os = "linux")]
@@ -106,12 +114,41 @@ impl SysInfo {
         }
     }
 
+    /// The time row (its label says UTC: the meter has no time zone): the system clock to the second.
+    pub fn time(&self) -> String {
+        if self.unix_ns <= 0 {
+            return "\u{2014}".to_string();
+        }
+        // csv::timestamp writes 2026-12-11T09:58:12.345Z
+        let t = opendm858_dmm::core::csv::timestamp(self.unix_ns);
+        format!("{} {}", &t[..10], &t[11..19])
+    }
+
+    /// The time sync row: how close to NTP time the clock is (`crate::timesync`).
+    pub fn time_sync(&self) -> String {
+        dash_if_empty(&self.sync)
+    }
+
+    /// The time server row: the NTP source the clock follows.
+    pub fn time_server(&self) -> String {
+        dash_if_empty(&self.server)
+    }
+
     /// The WiFi row: the dongle's signal.
     pub fn wifi(&self) -> String {
         match self.wifi_dbm {
             Some(dbm) => format!("{dbm} dBm"),
             None => "\u{2014}".to_string(),
         }
+    }
+}
+
+/// A row's value, or a dash where there is none.
+fn dash_if_empty(s: &str) -> String {
+    if s.is_empty() {
+        "\u{2014}".to_string()
+    } else {
+        s.to_string()
     }
 }
 
@@ -227,6 +264,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_time_reads_in_utc_to_the_second() {
+        let s = SysInfo { unix_ns: 1_796_983_092_345_000_000, ..SysInfo::default() };
+        assert_eq!(s.time(), "2026-12-11 09:58:12");
+        assert_eq!(SysInfo::default().time(), "\u{2014}");
+        assert_eq!(SysInfo::default().time_sync(), "\u{2014}", "nothing asks chronyd");
+        assert_eq!(SysInfo::default().time_server(), "\u{2014}");
+        let synced = SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
+        assert_eq!((synced.time_sync(), synced.time_server()), ("Synced \u{b7} 0.2 ms".into(), "192.168.1.3".into()));
+    }
+
+    #[test]
     fn the_load_is_a_percent_of_the_cores() {
         assert_eq!(load_pct("0.50 0.25 0.10 1/100 1\n", 4), 12.5);
         assert_eq!(load_pct("2.00 0.25 0.10 1/100 1\n", 4), 50.0);
@@ -267,6 +315,9 @@ mod tests {
             data_free: 1200 * 1024 * 1024,
             data_total: 2048 * 1024 * 1024,
             uptime_s: 3 * 3600 + 12 * 60,
+            unix_ns: 0,
+            sync: String::new(),
+            server: String::new(),
             wifi_dbm: Some(-61),
         };
         assert_eq!(s.cpu(), "12% \u{b7} 1200 MHz");

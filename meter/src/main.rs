@@ -26,6 +26,7 @@ mod serve;
 mod theme;
 mod net;
 mod sysinfo;
+mod timesync;
 mod ui;
 mod view;
 

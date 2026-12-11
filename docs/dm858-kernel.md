@@ -81,7 +81,7 @@ RAM, Cortex-A7 (r0p5 part 0xc07). Confirmed or corrected:
 | Storage | `sunxi-mmc 1c11000.sdmmc` = eMMC, `mmcblk0` | eMMC on SDC2 is right |
 | SD slot | `sunxi-mmc 1c0f000` probes and times out on every boot (`RTO`) | the controller exists, no card is fitted |
 | PMIC | `axp221s`, chip id 0x6, on `twi0` (`1c2ac00`) | AXP221 on i2c0, address 0x34; not yet in the DTS |
-| RTC | `rtc-rx8010` on `i2c-2`, address 0x32 | RX8010 on i2c2; not yet in the DTS |
+| RTC | `rtc-rx8010` on `i2c-2`, address 0x32 | Epson RX8010SJ on i2c2; in the DTS as `rtc0`, the system clock's RTC ([components/RTC.md](components/RTC.md)) |
 | Touch | `fts_ts` (FocalTech, chip 0x5422) on `twi3` (`1c2b800`), address 0x38, IRQ GPIO 271, reset GPIO 44 | FT5x22 on i2c3; the reported panel is **1024 x 600**; `edt-ft5x06` with the `focaltech,ft5422` binding of patch 0013 (OOS's DHO patch, the same panel) |
 | Ethernet | `sun4i-emac` at `1c0b000`, MDIO `1c0b080`, PHY at address 0 (Motorcomm YT8512B, `phy_id=0x00000128`) | Stock does **not** use GMAC (`1c50000`); uses EMAC+MDIO. Mainline has `sun4i-emac`/`mdio-sun4i`; R40 bring-up needs SRAM A3-A4 mapped to EMAC, EMAC reset deassert, and MDIO MCFG/clock init (see patches 0009–0011 and DTS). FEL/RAM verification: link 100M/full up, `192.168.50.147/24`, SSH reachable from host; `MCFG=0x34`. **Anomaly:** sysfs `phy_id` reads `0x00000000` (expected `0x00000128`), but this is not the earlier MMIO-all-zero/no-carrier failure — PHY identification still needs to be debugged. |
 | USB | EHCI0..2, OHCI0..2 probe | host ports exist; VBUS control unknown |
@@ -150,7 +150,9 @@ init sequence is sent from Linux. `panel-jdi-lt070me05000` is **not** the match:
 Touch (`focaltech,fts`, I2C3, address `0x38`): reset `pio 1,12` (PB12), IRQ `pio 8,15` (PI15), 10 touch points,
 display coordinates `0 0 1024 600`, no keys. Matches the GPIO numbers 44 and 271 from the driver log.
 
-RTC: `rigol,rtc-rx8010` on I2C2 at `0x32`. Confirmed in the stock tree.
+RTC: `rigol,rtc-rx8010` on I2C2 at `0x32`. Confirmed in the stock tree. The chip is Epson's RX8010SJ
+([its manual](datasheet/Epson_RX8010SJ_Application_Manual_ETM37E-08.pdf)); how the stock and ours use it and the
+SoC's own RTC: [components/RTC.md](components/RTC.md).
 
 Pin cells: the pio node has `#gpio-cells = 6`, so the first cell is the port (0 = PA, 1 = PB, ... 8 = PI).
 

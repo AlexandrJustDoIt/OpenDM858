@@ -330,8 +330,17 @@ mkdir -p /etc/dropbear /root/.ssh /var/run /var/log
 if [ ! -x /etc/udhcpc.script ]; then
     cat > /etc/udhcpc.script <<'UDHCPC'
 #!/bin/sh
+# the NTP servers a lease names (option 42) go to chronyd, beside pool.ntp.org: a lab network may answer
+# only its own
+ntp_sources() {
+  mkdir -p /run/chrony-dhcp
+  rm -f /run/chrony-dhcp/"$interface".sources
+  for s in $1; do echo "server $s iburst" >> /run/chrony-dhcp/"$interface".sources; done
+  [ -x /usr/bin/chronyc ] && chronyc reload sources >/dev/null 2>&1
+  true
+}
 case "$1" in
-  deconfig) ip addr flush dev "$interface" 2>/dev/null || true ;;
+  deconfig) ip addr flush dev "$interface" 2>/dev/null || true; ntp_sources "" ;;
   bound|renew)
     ip addr flush dev "$interface" 2>/dev/null || true
     ip addr add "$ip/${mask:-24}" dev "$interface"
@@ -340,6 +349,7 @@ case "$1" in
       : > /etc/resolv.conf
       for ns in $dns; do echo "nameserver $ns" >> /etc/resolv.conf; done
     fi
+    ntp_sources "$ntpsrv"
     ;;
 esac
 UDHCPC
@@ -438,7 +448,7 @@ fi
             if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
             if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
         else
-            udhcpc -i "$NET_IF" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$NET_IF" -x hostname:"$HOST_NAME" -O ntpsrv -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
         fi
     else
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
@@ -470,7 +480,7 @@ fi
                 echo "}"
             } > /etc/wpa_supplicant.conf
             wpa_supplicant -B -i "$WLAN" -c /etc/wpa_supplicant.conf >/dev/ttyS0 2>&1 || true
-            udhcpc -i "$WLAN" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$WLAN" -x hostname:"$HOST_NAME" -O ntpsrv -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
         else
             echo "opendm858 init: wifi dongle not found (wifi_on=1)" >/dev/ttyS0 2>&1
         fi
@@ -490,6 +500,36 @@ fi
         echo "opendm858 init: dropbear SSH started (port 22)" >/dev/ttyS0 2>&1
     elif [ "$SSH_ENABLED" != "0" ]; then
         echo "opendm858 init: dropbear not installed" >/dev/ttyS0 2>&1
+    fi
+    # The clock (docs/components/RTC.md): chronyd sets it from NTP - pool.ntp.org and the servers a lease
+    # names - steps a clock that booted far off in its first three updates and slews it after, and keeps the
+    # RX8010 (rtc0) with it: the kernel writes the RTC every 11 minutes while chronyd keeps the time synced
+    # (rtcsync). Its drift file, the clock's learnt rate, lives on /data where /data takes writes (an
+    # installed meter), in RAM otherwise (a test boot mounts /data read-only). It serves no one: no NTP port,
+    # no remote chronyc, only the local socket the app asks.
+    if [ -x /usr/sbin/chronyd ]; then
+        mkdir -p /run/chrony /run/chrony-dhcp /var/lib/chrony
+        # chronyd opens its command socket (chronyc's way in) only in a directory others cannot enter
+        chmod 0770 /run/chrony
+        DRIFT=/var/lib/chrony/drift
+        if [ -d /data/opendm858 ] && touch /data/opendm858/.chrony-test 2>/dev/null; then
+            rm -f /data/opendm858/.chrony-test
+            DRIFT=/data/opendm858/chrony.drift
+        fi
+        cat > /etc/chrony.conf <<CHRONY
+pool pool.ntp.org iburst maxsources 4
+sourcedir /run/chrony-dhcp
+makestep 1 3
+rtcsync
+driftfile $DRIFT
+port 0
+cmdport 0
+CHRONY
+        if /usr/sbin/chronyd -f /etc/chrony.conf >/dev/ttyS0 2>&1; then
+            echo "opendm858 init: chronyd started (drift file $DRIFT)" >/dev/ttyS0 2>&1
+        else
+            echo "opendm858 init: chronyd failed" >/dev/ttyS0 2>&1
+        fi
     fi
 ) &
 
@@ -550,6 +590,17 @@ _iw = os.path.join(os.path.dirname(out), "iw-arm")
 if os.path.exists(_iw):
     add_dir("usr/sbin")
     add_file("usr/sbin/iw", _iw, 0o755)
+
+# chrony (optional, built by build-chrony.sh): chronyd keeps the clock on NTP time and the RTC with it,
+# chronyc asks it how the clock stands (the app's Hardware page)
+_chronyd = os.path.join(os.path.dirname(out), "chronyd-arm")
+_chronyc = os.path.join(os.path.dirname(out), "chronyc-arm")
+if os.path.exists(_chronyd):
+    add_dir("usr/sbin")
+    add_file("usr/sbin/chronyd", _chronyd, 0o755)
+if os.path.exists(_chronyc):
+    add_dir("usr/bin")
+    add_file("usr/bin/chronyc", _chronyc, 0o755)
 
 # the dongles' firmware (optional): kernel/sunxi/firmware/... -> /lib/firmware/...
 # the directory entries matter: the kernel's initramfs unpacker does not create

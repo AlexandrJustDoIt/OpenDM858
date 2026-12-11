@@ -404,8 +404,9 @@ size - is measured in [docs/performance.md](docs/performance.md). How many digit
 would take, is in [docs/resolution.md](docs/resolution.md). What the SoC's parts are used for and what not, with
 the measurements behind it, is in [docs/components/](docs/components/) - e.g. why neither the Ethernet nor the SPI uses
 DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one speed
-([docs/components/CPUFreq.md](docs/components/CPUFreq.md)), and how the screen was measured and corrected
-([docs/components/LCD.md](docs/components/LCD.md)).
+([docs/components/CPUFreq.md](docs/components/CPUFreq.md)), how the screen was measured and corrected
+([docs/components/LCD.md](docs/components/LCD.md)), and how the meter keeps the time - two RTCs and NTP
+([docs/components/RTC.md](docs/components/RTC.md)).
 
 ## Repository layout
 

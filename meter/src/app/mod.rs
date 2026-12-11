@@ -217,6 +217,8 @@ pub struct App {
     pub sys: crate::sysinfo::SysInfo,
     /// When the Hardware figures were last read (once a second is plenty).
     sys_refresh_at: std::time::Instant,
+    /// How chronyd keeps the clock, asked by a thread (`crate::timesync`); live runs start it.
+    pub timesync: Option<crate::timesync::TimeSync>,
     /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
     overlays: Vec<Overlay>,
     /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
@@ -321,6 +323,7 @@ impl App {
             net_refresh_at: std::time::Instant::now(),
             sys: crate::sysinfo::SysInfo::default(),
             sys_refresh_at: std::time::Instant::now(),
+            timesync: None,
             overlays: Vec::new(),
             display: smooth::Throttle::default(),
             browse_dir: String::new(),
@@ -485,6 +488,9 @@ impl App {
         if self.sys_refresh_at.elapsed() >= std::time::Duration::from_secs(1) {
             self.sys_refresh_at = std::time::Instant::now();
             self.sys = crate::sysinfo::SysInfo::collect(self.soc_thermal.as_ref());
+            if let Some(t) = &self.timesync {
+                (self.sys.sync, self.sys.server) = t.rows();
+            }
         }
     }
 
