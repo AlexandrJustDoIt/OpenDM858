@@ -32,10 +32,12 @@ use opendm858_hal::dm858::sim::{Profile, SimConverter, SimRemote};
 /// The simulated input the meter starts with: the reference picture's 99.996 mV.
 pub const SIM_INPUT: f64 = 0.099_996;
 
-/// The filters the Display page offers (the core's, Keithley's model): an average of readings that starts over when a
-/// reading leaves 1 % of the range's full scale.
-pub const FILTERS: [(&str, FilterKind, u8); 4] = [
-    ("Off", FilterKind::Off, 10),
+/// The filters the Display page offers (the core's, Keithley's model): Auto, the meter's choice - at Slow, DCI and the
+/// ohms averaged over seconds as the stock does (`FilterSpec::effective`) - none, or an average of readings that starts
+/// over when a reading leaves 1 % of the range's full scale.
+pub const FILTERS: [(&str, FilterKind, u8); 5] = [
+    ("Auto", FilterKind::Auto, 10),
+    ("None", FilterKind::Off, 10),
     ("Moving 10", FilterKind::Moving, 10),
     ("Moving 50", FilterKind::Moving, 50),
     ("Repeating 10", FilterKind::Repeating, 10),
@@ -49,7 +51,7 @@ pub fn filter_spec(i: usize) -> FilterSpec {
 
 /// The name of a filter as the Display page shows it.
 pub fn filter_name(f: &FilterSpec) -> String {
-    match FILTERS.iter().find(|(_, k, n)| *k == f.kind && (f.kind == FilterKind::Off || *n == f.count)) {
+    match FILTERS.iter().find(|(_, k, n)| *k == f.kind && (matches!(f.kind, FilterKind::Off | FilterKind::Auto) || *n == f.count)) {
         Some((name, _, _)) => name.to_string(),
         None => format!("{:?} {}", f.kind, f.count),
     }

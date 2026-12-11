@@ -479,6 +479,28 @@ fn a_thermocouple_reads_its_hot_junction() {
 }
 
 #[test]
+fn auto_averages_dci_at_slow_and_not_at_medium() {
+    let slow = Setup { function: Function::Dci, range: Range::Index(2), rate: Rate::Slow, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 9, slow);
+    rig.input(Function::Dci, 0.005);
+    rig.run(6 * S, 300_000, 0);
+    check(&rig);
+    let r = rig.readings();
+    let f = rig.label(r.last().unwrap()).filter;
+    assert_eq!((f.kind, f.count), (FilterKind::Moving, 8), "Auto at Slow: DCI over 8 readings");
+    assert!(r[..7].iter().all(|x| x.status.contains(Status::FILTER_FILLING)), "it fills first");
+    assert!(!r.last().unwrap().status.contains(Status::FILTER_FILLING));
+    // Medium: the readings as measured
+    let from = rig.now;
+    rig.set(Setup { rate: Rate::Medium, ..slow });
+    rig.run(from + 2 * S, 300_000, 0);
+    check(&rig);
+    let medium: Vec<Reading> = rig.readings().into_iter().filter(|x| x.t_ns > from).collect();
+    assert!(!medium.is_empty());
+    assert!(medium.iter().all(|x| rig.label(x).filter.kind == FilterKind::Off && !x.status.contains(Status::FILTER_FILLING)));
+}
+
+#[test]
 fn the_filter_fills_averages_and_follows_a_step() {
     let filter = FilterSpec { kind: FilterKind::Moving, count: 10, window_pct: Some(1.0) };
     let mut rig = Rig::new(Profile::Dm858, 6, Setup { range: Range::Index(2), filter, ..Setup::default() });

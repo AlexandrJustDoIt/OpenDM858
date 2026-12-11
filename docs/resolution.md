@@ -55,7 +55,9 @@ AD1's linearity is +/-(0.01 % + 2 counts) of 50,000 after calibration, its zero 
 gain 2.5 ppm per degree, the chip's own reference 70 ppm per degree. One conversion resolves no more than that; the
 Slow rate's 5.5 digits come from averaging - 64 DCV conversions have an eighth of one conversion's white noise - and
 from the long conversions of the ohm rows. Medium averages a quarter as many: one digit less, so the last place shows
-the reading and not the converter's noise.
+the reading and not the converter's noise. At Slow the default filter, Auto, averages on top where the stock does:
+DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the average over (`FilterSpec::effective`,
+`dmm/src/core/config.rs`; measured under [At Slow with Auto](#at-slow-with-auto)).
 
 ## How the read-out lays the digits out
 
@@ -174,7 +176,8 @@ a run of hours for the Allan deviation; the Fluke alongside for linearity.
 ## The noise measured
 
 2026-12-10, on a 4-wire (Kelvin) short at the input terminals, the current inputs open; the meter on for hours (the
-SoC at 52-54 degrees). Our firmware through SCPI (`dmmd`, `CONF`, `RATE`, `SAMP:COUN`, `READ?`): 200 readings a rate
+SoC at 52-54 degrees). Our firmware through SCPI (`dmmd`, `CONF`, `RATE`, `SAMP:COUN`, `READ?`), single readings
+(no filter): 200 readings a rate
 on DCV and 4WR, 100 (Slow 50) elsewhere, the first 5 of each set dropped. The table gives the readings' standard
 deviation in counts of the rating the read-out shows at that rate - 4.5 digits at Fast and Medium, 5.5 at Slow - and
 at Slow also in counts of 6.5 digits; the offset is the mean at Slow in 5.5-digit counts. A digit is honest while
@@ -229,10 +232,11 @@ What it says:
   noise. A Slow ohm reading averages two conversions of 200.78 ms, 400 ms as DCV's 64 of 6.25 ms; the ohm
   measurement is noisier over the same time, and an honest last digit would take 4 to 30 times the window
   (a window of four conversions cuts the scatter by the square root of two only). 10 and 50 MOhm hold (0.1-0.2).
+  Auto's 16 readings at Slow bring the 4-wire ranges to 0.25-0.56 ([At Slow with Auto](#at-slow-with-auto)).
 - **Nor on DCI's 1 A, 3 A and 10 A at Slow** (1.6-1.9 counts): 3 A and 10 A read the 10 A circuit's coarse row,
   some 188 converter counts a milliampere.
-- **These ranges keep 5.5 digits at Slow,** as the stock shows them (decided 2026-12-11): their last place carries
-  the scatter, which the statistics column shows as SDEV.
+- **These ranges keep 5.5 digits at Slow,** as the stock shows them (decided 2026-12-11): what scatter Auto leaves
+  in their last place, the statistics column shows as SDEV.
 - **4.5 digits at Medium hold everywhere** (0.02-0.54 counts); at Fast the 100 kOhm and 1 MOhm ohm ranges (0.5-0.9),
   DCI 1 A (0.61) and ACV 100 mV (0.82) move their last digit.
 - **6.5 digits are far off:** at Slow DCV scatters 3.7-5.2 counts of 6.5 digits; white noise falls with the square
@@ -242,6 +246,120 @@ What it says:
   -63 uA there. 3 A and 10 A read -0.31 and -0.29 mA, the stock -0.24 mA on its 10 A range (a DM858's stock has no
   3 A). The AC offsets are the RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA,
   3 A and 10 A 0.6 mA).
+
+## The noise against the stock
+
+2026-12-11, the same 4-wire short and the current inputs open, the stock firmware (00.01.00.00.22) booted on the same
+meter right after ours. The stock set up over its SCPI (port 5025): `CONF:<function> <range>` and the rate as
+`<function>:NPLC` 0.4, 5 and 20 (its Fast, Medium and Slow; AC has one rate). Each reading is one `READ?` of one sample,
+the next asked only after the stock's own reading interval (20, 60 and 340 ms; 100 ms on AC), a repeat of the previous
+answer dropped: 100, 80 and 40 a rate, 50 on AC. The table gives the standard deviation in counts of the rating the
+read-out shows (4.5 digits at Fast and Medium, 5.5 at Slow), ours (from the table above) / the stock's; on AC the
+stock's one rate stands under Slow.
+
+| Function | Range | Fast, 4.5: ours / stock | Medium, 4.5: ours / stock | Slow, 5.5: ours / stock |
+|---|---|---|---|---|
+| DCV | 100 mV | 0.21 / 0.40 | 0.10 / 0.13 | 0.52 / 0.89 |
+| DCV | 1 V | 0.17 / 0.30 | 0.09 / 0.11 | 0.42 / 0.62 |
+| DCV | 10 V | 0.20 / 0.25 | 0.09 / 0.08 | 0.48 / 0.56 |
+| DCV | 100 V | 0.18 / 0.24 | 0.08 / 0.08 | 0.37 / 0.43 |
+| DCV | 1000 V | 0.17 / 0.24 | 0.09 / 0.08 | 0.40 / 0.46 |
+| 4WR | 100 Ohm | 0.44 / 0.28 | 0.29 / 0.14 | 1.45 / 0.39 |
+| 4WR | 1 kOhm | 0.32 / 0.19 | 0.22 / 0.07 | 1.08 / 0.13 |
+| 4WR | 10 kOhm | 0.30 / 0.17 | 0.22 / 0.04 | 0.99 / 0.15 |
+| 4WR | 100 kOhm | 0.89 / 0.51 | 0.53 / 0.14 | 2.61 / 0.27 |
+| 4WR | 1 MOhm | 0.53 / 0.33 | 0.38 / 0.12 | 1.77 / 0.16 |
+| 4WR | 10 MOhm | 0.07 / 0.04 | 0.04 / 0.02 | 0.18 / 1.13 |
+| 4WR | 50 MOhm | 0.03 / 0.04 | 0.02 / 0.01 | 0.11 / 0.04 |
+| 2WR | 100 Ohm | 0.43 / 0.36 | 0.27 / 0.15 | 1.07 / 0.18 |
+| 2WR | 1 kOhm | 0.38 / 0.41 | 0.21 / 0.10 | 1.15 / 0.58 |
+| 2WR | 10 kOhm | 0.28 / 0.22 | 0.19 / 0.11 | 0.92 / 0.19 |
+| 2WR | 100 kOhm | 0.77 / 0.61 | 0.54 / 0.19 | 2.73 / 1.21 |
+| 2WR | 1 MOhm | 0.78 / 0.38 | 0.50 / 0.09 | 2.26 / 3.38 |
+| 2WR | 10 MOhm | 0.11 / 0.04 | 0.05 / 0.02 | 0.18 / 0.08 |
+| 2WR | 50 MOhm | 0.03 / 0.03 | 0.02 / 0.01 | 0.10 / 1.80 |
+| DCI | 100 uA | 0.18 / 0.17 | 0.13 / 0.06 | 0.73 / 0.42 |
+| DCI | 1 mA | 0.18 / 0.17 | 0.12 / 0.07 | 0.53 / 0.34 |
+| DCI | 10 mA | 0.18 / 0.16 | 0.10 / 0.05 | 0.56 / 0.35 |
+| DCI | 100 mA | 0.15 / 0.15 | 0.11 / 0.05 | 0.55 / 0.31 |
+| DCI | 1 A | 0.61 / 0.46 | 0.38 / 0.15 | 1.59 / 1.35 |
+| DCI | 3 A | 0.50 / - | 0.35 / - | 1.92 / - |
+| DCI | 10 A | 0.52 / 0.53 | 0.35 / 0.14 | 1.65 / 1.13 |
+| ACV | 100 mV | 0.82 / - | 0.06 / - | 0.33 / 2.05 |
+| ACV | 1 V | 0.17 / - | 0.07 / - | 0.37 / 1.42 |
+| ACV | 10 V | 0.07 / - | 0.04 / - | 0.19 / 1.58 |
+| ACV | 100 V | 0.05 / - | 0.03 / - | 0.16 / 0.10 |
+| ACV | 750 V | 0.06 / - | 0.03 / - | 0.18 / 0.06 |
+| ACI | 100 uA | 0.05 / - | 0.05 / - | 0.26 / 0 (clamped) |
+| ACI | 1 mA | 0.06 / - | 0.05 / - | 0.30 / 0 (clamped) |
+| ACI | 10 mA | 0.04 / - | 0.03 / - | 0.22 / 0 (clamped) |
+| ACI | 100 mA | 0.04 / - | 0.04 / - | 0.21 / 8.95 |
+| ACI | 1 A | 0.11 / - | 0.08 / - | 0.42 / 0 (clamped) |
+| ACI | 3 A | 0.07 / - | 0.06 / - | 0.35 / - |
+| ACI | 10 A | 0.07 / - | 0.07 / - | 0.39 / 0 (clamped) |
+
+What it says:
+
+- **DCV, like for like at Medium and Slow:** the stock's successive Slow readings are independent (they correlate at
+  -0.1 to 0 0.39 s apart), 400 ms windows as ours. Ours scatters less at Slow (0.37-0.52 counts against
+  0.43-0.89) and alike at Medium (0.08-0.10 against 0.08-0.13). At Fast the stock integrates 8 ms, ours 25 ms.
+- **DCI and the ohms are averaged longer on the stock:** its Medium and Slow readings correlate at 0.5-0.94 even
+  0.39 s apart - moving averages over seconds (for an exponential average, about 3 s on DCI 100 uA, up to 9 s on
+  4WR 100 Ohm at Slow). Its digits are calmer and its readings follow a change that much slower. Brought to the same
+  averaging time - our 400 ms scatter times the square root of 0.4 s over the stock's window - ours scatters less on
+  DCI (100 uA: about 0.27 counts against 0.42). Our Auto filter now averages them at Slow too (below).
+- **The ohms on a short:** the stock writes a reading near zero as 0 (zeros among its Fast and Medium readings), which
+  narrows its scatter; a fair comparison of the ohm ranges takes a resistor mid-range.
+- **AC:** the stock writes a small AC reading as 0 - ACI on an open input reads exactly 0 on every range - and its
+  ACV readings change every 0.1 s, a shorter average than our Slow; not comparable here.
+
+The stock's SCPI, for whoever measures it: `READ?` with `SAMP:COUN` above 1 answers with its recent readings and
+the next `READ?` largely the same ones again (a slow reading's history, not new readings), and a `READ?` that would
+measure for more than about 5 s is never answered - its server then takes minutes to answer anything. `CONF?` gives
+the resolution of 3.5, 4.5 and 5.5 digits at NPLC 0.4, 5 and 20.
+
+### At Slow with Auto
+
+The same day, our firmware again on the same short with the Auto filter, the default since: DCI averages 8 readings
+(3.2 s) and the ohms 16 (6.4 s), against the stock's some 3 s and 4 to 12 s. 105 readings a range, after the first
+24 (the average full); the standard deviation in counts of 5.5 digits, beside our single readings (the table above)
+and the stock's:
+
+| Function | Range | Ours, one reading | Ours, Auto | Stock |
+|---|---|---|---|---|
+| 4WR | 100 Ohm | 1.45 | 0.30 | 0.39 |
+| 4WR | 1 kOhm | 1.08 | 0.25 | 0.13 |
+| 4WR | 10 kOhm | 0.99 | 0.32 | 0.15 |
+| 4WR | 100 kOhm | 2.61 | 0.56 | 0.27 |
+| 4WR | 1 MOhm | 1.77 | 0.34 | 0.16 |
+| 4WR | 10 MOhm | 0.18 | 0.05 | 1.13 |
+| 4WR | 50 MOhm | 0.11 | 0.03 | 0.04 |
+| 2WR | 100 Ohm | 1.07 | 0.28 | 0.18 |
+| 2WR | 1 kOhm | 1.15 | 0.28 | 0.58 |
+| 2WR | 10 kOhm | 0.92 | 0.21 | 0.19 |
+| 2WR | 100 kOhm | 2.73 | 0.86 | 1.21 |
+| 2WR | 1 MOhm | 2.26 | 1.25 | 3.38 |
+| 2WR | 10 MOhm | 0.18 | 0.07 | 0.08 |
+| 2WR | 50 MOhm | 0.10 | 0.02 | 1.80 |
+| DCI | 100 uA | 0.73 | 0.43 | 0.42 |
+| DCI | 1 mA | 0.53 | 0.20 | 0.34 |
+| DCI | 10 mA | 0.56 | 0.49 | 0.35 |
+| DCI | 100 mA | 0.55 | 0.23 | 0.31 |
+| DCI | 1 A | 1.59 | 0.82 | 1.35 |
+| DCI | 3 A | 1.92 | 0.67 | - |
+| DCI | 10 A | 1.65 | 0.76 | 1.13 |
+
+- **The 4-wire ohms** from 100 Ohm to 1 MOhm fall from 1.0-2.6 counts to 0.25-0.56, by the square root of 16 as
+  white noise does, but stay about twice the stock's on 1 kOhm to 1 MOhm (0.13-0.27), though the stock averages no
+  longer (some 4 s on 1 kOhm): its conversion is quieter, not its average. **2WR** is level with the stock or calmer.
+- **DCI** scatters 0.20-0.82 counts against the stock's 0.31-1.35: calmer except on 100 uA (level) and 10 mA (0.49
+  against 0.35), whose scatter hardly fell with the average (from 0.56) - a wander over seconds rather than white
+  noise: its readings correlate at 0.95 0.4 s apart, more than an 8-reading average's 0.875.
+- **A step shows at once:** a reading more than ten counts off the average starts it over, where the stock's readings
+  follow a change over seconds.
+- **The figures are rough:** a moving average's readings are not independent - 105 readings of a 16-reading average
+  hold some 7 independent ones, of an 8-reading average some 13 - so each figure is good to some 20-30 %, the stock's
+  (40 readings of averages over seconds) less.
 
 ## Where the rules live in the code
 
@@ -258,5 +376,8 @@ What it says:
 
 ## Still open
 
-- **The noise against the stock** on the same short, and near full scale (gain noise) - not measured yet.
+- **The ohms against the stock** on a resistor mid-range (on a short the stock writes 0), and the noise near full scale
+  (gain noise).
+- **The 4-wire ohms' own noise:** over the same averaging time the stock's 4WR scatters half as much as ours on 1 kOhm
+  to 1 MOhm - its current source, its conversion's length or its chopping; to be found.
 - **The diode's range label** reads 2.1 V (`full_scale_label`), its decode's full scale is 2 V (`stock_hw.rs`).

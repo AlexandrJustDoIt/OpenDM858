@@ -8,13 +8,14 @@
 use opendm858_hal::dm858::sensor::SensorType;
 
 use super::math::Quantity;
-use crate::settings::Function;
+use crate::settings::{Function, Rate};
 
-/// The user filter's kind: off, a moving average (a new average every reading), or a repeating one (one average per
-/// `count` readings).
+/// The user filter's kind: the meter's choice by function and rate ([`FilterSpec::effective`]), off, a moving average
+/// (a new average every reading), or a repeating one (one average per `count` readings).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FilterKind {
     #[default]
+    Auto,
     Off,
     Moving,
     Repeating,
@@ -31,7 +32,27 @@ pub struct FilterSpec {
 
 impl Default for FilterSpec {
     fn default() -> Self {
-        Self { kind: FilterKind::Off, count: 10, window_pct: Some(1.0) }
+        Self { kind: FilterKind::Auto, count: 10, window_pct: Some(1.0) }
+    }
+}
+
+impl FilterSpec {
+    /// The filter a reading on a range of `full_scale` goes through. `Auto` averages where the stock does, at Slow: DCI
+    /// over 8 readings and the ohms over 16 (3.2 s and 6.4 s - the stock's DCI and ohm readings at Slow are moving
+    /// averages over some 3 s and 4 to 12 s), moving, and a reading more than ten counts of the 5.5 digits shown off
+    /// the average starts it over, so a step shows at once; elsewhere none. Ten counts are 0.01 % of the decade the
+    /// range reads in: of 1 kOhm on 1 kOhm, of 10 A on 3 A (which reads to 100 uA).
+    pub fn effective(self, function: Function, rate: Rate, full_scale: f64) -> FilterSpec {
+        if self.kind != FilterKind::Auto {
+            return self;
+        }
+        let count = match (rate, function) {
+            (Rate::Slow, Function::Dci) => 8,
+            (Rate::Slow, Function::Ohm2 | Function::Ohm4) => 16,
+            _ => return FilterSpec { kind: FilterKind::Off, ..self },
+        };
+        let decade = 10f64.powf((full_scale.log10() - 1e-9).ceil());
+        FilterSpec { kind: FilterKind::Moving, count, window_pct: Some((0.01 * decade / full_scale) as f32) }
     }
 }
 
@@ -95,6 +116,30 @@ impl ConfigTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_averages_dci_and_the_ohms_at_slow_only() {
+        let auto = FilterSpec::default();
+        assert_eq!(auto.kind, FilterKind::Auto);
+        let dci = auto.effective(Function::Dci, Rate::Slow, 0.01);
+        assert_eq!((dci.kind, dci.count), (FilterKind::Moving, 8));
+        for f in [Function::Ohm2, Function::Ohm4] {
+            let o = auto.effective(f, Rate::Slow, 1e3);
+            assert_eq!((o.kind, o.count), (FilterKind::Moving, 16), "{f:?}");
+        }
+        for (f, r) in [(Function::Dci, Rate::Medium), (Function::Ohm4, Rate::Fast), (Function::Dcv, Rate::Slow), (Function::Aci, Rate::Slow)] {
+            assert_eq!(auto.effective(f, r, 1.0).kind, FilterKind::Off, "{f:?} {r:?}");
+        }
+        // the window is ten counts of the 5.5 digits shown, on every range: 0.01 % of the decade it reads in
+        for (f, fs, window) in [(Function::Ohm4, 1e3, 0.1), (Function::Dci, 0.01, 1e-6), (Function::Dci, 3.0, 1e-3), (Function::Ohm2, 50e6, 1e4)] {
+            let pct = auto.effective(f, Rate::Slow, fs).window_pct.unwrap() as f64;
+            assert!((pct / 100.0 * fs / window - 1.0).abs() < 1e-6, "{f:?} {fs}: {pct} %");
+        }
+        let chosen = FilterSpec { kind: FilterKind::Moving, count: 50, window_pct: Some(1.0) };
+        assert_eq!(chosen.effective(Function::Dci, Rate::Slow, 3.0), chosen, "a chosen filter is kept");
+        let none = FilterSpec { kind: FilterKind::Off, ..chosen };
+        assert_eq!(none.effective(Function::Ohm2, Rate::Slow, 1e3).kind, FilterKind::Off, "and none is none");
+    }
 
     fn dcv(range: u8) -> MeasConfig {
         MeasConfig {
