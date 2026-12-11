@@ -30,6 +30,10 @@ impl App {
         self.frames += 1;
         self.clock.tick();
         self.sample_internal_temp();
+        // a manual axis ends with the readings it was set on: another function, a swap, a clear, REL
+        if self.trend.scale == super::TrendScale::Manual && self.trend.manual_for != self.trend_key() {
+            self.trend.leave_manual();
+        }
         let now = self.clock.now();
         // the limits as the screen sets them: the core judges each reading by them
         let limits = Limits { on: self.limit_on, lo: self.limit_lo, hi: self.limit_hi };

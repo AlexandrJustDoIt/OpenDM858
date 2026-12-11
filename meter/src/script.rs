@@ -14,6 +14,13 @@
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
 //!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
+//!   finger ID STEP X Y  one step of finger ID (0-9): down, move, up or cancel - several fingers, step by step
+//!   pinch CX CY FROM TO h|v
+//!                       two fingers about CX CY, FROM pixels apart moving to TO apart across (h) or up and down
+//!                       (v) in eight steps, both moving at once, then lifted
+//!   pan2 X1 Y1 X2 Y2    two fingers 100 pixels apart across, their midpoint moved from X1 Y1 to X2 Y2 in eight
+//!                       steps, then lifted
+//!   doubletap X Y       two taps at one spot with no time between them (a double tap)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
@@ -23,6 +30,8 @@
 //!                       refused on the meter, which reads its SoC sensor
 //!   warmup              print the warm-up state, the internal temperature and its drift
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
+//!   expect visible|hidden LABEL
+//!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
 //!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
@@ -30,7 +39,8 @@
 //!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
 //!                       keyboard, confirm; or none), brightness (percent), trend_span (the chip's text, e.g. 1 min),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
-//!                       (0, 1 or 2), trend_scale (auto|range|hold), filter (its name: Off, Moving 10, ...),
+//!                       (0, 1 or 2), trend_scale (auto|range|hold|manual), trend_axis LO HI [TOL] (the manual
+//!                       axis, as shown, within TOL, 1e-9 by default), filter (its name: Off, Moving 10, ...),
 //!                       readings (the core's readings so far),
 //!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
 //!                       (their mean within TOL, 1e-9 by default)
@@ -38,8 +48,10 @@
 //!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
 //!
-//! After a line that acts on the meter (key, press, tap, drag, calc, zero, second, input, sim) the script waits, as a
-//! person reading the display does, until each running read-out shows a reading taken after it (ten frames at most).
+//! After a line that acts on the meter (key, press, tap, drag, finger, pinch, pan2, doubletap, calc, zero, second,
+//! input, sim) the script waits, as a person reading the display does, until each running read-out shows a reading
+//! taken after it (ten frames at most). Two taps at one spot on the trend less than 400 ms apart are a double tap:
+//! `frames 5` between them keeps them two.
 //!
 //! A failing `expect` stops the script with the line number; the exit status is then 1.
 //!
@@ -50,7 +62,7 @@
 use opendm858_hal::dm858::frontend::{Debug, DebugReply};
 use opendm858_hal::dm858::sim::Profile;
 use crate::app::{Action, App, MenuPage, Screen};
-use crate::input::touch::Touch;
+use crate::input::touch::{Phase, Touch};
 use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 
@@ -80,7 +92,7 @@ pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), Stri
         }
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
         // after a key or a new input the script waits for the display, as a person does
-        let acts = ["key", "press", "tap", "drag", "calc", "zero", "second", "input", "sim"];
+        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "zero", "second", "input", "sim"];
         if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
             app.settle();
         }
@@ -168,11 +180,67 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 arg(i)?.parse().map_err(|_| format!("drag: argument {i} is not a number"))
             };
             let (x0, y0, x1, y1) = (n(1)?, n(2)?, n(3)?, n(4)?);
-            view.touch(app, Touch::Down(x0, y0));
+            view.touch(app, Touch::new(0, Phase::Down, x0, y0));
             for k in 1..=8 {
-                view.touch(app, Touch::Move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
+                view.touch(app, Touch::new(0, Phase::Move, x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
             }
-            view.touch(app, Touch::Up(x1, y1));
+            view.touch(app, Touch::new(0, Phase::Up, x1, y1));
+        }
+        "finger" => {
+            let id: u32 = arg(1)?.parse().ok().filter(|i| *i < 10).ok_or("finger: ID is 0 to 9")?;
+            let phase = match arg(2)? {
+                "down" => Phase::Down,
+                "move" => Phase::Move,
+                "up" => Phase::Up,
+                "cancel" => Phase::Cancel,
+                other => return Err(format!("finger: {other} is not down, move, up or cancel")),
+            };
+            let x: i32 = arg(3)?.parse().map_err(|_| "finger: X is not a number")?;
+            let y: i32 = arg(4)?.parse().map_err(|_| "finger: Y is not a number")?;
+            view.touch(app, Touch::new(id, phase, x, y));
+        }
+        "pinch" => {
+            let n = |i: usize| -> Result<i32, String> {
+                arg(i)?.parse().map_err(|_| format!("pinch: argument {i} is not a number"))
+            };
+            let (cx, cy, from, to) = (n(1)?, n(2)?, n(3)?, n(4)?);
+            let across = match arg(5)? {
+                "h" => true,
+                "v" => false,
+                other => return Err(format!("pinch: {other} is not h or v")),
+            };
+            // the fingers' places at separation s
+            let at = |s: i32| if across { [(cx - s / 2, cy), (cx + s - s / 2, cy)] } else { [(cx, cy - s / 2), (cx, cy + s - s / 2)] };
+            let [a, b] = at(from);
+            view.touches(app, &[Touch::new(0, Phase::Down, a.0, a.1)]);
+            view.touches(app, &[Touch::new(1, Phase::Down, b.0, b.1)]);
+            let mut last = (a, b);
+            for k in 1..=8 {
+                let [a, b] = at(from + (to - from) * k / 8);
+                view.touches(app, &[Touch::new(0, Phase::Move, a.0, a.1), Touch::new(1, Phase::Move, b.0, b.1)]);
+                last = (a, b);
+            }
+            let (a, b) = last;
+            view.touches(app, &[Touch::new(0, Phase::Up, a.0, a.1), Touch::new(1, Phase::Up, b.0, b.1)]);
+        }
+        "pan2" => {
+            let n = |i: usize| -> Result<i32, String> {
+                arg(i)?.parse().map_err(|_| format!("pan2: argument {i} is not a number"))
+            };
+            let (x0, y0, x1, y1) = (n(1)?, n(2)?, n(3)?, n(4)?);
+            view.touches(app, &[Touch::new(0, Phase::Down, x0 - 50, y0)]);
+            view.touches(app, &[Touch::new(1, Phase::Down, x0 + 50, y0)]);
+            for k in 1..=8 {
+                let (x, y) = (x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8);
+                view.touches(app, &[Touch::new(0, Phase::Move, x - 50, y), Touch::new(1, Phase::Move, x + 50, y)]);
+            }
+            view.touches(app, &[Touch::new(0, Phase::Up, x1 - 50, y1), Touch::new(1, Phase::Up, x1 + 50, y1)]);
+        }
+        "doubletap" => {
+            let x: i32 = arg(1)?.parse().map_err(|_| "doubletap X is not a number")?;
+            let y: i32 = arg(2)?.parse().map_err(|_| "doubletap Y is not a number")?;
+            view.tap(app, x, y);
+            view.tap(app, x, y);
         }
         "press" => {
             let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();
@@ -239,6 +307,17 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             let cv = view.canvas(app);
             std::fs::write(path, opendm858_render::png::png_of(cv)).map_err(|e| format!("{path}: {e}"))?;
             println!("shot {path}");
+        }
+        "expect" if matches!(w.get(1), Some(&"visible" | &"hidden")) => {
+            // the label may have spaces: the rest of the line
+            let label = line.split_once(w[1]).map_or("", |(_, l)| l).trim();
+            if label.is_empty() {
+                return Err("missing argument 2".into());
+            }
+            let shown = view.visible(app, label);
+            if shown != (w[1] == "visible") {
+                return Err(format!("{label:?} is {}", if shown { "visible" } else { "hidden or not on screen" }));
+            }
         }
         "expect" => expect(app, &w[1..])?,
         "echo" => println!("{}", w[1..].join(" ")),
@@ -347,6 +426,22 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "trend_cursors" => (app.trend.cursors.iter().flatten().count().to_string(), rest.clone()),
         "trend_scale" => (app.trend.scale.word().to_string(), rest.to_ascii_lowercase()),
+        "trend_axis" => {
+            let num = |i: usize, what: &str| -> Result<f64, String> {
+                w.get(i).ok_or("trend_axis LO HI [TOL]")?.parse().map_err(|_| format!("trend_axis: {what} is not a number"))
+            };
+            let (lo, hi) = (num(1, "LO")?, num(2, "HI")?);
+            let tol = if w.len() > 3 { num(3, "TOL")? } else { 1e-9 };
+            if app.trend.scale != crate::app::TrendScale::Manual {
+                return Err(format!("the trend scale is {}, not manual", app.trend.scale.word()));
+            }
+            let (a, b) = app.trend.manual;
+            return if (a - lo).abs() <= tol && (b - hi).abs() <= tol {
+                Ok(())
+            } else {
+                Err(format!("trend_axis is {a} {b}, expected {lo} {hi} within {tol}"))
+            };
+        }
         "trend_hist" => ((if app.trend.hist { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
         "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),
         "readings" => (app.meter.snapshot().counters.readings.to_string(), rest.clone()),

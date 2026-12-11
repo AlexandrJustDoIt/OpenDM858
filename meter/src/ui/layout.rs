@@ -25,7 +25,7 @@ const GAP: i32 = 8;
 
 /// A control: where it is, what it says (a second line after a newline), its value (a menu row's setting), what a
 /// tap runs, and whether it is the current choice.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Button {
     pub rect: Rect,
     pub label: String,
@@ -247,9 +247,9 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Result".into(), status.into(), Action::Nop, matches!(app.limit_pass, Some(true))));
         }
     }
+    // a page longer than the dialog scrolls (ui/overlays.slint)
     let mut out = Vec::new();
     for (label, value, action, active) in rows {
-        if y + h > d.y + d.h - 12 { break; }
         out.push(Button { rect: Rect::new(x, y, w, h), label, value, action, active });
         y += h + gap;
     }
@@ -365,7 +365,7 @@ pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
 
 /// The networks the dongle sees: the list opens to the left of the settings window, like the Value size one,
 /// with slightly smaller type (a network name is longer than "Mega") and a manual-entry row at the end. The
-/// scan lists the networks in its own order (strongest first on the meter); the screen holds eight.
+/// scan lists the networks in its own order (strongest first on the meter); more than the screen holds scroll.
 pub fn wifi_ssid_items(app: &App) -> Vec<Button> {
     let dialog = menu_dialog_rect();
     let w = 220;
@@ -373,7 +373,6 @@ pub fn wifi_ssid_items(app: &App) -> Vec<Button> {
     let mut out: Vec<Button> = app
         .wifi_networks
         .iter()
-        .take(8)
         .enumerate()
         .map(|(i, ssid)| Button {
             rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
@@ -432,6 +431,19 @@ pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
 
 fn menu_dialog_rect() -> Rect {
     Rect::new(W - 430 - 12, TOP.h + 4, 430, H - TOP.h - BOTTOM.h - 8)
+}
+
+/// The room the menu's rows have in the dialog: its Flickable (ui/overlays.slint).
+pub(crate) fn menu_rows_area() -> Rect {
+    let d = menu_dialog_rect();
+    Rect::new(d.x, d.y + 54, d.w, d.h - 54 - 8)
+}
+
+/// The update browser's listing: where its entries are, as its Flickable (ui/pages.slint). A folder with more than
+/// it holds scrolls.
+pub(crate) fn browse_area() -> Rect {
+    let d = menu_dialog_rect();
+    Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72)
 }
 
 /// The items of an open list (public for the tests).
@@ -554,8 +566,7 @@ pub(crate) fn fmt_seconds(v: f64) -> String {
 /// The update file browser listing: the current directory of the USB stick. The first cell
 /// goes up, the last closes; tapping an update file asks for confirmation.
 pub fn browse_items(app: &App) -> Vec<Button> {
-    let d = menu_dialog_rect();
-    let area = Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72);
+    let area = browse_area();
     // names are long (opendm858-p10-stock-recovery-19700101-003445.img): keep the head and
     // the extension so the cells stay readable instead of overlapping
     let fit = |name: &str| -> String {
@@ -590,18 +601,8 @@ pub fn browse_confirm_items() -> Vec<Button> {
 /// The core's statistics since the last clear, as the read-out shows values (REL subtracted); `None` while there is no
 /// reading.
 pub(crate) fn trend_stats(app: &App) -> Option<opendm858_dmm::core::stats::Welford> {
-    let s = app.meter.statistics().shifted(trend_offset(app)).welford();
+    let s = app.meter.statistics().shifted(app.trend_offset()).welford();
     (s.n > 0).then_some(s)
-}
-
-/// What the trend subtracts from its readings to show them: the REL reference while REL is on (the trend keeps the
-/// readings themselves, so REL on, off or zeroed keeps the history).
-pub(crate) fn trend_offset(app: &App) -> f64 {
-    if app.meter.calculation() == opendm858_dmm::Calculation::Rel {
-        app.meter.reference().unwrap_or(0.0)
-    } else {
-        0.0
-    }
 }
 
 /// What the About page lists: what runs here and how it is set.

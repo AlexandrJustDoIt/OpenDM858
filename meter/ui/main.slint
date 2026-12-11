@@ -27,6 +27,9 @@ export component MainWindow inherits Window {
     out property <int> trend-rows: main.trend-rows;
     out property <length> trend-list-x: main.x + main.trend-chip-x;
     out property <length> trend-list-y: main.y + main.trend-chip-y;
+    // the trend's grid on the screen (its size: trend-points x trend-rows)
+    out property <length> trend-grid-x: main.x + main.trend-grid-x;
+    out property <length> trend-grid-y: main.y + main.trend-grid-y;
     out property <bool> trend-compact: main.trend-compact;
 
     width: 1024px;

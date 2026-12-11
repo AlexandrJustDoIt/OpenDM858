@@ -151,6 +151,44 @@ pub fn axis_prefix(axis: &Axis) -> (f64, &'static str) {
     (1e-12, "p")
 }
 
+/// The round values inside `lo..hi` for a manual axis's lines and labels: the multiples of the smallest 1-2-5 step
+/// that gives no more than five, and that step.
+pub fn ticks(lo: f64, hi: f64) -> (f64, Vec<f64>) {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let span = (hi - lo).max(f64::MIN_POSITIVE);
+    let mut decade = 10f64.powf((span / 50.0).log10().floor());
+    loop {
+        for m in [1.0, 2.0, 5.0] {
+            let step = m * decade;
+            let (first, last) = ((lo / step - 1e-9).ceil(), (hi / step + 1e-9).floor());
+            if last - first < 5.0 {
+                let ticks = (first as i64..=last as i64).map(|k| k as f64 * step).collect();
+                return (step, ticks);
+            }
+        }
+        decade *= 10.0;
+    }
+}
+
+/// The value axis two fingers set: started on `from` (low, high), the value under the midpoint row `m0` (of a grid
+/// `last` + 1 rows, 0 at the top) stays under the midpoint, now at `m`, and the span follows the fingers' separation
+/// (`s0` then, `s` now), within `(min_span, max_span)`. A pan is `s` == `s0`.
+pub fn by_fingers(
+    from: (f64, f64),
+    last: f64,
+    (m0, s0): (f32, f32),
+    (m, s): (f32, f32),
+    (min_span, max_span): (f64, f64),
+) -> (f64, f64) {
+    let (lo0, hi0) = (from.0.min(from.1), from.0.max(from.1));
+    let span0 = hi0 - lo0;
+    let last = last.max(1.0);
+    let v = hi0 - m0 as f64 / last * span0;
+    let span = (span0 * s0 as f64 / s.max(1.0) as f64).clamp(min_span.min(max_span), max_span);
+    let hi = v + m as f64 / last * span;
+    (hi - span, hi)
+}
+
 /// The axis's division values as text, bottom first, in `factor` (from [`axis_prefix`]) with as many decimals as the
 /// step needs.
 pub fn axis_labels(axis: &Axis, factor: f64) -> Vec<String> {
@@ -169,6 +207,34 @@ pub fn axis_labels(axis: &Axis, factor: f64) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manual_axis_gets_two_to_five_round_ticks_inside() {
+        let (step, t) = ticks(0.0123, 0.0178);
+        assert_eq!(step, 0.001);
+        assert_eq!(t.len(), 5);
+        assert!(t.iter().all(|v| (0.0123..=0.0178).contains(v)), "{t:?}");
+        for (lo, hi) in [(-3.3, 12.0), (0.99991, 1.00004), (1e-9, 7.3e-9), (100.0, 100.5), (-0.2, 0.2)] {
+            let (step, t) = ticks(lo, hi);
+            assert!((2..=5).contains(&t.len()), "{lo}..{hi}: {t:?}");
+            assert!(t.iter().all(|v| *v >= lo - step * 1e-6 && *v <= hi + step * 1e-6), "{lo}..{hi}: {t:?}");
+            let m = step / 10f64.powf(step.log10().floor());
+            assert!([1.0, 2.0, 5.0].iter().any(|k| (m - k).abs() < 1e-9), "a 1-2-5 step: {step}");
+        }
+    }
+
+    #[test]
+    fn fingers_keep_their_value_under_them() {
+        // 0..10 over 101 rows (last 100): row 50 is 5; spread the fingers twice as far: span 5, 5 stays at row 50
+        let (lo, hi) = by_fingers((0.0, 10.0), 100.0, (50.0, 40.0), (50.0, 80.0), (0.0, 1e9));
+        assert!((lo - 2.5).abs() < 1e-12 && (hi - 7.5).abs() < 1e-12, "{lo} {hi}");
+        // a pan down 20 rows: the value at row 50 moves down with the fingers
+        let (lo, hi) = by_fingers((0.0, 10.0), 100.0, (50.0, 40.0), (70.0, 40.0), (0.0, 1e9));
+        assert!((hi - lo - 10.0).abs() < 1e-12 && (hi - 70.0 / 100.0 * 10.0 - 5.0).abs() < 1e-12, "{lo} {hi}");
+        // the span stays within its bounds
+        let (lo, hi) = by_fingers((0.0, 10.0), 100.0, (50.0, 40.0), (50.0, 4000.0), (0.5, 1e9));
+        assert!((hi - lo - 0.5).abs() < 1e-12);
+    }
 
     #[test]
     fn nice_axis_is_round_and_covers_the_data() {

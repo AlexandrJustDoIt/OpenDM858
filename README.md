@@ -49,7 +49,8 @@ real and verified against a calibrated Fluke.
   the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **The screen**: a 1024×600 software-rendered UI with the big value, the stock-style bar graph, a trend chart
   with MAX/MIN/REL, three themes (dark, light, candy) and selectable value fonts - including the stock meter's
-  own seven-segment face and the fonts you add yourself.
+  own seven-segment face and the fonts you add yourself. Multi-touch: two fingers pinch the trend's time span or
+  its value scale and pan it, a double tap resets the view; long menus and lists scroll.
 - **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
   daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
   595-driven input relays and the RTC.
@@ -295,7 +296,8 @@ Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the t
 
 and with *System → Remote control* **On** (off by default; the setting is remembered):
 
-- the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
+- the mouse or fingers as the touch screen: click the buttons, run the menus, pinch the trend on a phone -
+  everything works like on the panel;
 - a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
   `expect function DCV`, ...) - handy for testing and automation;
 - *Upload & install* for updates without a USB stick - see [Updating](#updating).

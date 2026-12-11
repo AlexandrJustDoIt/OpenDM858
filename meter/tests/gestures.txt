@@ -1,0 +1,104 @@
+# Two fingers on the trend's grid: a pinch across steps the span, one up and down sets a manual value axis, the
+# midpoint pans, a double tap resets the view. Two fingers anywhere else, or on the histogram, do nothing, and a
+# second finger never lets the first one click.
+input 0.05
+frames 100
+input 0.07
+frames 100
+expect trend_span 1 min
+expect trend_scale auto
+
+# apart across: shorter spans, a step each time the fingers' separation grows by 1.4 (100 -> 200 px: two steps)
+pinch 600 390 100 200 h
+expect trend_span 10 s
+expect trend_view live
+expect trend_cursors 0
+# together: longer again
+pinch 600 390 200 100 h
+expect trend_span 1 min
+
+# apart up and down: the value axis zooms about the fingers, a manual scale
+pinch 600 390 60 120 v
+expect trend_scale manual
+expect trend_view live
+shot target/test-shots/gestures-manual.png
+# together up and down: out again, still manual
+pinch 600 390 120 60 v
+expect trend_scale manual
+
+# two fingers moved across together: the chart looks back
+pan2 600 390 800 390
+expect trend_view paused
+expect trend_cursors 0
+
+# a double tap: live, no cursors, and the span and the scale from before the gestures
+doubletap 600 390
+expect trend_view live
+expect trend_cursors 0
+expect trend_span 1 min
+expect trend_scale auto
+
+# taps apart are two cursors, not a double tap
+tap 820 400
+tap 520 400
+expect trend_cursors 2
+press Live
+expect trend_cursors 0
+
+# a manual axis ends with the readings it was set on: Clear
+pinch 600 390 60 120 v
+expect trend_scale manual
+press Clear trend
+expect trend_scale auto
+
+# a scale picked from the list ends it too, and stays after a double tap
+pinch 600 390 60 120 v
+expect trend_scale manual
+press Menu
+press Display
+press Trend scale
+press Range
+expect trend_scale range
+press Close
+pinch 600 390 60 120 v
+expect trend_scale manual
+doubletap 600 390
+expect trend_scale range
+press Menu
+press Display
+press Trend scale
+press Auto
+press Close
+expect trend_scale auto
+
+# two fingers on a function button: the first finger's press ends without a click
+expect function DCV
+pinch 130 565 40 80 h
+expect function DCV
+expect trend_span 1 min
+# one finger is a tap, as it always was
+finger 0 down 130 565
+finger 0 up 130 565
+expect function ACV
+key dcv
+expect function DCV
+
+# a second finger that lands and lifts while the first stays down: no click, and nothing after it lifts
+finger 0 down 130 565
+finger 1 down 200 565
+finger 1 up 200 565
+finger 0 move 132 566
+finger 0 up 132 566
+expect function DCV
+
+# on the histogram two fingers do nothing
+press Histogram
+expect trend_hist on
+pinch 600 390 100 200 h
+expect trend_span 1 min
+press Histogram
+expect trend_hist off
+
+# a pinch that starts off the grid does nothing, even when it ends on it
+pinch 600 200 100 200 h
+expect trend_span 1 min

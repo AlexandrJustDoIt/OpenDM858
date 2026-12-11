@@ -377,6 +377,23 @@ impl App {
     }
 
     /// What a touch on a trend chart `width` columns wide means now.
+    /// What the trend subtracts from its readings to show them: the REL reference while REL is on (the trend keeps the
+    /// readings themselves, so REL on, off or zeroed keeps the history).
+    pub(crate) fn trend_offset(&self) -> f64 {
+        if self.meter.calculation() == opendm858_dmm::Calculation::Rel {
+            self.meter.reference().unwrap_or(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// What the trend's readings are as shown: the memory (the other read-out's after a swap), its segment and the
+    /// REL offset. A manual axis belongs to one of them.
+    pub(crate) fn trend_key(&self) -> (u64, u64, u64) {
+        let mem = self.meter.memory();
+        (std::sync::Arc::as_ptr(&mem) as u64, mem.span().generation, self.trend_offset().to_bits())
+    }
+
     pub fn chart_at(&self, width: i32) -> ChartAt {
         let mem = self.meter.memory();
         let first_ns = mem.get(mem.span().first).map(|r| r.t_ns);
