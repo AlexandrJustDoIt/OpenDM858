@@ -84,13 +84,13 @@ crystal against NTP:
   the formula's) - the span from the phase's first bracket to its latest gives the crystal's frequency: to some
   0.6 ppm over ten minutes, 0.1 ppm over an hour (`Debug::Timebase`, from the pacer in
   `hal/src/dm858/native.rs`).
-- **When it counts.** The app (`meter/src/timebase.rs`) asks every 10 s while chronyd holds the clock - synced,
-  within a millisecond of NTP time, its rate known to a ppm (chronyc's skew) - and measures from the latest bracket of
-  the first sample in that hold, so every span lies in it; a lapse, or a new phase (another function and back),
-  starts the span again. A measurement its brackets bound to half a ppm is used when it differs from the one in use
-  by 0.05 ppm - the latest, as the crystal follows its temperature - and kept beside the settings
-  (`/data/opendm858/timebase.txt`, written again only when it moved 0.3 ppm), so the next boot starts from it. Until
-  a meter has measured its crystal, the stock's figure stands.
+- **When it counts.** The app (`meter/src/timebase.rs`) asks every 10 s while chronyd holds the clock - synced, within a
+  millisecond of NTP time, its rate known to a ppm (chronyc's skew) - and measures from the latest bracket of the first
+  sample in that hold, so every span lies in it; a lapse, or a new phase (another function and back), starts the span
+  again. A measurement its brackets bound to half a ppm is used when it differs from the one in use by 0.1 ppm (the
+  newest bracket wobbles it by some 0.05) - the latest, as the crystal follows its temperature - and kept beside the
+  settings (`/data/opendm858/timebase.txt`, written again only when it moved 0.3 ppm), so the next boot starts from it.
+  Until a meter has measured its crystal, the stock's figure stands.
 - **What follows it.** The counter takes the value at once (`timing::counter_clock_hz`): frequency, period and pulse
   width. The duty cycle is a ratio, and the capacitance ranges are calibrated with the crystal in them (their cal
   files): neither changes.

@@ -16,8 +16,9 @@ use opendm858_hal::dm858::timing;
 
 /// A measurement is used once its brackets bound the crystal this tightly: half the bounds' width, ppb.
 const GOOD_TO_PPB: f64 = 500.0;
-/// A new measurement replaces the one in use when it differs by this much, ppb (or is the run's first).
-const APPLY_STEP_PPB: i64 = 50;
+/// A new measurement replaces the one in use when it differs by this much, ppb (or is the run's first): the newest
+/// bracket wobbles the value by some 0.05 ppm from one look to the next.
+const APPLY_STEP_PPB: i64 = 100;
 /// The kept value is written again only when the crystal has moved this far, ppb: the eMMC is not a log.
 const STORE_STEP_PPB: i64 = 300;
 
