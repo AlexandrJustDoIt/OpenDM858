@@ -76,23 +76,34 @@ impl App {
         }
     }
 
-    /// The game's beeper: on or off as its tune says.
-    pub(super) fn game_beeper(&mut self, on: bool) {
+    /// The game's beeper: a note at its pitch (the driver's frequency ioctl: OpenDM858's own, a driver without it
+    /// keeps its 2 kHz), or quiet - then back at the stock pitch for the continuity beep and the others.
+    pub(super) fn game_beeper(&mut self, note: Option<u32>) {
         #[cfg(target_os = "linux")]
         {
             const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
             const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
+            const ORD_GPIO_IOC_BEEPER_FREQ: libc::c_ulong = 0x4004_7809;
             if let Some(fd) = self.ord_fd() {
-                if on && !self.ord_state_enabled {
+                if note.is_some() && !self.ord_state_enabled {
                     Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
                     self.ord_state_enabled = true;
                 }
-                Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, if on { 1 } else { 0 });
+                match note {
+                    Some(hz) => {
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_FREQ, hz as libc::c_ulong);
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 1);
+                    }
+                    None => {
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, 0);
+                        Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_FREQ, 0);
+                    }
+                }
             }
         }
         // the continuity beep starts again from quiet after the game
         self.cont_beep_output = false;
-        let _ = on;
+        let _ = note;
     }
 
     pub(super) fn update_continuity_beep(&mut self) {

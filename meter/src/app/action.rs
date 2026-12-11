@@ -208,7 +208,7 @@ impl App {
     fn start_game(&mut self) {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
         // the game plays on the beeper: a continuity beep would be in its way
-        self.game_beeper(false);
+        self.game_beeper(None);
         self.game = Some(super::Game::new(seed, self.game_best, self.game_sound));
         self.game_at = None;
     }
@@ -221,7 +221,7 @@ impl App {
                 self.save_state();
             }
         }
-        self.game_beeper(false);
+        self.game_beeper(None);
         self.game_at = None;
     }
 
@@ -234,8 +234,8 @@ impl App {
         g.step(dt);
         let beep = g.beeper();
         let best = g.best.max(g.score);
-        if let Some(on) = beep {
-            self.game_beeper(on);
+        if let Some(note) = beep {
+            self.game_beeper(note);
         }
         if best > self.game_best && self.game.as_ref().is_some_and(|g| g.over) {
             self.game_best = best;
@@ -524,7 +524,7 @@ impl App {
                 if let Some(g) = self.game.as_mut() {
                     g.sound = self.game_sound;
                 }
-                self.game_beeper(false);
+                self.game_beeper(None);
                 self.save_state();
             }
             Action::GameExit => self.end_game(),

@@ -4,8 +4,9 @@
 //! steered by a finger; measurement symbols fall from the top. Catch the ones of the function asked for ("MEASURE Ω"),
 //! leave the others (WRONG FUNCTION), dodge the high-voltage spikes - each one blows a fuse (OVERLOAD); three blown
 //! fuses read OL. Every eight right catches go a range up (100 mV ... 1000 V, then OVER RANGE): faster, and another
-//! function to measure. A golden CAL calibrates a fuse back in. The beeper plays it: a blip per catch, a buzz for the
-//! wrong function, a long tone for an overload.
+//! function to measure. A golden CAL calibrates a fuse back in. The beeper plays it in tunes - its PWM's pitch is set
+//! per note (the beeper driver's frequency ioctl): a start jingle, catch blips that climb with the combo, an arpeggio a
+//! range up, a low buzz for the wrong function, a falling tone for an overload, a sad tune for OL.
 //!
 //! Pure logic on a 1024 x 600 field, stepped by time; the screen draws its sprites (ui/game.slint).
 
@@ -19,6 +20,24 @@ pub const TIP_Y: f32 = 486.0;
 const CATCH_HALF: f32 = 34.0;
 /// An item's size.
 pub const ITEM: f32 = 64.0;
+// the notes of the tunes, in Hz
+const F4: u32 = 349;
+const A4: u32 = 440;
+const E5: u32 = 659;
+const F5: u32 = 698;
+const FS5: u32 = 740;
+const G5: u32 = 784;
+const GS5: u32 = 831;
+const C6: u32 = 1047;
+const CS6: u32 = 1109;
+const E6: u32 = 1319;
+const FS6: u32 = 1480;
+const G6: u32 = 1568;
+const B6: u32 = 1976;
+const C7: u32 = 2093;
+const E7: u32 = 2637;
+const G7: u32 = 3136;
+
 /// Right catches per range.
 const PER_LEVEL: u32 = 8;
 pub const FUSES: u8 = 3;
@@ -129,8 +148,8 @@ pub struct Game {
     pub flash_until: f64,
     pub over: bool,
     pub sound: bool,
-    /// The beeper's switchings to come: (at, on).
-    beeps: VecDeque<(f64, bool)>,
+    /// The beeper's switchings to come: (at, the note's pitch in Hz while on, `None` off).
+    beeps: VecDeque<(f64, Option<u32>)>,
 }
 
 impl Game {
@@ -158,7 +177,7 @@ impl Game {
         };
         g.target = Sym::FUNCTIONS[g.rand_below(Sym::FUNCTIONS.len())];
         g.say(&format!("MEASURE {}!  dodge HV", g.target.label()), 0xffffff, 2.5);
-        g.tune(&[(60, 60), (60, 60), (160, 0)]);
+        g.tune(&[(C6, 90, 20), (E6, 90, 20), (G6, 90, 20), (C7, 220, 0)]);
         g
     }
 
@@ -191,24 +210,24 @@ impl Game {
         self.msg = Some(Msg { text: text.to_string(), color, until: self.t + secs });
     }
 
-    /// A tune on the beeper: (on ms, off ms) after whatever is queued.
-    fn tune(&mut self, notes: &[(u32, u32)]) {
+    /// A tune on the beeper: (pitch Hz, on ms, off ms) after whatever is queued.
+    fn tune(&mut self, notes: &[(u32, u32, u32)]) {
         let mut at = self.beeps.back().map_or(self.t, |&(t, _)| t.max(self.t));
-        for &(on, off) in notes {
-            self.beeps.push_back((at, true));
+        for &(hz, on, off) in notes {
+            self.beeps.push_back((at, Some(hz)));
             at += on as f64 / 1000.0;
-            self.beeps.push_back((at, false));
+            self.beeps.push_back((at, None));
             at += off as f64 / 1000.0;
         }
     }
 
-    /// The beeper's state now: `Some(on)` when it changes.
-    pub fn beeper(&mut self) -> Option<bool> {
+    /// The beeper's state now, when it changes: `Some(Some(hz))` a note, `Some(None)` quiet.
+    pub fn beeper(&mut self) -> Option<Option<u32>> {
         let mut last = None;
         while self.beeps.front().is_some_and(|&(at, _)| at <= self.t) {
-            last = self.beeps.pop_front().map(|(_, on)| on);
+            last = self.beeps.pop_front().map(|(_, note)| note);
         }
-        if self.sound { last } else { last.map(|_| false) }
+        if self.sound { last } else { last.map(|_| None) }
     }
 
     /// The finger at x: the probe follows.
@@ -291,17 +310,19 @@ impl Game {
                     self.best = self.best.max(self.score);
                     self.items.clear();
                     self.msg = None;
-                    self.tune(&[(500, 120), (120, 120), (700, 0)]);
+                    // a sad tune: G F# F ... E
+                    self.tune(&[(G5, 260, 60), (FS5, 260, 60), (F5, 260, 60), (E5, 700, 0)]);
                 } else {
                     self.say("OVERLOAD!  fuse blown", 0xff3b3b, 1.4);
-                    self.tune(&[(420, 0)]);
+                    // a falling tone: the fuse going
+                    self.tune(&[(E7, 70, 0), (B6, 70, 0), (FS6, 70, 0), (CS6, 70, 0), (GS5, 220, 0)]);
                 }
             }
             Sym::Cal => {
                 self.fuses = (self.fuses + 1).min(FUSES);
                 self.burst(it.x, TIP_Y, 0xffd24a, 18);
                 self.say("CALIBRATED  +1 fuse", 0xffd24a, 1.2);
-                self.tune(&[(40, 50), (40, 50), (90, 0)]);
+                self.tune(&[(G6, 60, 20), (C7, 60, 20), (E7, 140, 0)]);
             }
             s if s == self.target => {
                 self.combo += 1;
@@ -317,9 +338,12 @@ impl Game {
                     }
                     self.target = next;
                     self.say(&format!("RANGE UP  {}   MEASURE {}", self.range_name(), next.label()), 0x45e57a, 2.0);
-                    self.tune(&[(50, 40), (50, 40), (50, 40), (160, 0)]);
+                    // an arpeggio up
+                    self.tune(&[(G6, 70, 15), (C7, 70, 15), (E7, 70, 15), (G7, 240, 0)]);
                 } else {
-                    self.tune(&[(35, 0)]);
+                    // a blip a semitone higher with every catch of the combo
+                    let hz = (G6 as f32 * 2f32.powf(self.combo.min(12) as f32 / 12.0)) as u32;
+                    self.tune(&[(hz, 45, 0)]);
                 }
             }
             _ => {
@@ -327,7 +351,8 @@ impl Game {
                 self.score = self.score.saturating_sub(5);
                 self.burst(it.x, TIP_Y, 0xff9a2e, 8);
                 self.say("WRONG FUNCTION", 0xff9a2e, 1.0);
-                self.tune(&[(180, 0)]);
+                // a low buzz, twice
+                self.tune(&[(A4, 110, 30), (F4, 160, 0)]);
             }
         }
     }
@@ -409,10 +434,12 @@ mod tests {
         assert!(g.items.is_empty(), "it fell off the field");
         // the start tune: on and off again
         let mut g = Game::new(1, 0, true);
-        assert_eq!(g.beeper(), Some(true));
-        g.step(0.07);
-        assert_eq!(g.beeper(), Some(false));
+        assert_eq!(g.beeper(), Some(Some(C6)), "the start jingle's first note");
+        g.step(0.1);
+        assert_eq!(g.beeper(), Some(None));
+        g.step(0.02);
+        assert_eq!(g.beeper(), Some(Some(E6)), "and its second, higher");
         let mut g = Game::new(1, 0, false);
-        assert_eq!(g.beeper(), Some(false), "muted: the beeper stays off");
+        assert_eq!(g.beeper(), Some(None), "muted: the beeper stays off");
     }
 }
