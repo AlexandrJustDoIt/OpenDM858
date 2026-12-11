@@ -81,6 +81,10 @@ the reading and not the converter's noise.
   places: a statistic of one reading is the reading as shown. The trend's axis labels take the same prefix, their
   decimals following the axis step. An overload on show keeps its range's places. The average of many readings
   resolves more than one (see below); it is shown at the readings' resolution, so the column reads alike.
+- **SCPI writes every number with eight decimals** in scientific notation (`-6.25665493E-06`), whatever the range,
+  as the stock firmware does: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?` gives
+  the range in use and the resolution the read-out shows there (`VOLT 1.00000000E+01,1.00000000E-04`); `DIG` sets 4
+  to 8 decimals.
 
 These cases are pinned by `every_range_reads_to_its_resolution`, `the_sign_and_the_point_keep_their_places_on_a_range`
 and `the_statistics_read_as_the_read_out_does` (`meter/src/app/tests.rs`).
@@ -247,13 +251,12 @@ What it says:
 | Full scales, overrange, the converter's ceiling | `hal/src/dm858/range.rs` |
 | Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `meter/src/app/text.rs` |
 | The statistics, the axis prefix, the cursor | `push_trend`, the Math screen - `meter/src/ui/bind.rs`, through `App::places` |
+| How SCPI writes a number, `CONF?` | `scpi_number` - `dmm/src/reading.rs`; `DECIMALS` - `dmm/src/core/format.rs`; `configuration` - `dmmd/src/session.rs` |
 | The cells and the value's size | `Digits`, `Value` - `meter/ui/readout.slint`; the shape in `meter/src/ui/bind.rs` |
 | Conversion periods | `hal/src/dm858/timing.rs` |
 | Rate windows | `dmm/src/core/timing.rs` |
 
 ## Still open
 
-- **SCPI** writes a reading in scientific notation with a settable number of decimals (six by default), whatever
-  the range; the stock's format is not recorded.
 - **The noise against the stock** on the same short, and near full scale (gain noise) - not measured yet.
 - **The diode's range label** reads 2.1 V (`full_scale_label`), its decode's full scale is 2 V (`stock_hw.rs`).

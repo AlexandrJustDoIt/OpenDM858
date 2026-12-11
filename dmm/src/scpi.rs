@@ -88,6 +88,10 @@ pub enum Request {
     GetRate,
     SetDigits(u8),
     GetDigits,
+    /// `CONFigure?`: the function, its range and the read-out's resolution, as the stock answers them.
+    GetConfiguration,
+    /// `[SENSe:]<function>:NPLC?`: the rate as the stock's integration time in power-line cycles.
+    GetNplc,
 
     SetTriggerSource(TriggerSource),
     GetTriggerSource,
@@ -156,6 +160,8 @@ impl Request {
                 | Self::GetAutoRange
                 | Self::GetRate
                 | Self::GetDigits
+                | Self::GetConfiguration
+                | Self::GetNplc
                 | Self::GetTriggerSource
                 | Self::GetSampleCount
                 | Self::GetTriggerCount
@@ -307,6 +313,10 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
         return Ok(Some(Request::GetFunction));
     }
 
+    if cmd == "CONF?" || cmd == "CONFIGURE?" {
+        return Ok(Some(Request::GetConfiguration));
+    }
+
     // CONFigure<path> [range]
     if let Some(rest) = cmd.strip_prefix("CONFIGURE").or_else(|| cmd.strip_prefix("CONF")) {
         let rest = rest.strip_prefix(':').unwrap_or(rest);
@@ -350,6 +360,20 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
             };
         }
         return Err(ScpiError::unknown(format!("unsupported range path: {cmd}")));
+    }
+
+    // [SENSe:]<function>:NPLC: the stock's rate, as integration time in power-line cycles (DCV, DCI and the ohm
+    // functions): 0.4, 5 and 20 are Fast, Medium and Slow.
+    if let Some(function) = split_nplc(cmd) {
+        let f = parse_function(function)?;
+        if !matches!(f, Function::Dcv | Function::Dci | Function::Ohm2 | Function::Ohm4) {
+            return Err(ScpiError::illegal("NPLC is for DCV, DCI, RES and FRES"));
+        }
+        return if cmd.ends_with('?') {
+            Ok(Some(Request::GetNplc))
+        } else {
+            Ok(Some(Request::SetRate(parse_nplc(require(args)?)?)))
+        };
     }
 
     // Generic range: RANG / RANGE / RANG:AUTO.
@@ -574,6 +598,23 @@ fn split_function_suffix(cmd: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// Matches `[SENSe:]<function>:NPLC[ycles]` (optionally with `?`) and returns the function path.
+fn split_nplc(cmd: &str) -> Option<&str> {
+    let core = cmd.strip_suffix('?').unwrap_or(cmd);
+    let core = core.strip_prefix("SENSE:").or_else(|| core.strip_prefix("SENS:")).unwrap_or(core);
+    let function = core.strip_suffix(":NPLCYCLES").or_else(|| core.strip_suffix(":NPLC"))?;
+    (!function.is_empty()).then_some(function)
+}
+
+/// An NPLC argument: power-line cycles, or MIN (Fast), MAX and DEF (Slow, the stock's default).
+fn parse_nplc(s: &str) -> Result<Rate> {
+    match s.trim().to_ascii_uppercase().as_str() {
+        "MIN" | "MINIMUM" => Ok(Rate::Fast),
+        "MAX" | "MAXIMUM" | "DEF" | "DEFAULT" => Ok(Rate::Slow),
+        v => v.parse::<f64>().ok().filter(|p| p.is_finite() && *p > 0.0).map(Rate::from_nplc).ok_or_else(|| bad("NPLC", s)),
+    }
+}
+
 fn require(args: Option<&str>) -> Result<&str> {
     args.ok_or_else(|| ScpiError::illegal("missing argument"))
 }
@@ -596,8 +637,8 @@ fn parse_u32(s: &str) -> Result<u32> {
 
 fn parse_digits(s: &str) -> Result<u8> {
     let v = parse_u32(s)?;
-    if !(4..=7).contains(&v) {
-        return Err(ScpiError::illegal("digits must be 4..=7"));
+    if !(4..=u32::from(crate::core::format::DECIMALS)).contains(&v) {
+        return Err(ScpiError::illegal("digits must be 4..=8"));
     }
     Ok(v as u8)
 }
@@ -750,6 +791,24 @@ mod tests {
         let mut v = parse_line(set, line).unwrap();
         assert_eq!(v.len(), 1, "{line}");
         v.remove(0)
+    }
+
+    #[test]
+    fn the_stocks_configuration_query_and_nplc_rates_parse() {
+        let a = CommandSet::Agilent;
+        assert_eq!(one(a, "CONF?"), Request::GetConfiguration);
+        assert_eq!(one(a, ":CONFIGURE?"), Request::GetConfiguration);
+        assert_eq!(one(a, "VOLT:DC:NPLC 20"), Request::SetRate(Rate::Slow));
+        assert_eq!(one(a, ":SENS:CURR:DC:NPLC 5"), Request::SetRate(Rate::Medium));
+        assert_eq!(one(a, "SENSE:RES:NPLC 0.4"), Request::SetRate(Rate::Fast));
+        assert_eq!(one(a, "FRES:NPLCYCLES MAX"), Request::SetRate(Rate::Slow));
+        assert_eq!(one(a, "VOLT:NPLC MIN"), Request::SetRate(Rate::Fast));
+        assert_eq!(one(a, "VOLT:DC:NPLC 1"), Request::SetRate(Rate::Medium), "between rounds up");
+        assert_eq!(one(a, "VOLT:DC:NPLC 10"), Request::SetRate(Rate::Slow));
+        assert_eq!(one(a, "FRES:NPLC?"), Request::GetNplc);
+        assert!(parse_line(a, "VOLT:AC:NPLC 5").is_err(), "the stock has no NPLC on AC");
+        assert!(parse_line(a, "VOLT:DC:NPLC fast").is_err());
+        assert!(parse_line(a, "VOLT:DC:NPLC -1").is_err());
     }
 
     #[test]

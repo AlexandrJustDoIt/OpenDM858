@@ -201,6 +201,27 @@ impl Rate {
         }
     }
 
+    /// The stock firmware's integration time for this rate, in power-line cycles (its `[SENSe:]<function>:NPLC`).
+    pub fn nplc(self) -> f64 {
+        match self {
+            Self::Fast => 0.4,
+            Self::Medium => 5.0,
+            Self::Slow => 20.0,
+        }
+    }
+
+    /// The rate for an NPLC value: 0.4, 5 and 20 are Fast, Medium and Slow, as on the stock; a value between rounds
+    /// up to the next, so the integration is never shorter than asked.
+    pub fn from_nplc(plc: f64) -> Self {
+        if plc <= 0.4 {
+            Self::Fast
+        } else if plc <= 5.0 {
+            Self::Medium
+        } else {
+            Self::Slow
+        }
+    }
+
     /// The reading resolution the manual ties to this rate and function, in half digits doubled (5½ =
     /// 11). The rate decides for DCV/ACV/DCI/ACI/2WR/4WR (Slow = 5½, Medium and Fast = 4½); the other
     /// functions keep a fixed resolution — Sensor 5½, Continuity/Diode 4½, Freq/Period 5½, Cap 3½
