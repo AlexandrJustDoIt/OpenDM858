@@ -372,6 +372,28 @@ pub enum Debug {
     LastError,
     /// The trace of its last decode.
     LastDebug,
+    /// How the chip's crystal times against the caller's clock ([`TimebaseSample`]).
+    Timebase,
+}
+
+/// A conversion's end bracketed by two looks on the caller's clock: conversion `index` ended between `lo_ns` and
+/// `hi_ns`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndBracket {
+    pub index: u64,
+    pub lo_ns: u64,
+    pub hi_ns: u64,
+}
+
+/// How the chip's crystal times against the caller's clock, on a row whose period the crystal alone sets
+/// (`timing::exact_period_ticks`): each conversion is `ticks` SYSCLK ticks; `first` is the phase's first bracketed
+/// end (the same for as long as the phase holds), `latest` its newest. Two brackets of one phase far apart give the
+/// crystal's frequency against that clock - against NTP's while NTP holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimebaseSample {
+    pub ticks: u64,
+    pub first: EndBracket,
+    pub latest: EndBracket,
 }
 
 /// The answer to a [`Debug`] request.
@@ -381,6 +403,8 @@ pub enum DebugReply {
     Ad(AdRaw),
     Reg(u8),
     Text(Option<String>),
+    /// `None`: no row timing the crystal is running, or its span is not measured yet.
+    Timebase(Option<TimebaseSample>),
 }
 
 /// A front end as the measurement core drives it.

@@ -32,6 +32,8 @@ pub struct SysInfo {
     /// How chronyd keeps the clock and whom it follows (`crate::timesync`), empty where nothing asks it.
     pub sync: String,
     pub server: String,
+    /// The HY3131's crystal as the counter takes it (`crate::timebase`), empty where nothing measures it.
+    pub counter: String,
     /// The WiFi dongle's signal in dBm, where there is one.
     pub wifi_dbm: Option<i32>,
 }
@@ -124,6 +126,15 @@ impl SysInfo {
         format!("{} {}", &t[..10], &t[11..19])
     }
 
+    /// The Clock row on the Hardware page: the time of day, UTC.
+    pub fn clock(&self) -> String {
+        let t = self.time();
+        match t.split_once(' ') {
+            Some((_, hms)) => format!("{hms} UTC"),
+            None => t,
+        }
+    }
+
     /// The time sync row: how close to NTP time the clock is (`crate::timesync`).
     pub fn time_sync(&self) -> String {
         dash_if_empty(&self.sync)
@@ -132,6 +143,11 @@ impl SysInfo {
     /// The time server row: the NTP source the clock follows.
     pub fn time_server(&self) -> String {
         dash_if_empty(&self.server)
+    }
+
+    /// The counter clock row: how far the HY3131's crystal runs from 4.9152 MHz, and where that figure came from.
+    pub fn counter_clock(&self) -> String {
+        dash_if_empty(&self.counter)
     }
 
     /// The WiFi row: the dongle's signal.
@@ -267,7 +283,9 @@ mod tests {
     fn the_time_reads_in_utc_to_the_second() {
         let s = SysInfo { unix_ns: 1_796_983_092_345_000_000, ..SysInfo::default() };
         assert_eq!(s.time(), "2026-12-11 09:58:12");
+        assert_eq!(s.clock(), "09:58:12 UTC");
         assert_eq!(SysInfo::default().time(), "\u{2014}");
+        assert_eq!(SysInfo::default().clock(), "\u{2014}");
         assert_eq!(SysInfo::default().time_sync(), "\u{2014}", "nothing asks chronyd");
         assert_eq!(SysInfo::default().time_server(), "\u{2014}");
         let synced = SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
@@ -318,6 +336,7 @@ mod tests {
             unix_ns: 0,
             sync: String::new(),
             server: String::new(),
+            counter: String::new(),
             wifi_dbm: Some(-61),
         };
         assert_eq!(s.cpu(), "12% \u{b7} 1200 MHz");

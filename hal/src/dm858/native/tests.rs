@@ -60,6 +60,8 @@ struct Run {
     worst_end: u64,
     /// phases lost
     lost_phases: u64,
+    /// the pacer's span at the end: its anchor and latest bracket
+    span: Option<(Bracket, Bracket)>,
 }
 
 /// How a run looks: the table's period, the chip, how long, the lateness of a look, one look in `stall_every`
@@ -142,6 +144,7 @@ fn run(s: Setup) -> Run {
         assert!(seen.t_end + 1 >= chip.end_of(data), "the end is stated no earlier than it was");
         r.worst_end = r.worst_end.max(seen.t_end.saturating_sub(chip.end_of(data)));
     }
+    r.span = p.span();
     r
 }
 
@@ -229,6 +232,24 @@ fn a_chip_off_the_nominal_rate_is_followed() {
         assert_eq!((r.jumps, r.lost_phases), (0, 0), "{nominal} ns {ppm_fast} ppm: {r:?}");
         assert!(r.looks as f64 / r.seen as f64 <= 1.2, "{nominal} ns {ppm_fast} ppm: {r:?}");
     }
+}
+
+#[test]
+fn the_span_times_the_crystal_to_a_ppm_in_ten_minutes() {
+    // DCV's 6.25 ms on a crystal 20 ppm fast: the anchor and the latest bracket, ten minutes apart, bound the period
+    // within a ppm and hold the true one
+    let nominal = 6_250_000u64;
+    let chip = Chip { period: 6_249_875, phase: 333 * US };
+    let r = run(Setup { nominal, chip, seconds: 600, jitter: 200 * US, stall_every: 0, stall: 0, seed: 11, steady: false });
+    assert_eq!(r.lost_phases, 0, "{r:?}");
+    let (a, b) = r.span.expect("a span after ten minutes");
+    let n = (b.index - a.index) as f64;
+    let (shortest, longest) = ((b.lo - a.hi) as f64 / n, (b.hi - a.lo) as f64 / n);
+    assert!(shortest <= 6_249_875.0 && 6_249_875.0 <= longest, "{shortest} .. {longest}");
+    let half_ppm = (longest - shortest) / 2.0 / nominal as f64 * 1e6;
+    assert!(half_ppm < 1.0, "the span bounds the period to {half_ppm} ppm");
+    let ppm = (nominal as f64 / ((shortest + longest) / 2.0) - 1.0) * 1e6;
+    assert!((ppm - 20.0).abs() < 1.0, "the crystal measured {ppm} ppm fast");
 }
 
 #[test]

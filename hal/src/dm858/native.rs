@@ -21,7 +21,8 @@ use std::time::Instant;
 
 use super::adapter::{convert, Legacy};
 use super::frontend::{
-    AdRaw, Config, Configured, Conversion, Converter, Debug, DebugReply, FrontEnd, FrontEndError, Poll, WireFunction,
+    AdRaw, Config, Configured, Conversion, Converter, Debug, DebugReply, EndBracket, FrontEnd, FrontEndError, Poll,
+    TimebaseSample, WireFunction,
 };
 use super::timing;
 
@@ -195,6 +196,13 @@ impl Pacer {
     /// When to look next.
     pub fn due(&self) -> u64 {
         self.due
+    }
+
+    /// The phase's anchor and its latest bracket, once they are far enough apart to measure the period: the span
+    /// grows for as long as the phase holds.
+    fn span(&self) -> Option<(Bracket, Bracket)> {
+        let (a, b) = (self.anchor?, self.reference?);
+        (b.index >= a.index + MEASURE_AFTER).then_some((a, b))
     }
 
     /// The bracket of conversion `k`, from the reference (`k` at or after it).
@@ -418,6 +426,14 @@ struct Watch {
 }
 
 impl Watch {
+    /// The crystal against the core's clock: where this row's period is the crystal's alone and the pacer has a span.
+    fn timebase(&self) -> Option<TimebaseSample> {
+        let ticks = timing::exact_period_ticks(&self.cfg)?;
+        let (a, b) = self.pacer.span()?;
+        let end = |b: Bracket| EndBracket { index: b.index, lo_ns: b.lo, hi_ns: b.hi };
+        Some(TimebaseSample { ticks, first: end(a), latest: end(b) })
+    }
+
     /// The conversion a look's data is, decoded for the configuration.
     fn conversion<F: FrontEnd>(&self, fe: &mut F, data: &[u8; 5], seen: Seen) -> Result<Conversion, FrontEndError> {
         let mut block = AdRaw { bytes: [0; 16], len: 16 };
@@ -560,7 +576,10 @@ impl<F: FrontEnd> Converter for Native<F> {
     }
 
     fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
-        self.legacy.debug(req)
+        match req {
+            Debug::Timebase => Ok(DebugReply::Timebase(self.watch.as_ref().and_then(Watch::timebase))),
+            other => self.legacy.debug(other),
+        }
     }
 }
 

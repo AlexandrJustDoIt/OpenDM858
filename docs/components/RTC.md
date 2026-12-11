@@ -1,8 +1,8 @@
 # The clock: two RTCs and NTP
 
 The meter keeps the time in two real-time clocks and sets it from NTP when it is on a network. The time stamps the
-trend's CSV rows (`GET /trend.csv`) and shows on System > Hardware. This page is what the hardware is, how the stock
-firmware uses it, how ours does, and what was measured.
+trend's CSV rows (`GET /trend.csv`) and shows on System > Hardware > Clock. This page is what the hardware is, how the
+stock firmware uses it, how ours does, and what was measured.
 
 ## The two clocks
 
@@ -66,9 +66,45 @@ booted far off once and slews after, copes with a network that comes and goes, a
 (`chronyc tracking`). Its rate discipline is also what a frequency timebase calibrated against NTP needs: the
 HY3131's crystal measured against a clock whose rate chronyd holds to well under a ppm.
 
-**System > Hardware** shows *Time (UTC)*, *Time sync* (`Synced` with the offset, `Not synced (RTC)`, `Waiting for
-chronyd`, `No NTP client`) and *Time server*, from `chronyc -c -n tracking` every 10 s on a thread of its own
-(`meter/src/timesync.rs`). The meter has no time zone: the time and the CSV are UTC.
+**System > Hardware > Clock** shows *Time (UTC)*, *Time sync* (`Synced` with the offset, `Not synced (RTC)`,
+`Waiting for chronyd`, `No NTP client`) and *Time server*, from `chronyc -c -n tracking` every 10 s on a thread of its
+own (`meter/src/timesync.rs`); the Hardware page's *Clock* row shows the time of day. The meter has no time zone: the
+time and the CSV are UTC.
+
+## The counter's timebase
+
+The counter's readings scale by the HY3131's crystal: a frequency is the input's periods (CTB) over the crystal's
+ticks (CTA) times the crystal's frequency, so a crystal some ppm off puts every frequency, period and pulse width as
+far off. The stock takes 4.91528 MHz for every meter (16.3 ppm over the nominal 4.9152 MHz); ours times its own
+crystal against NTP:
+
+- **The measurement.** The converter brackets conversion ends on the core's clock (`CLOCK_MONOTONIC`, whose rate
+  chronyd holds to NTP's). On a row the crystal alone times - an unchopped AD1 row, DCV's 1024 x 30 ticks a
+  conversion (`timing::exact_period_ticks`; the chopped rows' settling and the RMS converter's rate are measured, not
+  the formula's) - the span from the phase's first bracket to its latest gives the crystal's frequency: to some
+  0.6 ppm over ten minutes, 0.1 ppm over an hour (`Debug::Timebase`, from the pacer in
+  `hal/src/dm858/native.rs`).
+- **When it counts.** The app (`meter/src/timebase.rs`) asks every 10 s while chronyd holds the clock - synced,
+  within a millisecond of NTP time, its rate known to a ppm (chronyc's skew) - and measures from the latest bracket of
+  the first sample in that hold, so every span lies in it; a lapse, or a new phase (another function and back),
+  starts the span again. A measurement its brackets bound to half a ppm is used when it differs from the one in use
+  by 0.05 ppm - the latest, as the crystal follows its temperature - and kept beside the settings
+  (`/data/opendm858/timebase.txt`, written again only when it moved 0.3 ppm), so the next boot starts from it. Until
+  a meter has measured its crystal, the stock's figure stands.
+- **What follows it.** The counter takes the value at once (`timing::counter_clock_hz`): frequency, period and pulse
+  width. The duty cycle is a ratio, and the capacitance ranges are calibrated with the crystal in them (their cal
+  files): neither changes.
+- **System > Hardware > Clock** shows it as *Counter clock*: the crystal's error in ppm, measured on this run,
+  `(kept)` from an earlier one, or `(stock)`.
+
+What else the clock can calibrate:
+
+- **The SoC's 24 MHz crystal** - chronyd does it: every time stamp (the trend's time axis, the CSV's seconds and
+  timestamps, the rates a second) runs at NTP's rate, whatever the crystal's own error.
+- **What the HY3131's crystal times:** the counter, as above. The integration windows are counted in its conversions,
+  so they run as many ppm long or short as the crystal; at tens of ppm the line rejection does not notice.
+- **Not volts, amperes or ohms:** time calibrates time. The reference and the gains need a voltage or a resistance
+  standard.
 
 ## Measured
 
@@ -82,6 +118,9 @@ NTP server:
   slewed that out (below the step threshold). Within seconds it followed the router from the lease, at stratum 4,
   within a few milliseconds and soon under one.
 - **The SoC's crystal** runs some 66-67 ppm fast (chronyd's frequency estimate); chronyd corrects the clock's rate.
+- **The HY3131's crystal** runs some 35 ppm fast: +35.2 and +34.9 ppm, two measurements on DCV ten minutes apart,
+  each within seven minutes of its start (chronyd's skew 0.1-0.3 ppm). The stock takes +16.3 ppm for every meter, so
+  its frequencies read some 19 ppm low on this one.
 - **The static build resolves names:** `chronyd -Q 'pool pool.ntp.org iburst'` (measure, do not set) reached the
   pool from the meter; glibc keeps its dns and files lookups inside libc. The clock had been 1.43 s fast.
 
@@ -89,5 +128,3 @@ NTP server:
 
 - **The SoC's RTC through a power cut:** whether it keeps the time without mains (a primary cell on the PMIC's
   backup pin) or the RX8010 alone carries it. A power cut and a look at both before anything syncs answers it.
-- **The counter's timebase against NTP:** the frequency and period readings scale by the HY3131's crystal; measured
-  against the chrony-disciplined clock over minutes, its ppm error could be corrected.

@@ -31,7 +31,8 @@ converts every 6.25 ms (16 conversions a Medium reading), DCI every 25 ms, ohms 
 (the chopped rows: 25.8 ms measured), continuity every 1.56 ms (the chip's fastest, the stock's row: the beeper judges
 each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as measured
 on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends on a
-whole input cycle. AC readings combine
+whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
+docs/components/RTC.md). AC readings combine
 their conversions in quadrature, periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its
 aperture.
 
