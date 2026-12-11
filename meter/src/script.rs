@@ -391,7 +391,7 @@ input 10
 expect function DCV
 expect range auto
 expect range label AUTO 10 V
-expect display 10.00 V
+expect display 10.000 V
 key up
 expect range index 3
 expect range label 100 V
@@ -428,7 +428,7 @@ expect range auto
         let mut app = App::new();
         run(
             &mut app,
-            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 2.50 V\n\
+            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 2.500 V\n\
              key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper on\nkey beeper\nexpect beeper off\n",
         )
         .unwrap();

@@ -7,6 +7,9 @@ use opendm858_dmm::{Function, Range, Rate};
 
 use super::App;
 
+/// A reading with the code of the one before it within this time is the same conversion read again.
+const REPEAT_WINDOW: std::time::Duration = std::time::Duration::from_millis(20);
+
 impl App {
     /// One frame without the trend interval gate (the `frames` script command): every frame becomes
     /// a trend sample, so scripts and demos fill the trend without waiting out wall time.
@@ -23,10 +26,12 @@ impl App {
         match self.meter.measure(&mut self.front) {
             // a phased read has not produced a reading yet - the screen keeps the last one
             Ok(None) => {}
-            // the HY3131 front end hands the last conversion over again until the next one is done (some 150 reads a
-            // second, 40 conversions): a repeat is no new measurement - not for the digits' averaging (a repeat
-            // "confirmed" every jump of a noisy input as a step), the chart or SCPI
+            // the HY3131 front end hands the last conversion over again until the next one is done (a read every ~7 ms,
+            // a conversion every 25 ms or more): a repeat is no new measurement. But a steady input (a short) gives
+            // the same code conversion after conversion - taken for repeats they froze the display - so only the same
+            // code within REPEAT_WINDOW of the last reading taken is a repeat
             Ok(Some(r)) if !self.front.is_sim()
+                && self.raw_at.is_some_and(|t| self.clock.now().saturating_duration_since(t) < REPEAT_WINDOW)
                 && self.raw_log.back().is_some_and(|(_, p)| {
                     p.raw.to_bits() == r.raw.to_bits() && p.range == r.range && p.function == r.function && p.overload == r.overload
                 }) => {}
@@ -35,6 +40,7 @@ impl App {
                 // below, which must not delay or swallow a quick touch of the probes
                 self.log_raw(r);
                 let now_c = self.clock.now();
+                self.raw_at = Some(now_c);
                 if r.function == Function::Cont {
                     self.cont_sample(r.raw, r.overload, now_c);
                 }
@@ -152,8 +158,10 @@ impl App {
                     // a step must hold: the next sample lands where this one did (within 5 % of the range) - a real
                     // change does, noise that strays over a tenth of the range for one sample does not
                     let far = shown.is_some_and(|l| (r.value - l.value).abs() > fs.abs() * 0.10);
-                    let step = far && self.step_seen.is_some_and(|c| (r.value - c).abs() < fs.abs() * 0.05);
-                    self.step_seen = (far && !step).then_some(r.value);
+                    // ... and by a conversion of its own (another code), not a second copy of the same one
+                    let step = far
+                        && self.step_seen.is_some_and(|(c, bits)| bits != r.raw.to_bits() && (r.value - c).abs() < fs.abs() * 0.05);
+                    self.step_seen = (far && !step).then_some((r.value, r.raw.to_bits()));
                     if step || shown.is_none() {
                         self.disp_sum = 0.0;
                         self.disp_n = 0;

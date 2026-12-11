@@ -253,8 +253,10 @@ pub struct App {
     /// The raw samples summed since the digits last moved (the rate's averaging outside continuity).
     disp_sum: f64,
     disp_n: u32,
-    /// A sample far from the shown value, waiting for the next one to confirm it as a step.
-    step_seen: Option<f64>,
+    /// A sample far from the shown value (and its code), waiting for the next conversion to confirm it as a step.
+    step_seen: Option<(f64, u64)>,
+    /// When the last reading was taken (a repeat of its code within `REPEAT_WINDOW` is the same conversion).
+    raw_at: Option<std::time::Instant>,
     /// Overloaded samples in a row (OL shows from the second).
     ol_run: u32,
     disp_at: Option<std::time::Instant>,
@@ -405,6 +407,7 @@ impl App {
             disp_sum: 0.0,
             disp_n: 0,
             step_seen: None,
+            raw_at: None,
             ol_run: 0,
             disp_at: None,
             trend_range: None,

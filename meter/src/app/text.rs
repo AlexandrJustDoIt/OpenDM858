@@ -111,13 +111,44 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
         let sign = if r.value.is_sign_negative() { "-" } else { "" };
         return (format!("{sign}{s}"), "V".into());
     }
-    let (scaled, prefix) = si_prefix(r.value);
-    // three integer places + the decimals of the advertised resolution: Slow is 5.5 digits
-    // (six shown), Medium and Fast are 4.5 (five). One digit more (as this was) shows the
-    // ADC noise in the extra place and the reading looks much noisier than it is.
-    let dec = if rate == Rate::Slow { 3 } else { 2 };
-    let width = dec + 4;
+    // the digits of the advertised resolution: Slow is 5.5 digits (six shown), Medium and Fast are 4.5 (five). One
+    // digit more shows the ADC noise in the extra place and the reading looks much noisier than it is.
+    let digits: usize = if rate == Rate::Slow { 6 } else { 5 };
+    // As on a bench meter the RANGE sets the unit's prefix and the decimals, not the value: a short on the 100 ohm
+    // range reads 0.01 ohm, not 1.2 milliohm one moment and 800 microohm the next (the value-chosen prefix did that)
+    let (scaled, prefix, int_places) = match value_scale(r) {
+        Some((factor, prefix, places)) => (r.value / factor, prefix, places),
+        None => {
+            let (scaled, prefix) = si_prefix(r.value);
+            (scaled, prefix, 3)
+        }
+    };
+    let dec = digits.saturating_sub(int_places);
+    let width = dec + int_places + 1;
     (no_leading_zeros(&format!("{scaled:0width$.dec$}")), format!("{prefix}{}", r.unit.symbol()))
+}
+
+/// The reading's scale from its range: the factor to divide by, the prefix, and the integer places of the range's
+/// full scale (100 mV: 1e-3, "m", 3; 1 kOhm: 1e3, "k", 1). `None` where the value chooses: frequency and period are
+/// counted (their range is the input's amplitude, not the value's). Continuity is in ohms, a temperature unprefixed.
+fn value_scale(r: &Reading) -> Option<(f64, &'static str, usize)> {
+    match r.function {
+        Function::Freq | Function::Period | Function::Diode => None,
+        Function::Cont => Some((1.0, "", 3)),
+        _ if r.unit.symbol().contains('\u{b0}') => Some((1.0, "", 3)),
+        f => {
+            let Range::Index(i) = r.range else { return None };
+            let fs = range::full_scale(f.wire(), i as i8);
+            if !(fs > 0.0 && fs.is_finite()) {
+                return None;
+            }
+            let (scaled, prefix) = si_prefix(fs);
+            let factor = fs / scaled;
+            // 1 -> 1 place, 10 -> 2, 100 -> 3 (a full scale of 50 MOhm has two)
+            let places = (scaled.abs().log10().floor() as usize + 1).clamp(1, 3);
+            Some((factor, prefix, places))
+        }
+    }
 }
 
 /// The leading zeros of the integer places go, as on a meter's display (the value is right-aligned, so the digits

@@ -163,7 +163,7 @@ fn second_measures_the_same_input_in_its_own_function() {
     press(&mut app, Action::Second(Some(Function::Acv)));
     assert_eq!(app.screen, Screen::Main);
     assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
-    assert_eq!(app.second_text(), "2.50 V");
+    assert_eq!(app.second_text(), "2.500 V");
     press(&mut app, Action::Second(None));
     assert_eq!(app.second_text(), "off");
 }
