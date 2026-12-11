@@ -24,6 +24,7 @@ pub(super) struct Tables {
     /// The update browser's entries, and its Install and Cancel while it asks.
     pub(super) browse: Vec<Action>,
     pub(super) confirm: Vec<Action>,
+    pub(super) update: Vec<Action>,
     /// The keyboard's keys.
     pub(super) keys: Vec<Action>,
 }
@@ -37,6 +38,7 @@ impl Default for Tables {
             page: Vec::new(),
             browse: Vec::new(),
             confirm: Vec::new(),
+            update: Vec::new(),
             keys: Vec::new(),
         }
     }
@@ -118,6 +120,14 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
             q.borrow_mut().push(a);
         }
     });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_update_item(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().update.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    g.on_notes_back(fixed(Action::NotesBack));
     let (q, t) = (queue.clone(), tables.clone());
     g.on_kb_key(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().keys.get(i).copied());

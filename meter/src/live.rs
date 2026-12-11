@@ -146,6 +146,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
         // the network workers' answers (Apply, the WiFi scan) and the fresh link lamps
         app.poll_net();
+        // the look for a newer release after the start, once the network and the clock are up
+        app.start_ota_check();
 
         // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
         remote.set_control(app.remote_on);

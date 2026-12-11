@@ -27,6 +27,7 @@ mod boot;
 mod clock;
 mod measure;
 mod meter;
+mod ota;
 mod overlay;
 mod smooth;
 mod state;
@@ -40,6 +41,8 @@ mod tests;
 pub use action::Action;
 pub use clock::Clock;
 pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
+pub(crate) use ota::note_lines;
+pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
 pub use trend::{ChartAt, TrendScale, TrendSpan};
@@ -55,6 +58,8 @@ pub enum Screen {
     Trigger,
     Second,
     About,
+    /// What's new in the release on offer (System > Updates, or the popup when one is found)
+    Notes,
 }
 
 impl Screen {
@@ -67,6 +72,7 @@ impl Screen {
             Self::Trigger => "trigger",
             Self::Second => "second",
             Self::About => "about",
+            Self::Notes => "notes",
         }
     }
 }
@@ -130,6 +136,9 @@ pub enum MenuPage {
     /// The wired network: the addressing mode, the addresses, SSH, and the Apply.
     Ethernet,
     Limits,
+    /// Updates over the network: the version running, the channel, the look after a start, Check now, the release on
+    /// offer and its notes, and the USB stick's browser.
+    Updates,
 }
 
 impl MenuPage {
@@ -144,6 +153,7 @@ impl MenuPage {
             Self::Clock => "Clock",
             Self::Ethernet => "Ethernet",
             Self::Limits => "Limit",
+            Self::Updates => "Updates",
         }
     }
 }
@@ -217,6 +227,8 @@ pub struct App {
     net_busy: bool,
     /// When the top-bar link lamps were last refreshed (they track the cable and DHCP every 2 s).
     net_refresh_at: std::time::Instant,
+    /// updates over the network (`ota`)
+    pub ota: ota::Ota,
     /// What System > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
     pub sys: crate::sysinfo::SysInfo,
     /// When the Hardware figures were last read (once a second is plenty).
@@ -328,6 +340,7 @@ impl App {
             net_rx,
             net_busy: false,
             net_refresh_at: std::time::Instant::now(),
+            ota: ota::Ota::default(),
             sys: crate::sysinfo::SysInfo::default(),
             sys_refresh_at: std::time::Instant::now(),
             timesync: None,

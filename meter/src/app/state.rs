@@ -120,6 +120,12 @@ impl App {
                     }
                     "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
+                    "update_channel" => {
+                        if let Some(c) = crate::ota::Channel::parse(v) {
+                            self.ota.channel = c;
+                        }
+                    }
+                    "update_check" => self.ota.at_start = v.trim() != "off",
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -160,6 +166,11 @@ impl App {
             self.limit_lo,
             self.limit_hi
         );
+        content.push_str(&format!(
+            "update_channel={}\nupdate_check={}\n",
+            self.ota.channel.word(),
+            if self.ota.at_start { "on" } else { "off" }
+        ));
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
     }

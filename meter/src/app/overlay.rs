@@ -37,6 +37,8 @@ pub enum ListKind {
     TrendScale,
     /// The filters, from the Display page.
     Filter,
+    /// The update channels, from System > Updates.
+    UpdateChannel,
 }
 
 impl ListKind {
@@ -50,6 +52,7 @@ impl ListKind {
                 | ListKind::WifiSsid
                 | ListKind::TrendScale
                 | ListKind::Filter
+                | ListKind::UpdateChannel
         )
     }
 
@@ -66,6 +69,7 @@ impl ListKind {
             ListKind::TrendSpan => "span",
             ListKind::TrendScale => "scale",
             ListKind::Filter => "filter",
+            ListKind::UpdateChannel => "channel",
         }
     }
 }
@@ -79,6 +83,8 @@ pub enum Overlay {
     Keyboard(Keyboard),
     /// The update browser's "install this file?" question, with the file's name.
     InstallConfirm(String),
+    /// A newer release on GitHub: Later, What's new, Download (`App::ota`).
+    UpdateFound,
 }
 
 impl Overlay {
@@ -89,6 +95,7 @@ impl Overlay {
             Overlay::Menu(p) => format!("menu:{}", format!("{p:?}").to_ascii_lowercase()),
             Overlay::Keyboard(_) => "keyboard".into(),
             Overlay::InstallConfirm(_) => "confirm".into(),
+            Overlay::UpdateFound => "update".into(),
         }
     }
 }

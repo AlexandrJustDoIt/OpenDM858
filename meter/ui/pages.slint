@@ -60,6 +60,50 @@ export component Page inherits Rectangle {
     }
 }
 
+// What's new in the release on offer: its notes in the body's place, scrolling, and Back along the bottom like the
+// pages' (src/app/ota.rs `note_lines`).
+export component NotesPage inherits Rectangle {
+    border-radius: max(Theme.radius, 8px);
+    border-width: 1px;
+    border-color: Theme.panel-border;
+    background: Theme.panel;
+    TouchArea {}
+    BaseText {
+        x: 14px;
+        base: 28px;
+        text: Meter.notes-title;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    flick := Flickable {
+        x: 0px;
+        y: 40px;
+        width: parent.width;
+        height: parent.height - 40px - 76px;
+        content-width: self.width;
+        content-height: Meter.notes-content-height;
+        content-y <=> Meter.notes-scroll;
+        for line in Meter.notes-lines: BaseText {
+            x: 14px;
+            base: line.base;
+            text: line.text;
+            color: line.kind == 2 ? Theme.label : Theme.text;
+            font-size: line.kind == 2 ? 16px : 14px;
+            font-weight: 500;
+        }
+    }
+    Btn {
+        x: 0px;
+        y: parent.height - 70px;
+        width: parent.width;
+        height: 60px;
+        text: "Back";
+        accessible-label: "Back";
+        clicked => { Meter.notes-back(); }
+    }
+}
+
 // The update browser: the USB stick's folder in the settings dialog's place, over a dimmed screen, and the install
 // question over the listing. Only its buttons act, so it cannot be dismissed by accident. A long folder scrolls.
 export component BrowseDialog inherits Rectangle {

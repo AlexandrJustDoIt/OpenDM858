@@ -207,7 +207,8 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
             rows.push(("Remote control".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
             rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
-            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
+            let offer = app.ota.release().map_or(String::new(), |r| format!("{} available", r.version));
+            rows.push(("Updates".into(), offer, Action::MenuOpen(MenuPage::Updates), false));
             rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
             rows.push(("About".into(), String::new(), Action::About, false));
         }
@@ -227,6 +228,19 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Time sync".into(), s.time_sync(), Action::Nop, false));
             rows.push(("Time server".into(), s.time_server(), Action::Nop, false));
             rows.push(("Counter clock".into(), s.counter_clock(), Action::Nop, false));
+        }
+        MenuPage::Updates => {
+            let o = &app.ota;
+            rows.push(("Installed".into(), crate::ota::Version::running().to_string(), Action::Nop, false));
+            rows.push(("Channel".into(), o.channel.name().into(), Action::UpdateChannelDropdown, false));
+            rows.push(("Check at start".into(), if o.at_start { "On" } else { "Off" }.into(), Action::UpdateAtStartToggle, o.at_start));
+            rows.push(("Check now".into(), o.status(), Action::UpdateCheck, false));
+            if let Some(r) = o.release() {
+                let size = format!("{:.1} MB", r.gel.size as f64 / 1e6);
+                rows.push((format!("Download {}", r.version), size, Action::UpdateDownload, true));
+                rows.push(("What's new".into(), r.date.clone(), Action::UpdateNotes, false));
+            }
+            rows.push(("From USB stick".into(), String::new(), Action::UpdateBrowse, false));
         }
         MenuPage::Ethernet => {
             // the wired network: the same row style as WiFi Config
@@ -327,8 +341,29 @@ pub fn body(app: &App) -> Vec<Button> {
             let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
             grid(vec![item("Back", Action::Back, false)], 1, 1, area)
         }
-        Screen::Browse => Vec::new(),
+        // the notes page has its own Back (ui/pages.slint)
+        Screen::Browse | Screen::Notes => Vec::new(),
     }
+}
+
+/// The popup of a newer release (ui/overlays.slint `UpdateDialog`): a box in the middle of the screen.
+pub(crate) const UPDATE_DIALOG: Rect = Rect::new((W - 600) / 2, 140, 600, 270);
+
+/// The popup's buttons along its bottom: Later, What's new, Download - Later alone while it downloads.
+pub fn update_popup_items(app: &App) -> Vec<Button> {
+    let d = UPDATE_DIALOG;
+    let area = Rect::new(d.x + 20, d.y + d.h - 20 - 54, d.w - 40, 54);
+    let items = if matches!(app.ota.busy, crate::app::OtaBusy::Downloading(..)) {
+        vec![item("Later", Action::UpdateLater, false)]
+    } else {
+        vec![
+            item("Later", Action::UpdateLater, false),
+            item("What's new", Action::UpdateNotes, false),
+            item("Download", Action::UpdateDownload, true),
+        ]
+    };
+    let n = items.len() as i32;
+    grid(items, n, 1, area)
 }
 
 /// The keyboard sheet's rect at the bottom of the screen.
@@ -461,6 +496,12 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
             crate::app::TrendScale::ALL
                 .iter()
                 .map(|&s| (s.name().to_string(), Action::TrendScaleSet(s), s == app.trend.scale))
+                .collect(),
+        ),
+        ListKind::UpdateChannel => menu_list(
+            crate::ota::Channel::ALL
+                .iter()
+                .map(|&c| (c.name().to_string(), Action::UpdateChannelSet(c), c == app.ota.channel))
                 .collect(),
         ),
         ListKind::Filter => {

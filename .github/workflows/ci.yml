@@ -32,7 +32,10 @@ jobs:
           path: meter/target/test-shots/*.png
           if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
-        run: (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
+        # ring (the updates' TLS crypto) compiles a little C for the target with the ARM GCC (meter/.cargo/config.toml)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf
+          (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
       - name: Shell syntax
         run: |
           for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done

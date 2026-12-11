@@ -261,6 +261,72 @@ export component MenuDialog inherits Rectangle {
     }
 }
 
+// A newer release on GitHub, over a dimmed screen: what it is, the download's progress or failure, and Later /
+// What's new / Download (src/ui/layout.rs `UPDATE_DIALOG`, `update_popup_items`). Only its buttons act.
+export component UpdateDialog inherits Rectangle {
+    background: #0000008c;
+    TouchArea {}
+    dialog := Rectangle {
+        x: (parent.width - 600px) / 2;
+        y: 140px;
+        width: 600px;
+        height: 270px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.accent;
+        border-radius: 8px;
+        TouchArea {}
+        Text {
+            x: 20px;
+            y: 22px;
+            width: parent.width - 40px;
+            height: 36px;
+            text: Meter.update-title;
+            color: Theme.text;
+            font-size: 22px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 20px;
+            y: 66px;
+            width: parent.width - 40px;
+            height: 26px;
+            text: Meter.update-detail;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: 20px;
+            y: 104px;
+            width: parent.width - 40px;
+            height: 64px;
+            text: Meter.update-progress;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 500;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        for it[i] in Meter.update-items: Btn {
+            x: it.x - dialog.x;
+            y: it.y - dialog.y;
+            width: it.w;
+            height: it.h;
+            text: it.text;
+            accessible-label: it.label;
+            active: it.active;
+            clicked => { Meter.update-item(i); }
+        }
+    }
+}
+
 // A short message under the top bar, in the warning colour.
 export component Toast inherits Rectangle {
     in property <string> text;

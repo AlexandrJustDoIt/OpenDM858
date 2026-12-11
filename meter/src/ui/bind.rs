@@ -40,7 +40,11 @@ pub(super) struct Binding {
     tlabels: Rc<VecModel<TimeLabel>>,
     stats: Rc<VecModel<StatRow>>,
     /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
-    scrolled: RefCell<[Scrolled; 3]>,
+    scrolled: RefCell<[Scrolled; 4]>,
+    /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
+    update: Rc<VecModel<ButtonData>>,
+    notes: Rc<VecModel<PageLine>>,
+    notes_of: RefCell<String>,
 }
 
 /// A list that scrolls: its Flickable's content-y is a property of the meter global.
@@ -49,10 +53,11 @@ pub(super) enum List {
     Menu = 0,
     Drop = 1,
     Browse = 2,
+    Notes = 3,
 }
 
 impl List {
-    pub(super) const ALL: [List; 3] = [List::Menu, List::Drop, List::Browse];
+    pub(super) const ALL: [List; 4] = [List::Menu, List::Drop, List::Browse, List::Notes];
 
     /// Its Flickable, as `ElementQuery::match_id` finds it.
     pub(super) fn element_id(self) -> &'static str {
@@ -60,6 +65,7 @@ impl List {
             List::Menu => "MenuDialog::flick",
             List::Drop => "DropList::flick",
             List::Browse => "BrowseDialog::flick",
+            List::Notes => "NotesPage::flick",
         }
     }
 
@@ -70,6 +76,7 @@ impl List {
             List::Menu => g.get_menu_scroll(),
             List::Drop => g.get_list_scroll(),
             List::Browse => g.get_browse_scroll(),
+            List::Notes => g.get_notes_scroll(),
         }
     }
 
@@ -79,6 +86,7 @@ impl List {
             List::Menu => g.set_menu_scroll(y),
             List::Drop => g.set_list_scroll(y),
             List::Browse => g.set_browse_scroll(y),
+            List::Notes => g.set_notes_scroll(y),
         }
     }
 }
@@ -154,6 +162,38 @@ impl Binding {
         false
     }
 
+    /// What's new: the notes of the release on offer as lines, made when the release changes; a new one starts at the
+    /// top.
+    fn push_notes(&self, ui: &MainWindow, app: &App) {
+        let g = ui.global::<UiMeter>();
+        let release = app.ota.release().filter(|_| app.screen == Screen::Notes);
+        g.set_notes_shown(release.is_some());
+        let Some(r) = release else {
+            self.keep_scroll(ui, List::Notes, String::new(), 0, 0);
+            return;
+        };
+        const LINE: i32 = 22;
+        if *self.notes_of.borrow() != r.tag {
+            *self.notes_of.borrow_mut() = r.tag.clone();
+            g.set_notes_title(format!("What's new in {} ({})", r.version, r.date).into());
+            let notes = if r.notes.trim().is_empty() { "No notes with this release." } else { r.notes.as_str() };
+            let lines = crate::app::note_lines(notes, 118);
+            g.set_notes_content_height((lines.len() as i32 * LINE + 8) as f32);
+            sync_rows(
+                &self.notes,
+                lines.into_iter().enumerate().map(|(i, (heading, text))| PageLine {
+                    key: SharedString::new(),
+                    text: text.into(),
+                    kind: if heading { 2 } else { 0 },
+                    base: (18 + i as i32 * LINE) as f32,
+                }),
+            );
+        }
+        let room = 470 - 40 - 76;
+        let content = g.get_notes_content_height() as i32;
+        self.keep_scroll(ui, List::Notes, r.tag.clone(), content, room);
+    }
+
     /// The trend's value axis on show (low, high), as drawn on the last frame.
     pub fn shown_axis(&self) -> Option<(f64, f64)> {
         self.chart.borrow().shown
@@ -177,6 +217,9 @@ impl Binding {
             tlabels: Rc::new(VecModel::default()),
             stats: Rc::new(VecModel::default()),
             scrolled: RefCell::default(),
+            update: Rc::new(VecModel::default()),
+            notes: Rc::new(VecModel::default()),
+            notes_of: RefCell::default(),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -185,6 +228,8 @@ impl Binding {
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
         g.set_browse_items(ModelRc::from(b.browse.clone()));
         g.set_browse_confirm_items(ModelRc::from(b.confirm.clone()));
+        g.set_update_items(ModelRc::from(b.update.clone()));
+        g.set_notes_lines(ModelRc::from(b.notes.clone()));
         g.set_kb_keys(ModelRc::from(b.keys.clone()));
         g.set_main_cells(ModelRc::from(b.main_cells.clone()));
         g.set_second_cells(ModelRc::from(b.second_cells.clone()));
@@ -282,7 +327,7 @@ impl Binding {
         }
         g.set_brightness(app.brightness as i32);
 
-        let shown = !matches!(app.screen, Screen::Main | Screen::Browse);
+        let shown = !matches!(app.screen, Screen::Main | Screen::Browse | Screen::Notes);
         g.set_page_shown(shown);
         let (title, lines) = if shown { page_text(app) } else { (String::new(), Vec::new()) };
         g.set_page_title(title.into());
@@ -299,6 +344,17 @@ impl Binding {
         tables.browse = sync(&self.browse, &entries);
         let folder = if browse { format!("folder {}", app.browse_dir) } else { String::new() };
         self.keep_scroll(ui, List::Browse, folder, content, area.h);
+        // the popup of a newer release, and its notes
+        let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound));
+        g.set_update_shown(popup);
+        if popup {
+            let (title, detail, progress) = app.ota.popup_text();
+            g.set_update_title(title.into());
+            g.set_update_detail(detail.into());
+            g.set_update_progress(progress.into());
+        }
+        tables.update = sync(&self.update, &if popup { layout::update_popup_items(app) } else { Vec::new() });
+        self.push_notes(ui, app);
         // the install question draws over any screen: the browser's, or the main one after a network upload
         let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
@@ -377,7 +433,7 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             let rows = layout::about_rows(app).into_iter().enumerate();
             ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())
         }
-        Screen::Main | Screen::Browse => (String::new(), Vec::new()),
+        Screen::Main | Screen::Browse | Screen::Notes => (String::new(), Vec::new()),
     }
 }
 

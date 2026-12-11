@@ -10,8 +10,12 @@ use super::boot::{self, BootDisk, OUR_LOADER};
 use super::{App, Overlay};
 
 /// Install an update package the user picked: a GEL (the stock updater's gzip tar) or a boot image, with the loader
-/// of its release (in the GEL, or next to the image); see `install_package_on`.
+/// of its release (in the GEL, or next to the image); see `install_package_on`. `OPEN_DM_NO_INSTALL=1` refuses every
+/// install, whoever answers the question: for trying the update flow on a meter that must not be written.
 pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
+    if std::env::var_os("OPEN_DM_NO_INSTALL").is_some() {
+        return Err("installs are off in this run (OPEN_DM_NO_INSTALL)".into());
+    }
     install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"))
 }
 

@@ -21,6 +21,13 @@ i-slint-backend-testing = { version = "=1.19.1", default-features = false }
 fontique = { version = "=0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
 # Deflate for the Remote UI's frames (the browser inflates them itself): pure Rust, already in the tree via flate2.
 miniz_oxide = "0.9"
+# Updates over the network (src/ota.rs): HTTPS to GitHub's releases. rustls with ring's crypto (aws-lc, ureq's default,
+# needs cmake) and Mozilla's root certificates built in - the meter has no certificate store. The API's answer is JSON;
+# a downloaded GEL is checked against the SHA-256 GitHub gives for it.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+sha2 = "0.11"
 
 [build-dependencies]
 slint-build = "=1.19.1"
