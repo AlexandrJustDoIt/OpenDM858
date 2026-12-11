@@ -96,9 +96,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         app.measure();
         let mut user = false;
 
-        // touch input (poll frequently for responsiveness)
-        for t in touch.poll_touches() {
-            view.touch(&mut app, t);
+        // touch input (poll frequently for responsiveness): every finger's steps since the last turn, together
+        let fingers = touch.poll_touches();
+        if !fingers.is_empty() {
+            view.touches(&mut app, &fingers);
             user = true;
         }
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
@@ -149,8 +150,9 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
         remote.set_control(app.remote_on);
         remote.set_export(app.meter.memory(), app.meter.now_ns());
-        for t in remote.drain_touches() {
-            view.touch(&mut app, t);
+        let fingers = remote.drain_touches();
+        if !fingers.is_empty() {
+            view.touches(&mut app, &fingers);
             user = true;
         }
         for (line, reply) in remote.drain_cmds() {
@@ -184,6 +186,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             grid += PACE * period;
         }
         let slot = grid + PACE * period;
+        // a list still gliding after a flick: a frame at every vblank until it stops (drawn when the last one is shown)
+        if view.animating() && held.is_empty() && display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            user = true;
+        }
         if user || (held.is_empty() && drawn_for != slot && now >= grid + period) {
             let t = std::time::Instant::now();
             let c = thread_cpu();

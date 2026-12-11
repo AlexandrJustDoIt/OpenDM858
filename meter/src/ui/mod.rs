@@ -30,8 +30,9 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
 
-use crate::app::{Action, App};
-use crate::input::touch::Touch;
+use crate::app::{Action, App, Screen};
+use crate::input::gesture::{Area, ChartGesture, Gestures, Out, Pointer};
+use crate::input::touch::{Phase, Touch};
 use layout::{H, W};
 use crate::view::View;
 use xrgb::Xrgb8888;
@@ -68,6 +69,11 @@ pub struct SlintView {
     whole: Cell<bool>,
     /// The faces the value can be drawn in (`fonts`).
     faces: Vec<String>,
+    /// The fingers: one is Slint's pointer, two a gesture on the trend (`crate::input::gesture`).
+    gestures: Gestures,
+    /// The value axis a vertical gesture took hold on (low, high): `Some(None)` when none was on show (no readings
+    /// yet), and then the gesture does nothing.
+    value_from: Option<Option<(f64, f64)>>,
 }
 
 impl SlintView {
@@ -100,6 +106,8 @@ impl SlintView {
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
             faces,
+            gestures: Gestures::default(),
+            value_from: None,
         })
     }
 
@@ -159,6 +167,15 @@ impl SlintView {
                 // a finger leaves no pointer behind to hover
                 w.dispatch_event(WindowEvent::PointerExited);
             }
+            Pointer::Cancel => {
+                // the press goes without a click: Exit drops what holds it (a TouchArea cancels), and a release far off
+                // the window clears a press a scrolling list still holds back (Slint delivers it only with a release
+                // of the same button, and off the window it clicks nothing)
+                w.dispatch_event(WindowEvent::PointerExited);
+                let off = LogicalPosition::new(-1000.0, -1000.0);
+                w.dispatch_event(WindowEvent::PointerReleased { position: off, button });
+                w.dispatch_event(WindowEvent::PointerExited);
+            }
         }
     }
 
@@ -171,19 +188,69 @@ impl SlintView {
         actions.len()
     }
 
+    /// Where the trend's grid takes two-finger gestures now: on the main screen, with nothing open over it and the
+    /// time chart on show (not the histogram).
+    fn chart_area(&self, app: &App) -> Option<Area> {
+        (app.screen == Screen::Main && app.overlays().is_empty() && !app.trend.hist).then(|| Area {
+            x: self.ui.get_trend_grid_x().round() as i32,
+            y: self.ui.get_trend_grid_y().round() as i32,
+            w: self.ui.get_trend_points(),
+            h: self.ui.get_trend_rows(),
+        })
+    }
+
+    /// What two fingers on the trend's grid ask the chart for.
+    fn chart_gesture(&mut self, app: &App, c: ChartGesture) {
+        let (w, h) = (self.ui.get_trend_points(), self.ui.get_trend_rows());
+        let action = match c {
+            ChartGesture::Start | ChartGesture::End => {
+                self.value_from = None;
+                None
+            }
+            ChartGesture::Span { steps, x } => Some(Action::TrendSpanStep { steps, x, width: w }),
+            ChartGesture::Pan { dx } => Some(Action::TrendPan { dx, width: w }),
+            ChartGesture::Value { m0, s0, m, s } => {
+                // from the axis on show when the gesture took hold, so the values under the fingers stay there
+                let from = *self.value_from.get_or_insert_with(|| self.binding.shown_axis());
+                from.map(|from| {
+                    let wide = (from.1 - from.0).abs() * 1000.0;
+                    let last = (h - 1) as f64;
+                    let (lo, hi) = scale::by_fingers(from, last, (m0, s0), (m, s), (bind::trend_min_span(app), wide));
+                    Action::TrendAxis { lo, hi }
+                })
+            }
+        };
+        if let Some(a) = action {
+            self.actions.borrow_mut().push(a);
+        }
+    }
+
+    /// Every button on screen, in the order they are drawn.
+    fn buttons(&self) -> Vec<i_slint_backend_testing::ElementHandle> {
+        use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+        ElementQuery::from_root(&self.ui).match_descendants().match_accessible_role(AccessibleRole::Button).find_all()
+    }
+
+    /// The list that scrolls holding button `el`, and where its room is on screen (top, bottom).
+    fn list_holding(&self, el: &i_slint_backend_testing::ElementHandle) -> Option<(bind::List, f32, f32)> {
+        use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+        let (p, label) = (el.absolute_position(), el.accessible_label());
+        bind::List::ALL.into_iter().find_map(|list| {
+            let flick = ElementQuery::from_root(&self.ui).match_descendants().match_id(list.element_id()).find_first()?;
+            let inside = flick.query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+            inside.iter().any(|b| b.accessible_label() == label && b.absolute_position() == p).then(|| {
+                let (fp, fs) = (flick.absolute_position(), flick.size());
+                (list, fp.y, fp.y + fs.height)
+            })
+        })
+    }
+
     /// Scripted time moves on a second for each tap, so two taps never count as a double click.
     fn step_time(&self) {
         if let Some(t) = self.fixed_time.get() {
             self.fixed_time.set(Some(t + Duration::from_secs(1)));
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Pointer {
-    Down,
-    Move,
-    Up,
 }
 
 impl View for SlintView {
@@ -198,20 +265,40 @@ impl View for SlintView {
     }
 
     fn press(&mut self, app: &mut App, label: &str) -> Result<(), String> {
-        use i_slint_backend_testing::{AccessibleRole, ElementQuery};
         self.binding.push(&self.ui, app);
+        let mut buttons = self.buttons();
+        let find = |buttons: &[i_slint_backend_testing::ElementHandle]| {
+            buttons.iter().rposition(|b| b.accessible_label().is_some_and(|l| l == label))
+        };
+        // scrolled out of its list: the list scrolls until it shows, as a finger would scroll it
+        if find(&buttons).is_none() && self.binding.reveal(&self.ui, label) {
+            buttons = self.buttons();
+        }
         // the last button with the label is the one drawn on top (a list over the bar, the menu over the screen)
-        let buttons = ElementQuery::from_root(&self.ui)
-            .match_descendants()
-            .match_accessible_role(AccessibleRole::Button)
-            .find_all();
-        let Some(el) = buttons.iter().rev().find(|b| b.accessible_label().is_some_and(|l| l == label)) else {
+        let Some(el) = find(&buttons).map(|i| &buttons[i]) else {
             let on_screen: Vec<String> = buttons.iter().filter_map(|b| b.accessible_label()).map(|l| l.to_string()).collect();
             return Err(format!("no button {label:?} on screen; there are: {}", on_screen.join(", ")));
         };
-        let (p, s) = (el.absolute_position(), el.size());
+        // partly out of its list: the rest of it scrolls in
+        let (mut p, s) = (el.absolute_position(), el.size());
+        if let Some((list, top, bottom)) = self.list_holding(el) {
+            let by = if p.y < top { top - p.y } else { (bottom - (p.y + s.height)).min(0.0) };
+            if by != 0.0 {
+                list.set_scroll(&self.ui, list.scroll(&self.ui) + by);
+                p = el.absolute_position();
+            }
+        }
         self.tap(app, (p.x + s.width / 2.0) as i32, (p.y + s.height / 2.0) as i32);
         Ok(())
+    }
+
+    fn visible(&mut self, app: &App, label: &str) -> bool {
+        self.binding.push(&self.ui, app);
+        self.buttons().iter().filter(|b| b.accessible_label().is_some_and(|l| l == label)).any(|b| {
+            let (p, s) = (b.absolute_position(), b.size());
+            let mid = p.y + s.height / 2.0;
+            self.list_holding(b).is_none_or(|(_, top, bottom)| (top..bottom).contains(&mid))
+        })
     }
 
     fn canvas(&mut self, app: &App) -> &Canvas {
@@ -220,19 +307,49 @@ impl View for SlintView {
         &self.cv
     }
 
-    /// What the finger reaches answers (a held button shows it), and the actions it asks for run on `app`.
     fn touch(&mut self, app: &mut App, t: Touch) {
-        if matches!(t, Touch::Down(..)) {
-            self.step_time();
+        self.touches(app, &[t]);
+    }
+
+    /// What the fingers reach answers (a held button shows it), and the actions they ask for run on `app`: one finger
+    /// is Slint's pointer, two on the trend's grid a gesture (`crate::input::gesture`). Slint sees the app as it is
+    /// before the first step, and again before a step of its pointer, or a new finger, once an action changed it (a
+    /// tap that opened a list, then the next press); a gesture's own steps draw nothing in between.
+    fn touches(&mut self, app: &mut App, batch: &[Touch]) {
+        let mut stale = true;
+        for &t in batch {
+            if t.phase == Phase::Down {
+                self.step_time();
+                if std::mem::take(&mut stale) {
+                    self.binding.push(&self.ui, app);
+                }
+            }
+            for out in self.gestures.feed(t, self.chart_area(app)) {
+                match out {
+                    Out::Pointer(p, x, y) => {
+                        if std::mem::take(&mut stale) {
+                            self.binding.push(&self.ui, app);
+                        }
+                        self.pointer(x, y, p);
+                    }
+                    Out::Chart(c) => self.chart_gesture(app, c),
+                }
+            }
+            if self.run_actions(app) > 0 {
+                stale = true;
+            }
         }
-        self.binding.push(&self.ui, app);
-        let (x, y, ev) = match t {
-            Touch::Down(x, y) => (x, y, Pointer::Down),
-            Touch::Move(x, y) => (x, y, Pointer::Move),
-            Touch::Up(x, y) => (x, y, Pointer::Up),
-        };
-        self.pointer(x, y, ev);
+        // the gestures' moves in the batch, judged as one frame
+        for out in self.gestures.flush() {
+            if let Out::Chart(c) = out {
+                self.chart_gesture(app, c);
+            }
+        }
         self.run_actions(app);
+    }
+
+    fn animating(&self) -> bool {
+        self.window.has_active_animations()
     }
 
     fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
@@ -295,14 +412,14 @@ mod tests {
         assert_eq!(app.brightness, 100);
         assert_eq!(app.toast, "no control at 640,124");
         // the track starts at x 766 and is 136 px wide
-        v.touch(&mut app, Touch::Down(780, 124));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 780, 124));
         assert_eq!(app.brightness, 10);
-        v.touch(&mut app, Touch::Move(834, 124));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 834, 124));
         assert_eq!(app.brightness, 50);
         // past the end of the track: the most there is
-        v.touch(&mut app, Touch::Move(1000, 130));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 1000, 130));
         assert_eq!(app.brightness, 100);
-        v.touch(&mut app, Touch::Up(900, 130));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 130));
         assert_eq!(app.brightness, 98);
         assert_eq!(app.menu_page(), Some(MenuPage::Display));
     }
@@ -381,12 +498,161 @@ mod tests {
         let (mut v, mut app) = (view(), App::new());
         let before = v.canvas(&app).px.clone();
         // the ACV button, held: drawn pressed, nothing run yet
-        v.touch(&mut app, Touch::Down(130, 566));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 130, 566));
         let held = v.canvas(&app).px.clone();
         assert_ne!(before, held);
         assert_eq!(app.meter.settings().function, Function::Dcv);
-        v.touch(&mut app, Touch::Up(130, 566));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 130, 566));
         assert_eq!(app.meter.settings().function, Function::Acv);
+    }
+
+    /// A finger's steps with time between them, as on the panel: Slint's Flickable tells a drag from a press by it.
+    fn finger_drag(v: &mut SlintView, app: &mut App, (x, y0): (i32, i32), y1: i32) {
+        v.touch(app, Touch::new(0, Phase::Down, x, y0));
+        for k in 1..=10 {
+            v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_millis(16)));
+            v.touch(app, Touch::new(0, Phase::Move, x, y0 + (y1 - y0) * k / 10));
+        }
+        v.touch(app, Touch::new(0, Phase::Up, x, y1));
+        v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_secs(5)));
+        v.render(app);
+    }
+
+    /// The update browser on a folder of `n` update files.
+    fn long_folder(n: usize) -> App {
+        let mut app = App::new();
+        app.screen = Screen::Browse;
+        app.browse_dir = "/nonexistent".into();
+        app.browse_entries = (0..n).map(|i| (format!("update-{i:02}.img"), false)).collect();
+        app
+    }
+
+    #[test]
+    fn a_long_folder_scrolls_and_a_drag_through_it_installs_nothing() {
+        let (mut v, mut app) = (view(), long_folder(30));
+        // two entries a row, eight rows in the room: the last ones and Close are below it
+        assert!(v.visible(&app, "update-00.img"));
+        assert!(!v.visible(&app, "update-29.img"));
+        assert!(!v.visible(&app, "Close"));
+        // a finger dragged up through the entries scrolls them, and nothing is installed
+        finger_drag(&mut v, &mut app, (700, 400), 150);
+        assert_eq!(app.install_confirm(), None);
+        assert!(!v.visible(&app, "update-00.img"), "the first rows went up out of the room");
+        // a tap on an entry in a list that scrolls still asks (the press held back, then let go with the lift)
+        v.press(&mut app, "update-29.img").unwrap();
+        assert_eq!(app.install_confirm(), Some("update-29.img"));
+        v.press(&mut app, "Cancel").unwrap();
+        // press scrolls to what it presses
+        v.press(&mut app, "update-00.img").unwrap();
+        assert_eq!(app.install_confirm(), Some("update-00.img"));
+        v.press(&mut app, "Cancel").unwrap();
+        v.press(&mut app, "Close").unwrap();
+        assert_eq!(app.screen, Screen::Main);
+        v.render(&app);
+        assert!(!v.visible(&app, "update-00.img"));
+        // opened again (Close scrolled it to the end), it starts at the top
+        app.screen = Screen::Browse;
+        assert!(v.visible(&app, "update-00.img"));
+        assert!(!v.visible(&app, "Close"));
+    }
+
+    #[test]
+    fn a_second_finger_cancels_a_press_the_list_still_holds_back() {
+        let (mut v, mut app) = (view(), long_folder(30));
+        // the list scrolls, so it holds a press back for a moment: a second finger lands within it
+        v.touch(&mut app, Touch::new(0, Phase::Down, 700, 140));
+        v.touch(&mut app, Touch::new(1, Phase::Down, 800, 300));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 700, 140));
+        v.touch(&mut app, Touch::new(1, Phase::Up, 800, 300));
+        v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_secs(1)));
+        v.render(&app);
+        assert_eq!(app.install_confirm(), None, "the held-back press never clicks");
+        // and the next finger taps as ever
+        v.press(&mut app, "update-01.img").unwrap();
+        assert_eq!(app.install_confirm(), Some("update-01.img"));
+    }
+
+    #[test]
+    fn the_slider_keeps_its_value_when_a_second_finger_cancels_it() {
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::MenuOpen(MenuPage::Display));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 834, 124));
+        assert_eq!(app.brightness, 50);
+        v.touch(&mut app, Touch::new(1, Phase::Down, 600, 400));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 900, 124));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 124));
+        v.touch(&mut app, Touch::new(1, Phase::Up, 600, 400));
+        assert_eq!(app.brightness, 50, "kept where it was when the press ended");
+        assert_eq!(app.menu_page(), Some(MenuPage::Display));
+    }
+
+    #[test]
+    fn the_grid_takes_gestures_on_the_main_screen_only() {
+        let (v, mut app) = (view(), App::new());
+        let mut v = v;
+        v.render(&app);
+        let a = v.chart_area(&app).expect("the main screen's grid");
+        assert!(a.w > 400 && a.h > 100 && a.x + a.w <= W && a.y + a.h <= H, "{a:?}");
+        // with the 2ND the trend has less room, and a pinch on its grid still steps the span
+        app.run(Action::Second(Some(Function::Acv)));
+        v.render(&app);
+        let b = v.chart_area(&app).expect("the grid beside the 2ND");
+        assert_ne!(a, b);
+        let (cx, cy) = (b.x + b.w / 2, b.y + b.h / 2);
+        v.touches(&mut app, &[Touch::new(0, Phase::Down, cx - 50, cy)]);
+        v.touches(&mut app, &[Touch::new(1, Phase::Down, cx + 50, cy)]);
+        for k in 1..=8 {
+            let d = 50 + 7 * k;
+            v.touches(&mut app, &[Touch::new(0, Phase::Move, cx - d, cy), Touch::new(1, Phase::Move, cx + d, cy)]);
+        }
+        v.touches(&mut app, &[Touch::new(0, Phase::Up, cx - 106, cy), Touch::new(1, Phase::Up, cx + 106, cy)]);
+        assert_eq!(app.trend.span, crate::app::TrendSpan::S10, "two steps shorter");
+        // nothing open over it, and the time chart on show
+        app.run(Action::MenuOpen(MenuPage::Display));
+        assert_eq!(v.chart_area(&app), None);
+        app.run(Action::MenuToggle);
+        app.trend.hist = true;
+        assert_eq!(v.chart_area(&app), None);
+    }
+
+    #[test]
+    fn the_value_under_the_fingers_stays_under_them() {
+        let mut app = scripted_app();
+        let mut v = view();
+        app.set_input(0.05);
+        for _ in 0..50 {
+            app.measure();
+        }
+        app.set_input(0.07);
+        for _ in 0..50 {
+            app.measure();
+        }
+        v.render(&app);
+        let a = v.chart_area(&app).unwrap();
+        let (lo0, hi0) = v.binding.shown_axis().unwrap();
+        let last = (a.h - 1) as f64;
+        // the fingers about row 60 of the grid, 50 px apart, spread to 125
+        let (cx, cy) = (a.x + a.w / 2, a.y + 60);
+        let value_at = |(lo, hi): (f64, f64), row: f64| hi - row / last * (hi - lo);
+        let before = value_at((lo0, hi0), 60.0);
+        v.touches(&mut app, &[Touch::new(0, Phase::Down, cx, cy - 25)]);
+        v.touches(&mut app, &[Touch::new(1, Phase::Down, cx, cy + 25)]);
+        for k in 1..=10 {
+            let d = 25 + 5 * k;
+            v.touches(&mut app, &[Touch::new(0, Phase::Move, cx, cy - d), Touch::new(1, Phase::Move, cx, cy + d)]);
+        }
+        assert_eq!(app.trend.scale, crate::app::TrendScale::Manual);
+        let (lo, hi) = app.trend.manual;
+        assert!((value_at((lo, hi), 60.0) - before).abs() < (hi0 - lo0) * 1e-9, "{before} moved");
+        assert!(hi - lo < hi0 - lo0, "zoomed in: {lo}..{hi} from {lo0}..{hi0}");
+        // moved down together 30 px: the value moves down with them
+        for k in 1..=6 {
+            let y = cy + 5 * k;
+            v.touches(&mut app, &[Touch::new(0, Phase::Move, cx, y - 75), Touch::new(1, Phase::Move, cx, y + 75)]);
+        }
+        let (lo1, hi1) = app.trend.manual;
+        assert!((value_at((lo1, hi1), 90.0) - before).abs() < (hi0 - lo0) * 1e-9);
+        v.touches(&mut app, &[Touch::new(0, Phase::Up, cx, cy - 45), Touch::new(1, Phase::Up, cx, cy + 105)]);
     }
 
     #[test]

@@ -141,6 +141,8 @@ export component MainPanel inherits Rectangle {
     out property <int> trend-rows: trend.rows;
     out property <length> trend-chip-x: trend.x + trend.chip-x;
     out property <length> trend-chip-y: trend.y + trend.chip-y;
+    out property <length> trend-grid-x: trend.x + trend.grid-x;
+    out property <length> trend-grid-y: trend.y + trend.grid-y;
     out property <bool> trend-compact: trend.compact;
 
     border-radius: max(Theme.radius, 8px);

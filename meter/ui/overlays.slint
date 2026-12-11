@@ -87,8 +87,12 @@ component BrightnessRow inherits Rectangle {
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 Meter.brightness-drag(root.at(self.mouse-x));
-            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up
+                    && self.mouse-y >= 0 && self.mouse-y < self.height {
                 Meter.brightness-set(root.at(self.mouse-x));
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                // a press that ends without a lift on the row (a second finger, a lost one) keeps what it showed
+                Meter.brightness-set(Meter.brightness);
             }
         }
         moved => {
@@ -101,7 +105,7 @@ component BrightnessRow inherits Rectangle {
 
 // A list under its button; a tap anywhere else closes it. Anchored to a button, it starts at the button's left edge,
 // and a list of one column takes the button's width (the range and rate lists); more columns keep theirs (the
-// sensor types).
+// sensor types). A list longer than the screen scrolls (a Flickable: a list that fits takes presses at once).
 export component DropList inherits Rectangle {
     in property <bool> anchored;
     in property <length> anchor-x;
@@ -123,21 +127,31 @@ export component DropList inherits Rectangle {
         border-radius: Theme.radius + 2px;
         // a tap between the items stays in the list
         TouchArea {}
-        for it[i] in Meter.list-items: Btn {
-            x: it.x - Meter.list-x + 4px;
-            y: it.y - Meter.list-y + 4px;
-            width: root.anchored && root.one-column ? root.wide : it.w;
-            height: it.h;
-            text: it.text;
-            accessible-label: it.label;
-            active: it.active;
-            font-size: Meter.list-font;
-            clicked => { Meter.list-pick(i); }
+        flick := Flickable {
+            x: 0px;
+            y: 4px;
+            width: parent.width;
+            height: Meter.list-height;
+            content-width: self.width;
+            content-height: Meter.list-content-height;
+            content-y <=> Meter.list-scroll;
+            for it[i] in Meter.list-items: Btn {
+                x: it.x - Meter.list-x + 4px;
+                y: it.y - Meter.list-y;
+                width: root.anchored && root.one-column ? root.wide : it.w;
+                height: it.h;
+                text: it.text;
+                accessible-label: it.label;
+                active: it.active;
+                font-size: Meter.list-font;
+                clicked => { Meter.list-pick(i); }
+            }
         }
     }
 }
 
-// The settings dialog on the right, over a dimmed screen; a tap outside it closes the menu.
+// The settings dialog on the right, over a dimmed screen; a tap outside it closes the menu. A page longer than the
+// dialog scrolls.
 export component MenuDialog inherits Rectangle {
     background: #0000008c;
     TouchArea {
@@ -187,52 +201,61 @@ export component MenuDialog inherits Rectangle {
             accessible-label: "Close";
             clicked => { Meter.menu-close(); }
         }
-        for row[i] in Meter.menu-rows: Rectangle {
-            x: 14px;
-            y: 54px + i * 44px;
-            width: parent.width - 28px;
-            height: 40px;
-            if row.kind != 2: Btn {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                height: parent.height;
-                text: row.text;
-                accessible-label: row.label;
-                // a page shows its value before its ">", a setting at the right edge
-                value: row.kind == 1 ? "" : row.value;
-                active: row.active;
-                align: left;
-                clicked => { Meter.menu-row(i); }
-                if row.kind == 1: Text {
-                    x: parent.width - 150px;
-                    width: 116px;
+        flick := Flickable {
+            x: 0px;
+            y: 54px;
+            width: parent.width;
+            height: parent.height - 54px - 8px;
+            content-width: self.width;
+            content-height: Meter.menu-rows.length * 44px - 4px;
+            content-y <=> Meter.menu-scroll;
+            for row[i] in Meter.menu-rows: Rectangle {
+                x: 14px;
+                y: i * 44px;
+                width: parent.width - 28px;
+                height: 40px;
+                if row.kind != 2: Btn {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
                     height: parent.height;
-                    text: row.value;
-                    // the theme's value colour, like the settings' values in Btn; 16 px Medium
-                    color: Theme.value-fg;
-                    font-size: 16px;
-                    font-weight: 500;
-                    horizontal-alignment: right;
-                    vertical-alignment: center;
+                    text: row.text;
+                    accessible-label: row.label;
+                    // a page shows its value before its ">", a setting at the right edge
+                    value: row.kind == 1 ? "" : row.value;
+                    active: row.active;
+                    align: left;
+                    clicked => { Meter.menu-row(i); }
+                    if row.kind == 1: Text {
+                        x: parent.width - 150px;
+                        width: 116px;
+                        height: parent.height;
+                        text: row.value;
+                        // the theme's value colour, like the settings' values in Btn; 16 px Medium
+                        color: Theme.value-fg;
+                        font-size: 16px;
+                        font-weight: 500;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    if row.kind == 1: Text {
+                        x: parent.width - 26px;
+                        width: 16px;
+                        height: parent.height;
+                        text: ">";
+                        color: Theme.dim;
+                        font-size: 14px;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
-                if row.kind == 1: Text {
-                    x: parent.width - 26px;
-                    width: 16px;
+                if row.kind == 2: BrightnessRow {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
                     height: parent.height;
-                    text: ">";
-                    color: Theme.dim;
-                    font-size: 14px;
-                    font-weight: 500;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
                 }
-            }
-            if row.kind == 2: BrightnessRow {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                height: parent.height;
             }
         }
     }

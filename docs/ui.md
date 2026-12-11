@@ -44,17 +44,55 @@ how to add a screen, the fonts, and the scripts that test it.
 
 On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind.rs`
 sets the properties, Slint redraws what changed into a frame of our own, and only those rectangles are copied into
-the framebuffer's two buffers. A finger goes the other way: evdev (`src/input/touch.rs`) gives down, move and up;
-`SlintView::touch` hands them to Slint as pointer events, so a held button shows pressed and a slider follows the
-finger; the callbacks they fire queue actions, which run on the `App` right after.
+the framebuffer's two buffers. A finger goes the other way: evdev (`src/input/touch.rs`) gives every finger's down,
+move and up; `SlintView::touches` hands one finger to Slint as pointer events, so a held button shows pressed and a
+slider follows the finger, and makes two of them a gesture on the trend (below); the callbacks they fire queue
+actions, which run on the `App` right after.
+
+## Fingers
+
+- **The decoder** (`src/input/touch.rs`) reads the panel's multi-touch protocol B: each slot's tracking id and place,
+  kept across frames, and at the end of a frame the fingers that lifted, then those that moved, then those that
+  landed. The kernel's single-pointer emulation (`BTN_TOUCH`, `ABS_X/Y`) is ignored: it merges the fingers into one
+  point that jumps. A device without slots is one finger. `SYN_DROPPED` (the kernel lost events) cancels every
+  finger. Devices are picked by what they report, so the power key is never read as a touch screen.
+- **The recognizer** (`src/input/gesture.rs`, a pure state machine with its tests): one finger is Slint's pointer,
+  its steps passed on at once - a tap, a drag, a slider or a list never waits. A second finger ends that press without
+  a click and makes the touch a gesture that never reaches Slint; lifting the fingers never taps, a third finger is
+  ignored, and after a gesture nothing happens until every finger is up (or a second one lands again: a new
+  gesture). The panel's fingers and the browser's are separate: they never make one gesture.
+- **A gesture on the trend** acts on the chart if the fingers' midpoint starts on its grid (`trend-grid-x/y`,
+  `trend-points`, `trend-rows`), on the main screen with nothing open over it and the time chart on show; anywhere
+  else it does nothing. The first motion past 16 px decides it for good: the fingers' horizontal separation steps the
+  span (a step each factor 1.4, from a separation of at least 40 px), their vertical separation zooms the value axis
+  (a manual scale, the value under the fingers kept under them: `scale::by_fingers`), the midpoint moving pans - the
+  time across, the value up and down once it has moved past 16 px. Moves are judged a frame at a time (both fingers'
+  steps of a frame, then `Gestures::flush`): one finger's step alone would look like a pinch.
+- **The cancel** is three events Slint understands: `PointerExited`, a release far outside the window, and
+  `PointerExited` again. The first drops a `TouchArea`'s press without `clicked`; the release clears a press a
+  `Flickable` still holds back (its first 100 ms). The brightness slider keeps the value it shows on a cancel.
+- **The double tap** is the trend's own (`Trend::tap`): a tap within 400 ms and 20 px of the last one resets the view
+  instead of setting a cursor, so no tap waits to see whether a second follows.
+- **Lists that scroll:** the menu, the drop lists and the update browser put their rows in a `Flickable`, its
+  `content-y` two-way bound to a property of the meter global (`menu-scroll`, `list-scroll`, `browse-scroll`) so the
+  meter starts a new page at the top and a script can scroll it. A list whose rows fit passes presses on at once and
+  draws as before. One that scrolls follows Slint's rules: a press shows after 100 ms, a drag of 8 px within 500 ms
+  of the press scrolls, a release flings (the loop then draws at every vblank while `View::animating`).
+- **Watching the fingers:** `OPEN_DM_TOUCH_LOG=1` logs every step the decoder makes; `OPEN_DM_TOUCH_TRACE=PATH`
+  appends them as `t_ms id phase x y` lines. Scripts drive several fingers with `finger`, `pinch`, `pan2` and
+  `doubletap` (`src/script.rs`); `tests/gestures.txt` goes through every rule above.
 
 ## The meter in a browser
 
 `opendm858 --serve [ADDR]` (default `127.0.0.1:8080`) runs the app like `--live` and serves the screen over HTTP
 (`src/serve.rs`): the page asks for the rectangles that changed after its frame (run-length encoded, answered as
-soon as a newer frame is drawn), the mouse and the fingers are the touch screen in panel
-coordinates (a tap goes the same `SlintView::touch` path as a finger on the panel), and its command box runs script
-lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). Nothing is persisted - the app runs without a
+soon as a newer frame is drawn), the mouse and the fingers are the touch screen in panel coordinates (they go the
+same `SlintView::touches` path as the panel's fingers, so two fingers on a phone pinch the trend), and its command box
+runs script lines (`input 1.2`, `press FREQ`, `expect function DCV`, ...). The mouse is finger 0, each touch the
+lowest free finger of 1 to 9; their steps go to `POST /touch` as lines (`down 1 512 300`), one request at a time so
+they arrive in order (a finger's moves queued meanwhile go as its last place). A finger the page loses - a tab closed
+or hidden with it down - is cancelled by the page, or by the meter after 10 s without a word, and every finger when
+control goes off. Nothing is persisted - the app runs without a
 settings file. A developer tool for looking at and driving the UI without a meter.
 
 On the meter the same server runs from the start on `0.0.0.0:80` (`OPEN_DM_REMOTE_ADDR` changes the address): anyone
@@ -147,7 +185,9 @@ first line), `drag` moves a finger; `expect` checks the state and stops the scri
 wrong.
 
 - `cargo test` in `meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows,
-  a frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks).
+  a frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
+  long folder scrolls and a drag through it installs nothing, a second finger cancels a held-back press, the value
+  under two fingers stays under them).
 - `./build.sh test`: every script, the shots in `target/test-shots/`.
 - `cargo run -- --ui-bench`: what a frame costs on this machine; `OPEN_DM_UI_STATS=1` with `--live` logs it on the
   meter. The figures are in [performance.md](performance.md).

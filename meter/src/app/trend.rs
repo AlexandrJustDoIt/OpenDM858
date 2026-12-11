@@ -96,6 +96,8 @@ pub enum TrendScale {
     Range,
     /// Held as it is.
     Hold,
+    /// Where two fingers put it ([`Trend::manual`]): a view, never offered in the list nor kept in the settings.
+    Manual,
 }
 
 impl TrendScale {
@@ -106,6 +108,7 @@ impl TrendScale {
             TrendScale::Auto => "Auto",
             TrendScale::Range => "Range",
             TrendScale::Hold => "Hold",
+            TrendScale::Manual => "Manual",
         }
     }
 
@@ -115,6 +118,7 @@ impl TrendScale {
             TrendScale::Auto => "auto",
             TrendScale::Range => "range",
             TrendScale::Hold => "hold",
+            TrendScale::Manual => "manual",
         }
     }
 
@@ -133,6 +137,10 @@ pub enum TrendView {
     Paused { right_ns: u64 },
 }
 
+/// Two taps this close in time and place are a double tap: the view resets (`Trend::reset`).
+pub const DOUBLE_TAP_NS: u64 = 400_000_000;
+pub const DOUBLE_TAP_PX: i32 = 20;
+
 /// The trend of the main read-out: the span its chart shows, where it looks, and its cursors.
 #[derive(Clone, Copy, Debug)]
 pub struct Trend {
@@ -143,11 +151,31 @@ pub struct Trend {
     pub cursors: [Option<u64>; 2],
     /// the chart shows the histogram of the readings since the last clear instead of the time
     pub hist: bool,
+    /// the value axis two fingers set (low, high), in the values as shown (REL subtracted), for [`TrendScale::Manual`]
+    pub manual: (f64, f64),
+    /// what the manual axis was set on (the memory shown, its generation, the REL offset's bits): it ends with them
+    pub manual_for: (u64, u64, u64),
+    /// the span and the scale before the gestures, which a double tap brings back and the settings keep
+    pub before_span: Option<TrendSpan>,
+    pub before_scale: Option<TrendScale>,
+    /// the last tap (the core's time, x), for a double tap
+    pub last_tap: Option<(u64, i32)>,
 }
 
 impl Default for Trend {
     fn default() -> Self {
-        Self { span: TrendSpan::M1, scale: TrendScale::Auto, view: TrendView::Live, cursors: [None; 2], hist: false }
+        Self {
+            span: TrendSpan::M1,
+            scale: TrendScale::Auto,
+            view: TrendView::Live,
+            cursors: [None; 2],
+            hist: false,
+            manual: (0.0, 0.0),
+            manual_for: (0, 0, 0),
+            before_span: None,
+            before_scale: None,
+            last_tap: None,
+        }
     }
 }
 
@@ -197,8 +225,16 @@ impl Trend {
     }
 
     /// A tap `x` pixels from the left: the chart stops where it is; a cursor goes there - the first, the second, or
-    /// with two already a first anew.
+    /// with two already a first anew. A second tap within [`DOUBLE_TAP_NS`] and [`DOUBLE_TAP_PX`] of the last resets
+    /// the view instead (and so undoes the first one's stop and cursor).
     pub fn tap(&mut self, x: i32, at: &ChartAt) {
+        if let Some((t, x0)) = self.last_tap {
+            if at.now_ns.saturating_sub(t) <= DOUBLE_TAP_NS && (x - x0).abs() <= DOUBLE_TAP_PX {
+                self.reset();
+                return;
+            }
+        }
+        self.last_tap = Some((at.now_ns, x));
         self.pause(at);
         let t = self.time_at(x, at);
         self.cursors = match self.cursors {
@@ -223,6 +259,77 @@ impl Trend {
     pub fn live(&mut self) {
         self.view = TrendView::Live;
         self.cursors = [None; 2];
+        self.last_tap = None;
+    }
+
+    /// A pinch across: `steps` spans shorter (the fingers apart) or longer, within 10 s..All. Live stays live; paused,
+    /// the time under column `x` stays under it. The span before the gestures is kept for a reset.
+    pub fn step_span(&mut self, steps: i32, x: i32, at: &ChartAt) {
+        let i = TrendSpan::ALL.iter().position(|s| *s == self.span).unwrap_or(2) as i32;
+        let span = TrendSpan::ALL[(i - steps).clamp(0, TrendSpan::ALL.len() as i32 - 1) as usize];
+        if span == self.span {
+            return;
+        }
+        self.before_span.get_or_insert(self.span);
+        let TrendView::Paused { .. } = self.view else {
+            self.span = span;
+            return;
+        };
+        let x = x.clamp(0, at.width as i32 - 1);
+        let t = self.time_at(x, at) as f64;
+        self.span = span;
+        let dt = self.dt_ns(at);
+        let right = t + (at.width as i32 - 1 - x) as f64 * dt;
+        let earliest = at.first_ns.map_or(at.now_ns as f64, |f| f as f64 + at.width as f64 * dt);
+        let right = right.max(earliest.min(at.now_ns as f64)).min(at.now_ns as f64);
+        self.view = TrendView::Paused { right_ns: right.max(0.0) as u64 };
+    }
+
+    /// The value axis where two fingers put it, on the readings of `key` (see [`Trend::manual_for`]). The scale before
+    /// is kept for a reset.
+    pub fn set_manual(&mut self, lo: f64, hi: f64, key: (u64, u64, u64)) {
+        if self.scale != TrendScale::Manual {
+            self.before_scale.get_or_insert(self.scale);
+        }
+        self.scale = TrendScale::Manual;
+        self.manual = (lo.min(hi), lo.max(hi));
+        self.manual_for = key;
+    }
+
+    /// Out of the manual axis: back to the scale before it (Auto without one).
+    pub fn leave_manual(&mut self) {
+        if self.scale == TrendScale::Manual {
+            self.scale = self.before_scale.take().unwrap_or(TrendScale::Auto);
+        }
+    }
+
+    /// A double tap: live, no cursors, and the span and scale as they were before the gestures.
+    pub fn reset(&mut self) {
+        self.live();
+        if let Some(span) = self.before_span.take() {
+            self.span = span;
+        }
+        self.leave_manual();
+        self.before_scale = None;
+    }
+
+    /// A scale picked from the list: it stays, and is what a reset keeps.
+    pub fn set_scale(&mut self, scale: TrendScale) {
+        self.scale = scale;
+        self.before_scale = None;
+    }
+
+    /// The span the settings keep: the one before the gestures.
+    pub fn kept_span(&self) -> TrendSpan {
+        self.before_span.unwrap_or(self.span)
+    }
+
+    /// The scale the settings keep: never the manual axis.
+    pub fn kept_scale(&self) -> TrendScale {
+        match self.scale {
+            TrendScale::Manual => self.before_scale.unwrap_or(TrendScale::Auto),
+            s => s,
+        }
     }
 
     /// A new span. Paused with a cursor, the cursor keeps its place on the chart: the span zooms about it.
@@ -323,6 +430,73 @@ mod tests {
         assert!((before - after).abs() < 1e-6, "the cursor keeps its place: {before} {after}");
         let px = t.time_at(300, &a) as f64 - c as f64;
         assert!(px.abs() <= 10e9 / 600.0 / 2.0 + 1e3, "and under the same pixel: {px} ns off");
+    }
+
+    #[test]
+    fn a_pinch_steps_the_span_within_its_ends_and_live_stays_live() {
+        let mut t = Trend::default();
+        let a = at(1000);
+        t.step_span(1, 300, &a);
+        assert_eq!((t.span, t.view), (TrendSpan::S30, TrendView::Live));
+        t.step_span(5, 300, &a);
+        assert_eq!(t.span, TrendSpan::S10, "no shorter than 10 s");
+        t.step_span(-20, 300, &a);
+        assert_eq!(t.span, TrendSpan::All, "no longer than All");
+        assert_eq!(t.before_span, Some(TrendSpan::M1), "the span before the gestures");
+        assert_eq!(t.kept_span(), TrendSpan::M1, "which is what the settings keep");
+    }
+
+    #[test]
+    fn a_paused_pinch_keeps_the_time_under_the_fingers() {
+        let mut t = Trend::default();
+        let a = at(3000);
+        t.pan(1000, &a);
+        let before = t.time_at(150, &a);
+        t.step_span(1, 150, &a);
+        assert_eq!(t.span, TrendSpan::S30);
+        let after = t.time_at(150, &a);
+        let column = 30e9 / 600.0;
+        assert!((after as f64 - before as f64).abs() <= column, "{before} -> {after}");
+    }
+
+    #[test]
+    fn the_manual_axis_comes_and_goes_and_is_never_kept() {
+        let mut t = Trend { scale: TrendScale::Range, ..Trend::default() };
+        t.set_manual(2.0, -1.0, (7, 0, 0));
+        assert_eq!((t.scale, t.manual, t.manual_for), (TrendScale::Manual, (-1.0, 2.0), (7, 0, 0)));
+        assert_eq!(t.kept_scale(), TrendScale::Range);
+        t.set_manual(0.0, 1.0, (7, 0, 0));
+        assert_eq!(t.before_scale, Some(TrendScale::Range), "the scale before the first gesture");
+        t.leave_manual();
+        assert_eq!(t.scale, TrendScale::Range);
+        // a scale picked from the list stays
+        t.set_manual(0.0, 1.0, (7, 0, 0));
+        t.set_scale(TrendScale::Hold);
+        assert_eq!((t.scale, t.before_scale), (TrendScale::Hold, None));
+        assert_eq!(TrendScale::parse("manual"), None, "the settings never bring it back");
+        assert!(!TrendScale::ALL.contains(&TrendScale::Manual), "nor the list");
+    }
+
+    #[test]
+    fn a_double_tap_resets_the_view_and_two_taps_apart_set_two_cursors() {
+        let mut t = Trend::default();
+        let a = at(1000);
+        t.step_span(2, 300, &a);
+        t.set_manual(0.0, 1.0, (1, 0, 0));
+        t.tap(400, &a);
+        assert!(t.is_paused() && t.cursors[0].is_some());
+        // the second tap, at the same moment and 10 px off: everything as before the gestures
+        t.tap(410, &a);
+        assert_eq!((t.view, t.cursors, t.span, t.scale), (TrendView::Live, [None; 2], TrendSpan::M1, TrendScale::Auto));
+        // 300 px apart: two cursors
+        t.tap(500, &a);
+        t.tap(200, &a);
+        assert!(t.cursors[0].is_some() && t.cursors[1].is_some());
+        // at one spot but half a second apart: two cursors as well
+        t.live();
+        t.tap(500, &a);
+        t.tap(500, &at(1001));
+        assert!(t.cursors[1].is_some(), "{t:?}");
     }
 
     #[test]

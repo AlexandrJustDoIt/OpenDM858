@@ -16,7 +16,7 @@ use super::update::{install_package, usb_roots};
 use super::{App, ListKind, MenuPage, Overlay, Screen, Second, TrendScale, TrendSpan, ValueFont, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Function(Function),
     /// `AUTO` range.
@@ -117,6 +117,10 @@ pub enum Action {
     TrendPan { dx: i32, width: i32 },
     /// The trend follows the readings again.
     TrendLive,
+    /// Two fingers across the trend: `steps` spans shorter (apart) or longer, about column `x` of a chart `width` wide.
+    TrendSpanStep { steps: i32, x: i32, width: i32 },
+    /// Two fingers up and down the trend: its value axis from `lo` to `hi` (as shown), until a reset or another scale.
+    TrendAxis { lo: f64, hi: f64 },
     /// The trend's value scales, from the Display page.
     TrendScaleDropdown,
     TrendScaleSet(TrendScale),
@@ -451,6 +455,15 @@ impl App {
                 self.trend.pan(dx, &at);
             }
             Action::TrendLive => self.trend.live(),
+            // gestures are a view: nothing is saved while the fingers move (the eMMC is not written 60 times a second)
+            Action::TrendSpanStep { steps, x, width } => {
+                let at = self.chart_at(width);
+                self.trend.step_span(steps, x, &at);
+            }
+            Action::TrendAxis { lo, hi } => {
+                let key = self.trend_key();
+                self.trend.set_manual(lo, hi, key);
+            }
             Action::TrendHistogram => {
                 // live either way: no paused chart or cursor waits behind the histogram
                 self.trend.live();
@@ -458,7 +471,7 @@ impl App {
             }
             Action::TrendScaleDropdown => self.toggle_list(ListKind::TrendScale),
             Action::TrendScaleSet(scale) => {
-                self.trend.scale = scale;
+                self.trend.set_scale(scale);
                 self.close_list(ListKind::TrendScale);
                 self.save_state();
                 self.toast = format!("Trend scale: {}", scale.name());
@@ -477,6 +490,8 @@ impl App {
             }
             Action::TrendSpanSet(span) => {
                 self.trend.set_span(span, self.meter.now_ns());
+                // a span picked from the list stays: a reset keeps it
+                self.trend.before_span = None;
                 self.close_list(ListKind::TrendSpan);
                 self.save_state();
                 self.toast = format!("Trend: {}", span.label());

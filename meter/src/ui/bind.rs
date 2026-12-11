@@ -39,6 +39,57 @@ pub(super) struct Binding {
     ylabels: Rc<VecModel<AxisLabel>>,
     tlabels: Rc<VecModel<TimeLabel>>,
     stats: Rc<VecModel<StatRow>>,
+    /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
+    scrolled: RefCell<[Scrolled; 3]>,
+}
+
+/// A list that scrolls: its Flickable's content-y is a property of the meter global.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum List {
+    Menu = 0,
+    Drop = 1,
+    Browse = 2,
+}
+
+impl List {
+    pub(super) const ALL: [List; 3] = [List::Menu, List::Drop, List::Browse];
+
+    /// Its Flickable, as `ElementQuery::match_id` finds it.
+    pub(super) fn element_id(self) -> &'static str {
+        match self {
+            List::Menu => "MenuDialog::flick",
+            List::Drop => "DropList::flick",
+            List::Browse => "BrowseDialog::flick",
+        }
+    }
+
+    /// How far it is scrolled: 0 at the top, negative further down.
+    pub(super) fn scroll(self, ui: &MainWindow) -> f32 {
+        let g = ui.global::<UiMeter>();
+        match self {
+            List::Menu => g.get_menu_scroll(),
+            List::Drop => g.get_list_scroll(),
+            List::Browse => g.get_browse_scroll(),
+        }
+    }
+
+    pub(super) fn set_scroll(self, ui: &MainWindow, y: f32) {
+        let g = ui.global::<UiMeter>();
+        match self {
+            List::Menu => g.set_menu_scroll(y),
+            List::Drop => g.set_list_scroll(y),
+            List::Browse => g.set_browse_scroll(y),
+        }
+    }
+}
+
+/// What a list that scrolls showed: its page, list or folder ("" while closed), how high its items are and how much
+/// room they have.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Scrolled {
+    key: String,
+    content: i32,
+    room: i32,
 }
 
 /// What the trend chart keeps from one frame to the next.
@@ -57,9 +108,57 @@ struct TrendChart {
     /// the histogram's counts and what its image shows
     hist: hist::Counts,
     hist_plot: HistPlot,
+    /// the value axis drawn on the last frame (low, high), in the values as shown: two fingers start from it
+    shown: Option<(f64, f64)>,
 }
 
 impl Binding {
+    /// Keeps `list` scrolled where it is while it shows the same `key` (its page, list or folder; "" while closed): a
+    /// new one starts at the top, and items that grew or shrank keep the place within their new end.
+    fn keep_scroll(&self, ui: &MainWindow, list: List, key: String, content: i32, room: i32) {
+        let now = Scrolled { key, content, room };
+        let mut s = self.scrolled.borrow_mut();
+        let was = &mut s[list as usize];
+        if *was == now {
+            return;
+        }
+        let y = if was.key == now.key { list.scroll(ui).clamp(-((content - room).max(0) as f32), 0.0) } else { 0.0 };
+        list.set_scroll(ui, y);
+        *was = now;
+    }
+
+    /// Scrolls the list that holds a button labelled `label` until all of it shows (a button scrolled out of its list is
+    /// no element Slint's queries find); false when no list that scrolls has one.
+    pub fn reveal(&self, ui: &MainWindow, label: &str) -> bool {
+        let g = ui.global::<UiMeter>();
+        let (menu, browse) = (layout::menu_rows_area(), layout::browse_area());
+        let menu_content = self.menu.row_count() as f32 * 44.0 - 4.0;
+        let lists = [
+            (List::Menu, &self.menu, menu.y as f32, menu.h as f32, menu_content),
+            (List::Drop, &self.list, g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
+            (List::Browse, &self.browse, browse.y as f32, browse.h as f32, g.get_browse_content_height()),
+        ];
+        for (list, model, top, room, content) in lists {
+            let Some(b) = model.iter().find(|b| b.label == label) else { continue };
+            let s = list.scroll(ui);
+            let s = if b.y + s < top {
+                top - b.y
+            } else if b.y + b.h + s > top + room {
+                top + room - (b.y + b.h)
+            } else {
+                s
+            };
+            list.set_scroll(ui, s.clamp(-(content - room).max(0.0), 0.0));
+            return true;
+        }
+        false
+    }
+
+    /// The trend's value axis on show (low, high), as drawn on the last frame.
+    pub fn shown_axis(&self) -> Option<(f64, f64)> {
+        self.chart.borrow().shown
+    }
+
     pub(super) fn new(ui: &MainWindow) -> Self {
         let b = Self {
             tables: Rc::new(RefCell::new(Tables::default())),
@@ -77,6 +176,7 @@ impl Binding {
             ylabels: Rc::new(VecModel::default()),
             tlabels: Rc::new(VecModel::default()),
             stats: Rc::new(VecModel::default()),
+            scrolled: RefCell::default(),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -139,10 +239,14 @@ impl Binding {
                 let y0 = items.iter().map(|b| b.rect.y).min().unwrap_or(0);
                 let x1 = items.iter().map(|b| b.rect.x + b.rect.w).max().unwrap_or(0);
                 let y1 = items.iter().map(|b| b.rect.y + b.rect.h).max().unwrap_or(0);
+                // the box ends 4 px above the screen's edge: a longer list scrolls in it
+                let shown = y1.min(layout::H - 8);
                 g.set_list_x(x0 as f32);
                 g.set_list_y(y0 as f32);
                 g.set_list_width((x1 - x0) as f32);
-                g.set_list_height((y1 - y0) as f32);
+                g.set_list_height((shown - y0) as f32);
+                g.set_list_content_height((y1 - y0) as f32);
+                self.keep_scroll(ui, List::Drop, format!("{kind:?}"), y1 - y0, shown - y0);
                 g.set_list_anchor(match kind {
                     ListKind::Range | ListKind::Sensor => 1,
                     ListKind::Rate => 2,
@@ -159,6 +263,7 @@ impl Binding {
             _ => {
                 tables.list = sync(&self.list, &[]);
                 g.set_list_open(false);
+                self.keep_scroll(ui, List::Drop, String::new(), 0, 0);
             }
         }
         // the page on show of the menu, under a list or the keyboard opened from it
@@ -167,9 +272,13 @@ impl Binding {
         if let Some(page) = menu {
             g.set_menu_title(page.title().into());
             g.set_menu_back(app.menu_depth() > 1);
-            tables.menu = sync(&self.menu, &layout::menu_items(app));
+            let rows = layout::menu_items(app);
+            let content = rows.len() as i32 * 44 - 4;
+            tables.menu = sync(&self.menu, &rows);
+            self.keep_scroll(ui, List::Menu, format!("{page:?}"), content, layout::menu_rows_area().h);
         } else {
             tables.menu = sync(&self.menu, &[]);
+            self.keep_scroll(ui, List::Menu, String::new(), 0, 0);
         }
         g.set_brightness(app.brightness as i32);
 
@@ -183,7 +292,13 @@ impl Binding {
         let browse = app.screen == Screen::Browse;
         g.set_browse_shown(browse);
         g.set_browse_path(app.browse_dir.as_str().into());
-        tables.browse = sync(&self.browse, &if browse { layout::browse_items(app) } else { Vec::new() });
+        let entries = if browse { layout::browse_items(app) } else { Vec::new() };
+        let area = layout::browse_area();
+        let content = entries.iter().map(|b| b.rect.y + b.rect.h - area.y).max().unwrap_or(0);
+        g.set_browse_content_height(content as f32);
+        tables.browse = sync(&self.browse, &entries);
+        let folder = if browse { format!("folder {}", app.browse_dir) } else { String::new() };
+        self.keep_scroll(ui, List::Browse, folder, content, area.h);
         // the install question draws over any screen: the browser's, or the main one after a network upload
         let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
@@ -511,7 +626,7 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
     let behind = (now_ns - right_ns) as f64 * 1e-9;
 
     // the readings on show, as the read-out shows them (REL subtracted)
-    let off = layout::trend_offset(app);
+    let off = app.trend_offset();
     let held_for = (std::sync::Arc::as_ptr(&mem) as u64, span.generation, off.to_bits(), dt.to_bits());
     if chart.held_for != held_for {
         if chart.held_for.0 != held_for.0 {
@@ -568,7 +683,11 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
             }
             None => chart.hold.update(data, min_span, t),
         },
+        // where two fingers put it: drawn exactly, below
+        TrendScale::Manual => None,
     };
+    let manual = (app.trend.scale == TrendScale::Manual).then_some(app.trend.manual);
+    chart.shown = axis.map(|a| (a.lo, a.hi())).or(manual);
 
     // the chart: value to row on the axis, the time lines at fixed distances from now
     let rgb = |c: Color| [c.red(), c.green(), c.blue()];
@@ -612,16 +731,17 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
             .map(|&(v, c)| (row(v + off), rgb(c)))
             .collect();
         for (px, c) in plot.cols.iter_mut().zip(&chart.cols.cols) {
-            *px = ColPx {
-                data: c.n > 0,
-                first: row(c.first),
-                last: row(c.last),
-                top: row(c.max),
-                bottom: row(c.min),
-                mean: c.mean().map_or(0, row),
-                ol: c.ol,
-                gap: c.gap,
-            };
+            *px = col_px(c, row);
+        }
+    } else if let Some((lo, hi)) = manual {
+        // the readings mapped exactly onto lo..hi (so they stay under the fingers), lines at round values inside
+        let span = (hi - lo).max(f64::MIN_POSITIVE);
+        let row = |v: f64| (((hi - (v - off)) / span * (rows - 1) as f64).round().clamp(0.0, (rows - 1) as f64)) as u32;
+        plot.hlines = scale::ticks(lo, hi).1.iter().map(|&v| row(v + off)).collect();
+        let inside = marks.iter().filter(|(v, _)| (lo..=hi).contains(v));
+        plot.marks = inside.map(|&(v, c)| (row(v + off), rgb(c))).collect();
+        for (px, c) in plot.cols.iter_mut().zip(&chart.cols.cols) {
+            *px = col_px(c, row);
         }
     }
     g.set_trend_hist(app.trend.hist);
@@ -639,18 +759,7 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
         // the labels: the value scale's (the unit on the top one; a short trend keeps the ends), the time scale's
         let mut ylabels = Vec::new();
         if let Some(a) = axis {
-            let db = app.meter.calculation();
-            // the read-out's prefix, so the labels, the statistics and the digits read alike
-            let (factor, prefix) = match app.places() {
-                _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
-                Some(p) => (p.factor, p.prefix),
-                None => scale::axis_prefix(&a),
-            };
-            let symbol = match db {
-                Calculation::Db => "dB",
-                Calculation::Dbm => "dBm",
-                _ => app.meter.settings().function.unit().symbol(),
-            };
+            let (factor, prefix, symbol) = label_units(app, &a);
             let texts = scale::axis_labels(&a, factor);
             let compact = ui.get_trend_compact();
             for (i, text) in texts.iter().enumerate().rev() {
@@ -667,6 +776,25 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
                     (text.clone(), y.round() + 4.0)
                 };
                 ylabels.push(AxisLabel { text: text.into(), y: base });
+            }
+        } else if let Some((lo, hi)) = manual {
+            // a label at each round value (the unit on the top one; a short trend keeps the ends)
+            let whole = scale::Axis { lo, step: (hi - lo) / scale::DIVISIONS as f64 };
+            let (factor, prefix, symbol) = label_units(app, &whole);
+            let (step, ticks) = scale::ticks(lo, hi);
+            let dec = (-((step / factor).log10() + 1e-9).floor()).clamp(0.0, 6.0) as usize;
+            let span = (hi - lo).max(f64::MIN_POSITIVE);
+            let compact = ui.get_trend_compact();
+            let top = ticks.len().saturating_sub(1);
+            for (i, &v) in ticks.iter().enumerate().rev() {
+                if compact && i != 0 && i != top {
+                    continue;
+                }
+                let x = v / factor;
+                let x = if x.abs() < step / factor * 1e-6 { 0.0 } else { x };
+                let text = if i == top { format!("{x:.dec$} {prefix}{symbol}") } else { format!("{x:.dec$}") };
+                let y = ((hi - v) / span * (rows - 1) as f64) as f32;
+                ylabels.push(AxisLabel { text: text.into(), y: (y.round() + 4.0).clamp(10.0, rows as f32) });
             }
         }
         sync_rows(&b.ylabels, ylabels);
@@ -874,9 +1002,40 @@ fn range_extent(app: &App) -> Option<(f64, f64)> {
     Some(if matches!(cfg.function, Function::Dcv | Function::Dci) { (-fs, fs) } else { (0.0, fs) })
 }
 
+/// A column's pixels: its readings at the rows `row` gives them.
+fn col_px(c: &opendm858_dmm::core::columns::Column, row: impl Fn(f64) -> u32) -> ColPx {
+    ColPx {
+        data: c.n > 0,
+        first: row(c.first),
+        last: row(c.last),
+        top: row(c.max),
+        bottom: row(c.min),
+        mean: c.mean().map_or(0, &row),
+        ol: c.ol,
+        gap: c.gap,
+    }
+}
+
+/// The prefix factor, the prefix and the unit symbol a value axis's labels are written in: the read-out's prefix, so
+/// the labels, the statistics and the digits read alike (dB and dBm as they are; the axis's own without a reading).
+fn label_units(app: &App, axis: &scale::Axis) -> (f64, &'static str, &'static str) {
+    let db = app.meter.calculation();
+    let (factor, prefix) = match app.places() {
+        _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
+        Some(p) => (p.factor, p.prefix),
+        None => scale::axis_prefix(axis),
+    };
+    let symbol = match db {
+        Calculation::Db => "dB",
+        Calculation::Dbm => "dBm",
+        _ => app.meter.settings().function.unit().symbol(),
+    };
+    (factor, prefix, symbol)
+}
+
 /// The narrowest value axis: ten counts of the read-out, so noise below its resolution is not blown up to fill the
 /// chart (a count: the range's full scale over 10 000 at Medium and Fast, 4.5 digits, over 100 000 at Slow).
-fn trend_min_span(app: &App) -> f64 {
+pub(crate) fn trend_min_span(app: &App) -> f64 {
     if matches!(app.meter.calculation(), Calculation::Db | Calculation::Dbm) {
         return 0.01;
     }

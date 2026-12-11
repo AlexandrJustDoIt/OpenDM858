@@ -61,7 +61,7 @@ export component Page inherits Rectangle {
 }
 
 // The update browser: the USB stick's folder in the settings dialog's place, over a dimmed screen, and the install
-// question over the listing. Only its buttons act, so it cannot be dismissed by accident.
+// question over the listing. Only its buttons act, so it cannot be dismissed by accident. A long folder scrolls.
 export component BrowseDialog inherits Rectangle {
     background: #0000008c;
     TouchArea {
@@ -104,16 +104,26 @@ export component BrowseDialog inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        for it[i] in Meter.browse-items: Btn {
-            x: it.x - dialog.x;
-            y: it.y - dialog.y;
-            width: it.w;
-            height: it.h;
-            text: it.text;
-            accessible-label: it.label;
-            // smaller than the dialog's other buttons: a whole update file's name fits
-            font-size: 16px;
-            clicked => { Meter.browse-item(i); }
+        // the listing's room: layout.rs `browse_area`
+        flick := Flickable {
+            x: 12px;
+            y: 56px;
+            width: parent.width - 24px;
+            height: parent.height - 72px;
+            content-width: self.width;
+            content-height: Meter.browse-content-height;
+            content-y <=> Meter.browse-scroll;
+            for it[i] in Meter.browse-items: Btn {
+                x: it.x - dialog.x - 12px;
+                y: it.y - dialog.y - 56px;
+                width: it.w;
+                height: it.h;
+                text: it.text;
+                accessible-label: it.label;
+                // smaller than the dialog's other buttons: a whole update file's name fits
+                font-size: 16px;
+                clicked => { Meter.browse-item(i); }
+            }
         }
         if Meter.browse-confirm != "": Rectangle {
             x: 0px;

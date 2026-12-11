@@ -43,6 +43,9 @@ export component Trend inherits Rectangle {
     // where the span chip is, in the trend: the span list drops from it
     out property <length> chip-x: chip.x;
     out property <length> chip-y: chip.y;
+    // where the grid is: two-finger gestures act on the chart when they start on it (src/input/gesture.rs)
+    out property <length> grid-x: grid.x;
+    out property <length> grid-y: grid.y;
 
     border-radius: 4px;
     border-width: 1px;

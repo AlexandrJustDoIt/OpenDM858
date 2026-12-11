@@ -6,9 +6,10 @@
 //! drive the UI without a meter and without a framebuffer - the same code paths a finger on the panel takes.
 //!
 //! The page asks `/frame?since=N` for the screen: the rectangles that changed after its frame N, run-length encoded,
-//! as soon as a newer frame is drawn (or the whole screen when it is new or too far behind); it sends
-//! `/touch?e=down|move|up&x=&y=` for each
-//! pointer step in panel coordinates (1024 x 600), and `/cmd` runs one script line (`src/script.rs`: `input 1.2`,
+//! as soon as a newer frame is drawn (or the whole screen when it is new or too far behind); it posts its fingers'
+//! steps to `/touch`, a line each (`down 1 512 300`: the step, the finger - 0 the mouse, 1 to 9 the touches - and
+//! where, in panel coordinates, 1024 x 600), one request at a time so they arrive in order, and `/cmd` runs one
+//! script line (`src/script.rs`: `input 1.2`,
 //! `press FREQ`, `expect function DCV`, ...); its answer is the error, if any. `/trend.csv` downloads the readings the
 //! trend holds (`opendm858_dmm::core::csv`), for anyone who sees the screen. Nothing is persisted: the app runs
 //! without a settings file.
@@ -27,7 +28,7 @@ use opendm858_render::Rect;
 
 use crate::ui::layout::{H, W};
 
-use crate::input::touch::Touch;
+use crate::input::touch::{Phase, Touch, REMOTE};
 use crate::view::View;
 use crate::{make_app, make_view, script, HwOpts};
 
@@ -192,8 +193,8 @@ pub(super) struct Shared {
     job: Condvar,
     /// Pixel buffers back from the encoder, for the loop to fill again.
     spare: Mutex<Vec<Vec<u32>>>,
-    /// Touches from the browser, applied in order on the next turn.
-    touches: Mutex<Vec<Touch>>,
+    /// The browser's finger steps, applied in order on the next turn, and its fingers that are down.
+    touches: Mutex<Fingers>,
     /// Script lines from the page's command box, with where each answer goes.
     cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
     /// The browser may control the meter - touches, commands, uploads: System > Remote control switches it (`--serve`
@@ -227,7 +228,7 @@ impl Shared {
             jobs: Mutex::new(VecDeque::new()),
             job: Condvar::new(),
             spare: Mutex::new(Vec::new()),
-            touches: Mutex::new(Vec::new()),
+            touches: Mutex::new(Fingers::default()),
             cmds: Mutex::new(Vec::new()),
             control: AtomicBool::new(false),
             encoded: AtomicU64::new(0),
@@ -254,8 +255,12 @@ impl Shared {
         }
     }
 
+    /// Whether the browser may control the meter. Turned off, the browser's fingers that are down are cancelled: none
+    /// stays down on the meter.
     pub(super) fn set_control(&self, on: bool) {
-        self.control.store(on, Ordering::Relaxed);
+        if self.control.swap(on, Ordering::Relaxed) && !on {
+            self.touches.lock().unwrap().cancel(None);
+        }
     }
 
     /// A frame was drawn: `rects` changed in `frame` (`w` pixels a row). While a browser watches, their pixels are
@@ -415,15 +420,77 @@ impl Shared {
         f.whole.clone().map(Answer::One)
     }
 
-    /// Every touch since the last call, in order.
+    /// Every finger step since the last call, in order; a finger the page has not been heard of for [`STALE`] is
+    /// cancelled (a tab closed or hidden with the finger down).
     pub(super) fn drain_touches(&self) -> Vec<Touch> {
-        self.touches.lock().unwrap().drain(..).collect()
+        let mut f = self.touches.lock().unwrap();
+        if let Some(before) = Instant::now().checked_sub(STALE) {
+            f.cancel(Some(before));
+        }
+        std::mem::take(&mut f.steps)
     }
 
     /// Every command from the command box since the last call, with where its answer goes.
     pub(super) fn drain_cmds(&self) -> Vec<(String, mpsc::Sender<String>)> {
         self.cmds.lock().unwrap().drain(..).collect()
     }
+}
+
+/// How long a finger the browser holds down may go without a word before it is taken as lost.
+const STALE: Duration = Duration::from_secs(10);
+
+/// The browser's finger steps for the loop, and its fingers that are down with when each was last heard of and where.
+#[derive(Debug, Default)]
+struct Fingers {
+    steps: Vec<Touch>,
+    down: Vec<(u32, Instant, i32, i32)>,
+}
+
+impl Fingers {
+    fn push(&mut self, t: Touch, now: Instant) {
+        match t.phase {
+            Phase::Down => {
+                self.down.retain(|f| f.0 != t.id);
+                self.down.push((t.id, now, t.x, t.y));
+            }
+            Phase::Move => {
+                if let Some(f) = self.down.iter_mut().find(|f| f.0 == t.id) {
+                    *f = (t.id, now, t.x, t.y);
+                }
+            }
+            Phase::Up | Phase::Cancel => self.down.retain(|f| f.0 != t.id),
+        }
+        self.steps.push(t);
+    }
+
+    /// Cancels the fingers down and silent since `before`; all of them with `None`.
+    fn cancel(&mut self, before: Option<Instant>) {
+        let (gone, kept): (Vec<_>, Vec<_>) = self.down.drain(..).partition(|f| before.is_none_or(|b| f.1 < b));
+        self.down = kept;
+        for (id, _, x, y) in gone {
+            self.steps.push(Touch::new(id, Phase::Cancel, x, y));
+        }
+    }
+}
+
+/// The page's finger steps: a line each, `STEP FINGER X Y` (down, move, up or cancel; 0 the mouse, 1 to 9 the
+/// touches), as the browser's fingers. Lines it cannot read are left out.
+fn parse_touches(body: &str) -> Vec<Touch> {
+    body.lines()
+        .filter_map(|line| {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            let [step, id, x, y] = w[..] else { return None };
+            let phase = match step {
+                "down" => Phase::Down,
+                "move" => Phase::Move,
+                "up" => Phase::Up,
+                "cancel" => Phase::Cancel,
+                _ => return None,
+            };
+            let id: u32 = id.parse().ok().filter(|i| *i < 10)?;
+            Some(Touch::new(REMOTE + id, phase, x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect()
 }
 
 /// Binds `addr` and serves in background threads; `shared` connects them to the meter loop.
@@ -466,8 +533,9 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     loop {
         app.measure();
         shared.set_export(app.meter.memory(), app.meter.now_ns());
-        for t in shared.drain_touches() {
-            view.touch(&mut app, t);
+        let fingers = shared.drain_touches();
+        if !fingers.is_empty() {
+            view.touches(&mut app, &fingers);
         }
         for (line, reply) in shared.drain_cmds() {
             let answer = match script::line(&mut app, &mut view, &line) {
@@ -481,12 +549,14 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
         if shared.wants_whole() {
             shared.whole(view.frame_words(), W as usize);
         }
-        thread::sleep(Duration::from_millis(50));
+        // a list still gliding after a flick moves on faster
+        thread::sleep(Duration::from_millis(if view.animating() { 20 } else { 50 }));
     }
 }
 
-/// One HTTP request. GET / the page, GET /frame?since=N the screen after frame N, GET /touch?e=down|move|up&x=&y= one touch step in
-/// panel coordinates, POST /cmd one script line (the answer is its error, if any), POST /update?name=FILE an
+/// One HTTP request. GET / the page, GET /frame?since=N the screen after frame N, POST /touch the fingers' steps (a
+/// line each, `parse_touches`; GET /touch?e=down|move|up&x=&y= one step of the mouse) in panel coordinates, POST /cmd
+/// one script line (the answer is its error, if any), POST /update?name=FILE an
 /// update file - the meter then asks "Install this update?" on its screen, like for a file picked on a stick -,
 /// GET /trend.csv the trend's readings.
 fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
@@ -545,14 +615,24 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 let q = query_map(query);
                 let at = |k: &str| q.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
                 let t = match q.get("e").map(String::as_str) {
-                    Some("down") => Some(Touch::Down(at("x"), at("y"))),
-                    Some("move") => Some(Touch::Move(at("x"), at("y"))),
-                    Some("up") => Some(Touch::Up(at("x"), at("y"))),
+                    Some("down") => Some(Touch::new(REMOTE, Phase::Down, at("x"), at("y"))),
+                    Some("move") => Some(Touch::new(REMOTE, Phase::Move, at("x"), at("y"))),
+                    Some("up") => Some(Touch::new(REMOTE, Phase::Up, at("x"), at("y"))),
                     _ => None,
                 };
                 if let Some(t) = t {
-                    shared.touches.lock().unwrap().push(t);
+                    shared.touches.lock().unwrap().push(t, Instant::now());
                 }
+                respond(&mut s, "200 OK", "text/plain", b"ok")
+            }
+            ("POST", "/touch") => {
+                let body = read_body(&mut s, &head, &buf[head_end..])?;
+                let now = Instant::now();
+                let mut f = shared.touches.lock().unwrap();
+                for t in parse_touches(&String::from_utf8_lossy(&body)) {
+                    f.push(t, now);
+                }
+                drop(f);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
             }
             ("POST", "/cmd") => {
@@ -738,7 +818,8 @@ const ctx = scr.getContext('2d');
 let img = null, seq = 0, control = false;
 const sub = document.getElementById('sub');
 const VIEW = sub.innerHTML;
-const CONTROL = 'Click or tap the screen: the mouse is the touch screen. The command box runs script lines, e.g. ' +
+const CONTROL = 'Click or tap the screen: the mouse is the touch screen, and on a touch screen two fingers pinch ' +
+  'and pan the trend as on the meter. The command box runs script lines, e.g. ' +
   '<code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, <code>expect function DCV</code>.';
 // the meter says with every frame whether it takes control from the browser (System > Remote control)
 function setControl(on) {
@@ -824,14 +905,67 @@ function at(e) {
   const r = scr.getBoundingClientRect();
   return [Math.round((e.clientX - r.left) * 1024 / r.width), Math.round((e.clientY - r.top) * 600 / r.height)];
 }
-function touch(kind, e) { if (!control) return; const [x, y] = at(e); fetch('/touch?e=' + kind + '&x=' + x + '&y=' + y); }
-let down = false;
-scr.addEventListener('mousedown', e => { down = true; touch('down', e); e.preventDefault(); });
-window.addEventListener('mousemove', e => { if (down) touch('move', e); });
-window.addEventListener('mouseup', e => { if (down) { down = false; touch('up', e); } });
-scr.addEventListener('touchstart', e => { touch('down', e.touches[0]); e.preventDefault(); }, { passive: false });
-scr.addEventListener('touchmove', e => { touch('move', e.touches[0]); e.preventDefault(); }, { passive: false });
-scr.addEventListener('touchend', e => { touch('up', e.changedTouches[0]); e.preventDefault(); }, { passive: false });
+// The fingers: the mouse is finger 0, each touch the lowest free one of 1 to 9. Their steps go out in order, one
+// request at a time; what comes while one is on its way goes with the next, a finger's moves as its last place.
+const touches = new Map(), where = new Map();
+let queue = [], sending = false, mouse = false;
+function step(kind, id, x, y) {
+  if (!control) return;
+  where.set(id, [x, y]);
+  const last = queue.findLast(s => s.id === id);
+  if (kind === 'move' && last && last.kind === 'move') { last.x = x; last.y = y; } else queue.push({ kind, id, x, y });
+  send();
+}
+async function send() {
+  if (sending || !queue.length) return;
+  sending = true;
+  const body = queue.map(s => s.kind + ' ' + s.id + ' ' + s.x + ' ' + s.y).join('\n');
+  queue = [];
+  try { await fetch('/touch', { method: 'POST', body }); } catch (e) {}
+  sending = false;
+  send();
+}
+function finger(kind, id, e) { const [x, y] = at(e); step(kind, id, x, y); }
+scr.addEventListener('mousedown', e => { mouse = true; finger('down', 0, e); e.preventDefault(); });
+window.addEventListener('mousemove', e => { if (mouse) finger('move', 0, e); });
+window.addEventListener('mouseup', e => { if (mouse) { mouse = false; finger('up', 0, e); } });
+scr.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    const used = new Set(touches.values());
+    let id = 1;
+    while (used.has(id)) id++;
+    if (id > 9) continue;
+    touches.set(t.identifier, id);
+    finger('down', id, t);
+  }
+  e.preventDefault();
+}, { passive: false });
+scr.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) if (touches.has(t.identifier)) finger('move', touches.get(t.identifier), t);
+  e.preventDefault();
+}, { passive: false });
+function lift(kind) {
+  return e => {
+    for (const t of e.changedTouches) {
+      if (!touches.has(t.identifier)) continue;
+      finger(kind, touches.get(t.identifier), t);
+      touches.delete(t.identifier);
+    }
+    e.preventDefault();
+  };
+}
+scr.addEventListener('touchend', lift('up'), { passive: false });
+scr.addEventListener('touchcancel', lift('cancel'), { passive: false });
+// the page hidden or left with fingers down: they are cancelled where they were, none stays down on the meter
+function cancelAll() {
+  const ids = [...touches.values()].concat(mouse ? [0] : []);
+  touches.clear();
+  mouse = false;
+  for (const id of ids) { const [x, y] = where.get(id) || [0, 0]; step('cancel', id, x, y); }
+}
+window.addEventListener('blur', cancelAll);
+window.addEventListener('pagehide', cancelAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) cancelAll(); });
 const resp = document.getElementById('resp');
 function run(cmd) {
   fetch('/cmd', { method: 'POST', body: cmd })
@@ -872,6 +1006,43 @@ document.getElementById('upgo').addEventListener('click', async () => {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_sends_its_fingers_as_lines() {
+        let got = parse_touches("down 1 512 300\nmove 1 520 301\nbogus\ndown 12 1 1\nup 0 3 4\ncancel 2 5 6 7\n");
+        assert_eq!(
+            got,
+            [
+                Touch::new(REMOTE + 1, Phase::Down, 512, 300),
+                Touch::new(REMOTE + 1, Phase::Move, 520, 301),
+                Touch::new(REMOTE, Phase::Up, 3, 4),
+            ],
+            "unreadable lines and fingers past 9 are left out"
+        );
+    }
+
+    #[test]
+    fn a_finger_the_page_lost_or_left_down_is_cancelled() {
+        let shared = Shared::new();
+        shared.set_control(true);
+        let t0 = Instant::now();
+        {
+            let mut f = shared.touches.lock().unwrap();
+            f.push(Touch::new(REMOTE + 1, Phase::Down, 10, 20), t0);
+            f.push(Touch::new(REMOTE + 2, Phase::Down, 30, 40), t0);
+            f.push(Touch::new(REMOTE + 2, Phase::Up, 30, 40), t0);
+        }
+        assert_eq!(shared.drain_touches().len(), 3);
+        // silent for longer than STALE: cancelled where it was last heard of
+        shared.touches.lock().unwrap().cancel(Some(t0 + Duration::from_millis(1)));
+        assert_eq!(shared.drain_touches(), [Touch::new(REMOTE + 1, Phase::Cancel, 10, 20)]);
+        // control off: every finger down is cancelled, once
+        shared.touches.lock().unwrap().push(Touch::new(REMOTE + 3, Phase::Down, 50, 60), Instant::now());
+        shared.drain_touches();
+        shared.set_control(false);
+        shared.set_control(false);
+        assert_eq!(shared.drain_touches(), [Touch::new(REMOTE + 3, Phase::Cancel, 50, 60)]);
+    }
 
     /// The page's decoding, in Rust: applies an answer to `screen` and returns its frame number.
     fn apply(a: &[u32], screen: &mut [u32]) -> u64 {

@@ -158,6 +158,14 @@ export global Meter {
     in property <int> list-anchor;
     // the type in its rows: smaller for long names (the WiFi networks)
     in property <length> list-font: 18px;
+    // the height of all its items: more than list-height (what shows of them) and the list scrolls
+    in property <length> list-content-height;
+
+    // how far each list that scrolls is scrolled: its Flickable's content-y, 0 at the top and negative further down.
+    // The meter starts a new page or list at the top, and scrolls one to show the button a script presses.
+    in-out property <length> list-scroll;
+    in-out property <length> menu-scroll;
+    in-out property <length> browse-scroll;
 
     // the menu dialog
     in property <bool> menu-shown;
@@ -179,6 +187,8 @@ export global Meter {
     in property <bool> browse-shown;
     in property <string> browse-path;
     in property <[ButtonData]> browse-items;
+    // the height of all the entries: more than the listing's room and it scrolls
+    in property <length> browse-content-height;
     in property <string> browse-confirm;
     in property <[ButtonData]> browse-confirm-items;
 
