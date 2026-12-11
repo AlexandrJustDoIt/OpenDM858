@@ -289,6 +289,9 @@ Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the t
   so a watching browser costs the meter little and the page keeps up even with a busy trend; a status line
   under it shows the page's frames a second (and frames merged when it fell behind), the data per frame and on
   the wire, and the decode time;
+- *Trend as CSV*: the readings the trend holds, one row each - the reading's number, its time since the first,
+  a UTC timestamp from the meter's clock, the value, unit, function, range and the reading's flags - for a
+  spreadsheet or a script (`http://<meter>/trend.csv`; columns in `dmm/src/core/csv.rs`);
 
 and with *System → Remote control* **On** (off by default; the setting is remembered):
 

@@ -23,6 +23,7 @@ pub mod bar;
 pub mod beeper;
 pub mod columns;
 pub mod config;
+pub mod csv;
 pub mod filter;
 pub mod format;
 pub mod instrument;

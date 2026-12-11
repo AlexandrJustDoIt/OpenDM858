@@ -146,6 +146,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
         // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
         remote.set_control(app.remote_on);
+        remote.set_export(app.meter.memory(), app.meter.now_ns());
         for t in remote.drain_touches() {
             view.touch(&mut app, t);
             user = true;
