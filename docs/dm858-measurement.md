@@ -130,6 +130,15 @@ settled readings of the new function); `INIT` arms it and `FETC?` returns what i
 of the present configuration); `TRIG:COUN` and `SAMP:COUN` count apart; `READ?` that would wait for a bus trigger is
 -214. An overload is 9.9E+37 by its sign, a reading without a number 9.91E+37.
 
+Numbers are written as the stock firmware writes them, eight decimals in scientific notation (`-6.25665493E-06`,
+`0.00000000E+00`; `DIG` takes 4 to 8). `CONF?` answers as the stock does: the function by its 34401A name, the range in
+use and the resolution the read-out shows there (`VOLT 1.00000000E+01,1.00000000E-04`; a function without a range
+answers with its name). The rate can also be set the stock's way, as integration time in power-line cycles:
+`[SENSe:]<function>:NPLC 0.4|5|20` (Fast, Medium, Slow; a value between rounds up, `MIN` is 0.4, `MAX` and `DEF` 20)
+on DCV, DCI, RES and FRES, and `<function>:NPLC?` answers it. Two differences remain: the rate is one for all
+functions, where the stock keeps an NPLC per function, and `CONF?` gives the resolution of our read-out - 4.5 digits
+at Fast, where the stock's says 3.5.
+
 ## Checked on the meter, still to come
 
 The core and the trend are tested in simulation (properties under timing jitter and stalls, the settle and discard

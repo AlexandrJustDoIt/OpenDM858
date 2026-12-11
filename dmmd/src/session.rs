@@ -101,7 +101,7 @@ impl Session {
             beep: true,
             thermal: SocThermal::discover(),
             statistics: false,
-            digits: 6,
+            digits: format::DECIMALS,
             model: SCPI_MODEL,
             init_from: None,
             valid_from: 0,
@@ -268,7 +268,7 @@ impl Session {
                 Range::Index(i) => {
                     let fs = hal_range::full_scale(snap.setup.function.wire(), i as i8);
                     if fs > 0.0 {
-                        scpi_number(fs, 6)
+                        scpi_number(fs, format::DECIMALS)
                     } else {
                         i.to_string()
                     }
@@ -288,6 +288,8 @@ impl Session {
                 Ok(None)
             }
             Request::GetDigits => Ok(Some(self.digits.to_string())),
+            Request::GetConfiguration => Ok(Some(configuration(&snap))),
+            Request::GetNplc => Ok(Some(scpi_number(snap.setup.rate.nplc(), format::DECIMALS))),
 
             Request::SetTriggerSource(source) => {
                 self.model.source = source;
@@ -302,13 +304,13 @@ impl Session {
                 Ok(None)
             }
             Request::GetTriggerCount => {
-                Ok(Some(self.model.count.map_or_else(|| scpi_number(format::OVERLOAD, 6), |n| n.to_string())))
+                Ok(Some(self.model.count.map_or_else(|| scpi_number(format::OVERLOAD, format::DECIMALS), |n| n.to_string())))
             }
             Request::SetTriggerDelay(s) => {
                 self.model.delay_ns = (s * 1e9).round() as u64;
                 Ok(None)
             }
-            Request::GetTriggerDelay => Ok(Some(scpi_number(self.model.delay_ns as f64 * 1e-9, 6))),
+            Request::GetTriggerDelay => Ok(Some(scpi_number(self.model.delay_ns as f64 * 1e-9, format::DECIMALS))),
             Request::SetSampleCount(n) => {
                 if !(1..=100_000).contains(&n) {
                     return Err(exec("sample count out of range (1..=100000)"));
@@ -328,7 +330,7 @@ impl Session {
             Request::GetCalculation => Ok(Some(snap.calc.name().into())),
             Request::SetReference(reference) => self.call(Command::Reference(reference)).map(|_| None),
             Request::Zero => self.call(Command::Zero).map(|_| None),
-            Request::GetReference => Ok(Some(scpi_number(snap.reference.unwrap_or(0.0), 6))),
+            Request::GetReference => Ok(Some(scpi_number(snap.reference.unwrap_or(0.0), format::DECIMALS))),
 
             Request::SetStatistics(on) => {
                 if on && snap.setup.range == Range::Auto {
@@ -353,7 +355,7 @@ impl Session {
                     return Err(exec("statistics are off: CALC:AVER ON"));
                 }
                 let st = snap.stats;
-                let num = |x: f64| format::scpi_value(x, Status::NONE, 8);
+                let num = |x: f64| format::scpi_value(x, Status::NONE, format::DECIMALS);
                 Ok(Some(match request {
                     Request::StatisticsAll => {
                         format!("{},{},{},{}", num(st.mean()), num(st.sdev()), num(st.min()), num(st.max()))
@@ -409,7 +411,7 @@ impl Session {
         self.display = true;
         self.beep = true;
         self.statistics = false;
-        self.digits = 6;
+        self.digits = format::DECIMALS;
         self.model = SCPI_MODEL;
         self.errors.clear();
         Ok(())
@@ -564,7 +566,7 @@ impl Session {
             "digits" => arg
                 .parse::<u8>()
                 .map(|d| {
-                    self.digits = d.clamp(4, 7);
+                    self.digits = d.clamp(4, format::DECIMALS);
                     None
                 })
                 .map_err(|_| exec("digits expects a number")),
@@ -649,6 +651,29 @@ fn resolve_range(function: Function, value: f64) -> Result<u8, String> {
         .position(|&fs| want <= fs)
         .map(|i| i as u8)
         .ok_or_else(|| format!("no range of {} covers {value}", function.name()))
+}
+
+/// `CONFigure?` as the stock answers it: the function by its 34401A name, the range in use and the resolution the
+/// read-out shows there (the range's decade over 10^4 at 4.5 digits, 10^5 at 5.5): `VOLT 1.00000000E+01,1.00000000E-04`.
+/// A function without a range answers with its name alone.
+fn configuration(snap: &Snapshot) -> String {
+    let f = snap.setup.function;
+    let name = function_name(CommandSet::Agilent, f);
+    let index = match snap.setup.range {
+        Range::Index(i) => i,
+        Range::Auto => snap.range,
+    };
+    let fs = hal_range::full_scale(f.wire(), index as i8);
+    if fs <= 0.0 {
+        return name;
+    }
+    let decade = 10f64.powf((fs.log10() - 1e-9).ceil());
+    let digits = i32::from(snap.setup.rate.resolution_halves(f) / 2);
+    format!(
+        "{name} {},{}",
+        scpi_number(fs, format::DECIMALS),
+        scpi_number(decade / 10f64.powi(digits), format::DECIMALS)
+    )
 }
 
 fn function_name(set: CommandSet, f: Function) -> String {
@@ -827,12 +852,31 @@ mod tests {
         let mut s = Session::default();
         s.sim.as_ref().unwrap().set_input(WireFunction::Freq, 0.0);
         s.execute_line(":FUNC FREQ");
-        assert_eq!(s.execute_line(":READ?"), vec!["9.910000E+37".to_string()]);
+        assert_eq!(s.execute_line(":READ?"), vec!["9.91000000E+37".to_string()]);
         s.execute_line(":FUNC DCV;:RANG 1");
         s.sim.as_ref().unwrap().set_input(WireFunction::Dcv, -5.0);
-        assert_eq!(s.execute_line(":READ?"), vec!["-9.900000E+37".to_string()]);
+        assert_eq!(s.execute_line(":READ?"), vec!["-9.90000000E+37".to_string()]);
         s.execute_line(":CALC:AVER OFF;:RANG 10;:CALC:AVER ON");
         assert_eq!(s.execute_line(":CALC:AVER:AVER?"), vec!["9.91000000E+37".to_string()], "no readings yet");
+    }
+
+    #[test]
+    fn configuration_reads_as_the_stock_writes_it() {
+        let mut s = Session::default();
+        s.execute_line(":CONF:VOLT:DC 10;:RATE S");
+        assert_eq!(s.execute_line(":CONF?"), vec!["VOLT 1.00000000E+01,1.00000000E-04".to_string()]);
+        s.execute_line(":VOLT:DC:NPLC 0.4");
+        assert_eq!(s.execute_line(":CONF?"), vec!["VOLT 1.00000000E+01,1.00000000E-03".to_string()]);
+        assert_eq!(s.execute_line(":VOLT:DC:NPLC?"), vec!["4.00000000E-01".to_string()]);
+        s.execute_line(":SENS:VOLT:DC:NPLC 20");
+        assert_eq!(s.execute_line(":VOLT:NPLC?"), vec!["2.00000000E+01".to_string()]);
+        s.execute_line(":CONF:CURR:AC 1");
+        assert_eq!(s.execute_line(":CONF?"), vec!["CURR:AC 1.00000000E+00,1.00000000E-05".to_string()]);
+        s.execute_line(":CONF:FRES 100");
+        assert_eq!(s.execute_line(":CONF?"), vec!["FRES 1.00000000E+02,1.00000000E-03".to_string()]);
+        s.execute_line(":CONF:CONT");
+        assert_eq!(s.execute_line(":CONF?"), vec!["CONT".to_string()]);
+        assert_eq!(s.execute_line(":SYST:ERR?"), vec!["0,\"No error\"".to_string()]);
     }
 
     #[test]
