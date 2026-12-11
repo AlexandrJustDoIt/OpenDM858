@@ -10,3 +10,12 @@ calc rel
 expect calc REL
 key auto
 expect calc NONE
+# REL on shows its reference on the chart; off again, the chart says so (the reference is kept for the next REL)
+key auto
+key up
+press REL
+expect calc REL
+shot target/test-shots/rel-on.png
+press REL
+expect calc NONE
+shot target/test-shots/rel-off.png

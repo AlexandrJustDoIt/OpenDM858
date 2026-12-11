@@ -518,7 +518,9 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
                 g.set_trend_note("".into());
                 g.set_trend_max(layout::fmt_num(max * disp).into());
                 g.set_trend_min(layout::fmt_num(min * disp).into());
-                let rel = app.meter.reference();
+                // the reference while REL is on: switched off, the meter keeps it (for the next REL) but it is no
+                // longer what the reading is taken against
+                let rel = app.meter.reference().filter(|_| app.meter.calculation() == Calculation::Rel);
                 g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| layout::fmt_num(r * disp)).into());
                 g.set_trend_rel_on(rel.is_some());
                 g.set_trend_hi(layout::fmt_num(hi * disp).into());
