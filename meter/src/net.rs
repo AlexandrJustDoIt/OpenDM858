@@ -184,6 +184,33 @@ pub(crate) fn fake_wlan() -> Option<LinkStatus> {
     Some(LinkStatus { up: true, ip })
 }
 
+/// Makes the wire and the WiFi dongle work side by side, also in the same subnet (a DHCP lease next to
+/// a static wire address, say). Without this, the kernel keeps the unplugged wire's subnet route, which
+/// comes first, and sends every reply into the dead port: the meter could not be reached over WiFi.
+/// It also answered ARP for both addresses on both interfaces, so the traffic came in on one interface
+/// and went out on the other. Loopback comes up too, since the init script never raised it.
+/// Only for the meter itself (`--live` on its front end, or PID 1); a desktop simulator leaves its host's network alone.
+pub fn harden_links() {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("ip").args(["link", "set", "lo", "up"]).status();
+        let mut confs = vec!["all".to_string(), "default".to_string()];
+        if let Ok(dir) = std::fs::read_dir("/proc/sys/net/ipv4/conf") {
+            for e in dir.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if !confs.contains(&n) {
+                    confs.push(n);
+                }
+            }
+        }
+        for c in &confs {
+            for (key, val) in [("ignore_routes_with_linkdown", "1"), ("arp_ignore", "1"), ("arp_announce", "2")] {
+                let _ = std::fs::write(format!("/proc/sys/net/ipv4/conf/{c}/{key}"), val);
+            }
+        }
+    }
+}
+
 /// The networks the WiFi dongle can see, for the SSID list: `iw`'s scan (the strongest first), or the
 /// pretend list with `OPEN_DM_FAKE_WLAN`. Empty when there is no dongle - the list then offers typing
 /// the SSID by hand.
@@ -411,6 +438,7 @@ mod linux {
         }
 
         apply_ssh(cfg.ssh_enabled)?;
+        super::harden_links();
         Ok(done)
     }
 

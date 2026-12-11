@@ -163,6 +163,7 @@ fn main() {
         if hw.device.is_none() && std::path::Path::new("/dev/spidev0.0").exists() {
             hw.device = Some("/dev/spidev0.0".into());
         }
+        net::harden_links();
         live(true, None, None, hw, NetOpts::parse(&value, &flag, 80));
         return;
     }
@@ -185,6 +186,10 @@ fn main() {
             }
         }
     } else if flag("--live") {
+        // on the meter (the init script starts it like this, with the front end's SPI device)
+        if hw.device.is_some() {
+            net::harden_links();
+        }
         live(
             flag("--display"),
             value("--input").as_deref(),
