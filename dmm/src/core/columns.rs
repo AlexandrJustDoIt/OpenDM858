@@ -85,6 +85,24 @@ pub fn build(mem: &Memory, right: i64, dt: f64, n: usize, out: &mut Vec<Column>)
     }
 }
 
+/// Clears the columns of slots `from..=to` - some of those ending with the column of slot `left` - and fills them
+/// from the memory with every reading up to `total` that began in them.
+fn fill(mem: &Memory, cols: &mut [Column], left: i64, from: i64, to: i64, dt: f64, total: u64) {
+    for c in &mut cols[(from - left) as usize..=(to - left) as usize] {
+        *c = Column::default();
+    }
+    let t0 = (from as f64 * dt * 1e9).max(0.0) as u64;
+    for r in mem.range(mem.seek(t0), total) {
+        let k = slot(r.t_ns, dt);
+        if k > to {
+            break;
+        }
+        if k >= from {
+            cols[(k - left) as usize].add(&r);
+        }
+    }
+}
+
 /// What a chart must draw again after [`Columns::update`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Changed {
@@ -113,8 +131,9 @@ impl Columns {
         self.right
     }
 
-    /// Brings the columns to `n` slots of `dt` seconds ending with slot `right`, from what changed in the memory since
-    /// the last call: the readings that came since, and a shift when time passed a slot.
+    /// Brings the columns to `n` slots of `dt` seconds ending with slot `right`, from what changed since the last
+    /// call: a shift either way (time passing a slot, or a look back dragged) fills the slots that came into view from
+    /// the memory - whatever their age - and the readings that came since go into the rest.
     pub fn update(&mut self, mem: &Memory, right: i64, dt: f64, n: usize) -> Changed {
         let span = mem.span();
         let shift = right - self.right;
@@ -122,8 +141,7 @@ impl Columns {
             || dt != self.dt
             || n != self.cols.len()
             || span.generation != self.generation
-            || shift < 0
-            || shift >= n as i64
+            || shift.unsigned_abs() >= n as u64
             || self.seen < span.first
         {
             build(mem, right, dt, n, &mut self.cols);
@@ -135,19 +153,27 @@ impl Columns {
             return Changed::Scroll;
         }
         let mut changed = Changed::None;
-        if shift > 0 {
-            let s = shift as usize;
-            self.cols.rotate_left(s);
-            for c in &mut self.cols[n - s..] {
-                *c = Column::default();
-            }
+        let left = right - n as i64 + 1;
+        // the slots that came into view, filled with every reading they hold (not only the new ones: a chart dragged
+        // back toward now brings old slots into view)
+        let mut filled = None;
+        if shift != 0 {
+            let s = shift.unsigned_abs() as usize;
+            let (from, to) = if shift > 0 {
+                self.cols.rotate_left(s);
+                (right - s as i64 + 1, right)
+            } else {
+                self.cols.rotate_right(s);
+                (left, left + s as i64 - 1)
+            };
+            fill(mem, &mut self.cols, left, from, to, dt, span.total);
+            filled = Some(from..=to);
             self.right = right;
             changed = Changed::Scroll;
         }
-        let left = right - n as i64 + 1;
         for r in mem.range(self.seen, span.total) {
             let k = slot(r.t_ns, dt);
-            if (left..=right).contains(&k) {
+            if (left..=right).contains(&k) && !filled.as_ref().is_some_and(|f| f.contains(&k)) {
                 self.cols[(k - left) as usize].add(&r);
                 if changed == Changed::None {
                     changed = Changed::Live;
@@ -258,6 +284,66 @@ mod tests {
             let mut fresh = Vec::new();
             build(&mem, right, dt, 300, &mut fresh);
             assert_eq!(cols.cols, fresh, "the incremental columns are the ones built anew, at reading {i}");
+        }
+    }
+
+    #[test]
+    fn a_paused_chart_dragged_toward_now_keeps_its_readings() {
+        // the look back, dragged one column at a time toward the present and away again: always every reading
+        let mem = Memory::new(4096);
+        for i in 0..1000u64 {
+            mem.push(&reading(i, i as f64 * 0.1, (i % 7) as f64, Status::NONE));
+        }
+        let (dt, n) = (0.5, 40);
+        let mut cols = Columns::default();
+        let mut right = 60;
+        cols.update(&mem, right, dt, n);
+        for step in 0..240 {
+            right += if step < 120 { 1 } else { -1 };
+            assert_eq!(cols.update(&mem, right, dt, n), Changed::Scroll);
+            let mut fresh = Vec::new();
+            build(&mem, right, dt, n, &mut fresh);
+            assert_eq!(cols.cols, fresh, "step {step}, right {right}");
+        }
+    }
+
+    #[test]
+    fn pans_both_ways_while_readings_arrive_equal_a_fresh_build() {
+        let mem = Memory::new(65_536);
+        let mut cols = Columns::default();
+        let (dt, n) = (0.25, 150);
+        let mut seed = 7u32;
+        let mut rand = move || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            seed >> 8
+        };
+        let (mut t, mut seq) = (0.0, 0u64);
+        let push = |mem: &Memory, t: &mut f64, seq: &mut u64, k: u32| {
+            *t += 0.02 + (k % 100) as f64 / 1000.0;
+            let status = if k.is_multiple_of(97) { Status::OVERLOAD } else { Status::NONE };
+            mem.push(&reading(*seq, *t, (k % 1000) as f64 / 10.0, status));
+            *seq += 1;
+        };
+        for _ in 0..20_000 {
+            let k = rand();
+            push(&mem, &mut t, &mut seq, k);
+        }
+        let mut right = slot((t * S) as u64, dt);
+        for step in 0..3000 {
+            let k = rand();
+            // a drag of up to 40 columns either way, a jump past the chart now and then, readings arriving at times
+            let dx = if k % 50 == 0 { 400 } else { (k % 81) as i64 - 40 };
+            let newest = slot((t * S) as u64, dt);
+            right = (right + if k % 2 == 0 { dx } else { -dx }).clamp(n as i64, newest);
+            if k % 3 == 0 {
+                for j in 0..(k % 9) {
+                    push(&mem, &mut t, &mut seq, k.wrapping_add(j));
+                }
+            }
+            cols.update(&mem, right, dt, n);
+            let mut fresh = Vec::new();
+            build(&mem, right, dt, n, &mut fresh);
+            assert_eq!(cols.cols, fresh, "step {step}, right {right}");
         }
     }
 
