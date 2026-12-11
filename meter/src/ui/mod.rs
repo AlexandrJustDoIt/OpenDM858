@@ -113,11 +113,11 @@ impl SlintView {
         app.screen == crate::app::Screen::Main && app.overlays().is_empty()
     }
 
-    /// The start of a zoom about `x`: where it lies across the chart's grid (the grid starts 310 px from the left:
-    /// the panel's 12, the read-out's 240, the scale's 58); outside it the right end.
+    /// The start of a zoom about `x`: where it lies across the chart's grid (the grid starts 318 px from the left:
+    /// the panel's 12, the read-out's 240, the scale's 66); outside it the right end.
     fn pinch_start(&self, x: i32) -> Action {
         let points = self.ui.get_trend_points().clamp(2, u16::MAX as i32);
-        let frac = (x - 310) as f32 / points as f32;
+        let frac = (x - 318) as f32 / points as f32;
         let frac = if (0.0..=1.0).contains(&frac) { frac } else { 1.0 };
         Action::ChartPinchStart((frac * 1000.0).round() as u16, points as u16)
     }

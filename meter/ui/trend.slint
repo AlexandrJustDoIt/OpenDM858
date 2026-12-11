@@ -14,7 +14,7 @@ component Chip inherits Rectangle {
     in property <string> label: root.text;
     in property <bool> warn;
     callback clicked();
-    height: 22px;
+    height: 24px;
     border-radius: 4px;
     background: ta.pressed ? Theme.btn-border : root.warn ? Theme.warn : Theme.btn;
     accessible-role: button;
@@ -23,7 +23,7 @@ component Chip inherits Rectangle {
     Text {
         text: root.text;
         color: root.warn ? #000000 : Theme.text;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -47,15 +47,15 @@ component Stat inherits Rectangle {
         base: root.base;
         text: root.caption;
         color: Theme.label;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
     }
     BaseText {
         x: 0px;
-        base: root.base + 18px;
+        base: root.base + 19px;
         text: root.value;
         color: root.value-color;
-        font-size: 14px;
+        font-size: 15px;
         font-weight: 500;
     }
 }
@@ -71,9 +71,9 @@ export component Trend inherits Rectangle {
     background: Theme.trend-bg;
 
     grid := Rectangle {
-        x: 58px;
+        x: 66px;
         y: 6px;
-        width: root.width - 58px - 92px - 4px;
+        width: root.width - 66px - 92px - 4px;
         height: root.height - 12px;
 
         // a finger dragged along the chart scrolls the history (to the right: back in time); a double tap: live
@@ -106,7 +106,7 @@ export component Trend inherits Rectangle {
             base: 14px;
             text: Meter.trend-note;
             color: Theme.dim;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
         }
         // what the window covers, along its top
@@ -115,7 +115,7 @@ export component Trend inherits Rectangle {
             base: 12px;
             text: Meter.trend-caption;
             color: Theme.dim;
-            font-size: 11px;
+            font-size: 13px;
             font-weight: 500;
         }
         // scrolled back: the way to the newest samples
@@ -147,11 +147,11 @@ export component Trend inherits Rectangle {
     property <length> chip-bottom: grid.y + grid.height / 2 + 3px;
     chip := Rectangle {
         x: 3px;
-        y: root.compact ? grid.y + Math.floor((grid.height - 20px) / 2 / 1px) * 1px
-            : root.chip-bottom - root.chip-top > 20px ? root.chip-top + Math.floor((root.chip-bottom - root.chip-top - 20px) / 2 / 1px) * 1px
+        y: root.compact ? grid.y + Math.floor((grid.height - 24px) / 2 / 1px) * 1px
+            : root.chip-bottom - root.chip-top > 24px ? root.chip-top + Math.floor((root.chip-bottom - root.chip-top - 24px) / 2 / 1px) * 1px
             : root.chip-top;
-        width: 54px;
-        height: 20px;
+        width: 62px;
+        height: 24px;
         border-radius: 4px;
         background: chip-touch.pressed ? Theme.btn-border : Theme.btn;
         // the trace: its sample interval; the histogram: its bin count
@@ -161,7 +161,7 @@ export component Trend inherits Rectangle {
         Text {
             text: Meter.chart-histogram ? Meter.bins-label : Meter.trend-interval;
             color: Theme.text;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -173,16 +173,16 @@ export component Trend inherits Rectangle {
     // zoom: out and in, between the scale's middle and bottom labels
     if !root.compact: Chip {
         x: 3px;
-        y: grid.y + grid.height * 3 / 4 - 11px;
-        width: 25px;
+        y: grid.y + grid.height * 3 / 4 - 12px;
+        width: 29px;
         text: "-";
         label: "ZOOM-";
         clicked => { Meter.chart-zoom(-1); }
     }
     if !root.compact: Chip {
-        x: 32px;
-        y: grid.y + grid.height * 3 / 4 - 11px;
-        width: 25px;
+        x: 36px;
+        y: grid.y + grid.height * 3 / 4 - 12px;
+        width: 29px;
         text: "+";
         label: "ZOOM+";
         clicked => { Meter.chart-zoom(1); }
@@ -195,7 +195,7 @@ export component Trend inherits Rectangle {
             base: grid.y + 10px;
             text: Meter.trend-hi;
             color: Theme.label;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
         }
         if !root.compact: BaseText {
@@ -203,7 +203,7 @@ export component Trend inherits Rectangle {
             base: grid.y + Math.floor(grid.height / 2 / 1px) * 1px + 5px;
             text: Meter.trend-mid;
             color: Theme.label;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
         }
         BaseText {
@@ -211,7 +211,7 @@ export component Trend inherits Rectangle {
             base: grid.y + grid.height;
             text: Meter.trend-lo;
             color: Theme.label;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
         }
         // the readings' range and the REL reference
