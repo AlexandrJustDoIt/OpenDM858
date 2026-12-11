@@ -230,6 +230,23 @@ export global Meter {
     callback brightness-set(int);
     callback browse-item(int);
     callback browse-confirm-item(int);
+
+    // a newer release on GitHub (src/app/ota.rs): the popup's lines and its buttons
+    in property <bool> update-shown;
+    in property <string> update-title;
+    in property <string> update-detail;
+    in property <string> update-progress;
+    in property <[ButtonData]> update-items;
+    callback update-item(int);
+
+    // What's new: the release's notes as lines (kind 2 a heading), how high they are together and how far they are
+    // scrolled (as the lists above), and the way back
+    in property <bool> notes-shown;
+    in property <string> notes-title;
+    in property <[PageLine]> notes-lines;
+    in property <length> notes-content-height;
+    in-out property <length> notes-scroll;
+    callback notes-back();
     callback kb-key(int);
     // a tap on a dialog's background: taken, so it reaches nothing below
     callback nop();

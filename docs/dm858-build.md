@@ -130,3 +130,16 @@ A release is that version as a GitHub release:
 CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and the About screen cannot drift
 apart. The version on a device is what About says it is: a binary built from any other commit still names its own
 commit in *Build*.
+
+The meters find releases by themselves (`meter/src/ota.rs`, *System > Updates*), so a release follows these rules:
+
+- **The tag**: `v0.0.6` a release, `v0.0.6-RC` a release candidate, `v0.0.6-beta` a beta; a number may follow
+  (`-RC2`, `-beta.3`), the case does not matter. `meter/Cargo.toml` carries the same version (`0.0.6-RC`), as CI
+  checks. For one version a beta comes before the RCs and they before the release.
+- **The channels**: Stable meters are offered releases only, Release candidates meters those and the RCs, Beta
+  meters all three - always the newest, never an older or equal version. Mark RCs and betas *pre-release* on GitHub
+  too, for people reading the page; the meter goes by the tag.
+- **The update** is the asset `OpenDM858Update.GEL`. A release without it - or without the SHA-256 GitHub lists for
+  every asset - is never offered; a download that does not match it is not installed.
+- **The notes** (the release's text) are what *What's new* shows on the meter.
+- Drafts are never offered.

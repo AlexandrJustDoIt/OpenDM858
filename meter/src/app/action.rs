@@ -121,6 +121,20 @@ pub enum Action {
     TrendSpanStep { steps: i32, x: i32, width: i32 },
     /// Two fingers up and down the trend: its value axis from `lo` to `hi` (as shown), until a reset or another scale.
     TrendAxis { lo: f64, hi: f64 },
+    /// System > Updates: a look for a newer release now.
+    UpdateCheck,
+    /// System > Updates: the channel list, and a channel from it (then a look on it).
+    UpdateChannelDropdown,
+    UpdateChannelSet(crate::ota::Channel),
+    /// System > Updates: the look after each start on or off.
+    UpdateAtStartToggle,
+    /// The popup or System > Updates: the release on offer downloaded and checked, then the install question.
+    UpdateDownload,
+    /// The popup: away until the next start.
+    UpdateLater,
+    /// The popup or System > Updates: the release's notes; and back from them.
+    UpdateNotes,
+    NotesBack,
     /// The trend's value scales, from the Display page.
     TrendScaleDropdown,
     TrendScaleSet(TrendScale),
@@ -470,6 +484,23 @@ impl App {
                 self.trend.hist = !self.trend.hist;
             }
             Action::TrendScaleDropdown => self.toggle_list(ListKind::TrendScale),
+            Action::UpdateCheck => self.update_check(),
+            Action::UpdateChannelDropdown => self.toggle_list(ListKind::UpdateChannel),
+            Action::UpdateChannelSet(c) => {
+                self.ota.channel = c;
+                self.ota.found = None;
+                self.close_list(ListKind::UpdateChannel);
+                self.save_state();
+                self.update_check();
+            }
+            Action::UpdateAtStartToggle => {
+                self.ota.at_start = !self.ota.at_start;
+                self.save_state();
+            }
+            Action::UpdateDownload => self.update_download(),
+            Action::UpdateLater => self.update_later(),
+            Action::UpdateNotes => self.update_notes(),
+            Action::NotesBack => self.notes_back(),
             Action::TrendScaleSet(scale) => {
                 self.trend.set_scale(scale);
                 self.close_list(ListKind::TrendScale);

@@ -208,7 +208,7 @@ bring it back. `kernel/sunxi/fuzz-installs.py` checks all of this: it runs the i
 power or fails the write at every write of every path, and reads what the meter would boot (CI runs it with
 `--quick`).
 
-**From our system** - System menu → *Install Update* opens a file browser on the USB stick (the app mounts
+**From our system** - *System > Updates > From USB stick* opens a file browser on the USB stick (the app mounts
 `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
 UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this update?* (files named like backups are refused); a GEL is unpacked to `/tmp`. The app
 takes the image and the loader from it (a bare image: the loader next to it), keeps the loader as above and puts
@@ -283,7 +283,7 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
 7. **The stock updater and the GEL**: find the stock UI entry that installs `OpenDM858Update.GEL` from a USB
    stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
    so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
-   `sys.rigol.upstate` progress on screen. Then System → Install Update in our app, picking the GEL on the stick.
+   `sys.rigol.upstate` progress on screen. Then *System > Updates > From USB stick* in our app, picking the GEL on the stick.
 
 ## Related
 

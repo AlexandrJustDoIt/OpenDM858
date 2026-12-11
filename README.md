@@ -170,9 +170,10 @@ happens:
 | `opendm858-no-flag.txt` | install only: leave the default-boot flag alone |
 | `opendm858-no-loader.txt` | keep the stock loader (no fast boot) |
 
-### 2. From OpenDM858 itself (System → Install Update)
+### 2. From OpenDM858 itself (System > Updates)
 
-Put `OpenDM858Update.GEL` on a USB stick, plug it in and press *System → Install Update*: the app opens the
+Over the network the meter finds a newer release by itself (see [Updating](#updating)). From a USB stick: put
+`OpenDM858Update.GEL` on it, plug it in and press *System > Updates > From USB stick*: the app opens the
 stick in a file browser. Pick the file and confirm *Install this update?*. When the meter boots with our loader and
 the update brings another, that goes in first (the one it replaces is kept until the new one reads back right);
 then the recovery slot is rewritten - the system runs from RAM, so
@@ -351,7 +352,19 @@ power-cycles the whole meter, so the stock comes up as from power-on.
 
 ## Updating
 
-The app updates itself: put `OpenDM858Update.GEL` on a USB stick, press *System → Install Update*, pick the
+**Over the network, by itself.** Once after each start - when the network has an address and the clock is set -
+the meter asks GitHub for the project's releases. A newer one pops up: *Later*, *What's new* (the release's notes)
+or *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-256 GitHub gives for it, and asks
+"Install this update?" as below. *System > Updates* shows the version installed and holds the rest:
+
+- *Channel* - **Stable** (the releases, `v0.0.6`), **Release candidates** (those and `v0.0.6-RC`) or **Beta**
+  (those and `v0.0.6-beta`). A newer version only, never back to an older one.
+- *Check at start* - on by default; off, the meter only asks when you press *Check now*.
+- *Download* and *What's new* while a newer release is on offer; *From USB stick* for the file browser.
+
+The request names the program and its version, nothing about the meter.
+
+**From a USB stick.** Put `OpenDM858Update.GEL` on a stick, press *System > Updates > From USB stick*, pick the
 file in the browser and confirm. The update's loader goes in first when the meter boots with ours and it differs;
 then the recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts into the
 new version. The stock-side GEL installer updates the same way, and so does `emmc-install.sh install

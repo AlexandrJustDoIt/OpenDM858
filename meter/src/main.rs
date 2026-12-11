@@ -9,6 +9,8 @@
 //!   opendm858 --repl [--display]  commands from stdin
 //!   opendm858 --serve [ADDR]    the running meter in a web browser (default 127.0.0.1:8080): the screen as PNG,
 //!                               the mouse as the touch screen, a command box for script lines (src/serve.rs)
+//!   opendm858 --update-check [--channel stable|rc|beta] [--download]   the release this meter would be offered on
+//!                               GitHub, and with --download its update fetched and checked into /tmp (src/ota.rs)
 //!   opendm858 --live [--display] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
@@ -25,6 +27,7 @@ mod script;
 mod serve;
 mod theme;
 mod net;
+mod ota;
 mod sysinfo;
 mod timebase;
 mod timesync;
@@ -94,6 +97,8 @@ fn main() {
         serve::serve(addr.map(String::as_str), hw);
     } else if flag("--ui-bench") {
         ui_bench(hw);
+    } else if flag("--update-check") {
+        ota::cli(value("--channel").as_deref(), flag("--download"));
     } else if flag("--display-test") {
         display_test();
     } else if flag("--hy3131-probe") {
@@ -115,7 +120,7 @@ fn main() {
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, or --hy3131-probe\n\
+            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, --update-check, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"

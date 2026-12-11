@@ -16,8 +16,8 @@ import { Meter, ButtonData, PageLine, Reading } from "meter.slint";
 import { TopBar } from "top_bar.slint";
 import { MainPanel, SecondPanel } from "readout.slint";
 import { BottomBar } from "bottom_bar.slint";
-import { DropList, MenuDialog, Toast } from "overlays.slint";
-import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
+import { DropList, MenuDialog, Toast, UpdateDialog } from "overlays.slint";
+import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
 export { Theme, Meter, ButtonData, PageLine, Reading }
 
@@ -74,6 +74,12 @@ export component MainWindow inherits Window {
         width: parent.width - 24px;
         height: 470px;
     }
+    if Meter.notes-shown: NotesPage {
+        x: 12px;
+        y: 54px;
+        width: parent.width - 24px;
+        height: 470px;
+    }
     if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
 
     if Meter.menu-shown: MenuDialog {}
@@ -84,6 +90,7 @@ export component MainWindow inherits Window {
         anchor-width: Meter.list-anchor == 2 ? top.rate-width : top.range-width;
     }
     if Meter.kb-shown: KeyboardSheet {}
+    if Meter.update-shown: UpdateDialog {}
     if Meter.toast != "": Toast {
         x: (parent.width - self.width) / 2;
         y: 54px;

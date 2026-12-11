@@ -21,6 +21,10 @@
 //!   pan2 X1 Y1 X2 Y2    two fingers 100 pixels apart across, their midpoint moved from X1 Y1 to X2 Y2 in eight
 //!                       steps, then lifted
 //!   doubletap X Y       two taps at one spot with no time between them (a double tap)
+//!   update fixture PATH GitHub's list of releases from a file, as if the meter had asked (a script never goes on the
+//!                       network: Check now and Download say so); a newer release pops up once nothing is open
+//!   update check|download|later   System > Updates' Check now, the popup's Download and Later (the FIFO on the
+//!                       meter goes to GitHub)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
@@ -40,7 +44,8 @@
 //!                       keyboard, confirm; or none), brightness (percent), trend_span (the chip's text, e.g. 1 min),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
 //!                       (0, 1 or 2), trend_scale (auto|range|hold|manual), trend_axis LO HI [TOL] (the manual
-//!                       axis, as shown, within TOL, 1e-9 by default), filter (its name: Off, Moving 10, ...),
+//!                       axis, as shown, within TOL, 1e-9 by default), update (not checked, checking, up to date,
+//!                       VERSION available, downloading N%, failed, ...), filter (its name: Off, Moving 10, ...),
 //!                       readings (the core's readings so far),
 //!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
 //!                       (their mean within TOL, 1e-9 by default)
@@ -85,6 +90,7 @@ pub fn run(app: &mut App, text: &str) -> Result<(), String> {
 
 /// Runs `text` on `view`; returns the first failure as `line N: message`.
 pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), String> {
+    app.ota_offline();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -320,6 +326,19 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             }
         }
         "expect" => expect(app, &w[1..])?,
+        "update" => match arg(1)? {
+            "fixture" => {
+                let path = arg(2)?;
+                let json = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+                let found = crate::ota::pick(&json, app.ota.channel, crate::ota::Version::running())?;
+                app.ota_found(found, false);
+                app.poll_ota();
+            }
+            "check" => app.run(Action::UpdateCheck),
+            "download" => app.run(Action::UpdateDownload),
+            "later" => app.run(Action::UpdateLater),
+            other => return Err(format!("update fixture PATH, check, download or later - not {other}")),
+        },
         "echo" => println!("{}", w[1..].join(" ")),
         // a message on the screen until the next key: `toast STEP 2 OF 5 - GAMMA 1.4`
         "toast" => app.toast = w[1..].join(" "),
@@ -426,6 +445,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "trend_cursors" => (app.trend.cursors.iter().flatten().count().to_string(), rest.clone()),
         "trend_scale" => (app.trend.scale.word().to_string(), rest.to_ascii_lowercase()),
+        "update" => (app.ota.status(), rest.clone()),
         "trend_axis" => {
             let num = |i: usize, what: &str| -> Result<f64, String> {
                 w.get(i).ok_or("trend_axis LO HI [TOL]")?.parse().map_err(|_| format!("trend_axis: {what} is not a number"))

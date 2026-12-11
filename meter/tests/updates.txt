@@ -1,0 +1,76 @@
+# Updates over the network, without the network: GitHub's list of releases from a file (a script never asks GitHub).
+# A newer release pops up once nothing is open; What's new shows its notes; System > Updates has the channel, the
+# look after each start, Check now and the USB stick's browser.
+expect update not checked
+expect overlays none
+
+# found while the menu is open: the popup waits until it closes
+press Menu
+update fixture tests/data/update-releases.json
+expect update 9.0.0 available
+expect overlays menu:root
+press Close
+frames 1
+expect overlays update
+shot target/test-shots/update-popup.png
+
+# its notes, and back to the popup
+press What's new
+expect screen notes
+expect overlays none
+shot target/test-shots/update-notes.png
+press Back
+expect screen main
+expect overlays update
+
+# Later: the popup goes, and the same release does not come back this start
+press Later
+expect overlays none
+update fixture tests/data/update-releases.json
+frames 1
+expect overlays none
+expect update 9.0.0 available
+
+# System > Updates
+press Menu
+press System
+press Updates
+expect overlays menu:root menu:system menu:updates
+expect visible Download 9.0.0
+expect visible From USB stick
+shot target/test-shots/update-page.png
+# a script has no network: Check now says so
+press Check now
+expect update 9.0.0 available
+
+# What's new from the page goes back to the page
+press What's new
+expect screen notes
+press Back
+expect overlays menu:root menu:system menu:updates
+
+# the channels: Beta also takes the betas and the RCs; a new channel starts afresh
+press Channel
+press Beta
+expect overlays menu:root menu:system menu:updates
+expect update failed
+update fixture tests/data/update-releases.json
+expect update 9.1.0-beta2 available
+press Channel
+press Release candidates
+update fixture tests/data/update-releases.json
+expect update 9.0.0 available
+press Channel
+press Stable
+update fixture tests/data/update-releases.json
+expect update 9.0.0 available
+
+# the look after each start, off and on
+press Check at start
+press Check at start
+press Close
+expect overlays none
+
+# Download in a script says there is no network, and installs nothing
+update download
+expect overlays none

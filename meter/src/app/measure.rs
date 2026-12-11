@@ -30,6 +30,8 @@ impl App {
         self.frames += 1;
         self.clock.tick();
         self.sample_internal_temp();
+        // what the update threads finished, and the popup once the screen is free
+        self.poll_ota();
         // a manual axis ends with the readings it was set on: another function, a swap, a clear, REL
         if self.trend.scale == super::TrendScale::Manual && self.trend.manual_for != self.trend_key() {
             self.trend.leave_manual();
