@@ -41,26 +41,26 @@ export component BarGraph inherits Rectangle {
 
     BaseText {
         x: root.x0;
-        base: root.bar-h + 13px;
+        base: root.bar-h + 15px;
         text: Meter.bar-min;
         color: Theme.label;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
     }
     BaseText {
         x: max(root.x0 + root.total-w / 2 - self.width / 2, root.x0);
-        base: root.bar-h + 13px;
+        base: root.bar-h + 15px;
         text: Meter.bar-mid;
         color: Theme.label;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
     }
     BaseText {
         x: max(root.x0 + root.total-w - self.width, root.x0);
-        base: root.bar-h + 13px;
+        base: root.bar-h + 15px;
         text: Meter.bar-max;
         color: Theme.label;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
     }
 }

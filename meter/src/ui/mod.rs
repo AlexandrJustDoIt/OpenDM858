@@ -312,7 +312,7 @@ mod tests {
         let points = v.ui.get_trend_points() as usize;
         app.run(Action::ChartZoom(-3, points as u16));
         let before = app.chart_window(points);
-        let mid_x = 310 + points as i32 / 2;
+        let mid_x = 318 + points as i32 / 2;
         for round in 0..2 {
             let (s0, e0) = app.chart_window(points);
             // the first finger lands on the chart and drags a little before the second one comes

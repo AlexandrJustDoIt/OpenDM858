@@ -140,7 +140,7 @@ export component MainPanel inherits Rectangle {
             base: 13px;
             text: Meter.preview-caption;
             color: Theme.dim;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
         }
         BaseText {
@@ -148,7 +148,7 @@ export component MainPanel inherits Rectangle {
             base: 13px;
             text: "tap to swap";
             color: Theme.dim;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
         }
         Image {
@@ -207,7 +207,7 @@ export component MainPanel inherits Rectangle {
             height: 18px;
             text: Meter.range-caption;
             color: Theme.dim;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
             vertical-alignment: center;
         }
@@ -217,7 +217,7 @@ export component MainPanel inherits Rectangle {
             height: 18px;
             text: "RESOLUTION";
             color: Theme.dim;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 500;
             vertical-alignment: center;
         }
@@ -239,7 +239,7 @@ export component MainPanel inherits Rectangle {
         height: 72px;
         text: Meter.ad-text;
         color: Theme.dim;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
         wrap: word-wrap;
         vertical-alignment: bottom;
@@ -303,7 +303,7 @@ export component MainPanel inherits Rectangle {
         x: root.rx;
         y: value.y + value.digit-h + (root.short ? 28px : 40px);
         width: root.rw;
-        height: (root.height < 340px ? 26px : 28px) + 18px;
+        height: (root.height < 340px ? 26px : 28px) + 20px;
     }
     // the grip on the seam between the value and the chart: dragged down the value grows, up the chart does
     if !root.short: Rectangle {
@@ -369,7 +369,7 @@ export component SecondPanel inherits Rectangle {
         base: 14px;
         text: "2ND";
         color: Theme.dim;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 500;
     }
     Rectangle {
