@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// FULL SCALE, the second easter egg game (src/app/blocks.rs): a falling-block puzzle on a 10 x 20 register. The well
+// in the middle (a drag shifts the piece, a tap turns it, a swipe down drops it); big buttons left and right of it
+// for the same, LEFT / RIGHT / DOWN repeating while held. EXIT (or any panel key) is the way back to the meter.
+
+import { Theme, Faces } from "theme.slint";
+import { Meter, GameSprite } from "meter.slint";
+import { GameBtn } from "game.slint";
+
+// a big control: acts on the press, and again and again while held when `repeat`
+component PadBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> repeat;
+    in property <color> accent: #45e57a;
+    callback act();
+    property <int> held;
+    border-radius: 14px;
+    border-width: 3px;
+    border-color: ta.pressed ? #ffffff : root.accent;
+    background: ta.pressed ? root.accent.with-alpha(0.3) : root.accent.with-alpha(0.08);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.act(); }
+    Text {
+        y: root.hint == "" ? (parent.height - self.height) / 2 : parent.height / 2 + 6px - self.height;
+        width: parent.width;
+        text: root.text;
+        color: #ffffff;
+        font-size: root.text.character-count == 1 ? 44px : 30px;
+        font-weight: 700;
+        horizontal-alignment: center;
+    }
+    if root.hint != "": Text {
+        y: parent.height / 2 + 10px;
+        width: parent.width;
+        text: root.hint;
+        color: root.accent;
+        font-size: 15px;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.held = 0;
+                root.act();
+            }
+        }
+    }
+    // the repeat: after some 0.2 s, then every 60 ms
+    Timer {
+        interval: 60ms;
+        running: root.repeat && ta.pressed;
+        triggered => {
+            root.held += 1;
+            if (root.held >= 3) {
+                root.act();
+            }
+        }
+    }
+}
+
+// a cell: stacked, falling, landing (the ghost), a full row glowing, the next one, or a spark
+component Cell inherits Rectangle {
+    in property <GameSprite> s;
+    x: s.x;
+    y: s.y;
+    width: s.w;
+    height: s.h;
+    border-radius: s.kind == 5 ? s.w / 2 : 3px;
+    background: s.kind == 2 ? transparent : s.kind == 3 ? #ffffff : s.kind == 0 ? s.color.darker(0.25) : s.color;
+    border-width: s.kind == 2 ? 2px : 0px;
+    border-color: s.color.with-alpha(0.55);
+    // the segment's lit top edge and its dark foot
+    if s.kind != 2 && s.kind != 5: Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: 4px;
+        border-radius: 2px;
+        background: #ffffff70;
+    }
+    if s.kind != 2 && s.kind != 5: Rectangle {
+        x: 3px;
+        y: parent.height - 5px;
+        width: parent.width - 6px;
+        height: 3px;
+        background: #00000050;
+    }
+}
+
+export component BlocksScreen inherits Rectangle {
+    background: #05070a;
+
+    // the well: the register, its grid and frame
+    property <length> wx: 382px;
+    property <length> wy: 72px;
+    property <length> cell: 26px;
+    Rectangle {
+        x: root.wx - 4px;
+        y: root.wy - 4px;
+        width: 10 * root.cell + 8px;
+        height: 20 * root.cell + 8px;
+        border-radius: 6px;
+        border-width: 2px;
+        border-color: #2a3a4a;
+        background: #080c11;
+    }
+    for i in 9: Rectangle {
+        x: root.wx + (i + 1) * root.cell;
+        y: root.wy;
+        width: 1px;
+        height: 20 * root.cell;
+        background: #101a24;
+    }
+    for i in 19: Rectangle {
+        x: root.wx;
+        y: root.wy + (i + 1) * root.cell;
+        width: 10 * root.cell;
+        height: 1px;
+        background: #101a24;
+    }
+
+    // the well's gestures: a drag shifts by cells, a tap turns, a swipe down drops; a tap after OL is another round
+    property <length> ax;
+    property <length> ay;
+    property <bool> dragged;
+    TouchArea {
+        x: root.wx - 60px;
+        y: root.wy;
+        width: 10 * root.cell + 120px;
+        height: 20 * root.cell;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.ax = self.mouse-x;
+                root.ay = self.mouse-y;
+                root.dragged = false;
+            }
+            if (e.kind == PointerEventKind.up && !root.dragged) {
+                if (Meter.game-over) {
+                    Meter.game-tap();
+                } else {
+                    Meter.blocks-rotate();
+                }
+            }
+        }
+        moved => {
+            if (self.mouse-x - root.ax > root.cell) {
+                Meter.blocks-shift(1);
+                root.ax += root.cell;
+                root.dragged = true;
+            } else if (root.ax - self.mouse-x > root.cell) {
+                Meter.blocks-shift(-1);
+                root.ax -= root.cell;
+                root.dragged = true;
+            }
+            if (self.mouse-y - root.ay > 110px && !root.dragged) {
+                Meter.blocks-drop();
+                root.dragged = true;
+            }
+        }
+    }
+
+    for s in Meter.blocks-cells: Cell { s: s; }
+
+    // left: the reading, the counts, the range
+    Text {
+        x: 24px;
+        y: 84px;
+        text: "READING";
+        color: #8a93a2;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    Text {
+        x: 24px;
+        y: 102px;
+        text: Meter.game-score;
+        color: #f2f020;
+        font-family: Faces.value;
+        font-size: 44px;
+        font-weight: 700;
+        font-italic: true;
+    }
+    Text {
+        x: 24px;
+        y: 160px;
+        text: "BEST " + Meter.game-best;
+        color: #8a93a2;
+        font-size: 15px;
+        font-weight: 500;
+    }
+    Text {
+        x: 24px;
+        y: 196px;
+        text: "COUNTS " + Meter.blocks-rows;
+        color: #ffffff;
+        font-size: 20px;
+        font-weight: 500;
+    }
+    Text {
+        x: 24px;
+        y: 226px;
+        text: "RANGE " + Meter.game-range;
+        color: #45e57a;
+        font-size: 20px;
+        font-weight: 500;
+    }
+    // how far the range is, as a bar graph
+    for i in 10: Rectangle {
+        x: 24px + i * 32px;
+        y: 262px;
+        width: 26px;
+        height: 12px;
+        background: i < Meter.game-progress * 10 ? #45e57a : #1a2a20;
+    }
+    PadBtn {
+        x: 24px;
+        y: 330px;
+        width: 158px;
+        height: 120px;
+        text: "<";
+        hint: "LEFT";
+        repeat: true;
+        act => { Meter.blocks-shift(-1); }
+    }
+    PadBtn {
+        x: 194px;
+        y: 330px;
+        width: 158px;
+        height: 120px;
+        text: ">";
+        hint: "RIGHT";
+        repeat: true;
+        act => { Meter.blocks-shift(1); }
+    }
+    PadBtn {
+        x: 24px;
+        y: 462px;
+        width: 328px;
+        height: 118px;
+        text: "v";
+        hint: "DOWN";
+        repeat: true;
+        accent: #35d6ff;
+        act => { Meter.blocks-soft(); }
+    }
+
+    // right: the next piece, turn, drop
+    Text {
+        x: 672px;
+        y: 84px;
+        text: "NEXT";
+        color: #8a93a2;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    Rectangle {
+        x: 672px;
+        y: 104px;
+        width: 150px;
+        height: 110px;
+        border-radius: 10px;
+        border-width: 2px;
+        border-color: #2a3a4a;
+        background: transparent;
+    }
+    Text {
+        x: 840px;
+        y: 104px;
+        width: 160px;
+        text: "drag: shift\ntap: turn\nswipe down: drop";
+        color: #5a6270;
+        font-size: 14px;
+    }
+    PadBtn {
+        x: 672px;
+        y: 330px;
+        width: 328px;
+        height: 120px;
+        text: "ROTATE";
+        hint: "turn clockwise";
+        accent: #e068ff;
+        act => { Meter.blocks-rotate(); }
+    }
+    PadBtn {
+        x: 672px;
+        y: 462px;
+        width: 328px;
+        height: 118px;
+        text: "DROP";
+        hint: "all the way down";
+        accent: #ff9a2e;
+        act => { Meter.blocks-drop(); }
+    }
+
+    // the HUD
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 64px;
+        background: #0b0f15;
+        Rectangle {
+            x: 0px;
+            y: parent.height - 2px;
+            width: parent.width;
+            height: 2px;
+            background: #1e2a38;
+        }
+        Text {
+            x: 20px;
+            y: 12px;
+            text: "FULL SCALE";
+            color: #f2f020;
+            font-size: 30px;
+            font-weight: 800;
+        }
+        Text {
+            x: 300px;
+            y: 22px;
+            text: "fill rows of the register - four at once read full scale";
+            color: #8a93a2;
+            font-size: 15px;
+        }
+        GameBtn {
+            x: parent.width - 220px;
+            y: 10px;
+            width: 92px;
+            text: Meter.game-sound ? "SOUND" : "MUTE";
+            on: Meter.game-sound;
+            clicked => { Meter.game-sound-toggle(); }
+        }
+        GameBtn {
+            x: parent.width - 116px;
+            y: 10px;
+            width: 104px;
+            text: "EXIT";
+            on: false;
+            clicked => { Meter.game-exit(); }
+        }
+    }
+
+    // a message over the well
+    if Meter.game-msg != "" && !Meter.game-over: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 230px;
+        width: msg.preferred-width + 40px;
+        height: 54px;
+        border-radius: 10px;
+        background: #000000c0;
+        border-width: 2px;
+        border-color: Meter.game-msg-color;
+        msg := Text {
+            text: Meter.game-msg;
+            color: Meter.game-msg-color;
+            font-size: 26px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if Meter.game-flash: Rectangle {
+        x: root.wx;
+        y: root.wy;
+        width: 10 * root.cell;
+        height: 20 * root.cell;
+        background: #ffffff30;
+    }
+
+    // OL: the stack over the top
+    if Meter.game-over: Rectangle {
+        x: 212px;
+        y: 120px;
+        width: 600px;
+        height: 380px;
+        border-radius: 16px;
+        background: #0b0f15f0;
+        border-width: 3px;
+        border-color: #ff3b3b;
+        TouchArea {}
+        Text {
+            y: 20px;
+            width: parent.width;
+            text: "OL";
+            color: #ff3b3b;
+            font-family: Faces.value;
+            font-size: 120px;
+            font-weight: 700;
+            font-italic: true;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 170px;
+            width: parent.width;
+            text: "OVER RANGE - THE REGISTER OVERFLOWED";
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 212px;
+            width: parent.width;
+            text: "READING " + Meter.game-score + "     BEST " + Meter.game-best;
+            color: #f2f020;
+            font-size: 20px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 256px;
+            width: parent.width;
+            text: Meter.blocks-rows + " COUNTS   RANGE " + Meter.game-range;
+            color: #45e57a;
+            font-size: 18px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        GameBtn {
+            x: 60px;
+            y: 310px;
+            width: 220px;
+            text: "RE-ZERO (again)";
+            on: true;
+            clicked => { Meter.game-tap(); }
+        }
+        GameBtn {
+            x: parent.width - 280px;
+            y: 310px;
+            width: 220px;
+            text: "BACK TO METER";
+            on: false;
+            clicked => { Meter.game-exit(); }
+        }
+    }
+}

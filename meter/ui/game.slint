@@ -8,7 +8,7 @@ import { Theme, Faces } from "theme.slint";
 import { Meter, GameSprite } from "meter.slint";
 
 // a small button of the game's bar
-component GameBtn inherits Rectangle {
+export component GameBtn inherits Rectangle {
     in property <string> text;
     in property <bool> on: true;
     callback clicked();
@@ -34,7 +34,7 @@ component GameBtn inherits Rectangle {
 }
 
 // a fuse of the HUD: whole (glass with its wire) or blown (dark, the wire broken)
-component Fuse inherits Rectangle {
+export component Fuse inherits Rectangle {
     in property <bool> ok;
     width: 42px;
     height: 20px;
@@ -387,5 +387,194 @@ export component GameScreen inherits Rectangle {
             on: false;
             clicked => { Meter.game-exit(); }
         }
+    }
+}
+
+// a game on the picker: its name, what it is, its best score
+component PickCard inherits Rectangle {
+    in property <string> title;
+    in property <string> line1;
+    in property <string> line2;
+    in property <string> best;
+    in property <color> accent;
+    callback clicked();
+    border-radius: 16px;
+    border-width: 3px;
+    border-color: ta.pressed ? #ffffff : root.accent;
+    background: ta.pressed ? root.accent.with-alpha(0.22) : root.accent.with-alpha(0.08);
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    @children
+    Text {
+        y: 190px;
+        width: parent.width;
+        text: root.title;
+        color: root.accent;
+        font-size: 44px;
+        font-weight: 800;
+        horizontal-alignment: center;
+    }
+    Text {
+        y: 252px;
+        width: parent.width;
+        text: root.line1;
+        color: #ffffff;
+        font-size: 18px;
+        horizontal-alignment: center;
+    }
+    Text {
+        y: 280px;
+        width: parent.width;
+        text: root.line2;
+        color: #c9d2dd;
+        font-size: 16px;
+        horizontal-alignment: center;
+    }
+    Text {
+        y: 322px;
+        width: parent.width;
+        text: "BEST " + root.best;
+        color: #8a93a2;
+        font-size: 16px;
+        font-weight: 500;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// RUN held two seconds: which game
+export component GamePicker inherits Rectangle {
+    background: #05070a;
+    for i in 9: Rectangle {
+        x: i * 128px;
+        y: 64px;
+        width: 1px;
+        height: parent.height - 64px;
+        background: #0c1a14;
+    }
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 64px;
+        background: #0b0f15;
+        Text {
+            x: 20px;
+            y: 16px;
+            text: "SELF-TEST MODE  -  pick a game";
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 500;
+        }
+        GameBtn {
+            x: parent.width - 220px;
+            y: 10px;
+            width: 92px;
+            text: Meter.game-sound ? "SOUND" : "MUTE";
+            on: Meter.game-sound;
+            clicked => { Meter.game-sound-toggle(); }
+        }
+        GameBtn {
+            x: parent.width - 116px;
+            y: 10px;
+            width: 104px;
+            text: "EXIT";
+            on: false;
+            clicked => { Meter.game-exit(); }
+        }
+    }
+    PickCard {
+        x: 48px;
+        y: 104px;
+        width: 440px;
+        height: 380px;
+        title: "PROBE RUSH";
+        line1: "Steer the probe, catch the function asked for.";
+        line2: "Dodge HV spikes - three blown fuses read OL.";
+        best: Meter.pick-best-rush;
+        accent: #ff3b3b;
+        clicked => { Meter.game-pick(0); }
+        // the probe and a falling symbol
+        Rectangle {
+            x: 190px;
+            y: 34px;
+            width: 60px;
+            height: 60px;
+            border-radius: 30px;
+            border-width: 3px;
+            border-color: #35d6ff;
+            background: #35d6ff28;
+            Text {
+                text: "\u{3a9}";
+                color: #35d6ff;
+                font-size: 30px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            x: 217px;
+            y: 104px;
+            width: 6px;
+            height: 26px;
+            background: #dfe6ee;
+            border-radius: 3px;
+        }
+        Rectangle {
+            x: 202px;
+            y: 128px;
+            width: 36px;
+            height: 44px;
+            background: #d8262f;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: #ff6a6a;
+        }
+    }
+    PickCard {
+        x: 536px;
+        y: 104px;
+        width: 440px;
+        height: 380px;
+        title: "FULL SCALE";
+        line1: "Stack the falling segments, fill rows to count.";
+        line2: "Four rows at once read FULL SCALE.";
+        best: Meter.pick-best-blocks;
+        accent: #f2f020;
+        clicked => { Meter.game-pick(1); }
+        // a few stacked segments
+        for c in [
+            { x: 160, y: 120, col: #4d7dff }, { x: 188, y: 120, col: #4d7dff }, { x: 216, y: 120, col: #45e57a },
+            { x: 244, y: 120, col: #45e57a }, { x: 272, y: 120, col: #e068ff }, { x: 160, y: 148, col: #ff9a2e },
+            { x: 188, y: 148, col: #ff9a2e }, { x: 216, y: 148, col: #ff9a2e }, { x: 244, y: 148, col: #35d6ff },
+            { x: 272, y: 148, col: #35d6ff }, { x: 216, y: 40, col: #f2f020 }, { x: 244, y: 40, col: #f2f020 },
+            { x: 216, y: 68, col: #f2f020 }, { x: 244, y: 68, col: #f2f020 }
+        ]: Rectangle {
+            x: c.x * 1px;
+            y: c.y * 1px;
+            width: 26px;
+            height: 26px;
+            border-radius: 3px;
+            background: c.col;
+            Rectangle {
+                x: 3px;
+                y: 3px;
+                width: parent.width - 6px;
+                height: 4px;
+                background: #ffffff60;
+            }
+        }
+    }
+    Text {
+        x: 0px;
+        y: 510px;
+        width: parent.width;
+        text: "Any panel key returns to the meter - it keeps measuring meanwhile.";
+        color: #8a93a2;
+        font-size: 16px;
+        horizontal-alignment: center;
     }
 }

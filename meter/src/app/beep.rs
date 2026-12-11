@@ -108,7 +108,7 @@ impl App {
 
     pub(super) fn update_continuity_beep(&mut self) {
         // the game plays on the beeper meanwhile
-        if self.game.is_some() {
+        if self.in_game() {
             return;
         }
         let func = self.meter.settings().function;

@@ -92,6 +92,13 @@ pub enum Action {
     /// PROBE RUSH (RUN held two seconds): start it, the finger at x, a tap (another round after OL), its sound,
     /// and back to the meter.
     GameStart,
+    /// The game picked: 0 PROBE RUSH, 1 FULL SCALE.
+    GamePick(u8),
+    /// FULL SCALE: a shift by columns, a turn, a row down, a drop.
+    BlocksShift(i8),
+    BlocksRotate,
+    BlocksSoft,
+    BlocksDrop,
     GameMove(i16),
     GameTap,
     GameSound,
@@ -199,28 +206,68 @@ pub enum Action {
 impl Action {
     /// An action of the game's own screen.
     pub fn is_game(self) -> bool {
-        matches!(self, Action::GameStart | Action::GameMove(_) | Action::GameTap | Action::GameSound | Action::GameExit)
+        matches!(
+            self,
+            Action::GameStart
+                | Action::GamePick(_)
+                | Action::BlocksShift(_)
+                | Action::BlocksRotate
+                | Action::BlocksSoft
+                | Action::BlocksDrop
+                | Action::GameMove(_)
+                | Action::GameTap
+                | Action::GameSound
+                | Action::GameExit
+        )
     }
 }
 
 impl App {
+    /// A game's screen is up: the picker, PROBE RUSH or FULL SCALE.
+    pub fn in_game(&self) -> bool {
+        self.game_pick || self.game.is_some() || self.blocks.is_some()
+    }
+
+    fn game_seed() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64)
+    }
+
     /// A new round of PROBE RUSH (the best score and the sound carried over).
     fn start_game(&mut self) {
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
         // the game plays on the beeper: a continuity beep would be in its way
         self.game_beeper(None);
-        self.game = Some(super::Game::new(seed, self.game_best, self.game_sound));
+        self.game_pick = false;
+        self.blocks = None;
+        self.game = Some(super::Game::new(Self::game_seed(), self.game_best, self.game_sound));
         self.game_at = None;
+    }
+
+    /// A new round of FULL SCALE.
+    fn start_blocks(&mut self) {
+        self.game_beeper(None);
+        self.game_pick = false;
+        self.game = None;
+        self.blocks = Some(super::Blocks::new(Self::game_seed(), self.blocks_best, self.game_sound));
+        self.game_at = None;
+    }
+
+    /// The best scores of a game kept: saved when one is beaten.
+    fn keep_best(&mut self) {
+        let rush = self.game.as_ref().map_or(0, |g| g.best.max(g.score));
+        let blocks = self.blocks.as_ref().map_or(0, |b| b.best.max(b.score));
+        if rush > self.game_best || blocks > self.blocks_best {
+            self.game_best = self.game_best.max(rush);
+            self.blocks_best = self.blocks_best.max(blocks);
+            self.save_state();
+        }
     }
 
     /// Back to the meter: the best score kept, the beeper quiet.
     pub(super) fn end_game(&mut self) {
-        if let Some(g) = self.game.take() {
-            if g.best.max(g.score) > self.game_best {
-                self.game_best = g.best.max(g.score);
-                self.save_state();
-            }
-        }
+        self.keep_best();
+        self.game = None;
+        self.blocks = None;
+        self.game_pick = false;
         self.game_beeper(None);
         self.game_at = None;
     }
@@ -230,16 +277,20 @@ impl App {
         let now = self.clock.now();
         let dt = self.game_at.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         self.game_at = Some(now);
-        let Some(g) = self.game.as_mut() else { return };
-        g.step(dt);
-        let beep = g.beeper();
-        let best = g.best.max(g.score);
+        let beep = if let Some(g) = self.game.as_mut() {
+            g.step(dt);
+            g.beeper()
+        } else if let Some(b) = self.blocks.as_mut() {
+            b.step(dt);
+            b.beeper()
+        } else {
+            None
+        };
         if let Some(note) = beep {
             self.game_beeper(note);
         }
-        if best > self.game_best && self.game.as_ref().is_some_and(|g| g.over) {
-            self.game_best = best;
-            self.save_state();
+        if self.game.as_ref().is_some_and(|g| g.over) || self.blocks.as_ref().is_some_and(|b| b.over) {
+            self.keep_best();
         }
     }
 
@@ -507,7 +558,30 @@ impl App {
             Action::GameStart => {
                 self.close_overlays();
                 self.screen = Screen::Main;
-                self.start_game();
+                self.end_game();
+                self.game_pick = true;
+            }
+            Action::GamePick(0) => self.start_game(),
+            Action::GamePick(_) => self.start_blocks(),
+            Action::BlocksShift(dx) => {
+                if let Some(b) = self.blocks.as_mut() {
+                    b.shift(dx as i32);
+                }
+            }
+            Action::BlocksRotate => {
+                if let Some(b) = self.blocks.as_mut() {
+                    b.rotate();
+                }
+            }
+            Action::BlocksSoft => {
+                if let Some(b) = self.blocks.as_mut() {
+                    b.soft();
+                }
+            }
+            Action::BlocksDrop => {
+                if let Some(b) = self.blocks.as_mut() {
+                    b.drop();
+                }
             }
             Action::GameMove(x) => {
                 if let Some(g) = self.game.as_mut() {
@@ -517,12 +591,17 @@ impl App {
             Action::GameTap => {
                 if self.game.as_ref().is_some_and(|g| g.over) {
                     self.start_game();
+                } else if self.blocks.as_ref().is_some_and(|b| b.over) {
+                    self.start_blocks();
                 }
             }
             Action::GameSound => {
                 self.game_sound = !self.game_sound;
                 if let Some(g) = self.game.as_mut() {
                     g.sound = self.game_sound;
+                }
+                if let Some(b) = self.blocks.as_mut() {
+                    b.sound = self.game_sound;
                 }
                 self.game_beeper(None);
                 self.save_state();

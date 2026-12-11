@@ -61,6 +61,13 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_game_tap(fixed(Action::GameTap));
     g.on_game_sound_toggle(fixed(Action::GameSound));
     g.on_game_exit(fixed(Action::GameExit));
+    g.on_blocks_rotate(fixed(Action::BlocksRotate));
+    g.on_blocks_soft(fixed(Action::BlocksSoft));
+    g.on_blocks_drop(fixed(Action::BlocksDrop));
+    let q = queue.clone();
+    g.on_game_pick(move |n| q.borrow_mut().push(Action::GamePick(n.clamp(0, 1) as u8)));
+    let q = queue.clone();
+    g.on_blocks_shift(move |dx| q.borrow_mut().push(Action::BlocksShift(dx.clamp(-9, 9) as i8)));
     let q = queue.clone();
     g.on_game_move(move |x| q.borrow_mut().push(Action::GameMove(x.clamp(0, 1023) as i16)));
     g.on_trend_interval_next(fixed(Action::TrendIntervalNext));

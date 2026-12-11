@@ -27,6 +27,7 @@ mod chart;
 mod clock;
 mod control;
 mod front;
+mod blocks;
 mod game;
 mod history;
 mod measure;
@@ -44,6 +45,11 @@ pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS};
 pub use clock::Clock;
 pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS};
 pub use front::Front;
+pub use blocks::Blocks;
+/// FULL SCALE's geometry and pieces, for the screen.
+pub mod blocks_geo {
+    pub use super::blocks::{cells, color, CELL, WELL_X, WELL_Y};
+}
 pub use game::{Game, Sym, FIELD_H, FIELD_W, ITEM, TIP_Y};
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
@@ -304,6 +310,10 @@ pub struct App {
     pub game: Option<Game>,
     pub game_best: u32,
     pub game_sound: bool,
+    /// FULL SCALE, the other game, and its best score; `game_pick`: the screen to pick one (RUN held two seconds).
+    pub blocks: Option<Blocks>,
+    pub blocks_best: u32,
+    pub game_pick: bool,
     game_at: Option<std::time::Instant>,
     /// The value's size set with the grip between the value and the chart, in percent of the largest that fits
     /// (30..100; above 100 the digits stretch vertically, up to 300); `None`: the Value size setting's step.
@@ -438,6 +448,9 @@ impl App {
             game: None,
             game_best: 0,
             game_sound: true,
+            blocks: None,
+            blocks_best: 0,
+            game_pick: false,
             game_at: None,
             value_fill: None,
             trend_last_push: None,
@@ -492,7 +505,7 @@ impl App {
     pub fn run(&mut self, a: Action) {
         self.toast.clear();
         // the game covers the screen: BACK ends it, another key ends it and does its own job
-        if self.game.is_some() && !a.is_game() && a != Action::Nop {
+        if self.in_game() && !a.is_game() && a != Action::Nop {
             self.end_game();
             if matches!(a, Action::Back | Action::GoLocal) {
                 self.measure();

@@ -221,6 +221,14 @@ export global Meter {
     in property <bool> game-flash;
     in property <bool> game-over;
     in property <bool> game-sound: true;
+    // which game's screen: 0 the picker, 1 PROBE RUSH, 2 FULL SCALE (src/app/blocks.rs, ui/blocks.slint);
+    // the picker's best scores; FULL SCALE's cells (kind 0 stacked, 1 falling, 2 its landing, 3 a full row, 4 the
+    // next one, 5 a spark) and its rows
+    in property <int> game-kind;
+    in property <string> pick-best-rush: "0";
+    in property <string> pick-best-blocks: "0";
+    in property <[GameSprite]> blocks-cells;
+    in property <string> blocks-rows: "0";
 
     callback run-hold();
     callback single();
@@ -267,4 +275,9 @@ export global Meter {
     callback game-tap();
     callback game-sound-toggle();
     callback game-exit();
+    callback game-pick(int);
+    callback blocks-shift(int);
+    callback blocks-rotate();
+    callback blocks-soft();
+    callback blocks-drop();
 }

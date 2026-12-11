@@ -32,6 +32,8 @@ pub(super) struct Binding {
     preview: RefCell<Plot>,
     /// the game's sprites
     game_sprites: Rc<VecModel<super::GameSprite>>,
+    /// FULL SCALE's cells
+    blocks_cells: Rc<VecModel<super::GameSprite>>,
     /// the value's image when it is stretched: the reading and colour it shows
     value_image: RefCell<Option<(String, [u8; 3], i32, i32)>>,
 }
@@ -51,8 +53,10 @@ impl Binding {
             preview: RefCell::new(Plot::default()),
             value_image: RefCell::new(None),
             game_sprites: Rc::new(VecModel::default()),
+            blocks_cells: Rc::new(VecModel::default()),
         };
         ui.global::<UiMeter>().set_game_sprites(ModelRc::from(b.game_sprites.clone()));
+        ui.global::<UiMeter>().set_blocks_cells(ModelRc::from(b.blocks_cells.clone()));
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
         g.set_menu_rows(ModelRc::from(b.menu.clone()));
@@ -72,7 +76,7 @@ impl Binding {
         let top = app.overlays().last();
 
         push_top_bar(ui, app, &mut tables);
-        push_game(ui, app, &self.game_sprites);
+        push_game(ui, app, &self.game_sprites, &self.blocks_cells);
         // the 2ND first: it changes the room the trend has
         g.set_second_on(app.screen == Screen::Main && app.second.is_some());
         if let Some(s) = app.second.as_ref() {
@@ -687,16 +691,28 @@ fn rgb_color(c: u32) -> Color {
 }
 
 /// PROBE RUSH into the Meter global: its sprites, the probe, the HUD, the message, OL.
-fn push_game(ui: &MainWindow, app: &App, sprites: &VecModel<super::GameSprite>) {
+fn push_game(ui: &MainWindow, app: &App, sprites: &VecModel<super::GameSprite>, cells: &VecModel<super::GameSprite>) {
     let g = ui.global::<UiMeter>();
+    g.set_game_on(app.in_game());
+    g.set_game_sound(app.game_sound);
+    if sprites.row_count() > 0 && app.game.is_none() {
+        sprites.set_vec(Vec::new());
+    }
+    if cells.row_count() > 0 && app.blocks.is_none() {
+        cells.set_vec(Vec::new());
+    }
+    if let Some(b) = app.blocks.as_ref() {
+        g.set_game_kind(2);
+        push_blocks(&g, app, b, cells);
+        return;
+    }
     let Some(game) = app.game.as_ref() else {
-        g.set_game_on(false);
-        if sprites.row_count() > 0 {
-            sprites.set_vec(Vec::new());
-        }
+        g.set_game_kind(0);
+        g.set_pick_best_rush(app.game_best.to_string().into());
+        g.set_pick_best_blocks(app.blocks_best.to_string().into());
         return;
     };
-    g.set_game_on(true);
+    g.set_game_kind(1);
     let half = crate::app::ITEM / 2.0;
     let mut v: Vec<super::GameSprite> = game
         .items
@@ -740,4 +756,72 @@ fn push_game(ui: &MainWindow, app: &App, sprites: &VecModel<super::GameSprite>) 
     g.set_game_flash(game.t < game.flash_until);
     g.set_game_over(game.over);
     g.set_game_sound(game.sound);
+}
+
+/// FULL SCALE into the Meter global: the register's cells, the falling piece and where it lands, the next one, the
+/// sparks; the HUD and the message in the shared game properties.
+fn push_blocks(g: &UiMeter<'_>, app: &App, b: &crate::app::Blocks, cells: &VecModel<super::GameSprite>) {
+    use crate::app::blocks_geo::{cells as shape, color, CELL, WELL_X, WELL_Y};
+    let sprite = |x: f32, y: f32, w: f32, kind: i32, c: u32| super::GameSprite {
+        x,
+        y,
+        w,
+        h: w,
+        text: SharedString::new(),
+        color: rgb_color(c),
+        kind,
+    };
+    let at = |c: i32, r: i32| (WELL_X + c as f32 * CELL + 1.0, WELL_Y + r as f32 * CELL + 1.0);
+    let mut v = Vec::with_capacity(240);
+    for (r, row) in b.grid.iter().enumerate() {
+        let glowing = b.clearing.contains(&r);
+        for (c, &k) in row.iter().enumerate() {
+            if k != 0 {
+                let (x, y) = at(c as i32, r as i32);
+                v.push(sprite(x, y, CELL - 2.0, if glowing { 3 } else { 0 }, color(k - 1)));
+            }
+        }
+    }
+    if !b.over && b.clearing.is_empty() {
+        let ghost = b.ghost();
+        if ghost.y != b.piece.y {
+            for (c, r) in ghost.cells().filter(|&(_, r)| r >= 0) {
+                let (x, y) = at(c, r);
+                v.push(sprite(x, y, CELL - 2.0, 2, color(ghost.kind)));
+            }
+        }
+        for (c, r) in b.piece.cells().filter(|&(_, r)| r >= 0) {
+            let (x, y) = at(c, r);
+            v.push(sprite(x, y, CELL - 2.0, 1, color(b.piece.kind)));
+        }
+    }
+    // the next piece, centred in its box (672, 104, 150 x 110)
+    let next = shape(b.next, 0);
+    let (minx, maxx) = next.iter().fold((9, -9), |(a, z), p| (a.min(p.0), z.max(p.0)));
+    let (miny, maxy) = next.iter().fold((9, -9), |(a, z), p| (a.min(p.1), z.max(p.1)));
+    let s = 24.0;
+    let ox = 672.0 + (150.0 - (maxx - minx + 1) as f32 * s) / 2.0;
+    let oy = 104.0 + (110.0 - (maxy - miny + 1) as f32 * s) / 2.0;
+    for (c, r) in next {
+        v.push(sprite(ox + (c - minx) as f32 * s + 1.0, oy + (r - miny) as f32 * s + 1.0, s - 2.0, 4, color(b.next)));
+    }
+    for p in &b.sparks {
+        let w = (3.0 + p.life * 8.0).round();
+        v.push(sprite(p.x - w / 2.0, p.y - w / 2.0, w, 5, p.color));
+    }
+    cells.set_vec(v);
+    g.set_game_score(format!("{:06}", b.score).into());
+    g.set_game_best(b.best.max(app.blocks_best).to_string().into());
+    g.set_blocks_rows(b.rows.to_string().into());
+    g.set_game_range(b.range_name().into());
+    g.set_game_progress(b.range_progress());
+    match &b.msg {
+        Some(m) => {
+            g.set_game_msg(m.text.as_str().into());
+            g.set_game_msg_color(rgb_color(m.color));
+        }
+        None => g.set_game_msg(SharedString::new()),
+    }
+    g.set_game_flash(b.t < b.flash_until);
+    g.set_game_over(b.over);
 }

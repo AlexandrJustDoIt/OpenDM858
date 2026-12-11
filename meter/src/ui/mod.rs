@@ -309,7 +309,7 @@ mod tests {
         v.fixed_time.set(Some(t0 + std::time::Duration::from_millis(2100)));
         let _ = v.frame(&app);
         v.touch(&mut app, Touch::Up(40, 30));
-        assert!(app.game.is_some(), "the game runs");
+        assert!(app.game_pick, "the game picker is up");
         assert!(!app.meter.is_holding(), "the release after the long press is no RUN/HOLD");
         // a short press is RUN/HOLD as ever (the game ended by the key first)
         app.run(Action::GameExit);

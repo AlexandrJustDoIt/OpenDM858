@@ -18,7 +18,8 @@ import { MainPanel, SecondPanel } from "readout.slint";
 import { BottomBar } from "bottom_bar.slint";
 import { DropList, MenuDialog, Toast } from "overlays.slint";
 import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
-import { GameScreen } from "game.slint";
+import { GameScreen, GamePicker } from "game.slint";
+import { BlocksScreen } from "blocks.slint";
 
 export { Theme, Meter, ButtonData, PageLine, Reading }
 
@@ -101,7 +102,19 @@ export component MainWindow inherits Window {
     }
     if Meter.kb-shown: KeyboardSheet {}
     // PROBE RUSH over everything (the meter goes on measuring under it)
-    if Meter.game-on: GameScreen {
+    if Meter.game-on && Meter.game-kind == 0: GamePicker {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+    if Meter.game-on && Meter.game-kind == 1: GameScreen {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+    if Meter.game-on && Meter.game-kind == 2: BlocksScreen {
         x: 0px;
         y: 0px;
         width: parent.width;

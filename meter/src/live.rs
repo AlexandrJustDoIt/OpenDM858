@@ -140,7 +140,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             s.poll(&mut app);
         }
 
-        if app.game.is_some() && game_frame_at.elapsed() >= std::time::Duration::from_millis(16) {
+        if app.in_game() && game_frame_at.elapsed() >= std::time::Duration::from_millis(16) {
             game_frame_at = std::time::Instant::now();
             user = true;
         }

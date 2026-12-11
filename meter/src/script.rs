@@ -118,6 +118,9 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             if let Some(g) = app.game.as_mut() {
                 g.blow_all();
             }
+            if let Some(b) = app.blocks.as_mut() {
+                b.overflow();
+            }
         }
         "scpi" => {
             let answer = scpi(app, line[w[0].len()..].trim())?;
@@ -291,6 +294,8 @@ fn key(name: &str) -> Option<Action> {
         "help" => Action::Screen(Screen::Help),
         "preset" => Action::Preset,
         "game" => Action::GameStart,
+        "rush" => Action::GamePick(0),
+        "blocks" => Action::GamePick(1),
         _ => return None,
     })
 }

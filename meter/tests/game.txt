@@ -1,10 +1,30 @@
-# PROBE RUSH: RUN held two seconds starts it (the long press is a test of the view); here its screen, OL, EXIT
+# The games: RUN held two seconds opens the picker (the long press is a test of the view); here its screen,
+# PROBE RUSH with its OL and EXIT, FULL SCALE with its OL, and BACK
 key game
+frames 2
+shot target/test-shots/game-pick.png
+key rush
 frames 12
 shot target/test-shots/game.png
 gameover
 frames 2
 shot target/test-shots/game-ol.png
+press RE-ZERO (again)
+frames 2
+press EXIT
+expect screen main
+key game
+key blocks
+frames 40
+shot target/test-shots/blocks.png
+press ROTATE
+press DROP
+press DROP
+frames 6
+shot target/test-shots/blocks-play.png
+gameover
+frames 2
+shot target/test-shots/blocks-ol.png
 press RE-ZERO (again)
 frames 2
 press EXIT
