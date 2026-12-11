@@ -168,6 +168,8 @@ impl<F: FrontEnd> Converter for Legacy<F> {
             Debug::ReadReg(r) => DebugReply::Reg(self.fe.read_reg(r)?),
             Debug::LastError => DebugReply::Text(self.fe.last_error()),
             Debug::LastDebug => DebugReply::Text(self.fe.last_debug()),
+            // the old front end reads by a fixed cadence: it times nothing
+            Debug::Timebase => DebugReply::Timebase(None),
         })
     }
 }

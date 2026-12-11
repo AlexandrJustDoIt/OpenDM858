@@ -12,10 +12,35 @@
 //! The settle times are provisional seeds, generous for the relays and the input's RC, to be measured on the meter and
 //! tightened per range.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
 
 /// The HY3131's clock: the 4.9152 MHz crystal every rate and count derives from.
 pub const SYSCLK_HZ: u64 = 4_915_200;
+
+/// The stock firmware's figure for the crystal, 4.91528 MHz: 16.3 ppm over the nominal, in parts per billion. The
+/// counter takes it until the meter has measured its own crystal against NTP time (`set_crystal_ppb`,
+/// docs/components/RTC.md).
+pub const STOCK_CRYSTAL_PPB: i64 = 16_276;
+static CRYSTAL_PPB: AtomicI64 = AtomicI64::new(STOCK_CRYSTAL_PPB);
+
+/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion: the stock's figure, or the meter's own
+/// once measured. One crystal per meter, so one value for the process.
+pub fn crystal_ppb() -> i64 {
+    CRYSTAL_PPB.load(Ordering::Relaxed)
+}
+
+/// Sets the crystal's error the counter's readings follow (the app, from its measurement against NTP time).
+pub fn set_crystal_ppb(ppb: i64) {
+    CRYSTAL_PPB.store(ppb, Ordering::Relaxed);
+}
+
+/// The counter's clock, Hz: the crystal as measured (or the stock's figure). The counter counts its ticks over a gate
+/// (CTA), so a frequency is the input's periods (CTB) over CTA times this.
+pub fn counter_clock_hz() -> f64 {
+    SYSCLK_HZ as f64 * (1.0 + crystal_ppb() as f64 * 1e-9)
+}
 
 const MS: u64 = 1_000_000;
 
@@ -83,6 +108,13 @@ pub fn period_ticks(cfg: &Config) -> u64 {
     }
 }
 
+/// A configuration's period in SYSCLK ticks where the datasheet's formula gives it exactly: an unchopped AD1 row
+/// (OSR1 x 30 ticks - DCV, the sensor, continuity, DCI and the ohms with the chopper off). `None` where a measured part
+/// is in it (the chopper's settling, the RMS converter's rate) or no AD1 runs: those cannot time the crystal.
+pub fn exact_period_ticks(cfg: &Config) -> Option<u64> {
+    ad1_r22(cfg).filter(|r22| r22 & 0x10 == 0).map(ad1_ticks)
+}
+
 /// What the chopper adds to each AD1 conversion: 128 AD1 clocks (0.78 ms). Measured on the meter: the chopped rows
 /// give a result every 25.787 ms (R22 = 13h) and 50.777 ms (14h) where the formula gives 25 and 50.
 pub const CHOP_SETTLE_TICKS: u64 = 128 * 30;
@@ -139,6 +171,27 @@ mod tests {
     use crate::dm858::stock_config;
 
     const RATES: [WireRate; 3] = [WireRate::Slow, WireRate::Medium, WireRate::Fast];
+
+    #[test]
+    fn only_the_unchopped_ad1_rows_time_the_crystal_exactly() {
+        let cfg = |function, chop| Config { function, range: 2, rate: WireRate::Medium, sensor: SensorType::TcK, chop };
+        // DCV: AD1 over 1024, 30 ticks a sample, nothing measured in it
+        assert_eq!(exact_period_ticks(&cfg(WireFunction::Dcv, true)), Some(30_720));
+        assert_eq!(ticks_ns(30_720), 6_250_000);
+        // the chopper's settling is measured, not the formula's: not exact; the chopper off, it is
+        assert_eq!(exact_period_ticks(&cfg(WireFunction::Ohm2, true)), None);
+        assert_eq!(exact_period_ticks(&cfg(WireFunction::Ohm2, false)), Some(256 * 8 * 30));
+        for f in [WireFunction::Acv, WireFunction::Aci, WireFunction::Freq, WireFunction::Period, WireFunction::Cap] {
+            assert_eq!(exact_period_ticks(&cfg(f, true)), None, "{f:?}");
+        }
+    }
+
+    #[test]
+    fn the_counter_takes_the_stocks_crystal_until_one_is_measured() {
+        assert_eq!(STOCK_CRYSTAL_PPB, 16_276);
+        // the stock's 4.91528 MHz, to a thousandth of a hertz (the value no test changes)
+        assert!((counter_clock_hz() - 4_915_280.0).abs() < 1e-3, "{}", counter_clock_hz());
+    }
 
     fn configs() -> Vec<Config> {
         let mut v = Vec::new();

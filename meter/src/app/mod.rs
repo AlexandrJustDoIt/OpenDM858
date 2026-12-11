@@ -122,8 +122,11 @@ pub enum MenuPage {
     Wifi,
     Display,
     System,
-    /// What the meter says about itself: the CPU, the SoC temperature, memory, storage, uptime, WiFi signal.
+    /// What the meter says about itself: the CPU, the SoC temperature, memory, storage, uptime, WiFi signal, and the
+    /// way to its clock.
     Hardware,
+    /// The clock (from Hardware): the time, how chronyd keeps it and from whom, and the counter's crystal.
+    Clock,
     /// The wired network: the addressing mode, the addresses, SSH, and the Apply.
     Ethernet,
     Limits,
@@ -138,6 +141,7 @@ impl MenuPage {
             Self::Display => "Display",
             Self::System => "System",
             Self::Hardware => "Hardware",
+            Self::Clock => "Clock",
             Self::Ethernet => "Ethernet",
             Self::Limits => "Limit",
         }
@@ -219,6 +223,9 @@ pub struct App {
     sys_refresh_at: std::time::Instant,
     /// How chronyd keeps the clock, asked by a thread (`crate::timesync`); live runs start it.
     pub timesync: Option<crate::timesync::TimeSync>,
+    /// The HY3131's crystal timed against that clock, for the counter (`crate::timebase`); live runs keep it.
+    pub timebase: Option<crate::timebase::Timebase>,
+    timebase_at: std::time::Instant,
     /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
     overlays: Vec<Overlay>,
     /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
@@ -324,6 +331,8 @@ impl App {
             sys: crate::sysinfo::SysInfo::default(),
             sys_refresh_at: std::time::Instant::now(),
             timesync: None,
+            timebase: None,
+            timebase_at: std::time::Instant::now(),
             overlays: Vec::new(),
             display: smooth::Throttle::default(),
             browse_dir: String::new(),
@@ -491,6 +500,30 @@ impl App {
             if let Some(t) = &self.timesync {
                 (self.sys.sync, self.sys.server) = t.rows();
             }
+            self.time_the_crystal();
+            if let Some(tb) = &self.timebase {
+                self.sys.counter = tb.row();
+            }
+        }
+    }
+
+    /// Every ten seconds of a live run: the converter's span on the crystal against the core's clock, taken while
+    /// chronyd holds that clock to NTP (`crate::timebase`); a new measurement goes to the counter at once.
+    fn time_the_crystal(&mut self) {
+        use opendm858_hal::dm858::frontend::{Debug, DebugReply};
+        let (Some(tb), Some(ts)) = (self.timebase.as_mut(), self.timesync.as_ref()) else { return };
+        if self.timebase_at.elapsed() < std::time::Duration::from_secs(10) {
+            return;
+        }
+        self.timebase_at = std::time::Instant::now();
+        let held = ts.holds();
+        let sample = match held.then(|| self.meter.debug(Debug::Timebase)) {
+            Some(Ok(DebugReply::Timebase(s))) => s,
+            _ => None,
+        };
+        if let Some(ppb) = tb.update(held, sample) {
+            opendm858_hal::dm858::timing::set_crystal_ppb(ppb);
+            eprintln!("opendm858: the HY3131 crystal timed against NTP: {:+.3} ppm", ppb as f64 / 1000.0);
         }
     }
 

@@ -461,6 +461,7 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
 
     let mut app = make_app(hw, None, crate::app::Clock::System);
     app.timesync = Some(crate::timesync::TimeSync::start());
+    app.timebase = Some(crate::timebase::Timebase::start(&crate::app::App::default_state_path()));
     let mut view = make_view(&mut app, false);
     loop {
         app.measure();

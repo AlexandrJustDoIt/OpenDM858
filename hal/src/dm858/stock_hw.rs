@@ -20,6 +20,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use super::timing;
 use super::frontend::{spidev, Config, FrontEnd, FrontEndError, RawReading, WireFunction, WireRate};
 use super::model;
 use super::range;
@@ -832,14 +833,14 @@ impl<R: Shift595> StockFrontEnd<R> {
 }
 
 /// One HY3131 counter window -> kHz and duty %. The counter is preset to 0 and counts SYSCLK
-/// ticks in CTA and the input's completed periods in CTB, so f = CTB / CTA * 4915.28 kHz
-/// (SYSCLK 4.91528 MHz / 1000). (The datasheet's `CTA + 262144` is the same tick count taken
-/// from the alternative 0xFC0000 gate preset - that preset leaves the counter stuck at the
-/// preset value on this hardware.)
+/// ticks in CTA and the input's completed periods in CTB, so f = CTB / CTA * SYSCLK - the crystal
+/// as measured, or the stock's 4.91528 MHz (`timing::counter_clock_hz`). (The datasheet's
+/// `CTA + 262144` is the same tick count taken from the alternative 0xFC0000 gate preset - that
+/// preset leaves the counter stuck at the preset value on this hardware.)
 fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
     let n = (cta & 0xff_ffff) as f64;
     let n = if n <= 0.0 { 1.0 } else { n };
-    (ctb as f64 / n * 4915.28, ctc as f64 / n * 100.0)
+    (ctb as f64 / n * timing::counter_clock_hz() / 1000.0, ctc as f64 / n * 100.0)
 }
 
 impl<R: Shift595> StockFrontEnd<R> {
@@ -893,7 +894,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 || span >= std::time::Duration::from_secs(2)
             {
                 self.freq_hz = if self.freq_sum_n > 0 {
-                    self.freq_sum_ctb as f64 / self.freq_sum_n as f64 * 4_915_280.0
+                    self.freq_sum_ctb as f64 / self.freq_sum_n as f64 * timing::counter_clock_hz()
                 } else {
                     0.0
                 };
@@ -1661,7 +1662,7 @@ mod tests {
 
     #[test]
     fn counter_vals_follow_the_hy3131_formula() {
-        // counter preset 0: f = CTB / CTA * 4915.28 kHz
+        // counter preset 0: f = CTB / CTA * SYSCLK, the stock's 4915.28 kHz until the crystal is measured
         let (khz, duty) = counter_vals(0, 262_144, 262_144);
         assert!((khz - 4915.28).abs() < 0.01);
         assert_eq!(duty, 0.0);
