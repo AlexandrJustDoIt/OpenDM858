@@ -50,17 +50,24 @@ without writing anything.
 
 ## The panel
 
-A Jadard JD9365 (panel ID 93 65 04), 4 DSI lanes, RGB888.
+A Jadard JD9365 (panel ID 93 65 04), 4 DSI lanes, RGB888. The controller's
+[datasheet](datasheet/Jadard_JD9365DA-H3_Datasheet_V0.01.pdf) (Jadard JD9365DA-H3, V0.01, 2020) has the standard
+commands and the gamma structure (section 8), its [user guide](datasheet/Jadard_JD9365DA-H3_User_Guide_V0.00.pdf) the
+register pages the setup sequence writes. How the panel renders the grey scale, what was wrong with it and the
+measurements: [components/LCD.md](components/LCD.md).
 
 **Setup sequence.** The stock kernel's `lcd0` uses `default_lcd`, whose panel init is empty: the stock loader (Rigol's
 U-Boot) sets the panel up before the kernel starts, and a FEL boot or our own SPL never runs it. The loader keeps the
 sequence as a table of entries `{ u32 command, u32 count, u8 parameters[64] }`: the JD9365 password (`E0 00`,
 `E1 93`, `E2 65`, `E3 F8`), the registers of pages 0 to 4, then sleep-out, 200 ms, display-on, 5 ms and an end
 marker. The panel driver (`kernel/sunxi/patches/0002-panel-jd9365.patch`) sends the same register writes in the same
-order, then sleep-out, and display-on 200 ms later once the video runs.
+order plus one of ours - colour enhancement off, page 3 `R01h` = `00h` ([components/LCD.md](components/LCD.md)) - then
+sleep-out, and display-on 200 ms later once the video runs. The page 1 power, VCOM and gamma values of the sequence
+never reach the panel: it reloads its factory OTP over them at sleep-out.
 
-The sequence matters beyond waking the panel: another unit's JD9365 sequence (the DHO900's) also lights it, but with
-a different gate-in-panel map, VCOM and gamma the picture flickers and looks washed out.
+The sequence matters beyond waking the panel: another unit's JD9365 sequence (the DHO900's) also lights it, but the
+picture flickers and looks washed out - with its own gate-in-panel map (page 2) and page 4 settings; its VCOM and gamma
+do not reach the panel either.
 
 **Timings**, the stock `lcd0` values (Allwinner's back porches include the sync):
 
@@ -80,7 +87,7 @@ The R40 shares this display IP with the A64, but mainline only has its TV TCONs.
 | Patch | What | Why |
 |---|---|---|
 | `0001-r40-dsi` | R40 TCON-LCD and DSI compatibles | reuses the A83T/A64 quirks |
-| `0002-panel-jd9365` | the panel driver | the stock loader's setup sequence and the stock timings |
+| `0002-panel-jd9365` | the panel driver | the stock loader's setup sequence plus colour enhancement off, the stock timings, two tuning parameters ([components/LCD.md](components/LCD.md)) |
 | `0004-r40-dsi-video` | TCON trigger interface for DSI on the R40 | the TRI FIFO flush stays set until cleared (stock CPU_IF `0x10000005`); the start delay with the 297 MHz DE clock (stock TRI2 `0x4a85000a`); the frames are counted on the DSI's video vblank interrupt, as the TCON raises none in DSI mode; the DSI is enabled after its setup; the 4-lane `vblk` padding (stock 2) |
 | `0005-tcon-top-clocks` | TCON-TOP gates registered at probe | the DSI's clock is one of them and is needed before the DRM device binds |
 | `0006-r40-dphy-clock` | D-PHY at 148.5 MHz | the stock rate (pll-video / 2) |
@@ -88,6 +95,7 @@ The R40 shares this display IP with the A64, but mainline only has its TV TCONs.
 | `0016-r40-tcon-lcd-keep-parent` | the TCON-LCD keeps its assigned parent | otherwise a rate request moves it onto pll-video0 and retunes that shared PLL |
 | `0017-r40-dsi-bus-clock` | the DSI bus clock runs while the DSI does | mainline gates it between register accesses; without it the R40's DSI raises no vblank interrupt and never starts the TCON's frames (the TCON sends one line and stalls) |
 | `0018-sunxi-ng-nkm-64bit-rate` | 64-bit rate arithmetic in the NKM clocks | `parent * n * k` overflows 32 bits: pll-mipi was set to 1018 MHz while reported as 404.7 MHz, and the panel ran at 200 Hz |
+| `0020-sun4i-tcon-gamma-table` | the TCON-LCD's gamma table from the device tree | the panel's correction to gamma 2.2 at its own white (D65 and 7500 K tables beside it), loaded at probe and on through blanking ([components/LCD.md](components/LCD.md)) |
 
 One stock setting is left out on purpose: the stock sets bit 12 of the mixer's GLB_CTL (`rtwb_port`, the write-back
 port), which the display output does not need.

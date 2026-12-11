@@ -29,7 +29,7 @@ diff -ruN a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
 diff -ruN a/drivers/gpu/drm/panel/panel-rigol-jd9365.c b/drivers/gpu/drm/panel/panel-rigol-jd9365.c
 --- a/drivers/gpu/drm/panel/panel-rigol-jd9365.c	1970-01-01 05:00:00.000000000 +0500
 +++ b/drivers/gpu/drm/panel/panel-rigol-jd9365.c	2026-11-16 11:36:47.820514702 +0500
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,414 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Rigol DM858 / DHO800 JD9365 7-inch 1024x600 DSI panel driver.
@@ -45,13 +45,20 @@ diff -ruN a/drivers/gpu/drm/panel/panel-rigol-jd9365.c b/drivers/gpu/drm/panel/p
 +#include <linux/gpio/consumer.h>
 +#include <linux/mod_devicetable.h>
 +#include <linux/module.h>
++#include <linux/bitmap.h>
 +#include <linux/regulator/consumer.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <video/mipi_display.h>
 +
 +struct jd9365_panel {
 +	struct drm_panel base;
 +	struct mipi_dsi_device *dsi;
 +	struct gpio_desc *reset_gpio;
 +	struct regulator *supply;
++	DECLARE_BITMAP(skip, 5 * 256);	/* tuning: table writes not sent, page * 256 + register */
++	DECLARE_BITMAP(set, 5 * 256);	/* tuning: registers with a value in value[] */
++	u8 value[5 * 256];
 +};
 +
 +static inline struct jd9365_panel *to_jd9365(struct drm_panel *panel)
@@ -60,7 +67,11 @@ diff -ruN a/drivers/gpu/drm/panel/panel-rigol-jd9365.c b/drivers/gpu/drm/panel/p
 +}
 +
 +/*
-+ * Init sequence, one entry per command: { type, delay_ms, len, payload[len] }.
++ * Init sequence, one entry per command: { type, delay_ms, len, payload[len] }. One entry is ours: colour
++ * enhancement off (page 3 R01h = 00h). The panel's factory OTP turns its saturation/edge enhancement on, and the
++ * stock never turns it off: it bends the grey scale (near-blacks lifted, mid and light greys darker than greys below
++ * them, the top levels dimmer) and dithers. docs/components/LCD.md has the measurements. The page 1 power, VCOM and
++ * gamma values below are the stock's but have no effect: the panel reloads its OTP values over them at sleep-out.
 + * type 0x05 = delay then a DCS short write (len 1, command only); 0x15 = delay then a
 + * DCS short write with one parameter (len 2, command + parameter).
 + */
@@ -118,15 +129,138 @@ diff -ruN a/drivers/gpu/drm/panel/panel-rigol-jd9365.c b/drivers/gpu/drm/panel/p
 +	0x15, 0x00, 0x02, 0x77, 0x0d, 0x15, 0x00, 0x02, 0x78, 0x2c, 0x15, 0x00, 0x02, 0x79, 0x00, 0x15, 0x00, 0x02, 0x7a, 0x00,
 +	0x15, 0x00, 0x02, 0x7b, 0x00, 0x15, 0x00, 0x02, 0x7c, 0x00, 0x15, 0x00, 0x02, 0x7d, 0x03, 0x15, 0x00, 0x02, 0x7e, 0x7b,
 +	0x15, 0x00, 0x02, 0xe0, 0x01, 0x15, 0x00, 0x02, 0x0e, 0x01, 0x15, 0x00, 0x02, 0xe0, 0x03, 0x15, 0x00, 0x02, 0x98, 0x2f,
++	/* not in the stock table: page 3 R01h, colour enhancement off (see above) */
++	0x15, 0x00, 0x02, 0x01, 0x00,
 +	0x15, 0x00, 0x02, 0xe0, 0x00,
 +	0x05, 0x00, 0x01, 0x11,
 +};
++
++/*
++ * Tuning: changes to the panel's setup for measuring it, held in the panel's registers only, until its next reset.
++ * Each parameter is a list of page:register entries in hex, separated by spaces, and applies at the next power-up of
++ * the panel (the display off and on):
++ *   skip  table writes not sent:        echo "1:5d-82" > /sys/module/panel_rigol_jd9365/parameters/skip
++ *   regs  register values, written once the panel is out of sleep (at sleep-out it reloads the values of its
++ *         factory OTP over what the table wrote: OTP_LOAD_DISABLE in RECh is 0); a list of values sets consecutive
++ *         registers. Page 3 (colour enhancement, digital gamma) takes them; page 1 (power, VCOM, analog gamma)
++ *         does not, its circuits take their settings at sleep-out:
++ *                                        echo "3:01=00 3:2b=01" > /sys/module/panel_rigol_jd9365/parameters/regs
++ * Writes reach only the VCOM, the gamma reference, the analog gamma, the colour enhancement and the digital gamma
++ * registers: the OTP programming registers (E9h-EFh on every page) and the OTP blocks are refused.
++ */
++#define JD9365_TUNE_LEN 1024
++
++static char tune_skip[JD9365_TUNE_LEN];
++module_param_string(skip, tune_skip, sizeof(tune_skip), 0644);
++MODULE_PARM_DESC(skip, "page:reg[-reg] ... (hex) table writes not sent");
++
++static char tune_regs[JD9365_TUNE_LEN];
++module_param_string(regs, tune_regs, sizeof(tune_regs), 0644);
++MODULE_PARM_DESC(regs, "page:reg=value[,value...] ... (hex) written after sleep-out");
++
++static bool jd9365_tunable(unsigned int page, unsigned int reg)
++{
++	switch (page) {
++	case 1:	/* VCOM (R02h/R05h count the OTP writes), gamma reference, analog gamma */
++		return reg == 0x00 || reg == 0x01 || reg == 0x03 || reg == 0x04 ||
++		       (reg >= 0x17 && reg <= 0x1c) || (reg >= 0x5d && reg <= 0x82);
++	case 3:	/* colour enhancement, digital gamma control and curves */
++		return reg <= 0x77;
++	}
++	return false;
++}
++
++static void jd9365_page(struct jd9365_panel *p, u8 page)
++{
++	u8 cmd[2] = { 0xe0, page };
++
++	mipi_dsi_dcs_write_buffer(p->dsi, cmd, sizeof(cmd));
++}
++
++/* The skip list as a map of page * 256 + register. */
++static void jd9365_skip_map(struct jd9365_panel *p)
++{
++	char *buf = kstrdup(tune_skip, GFP_KERNEL), *rest = buf, *tok;
++	unsigned int page, lo, hi;
++	int n;
++
++	bitmap_zero(p->skip, 5 * 256);
++	while (buf && (tok = strsep(&rest, " \n")) != NULL) {
++		if (!*tok)
++			continue;
++		n = sscanf(tok, "%x:%x-%x", &page, &lo, &hi);
++		if (n == 2)
++			hi = lo;
++		if (n < 2 || page > 4 || lo > hi || hi > 0xff) {
++			dev_warn(&p->dsi->dev, "tune: bad skip entry '%s'\n", tok);
++			continue;
++		}
++		bitmap_set(p->skip, page * 256 + lo, hi - lo + 1);
++	}
++	kfree(buf);
++}
++
++/* The regs list as values per page * 256 + register. */
++static void jd9365_set_map(struct jd9365_panel *p)
++{
++	char *buf = kstrdup(tune_regs, GFP_KERNEL), *rest = buf, *tok, *vals, *v;
++	struct device *dev = &p->dsi->dev;
++	unsigned int page, reg, val;
++
++	bitmap_zero(p->set, 5 * 256);
++	while (buf && (tok = strsep(&rest, " \n")) != NULL) {
++		if (!*tok)
++			continue;
++		vals = strchr(tok, '=');
++		if (!vals || sscanf(tok, "%x:%x=", &page, &reg) != 2 || page > 4) {
++			dev_warn(dev, "tune: bad entry '%s'\n", tok);
++			continue;
++		}
++		*vals++ = 0;
++		while ((v = strsep(&vals, ",")) != NULL) {
++			if (kstrtouint(v, 16, &val) || val > 0xff || reg > 0xff) {
++				dev_warn(dev, "tune: bad value '%s' for page %u R%02Xh\n", v, page, reg);
++				break;
++			}
++			if (!jd9365_tunable(page, reg)) {
++				dev_warn(dev, "tune: page %u R%02Xh is not tunable\n", page, reg);
++				break;
++			}
++			set_bit(page * 256 + reg, p->set);
++			p->value[page * 256 + reg] = val;
++			reg++;
++		}
++	}
++	kfree(buf);
++}
++
++/* The values of the regs list, written after sleep-out; leaves the panel on page 0. */
++static void jd9365_tune_write(struct jd9365_panel *p)
++{
++	unsigned int bit, page = 5, n = 0;
++
++	for_each_set_bit(bit, p->set, 5 * 256) {
++		u8 cmd[2] = { bit % 256, p->value[bit] };
++
++		if (bit / 256 != page) {
++			page = bit / 256;
++			jd9365_page(p, page);
++		}
++		mipi_dsi_dcs_write_buffer(p->dsi, cmd, sizeof(cmd));
++		n++;
++	}
++	if (n) {
++		jd9365_page(p, 0);
++		dev_info(&p->dsi->dev, "tune: %u values written after sleep-out\n", n);
++	}
++}
 +
 +static int jd9365_panel_prepare(struct drm_panel *panel)
 +{
 +	struct jd9365_panel *p = to_jd9365(panel);
 +	const u8 *s = init_sequence;
 +	const u8 *end = init_sequence + sizeof(init_sequence);
++	u8 page = 0;
 +
 +	if (p->supply) {
 +		int ret = regulator_enable(p->supply);
@@ -140,16 +274,27 @@ diff -ruN a/drivers/gpu/drm/panel/panel-rigol-jd9365.c b/drivers/gpu/drm/panel/p
 +		msleep(20);
 +	}
 +
++	jd9365_skip_map(p);
++	jd9365_set_map(p);
 +	while (s < end) {
 +		u8 type = s[0], delay = s[1], len = s[2];
 +		const u8 *payload = &s[3];
 +
 +		msleep(delay);
++		if (len == 2 && payload[0] == 0xe0)
++			page = payload[1];
 +		if (type == 0x05)
 +			mipi_dsi_dcs_write(p->dsi, payload[0], NULL, 0);
++		else if (len == 2 && payload[0] != 0xe0 && page <= 4 && test_bit(page * 256 + payload[0], p->skip))
++			;	/* tuning: not sent */
 +		else
 +			mipi_dsi_dcs_write_buffer(p->dsi, payload, len);
 +		s += 3 + len;
++	}
++	/* the tuning values once sleep-out (120 ms) has reloaded the factory OTP values */
++	if (!bitmap_empty(p->set, 5 * 256)) {
++		msleep(120);
++		jd9365_tune_write(p);
 +	}
 +	return 0;
 +}

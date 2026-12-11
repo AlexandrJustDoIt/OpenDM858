@@ -35,6 +35,7 @@
 //!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
 //!                       (their mean within TOL, 1e-9 by default)
 //!   echo TEXT           print a line
+//!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
 //!
 //! After a line that acts on the meter (key, press, tap, drag, calc, zero, second, input, sim) the script waits, as a
@@ -241,6 +242,8 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "expect" => expect(app, &w[1..])?,
         "echo" => println!("{}", w[1..].join(" ")),
+        // a message on the screen until the next key: `toast STEP 2 OF 5 - GAMMA 1.4`
+        "toast" => app.toast = w[1..].join(" "),
         other => return Err(format!("unknown command {other}")),
     }
     Ok(())

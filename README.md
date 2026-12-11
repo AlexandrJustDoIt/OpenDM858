@@ -400,8 +400,9 @@ screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing,
 size - is measured in [docs/performance.md](docs/performance.md). How many digits each range shows, and what more
 would take, is in [docs/resolution.md](docs/resolution.md). What the SoC's parts are used for and what not, with
 the measurements behind it, is in [docs/components/](docs/components/) - e.g. why neither the Ethernet nor the SPI uses
-DMA ([docs/components/DMA.md](docs/components/DMA.md)), and why the CPU runs at one speed
-([docs/components/CPUFreq.md](docs/components/CPUFreq.md)).
+DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one speed
+([docs/components/CPUFreq.md](docs/components/CPUFreq.md)), and how the screen was measured and corrected
+([docs/components/LCD.md](docs/components/LCD.md)).
 
 ## Repository layout
 
