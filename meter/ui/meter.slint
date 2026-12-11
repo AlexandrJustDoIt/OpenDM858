@@ -134,6 +134,8 @@ export global Meter {
     in property <string> trend-rel;
     // looking back: the chart stays where a finger stopped it (Live returns to now); what the cursors read
     in property <bool> trend-paused;
+    // the chart shows the histogram of the readings since the last clear
+    in property <bool> trend-hist;
     in property <string> trend-cursor;
 
     // the 2ND read-out, and its value as `main-cells`
@@ -204,6 +206,7 @@ export global Meter {
     callback trend-tap(int, int);
     callback trend-pan(int, int);
     callback trend-live();
+    callback trend-hist-toggle();
     callback swap();
     callback back();
     callback list-pick(int);

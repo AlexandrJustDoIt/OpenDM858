@@ -34,9 +34,10 @@ how to add a screen, the fonts, and the scripts that test it.
   - `layout.rs`: what the lists, the menu's rows, the screens in the body, the update browser and the keyboard show,
     and where, as `Button`s (place, label, value, action, current choice). The bars and the read-outs are laid out
     in the `.slint` files themselves.
-  - `plot.rs`: the trend's grid and readings as an image, drawn again only when they change (a noisy trace as a
-    Slint path cost some 35 ms a frame on the meter: the software renderer draws a path's whole outline whenever any
-    of it is dirty). `scale.rs`: the trend's value axis (round 1-2-5 steps, held steady) and time grid.
+  - `plot.rs`: the trend's grid and readings - or its histogram - as an image, drawn again only when they change (a
+    noisy trace as a Slint path cost some 35 ms a frame on the meter: the software renderer draws a path's whole
+    outline whenever any of it is dirty). `scale.rs`: the trend's value axis (round 1-2-5 steps, held steady) and
+    time grid. `hist.rs`: the histogram's counts.
   - `fonts.rs`: the value's faces (below). `bench.rs`: `--ui-bench`.
 
 ## A frame, and a touch
@@ -127,6 +128,15 @@ whole chart one pixel left - Slint has no blit, so the whole image is redrawn - 
 fills the chart moves nothing and redraws nothing. The scale's labels are models (`trend-ylabels`, `trend-tlabels`):
 the time labels never change while the span stays, the value labels only when the axis does. The scripts set the
 simulator's noise with `noise F` and check the trend with `expect trend_span` and `expect trend_points`.
+
+*Hist*, beside *Clear*, puts the histogram in the chart's place: the readings since the last clear - those the
+statistics beside it describe - in bars one step of the read-out's resolution wide (whole steps merged where they do
+not fit, three pixels a bar at least), the count scale up the side, the values under the bars as the read-out writes
+them, the mean as a line and one standard deviation either side dashed. Overloads and readings without a number stay
+out of the bars. A frame counts the readings that came since the last one; a clear, a REL change or a new resolution
+counts again from the memory, and a signal spread over more than 4096 steps doubles the step. *Time* goes back; the
+span chip, the cursors and the look-back belong to the time chart. The scripts switch it with `press Histogram` and
+check it with `expect trend_hist on|off` (`meter/tests/histogram.txt`).
 
 ## Scripts and tests
 

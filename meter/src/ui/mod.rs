@@ -11,6 +11,7 @@ mod actions;
 mod bench;
 mod bind;
 pub(crate) mod fonts;
+mod hist;
 pub(crate) mod layout;
 mod plot;
 mod scale;

@@ -109,6 +109,8 @@ pub enum Action {
     TrendSpanSet(TrendSpan),
     /// Clear the trend and the statistics of the Math page.
     TrendClear,
+    /// The chart between time and the histogram of the readings since the last clear.
+    TrendHistogram,
     /// A tap on the trend chart, `x` pixels from its left on a chart `width` wide: it stops there with a cursor.
     TrendTap { x: i32, width: i32 },
     /// A drag on the trend chart, `dx` pixels to the right on a chart `width` wide: it looks further back.
@@ -449,6 +451,11 @@ impl App {
                 self.trend.pan(dx, &at);
             }
             Action::TrendLive => self.trend.live(),
+            Action::TrendHistogram => {
+                // live either way: no paused chart or cursor waits behind the histogram
+                self.trend.live();
+                self.trend.hist = !self.trend.hist;
+            }
             Action::TrendScaleDropdown => self.toggle_list(ListKind::TrendScale),
             Action::TrendScaleSet(scale) => {
                 self.trend.scale = scale;
