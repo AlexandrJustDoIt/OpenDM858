@@ -460,6 +460,7 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     eprintln!("opendm858: the meter in the browser at http://{addr}/");
 
     let mut app = make_app(hw, None, crate::app::Clock::System);
+    app.timesync = Some(crate::timesync::TimeSync::start());
     let mut view = make_view(&mut app, false);
     loop {
         app.measure();

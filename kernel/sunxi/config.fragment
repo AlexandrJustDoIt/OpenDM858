@@ -27,9 +27,15 @@ CONFIG_DEBUG_FS=y
 CONFIG_DEBUG_FS_ALLOW_ALL=y
 CONFIG_GPIO_SYSFS=y
 
-# RX8010 real-time clock on I2C2 (stock: rigol,rtc-rx8010, mainline: epson,rx8010)
+# RX8010 real-time clock on I2C2 (stock: rigol,rtc-rx8010, mainline: epson,rx8010). The DTS aliases it rtc0: the
+# time comes from it at boot and goes back to it every 11 minutes while NTP keeps the time synced (chrony's
+# rtcsync); the SoC's own RTC is rtc1 (docs/components/RTC.md).
 CONFIG_RTC_CLASS=y
 CONFIG_RTC_DRV_RX8010=y
+CONFIG_RTC_HCTOSYS=y
+CONFIG_RTC_HCTOSYS_DEVICE="rtc0"
+CONFIG_RTC_SYSTOHC=y
+CONFIG_RTC_SYSTOHC_DEVICE="rtc0"
 
 # The display on mainline DRM: the DE2 mixers, TCON-TOP, the TCON-LCD, the R40 DSI host and its D-PHY, and the
 # JD9365 1024x600 DSI panel (driver added by patches/0002-panel-jd9365.patch). Modules: the init loads them once it

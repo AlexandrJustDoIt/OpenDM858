@@ -27,6 +27,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(0, Default::default()));
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
+    app.timesync = Some(crate::timesync::TimeSync::start());
     let mut view = crate::make_view(&mut app, false);
     // The meter's screen in a browser on the network, from the start: anyone on the network may watch it, and System >
     // Remote control lets the browser use it (touches, commands, uploads). OPEN_DM_REMOTE_ADDR moves the server.

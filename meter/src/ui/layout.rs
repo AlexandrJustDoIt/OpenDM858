@@ -218,6 +218,9 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Memory".into(), s.mem(), Action::Nop, false));
             rows.push(("Storage /data".into(), s.data(), Action::Nop, false));
             rows.push(("Uptime".into(), s.uptime(), Action::Nop, false));
+            rows.push(("Time (UTC)".into(), s.time(), Action::Nop, false));
+            rows.push(("Time sync".into(), s.time_sync(), Action::Nop, false));
+            rows.push(("Time server".into(), s.time_server(), Action::Nop, false));
             rows.push(("WiFi signal".into(), s.wifi(), Action::Nop, false));
         }
         MenuPage::Ethernet => {
