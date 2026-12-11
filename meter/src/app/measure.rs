@@ -271,6 +271,10 @@ impl App {
                 }
             }
         }
+        // the game, while it runs, on the loop's time
+        if self.game.is_some() {
+            self.game_tick();
+        }
         // the beep follows time too, not only new readings: the hold of a quick touch ends while the probes are apart,
         // and an open input brings only repeats of one OL reading (dropped above) - without this the beep stayed on
         // until the next touch

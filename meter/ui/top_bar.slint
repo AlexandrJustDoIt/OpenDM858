@@ -111,6 +111,16 @@ export component TopBar inherits Rectangle {
 
     // RUN while measuring, HOLD while held: a pill tinted green or amber
     property <color> run-color: Meter.holding ? Theme.warn : Theme.ok;
+    // RUN held two seconds starts PROBE RUSH; the release after it is no RUN/HOLD
+    property <bool> run-long;
+    Timer {
+        interval: 2s;
+        running: run.pressed && !root.run-long;
+        triggered => {
+            root.run-long = true;
+            Meter.game-start();
+        }
+    }
     run := Btn {
         x: 8px;
         y: 5px;
@@ -122,7 +132,13 @@ export component TopBar inherits Rectangle {
         text-left: 26px;
         background: self.pressed ? Theme.btn-border : Theme.bar.mix(root.run-color, 227 / 255);
         border-color: Theme.btn-border.mix(root.run-color, 135 / 255);
-        clicked => { Meter.run-hold(); }
+        clicked => {
+            if (root.run-long) {
+                root.run-long = false;
+            } else {
+                Meter.run-hold();
+            }
+        }
         Rectangle {
             x: 10px;
             y: 21px;

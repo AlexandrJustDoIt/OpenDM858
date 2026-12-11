@@ -57,6 +57,12 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_trigger(fixed(Action::Screen(Screen::Trigger)));
     g.on_menu_button(fixed(Action::MenuToggle));
     g.on_go_local(fixed(Action::GoLocal));
+    g.on_game_start(fixed(Action::GameStart));
+    g.on_game_tap(fixed(Action::GameTap));
+    g.on_game_sound_toggle(fixed(Action::GameSound));
+    g.on_game_exit(fixed(Action::GameExit));
+    let q = queue.clone();
+    g.on_game_move(move |x| q.borrow_mut().push(Action::GameMove(x.clamp(0, 1023) as i16)));
     g.on_trend_interval_next(fixed(Action::TrendIntervalNext));
     g.on_chart_live(fixed(Action::ChartLive));
     g.on_grip_done(fixed(Action::ValueGripDone));

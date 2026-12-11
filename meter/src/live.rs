@@ -31,6 +31,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     // browser use the meter) and SCPI with the 34401A command set over VXI-11 and a raw socket.
     let (mut web, mut scpi) = net.start();
     let mut state_at = std::time::Instant::now();
+    // the game is drawn at some 60 frames a second, not at the readings' pace
+    let mut game_frame_at = std::time::Instant::now();
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
         if app.front.is_sim() {
             app.set_input(v);
@@ -138,6 +140,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             s.poll(&mut app);
         }
 
+        if app.game.is_some() && game_frame_at.elapsed() >= std::time::Duration::from_millis(16) {
+            game_frame_at = std::time::Instant::now();
+            user = true;
+        }
         let cur_fn = app.meter.settings().function;
         if cur_fn != panel_last_fn {
             panel_shift = false;

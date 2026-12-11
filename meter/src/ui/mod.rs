@@ -297,6 +297,32 @@ mod tests {
     }
 
     #[test]
+    fn run_held_two_seconds_starts_the_game_and_no_hold() {
+        let mut app = App::new();
+        let mut v = view();
+        let _ = v.frame(&app);
+        let t0 = v.fixed_time.get().unwrap_or_default();
+        v.touch(&mut app, Touch::Down(40, 30));
+        // a frame with the finger down (the timer starts with it), then held 2.1 s: Slint's timer fires
+        let _ = v.frame(&app);
+        let t0 = v.fixed_time.get().unwrap_or(t0);
+        v.fixed_time.set(Some(t0 + std::time::Duration::from_millis(2100)));
+        let _ = v.frame(&app);
+        v.touch(&mut app, Touch::Up(40, 30));
+        assert!(app.game.is_some(), "the game runs");
+        assert!(!app.meter.is_holding(), "the release after the long press is no RUN/HOLD");
+        // a short press is RUN/HOLD as ever (the game ended by the key first)
+        app.run(Action::GameExit);
+        let t1 = v.fixed_time.get().unwrap_or_default();
+        v.touch(&mut app, Touch::Down(40, 30));
+        v.fixed_time.set(Some(t1 + std::time::Duration::from_millis(200)));
+        let _ = v.frame(&app);
+        v.touch(&mut app, Touch::Up(40, 30));
+        assert!(app.game.is_none());
+        assert!(app.meter.is_holding());
+    }
+
+    #[test]
     fn a_pinch_zooms_about_the_fingers_and_clicks_nothing() {
         use crate::input::touch::NOWHERE;
         let mut app = App::new();

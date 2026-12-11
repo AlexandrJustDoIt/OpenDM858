@@ -113,6 +113,12 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
     let w: Vec<&str> = line.split_whitespace().collect();
     let arg = |n: usize| w.get(n).copied().ok_or_else(|| format!("missing argument {n}"));
     match w[0] {
+        // PROBE RUSH: three fuses blown at once, to look at its OL screen
+        "gameover" => {
+            if let Some(g) = app.game.as_mut() {
+                g.blow_all();
+            }
+        }
         "scpi" => {
             let answer = scpi(app, line[w[0].len()..].trim())?;
             if !answer.is_empty() {
@@ -284,6 +290,7 @@ fn key(name: &str) -> Option<Action> {
         "save" => Action::Screen(Screen::Save),
         "help" => Action::Screen(Screen::Help),
         "preset" => Action::Preset,
+        "game" => Action::GameStart,
         _ => return None,
     })
 }

@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// PROBE RUSH, the easter egg (RUN held two seconds; src/app/game.rs): a test probe steered by a finger catches the
+// symbols of the function asked for and dodges the high-voltage spikes. The whole screen; EXIT (or BACK, or any key)
+// is the way back to the meter.
+
+import { Theme, Faces } from "theme.slint";
+import { Meter, GameSprite } from "meter.slint";
+
+// a small button of the game's bar
+component GameBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on: true;
+    callback clicked();
+    height: 44px;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: root.on ? #45e57a : #5a6270;
+    background: ta.pressed ? #2a3340 : #141a22;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: root.on ? #ffffff : #8a93a2;
+        font-size: 18px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// a fuse of the HUD: whole (glass with its wire) or blown (dark, the wire broken)
+component Fuse inherits Rectangle {
+    in property <bool> ok;
+    width: 42px;
+    height: 20px;
+    border-radius: 4px;
+    border-width: 2px;
+    border-color: root.ok ? #c9d2dd : #4a3030;
+    background: root.ok ? #1d2a36 : #1a1010;
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: parent.height;
+        background: root.ok ? #9aa6b3 : #3a2a2a;
+        border-radius: 3px;
+    }
+    Rectangle {
+        x: parent.width - 8px;
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: parent.height;
+        background: root.ok ? #9aa6b3 : #3a2a2a;
+        border-radius: 3px;
+    }
+    if root.ok: Rectangle {
+        x: 8px;
+        y: parent.height / 2 - 1px;
+        width: parent.width - 16px;
+        height: 2px;
+        background: #ffd24a;
+    }
+    if !root.ok: Rectangle {
+        x: 8px;
+        y: parent.height / 2 - 1px;
+        width: (parent.width - 16px) * 0.35;
+        height: 2px;
+        background: #ff3b3b;
+    }
+}
+
+export component GameScreen inherits Rectangle {
+    background: #05070a;
+
+    // the scope's grid
+    for i in 9: Rectangle {
+        x: i * 128px;
+        y: 64px;
+        width: 1px;
+        height: parent.height - 64px;
+        background: #0c1a14;
+    }
+    for i in 5: Rectangle {
+        x: 0px;
+        y: 64px + i * 108px;
+        width: parent.width;
+        height: 1px;
+        background: #0c1a14;
+    }
+
+    // the finger anywhere on the field steers the probe; a tap after OL is another round
+    TouchArea {
+        y: 64px;
+        height: parent.height - 64px;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                Meter.game-move(self.mouse-x / 1px);
+            }
+        }
+        moved => { Meter.game-move(self.mouse-x / 1px); }
+        clicked => { Meter.game-tap(); }
+    }
+
+    // what falls, and the sparks of a catch
+    for s in Meter.game-sprites: Rectangle {
+        x: s.x;
+        y: s.y;
+        width: s.w;
+        height: s.h;
+        border-radius: s.kind == 2 ? 2px : s.kind == 1 ? 10px : s.h / 2;
+        background: s.kind == 0 ? s.color.with-alpha(0.16) : s.kind == 3 ? s.color.with-alpha(0.3) : s.color;
+        border-width: s.kind == 2 ? 0px : 3px;
+        border-color: s.kind == 1 ? #ffffff : s.color;
+        // the glow around a symbol
+        if s.kind == 0 || s.kind == 3: Rectangle {
+            x: -6px;
+            y: -6px;
+            width: parent.width + 12px;
+            height: parent.height + 12px;
+            border-radius: parent.height / 2 + 6px;
+            border-width: 2px;
+            border-color: s.color.with-alpha(0.35);
+        }
+        if s.text != "": Text {
+            text: s.text;
+            color: s.kind == 1 ? #ffffff : s.color;
+            font-size: s.text == "CAL" ? 20px : 30px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // the probe: tip, collar, body and its cable down to the edge
+    property <length> px: Meter.game-player-x;
+    Rectangle {
+        x: root.px - 3px;
+        y: 486px;
+        width: 6px;
+        height: 30px;
+        background: #dfe6ee;
+        border-radius: 3px;
+    }
+    Rectangle {
+        x: root.px - 14px;
+        y: 512px;
+        width: 28px;
+        height: 8px;
+        background: #9aa6b3;
+        border-radius: 2px;
+    }
+    Rectangle {
+        x: root.px - 18px;
+        y: 518px;
+        width: 36px;
+        height: 62px;
+        background: #d8262f;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: #ff6a6a;
+        for i in 3: Rectangle {
+            x: 6px;
+            y: 14px + i * 12px;
+            width: parent.width - 12px;
+            height: 3px;
+            background: #9a1820;
+        }
+    }
+    Rectangle {
+        x: root.px - 5px;
+        y: 578px;
+        width: 10px;
+        height: 22px;
+        background: #3a0a0e;
+    }
+
+    // the combo as a bar graph at the bottom edge: the multiplier and how far the range is
+    for i in 24: Rectangle {
+        x: 12px + i * 12px;
+        y: parent.height - 18px;
+        width: 9px;
+        height: 10px;
+        background: i < Meter.game-progress * 24 ? #45e57a : #1a2a20;
+    }
+    Text {
+        x: 310px;
+        y: parent.height - 24px;
+        text: Meter.game-mult;
+        color: #45e57a;
+        font-size: 16px;
+        font-weight: 500;
+    }
+
+    // the HUD
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 64px;
+        background: #0b0f15;
+        Rectangle {
+            x: 0px;
+            y: parent.height - 2px;
+            width: parent.width;
+            height: 2px;
+            background: #1e2a38;
+        }
+        Text {
+            x: 16px;
+            y: 6px;
+            text: "READING";
+            color: #8a93a2;
+            font-size: 13px;
+            font-weight: 500;
+        }
+        Text {
+            x: 16px;
+            y: 22px;
+            text: Meter.game-score;
+            color: #f2f020;
+            font-family: Faces.value;
+            font-size: 34px;
+            font-weight: 700;
+            font-italic: true;
+        }
+        Text {
+            x: 210px;
+            y: 6px;
+            text: "BEST " + Meter.game-best;
+            color: #8a93a2;
+            font-size: 13px;
+            font-weight: 500;
+        }
+        // what to measure
+        Rectangle {
+            x: 380px;
+            y: 8px;
+            width: 48px;
+            height: 48px;
+            border-radius: 24px;
+            border-width: 3px;
+            border-color: Meter.game-target-color;
+            background: Meter.game-target-color.with-alpha(0.18);
+            Text {
+                text: Meter.game-target;
+                color: Meter.game-target-color;
+                font-size: 26px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 440px;
+            y: 8px;
+            text: "MEASURE " + Meter.game-target-name;
+            color: #ffffff;
+            font-size: 17px;
+            font-weight: 500;
+        }
+        Text {
+            x: 440px;
+            y: 32px;
+            text: "RANGE " + Meter.game-range;
+            color: #45e57a;
+            font-size: 15px;
+            font-weight: 500;
+        }
+        for i in 3: Fuse {
+            x: 660px + i * 48px;
+            y: 22px;
+            ok: i < Meter.game-fuses;
+        }
+        GameBtn {
+            x: parent.width - 220px;
+            y: 10px;
+            width: 92px;
+            text: Meter.game-sound ? "SOUND" : "MUTE";
+            on: Meter.game-sound;
+            clicked => { Meter.game-sound-toggle(); }
+        }
+        GameBtn {
+            x: parent.width - 116px;
+            y: 10px;
+            width: 104px;
+            text: "EXIT";
+            on: false;
+            clicked => { Meter.game-exit(); }
+        }
+    }
+
+    // a message across the middle
+    if Meter.game-msg != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 250px;
+        width: msg.preferred-width + 48px;
+        height: 56px;
+        border-radius: 10px;
+        background: #000000c0;
+        border-width: 2px;
+        border-color: Meter.game-msg-color;
+        msg := Text {
+            text: Meter.game-msg;
+            color: Meter.game-msg-color;
+            font-size: 26px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // an overload flashes the field red
+    if Meter.game-flash: Rectangle {
+        x: 0px;
+        width: parent.width;
+        y: 64px;
+        height: parent.height - 64px;
+        background: #ff202040;
+    }
+
+    // OL: three fuses blown
+    if Meter.game-over: Rectangle {
+        x: 212px;
+        y: 120px;
+        width: 600px;
+        height: 380px;
+        border-radius: 16px;
+        background: #0b0f15f0;
+        border-width: 3px;
+        border-color: #ff3b3b;
+        Text {
+            y: 20px;
+            width: parent.width;
+            text: "OL";
+            color: #ff3b3b;
+            font-family: Faces.value;
+            font-size: 120px;
+            font-weight: 700;
+            font-italic: true;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 170px;
+            width: parent.width;
+            text: "OVERLOAD - ALL FUSES BLOWN";
+            color: #ffffff;
+            font-size: 24px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 212px;
+            width: parent.width;
+            text: "READING " + Meter.game-score + " PTS     BEST " + Meter.game-best;
+            color: #f2f020;
+            font-size: 20px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 256px;
+            width: parent.width;
+            text: "RANGE REACHED: " + Meter.game-range;
+            color: #45e57a;
+            font-size: 18px;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+        GameBtn {
+            x: 60px;
+            y: 310px;
+            width: 220px;
+            text: "RE-ZERO (again)";
+            on: true;
+            clicked => { Meter.game-tap(); }
+        }
+        GameBtn {
+            x: parent.width - 280px;
+            y: 310px;
+            width: 220px;
+            text: "BACK TO METER";
+            on: false;
+            clicked => { Meter.game-exit(); }
+        }
+    }
+}

@@ -30,6 +30,8 @@ pub(super) struct Binding {
     /// what the trend's image shows now, and the preview of the other view
     plot: RefCell<Plot>,
     preview: RefCell<Plot>,
+    /// the game's sprites
+    game_sprites: Rc<VecModel<super::GameSprite>>,
     /// the value's image when it is stretched: the reading and colour it shows
     value_image: RefCell<Option<(String, [u8; 3], i32, i32)>>,
 }
@@ -48,7 +50,9 @@ impl Binding {
             plot: RefCell::new(Plot::default()),
             preview: RefCell::new(Plot::default()),
             value_image: RefCell::new(None),
+            game_sprites: Rc::new(VecModel::default()),
         };
+        ui.global::<UiMeter>().set_game_sprites(ModelRc::from(b.game_sprites.clone()));
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
         g.set_menu_rows(ModelRc::from(b.menu.clone()));
@@ -68,6 +72,7 @@ impl Binding {
         let top = app.overlays().last();
 
         push_top_bar(ui, app, &mut tables);
+        push_game(ui, app, &self.game_sprites);
         // the 2ND first: it changes the room the trend has
         g.set_second_on(app.screen == Screen::Main && app.second.is_some());
         if let Some(s) = app.second.as_ref() {
@@ -675,4 +680,64 @@ fn set_theme(ui: &MainWindow, t: &Theme) {
     g.set_warn(color_of(t.warn));
     g.set_danger(color_of(t.danger));
     g.set_radius(t.radius as f32);
+}
+
+fn rgb_color(c: u32) -> Color {
+    Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// PROBE RUSH into the Meter global: its sprites, the probe, the HUD, the message, OL.
+fn push_game(ui: &MainWindow, app: &App, sprites: &VecModel<super::GameSprite>) {
+    let g = ui.global::<UiMeter>();
+    let Some(game) = app.game.as_ref() else {
+        g.set_game_on(false);
+        if sprites.row_count() > 0 {
+            sprites.set_vec(Vec::new());
+        }
+        return;
+    };
+    g.set_game_on(true);
+    let half = crate::app::ITEM / 2.0;
+    let mut v: Vec<super::GameSprite> = game
+        .items
+        .iter()
+        .map(|it| super::GameSprite {
+            x: it.x - half,
+            y: it.y - half,
+            w: crate::app::ITEM,
+            h: crate::app::ITEM,
+            text: it.sym.label().into(),
+            color: rgb_color(it.sym.color()),
+            kind: match it.sym {
+                crate::app::Sym::Spike => 1,
+                crate::app::Sym::Cal => 3,
+                _ => 0,
+            },
+        })
+        .collect();
+    v.extend(game.parts.iter().map(|p| {
+        let s = (3.0 + p.life * 8.0).round();
+        super::GameSprite { x: p.x - s / 2.0, y: p.y - s / 2.0, w: s, h: s, text: SharedString::new(), color: rgb_color(p.color), kind: 2 }
+    }));
+    sprites.set_vec(v);
+    g.set_game_player_x(game.player_x);
+    g.set_game_score(format!("{:06}", game.score).into());
+    g.set_game_best(game.best.max(app.game_best).to_string().into());
+    g.set_game_target(game.target.label().into());
+    g.set_game_target_color(rgb_color(game.target.color()));
+    g.set_game_target_name(game.target.function_name().into());
+    g.set_game_range(game.range_name().into());
+    g.set_game_fuses(game.fuses as i32);
+    g.set_game_mult(if game.combo > 0 { format!("COMBO x{}", game.multiplier()) } else { String::new() }.into());
+    g.set_game_progress(game.range_progress());
+    match &game.msg {
+        Some(m) => {
+            g.set_game_msg(m.text.as_str().into());
+            g.set_game_msg_color(rgb_color(m.color));
+        }
+        None => g.set_game_msg(SharedString::new()),
+    }
+    g.set_game_flash(game.t < game.flash_until);
+    g.set_game_over(game.over);
+    g.set_game_sound(game.sound);
 }

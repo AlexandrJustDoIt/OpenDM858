@@ -89,6 +89,13 @@ pub enum Action {
     ContHoldNext,
     /// The bar graph under the value on or off.
     BargraphToggle,
+    /// PROBE RUSH (RUN held two seconds): start it, the finger at x, a tap (another round after OL), its sound,
+    /// and back to the meter.
+    GameStart,
+    GameMove(i16),
+    GameTap,
+    GameSound,
+    GameExit,
     /// The grip between the value and the chart moved by that many pixels (down: a bigger value); kept when let go.
     ValueGripDrag(i16),
     ValueGripDone,
@@ -189,7 +196,53 @@ pub enum Action {
     Unsupported(&'static str),
 }
 
+impl Action {
+    /// An action of the game's own screen.
+    pub fn is_game(self) -> bool {
+        matches!(self, Action::GameStart | Action::GameMove(_) | Action::GameTap | Action::GameSound | Action::GameExit)
+    }
+}
+
 impl App {
+    /// A new round of PROBE RUSH (the best score and the sound carried over).
+    fn start_game(&mut self) {
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
+        // the game plays on the beeper: a continuity beep would be in its way
+        self.game_beeper(false);
+        self.game = Some(super::Game::new(seed, self.game_best, self.game_sound));
+        self.game_at = None;
+    }
+
+    /// Back to the meter: the best score kept, the beeper quiet.
+    pub(super) fn end_game(&mut self) {
+        if let Some(g) = self.game.take() {
+            if g.best.max(g.score) > self.game_best {
+                self.game_best = g.best.max(g.score);
+                self.save_state();
+            }
+        }
+        self.game_beeper(false);
+        self.game_at = None;
+    }
+
+    /// One step of the game, on the measuring loop's time, and its beeper.
+    pub(super) fn game_tick(&mut self) {
+        let now = self.clock.now();
+        let dt = self.game_at.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
+        self.game_at = Some(now);
+        let Some(g) = self.game.as_mut() else { return };
+        g.step(dt);
+        let beep = g.beeper();
+        let best = g.best.max(g.score);
+        if let Some(on) = beep {
+            self.game_beeper(on);
+        }
+        if best > self.game_best && self.game.as_ref().is_some_and(|g| g.over) {
+            self.game_best = best;
+            self.save_state();
+        }
+    }
+
     /// Restarts the meter through `/sbin/reboot`: the shutdown stops this app, puts everything on the eMMC and asks the
     /// front-panel MCU to power-cycle the whole meter (kernel/sunxi/meter-power.sh), so whatever starts next - the
     /// stock included - finds the panel as at power-on. Never on a PC.
@@ -451,6 +504,30 @@ impl App {
                     self.toast = format!("Value size: {p}%");
                 }
             }
+            Action::GameStart => {
+                self.close_overlays();
+                self.screen = Screen::Main;
+                self.start_game();
+            }
+            Action::GameMove(x) => {
+                if let Some(g) = self.game.as_mut() {
+                    g.pointer(x as f32);
+                }
+            }
+            Action::GameTap => {
+                if self.game.as_ref().is_some_and(|g| g.over) {
+                    self.start_game();
+                }
+            }
+            Action::GameSound => {
+                self.game_sound = !self.game_sound;
+                if let Some(g) = self.game.as_mut() {
+                    g.sound = self.game_sound;
+                }
+                self.game_beeper(false);
+                self.save_state();
+            }
+            Action::GameExit => self.end_game(),
             Action::BargraphToggle => {
                 self.bargraph = !self.bargraph;
                 self.save_state();

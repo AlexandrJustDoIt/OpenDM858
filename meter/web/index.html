@@ -47,8 +47,6 @@
   .key.shift-on { outline:2px solid #5aa9ff; }
   .key.wide { grid-column:span 2; }
   .gap { grid-column:span 1; }
-  #cmdrow { display:flex; gap:8px; margin-top:12px; max-width:1024px; }
-  #cmd { flex:1; font-family:ui-monospace,Consolas,monospace; }
   #log { margin-top:8px; max-width:1024px; height:96px; overflow:auto; background:#0c0d10; border:1px solid var(--line); border-radius:6px;
          padding:6px 8px; font:12px/1.35 ui-monospace,Consolas,monospace; color:#b8c0cc; white-space:pre-wrap; }
   details { margin-top:12px; max-width:1024px; color:var(--dim); }
@@ -87,10 +85,6 @@
   <div id="remotebar"><b id="remotetitle">REMOTE</b><span id="remotemsg" class="grow"></span><button id="golocal">Go to local</button></div>
   <div id="wrap"><canvas id="screen" width="1024" height="600"></canvas><div id="overlay">connecting to the meter...</div></div>
   <div id="panel"></div>
-  <div id="cmdrow">
-    <input id="cmd" placeholder="command, e.g.  key acv   calc rel   readout 120   view histogram   (Enter)" autocomplete="off">
-    <button id="send">Send</button>
-  </div>
   <div id="log"></div>
   <details id="fwbox">
     <summary>Firmware update</summary>
@@ -101,7 +95,7 @@
   <details>
     <summary>Keyboard and mouse</summary>
     <p>Mouse on the screen: click = tap, drag on the chart = scroll the history, wheel = zoom, double click = live.
-    Keys (outside the command field): <kbd>arrows</kbd> <kbd>Enter</kbd>=OK <kbd>Esc</kbd>/<kbd>Backspace</kbd>=BACK
+    Keys: <kbd>arrows</kbd> <kbd>Enter</kbd>=OK <kbd>Esc</kbd>/<kbd>Backspace</kbd>=BACK
     <kbd>Tab</kbd>=SHIFT <kbd>Space</kbd>=RUN/HOLD <kbd>F1</kbd> HELP <kbd>F2</kbd> SAVE <kbd>F3</kbd> MATH <kbd>F4</kbd> TRIG
     <kbd>F5</kbd> UTILITY <kbd>F6</kbd> MEAS <kbd>F7</kbd> 2ND <kbd>F8</kbd> AUTO, <kbd>1</kbd>..<kbd>9</kbd> DCV ACV DCI ACI 2WR CONT CAP FREQ 2ND.</p>
   </details>
@@ -288,22 +282,12 @@ $('copy').onclick = () => {
   ta.remove();
 };
 
-// ---- the command field
-async function runCmd() {
-  const line = $('cmd').value.trim(); if (!line) return;
-  $('cmd').value = '';
-  log('> ' + line);
-  try { const r = await fetch('/cmd', { method: 'POST', body: line }); log((await r.text()).trim()); } catch (e) { log('error: ' + e); }
-}
-$('send').onclick = runCmd;
-$('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') runCmd(); });
-
 // ---- the PC keyboard: the panel keys
 const KEYS = { ArrowUp:0x15, ArrowDown:0x18, ArrowLeft:0x16, ArrowRight:0x17, Enter:0x0c, Escape:0x0b, Backspace:0x0b, Tab:0x0a, ' ':0x13,
   F1:0x12, F2:0x10, F3:0x0f, F4:0x0d, F5:0x0e, F6:0x11, F7:0x05, F8:0x19,
   '1':1, '2':6, '3':2, '4':7, '5':3, '6':4, '7':8, '8':9, '9':5 };
 document.addEventListener('keydown', e => {
-  if (e.target === $('cmd') || e.target.tagName === 'SELECT' || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.ctrlKey || e.altKey || e.metaKey) return;
   const code = KEYS[e.key];
   if (code !== undefined) { e.preventDefault(); send('key ' + code); }
 });

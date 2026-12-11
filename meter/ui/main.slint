@@ -18,6 +18,7 @@ import { MainPanel, SecondPanel } from "readout.slint";
 import { BottomBar } from "bottom_bar.slint";
 import { DropList, MenuDialog, Toast } from "overlays.slint";
 import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
+import { GameScreen } from "game.slint";
 
 export { Theme, Meter, ButtonData, PageLine, Reading }
 
@@ -42,7 +43,7 @@ export component MainWindow inherits Window {
     // the body between the bars; the main read-out takes its upper part when the 2ND is on
     main := MainPanel {
         // drawn only on the main screen; it keeps its size for the trend's grid
-        visible: !Meter.page-shown && !Meter.browse-shown;
+        visible: !Meter.page-shown && !Meter.browse-shown && !Meter.game-on;
         x: 12px;
         y: 68px;
         width: parent.width - 24px;
@@ -99,7 +100,14 @@ export component MainWindow inherits Window {
         anchor-width: Meter.list-anchor == 2 ? top.rate-width : top.range-width;
     }
     if Meter.kb-shown: KeyboardSheet {}
-    if Meter.toast != "": Toast {
+    // PROBE RUSH over everything (the meter goes on measuring under it)
+    if Meter.game-on: GameScreen {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+    if Meter.toast != "" && !Meter.game-on: Toast {
         x: (parent.width - self.width) / 2;
         y: 68px;
         text: Meter.toast;

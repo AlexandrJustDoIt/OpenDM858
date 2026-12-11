@@ -31,6 +31,17 @@ export struct PageLine {
     base: length,
 }
 
+// A sprite of the game: an item (0 a symbol, 1 a high-voltage spike, 3 a CAL) or a spark (2), in window coordinates.
+export struct GameSprite {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    color: color,
+    kind: int,
+}
+
 // One read-out: the main one or the 2ND.
 export struct Reading {
     function: string,
@@ -192,6 +203,25 @@ export global Meter {
 
     in property <string> toast;
 
+    // PROBE RUSH (src/app/game.rs, ui/game.slint)
+    in property <bool> game-on;
+    in property <[GameSprite]> game-sprites;
+    in property <length> game-player-x: 512px;
+    in property <string> game-score: "0";
+    in property <string> game-best: "0";
+    in property <string> game-target: "V";
+    in property <color> game-target-color: #f2f020;
+    in property <string> game-target-name: "VOLTAGE";
+    in property <string> game-range: "100 mV";
+    in property <int> game-fuses: 3;
+    in property <string> game-mult;
+    in property <float> game-progress;
+    in property <string> game-msg;
+    in property <color> game-msg-color: #ffffff;
+    in property <bool> game-flash;
+    in property <bool> game-over;
+    in property <bool> game-sound: true;
+
     callback run-hold();
     callback single();
     callback range-button();
@@ -231,4 +261,10 @@ export global Meter {
     callback kb-key(int);
     // a tap on a dialog's background: taken, so it reaches nothing below
     callback nop();
+    // the game: RUN held two seconds starts it; the finger's x, a tap, the sound, and back to the meter
+    callback game-start();
+    callback game-move(int);
+    callback game-tap();
+    callback game-sound-toggle();
+    callback game-exit();
 }

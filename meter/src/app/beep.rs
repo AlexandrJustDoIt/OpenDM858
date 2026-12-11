@@ -76,7 +76,30 @@ impl App {
         }
     }
 
+    /// The game's beeper: on or off as its tune says.
+    pub(super) fn game_beeper(&mut self, on: bool) {
+        #[cfg(target_os = "linux")]
+        {
+            const ORD_GPIO_IOC_BEEPER_STATE_SET: libc::c_ulong = 0x4004_7804;
+            const ORD_GPIO_IOC_BEEPER_SWITCH: libc::c_ulong = 0x4004_7808;
+            if let Some(fd) = self.ord_fd() {
+                if on && !self.ord_state_enabled {
+                    Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_STATE_SET, 1);
+                    self.ord_state_enabled = true;
+                }
+                Self::ord_ioctl_fd(fd, ORD_GPIO_IOC_BEEPER_SWITCH, if on { 1 } else { 0 });
+            }
+        }
+        // the continuity beep starts again from quiet after the game
+        self.cont_beep_output = false;
+        let _ = on;
+    }
+
     pub(super) fn update_continuity_beep(&mut self) {
+        // the game plays on the beeper meanwhile
+        if self.game.is_some() {
+            return;
+        }
         let func = self.meter.settings().function;
         if func == Function::Diode {
             let low = self.diode_low_continuity();

@@ -27,6 +27,7 @@ mod chart;
 mod clock;
 mod control;
 mod front;
+mod game;
 mod history;
 mod measure;
 mod overlay;
@@ -43,6 +44,7 @@ pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS};
 pub use clock::Clock;
 pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS};
 pub use front::Front;
+pub use game::{Game, Sym, FIELD_H, FIELD_W, ITEM, TIP_Y};
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
 use boot::{boots_opendm858, BootDisk};
@@ -298,6 +300,11 @@ pub struct App {
     pub last_save: Option<String>,
     /// The bar graph under the value (Display > Bar graph); off gives its room to the chart.
     pub bargraph: bool,
+    /// PROBE RUSH, the easter egg (RUN held two seconds): the game while it runs, its best score and its sound.
+    pub game: Option<Game>,
+    pub game_best: u32,
+    pub game_sound: bool,
+    game_at: Option<std::time::Instant>,
     /// The value's size set with the grip between the value and the chart, in percent of the largest that fits
     /// (30..100; above 100 the digits stretch vertically, up to 300); `None`: the Value size setting's step.
     pub value_fill: Option<u16>,
@@ -428,6 +435,10 @@ impl App {
             shot_request: false,
             last_save: None,
             bargraph: true,
+            game: None,
+            game_best: 0,
+            game_sound: true,
+            game_at: None,
             value_fill: None,
             trend_last_push: None,
             trend_ms: 0,
@@ -480,6 +491,14 @@ impl App {
     /// Applies an action and takes a measurement. A refused action leaves the state as it was and says why in `toast`.
     pub fn run(&mut self, a: Action) {
         self.toast.clear();
+        // the game covers the screen: BACK ends it, another key ends it and does its own job
+        if self.game.is_some() && !a.is_game() && a != Action::Nop {
+            self.end_game();
+            if matches!(a, Action::Back | Action::GoLocal) {
+                self.measure();
+                return;
+            }
+        }
         // a SCPI client controls the meter: the panel's and the screen's actions wait for LOCAL
         let Some(a) = self.remote_filter(a) else {
             self.poll_net();

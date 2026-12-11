@@ -126,6 +126,8 @@ impl App {
                         }
                     }
                     "value_fill" => self.value_fill = v.trim().parse::<u16>().ok().filter(|p| (30..=300).contains(p)),
+                    "game_best" => self.game_best = v.trim().parse().unwrap_or(0),
+                    "game_sound" => self.game_sound = !matches!(v.trim(), "0" | "false" | "off" | "no"),
                     "bargraph" => self.bargraph = !matches!(v.trim(), "0" | "false" | "off" | "no"),
                     "scpi_idn" => self.scpi_idn_hp = v.trim().eq_ignore_ascii_case("34401A"),
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
@@ -168,13 +170,15 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "cont_hold_ms={}\nscpi_idn={}\nchart_view={}\nhist_bins={}\nbargraph={}\nvalue_fill={}\n",
+            "cont_hold_ms={}\nscpi_idn={}\nchart_view={}\nhist_bins={}\nbargraph={}\nvalue_fill={}\ngame_best={}\ngame_sound={}\n",
             self.cont_hold_ms,
             if self.scpi_idn_hp { "34401A" } else { "DM858" },
             self.chart.view.name(),
             self.chart.bins,
             if self.bargraph { "on" } else { "off" },
-            self.value_fill.map_or(String::new(), |p| p.to_string())
+            self.value_fill.map_or(String::new(), |p| p.to_string()),
+            self.game_best,
+            if self.game_sound { "on" } else { "off" }
         ));
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);
