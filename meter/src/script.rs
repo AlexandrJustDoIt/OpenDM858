@@ -347,6 +347,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "trend_cursors" => (app.trend.cursors.iter().flatten().count().to_string(), rest.clone()),
         "trend_scale" => (app.trend.scale.word().to_string(), rest.to_ascii_lowercase()),
+        "trend_hist" => ((if app.trend.hist { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
         "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),
         "readings" => (app.meter.snapshot().counters.readings.to_string(), rest.clone()),
         "lost" => (app.meter.snapshot().counters.lost.to_string(), rest.clone()),

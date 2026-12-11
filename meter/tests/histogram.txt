@@ -1,0 +1,20 @@
+# The trend's histogram: the readings since the last clear in bars of the read-out's resolution, beside the
+# statistics; Hist and Time switch the chart, the span chip hides, and a clear starts the bars again
+sim profile dm858
+input 0.1
+noise 0.001
+key dcv
+frames 120
+expect trend_hist off
+press Histogram
+expect trend_hist on
+expect trend_view live
+frames 40
+shot target/test-shots/histogram.png
+press Histogram
+expect trend_hist off
+press Histogram
+press Clear trend
+frames 20
+expect trend_hist on
+shot target/test-shots/histogram-cleared.png

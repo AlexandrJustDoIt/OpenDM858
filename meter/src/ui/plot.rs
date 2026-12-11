@@ -42,6 +42,22 @@ pub(super) struct Buffers {
     spare: Option<SharedPixelBuffer<Rgba8Pixel>>,
 }
 
+impl Buffers {
+    /// A buffer to draw into: the spare one the screen gave back, or a new one for a new size.
+    fn take(&mut self, w: u32, h: u32) -> SharedPixelBuffer<Rgba8Pixel> {
+        match self.spare.take() {
+            Some(b) if (b.width(), b.height()) == (w, h) => b,
+            _ => SharedPixelBuffer::<Rgba8Pixel>::new(w, h),
+        }
+    }
+
+    /// The drawing as the image for the screen; the one it replaces becomes the spare.
+    fn give(&mut self, buf: SharedPixelBuffer<Rgba8Pixel>) -> Image {
+        self.spare = self.shown.replace(buf.clone());
+        Image::from_rgba8(buf)
+    }
+}
+
 /// What the trend's image shows. An unchanged plot keeps its image, so the screen under it is not redrawn.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Plot {
@@ -69,10 +85,7 @@ impl Plot {
     /// image before (a buffer still shared is copied first, so a drawing never changes an image on the screen).
     pub fn draw(&self, bufs: &mut Buffers) -> Image {
         let (w, h) = (self.w as usize, self.h as usize);
-        let mut buf = match bufs.spare.take() {
-            Some(b) if (b.width(), b.height()) == (self.w, self.h) => b,
-            _ => SharedPixelBuffer::<Rgba8Pixel>::new(self.w, self.h),
-        };
+        let mut buf = bufs.take(self.w, self.h);
         let px = buf.make_mut_slice();
         px.fill(Rgba8Pixel { r: 0, g: 0, b: 0, a: 0 });
         let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, [r, g, b]: [u8; 3], a: u8| {
@@ -142,14 +155,98 @@ impl Plot {
         for &x in &self.cursors {
             fill(x as usize, 0, x as usize + 1, h, self.cursor, 255);
         }
-        bufs.spare = bufs.shown.replace(buf.clone());
-        Image::from_rgba8(buf)
+        bufs.give(buf)
+    }
+}
+
+/// The histogram's image (see `hist.rs`): the count scale's lines and the value scale's, dashed like the chart's
+/// grid; the bars, solid from the bottom; the mean as a line two pixels wide, one standard deviation either side of it
+/// dashed, in the marks' colour. The rest stays transparent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct HistPlot {
+    pub w: u32,
+    pub h: u32,
+    pub grid: [u8; 3],
+    pub bar: [u8; 3],
+    pub mark: [u8; 3],
+    pub hlines: Vec<u32>,
+    pub vlines: Vec<u32>,
+    /// each bar: its first column, its last, and its top row
+    pub bars: Vec<(u32, u32, u32)>,
+    /// the mean's column, and the columns one standard deviation either side
+    pub mean: Option<u32>,
+    pub sigma: Vec<u32>,
+}
+
+impl HistPlot {
+    pub fn draw(&self, bufs: &mut Buffers) -> Image {
+        let (w, h) = (self.w as usize, self.h as usize);
+        let mut buf = bufs.take(self.w, self.h);
+        let px = buf.make_mut_slice();
+        px.fill(Rgba8Pixel { r: 0, g: 0, b: 0, a: 0 });
+        let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, [r, g, b]: [u8; 3]| {
+            let (x1, y1) = (x1.min(w), y1.min(h));
+            for y in y0..y1 {
+                for p in px[y * w..y * w + w].get_mut(x0..x1).into_iter().flatten() {
+                    *p = Rgba8Pixel { r, g, b, a: 255 };
+                }
+            }
+        };
+        for &y in &self.hlines {
+            for x in (0..w).step_by(8) {
+                fill(x, y as usize, x + 4, y as usize + 1, self.grid);
+            }
+        }
+        for &x in &self.vlines {
+            for y in (0..h).step_by(8) {
+                fill(x as usize, y, x as usize + 1, y + 4, self.grid);
+            }
+        }
+        for &(x0, x1, top) in &self.bars {
+            fill(x0 as usize, top as usize, x1 as usize + 1, h, self.bar);
+        }
+        for &x in &self.sigma {
+            for y in (0..h).step_by(6) {
+                fill(x as usize, y, x as usize + 1, y + 3, self.mark);
+            }
+        }
+        if let Some(x) = self.mean {
+            fill(x as usize, 0, x as usize + 2, h, self.mark);
+        }
+        bufs.give(buf)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_histogram_draws_its_bars_up_from_the_bottom_and_its_mean_across() {
+        const BAR: [u8; 3] = [5, 5, 5];
+        const MARK: [u8; 3] = [8, 8, 8];
+        let p = HistPlot {
+            w: 16,
+            h: 10,
+            grid: [1, 1, 1],
+            bar: BAR,
+            mark: MARK,
+            bars: vec![(2, 4, 6)],
+            mean: Some(10),
+            ..Default::default()
+        };
+        let img = p.draw(&mut Buffers::default()).to_rgba8().unwrap();
+        let at = |x: usize, y: usize| {
+            let q = img.as_slice()[y * 16 + x];
+            [q.r, q.g, q.b]
+        };
+        assert_eq!(at(3, 9), BAR, "the bar reaches the bottom");
+        assert_eq!(at(3, 6), BAR, "and its top row");
+        assert_ne!(at(3, 5), BAR, "not above it");
+        assert_ne!(at(5, 9), BAR, "nor beside it");
+        assert_eq!(at(10, 0), MARK, "the mean runs top to bottom");
+        assert_eq!(at(11, 9), MARK, "two pixels wide");
+    }
 
     const LINE: [u8; 3] = [9, 9, 9];
 

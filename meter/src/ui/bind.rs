@@ -12,7 +12,8 @@ use opendm858_dmm::{Calculation, Function, Range, Rate, WarmupState};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::actions::Tables;
-use super::plot::{Buffers, ColPx, Plot};
+use super::hist;
+use super::plot::{Buffers, ColPx, HistPlot, Plot};
 use super::scale::{self, AxisHold};
 use super::{AxisLabel, ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, StatRow, Theme as UiTheme, TimeLabel};
 use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Overlay, Screen, TrendScale, DEFAULT_VALUE_FACE};
@@ -53,6 +54,9 @@ struct TrendChart {
     /// the memory, its segment, the REL offset and the column width the axis was held for: another one (a swap, a
     /// clear, REL, another span) starts it afresh
     held_for: (u64, u64, u64, u64),
+    /// the histogram's counts and what its image shows
+    hist: hist::Counts,
+    hist_plot: HistPlot,
 }
 
 impl Binding {
@@ -620,49 +624,57 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
             };
         }
     }
-    if chart.plot != plot {
-        g.set_trend_image(plot.draw(&mut chart.bufs));
-        chart.plot = plot;
-    }
-
-    // the labels: the value scale's (the unit on the top one; a short trend keeps the ends), the time scale's
-    let mut ylabels = Vec::new();
-    if let Some(a) = axis {
-        let db = app.meter.calculation();
-        // the read-out's prefix, so the labels, the statistics and the digits read alike
-        let (factor, prefix) = match app.places() {
-            _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
-            Some(p) => (p.factor, p.prefix),
-            None => scale::axis_prefix(&a),
-        };
-        let symbol = match db {
-            Calculation::Db => "dB",
-            Calculation::Dbm => "dBm",
-            _ => app.meter.settings().function.unit().symbol(),
-        };
-        let texts = scale::axis_labels(&a, factor);
-        let compact = ui.get_trend_compact();
-        for (i, text) in texts.iter().enumerate().rev() {
-            let i = i as u32;
-            if compact && i != 0 && i != scale::DIVISIONS {
-                continue;
-            }
-            let y = (scale::DIVISIONS - i) as f32 * (rows - 1) as f32 / scale::DIVISIONS as f32;
-            let (text, base) = if i == scale::DIVISIONS {
-                (format!("{text} {prefix}{symbol}"), 10.0)
-            } else if i == 0 {
-                (text.clone(), rows as f32)
-            } else {
-                (text.clone(), y.round() + 4.0)
-            };
-            ylabels.push(AxisLabel { text: text.into(), y: base });
+    g.set_trend_hist(app.trend.hist);
+    if app.trend.hist {
+        push_hist(ui, app, &mut chart, &mem, off, n, rows, b);
+        // the time chart draws again when it is back
+        chart.plot = Plot::default();
+    } else {
+        chart.hist_plot = HistPlot::default();
+        if chart.plot != plot {
+            g.set_trend_image(plot.draw(&mut chart.bufs));
+            chart.plot = plot;
         }
+
+        // the labels: the value scale's (the unit on the top one; a short trend keeps the ends), the time scale's
+        let mut ylabels = Vec::new();
+        if let Some(a) = axis {
+            let db = app.meter.calculation();
+            // the read-out's prefix, so the labels, the statistics and the digits read alike
+            let (factor, prefix) = match app.places() {
+                _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
+                Some(p) => (p.factor, p.prefix),
+                None => scale::axis_prefix(&a),
+            };
+            let symbol = match db {
+                Calculation::Db => "dB",
+                Calculation::Dbm => "dBm",
+                _ => app.meter.settings().function.unit().symbol(),
+            };
+            let texts = scale::axis_labels(&a, factor);
+            let compact = ui.get_trend_compact();
+            for (i, text) in texts.iter().enumerate().rev() {
+                let i = i as u32;
+                if compact && i != 0 && i != scale::DIVISIONS {
+                    continue;
+                }
+                let y = (scale::DIVISIONS - i) as f32 * (rows - 1) as f32 / scale::DIVISIONS as f32;
+                let (text, base) = if i == scale::DIVISIONS {
+                    (format!("{text} {prefix}{symbol}"), 10.0)
+                } else if i == 0 {
+                    (text.clone(), rows as f32)
+                } else {
+                    (text.clone(), y.round() + 4.0)
+                };
+                ylabels.push(AxisLabel { text: text.into(), y: base });
+            }
+        }
+        sync_rows(&b.ylabels, ylabels);
+        sync_rows(
+            &b.tlabels,
+            vlines.iter().map(|&(x, ago)| TimeLabel { text: scale::time_label(ago).into(), x: x as f32 }),
+        );
     }
-    sync_rows(&b.ylabels, ylabels);
-    sync_rows(
-        &b.tlabels,
-        vlines.iter().map(|&(x, ago)| TimeLabel { text: scale::time_label(ago).into(), x: x as f32 }),
-    );
 
     // the statistics since the last clear and the cursor's value as the read-out writes them - its prefix (the axis
     // labels' too) and its range's resolution; before a reading, in the axis's units
@@ -729,6 +741,122 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, b: &Binding) {
         (Calculation::Rel, Some(r)) => num(r).into(),
         _ => SharedString::new(),
     });
+}
+
+/// The histogram in the chart's place (see `hist.rs`): bars of the readings since the last clear at the read-out's
+/// resolution, the count scale up the side, the value scale under the bars as the read-out writes it, and the mean
+/// and one standard deviation either side of it.
+#[allow(clippy::too_many_arguments)]
+fn push_hist(
+    ui: &MainWindow,
+    app: &App,
+    chart: &mut TrendChart,
+    mem: &std::sync::Arc<opendm858_dmm::core::memory::Memory>,
+    off: f64,
+    n: usize,
+    rows: u32,
+    b: &Binding,
+) {
+    let g = ui.global::<UiMeter>();
+    let theme = ui.global::<UiTheme>();
+    let rgb = |c: Color| [c.red(), c.green(), c.blue()];
+    let places = app.places();
+    // the read-out's step, in the function's units: one count of its last digit
+    let step = places.map_or(trend_min_span(app) / 10.0, |p| 10f64.powi(-(p.dec as i32)) * p.factor);
+    chart.hist.update(mem, std::sync::Arc::as_ptr(mem) as u64, off, step);
+    let mut plot = HistPlot {
+        w: n as u32,
+        h: rows,
+        grid: rgb(theme.get_grid()),
+        bar: rgb(theme.get_plot()),
+        mark: rgb(theme.get_accent()),
+        ..Default::default()
+    };
+    let (mut ylabels, mut tlabels) = (Vec::new(), Vec::new());
+    match chart.hist.extent() {
+        None => g.set_trend_note(if chart.hist.ol > 0 { "OL / no data" } else { "no trend data" }.into()),
+        Some((lo, hi)) => {
+            g.set_trend_note(SharedString::new());
+            // the readings' extent on a round scale, at least ten steps wide
+            let a = scale::nice_axis(lo, hi, 10.0 * chart.hist.step());
+            let bars = chart.hist.bars(a.lo, a.hi(), (n / 3).max(1));
+            let top = count_top(bars.counts.iter().copied().max().unwrap_or(1));
+            let last = (n - 1) as f64;
+            let col = |v: f64| ((v - a.lo) / a.span() * last).round().clamp(0.0, last) as u32;
+            let row = |c: f64| ((top - c) / top * (rows - 1) as f64).round().clamp(0.0, (rows - 1) as f64) as u32;
+            plot.hlines = (1..scale::DIVISIONS).map(|i| row(top * i as f64 / scale::DIVISIONS as f64)).collect();
+            plot.vlines = (1..scale::DIVISIONS).map(|i| col(a.value(i))).collect();
+            plot.bars = bars
+                .counts
+                .iter()
+                .enumerate()
+                .filter(|&(_, &c)| c > 0)
+                .map(|(i, &c)| {
+                    let x0 = col(bars.lo + i as f64 * bars.width);
+                    let x1 = col(bars.lo + (i + 1) as f64 * bars.width).saturating_sub(1).max(x0);
+                    // a pixel between bars wide enough to spare one
+                    (x0, if x1 > x0 + 2 { x1 - 1 } else { x1 }, row(f64::from(c)))
+                })
+                .collect();
+            if let Some(st) = layout::trend_stats(app) {
+                if a.contains(st.mean, st.mean) {
+                    plot.mean = Some(col(st.mean));
+                }
+                let sd = st.sdev();
+                if sd.is_finite() && sd > 0.0 {
+                    plot.sigma = [st.mean - sd, st.mean + sd].into_iter().filter(|&v| a.contains(v, v)).map(col).collect();
+                }
+            }
+            // the counts up the side; a short trend keeps the ends
+            let compact = ui.get_trend_compact();
+            for i in (0..=scale::DIVISIONS).rev() {
+                if compact && i != 0 && i != scale::DIVISIONS {
+                    continue;
+                }
+                let c = top * i as f64 / scale::DIVISIONS as f64;
+                let base = if i == scale::DIVISIONS {
+                    10.0
+                } else if i == 0 {
+                    rows as f32
+                } else {
+                    row(c) as f32 + 4.0
+                };
+                ylabels.push(AxisLabel { text: format!("{c:.0}").into(), y: base });
+            }
+            // the values under the inner lines as the read-out writes them, the unit on the last
+            let (factor, prefix) = match places {
+                Some(p) => (p.factor, p.prefix),
+                None => scale::axis_prefix(&a),
+            };
+            let symbol = app.meter.settings().function.unit().symbol();
+            let texts = scale::axis_labels(&a, factor);
+            for i in 1..scale::DIVISIONS {
+                let text = &texts[i as usize];
+                let text = if i == scale::DIVISIONS - 1 { format!("{text} {prefix}{symbol}") } else { text.clone() };
+                tlabels.push(TimeLabel { text: text.into(), x: col(a.value(i)) as f32 });
+            }
+        }
+    }
+    if chart.hist_plot != plot {
+        g.set_trend_image(plot.draw(&mut chart.bufs));
+        chart.hist_plot = plot;
+    }
+    sync_rows(&b.ylabels, ylabels);
+    sync_rows(&b.tlabels, tlabels);
+}
+
+/// The count scale's top: the smallest number of [`scale::DIVISIONS`] steps of 1-2-5 x 10^k that holds `peak`.
+fn count_top(peak: u32) -> f64 {
+    let divisions = f64::from(scale::DIVISIONS);
+    let mut decade = 1.0;
+    loop {
+        for m in [1.0, 2.0, 5.0] {
+            if m * decade * divisions >= f64::from(peak) {
+                return m * decade * divisions;
+            }
+        }
+        decade *= 10.0;
+    }
 }
 
 /// What the range on show can read, in its function's units: its full scale, both signs for DC. `None` without a

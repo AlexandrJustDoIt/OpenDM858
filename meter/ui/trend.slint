@@ -74,12 +74,13 @@ export component Trend inherits Rectangle {
             font-size: 12px;
             font-weight: 500;
         }
-        // a tap stops the chart and sets a cursor, a drag pans through the history
+        // a tap stops the chart and sets a cursor, a drag pans through the history (the histogram has no time)
         grid-touch := TouchArea {
             x: 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
+            enabled: !Meter.trend-hist;
             property <length> last-x;
             property <bool> dragged;
             pointer-event(e) => {
@@ -139,7 +140,9 @@ export component Trend inherits Rectangle {
         }
     }
 
+    // the span: the time chart's; the histogram holds every reading since the last clear
     chip := Rectangle {
+        visible: !Meter.trend-hist;
         x: 3px;
         y: root.compact ? grid.y + Math.floor((grid.height - 20px) / 2 / 1px) * 1px : grid.y + grid.height + 2px;
         width: 54px;
@@ -217,7 +220,7 @@ export component Trend inherits Rectangle {
             Rectangle {
                 x: col-x;
                 y: root.height - 26px;
-                width: 54px;
+                width: 40px;
                 height: 20px;
                 border-radius: 4px;
                 background: clear-touch.pressed ? Theme.btn-border : Theme.btn;
@@ -234,6 +237,29 @@ export component Trend inherits Rectangle {
                 }
                 clear-touch := TouchArea {
                     clicked => { Meter.trend-clear(); }
+                }
+            }
+            // the chart: time, or the histogram of the readings since the last clear
+            Rectangle {
+                x: col-x + 44px;
+                y: root.height - 26px;
+                width: 40px;
+                height: 20px;
+                border-radius: 4px;
+                background: hist-touch.pressed ? Theme.btn-border : Theme.btn;
+                accessible-role: button;
+                accessible-label: "Histogram";
+                accessible-action-default => { Meter.trend-hist-toggle(); }
+                Text {
+                    text: Meter.trend-hist ? "Time" : "Hist";
+                    color: Theme.text;
+                    font-size: 12px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                hist-touch := TouchArea {
+                    clicked => { Meter.trend-hist-toggle(); }
                 }
             }
         }

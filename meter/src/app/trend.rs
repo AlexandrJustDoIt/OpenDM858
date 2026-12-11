@@ -141,11 +141,13 @@ pub struct Trend {
     pub view: TrendView,
     /// up to two cursors, as times; the second only with the first
     pub cursors: [Option<u64>; 2],
+    /// the chart shows the histogram of the readings since the last clear instead of the time
+    pub hist: bool,
 }
 
 impl Default for Trend {
     fn default() -> Self {
-        Self { span: TrendSpan::M1, scale: TrendScale::Auto, view: TrendView::Live, cursors: [None; 2] }
+        Self { span: TrendSpan::M1, scale: TrendScale::Auto, view: TrendView::Live, cursors: [None; 2], hist: false }
     }
 }
 

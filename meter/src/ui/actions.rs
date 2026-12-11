@@ -59,6 +59,7 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_trend_span_open(fixed(Action::TrendSpanDropdown));
     g.on_trend_clear(fixed(Action::TrendClear));
     g.on_trend_live(fixed(Action::TrendLive));
+    g.on_trend_hist_toggle(fixed(Action::TrendHistogram));
     let q = queue.clone();
     g.on_trend_tap(move |x, width| q.borrow_mut().push(Action::TrendTap { x, width }));
     let q = queue.clone();
