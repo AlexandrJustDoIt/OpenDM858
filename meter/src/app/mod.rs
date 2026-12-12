@@ -605,6 +605,12 @@ impl App {
         crate::net::spawn_scan(self.net_tx.clone());
     }
 
+    /// The wire follows the cable from here on (the meter only): between the meter's own socket and a USB Ethernet
+    /// adapter's, whichever has the cable in. Each move is an event in the curtain's list (`poll_net`).
+    pub fn watch_wire(&self) {
+        crate::net::watch_wire(&self.net, self.net_tx.clone());
+    }
+
     /// Picks up what the network worker threads finished (Apply and the scan run off the UI thread -
     /// they take seconds), and keeps the top-bar link lamps fresh while it is here.
     pub fn poll_net(&mut self) {
@@ -617,6 +623,11 @@ impl App {
                         Ok(iface) => format!("Network applied on {iface}"),
                         Err(e) => e,
                     };
+                }
+                crate::net::NetEvent::Wire { usb } => {
+                    self.refresh_net_status();
+                    let text = if usb { "Network cable: on the USB adapter" } else { "Network cable: on the meter's socket" };
+                    self.note(Severity::Info, text, Some(Pane::Network));
                 }
                 crate::net::NetEvent::Scanned(v) => {
                     self.wifi_networks = v;

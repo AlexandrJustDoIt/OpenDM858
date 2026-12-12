@@ -281,6 +281,20 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   also be more than the port feeds: the MT7921AU starting its radio took the whole hub off the bus every time with
   two other sticks powered beside it, some of the times with one, and never alone.
 
+- **A USB Ethernet adapter**, for a wire where the meter's own socket is not the one in reach, or a faster one (the
+  socket is 100 Mbit/s): plug it into the USB port and the cable into it. The meter **follows the cable**: the
+  wired settings (DHCP, or the fixed address) go to whichever of the two has a cable in - the meter's own socket
+  if both have - within a few seconds of plugging, and the curtain's messages say which it is now. The adapter
+  keeps its own MAC, so to the router it is another device than the meter's socket and DHCP gives it another
+  address: the rail's glyph, the curtain's *Network* tile and the menu show the one in use. Drivers:
+
+  | Adapter chip | Driver | |
+  |---|---|---|
+  | Realtek RTL8152 / RTL8153 / RTL8156 (10/100, 1G, 2.5G) | `r8152` | tried with an RTL8156: a 1G link, ~300 Mbit/s (USB 2.0 port) |
+  | ASIX AX88772 / AX88178, AX88179 | `asix`, `ax88179_178a` | built, not tried |
+  | Davicom DM9601, CoreChips SR9700 (the cheapest 10/100 ones) | `dm9601`, `sr9700` | built, not tried |
+  | anything that speaks the USB classes (CDC Ethernet, CDC NCM) | `cdc_ether`, `cdc_ncm` | built, not tried |
+
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
 

@@ -84,6 +84,22 @@ CONFIG_KERNEL_LZ4=y
 # rtl8xxxu covers the common Realtek RTL8188EU/8192CU sticks, mt7601u the MediaTek MT7601U ones
 # and ath9k_htc the Atheros AR9271; their firmware lives in kernel/sunxi/firmware/ and is packed
 # into the initramfs (/lib/firmware).
+# USB Ethernet adapters, for a wire where the meter's own socket is not the one in reach: the drivers of the chips
+# such adapters are built on - Realtek RTL8152/8153/8156 (r8152), ASIX AX88772/AX88178 (asix) and AX88179 (ax88179_178a),
+# Davicom DM9601 and its SR9700 clone on the cheapest 10/100 ones - and the two USB classes the rest speak, CDC
+# Ethernet and CDC NCM. Modules, loaded when such an adapter is there (the init script and the uevent helper,
+# initramfs.sh); the minidrivers usbnet would switch on by itself stay off.
+CONFIG_USB_USBNET=m
+CONFIG_USB_RTL8152=m
+CONFIG_USB_NET_AX8817X=m
+CONFIG_USB_NET_AX88179_178A=m
+CONFIG_USB_NET_CDCETHER=m
+CONFIG_USB_NET_CDC_NCM=m
+CONFIG_USB_NET_DM9601=m
+CONFIG_USB_NET_SR9700=m
+# CONFIG_USB_NET_NET1080 is not set
+# CONFIG_USB_NET_CDC_SUBSET is not set
+# CONFIG_USB_NET_ZAURUS is not set
 CONFIG_WLAN=y
 CONFIG_CFG80211=y
 CONFIG_MAC80211=y
