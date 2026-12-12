@@ -241,6 +241,25 @@ pub const T52954_EXT: [[u8; 52]; 10] = [
 
 // ---- helpers ----
 
+/// Q1 of the relay byte: on, it lets a DC voltage on the V jack into the front end.
+const Q1: u8 = 0x02;
+
+/// DC current's relay byte from the stock's: without Q1, on every range.
+///
+/// With Q1 on - as the stock has it on every current range - a voltage on the V jack gets into the reading. Measured
+/// with 5 V on the jack and 9 mA through the current jack, against a 34461A in series: the top range, where auto
+/// range starts, read an overload that auto range then never came down from; the 1 A range read double; the
+/// 100 mA range read 0.48 % high. With Q1 off they read the current (the 100 mA range to 0.02 %), and with nothing
+/// on the V jack the top range reads the same either way, as the 10 mA range does with the 5 V there. The 100 uA
+/// and 1 mA ranges go the same way without a measurement of their own: with the V jack open, as in calibration,
+/// Q1 has nothing to let in. AC current keeps the stock's bytes: not measured (docs/components/DCPower.md).
+///
+/// Why it works, from a traced board: Q1's relay is the V jack's AC/DC coupling. With Q1 at 0 it is pulled in and the
+/// jack sits behind a 100 nF capacitor, so its DC cannot reach the front end; an AC voltage there still can.
+fn dc_current_byte(stock: u8) -> u8 {
+    stock & !Q1
+}
+
 fn sel_byte(sel: &[u8], idx: usize) -> Option<u8> {
     sel.get(idx).copied()
 }
@@ -285,7 +304,7 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
             (s, 0)
         }
         1 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 1),
-        2 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 2),
+        2 => (dc_current_byte(sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?), 2),
         // ACI routes the same shunts as DCI (the stock observations show 1e/2e/06 there, not the
         // all-02 SEL_53154 the RE defaults to): the mA/A input path does not care about AC or DC.
         3 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 3),
@@ -709,11 +728,16 @@ mod tests {
         assert_eq!(m595(0, 2), 0x07); // DCV 10 V: Q2, Q1, Q0
         assert_eq!(m595(1, 0), 0x00); // ACV 100 mV
         assert_eq!(m595(1, 1), 0x04); // ACV 1 V: Q2
-        assert_eq!(m595(2, 0), 0x1e); // DCI 100 µA: Q4..Q1
-        assert_eq!(m595(2, 2), 0x2e); // DCI 10 mA: Q5..Q1
-        assert_eq!(m595(2, 4), 0x06); // DCI 1 A: Q2, Q1
-        assert_eq!(m595(2, 5), 0x02); // DCI 3 A: the 10A circuit (Q1) — no 3A hardware on the DM858
-        assert_eq!(m595(2, 6), 0x02); // DCI 10 A: Q1
+        // DC current: the stock's bytes (1e, 1e, 2e, 2e, 06, 02, 02) without Q1, which lets the V jack's voltage in
+        assert_eq!(m595(2, 0), 0x1c); // DCI 100 µA: Q4, Q3, Q2
+        assert_eq!(m595(2, 1), 0x1c); // DCI 1 mA
+        assert_eq!(m595(2, 2), 0x2c); // DCI 10 mA: Q5, Q3, Q2
+        assert_eq!(m595(2, 3), 0x2c); // DCI 100 mA
+        assert_eq!(m595(2, 4), 0x04); // DCI 1 A: Q2
+        assert_eq!(m595(2, 5), 0x00); // DCI 3 A: the 10A circuit — no 3A hardware on the DM858
+        assert_eq!(m595(2, 6), 0x00); // DCI 10 A
+        assert_eq!(m595(3, 0), 0x1e); // ACI: the stock's own on every range
+        assert_eq!(m595(3, 2), 0x2e);
         assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
         assert_eq!(m595(3, 4), 0x06); // ACI 1 A
         assert_eq!(m595(3, 5), 0x02); // ACI 3 A: the 10A circuit
