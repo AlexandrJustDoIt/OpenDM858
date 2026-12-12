@@ -350,8 +350,19 @@ mod linux {
         // without its script udhcpc gets a lease and throws it away: the interface keeps no address
         ensure_udhcpc_script();
         let wpid = format!("/var/run/udhcpc.{wlan}.pid");
-        run("udhcpc", &["-i", wlan, "-s", UDHCPC_SCRIPT, "-p", &wpid, "-b"]).map_err(|e| format!("WiFi DHCP: {e}"))?;
+        // -A 3: the client asks at once, before the dongle has joined (a dongle starting cold takes ten seconds
+        // and more), and its own pause before it asks again is twenty seconds - the address came half a minute late
+        run("udhcpc", &["-i", wlan, "-s", UDHCPC_SCRIPT, "-p", &wpid, "-b", "-A", "3"]).map_err(|e| format!("WiFi DHCP: {e}"))?;
         Ok(wlan.to_string())
+    }
+
+    /// Leaves the WiFi network when WiFi is switched off: the supplicant stopped, the dongle's address and its
+    /// routes gone, its radio off (a scan for the SSID list brings the interface up again by itself). Without it
+    /// the dongle stayed joined, with its address, until the meter restarted.
+    fn leave_wifi(wlan: &str) {
+        run_ok("killall", &["wpa_supplicant"]);
+        run_ok("ip", &["addr", "flush", "dev", wlan]);
+        run_ok("ip", &["link", "set", wlan, "down"]);
     }
 
     pub fn apply(cfg: &NetConfig) -> Result<String, String> {
@@ -408,6 +419,8 @@ mod linux {
             let wlan = apply_wifi(cfg, &wlan)?;
             done.push('+');
             done.push_str(&wlan);
+        } else if let Some(wlan) = wifi_iface() {
+            leave_wifi(&wlan);
         }
 
         apply_ssh(cfg.ssh_enabled)?;
