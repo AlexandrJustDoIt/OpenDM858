@@ -85,6 +85,9 @@ reach the threshold at all - the input network itself settles too. The rules:
   probes land on a short or leave it does not chirp.
 - **Limits:** a reading outside them sounds until one is inside or the limits go off.
 - Another function ends a beep at once; HOLD ends it, as no conversion is taken.
+- The curtain's Beeper switch mutes all of it (kept in the settings): the rules run on, and what they tell the
+  buzzer goes through a gate the app holds (`meter/src/app/beep.rs`), so a beep that was sounding stops at once and
+  one that is due when the switch goes on again sounds.
 
 The bar graph is fed the same way (`core/bar.rs`): between two frames the core keeps the conversion to show - the
 newest, a value over an overload, in continuity the lowest - so a contact too short for any reading (a reading is an

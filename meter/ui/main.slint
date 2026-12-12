@@ -19,6 +19,7 @@ import { ReadingCard } from "reading.slint";
 import { Section } from "section.slint";
 import { Keys } from "keys.slint";
 import { IconSheet } from "icons.slint";
+import { Curtain } from "curtain.slint";
 import { DropList, MenuDialog, Toast, UpdateDialog } from "overlays.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
@@ -56,14 +57,16 @@ export component MainWindow inherits Window {
     background: Theme.bg;
     default-font-family: Faces.text;
 
+    // (what the curtain's sheet covers whole is not drawn under it: the rail, then the reading, then the section)
     top := Rail {
+        visible: Meter.curtain-stage < 1;
         x: 0px;
         y: 0px;
         width: parent.width;
     }
     // the reading card; under it the section with its tabs, which start 5 px above their row (a finger's 44 px)
     card := ReadingCard {
-        visible: !Meter.page-shown && !Meter.browse-shown;
+        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 2;
         x: Grid.edge;
         y: Grid.edge + Grid.rail-h + Grid.gap;
         width: parent.width - 2 * Grid.edge;
@@ -71,7 +74,7 @@ export component MainWindow inherits Window {
         cells: Meter.main-cells;
     }
     section := Section {
-        visible: !Meter.page-shown && !Meter.browse-shown;
+        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 3;
         x: 0px;
         y: card.y + card.height + Grid.gap - 5px;
         width: parent.width;
@@ -96,6 +99,8 @@ export component MainWindow inherits Window {
         height: Grid.keys-y - Grid.gap - self.y;
     }
     if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
+    // the curtain: over the screen down to the function keys, under what opens from it (the theme list)
+    if Meter.curtain-open: Curtain {}
 
     if Meter.menu-shown: MenuDialog {}
     // a list opened from the menu sits over it

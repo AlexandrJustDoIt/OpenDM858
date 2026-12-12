@@ -11,7 +11,8 @@ use super::SlintView;
 use crate::app::App;
 
 /// Times the Slint UI on this machine, with no framebuffer: start-up, whole frames, frames where the reading changes
-/// (the value, the bar graph and the trend) with what each part of them costs, and the section alone in each view.
+/// (the value, the bar graph and the trend) with what each part of them costs, the section alone in each view, and
+/// the curtain.
 pub fn bench(mut app: App) {
     let t0 = Instant::now();
     let mut view = SlintView::new(false).unwrap_or_else(|e| {
@@ -92,6 +93,86 @@ pub fn bench(mut app: App) {
         }
         report(&format!("the section alone, {}", section.word()), &alone);
     }
+    // the curtain: the sheet coming down over the screen and the screen coming back, in one step each; a pane in
+    // the messages' place; and a second of it open, the readings going on under it
+    app.run(crate::app::Action::Section(crate::app::Section::Trend));
+    view.render(&app);
+    let (mut opens, mut closes) = (Vec::new(), Vec::new());
+    for _ in 0..10 {
+        for times in [&mut opens, &mut closes] {
+            app.run(crate::app::Action::CurtainToggle);
+            let t = Instant::now();
+            let r = view.render(&app);
+            if std::env::var_os("OPEN_DM_BENCH_RECTS").is_some() {
+                eprintln!("rects: {r:?}");
+            }
+            times.push((t.elapsed(), area(&r)));
+        }
+    }
+    report("the curtain opens", &opens);
+    report("the curtain closes", &closes);
+    app.run(crate::app::Action::CurtainToggle);
+    view.render(&app);
+    let mut whole = Vec::new();
+    for _ in 0..20 {
+        view.redraw_all();
+        let t = Instant::now();
+        let r = view.render(&app);
+        whole.push((t.elapsed(), area(&r)));
+    }
+    report("the curtain open, whole frame", &whole);
+    let mut panes = Vec::new();
+    for pane in crate::app::Pane::ALL.into_iter().cycle().take(20) {
+        app.run(crate::app::Action::CurtainPane(pane));
+        let t = Instant::now();
+        let r = view.render(&app);
+        panes.push((t.elapsed(), area(&r)));
+    }
+    report("the curtain, another pane", &panes);
+    let mut open = Vec::new();
+    for i in 0..rounds {
+        if app.meter.is_sim() {
+            app.set_input(0.052345 + i as f64 * 0.0011);
+        }
+        app.measure();
+        let t = Instant::now();
+        let r = view.render(&app);
+        open.push((t.elapsed(), area(&r)));
+    }
+    report("the curtain open, a reading under it", &open);
+    // the sheet under a finger: pulled down from the rail and back up, a step of the finger a frame of the sheet
+    // alone (`View::sheet_frame`); the reading and the section have their own frames between them
+    use crate::view::View;
+    app.run(crate::app::Action::CurtainToggle);
+    view.render(&app);
+    app.animate = true;
+    let steps = 16;
+    let (mut down, mut up, mut by_height) = (Vec::new(), Vec::new(), Vec::new());
+    app.run(crate::app::Action::CurtainPullStart(20));
+    for (times, ys) in [(&mut down, (1..=steps).collect::<Vec<i16>>()), (&mut up, (1..steps).rev().collect())] {
+        for i in ys {
+            if app.meter.is_sim() {
+                app.set_input(0.062345 + f64::from(i) * 0.0011);
+            }
+            app.run(crate::app::Action::CurtainPull(20 + i * (crate::app::SHEET as i16 / steps) - 8));
+            // (a frame of everything first: the next is the sheet's alone, a step of the finger on)
+            view.render(&app);
+            app.run(crate::app::Action::CurtainPull(20 + i * (crate::app::SHEET as i16 / steps)));
+            let t = Instant::now();
+            let r = view.sheet_frame(&app).0;
+            if std::env::var_os("OPEN_DM_BENCH_RECTS").is_some() {
+                eprintln!("pulled to {}: {r:?}", app.curtain_reveal());
+            }
+            times.push((t.elapsed(), area(&r)));
+            by_height.push((app.curtain_reveal(), t.elapsed()));
+        }
+    }
+    app.run(crate::app::Action::CurtainPullEnd(false));
+    view.render(&app);
+    report("the curtain pulled down, a frame of it", &down);
+    report("the curtain pulled up, a frame of it", &up);
+    let line: Vec<String> = by_height.iter().map(|(h, t)| format!("{h}: {:.1}", ms(*t))).collect();
+    println!("ui-bench:   by the lines of it in sight, ms: {}", line.join(", "));
 }
 
 fn ms(d: Duration) -> f64 {

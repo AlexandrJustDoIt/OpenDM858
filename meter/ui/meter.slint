@@ -75,9 +75,84 @@ export struct LimitMark {
     text: string,
 }
 
+// A tile of the curtain: its icon (the sheet's column and row), its name, its state in a line or two. `on`: a switch
+// that is on; `open`: its details are; `opens`: it opens something; `warn`: its state is a warning; `off`: it can do
+// nothing now.
+export struct CurtainTile {
+    icon-col: int,
+    icon-row: int,
+    name: string,
+    state: string,
+    state2: string,
+    on: bool,
+    open: bool,
+    opens: bool,
+    warn: bool,
+    off: bool,
+}
+
+// A message of the curtain's list: how much it matters (0 an error, 1 a warning, 2 a word), its line and what
+// stands under it, its command's word (none: no button), and whether a tap opens a pane with more.
+export struct CurtainMessage {
+    severity: int,
+    text: string,
+    detail: string,
+    command: string,
+    opens: bool,
+}
+
+// A fact of a pane: its name and its value, in the warning colour or not.
+export struct CurtainFact {
+    name: string,
+    value: string,
+    warn: bool,
+}
+
+// A command of a pane: its word, and whether it waits for its second tap.
+export struct CurtainCommand {
+    label: string,
+    armed: bool,
+}
+
 export global Meter {
     // the icons, all in one image drawn at the start (icons.slint): an icon on the screen is a piece of it
     in property <image> icon-sheet;
+
+    // the curtain (curtain.slint): any of it in sight or none, and how much of it from the screen's top (all of it:
+    // it is open); the time and the date in its head; its twelve tiles, the six
+    // switches first; the pane in its messages' place (-1: the messages) with its title and the head's one command
+    // (CLEAR ALL, CLOSE, or none); the messages; a pane's facts, note, commands and its code to scan
+    in property <bool> curtain-open;
+    in property <length> curtain-reveal;
+    // what its lower edge has passed on its way down: 1 the rail's row, 2 the reading (and its own brightness
+    // row), 3 everything - it is down. What comes and goes with it goes by this, not by the edge's own place: a
+    // thing that looks at the place is drawn again at every step of it, covered or not
+    in property <int> curtain-stage;
+    in property <string> curtain-time;
+    in property <string> curtain-date;
+    in property <[CurtainTile]> curtain-tiles;
+    in property <int> curtain-pane: -1;
+    in property <string> curtain-title: "Messages";
+    in property <string> curtain-head-command;
+    in property <[CurtainMessage]> curtain-messages;
+    in property <[CurtainFact]> curtain-facts;
+    in property <string> curtain-note;
+    in property <[CurtainCommand]> curtain-commands;
+    in property <image> curtain-qr;
+    in property <bool> curtain-qr-shown;
+    // its handle in the rail: what the messages have that was not looked at (0 nothing, 1 something, 2 a warning,
+    // 3 an error); the touch screen locked, and how much of its two seconds the handle has been held (0 to 1)
+    in property <int> handle-mark;
+    in property <bool> touch-locked;
+    in property <float> lock-hold;
+    // a USB stick is in (its glyph on the rail)
+    in property <bool> usb-in;
+    callback curtain-handle();
+    callback curtain-tile(int);
+    callback curtain-head();
+    callback curtain-message(int);
+    callback curtain-command(int);
+    callback curtain-pane-command(int);
 
     // the rail
     in property <bool> holding;

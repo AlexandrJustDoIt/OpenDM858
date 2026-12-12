@@ -44,6 +44,12 @@ pub trait View {
     /// whole frame, one word a pixel: 0x00RRGGBB, the display's XRGB8888.
     fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]);
 
+    /// The curtain's sheet on its way, drawn where it is now, and nothing else that changed: its own frames, at
+    /// every chance, between those of the reading and the section, which keep their pace under it.
+    fn sheet_frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        self.frame(app)
+    }
+
     /// [`Self::frame`] without the section under the reading (the chart with its scales and marks, the statistics,
     /// the count), which stays as the last `frame` drew it: for the frames between two of the section's own, slower
     /// pace. The reading, the rail, the keys and what is open over the screen are drawn as ever.

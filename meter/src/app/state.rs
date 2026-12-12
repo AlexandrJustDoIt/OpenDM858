@@ -64,6 +64,10 @@ impl App {
                             }
                         }
                     }
+                    "beeper" => {
+                        self.beeper = v.trim() != "off";
+                        self.meter.set_beeper(self.beeper);
+                    }
                     "brightness" => {
                         if let Ok(v) = v.trim().parse::<i32>() {
                             self.brightness = v.clamp(1, 100) as u8;
@@ -111,6 +115,11 @@ impl App {
                     "boot_default" => {
                         self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    "utc_offset" => {
+                        if let Some(min) = super::clock::parse_offset(v) {
+                            self.utc_offset_min = min;
+                        }
+                    }
                     "remote" => {
                         self.remote_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
@@ -150,10 +159,11 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nsection={}\nfilter={}\nrate={}\nsensor={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbeeper={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nsection={}\nfilter={}\nrate={}\nsensor={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
+            if self.beeper { "on" } else { "off" },
             self.brightness,
             self.trend.kept_span().word(),
             self.trend.kept_scale().word(),
@@ -170,9 +180,10 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\n",
+            "update_channel={}\nupdate_check={}\nutc_offset={}\n",
             self.ota.channel.word(),
-            if self.ota.at_start { "on" } else { "off" }
+            if self.ota.at_start { "on" } else { "off" },
+            super::clock::offset_text(self.utc_offset_min)
         ));
         content.push_str(&self.net.save_lines());
         let _ = std::fs::write(path, content);

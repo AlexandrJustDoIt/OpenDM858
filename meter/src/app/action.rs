@@ -55,7 +55,7 @@ pub enum Action {
     Second(Option<Function>),
     /// The switch-over icon of the 2ND display: main and 2ND swap places.
     Swap,
-    /// Utility > Beeper on or off (the state only: the core's beeper sounds whatever it says).
+    /// The beeper on or off (the curtain's switch, Utility > Beeper): off, nothing sounds.
     Beeper,
     /// Boot OpenDM858 by default: sets the boot-recovery command in misc and breaks the magic
     /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
@@ -75,6 +75,34 @@ pub enum Action {
     BrowseConfirm,
     /// Close the confirmation or the browser.
     BrowseCancel,
+    /// The curtain: opened or shut by its handle.
+    CurtainToggle,
+    /// A finger on the curtain's handle, at this line of the screen: it came down, it is there now, and it left -
+    /// lifted (`true`) or lost. The sheet follows it (`sheet.rs`).
+    CurtainPullStart(i16),
+    CurtainPull(i16),
+    CurtainPullEnd(bool),
+    /// A status tile of the curtain: its details open in the messages' place, or go when they are open.
+    CurtainPane(super::Pane),
+    /// A pane's CLOSE: the messages again.
+    CurtainPaneClose,
+    /// The messages' CLEAR ALL: the events go, what holds stays.
+    MessagesClear,
+    /// The curtain's Touch lock: the touch screen takes nothing but a hold on the handle.
+    TouchLock,
+    /// The handle was held for two seconds: touch works again.
+    TouchUnlock,
+    /// The curtain's Screenshot: the screen without the curtain, to the USB stick.
+    Screenshot,
+    /// The curtain's Logging, and its message's STOP: every reading to a file on the stick, until stopped.
+    LogToggle,
+    /// TAKE BACK, of the message that a browser has the controls: remote control is blocked.
+    RemoteTakeBack,
+    /// The USB stick's EJECT.
+    UsbEject,
+    /// The Power pane's buttons: a first tap arms one for three seconds, a second does it.
+    PowerRestart,
+    PowerDown,
     /// Do nothing (a tap on the background of a dialog).
     Nop,
     /// Close the top list: a tap outside it.
@@ -183,19 +211,61 @@ pub enum Action {
     Unsupported(&'static str),
 }
 
+/// How long a button of the Power pane stays armed after its first tap.
+pub const ARMED: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long the curtain stays open when nothing on it is touched.
+pub const CURTAIN_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long the handle is held to unlock the touch screen.
+/// What a locked touch screen says to a finger, and when it locks.
+pub const LOCKED: &str = "Touch is locked: hold the handle for 2 s to unlock";
+pub const UNLOCK_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl App {
     /// Restarts the meter through `/sbin/reboot`: the shutdown stops this app, puts everything on the eMMC and asks the
     /// front-panel MCU to power-cycle the whole meter (kernel/sunxi/meter-power.sh), so whatever starts next - the
     /// stock included - finds the panel as at power-on. Never on a PC.
     fn restart_meter(&mut self) {
+        self.leave("Reboot", "/sbin/reboot");
+    }
+
+    /// Shuts the meter down through `/sbin/poweroff`: as a restart, but the MCU is asked to switch the meter off (its
+    /// power key starts it again).
+    fn shut_down_meter(&mut self) {
+        self.leave("Shut down", "/sbin/poweroff");
+    }
+
+    /// Runs the command that ends this system (a log that runs is closed first: the shutdown would cut it).
+    fn leave(&mut self, what: &str, command: &str) {
         if self.meter.is_sim() {
-            self.toast = "Reboot: only on the meter, not with the simulated front end".into();
+            self.toast = format!("{what}: only on the meter, not with the simulated front end");
             return;
         }
-        match std::process::Command::new("/sbin/reboot").status() {
+        if self.is_logging() {
+            let _ = self.toggle_log();
+        }
+        match std::process::Command::new(command).status() {
             Ok(s) if s.success() => {}
-            Ok(s) => self.toast = format!("Reboot: /sbin/reboot failed ({s})"),
-            Err(e) => self.toast = format!("Reboot: /sbin/reboot: {e}"),
+            Ok(s) => self.toast = format!("{what}: {command} failed ({s})"),
+            Err(e) => self.toast = format!("{what}: {command}: {e}"),
+        }
+    }
+
+    /// A button of the Power pane: armed by a first tap, done by a second within [`ARMED`]; a tap on the other one
+    /// arms that instead.
+    fn power(&mut self, down: bool) {
+        let now = self.clock.now();
+        match self.power_armed {
+            Some((armed, since)) if armed == down && now.duration_since(since) < ARMED => {
+                self.power_armed = None;
+                if down {
+                    self.toast = "Shutting down...".into();
+                    self.shut_down_meter();
+                } else {
+                    self.toast = "Rebooting...".into();
+                    self.restart_meter();
+                }
+            }
+            _ => self.power_armed = Some((down, now)),
         }
     }
 
@@ -331,7 +401,11 @@ impl App {
                 std::mem::swap(&mut self.last, &mut s.last);
                 self.display.reset();
             }
-            Action::Beeper => self.beeper = !self.beeper,
+            Action::Beeper => {
+                self.beeper = !self.beeper;
+                self.meter.set_beeper(self.beeper);
+                self.save_state();
+            }
             Action::BootDefaultToggle => {
                 // it writes the eMMC's loader area: never on a PC (a card reader there is /dev/mmcblk0 too)
                 if self.meter.is_sim() {
@@ -402,6 +476,44 @@ impl App {
                     self.pop_overlay();
                 }
             }
+            Action::CurtainToggle => {
+                if self.curtain().is_some() {
+                    self.close_curtain();
+                } else {
+                    self.open_curtain();
+                    self.screen = Screen::Main;
+                }
+            }
+            Action::CurtainPullStart(y) => self.pull_start(i32::from(y)),
+            Action::CurtainPull(y) => self.pull_to(i32::from(y)),
+            Action::CurtainPullEnd(lifted) => self.pull_end(lifted),
+            Action::CurtainPane(pane) => {
+                let open = self.curtain().flatten();
+                self.set_curtain_pane((open != Some(pane)).then_some(pane));
+            }
+            Action::CurtainPaneClose => self.set_curtain_pane(None),
+            Action::MessagesClear => self.clear_messages(),
+            Action::TouchLock => {
+                self.touch_lock = true;
+                self.lock_hold = None;
+                self.close_curtain();
+                self.toast = LOCKED.into();
+            }
+            Action::TouchUnlock => {
+                self.touch_lock = false;
+                self.lock_hold = None;
+                self.toast = "Touch is unlocked".into();
+            }
+            Action::Screenshot => self.ask_shot()?,
+            Action::LogToggle => self.toggle_log()?,
+            Action::RemoteTakeBack => {
+                self.remote_on = false;
+                self.save_state();
+                self.note(super::Severity::Info, "Control is back at the meter: remote control is blocked", Some(super::Pane::Network));
+            }
+            Action::UsbEject => self.eject_stick()?,
+            Action::PowerRestart => self.power(false),
+            Action::PowerDown => self.power(true),
             Action::Reboot => {
                 self.toast = "Rebooting...".into();
                 self.restart_meter();
@@ -580,6 +692,12 @@ impl App {
                     KbTarget::ContThreshold => format!("{:.3}", self.cont_threshold),
                     KbTarget::LimitLo => format!("{}", self.limit_lo),
                     KbTarget::LimitHi => format!("{}", self.limit_hi),
+                    // the clock's fields as they stand: a digit or two changed sets them (a clock that lost its time
+                    // would offer 1970: empty then)
+                    KbTarget::Date if self.clock_is_set() => self.local().date(),
+                    KbTarget::Time if self.clock_is_set() => self.local().hour_minute(),
+                    KbTarget::Date | KbTarget::Time => String::new(),
+                    KbTarget::UtcOffset => super::clock::offset_text(self.utc_offset_min),
                     t => self.net_field_mut(t).cloned().unwrap_or_default(),
                 };
                 self.push_overlay(Overlay::Keyboard(Keyboard::new(target, cur)));
@@ -664,6 +782,47 @@ impl App {
                                 format!("WiFi password: {} characters", self.net.wifi_psk.len())
                             };
                         }
+                        // the clock: the date keeps the time of day, the time keeps the date
+                        KbTarget::Date => match super::clock::parse_date(&value) {
+                            Some((year, month, day)) => {
+                                let at = super::Civil { year, month, day, ..self.local() };
+                                self.set_clock(at)?;
+                                self.toast = format!("Date: {}", at.date());
+                            }
+                            None => {
+                                self.push_overlay(Overlay::Keyboard(kb));
+                                self.toast = "a date as 2026-01-15".into();
+                            }
+                        },
+                        KbTarget::Time => match super::clock::parse_time(&value) {
+                            Some((hour, minute, second)) => {
+                                // a clock that lost its date gets the first day this time of day can be on: the day
+                                // this firmware was made, or the one after (1970 it is not)
+                                let (off, floor) = (self.utc_offset_min, self.clock_floor());
+                                let day = if self.clock_is_set() { self.local() } else { super::Civil::local(floor, off) };
+                                let mut at = super::Civil { hour, minute, second, ..day };
+                                if at.unix_s(off) < floor {
+                                    at = super::Civil::local(at.unix_s(off) + 86_400, off);
+                                }
+                                self.set_clock(at)?;
+                                self.toast = format!("Time: {}", at.hour_minute());
+                            }
+                            None => {
+                                self.push_overlay(Overlay::Keyboard(kb));
+                                self.toast = "a time as 14:05".into();
+                            }
+                        },
+                        KbTarget::UtcOffset => match super::clock::parse_offset(&value) {
+                            Some(min) => {
+                                self.utc_offset_min = min;
+                                self.save_state();
+                                self.toast = format!("UTC offset: {}", super::clock::offset_text(min));
+                            }
+                            None => {
+                                self.push_overlay(Overlay::Keyboard(kb));
+                                self.toast = "hours from UTC as +2 or -5:30".into();
+                            }
+                        },
                         t => {
                             if crate::keyboard::valid_ipv4(&value) {
                                 let name = t.name();

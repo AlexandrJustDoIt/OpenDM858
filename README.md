@@ -53,6 +53,11 @@ real and verified against a calibrated Fluke.
   selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
   Multi-touch: two fingers pinch the trend's time span or its value scale and pan it, a double tap resets the view;
   long menus and lists scroll.
+- **The curtain**: pulled down from the middle of the top bar, or opened at a tap - the switches one reaches for
+  (the beeper, a touch lock, a screenshot and a log of the readings to a USB stick, the theme, remote control),
+  the brightness, how things stand (accuracy, the network with a code to scan for the remote page, the stick, the
+  software, power) with their details a tap away, and the messages: what needs attention, each with the one
+  command that deals with it. The function keys stay in use under it.
 - **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
   daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
   595-driven input relays and the RTC.
@@ -89,6 +94,11 @@ the serial number of the About screen comes from the same file.
 <td><img src="docs/images/cap-dark.png" alt="Capacitance, dark theme"></td>
 <td><img src="docs/images/freq-dark.png" alt="Frequency, dark theme"></td>
 <td><img src="docs/images/menu-display.png" alt="The Display menu"></td>
+</tr>
+<tr>
+<td><img src="docs/images/curtain.png" alt="The curtain: its switches, the brightness, the status tiles, and the messages with a log that runs"></td>
+<td><img src="docs/images/curtain-network.png" alt="The curtain with the network's details: the addresses and a code to scan for the remote page"></td>
+<td><img src="docs/images/curtain-pulled.png" alt="The curtain pulled half way down, the trend going on under it"></td>
 </tr>
 </table>
 
@@ -293,8 +303,9 @@ Use your meter's IP in place of `192.168.50.147` - it is on the *Network* row of
   under it shows the page's frames a second (and frames merged when it fell behind), the data per frame and on
   the wire, and the decode time;
 - *Trend as CSV*: the readings the trend holds, one row each - the reading's number, its time since the first,
-  a UTC timestamp from the meter's clock, the value, unit, function, range and the reading's flags - for a
-  spreadsheet or a script (`http://<meter>/trend.csv`; columns in `dmm/src/core/csv.rs`);
+  a time stamp in the meter's own time with its offset from UTC, the value, unit, function, range and the
+  reading's flags - for a spreadsheet or a script (`http://<meter>/trend.csv`; columns in
+  `dmm/src/core/csv.rs`);
 
 and with *System → Remote control* **On** (off by default; the setting is remembered):
 

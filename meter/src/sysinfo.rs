@@ -27,8 +27,6 @@ pub struct SysInfo {
     pub data_total: u64,
     /// Seconds since boot.
     pub uptime_s: u64,
-    /// The system clock, nanoseconds since 1970 (UTC).
-    pub unix_ns: i128,
     /// How chronyd keeps the clock and whom it follows (`crate::timesync`), empty where nothing asks it.
     pub sync: String,
     pub server: String,
@@ -43,9 +41,6 @@ impl SysInfo {
     pub fn collect(thermal: Option<&SocThermal>) -> Self {
         let mut s = Self {
             temp_c: thermal.and_then(|t| t.read_celsius()),
-            unix_ns: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos() as i128),
             ..Self::default()
         };
         #[cfg(target_os = "linux")]
@@ -113,25 +108,6 @@ impl SysInfo {
             (0, 0, m) => format!("{m} min"),
             (0, h, m) => format!("{h} h {m} min"),
             (d, h, _) => format!("{d} d {h} h"),
-        }
-    }
-
-    /// The time row (its label says UTC: the meter has no time zone): the system clock to the second.
-    pub fn time(&self) -> String {
-        if self.unix_ns <= 0 {
-            return "\u{2014}".to_string();
-        }
-        // csv::timestamp writes 2026-12-11T09:58:12.345Z
-        let t = opendm858_dmm::core::csv::timestamp(self.unix_ns);
-        format!("{} {}", &t[..10], &t[11..19])
-    }
-
-    /// The Clock row on the Hardware page: the time of day, UTC.
-    pub fn clock(&self) -> String {
-        let t = self.time();
-        match t.split_once(' ') {
-            Some((_, hms)) => format!("{hms} UTC"),
-            None => t,
         }
     }
 
@@ -280,12 +256,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_time_reads_in_utc_to_the_second() {
-        let s = SysInfo { unix_ns: 1_796_983_092_345_000_000, ..SysInfo::default() };
-        assert_eq!(s.time(), "2026-12-11 09:58:12");
-        assert_eq!(s.clock(), "09:58:12 UTC");
-        assert_eq!(SysInfo::default().time(), "\u{2014}");
-        assert_eq!(SysInfo::default().clock(), "\u{2014}");
+    fn the_clocks_rows_say_how_it_is_kept() {
         assert_eq!(SysInfo::default().time_sync(), "\u{2014}", "nothing asks chronyd");
         assert_eq!(SysInfo::default().time_server(), "\u{2014}");
         let synced = SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
@@ -333,7 +304,6 @@ mod tests {
             data_free: 1200 * 1024 * 1024,
             data_total: 2048 * 1024 * 1024,
             uptime_s: 3 * 3600 + 12 * 60,
-            unix_ns: 0,
             sync: String::new(),
             server: String::new(),
             counter: String::new(),

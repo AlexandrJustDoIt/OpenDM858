@@ -45,7 +45,7 @@ mod tests {
         let v = super::super::SlintView::new(true).expect("the Slint UI starts");
         let sheet = v.ui.global::<super::super::Meter>().get_icon_sheet();
         let px = sheet.to_rgba8().expect("the sheet is pixels");
-        assert_eq!((px.width(), px.height()), (576, 64));
+        assert_eq!((px.width(), px.height()), (576, 128));
         // ink in each cell, none on a cell's edge: every icon is whole inside its own
         let cell = |col: u32, row: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((row * 32 + y) * 576 + col * 48 + x) as usize].a;
@@ -62,8 +62,34 @@ mod tests {
             assert!(inside > 8 && !edge, "icon {col}: {inside} px of ink, on the edge: {edge}");
         }
         assert_eq!(cell(10, 1).0, 0, "and nothing in a cell without one");
+        // the curtain's: twelve tiles' in row 2, seven more in row 3
+        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..7).map(|c| (c, 3))) {
+            let (inside, edge) = cell(col, row);
+            assert!(inside > 8 && !edge, "the curtain's icon {col} of row {row}: {inside} px of ink, on the edge: {edge}");
+        }
+        assert_eq!(cell(7, 3).0, 0);
         // white ink: the colour is given where an icon is shown
-        assert!(px.as_slice().iter().filter(|p| p.a == 255).all(|p| (p.r, p.g, p.b) == (255, 255, 255)));
+        // (to the last step: where two parts of an icon lie over each other on a pixel's edge, the blend rounds)
+        assert!(px.as_slice().iter().filter(|p| p.a == 255).all(|p| p.r.min(p.g).min(p.b) >= 254));
+    }
+
+    #[test]
+    fn a_stroked_drawing_keeps_its_size() {
+        // Slint fits a path's viewbox into its box less the stroke's width (ui/icons.slint): drawn in a box of its
+        // viewbox's size, a symbol comes out smaller than it is drawn. The DC mark's bar is 16 px long, whole; the
+        // curtain's padlock, 14.6 of 16 units tall with its strokes, takes 16 of its 18 px
+        let v = super::super::SlintView::new(true).expect("the Slint UI starts");
+        let sheet = v.ui.global::<super::super::Meter>().get_icon_sheet();
+        let px = sheet.to_rgba8().expect("the sheet is pixels");
+        let alpha = |x: u32, y: u32| px.as_slice()[(y * 576 + x) as usize].a;
+        // the bar over the dashes: the row through its middle, in the first key's cell
+        let whole: Vec<bool> = (0..48).map(|x| alpha(x, 7 + 4 + 1) == 255).collect();
+        let longest = whole.split(|w| !w).map(|run| run.len()).max().unwrap_or(0);
+        assert_eq!(longest, 16, "the DC mark's bar");
+        // the padlock, in its 18 px box in the middle of its cell
+        let (x0, y0) = (48 + 15, 64 + 7);
+        let rows: Vec<u32> = (0..18).filter(|&y| (0..18).any(|x| alpha(x0 + x, y0 + y) > 32)).collect();
+        assert_eq!((rows.first(), rows.last()), (Some(&1), Some(&16)), "the padlock's ink, top to bottom");
     }
 
     #[test]
@@ -114,5 +140,17 @@ mod tests {
         app.run(Action::Screen(Screen::Main));
         app.run(Action::RangeDropdown);
         look(&mut app, "the range's list");
+        // the curtain: its tiles, a message of each kind, every pane; and the rail's padlock
+        for severity in [crate::app::Severity::Error, crate::app::Severity::Warn, crate::app::Severity::Info] {
+            app.note(severity, "A message", None);
+        }
+        app.run(Action::CurtainToggle);
+        look(&mut app, "the curtain");
+        for pane in crate::app::Pane::ALL {
+            app.run(Action::CurtainPane(pane));
+            look(&mut app, pane.title());
+        }
+        app.run(Action::TouchLock);
+        look(&mut app, "the rail, touch locked");
     }
 }

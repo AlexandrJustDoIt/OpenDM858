@@ -80,12 +80,49 @@ export component RailBtn inherits Rectangle {
     }
 }
 
-// A status glyph, 16 px, of the icons' sheet (its second row), in the label colour.
+// A status glyph, 16 px, of the icons' sheet (its second row, unless told another), in the label colour.
 component Glyph inherits Icon {
     width: 16px;
     height: 16px;
     sheet-row: 1;
     fg: Theme.label;
+}
+
+// The curtain's handle: the middle of the rail, between its two groups of buttons, from the screen's top to the
+// rail's foot. A pill that takes the colour of what waits in the messages - a warning's or an error's while one
+// holds or came unseen, bright for anything else unseen, grey otherwise. While the touch screen is locked it is a
+// padlock, and holding it for two seconds unlocks (a bar under it fills meanwhile; src/ui/mod.rs times the finger).
+component Handle inherits Rectangle {
+    accessible-role: button;
+    accessible-label: "Curtain";
+    accessible-action-default => { Meter.curtain-handle(); }
+    if !Meter.touch-locked: Rectangle {
+        x: (parent.width - 32px) / 2;
+        y: Grid.edge + (Grid.rail-h - 5px) / 2;
+        width: 32px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: Meter.handle-mark == 3 ? Theme.danger : Meter.handle-mark == 2 ? Theme.warn : Meter.handle-mark == 1 ? Theme.text : Theme.dim;
+    }
+    if Meter.touch-locked: Icon {
+        x: (parent.width - 18px) / 2;
+        y: Grid.edge + (Grid.rail-h - 18px) / 2 - 1px;
+        width: 18px;
+        height: 18px;
+        sheet-col: 1;
+        sheet-row: 2;
+        fg: Theme.text;
+    }
+    if Meter.touch-locked: Rectangle {
+        x: (parent.width - 32px) / 2;
+        y: parent.height - 6px;
+        width: Math.round(32px * Meter.lock-hold / 1px) * 1px;
+        height: 2px;
+        background: Theme.text;
+    }
+    TouchArea {
+        clicked => { Meter.curtain-handle(); }
+    }
 }
 
 export component Rail inherits Rectangle {
@@ -157,9 +194,22 @@ export component Rail inherits Rectangle {
         }
     }
 
+    // the curtain's handle between the two groups of buttons
+    Handle {
+        x: Math.round((Grid.rail-x(3) + Grid.rail-w + Grid.gap) / 1px) * 1px;
+        y: 0px;
+        width: Math.round((Grid.rail-x(4) - Grid.gap) / 1px) * 1px - self.x;
+        height: Grid.edge + Grid.rail-h;
+    }
     // the glyphs, two places each side of the screen's centre line, each kept whether its glyph shows or not: the
-    // wired network and Wi-Fi with its signal at the left; remote control at the right
+    // wired network and Wi-Fi with its signal at the left; a USB stick and remote control at the right
     property <length> mid-y: Grid.edge + Grid.rail-h / 2 - 8px;
+    if Meter.usb-in: Glyph {
+        x: 512px + 24px;
+        y: root.mid-y;
+        sheet-col: 5;
+        sheet-row: 3;
+    }
     if Meter.lan-up: Glyph {
         x: 512px - 24px - 36px;
         y: root.mid-y;

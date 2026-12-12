@@ -51,8 +51,8 @@ pub struct Ota {
     popup_due: bool,
     /// the version *Later* put off: not popped up again this start
     later: Option<Version>,
-    /// the notes page goes back to the popup (else to System > Updates)
-    pub notes_from_popup: bool,
+    /// where the notes page goes back to
+    notes_from: NotesFrom,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -73,7 +73,7 @@ impl Default for Ota {
             since: Instant::now(),
             popup_due: false,
             later: None,
-            notes_from_popup: false,
+            notes_from: NotesFrom::Menu,
             tx,
             rx,
         }
@@ -267,27 +267,46 @@ impl App {
         self.ota.later = self.ota.release().map(|r| r.version);
     }
 
-    /// *What's new*: the release's notes, from the popup or System > Updates.
+    /// *What's new*: the release's notes, from the popup, the curtain's Software pane or System > Updates.
     pub(super) fn update_notes(&mut self) {
         if self.ota.release().is_none() {
             return;
         }
-        self.ota.notes_from_popup = self.overlays.iter().any(|o| matches!(o, Overlay::UpdateFound));
+        self.ota.notes_from = if self.overlays.iter().any(|o| matches!(o, Overlay::UpdateFound)) {
+            NotesFrom::Popup
+        } else if self.curtain().is_some() {
+            NotesFrom::Curtain
+        } else {
+            NotesFrom::Menu
+        };
         self.close_overlays();
         self.screen = Screen::Notes;
     }
 
-    /// Back from the notes: to the popup, or to System > Updates.
+    /// Back from the notes: to where they were asked for.
     pub(super) fn notes_back(&mut self) {
         self.screen = Screen::Main;
-        if self.ota.notes_from_popup {
-            self.push_overlay(Overlay::UpdateFound);
-        } else {
-            for p in [MenuPage::Root, MenuPage::System, MenuPage::Updates] {
-                self.push_overlay(Overlay::Menu(p));
+        match self.ota.notes_from {
+            NotesFrom::Popup => self.push_overlay(Overlay::UpdateFound),
+            NotesFrom::Curtain => {
+                self.open_curtain();
+                self.set_curtain_pane(Some(super::Pane::Software));
+            }
+            NotesFrom::Menu => {
+                for p in [MenuPage::Root, MenuPage::System, MenuPage::Updates] {
+                    self.push_overlay(Overlay::Menu(p));
+                }
             }
         }
     }
+}
+
+/// Where the release's notes were asked for: the way back from them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotesFrom {
+    Popup,
+    Curtain,
+    Menu,
 }
 
 /// The notes as the What's new page shows them: headings (`#` lines and lines that start bold), list items and

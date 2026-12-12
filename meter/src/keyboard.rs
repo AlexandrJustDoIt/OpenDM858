@@ -26,6 +26,12 @@ pub enum KbTarget {
     WifiSsid,
     /// The WiFi network's password (WPA-PSK passphrase).
     WifiPsk,
+    /// The date, `2026-01-15` (the Clock page).
+    Date,
+    /// The time of day, `14:05` or `14:05:30`.
+    Time,
+    /// The meter's offset from UTC, `+02:00`.
+    UtcOffset,
 }
 
 impl KbTarget {
@@ -40,6 +46,9 @@ impl KbTarget {
             Self::LimitHi => "Limit high",
             Self::WifiSsid => "WiFi SSID",
             Self::WifiPsk => "WiFi password",
+            Self::Date => "Date (year-month-day)",
+            Self::Time => "Time (hour:minute)",
+            Self::UtcOffset => "UTC offset (hours:minutes)",
         }
     }
 }
@@ -125,14 +134,17 @@ impl Keyboard {
         }
     }
 
-    /// The number pad: digits and the dot of an IPv4 address.
+    /// The number pad: digits and the dot of an IPv4 address; for a time the colon in the dot's place, and for an
+    /// offset the plus sign in the letters' as well.
     fn number_keys(&self, area: Rect) -> Vec<Button> {
+        let mark = if matches!(self.target, KbTarget::Time | KbTarget::UtcOffset) { ":" } else { "." };
+        let third = if self.target == KbTarget::UtcOffset { "+" } else { "ABC" };
         Self::key_grid(
             &[
-                &["1", "2", "3", "."],
+                &["1", "2", "3", mark],
                 &["4", "5", "6", "-"],
                 &["7", "8", "9", "Del"],
-                &["C", "0", "ABC", "OK", "Cancel"],
+                &["C", "0", third, "OK", "Cancel"],
             ],
             area,
         )

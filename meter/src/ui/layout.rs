@@ -11,7 +11,7 @@ use opendm858_hal::dm858::range as hw_range;
 use opendm858_hal::dm858::sensor::SensorType;
 use opendm858_render::Rect;
 
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, TrendSpan};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Pane, Screen, TrendSpan};
 use crate::keyboard::KbTarget;
 use crate::theme::ThemeId;
 
@@ -179,7 +179,7 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Limit".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Limits), app.limit_on));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
             // the address the meter is reached at - the wired one, else Wi-Fi's - or how it would get one
-            let wlan = app.wlan_state.as_ref().filter(|w| app.net.wifi_on && w.up);
+            let wlan = app.wifi_link();
             let address = match (app.lan_state.up, wlan) {
                 (true, _) => app.lan_state.value().to_string(),
                 (false, Some(w)) => w.value().to_string(),
@@ -243,11 +243,18 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Storage /data".into(), s.data(), Action::Nop, false));
             rows.push(("Uptime".into(), s.uptime(), Action::Nop, false));
             rows.push(("WiFi signal".into(), s.wifi(), Action::Nop, false));
-            rows.push(("Clock".into(), s.clock(), Action::MenuOpen(MenuPage::Clock), false));
+            let clock = if app.clock_is_set() { app.local().time() } else { "not set".to_string() };
+            rows.push(("Clock".into(), clock, Action::MenuOpen(MenuPage::Clock), false));
         }
         MenuPage::Clock => {
+            // the meter's own time: a row each for the date and the time, which a tap sets by hand (a meter that is
+            // never on a network), and its offset from UTC
             let s = &app.sys;
-            rows.push(("Time (UTC)".into(), s.time(), Action::Nop, false));
+            let (set, now) = (app.clock_is_set(), app.local());
+            let or_unset = |text: String| if set { text } else { "not set".to_string() };
+            rows.push(("Date".into(), or_unset(format!("{}, {}", now.date(), now.long_date().split(' ').next().unwrap_or(""))), Action::KbOpen(KbTarget::Date), false));
+            rows.push(("Time".into(), or_unset(now.time()), Action::KbOpen(KbTarget::Time), false));
+            rows.push(("UTC offset".into(), crate::app::offset_text(app.utc_offset_min), Action::KbOpen(KbTarget::UtcOffset), false));
             rows.push(("Time sync".into(), s.time_sync(), Action::Nop, false));
             rows.push(("Time server".into(), s.time_server(), Action::Nop, false));
             rows.push(("Counter clock".into(), s.counter_clock(), Action::Nop, false));
@@ -428,9 +435,217 @@ fn menu_list(entries: Vec<(String, Action, bool)>) -> Vec<Button> {
         .collect()
 }
 
-/// The theme list of the Display settings page (public for the tests).
+/// The theme list: of the Display settings page, or of the curtain's Theme tile - there over the messages' place,
+/// from its left edge and its top (public for the tests).
 pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
-    menu_list(ThemeId::ALL.iter().map(|&id| (id.name().to_string(), Action::Theme(id), id == app.theme_id)).collect())
+    let mut rows = menu_list(ThemeId::ALL.iter().map(|&id| (id.name().to_string(), Action::Theme(id), id == app.theme_id)).collect());
+    if app.curtain().is_some() {
+        for (i, b) in rows.iter_mut().enumerate() {
+            b.rect = Rect::new(CURTAIN_RIGHT + GAP, CURTAIN_ROWS + GAP + i as i32 * (ROW + GAP), MENU_LIST_W, ROW);
+        }
+    }
+    rows
+}
+
+/// The curtain (ui/curtain.slint): the handle in the middle of the rail, between its two groups of buttons, from the
+/// screen's top to the rail's foot; where its right half starts, and where the rows under its head do.
+pub(crate) const HANDLE: Rect = Rect::new(431, 0, 162, TOP.h);
+/// The lines the sheet's lower edge passes on its way down (`Meter.curtain-stage`): the rail's foot; the foot of its
+/// own brightness row, which is past the reading card's; its own, all the way down.
+pub(crate) const CURTAIN_STAGES: [i32; 3] = [TOP.h, CURTAIN_ROWS + 2 * (84 + GAP) + PAD - GAP + ROW, crate::app::SHEET];
+/// The sheet's own handle: along its lower edge, a finger tall, with `reveal` lines of the sheet in sight.
+pub(crate) fn sheet_handle(reveal: i32) -> Rect {
+    Rect::new(0, reveal - ROW, W, ROW)
+}
+const CURTAIN_RIGHT: i32 = 516;
+const CURTAIN_ROWS: i32 = TOP.h + PAD;
+/// Where the rows of a list over the curtain end at the latest: its panel ends with the curtain's tiles.
+pub(crate) const CURTAIN_LIST_END: i32 = CURTAIN_STAGES[1] + PAD + 2 * 84 + GAP - GAP;
+
+/// A tile of the curtain: its icon (the sheet's column and row), its name, its state in a line or two, and what a tap
+/// runs. `on`: a switch that is on; `open`: its pane is; `opens`: it opens something; `warn`: its state is a warning;
+/// `off`: it can do nothing now (no stick).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub icon: (i32, i32),
+    pub name: &'static str,
+    pub state: String,
+    pub on: bool,
+    pub open: bool,
+    pub opens: bool,
+    pub warn: bool,
+    pub off: bool,
+    pub action: Action,
+}
+
+/// What stands in the way of the specification, in a word: the reading card's own (`App::uncertainty`), or that it
+/// applies.
+fn accuracy_state(app: &App) -> (String, bool) {
+    match app.uncertainty().why {
+        "Warming up" => ("Warming up".into(), true),
+        "Uncalibrated" => ("No calibration".into(), true),
+        _ => ("1-year spec applies".into(), false),
+    }
+}
+
+/// `n viewers`, as a person says it.
+fn viewers(n: usize) -> String {
+    format!("{n} viewer{}", if n == 1 { "" } else { "s" })
+}
+
+/// The curtain's twelve tiles: the six switches, then the six status tiles, each row by row.
+pub fn curtain_tiles(app: &App) -> Vec<Tile> {
+    let pane = app.curtain_shown().flatten();
+    let stick = app.stick();
+    let tile = |icon, name, state: String, action| Tile { icon, name, state, on: false, open: false, opens: false, warn: false, off: false, action };
+    let status = |icon, name, state: String, p: Pane| Tile { open: pane == Some(p), opens: true, ..tile(icon, name, state, Action::CurtainPane(p)) };
+    let no_stick = || "No USB stick".to_string();
+    let remote = match (&app.remote_controller, app.remote_on) {
+        (_, false) => "Blocked".to_string(),
+        (Some(who), true) => format!("{who} in control"),
+        (None, true) => format!("Allowed, {}", viewers(app.remote_viewers)),
+    };
+    let (accuracy, warn) = accuracy_state(app);
+    let lan = &app.lan_state;
+    let wlan = app.wifi_link();
+    let network = match (lan.up && !lan.ip.is_empty(), wlan) {
+        (true, Some(_)) => format!("{}\nWi-Fi {}", lan.ip, app.net.wifi_ssid),
+        (true, None) => lan.ip.clone(),
+        (false, Some(w)) => format!("Wi-Fi {}\n{}", app.net.wifi_ssid, w.ip),
+        (false, None) => "Not connected".to_string(),
+    };
+    let running = crate::ota::Version::running();
+    let software = match (app.ota.release(), app.ota.status().as_str()) {
+        (Some(r), _) => format!("{} is on offer", r.version),
+        (None, "up to date") => format!("{running}, up to date"),
+        (None, _) => running.to_string(),
+    };
+    vec![
+        Tile { on: app.beeper, ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
+        // (locked, the panel's fingers do not reach it: the remote page's do, and unlock)
+        Tile {
+            on: app.touch_lock,
+            ..tile((1, 2), "Touch lock", if app.touch_lock { "On" } else { "Off" }.into(), if app.touch_lock { Action::TouchUnlock } else { Action::TouchLock })
+        },
+        Tile { off: stick.is_none(), ..tile((2, 2), "Screenshot", if stick.is_some() { "To the USB stick".into() } else { no_stick() }, Action::Screenshot) },
+        Tile {
+            on: app.is_logging(),
+            off: stick.is_none() && !app.is_logging(),
+            ..tile((3, 2), "Logging", app.log_text().unwrap_or_else(|| if stick.is_some() { "Off".into() } else { no_stick() }), Action::LogToggle)
+        },
+        Tile { opens: true, ..tile((4, 2), "Theme", app.theme_id.name().to_string(), Action::ThemeDropdown) },
+        Tile { on: app.remote_on, ..tile((5, 2), "Remote control", remote, Action::RemoteToggle) },
+        Tile { warn, ..status((7, 2), "Accuracy", accuracy, Pane::Accuracy) },
+        status(if wlan.is_some() && !lan.up { (1, 3) } else { (8, 2) }, "Network", network, Pane::Network),
+        status((9, 2), "USB stick", stick.as_ref().map_or("None".into(), |s| s.free_text()), Pane::Usb),
+        status((10, 2), "Software", software, Pane::Software),
+        status((11, 2), "Power", format!("On for {}", app.running_text()), Pane::Power),
+        Tile { opens: true, ..tile((0, 3), "All settings", "Menu".into(), Action::MenuToggle) },
+    ]
+}
+
+/// A pane of the curtain: its facts (a name, its value, whether that is a warning), a note under them, its commands
+/// (the word, what it runs, whether it is armed) and the text its QR code holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneView {
+    pub facts: Vec<(String, String, bool)>,
+    pub note: String,
+    pub commands: Vec<(String, Action, bool)>,
+    pub qr: Option<String>,
+}
+
+/// The address the remote page is at: the wire's, else Wi-Fi's.
+pub fn remote_address(app: &App) -> Option<String> {
+    let up = |l: &crate::net::LinkStatus| (l.up && !l.ip.is_empty()).then(|| l.ip.clone());
+    up(&app.lan_state).or_else(|| app.wifi_link().and_then(up))
+}
+
+/// What a pane of the curtain shows.
+pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
+    let fact = |name: &str, value: String| (name.to_string(), value, false);
+    let mut v = PaneView::default();
+    match pane {
+        Pane::Accuracy => {
+            let (state, warn) = accuracy_state(app);
+            v.facts.push(("State".into(), if warn { state } else { "The 1-year spec applies".into() }, warn));
+            let model = match opendm858_hal::dm858::model::model() {
+                opendm858_hal::dm858::model::Model::DM858 => "DM858",
+                opendm858_hal::dm858::model::Model::DM858E => "DM858E",
+            };
+            v.facts.push(fact("Spec in use", format!("{model} data sheet, 1 year, 23 \u{b1} 5 \u{b0}C")));
+            let w = &app.warmup;
+            if let Some(c) = w.temperature() {
+                let drift = match w.drift_c_per_min() {
+                    Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
+                    Some(_) => ", steady".into(),
+                    None => String::new(),
+                };
+                v.facts.push(fact("Inside", format!("{c:.1} \u{b0}C{drift}")));
+            }
+            v.facts.push(fact("Running", app.running_text()));
+            let cal = app.meter.snapshot().config.map(|c| c.cal.0).filter(|id| *id != 0);
+            v.facts.push(match cal {
+                Some(id) => fact("Calibration", format!("the meter's own, id {id:08X}")),
+                None => ("Calibration".into(), "none: a nominal scale".into(), true),
+            });
+        }
+        Pane::Network => {
+            let lan = &app.lan_state;
+            let wlan = app.wifi_link();
+            match remote_address(app) {
+                Some(ip) => {
+                    v.facts.push(fact("LAN", if lan.up && !lan.ip.is_empty() { lan.ip.clone() } else { "no cable".into() }));
+                    // Wi-Fi: its network with the signal as the rail's arcs count it, and its address under it
+                    let signal = if app.wifi_dbm().is_some() { format!(", signal {} of 3", app.wifi_bars()) } else { String::new() };
+                    v.facts.push(fact("Wi-Fi", wlan.map_or("off".into(), |_| format!("{}{signal}", app.net.wifi_ssid))));
+                    if let Some(w) = wlan {
+                        v.facts.push(fact("", w.ip.clone()));
+                    }
+                    v.facts.push(fact("Remote page", format!("http://{ip}")));
+                    let watching = match (&app.remote_controller, app.remote_on) {
+                        (Some(who), true) => format!("{}, {who} in control", app.remote_viewers),
+                        _ => app.remote_viewers.to_string(),
+                    };
+                    v.facts.push(fact("Viewers", watching));
+                    v.qr = Some(format!("http://{ip}"));
+                }
+                None => v.note = "No network. Plug in a cable, or join a Wi-Fi network.".into(),
+            }
+            v.commands.push(("SETTINGS".into(), Action::MenuOpen(MenuPage::Network), false));
+        }
+        Pane::Usb => match app.stick() {
+            Some(s) => {
+                v.facts.push(fact("Name", if s.name.is_empty() { "none".into() } else { s.name.clone() }));
+                v.facts.push(fact("Free", s.room_text()));
+                v.facts.push(fact("Saved here", "screenshots and logs, in OpenDM858".into()));
+                v.commands.push(("EJECT".into(), Action::UsbEject, false));
+            }
+            None => v.note = "No USB stick. Screenshots and logs are saved to one: put a stick in to take them.".into(),
+        },
+        Pane::Software => {
+            let running = crate::ota::Version::running();
+            v.facts.push(fact("Running", format!("OpenDM858 {running}")));
+            v.facts.push(fact("Newest", match app.ota.release() {
+                Some(r) => format!("{}, on offer", r.version),
+                None => app.ota.status(),
+            }));
+            v.facts.push(fact("Channel", app.ota.channel.name().into()));
+            if app.ota.release().is_some() {
+                v.commands.push(("WHAT'S NEW".into(), Action::UpdateNotes, false));
+                v.commands.push(("DOWNLOAD".into(), Action::UpdateDownload, false));
+            } else {
+                v.commands.push(("CHECK NOW".into(), Action::UpdateCheck, false));
+            }
+        }
+        Pane::Power => {
+            v.facts.push(fact("Running", app.running_text()));
+            v.note = "Shut down leaves the meter in standby; its power key starts it again.".into();
+            let armed = app.power_armed.map(|(down, _)| down);
+            v.commands.push((if armed == Some(false) { "CONFIRM RESTART" } else { "RESTART" }.into(), Action::PowerRestart, armed == Some(false)));
+            v.commands.push((if armed == Some(true) { "CONFIRM SHUT DOWN" } else { "SHUT DOWN" }.into(), Action::PowerDown, armed == Some(true)));
+        }
+    }
+    v
 }
 
 /// The settings dialog (ui/overlays.slint `MenuDialog`): the body's right end, as high as the body. Its head - the

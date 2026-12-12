@@ -71,6 +71,8 @@ pub struct CoreMeter {
     /// the simulator's profile and the input it was last given
     profile: Option<Profile>,
     input: f64,
+    /// the beeper's switch: the buzzer is behind it (beep.rs)
+    mute: super::beep::Mute,
 }
 
 impl CoreMeter {
@@ -85,6 +87,7 @@ impl CoreMeter {
             fresh_from: 0,
             profile: None,
             input: 0.0,
+            mute: super::beep::Mute::default(),
         };
         m.refresh();
         m
@@ -179,7 +182,14 @@ impl CoreMeter {
         };
         let hw = StockFrontEnd::open_boxed(spi_path, shift, policy)
             .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
-        Self::spawn(Native::new(hw), realtime, super::beep::buzzer())
+        let mute = super::beep::Mute::default();
+        let buzzer = super::beep::buzzer().map(|sound| mute.gate(sound));
+        Ok(Self { mute, ..Self::spawn(Native::new(hw), realtime, buzzer)? })
+    }
+
+    /// The beeper on or off: off, nothing sounds (the core judges continuity, a diode and the limits all the same).
+    pub fn set_beeper(&self, on: bool) {
+        self.mute.set(on);
     }
 
     pub fn is_sim(&self) -> bool {

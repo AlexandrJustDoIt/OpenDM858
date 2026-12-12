@@ -25,25 +25,33 @@ mod action;
 mod beep;
 mod boot;
 mod clock;
+mod files;
+mod logger;
 mod measure;
+mod messages;
 mod meter;
 mod ota;
 mod overlay;
+mod sheet;
 mod smooth;
 mod state;
 mod text;
 mod trend;
 mod update;
+mod usb;
 mod warmup;
 #[cfg(test)]
 mod tests;
 
-pub use action::Action;
-pub use clock::Clock;
+pub use action::{Action, ARMED, LOCKED, UNLOCK_HOLD};
+pub use usb::{Stick, Usb};
+pub use clock::{offset_text, parse_date, parse_time, Civil, Clock};
+pub use messages::{Mark, Pane, Severity};
 pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub(crate) use ota::note_lines;
 pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
+pub use sheet::SHEET;
 pub use text::{full_scale_label, is_overload, places, range_prefix, Places};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 use boot::{boots_opendm858, BootDisk};
@@ -179,8 +187,8 @@ pub struct App {
     /// The bargraph's conversion: the core's, taken when the bar can be drawn (`take_bar`; core/bar.rs).
     pub bar: Option<opendm858_dmm::core::bar::Bar>,
     pub second: Option<Second>,
-    /// Utility > Beeper as set (the state only: the core's beeper sounds for continuity, a diode and the limits
-    /// whatever it says).
+    /// The beeper's switch (the curtain's, Utility > Beeper), kept in the settings: off, nothing sounds - continuity, a
+    /// diode and the limits are judged all the same.
     pub beeper: bool,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
@@ -195,8 +203,39 @@ pub struct App {
     /// A network (or script) install waiting for its "Install this update?" answer: the file lives outside the
     /// browser, so its full path is kept here instead of the browser's directory.
     pub(super) pending_install: Option<std::path::PathBuf>,
-    /// One line of feedback: an refused action, or a note on an unsupported control.
+    /// One line of feedback: an refused action, or a note on an unsupported control. It goes by itself
+    /// (`messages.rs`): `toast_seen` is the line on show and since when, `toast_error` that it says something failed.
     pub toast: String,
+    toast_seen: (String, std::time::Instant),
+    toast_error: bool,
+    /// What the meter has to say: the events of the curtain's list, and what was seen of it (`messages.rs`).
+    messages: messages::Messages,
+    /// The warm-up as it was at the last frame: its end is an event.
+    warm_was: opendm858_dmm::WarmupState,
+    /// The meter's time zone: minutes east of UTC (the Clock page). Times on the screen and in files are local.
+    pub utc_offset_min: i32,
+    /// The USB stick, as a thread on the meter watches for it (`usb.rs`); a folder a script put in its place.
+    pub usb: Usb,
+    /// What is written to the stick and what its workers answer (`files.rs`).
+    files: files::Files,
+    /// The touch screen is locked (the curtain's Touch lock): it takes nothing but a hold on the handle, which
+    /// `lock_hold` times from when the finger came down on it.
+    pub touch_lock: bool,
+    pub lock_hold: Option<std::time::Instant>,
+    /// The curtain was open at the last frame (`watch_curtain` sees it open and close).
+    curtain_was_open: bool,
+    /// The curtain's sheet between shut and open (`sheet.rs`), and whether it moves there or is there in one step:
+    /// it moves on the running meter.
+    sheet: sheet::Sheet,
+    pub animate: bool,
+    /// The Power pane's armed button (shut down rather than restart) and since when.
+    pub power_armed: Option<(bool, std::time::Instant)>,
+    /// When the open curtain was last touched: left alone it closes.
+    curtain_touched: std::time::Instant,
+    /// The browsers watching the screen now, and the address of the one using the meter, as `live` hears it from the
+    /// remote page's server.
+    pub remote_viewers: usize,
+    pub remote_controller: Option<String>,
     /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
     pub ad: Option<AdRaw>,
     /// Frames drawn so far, shown in the status bar and checked by scripts.
@@ -224,6 +263,9 @@ pub struct App {
     net_busy: bool,
     /// When the top-bar link lamps were last refreshed (they track the cable and DHCP every 2 s).
     net_refresh_at: std::time::Instant,
+    /// The links are a script's (`net`): the host's own are not looked at. With them Wi-Fi's signal, in dBm.
+    net_pinned: bool,
+    wifi_dbm_pinned: Option<i32>,
     /// updates over the network (`ota`)
     pub ota: ota::Ota,
     /// What System > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
@@ -311,7 +353,7 @@ impl App {
             newest: None,
             bar: None,
             second: None,
-            beeper: false,
+            beeper: true,
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
             lan_state: crate::net::LinkStatus::default(),
@@ -319,6 +361,22 @@ impl App {
             wifi_networks: Vec::new(),
             pending_install: None,
             toast: String::new(),
+            toast_seen: (String::new(), clock.now()),
+            toast_error: false,
+            messages: messages::Messages::new(clock.now()),
+            warm_was: opendm858_dmm::WarmupState::Unknown,
+            utc_offset_min: 0,
+            usb: Usb::default(),
+            files: files::Files::new(),
+            touch_lock: false,
+            lock_hold: None,
+            curtain_was_open: false,
+            sheet: sheet::Sheet::new(),
+            animate: false,
+            power_armed: None,
+            curtain_touched: clock.now(),
+            remote_viewers: 0,
+            remote_controller: None,
             ad: None,
             frames: 0,
             readings: 0,
@@ -337,6 +395,8 @@ impl App {
             net_rx,
             net_busy: false,
             net_refresh_at: std::time::Instant::now(),
+            net_pinned: false,
+            wifi_dbm_pinned: None,
             ota: ota::Ota::default(),
             sys: crate::sysinfo::SysInfo::default(),
             sys_refresh_at: std::time::Instant::now(),
@@ -456,21 +516,75 @@ impl App {
         }
     }
 
+    /// Says `words` in the toast, as a new line with its own time on show (also when they were on show already).
+    pub fn say(&mut self, words: &str) {
+        self.toast = words.into();
+        self.toast_seen.0.clear();
+        self.toast_error = false;
+    }
+
     /// Applies an action and draws a frame. A refused action leaves the state as it was and says why in `toast`. What
     /// starts a new segment of the trend (another function, sensor type or quantity) is the core's to say.
     pub fn run(&mut self, a: Action) {
+        // (the line on show is forgotten with it: the same words said again are a new line, with its own time)
         self.toast.clear();
+        self.toast_seen.0.clear();
+        self.toast_error = false;
         if let Err(e) = self.apply(a) {
             self.toast = e;
+            self.toast_error = true;
         }
+        self.curtain_touched = self.clock.now();
         self.poll_net();
         self.measure();
     }
 
     pub fn refresh_net_status(&mut self) {
         self.net_status = self.net.status_text();
-        self.lan_state = self.net.eth_status();
-        self.wlan_state = self.net.wlan_status();
+        if !self.net_pinned {
+            self.lan_state = self.net.eth_status();
+            self.wlan_state = self.net.wlan_status();
+        }
+    }
+
+    /// The links as a script says them (`net`): the wire's address and Wi-Fi's network, address and signal (dBm),
+    /// each there or not. They stay so: the machine the script runs on has links of its own, which are not the
+    /// meter's.
+    pub fn pin_net(&mut self, lan: Option<&str>, wifi: Option<(&str, &str, Option<i32>)>) {
+        let link = |ip: &str| crate::net::LinkStatus { up: true, ip: ip.to_string() };
+        self.net_pinned = true;
+        self.lan_state = lan.map(link).unwrap_or_default();
+        self.wlan_state = wifi.map(|(_, ip, _)| link(ip));
+        self.wifi_dbm_pinned = wifi.and_then(|w| w.2);
+        self.net.wifi_on = wifi.is_some();
+        if let Some((ssid, ..)) = wifi {
+            self.net.wifi_ssid = ssid.to_string();
+        }
+    }
+
+    /// Wi-Fi's link while Wi-Fi is on, a dongle is in and it has joined a network: what the rail's glyph and the
+    /// curtain show.
+    pub fn wifi_link(&self) -> Option<&crate::net::LinkStatus> {
+        self.wlan_state.as_ref().filter(|w| self.net.wifi_on && w.up)
+    }
+
+    /// Wi-Fi's signal, in dBm, when it is known.
+    pub fn wifi_dbm(&self) -> Option<i32> {
+        if self.net_pinned {
+            self.wifi_dbm_pinned
+        } else {
+            self.sys.wifi_dbm
+        }
+    }
+
+    /// Wi-Fi's signal as the rail's arcs: three from -55 dBm, two from -70, one from -80, none below or unknown.
+    pub fn wifi_bars(&self) -> i32 {
+        match self.wifi_dbm() {
+            Some(d) if d >= -55 => 3,
+            Some(d) if d >= -70 => 2,
+            Some(d) if d >= -80 => 1,
+            _ => 0,
+        }
     }
 
     /// Rescans what the WiFi dongle sees for the SSID list. On the meter the scan takes a couple of
@@ -515,7 +629,7 @@ impl App {
             }
         }
         // the lamps track the cable and the DHCP lease: refresh them every couple of seconds
-        if self.net_refresh_at.elapsed() >= std::time::Duration::from_secs(2) {
+        if self.net_refresh_at.elapsed() >= std::time::Duration::from_secs(2) && !self.net_pinned {
             self.net_refresh_at = std::time::Instant::now();
             self.lan_state = self.net.eth_status();
             self.wlan_state = self.net.wlan_status();
@@ -563,6 +677,46 @@ impl App {
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
             KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
         })
+    }
+
+    /// How long the meter has been on, as the curtain says it: the system's uptime; on a simulated clock the time
+    /// that clock has moved, so a script's pictures say the same in every run.
+    pub fn running_text(&self) -> String {
+        match self.clock {
+            Clock::System => self.sys.uptime(),
+            Clock::Sim { elapsed, .. } => crate::sysinfo::SysInfo { uptime_s: elapsed.as_secs(), ..Default::default() }.uptime(),
+        }
+    }
+
+    /// The wall clock now, in the meter's own time (its offset from UTC, the Clock page).
+    pub fn local(&self) -> clock::Civil {
+        clock::Civil::local((self.clock.unix_ns().div_euclid(1_000_000_000)) as i64, self.utc_offset_min)
+    }
+
+    /// The earliest the wall clock can be right: when this firmware was made (a simulated clock's own start), in
+    /// seconds since 1970.
+    pub(super) fn clock_floor(&self) -> i64 {
+        if self.clock.is_sim() { clock::SIM_EPOCH_S } else { env!("OPENDM858_BUILT").parse().unwrap_or(0) }
+    }
+
+    /// Whether the clock has a time: a meter whose RTC lost power starts in 1970, long before this firmware was made.
+    pub fn clock_is_set(&self) -> bool {
+        self.clock.is_set(self.clock_floor())
+    }
+
+    /// Sets the wall clock to the local time `at`: the system's and its RTC on the meter, a script's simulated one.
+    /// Not a PC's own clock, which is not the meter's to set.
+    fn set_clock(&mut self, at: clock::Civil) -> Result<(), String> {
+        let unix_s = at.unix_s(self.utc_offset_min);
+        if !self.clock.set_sim_wall(i128::from(unix_s) * 1_000_000_000) {
+            if self.meter.is_sim() {
+                return Err("The clock: only on the meter, not with the simulated front end".into());
+            }
+            clock::set_system_clock(unix_s)?;
+        }
+        self.note(Severity::Info, format!("The clock was set: {} {}", at.date(), at.hour_minute()), None);
+        Ok(())
     }
 }

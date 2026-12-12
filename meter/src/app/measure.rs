@@ -17,6 +17,32 @@ use super::App;
 pub const FRAME: Duration = Duration::from_millis(100);
 
 impl App {
+    /// The curtain's own time: left alone for a minute it closes; an armed Power button lets go after three seconds;
+    /// the handle held for two unlocks the touch screen.
+    fn watch_curtain(&mut self) {
+        let now = self.clock.now();
+        if self.curtain().is_some() && now.duration_since(self.curtain_touched) >= super::action::CURTAIN_IDLE {
+            self.close_curtain();
+        }
+        // closed, by whatever closed it (a key that went to a page, the menu opened over it): what it listed has
+        // been seen, and an armed Power button is let go
+        let open = self.curtain().is_some();
+        let was_open = std::mem::replace(&mut self.curtain_was_open, open);
+        if was_open && !open {
+            self.messages_seen();
+            self.power_armed = None;
+        }
+        self.watch_sheet(was_open);
+        if self.power_armed.is_some_and(|(_, since)| now.duration_since(since) >= super::ARMED) {
+            self.power_armed = None;
+        }
+        if self.touch_lock && self.lock_hold.is_some_and(|since| now.duration_since(since) >= super::UNLOCK_HOLD) {
+            self.touch_lock = false;
+            self.lock_hold = None;
+            self.toast = "Touch is unlocked".into();
+        }
+    }
+
     /// Takes the conversion the bar is to show since the last take (core/bar.rs keeps a contact over the open
     /// conversions after it): at the moment the bar can be drawn, not at every measure.
     pub fn take_bar(&mut self) {
@@ -64,7 +90,15 @@ impl App {
                 Ok(DebugReply::Text(Some(msg))) => msg,
                 _ => e.to_string(),
             };
+            self.toast_error = true;
+            // one that keeps failing is one line of the list, with how often
+            self.note(super::Severity::Error, format!("Front end: {}", self.toast), None);
         }
+        self.watch_warmup();
+        self.poll_files();
+        self.watch_curtain();
+        self.hold_conditions();
+        self.age_toast();
         // the digits change at most every refresh period, and show the newest reading as measured
         match snap.last.filter(|r| self.meter.is_fresh(r)) {
             Some(r) if cfg!(test) || self.display.take(r.seq, now) => {
