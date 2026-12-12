@@ -1,0 +1,1750 @@
+{
+  "copyright": "Copyright (C) 2026 OpenDM858",
+  "license": "GPL-2.0-or-later",
+  "about": "The DM858's analog front end as traced on an opened board by its owner, with what was measured on a running meter. In bytes, byte is what this firmware writes and stock_byte what the stock does where the two differ. docs/components/frontend.py draws frontend.svg from this file's schematic and checks the bytes against hal/src/dm858/stock_config.rs. docs/components/FrontEnd.md is the page that goes with it.",
+  "evidence": {
+    "traced": "followed on an opened board by its owner, with the meter off",
+    "measured": "seen on a running meter (docs/components/DCPower.md says how)",
+    "datasheet": "the part's datasheet (docs/datasheet for the HY3131)",
+    "inferred": "concluded from the above, not seen directly: may be wrong"
+  },
+  "tracing_caveat": "With a relay released, its common and its normally closed contact are joined inside it, so a continuity test with the meter off cannot tell which of the two a trace lands on. Entries that depend on this say so.",
+  "control": {
+    "part": "SN74AHC595 shift register",
+    "pins": {
+      "RCLK": "PE8",
+      "SER": "PE9",
+      "SRCLK": "PE10"
+    },
+    "order": "bit 7 first; output Qn is bit n; the latch cannot be read back",
+    "evidence": "measured"
+  },
+  "relay_drive": {
+    "evidence": "traced for RL1, taken for the others",
+    "note": "small relays: coil between a supply rail and the 595's output, no driver - output low = pulled in. Power relay: through a transistor - output high = pulled in"
+  },
+  "relay_map": {
+    "evidence": "traced",
+    "Q0": "RL5",
+    "Q1": "RL1",
+    "Q2": "RL3",
+    "Q3": "HF3FF power relay",
+    "Q4": "RL2",
+    "Q5": "select of U2027, a 3157 analog switch on the 10 Ohm shunt resistors; no relay",
+    "Q6": "RL4"
+  },
+  "relay_pins": {
+    "part": "HFD4/4.5-S",
+    "evidence": "traced",
+    "pole_a": {
+      "nc": 2,
+      "common": 3,
+      "no": 4
+    },
+    "pole_b": {
+      "nc": 7,
+      "common": 6,
+      "no": 5
+    },
+    "coil": [
+      1,
+      8
+    ],
+    "note": "released: 2-3 and 7-6 closed; pulled in: 3-4 and 6-5. Coil pins taken from the part's usual layout, not traced"
+  },
+  "hy3131_orientation": {
+    "evidence": "traced",
+    "note": "12 pins a side on a recount: the 48-pin package of the datasheet, so its pin names apply. The chip has a dot at pin 1; seen with the crystal on the left, the right side is pins 1 to 12 from the bottom up, the top 13 to 24 from the right, the left 25 to 36 from the top down, the bottom 37 to 48 from the left"
+  },
+  "current_side": {
+    "evidence": "traced (traces 23 to 36), with the 0 Ohm reading",
+    "note": "the one arrangement that fits them all: the fused current line is the power relay's common, RL2 pin 6 and one AC terminal of the bridge; COM is the junction of the 10 Ohm resistors, the 330 Ohm and R21, and the bridge's other AC terminal; R21 runs from that junction to the power relay's NC contact. Released, the power relay puts R21 straight across the input (0 Ohm with the meter off; the 1 A and top ranges); pulled in, it takes R21 away and the current goes through RL2 and the 330 Ohm or the 10 Ohm shunt, with the bridge as their clamp. That needs the power relay pulled in when Q3 is 1 - the opposite sense to the small relays, so through a driver transistor (to be checked), and it means a meter without power is a 9 mOhm path",
+    "to_check": []
+  },
+  "bytes": [
+    {
+      "function": "DC volts",
+      "range": "100 mV",
+      "byte": "03",
+      "stock": "SEL_53144[0]"
+    },
+    {
+      "function": "DC volts",
+      "range": "1 V",
+      "byte": "03",
+      "stock": "SEL_53144[1]"
+    },
+    {
+      "function": "DC volts",
+      "range": "10 V",
+      "byte": "07",
+      "stock": "SEL_53144[2]"
+    },
+    {
+      "function": "DC volts",
+      "range": "100 V",
+      "byte": "07",
+      "stock": "SEL_53144[3]"
+    },
+    {
+      "function": "DC volts",
+      "range": "1000 V",
+      "byte": "07",
+      "stock": "SEL_53144[4]"
+    },
+    {
+      "function": "AC volts",
+      "range": "100 mV",
+      "byte": "00",
+      "stock": "SEL_53149[0]"
+    },
+    {
+      "function": "AC volts",
+      "range": "1 V",
+      "byte": "04",
+      "stock": "SEL_53149[1]"
+    },
+    {
+      "function": "AC volts",
+      "range": "10 V",
+      "byte": "04",
+      "stock": "SEL_53149[2]"
+    },
+    {
+      "function": "AC volts",
+      "range": "100 V",
+      "byte": "04",
+      "stock": "SEL_53149[3]"
+    },
+    {
+      "function": "AC volts",
+      "range": "750 V",
+      "byte": "04",
+      "stock": "SEL_53149[4]"
+    },
+    {
+      "function": "DC current",
+      "range": "100 uA",
+      "byte": "1c",
+      "stock_byte": "1e",
+      "stock": "SEL_5314E[0]"
+    },
+    {
+      "function": "AC current",
+      "range": "100 uA",
+      "byte": "1e",
+      "stock": "SEL_5314E[0]"
+    },
+    {
+      "function": "DC current",
+      "range": "1 mA",
+      "byte": "1c",
+      "stock_byte": "1e",
+      "stock": "SEL_5314E[1]"
+    },
+    {
+      "function": "AC current",
+      "range": "1 mA",
+      "byte": "1e",
+      "stock": "SEL_5314E[1]"
+    },
+    {
+      "function": "DC current",
+      "range": "10 mA",
+      "byte": "2c",
+      "stock_byte": "2e",
+      "stock": "SEL_5314E[2]"
+    },
+    {
+      "function": "AC current",
+      "range": "10 mA",
+      "byte": "2e",
+      "stock": "SEL_5314E[2]"
+    },
+    {
+      "function": "DC current",
+      "range": "100 mA",
+      "byte": "2c",
+      "stock_byte": "2e",
+      "stock": "SEL_5314E[3]"
+    },
+    {
+      "function": "AC current",
+      "range": "100 mA",
+      "byte": "2e",
+      "stock": "SEL_5314E[3]"
+    },
+    {
+      "function": "DC current",
+      "range": "1 A",
+      "byte": "04",
+      "stock_byte": "06",
+      "stock": "SEL_5314E[4]"
+    },
+    {
+      "function": "DC current",
+      "range": "3 A and 10 A",
+      "byte": "00",
+      "stock_byte": "02",
+      "stock": "SEL_5314E[6]"
+    },
+    {
+      "function": "AC current",
+      "range": "1 A",
+      "byte": "06",
+      "stock": "SEL_5314E[4]"
+    },
+    {
+      "function": "AC current",
+      "range": "3 A and 10 A",
+      "byte": "02",
+      "stock": "SEL_5314E[6]"
+    },
+    {
+      "function": "resistance, capacitance, continuity, diode",
+      "range": "all",
+      "byte": "02",
+      "stock": "SEL_53154[0]"
+    }
+  ],
+  "traced": [
+    {
+      "n": 1,
+      "net": [
+        "RL1.2",
+        "RL1.7"
+      ],
+      "note": "RL1's two normally closed contacts are joined"
+    },
+    {
+      "n": 2,
+      "part": "C3, 100 nF",
+      "net_a": [
+        "RL1.4"
+      ],
+      "net_b": [
+        "RL1.5"
+      ],
+      "note": "C3 sits between RL1's two normally open contacts"
+    },
+    {
+      "n": 3,
+      "net": [
+        "RL1.3",
+        "RL4.6"
+      ],
+      "note": "RL1 pin 3 to RL4 pin 6"
+    },
+    {
+      "n": 4,
+      "net": [
+        "RL3.7 or RL3.6",
+        "HY3131 pin 47 (RLU)"
+      ],
+      "note": "the second pin from the bottom right corner along the bottom edge, which is pin 47, RLU, with the crystal on the left side. Pin 6 or pin 7 of RL3: released, the two are closed through the relay's own contact"
+    },
+    {
+      "n": 5,
+      "net": [
+        "RL4.5",
+        "1776-C481 10 MOhm"
+      ],
+      "note": "which end of the 10 MOhm is not said; drawn on its free end, away from the common point"
+    },
+    {
+      "n": 6,
+      "net": [
+        "RL5.2"
+      ],
+      "unconnected": [
+        "RL5.2",
+        "RL5.3",
+        "RL5.4"
+      ],
+      "note": "RL5's pole on pins 2, 3 and 4 is not connected to anything: only the pole on 7, 6 and 5 is used"
+    },
+    {
+      "n": 7,
+      "net": [
+        "RL5.6",
+        "PTC B59774, one end"
+      ],
+      "note": "said as 'RL6 6'; taken as RL5 pin 6 (pin 5 was confirmed as RL5's). The PTC's other end is not traced"
+    },
+    {
+      "n": 8,
+      "net": [
+        "RL5.5",
+        "2222 transistor, one pin"
+      ],
+      "note": "which of the transistor's pins is not said"
+    },
+    {
+      "n": 9,
+      "net": [
+        "V jack",
+        "RL1.6"
+      ],
+      "note": "the V jack goes to RL1 pin 6"
+    },
+    {
+      "n": 10,
+      "net": [
+        "PTC B59774, other end",
+        "RL3.3"
+      ],
+      "note": "the PTC sits between RL5 pin 6 and RL3 pin 3"
+    },
+    {
+      "n": 11,
+      "net": [
+        "RL4.7",
+        "RL3.4"
+      ],
+      "note": "RL4's normally closed contact goes to RL3's normally open one"
+    },
+    {
+      "n": 12,
+      "net": [
+        "RL4 coil",
+        "74AHC595 pin 6 (Q6)"
+      ],
+      "note": "checked twice. RL4 is Q6's relay: the firmware's rows keep Q6 at 0, so RL4 is pulled in whenever the meter runs and the input is on the 10 MOhm; Q6 = 1 would release it and take the 10 MOhm off the input - taken to be the stock's high-impedance choice on the low DC volt ranges (inferred, not tried)"
+    },
+    {
+      "n": 13,
+      "net": [
+        "RL1 coil",
+        "74AHC595 pin 1 (Q1)"
+      ],
+      "note": "RL1 is Q1's relay. No driver between: the coil is on the 595's pin itself. The coil's other pin does not go to ground, so it is taken to be on a supply rail (rail not identified): the relay pulls in when the output is low, which agrees with the measurement that Q1 = 1 lets DC pass"
+    },
+    {
+      "n": 14,
+      "net": [
+        "RL5 coil",
+        "74AHC595 pin 15 (Q0)"
+      ],
+      "note": "RL5 is Q0's relay. With output low = pulled in, Q0 = 1 (DC volts, sensor) leaves it released: the PTC rests on pin 7; in every other function it is pulled in and the PTC is on the 2222 transistor"
+    },
+    {
+      "n": 15,
+      "net": [
+        "RL2 coil, one pin",
+        "74AHC595 pin 10"
+      ],
+      "note": "pin 10 is the 595's clear input, not an output; it is normally tied to the chip's supply, so this is taken to be the coil's supply side and the relays' rail to be the 595's supply. RL2's other coil pin is still to be traced"
+    },
+    {
+      "n": 16,
+      "net": [
+        "RL2 coil, other pin",
+        "74AHC595 pin 4 (Q4)"
+      ],
+      "note": "RL2 is Q4's relay: Q4 is 1 on the 100 uA and 1 mA ranges only, so with output low = pulled in, RL2 is released on those two ranges and pulled in everywhere else"
+    },
+    {
+      "n": 17,
+      "net": [
+        "RL3 coil",
+        "74AHC595 pin 2 (Q2)"
+      ],
+      "note": "RL3 is Q2's relay. With output low = pulled in, Q2 = 0 (the low DC volt ranges, ohms and the like, the lowest AC volt range) pulls it in: the direct input from RL4 pin 7 reaches the PTC. Q2 = 1 leaves it released"
+    },
+    {
+      "n": 18,
+      "net": [
+        "HF3FF coil",
+        "74AHC595 pin 3 (Q3)"
+      ],
+      "note": "the power relay is Q3's. Q3 is 1 on the 100 uA to 100 mA ranges: with output low = pulled in it is released there, and pulled in on the 1 A and top ranges and in every other function. Whether a driver sits between is not said"
+    },
+    {
+      "n": 19,
+      "net": [
+        "74AHC595 pin 5 (Q5)",
+        "3157 analog switch, pin 6"
+      ],
+      "note": "taken as the 595's pin 5, which was being followed. A 6-pin '3157' is a single changeover analog switch (74LVC1G3157 and its like): pin 6 is its select input; pin 4 is the common, pin 3 the side chosen with select low, pin 1 the side chosen with select high (from the part's usual pinout, not traced)"
+    },
+    {
+      "n": 20,
+      "net": [
+        "U2027 (the 3157 analog switch)",
+        "the three 10.0 Ohm resistors"
+      ],
+      "note": "the switch Q5 selects is U2027, and it is connected to the 10 Ohm resistors of the 10 mA and 100 mA ranges' shunt. Which of its pins, and which end of the resistors, is not said"
+    },
+    {
+      "n": 21,
+      "net": [
+        "RL2.3",
+        "a 10 kOhm series resistor (marked 01C)",
+        "HY3131 pin 15 (PB1)"
+      ],
+      "note": "RL2 pin 3 (seen at the pad, not pin 2) reaches the HY3131's pin 15 through a 10.0 kOhm series resistor, marked 01C. Pin 15 is PB1 by the datasheet (first noted here as PB0, pin 16: corrected). PB1 is the pin the shunt's voltage was measured on"
+    },
+    {
+      "n": 22,
+      "net": [
+        "RL2.2",
+        "the 330 Ohm resistor (marked 3300)",
+        "R21 (9 mOhm)"
+      ],
+      "note": "RL2 pin 2 reaches R21 through the 330 Ohm resistor - the one read off the board earlier as 3300; which end of R21 is not said. Released (the 100 uA and 1 mA ranges), RL2 joins that resistor to PB0's 10 kOhm"
+    },
+    {
+      "n": 23,
+      "net": [
+        "RL2.2",
+        "RL2.7 or RL2.6"
+      ],
+      "certain": false,
+      "note": "pin 2 reads short to pins 7 and 6, which are closed through the relay's own contact when released. Drawn as 2 to 7, the arrangement that makes sense (inferred): the current comes in on the common, pin 6; released it goes by pin 7 into the 330 Ohm, and pin 3 senses that same point for PB0. Supported by pin 5 going to the 10 Ohm resistors: the second pole chooses between the 330 Ohm and the 10 Ohm shunt"
+    },
+    {
+      "n": 24,
+      "net": [
+        "RL2.5",
+        "the three 10.0 Ohm resistors"
+      ],
+      "note": "pin 5 is normally open, so this reading is not blurred by the relay's own contact: pulled in, RL2's second pole leads to the 10 Ohm resistors. Which end of them is not said"
+    },
+    {
+      "n": 25,
+      "net": [
+        "HF3FF common",
+        "RL2.6"
+      ],
+      "note": "the power relay's common goes to RL2 pin 6 (pin 6 or 7: released, they are closed through RL2's own contact; pin 6 is the one that makes sense). So the common does not carry the current jack alone: where the jack, and the relay's two throws, go is still to be traced"
+    },
+    {
+      "n": 26,
+      "part": "HF3FF power relay",
+      "note": "one changeover pole: a common, a normally closed and a normally open contact, and the coil"
+    },
+    {
+      "n": 27,
+      "net": [
+        "current jack",
+        "a second fuse"
+      ],
+      "note": "the current jack's line goes to a second fuse on the board (the first being the one in the jack's own holder). Where the second fuse's other end goes is not traced yet"
+    },
+    {
+      "n": 28,
+      "net": [
+        "the second fuse, far end",
+        "the diode bridge, one AC terminal"
+      ],
+      "note": "the fused current line reaches one of the bridge's two AC terminals. A bridge with its + and - joined clamps whatever is between its AC terminals to two diode drops in either direction: the other AC terminal should be on the shunts' return, and + and - joined (to be traced)"
+    },
+    {
+      "n": 29,
+      "net": [
+        "the diode bridge, other AC terminal",
+        "the junction of the three 10.0 Ohm resistors and R21"
+      ],
+      "note": "so the 10 Ohm resistors and R21 meet at one point, and the bridge clamps from the fused current line to that point: it sits across the small shunts and not across R21. The 330 Ohm also reaches R21 (trace 23): very likely this same junction"
+    },
+    {
+      "n": 30,
+      "net": [
+        "R21, the end away from the 10 Ohm junction",
+        "HF3FF normally closed contact (or its common)"
+      ],
+      "certain": false,
+      "note": "released, the power relay's NC and common are closed through its own contact, so a continuity test cannot tell which of the two the trace lands on; the common is already known to go to RL2 pin 6. As measured this would put R21 across the small shunts on the low ranges, which cannot be: to be settled by the normally open contact and by where the COM jack lands"
+    },
+    {
+      "n": 31,
+      "net": [
+        "HF3FF normally open contact"
+      ],
+      "unconnected": [
+        "HF3FF normally open contact"
+      ],
+      "certain": false,
+      "note": "looks unconnected. The power relay then only makes or breaks one link, common to NC: closed when released (Q3 = 1, the 100 uA to 100 mA ranges), open when pulled in"
+    },
+    {
+      "n": 32,
+      "measured": "0 Ohm from the current jack to the COM jack with the meter off",
+      "note": "with every relay released the current jack is on R21 alone"
+    },
+    {
+      "n": 33,
+      "net": [
+        "74AHC595 pin 3 (Q3)",
+        "a driver transistor",
+        "HF3FF coil"
+      ],
+      "note": "the power relay is driven through a transistor, unlike the small relays: it pulls in when Q3 is 1"
+    },
+    {
+      "n": 34,
+      "net": [
+        "the second fuse, far end",
+        "HF3FF common"
+      ],
+      "note": "the fused current line reaches the power relay's common, as the measurements implied"
+    },
+    {
+      "n": 35,
+      "net": [
+        "COM jack",
+        "the junction of R21 and the three 10.0 Ohm resistors"
+      ],
+      "note": "the COM jack is the shunts' shared point"
+    },
+    {
+      "n": 36,
+      "not_connected": [
+        "RL5.7",
+        "RL2.4"
+      ],
+      "note": "checked and not joined: RL5 pin 7 does not go to RL2 pin 4. Where each goes is still open"
+    },
+    {
+      "n": 37,
+      "net": [
+        "RL5.5",
+        "a 100 Ohm resistor",
+        "HY3131 pin 1 (RLD)"
+      ],
+      "note": "besides the 2222 transistor, RL5 pin 5 goes through 100 Ohm to what seems to be the HY3131's pin 1, RLD, a terminal of its switch network. Pulled in (every function but DC volts), RL5 so joins the PTC-protected input to RLD",
+      "certain": false
+    },
+    {
+      "n": 38,
+      "net": [
+        "HY3131 pin 17 (PB8)",
+        "a series resistor",
+        "RL3.6 or RL3.7"
+      ],
+      "note": "PB8 reaches RL3's second pole through a resistor, value not said; pin 6 or 7 is not told apart (closed through the relay when released). RLU, pin 47, is on this same pole: drawn as one point until the pads are looked at"
+    },
+    {
+      "n": 39,
+      "net": [
+        "HY3131 pin 16 (PB0)",
+        "1.5 MOhm",
+        "RL2.3"
+      ],
+      "note": "1.5 MOhm between PB0 and RL2 pin 3: read as a resistor of that value (or a resistance measured between the two points - to be confirmed). RL2 pin 3 so feeds PB1 through 10 kOhm and PB0 through 1.5 MOhm"
+    },
+    {
+      "n": 40,
+      "net": [
+        "HY3131 pin 10 (PB3)",
+        "COM jack"
+      ],
+      "note": "PB3 is on COM, the shunts' shared point: the low side of the shunt measurement, as the firmware's current rows use it (PB1 minus PB3)"
+    },
+    {
+      "n": 41,
+      "unconnected": [
+        "RL5.7"
+      ],
+      "certain": false,
+      "note": "RL5 pin 7 does not seem to go anywhere. RL5 then only makes or breaks the link from the PTC to the 100 Ohm and RLD: closed in every function but DC volts, open in DC volts (Q0 = 1), where the input is read through the 10 MOhm divider alone"
+    }
+  ],
+  "schematic": {
+    "size": [
+      1400,
+      1540
+    ],
+    "items": [
+      {
+        "t": "text",
+        "at": [
+          30,
+          34
+        ],
+        "text": "DM858 front end, traced",
+        "size": 20,
+        "anchor": "start",
+        "dim": false,
+        "bold": true
+      },
+      {
+        "t": "text",
+        "at": [
+          30,
+          56
+        ],
+        "text": "Followed on an opened board with the meter off. Solid: traced. Dashed: inferred. Relays are drawn released; small ones pull in when their bit is 0, the power relay when Q3 is 1.",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "jack",
+        "at": [
+          50,
+          310
+        ],
+        "label": "V jack"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            62,
+            310
+          ],
+          "RL1.6"
+        ],
+        "dots": []
+      },
+      {
+        "t": "dpdt",
+        "id": "RL1",
+        "at": [
+          150,
+          150
+        ],
+        "label": "RL1 = Q1: AC/DC coupling",
+        "note": "coil traced to the 595's pin 1, Q1; released: DC passes, pulled in: through C3"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL1.2",
+          [
+            390,
+            196
+          ],
+          [
+            390,
+            286
+          ],
+          "RL1.7"
+        ],
+        "dots": []
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL1.4",
+          [
+            470,
+            244
+          ],
+          [
+            470,
+            334
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL1.5",
+          [
+            410,
+            334
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "capacitor",
+        "ev": "traced",
+        "a": [
+          410,
+          334
+        ],
+        "b": [
+          470,
+          334
+        ],
+        "label": "C3 100 nF"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL1.3",
+          [
+            100,
+            220
+          ],
+          [
+            100,
+            95
+          ],
+          [
+            500,
+            95
+          ],
+          [
+            500,
+            310
+          ],
+          "RL4.6"
+        ],
+        "dots": []
+      },
+      {
+        "t": "dpdt",
+        "id": "RL4",
+        "at": [
+          560,
+          150
+        ],
+        "label": "RL4 = Q6: the 10 MOhm on the input",
+        "note": "coil traced to the 595's pin 6, Q6; pulled in while Q6 is 0"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL4.5",
+          [
+            860,
+            334
+          ],
+          [
+            860,
+            190
+          ],
+          [
+            900,
+            190
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "text",
+        "at": [
+          900,
+          124
+        ],
+        "text": "Caddock 1776-C481",
+        "size": 15,
+        "anchor": "start",
+        "dim": false,
+        "bold": true
+      },
+      {
+        "t": "text",
+        "at": [
+          900,
+          141
+        ],
+        "text": "divider network; inside as its values say (inferred), pins not traced",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "resistor",
+        "ev": "inferred",
+        "a": [
+          900,
+          190
+        ],
+        "b": [
+          1030,
+          190
+        ],
+        "label": "10 MOhm"
+      },
+      {
+        "t": "wire",
+        "ev": "inferred",
+        "pts": [
+          [
+            1030,
+            190
+          ],
+          [
+            1030,
+            400
+          ]
+        ],
+        "dots": [
+          [
+            1030,
+            190
+          ],
+          [
+            1030,
+            250
+          ],
+          [
+            1030,
+            300
+          ],
+          [
+            1030,
+            350
+          ]
+        ]
+      },
+      {
+        "t": "text",
+        "at": [
+          1038,
+          182
+        ],
+        "text": "common",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "resistor",
+        "ev": "inferred",
+        "a": [
+          1030,
+          250
+        ],
+        "b": [
+          1180,
+          250
+        ],
+        "label": "1.1111 MOhm (10:1)"
+      },
+      {
+        "t": "resistor",
+        "ev": "inferred",
+        "a": [
+          1030,
+          300
+        ],
+        "b": [
+          1180,
+          300
+        ],
+        "label": "101.01 kOhm (100:1)"
+      },
+      {
+        "t": "resistor",
+        "ev": "inferred",
+        "a": [
+          1030,
+          350
+        ],
+        "b": [
+          1180,
+          350
+        ],
+        "label": "10.01 kOhm (1000:1)"
+      },
+      {
+        "t": "resistor",
+        "ev": "inferred",
+        "a": [
+          1030,
+          400
+        ],
+        "b": [
+          1180,
+          400
+        ],
+        "label": "1.0001 kOhm (10000:1)"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL4.7",
+          [
+            820,
+            286
+          ],
+          [
+            820,
+            594
+          ],
+          "RL3.4"
+        ],
+        "dots": []
+      },
+      {
+        "t": "dpdt",
+        "id": "RL3",
+        "at": [
+          560,
+          500
+        ],
+        "label": "RL3 = Q2: the direct path",
+        "note": "coil traced to the 595's pin 2, Q2; pulled in when Q2 is 0"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL3.7",
+          [
+            980,
+            636
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "text",
+        "at": [
+          790,
+          654
+        ],
+        "text": "pin 7 or pin 6",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "box",
+        "at": [
+          980,
+          500,
+          300,
+          270
+        ],
+        "title": "HY3131",
+        "ev": "traced",
+        "lines": [
+          "48 pins, 12 a side; crystal on its left side:",
+          "right 1-12, top 13-24, left 25-36, bottom 37-48"
+        ]
+      },
+      {
+        "t": "pin",
+        "at": [
+          980,
+          636
+        ],
+        "label": "pin 47: RLU",
+        "side": "left"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL3.3",
+          [
+            400,
+            570
+          ],
+          [
+            400,
+            1010
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          400,
+          1010
+        ],
+        "b": [
+          536,
+          1010
+        ],
+        "label": "PTC B59774"
+      },
+      {
+        "t": "dpdt",
+        "id": "RL5",
+        "at": [
+          560,
+          850
+        ],
+        "label": "RL5 = Q0: the ohms source line",
+        "note": "coil traced to the 595's pin 15, Q0; released (open) in DC volts only"
+      },
+      {
+        "t": "text",
+        "at": [
+          412,
+          905
+        ],
+        "text": "3: not connected",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          774,
+          880
+        ],
+        "text": "2: not connected",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          774,
+          960
+        ],
+        "text": "4: not connected",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          "RL5.5",
+          [
+            880,
+            1034
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "box",
+        "at": [
+          880,
+          1010,
+          170,
+          48
+        ],
+        "title": "2222 transistor",
+        "lines": [
+          "which pin: not said"
+        ],
+        "ev": "traced"
+      },
+      {
+        "t": "dpdt",
+        "id": "RL2",
+        "at": [
+          130,
+          500
+        ],
+        "label": "RL2 = Q4: 330 Ohm or 10 Ohm shunt",
+        "note": "coil traced to the 595's pin 4, Q4; released on the 100 uA and 1 mA ranges"
+      },
+      {
+        "t": "box",
+        "at": [
+          900,
+          1210,
+          250,
+          136
+        ],
+        "title": "U2027, 3157 analog switch = Q5",
+        "ev": "traced",
+        "lines": [
+          "select (pin 6) traced to the 595's pin 5",
+          "connected to the three 10.0 Ohm resistors",
+          "(which pins: not said)",
+          "pin 4 common, pin 3 at Q5 = 0, pin 1 at",
+          "Q5 = 1: usual pinout, not traced"
+        ]
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          16,
+          570
+        ],
+        "b": [
+          106,
+          570
+        ],
+        "label": "10 kOhm (01C)"
+      },
+      {
+        "t": "text",
+        "at": [
+          16,
+          596
+        ],
+        "text": "to HY3131 PB1",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": true
+      },
+      {
+        "t": "text",
+        "at": [
+          16,
+          610
+        ],
+        "text": "(pin 15)",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          342,
+          528
+        ],
+        "text": "2: via the 330 Ohm to R21 (9 mOhm)",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "wire",
+        "ev": "inferred",
+        "pts": [
+          "RL2.2",
+          [
+            372,
+            546
+          ],
+          [
+            372,
+            636
+          ],
+          "RL2.7"
+        ],
+        "dots": []
+      },
+      {
+        "t": "text",
+        "at": [
+          342,
+          660
+        ],
+        "text": "2-7 link: or 2-6",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          342,
+          700
+        ],
+        "text": "5: to the three 10 Ohm resistors",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          20,
+          690
+        ],
+        "text": "6: from the power",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          20,
+          704
+        ],
+        "text": "relay's common",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          40,
+          1180
+        ],
+        "text": "The current side",
+        "size": 15,
+        "anchor": "start",
+        "dim": false,
+        "bold": true
+      },
+      {
+        "t": "text",
+        "at": [
+          40,
+          1197
+        ],
+        "text": "traced, and it agrees with 0 Ohm from the current jack to COM with the meter off",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "jack",
+        "at": [
+          60,
+          1320
+        ],
+        "label": "current jack"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            72,
+            1320
+          ],
+          [
+            110,
+            1320
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "box",
+        "at": [
+          110,
+          1308,
+          60,
+          24
+        ],
+        "title": "fuse",
+        "lines": [],
+        "ev": "traced"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            170,
+            1320
+          ],
+          [
+            200,
+            1320
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "box",
+        "at": [
+          200,
+          1308,
+          70,
+          24
+        ],
+        "title": "fuse 2",
+        "lines": [],
+        "ev": "traced"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            270,
+            1320
+          ],
+          [
+            330,
+            1320
+          ]
+        ],
+        "dots": [
+          [
+            330,
+            1320
+          ]
+        ]
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            330,
+            1320
+          ],
+          [
+            330,
+            1250
+          ],
+          [
+            400,
+            1250
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "changeover",
+        "ev": "traced",
+        "c": [
+          400,
+          1250
+        ],
+        "up": [
+          490,
+          1230
+        ],
+        "down": [
+          490,
+          1270
+        ],
+        "label": "",
+        "up_label": "NC",
+        "down_label": "NO"
+      },
+      {
+        "t": "text",
+        "at": [
+          140,
+          1240
+        ],
+        "text": "HF3FF = Q3, through a transistor",
+        "size": 12,
+        "anchor": "start",
+        "dim": false,
+        "bold": true
+      },
+      {
+        "t": "text",
+        "at": [
+          500,
+          1274
+        ],
+        "text": "unconnected",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            490,
+            1230
+          ],
+          [
+            540,
+            1230
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          540,
+          1230
+        ],
+        "b": [
+          700,
+          1230
+        ],
+        "label": "R21, 9 mOhm: 1 A and top ranges"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            700,
+            1230
+          ],
+          [
+            780,
+            1230
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            330,
+            1320
+          ],
+          [
+            400,
+            1320
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "text",
+        "at": [
+          408,
+          1324
+        ],
+        "text": "RL2 pin 6",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          408,
+          1364
+        ],
+        "text": "RL2 pin 7 (and 2)",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          540,
+          1360
+        ],
+        "b": [
+          700,
+          1360
+        ],
+        "label": "330 Ohm: 100 uA, 1 mA"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            700,
+            1360
+          ],
+          [
+            780,
+            1360
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "text",
+        "at": [
+          408,
+          1414
+        ],
+        "text": "RL2 pin 5",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          540,
+          1410
+        ],
+        "b": [
+          700,
+          1410
+        ],
+        "label": "3 x 10 Ohm: 10 mA, 100 mA"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            700,
+            1410
+          ],
+          [
+            780,
+            1410
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            780,
+            1230
+          ],
+          [
+            780,
+            1470
+          ]
+        ],
+        "dots": [
+          [
+            780,
+            1320
+          ],
+          [
+            780,
+            1360
+          ],
+          [
+            780,
+            1410
+          ]
+        ]
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            780,
+            1320
+          ],
+          [
+            860,
+            1320
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "jack",
+        "at": [
+          872,
+          1320
+        ],
+        "label": "COM jack"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            330,
+            1320
+          ],
+          [
+            330,
+            1458
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "box",
+        "at": [
+          280,
+          1458,
+          110,
+          26
+        ],
+        "title": "diode bridge",
+        "lines": [],
+        "ev": "traced"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            390,
+            1470
+          ],
+          [
+            780,
+            1470
+          ]
+        ],
+        "dots": []
+      },
+      {
+        "t": "text",
+        "at": [
+          40,
+          1510
+        ],
+        "text": "Released (Q3 = 0, and no power): R21 straight across the input. Pulled in (Q3 = 1): R21 out, the current goes through RL2 to the 330 Ohm or the 10 Ohm shunt.",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            820,
+            1034
+          ],
+          [
+            820,
+            1090
+          ],
+          [
+            880,
+            1090
+          ]
+        ],
+        "dots": [
+          [
+            820,
+            1034
+          ]
+        ]
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          880,
+          1090
+        ],
+        "b": [
+          1000,
+          1090
+        ],
+        "label": "100 Ohm"
+      },
+      {
+        "t": "text",
+        "at": [
+          1008,
+          1094
+        ],
+        "text": "to HY3131 pin 1: RLD (seems so)",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            860,
+            636
+          ],
+          [
+            860,
+            700
+          ]
+        ],
+        "dots": [
+          [
+            860,
+            636
+          ]
+        ]
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          860,
+          700
+        ],
+        "b": [
+          980,
+          700
+        ],
+        "label": "R ?"
+      },
+      {
+        "t": "pin",
+        "at": [
+          980,
+          700
+        ],
+        "label": "pin 17: PB8",
+        "side": "left"
+      },
+      {
+        "t": "wire",
+        "ev": "traced",
+        "pts": [
+          [
+            100,
+            570
+          ],
+          [
+            100,
+            530
+          ]
+        ],
+        "dots": [
+          [
+            100,
+            570
+          ]
+        ]
+      },
+      {
+        "t": "resistor",
+        "ev": "traced",
+        "a": [
+          16,
+          530
+        ],
+        "b": [
+          100,
+          530
+        ],
+        "label": "1.5 M: PB0, pin 16"
+      },
+      {
+        "t": "text",
+        "at": [
+          800,
+          1346
+        ],
+        "text": "also HY3131 pin 10: PB3",
+        "size": 11,
+        "anchor": "start",
+        "dim": false,
+        "bold": false
+      },
+      {
+        "t": "text",
+        "at": [
+          774,
+          1000
+        ],
+        "text": "7: seems unconnected",
+        "size": 11,
+        "anchor": "start",
+        "dim": true,
+        "bold": false
+      }
+    ]
+  }
+}
