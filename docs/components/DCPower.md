@@ -152,8 +152,33 @@ What it needs before it is a feature:
 - **Plain DC current keeps Q1 off**, so a voltage on the V jack disturbs nothing outside the power function.
 - **The burden.** The voltage is taken before the shunt, so it includes the shunt's drop.
 
-Real AC power needs more: the current on a fast converter too (OP1's output is an input of AD2 and AD3 both), the
-V jack's AC coupling, and the phase trim. Not tried.
+## AC power
+
+Not tried as a whole; the board allows it ([FrontEnd.md](FrontEnd.md)), and each half has been seen working.
+
+| What real AC power needs | On the board |
+|---|---|
+| The voltage at the chip while a current range is set | RL4 keeps the V jack on the divider's 10 MOhm in every relay state |
+| The current on a fast converter | the stock's AC current path: the shunt at PB1, OP1, AD2 |
+| The voltage on the other fast converter | OP2 on SENSE into AD3: unused by the stock, measured working at 1 kHz (above) |
+| One reference for both | the shunts return to COM, which is PB3; the voltage is taken against the same ground |
+| The product | in the chip: with `SVXI` the mean of AD2 times AD3, and `SPHACAL` (R36) to trim the phase |
+
+So no relay state of its own: an AC current range as it is, with OP2, AD3 and the product switched on by
+registers. What is not known:
+
+- Both converters and the product running at once: never run.
+- The voltage through OP2 skips the stock's AC stage: about a third of its level, its frequency response and
+  accuracy unmeasured.
+- The phase between the two paths, and whether one trim value holds over frequency.
+- Whether the two fast converters disturb each other. One of them running shifts AD1 badly (above); AC power does
+  not use AD1.
+- A calibration for each pair of a voltage and a current range.
+
+A first test: a function generator into a 100 Ohm metal film resistor (about 3.3 V and 33 mA from a 50 Ohm source
+set to 5 Vrms), wired as below, the 100 mA range. Compare the chip's product with volts times amps taken one after
+the other. Then a film capacitor of 1.5 uF in series: at 1 kHz that is 45 degrees, and the real power should fall
+to about half of volts times amps.
 
 ## The wiring
 
