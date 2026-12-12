@@ -222,6 +222,7 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
             rows.push(("Bar graph".into(), if app.bargraph { "On" } else { "Off" }.into(), Action::BargraphToggle, app.bargraph));
+            rows.push(("Gamma".into(), if app.gamma.on { "On" } else { "Off" }.into(), Action::GammaOpen, app.gamma.on));
         }
         MenuPage::System => {
             rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));

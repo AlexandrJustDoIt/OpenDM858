@@ -180,6 +180,12 @@ export global Meter {
     // the menu's Brightness row, in percent
     in property <int> brightness: 100;
 
+    // the gamma screen (ui/gamma.slint): shown, the curve on, its nine output codes and the test pattern
+    in property <bool> gamma-shown;
+    in property <bool> gamma-enabled;
+    in property <[int]> gamma-points;
+    in property <image> gamma-pattern;
+
     // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
     // text and its buttons
     in property <bool> page-shown;
@@ -264,6 +270,12 @@ export global Meter {
     // the brightness slider: while the finger moves (shown, not kept), and where it lifts (kept)
     callback brightness-drag(int);
     callback brightness-set(int);
+    // the gamma sliders (index, code): while the finger moves, and where it lifts (kept); ON/OFF, RESET, DONE
+    callback gamma-drag(int, int);
+    callback gamma-set(int, int);
+    callback gamma-toggle();
+    callback gamma-reset();
+    callback gamma-close();
     callback browse-item(int);
     callback browse-confirm-item(int);
     callback kb-key(int);

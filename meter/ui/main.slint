@@ -20,6 +20,7 @@ import { DropList, MenuDialog, Toast } from "overlays.slint";
 import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
 import { GameScreen, GamePicker } from "game.slint";
 import { BlocksScreen } from "blocks.slint";
+import { GammaScreen } from "gamma.slint";
 
 export { Theme, Meter, ButtonData, PageLine, Reading }
 
@@ -120,7 +121,13 @@ export component MainWindow inherits Window {
         width: parent.width;
         height: parent.height;
     }
-    if Meter.toast != "" && !Meter.game-on: Toast {
+    if Meter.gamma-shown: GammaScreen {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+    if Meter.toast != "" && !Meter.game-on && !Meter.gamma-shown: Toast {
         x: (parent.width - self.width) / 2;
         y: 68px;
         text: Meter.toast;

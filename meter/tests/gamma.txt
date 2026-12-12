@@ -1,0 +1,22 @@
+# The display's gamma: Menu > Display > Gamma opens the calibration screen; a slider moves the curve (and switches
+# it on), RESET straightens it, DONE and the BACK key close the screen.
+press Menu
+press Display
+press Gamma
+expect overlays none
+frames 2
+shot target/test-shots/gamma.png
+# the 128 slider up by a hundred pixels: 128 -> about 192
+drag 829 254 829 154
+frames 2
+shot target/test-shots/gamma-moved.png
+press Curve ON
+press RESET
+press DONE
+expect screen main
+press Menu
+press Display
+press Gamma
+key back
+expect screen main
+expect overlays none

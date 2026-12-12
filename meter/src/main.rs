@@ -58,6 +58,7 @@ mod theme;
 mod net;
 mod remote;
 mod sysinfo;
+mod tcon;
 mod ui;
 mod view;
 mod web;

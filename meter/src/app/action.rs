@@ -136,6 +136,17 @@ pub enum Action {
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
     BrightnessPreview(u8),
+    /// The Display page's Gamma row: the calibration screen.
+    GammaOpen,
+    /// Its DONE (or BACK): close it.
+    GammaClose,
+    /// The curve on or off.
+    GammaToggle,
+    /// The curve back to the straight line.
+    GammaReset,
+    /// A slider (0..9) while a finger moves it: shown at once, kept when the finger lifts (`GammaSet`).
+    GammaPreview(u8, u8),
+    GammaSet(u8, u8),
     /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
     /// Clear the trend and the statistics of the Math page.
@@ -210,6 +221,14 @@ pub enum Action {
 }
 
 impl Action {
+    /// An action of the gamma screen.
+    pub fn is_gamma(self) -> bool {
+        matches!(
+            self,
+            Action::GammaOpen | Action::GammaClose | Action::GammaToggle | Action::GammaReset | Action::GammaPreview(..) | Action::GammaSet(..)
+        )
+    }
+
     /// An action of the game's own screen.
     pub fn is_game(self) -> bool {
         matches!(
@@ -771,6 +790,35 @@ impl App {
                 self.brightness = v.min(100);
                 self.apply_brightness();
             }
+            Action::GammaOpen => {
+                self.overlays.clear();
+                self.gamma_screen = true;
+            }
+            Action::GammaClose => {
+                self.gamma_screen = false;
+                self.save_state();
+            }
+            Action::GammaToggle => {
+                self.gamma.on = !self.gamma.on;
+                self.apply_gamma();
+                self.save_state();
+            }
+            Action::GammaReset => {
+                self.gamma.points = super::gamma::IDENTITY;
+                self.apply_gamma();
+                self.save_state();
+            }
+            Action::GammaPreview(i, v) | Action::GammaSet(i, v) => {
+                if let Some(p) = self.gamma.points.get_mut(i as usize) {
+                    *p = v;
+                    // moving a slider means the curve is wanted: it goes on
+                    self.gamma.on = true;
+                    self.apply_gamma();
+                    if matches!(a, Action::GammaSet(..)) {
+                        self.save_state();
+                    }
+                }
+            }
             Action::ContThresholdDown => {
                 self.step_cont_threshold(-1);
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
@@ -1093,6 +1141,17 @@ impl App {
         };
         let next = (cur + d).clamp(0, count - 1) as u8;
         self.meter.set_range(Range::Index(next)).map_err(String::from)
+    }
+
+    /// Loads the gamma table into the display (or switches the unit off).
+    pub(super) fn apply_gamma(&self) {
+        // only on the meter: its DSI panel is how the TCON is known to be the R40's (on a PC /dev/mem is something else)
+        if cfg!(test) || !std::path::Path::new("/sys/class/drm/card1-DSI-1").exists() {
+            return;
+        }
+        if let Err(e) = crate::tcon::set_gamma(self.gamma.active_table().as_ref()) {
+            eprintln!("opendm858: gamma: {e}");
+        }
     }
 
     pub(super) fn apply_brightness(&self) {

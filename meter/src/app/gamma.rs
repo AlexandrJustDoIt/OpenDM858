@@ -1,0 +1,194 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The display's gamma: a curve the user sets on nine sliders, the 256-entry table it makes for the TCON's gamma unit
+//! (src/tcon.rs), and the test pattern of the calibration screen.
+//!
+//! The panel (JD9365 with Rigol's own register table) is far from sRGB: nearly all of its light comes from the
+//! codes above 190, so the mid tones look flat and dark. The table maps each code the UI draws to the code the panel
+//! needs for it; the pattern shows, pixel for pixel, where the result still differs from an sRGB screen.
+
+/// The input codes the sliders stand at.
+pub const INPUTS: [u8; 9] = [0, 32, 64, 96, 128, 160, 192, 224, 255];
+
+/// The straight line: the panel gets what the UI draws.
+pub const IDENTITY: [u8; 9] = INPUTS;
+
+/// The curve: on or off, and the output code at each of [`INPUTS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gamma {
+    pub on: bool,
+    pub points: [u8; 9],
+}
+
+impl Default for Gamma {
+    fn default() -> Self {
+        Self { on: false, points: IDENTITY }
+    }
+}
+
+impl Gamma {
+    /// The 256 output codes, a smooth curve through the points (monotone cubic: no overshoot between two of them).
+    pub fn table(&self) -> [u8; 256] {
+        let xs = INPUTS.map(f64::from);
+        let ys = self.points.map(f64::from);
+        let n = xs.len();
+        let mut d = [0.0f64; 8];
+        for k in 0..n - 1 {
+            d[k] = (ys[k + 1] - ys[k]) / (xs[k + 1] - xs[k]);
+        }
+        // Fritsch-Carlson tangents
+        let mut m = [0.0f64; 9];
+        m[0] = d[0];
+        m[n - 1] = d[n - 2];
+        for k in 1..n - 1 {
+            m[k] = if d[k - 1] * d[k] <= 0.0 {
+                0.0
+            } else {
+                let (w1, w2) = (2.0 * (xs[k + 1] - xs[k]) + (xs[k] - xs[k - 1]), (xs[k + 1] - xs[k]) + 2.0 * (xs[k] - xs[k - 1]));
+                (w1 + w2) / (w1 / d[k - 1] + w2 / d[k])
+            };
+        }
+        let mut out = [0u8; 256];
+        for (i, o) in out.iter_mut().enumerate() {
+            let x = i as f64;
+            let k = (0..n - 1).find(|&k| x <= xs[k + 1]).unwrap_or(n - 2);
+            let h = xs[k + 1] - xs[k];
+            let t = (x - xs[k]) / h;
+            let (t2, t3) = (t * t, t * t * t);
+            let y = (2.0 * t3 - 3.0 * t2 + 1.0) * ys[k]
+                + (t3 - 2.0 * t2 + t) * h * m[k]
+                + (-2.0 * t3 + 3.0 * t2) * ys[k + 1]
+                + (t3 - t2) * h * m[k + 1];
+            *o = y.round().clamp(0.0, 255.0) as u8;
+        }
+        out
+    }
+
+    /// The table to load, or `None` when the curve is off (the panel then gets the codes as they are).
+    pub fn active_table(&self) -> Option<[u8; 256]> {
+        self.on.then(|| self.table())
+    }
+
+    /// `gamma_points=0,32,...` of the state file.
+    pub fn points_text(&self) -> String {
+        self.points.iter().map(u8::to_string).collect::<Vec<_>>().join(",")
+    }
+
+    pub fn parse_points(s: &str) -> Option<[u8; 9]> {
+        let v: Vec<u8> = s.split(',').map(|p| p.trim().parse::<u8>()).collect::<Result<_, _>>().ok()?;
+        v.try_into().ok()
+    }
+}
+
+/// The sRGB code of a relative luminance (0..1): what a calibrated screen shows as that much light.
+pub fn srgb_code(l: f64) -> u8 {
+    let v = if l <= 0.003_130_8 { 12.92 * l } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// The test pattern's size in pixels; it is shown 1:1.
+pub const PATTERN_W: usize = 560;
+pub const PATTERN_H: usize = 552;
+
+/// The rows of the pattern, for the labels beside it: (top y, height, label).
+pub const PATTERN_ROWS: [(usize, usize, &str); 9] = [
+    (0, 48, "Steps"),
+    (56, 28, "Grey"),
+    (86, 28, "Red"),
+    (116, 28, "Green"),
+    (146, 28, "Blue"),
+    (184, 76, "12.5 %"),
+    (268, 76, "25 %"),
+    (352, 76, "50 %"),
+    (436, 76, "75 %"),
+];
+
+/// Where the near-black steps start (0, 4, ... 40), under the matching rows.
+pub const PATTERN_DARK_Y: usize = 520;
+
+/// The fractions of the matching rows: a background of full and black lines (`on` of every `of` lines lit) and in
+/// its middle a solid square of the sRGB code of that much light. With the curve right the square disappears.
+const MATCH: [(usize, usize); 4] = [(1, 8), (1, 4), (1, 2), (3, 4)];
+
+/// The pattern, 0x00RRGGBB per pixel, row by row.
+pub fn pattern() -> Vec<u32> {
+    let (w, h) = (PATTERN_W, PATTERN_H);
+    let mut px = vec![0u32; w * h];
+    let grey = |v: u32| v << 16 | v << 8 | v;
+    let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, f: &dyn Fn(usize, usize) -> u32| {
+        for y in y0..y1.min(h) {
+            for x in x0..x1.min(w) {
+                px[y * w + x] = f(x, y);
+            }
+        }
+    };
+    // 16 steps, 0 .. 255
+    let sw = w / 16;
+    for i in 0..16 {
+        let v = (i * 255 / 15) as u32;
+        fill(i * sw, 0, (i + 1) * sw - 2, 48, &|_, _| grey(v));
+    }
+    // smooth ramps: grey, red, green, blue
+    for (r, mask) in [0x00ff_ffffu32, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff].into_iter().enumerate() {
+        let y0 = 56 + r * 30;
+        fill(0, y0, w, y0 + 28, &|x, _| {
+            let v = (x * 255 / (w - 1)) as u32;
+            grey(v) & mask
+        });
+    }
+    // the matching rows: grey, red, green, blue across
+    let cw = w / 4;
+    for (r, &(on, of)) in MATCH.iter().enumerate() {
+        let y0 = 184 + r * 84;
+        let solid = srgb_code(on as f64 / of as f64) as u32;
+        for (c, mask) in [0x00ff_ffffu32, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff].into_iter().enumerate() {
+            let x0 = c * cw;
+            fill(x0, y0, x0 + cw - 6, y0 + 76, &|_, y| if (y - y0) % of < on { mask } else { 0 });
+            fill(x0 + 34, y0 + 20, x0 + cw - 40, y0 + 56, &|_, _| grey(solid) & mask);
+        }
+    }
+    // near black: 0, 4, ... 40
+    let dw = w / 11;
+    for i in 0..11 {
+        let v = (i * 4) as u32;
+        fill(i * dw, PATTERN_DARK_Y, (i + 1) * dw - 2, h, &|_, _| grey(v));
+    }
+    px
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_identity_curve_is_the_identity_table() {
+        let t = Gamma { on: true, points: IDENTITY }.table();
+        assert!(t.iter().enumerate().all(|(i, &v)| v as usize == i));
+    }
+
+    #[test]
+    fn the_table_goes_through_its_points_and_does_not_overshoot() {
+        let g = Gamma { on: true, points: [0, 100, 150, 180, 200, 212, 224, 240, 255] };
+        let t = g.table();
+        for (x, y) in INPUTS.iter().zip(g.points) {
+            assert_eq!(t[*x as usize], y);
+        }
+        assert!(t.windows(2).all(|w| w[0] <= w[1]), "monotone points give a monotone table");
+    }
+
+    #[test]
+    fn points_round_trip_through_the_state_file() {
+        let g = Gamma { on: true, points: [0, 1, 2, 3, 4, 5, 6, 7, 255] };
+        assert_eq!(Gamma::parse_points(&g.points_text()), Some(g.points));
+        assert_eq!(Gamma::parse_points("1,2,3"), None);
+    }
+
+    #[test]
+    fn srgb_codes_of_the_matching_rows() {
+        assert_eq!(srgb_code(0.5), 188);
+        assert_eq!(srgb_code(0.25), 137);
+        assert_eq!(srgb_code(1.0), 255);
+        assert_eq!(pattern().len(), PATTERN_W * PATTERN_H);
+    }
+}

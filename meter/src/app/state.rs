@@ -143,6 +143,12 @@ impl App {
                     "value_fill" => self.value_fill = v.trim().parse::<u16>().ok().filter(|p| (30..=300).contains(p)),
                     "game_best" => self.game_best = v.trim().parse().unwrap_or(0),
                     "blocks_best" => self.blocks_best = v.trim().parse().unwrap_or(0),
+                    "gamma" => self.gamma.on = matches!(v.trim(), "1" | "true" | "on" | "yes"),
+                    "gamma_points" => {
+                        if let Some(p) = super::Gamma::parse_points(v) {
+                            self.gamma.points = p;
+                        }
+                    }
                     "game_sound" => self.game_sound = !matches!(v.trim(), "0" | "false" | "off" | "no"),
                     "bargraph" => self.bargraph = !matches!(v.trim(), "0" | "false" | "off" | "no"),
                     "scpi_idn" => self.scpi_idn_hp = v.trim().eq_ignore_ascii_case("34401A"),
@@ -186,7 +192,7 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "cont_hold_ms={}\nscpi_idn={}\nchart_view={}\nhist_bins={}\nbargraph={}\nvalue_fill={}\ngame_best={}\nblocks_best={}\ngame_sound={}\n",
+            "cont_hold_ms={}\nscpi_idn={}\nchart_view={}\nhist_bins={}\nbargraph={}\nvalue_fill={}\ngame_best={}\nblocks_best={}\ngame_sound={}\ngamma={}\ngamma_points={}\n",
             self.cont_hold_ms,
             if self.scpi_idn_hp { "34401A" } else { "DM858" },
             self.chart.view.name(),
@@ -195,7 +201,9 @@ impl App {
             self.value_fill.map_or(String::new(), |p| p.to_string()),
             self.game_best,
             self.blocks_best,
-            if self.game_sound { "on" } else { "off" }
+            if self.game_sound { "on" } else { "off" },
+            if self.gamma.on { "on" } else { "off" },
+            self.gamma.points_text()
         ));
         let (ntc, d) = (self.meter.settings().ntc, self.meter.settings().diode);
         content.push_str(&format!(

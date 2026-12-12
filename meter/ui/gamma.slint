@@ -1,0 +1,220 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The display's gamma (src/app/gamma.rs): a test pattern shown pixel for pixel on the left, nine sliders on the
+// right - the output code at the input codes 0, 32, ... 255 - and ON/OFF, RESET, DONE. A slider acts on the panel at
+// once (the TCON's gamma unit, src/tcon.rs). Fixed colours on black: the theme must not tint what is calibrated.
+
+import { Meter } from "meter.slint";
+
+component GammaBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    border-radius: 6px;
+    border-width: 2px;
+    border-color: root.on ? #45e57a : #5a6270;
+    background: ta.pressed ? #2a3340 : #12161c;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: #e8ecf0;
+        font-size: 16px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// one slider: 255 at the top of the track, 0 at its foot; + and - under it for a single step
+component GammaSlider inherits Rectangle {
+    in property <int> index;
+    in property <int> input;
+    in property <int> value;
+    property <length> track-y: 30px;
+    property <length> track-h: 400px;
+    property <length> knob-y: root.track-y + root.track-h - root.track-h * root.value / 255;
+
+    pure function at(y: length) -> int {
+        Math.clamp(Math.round((root.track-y + root.track-h - y) * 255 / root.track-h), 0, 255)
+    }
+
+    Text {
+        y: 4px;
+        width: parent.width;
+        text: root.input;
+        color: #8a93a2;
+        font-size: 13px;
+        horizontal-alignment: center;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.track-y;
+        width: 8px;
+        height: root.track-h;
+        border-radius: 4px;
+        background: #26303c;
+    }
+    // the input's own height: where the straight line would be
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.track-y + root.track-h - root.track-h * root.input / 255 - 1px;
+        width: 22px;
+        height: 2px;
+        background: #4a5868;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.knob-y;
+        width: 8px;
+        height: root.track-y + root.track-h - root.knob-y;
+        border-radius: 4px;
+        background: #3d8bfd;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.knob-y - self.height / 2;
+        width: 30px;
+        height: 14px;
+        border-radius: 7px;
+        background: #e8ecf0;
+    }
+    Text {
+        y: root.track-y + root.track-h + 6px;
+        width: parent.width;
+        text: root.value;
+        color: #e8ecf0;
+        font-size: 15px;
+        font-weight: 500;
+        horizontal-alignment: center;
+    }
+    TouchArea {
+        y: root.track-y - 12px;
+        height: root.track-h + 24px;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                Meter.gamma-drag(root.index, root.at(self.mouse-y + self.y));
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                Meter.gamma-set(root.index, root.at(self.mouse-y + self.y));
+            }
+        }
+        moved => {
+            if self.pressed {
+                Meter.gamma-drag(root.index, root.at(self.mouse-y + self.y));
+            }
+        }
+    }
+    GammaBtn {
+        x: 2px;
+        y: root.track-y + root.track-h + 28px;
+        width: parent.width - 4px;
+        height: 30px;
+        text: "+";
+        clicked => { Meter.gamma-set(root.index, Math.min(255, root.value + 1)); }
+    }
+    GammaBtn {
+        x: 2px;
+        y: root.track-y + root.track-h + 62px;
+        width: parent.width - 4px;
+        height: 30px;
+        text: "-";
+        clicked => { Meter.gamma-set(root.index, Math.max(0, root.value - 1)); }
+    }
+}
+
+export component GammaScreen inherits Rectangle {
+    background: #000000;
+    // every tap is taken here: nothing below reacts
+    TouchArea {}
+
+    // the pattern, 1:1 (src/app/gamma.rs PATTERN_W x PATTERN_H)
+    Image {
+        x: 64px;
+        y: 24px;
+        width: 560px;
+        height: 552px;
+        source: Meter.gamma-pattern;
+        image-rendering: pixelated;
+    }
+    // its rows (PATTERN_ROWS)
+    for row in [
+        { y: 0, h: 48, t: "Steps" }, { y: 56, h: 28, t: "Grey" }, { y: 86, h: 28, t: "Red" },
+        { y: 116, h: 28, t: "Green" }, { y: 146, h: 28, t: "Blue" }, { y: 184, h: 76, t: "12.5 %" },
+        { y: 268, h: 76, t: "25 %" }, { y: 352, h: 76, t: "50 %" }, { y: 436, h: 76, t: "75 %" },
+        { y: 520, h: 32, t: "0..40" }
+    ]: Text {
+        x: 2px;
+        y: 24px + row.y * 1px;
+        width: 56px;
+        height: row.h * 1px;
+        text: row.t;
+        color: #8a93a2;
+        font-size: 12px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 64px;
+        y: 4px;
+        width: 560px;
+        text: "Line fields: the square in the middle disappears when the curve is right";
+        color: #8a93a2;
+        font-size: 13px;
+    }
+    Text {
+        x: 64px;
+        y: 580px;
+        width: 560px;
+        text: "Near black: every step should differ from the one before";
+        color: #8a93a2;
+        font-size: 13px;
+    }
+
+    Text {
+        x: 640px;
+        y: 4px;
+        text: "DISPLAY GAMMA  -  output at input";
+        color: #e8ecf0;
+        font-size: 15px;
+        font-weight: 500;
+    }
+    for v[i] in Meter.gamma-points: GammaSlider {
+        x: 640px + i * 42px;
+        y: 24px;
+        width: 42px;
+        height: 530px;
+        index: i;
+        input: i == 8 ? 255 : i * 32;
+        value: v;
+    }
+    GammaBtn {
+        x: 640px;
+        y: 552px;
+        width: 116px;
+        height: 42px;
+        text: Meter.gamma-enabled ? "Curve ON" : "Curve OFF";
+        on: Meter.gamma-enabled;
+        clicked => { Meter.gamma-toggle(); }
+    }
+    GammaBtn {
+        x: 768px;
+        y: 552px;
+        width: 116px;
+        height: 42px;
+        text: "RESET";
+        clicked => { Meter.gamma-reset(); }
+    }
+    GammaBtn {
+        x: 896px;
+        y: 552px;
+        width: 116px;
+        height: 42px;
+        text: "DONE";
+        clicked => { Meter.gamma-close(); }
+    }
+}

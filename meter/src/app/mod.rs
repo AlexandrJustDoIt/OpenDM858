@@ -29,6 +29,7 @@ mod control;
 mod front;
 mod blocks;
 mod game;
+pub mod gamma;
 mod history;
 mod measure;
 mod overlay;
@@ -50,6 +51,7 @@ pub use blocks::Blocks;
 pub mod blocks_geo {
     pub use super::blocks::{cells, color, CELL, WELL_X, WELL_Y};
 }
+pub use gamma::Gamma;
 pub use game::{Game, Sym, FIELD_H, FIELD_W, ITEM, TIP_Y};
 pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
@@ -220,6 +222,9 @@ pub struct App {
     pub raw_seq: u64,
     /// Display brightness in percent (1..100), stock-like scaling applied on set.
     pub brightness: u8,
+    /// The display's gamma curve (src/app/gamma.rs), and its calibration screen on show.
+    pub gamma: Gamma,
+    pub gamma_screen: bool,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
     cont_beep_output: bool,
     /// Last DIODE beep range: 0=none, 1=0.030..0.75V, 2=0.75..2.0V.
@@ -405,6 +410,8 @@ impl App {
             limit_pass: None,
             limit_beep_output: false,
             brightness: 100,
+            gamma: Gamma::default(),
+            gamma_screen: false,
             cont_beep_output: false,
             diode_beep_range: 0,
             #[cfg(target_os = "linux")]
@@ -469,6 +476,7 @@ impl App {
             app.boot_default = boots_opendm858(&BootDisk::meter());
         }
         app.apply_brightness();
+        app.apply_gamma();
         app.refresh_net_status();
         app.measure();
         app
@@ -507,6 +515,14 @@ impl App {
         // the game covers the screen: BACK ends it, another key ends it and does its own job
         if self.in_game() && !a.is_game() && a != Action::Nop {
             self.end_game();
+            if matches!(a, Action::Back | Action::GoLocal) {
+                self.measure();
+                return;
+            }
+        }
+        // the gamma screen covers the screen too: BACK closes it, another key closes it and does its own job
+        if self.gamma_screen && !a.is_gamma() && a != Action::Nop {
+            self.gamma_screen = false;
             if matches!(a, Action::Back | Action::GoLocal) {
                 self.measure();
                 return;

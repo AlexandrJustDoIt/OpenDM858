@@ -134,6 +134,17 @@ impl Binding {
             tables.menu = sync(&self.menu, &[]);
         }
         g.set_brightness(app.brightness as i32);
+        g.set_gamma_shown(app.gamma_screen);
+        if app.gamma_screen {
+            g.set_gamma_enabled(app.gamma.on);
+            let pts: Vec<i32> = app.gamma.points.iter().map(|&v| v as i32).collect();
+            if g.get_gamma_points().iter().ne(pts.iter().copied()) {
+                g.set_gamma_points(ModelRc::new(VecModel::from(pts)));
+            }
+            if g.get_gamma_pattern().size().width == 0 {
+                g.set_gamma_pattern(gamma_pattern());
+            }
+        }
 
         let shown = !matches!(app.screen, Screen::Main | Screen::Browse);
         g.set_page_shown(shown);
@@ -664,6 +675,17 @@ fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
         model.remove(model.row_count() - 1);
     }
     buttons.iter().map(|b| b.action).collect()
+}
+
+/// The gamma screen's test pattern as an image (made once, when the screen first opens).
+fn gamma_pattern() -> slint::Image {
+    use crate::app::gamma;
+    let px = gamma::pattern();
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(gamma::PATTERN_W as u32, gamma::PATTERN_H as u32);
+    for (d, &s) in buf.make_mut_slice().iter_mut().zip(&px) {
+        *d = slint::Rgb8Pixel::new((s >> 16) as u8, (s >> 8) as u8, s as u8);
+    }
+    slint::Image::from_rgb8(buf)
 }
 
 fn color_of(v: u32) -> Color {
