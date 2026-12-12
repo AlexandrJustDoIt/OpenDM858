@@ -34,6 +34,8 @@ pub(super) struct Binding {
     game_sprites: Rc<VecModel<super::GameSprite>>,
     /// the gamma screen's nine slider values
     gamma_points: Rc<VecModel<i32>>,
+    /// where they stand with the curve straight (the calibration alone): the tracks' marks
+    gamma_defaults: Rc<VecModel<i32>>,
     /// FULL SCALE's cells
     blocks_cells: Rc<VecModel<super::GameSprite>>,
     /// the value's image when it is stretched: the reading and colour it shows
@@ -56,10 +58,12 @@ impl Binding {
             value_image: RefCell::new(None),
             game_sprites: Rc::new(VecModel::default()),
             gamma_points: Rc::new(VecModel::default()),
+            gamma_defaults: Rc::new(VecModel::default()),
             blocks_cells: Rc::new(VecModel::default()),
         };
         ui.global::<UiMeter>().set_game_sprites(ModelRc::from(b.game_sprites.clone()));
         ui.global::<UiMeter>().set_gamma_points(ModelRc::from(b.gamma_points.clone()));
+        ui.global::<UiMeter>().set_gamma_defaults(ModelRc::from(b.gamma_defaults.clone()));
         ui.global::<UiMeter>().set_blocks_cells(ModelRc::from(b.blocks_cells.clone()));
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -145,13 +149,23 @@ impl Binding {
             // row by row into the same model: a new model would make the sliders anew, and the one under the
             // finger would lose it
             let m = &self.gamma_points;
-            for (i, &v) in app.gamma.points.iter().enumerate() {
+            for (i, &v) in app.gamma.shown().iter().enumerate() {
                 if i < m.row_count() {
                     if m.row_data(i) != Some(v as i32) {
                         m.set_row_data(i, v as i32);
                     }
                 } else {
                     m.push(v as i32);
+                }
+            }
+            let d = &self.gamma_defaults;
+            for (i, &v) in app.gamma.defaults().iter().enumerate() {
+                if i < d.row_count() {
+                    if d.row_data(i) != Some(v as i32) {
+                        d.set_row_data(i, v as i32);
+                    }
+                } else {
+                    d.push(v as i32);
                 }
             }
             if g.get_gamma_pattern().size().width == 0 {

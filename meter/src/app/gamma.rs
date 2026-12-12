@@ -88,6 +88,53 @@ impl Gamma {
         self.on.then(|| self.words())
     }
 
+    /// The panel code a curve code ends up as (the green channel's calibration: the three are one table today).
+    fn panel(&self, code: u8) -> u8 {
+        self.cal.as_ref().map_or(code, |c| c[1][code as usize])
+    }
+
+    /// What the sliders show: the panel code each of [`INPUTS`] ends up as, the calibration included.
+    pub fn shown(&self) -> [u8; 9] {
+        let t = self.table();
+        INPUTS.map(|x| self.panel(t[x as usize]))
+    }
+
+    /// Where each slider stands with the curve straight: the calibration alone (the tracks' marks).
+    pub fn defaults(&self) -> [u8; 9] {
+        INPUTS.map(|x| self.panel(x))
+    }
+
+    /// A slider set to panel code `p`: the curve's point that comes nearest to it. Codes the calibration never
+    /// sends (the panel's fold) are not reachable; the slider lands on the nearer side.
+    pub fn set_shown(&mut self, i: usize, p: u8) {
+        let Some(pt) = self.points.get_mut(i) else { return };
+        *pt = match &self.cal {
+            None => p,
+            Some(c) => {
+                let c = &c[1];
+                (0..=255u8).min_by_key(|&k| ((c[k as usize] as i32 - p as i32).abs(), k)).unwrap_or(p)
+            }
+        };
+    }
+
+    /// One usable step up or down: the curve's point moves until the panel code changes.
+    pub fn step(&mut self, i: usize, up: bool) {
+        let Some(&start) = self.points.get(i) else { return };
+        let now = self.panel(start);
+        let mut k = start;
+        loop {
+            k = match (up, k) {
+                (true, 255) | (false, 0) => break,
+                (true, k) => k + 1,
+                (false, k) => k - 1,
+            };
+            if self.panel(k) != now {
+                break;
+            }
+        }
+        self.points[i] = k;
+    }
+
     /// `gamma-cal.txt`: three lines (R, G, B) of 256 codes.
     pub fn parse_cal(s: &str) -> Option<[[u8; 256]; 3]> {
         let mut cal = [[0u8; 256]; 3];
@@ -225,6 +272,25 @@ mod tests {
         let g = Gamma { on: true, points: IDENTITY, cal: Some(cal) };
         assert_eq!(g.words()[0], 0x00ff_fefd);
         assert_eq!(Gamma::parse_cal("1 2 3"), None);
+    }
+
+    #[test]
+    fn the_sliders_show_the_panel_codes_and_skip_the_fold() {
+        // a calibration with a fold: 0..99 -> 0..99, 100..255 -> 200..255 (codes 100..199 never sent)
+        let t: [u8; 256] = std::array::from_fn(|i| if i < 100 { i as u8 } else { (200 + (i - 100) * 55 / 155) as u8 });
+        let mut g = Gamma { on: true, points: IDENTITY, cal: Some([t; 3]) };
+        assert_eq!(g.shown()[0], 0);
+        assert_eq!(g.shown()[4], t[128]);
+        assert_eq!(g.defaults(), g.shown());
+        g.set_shown(3, 150); // inside the fold: the nearer side
+        assert!(g.shown()[3] == 99 || g.shown()[3] == 200, "{}", g.shown()[3]);
+        g.set_shown(3, 210);
+        assert!((g.shown()[3] as i32 - 210).abs() <= 1);
+        let before = g.shown()[3];
+        g.step(3, true);
+        assert!(g.shown()[3] > before);
+        g.step(3, false);
+        assert_eq!(g.shown()[3], before);
     }
 
     #[test]

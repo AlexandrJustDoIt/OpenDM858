@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // The display's gamma (src/app/gamma.rs): a test pattern shown pixel for pixel on the left, nine sliders on the
-// right - the output code at the input codes 0, 32, ... 255 - and ON/OFF, RESET, DONE. A slider acts on the panel at
+// right - the panel code each input code 0, 32, ... 255 ends up as, the camera's calibration included - and ON/OFF,
+// RESET, DONE. A slider acts on the panel at
 // once (the TCON's gamma unit, src/tcon.rs). Fixed colours on black: the theme must not tint what is calibrated.
 
 import { Meter } from "meter.slint";
@@ -35,6 +36,8 @@ component GammaBtn inherits Rectangle {
 component GammaSlider inherits Rectangle {
     in property <int> index;
     in property <int> input;
+    // where the slider stands with the curve straight: the calibration alone (or the input itself)
+    in property <int> default;
     in property <int> value;
     property <length> track-y: 30px;
     property <length> track-h: 400px;
@@ -60,10 +63,10 @@ component GammaSlider inherits Rectangle {
         border-radius: 4px;
         background: #26303c;
     }
-    // the input's own height: where the straight line would be
+    // the straight curve's height (RESET puts the slider back there)
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: root.track-y + root.track-h - root.track-h * root.input / 255 - 1px;
+        y: root.track-y + root.track-h - root.track-h * root.default / 255 - 1px;
         width: 22px;
         height: 2px;
         background: #4a5868;
@@ -115,7 +118,7 @@ component GammaSlider inherits Rectangle {
         width: parent.width - 4px;
         height: 30px;
         text: "+";
-        clicked => { Meter.gamma-set(root.index, Math.min(255, root.value + 1)); }
+        clicked => { Meter.gamma-step(root.index, true); }
     }
     GammaBtn {
         x: 2px;
@@ -123,7 +126,7 @@ component GammaSlider inherits Rectangle {
         width: parent.width - 4px;
         height: 30px;
         text: "-";
-        clicked => { Meter.gamma-set(root.index, Math.max(0, root.value - 1)); }
+        clicked => { Meter.gamma-step(root.index, false); }
     }
 }
 
@@ -178,7 +181,7 @@ export component GammaScreen inherits Rectangle {
     Text {
         x: 640px;
         y: 4px;
-        text: Meter.gamma-calibrated ? "DISPLAY GAMMA  -  camera calibrated" : "DISPLAY GAMMA  -  output at input";
+        text: Meter.gamma-calibrated ? "PANEL CODE at input  (camera calibrated)" : "PANEL CODE at input";
         color: #e8ecf0;
         font-size: 15px;
         font-weight: 500;
@@ -191,6 +194,7 @@ export component GammaScreen inherits Rectangle {
         index: i;
         input: i == 8 ? 255 : i * 32;
         value: v;
+        default: Meter.gamma-defaults[i];
     }
     GammaBtn {
         x: 640px;

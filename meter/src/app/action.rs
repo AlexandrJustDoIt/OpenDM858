@@ -147,6 +147,8 @@ pub enum Action {
     /// A slider (0..9) while a finger moves it: shown at once, kept when the finger lifts (`GammaSet`).
     GammaPreview(u8, u8),
     GammaSet(u8, u8),
+    /// A slider's + (true) or - : one panel code the calibration can send further.
+    GammaStep(u8, bool),
     /// Cycle trend sample interval (Auto, 20, 50, 100, 200, 400 ms).
     TrendIntervalNext,
     /// Clear the trend and the statistics of the Math page.
@@ -225,7 +227,7 @@ impl Action {
     pub fn is_gamma(self) -> bool {
         matches!(
             self,
-            Action::GammaOpen | Action::GammaClose | Action::GammaToggle | Action::GammaReset | Action::GammaPreview(..) | Action::GammaSet(..)
+            Action::GammaOpen | Action::GammaClose | Action::GammaToggle | Action::GammaReset | Action::GammaPreview(..) | Action::GammaSet(..) | Action::GammaStep(..)
         )
     }
 
@@ -809,8 +811,9 @@ impl App {
                 self.save_state();
             }
             Action::GammaPreview(i, v) | Action::GammaSet(i, v) => {
-                if let Some(p) = self.gamma.points.get_mut(i as usize) {
-                    *p = v;
+                if (i as usize) < self.gamma.points.len() {
+                    // the slider shows the panel code: the curve's point is what comes nearest to it
+                    self.gamma.set_shown(i as usize, v);
                     // moving a slider means the curve is wanted: it goes on
                     self.gamma.on = true;
                     self.apply_gamma();
@@ -818,6 +821,12 @@ impl App {
                         self.save_state();
                     }
                 }
+            }
+            Action::GammaStep(i, up) => {
+                self.gamma.step(i as usize, up);
+                self.gamma.on = true;
+                self.apply_gamma();
+                self.save_state();
             }
             Action::ContThresholdDown => {
                 self.step_cont_threshold(-1);

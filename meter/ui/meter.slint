@@ -185,6 +185,7 @@ export global Meter {
     in property <bool> gamma-enabled;
     in property <bool> gamma-calibrated;
     in property <[int]> gamma-points;
+    in property <[int]> gamma-defaults;
     in property <image> gamma-pattern;
 
     // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
@@ -274,6 +275,7 @@ export global Meter {
     // the gamma sliders (index, code): while the finger moves, and where it lifts (kept); ON/OFF, RESET, DONE
     callback gamma-drag(int, int);
     callback gamma-set(int, int);
+    callback gamma-step(int, bool);
     callback gamma-toggle();
     callback gamma-reset();
     callback gamma-close();

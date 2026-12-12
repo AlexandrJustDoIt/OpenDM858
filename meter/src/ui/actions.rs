@@ -104,6 +104,8 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_gamma_drag(move |i, v| q.borrow_mut().push(Action::GammaPreview(i.clamp(0, 8) as u8, v.clamp(0, 255) as u8)));
     let q = queue.clone();
     g.on_gamma_set(move |i, v| q.borrow_mut().push(Action::GammaSet(i.clamp(0, 8) as u8, v.clamp(0, 255) as u8)));
+    let q = queue.clone();
+    g.on_gamma_step(move |i, up| q.borrow_mut().push(Action::GammaStep(i.clamp(0, 8) as u8, up)));
     g.on_gamma_toggle(fixed(Action::GammaToggle));
     g.on_gamma_reset(fixed(Action::GammaReset));
     g.on_gamma_close(fixed(Action::GammaClose));
