@@ -228,6 +228,12 @@ network - or leaves it, with WiFi switched off - and the rail
 carries the Wi-Fi glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a dongle on a PC - for the UI
 previews and the scripts (`=1.2.3.4` sets its address).
 
+The wired settings (*Ethernet Config*) belong to the wire, and the wire is where the cable is: the meter's own socket
+or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved
+and stayed for two looks (`net::WireFollow`, `net::pick_wire`: the meter's own socket first), the interface it
+left gives up its DHCP client and its address and the other takes the settings, and the curtain's list gets a line.
+At the start the boot script makes the same choice (`initramfs.sh`), and the thread waits until it has.
+
 ## Adding a screen
 
 1. A `Screen` variant in `src/app/mod.rs`, and the action that opens it (`Action::Screen(...)` from a menu row in

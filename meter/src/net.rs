@@ -151,7 +151,7 @@ impl NetConfig {
     pub fn eth_status(&self) -> LinkStatus {
         #[cfg(target_os = "linux")]
         {
-            linux::link_status(linux::first_eth_iface().as_deref())
+            linux::link_status(linux::wire().as_deref())
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -217,6 +217,92 @@ pub fn scan_wifi_networks() -> Vec<String> {
     }
 }
 
+/// A wired interface as the meter finds it: its name, whether it hangs on USB (an Ethernet adapter and not the
+/// meter's own socket), and whether a cable is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wired {
+    pub name: String,
+    pub usb: bool,
+    pub carrier: bool,
+}
+
+/// The wire: of the wired interfaces the one with a cable in - the meter's own socket before an adapter, should
+/// both have one. With no cable anywhere it is the meter's own socket (an adapter if there is nothing else), so
+/// the settings have a home and a cable put in later finds its DHCP client asking.
+pub fn pick_wire(found: &[Wired]) -> Option<&str> {
+    let mut order: Vec<&Wired> = found.iter().collect();
+    order.sort_by(|a, b| (a.usb, &a.name).cmp(&(b.usb, &b.name)));
+    order.iter().find(|w| w.carrier).or(order.first()).map(|w| w.name.as_str())
+}
+
+/// What a look at the wired interfaces found new (`WireFollow::look`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WireNews {
+    /// The wire is another interface now: the settings leave `from` for `to`.
+    Moved { from: Option<String>, to: Option<String> },
+    /// A cable went into the interface that holds the settings: its DHCP client, which may sit in its long pause
+    /// after asking into a socket with nothing in it, should ask now.
+    CableIn(String),
+}
+
+/// Follows the cable from one wired interface to another. A look a second: when the wire (`pick_wire`) is another
+/// one than the one in use for two looks in a row - a link that is still settling changes its mind - it says from
+/// where to where, once. And it says when a cable goes into the interface in use.
+#[derive(Debug, Default)]
+pub struct WireFollow {
+    active: Option<String>,
+    pending: Option<Option<String>>,
+    /// Whether the interface in use had a cable in at the last look (not known before the first).
+    cable: Option<bool>,
+}
+
+impl WireFollow {
+    /// `active`: the interface that carries the settings now (what the boot gave them to), if any.
+    pub fn new(active: Option<String>) -> Self {
+        Self { active, pending: None, cable: None }
+    }
+
+    pub fn look(&mut self, found: &[Wired]) -> Option<WireNews> {
+        let cable_in = |name: &Option<String>| found.iter().any(|w| Some(&w.name) == name.as_ref() && w.carrier);
+        let now = pick_wire(found).map(str::to_string);
+        if now == self.active {
+            self.pending = None;
+            let cable = cable_in(&self.active);
+            let rose = self.cable == Some(false) && cable;
+            self.cable = Some(cable);
+            return self.active.clone().filter(|_| rose).map(WireNews::CableIn);
+        }
+        if self.pending.as_ref() != Some(&now) {
+            self.pending = Some(now);
+            return None;
+        }
+        self.pending = None;
+        // (the interface it goes to starts its client with the cable as it is now: no news of that cable later)
+        self.cable = Some(cable_in(&now));
+        let from = std::mem::replace(&mut self.active, now.clone());
+        Some(WireNews::Moved { from, to: now })
+    }
+}
+
+/// Whether a process started with these words is the DHCP client (busybox's udhcpc) of `iface`.
+pub fn is_dhcp_client_of(words: &[&[u8]], iface: &str) -> bool {
+    let Some(first) = words.first() else { return false };
+    let name = first.rsplit(|b| *b == b'/').next().unwrap_or(first);
+    name == b"udhcpc" && words.windows(2).any(|w| w[0] == b"-i" && w[1] == iface.as_bytes())
+}
+
+/// Starts following the cable (the meter only): `cfg` is what the boot applied, `tx` hears of each move.
+pub fn watch_wire(cfg: &NetConfig, tx: std::sync::mpsc::Sender<NetEvent>) {
+    #[cfg(target_os = "linux")]
+    {
+        linux::watch_wire(cfg.clone(), tx);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cfg, tx);
+    }
+}
+
 /// What a background network worker finished. Apply and the WiFi scan take seconds (wpa_supplicant,
 /// udhcpc, `iw`) and must not freeze the UI thread, so they run in worker threads and report back
 /// through the channel `App` keeps; `App::poll_net` picks the events up on its next pass.
@@ -224,6 +310,8 @@ pub fn scan_wifi_networks() -> Vec<String> {
 pub enum NetEvent {
     Applied(Result<String, String>),
     Scanned(Vec<String>),
+    /// The cable moved: the wire is a USB adapter's interface now, or the meter's own.
+    Wire { usb: bool },
 }
 
 /// Runs the blocking network work (the whole Apply: the wire, WiFi, SSH) off the UI thread.
@@ -277,23 +365,35 @@ mod linux {
         }
     }
 
-    pub(super) fn first_eth_iface() -> Option<String> {
-        if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
-            let mut names: Vec<String> = entries
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| n != "lo")
-                .collect();
-            names.sort();
-            // prefer eth*/en*/end*
-            if let Some(n) = names.iter().find(|n| n.starts_with("eth") || n.starts_with("en") || n.starts_with("end")).cloned() {
-                return Some(n);
-            }
-            if let Some(n) = names.into_iter().next() {
-                return Some(n);
-            }
-        }
-        std::path::Path::new("/sys/class/net/eth0").exists().then(|| "eth0".to_string())
+    /// The wired interfaces there are: Ethernet ones (type 1) that are no WiFi dongle's.
+    pub(super) fn wired_ifaces() -> Vec<super::Wired> {
+        let Ok(entries) = std::fs::read_dir("/sys/class/net") else { return Vec::new() };
+        let mut found: Vec<super::Wired> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| {
+                let dir = format!("/sys/class/net/{n}");
+                let ethernet = std::fs::read_to_string(format!("{dir}/type")).is_ok_and(|t| t.trim() == "1");
+                let wireless = ["wireless", "phy80211"].iter().any(|d| std::path::Path::new(&format!("{dir}/{d}")).exists());
+                ethernet && !wireless && n != "lo"
+            })
+            .map(|name| {
+                let dir = format!("/sys/class/net/{name}");
+                // the device behind it: an adapter's sits under the USB host's (.../usb1/1-1/1-1.4/...)
+                let usb = std::fs::canonicalize(format!("{dir}/device"))
+                    .is_ok_and(|d| d.components().any(|c| c.as_os_str().to_str().is_some_and(|c| c.starts_with("usb") && c[3..].parse::<u32>().is_ok())));
+                // (an interface that is down has no carrier to read: the file fails)
+                let carrier = std::fs::read_to_string(format!("{dir}/carrier")).is_ok_and(|c| c.trim() == "1");
+                super::Wired { name, usb, carrier }
+            })
+            .collect();
+        found.sort_by(|a, b| (a.usb, &a.name).cmp(&(b.usb, &b.name)));
+        found
+    }
+
+    /// The wire: the wired interface in use (`pick_wire`).
+    pub(super) fn wire() -> Option<String> {
+        super::pick_wire(&wired_ifaces()).map(str::to_string)
     }
 
     /// The WiFi interface the dongle shows up as (wlan0, or wl*/wlp* with predictable names).
@@ -365,37 +465,59 @@ mod linux {
         run_ok("ip", &["link", "set", wlan, "down"]);
     }
 
-    pub fn apply(cfg: &NetConfig) -> Result<String, String> {
-        let iface = first_eth_iface().ok_or_else(|| "no network interface found".to_string())?;
-        let _ = std::fs::create_dir_all("/etc");
-        let _ = std::fs::create_dir_all("/var/run");
+    /// Written by the boot when it has set the wire up (initramfs.sh).
+    const BOOT_SETTLED: &str = "/var/run/opendm858-wire";
+    /// One hand on the network at a time: Apply (a worker thread) and the cable's follower.
+    static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// The settings in force, for the follower: what the boot applied, then what each Apply did.
+    static IN_FORCE: std::sync::Mutex<Option<NetConfig>> = std::sync::Mutex::new(None);
 
-        // stop DHCP client if running
-        run_ok("killall", &["udhcpc"]);
-        let pid = format!("/var/run/udhcpc.{iface}.pid");
-        if let Ok(s) = std::fs::read_to_string(&pid) {
-            if let Ok(p) = s.trim().parse::<i32>() {
-                unsafe { libc::kill(p, libc::SIGTERM); }
+    /// Stops every DHCP client of `iface`: by what each process was started with, not by the pid file alone - a
+    /// second client on one interface (the boot's and an Apply's) shares the file with the first, and one of the
+    /// two would stay.
+    fn stop_dhcp(iface: &str) {
+        signal_dhcp(iface, libc::SIGTERM);
+        let _ = std::fs::remove_file(format!("/var/run/udhcpc.{iface}.pid"));
+    }
+
+    /// A signal to every DHCP client of `iface`: SIGTERM ends it, SIGUSR1 makes busybox's udhcpc ask now (renew
+    /// the lease it has, or look for one without waiting out its pause).
+    fn signal_dhcp(iface: &str, signal: libc::c_int) {
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+            let Ok(line) = std::fs::read(entry.path().join("cmdline")) else { continue };
+            let words: Vec<&[u8]> = line.split(|b| *b == 0).collect();
+            if super::is_dhcp_client_of(&words, iface) {
+                unsafe { libc::kill(pid, signal); }
             }
         }
-        let _ = std::fs::remove_file(&pid);
+    }
 
+    /// Gives the wire to `iface` as the settings say: DHCP, or the static address with its gateway and DNS.
+    fn raise_wire(cfg: &NetConfig, iface: &str) -> Result<(), String> {
+        stop_dhcp(iface);
+        run_ok("ip", &["addr", "flush", "dev", iface]);
+        run_ok("ip", &["link", "set", iface, "up"]);
         match cfg.mode {
             NetMode::Dhcp => {
-                run_ok("ip", &["addr", "flush", "dev", &iface]);
-                run_ok("ip", &["link", "set", &iface, "up"]);
                 ensure_udhcpc_script();
-                run("udhcpc", &["-i", &iface, "-s", UDHCPC_SCRIPT, "-p", &pid, "-b"]).map_err(|e| format!("DHCP start: {e}"))?;
+                // as the boot asks (initramfs.sh): under the meter's name, and for the network's NTP servers
+                let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+                let name = format!("hostname:{}", name.trim());
+                let pid = format!("/var/run/udhcpc.{iface}.pid");
+                let mut args = vec!["-i", iface, "-s", UDHCPC_SCRIPT, "-p", &pid, "-b", "-O", "ntpsrv"];
+                if name.len() > "hostname:".len() {
+                    args.extend(["-x", &name]);
+                }
+                run("udhcpc", &args).map_err(|e| format!("DHCP start: {e}"))?;
             }
             NetMode::Static => {
-                run_ok("ip", &["addr", "flush", "dev", &iface]);
-                run_ok("ip", &["link", "set", &iface, "up"]);
                 let cidr = mask_to_prefix(&cfg.mask).unwrap_or(24);
                 let addr = format!("{}/{}", cfg.ip.trim(), cidr);
-                run("ip", &["addr", "add", &addr, "dev", &iface]).map_err(|e| format!("set IP: {e}"))?;
+                run("ip", &["addr", "add", &addr, "dev", iface]).map_err(|e| format!("set IP: {e}"))?;
                 if !cfg.gw.trim().is_empty() {
                     run_ok("ip", &["route", "del", "default"]);
-                    run_ok("ip", &["route", "add", "default", "via", cfg.gw.trim(), "dev", &iface]);
+                    run_ok("ip", &["route", "add", "default", "via", cfg.gw.trim(), "dev", iface]);
                 }
                 let mut resolv = String::new();
                 for ns in cfg.dns.split(|c: char| c == ',' || c.is_whitespace()) {
@@ -411,6 +533,96 @@ mod linux {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Takes the wire from `iface`: its DHCP client stopped, its address and with it its routes gone - an address
+    /// left on a socket without a cable keeps the routes that lead nowhere. The interface stays up: that is how a
+    /// cable shows.
+    fn drop_wire(iface: &str) {
+        stop_dhcp(iface);
+        run_ok("ip", &["addr", "flush", "dev", iface]);
+    }
+
+    /// The wired interface the settings sit on now: the one with a DHCP client of its own, or with an address.
+    fn settled_wire(found: &[super::Wired]) -> Option<String> {
+        let has = |w: &&super::Wired| {
+            std::path::Path::new(&format!("/var/run/udhcpc.{}.pid", w.name)).exists() || read_iface_ipv4(&w.name).is_some()
+        };
+        found.iter().find(has).map(|w| w.name.clone())
+    }
+
+    /// Follows the cable, a look a second: every wired interface is kept up (a cable shows on no other), and when
+    /// the wire moves - the cable into a USB adapter, back into the meter, an adapter pulled out - the interface
+    /// it left gives up the settings and the one it went to takes them. A cable put into the interface that has
+    /// them already makes its DHCP client ask at once.
+    pub(super) fn watch_wire(cfg: NetConfig, tx: std::sync::mpsc::Sender<super::NetEvent>) {
+        *IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg);
+        let _ = std::thread::Builder::new().name("wire".into()).spawn(move || {
+            // The boot gives the wire its settings itself, beside the meter's start (initramfs.sh), and says so
+            // with this file. Until then the wire is the boot's: two that set it up at once leave two DHCP
+            // clients on it. No file after half a minute: another kind of boot, and the wire is ours.
+            let settled = std::path::Path::new(BOOT_SETTLED);
+            for _ in 0..30 {
+                if settled.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            let mut follow = super::WireFollow::new(settled_wire(&wired_ifaces()));
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let found = wired_ifaces();
+                for w in &found {
+                    let up = std::fs::read_to_string(format!("/sys/class/net/{}/flags", w.name))
+                        .ok()
+                        .and_then(|f| u32::from_str_radix(f.trim().trim_start_matches("0x"), 16).ok())
+                        .is_some_and(|f| f & 1 != 0);
+                    if !up {
+                        run_ok("ip", &["link", "set", &w.name, "up"]);
+                    }
+                }
+                let (from, to) = match follow.look(&found) {
+                    None => continue,
+                    Some(super::WireNews::CableIn(iface)) => {
+                        signal_dhcp(&iface, libc::SIGUSR1);
+                        continue;
+                    }
+                    Some(super::WireNews::Moved { from, to }) => (from, to),
+                };
+                let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(from) = &from {
+                    drop_wire(from);
+                }
+                let Some(to) = to else { continue };
+                let cfg = IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+                if let Err(e) = raise_wire(&cfg, &to) {
+                    eprintln!("opendm858: the wire on {to}: {e}");
+                }
+                eprintln!("opendm858: the wire moved from {} to {to}", from.as_deref().unwrap_or("nowhere"));
+                // (the first look after the start finds the boot's choice or makes one: no news to anyone)
+                if from.is_some() {
+                    let usb = found.iter().any(|w| w.name == to && w.usb);
+                    let _ = tx.send(super::NetEvent::Wire { usb });
+                }
+            }
+        });
+    }
+
+    pub fn apply(cfg: &NetConfig) -> Result<String, String> {
+        let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        *IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg.clone());
+        let found = wired_ifaces();
+        let iface = super::pick_wire(&found).map(str::to_string).ok_or_else(|| "no network interface found".to_string())?;
+        let _ = std::fs::create_dir_all("/etc");
+        let _ = std::fs::create_dir_all("/var/run");
+
+        // every DHCP client stops (the dongle's starts again below), and no other wired interface keeps an address
+        run_ok("killall", &["udhcpc"]);
+        for w in found.iter().filter(|w| w.name != iface) {
+            drop_wire(&w.name);
+        }
+        raise_wire(cfg, &iface)?;
 
         // a WiFi dongle joins the same way as the wire, when WiFi is on
         let mut done = iface;
@@ -471,7 +683,7 @@ mod linux {
     }
 
     pub fn status_text(cfg: &NetConfig) -> String {
-        let iface = first_eth_iface().unwrap_or_else(|| "(no iface)".into());
+        let iface = wire().unwrap_or_else(|| "(no iface)".into());
         let ip = read_iface_ipv4(&iface).unwrap_or_else(|| "-".into());
         let mut s = format!("Iface: {iface}\nMode: {}\nIP: {ip}", cfg.mode.name());
         if cfg.mode == NetMode::Static {
@@ -534,5 +746,128 @@ mod linux {
         let mut n: u32 = 0;
         for p in parts { n = (n << 8) | p as u32; }
         Some(n.count_ones() as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wired(name: &str, usb: bool, carrier: bool) -> Wired {
+        Wired { name: name.to_string(), usb, carrier }
+    }
+
+    /// The wire is where the cable is; the meter's own socket goes first when both have one, and it is the home of
+    /// the settings when nothing has.
+    #[test]
+    fn the_wire_is_where_the_cable_is() {
+        assert_eq!(pick_wire(&[]), None);
+        assert_eq!(pick_wire(&[wired("eth0", false, false)]), Some("eth0"), "the only one, cable or not");
+        assert_eq!(pick_wire(&[wired("eth0", false, false), wired("eth1", true, true)]), Some("eth1"), "the cable is in the adapter");
+        assert_eq!(pick_wire(&[wired("eth0", false, true), wired("eth1", true, true)]), Some("eth0"), "both: the meter's own");
+        assert_eq!(pick_wire(&[wired("eth0", false, false), wired("eth1", true, false)]), Some("eth0"), "neither: the meter's own");
+        // the names say nothing of which is the meter's: an adapter found first is eth0
+        assert_eq!(pick_wire(&[wired("eth0", true, true), wired("eth1", false, true)]), Some("eth1"));
+        assert_eq!(pick_wire(&[wired("eth0", true, false), wired("eth1", false, false)]), Some("eth1"));
+        // two adapters and no socket of its own (a PC): the first by name, the one with the cable before it
+        assert_eq!(pick_wire(&[wired("eth2", true, false), wired("eth1", true, false)]), Some("eth1"));
+        assert_eq!(pick_wire(&[wired("eth2", true, true), wired("eth1", true, false)]), Some("eth2"));
+    }
+
+    /// The follower says a move once, when it has held for two looks, and nothing while the wire stays.
+    #[test]
+    fn the_follower_says_a_move_once_it_holds() {
+        let own = |c| wired("eth0", false, c);
+        let adapter = |c| wired("eth1", true, c);
+        let name = |s: &str| Some(s.to_string());
+        let moved = |from: Option<&str>, to: &str| Some(WireNews::Moved { from: from.map(str::to_string), to: name(to) });
+        let mut f = WireFollow::new(name("eth0"));
+        // the cable in the meter: nothing to say, however long
+        for _ in 0..3 {
+            assert_eq!(f.look(&[own(true), adapter(false)]), None);
+        }
+        // pulled out: no cable anywhere, the settings stay where they are
+        assert_eq!(f.look(&[own(false), adapter(false)]), None);
+        // into the adapter: said at the second look, and only then
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        assert_eq!(f.look(&[own(false), adapter(true)]), moved(Some("eth0"), "eth1"));
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        // a link that drops for one look and is back moves nothing
+        assert_eq!(f.look(&[own(false), adapter(false)]), None);
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        // out of the adapter for good: back to the meter's own socket, which then waits for a cable
+        assert_eq!(f.look(&[own(false), adapter(false)]), None);
+        assert_eq!(f.look(&[own(false), adapter(false)]), moved(Some("eth1"), "eth0"));
+        // the adapter pulled out of the port while it had the wire
+        let mut f = WireFollow::new(name("eth1"));
+        assert_eq!(f.look(&[own(false)]), None);
+        assert_eq!(f.look(&[own(false)]), moved(Some("eth1"), "eth0"));
+        // a start with nothing settled: the first choice is made like a move, from nowhere
+        let mut f = WireFollow::new(None);
+        assert_eq!(f.look(&[own(true)]), None);
+        assert_eq!(f.look(&[own(true)]), moved(None, "eth0"));
+        // and two different answers in a row are not two looks of one
+        let mut f = WireFollow::new(name("eth0"));
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        assert_eq!(f.look(&[]), None);
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        assert_eq!(f.look(&[own(false), adapter(true)]), moved(Some("eth0"), "eth1"));
+    }
+
+    /// A cable put into the interface that holds the settings is said once, so its DHCP client asks at once: the
+    /// cable back in the meter after the adapter, or pulled and put back in the same socket.
+    #[test]
+    fn a_cable_into_the_wire_in_use_is_said_once() {
+        let own = |c| wired("eth0", false, c);
+        let adapter = |c| wired("eth1", true, c);
+        let cable_in = |n: &str| Some(WireNews::CableIn(n.to_string()));
+        // a start with the cable in: no news (the boot's client has its lease)
+        let mut f = WireFollow::new(Some("eth0".to_string()));
+        assert_eq!(f.look(&[own(true)]), None);
+        assert_eq!(f.look(&[own(true)]), None);
+        // pulled out and put back
+        assert_eq!(f.look(&[own(false)]), None);
+        assert_eq!(f.look(&[own(false)]), None);
+        assert_eq!(f.look(&[own(true)]), cable_in("eth0"));
+        assert_eq!(f.look(&[own(true)]), None);
+        // a start without a cable, and one put in
+        let mut f = WireFollow::new(Some("eth0".to_string()));
+        assert_eq!(f.look(&[own(false), adapter(false)]), None);
+        assert_eq!(f.look(&[own(true), adapter(false)]), cable_in("eth0"));
+        // from the adapter back to the meter: the settings go to the meter's socket while nothing is in it, and
+        // the cable arrives later
+        let mut f = WireFollow::new(Some("eth1".to_string()));
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        assert_eq!(f.look(&[own(false), adapter(false)]), None);
+        assert!(matches!(f.look(&[own(false), adapter(false)]), Some(WireNews::Moved { .. })));
+        assert_eq!(f.look(&[own(false), adapter(false)]), None);
+        assert_eq!(f.look(&[own(true), adapter(false)]), cable_in("eth0"));
+        // a move to an interface that has its cable already starts the client with it: no second word
+        let mut f = WireFollow::new(Some("eth0".to_string()));
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        assert!(matches!(f.look(&[own(false), adapter(true)]), Some(WireNews::Moved { .. })));
+        assert_eq!(f.look(&[own(false), adapter(true)]), None);
+        // a cable into the other interface while this one has the wire is no news of this kind (nor a move: the
+        // meter's own socket goes first only when it has a cable - and then it is a move)
+        let mut f = WireFollow::new(Some("eth0".to_string()));
+        assert_eq!(f.look(&[own(true), adapter(false)]), None);
+        assert_eq!(f.look(&[own(true), adapter(true)]), None);
+        assert_eq!(f.look(&[own(true), adapter(true)]), None);
+    }
+
+    /// A DHCP client is known by what it was started with: busybox's udhcpc, by any path, for this interface.
+    #[test]
+    fn a_dhcp_client_is_known_by_its_interface() {
+        let words = |line: &'static str| -> Vec<&'static [u8]> { line.split(' ').map(str::as_bytes).collect() };
+        assert!(is_dhcp_client_of(&words("udhcpc -i eth0 -s /etc/udhcpc.script -p /var/run/udhcpc.eth0.pid -b"), "eth0"));
+        assert!(is_dhcp_client_of(&words("/sbin/udhcpc -x hostname:DM858 -i eth1 -b"), "eth1"));
+        assert!(!is_dhcp_client_of(&words("udhcpc -i eth0 -b"), "eth1"), "another interface's");
+        assert!(!is_dhcp_client_of(&words("udhcpc -i eth10 -b"), "eth1"), "a longer name is another interface");
+        assert!(!is_dhcp_client_of(&words("udhcpc -i wlan0 -b -A 3"), "eth0"));
+        assert!(!is_dhcp_client_of(&words("sh -c udhcpc -i eth0"), "eth0"), "a shell that names it is not it");
+        assert!(!is_dhcp_client_of(&words("udhcpd -i eth0"), "eth0"));
+        assert!(!is_dhcp_client_of(&[], "eth0"));
+        assert!(!is_dhcp_client_of(&words("udhcpc -i"), "eth0"));
     }
 }

@@ -32,6 +32,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     // the USB socket is the meter's: with the simulated front end (a PC) nothing is mounted or looked for
     if !app.meter.is_sim() {
         app.usb = app::Usb::watch();
+        // and so is the network: the wire follows the cable between the meter's socket and a USB adapter's
+        app.watch_wire();
     }
     // the curtain's sheet moves on the running meter (a script has it open or shut in one step)
     app.animate = true;
