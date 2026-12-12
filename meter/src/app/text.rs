@@ -142,6 +142,11 @@ fn value_scale(r: &Reading) -> Option<(f64, &'static str, usize)> {
             if !(fs > 0.0 && fs.is_finite()) {
                 return None;
             }
+            // Volts and amperes keep their base unit on the top range, as the range label does: 1000 V reads
+            // `230.00 V` with four integer places, not `0.23000 kV` (same resolution, the unit of the range).
+            if r.unit != Unit::Ohm && fs >= 1e3 && fs < 1e4 {
+                return Some((1.0, "", 4));
+            }
             let (scaled, prefix) = si_prefix(fs);
             let factor = fs / scaled;
             // 1 -> 1 place, 10 -> 2, 100 -> 3 (a full scale of 50 MOhm has two)

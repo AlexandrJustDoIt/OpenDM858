@@ -19,6 +19,19 @@ fn starts_like_the_reference_picture() {
 }
 
 #[test]
+fn the_1000_v_range_reads_in_volts() {
+    use opendm858_dmm::{Range, Reading};
+    let r = Reading::new(230.0, Function::Dcv, Range::Index(4), false, 0);
+    assert_eq!(text::read_parts(Some(&r), Rate::Medium), ("230.0".to_string(), "V".to_string()));
+    assert_eq!(text::read_parts(Some(&r), Rate::Slow), ("230.00".to_string(), "V".to_string()));
+    let r = Reading::new(0.012, Function::Dcv, Range::Index(4), false, 0);
+    assert_eq!(text::read_parts(Some(&r), Rate::Slow), ("0.01".to_string(), "V".to_string()));
+    // the 10 kOhm range keeps its prefix
+    let r = Reading::new(4700.0, Function::Ohm2, Range::Index(2), false, 0);
+    assert_eq!(text::read_parts(Some(&r), Rate::Slow).1, "kΩ");
+}
+
+#[test]
 fn full_scale_labels_match_the_stock_ones() {
     assert_eq!(full_scale_label(Function::Dcv, 0), "100 mV");
     assert_eq!(full_scale_label(Function::Dcv, 4), "1000 V");
