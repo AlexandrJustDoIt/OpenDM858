@@ -35,6 +35,10 @@ impl App {
 
     pub(super) fn restore_saved_state(&mut self) {
         let Some(path) = self.state_file.as_ref() else { return };
+        // the camera's calibration of the panel, beside the state (tools/dm858/gamma-cal.py writes it)
+        if let Some(cal) = path.parent().and_then(|d| std::fs::read_to_string(d.join("gamma-cal.txt")).ok()) {
+            self.gamma.cal = super::Gamma::parse_cal(&cal);
+        }
         let Ok(text) = std::fs::read_to_string(path) else { return };
         for line in text.lines() {
             let line = line.trim();

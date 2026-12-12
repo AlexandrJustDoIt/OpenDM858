@@ -6,7 +6,7 @@
 //! TCON_GCTL. It costs no CPU per frame. The table is only reachable while the unit is off. Written through /dev/mem, as the BSP's `tcon_gamma` does.
 
 #[cfg(target_os = "linux")]
-pub fn set_gamma(table: Option<&[u8; 256]>) -> std::io::Result<()> {
+pub fn set_gamma(table: Option<&[u32; 256]>) -> std::io::Result<()> {
     const BASE: libc::off_t = 0x01c7_1000;
     const GCTL: usize = 0x000;
     const TABLE: usize = 0x400;
@@ -32,8 +32,7 @@ pub fn set_gamma(table: Option<&[u8; 256]>) -> std::io::Result<()> {
                 // off for the 256 words, a few microseconds, then on again
                 std::ptr::write_volatile(reg(GCTL), gctl & !GAMMA_EN);
                 for (i, &v) in t.iter().enumerate() {
-                    let v = v as u32;
-                    std::ptr::write_volatile(reg(TABLE + 4 * i), v << 16 | v << 8 | v);
+                    std::ptr::write_volatile(reg(TABLE + 4 * i), v & 0x00ff_ffff);
                 }
                 std::ptr::write_volatile(reg(GCTL), gctl | GAMMA_EN);
             }
@@ -45,6 +44,6 @@ pub fn set_gamma(table: Option<&[u8; 256]>) -> std::io::Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn set_gamma(_table: Option<&[u8; 256]>) -> std::io::Result<()> {
+pub fn set_gamma(_table: Option<&[u32; 256]>) -> std::io::Result<()> {
     Ok(())
 }

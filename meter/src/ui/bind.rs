@@ -141,6 +141,7 @@ impl Binding {
         g.set_gamma_shown(app.gamma_screen);
         if app.gamma_screen {
             g.set_gamma_enabled(app.gamma.on);
+            g.set_gamma_calibrated(app.gamma.cal.is_some());
             // row by row into the same model: a new model would make the sliders anew, and the one under the
             // finger would lose it
             let m = &self.gamma_points;

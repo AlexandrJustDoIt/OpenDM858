@@ -14,16 +14,20 @@ pub const INPUTS: [u8; 9] = [0, 32, 64, 96, 128, 160, 192, 224, 255];
 /// The straight line: the panel gets what the UI draws.
 pub const IDENTITY: [u8; 9] = INPUTS;
 
-/// The curve: on or off, and the output code at each of [`INPUTS`].
+/// The curve: on or off, the output code at each of [`INPUTS`], and a measured calibration under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gamma {
     pub on: bool,
     pub points: [u8; 9],
+    /// The panel's calibration per channel (R, G, B: the code the panel needs for each sRGB code), measured with a
+    /// camera (tools/dm858/gamma-cal.py) and kept in `gamma-cal.txt` beside the state file. The sliders' curve
+    /// comes first, this after it: with the sliders straight the calibration is what the panel gets.
+    pub cal: Option<[[u8; 256]; 3]>,
 }
 
 impl Default for Gamma {
     fn default() -> Self {
-        Self { on: false, points: IDENTITY }
+        Self { on: false, points: IDENTITY, cal: None }
     }
 }
 
@@ -65,9 +69,34 @@ impl Gamma {
         out
     }
 
+    /// The TCON's table, 0x00RRGGBB per code: the curve, then the calibration of each channel.
+    pub fn words(&self) -> [u32; 256] {
+        let t = self.table();
+        let mut out = [0u32; 256];
+        for (o, &v) in out.iter_mut().zip(&t) {
+            let [r, g, b] = match &self.cal {
+                Some(c) => [c[0][v as usize], c[1][v as usize], c[2][v as usize]],
+                None => [v, v, v],
+            };
+            *o = (r as u32) << 16 | (g as u32) << 8 | b as u32;
+        }
+        out
+    }
+
     /// The table to load, or `None` when the curve is off (the panel then gets the codes as they are).
-    pub fn active_table(&self) -> Option<[u8; 256]> {
-        self.on.then(|| self.table())
+    pub fn active_words(&self) -> Option<[u32; 256]> {
+        self.on.then(|| self.words())
+    }
+
+    /// `gamma-cal.txt`: three lines (R, G, B) of 256 codes.
+    pub fn parse_cal(s: &str) -> Option<[[u8; 256]; 3]> {
+        let mut cal = [[0u8; 256]; 3];
+        let mut lines = s.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+        for ch in cal.iter_mut() {
+            let v: Vec<u8> = lines.next()?.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
+            *ch = v.try_into().ok()?;
+        }
+        Some(cal)
     }
 
     /// `gamma_points=0,32,...` of the state file.
@@ -163,13 +192,13 @@ mod tests {
 
     #[test]
     fn the_identity_curve_is_the_identity_table() {
-        let t = Gamma { on: true, points: IDENTITY }.table();
+        let t = Gamma { on: true, points: IDENTITY, cal: None }.table();
         assert!(t.iter().enumerate().all(|(i, &v)| v as usize == i));
     }
 
     #[test]
     fn the_table_goes_through_its_points_and_does_not_overshoot() {
-        let g = Gamma { on: true, points: [0, 100, 150, 180, 200, 212, 224, 240, 255] };
+        let g = Gamma { on: true, points: [0, 100, 150, 180, 200, 212, 224, 240, 255], cal: None };
         let t = g.table();
         for (x, y) in INPUTS.iter().zip(g.points) {
             assert_eq!(t[*x as usize], y);
@@ -179,9 +208,23 @@ mod tests {
 
     #[test]
     fn points_round_trip_through_the_state_file() {
-        let g = Gamma { on: true, points: [0, 1, 2, 3, 4, 5, 6, 7, 255] };
+        let g = Gamma { on: true, points: [0, 1, 2, 3, 4, 5, 6, 7, 255], cal: None };
         assert_eq!(Gamma::parse_points(&g.points_text()), Some(g.points));
         assert_eq!(Gamma::parse_points("1,2,3"), None);
+    }
+
+    #[test]
+    fn the_calibration_comes_after_the_curve() {
+        let mut text = String::new();
+        for k in 0..3u32 {
+            let line: Vec<String> = (0..256u32).map(|i| (255 - (i + k).min(255)).to_string()).collect();
+            text.push_str(&line.join(" "));
+            text.push('\n');
+        }
+        let cal = Gamma::parse_cal(&text).expect("three lines of 256");
+        let g = Gamma { on: true, points: IDENTITY, cal: Some(cal) };
+        assert_eq!(g.words()[0], 0x00ff_fefd);
+        assert_eq!(Gamma::parse_cal("1 2 3"), None);
     }
 
     #[test]

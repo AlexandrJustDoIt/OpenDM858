@@ -178,7 +178,7 @@ export component GammaScreen inherits Rectangle {
     Text {
         x: 640px;
         y: 4px;
-        text: "DISPLAY GAMMA  -  output at input";
+        text: Meter.gamma-calibrated ? "DISPLAY GAMMA  -  camera calibrated" : "DISPLAY GAMMA  -  output at input";
         color: #e8ecf0;
         font-size: 15px;
         font-weight: 500;

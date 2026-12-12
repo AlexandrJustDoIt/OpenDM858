@@ -1149,7 +1149,7 @@ impl App {
         if cfg!(test) || !std::path::Path::new("/sys/class/drm/card1-DSI-1").exists() {
             return;
         }
-        if let Err(e) = crate::tcon::set_gamma(self.gamma.active_table().as_ref()) {
+        if let Err(e) = crate::tcon::set_gamma(self.gamma.active_words().as_ref()) {
             eprintln!("opendm858: gamma: {e}");
         }
     }
