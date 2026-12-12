@@ -3,7 +3,7 @@
 
 //! The gamma unit of the R40's TCON-LCD0 (0x01c71000), which mainline's sun4i-tcon leaves unused: a table of 256
 //! entries 0x00RRGGBB at 0x400 that maps every code of the frame on its way to the panel, switched on by bit 30 of
-//! TCON_GCTL. It costs no CPU per frame. Written through /dev/mem, as the BSP's `tcon_gamma` does.
+//! TCON_GCTL. It costs no CPU per frame. The table is only reachable while the unit is off. Written through /dev/mem, as the BSP's `tcon_gamma` does.
 
 #[cfg(target_os = "linux")]
 pub fn set_gamma(table: Option<&[u8; 256]>) -> std::io::Result<()> {
@@ -28,7 +28,9 @@ pub fn set_gamma(table: Option<&[u8; 256]>) -> std::io::Result<()> {
         let gctl = std::ptr::read_volatile(reg(GCTL));
         match table {
             Some(t) => {
-                // the table is written with the unit running: a frame may show half of the old one, nothing worse
+                // the table takes writes only with the unit off (on, it reads back as TCON_GCTL and ignores them):
+                // off for the 256 words, a few microseconds, then on again
+                std::ptr::write_volatile(reg(GCTL), gctl & !GAMMA_EN);
                 for (i, &v) in t.iter().enumerate() {
                     let v = v as u32;
                     std::ptr::write_volatile(reg(TABLE + 4 * i), v << 16 | v << 8 | v);

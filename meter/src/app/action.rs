@@ -1144,7 +1144,7 @@ impl App {
     }
 
     /// Loads the gamma table into the display (or switches the unit off).
-    pub(super) fn apply_gamma(&self) {
+    pub fn apply_gamma(&self) {
         // only on the meter: its DSI panel is how the TCON is known to be the R40's (on a PC /dev/mem is something else)
         if cfg!(test) || !std::path::Path::new("/sys/class/drm/card1-DSI-1").exists() {
             return;

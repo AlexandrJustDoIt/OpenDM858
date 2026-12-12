@@ -192,6 +192,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             if first_frame {
                 eprintln!("opendm858: first frame {} ms after start", started.elapsed().as_millis());
                 first_frame = false;
+                // the first flip sets the mode, and the kernel's TCON set-up clears the gamma unit: load it again
+                app.apply_gamma();
             }
             if let Some(s) = stats.as_mut() {
                 s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), held.iter().map(|r| (r.w * r.h) as u64).sum());

@@ -32,6 +32,8 @@ pub(super) struct Binding {
     preview: RefCell<Plot>,
     /// the game's sprites
     game_sprites: Rc<VecModel<super::GameSprite>>,
+    /// the gamma screen's nine slider values
+    gamma_points: Rc<VecModel<i32>>,
     /// FULL SCALE's cells
     blocks_cells: Rc<VecModel<super::GameSprite>>,
     /// the value's image when it is stretched: the reading and colour it shows
@@ -53,9 +55,11 @@ impl Binding {
             preview: RefCell::new(Plot::default()),
             value_image: RefCell::new(None),
             game_sprites: Rc::new(VecModel::default()),
+            gamma_points: Rc::new(VecModel::default()),
             blocks_cells: Rc::new(VecModel::default()),
         };
         ui.global::<UiMeter>().set_game_sprites(ModelRc::from(b.game_sprites.clone()));
+        ui.global::<UiMeter>().set_gamma_points(ModelRc::from(b.gamma_points.clone()));
         ui.global::<UiMeter>().set_blocks_cells(ModelRc::from(b.blocks_cells.clone()));
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -137,9 +141,17 @@ impl Binding {
         g.set_gamma_shown(app.gamma_screen);
         if app.gamma_screen {
             g.set_gamma_enabled(app.gamma.on);
-            let pts: Vec<i32> = app.gamma.points.iter().map(|&v| v as i32).collect();
-            if g.get_gamma_points().iter().ne(pts.iter().copied()) {
-                g.set_gamma_points(ModelRc::new(VecModel::from(pts)));
+            // row by row into the same model: a new model would make the sliders anew, and the one under the
+            // finger would lose it
+            let m = &self.gamma_points;
+            for (i, &v) in app.gamma.points.iter().enumerate() {
+                if i < m.row_count() {
+                    if m.row_data(i) != Some(v as i32) {
+                        m.set_row_data(i, v as i32);
+                    }
+                } else {
+                    m.push(v as i32);
+                }
             }
             if g.get_gamma_pattern().size().width == 0 {
                 g.set_gamma_pattern(gamma_pattern());
