@@ -104,8 +104,8 @@ fn sensor_choices(app: &App) -> Vec<(String, Action, bool)> {
     v
 }
 
-/// The sensors under the range button in the Sensor function: twenty in two columns of ten rows, from the button's
-/// left edge, so the list stays inside the screen.
+/// The sensors under the range button in the Sensor function: twenty-one in two columns of eleven rows (down to
+/// y 588 of 600), from the button's left edge, so the list stays inside the screen.
 fn sensor_dropdown_items(app: &App) -> Vec<Button> {
     let col_w = 250;
     sensor_choices(app)

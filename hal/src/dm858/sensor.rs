@@ -193,12 +193,13 @@ const fn ntc(name: &'static str, short: &'static str, part: &'static str, r25_oh
 
 /// The popular NTCs: the generic probes, and makers' parts with their datasheet B (the B25/xx their datasheet
 /// gives as the main constant).
-pub const NTC_PRESETS: [NtcPreset; 8] = [
+pub const NTC_PRESETS: [NtcPreset; 9] = [
     ntc("NTC 10k B3950", "NTC 10k/3950", "generic probe (B25/50 3950 K)", 10_000, 3950),
     ntc("NTC 10k 103AT-2", "NTC 103AT-2", "Semitec 103AT-2 (B25/85 3435 K)", 10_000, 3435),
     ntc("NTC 10k NCP18XH103", "NTC NCP18XH", "Murata NCP18XH103 (B25/50 3380 K)", 10_000, 3380),
     ntc("NTC 10k NTCLE100", "NTC NTCLE100", "Vishay NTCLE100E3103 (B25/85 3977 K)", 10_000, 3977),
     ntc("NTC 10k B57861S", "NTC B57861S", "TDK B57861S0103 (B25/100 3988 K)", 10_000, 3988),
+    ntc("NTC 5.6k 562CT-4", "NTC 562CT-4", "Semitec 562CT-4 (B25/85 3200 K)", 5_600, 3200),
     ntc("NTC 100k B3950", "NTC 100k/3950", "generic 3D-printer probe (3950 K)", 100_000, 3950),
     ntc("NTC 100k B57560G", "NTC B57560G", "TDK B57560G104 (B25/100 4092 K)", 100_000, 4092),
     ntc("NTC 100k 104GT-2", "NTC 104GT-2", "Semitec 104GT-2 (B25/85 4267 K)", 100_000, 4267),
@@ -268,6 +269,12 @@ mod tests {
         assert_eq!(fmt_ohm(2252), "2.252k");
         assert!(NTC_PRESETS[1].params.preset().is_some());
         assert_eq!(NtcParams::default(), NTC_PRESETS[0].params);
+        // Semitec 562CT-4: 5.6k at 25 °C, B25/85 3200 K - its 85 °C point (beta model) reads back as 85 °C
+        let ct = NTC_PRESETS.iter().find(|q| q.short == "NTC 562CT-4").unwrap().params;
+        assert_eq!((ct.r25_ohm, ct.beta_k), (5_600, 3200));
+        let r85 = 5_600.0 * (3200.0f64 * (1.0 / 358.15 - 1.0 / 298.15)).exp();
+        assert!((ct.temp(r85).unwrap() - 85.0).abs() < 0.01);
+        assert_eq!(ct.short(), "NTC 562CT-4");
     }
 
     #[test]
