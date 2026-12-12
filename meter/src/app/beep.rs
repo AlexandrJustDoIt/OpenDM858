@@ -5,7 +5,50 @@
 //! each reading); here a thread of its own switches the stock driver, /dev/ord_gpio_ctl, as it says. The driver's
 //! ioctls may sleep - switching the PWM off waits out its period - so neither the core nor the screen calls them.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use opendm858_dmm::core::beeper::Sound;
+
+/// The beeper's switch (the curtain's Beeper, Utility > Beeper). Off, the buzzer stays silent whatever the core's
+/// beeper says: continuity, a diode and the limits are still judged, and nothing sounds.
+#[derive(Clone, Default)]
+pub struct Mute(Arc<Muted>);
+
+#[derive(Default)]
+struct Muted {
+    off: AtomicBool,
+    /// the buzzer behind the switch, to silence it at once when it is switched off while it sounds
+    buzzer: Mutex<Option<Arc<Mutex<Sound>>>>,
+}
+
+impl Mute {
+    /// `sound` behind this switch: what the core's beeper tells it reaches the buzzer only while the switch is on.
+    pub fn gate(&self, sound: Sound) -> Sound {
+        let buzzer = Arc::new(Mutex::new(sound));
+        *self.0.buzzer.lock().unwrap_or_else(|e| e.into_inner()) = Some(buzzer.clone());
+        let me = self.clone();
+        Box::new(move |on| {
+            let on = on && !me.is_off();
+            (buzzer.lock().unwrap_or_else(|e| e.into_inner()))(on)
+        })
+    }
+
+    /// The beeper on or off. Switched off while it sounds, it stops at once; switched on, it sounds from the next
+    /// beep.
+    pub fn set(&self, on: bool) {
+        self.0.off.store(!on, Ordering::Relaxed);
+        if !on {
+            if let Some(buzzer) = self.0.buzzer.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                (buzzer.lock().unwrap_or_else(|e| e.into_inner()))(false);
+            }
+        }
+    }
+
+    fn is_off(&self) -> bool {
+        self.0.off.load(Ordering::Relaxed)
+    }
+}
 
 /// The stock ioctls: the beeper's state (the driver switches nothing while it is off), the beeper on or off.
 #[cfg(target_os = "linux")]
@@ -80,4 +123,38 @@ pub fn buzzer() -> Option<Sound> {
 #[cfg(not(target_os = "linux"))]
 pub fn buzzer() -> Option<Sound> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_keeps_the_buzzer_silent_and_stops_it_at_once() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let h = heard.clone();
+        let mute = Mute::default();
+        let mut sound = mute.gate(Box::new(move |on| h.lock().unwrap().push(on)));
+        let take = || std::mem::take(&mut *heard.lock().unwrap());
+        // on: as the core's beeper says
+        sound(true);
+        sound(false);
+        assert_eq!(take(), [true, false]);
+        // switched off while it sounds: silent at once, and what the beeper says after that is silence
+        sound(true);
+        mute.set(false);
+        assert_eq!(take(), [true, false]);
+        sound(false);
+        sound(true);
+        assert_eq!(take(), [false, false]);
+        // on again: from the next beep
+        mute.set(true);
+        assert!(take().is_empty());
+        sound(true);
+        assert_eq!(take(), [true]);
+        // a switch with no buzzer behind it (the simulated meter) is a state and nothing more
+        let none = Mute::default();
+        none.set(false);
+        none.set(true);
+    }
 }

@@ -16,6 +16,7 @@ mod hist;
 mod icons;
 pub(crate) mod layout;
 mod plot;
+mod qr;
 mod scale;
 mod under;
 mod xrgb;
@@ -35,7 +36,7 @@ use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
 
 use crate::app::{Action, App, Screen};
 use crate::input::gesture::{Area, ChartGesture, Gestures, Out, Pointer};
-use crate::input::touch::{Phase, Touch};
+use crate::input::touch::{Phase, Touch, REMOTE};
 use layout::{H, W};
 use crate::view::View;
 use xrgb::Xrgb8888;
@@ -76,6 +77,8 @@ pub struct SlintView {
     whole: Cell<bool>,
     /// A frame has been drawn: the first one is whole by itself.
     started: Cell<bool>,
+    /// How much of the curtain's sheet the last frame showed.
+    reveal_was: Cell<i32>,
     /// The faces the value can be drawn in (`fonts`).
     faces: Vec<String>,
     /// The fingers: one is Slint's pointer, two a gesture on the trend (`crate::input::gesture`).
@@ -83,6 +86,12 @@ pub struct SlintView {
     /// The value axis a vertical gesture took hold on (low, high): `Some(None)` when none was on show (no readings
     /// yet), and then the gesture does nothing.
     value_from: Option<Option<(f64, f64)>>,
+    /// The panel's fingers that came down on a locked touch screen ([`SlintView::shut_out`]), and the one of them
+    /// that holds the curtain's handle.
+    shut_out: Vec<u32>,
+    holder: Option<u32>,
+    /// The finger that has the curtain's sheet by its handle ([`SlintView::pull`]).
+    puller: Option<u32>,
 }
 
 impl SlintView {
@@ -121,10 +130,73 @@ impl SlintView {
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
             started: Cell::new(false),
+            reveal_was: Cell::new(0),
             faces,
             gestures: Gestures::default(),
             value_from: None,
+            shut_out: Vec::new(),
+            holder: None,
+            puller: None,
         })
+    }
+
+    /// The touch lock (the curtain's switch): a finger that comes down on the panel while it is on reaches nothing,
+    /// whatever it does until it lifts - also once the screen is unlocked under it. Down on the curtain's handle it
+    /// starts the hold that unlocks (`App::watch_curtain` times it), which ends when it leaves the handle or lifts;
+    /// down anywhere else the toast says how to unlock. True: the step is not the screen's.
+    fn shut_out(&mut self, app: &mut App, t: Touch) -> bool {
+        if t.phase == Phase::Down {
+            self.shut_out.retain(|id| *id != t.id);
+            if !app.touch_lock {
+                return false;
+            }
+            self.shut_out.push(t.id);
+            if layout::HANDLE.contains(t.x, t.y) {
+                self.holder = Some(t.id);
+                app.lock_hold = Some(app.clock.now());
+            } else {
+                app.say(crate::app::LOCKED);
+            }
+            return true;
+        }
+        if !self.shut_out.contains(&t.id) {
+            return false;
+        }
+        let lifted = matches!(t.phase, Phase::Up | Phase::Cancel);
+        if lifted {
+            self.shut_out.retain(|id| *id != t.id);
+        }
+        if self.holder == Some(t.id) && (lifted || !layout::HANDLE.contains(t.x, t.y)) {
+            self.holder = None;
+            app.lock_hold = None;
+        }
+        true
+    }
+
+    /// The curtain's handles: the rail's while the sheet is up, and the sheet's own along its lower edge while any
+    /// of it shows. A finger that comes down on one has the sheet, whatever it does until it lifts: the sheet's edge
+    /// goes with it, and a tap opens or closes (`app/sheet.rs`). Only with nothing open over the screen, or over the
+    /// curtain: a touch there closes that first, like a touch anywhere else. True: the step is not the screen's.
+    fn pull(&mut self, app: &mut App, t: Touch) -> bool {
+        match t.phase {
+            Phase::Down => {
+                let reveal = app.curtain_reveal();
+                let handle = if reveal > 0 { layout::sheet_handle(reveal) } else { layout::HANDLE };
+                let free = matches!(app.overlays().last(), None | Some(crate::app::Overlay::Curtain(_)));
+                if self.puller.is_some() || !free || !handle.contains(t.x, t.y) {
+                    return false;
+                }
+                self.puller = Some(t.id);
+                app.run(Action::CurtainPullStart(t.y as i16));
+            }
+            Phase::Move if self.puller == Some(t.id) => app.run(Action::CurtainPull(t.y as i16)),
+            Phase::Up | Phase::Cancel if self.puller == Some(t.id) => {
+                self.puller = None;
+                app.run(Action::CurtainPullEnd(t.phase == Phase::Up));
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The faces the value can be drawn in: the bundled one first.
@@ -142,7 +214,13 @@ impl SlintView {
     /// [`Self::render`]; without `section`, the section under the reading stays as it was drawn last (the running
     /// meter gives it its own, slower pace: `View::frame_between`).
     fn render_parts(&mut self, app: &App, section: bool) -> Vec<Rect> {
-        if self.whole.get() || !self.started.replace(true) {
+        // (the curtain all the way down too is one drawing, and so are the frames it gets there and leaves in: it
+        // covers the reading and the section, and what changes with it lies inside its own rectangle. On its way,
+        // with the screen in sight under it, the parts are drawn apart as ever)
+        let reveal = app.curtain_reveal();
+        let down = reveal == crate::app::SHEET || self.reveal_was.get() == crate::app::SHEET;
+        self.reveal_was.set(reveal);
+        if self.whole.get() || !self.started.replace(true) || down {
             self.binding.push(&self.ui, app);
             slint::platform::update_timers_and_animations();
             return self.draw();
@@ -169,7 +247,10 @@ impl SlintView {
         // column or two of the track. Where an item lies over them, the screen is told to draw the place again (a
         // whole frame draws it with all the rest)
         let whole = self.whole.replace(false);
-        if let Some(r) = self.binding.take_bar().filter(|_| !whole) {
+        // (with the curtain's sheet down over the track there is nothing of it to draw: it is in its band for when
+        // the sheet goes up, which draws those lines again)
+        let covered = self.binding.bar_covered(self.reveal_was.get());
+        if let Some(r) = self.binding.take_bar().filter(|_| !whole && !covered) {
             let band = self.binding.bar_under.borrow();
             if band.bare(r) {
                 band.copy(&mut self.frame, W as usize, r);
@@ -387,6 +468,13 @@ impl View for SlintView {
     fn touches(&mut self, app: &mut App, batch: &[Touch]) {
         let mut stale = true;
         for &t in batch {
+            if t.id < REMOTE && self.shut_out(app, t) {
+                continue;
+            }
+            if self.pull(app, t) {
+                stale = true;
+                continue;
+            }
             if t.phase == Phase::Down {
                 self.step_time();
                 if std::mem::take(&mut stale) {
@@ -426,6 +514,22 @@ impl View for SlintView {
         (drawn, self.frame_words())
     }
 
+    fn sheet_frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        // between two places on its way the sheet alone is shown anew, with what else is open over the screen: one
+        // drawing, of the lines it has or had in sight. Where it comes into sight, gets all the way down or leaves
+        // there, the frame is everything's (the parts under it come and go with it)
+        let (reveal, was) = (app.curtain_reveal(), self.reveal_was.get());
+        let on_its_way = |h: i32| h > 0 && h < crate::app::SHEET;
+        if !on_its_way(reveal) || !on_its_way(was) || self.whole.get() {
+            return self.frame(app);
+        }
+        self.reveal_was.set(reveal);
+        self.binding.push_over(&self.ui, app);
+        slint::platform::update_timers_and_animations();
+        let drawn = self.draw();
+        (drawn, self.frame_words())
+    }
+
     fn frame_between(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
         let drawn = self.render_parts(app, false);
         (drawn, self.frame_words())
@@ -436,7 +540,19 @@ impl View for SlintView {
         if !self.started.get() {
             return self.frame(app);
         }
+        // out of sight - a page in the reading's place, the curtain's sheet all the way down - the bar has no frame
+        // of its own: a drawing of the screen for every conversion would walk its items for nothing. The frame
+        // that brings the reading back shows it as it is then
+        if !bind::Binding::body_in_sight(app) {
+            return (Vec::new(), self.frame_words());
+        }
         self.binding.push_bar(&self.ui, app);
+        // (so it is with the curtain's sheet down over the track: the track is painted into its band, where the
+        // screen finds it when the sheet goes up, and nothing is drawn)
+        if self.binding.bar_covered(app.curtain_reveal()) {
+            self.binding.take_bar();
+            return (Vec::new(), self.frame_words());
+        }
         let drawn = self.draw();
         (drawn, self.frame_words())
     }
@@ -1151,6 +1267,256 @@ mod tests {
             app.run(Action::Back);
             step(&mut v, &mut app, "the page gone");
         }
+    }
+
+    #[test]
+    fn the_curtain_is_drawn_alone_and_leaves_what_a_whole_frame_draws() {
+        // open, the curtain covers the rail, the reading and the section, which are not drawn under it (the charts'
+        // pixels are off as under a page); what it shows, what opens over it and the screen it leaves are what a
+        // whole frame draws
+        let (mut v, mut app) = (view(), scripted_app());
+        app.set_noise(0.01).unwrap();
+        for _ in 0..40 {
+            app.measure();
+        }
+        fn step(v: &mut SlintView, app: &mut App, what: &str) -> Vec<u32> {
+            for _ in 0..3 {
+                app.measure();
+            }
+            let partial = v.canvas(app).px.clone();
+            v.redraw_all();
+            assert!(partial == v.canvas(app).px, "{what}: the frames differ from a whole frame");
+            partial
+        }
+        let shut = step(&mut v, &mut app, "the screen");
+        app.note(crate::app::Severity::Error, "Front end: no answer", None);
+        app.note(crate::app::Severity::Info, "Warm-up done: the specification holds", Some(crate::app::Pane::Accuracy));
+        v.press(&mut app, "Curtain").unwrap();
+        assert_eq!(app.curtain(), Some(None));
+        let open = step(&mut v, &mut app, "the curtain");
+        // the sheet is the window's ground from its top to the function keys, which stay
+        let row = |px: &[u32], y: usize| px[y * W as usize..(y + 1) * W as usize].to_vec();
+        assert_ne!(row(&shut, 150), row(&open, 150), "the reading is covered");
+        assert_eq!(row(&shut, 560), row(&open, 560), "the keys are not");
+        // the bar graph is out of sight: a conversion that would move it is no frame of its own (the frame that
+        // brings the reading back shows it where it is then: "the screen again", below)
+        bar_at(&mut app, 0.08);
+        assert!(v.bar_frame(&app).0.is_empty(), "no frame of the bar's under the curtain");
+        for pane in crate::app::Pane::ALL {
+            app.run(Action::CurtainPane(pane));
+            step(&mut v, &mut app, pane.title());
+        }
+        app.run(Action::CurtainPaneClose);
+        step(&mut v, &mut app, "the messages again");
+        // a list over it, and another theme under both
+        v.press(&mut app, "Theme").unwrap();
+        assert_eq!(app.overlay_words(), "curtain list:theme");
+        step(&mut v, &mut app, "the theme list over the curtain");
+        v.press(&mut app, "Light").unwrap();
+        assert_eq!(app.overlay_words(), "curtain");
+        step(&mut v, &mut app, "the curtain in another theme");
+        app.run(Action::Theme(crate::theme::ThemeId::Dark));
+        // the brightness under a finger, a toast over it, a key of the row under it
+        v.touch(&mut app, Touch::new(0, Phase::Down, 150, 268));
+        step(&mut v, &mut app, "the slider held");
+        v.touch(&mut app, Touch::new(0, Phase::Up, 150, 268));
+        step(&mut v, &mut app, "the slider let go");
+        app.toast = "A toast over the curtain".into();
+        step(&mut v, &mut app, "a toast");
+        v.press(&mut app, "ACV").unwrap();
+        assert_eq!((app.curtain(), app.meter.settings().function), (Some(None), Function::Acv), "a key works under the open curtain");
+        step(&mut v, &mut app, "another function under the curtain");
+        v.press(&mut app, "Close curtain").unwrap();
+        assert_eq!(app.curtain(), None);
+        let after = step(&mut v, &mut app, "the screen again");
+        assert_ne!(row(&open, 150), row(&after, 150), "the reading is back");
+        // locked: the padlock in the handle's place, and its bar while the handle is held
+        app.run(Action::CurtainToggle);
+        v.press(&mut app, "Touch lock").unwrap();
+        assert!(app.touch_lock && app.curtain().is_none());
+        step(&mut v, &mut app, "the rail, locked");
+        v.touch(&mut app, Touch::new(0, Phase::Down, 512, 20));
+        for _ in 0..3 {
+            step(&mut v, &mut app, "the handle held");
+        }
+        v.touch(&mut app, Touch::new(0, Phase::Up, 512, 20));
+        step(&mut v, &mut app, "the handle let go");
+    }
+
+    #[test]
+    fn the_sheet_follows_the_finger_and_every_frame_of_its_way_is_whole() {
+        // on its way the sheet is drawn as far as it shows, its handle along its edge, the screen under it in use
+        // below that: what each frame leaves is what a whole frame draws
+        use crate::app::SHEET;
+        let clock = crate::app::Clock::sim(Duration::from_millis(10));
+        let mut app = App::start(crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, crate::app::SIM_INPUT), None, clock);
+        app.animate = true;
+        let mut v = view();
+        for _ in 0..40 {
+            app.measure();
+        }
+        fn step(v: &mut SlintView, app: &mut App, what: &str) -> Vec<u32> {
+            let partial = v.canvas(app).px.clone();
+            v.redraw_all();
+            assert!(partial == v.canvas(app).px, "{what}: the frames differ from a whole frame");
+            partial
+        }
+        let row = |px: &[u32], y: usize| px[y * W as usize..(y + 1) * W as usize].to_vec();
+        let one_colour = |line: &[u32]| line.iter().all(|p| *p == line[0]);
+        let keys = row(&step(&mut v, &mut app, "the screen"), 560);
+        // the rail's handle, pulled down: the sheet's edge under the finger, a line along it
+        v.touch(&mut app, Touch::new(0, Phase::Down, 512, 20));
+        for y in [30, 60, 140, 250, 300, 420, 500, 590] {
+            v.touch(&mut app, Touch::new(0, Phase::Move, 512, y));
+            let h = (y - 20).min(SHEET) as usize;
+            assert_eq!(app.curtain_reveal() as usize, h);
+            assert_eq!(app.curtain(), None, "not open before it is let go");
+            let px = step(&mut v, &mut app, &format!("pulled down to {y}"));
+            assert!(one_colour(&row(&px, h - 1)) && row(&px, h - 1) != row(&px, h - 2), "{y}: the line along the edge");
+            assert!(h == SHEET as usize || !one_colour(&row(&px, h + 20)) || h + 20 >= 532, "{y}: the screen under it");
+            assert_eq!(row(&px, 560), keys, "{y}: the keys stay");
+        }
+        // the bar graph's track under the sheet: a conversion that moves it draws nothing, and the track is the new
+        // one when the sheet's edge goes back up over it
+        v.touch(&mut app, Touch::new(0, Phase::Move, 512, 290));
+        step(&mut v, &mut app, "the sheet over the bar");
+        bar_at(&mut app, 0.02);
+        assert!(v.bar_frame(&app).0.is_empty(), "no frame of the bar's under the sheet");
+        step(&mut v, &mut app, "the bar moved under the sheet");
+        v.touch(&mut app, Touch::new(0, Phase::Move, 512, 200));
+        step(&mut v, &mut app, "the sheet's edge above the bar again");
+        bar_at(&mut app, 0.07);
+        assert!(!v.bar_frame(&app).0.is_empty(), "the bar in sight has its frames");
+        step(&mut v, &mut app, "the bar moved beside the sheet");
+        v.touch(&mut app, Touch::new(0, Phase::Move, 512, 590));
+        // let go all the way down: open, and its tiles work
+        v.touch(&mut app, Touch::new(0, Phase::Up, 512, 590));
+        assert_eq!((app.curtain(), app.curtain_reveal()), (Some(None), SHEET));
+        step(&mut v, &mut app, "let go, open");
+        v.press(&mut app, "Beeper").unwrap();
+        assert!(!app.beeper);
+        // its own handle, pulled up and let go near the top: it goes up by itself, frame by frame
+        v.touch(&mut app, Touch::new(0, Phase::Down, 300, 506));
+        for y in [480, 300, 120] {
+            v.touch(&mut app, Touch::new(0, Phase::Move, 300, y));
+            assert_eq!(app.curtain_reveal(), SHEET - (506 - y));
+            step(&mut v, &mut app, &format!("pulled up to {y}"));
+        }
+        for _ in 0..12 {
+            app.measure();
+        }
+        v.touch(&mut app, Touch::new(0, Phase::Up, 300, 120));
+        assert!(app.curtain().is_none() && app.curtain_moving());
+        let mut frames = 0;
+        while app.curtain_moving() {
+            app.measure();
+            step(&mut v, &mut app, "on its way up");
+            frames += 1;
+        }
+        assert!((5..40).contains(&frames), "{frames} frames on its way");
+        assert_eq!(app.curtain_reveal(), 0);
+        step(&mut v, &mut app, "shut");
+        // a tap on the rail's handle brings it down by itself; a tap on its own handle sends it up
+        for (at, open) in [((512, 20), true), ((512, 506), false)] {
+            v.touch(&mut app, Touch::new(0, Phase::Down, at.0, at.1));
+            v.touch(&mut app, Touch::new(0, Phase::Up, at.0, at.1));
+            assert_eq!(app.curtain().is_some(), open);
+            while app.curtain_moving() {
+                app.measure();
+                step(&mut v, &mut app, "on its way after a tap");
+            }
+            assert_eq!(app.curtain_reveal(), if open { SHEET } else { 0 });
+        }
+        // the sheet's own frames: a step of the finger draws the strip its edge passes and the tiles it is crossing,
+        // not the sheet nor the screen under it, and leaves nothing behind that a whole frame would not draw
+        v.touch(&mut app, Touch::new(0, Phase::Down, 512, 20));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 512, 80));
+        step(&mut v, &mut app, "pulled down to 80");
+        for y in [110, 160, 230, 260, 330, 400, 470] {
+            // (the drawing after a whole frame is whole too: a step with a frame of everything first)
+            v.touch(&mut app, Touch::new(0, Phase::Move, 512, y - 30));
+            v.canvas(&app);
+            let before = app.curtain_reveal();
+            v.touch(&mut app, Touch::new(0, Phase::Move, 512, y));
+            let rects = v.sheet_frame(&app).0;
+            let drawn: i32 = rects.iter().map(|r| r.w * r.h).sum();
+            // (the step in which the edge passes the reading's foot draws the reading's place too)
+            let most = if (y - 20) >= layout::CURTAIN_STAGES[1] && before < layout::CURTAIN_STAGES[1] { 400_000 } else { 200_000 };
+            assert!(drawn > 0 && drawn < most, "{y}: {drawn} px drawn: {rects:?}");
+            step(&mut v, &mut app, &format!("the sheet's own frame at {y}"));
+        }
+        v.touch(&mut app, Touch::new(0, Phase::Move, 512, 30));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 512, 30));
+        while app.curtain_moving() {
+            app.measure();
+            let _ = v.sheet_frame(&app);
+            step(&mut v, &mut app, "its own frames on its way up");
+        }
+        assert_eq!(app.curtain_reveal(), 0);
+        // a touch on the handle with a list open over the screen closes the list, as anywhere else
+        v.press(&mut app, "AUTO").unwrap();
+        assert_eq!(app.overlay_words(), "list:range");
+        v.touch(&mut app, Touch::new(0, Phase::Down, 512, 20));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 512, 20));
+        assert_eq!((app.overlay_words().as_str(), app.curtain_reveal()), ("none", 0));
+    }
+
+    #[test]
+    fn a_locked_touch_screen_takes_a_hold_on_the_handle_alone() {
+        let (mut v, mut app) = (view(), scripted_app());
+        app.run(Action::TouchLock);
+        app.toast.clear();
+        let finger = |v: &mut SlintView, app: &mut App, id: u32, phase: Phase, (x, y): (i32, i32)| v.touch(app, Touch::new(id, phase, x, y));
+        // a tap on a key: nothing but a word on how to unlock
+        let key = (128, 564);
+        finger(&mut v, &mut app, 0, Phase::Down, key);
+        finger(&mut v, &mut app, 0, Phase::Up, key);
+        assert_eq!(app.meter.settings().function, Function::Dcv, "the ACV key was not pressed");
+        assert_eq!(app.toast, crate::app::LOCKED);
+        // a short press on the handle: nothing, and the curtain stays shut
+        let handle = (512, 20);
+        finger(&mut v, &mut app, 0, Phase::Down, handle);
+        assert!(app.lock_hold.is_some());
+        for _ in 0..10 {
+            app.measure();
+        }
+        finger(&mut v, &mut app, 0, Phase::Up, handle);
+        assert!(app.touch_lock && app.lock_hold.is_none() && app.curtain().is_none());
+        // held, a finger that slides off the handle lets go of it
+        finger(&mut v, &mut app, 0, Phase::Down, handle);
+        finger(&mut v, &mut app, 0, Phase::Move, (512, 80));
+        assert!(app.lock_hold.is_none());
+        finger(&mut v, &mut app, 0, Phase::Up, (512, 80));
+        // held for two seconds it unlocks, whatever another finger does meanwhile; and the finger that unlocked
+        // does nothing more when it lifts (the curtain does not open under it)
+        finger(&mut v, &mut app, 0, Phase::Down, handle);
+        finger(&mut v, &mut app, 1, Phase::Down, key);
+        finger(&mut v, &mut app, 1, Phase::Up, key);
+        assert!(app.lock_hold.is_some(), "the other finger did not end the hold");
+        for _ in 0..21 {
+            app.measure();
+        }
+        assert!(!app.touch_lock, "unlocked after two seconds");
+        finger(&mut v, &mut app, 0, Phase::Move, (514, 22));
+        finger(&mut v, &mut app, 0, Phase::Up, (514, 22));
+        assert_eq!(app.curtain(), None);
+        assert_eq!(app.meter.settings().function, Function::Dcv);
+        // unlocked, a key works again, and the handle opens the curtain at a tap
+        finger(&mut v, &mut app, 0, Phase::Down, key);
+        finger(&mut v, &mut app, 0, Phase::Up, key);
+        assert_eq!(app.meter.settings().function, Function::Acv);
+        finger(&mut v, &mut app, 0, Phase::Down, handle);
+        finger(&mut v, &mut app, 0, Phase::Up, handle);
+        assert_eq!(app.curtain(), Some(None));
+        // locked again: the remote page's fingers are not the panel's, and unlock at the tile
+        v.press(&mut app, "Touch lock").unwrap();
+        assert!(app.touch_lock);
+        let remote = crate::input::touch::REMOTE;
+        finger(&mut v, &mut app, remote, Phase::Down, handle);
+        finger(&mut v, &mut app, remote, Phase::Up, handle);
+        assert_eq!(app.curtain(), Some(None), "the remote page opens the curtain");
+        v.press(&mut app, "Touch lock").unwrap();
+        assert!(!app.touch_lock, "and its tile unlocks");
     }
 
     #[test]

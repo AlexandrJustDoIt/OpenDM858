@@ -75,9 +75,9 @@ const GT = (() => {
 // What the meter's simulated state does not hold: the list that is open (dd), the section's tab and the 2nd
 // measurement's function; the curtain's open pane, its messages (the events) and when they were last looked at; and the
 // meter around the measurement: the network, the USB stick, an update waiting, the clock set, control from the network
-// allowed and taken, viewers, logging, the touch lock, a command waiting for its second tap, warming up, calibration due
-const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: true, clockSet: true, remoteCtl: true, viewers: 1, logging: false, touchlock: false, confirm: null, calDue: false,
-  msgs: [{ sev: 'info', text: 'Warm-up done: the 1-year spec applies', t: Date.now() - 172 * 60000, t0: Date.now() - 172 * 60000, n: 1, pane: 'accuracy' },
+// allowed and taken, viewers, logging, the touch lock, a command waiting for its second tap, warming up
+const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: true, clockSet: true, remoteCtl: true, viewers: 1, logging: false, touchlock: false, confirm: null,
+  msgs: [{ sev: 'info', text: 'Warm-up done: the specification holds', t: Date.now() - 172 * 60000, t0: Date.now() - 172 * 60000, n: 1, pane: 'accuracy' },
     { sev: 'info', text: 'USB stick inserted: KINGSTON, 14.2 GB free', t: Date.now() - 25 * 60000, t0: Date.now() - 25 * 60000, n: 1, pane: 'usb' }],
   lan: true, wifi: 2, usb: true, remote: false, warming: false, beeper: true, limitsoff: false };
 const clock = (style = '') => v('clock', style);
@@ -101,6 +101,14 @@ const CARET = '<span class="caret" style="border-left-width:4px;border-right-wid
 // the current choice lit; a tap outside closes
 function ddList(s) {
   if (!ui.dd) return '';
+  // 'theme': the curtain's Theme tile - every palette, over the messages' place from its left edge and its top, its
+  // panel ending with the tiles; more rows than fit scroll
+  if (ui.dd === 'theme') {
+    const x = GT.keyL(6) + GT.GAP, y = GT.M + GT.RH + 16, w = 220, h = 2 * (2 * 84 + GT.GAP) + 2 * 16 + GT.TH;
+    return `<div class="a" data-curlist data-act="ui:dd:0" style="left:0;top:0;width:1024px;height:600px;z-index:44"></div>`
+      + `<div class="a clist" data-curlist style="box-sizing:border-box;left:${x - GT.GAP}px;top:${y}px;width:${w + 2 * GT.GAP}px;height:${h}px;padding:${GT.GAP}px;z-index:45;background:var(--panel);border:1px solid var(--bl);border-radius:7px">`
+      + Object.entries(PAL).map(([k, p]) => B('pal:' + k, app.pal === k ? 'act' : '', `flex:none;height:${GT.TH}px;padding:0;font-size:16px`, p.name)).join('') + '</div>';
+  }
   // 'second': the 2nd measurement's functions, under its button in the section (DD2); the demo's meter models AC volts
   const range = ui.dd === 'range', second = ui.dd === 'second';
   const x = second ? DD2.x : GT.railX(range ? 2 : 3), y = second ? DD2.y : GT.M + GT.RH + GT.GAP, w = second ? DD2.w : 2 * GT.RW + GT.RG;
@@ -298,14 +306,12 @@ function secondView(s, A, y0, y1) {
 const CUR_SINCE = {};   // when each condition first held: a new one is unseen until the curtain has been opened
 const hm = t => new Date(t).toTimeString().slice(0, 5);
 function curMessages() {
-  const dest = ui.usb ? 'the USB stick' : 'memory';
   const cond = [
-    ui.remote && { key: 'remote', sev: 'warn', text: '192.0.2.50 controls the meter', sub: 'over the network', act: 'cur:takeback', label: 'TAKE BACK' },
-    !ui.clockSet && { key: 'clock', sev: 'warn', text: 'The clock is not set', sub: 'it lost power; logs and screenshots need the time', act: 'cur:setclock', label: 'SET' },
-    ui.warming && { key: 'warm', sev: 'warn', text: 'Warming up', sub: 'the 1-year spec applies in about 12 min', pane: 'accuracy' },
-    ui.calDue && { key: 'cal', sev: 'warn', text: 'Calibration is due in 12 days', sub: 'the 1-year spec ends on 24 December', pane: 'accuracy' },
-    ui.update && { key: 'update', sev: 'info', text: 'Version 0.0.7 is ready to install', sub: 'this meter runs 0.0.6', act: 'cur:install', label: 'INSTALL', pane: 'software' },
-    ui.logging && { key: 'log', sev: 'info', text: `Logging to ${dest}`, hook: 'logState', act: 'cur:log', label: 'STOP' },
+    ui.remote && { key: 'remote', sev: 'warn', text: '192.0.2.50 controls the meter', sub: 'over the network', act: 'cur:takeback', label: 'TAKE BACK', pane: 'network' },
+    !ui.clockSet && { key: 'clock', sev: 'warn', text: 'The clock is not set', sub: 'it lost its time; logs and screenshots are stamped with it', act: 'cur:setclock', label: 'SET' },
+    ui.warming && { key: 'warm', sev: 'warn', text: 'Warming up', sub: 'the specification holds once the temperature inside has settled', pane: 'accuracy' },
+    ui.update && { key: 'update', sev: 'info', text: 'Version 0.0.7 is on offer', sub: 'this meter runs 0.0.6', act: 'cur:install', label: 'DOWNLOAD', pane: 'software' },
+    ui.logging && { key: 'log', sev: 'info', text: 'Logging to the USB stick', hook: 'logState', act: 'cur:log', label: 'STOP', pane: 'usb' },
   ].filter(Boolean), now = Date.now(), rank = { error: 0, warn: 1, info: 2 };
   for (const k of Object.keys(CUR_SINCE)) if (!cond.some(c => c.key === k)) delete CUR_SINCE[k];
   for (const c of cond) { c.cond = true; c.t = CUR_SINCE[c.key] || (CUR_SINCE[c.key] = now); }
@@ -322,7 +328,7 @@ function curtainHtml(s) {
   // rows: header; two rows of switches; brightness; two rows of status tiles. 8 px inside a group, 16 px between groups;
   // under them the handle's zone, 44 px to the sheet's edge
   const R1 = GT.M + GT.RH + 16, R2 = R1 + TILE + GT.GAP, SY = R2 + TILE + 16, R3 = SY + GT.TH + 16, R4 = R3 + TILE + GT.GAP, bottom = R4 + TILE;
-  const tile = (col, y, act, ic, name, state, o = {}) => `<button class="b ctile${o.on ? ' on' : o.open ? ' act' : ''}${act.startsWith('cur:pane:') || act === 'cur:menu' ? ' opens' : ''}" data-act="${act}" style="left:${GT.keyL(2 * col)}px;top:${y}px;width:${W2}px;height:${TILE}px">`
+  const tile = (col, y, act, ic, name, state, o = {}) => `<button class="b ctile${o.on ? ' on' : o.open ? ' act' : ''}${act.startsWith('cur:pane:') || act === 'cur:menu' || act === 'dd:theme' ? ' opens' : ''}${o.off ? ' off' : ''}" data-act="${act}" style="left:${GT.keyL(2 * col)}px;top:${y}px;width:${W2}px;height:${TILE}px">`
     + `<span class="ct1">${maskIcon(ic, 18)}<span>${name}</span></span><span class="ct2"${o.hook ? ` data-v="${o.hook}"` : ''}${o.warn ? ' style="color:var(--warn)"' : ''}>${state}</span></button>`;
   // the header's text starts where the tiles' icons do; the date sits on the time's baseline
   const date = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), inset = 14;
@@ -331,9 +337,10 @@ function curtainHtml(s) {
   const remote = ui.remote ? '192.0.2.50 in control' : !ui.remoteCtl ? 'Blocked' : `Allowed, ${ui.viewers} viewer${ui.viewers === 1 ? '' : 's'}`;
   const sw = tile(0, R1, 'ui:beeper', 'tile-beeper', 'Beeper', ui.beeper ? 'On' : 'Off', { on: ui.beeper })
     + tile(1, R1, 'cur:lock', 'tile-lock', 'Touch lock', 'Off')
-    + tile(2, R1, 'cur:shot', 'tile-screenshot', 'Screenshot', ui.usb ? 'To the USB stick' : 'To memory')
-    + tile(0, R2, 'cur:log', 'tile-logging', 'Logging', 'Off', { on: ui.logging, hook: ui.logging ? 'logState' : '' })
-    + tile(1, R2, 'theme', 'tile-theme', 'Theme', app.pal === 'light' ? 'Light' : 'Dark')
+    // (a screenshot and a log go to a USB stick: without one the two tiles say so, and do nothing)
+    + tile(2, R1, 'cur:shot', 'tile-screenshot', 'Screenshot', ui.usb ? 'To the USB stick' : 'No USB stick', { off: !ui.usb })
+    + tile(0, R2, 'cur:log', 'tile-logging', 'Logging', ui.usb || ui.logging ? 'Off' : 'No USB stick', { on: ui.logging, hook: ui.logging ? 'logState' : '', off: !ui.usb && !ui.logging })
+    + tile(1, R2, 'dd:theme', 'tile-theme', 'Theme', PAL[app.pal].name)
     + tile(2, R2, 'cur:remote', 'status-remote', 'Remote control', remote, { on: ui.remoteCtl });
   // brightness: a drawn slider; the screen follows the thumb (live.js)
   const x0 = 52, x1 = colW - 72, pct = (app.bright - 30) / 70;
@@ -345,10 +352,10 @@ function curtainHtml(s) {
     + `<span data-pct class="dim" style="position:absolute;right:${inset}px;top:0;height:${GT.TH}px;display:flex;align-items:center;font-size:14px;font-weight:400;font-variant-numeric:tabular-nums">${app.bright} %</span></div>`;
   // the status tiles: the state in words, in the warning colour only when something is wrong; a tap opens the details
   const net = ui.lan ? '192.0.2.10' + (ui.wifi != null ? '<br>Wi-Fi lab-net' : '') : ui.wifi != null ? 'Wi-Fi lab-net<br>192.0.2.11' : 'Not connected';
-  const st = tile(0, R3, 'cur:pane:accuracy', 'tile-accuracy', 'Accuracy', ui.warming ? 'Warming up<br>about 12 min left' : ui.calDue ? 'Calibration due<br>in 12 days' : '1-year spec applies', { open: ui.pane === 'accuracy', warn: ui.warming || ui.calDue })
+  const st = tile(0, R3, 'cur:pane:accuracy', 'tile-accuracy', 'Accuracy', ui.warming ? 'Warming up' : '1-year spec applies', { open: ui.pane === 'accuracy', warn: ui.warming })
     + tile(1, R3, 'cur:pane:network', ui.lan || ui.wifi == null ? 'status-lan' : `status-wifi-${ui.wifi}`, 'Network', net, { open: ui.pane === 'network' })
     + tile(2, R3, 'cur:pane:usb', 'status-usb-storage', 'USB stick', ui.usb ? '14.2 GB free' : 'None', { open: ui.pane === 'usb' })
-    + tile(0, R4, 'cur:pane:software', 'tile-software', 'Software', ui.update ? '0.0.7 is ready' : '0.0.6, up to date', { open: ui.pane === 'software' })
+    + tile(0, R4, 'cur:pane:software', 'tile-software', 'Software', ui.update ? '0.0.7 is on offer' : '0.0.6, up to date', { open: ui.pane === 'software' })
     + tile(1, R4, 'cur:pane:power', 'tile-power', 'Power', '', { open: ui.pane === 'power', hook: 'uptime' })
     + tile(2, R4, 'cur:menu', 'tile-settings', 'All settings', 'Menu');
   // the right half: its title on the time's baseline, starting where the messages' icons do; one command at its right
@@ -377,20 +384,20 @@ function curPane(x, y, w, h) {
   const cmds = (...b) => `<div style="margin-top:6px;display:flex;gap:${GT.GAP}px">${b.filter(Boolean).map(([act, label, cls = '']) => B(act, cls, `flex:1;max-width:${((w - 32 - GT.GAP) / 2).toFixed(1)}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, label)).join('')}</div>`;
   const ip = ui.lan ? '192.0.2.10' : ui.wifi != null ? '192.0.2.11' : null;
   const body = {
-    accuracy: () => kv([['State', ui.warming ? 'Warming up: about 12 min to the spec' : 'The 1-year spec applies', { warn: ui.warming }], ['Spec in use', 'DM858 data sheet, 1 year, 23 &#177; 5 &#176;C'],
+    accuracy: () => kv([['State', ui.warming ? 'Warming up' : 'The 1-year spec applies', { warn: ui.warming }], ['Spec in use', 'DM858 data sheet, 1 year, 23 &#177; 5 &#176;C'],
       ['Inside', ui.warming ? '36.8 &#176;C, rising 0.4 &#176;C a minute' : '41.3 &#176;C, steady'], ['Running', '', { hook: 'uptime2' }],
-      // the date of the last adjustment and when the 1-year spec runs out (other meters show both, and warn ahead of the date)
-      ['Calibrated', ui.calDue ? '24 December 2025, due in 12 days' : '14 March 2026, due in 3 months', { warn: ui.calDue }]]),
+      // the calibration the meter reads by (it holds no date of it: nothing here says when the next one is due)
+      ['Calibration', 'the meter&#8217;s own, id 1A2B3C4D']]),
     network: () => ip ? `<div style="display:flex;gap:16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">`
       + kv([['LAN', ui.lan ? '192.0.2.10' : 'no cable'], ['Wi-Fi', ui.wifi != null ? `lab-net, signal ${ui.wifi} of 3` : 'off'], ui.wifi != null && ['', '192.0.2.11'],
-        ['Remote page', `http://${ip}`], ['Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)], ['SCPI', 'port 5025']])
+        ['Remote page', `http://${ip}`], ['Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)]])
       + `</div><div style="flex:none;width:148px">${QR.svg(`http://${ip}`, 148)}<div class="dim" style="margin-top:8px;font-size:12px;font-weight:400;line-height:16px;text-align:center">Scan to open the remote page</div></div></div>`
       + cmds(['cur:netset', 'SETTINGS'])
       : note('No network. Plug in a cable, or join a Wi-Fi network.') + cmds(['cur:netset', 'SETTINGS']),
-    usb: () => ui.usb ? kv([['Name', 'KINGSTON'], ['Free', '14.2 GB of 16 GB'], ['Saved here', 'screenshots and logs']]) + cmds(['cur:eject', 'EJECT'])
-      : note('No USB stick. Screenshots and logs go to the meter&#8217;s memory (5.1 GB free); the remote page downloads them.'),
-    software: () => kv([['Running', 'OpenDM858 0.0.6'], ['Newest', ui.update ? '0.0.7, ready to install' : '0.0.6, checked today'], ['Channel', 'Stable']])
-      + (ui.update ? cmds(['cur:whatsnew', 'WHAT&#8217;S NEW'], ['cur:install', 'INSTALL']) : cmds(['cur:check', 'CHECK NOW'])),
+    usb: () => ui.usb ? kv([['Name', 'KINGSTON'], ['Free', '14.2 GB of 16 GB'], ['Saved here', 'screenshots and logs, in OpenDM858']]) + cmds(['cur:eject', 'EJECT'])
+      : note('No USB stick. Screenshots and logs are saved to one: put a stick in to take them.'),
+    software: () => kv([['Running', 'OpenDM858 0.0.6'], ['Newest', ui.update ? '0.0.7, on offer' : 'up to date'], ['Channel', 'Stable']])
+      + (ui.update ? cmds(['cur:whatsnew', 'WHAT&#8217;S NEW'], ['cur:install', 'DOWNLOAD']) : cmds(['cur:check', 'CHECK NOW'])),
     // a second tap within 3 s confirms: the button says so meanwhile
     power: () => kv([['Running', '', { hook: 'uptime2' }]]) + note('Shut down leaves the meter in standby; its power key starts it again.')
       + cmds(['cur:power:restart', ui.confirm === 'restart' ? 'CONFIRM RESTART' : 'RESTART', ui.confirm === 'restart' ? 'armed' : ''], ['cur:power:down', ui.confirm === 'down' ? 'CONFIRM SHUT DOWN' : 'SHUT DOWN', ui.confirm === 'down' ? 'armed' : '']),

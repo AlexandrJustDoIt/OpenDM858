@@ -10,7 +10,9 @@
 // The sheet is cells of 48 x 32, an icon in the middle of each, on whole pixels, white on nothing. Row 0: the
 // function keys' symbols, in the keys' order. Row 1: the chevron of a button that opens a list, the wired network,
 // the three arcs of the Wi-Fi signal, the limit test's tick and cross, the menu's way back and its close, and the
-// chevron of a menu row that leads on.
+// chevron of a menu row that leads on. Rows 2 and 3: the curtain's (the design's icons, design/demo/icons) - its
+// tiles' at 18 px, in the tiles' order, All settings and Wi-Fi in row 3; then at 16 px a message's three (an error,
+// a warning, a word), the USB stick's glyph for the rail, and the corner mark of a tile that opens something.
 
 import { Faces } from "theme.slint";
 import { Meter } from "meter.slint";
@@ -22,11 +24,27 @@ component Letter inherits Text {
     vertical-alignment: center;
 }
 
-// A drawn part of a symbol: strokes 2.8 px, on its own box of units a pixel each.
-component Stroke inherits Path {
+// A drawn part of a symbol: strokes 2.8 px, in a box of the drawing's units, a pixel each. (Slint fits a path's
+// viewbox into the path's own box less its stroke's width, half of that in from each edge. So the path's box is the
+// drawing's and the stroke's width more, half of it out at each edge: the drawing keeps its size and its place.
+// Every stroked path of the sheet has its box so.)
+component Stroke inherits Rectangle {
     in property <color> fg;
-    stroke: root.fg;
-    stroke-width: 2.8px;
+    in property <string> commands;
+    in property <float> viewbox-width;
+    in property <float> viewbox-height;
+    in property <length> stroke-width: 2.8px;
+    Path {
+        x: -root.stroke-width / 2;
+        y: -root.stroke-width / 2;
+        width: root.viewbox-width * 1px + root.stroke-width;
+        height: root.viewbox-height * 1px + root.stroke-width;
+        viewbox-width: root.viewbox-width;
+        viewbox-height: root.viewbox-height;
+        commands: root.commands;
+        stroke: root.fg;
+        stroke-width: root.stroke-width;
+    }
 }
 
 // A function's symbol, centred in the 18 px row it is given.
@@ -34,32 +52,35 @@ component FnSymbol inherits Rectangle {
     in property <int> kind;
     in property <color> fg;
     height: 18px;
-    // V and A with the DC mark (a line over a dashed one) or the AC mark (one period of a sine)
-    if root.kind <= 3: HorizontalLayout {
-        alignment: center;
-        spacing: 4px;
-        Letter {
+    // V and A with the DC mark (a line over a dashed one) or the AC mark (one period of a sine): the letter and its
+    // mark 4 px apart, the two centred, the mark on whole pixels (its ends are cut sharp)
+    if root.kind <= 3: Rectangle {
+        property <length> mark-w: Math.mod(root.kind, 2) == 0 ? 16px : 18px;
+        property <length> mark-x: Math.round(((parent.width - letter.preferred-width - 4px - self.mark-w) / 2 + letter.preferred-width + 4px) / 1px) * 1px;
+        letter := Letter {
+            x: parent.mark-x - 4px - self.preferred-width;
             text: root.kind <= 1 ? "V" : "A";
             color: root.fg;
         }
-        VerticalLayout {
-            alignment: center;
-            if Math.mod(root.kind, 2) == 0: Stroke {
-                width: 16px;
-                height: 10px;
-                viewbox-width: 16;
-                viewbox-height: 10;
-                commands: "M0 1.2 H16 M0 8.8 H4 M6 8.8 H10 M12 8.8 H16";
-                fg: root.fg;
-            }
-            if Math.mod(root.kind, 2) == 1: Stroke {
-                width: 18px;
-                height: 10px;
-                viewbox-width: 18;
-                viewbox-height: 10;
-                commands: "M0 5 C1.6 2.1 2.9 1.2 4.5 1.2 C6.1 1.2 7.4 2.1 9 5 C10.6 7.9 11.9 8.8 13.5 8.8 C15.1 8.8 16.4 7.9 18 5";
-                fg: root.fg;
-            }
+        if Math.mod(root.kind, 2) == 0: Stroke {
+            x: parent.mark-x;
+            y: 4px;
+            width: 16px;
+            height: 10px;
+            viewbox-width: 16;
+            viewbox-height: 10;
+            commands: "M0 1.2 H16 M0 8.8 H4 M6 8.8 H10 M12 8.8 H16";
+            fg: root.fg;
+        }
+        if Math.mod(root.kind, 2) == 1: Stroke {
+            x: parent.mark-x;
+            y: 4px;
+            width: 18px;
+            height: 10px;
+            viewbox-width: 18;
+            viewbox-height: 10;
+            commands: "M0 5 C1.6 2.1 2.9 1.2 4.5 1.2 C6.1 1.2 7.4 2.1 9 5 C10.6 7.9 11.9 8.8 13.5 8.8 C15.1 8.8 16.4 7.9 18 5";
+            fg: root.fg;
         }
     }
     // the ohm sign with its wire count; hertz
@@ -79,8 +100,13 @@ component FnSymbol inherits Rectangle {
             commands: "M0 9 H10.6 M17.4 9 H28";
             fg: root.fg;
         }
-        Rectangle { x: 10.6px; width: 2.8px; background: root.fg; }
-        Rectangle { x: 14.6px; width: 2.8px; background: root.fg; }
+        // (the plates as a path: a rectangle's edges go to whole pixels, and these are 2.8 px wide as the leads)
+        Path {
+            viewbox-width: 28;
+            viewbox-height: 18;
+            commands: "M10.6 0 H13.4 V18 H10.6 Z M14.6 0 H17.4 V18 H14.6 Z";
+            fill: root.fg;
+        }
     }
     // continuity: a source and three waves, the outer one touching the top and the bottom
     if root.kind == 7: Rectangle {
@@ -147,6 +173,10 @@ component FnSymbol inherits Rectangle {
 
 // A status glyph, 16 px, drawn on a 16-unit grid with 1.6-unit strokes.
 component Glyph inherits Path {
+    x: -0.8px;
+    y: -0.8px;
+    width: 17.6px;
+    height: 17.6px;
     viewbox-width: 16;
     viewbox-height: 16;
     stroke: white;
@@ -168,12 +198,40 @@ component Cell inherits Rectangle {
     @children
 }
 
+// A curtain tile's icon: the design's 16-unit drawing at 18 px, its strokes with it.
+component Glyph18 inherits Path {
+    x: -0.9px;
+    y: -0.9px;
+    width: 19.8px;
+    height: 19.8px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: white;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+// A filled dot of an icon: its centre and radius in the drawing's units, `u` pixels each.
+component Dot inherits Rectangle {
+    in property <float> cx;
+    in property <float> cy;
+    in property <float> r;
+    in property <length> u: 1px;
+    x: (root.cx - root.r) * root.u;
+    y: (root.cy - root.r) * root.u;
+    width: 2 * root.r * root.u;
+    height: 2 * root.r * root.u;
+    border-radius: root.r * root.u;
+    background: white;
+}
+
 export component IconSheet inherits Window {
     // its size in pixels, for Rust, which gives it a window that large
     out property <int> sheet-width: 576;
-    out property <int> sheet-height: 64;
+    out property <int> sheet-height: 128;
     width: 576px;
-    height: 64px;
+    height: 128px;
     background: transparent;
     default-font-family: Faces.text;
 
@@ -212,6 +270,10 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 5; sheet-row: 1; w: 14px; h: 14px;
         Path {
+            x: -1.2px;
+            y: -1.2px;
+            width: 16.4px;
+            height: 16.4px;
             viewbox-width: 14;
             viewbox-height: 14;
             commands: "M1.5 7.5 L5.3 11.3 L12.5 3";
@@ -222,6 +284,10 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 6; sheet-row: 1; w: 14px; h: 14px;
         Path {
+            x: -1.2px;
+            y: -1.2px;
+            width: 16.4px;
+            height: 16.4px;
             viewbox-width: 14;
             viewbox-height: 14;
             commands: "M2.5 2.5 L11.5 11.5 M11.5 2.5 L2.5 11.5";
@@ -232,6 +298,10 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 7; sheet-row: 1; w: 14px; h: 14px;
         Path {
+            x: -1px;
+            y: -1px;
+            width: 16px;
+            height: 16px;
             viewbox-width: 14;
             viewbox-height: 14;
             commands: "M9 2 L4 7 L9 12";
@@ -244,6 +314,10 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 8; sheet-row: 1; w: 14px; h: 14px;
         Path {
+            x: -1px;
+            y: -1px;
+            width: 16px;
+            height: 16px;
             viewbox-width: 14;
             viewbox-height: 14;
             commands: "M2.5 2.5 L11.5 11.5 M11.5 2.5 L2.5 11.5";
@@ -255,6 +329,10 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 9; sheet-row: 1; w: 8px; h: 12px;
         Path {
+            x: -0.8px;
+            y: -0.8px;
+            width: 9.6px;
+            height: 13.6px;
             viewbox-width: 8;
             viewbox-height: 12;
             commands: "M1.5 1 L6.5 6 L1.5 11";
@@ -262,6 +340,112 @@ export component IconSheet inherits Window {
             stroke-width: 1.6px;
             stroke-line-cap: round;
             stroke-line-join: round;
+        }
+    }
+
+    // the curtain's tiles, 18 px: the beeper, the lock, the screenshot, the log, the theme, remote control
+    Cell {
+        sheet-col: 0; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.4 6.2 H5 L8.4 3.2 V12.8 L5 9.8 H2.4 Z M10.9 5.8 A3.2 3.2 0 0 1 10.9 10.2 M12.7 3.9 A5.8 5.8 0 0 1 12.7 12.1"; }
+    }
+    Cell {
+        sheet-col: 1; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M5.2 7.2 V5 A2.8 2.8 0 0 1 10.8 5 V7.2 M4.8 7.2 H11.2 A1.4 1.4 0 0 1 12.6 8.6 V12.4 A1.4 1.4 0 0 1 11.2 13.8 H4.8 A1.4 1.4 0 0 1 3.4 12.4 V8.6 A1.4 1.4 0 0 1 4.8 7.2 Z"; }
+    }
+    Cell {
+        sheet-col: 2; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.2 5.4 V3.8 A1.2 1.2 0 0 1 3.4 2.6 H5 M11 2.6 H12.6 A1.2 1.2 0 0 1 13.8 3.8 V5.4 M13.8 10.6 V12.2 A1.2 1.2 0 0 1 12.6 13.4 H11 M5 13.4 H3.4 A1.2 1.2 0 0 1 2.2 12.2 V10.6 M5.8 8 A2.2 2.2 0 1 0 10.2 8 A2.2 2.2 0 1 0 5.8 8 Z"; }
+    }
+    Cell {
+        sheet-col: 3; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.2 8 A5.8 5.8 0 1 0 13.8 8 A5.8 5.8 0 1 0 2.2 8 Z"; }
+        Dot { cx: 8; cy: 8; r: 2.2; u: 1.125px; }
+    }
+    Cell {
+        sheet-col: 4; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.2 8 A5.8 5.8 0 1 0 13.8 8 A5.8 5.8 0 1 0 2.2 8 Z"; }
+        Path {
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M8 2.2 A5.8 5.8 0 0 1 8 13.8 Z";
+            fill: white;
+        }
+    }
+    Cell {
+        sheet-col: 5; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M3.5 3 H12.5 A1 1 0 0 1 13.5 4 V9.5 A1 1 0 0 1 12.5 10.5 H3.5 A1 1 0 0 1 2.5 9.5 V4 A1 1 0 0 1 3.5 3 Z M1 13 H15"; }
+    }
+    // the brightness slider's sun; then the status tiles: accuracy, the network, the USB stick, software, power
+    Cell {
+        sheet-col: 6; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M5.4 8 A2.6 2.6 0 1 0 10.6 8 A2.6 2.6 0 1 0 5.4 8 Z M8 1.6 V3 M8 13 V14.4 M1.6 8 H3 M13 8 H14.4 M3.5 3.5 L4.5 4.5 M11.5 11.5 L12.5 12.5 M12.5 3.5 L11.5 4.5 M4.5 11.5 L3.5 12.5"; }
+    }
+    Cell {
+        sheet-col: 7; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M8 2.6 V9 M4.8 5.8 H11.2 M4.8 12.8 H11.2"; }
+    }
+    Cell {
+        sheet-col: 8; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.5 4 H13.5 V11 H11 V13 H5 V11 H2.5 Z M5.5 6.5 V8.5 M8 6.5 V8.5 M10.5 6.5 V8.5"; }
+    }
+    Cell {
+        sheet-col: 9; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M5.6 1.8 H10.4 V5.4 H5.6 Z M5.8 5.4 H10.2 A1.6 1.6 0 0 1 11.8 7 V12.6 A1.6 1.6 0 0 1 10.2 14.2 H5.8 A1.6 1.6 0 0 1 4.2 12.6 V7 A1.6 1.6 0 0 1 5.8 5.4 Z"; }
+    }
+    Cell {
+        sheet-col: 10; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M8 2.4 V10 M4.8 6.9 L8 10.1 L11.2 6.9 M3 13.4 H13"; }
+    }
+    Cell {
+        sheet-col: 11; sheet-row: 2; w: 18px; h: 18px;
+        Glyph18 { commands: "M8 2.2 V7.8 M4.6 4.4 A5.4 5.4 0 1 0 11.4 4.4"; }
+    }
+    // all settings (three sliders), and the network on Wi-Fi alone
+    Cell {
+        sheet-col: 0; sheet-row: 3; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.4 4.4 H13.6 M2.4 8 H13.6 M2.4 11.6 H13.6"; }
+        Dot { cx: 5.4; cy: 4.4; r: 1.7; u: 1.125px; }
+        Dot { cx: 10.6; cy: 8; r: 1.7; u: 1.125px; }
+        Dot { cx: 7; cy: 11.6; r: 1.7; u: 1.125px; }
+    }
+    Cell {
+        sheet-col: 1; sheet-row: 3; w: 18px; h: 18px;
+        Glyph18 { commands: "M5.77 10.25 A3.1 3.1 0 0 1 10.23 10.25 M3.54 8.09 A6.2 6.2 0 0 1 12.46 8.09 M1.31 5.94 A9.3 9.3 0 0 1 14.69 5.94"; }
+        Dot { cx: 8; cy: 12.4; r: 1.3; u: 1.125px; }
+    }
+    // a message's mark, 16 px: an error, a warning, a word
+    Cell {
+        sheet-col: 2; sheet-row: 3; w: 16px; h: 16px;
+        Glyph { commands: "M2 8 A6 6 0 1 0 14 8 A6 6 0 1 0 2 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1"; }
+    }
+    Cell {
+        sheet-col: 3; sheet-row: 3; w: 16px; h: 16px;
+        Glyph { commands: "M8 2.4 L14.2 13.2 H1.8 Z M8 6.6 V9.4"; }
+        Dot { cx: 8; cy: 11.3; r: 0.9; }
+    }
+    Cell {
+        sheet-col: 4; sheet-row: 3; w: 16px; h: 16px;
+        Glyph { commands: "M2 8 A6 6 0 1 0 14 8 A6 6 0 1 0 2 8 Z M8 7.4 V11"; }
+        Dot { cx: 8; cy: 4.9; r: 0.9; }
+    }
+    // the USB stick's glyph for the rail, 16 px, and the corner mark of a tile that opens something
+    Cell {
+        sheet-col: 5; sheet-row: 3; w: 16px; h: 16px;
+        Glyph { commands: "M5.6 1.8 H10.4 V5.4 H5.6 Z M5.8 5.4 H10.2 A1.6 1.6 0 0 1 11.8 7 V12.6 A1.6 1.6 0 0 1 10.2 14.2 H5.8 A1.6 1.6 0 0 1 4.2 12.6 V7 A1.6 1.6 0 0 1 5.8 5.4 Z"; }
+    }
+    // (the design's: two sides of a 7.6 px square on its corner, 1.6 px thick, their ends cut square)
+    Cell {
+        sheet-col: 6; sheet-row: 3; w: 7px; h: 12px;
+        Path {
+            x: -0.8px;
+            y: -0.8px;
+            width: 8.6px;
+            height: 13.6px;
+            viewbox-width: 7;
+            viewbox-height: 12;
+            commands: "M0.63 0.99 L5.44 5.8 L0.63 10.61";
+            stroke: white;
+            stroke-width: 1.6px;
         }
     }
 }

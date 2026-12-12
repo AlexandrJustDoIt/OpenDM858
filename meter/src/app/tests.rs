@@ -195,10 +195,11 @@ fn unsupported_controls_say_so() {
 #[test]
 fn beeper_toggles_its_state() {
     let mut app = App::new();
-    press(&mut app, Action::Beeper);
-    assert!(app.beeper);
+    assert!(app.beeper, "on until it is switched off");
     press(&mut app, Action::Beeper);
     assert!(!app.beeper);
+    press(&mut app, Action::Beeper);
+    assert!(app.beeper);
 }
 
 #[test]
@@ -285,10 +286,13 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     press(&mut app, Action::Function(Function::Acv));
     press(&mut app, Action::Theme(ThemeId::Light));
+    press(&mut app, Action::Beeper);
+    type_in(&mut app, crate::keyboard::KbTarget::UtcOffset, "-5:30");
     let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
     assert_eq!(again.theme_id, ThemeId::Light);
+    assert_eq!((again.beeper, again.utc_offset_min), (false, -330));
     // without a state file nothing is read back
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
@@ -434,6 +438,464 @@ fn the_chart_is_live_again_when_the_readings_start_over() {
     press(&mut app, Action::TrendClear);
     assert!(!app.trend.is_paused() && app.trend.cursors == [None, None]);
     assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::M10, TrendScale::Auto));
+}
+
+/// A meter on a clock that moves 100 ms a frame from half past nine, as in the scripts.
+fn clocked() -> App {
+    App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)))
+}
+
+#[test]
+fn a_toast_goes_by_itself_and_an_errors_stays_longer() {
+    let mut app = clocked();
+    let frames = |app: &mut App, n: usize| (0..n).for_each(|_| app.measure());
+    // a word on what was done: three seconds
+    press(&mut app, Action::TrendClear);
+    assert_eq!(app.toast, "statistics cleared");
+    frames(&mut app, 25);
+    assert_eq!(app.toast, "statistics cleared", "still there after 2.5 s");
+    frames(&mut app, 6);
+    assert_eq!(app.toast, "", "gone after three");
+    // a refused action: six
+    press(&mut app, Action::BootDefaultToggle);
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+    frames(&mut app, 55);
+    assert!(app.toast.contains("only on the meter"), "an error's stays: {}", app.toast);
+    frames(&mut app, 6);
+    assert_eq!(app.toast, "");
+    // the same words again start their time again; another action's word takes the place at once
+    press(&mut app, Action::TrendClear);
+    frames(&mut app, 20);
+    press(&mut app, Action::TrendClear);
+    frames(&mut app, 20);
+    assert_eq!(app.toast, "statistics cleared", "two seconds after the second");
+    press(&mut app, Action::RunHold);
+    assert_eq!(app.toast, "", "an action without a word clears it");
+}
+
+#[test]
+fn the_messages_are_what_holds_and_what_happened() {
+    use crate::app::{Mark, Pane, Severity};
+    let mut app = clocked();
+    assert!(app.messages().is_empty() && app.handle_mark() == Mark::Quiet && !app.has_events());
+    // events: the newest first, with when; one like the last is that one again
+    app.note(Severity::Info, "USB stick inserted: KINGSTON", Some(Pane::Usb));
+    for _ in 0..600 {
+        app.measure();
+    }
+    app.note(Severity::Error, "Front end: no answer", None);
+    app.note(Severity::Error, "Front end: no answer", None);
+    for _ in 0..600 {
+        app.measure();
+    }
+    app.note(Severity::Error, "Front end: no answer", None);
+    let m = app.messages();
+    assert_eq!(m.iter().map(|m| (m.text.as_str(), m.detail.as_str())).collect::<Vec<_>>(), [
+        ("Front end: no answer", "3 times since 09:31"),
+        ("USB stick inserted: KINGSTON", "09:30"),
+    ]);
+    assert!(m.iter().all(|m| !m.holds && m.fresh && m.command.is_none()));
+    assert_eq!((m[0].pane, m[1].pane), (None, Some(Pane::Usb)));
+    assert_eq!(app.handle_mark(), Mark::Error, "an error came unseen");
+    // the time is the meter's own: two hours east
+    app.utc_offset_min = 120;
+    assert_eq!(app.messages()[1].detail, "11:30");
+    app.utc_offset_min = 0;
+    // looked at: nothing is new, and an error that only happened leaves no mark
+    app.measure();
+    app.messages_seen();
+    assert!(app.messages().iter().all(|m| !m.fresh));
+    assert_eq!(app.handle_mark(), Mark::Quiet);
+    app.measure();
+    app.note(Severity::Info, "Screenshot saved", Some(Pane::Usb));
+    assert_eq!(app.handle_mark(), Mark::Fresh, "something new, nothing wrong");
+    // a condition: warming up holds, new until looked at, the worst first, and keeps its mark while it holds
+    app.feed_internal_temp(30.0, 0.0).unwrap();
+    app.measure();
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].severity, m[0].holds, m[0].fresh, m[0].pane), ("Warming up", Severity::Warn, true, true, Some(Pane::Accuracy)));
+    assert_eq!(m.len(), 4);
+    app.measure();
+    app.messages_seen();
+    assert!(!app.messages()[0].fresh);
+    assert_eq!(app.handle_mark(), Mark::Warn, "it still holds");
+    // CLEAR ALL takes the events; what holds is not the list's to end
+    assert!(app.has_events());
+    app.clear_messages();
+    assert_eq!(app.messages().iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Warming up"]);
+    assert!(!app.has_events());
+    // it ends by itself: settled is an event, and the condition is gone
+    app.feed_internal_temp(30.0, 10.0).unwrap();
+    app.measure();
+    let m = app.messages();
+    assert_eq!(m.iter().map(|m| (m.text.as_str(), m.holds)).collect::<Vec<_>>(), [("Warm-up done: the specification holds", false)]);
+    assert_eq!(app.handle_mark(), Mark::Fresh);
+    // the list keeps the last fifty
+    for i in 0..60 {
+        app.note(Severity::Info, format!("event {i}"), None);
+    }
+    let m = app.messages();
+    assert_eq!((m.len(), m[0].text.as_str(), m[49].text.as_str()), (50, "event 59", "event 10"));
+}
+
+/// Types `text` on the keyboard that is open for `target` (in place of what it shows) and takes it.
+fn type_in(app: &mut App, target: crate::keyboard::KbTarget, text: &str) {
+    press(app, Action::KbOpen(target));
+    press(app, Action::KbClear);
+    for c in text.chars() {
+        press(app, Action::KbInput(c));
+    }
+    press(app, Action::KbOk);
+}
+
+#[test]
+fn the_clock_is_local_and_set_by_hand() {
+    use crate::keyboard::KbTarget;
+    let mut app = clocked();
+    let unix = |app: &App| (app.clock.unix_ns() / 1_000_000_000) as i64;
+    let t0 = unix(&app);
+    assert!(app.clock_is_set());
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-15".into(), "09:30".into()), "UTC until it has an offset");
+    // the offset: the same moment, two hours later on the clock; kept in the settings
+    type_in(&mut app, KbTarget::UtcOffset, "+2");
+    assert_eq!((app.utc_offset_min, app.toast.as_str()), (120, "UTC offset: +02:00"));
+    assert_eq!(app.local().hour_minute(), "11:30");
+    assert!(unix(&app) - t0 < 5, "the clock itself did not move");
+    // the keypad opens on what stands there
+    press(&mut app, Action::KbOpen(KbTarget::UtcOffset));
+    assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some("+02:00".into()));
+    press(&mut app, Action::KbCancel);
+    press(&mut app, Action::KbOpen(KbTarget::Date));
+    assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some("2026-01-15".into()));
+    press(&mut app, Action::KbCancel);
+    // the date by hand keeps the time of day; the time keeps the date
+    type_in(&mut app, KbTarget::Date, "2026-03-01");
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-03-01".into(), "11:30".into()));
+    assert_eq!(app.toast, "Date: 2026-03-01");
+    type_in(&mut app, KbTarget::Time, "14:05");
+    assert_eq!((app.local().date(), app.local().time()), ("2026-03-01".into(), "14:05:00".into()));
+    assert_eq!(unix(&app), crate::app::Civil { year: 2026, month: 3, day: 1, hour: 12, minute: 5, second: 0, weekday: 6 }.unix_s(0), "12:05 UTC");
+    assert!(app.messages().iter().any(|m| m.text == "The clock was set: 2026-03-01 14:05" && !m.holds));
+    // what is no date, no time or no offset keeps the keypad open and says what one looks like
+    for (target, bad, hint) in [(KbTarget::Date, "2026-02-30", "a date as 2026-01-15"), (KbTarget::Time, "25:00", "a time as 14:05"), (KbTarget::UtcOffset, "+2:10", "hours from UTC as +2 or -5:30")] {
+        type_in(&mut app, target, bad);
+        assert_eq!((app.overlay_words().as_str(), app.toast.as_str()), ("keyboard", hint), "{bad}");
+        press(&mut app, Action::KbCancel);
+    }
+    assert_eq!(app.local().date(), "2026-03-01", "nothing was set by them");
+}
+
+#[test]
+fn a_clock_that_lost_its_time_says_so_until_it_is_set() {
+    use crate::keyboard::KbTarget;
+    let mut app = clocked();
+    assert!(app.messages().is_empty());
+    // the RTC lost power: the meter starts in 1970
+    app.clock.set_sim_wall(40_000_000_000);
+    app.measure();
+    assert!(!app.clock_is_set());
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].severity), ("The clock is not set", true, crate::app::Severity::Warn));
+    assert_eq!(m[0].command, Some(("SET", Action::MenuOpen(MenuPage::Clock))));
+    assert_eq!(app.handle_mark(), crate::app::Mark::Warn);
+    // SET opens the Clock page; its keypads start empty, not on 1970
+    press(&mut app, Action::MenuOpen(MenuPage::Clock));
+    press(&mut app, Action::KbOpen(KbTarget::Time));
+    assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some(String::new()));
+    press(&mut app, Action::KbCancel);
+    // the time alone: on the first day it can be - the day this firmware's own time starts (half past nine on
+    // 15 January here), or the one after for a time before that
+    type_in(&mut app, KbTarget::Time, "10:40");
+    assert!(app.clock_is_set(), "{:?}", app.local());
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-15".into(), "10:40".into()));
+    app.clock.set_sim_wall(40_000_000_000);
+    type_in(&mut app, KbTarget::Time, "08:15");
+    assert!(app.clock_is_set(), "{:?}", app.local());
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-16".into(), "08:15".into()));
+    type_in(&mut app, KbTarget::Date, "2026-06-30");
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-06-30".into(), "08:15".into()));
+    app.measure();
+    assert!(app.messages().iter().all(|m| !m.holds), "the condition ended");
+}
+
+#[test]
+fn a_pcs_own_clock_is_not_the_meters_to_set() {
+    // the simulated front end on the system clock (the REPL, a PC running --live): setting it is refused
+    let mut app = App::new();
+    let before = app.clock.unix_ns();
+    type_in(&mut app, crate::keyboard::KbTarget::Date, "2030-01-01");
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+    assert!((app.clock.unix_ns() - before).abs() < 60_000_000_000);
+}
+
+/// A folder that stands in for a USB stick, put into `app`.
+fn stick_in(app: &mut App, tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("opendm858-stick-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stick = crate::app::Stick { root: dir.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 };
+    app.usb.put(Some(stick)).unwrap();
+    app.measure();
+    dir
+}
+
+/// Frames until `done` says so (a worker thread is at it): two seconds at most.
+fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let t = std::time::Instant::now();
+    while !done(app) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{what}: not within ten seconds");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.measure();
+    }
+}
+
+fn texts(app: &App) -> Vec<String> {
+    app.messages().iter().map(|m| m.text.clone()).collect()
+}
+
+#[test]
+fn the_curtain_opens_over_the_bare_screen_and_closes_with_what_is_over_it() {
+    use crate::app::Pane;
+    let mut app = clocked();
+    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    press(&mut app, Action::CurtainToggle);
+    assert_eq!(app.overlay_words(), "curtain", "the menu went");
+    assert_eq!(app.curtain(), Some(None));
+    // a status tile opens its pane in the messages' place; the same tile again closes it; another one takes over
+    press(&mut app, Action::CurtainPane(Pane::Usb));
+    assert_eq!((app.overlay_words().as_str(), app.curtain()), ("curtain:usb", Some(Some(Pane::Usb))));
+    press(&mut app, Action::CurtainPane(Pane::Power));
+    assert_eq!(app.overlay_words(), "curtain:power");
+    press(&mut app, Action::CurtainPane(Pane::Power));
+    assert_eq!(app.overlay_words(), "curtain");
+    press(&mut app, Action::CurtainPane(Pane::Network));
+    press(&mut app, Action::CurtainPaneClose);
+    assert_eq!(app.overlay_words(), "curtain");
+    // the theme list opens over it, and picking a theme leaves the curtain open
+    press(&mut app, Action::ThemeDropdown);
+    assert_eq!(app.overlay_words(), "curtain list:theme");
+    press(&mut app, Action::Theme(ThemeId::Light));
+    assert_eq!((app.overlay_words().as_str(), app.theme_id), ("curtain", ThemeId::Light));
+    // Back: the list, then the pane, then the curtain
+    press(&mut app, Action::CurtainPane(Pane::Accuracy));
+    press(&mut app, Action::ThemeDropdown);
+    for after in ["curtain:accuracy", "curtain", "none"] {
+        press(&mut app, Action::Back);
+        assert_eq!(app.overlay_words(), after);
+    }
+    // the menu opened from it takes its place (All settings, the clock's SET)
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::MenuOpen(MenuPage::Clock));
+    assert_eq!(app.overlay_words(), "menu:clock");
+    press(&mut app, Action::MenuToggle);
+    // a function key under it works and leaves it open
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::Function(Function::Acv));
+    assert_eq!((app.overlay_words().as_str(), app.meter.settings().function), ("curtain", Function::Acv));
+    // left alone for a minute it closes; touched, its minute starts again
+    for _ in 0..590 {
+        app.measure();
+    }
+    press(&mut app, Action::CurtainPane(Pane::Usb));
+    for _ in 0..590 {
+        app.measure();
+    }
+    assert_eq!(app.overlay_words(), "curtain:usb");
+    for _ in 0..20 {
+        app.measure();
+    }
+    assert_eq!(app.overlay_words(), "none");
+}
+
+#[test]
+fn opening_and_closing_the_curtain_is_looking_at_its_messages() {
+    use crate::app::{Mark, Severity};
+    let mut app = clocked();
+    app.note(Severity::Error, "Front end: no answer", None);
+    assert_eq!(app.handle_mark(), Mark::Error);
+    app.measure();
+    press(&mut app, Action::CurtainToggle);
+    assert!(app.messages().iter().all(|m| !m.fresh));
+    // what comes while it is open is seen when it closes
+    app.note(Severity::Info, "Screenshot saved", None);
+    assert!(app.messages()[0].fresh);
+    app.measure();
+    press(&mut app, Action::CurtainToggle);
+    assert_eq!(app.handle_mark(), Mark::Quiet);
+    // CLEAR ALL
+    press(&mut app, Action::MessagesClear);
+    assert!(app.messages().is_empty());
+}
+
+#[test]
+fn the_touch_lock_closes_the_curtain_and_a_held_handle_opens_it() {
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::TouchLock);
+    assert!(app.touch_lock);
+    assert_eq!(app.overlay_words(), "none");
+    assert!(app.toast.contains("hold the handle"), "{}", app.toast);
+    // a finger on the handle: two seconds of it unlock; lifted before, nothing
+    app.lock_hold = Some(app.clock.now());
+    for _ in 0..15 {
+        app.measure();
+    }
+    app.lock_hold = None;
+    for _ in 0..30 {
+        app.measure();
+    }
+    assert!(app.touch_lock, "let go after a second and a half");
+    app.lock_hold = Some(app.clock.now());
+    for _ in 0..19 {
+        app.measure();
+    }
+    assert!(app.touch_lock);
+    for _ in 0..2 {
+        app.measure();
+    }
+    assert!(!app.touch_lock && app.lock_hold.is_none());
+    assert_eq!(app.toast, "Touch is unlocked");
+}
+
+#[test]
+fn a_power_button_is_armed_by_one_tap_and_done_by_the_next() {
+    use crate::app::Pane;
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::CurtainPane(Pane::Power));
+    press(&mut app, Action::PowerDown);
+    assert_eq!(app.power_armed.map(|(down, _)| down), Some(true));
+    assert_eq!(app.toast, "", "armed, nothing done");
+    // the other button: that one is armed instead
+    press(&mut app, Action::PowerRestart);
+    assert_eq!(app.power_armed.map(|(down, _)| down), Some(false));
+    // three seconds later it has let go
+    for _ in 0..31 {
+        app.measure();
+    }
+    assert_eq!(app.power_armed, None);
+    press(&mut app, Action::PowerRestart);
+    assert!(app.power_armed.is_some() && app.toast.is_empty());
+    // the second tap does it (which a simulated meter refuses)
+    press(&mut app, Action::PowerRestart);
+    assert!(app.power_armed.is_none() && app.toast.contains("Reboot: only on the meter"), "{}", app.toast);
+    press(&mut app, Action::PowerDown);
+    press(&mut app, Action::PowerDown);
+    assert!(app.toast.contains("Shut down: only on the meter"), "{}", app.toast);
+    // closing the pane or the curtain disarms
+    press(&mut app, Action::PowerDown);
+    press(&mut app, Action::CurtainPaneClose);
+    assert_eq!(app.power_armed, None);
+}
+
+#[test]
+fn a_stick_comes_and_goes_as_messages() {
+    let mut app = clocked();
+    assert!(app.stick().is_none() && app.messages().is_empty());
+    let dir = stick_in(&mut app, "comes");
+    assert_eq!(texts(&app), ["USB stick inserted: KINGSTON, 14.2 GB free"]);
+    assert_eq!(app.messages()[0].pane, Some(crate::app::Pane::Usb));
+    // EJECT: unmounted by a worker, then it is safe to pull
+    press(&mut app, Action::UsbEject);
+    until(&mut app, "the eject", |a| a.messages().len() == 2);
+    assert_eq!(texts(&app)[0], "USB stick ejected: it is safe to remove");
+    assert!(app.stick().is_none());
+    press(&mut app, Action::UsbEject);
+    assert_eq!(app.toast, "No USB stick");
+    // pulled without an eject: a warning
+    stick_in(&mut app, "comes");
+    app.usb.put(None).unwrap();
+    app.measure();
+    assert_eq!(texts(&app)[0], "USB stick removed without EJECT");
+    assert_eq!(app.messages()[0].severity, crate::app::Severity::Warn);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_screenshot_is_the_frame_after_the_curtain_closed_on_the_stick() {
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    // without a stick: refused, and the curtain stays
+    press(&mut app, Action::Screenshot);
+    assert!(app.toast.starts_with("No USB stick"), "{}", app.toast);
+    assert_eq!(app.overlay_words(), "curtain");
+    assert!(!app.take_shot());
+    let dir = stick_in(&mut app, "shot");
+    press(&mut app, Action::Screenshot);
+    assert_eq!(app.overlay_words(), "none", "the curtain is not in the picture");
+    assert!(app.take_shot() && !app.take_shot(), "the next frame, once");
+    // a frame of 4 x 2: one red pixel
+    let mut frame = vec![0x101010u32; 8];
+    frame[5] = 0xff0000;
+    // named by the meter's own time
+    let name = format!("{}.png", app.local().stamp());
+    assert!(name.starts_with("2026-01-15_09300"), "{name}");
+    app.save_shot(frame, 4);
+    until(&mut app, "the screenshot", |a| a.messages().iter().any(|m| m.text.starts_with("Screenshot saved")));
+    assert_eq!(texts(&app)[0], format!("Screenshot saved: {name}"));
+    assert_eq!(app.toast, format!("Screenshot saved: {name}"));
+    let png = std::fs::read(dir.join("OpenDM858/screenshots").join(&name)).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..24], [0, 0, 0, 4, 0, 0, 0, 2], "4 x 2");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_log_is_started_and_stopped_from_the_curtain_and_ends_with_its_stick() {
+    let mut app = clocked();
+    press(&mut app, Action::LogToggle);
+    assert!(app.toast.starts_with("No USB stick") && !app.is_logging(), "{}", app.toast);
+    let dir = stick_in(&mut app, "log");
+    press(&mut app, Action::LogToggle);
+    assert!(app.is_logging());
+    for _ in 0..30 {
+        app.measure();
+    }
+    // it holds as a condition, with what it has and a STOP (the log's thread has its own time: every reading so
+    // far is waited for)
+    app.settle_files();
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].command), ("Logging to the USB stick", true, Some(("STOP", Action::LogToggle))));
+    assert!(m[0].detail.contains("readings, 0:0"), "{}", m[0].detail);
+    press(&mut app, Action::LogToggle);
+    assert!(!app.is_logging());
+    let stopped = texts(&app)[0].clone();
+    assert!(stopped.starts_with("Logging stopped: ") && stopped.ends_with("in 2026-01-15_093000.csv"), "{stopped}");
+    let text = std::fs::read_to_string(dir.join("OpenDM858/logs/2026-01-15_093000.csv")).unwrap();
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(rows[0], opendm858_dmm::core::csv::HEADER.trim_end());
+    assert!(rows.len() > 20, "a reading a frame: {}", rows.len());
+    assert!(rows[1].contains(",2026-01-15T09:30:0") && rows[1].contains(",V,DCV,"), "{}", rows[1]);
+    // EJECT closes a log that runs before the stick goes
+    press(&mut app, Action::LogToggle);
+    for _ in 0..5 {
+        app.measure();
+    }
+    press(&mut app, Action::UsbEject);
+    assert!(!app.is_logging());
+    until(&mut app, "the eject", |a| a.messages().iter().any(|m| m.text.starts_with("USB stick ejected")));
+    // pulled while it logs: the log ends, and says why
+    stick_in(&mut app, "log");
+    press(&mut app, Action::LogToggle);
+    app.usb.put(None).unwrap();
+    app.measure();
+    assert!(!app.is_logging());
+    assert!(texts(&app).iter().any(|t| t.starts_with("Logging stopped, ") && t.ends_with(": the stick was removed")), "{:?}", texts(&app));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_browser_with_the_controls_is_named_and_can_be_shut_out() {
+    let mut app = clocked();
+    app.remote_on = true;
+    app.remote_viewers = 2;
+    app.remote_controller = Some("192.0.2.50".into());
+    app.measure();
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].command), ("192.0.2.50 controls the meter", true, Some(("TAKE BACK", Action::RemoteTakeBack))));
+    press(&mut app, Action::RemoteTakeBack);
+    assert!(!app.remote_on);
+    assert_eq!(texts(&app), ["Control is back at the meter: remote control is blocked"], "blocked: nobody has the controls");
 }
 
 /// The read-out's number and SI prefix as a value.
@@ -699,4 +1161,139 @@ fn the_resolution_guide_matches_the_read_out() {
             assert!(seen.contains(&(f.name(), i)), "{} range {i} is not in the guide", f.name());
         }
     }
+}
+
+/// A meter whose clock moves 10 ms a frame, with the curtain's sheet moving as on the running meter.
+fn sheeted() -> App {
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(10)));
+    app.animate = true;
+    app
+}
+
+/// Frames until the sheet is at rest: it only ever goes one way meanwhile; where it ends.
+fn settle(app: &mut App) -> i32 {
+    let (from, mut last) = (app.curtain_reveal(), app.curtain_reveal());
+    for _ in 0..60 {
+        if !app.curtain_moving() {
+            return last;
+        }
+        app.measure();
+        let h = app.curtain_reveal();
+        assert!((h - from).signum() * (h - last).signum() >= 0, "from {from}: {h} after {last}");
+        last = h;
+    }
+    panic!("the sheet is still on its way after 600 ms, at {last}");
+}
+
+#[test]
+fn the_sheet_follows_the_finger_and_goes_to_the_end_it_is_let_go_for() {
+    use crate::app::SHEET;
+    let mut app = sheeted();
+    // (a step of the finger and one frame, 10 ms: `press` would wait for a reading)
+    let step = |app: &mut App, a: Action| app.run(a);
+    let stand = |app: &mut App| (0..12).for_each(|_| app.measure());
+    assert_eq!((app.curtain_reveal(), app.curtain_shown()), (0, None));
+    // a finger on the rail's handle: nothing moves until it has
+    step(&mut app, Action::CurtainPullStart(20));
+    step(&mut app, Action::CurtainPull(23));
+    assert_eq!((app.curtain_reveal(), app.curtain_shown()), (0, None));
+    // then the sheet's edge goes with it. The curtain is not open yet: its messages show, the screen is in use
+    step(&mut app, Action::CurtainPull(120));
+    assert_eq!((app.curtain_reveal(), app.curtain(), app.curtain_shown()), (100, None, Some(None)));
+    step(&mut app, Action::CurtainPull(900));
+    assert_eq!(app.curtain_reveal(), SHEET, "no further than all of it");
+    step(&mut app, Action::CurtainPull(120));
+    // let go at rest above the middle: back up, by itself
+    stand(&mut app);
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert!(app.curtain().is_none() && app.curtain_moving());
+    assert!((1..100).contains(&app.curtain_reveal()), "{}", app.curtain_reveal());
+    assert_eq!((settle(&mut app), app.curtain_shown()), (0, None));
+    // let go below the middle: open
+    step(&mut app, Action::CurtainPullStart(20));
+    step(&mut app, Action::CurtainPull(300));
+    stand(&mut app);
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert_eq!((app.curtain(), app.curtain_moving()), (Some(None), true));
+    assert_eq!(settle(&mut app), SHEET);
+    // flicked up by its own handle, it closes from nearly all the way down
+    step(&mut app, Action::CurtainPullStart(506));
+    step(&mut app, Action::CurtainPull(480));
+    step(&mut app, Action::CurtainPull(440));
+    assert_eq!(app.curtain_reveal(), SHEET - 66);
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert_eq!(app.curtain(), None);
+    assert_eq!(settle(&mut app), 0);
+    // and flicked down it opens from nearly shut; a finger that was lost flicks nothing
+    for (lifted, open) in [(false, false), (true, true)] {
+        step(&mut app, Action::CurtainPullStart(20));
+        step(&mut app, Action::CurtainPull(40));
+        step(&mut app, Action::CurtainPull(80));
+        step(&mut app, Action::CurtainPullEnd(lifted));
+        assert_eq!(app.curtain().is_some(), open, "lifted {lifted}");
+        assert_eq!(settle(&mut app), if open { SHEET } else { 0 });
+    }
+    // a tap on a handle: the other end; a lost finger tapped nothing
+    for (lifted, open) in [(false, true), (true, false), (false, false), (true, true)] {
+        step(&mut app, Action::CurtainPullStart(20));
+        step(&mut app, Action::CurtainPullEnd(lifted));
+        assert_eq!(app.curtain().is_some(), open, "lifted {lifted}");
+        assert_eq!(settle(&mut app), if open { SHEET } else { 0 });
+    }
+    // caught on its way up, it stops under the finger, and let go there it goes to the nearer end
+    step(&mut app, Action::CurtainToggle);
+    assert!(app.curtain().is_none() && app.curtain_moving());
+    app.measure();
+    let caught = app.curtain_reveal();
+    assert!((1..SHEET).contains(&caught), "{caught}");
+    step(&mut app, Action::CurtainPullStart(100));
+    stand(&mut app);
+    assert_eq!((app.curtain_reveal(), app.curtain_moving()), (caught, false));
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert_eq!(app.curtain().is_some(), caught >= SHEET / 2);
+    settle(&mut app);
+}
+
+#[test]
+fn the_sheet_goes_up_with_what_it_showed_whatever_closed_it() {
+    use crate::app::{Pane, SHEET};
+    let mut app = sheeted();
+    // a tap: it comes down by itself
+    app.run(Action::CurtainToggle);
+    assert!(app.curtain_moving() && app.curtain_reveal() < SHEET);
+    assert_eq!(settle(&mut app), SHEET);
+    // closed with a pane open: on its way up it still shows the pane
+    app.run(Action::CurtainPane(Pane::Power));
+    app.run(Action::CurtainToggle);
+    assert_eq!((app.curtain(), app.curtain_shown()), (None, Some(Some(Pane::Power))));
+    assert!(app.curtain_moving());
+    assert_eq!((settle(&mut app), app.curtain_shown()), (0, None));
+    // closed by the Back key, by a key that goes to a page: up it goes
+    for close in [Action::Back, Action::Screen(Screen::Math)] {
+        app.run(Action::CurtainToggle);
+        settle(&mut app);
+        app.run(close);
+        assert!(app.curtain().is_none() && app.curtain_moving(), "{close:?}");
+        assert_eq!(settle(&mut app), 0);
+    }
+    app.run(Action::Screen(Screen::Main));
+    // a screenshot waits for the sheet to be gone: it is not in the picture
+    let dir = stick_in(&mut app, "sheet");
+    app.run(Action::CurtainToggle);
+    settle(&mut app);
+    app.run(Action::Screenshot);
+    assert!(app.curtain().is_none() && app.curtain_reveal() > 0);
+    assert!(!app.take_shot(), "not while the sheet is in sight");
+    settle(&mut app);
+    assert!(app.take_shot() && !app.take_shot());
+    let _ = std::fs::remove_dir_all(dir);
+    // in a script it is there in one step, pulled or tapped
+    app.animate = false;
+    app.run(Action::CurtainToggle);
+    assert_eq!((app.curtain_reveal(), app.curtain_moving()), (SHEET, false));
+    app.run(Action::CurtainPullStart(506));
+    app.run(Action::CurtainPull(200));
+    assert_eq!(app.curtain_reveal(), SHEET - 306);
+    app.run(Action::CurtainPullEnd(true));
+    assert_eq!((app.curtain(), app.curtain_reveal(), app.curtain_moving()), (None, 0, false));
 }

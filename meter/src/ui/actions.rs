@@ -27,6 +27,11 @@ pub(super) struct Tables {
     pub(super) update: Vec<Action>,
     /// The keyboard's keys.
     pub(super) keys: Vec<Action>,
+    /// The curtain: its twelve tiles; its head's command; each message's pane and command; the open pane's commands.
+    pub(super) tiles: Vec<Action>,
+    pub(super) curtain_head: Action,
+    pub(super) messages: Vec<(Option<Action>, Option<Action>)>,
+    pub(super) pane_commands: Vec<Action>,
 }
 
 impl Default for Tables {
@@ -40,6 +45,10 @@ impl Default for Tables {
             confirm: Vec::new(),
             update: Vec::new(),
             keys: Vec::new(),
+            tiles: Vec::new(),
+            curtain_head: Action::Nop,
+            messages: Vec::new(),
+            pane_commands: Vec::new(),
         }
     }
 }
@@ -133,6 +142,38 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
         }
     });
     g.on_notes_back(fixed(Action::NotesBack));
+    // the curtain
+    g.on_curtain_handle(fixed(Action::CurtainToggle));
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_curtain_tile(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().tiles.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_curtain_head(move || q.borrow_mut().push(t.borrow().curtain_head));
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_curtain_message(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().messages.get(i).and_then(|m| m.0));
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_curtain_command(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().messages.get(i).and_then(|m| m.1));
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_curtain_pane_command(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().pane_commands.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
     let (q, t) = (queue.clone(), tables.clone());
     g.on_kb_key(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().keys.get(i).copied());

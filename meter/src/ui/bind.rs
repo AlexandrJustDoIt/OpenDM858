@@ -19,6 +19,7 @@ use super::scale::{self, AxisHold};
 use super::under::{self, Under};
 use opendm858_render::Rect;
 use super::{AxisLabel, BarLabel, ButtonData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme, TrendMark};
+use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use crate::app::{full_scale_label, Action, App, ListKind, Overlay, Places, Screen, Section, TrendScale, DEFAULT_VALUE_FACE};
 use super::layout::{self, Button};
 use crate::theme::Theme;
@@ -73,6 +74,12 @@ pub(super) struct Binding {
     stat_cells: Rc<VecModel<StatCell>>,
     ylabels2: Rc<VecModel<AxisLabel>>,
     xlabels2: Rc<VecModel<BarLabel>>,
+    /// the curtain: its tiles, its messages, the open pane's facts and commands, and the text its code to scan holds
+    tiles: Rc<VecModel<CurtainTile>>,
+    messages: Rc<VecModel<CurtainMessage>>,
+    facts: Rc<VecModel<CurtainFact>>,
+    commands: Rc<VecModel<CurtainCommand>>,
+    qr: RefCell<String>,
     /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
     scrolled: RefCell<[Scrolled; 4]>,
     /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
@@ -298,6 +305,11 @@ impl Binding {
             stat_cells: Rc::new(VecModel::default()),
             ylabels2: Rc::new(VecModel::default()),
             xlabels2: Rc::new(VecModel::default()),
+            tiles: Rc::new(VecModel::default()),
+            messages: Rc::new(VecModel::default()),
+            facts: Rc::new(VecModel::default()),
+            commands: Rc::new(VecModel::default()),
+            qr: RefCell::default(),
             scrolled: RefCell::default(),
             update: Rc::new(VecModel::default()),
             notes: Rc::new(VecModel::default()),
@@ -323,7 +335,93 @@ impl Binding {
         g.set_stat_cells(ModelRc::from(b.stat_cells.clone()));
         g.set_second_ylabels(ModelRc::from(b.ylabels2.clone()));
         g.set_second_xlabels(ModelRc::from(b.xlabels2.clone()));
+        g.set_curtain_tiles(ModelRc::from(b.tiles.clone()));
+        g.set_curtain_messages(ModelRc::from(b.messages.clone()));
+        g.set_curtain_facts(ModelRc::from(b.facts.clone()));
+        g.set_curtain_commands(ModelRc::from(b.commands.clone()));
         b
+    }
+
+    /// The curtain, while any of its sheet is in sight: how much of it, its head, its tiles, and its messages or the
+    /// pane in their place (`layout::curtain_tiles`, `App::messages`, `layout::curtain_pane`).
+    fn push_curtain(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
+        let g = ui.global::<UiMeter>();
+        let reveal = app.curtain_reveal();
+        g.set_curtain_reveal(reveal as f32);
+        g.set_curtain_stage(layout::CURTAIN_STAGES.iter().filter(|line| reveal >= **line).count() as i32);
+        let Some(pane) = app.curtain_shown() else {
+            g.set_curtain_open(false);
+            return;
+        };
+        g.set_curtain_open(true);
+        // the time and the date in the meter's own time; a clock that lost its time says so instead of 1970
+        let now = app.local();
+        let (time, date) = if app.clock_is_set() { (now.hour_minute(), now.long_date()) } else { ("--:--".into(), "the clock is not set".into()) };
+        g.set_curtain_time(time.into());
+        g.set_curtain_date(date.into());
+        let tiles = layout::curtain_tiles(app);
+        sync_rows(
+            &self.tiles,
+            tiles.iter().map(|t| {
+                let (state, state2) = t.state.split_once('\n').unwrap_or((t.state.as_str(), ""));
+                CurtainTile {
+                    icon_col: t.icon.0,
+                    icon_row: t.icon.1,
+                    name: t.name.into(),
+                    state: state.into(),
+                    state2: state2.into(),
+                    on: t.on,
+                    open: t.open,
+                    opens: t.opens,
+                    warn: t.warn,
+                    off: t.off,
+                }
+            }),
+        );
+        tables.tiles = tiles.iter().map(|t| t.action).collect();
+        g.set_curtain_pane(pane.map_or(-1, |p| crate::app::Pane::ALL.iter().position(|x| *x == p).unwrap_or(0) as i32));
+        g.set_curtain_title(pane.map_or("Messages", |p| p.title()).into());
+        let (word, head) = match pane {
+            Some(_) => ("CLOSE", Action::CurtainPaneClose),
+            None if app.has_events() => ("CLEAR ALL", Action::MessagesClear),
+            None => ("", Action::Nop),
+        };
+        g.set_curtain_head_command(word.into());
+        tables.curtain_head = head;
+        // the messages, or the pane in their place
+        let messages = if pane.is_none() { app.messages() } else { Vec::new() };
+        sync_rows(
+            &self.messages,
+            messages.iter().map(|m| CurtainMessage {
+                severity: m.severity as i32,
+                text: m.text.as_str().into(),
+                detail: m.detail.as_str().into(),
+                command: m.command.map_or("", |c| c.0).into(),
+                opens: m.pane.is_some(),
+            }),
+        );
+        tables.messages = messages.iter().map(|m| (m.pane.map(Action::CurtainPane), m.command.map(|c| c.1))).collect();
+        let view = pane.map(|p| layout::curtain_pane(app, p)).unwrap_or_default();
+        sync_rows(&self.facts, view.facts.iter().map(|(name, value, warn)| CurtainFact { name: name.into(), value: value.into(), warn: *warn }));
+        g.set_curtain_note(view.note.as_str().into());
+        sync_rows(&self.commands, view.commands.iter().map(|(label, _, armed)| CurtainCommand { label: label.into(), armed: *armed }));
+        tables.pane_commands = view.commands.iter().map(|c| c.1).collect();
+        // the code to scan: made anew only when its text is another
+        let text = view.qr.unwrap_or_default();
+        let picture = (!text.is_empty()).then(|| super::qr::picture(&text, 4)).flatten();
+        g.set_curtain_qr_shown(picture.is_some());
+        if *self.qr.borrow() != text {
+            if let Some((px, side)) = picture {
+                let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, side as u32, side as u32);
+                g.set_curtain_qr(slint::Image::from_rgba8(buffer));
+            }
+            *self.qr.borrow_mut() = text;
+        }
+    }
+
+    /// The curtain's sheet, `reveal` lines of it down, lies over the whole of the bar graph's track.
+    pub(super) fn bar_covered(&self, reveal: i32) -> bool {
+        reveal >= self.bar_at.y + self.bar_at.h
     }
 
     /// The bargraph alone: what a frame between the paced ones shows (live.rs). Its scale and the limits' values
@@ -392,7 +490,7 @@ impl Binding {
     /// is told to draw its place again (as a chart's: `draw_chart`). A chart or a track on another colour is drawn
     /// again with its part: it names the colour it is on.
     pub(super) fn push_under(&self, ui: &MainWindow, app: &App) {
-        let on = matches!(app.screen, Screen::Main | Screen::Notes);
+        let on = Self::body_in_sight(app);
         let panel = app.theme.panel;
         let mut changed = false;
         for under in [&self.under, &self.bar_under] {
@@ -403,6 +501,13 @@ impl Binding {
         if changed {
             ui.global::<UiMeter>().set_band_drawn(self.drawn());
         }
+    }
+
+    /// The reading card and the section are in sight: not under a page, nor under the curtain's sheet all the way
+    /// down. Else their bands are off, the section is not worked out at all (its chart is the most there is to set,
+    /// a frame's worth of work for nothing), and the bar graph has no frames of its own.
+    pub(super) fn body_in_sight(app: &App) -> bool {
+        matches!(app.screen, Screen::Main | Screen::Notes) && app.curtain_reveal() < crate::app::SHEET
     }
 
     /// A colour that draws nothing, and another one each time: set on a rectangle of the screen, it has that place
@@ -428,7 +533,9 @@ impl Binding {
             }
             Part::Bar => self.push_bar(ui, app),
             Part::Rest => {
-                push_section(ui, app, self);
+                if Self::body_in_sight(app) {
+                    push_section(ui, app, self);
+                }
                 self.push_over(ui, app);
             }
         }
@@ -449,8 +556,9 @@ impl Binding {
                 let y0 = items.iter().map(|b| b.rect.y).min().unwrap_or(0);
                 let x1 = items.iter().map(|b| b.rect.x + b.rect.w).max().unwrap_or(0);
                 let y1 = items.iter().map(|b| b.rect.y + b.rect.h).max().unwrap_or(0);
-                // its rows end with the body at the latest: a longer list scrolls
-                let shown = y1.min(layout::LIST_END);
+                // its rows end with the body at the latest - over the curtain with the curtain's tiles, which
+                // leaves its handle free: a longer list scrolls
+                let shown = y1.min(if app.curtain().is_some() { layout::CURTAIN_LIST_END } else { layout::LIST_END });
                 g.set_list_x(x0 as f32);
                 g.set_list_y(y0 as f32);
                 g.set_list_width((x1 - x0) as f32);
@@ -495,6 +603,7 @@ impl Binding {
             self.keep_scroll(ui, List::Menu, String::new(), 0, 0);
         }
         g.set_brightness(app.brightness as i32);
+        self.push_curtain(ui, app, &mut tables);
 
         let shown = !matches!(app.screen, Screen::Main | Screen::Browse | Screen::Notes);
         g.set_page_shown(shown);
@@ -631,21 +740,21 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_trigger_on(app.screen == Screen::Trigger);
     g.set_lan_up(app.lan_state.up);
     // Wi-Fi only while it is on, a dongle is in and it has joined a network
-    let wlan = app.wlan_state.as_ref().filter(|w| app.net.wifi_on && w.up);
+    let wlan = app.wifi_link();
     g.set_wlan_up(wlan.is_some());
-    g.set_wlan_bars(if wlan.is_some() { wifi_bars(app.sys.wifi_dbm) } else { 0 });
+    g.set_wlan_bars(if wlan.is_some() { app.wifi_bars() } else { 0 });
     g.set_remote_on(app.remote_on);
+    g.set_usb_in(app.stick().is_some());
+    g.set_handle_mark(match app.handle_mark() {
+        crate::app::Mark::Quiet => 0,
+        crate::app::Mark::Fresh => 1,
+        crate::app::Mark::Warn => 2,
+        crate::app::Mark::Error => 3,
+    });
+    g.set_touch_locked(app.touch_lock);
+    let held = app.lock_hold.map_or(0.0, |since| app.clock.now().duration_since(since).as_secs_f32() / crate::app::UNLOCK_HOLD.as_secs_f32());
+    g.set_lock_hold(held.clamp(0.0, 1.0));
     g.set_menu_open(app.menu_page().is_some());
-}
-
-/// A WiFi signal as the rail's arcs: three from -55 dBm, two from -70, one from -80, none below or unknown.
-fn wifi_bars(dbm: Option<i32>) -> i32 {
-    match dbm {
-        Some(d) if d >= -55 => 3,
-        Some(d) if d >= -70 => 2,
-        Some(d) if d >= -80 => 1,
-        _ => 0,
-    }
 }
 
 /// The reading card but its bar graph: the value in its cells with its unit, the uncertainty beside it, the limit

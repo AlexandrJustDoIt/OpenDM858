@@ -29,6 +29,12 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     app.timesync = Some(crate::timesync::TimeSync::start());
     app.timebase = Some(crate::timebase::Timebase::start(&app::App::default_state_path()));
+    // the USB socket is the meter's: with the simulated front end (a PC) nothing is mounted or looked for
+    if !app.meter.is_sim() {
+        app.usb = app::Usb::watch();
+    }
+    // the curtain's sheet moves on the running meter (a script has it open or shut in one step)
+    app.animate = true;
     let mut view = crate::make_view(&mut app, false);
     // The meter's screen in a browser on the network, from the start: anyone on the network may watch it, and System >
     // Remote control lets the browser use it (touches, commands, uploads). OPEN_DM_REMOTE_ADDR moves the server.
@@ -103,10 +109,17 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         let mut user = false;
 
         // touch input (poll frequently for responsiveness): every finger's steps since the last turn, together
+        // (a finger that has the curtain's sheet moves the sheet alone: its frames are its own, below)
+        let mut sheet = false;
         let fingers = touch.poll_touches();
         if !fingers.is_empty() {
+            let held = app.curtain_held();
             view.touches(&mut app, &fingers);
-            user = true;
+            if held && app.curtain_held() {
+                sheet = true;
+            } else {
+                user = true;
+            }
         }
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
         for f in panel.poll() {
@@ -157,11 +170,18 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
         // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
         remote.set_control(app.remote_on);
-        remote.set_export(app.meter.memory(), app.meter.now_ns());
+        app.remote_viewers = remote.viewers();
+        app.remote_controller = remote.controller();
+        remote.set_export(app.meter.memory(), app.meter.now_ns(), app.utc_offset_min);
         let fingers = remote.drain_touches();
         if !fingers.is_empty() {
+            let held = app.curtain_held();
             view.touches(&mut app, &fingers);
-            user = true;
+            if held && app.curtain_held() {
+                sheet = true;
+            } else {
+                user = true;
+            }
         }
         for (line, reply) in remote.drain_cmds() {
             let answer = match script::line(&mut app, &mut view, &line) {
@@ -223,6 +243,30 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             if !user {
                 drawn_for = slot;
                 held_at = slot - period + 1500;
+            }
+            // a screenshot was asked for: this frame is it (the curtain it was asked from has closed in it)
+            if app.take_shot() {
+                app.save_shot(view.frame_words().to_vec(), crate::ui::layout::W as usize);
+            }
+        }
+        // The curtain's sheet under a finger, or on its way by itself, is not paced either: where it is now is drawn
+        // alone, at every vblank, and like the bar's its flips leave the pace be - the reading and the section go on
+        // at theirs under it.
+        if (sheet || app.curtain_moving()) && !user && display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            let t = std::time::Instant::now();
+            let c = thread_cpu();
+            let (rects, frame) = view.sheet_frame(&app);
+            held_draw += t.elapsed();
+            held_draw_cpu += thread_cpu() - c;
+            if !rects.is_empty() {
+                if remote_running {
+                    remote.drawn(&rects, frame, crate::ui::layout::W as usize);
+                }
+                if held.is_empty() {
+                    held_bar_only = true;
+                }
+                held.extend_from_slice(&rects);
+                held_at = 0;
             }
         }
         if display.as_mut().is_none_or(|d| !d.flip_pending()) {

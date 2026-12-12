@@ -65,6 +65,8 @@ body.narrow #panel{display:none}
 .ctile .ct1{display:flex;align-items:center;gap:8px;line-height:18px;white-space:nowrap}
 .ctile .ct2{font-weight:400;color:var(--dim);line-height:18px;max-height:36px;overflow:hidden}
 .ctile.on .ct2{color:inherit;opacity:.85}
+/* a tile that can do nothing now (no USB stick): its icon and name in the dim grey */
+.ctile.off .ct1{color:var(--dim)}
 /* its messages: flat cards a key tall, 8 px apart; the list scrolls without a bar */
 .clist{display:flex;flex-direction:column;gap:8px;overflow-y:auto;scrollbar-width:none}
 .clist::-webkit-scrollbar{display:none}

@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
@@ -90,6 +90,34 @@ impl Answer {
 }
 /// A browser that asked within this is watching: the drawn frames are recorded for it.
 const WATCHING: Duration = Duration::from_secs(3);
+/// A browser that touched or commanded the meter within this has the controls (the curtain names it).
+const CONTROLLING: Duration = Duration::from_secs(10);
+
+/// The browsers on the network, by address: when each last asked for the screen, and the one that last used the
+/// meter - a touch, a command, an upload - with when.
+#[derive(Default)]
+struct Peers {
+    watching: Vec<(IpAddr, Instant)>,
+    used: Option<(IpAddr, Instant)>,
+}
+
+impl Peers {
+    /// `who` asked for the screen at `now`; those not heard of for a while are forgotten.
+    fn watched(&mut self, who: IpAddr, now: Instant) {
+        self.watching.retain(|(a, t)| *a != who && now.duration_since(*t) < WATCHING);
+        self.watching.push((who, now));
+    }
+
+    /// The addresses watching at `now`.
+    fn viewers(&self, now: Instant) -> usize {
+        self.watching.iter().filter(|(_, t)| now.duration_since(*t) < WATCHING).count()
+    }
+
+    /// The address that has the controls at `now`.
+    fn controller(&self, now: Instant) -> Option<IpAddr> {
+        self.used.filter(|(_, t)| now.duration_since(*t) < CONTROLLING).map(|(a, _)| a)
+    }
+}
 /// How long a poll waits for a frame newer than the browser's.
 const POLL_WAIT: Duration = Duration::from_secs(2);
 
@@ -208,7 +236,9 @@ pub(super) struct Shared {
     encoder_cpu_ns: AtomicU64,
     /// What `/trend.csv` reads: the core's reading memory, and the system clock's time of the core's time zero in Unix
     /// nanoseconds. The loop sets both every turn, so a clock set later (by NTP) shows at once.
-    export: Mutex<Option<(Arc<Memory>, i128)>>,
+    export: Mutex<Option<(Arc<Memory>, csv::Stamps)>>,
+    /// Who watches and who has the controls, for the curtain.
+    peers: Mutex<Peers>,
 }
 
 /// What the encoder thread has done so far (`Shared::encoder_load`).
@@ -236,13 +266,28 @@ impl Shared {
             wholes: AtomicU64::new(0),
             encoder_cpu_ns: AtomicU64::new(0),
             export: Mutex::new(None),
+            peers: Mutex::new(Peers::default()),
         }
     }
 
-    /// The loop's part of `/trend.csv`: the reading memory, and the core's clock now.
-    pub(super) fn set_export(&self, memory: Arc<Memory>, core_now_ns: u64) {
-        let epoch = unix_ns() - i128::from(core_now_ns);
-        *self.export.lock().unwrap() = Some((memory, epoch));
+    /// The browsers watching the screen now, each address once.
+    pub(super) fn viewers(&self) -> usize {
+        self.peers.lock().unwrap().viewers(Instant::now())
+    }
+
+    /// The address of the browser that has the controls: it used the meter in the last seconds, and may.
+    pub(super) fn controller(&self) -> Option<String> {
+        if !self.control.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.peers.lock().unwrap().controller(Instant::now()).map(|a| a.to_string())
+    }
+
+    /// The loop's part of `/trend.csv`: the reading memory, the core's clock now, and the meter's offset from UTC
+    /// (its stamps and the file's name are in the meter's own time).
+    pub(super) fn set_export(&self, memory: Arc<Memory>, core_now_ns: u64, offset_min: i32) {
+        let epoch_unix_ns = unix_ns() - i128::from(core_now_ns);
+        *self.export.lock().unwrap() = Some((memory, csv::Stamps { epoch_unix_ns, offset_min }));
     }
 
     /// What the encoder thread has done so far.
@@ -532,7 +577,7 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     let mut view = make_view(&mut app, false);
     loop {
         app.measure();
-        shared.set_export(app.meter.memory(), app.meter.now_ns());
+        shared.set_export(app.meter.memory(), app.meter.now_ns(), app.utc_offset_min);
         let fingers = shared.drain_touches();
         if !fingers.is_empty() {
             view.touches(&mut app, &fingers);
@@ -549,6 +594,11 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
         if shared.wants_whole() {
             shared.whole(view.frame_words(), W as usize);
         }
+        if app.take_shot() {
+            app.save_shot(view.frame_words().to_vec(), W as usize);
+        }
+        app.remote_viewers = shared.viewers();
+        app.remote_controller = shared.controller();
         // a list still gliding after a flick moves on faster
         thread::sleep(Duration::from_millis(if view.animating() { 20 } else { 50 }));
     }
@@ -563,6 +613,7 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     // A browser's frame polls come one after another on one connection (keep-alive), not a connection and a thread on
     // the meter for every frame; any other request is answered and the connection closed.
     s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let peer = s.peer_addr().ok().map(|a| a.ip());
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
@@ -587,6 +638,15 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         // the screen is anyone's on the network; using the meter from the browser is the meter's choice
         if !control && matches!(path, "/touch" | "/cmd" | "/update") {
             return respond(&mut s, "403 Forbidden", "text/plain", b"remote control is off: System > Remote control on the meter");
+        }
+        // who watches, and who has the controls (the curtain says)
+        if let Some(who) = peer {
+            let mut peers = shared.peers.lock().unwrap();
+            match path {
+                "/frame" => peers.watched(who, Instant::now()),
+                "/touch" | "/cmd" | "/update" => peers.used = Some((who, Instant::now())),
+                _ => {}
+            }
         }
         // the page shows its controls (and takes the mouse as the touch screen) only while control is on
         let mode = format!("X-Remote-Control: {}\r\n", if control { "on" } else { "off" });
@@ -683,16 +743,16 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
             ("GET", "/trend.csv") => {
                 // the readings are open to anyone who sees the screen; streamed, a long trend never sits in memory twice
                 let export = shared.export.lock().unwrap().clone();
-                let Some((memory, epoch)) = export else {
+                let Some((memory, stamps)) = export else {
                     return respond(&mut s, "503 Service Unavailable", "text/plain", b"no readings yet");
                 };
-                let name = format!("opendm858-trend-{}.csv", csv::timestamp(unix_ns())[..19].replace(':', "-"));
+                let name = format!("opendm858-trend-{}.csv", csv::timestamp_at(unix_ns(), stamps.offset_min)[..19].replace(':', "-"));
                 write!(
                     s,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
                 )?;
                 let mut out = std::io::BufWriter::with_capacity(64 * 1024, &mut s);
-                csv::write(&mut out, &memory, epoch)?;
+                csv::write(&mut out, &memory, stamps)?;
                 out.flush()
             }
             _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
@@ -1019,6 +1079,38 @@ mod tests {
             ],
             "unreadable lines and fingers past 9 are left out"
         );
+    }
+
+    #[test]
+    fn the_browsers_are_counted_by_address_and_the_one_that_acts_has_the_controls() {
+        let (a, b): (IpAddr, IpAddr) = ("192.0.2.50".parse().unwrap(), "192.0.2.51".parse().unwrap());
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_millis(s * 100);
+        let mut p = Peers::default();
+        assert_eq!((p.viewers(t0), p.controller(t0)), (0, None));
+        // two tabs of one address are one viewer; another address is another
+        p.watched(a, at(0));
+        p.watched(a, at(1));
+        p.watched(b, at(2));
+        assert_eq!(p.viewers(at(3)), 2);
+        // one stops asking: gone three seconds after its last
+        p.watched(b, at(20));
+        assert_eq!(p.viewers(at(32)), 1);
+        assert_eq!(p.viewers(at(51)), 0);
+        assert!(p.watching.len() <= 2, "forgotten, not kept");
+        // the one that touched last has the controls, for ten seconds
+        p.used = Some((a, at(60)));
+        assert_eq!(p.controller(at(61)), Some(a));
+        p.used = Some((b, at(70)));
+        assert_eq!(p.controller(at(100)), Some(b));
+        assert_eq!(p.controller(at(171)), None);
+        // the server names it only while control is allowed
+        let shared = Shared::new();
+        shared.peers.lock().unwrap().used = Some((a, Instant::now()));
+        assert_eq!(shared.controller(), None, "control is off");
+        shared.set_control(true);
+        assert_eq!(shared.controller(), Some("192.0.2.50".into()));
+        assert_eq!(shared.viewers(), 0);
     }
 
     #[test]

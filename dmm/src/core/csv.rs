@@ -40,22 +40,31 @@ const FLAGS: [(Status, &str); 12] = [
     (Status::RANGE_SET, "RANGE_SET"),
 ];
 
-/// Writes the readings the memory holds now, header first, and returns the rows written. `epoch_unix_ns` is the
-/// system clock's time of the core's time zero, in Unix nanoseconds: it turns the readings' times into timestamps.
-pub fn write<W: Write>(out: &mut W, memory: &Memory, epoch_unix_ns: i128) -> io::Result<u64> {
+/// How the readings' times become stamps: the system clock's time of the core's time zero, in Unix nanoseconds, and
+/// the offset from UTC the stamps are written in ([`timestamp_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamps {
+    pub epoch_unix_ns: i128,
+    pub offset_min: i32,
+}
+
+/// Writes the readings the memory holds now, header first, and returns the rows written.
+pub fn write<W: Write>(out: &mut W, memory: &Memory, stamps: Stamps) -> io::Result<u64> {
     out.write_all(HEADER.as_bytes())?;
     let span = memory.span();
     let mut first = None;
     let mut rows = 0;
     for r in memory.range(span.first, span.total) {
         let t0 = *first.get_or_insert(r.t_ns);
-        row(out, memory, &r, t0, epoch_unix_ns)?;
+        row(out, memory, &r, t0, stamps)?;
         rows += 1;
     }
     Ok(rows)
 }
 
-fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, epoch_unix_ns: i128) -> io::Result<()> {
+/// One reading as a row: its number, its time since `t0` (the first row's reading), its stamp, its value, and what
+/// it was taken in. For a file that grows a reading at a time (a log), after [`HEADER`].
+pub fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, stamps: Stamps) -> io::Result<()> {
     let (unit, function, range) = match memory.config(r.cfg) {
         Some(c) => {
             let unit = match c.quantity {
@@ -76,7 +85,7 @@ fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, epoch_unix_
         "{},{:.6},{},{},{},{},{},{}",
         r.seq,
         r.t_ns.saturating_sub(t0) as f64 * 1e-9,
-        timestamp(epoch_unix_ns + i128::from(r.t_ns)),
+        timestamp_at(stamps.epoch_unix_ns + i128::from(r.t_ns), stamps.offset_min),
         value,
         unit,
         function,
@@ -101,11 +110,21 @@ fn unit_name(u: Unit) -> &'static str {
 
 /// Unix nanoseconds as UTC, ISO 8601 with milliseconds: `2026-12-11T09:30:00.250Z`.
 pub fn timestamp(unix_ns: i128) -> String {
-    let ms = unix_ns.div_euclid(1_000_000);
+    timestamp_at(unix_ns, 0)
+}
+
+/// Unix nanoseconds as the time of a place `offset_min` minutes east of UTC, ISO 8601 with milliseconds and the
+/// offset, so the stamp names one moment wherever it is read: `2026-12-11T11:30:00.250+02:00`; `Z` for UTC itself.
+pub fn timestamp_at(unix_ns: i128, offset_min: i32) -> String {
+    let ms = (unix_ns + i128::from(offset_min) * 60_000_000_000).div_euclid(1_000_000);
     let (secs, milli) = (ms.div_euclid(1000), ms.rem_euclid(1000));
     let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     let (y, m, d) = civil(days as i64);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}Z", sod / 3600, sod % 3600 / 60, sod % 60)
+    let zone = match offset_min {
+        0 => "Z".to_string(),
+        o => format!("{}{:02}:{:02}", if o < 0 { '-' } else { '+' }, o.abs() / 60, o.abs() % 60),
+    };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}{zone}", sod / 3600, sod % 3600 / 60, sod % 60)
 }
 
 /// The calendar date of a day number since 1970-01-01 (H. Hinnant's days-to-civil).
@@ -157,6 +176,16 @@ mod tests {
     }
 
     #[test]
+    fn a_local_stamp_carries_its_offset() {
+        let t = 1_796_979_600_000_000_000;
+        assert_eq!(timestamp_at(t, 0), "2026-12-11T09:00:00.000Z");
+        assert_eq!(timestamp_at(t, 120), "2026-12-11T11:00:00.000+02:00");
+        assert_eq!(timestamp_at(t, -5 * 60 - 30), "2026-12-11T03:30:00.000-05:30");
+        assert_eq!(timestamp_at(t, 15 * 60), "2026-12-12T00:00:00.000+15:00", "into the next day");
+        assert_eq!(timestamp_at(t, -10 * 60), "2026-12-10T23:00:00.000-10:00", "and the one before");
+    }
+
+    #[test]
     fn every_reading_is_a_row() {
         let memory = Memory::new(16);
         let mut table = ConfigTable::default();
@@ -169,7 +198,8 @@ mod tests {
         memory.push(&reading(3, 6_200_000_000, dcv.0, f64::NAN, Status::NO_SIGNAL));
         let mut out = Vec::new();
         // the core's time zero at 2026-12-11T09:00:00Z
-        let rows = write(&mut out, &memory, 1_796_979_600_000_000_000).unwrap();
+        let utc = Stamps { epoch_unix_ns: 1_796_979_600_000_000_000, offset_min: 0 };
+        let rows = write(&mut out, &memory, utc).unwrap();
         assert_eq!(rows, 4);
         let text = String::from_utf8(out).unwrap();
         let lines: Vec<&str> = text.lines().collect();
@@ -178,12 +208,17 @@ mod tests {
         assert_eq!(lines[2], "1,0.400000,2026-12-11T09:00:05.400Z,,V,DCV,1.00000000E+01,OVERLOAD|LIMIT_HI");
         assert_eq!(lines[3], "2,0.800000,2026-12-11T09:00:05.800Z,-3.00000000E+00,dB,ACV,1.00000000E+00,GAP|RANGE_SET");
         assert_eq!(lines[4], "3,1.200000,2026-12-11T09:00:06.200Z,,V,DCV,1.00000000E+01,NO_SIGNAL");
+        // on a meter two hours east: the same moments in its own time, each with the offset
+        let mut out = Vec::new();
+        write(&mut out, &memory, Stamps { offset_min: 120, ..utc }).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.lines().nth(1).unwrap(), "0,0.000000,2026-12-11T11:00:05.000+02:00,-6.25665493E-06,V,DCV,1.00000000E+01,");
     }
 
     #[test]
     fn an_empty_memory_is_the_header() {
         let mut out = Vec::new();
-        assert_eq!(write(&mut out, &Memory::new(8), 0).unwrap(), 0);
+        assert_eq!(write(&mut out, &Memory::new(8), Stamps { epoch_unix_ns: 0, offset_min: 0 }).unwrap(), 0);
         assert_eq!(String::from_utf8(out).unwrap(), HEADER);
     }
 
@@ -197,7 +232,7 @@ mod tests {
         memory.clear();
         memory.push(&reading(1, 2_000_000_000, k.0, 2.0, Status::NONE));
         let mut out = Vec::new();
-        assert_eq!(write(&mut out, &memory, 0).unwrap(), 1, "only the segment after the clear");
+        assert_eq!(write(&mut out, &memory, Stamps { epoch_unix_ns: 0, offset_min: 0 }).unwrap(), 1, "only the segment after the clear");
         let text = String::from_utf8(out).unwrap();
         assert!(text.lines().nth(1).unwrap().starts_with("1,0.000000,1970-01-01T00:00:02.000Z,2.00000000E+00,V,DCV"));
     }

@@ -36,6 +36,13 @@
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
 //!                       refused on the meter, which reads its SoC sensor
 //!   warmup              print the warm-up state, the internal temperature and its drift
+//!   net none | net [lan IP] [wifi SSID IP [DBM]]
+//!                       the network's links as the script says them (Wi-Fi with its signal, -62), not those of the
+//!                       machine it runs on
+//!   usb none | usb DIR [NAME]   a folder as the USB stick (the curtain's screenshots and logs go there), or none
+//!   clock lost | clock DATE TIME   the simulated clock's own time (2026-01-15 14:05), or a clock that lost it
+//!   viewers N [ADDRESS] N browsers watch the screen; the one at ADDRESS has the controls
+//!   note error|warn|info TEXT   an event for the curtain's list
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
 //!   expect visible|hidden LABEL
 //!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
@@ -53,7 +60,10 @@
 //!                       VERSION available, downloading N%, failed, ...), filter (its name: Off, Moving 10, ...),
 //!                       readings (the core's readings so far),
 //!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
-//!                       (their mean within TOL, 1e-9 by default)
+//!                       (their mean within TOL, 1e-9 by default), curtain (shut | open | its pane: accuracy,
+//!                       network, usb, software, power), messages (how many the curtain lists), message (one
+//!                       contains), lock (on|off), logging (on|off), remote (on|off), stick (its name, or none),
+//!                       clock (2026-01-15 09:30, or lost), offset (+02:00)
 //!   echo TEXT           print a line
 //!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
@@ -102,6 +112,7 @@ pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), Stri
             continue;
         }
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+        shot_if_asked(app, view);
         // after a key or a new input the script waits for the display, as a person does
         let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "zero", "second", "input", "sim"];
         if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
@@ -117,7 +128,18 @@ pub fn line(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String
     if line.is_empty() || line.starts_with('#') {
         return Ok(());
     }
-    command(app, view, line)
+    let done = command(app, view, line);
+    shot_if_asked(app, view);
+    done
+}
+
+/// A screenshot asked for by the last command (the curtain's tile): the screen as it stands after it, to the stick.
+fn shot_if_asked(app: &mut App, view: &mut dyn View) {
+    if app.take_shot() {
+        let cv = view.canvas(app);
+        let (px, w) = (cv.px.clone(), cv.w as usize);
+        app.save_shot(px, w);
+    }
 }
 
 fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
@@ -284,6 +306,72 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             };
             app.use_simulator(profile);
         }
+        "net" => {
+            // net none | net lan IP | net wifi SSID IP | net lan IP wifi SSID IP
+            let (mut lan, mut wifi) = (None, None);
+            let mut i = 1;
+            while let Some(&word) = w.get(i) {
+                match word {
+                    "none" => i += 1,
+                    "lan" => {
+                        lan = Some(arg(i + 1)?);
+                        i += 2;
+                    }
+                    "wifi" => {
+                        // (its signal after it, when the next word is a number: -62)
+                        let dbm = w.get(i + 3).and_then(|d| d.parse::<i32>().ok());
+                        wifi = Some((arg(i + 1)?, arg(i + 2)?, dbm));
+                        i += if dbm.is_some() { 4 } else { 3 };
+                    }
+                    other => return Err(format!("net: {other} is not none, lan or wifi")),
+                }
+            }
+            app.pin_net(lan, wifi);
+        }
+        "usb" => {
+            // usb none | usb DIR [NAME]: a folder as the USB stick (made if it is not there), 14.2 of 16 GB free
+            let stick = match arg(1)? {
+                "none" => None,
+                dir => {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("usb: {dir}: {e}"))?;
+                    let name = w.get(2).copied().unwrap_or("KINGSTON").to_string();
+                    Some(crate::app::Stick { root: dir.into(), name, free: 14_200_000_000, total: 16_000_000_000 })
+                }
+            };
+            app.usb.put(stick)?;
+            app.measure();
+        }
+        "clock" => {
+            // clock lost | clock YYYY-MM-DD HH:MM[:SS]: the simulated clock's own time (the meter's is its own)
+            let unix_s = match arg(1)? {
+                "lost" => 0,
+                date => {
+                    let (year, month, day) = crate::app::parse_date(date).ok_or("clock: a date as 2026-01-15")?;
+                    let (hour, minute, second) = crate::app::parse_time(arg(2)?).ok_or("clock: a time as 14:05")?;
+                    crate::app::Civil { year, month, day, hour, minute, second, weekday: 0 }.unix_s(app.utc_offset_min)
+                }
+            };
+            if !app.clock.set_sim_wall(i128::from(unix_s) * 1_000_000_000) {
+                return Err("clock: only on a simulated clock".into());
+            }
+            app.measure();
+        }
+        "viewers" => {
+            // viewers N [ADDRESS]: N browsers watch; the one at ADDRESS has the controls
+            app.remote_viewers = arg(1)?.parse().map_err(|_| "viewers: N is not a number")?;
+            app.remote_controller = w.get(2).map(|a| a.to_string());
+            app.measure();
+        }
+        "note" => {
+            // note error|warn|info TEXT: an event for the curtain's list
+            let severity = match arg(1)? {
+                "error" => crate::app::Severity::Error,
+                "warn" => crate::app::Severity::Warn,
+                "info" => crate::app::Severity::Info,
+                other => return Err(format!("note: {other} is not error, warn or info")),
+            };
+            app.note(severity, w[2..].join(" "), None);
+        }
         "install" => {
             // install PATH: the "Install this update?" question on a file that is already on the meter - what the
             // network upload and `echo install ... > /tmp/opendm858-cmd` end up running.
@@ -330,6 +418,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         "warmup" => println!("{}", app.warmup_text()),
         "shot" => {
             let path = arg(1)?;
+            app.settle_files();
             let cv = view.canvas(app);
             std::fs::write(path, opendm858_render::png::png_of(cv)).map_err(|e| format!("{path}: {e}"))?;
             println!("shot {path}");
@@ -345,7 +434,10 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 return Err(format!("{label:?} is {}", if shown { "visible" } else { "hidden or not on screen" }));
             }
         }
-        "expect" => expect(app, &w[1..])?,
+        "expect" => {
+            app.settle_files();
+            expect(app, &w[1..])?
+        }
         "update" => match arg(1)? {
             "fixture" => {
                 let path = arg(2)?;
@@ -506,6 +598,33 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             (got, rest.to_ascii_uppercase())
         }
         "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "curtain" => {
+            let got = match app.curtain() {
+                None => "shut",
+                Some(None) => "open",
+                Some(Some(pane)) => pane.word(),
+            };
+            (got.to_string(), rest.to_ascii_lowercase())
+        }
+        "messages" => (app.messages().len().to_string(), rest.clone()),
+        "message" => {
+            return if app.messages().iter().any(|m| m.text.contains(&rest) || m.detail.contains(&rest)) {
+                Ok(())
+            } else {
+                let all: Vec<String> = app.messages().iter().map(|m| format!("{} ({})", m.text, m.detail)).collect();
+                Err(format!("no message contains {rest:?}; there are: {}", all.join("; ")))
+            };
+        }
+        "lock" => (if app.touch_lock { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "logging" => (if app.is_logging() { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "remote" => (if app.remote_on { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "stick" => (app.stick().map_or("none".to_string(), |s| s.title().to_string()), rest.clone()),
+        "clock" => {
+            let now = app.local();
+            let got = if app.clock_is_set() { format!("{} {}", now.date(), now.hour_minute()) } else { "lost".to_string() };
+            (got, rest.clone())
+        }
+        "offset" => (crate::app::offset_text(app.utc_offset_min), rest.clone()),
         "warmup" => (app.warmup.state().word().to_string(), rest.to_ascii_lowercase()),
         "itemp" => (app.internal_temp_text(), rest.to_ascii_lowercase()),
         "toast" => {
@@ -577,7 +696,7 @@ expect range auto
         run(
             &mut app,
             "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 2.500 V\n\
-             key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper on\nkey beeper\nexpect beeper off\n",
+             key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper off\nkey beeper\nexpect beeper on\n",
         )
         .unwrap();
         run(&mut app, "key back\nkey swap\nexpect function ACV\nexpect second DCV\n").unwrap();

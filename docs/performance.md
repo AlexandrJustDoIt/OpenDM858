@@ -165,6 +165,64 @@ the simulated meter took a part for itself (410 readings a second before, 525 af
 Every drawing of the screen is some 0.3 ms shorter as well: the track was thirty items (its fill alone twenty-four
 tiles) that each walk went over. On the real front end with open leads the load is as before, 24-25 % at Medium.
 
+### The curtain
+
+2026-12-12, the curtain's build (`ui.md`, "The curtain"), an ARMv7 release build from `/tmp` on one RAM boot:
+`--ui-bench` on the meter with the app stopped for it, then the app on the real front end (DCV, Medium, open leads,
+the trend on show).
+
+| `--ui-bench` on the meter | Time | Drawn |
+|---|---|---|
+| a whole frame of the main screen | 17.5 ms | 614 400 pixels |
+| a whole frame with the curtain open | 15.3 ms | 614 400 |
+| the curtain opens, in one step | 25.5 ms | 540 672 |
+| it closes, in one step | 21.3 ms | 540 672 |
+| another pane in the messages' place | 11.8 ms | 170 932 |
+| a new reading under the open curtain | 0.2 ms | none |
+| the sheet under a finger, a frame of it | 6.0 ms (4.0-7.6 by where its edge is) | some 100 000 |
+| the frame in which its edge passes the reading | 10 ms | |
+| the frame in which it gets all the way down | 16 ms | |
+
+- **Opening costs more than a whole frame of it** because the sheet's items are made in that frame: they are
+  there only while any of the sheet is in sight, so the screen's walk - a part of every drawing - stays as short as
+  it was.
+- **A frame of the sheet under a finger is half a refresh** (12.5 ms). It was not at first. Cut by one clipped
+  rectangle that grew with the finger, every step drew some 500 000 pixels - the whole sheet and the screen under
+  it (on a PC as long as a whole frame; that build was not timed on the meter). Each thing on the sheet cut by
+  itself, a step draws the strip its edge is passing (`ui.md`, "Drawing only what changed"). The reading, the
+  section and the bar keep their own frames under it, so the running app shows fewer of the sheet's than the panel
+  could (below).
+- **Open, it costs next to nothing:** the reading and the section are not drawn, the section is not worked out,
+  and the bar graph has no frames of its own. Before the section was left out a frame under the open curtain took
+  4.0 ms with nothing drawn - the trend's chart was still being set.
+
+The running app, with a signal that moves the bar at nearly every refresh: a function generator's 0.2 Hz sine of
+150 mV peak to peak on the 100 mV range, Medium, the trend on show (the loop's own CPU time, of one core).
+
+| | Frames in 5 s | Draw, average | The app |
+|---|---|---|---|
+| the curtain shut | 345 | 2.7 ms | 41 % |
+| open | none but what changes on it | | 7 % |
+| its sheet held half way down, still | 50 (the reading's and the section's) | | 36 % |
+| the finger moving it up and down without a stop | 187 | 11 ms | 88 % |
+
+- Open, the meter measures and beeps as ever and draws nothing: a sixth of the load.
+- Held half way down the sheet lies over the bar graph, whose track is then painted into its band and not drawn
+  (before that every conversion walked the screen for a bar nobody saw: 58 %).
+- Pulled without a stop the loop is busy: each step is a frame of the sheet, the bar's and the paced frames go on
+  between them, and the finger here crossed the reading's foot twice a second, where the reading comes and goes.
+  It still shows some 37 frames a second.
+
+A log to a USB stick (behind a hub, FAT), at Fast with the same sine: 6 406 readings in 160 s, a row for each -
+their numbers without a gap, 25.00 ms apart (24.90 to 25.00), none later - and the file growing every second. The
+app's load at Fast with the log running is 46 % of a core, where Medium without one took 41 % (Fast without a log
+was not timed). A log that runs is closed by EJECT: what the message says it holds (435 readings) is what a second
+mount of the stick finds.
+
+Touches for all of it were played into the panel's input device at the panel's own rate, a report every 10 ms
+(`/dev/input/event1`: a tap, a pull, a flick are then what a finger's are): every tile and pane, the lock and its
+hold, pulls let go either side of the middle, flicks both ways, the keys under the open sheet.
+
 ## Temperature
 
 2026-12-08, the same runs as above, the SoC sensor (`/sys/class/thermal/thermal_zone0/temp`, `cpu0-thermal`)
@@ -298,8 +356,8 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
   (frames encoded, frames skipped while nobody watched, whole screens, and its own CPU load), the loop's context
   switches (voluntary and forced) and CPU load, the SoC temperature and the fastest core's clock.
   `opendm858 --ui-bench` times the Slint UI without hardware (creation, first frame, whole frames, reading changes
-  and what each part of the screen costs in them, the section alone in each view): on a PC only for comparing two
-  builds.
+  and what each part of the screen costs in them, the section alone in each view, the curtain opening, closing,
+  open and under a finger): on a PC only for comparing two builds.
 - **Temperature:** `cat /sys/class/thermal/thermal_zone0/temp` (thousandths of a degree) every 10 s; give each
   phase at least 5 minutes to settle, and repeat the first phase at the end to see any drift of the room.
 - **CPU speed:** `/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq` every second for the residency; write

@@ -450,22 +450,23 @@ function pushMsg(sev, text, o = {}) {
 }
 const logCount = () => Math.max(0, Math.floor((sim.now - (app.logT0 ?? sim.now)) * RATES[sim.rate].per));
 function curAct(k) {
-  const dest = ui.usb ? 'the USB stick' : 'memory';
   if (k === 'lock') { ui.touchlock = true; curtain.target = 0; toast('Touch is locked: hold the handle for 2 s to unlock'); }
   // the curtain closes first, so it is never in the picture
-  else if (k === 'shot') { curtain.target = 0; setTimeout(() => { pushMsg('info', `Screenshot saved to ${dest}`, { pane: 'usb' }); toast(`Screenshot saved to ${dest}`); }, 500); }
-  else if (k === 'log') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings saved to ${dest}`, { pane: 'usb' }); ui.logging = false; } else { ui.logging = true; app.logT0 = sim.now; } }
+  // (a screenshot and a log go to a USB stick: without one the tiles say so and do nothing)
+  else if (k === 'shot') { if (!ui.usb) toast('No USB stick: a screenshot goes to one'); else { curtain.target = 0; setTimeout(() => { pushMsg('info', 'Screenshot saved: 2026-12-12_140502.png', { pane: 'usb' }); toast('Screenshot saved: 2026-12-12_140502.png'); }, 500); } }
+  else if (k === 'log') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } else if (!ui.usb) toast('No USB stick: a log goes to one'); else { ui.logging = true; app.logT0 = sim.now; } }
   // blocking control ends a remote user's control; viewing stays
   else if (k === 'remote') { ui.remoteCtl = !ui.remoteCtl; if (!ui.remoteCtl && ui.remote) { ui.remote = false; pushMsg('info', 'Remote control ended: control is blocked'); } }
   else if (k.startsWith('pane:')) { const p = k.slice(5); ui.pane = ui.pane === p ? null : p; ui.confirm = null; }
   else if (k === 'close') { ui.pane = null; ui.confirm = null; }
   else if (k === 'clear') ui.msgs = [];
-  else if (k === 'takeback') { ui.remote = false; pushMsg('info', 'Control is back at the meter'); }
+  // TAKE BACK blocks remote control, as the tile does: watching stays
+  else if (k === 'takeback') { ui.remote = false; ui.remoteCtl = false; pushMsg('info', 'Control is back at the meter: remote control is blocked', { pane: 'network' }); }
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
   else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
   else if (k === 'setclock') { ui.clockSet = true; toast('The clock page opens here; the demo sets it'); }
-  else if (k === 'eject') { ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove'); }
+  else if (k === 'eject') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove', { pane: 'usb' }); }
   else if (k === 'menu') { curtain.target = 0; toast('The settings menu opens here (not in the demo)'); }
   else if (k === 'netset') { curtain.target = 0; toast('The Network page opens here (not in the demo)'); }
   // power: the first tap arms the button for 3 s, the second acts
@@ -489,6 +490,8 @@ function act(a) {
   else if (a.startsWith('dd:')) ui.dd = ui.dd === a.slice(3) ? 0 : a.slice(3);
   else if (a.startsWith('setrange:')) { const v = a.slice(9); sim.setRange(v === 'auto' ? 'auto' : +v); ui.dd = 0; }
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
+  // the curtain's theme list: a pick leaves the curtain open
+  else if (a.startsWith('pal:')) { app.pal = a.slice(4); ui.dd = 0; render(); }
   else if (a === 'limits') toast(`Limits ${+(sim.limits().lo * sim.r()[2]).toPrecision(3)} \u2013 ${+(sim.limits().hi * sim.r()[2]).toPrecision(3)} ${sim.r()[1]}: the limits' page opens here (not in the demo)`);
   else switch (a) {
     case 'run': sim.toggleRun(); break;
@@ -499,7 +502,6 @@ function act(a) {
     case 'math': toast('Math (dB, dBm, statistics) opens its own page (not in the demo)'); break;
     case 'trigger': toast('The trigger settings open their own page (not in the demo)'); break;
     case 'menu': toast('The settings menu opens here (not in the demo)'); break;
-    case 'theme': app.pal = app.pal === 'light' ? 'dark' : 'light'; render(); break;
     default: toast(a); break;
   }
   sim.touch();
@@ -527,13 +529,12 @@ function buildPanel() {
   const pinned = (fn, range, rate, pin) => { if (sim.rel) sim.toggleRel(); sim.setFn(fn); if (FUNCS[fn].ranges.length > 1) sim.setRange(range); sim.rate = rate;
     sim.scenario = 'pin'; sim.pin = pin; sim.hist.len = 0; sim.hist.head = 0; sim.clearStats(); };
   const STRESS = [
-    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null; ui.calDue = false; }],
+    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null; }],
     ['status', 'Status: LAN and Wi-Fi, remote control on, warming up', () => { ui.lan = true; ui.wifi = 3; ui.remote = true; ui.warming = true; }],
     // the curtain in its states
     ['cur1', 'Curtain: a remote user in control, the clock not set, warming up', () => { ui.lan = true; ui.remoteCtl = true; ui.remote = true; ui.clockSet = false; ui.warming = true; ui.update = true; }],
     ['cur2', 'Curtain: no network, no USB stick, nothing to report', () => { ui.lan = false; ui.wifi = null; ui.usb = false; ui.update = false; ui.remote = false; ui.clockSet = true; ui.warming = false; ui.logging = false; ui.msgs = []; }],
     ['cur3', 'Curtain: many messages', () => { for (let i = 0; i < 3; i++) pushMsg('warn', 'Overload on DC volts'); pushMsg('info', 'Network connected: 192.0.2.10', { pane: 'network' }); pushMsg('warn', 'Remote command error: -113, undefined header'); pushMsg('error', 'Logging failed: the USB stick is full', { pane: 'usb' }); pushMsg('info', 'Screenshot saved to the USB stick', { pane: 'usb' }); }],
-    ['cur4', 'Curtain: calibration due in 12 days', () => { ui.calDue = true; }],
     ['neg', 'Negative over-range: -119 mV', () => pinned('dcv', 0, 1, -0.119)],
     ['slow', 'Slow rate, over-range: 119.000 mV', () => pinned('dcv', 0, 0, 0.119)],
     ['slowneg', 'Slow + negative: -119.000 mV', () => pinned('dcv', 0, 0, -0.119)],
@@ -548,7 +549,8 @@ function buildPanel() {
   $('screen').addEventListener('click', e => {
     if (!app.root || !app.root.contains(e.target)) return;
     if (performance.now() - (app.curtainGuard || 0) < 350) return;   // the click that ends a curtain drag or tap
-    const inCurtain = e.target.closest('[data-curtain]'), onPull = e.target.closest('[data-pull]');
+    // (the theme list opened from the curtain is the curtain's)
+    const inCurtain = e.target.closest('[data-curtain],[data-curlist]'), onPull = e.target.closest('[data-pull]');
     // the open curtain leaves the function keys in sight and in use; a touch anywhere else outside it closes it
     if (curtain.target > 0 && !inCurtain && !onPull && !e.target.closest('[data-act^="fn:"]')) { curtain.target = 0; return; }
     if (ui.touchlock && !inCurtain) { toast('Touch is locked: hold the handle for 2 s to unlock'); return; }
