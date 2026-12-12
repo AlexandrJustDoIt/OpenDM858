@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     Brightness: a sun. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="8" cy="8" r="2.6"/>
+<path d="M8 1.6 V3"/>
+<path d="M8 13 V14.4"/>
+<path d="M1.6 8 H3"/>
+<path d="M13 8 H14.4"/>
+<path d="M3.5 3.5 L4.5 4.5"/>
+<path d="M11.5 11.5 L12.5 12.5"/>
+<path d="M12.5 3.5 L11.5 4.5"/>
+<path d="M4.5 11.5 L3.5 12.5"/>
+</g>
+</svg>

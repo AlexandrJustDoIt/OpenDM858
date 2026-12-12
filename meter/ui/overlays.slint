@@ -5,8 +5,10 @@
 // menu take their items, and where they go, from src/ui/layout.rs.
 
 import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
 import { Meter } from "meter.slint";
-import { Btn } from "widgets.slint";
+import { Btn, ScrollMark } from "widgets.slint";
+import { Icon } from "icons.slint";
 
 // The menu's Brightness row: a slider. The finger sets the value on its track (and a finger's width around it, as
 // 170 px into the row, 96 px short of its end); while it moves the screen follows at once, and where it lifts the
@@ -117,10 +119,10 @@ export component DropList inherits Rectangle {
         clicked => { Meter.dismiss(); }
     }
     Rectangle {
-        x: root.left - 4px;
-        y: Meter.list-y - 4px;
-        width: root.wide + 8px;
-        height: Meter.list-height + 8px;
+        x: root.left - 8px;
+        y: Meter.list-y - 8px;
+        width: root.wide + 16px;
+        height: Meter.list-height + 16px;
         background: Theme.panel;
         border-width: 1px;
         border-color: Theme.panel-border;
@@ -129,99 +131,117 @@ export component DropList inherits Rectangle {
         TouchArea {}
         flick := Flickable {
             x: 0px;
-            y: 4px;
+            y: 8px;
             width: parent.width;
             height: Meter.list-height;
             content-width: self.width;
             content-height: Meter.list-content-height;
             content-y <=> Meter.list-scroll;
             for it[i] in Meter.list-items: Btn {
-                x: it.x - Meter.list-x + 4px;
+                x: it.x - Meter.list-x + 8px;
                 y: it.y - Meter.list-y;
                 width: root.anchored && root.one-column ? root.wide : it.w;
                 height: it.h;
                 text: it.text;
-                accessible-label: it.label;
+                name: it.label;
                 active: it.active;
                 font-size: Meter.list-font;
                 clicked => { Meter.list-pick(i); }
             }
         }
+        ScrollMark {
+            x: parent.width - 6px;
+            y: flick.y;
+            room: flick.height;
+            content: Meter.list-content-height;
+            scrolled: Meter.list-scroll;
+        }
     }
 }
 
-// The settings dialog on the right, over a dimmed screen; a tap outside it closes the menu. A page longer than the
-// dialog scrolls.
+// The settings dialog over a dimmed screen: the body's right end, as high as the body (src/ui/layout.rs
+// `menu_dialog_rect`). In its head the page's name between the way back and Close, a button each; under it the
+// page's rows, buttons 8 px apart. A tap outside it closes the menu; a page longer than the dialog scrolls.
 export component MenuDialog inherits Rectangle {
     background: #0000008c;
     TouchArea {
         clicked => { Meter.menu-close(); }
     }
     Rectangle {
-        x: parent.width - 430px - 12px;
-        y: 50px;
+        x: parent.width - Grid.edge - self.width;
+        y: Grid.edge + Grid.rail-h + Grid.gap;
         width: 430px;
-        height: parent.height - 46px - 68px - 8px;
+        height: Grid.keys-y - Grid.gap - self.y;
         background: Theme.panel;
         border-width: 1px;
-        border-color: Theme.panel-border;
-        border-radius: 8px;
+        border-color: Theme.btn-border;
+        border-radius: Grid.card-radius;
         TouchArea {}
-        Rectangle {
-            y: 0px;
-            height: 46px;
-            background: Theme.bar;
-            border-radius: 8px;
-        }
         if Meter.menu-back: Btn {
-            x: 12px;
-            y: 7px;
-            width: 32px;
-            height: 32px;
-            text: "<";
-            accessible-label: "Back";
+            x: Grid.pad;
+            y: Grid.gap;
+            width: Grid.btn-h;
+            height: Grid.btn-h;
+            name: "Back";
             clicked => { Meter.menu-back-clicked(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 14px;
+                height: 14px;
+                sheet-col: 7;
+                sheet-row: 1;
+                fg: Theme.text;
+            }
         }
         Text {
-            x: Meter.menu-back ? 52px : 16px;
-            y: 0px;
-            height: 46px;
+            x: Meter.menu-back ? Grid.pad + Grid.btn-h + 12px : Grid.pad;
+            y: Grid.gap;
+            height: Grid.btn-h;
             text: Meter.menu-title;
             color: Theme.text;
-            font-size: 14px;
+            font-size: 16px;
             font-weight: 500;
             vertical-alignment: center;
         }
         Btn {
-            x: parent.width - 44px;
-            y: 7px;
-            width: 32px;
-            height: 32px;
-            text: "x";
-            accessible-label: "Close";
+            x: parent.width - Grid.pad - self.width;
+            y: Grid.gap;
+            width: Grid.btn-h;
+            height: Grid.btn-h;
+            name: "Close";
             clicked => { Meter.menu-close(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 14px;
+                height: 14px;
+                sheet-col: 8;
+                sheet-row: 1;
+                fg: Theme.text;
+            }
         }
         flick := Flickable {
             x: 0px;
-            y: 54px;
+            y: 2 * Grid.gap + Grid.btn-h;
             width: parent.width;
-            height: parent.height - 54px - 8px;
+            height: parent.height - self.y - Grid.gap;
             content-width: self.width;
-            content-height: Meter.menu-rows.length * 44px - 4px;
+            content-height: Meter.menu-rows.length * (Grid.btn-h + Grid.gap) - Grid.gap;
             content-y <=> Meter.menu-scroll;
             for row[i] in Meter.menu-rows: Rectangle {
-                x: 14px;
-                y: i * 44px;
-                width: parent.width - 28px;
-                height: 40px;
+                x: Grid.pad;
+                y: i * (Grid.btn-h + Grid.gap);
+                width: parent.width - 2 * Grid.pad;
+                height: Grid.btn-h;
                 if row.kind != 2: Btn {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
                     text: row.text;
-                    accessible-label: row.label;
-                    // a page shows its value before its ">", a setting at the right edge
+                    name: row.label;
+                    // a page shows its value before its chevron, a setting at the right edge
                     value: row.kind == 1 ? "" : row.value;
                     active: row.active;
                     align: left;
@@ -238,16 +258,14 @@ export component MenuDialog inherits Rectangle {
                         horizontal-alignment: right;
                         vertical-alignment: center;
                     }
-                    if row.kind == 1: Text {
-                        x: parent.width - 26px;
-                        width: 16px;
-                        height: parent.height;
-                        text: ">";
-                        color: Theme.dim;
-                        font-size: 14px;
-                        font-weight: 500;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    if row.kind == 1: Icon {
+                        x: parent.width - 24px;
+                        y: (parent.height - self.height) / 2;
+                        width: 8px;
+                        height: 12px;
+                        sheet-col: 9;
+                        sheet-row: 1;
+                        fg: Theme.dim;
                     }
                 }
                 if row.kind == 2: BrightnessRow {
@@ -257,6 +275,13 @@ export component MenuDialog inherits Rectangle {
                     height: parent.height;
                 }
             }
+        }
+        ScrollMark {
+            x: parent.width - 10px;
+            y: flick.y;
+            room: flick.height;
+            content: flick.content-height;
+            scrolled: Meter.menu-scroll;
         }
     }
 }
@@ -320,26 +345,27 @@ export component UpdateDialog inherits Rectangle {
             width: it.w;
             height: it.h;
             text: it.text;
-            accessible-label: it.label;
+            name: it.label;
             active: it.active;
             clicked => { Meter.update-item(i); }
         }
     }
 }
 
-// A short message under the top bar, in the warning colour.
+// A short message over the foot of the section, until the next touch: quiet, in the text colour on the rail's
+// ground, a button high.
 export component Toast inherits Rectangle {
     in property <string> text;
-    width: label.preferred-width + 28px;
-    height: 28px;
-    border-radius: 6px;
+    width: label.preferred-width + 2 * Grid.pad;
+    height: 38px;
+    border-radius: Grid.card-radius;
     border-width: 1px;
-    border-color: Theme.warn;
-    background: Theme.toast-bg;
+    border-color: Theme.dim.mix(Theme.bar, 0.5);
+    background: Theme.bar;
     label := Text {
         text: root.text;
-        color: Theme.warn;
-        font-size: 12px;
+        color: Theme.text;
+        font-size: 14px;
         font-weight: 500;
         horizontal-alignment: center;
         vertical-alignment: center;

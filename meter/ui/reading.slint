@@ -1,0 +1,304 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The reading card: the value in seven segments at one size, with its unit; beside it the uncertainty the data sheet
+// gives it (docs/accuracy.md) and the limit test as a button; under them the bar graph, continuous, from zero to the
+// reading on a scale that ends where the range overloads, with the limits as lines.
+
+import { Theme, Faces } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter, BarLabel, LimitMark } from "meter.slint";
+import { BaseText, MarkLabel } from "widgets.slint";
+import { Digits } from "readout.slint";
+import { Icon } from "icons.slint";
+
+// The bar graph, 64 px: the limits' values (14 px), the track (18 px, from 17), the ticks (9 px, from 38) and the
+// scale's numbers (14 px, from 50). The track - the range, the fill from zero to the reading, the limits' lines
+// through it - is no item: Rust draws it into the pixels the screen has under its items (src/ui/bar.rs), in the band
+// the card leaves open for it (`ReadingCard`). It follows every conversion; what is here changes with the range.
+export component BarCont inherits Rectangle {
+    property <length> w: root.width;
+    property <float> over: Meter.bar-over;
+    property <bool> bipolar: Meter.bar-bipolar;
+    // a tick every 5 % of full scale, from one end of the scale to the other
+    property <int> ticks: Math.round((root.bipolar ? 2 : 1) * root.over / 0.05) + 1;
+    // the place of a share of full scale
+    pure function at(f: float) -> length {
+        return root.bipolar ? (f / root.over + 1) / 2 * root.w : f / root.over * root.w;
+    }
+
+    // the limits' values over their lines: the number centred on its line; when the two would touch, each whole on
+    // its outer side; beyond the scale, whole at the bar's end with an arrow
+    lo-whole := Text {
+        visible: false;
+        text: Meter.bar-lo.text;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    hi-whole := Text {
+        visible: false;
+        text: Meter.bar-hi.text;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    property <bool> both: Meter.bar-lo.shown && Meter.bar-hi.shown && Meter.bar-lo.beyond == 0 && Meter.bar-hi.beyond == 0;
+    property <bool> tight: root.both && (Meter.bar-hi.at - Meter.bar-lo.at) * root.w <= (lo-whole.preferred-width + hi-whole.preferred-width) / 2 + 8px;
+    if Meter.bar-lo.shown && Meter.bar-lo.beyond == 0 && !root.tight: MarkLabel {
+        label: { sign: Meter.bar-lo.sign, number: Meter.bar-lo.number, unit: Meter.bar-lo.unit, at: 0 };
+        at: Meter.bar-lo.at * root.w;
+        base: 11px;
+        fg: Theme.limit;
+        weight: 600;
+    }
+    if Meter.bar-hi.shown && Meter.bar-hi.beyond == 0 && !root.tight: MarkLabel {
+        label: { sign: Meter.bar-hi.sign, number: Meter.bar-hi.number, unit: Meter.bar-hi.unit, at: 0 };
+        at: Meter.bar-hi.at * root.w;
+        base: 11px;
+        fg: Theme.limit;
+        weight: 600;
+    }
+    if Meter.bar-lo.shown && (root.tight || Meter.bar-lo.beyond != 0): BaseText {
+        x: Meter.bar-lo.beyond < 0 ? 0px : Meter.bar-lo.beyond > 0 ? root.w - self.preferred-width : Meter.bar-lo.at * root.w - 6px - self.preferred-width;
+        base: 11px;
+        text: Meter.bar-lo.text;
+        color: Theme.limit;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    if Meter.bar-hi.shown && (root.tight || Meter.bar-hi.beyond != 0): BaseText {
+        x: Meter.bar-hi.beyond < 0 ? 0px : Meter.bar-hi.beyond > 0 ? root.w - self.preferred-width : Meter.bar-hi.at * root.w + 6px;
+        base: 11px;
+        text: Meter.bar-hi.text;
+        color: Theme.limit;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    // the ticks: tall on every quarter of full scale and at the scale's ends
+    for i in root.ticks: Rectangle {
+        property <float> f: (root.bipolar ? -root.over : 0) + i * 0.05;
+        property <bool> major: Math.abs(self.f * 4 - Math.round(self.f * 4)) < 0.001 || i == 0 || i == root.ticks - 1;
+        x: Math.min(root.w - 1px, Math.max(0px, root.at(self.f) - 0.5px));
+        y: 38px;
+        width: 1px;
+        height: self.major ? 9px : 5px;
+        background: self.major ? Theme.label : Theme.dim;
+    }
+    for label in Meter.bar-scale: MarkLabel {
+        label: label;
+        at: label.at * root.w;
+        base: 61px;
+    }
+}
+
+export component ReadingCard inherits Rectangle {
+    in property <[string]> cells;
+    // the bar graph's width in pixels: its fill moves by whole ones (src/ui/bind.rs)
+    out property <int> bar-points: Math.round((root.width - 2 * Grid.pad) / 1px);
+    // the band the bar graph's track is drawn in (src/ui/under.rs): the card's width, and the rows of the track with
+    // those a limit's line reaches past it (BarCont's 14 to 38); and where the track's left end is
+    out property <length> band-y: root.bar-y + 14px;
+    out property <length> band-h: 24px;
+    out property <length> bar-x: Grid.pad;
+    // the left column: as wide as two keys
+    property <length> col-w: 2 * Grid.key-w;
+    property <length> ink-top: Grid.pad;
+    property <length> digit-h: 122px;
+    property <length> bar-y: root.ink-top + root.digit-h + 24px;
+
+    // the card, in the two pieces above and below that band: there the pixels under the screen's items are the
+    // card's colour already, with the track in them
+    Rectangle {
+        y: 0px;
+        height: root.band-y;
+        border-top-left-radius: Grid.card-radius;
+        border-top-right-radius: Grid.card-radius;
+        background: Theme.panel;
+    }
+    Rectangle {
+        y: root.band-y + root.band-h;
+        height: root.height - self.y;
+        border-bottom-left-radius: Grid.card-radius;
+        border-bottom-right-radius: Grid.card-radius;
+        background: Theme.panel;
+    }
+    // the band's place, in a colour that draws nothing and is another one whenever the band is (the section's
+    // charts' band has the like): the screen then draws the place again, from edge to edge. In it the part of the
+    // track that changed under something lying over it - a list, the menu's shade - which the screen is to draw
+    // again with what lies there; a part nothing lies over is copied into the frame, and no item changes for it
+    Rectangle {
+        y: root.band-y;
+        height: root.band-h;
+        background: Meter.band-drawn;
+        Rectangle {
+            x: Meter.bar-drawn-x;
+            y: Meter.bar-drawn-y;
+            width: Meter.bar-drawn-width;
+            height: Meter.bar-drawn-height;
+            background: Meter.bar-drawn;
+        }
+    }
+
+    // the uncertainty: its figure's ink on the digits' top line (READ AD's bytes take the whole block while they show)
+    if Meter.trust-why == "" && Meter.trust-figure != "" && Meter.ad-text == "": Rectangle {
+        pm := BaseText {
+            x: Grid.pad;
+            base: root.ink-top + 19.3px;
+            text: "\u{b1}";
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        room := Text {
+            visible: false;
+            text: Meter.trust-shape;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        figure := BaseText {
+            x: pm.x + pm.preferred-width + 7px + room.preferred-width - self.preferred-width;
+            base: root.ink-top + 19.3px;
+            text: Meter.trust-figure;
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: figure.x + figure.preferred-width + 7px;
+            base: root.ink-top + 19.3px;
+            text: Meter.trust-unit;
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+    }
+    if Meter.trust-why != "" && Meter.ad-text == "": BaseText {
+        x: Grid.pad;
+        base: root.ink-top + 19.3px;
+        text: Meter.trust-why;
+        color: Theme.warn;
+        font-size: 26px;
+        font-weight: 500;
+    }
+    // what the figure is made of and what it holds for; READ AD's bytes in their place
+    if Meter.ad-text == "": Rectangle {
+        for line[i] in Meter.trust-lines: BaseText {
+            x: Grid.pad;
+            base: root.ink-top + 40.2px + i * 16.1px;
+            text: line;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+    if Meter.ad-text != "": Text {
+        x: Grid.pad;
+        y: root.ink-top - 3px;
+        width: root.col-w;
+        height: root.digit-h - Grid.btn-h - 2px;
+        text: Meter.ad-text;
+        color: Theme.dim;
+        font-size: 12px;
+        font-weight: 500;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+
+    // the limit test, a button on the digits' bottom line: PASS or FAIL filled, the limits' page behind it
+    limit := Rectangle {
+        property <bool> pass: Meter.limit-state == 1;
+        property <bool> fail: Meter.limit-state == 2;
+        property <color> ink: self.pass ? Theme.pass-fg : self.fail ? Theme.fail-fg : Theme.text;
+        x: Grid.pad;
+        y: root.ink-top + root.digit-h - Grid.btn-h;
+        width: root.col-w;
+        height: Grid.btn-h;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: self.pass ? Theme.pass : self.fail ? Theme.fail : Theme.btn-border;
+        background: limit-touch.pressed ? Theme.btn-border : self.pass ? Theme.pass : self.fail ? Theme.fail : Theme.btn;
+        accessible-role: button;
+        accessible-label: "Limits";
+        accessible-action-default => { Meter.limits(); }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if limit.pass || limit.fail: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 14px;
+                    height: 14px;
+                    sheet-col: limit.pass ? 5 : 6;
+                    sheet-row: 1;
+                    fg: limit.ink;
+                }
+            }
+            Text {
+                text: limit.pass ? "PASS" : limit.fail ? "FAIL" : "LIMITS";
+                color: limit.ink;
+                font-size: 14px;
+                font-weight: 700;
+                letter-spacing: 0.56px;
+                vertical-alignment: center;
+            }
+        }
+        limit-touch := TouchArea {
+            clicked => { Meter.limits(); }
+        }
+    }
+
+    // the unit, in the value's colour, its middle on the digits'; the value to its left, the digits in their cells
+    unit := BaseText {
+        x: root.width - Grid.pad - self.preferred-width;
+        base: root.ink-top + 79.1px;
+        text: Meter.main-unit;
+        color: Meter.main-color;
+        font-size: 52px;
+        font-weight: 500;
+    }
+    // lifted so that the digits' ink starts on the card's top line
+    Digits {
+        x: Grid.pad + root.col-w;
+        y: root.ink-top - self.lift;
+        width: unit.x - 18px - self.x;
+        height: root.digit-h;
+        cells: root.cells;
+        size: root.digit-h;
+        fg: Meter.main-color;
+    }
+
+    // the bar graph, edge to edge; the counters have none: in its place what came with the count
+    if Meter.bar-shown: BarCont {
+        x: root.bar-x;
+        y: root.bar-y;
+        width: root.width - 2 * Grid.pad;
+        height: 64px;
+    }
+    if !Meter.bar-shown: Rectangle {
+        y: root.bar-y;
+        height: 64px;
+        for it[i] in [
+            { name: "Duty cycle", value: Meter.duty-value },
+            { name: "Pulse width", value: Meter.width-value },
+            { name: Meter.reciprocal-name, value: Meter.reciprocal-value },
+        ]: Rectangle {
+            visible: it.value != "";
+            x: Grid.pad + i * 320px;
+            BaseText {
+                x: 0px;
+                base: 42px;
+                text: it.name;
+                color: Theme.dim;
+                font-size: 14px;
+                font-weight: 500;
+            }
+            BaseText {
+                x: 216px - self.preferred-width;
+                base: 42px;
+                text: it.value;
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 500;
+            }
+        }
+    }
+}

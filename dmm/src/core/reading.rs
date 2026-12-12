@@ -34,6 +34,10 @@ impl Status {
     pub const LIMIT_LO: Status = Status(1 << 9);
     /// Above the upper limit.
     pub const LIMIT_HI: Status = Status(1 << 10);
+    /// The first reading on a range that was set by hand, whether the front end was put on it at once (a fixed
+    /// range) or by the search that followed (autorange switched on): the readings before it were taken on another.
+    /// A range that autorange takes while it measures follows the signal, and marks nothing.
+    pub const RANGE_SET: Status = Status(1 << 11);
 
     pub const fn bits(self) -> u16 {
         self.0

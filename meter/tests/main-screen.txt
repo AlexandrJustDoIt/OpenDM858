@@ -1,6 +1,6 @@
-# The main screen: the read-out of several functions with their symbols, the range and rate lists, an overload, HOLD,
-# the trend and its interval, REL, the 2ND, READ AD, the value size, the warm-up chip and the themes. Controls are
-# pressed by their labels, so the script does not depend on where they sit.
+# The main screen: the reading of several functions with its uncertainty, the range and rate lists, an overload,
+# HOLD, REL, the limit test, the section's four views, READ AD, warming up and the themes. Controls are pressed by
+# their labels, so the script does not depend on where they sit.
 
 # a varying input draws a trace
 input 0.0123456
@@ -9,6 +9,7 @@ input 0.0623456
 frames 20
 input 0.0423456
 frames 20
+expect uncertainty ± 27 µV | 0.03 % + 0.004 % | + 1 count | 1 year
 shot target/test-shots/main-screen-main-dcv.png
 
 # the functions, each a press on its symbol
@@ -57,23 +58,25 @@ press SLOW
 press MEDIUM
 expect rate M
 
-# HOLD, the trend interval, REL
+# HOLD, the trend's span from the Display page, REL
 press RUN
 expect hold true
 shot target/test-shots/main-screen-hold.png
 press HOLD
 expect hold false
-# the trend's span chip opens the spans; one is picked and kept, the list closes
 expect trend_span 1 min
-press 1 min
-expect overlays list:span
+press Menu
+press Display
+press Trend span
+expect overlays menu:root menu:display list:span
 press 10 min
-expect toast Trend: 10 min
+expect toast Trend span: 10 min
 expect trend_span 10 min
-expect overlays none
-press 10 min
+expect overlays menu:root menu:display
+press Trend span
 press 1 min
 expect trend_span 1 min
+press Close
 press REL
 expect calc REL
 frames 10
@@ -81,16 +84,51 @@ shot target/test-shots/main-screen-rel.png
 press REL
 expect calc NONE
 
-# the 2ND under the main read-out; a tap on it swaps the two
-input 2.5
-second acv
-expect second ACV
+# the limit test: its verdict on the button beside the reading, its limits on the bar and in the trend
+press Limits
+expect menu limits
+press Limit test
+press Close
+frames 10
+shot target/test-shots/main-screen-limits-pass.png
+input -0.02
+frames 10
+shot target/test-shots/main-screen-limits-fail.png
+input 0.0423456
+press Limits
+press Limit test
+press Close
+
+# the section's views: each tab, then the trend again
+press Histogram
+expect section histogram
 frames 5
+shot target/test-shots/main-screen-histogram.png
+press Statistics
+expect section statistics
+frames 5
+shot target/test-shots/main-screen-statistics.png
+press 2nd
+expect section second
+shot target/test-shots/main-screen-second-off.png
+
+# the 2ND in its tab: its function from the button, its value and its own trend; SWAP trades it with the main one
+input 2.5
+press 2nd function
+expect screen second
+press ACV
+expect screen main
+expect second ACV
+expect section second
+frames 30
 shot target/test-shots/main-screen-second.png
-press 2ND
+press SWAP
 expect function ACV
 expect second DCV
 second off
+expect section second
+press Trend
+expect section trend
 press DCV
 
 # a screen the Slint UI does not draw yet stands in, with the way back
@@ -100,25 +138,11 @@ shot target/test-shots/main-screen-not-yet.png
 press Back
 expect screen main
 
-# the raw acquisition bytes, the warm-up chip
+# the raw acquisition bytes; a meter still warming up says so where its uncertainty would stand
 readad
 itemp 34
+expect uncertainty Warming up | 0.03 % + 0.004 % | + 1 count | 1 year
 shot target/test-shots/main-screen-readad-warmup.png
-
-# the smallest value size, through the menu
-press Menu
-press Display
-press Value size
-expect overlays menu:root menu:display list:size
-press Big
-press Close
-expect overlays none
-shot target/test-shots/main-screen-value-big.png
-press Menu
-press Display
-press Value size
-press Mega
-press Close
 
 # the themes
 theme light

@@ -6,23 +6,22 @@
 // `browse_items`, `keyboard_keys`), in the window's coordinates.
 
 import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
 import { Meter } from "meter.slint";
-import { BaseText, Btn } from "widgets.slint";
+import { BaseText, Btn, ScrollMark } from "widgets.slint";
 
-// A screen in the body: its title, its text lines and its buttons, in a framed panel. A tap beside the buttons
-// reaches nothing below it.
+// A screen in the body: its title, its text lines and its buttons, on a card like the reading's. A tap beside the
+// buttons reaches nothing below it.
 export component Page inherits Rectangle {
-    border-radius: max(Theme.radius, 8px);
-    border-width: 1px;
-    border-color: Theme.panel-border;
+    border-radius: Grid.card-radius;
     background: Theme.panel;
     TouchArea {}
     BaseText {
-        x: 14px;
-        base: 28px;
+        x: Grid.pad;
+        base: Grid.pad + 12px;
         text: Meter.page-title;
         color: Theme.text;
-        font-size: 14px;
+        font-size: 16px;
         font-weight: 500;
     }
     for line in Meter.page-lines: Rectangle {
@@ -31,7 +30,7 @@ export component Page inherits Rectangle {
         width: root.width;
         height: root.height;
         if line.kind == 3: BaseText {
-            x: 14px;
+            x: Grid.pad;
             base: line.base;
             text: line.key;
             color: Theme.dim;
@@ -39,7 +38,7 @@ export component Page inherits Rectangle {
             font-weight: 500;
         }
         BaseText {
-            x: line.kind == 3 ? 220px : 14px;
+            x: line.kind == 3 ? 220px : Grid.pad;
             base: line.base;
             text: line.text;
             color: line.kind == 1 ? Theme.reading : line.kind == 2 || line.kind == 4 ? Theme.label
@@ -54,7 +53,7 @@ export component Page inherits Rectangle {
         width: it.w;
         height: it.h;
         text: it.text;
-        accessible-label: it.label;
+        name: it.label;
         active: it.active;
         clicked => { Meter.page-item(i); }
     }
@@ -63,29 +62,28 @@ export component Page inherits Rectangle {
 // What's new in the release on offer: its notes in the body's place, scrolling, and Back along the bottom like the
 // pages' (src/app/ota.rs `note_lines`).
 export component NotesPage inherits Rectangle {
-    border-radius: max(Theme.radius, 8px);
-    border-width: 1px;
-    border-color: Theme.panel-border;
+    border-radius: Grid.card-radius;
     background: Theme.panel;
     TouchArea {}
     BaseText {
-        x: 14px;
-        base: 28px;
+        x: Grid.pad;
+        base: Grid.pad + 12px;
         text: Meter.notes-title;
         color: Theme.text;
-        font-size: 14px;
+        font-size: 16px;
         font-weight: 500;
     }
+    // the notes' room, between the title and Back (src/ui/bind.rs `push_notes`)
     flick := Flickable {
         x: 0px;
-        y: 40px;
+        y: 44px;
         width: parent.width;
-        height: parent.height - 40px - 76px;
+        height: parent.height - 44px - Grid.btn-h - 2 * Grid.pad;
         content-width: self.width;
         content-height: Meter.notes-content-height;
         content-y <=> Meter.notes-scroll;
         for line in Meter.notes-lines: BaseText {
-            x: 14px;
+            x: Grid.pad;
             base: line.base;
             text: line.text;
             color: line.kind == 2 ? Theme.label : Theme.text;
@@ -93,13 +91,19 @@ export component NotesPage inherits Rectangle {
             font-weight: 500;
         }
     }
+    ScrollMark {
+        x: parent.width - 10px;
+        y: flick.y;
+        room: flick.height;
+        content: Meter.notes-content-height;
+        scrolled: Meter.notes-scroll;
+    }
     Btn {
-        x: 0px;
-        y: parent.height - 70px;
-        width: parent.width;
-        height: 60px;
+        x: Grid.pad;
+        y: parent.height - Grid.pad - self.height;
+        width: parent.width - 2 * Grid.pad;
+        height: Grid.btn-h;
         text: "Back";
-        accessible-label: "Back";
         clicked => { Meter.notes-back(); }
     }
 }
@@ -112,34 +116,34 @@ export component BrowseDialog inherits Rectangle {
         clicked => { Meter.nop(); }
     }
     dialog := Rectangle {
-        x: parent.width - 430px - 12px;
-        y: 50px;
+        x: parent.width - Grid.edge - self.width;
+        y: Grid.edge + Grid.rail-h + Grid.gap;
         width: 430px;
-        height: parent.height - 46px - 68px - 8px;
+        height: Grid.keys-y - Grid.gap - self.y;
         background: Theme.panel;
         border-width: 1px;
-        border-color: Theme.panel-border;
-        border-radius: 8px;
+        border-color: Theme.btn-border;
+        border-radius: Grid.card-radius;
         TouchArea {
             clicked => { Meter.nop(); }
         }
         Text {
             x: 0px;
-            y: 6px;
+            y: 8px;
             width: parent.width;
-            height: 30px;
+            height: 26px;
             text: "Install update";
             color: Theme.text;
-            font-size: 14px;
+            font-size: 16px;
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         if Meter.browse-shown : Text {
-            x: 12px;
-            y: 32px;
-            width: parent.width - 24px;
-            height: 22px;
+            x: Grid.pad;
+            y: 34px;
+            width: parent.width - 2 * Grid.pad;
+            height: 20px;
             text: Meter.browse-path == "" ? "insert a USB stick with OpenDM858Update.GEL" : Meter.browse-path;
             color: Theme.dim;
             font-size: 12px;
@@ -150,24 +154,31 @@ export component BrowseDialog inherits Rectangle {
         }
         // the listing's room: layout.rs `browse_area`
         flick := Flickable {
-            x: 12px;
-            y: 56px;
-            width: parent.width - 24px;
-            height: parent.height - 72px;
+            x: Grid.pad;
+            y: 60px;
+            width: parent.width - 2 * Grid.pad;
+            height: parent.height - 60px - Grid.pad;
             content-width: self.width;
             content-height: Meter.browse-content-height;
             content-y <=> Meter.browse-scroll;
             for it[i] in Meter.browse-items: Btn {
-                x: it.x - dialog.x - 12px;
-                y: it.y - dialog.y - 56px;
+                x: it.x - dialog.x - Grid.pad;
+                y: it.y - dialog.y - 60px;
                 width: it.w;
                 height: it.h;
                 text: it.text;
-                accessible-label: it.label;
+                name: it.label;
                 // smaller than the dialog's other buttons: a whole update file's name fits
                 font-size: 16px;
                 clicked => { Meter.browse-item(i); }
             }
+        }
+        ScrollMark {
+            x: parent.width - 10px;
+            y: flick.y;
+            room: flick.height;
+            content: Meter.browse-content-height;
+            scrolled: Meter.browse-scroll;
         }
         if Meter.browse-confirm != "": Rectangle {
             x: 0px;
@@ -220,7 +231,7 @@ export component BrowseDialog inherits Rectangle {
             width: it.w;
             height: it.h;
             text: it.text;
-            accessible-label: it.label;
+            name: it.label;
             active: true;
             font-size: 18px;
             clicked => { Meter.browse-confirm-item(i); }
@@ -228,32 +239,32 @@ export component BrowseDialog inherits Rectangle {
     }
 }
 
-// The on-screen keyboard: a sheet at the bottom over a dimmed screen, the line it types into (the field's name,
-// what is typed, a blinking caret), then the keys. Only the keys act.
+// The on-screen keyboard: a sheet along the bottom over a dimmed screen (src/ui/layout.rs `KEYBOARD`), the line it
+// types into (the field's name, what is typed, a blinking caret), then the keys. Only the keys act.
 export component KeyboardSheet inherits Rectangle {
     background: #00000078;
     TouchArea {}
     Rectangle {
-        x: 12px;
-        y: parent.height - 330px;
-        width: parent.width - 24px;
-        height: 322px;
+        x: Grid.edge;
+        y: parent.height - Grid.edge - self.height;
+        width: parent.width - 2 * Grid.edge;
+        height: 336px;
         background: Theme.panel;
         border-width: 1px;
-        border-color: Theme.accent;
-        border-radius: 8px;
+        border-color: Theme.btn-border;
+        border-radius: Grid.card-radius;
         Rectangle {
-            x: 10px;
-            y: 10px;
-            width: parent.width - 20px;
-            height: 46px;
+            x: Grid.pad;
+            y: Grid.pad;
+            width: parent.width - 2 * Grid.pad;
+            height: Grid.btn-h;
             background: Theme.bar;
             border-width: 1px;
-            border-color: Theme.panel-border;
-            border-radius: 6px;
+            border-color: Theme.btn-border;
+            border-radius: Grid.btn-radius;
             BaseText {
                 x: 12px;
-                base: 30px;
+                base: 27px;
                 text: Meter.kb-target + ":";
                 color: Theme.dim;
                 font-size: 14px;
@@ -261,7 +272,7 @@ export component KeyboardSheet inherits Rectangle {
             }
             BaseText {
                 x: 190px;
-                base: 30px;
+                base: 27px;
                 text: Meter.kb-text + (Meter.kb-caret ? "|" : " ");
                 color: Theme.text;
                 font-size: 14px;
@@ -275,7 +286,7 @@ export component KeyboardSheet inherits Rectangle {
         width: k.w;
         height: k.h;
         text: k.text;
-        accessible-label: k.label;
+        name: k.label;
         active: k.active;
         clicked => { Meter.kb-key(i); }
     }

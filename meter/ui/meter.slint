@@ -31,117 +31,160 @@ export struct PageLine {
     base: length,
 }
 
-// A label of the trend's value scale: its text and its baseline from the grid's top.
+// A label of a chart's value scale: its text and the row of its line, from the chart's top.
 export struct AxisLabel {
     text: string,
     y: length,
 }
 
-// A line of the trend's statistics: its caption and its value.
-export struct StatRow {
-    caption: string,
-    value: string,
-}
-
-// A label of the trend's time scale: its text and the column of its line from the grid's left.
-export struct TimeLabel {
+// A mark in the strip right of the trend: its value on a line about row `at`, pushed clear of its neighbours (the
+// arrow that points at its row is drawn with the trend's chart). `kind`: 0 the highest or the lowest reading, 1 the
+// average, 2 the standard deviation (no arrow: it names the band's edge).
+export struct TrendMark {
+    kind: int,
+    at: length,
     text: string,
-    x: length,
 }
 
-// One read-out: the main one or the 2ND, all but its value. The value is apart (`main-cells`, `second-cells`): it
-// changes every reading, and whatever reads a struct is drawn again when any of its fields changes.
-export struct Reading {
-    function: string,
-    // the range in the left column, in one or two lines ("AUTO" over "100 mV")
-    range1: string,
-    range2: string,
+// A cell of the statistics table: a name, its value, and the value's unit.
+export struct StatCell {
+    name: string,
+    value: string,
     unit: string,
-    color: color,
-    overload: bool,
+}
+
+// A number on a mark of a scale: centred on the mark as a share of the scale's width (`at`, 0 to 1), its sign hung
+// before it and its unit after (none on 0), so the centring holds for the number.
+export struct BarLabel {
+    sign: string,
+    number: string,
+    unit: string,
+    at: float,
+}
+
+// A limit on the bar graph: where its line is (`at`, 0 to 1 of the bar's width) and its value, as a BarLabel's parts
+// and whole (`text`: what stands beside the line when the two lines are close, or at the bar's end with an arrow
+// when the limit lies beyond the scale: `beyond` -1 the left end, 1 the right, 0 on the scale).
+export struct LimitMark {
+    shown: bool,
+    at: float,
+    beyond: int,
+    sign: string,
+    number: string,
+    unit: string,
+    text: string,
 }
 
 export global Meter {
-    // the top bar
+    // the icons, all in one image drawn at the start (icons.slint): an icon on the screen is a piece of it
+    in property <image> icon-sheet;
+
+    // the rail
     in property <bool> holding;
     in property <string> range-label: "AUTO";
-    in property <bool> range-open;
-    in property <string> rate-label: "Medium";
+    in property <string> rate-label: "MEDIUM";
     // the function fixes the rate: the button is dimmed
     in property <bool> rate-fixed;
     in property <bool> rate-open;
-    // the internal temperature and the warm-up state, once there is a sample
-    in property <bool> warmup-shown;
-    in property <bool> warmup-settled;
-    in property <string> warmup-value;
     in property <bool> rel-on;
     in property <bool> math-on;
     in property <bool> trigger-on;
+    // what is connected: the wired network; Wi-Fi, with its signal in arcs, 0 to 3; control from the network allowed
     in property <bool> lan-up;
-    in property <string> lan-value: "not connected";
-    // the Network menu page is open
-    in property <bool> lan-active;
-    // the WiFi dongle's line under LAN: only when the meter has a wlan interface
-    in property <bool> wlan-shown;
     in property <bool> wlan-up;
-    in property <string> wlan-value: "not connected";
+    in property <int> wlan-bars;
+    in property <bool> remote-on;
     in property <bool> menu-open;
 
-    // the main read-out
-    in property <Reading> main: { function: "DCV", range1: "AUTO", range2: "100 mV", unit: "mV", color: #f2f020 };
-    // its value, a character a cell (a decimal point shares its digit's), so a new reading redraws only the
-    // characters that changed; and its shape, the value with every cell an 8, which sets the size
+    // the main read-out: its value, a character a cell (a decimal point shares its digit's), so a new reading redraws
+    // only the characters that changed
     in property <[string]> main-cells;
-    in property <string> main-shape;
-    // the value's size: a share of the largest that fits (the Value size setting)
-    in property <float> value-fill: 0.7;
     // the value's face, by family name (the Value font setting): the bundled DSEG7, or one a user added
     in property <string> value-face: "DSEG7 Classic";
     // how far the face's ink reaches past a character, as a share of its size (src/ui/bind.rs)
     in property <float> value-reach: 0.05;
-    in property <string> range-caption: "AUTO RANGE";
-    in property <string> resolution: "4.5 digits";
-    // FREQ and PERIOD: the duty cycle, the pulse width and the reciprocal; empty otherwise
-    in property <string> duty;
-    in property <string> width;
-    in property <string> reciprocal;
+    // the reading card: the value's colour (the danger colour on an overload) and its unit
+    in property <color> main-color: #f2f020;
+    in property <string> main-unit: "mV";
+    // the uncertainty block beside the value (docs/accuracy.md): the figure, right-aligned in the room of
+    // `trust-shape` (the widest figure of the range) so it keeps its place, and its unit; or, in the figure's place, the
+    // word why there is none; under it what the figure is made of and what it holds for, a line each
+    in property <string> trust-figure;
+    in property <string> trust-shape;
+    in property <string> trust-unit;
+    in property <string> trust-why;
+    in property <[string]> trust-lines;
+    // the limit test: 0 off, 1 PASS, 2 FAIL, 3 on with no verdict (an overload, no reading)
+    in property <int> limit-state;
+    // FREQ and PERIOD have no bar: in its place the duty cycle, the pulse width and the reciprocal (a name and a value
+    // each; no value: not shown)
+    in property <string> duty-value;
+    in property <string> width-value;
+    in property <string> reciprocal-name;
+    in property <string> reciprocal-value;
     // READ AD: the raw acquisition bytes, three lines; empty otherwise
     in property <string> ad-text;
 
-    // the bar graph: 50 segments, each 0 dark, 1 lit, 2 lit on overload; one a row, so a new reading redraws only
-    // the segments that changed
+    // the bar graph, for every function with a range: from the centre for the functions that read both ways
+    // (`bar-bipolar`); its scale ends at `bar-over` times the full scale (the range's overload point); its scale's
+    // labels; the limits' values and where their lines stand. The track itself - the range, the fill, the limits'
+    // lines - is no item of the screen: Rust draws it into the pixels the screen has under its items
+    // (src/ui/bar.rs) and copies what changed into the frame. Only where an item lies over what changed is the
+    // screen to draw the place again: bar-drawn is then another colour that draws nothing, on the rectangle that
+    // changed (in the card's band, from its top left corner)
     in property <bool> bar-bipolar: true;
-    in property <[int]> bar-cells;
-    in property <string> bar-min;
-    in property <string> bar-mid;
-    in property <string> bar-max;
+    in property <bool> bar-shown: true;
+    in property <float> bar-over: 1.2;
+    in property <[BarLabel]> bar-scale;
+    in property <LimitMark> bar-lo;
+    in property <LimitMark> bar-hi;
+    in property <color> bar-drawn;
+    in property <length> bar-drawn-x;
+    in property <length> bar-drawn-y;
+    in property <length> bar-drawn-width;
+    in property <length> bar-drawn-height;
 
-    // the trend: the grid and the readings as an image the grid's size (MainWindow's trend-points and trend-rows); the
-    // scale and the statistics
-    // the span chip's text
-    in property <string> trend-span: "1 min";
-    in property <image> trend-image;
-    // "no trend data" or "OL / no data" when there is no trace; empty otherwise
-    in property <string> trend-note: "no trend data";
-    // the value scale's labels (the top one with the unit) and the time scale's
+    // the section under the reading: the view on show (0 the trend, 1 the histogram, 2 the statistics, 3 the 2ND
+    // measurement), whether there is a 2ND to show (its tab), what CLEAR resets in words ("65322 readings in
+    // 54:26"), and the REL reference while REL is on ("REL 1.2345 mV"; empty otherwise)
+    in property <int> section;
+    in property <bool> second-tab;
+    in property <string> section-count;
+    in property <string> section-rel;
+
+    // the chart of the trend or the histogram. Its grid and readings are no item of the screen: Rust draws them
+    // into the pixels the screen has under its items (src/ui/under.rs), the plot's size (MainWindow's trend-points
+    // and trend-rows; the trend's reach past the plot for its marks' arrows, by trend-margin and trend-reach), and
+    // sets chart-drawn to another colour that draws nothing, which is what has the chart's place drawn again. Here:
+    // the unit over its value scale, the scale's labels, and the labels under it (times before now, or values)
+    in property <color> chart-drawn;
+    // the same for the whole band the charts are drawn in (the panel's width), and for the bar graph's across the
+    // reading card: another such colour when the bands themselves are another - there or not, or in another colour
+    in property <color> band-drawn;
+    in property <string> trend-unit;
     in property <[AxisLabel]> trend-ylabels;
-    in property <[TimeLabel]> trend-tlabels;
-    // the statistics since the last clear, in the value scale's units; how many readings and how long they cover;
-    // the REL reference while REL is on (empty otherwise)
-    in property <[StatRow]> trend-stats;
-    in property <string> trend-count;
-    in property <string> trend-since;
-    in property <string> trend-rel;
-    // looking back: the chart stays where a finger stopped it (Live returns to now); what the cursors read
+    in property <[BarLabel]> trend-xlabels;
+    // what stands on the plot when there is nothing to draw; empty otherwise
+    in property <string> trend-note;
+    // the trend's marks: the highest, the average and the lowest reading and the standard deviation, on its scale
+    in property <[TrendMark]> trend-marks;
+    // looking back: the chart stays where a finger stopped it (LIVE returns to now); what the cursors read
     in property <bool> trend-paused;
-    // the chart shows the histogram of the readings since the last clear
-    in property <bool> trend-hist;
     in property <string> trend-cursor;
 
-    // the 2ND read-out, and its value as `main-cells`
+    // the statistics since the last clear, three to a column
+    in property <[StatCell]> stat-cells;
+
+    // the 2ND measurement: on or off, its function's name ("Off" while it is off), its value as `main-cells` with its
+    // unit and colour, and its own trend as the chart above
     in property <bool> second-on;
-    in property <Reading> second;
+    in property <string> second-function: "Off";
     in property <[string]> second-cells;
+    in property <string> second-unit;
+    in property <color> second-color;
+    in property <string> second-chart-unit;
+    in property <[AxisLabel]> second-ylabels;
+    in property <[BarLabel]> second-xlabels;
 
     // the bottom row: the function of the main read-out, an index of the row's twelve
     in property <int> function-index;
@@ -153,7 +196,7 @@ export global Meter {
     in property <length> list-y;
     in property <length> list-width;
     in property <length> list-height;
-    // the list hangs under a top-bar button (1: the range button, 2: the rate button) at its place and width;
+    // the list hangs under a rail button (1: the range button, 2: the rate button) at its place and width;
     // 0: as placed
     in property <int> list-anchor;
     // the type in its rows: smaller for long names (the WiFi networks)
@@ -202,6 +245,8 @@ export global Meter {
     in property <string> toast;
 
     callback run-hold();
+    // the PASS/FAIL button: the limits' page
+    callback limits();
     callback single();
     callback range-button();
     callback rate-button();
@@ -210,15 +255,16 @@ export global Meter {
     callback trigger();
     callback menu-button();
     callback function(int);
-    callback trend-span-open();
+    // a tab of the section
+    callback section-pick(int);
     callback trend-clear();
     // a tap or a drag on the trend's chart: the pixel, or the pixels moved to the right, and the chart's width
     callback trend-tap(int, int);
     callback trend-pan(int, int);
     callback trend-live();
-    callback trend-hist-toggle();
+    // the 2ND's function button: the functions to pick from
+    callback second-pick();
     callback swap();
-    callback back();
     callback list-pick(int);
     callback dismiss();
     callback menu-row(int);

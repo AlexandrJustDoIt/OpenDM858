@@ -67,18 +67,6 @@ fn the_keyboard_types_an_ip_address() {
 }
 
 #[test]
-fn the_value_font_size_is_a_setting() {
-    let mut app = App::new();
-    assert_eq!(app.value_font, ValueFont::Mega);
-    press(&mut app, Action::ValueFontDropdown);
-    assert!(app.list_open(ListKind::ValueSize));
-    press(&mut app, Action::ValueFontSet(ValueFont::Big));
-    assert_eq!(app.value_font, ValueFont::Big);
-    assert!(!app.list_open(ListKind::ValueSize));
-    assert_eq!(app.toast, "Value size: Big");
-}
-
-#[test]
 fn the_value_font_face_is_a_setting() {
     let mut app = App::new();
     assert_eq!(app.value_face, "DSEG7 Classic");
@@ -332,8 +320,8 @@ fn back_closes_the_top_overlay_whatever_it_is() {
 fn closing_the_menu_closes_what_was_open_over_it() {
     let mut app = App::new();
     press(&mut app, Action::MenuOpen(MenuPage::Display));
-    press(&mut app, Action::ValueFontDropdown);
-    assert_eq!(app.overlay_words(), "menu:display list:size");
+    press(&mut app, Action::ThemeDropdown);
+    assert_eq!(app.overlay_words(), "menu:display list:theme");
     press(&mut app, Action::MenuToggle);
     assert_eq!(app.overlay_words(), "none");
 }
@@ -412,6 +400,42 @@ fn clear_also_clears_the_engine_statistics() {
     assert_eq!(app.meter.statistics().n(), since);
 }
 
+#[test]
+fn the_chart_is_live_again_when_the_readings_start_over() {
+    // a look back, its cursor, a span pinched out and an axis set by two fingers belong to the readings they were
+    // made on. Another function clears those: the chart would stay on a time with nothing in it, or show the new
+    // readings as a line on the edge of an hour
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    app.set_input(0.05);
+    for _ in 0..30 {
+        app.measure();
+    }
+    // an hour by a pinch (`steps` spans longer), a cursor by a tap, an axis by two fingers
+    let made = |app: &mut App, steps: i32| {
+        press(app, Action::TrendSpanStep { steps, x: 400, width: 858 });
+        press(app, Action::TrendTap { x: 400, width: 858 });
+        press(app, Action::TrendAxis { lo: 0.04, hi: 0.06 });
+        assert!(app.trend.is_paused() && app.trend.cursors[0].is_some());
+        assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::H1, TrendScale::Manual));
+    };
+    made(&mut app, -4);
+    // a range keeps the readings, and so the view
+    press(&mut app, Action::Range(1));
+    assert!(app.trend.is_paused() && app.trend.cursors[0].is_some());
+    assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::H1, TrendScale::Manual));
+    // another function starts them over
+    press(&mut app, Action::Function(Function::Acv));
+    assert!(!app.trend.is_paused(), "live again");
+    assert_eq!(app.trend.cursors, [None, None]);
+    assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::M1, TrendScale::Auto), "as before the gestures");
+    // so does a clear; a span picked from the list is a setting, and stays
+    press(&mut app, Action::TrendSpanSet(TrendSpan::M10));
+    made(&mut app, -2);
+    press(&mut app, Action::TrendClear);
+    assert!(!app.trend.is_paused() && app.trend.cursors == [None, None]);
+    assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::M10, TrendScale::Auto));
+}
+
 /// The read-out's number and SI prefix as a value.
 fn shown_value(app: &App) -> f64 {
     let (n, _) = app.main_parts();
@@ -478,6 +502,53 @@ fn every_range_reads_to_its_resolution() {
     assert_eq!(read(F::Freq, 0, 99.999_996, Rate::Medium), p(" 100.000", "Hz"));
 }
 
+/// The block beside the reading: the data sheet's figure in the range's own places while the specification holds,
+/// else the reason in a word (docs/accuracy.md).
+#[test]
+fn the_uncertainty_is_the_data_sheets_and_says_when_it_does_not_hold() {
+    use super::text::trust;
+    use opendm858_dmm::core::Status;
+    use opendm858_dmm::{Function as F, Rate, WarmupState as W};
+    use opendm858_hal::dm858::model::Model::{DM858, DM858E};
+    let at = |f: F, range: u8, v: f64| Reading::new(v, f, Range::Index(range), false, 0);
+    // 64.52 mV on 100 mV at Slow: 23.356 uV, rounded up to the range's tenth of a microvolt
+    let t = trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Settled);
+    assert_eq!(t.text(), "\u{b1} 23.4 \u{b5}V | 0.03 % + 0.004 % | 1 year");
+    assert_eq!(t.shape, "40.0", "the widest figure of the range, at its overload point");
+    assert_eq!(trust(&at(F::Dcv, 0, -0.06452), Rate::Slow, DM858, W::Settled).figure, t.figure, "the sign does not matter");
+    // Medium and Fast add counts of their 4.5 digits, and say so; without a temperature sensor nothing is held back
+    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Medium, DM858, W::Unknown).text(), "\u{b1} 34 \u{b5}V | 0.03 % + 0.004 % | + 1 count | 1 year");
+    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Fast, DM858E, W::Settled).text(), "\u{b1} 63 \u{b5}V | 0.06 % + 0.004 % | + 2 counts | 1 year");
+    // above 500 V the sheet's extra term has its own line, shared with the counts where both apply
+    assert_eq!(trust(&at(F::Dcv, 4, 800.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 276 mV | 0.03 % + 0.003 % | + 0.02 mV per V over 500 | 1 year");
+    assert_eq!(trust(&at(F::Dcv, 4, 800.0), Rate::Medium, DM858, W::Settled).lines[1], "+ 1 count + 0.02 mV/V");
+    // the leads on 2-wire, the band on AC, a frequency by its own size
+    assert_eq!(trust(&at(F::Ohm2, 1, 470.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.64 \u{3a9} | 0.05 % + 0.02 % + 0.2 \u{3a9} | 1 year");
+    assert_eq!(trust(&at(F::Acv, 2, 5.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 20 mV | 0.2 % + 0.1 % | 1 year, 45 Hz to 1 kHz");
+    assert_eq!(trust(&at(F::Freq, 0, 1e3), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.16 Hz | 0.01 % + 0.003 % | 1 year");
+    assert_eq!(trust(&at(F::Period, 0, 1e-3), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.16 \u{b5}s | 0.01 % + 0.003 % | 1 year");
+    // what stops the specification from holding, as a word in the figure's place
+    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Warming).text(), "Warming up | 0.03 % + 0.004 % | 1 year");
+    let mut r = at(F::Dcv, 0, 0.06452);
+    r.status = Status::UNCAL;
+    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Uncalibrated");
+    r.status = Status::EXTRAPOLATED;
+    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Extrapolated");
+    assert_eq!(trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(), "Overload");
+    // what the sheet leaves out
+    assert_eq!(trust(&at(F::Sensor, 0, 23.5), Rate::Slow, DM858, W::Settled).text(), "No spec | set by the sensor");
+    assert_eq!(trust(&at(F::Cap, 3, 0.47e-6), Rate::Slow, DM858, W::Settled).text(), "Needs REL | specified with REL on");
+    assert_eq!(trust(&at(F::Acv, 2, 0.2), Rate::Slow, DM858, W::Settled).text(), "Low input | specified from 5 % of range");
+    assert_eq!(trust(&at(F::Dci, 5, 2.0), Rate::Slow, DM858, W::Settled).text(), "No spec | not specified for this range");
+    assert_eq!(trust(&at(F::Freq, 0, 5.0), Rate::Slow, DM858, W::Settled).text(), "Out of band | specified 20 Hz to 100 kHz");
+    // the app's own: a figure for the reading on show (Medium, no temperature sensor on the PC), nothing before one
+    let mut app = App::new();
+    app.run(Action::Range(0));
+    app.set_input(0.06452);
+    app.settle();
+    assert_eq!(app.uncertainty().text(), "\u{b1} 34 \u{b5}V | 0.03 % + 0.004 % | + 1 count | 1 year");
+}
+
 #[test]
 fn the_statistics_read_as_the_read_out_does() {
     // 100 mV at Medium: the statistics in mV, to the hundredth, as the digits
@@ -492,12 +563,15 @@ fn the_statistics_read_as_the_read_out_does() {
     assert_eq!(p.text(-0.957_557), "-957.56");
     assert_eq!(p.text(0.050_460_5), "50.46");
     assert_eq!(p.text(-0.000_001), "0.00");
+    // the average and the standard deviation: one place more
+    assert_eq!((p.finer(0.050_460_6), p.finer(0.000_004_4), p.finer(-0.957_557_4)), ("50.461".into(), "0.004".into(), "-957.557".into()));
+    assert_eq!(p.finer(f64::NAN), "---");
     assert_eq!(p.text(1.058_48), "1058.48", "past the range: the integer places it needs");
     assert_eq!(p.text(f64::NAN), "---");
     // an overload on show: still the range's places
     app.set_input(1.0);
     app.settle();
-    assert_eq!(app.main_text(), "OL");
+    assert_eq!(app.main_text(), "OL mV", "an overload keeps its range's unit");
     assert_eq!(app.places(), Some(p));
 }
 

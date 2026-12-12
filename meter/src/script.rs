@@ -30,6 +30,9 @@
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
 //!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
 //!   frames N            N frames without a control, each FRAME of time on the meter's clock
+//!   swing LO HI PERIOD FRAMES
+//!                       FRAMES frames with the simulated input swinging between LO and HI as a sine, PERIOD frames a
+//!                       cycle, from their middle upwards: a trend with a shape, for the pictures
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
 //!                       refused on the meter, which reads its SoC sensor
 //!   warmup              print the warm-up state, the internal temperature and its drift
@@ -37,11 +40,13 @@
 //!   expect visible|hidden LABEL
 //!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
-//!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
+//!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), uncertainty (the block
+//!                       beside it, its lines joined by " | "), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
-//!                       keyboard, confirm; or none), brightness (percent), trend_span (the chip's text, e.g. 1 min),
+//!                       overlays (what is open, bottom first: list:range|rate|sensor|face|theme|span|scale,
+//!                       menu:PAGE, keyboard, confirm; or none), brightness (percent), section (the view under the
+//!                       reading: trend|histogram|statistics|second), trend_span (the span's name, e.g. 1 min),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
 //!                       (0, 1 or 2), trend_scale (auto|range|hold|manual), trend_axis LO HI [TOL] (the manual
 //!                       axis, as shown, within TOL, 1e-9 by default), update (not checked, checking, up to date,
@@ -299,6 +304,21 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 app.measure();
             }
         }
+        "swing" => {
+            let num = |i: usize, what: &str| -> Result<f64, String> {
+                w.get(i).ok_or("swing LO HI PERIOD FRAMES")?.parse().map_err(|_| format!("swing: {what} is not a number"))
+            };
+            let (lo, hi, period, frames) = (num(1, "LO")?, num(2, "HI")?, num(3, "PERIOD")?, num(4, "FRAMES")?);
+            if period < 1.0 || frames < 0.0 {
+                return Err("swing: PERIOD is a number of frames, 1 or more".into());
+            }
+            for k in 0..frames as u32 {
+                let v = (lo + hi) / 2.0 + (hi - lo) / 2.0 * (std::f64::consts::TAU * f64::from(k) / period).sin();
+                // to a billionth: the sine's last bit may differ from one machine to the next, the picture may not
+                app.set_input((v * 1e9).round() / 1e9);
+                app.measure();
+            }
+        }
         "itemp" => {
             let c: f64 = arg(1)?.parse().map_err(|_| "itemp: the temperature is not a number")?;
             let minutes: f64 = match w.get(2) {
@@ -462,7 +482,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
                 Err(format!("trend_axis is {a} {b}, expected {lo} {hi} within {tol}"))
             };
         }
-        "trend_hist" => ((if app.trend.hist { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
+        "section" => (app.section.word().to_string(), rest.to_ascii_lowercase()),
         "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),
         "readings" => (app.meter.snapshot().counters.readings.to_string(), rest.clone()),
         "lost" => (app.meter.snapshot().counters.lost.to_string(), rest.clone()),
@@ -479,6 +499,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
+        "uncertainty" => (app.uncertainty().text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),
         "second" => {
             let got = app.second.as_ref().map_or("OFF".to_string(), |s| s.meter.settings().function.name().to_string());

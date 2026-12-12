@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     Remote control is active (the remote page or SCPI): a computer. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2.5" y="3" width="11" height="7.5" rx="1"/>
+<path d="M1 13 H15"/>
+</g>
+</svg>

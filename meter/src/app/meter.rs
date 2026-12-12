@@ -385,6 +385,7 @@ impl CoreMeter {
             function: f,
             range: Range::Index(cfg.range),
             overload: r.status.intersects(Status::OVERLOAD | Status::SATURATED),
+            status: r.status,
             unit,
             calculation,
             timestamp_ns: r.t_ns,

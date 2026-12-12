@@ -3,8 +3,10 @@
 
 //! The reading and the range as text, as the screen shows them.
 
-use opendm858_dmm::{Function, Range, Rate, Reading, Unit};
-use opendm858_hal::dm858::range;
+use opendm858_dmm::accuracy::{self, Measured, Note, Unspecified};
+use opendm858_dmm::core::{ranges, Status};
+use opendm858_dmm::{Function, Range, Rate, Reading, Unit, WarmupState};
+use opendm858_hal::dm858::{model, range};
 
 use super::App;
 
@@ -29,6 +31,29 @@ impl App {
     pub fn places(&self) -> Option<Places> {
         let r = self.last.as_ref().or(self.newest.as_ref())?;
         places(r, self.meter.settings().rate)
+    }
+
+    /// The reading's uncertainty as the block beside it says it (docs/accuracy.md): the figure while the specification
+    /// holds, else why it does not. Nothing at all before a reading.
+    pub fn uncertainty(&self) -> Trust {
+        let Some(r) = self.last.as_ref().or(self.newest.as_ref()) else {
+            return Trust::default();
+        };
+        trust(r, self.meter.settings().rate, model::model(), self.warmup.state())
+    }
+
+    /// The places a quantity much smaller than a reading is written in on the range on show - a drift a minute: those
+    /// of the range's uncertainty (its prefix's factor, the prefix, the decimals), so the two read alike. `None` where
+    /// the sheet gives the range no figure to take them from, and in dB.
+    pub fn fine_places(&self) -> Option<(f64, &'static str, usize)> {
+        let r = self.last.as_ref().or(self.newest.as_ref())?;
+        let Range::Index(index) = r.range else { return None };
+        if matches!(r.calculation, Some("dB" | "dBm" | "TOTAL")) {
+            return None;
+        }
+        // with REL, which the sheet asks of some ranges: the places are the range's either way
+        let m = Measured { model: model::model(), function: r.function, range: index, rate: self.meter.settings().rate, value: 0.0, rel: true };
+        range_figures(&m).map(|(lo, _)| figure_places(lo))
     }
 
     /// One line for the REPL: screen, read-outs, range, math, hold and the frame count.
@@ -67,20 +92,6 @@ impl App {
             range_text(&self.meter, self.last.as_ref())
         }
     }
-
-    /// Label of the 2ND range, or empty when 2ND is off.
-    pub fn second_range_label(&self) -> String {
-        self.second.as_ref().map_or_else(String::new, |s| {
-            let ss = s.meter.settings();
-            if ss.function == Function::Cont {
-                format!("THR {:.0}Ω", self.cont_threshold)
-            } else if ss.function == Function::Sensor {
-                ss.sensor_type.name().to_string()
-            } else {
-                range_text(&s.meter, s.last.as_ref())
-            }
-        })
-    }
 }
 
 pub(super) fn join((n, u): (String, String)) -> String {
@@ -96,6 +107,14 @@ fn compact((n, u): (String, String)) -> (String, String) {
     (n.split_whitespace().collect(), u)
 }
 
+/// An overload as the read-out writes it: `OL` after its sign cell.
+pub const OVERLOAD: &str = "OL";
+
+/// The number part is an overload's (see [`read_parts`]).
+pub fn is_overload(number: &str) -> bool {
+    number.trim_start_matches(['-', ' ']) == OVERLOAD
+}
+
 /// The read-out's number in fixed places, and its unit. A sign cell (`-` or a blank), the integer places the range
 /// takes with its overrange right-aligned with the leading zeros blank, the point, and the range's resolution: its
 /// decade over the counts of the rate's digits (10^5 at 5.5, 10^4 at 4.5, 10^3 at 3.5 - the manual's resolution per
@@ -103,13 +122,19 @@ fn compact((n, u): (String, String)) -> (String, String) {
 /// `1.00000`, 1000 V `1000.00`, 750 V `750.00`, 3 A `3.0000`, 50 MOhm `50.000` MOhm; at 4.5 a place less. The sign
 /// and the point stay where they are whatever the reading; another range moves them. Continuity reads its 1 kOhm in
 /// ohms, a temperature to a hundredth of a degree; the counters have no range of their own: their value picks the
-/// prefix and the point, to the digits of the resolution (`1.23456` kHz).
+/// prefix and the point, to the digits of the resolution (`1.23456` kHz). An overload reads `OL` with the sign of what
+/// overloaded and the unit of its range, `-OL mV`: which way and on what scale is still worth knowing.
 pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     let Some(r) = r else {
         return ("---".into(), String::new());
     };
     if r.overload {
-        return ("OL".into(), String::new());
+        let unit = match (r.calculation, places(r, rate)) {
+            (Some(c @ ("dB" | "dBm")), _) => c.to_string(),
+            (_, Some(p)) => format!("{}{}", p.prefix, r.unit.symbol()),
+            _ => String::new(),
+        };
+        return (format!("{}{OVERLOAD}", if r.raw < 0.0 { '-' } else { ' ' }), unit);
     }
     let Some(p) = places(r, rate).filter(|_| r.value.is_finite()) else {
         return ("---".into(), String::new());
@@ -137,6 +162,15 @@ impl Places {
             return "---".into();
         }
         fixed(v / self.factor, self.int, self.dec).split_whitespace().collect()
+    }
+
+    /// `v` with one decimal place more than the read-out's: the average and the standard deviation. The average of
+    /// many readings resolves finer than one of them, and a deviation below a count is still a number.
+    pub fn finer(&self, v: f64) -> String {
+        if !v.is_finite() {
+            return "---".into();
+        }
+        fixed(v / self.factor, self.int, self.dec + 1).split_whitespace().collect()
     }
 }
 
@@ -218,7 +252,7 @@ fn x_trunc(x: f64) -> u64 {
 }
 
 /// The SI prefix a range is written in, as its label writes it: `100 mV`, `1 kOhm`, `1000 V`, `10 nF`.
-fn range_prefix(f: Function, fs: f64) -> (f64, &'static str) {
+pub fn range_prefix(f: Function, fs: f64) -> (f64, &'static str) {
     let ohm = f.unit() == Unit::Ohm;
     if fs < 1e-6 {
         (1e-9, "n")
@@ -292,4 +326,131 @@ pub fn full_scale_label(f: Function, index: u8) -> String {
     let (factor, prefix) = range_prefix(f, fs);
     let n = (fs / factor * 1e6).round() / 1e6;
     format!("{n} {prefix}{}", unit.symbol())
+}
+
+/// What the block beside the reading says of its uncertainty. `figure` is the number and its unit while the
+/// specification holds (`shape` then is the widest number the range can show, so the block keeps its width);
+/// otherwise `why` says in a word why there is none. `lines` stand under it, three at most: the sheet's line, what is
+/// added to it, and what the figure holds for - or what the word means.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Trust {
+    pub figure: Option<(String, String)>,
+    pub shape: String,
+    pub why: &'static str,
+    pub lines: Vec<String>,
+}
+
+impl Trust {
+    fn not(why: &'static str, means: &str) -> Self {
+        Self { why, lines: [means].into_iter().filter(|s| !s.is_empty()).map(String::from).collect(), ..Self::default() }
+    }
+
+    /// The block as one line, for the scripts: `+/- 23.4 uV | 0.03 % + 0.004 % | 1 year`, or the word in the figure's place.
+    pub fn text(&self) -> String {
+        let first = self.figure.as_ref().map_or(self.why.to_string(), |(n, u)| format!("\u{b1} {} {u}", n.trim()));
+        std::iter::once(first).chain(self.lines.iter().cloned()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" | ")
+    }
+}
+
+/// See [`App::uncertainty`]. What stops the specification from holding comes first: an overload, a reading without
+/// calibration behind it, a meter still warming up; then what the sheet itself leaves out.
+pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) -> Trust {
+    if r.overload {
+        return Trust::not("Overload", "");
+    }
+    if r.status.contains(Status::UNCAL) {
+        return Trust::not("Uncalibrated", "no calibration for this range");
+    }
+    if r.status.contains(Status::EXTRAPOLATED) {
+        return Trust::not("Extrapolated", "beyond the calibration points");
+    }
+    // no value on show (a counter without a signal): nothing to say of it
+    if !r.value.is_finite() {
+        return Trust::default();
+    }
+    if matches!(r.calculation, Some("dB" | "dBm" | "TOTAL")) {
+        return Trust::not("No spec", "not for this calculation");
+    }
+    let Range::Index(index) = r.range else {
+        return Trust::default();
+    };
+    // the value the figure is for: the measured one, before REL; a statistic on show is its own
+    let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value };
+    let m = Measured { model, function: r.function, range: index, rate, value, rel: r.calculation == Some("REL") };
+    let u = match accuracy::uncertainty(&m) {
+        Ok(u) => u,
+        Err(Unspecified::NoSpec) if r.function == Function::Sensor => return Trust::not("No spec", "set by the sensor"),
+        Err(Unspecified::NoSpec) => return Trust::not("No spec", "not specified for this range"),
+        Err(Unspecified::NeedsRel) => return Trust::not("Needs REL", "specified with REL on"),
+        Err(Unspecified::BelowRange(_)) if r.function == Function::Cap => return Trust::not("Low input", "specified from 10 % of range"),
+        Err(Unspecified::BelowRange(_)) => return Trust::not("Low input", "specified from 5 % of range"),
+        Err(Unspecified::OutOfBand) => return Trust::not("Out of band", "specified 20 Hz to 100 kHz"),
+    };
+    // the sheet's line (with the leads' 0.2 Ohm, which it names as plainly); what is added to it; what it holds for.
+    // Each is short enough for the block's width, and three lines are all it has room for
+    let mut sheet = format!("{} % + {} %", u.spec.reading_pct, u.spec.range_pct);
+    if u.note == Note::Leads {
+        sheet.push_str(&format!(" + {} \u{3a9}", accuracy::LEADS_OHM));
+    }
+    let counts = match u.counts {
+        0 => None,
+        1 => Some("1 count".to_string()),
+        n => Some(format!("{n} counts")),
+    };
+    let added = match (counts, u.note == Note::Above500V) {
+        (None, false) => None,
+        (Some(c), false) => Some(format!("+ {c}")),
+        (None, true) => Some("+ 0.02 mV per V over 500".to_string()),
+        (Some(c), true) => Some(format!("+ {c} + 0.02 mV/V")),
+    };
+    let basis = if u.note == Note::Sine45To1k { "1 year, 45 Hz to 1 kHz" } else { "1 year" };
+    let lines: Vec<String> = [Some(sheet), added, Some(basis.to_string())].into_iter().flatten().collect();
+    if warmup == WarmupState::Warming {
+        return Trust { why: "Warming up", lines, ..Trust::default() };
+    }
+    let (number, prefix, shape) = uncertainty_number(&m, u.value);
+    Trust { figure: Some((number, format!("{prefix}{}", r.unit.symbol()))), shape, why: "", lines }
+}
+
+/// The smallest and the largest uncertainty a range can have: at the lowest input the sheet covers, and where the
+/// range overloads. `None` where the sheet gives the range no figure, and for the counters, which have no range.
+fn range_figures(m: &Measured) -> Option<(f64, f64)> {
+    if matches!(m.function, Function::Freq | Function::Period) {
+        return None;
+    }
+    let at = |value: f64| accuracy::uncertainty(&Measured { value, ..*m }).map(|u| u.value).ok();
+    let fs = match m.function {
+        Function::Cont => 1000.0,
+        Function::Diode => 2.0,
+        f => ranges::full_scale(f, m.range),
+    };
+    let lowest = match m.function {
+        Function::Acv | Function::Aci => f64::from(accuracy::AC_FROM_PCT) / 100.0 * fs,
+        Function::Cap => f64::from(accuracy::CAP_FROM_PCT) / 100.0 * fs,
+        _ => 0.0,
+    };
+    let top = ranges::overload_at(m.function, m.range);
+    let lo = at(lowest).filter(|lo| *lo > 0.0)?;
+    Some((lo, at(if top.is_finite() { top } else { 1.2 * fs })?))
+}
+
+/// The places a figure as small as `lo` is written in: the largest prefix in which it is 0.1 or more, and the
+/// decimals that show two of its digits. Returns the prefix's factor, the prefix and the decimals.
+fn figure_places(lo: f64) -> (f64, &'static str, usize) {
+    const STEPS: [(f64, &str); 7] = [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "\u{b5}"), (1e-9, "n"), (1e-12, "p")];
+    let &(factor, prefix) = STEPS.iter().find(|(f, _)| lo / f >= 0.1 * (1.0 - 1e-9)).unwrap_or(&STEPS[6]);
+    (factor, prefix, usize::try_from(1 - (lo / factor).log10().floor() as i32).unwrap_or(0))
+}
+
+/// An uncertainty as its line writes it: a prefix and decimals fixed for the range - those of the smallest figure the
+/// range can have ([`figure_places`]) - and the number rounded up, as an uncertainty is. The counters have no range to
+/// fix them on: theirs go by the figure itself. Returns the number, the prefix, and the widest number of the range.
+fn uncertainty_number(m: &Measured, u: f64) -> (String, &'static str, String) {
+    let (lo, hi) = range_figures(m).unwrap_or((u, u));
+    let (factor, prefix, dec) = figure_places(lo);
+    let up = |v: f64| {
+        let scale = 10f64.powi(dec as i32);
+        format!("{:.dec$}", (v / factor * scale - 1e-9).ceil() / scale)
+    };
+    (up(u), prefix, up(hi.max(u)))
 }

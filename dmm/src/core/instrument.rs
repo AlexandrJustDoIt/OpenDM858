@@ -7,7 +7,7 @@
 //!
 //! What clears what: a new function, sensor, chopper setting or stored quantity (dB or dBm on or off, a new dB
 //! reference) starts a new memory segment and new statistics; a new range, rate, filter, REL or statistics view keeps
-//! both (the readings mark the gap); Clear clears both.
+//! both (the readings mark the gap, and the first on a range set by hand says so); Clear clears both.
 //!
 //! The beeper hears each conversion the acquisition takes (continuity, a diode) and each reading (the limits), and
 //! tells the buzzer at once, from this thread ([`Instrument::set_sound`]).
@@ -238,10 +238,7 @@ impl<C: Converter> Instrument<C> {
                     self.new_segment();
                 }
             }
-            Command::Range(r) => {
-                s.range = r;
-                self.acq.set(s, now)?;
-            }
+            Command::Range(r) => self.acq.set_range(r, now)?,
             Command::Rate(r) => {
                 s.rate = r;
                 self.acq.set(s, now)?;

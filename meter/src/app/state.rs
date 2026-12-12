@@ -9,7 +9,7 @@ use opendm858_dmm::{Function, Rate};
 
 use crate::theme::ThemeId;
 
-use super::{App, ValueFont};
+use super::App;
 
 impl App {
     /// The settings file given by `OPEN_DM_STATE_PATH`, if any.
@@ -85,6 +85,14 @@ impl App {
                             self.trend.span = span;
                         }
                     }
+                    // the 2ND's view only where there is a 2ND measurement to show
+                    "section" => {
+                        if let Some(section) = super::Section::parse(v) {
+                            if section != super::Section::Second || self.meter.is_sim() {
+                                self.section = section;
+                            }
+                        }
+                    }
                     "rate" => {
                         if let Some(r) = Rate::parse(v) {
                             self.meter.set_rate(r);
@@ -96,11 +104,6 @@ impl App {
                             .find(|t| t.name().eq_ignore_ascii_case(v.trim()))
                         {
                             self.meter.set_sensor_type(*t);
-                        }
-                    }
-                    "value_font" => {
-                        if let Some(vf) = ValueFont::ALL.iter().find(|vf| vf.name().eq_ignore_ascii_case(v.trim())) {
-                            self.value_font = *vf;
                         }
                     }
                     // checked against the faces there are once the UI has found them (App::set_value_faces)
@@ -147,17 +150,17 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nfilter={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nsection={}\nfilter={}\nrate={}\nsensor={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
             self.brightness,
             self.trend.kept_span().word(),
             self.trend.kept_scale().word(),
+            self.section.word(),
             super::filter_name(&self.meter.filter()).to_ascii_lowercase().replace(' ', ""),
             self.meter.settings().rate.word(),
             self.meter.settings().sensor_type.name(),
-            self.value_font.name(),
             self.value_face,
             if self.boot_default { "on" } else { "off" },
             if self.remote_on { "on" } else { "off" },

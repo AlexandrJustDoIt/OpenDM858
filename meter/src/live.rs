@@ -79,6 +79,12 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     // shown at once (the next vblank), and the count starts again from there. Without a display (a PC), the same
     // pace on a nominal 12.5 ms.
     const PACE: u64 = 4;
+    // The section under the reading - the chart with its scales and marks, the statistics, the count - has a pace of
+    // its own: every SECTION-th of those frames, ten a second. A chart is the most there is to draw and costs the
+    // same however little its readings moved; ten a second moves a minute's trend a column or two at a time, and
+    // no count or statistic is read faster. What the user does is drawn at once, the section with it.
+    const SECTION: u32 = 2;
+    let mut since_section = SECTION;
     let period = display.as_ref().map_or(12_500, |d| d.period_us());
     let mut grid = now_us(); // the vblank the last frame landed on (or its slot, when nothing changed)
     let mut drawn_for = 0u64; // the slot the last paced frame was drawn for
@@ -195,7 +201,13 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         if user || (held.is_empty() && drawn_for != slot && now >= grid + period) {
             let t = std::time::Instant::now();
             let c = thread_cpu();
-            let (rects, frame) = view.frame(&app);
+            since_section += 1;
+            let (rects, frame) = if user || since_section >= SECTION {
+                since_section = 0;
+                view.frame(&app)
+            } else {
+                view.frame_between(&app)
+            };
             held_draw += t.elapsed();
             held_draw_cpu += thread_cpu() - c;
             // the same changes for the browsers on the network, kept only while one watches

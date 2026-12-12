@@ -32,9 +32,9 @@ shot target/test-shots/tour-main-sensor.png
 
 # the AUTO button's range list, a fixed range, an overload
 key dcv
-tap 224 23
+tap 266 21
 shot target/test-shots/tour-range-dropdown.png
-tap 224 131
+tap 320 128
 expect range index 0
 input 1
 shot target/test-shots/tour-overload.png
@@ -43,18 +43,18 @@ input 0.099996
 expect range auto
 
 # the rate list
-tap 330 23
+tap 373 21
 shot target/test-shots/tour-rate-dropdown.png
-tap 339 75
+tap 426 76
 expect rate S
 shot target/test-shots/tour-rate-slow.png
-tap 330 23
-tap 339 131
+tap 373 21
+tap 426 128
 expect rate M
 
 # the sensor-type list of the Sensor function
 key sensor
-tap 224 23
+tap 266 21
 shot target/test-shots/tour-sensor-dropdown.png
 tap 900 400
 shot target/test-shots/tour-sensor-dropdown-closed.png
@@ -81,7 +81,7 @@ key back
 key trig
 expect screen trigger
 shot target/test-shots/tour-screen-trigger.png
-tap 260 408
+tap 264 405
 expect hold true
 key run
 key back
@@ -100,80 +100,94 @@ expect screen second
 shot target/test-shots/tour-screen-second.png
 second acv
 expect screen main
+expect section second
 shot target/test-shots/tour-main-second.png
-tap 500 450
+tap 245 375
 expect function ACV
 shot target/test-shots/tour-main-second-swapped.png
 second off
 key dcv
 expect second off
 
+# the section's tabs
+tap 160 313
+expect section histogram
+shot target/test-shots/tour-section-histogram.png
+tap 266 313
+expect section statistics
+shot target/test-shots/tour-section-statistics.png
+tap 373 313
+expect section second
+shot target/test-shots/tour-section-second-off.png
+tap 53 313
+expect section trend
+
 # the menu and its pages
 key utility
 expect menu root
 shot target/test-shots/tour-menu-root.png
-tap 700 212
+tap 700 232
 expect menu display
 shot target/test-shots/tour-menu-display.png
-tap 700 168
-shot target/test-shots/tour-dropdown-value-size.png
-tap 100 300
-tap 700 212
+tap 700 180
 shot target/test-shots/tour-dropdown-value-font.png
 tap 100 300
-tap 700 256
+tap 700 232
 shot target/test-shots/tour-dropdown-theme.png
 tap 100 300
-tap 800 124
+tap 700 284
+shot target/test-shots/tour-dropdown-trend-span.png
+tap 100 300
+tap 800 128
 shot target/test-shots/tour-menu-display-brightness.png
-tap 610 73
+tap 628 76
 expect menu root
-tap 700 300
+tap 700 336
 expect menu system
 shot target/test-shots/tour-menu-system.png
-tap 610 73
-tap 700 256
+tap 628 76
+tap 700 284
 expect menu network
 shot target/test-shots/tour-menu-network.png
-tap 610 73
-tap 700 168
+tap 628 76
+tap 700 180
 expect menu limits
 shot target/test-shots/tour-menu-limits.png
 
 # the keyboard over the menu: the low limit becomes 1, the limit test goes on, the reading fails it
-tap 700 168
+tap 700 180
 shot target/test-shots/tour-keyboard.png
-tap 142 364
-tap 632 547
+tap 140 356
+tap 710 551
 expect toast Limit low
-tap 700 124
+tap 700 128
 shot target/test-shots/tour-menu-limits-on.png
-tap 984 73
+tap 982 76
 expect menu none
 shot target/test-shots/tour-limit-fail.png
 key utility
-tap 700 168
-tap 700 124
-tap 984 73
+tap 700 180
+tap 700 128
+tap 982 76
 expect menu none
 
 # the Ethernet page of the menu and the keyboard of its IP field
 key utility
-tap 700 256
-tap 700 124
+tap 700 284
+tap 700 128
 expect menu ethernet
 shot target/test-shots/tour-screen-network.png
-tap 700 168
+tap 700 180
 shot target/test-shots/tour-keyboard-ip.png
-tap 877 547
-tap 984 73
+tap 908 551
+tap 982 76
 expect menu none
 expect screen main
 
-# the About screen
+# the About screen: the System page's last row, a scroll down its list (press scrolls to what it presses)
 key utility
-tap 700 300
-tap 700 476
+tap 700 336
+press About
 expect screen about
 shot target/test-shots/tour-screen-about.png
 key back
@@ -192,18 +206,3 @@ key utility
 theme candy
 shot target/test-shots/tour-theme-candy.png
 theme dark
-
-# the smallest value size
-key utility
-tap 700 212
-tap 700 168
-tap 464 77
-tap 984 73
-expect menu none
-shot target/test-shots/tour-value-big.png
-key utility
-tap 700 212
-tap 700 168
-tap 464 245
-tap 984 73
-expect menu none

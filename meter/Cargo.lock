@@ -2737,6 +2737,7 @@ version = "0.0.5"
 dependencies = [
  "fontique",
  "i-slint-backend-testing",
+ "i-slint-renderer-software",
  "libc",
  "miniz_oxide 0.9.1",
  "opendm858-dmm",

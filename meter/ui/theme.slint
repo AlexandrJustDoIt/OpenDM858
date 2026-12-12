@@ -6,28 +6,38 @@
 
 export global Theme {
     in property <color> bg: #0a0a0b;
-    in property <color> bar: #151516;
-    in property <color> panel: #121213;
-    in property <color> panel-border: #2c2c2e;
-    in property <color> btn: #1e1e20;
-    in property <color> btn-border: #343437;
-    in property <color> btn-active: #242428;
-    in property <color> btn-active-border: #f4f4f4;
-    in property <color> btn-on: #0080c8;
-    in property <color> btn-on-fg: #f2f2f2;
-    in property <color> btn-on-border: #f2f2f2;
+    in property <color> bar: #141416;
+    in property <color> panel: #121214;
+    in property <color> panel-border: #2e2e32;
+    in property <color> btn: #37373a;
+    in property <color> btn-border: #414146;
+    in property <color> btn-active: #262a33;
+    in property <color> btn-active-border: #e8e8ea;
+    in property <color> btn-on: #1565c0;
+    in property <color> btn-on-fg: #ffffff;
+    in property <color> btn-on-border: #1565c0;
     in property <color> text: #f2f2f2;
-    in property <color> label: #c8c8c8;
-    in property <color> dim: #909092;
-    in property <color> accent: #f4f4f4;
+    in property <color> label: #c4c4c8;
+    in property <color> dim: #a2a2a8;
+    in property <color> accent: #f2f2f2;
     in property <color> reading: #f2f020;
     in property <color> value: #f2f020;
     in property <color> value-fg: #40ff40;
     in property <color> plot: #f2f020;
-    in property <color> bar-fill: #35b0ee;
+    in property <color> bar-fill: #3fb4f0;
+    // the bar graph's unlit track
+    in property <color> unlit: #2c2c32;
     in property <color> ok: #3fb950;
     in property <color> warn: #e3b341;
-    in property <color> danger: #f85149;
+    in property <color> danger: #ff5a52;
+    // HOLD: the warning colour toward the danger colour
+    in property <color> hold: #ef9748;
+    // the limit test: PASS and FAIL as filled buttons with the text that reads on each, and the limit lines
+    in property <color> pass: #4ade80;
+    in property <color> pass-fg: #000000;
+    in property <color> fail: #ff5a52;
+    in property <color> fail-fg: #000000;
+    in property <color> limit: #adfec2;
     in property <length> radius: 6px;
 
     // The tints the screen mixes from these: `a.mix(b, f)` is f of a and 1 - f of b.

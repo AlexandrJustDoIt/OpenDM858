@@ -44,6 +44,13 @@ pub trait View {
     /// whole frame, one word a pixel: 0x00RRGGBB, the display's XRGB8888.
     fn frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]);
 
+    /// [`Self::frame`] without the section under the reading (the chart with its scales and marks, the statistics,
+    /// the count), which stays as the last `frame` drew it: for the frames between two of the section's own, slower
+    /// pace. The reading, the rail, the keys and what is open over the screen are drawn as ever.
+    fn frame_between(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        self.frame(app)
+    }
+
     /// The bargraph alone, drawn as soon as its conversion changes; the rest waits for [`Self::frame`]. A view
     /// without one draws the whole frame.
     fn bar_frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {

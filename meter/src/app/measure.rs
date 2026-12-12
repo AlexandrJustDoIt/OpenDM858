@@ -32,8 +32,17 @@ impl App {
         self.sample_internal_temp();
         // what the update threads finished, and the popup once the screen is free
         self.poll_ota();
-        // a manual axis ends with the readings it was set on: another function, a swap, a clear, REL
-        if self.trend.scale == super::TrendScale::Manual && self.trend.manual_for != self.trend_key() {
+        // what the fingers made of the chart belongs to the readings it was made on. When those start over (another
+        // function, a clear) or the other read-out's take their place (a swap), the chart shows now again, without
+        // cursors, on the span and the scale from before the gestures: a look back would look at readings that are
+        // no more, and a span of hours would show the new ones as a line on its edge. REL only moves the values: it
+        // ends a manual axis alone
+        let key = self.trend_key();
+        if self.trend.readings != (key.0, key.1) {
+            self.trend.reset();
+            self.trend.readings = (key.0, key.1);
+        }
+        if self.trend.scale == super::TrendScale::Manual && self.trend.manual_for != key {
             self.trend.leave_manual();
         }
         let now = self.clock.now();

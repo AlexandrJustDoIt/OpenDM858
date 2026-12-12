@@ -13,12 +13,12 @@ real and verified against a calibrated Fluke.
 
 <table>
 <tr>
-<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading, the bar graph and the trend chart in the dark theme"></td>
+<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading with its uncertainty, the bar graph and the trend with its statistics, in the dark theme"></td>
 <td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
 </tr>
 <tr>
 <td><img src="docs/images/freq-dark.png" alt="Frequency of a 500 Hz generator"></td>
-<td><img src="docs/images/menu-display.png" alt="The Display settings: value size, value font and theme"></td>
+<td><img src="docs/images/menu-display.png" alt="The Display settings: brightness, value font, theme, and the trend's span and scale"></td>
 </tr>
 </table>
 
@@ -47,10 +47,12 @@ real and verified against a calibrated Fluke.
 - **The twelve functions of the meter**: DCV, ACV, DCI, ACI, 2WR and 4WR resistance, capacitance, continuity,
   diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor), frequency and period - with autorange,
   the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
-- **The screen**: a 1024×600 software-rendered UI with the big value, the stock-style bar graph, a trend chart
-  with MAX/MIN/REL, three themes (dark, light, candy) and selectable value fonts - including the stock meter's
-  own seven-segment face and the fonts you add yourself. Multi-touch: two fingers pinch the trend's time span or
-  its value scale and pan it, a double tap resets the view; long menus and lists scroll.
+- **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
+  it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
+  statistics of the readings on tabs; fourteen themes (dark, light, high contrast, amber, paper, ...) and
+  selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
+  Multi-touch: two fingers pinch the trend's time span or its value scale and pan it, a double tap resets the view;
+  long menus and lists scroll.
 - **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
   daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
   595-driven input relays and the RTC.
@@ -240,8 +242,8 @@ that area back to the stock loader.
 
 ## The meter on the network
 
-The meter is a little Linux box on the LAN - the *LAN* chip in the top bar shows its address (DHCP by default; a
-fixed address under *System → Network*, e.g. `192.168.50.147`). It is the same device to the router as under the
+The meter is a little Linux box on the LAN - the menu's *Network* row shows its address (DHCP by default; a
+fixed address under *Network → Ethernet Config*, e.g. `192.168.50.147`), and a glyph on the rail says it is connected. It is the same device to the router as under the
 stock firmware - the wired MAC comes from Rigol's `/rigol/data/mac.conf`, so it gets the same entry and the same DHCP
 address - and it is named after its model and serial number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
 
@@ -253,8 +255,8 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 
 - **WiFi** (a USB dongle): *System → Network → WiFi Config* sets the network and password; *Apply* joins
   it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
-  driver comes up with it. The top bar shows the WLAN address as a
-  second line under LAN while the dongle is in. Supported sticks (tested with the OOS project's drivers,
+  driver comes up with it. The rail shows a Wi-Fi glyph with the
+  signal's strength while it has joined a network; its address is on the *WiFi Config* page. Supported sticks (tested with the OOS project's drivers,
   built from a newer kernel beside ours):
 
   | Stick | Driver | Real throughput |
@@ -282,8 +284,7 @@ watch it; to use the meter from the browser (the mouse as its touch screen, comm
 http://192.168.50.147/
 ```
 
-Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen (or
-*System → Network*). `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
+Use your meter's IP in place of `192.168.50.147` - it is on the *Network* row of the meter's menu. `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
 
 **What the page gives:**
 
@@ -377,7 +378,7 @@ Over the network, no stick needed - **update through Remote UI** ([what it is](#
 
 1. On the meter: *System → Remote control* → **On** (it is off by default).
 2. On your PC, open the meter's page in a browser: **`http://192.168.50.147/`**
-   (your meter's IP is the *LAN* chip in the top bar).
+   (your meter's IP is on the *Network* row of its menu).
 3. In the *Upload & install* row at the bottom of the page press *Choose file*, pick `OpenDM858Update.GEL`,
    then *Upload & install*.
 4. The meter asks "Install this update?" on its screen (panel and browser) - confirm with *Install*. The meter

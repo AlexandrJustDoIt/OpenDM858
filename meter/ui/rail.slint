@@ -1,0 +1,218 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The rail along the top: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH, TRIGGER
+// and the menu at the right; between them what is connected (LAN, Wi-Fi, remote control), as small glyphs. Bare on
+// the screen's ground, each button on the keys' grid.
+
+import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter } from "meter.slint";
+import { Icon } from "icons.slint";
+
+// A rail button: 34 px to see, 44 px to touch (4 px up to the screen's edge, 6 px down into the gap under it).
+// `name` is what a script presses it by where the text is not it.
+export component RailBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <bool> on;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    // a list opens under it
+    in property <bool> caret;
+    // a state of its own colour (RUN green, HOLD orange): a dot, the outline, and the fill lightly tinted
+    in property <bool> tinted;
+    in property <color> tint;
+    out property <bool> pressed: touch.pressed;
+    callback clicked();
+
+    width: Grid.rail-w;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    property <color> ink: !root.enabled ? Theme.dim : root.on ? Theme.btn-on-fg : Theme.text;
+    Rectangle {
+        y: Grid.edge;
+        height: Grid.rail-h;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: root.tinted ? root.tint : root.on ? Theme.btn-on-border : root.active ? Theme.btn-active-border : Theme.btn-border;
+        background: touch.pressed ? Theme.btn-border
+            : root.tinted ? root.tint.mix(Theme.btn, 0.12)
+            : root.on ? Theme.btn-on : root.active ? Theme.btn-active : Theme.btn;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            if root.tinted: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.tint;
+                }
+            }
+            Text {
+                text: root.text;
+                color: root.ink;
+                font-size: 14px;
+                font-weight: 500;
+                letter-spacing: 0.56px;
+                vertical-alignment: center;
+            }
+            if root.caret: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 8px;
+                    height: 5px;
+                    sheet-col: 0;
+                    sheet-row: 1;
+                    fg: root.ink;
+                }
+            }
+        }
+        @children
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A status glyph, 16 px, of the icons' sheet (its second row), in the label colour.
+component Glyph inherits Icon {
+    width: 16px;
+    height: 16px;
+    sheet-row: 1;
+    fg: Theme.label;
+}
+
+export component Rail inherits Rectangle {
+    // where the range and the rate buttons are, and how wide the lists that open under them
+    out property <length> range-x: Grid.rail-x(2);
+    out property <length> rate-x: Grid.rail-x(3);
+    out property <length> list-width: 2 * Grid.rail-w + Grid.gap;
+    height: 44px;
+
+    RailBtn {
+        x: Grid.rail-x(0);
+        text: Meter.holding ? "HOLD" : "RUN";
+        tinted: true;
+        tint: Meter.holding ? Theme.hold : Theme.ok;
+        clicked => { Meter.run-hold(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(1);
+        text: "SINGLE";
+        clicked => { Meter.single(); }
+    }
+    // the range: AUTO or the range itself; the threshold in CONT, the sensor type in SENSOR
+    RailBtn {
+        x: Grid.rail-x(2);
+        text: Meter.range-label;
+        on: true;
+        caret: true;
+        clicked => { Meter.range-button(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(3);
+        text: Meter.rate-label;
+        active: Meter.rate-open;
+        enabled: !Meter.rate-fixed;
+        caret: true;
+        clicked => { Meter.rate-button(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(4);
+        text: "REL";
+        on: Meter.rel-on;
+        clicked => { Meter.rel(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(5);
+        text: "MATH";
+        name: "Math";
+        active: Meter.math-on;
+        clicked => { Meter.math(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(6);
+        text: "TRIGGER";
+        name: "Trigger";
+        active: Meter.trigger-on;
+        clicked => { Meter.trigger(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(7);
+        name: "Menu";
+        active: Meter.menu-open;
+        clicked => { Meter.menu-button(); }
+        for i in 3: Rectangle {
+            x: (parent.width - 20px) / 2;
+            y: 10px + i * 6px;
+            width: 20px;
+            height: 2px;
+            background: Theme.text;
+        }
+    }
+
+    // the glyphs, two places each side of the screen's centre line, each kept whether its glyph shows or not: the
+    // wired network and Wi-Fi with its signal at the left; remote control at the right
+    property <length> mid-y: Grid.edge + Grid.rail-h / 2 - 8px;
+    if Meter.lan-up: Glyph {
+        x: 512px - 24px - 36px;
+        y: root.mid-y;
+        sheet-col: 1;
+    }
+    if Meter.wlan-up: Rectangle {
+        x: 512px - 24px - 16px;
+        y: root.mid-y;
+        width: 16px;
+        height: 16px;
+        // the arcs of the signal it has bright, the rest faint
+        Rectangle {
+            x: 6.7px;
+            y: 11.1px;
+            width: 2.6px;
+            height: 2.6px;
+            border-radius: 1.3px;
+            background: Theme.label;
+        }
+        Glyph {
+            sheet-col: 2;
+            fg: Meter.wlan-bars >= 1 ? Theme.label : Theme.unlit;
+        }
+        Glyph {
+            sheet-col: 3;
+            fg: Meter.wlan-bars >= 2 ? Theme.label : Theme.unlit;
+        }
+        Glyph {
+            sheet-col: 4;
+            fg: Meter.wlan-bars >= 3 ? Theme.label : Theme.unlit;
+        }
+    }
+    if Meter.remote-on: Rectangle {
+        x: 512px + 24px + 20px;
+        y: root.mid-y;
+        width: 16px;
+        height: 16px;
+        Rectangle {
+            x: 2.5px;
+            y: 3px;
+            width: 11px;
+            height: 7.5px;
+            border-radius: 1px;
+            border-width: 1.6px;
+            border-color: Theme.label;
+        }
+        Rectangle {
+            x: 1px;
+            y: 12.2px;
+            width: 14px;
+            height: 1.6px;
+            border-radius: 0.8px;
+            background: Theme.label;
+        }
+    }
+}

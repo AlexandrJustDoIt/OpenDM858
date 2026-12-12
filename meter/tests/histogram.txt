@@ -1,20 +1,43 @@
-# The trend's histogram: the readings since the last clear in bars of the read-out's resolution, beside the
-# statistics; Hist and Time switch the chart, the span chip hides, and a clear starts the bars again
+# The section's histogram: the readings since the last clear in bars of the read-out's resolution, on a scale in
+# percent of the readings; the tabs switch the view, and a clear starts the bars again
 sim profile dm858
 input 0.1
 noise 0.001
 key dcv
 frames 120
-expect trend_hist off
+expect section trend
 press Histogram
-expect trend_hist on
+expect section histogram
 expect trend_view live
 frames 40
 shot target/test-shots/histogram.png
+press Trend
+expect section trend
 press Histogram
-expect trend_hist off
-press Histogram
-press Clear trend
+press CLEAR
 frames 20
-expect trend_hist on
+expect section histogram
 shot target/test-shots/histogram-cleared.png
+# the limits fall on its scale as lines, as on the bar graph
+press Menu
+press Limit
+press Low
+press C
+press 0
+press .
+press 0
+press 9
+press 9
+press OK
+press High
+press C
+press 0
+press .
+press 1
+press 0
+press 1
+press OK
+press Limit test
+press Close
+frames 40
+shot target/test-shots/histogram-limits.png

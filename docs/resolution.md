@@ -78,11 +78,12 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
 - **Sensor:** four integer places and two decimals, to a hundredth of a degree (a thermocouple reaches 1372 degrees).
 - **dB and dBm:** three integer places and three decimals.
 - `OL` is an overload, `---` no reading. Scripts compare the read-out without its blank places (`-12.34 mV`).
-- **The statistics read as the read-out does:** MAX, MIN, AVG, SDEV and P-P (the trend's column and the Math
-  screen) and the trend cursor's value are written in the read-out's prefix and its range's resolution, without blank
-  places: a statistic of one reading is the reading as shown. The trend's axis labels take the same prefix, their
-  decimals following the axis step. An overload on show keeps its range's places. The average of many readings
-  resolves more than one (see below); it is shown at the readings' resolution, so the column reads alike.
+- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak (the Statistics view, the
+  trend's marks and the Math screen) and the trend cursor's value are written in the read-out's prefix and its range's
+  resolution, without blank places: a statistic of one reading is the reading as shown. The trend's axis labels take
+  the same prefix, their decimals following the axis step. An overload on show keeps its range's places.
+- **The average and the standard deviation take one place more** (`Places::finer`): the average of many readings
+  resolves more than one of them (see below), and a deviation below a count would otherwise read zero.
 - **SCPI writes every number with eight decimals** in scientific notation (`-6.25665493E-06`), whatever the range,
   as the stock firmware does: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?` gives
   the range in use and the resolution the read-out shows there (`VOLT 1.00000000E+01,1.00000000E-04`); `DIG` sets 4

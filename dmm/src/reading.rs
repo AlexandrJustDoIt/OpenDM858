@@ -5,6 +5,7 @@
 //! calculation, labelled with its function, range and unit. The app builds it from the core's snapshot; the number
 //! format SCPI shares lives here too ([`scpi_number`]).
 
+use crate::core::reading::Status;
 use crate::settings::{Function, Range};
 
 /// Unit of a reading.
@@ -47,6 +48,9 @@ pub struct Reading {
     pub range: Range,
     /// The front end reported an overload.
     pub overload: bool,
+    /// What the core said of the reading it came from: uncalibrated, beyond the calibration points, a filter still
+    /// filling, and the rest.
+    pub status: Status,
     /// Unit of `value`; `None` when a calculation replaced it (`dB`, `dBm`).
     pub unit: Unit,
     /// Name of the active calculation, for the UI and SCPI status.
@@ -69,6 +73,7 @@ impl Reading {
             function,
             range,
             overload,
+            status: if overload { Status::OVERLOAD } else { Status::NONE },
             unit: function.unit(),
             calculation: None,
             timestamp_ns,

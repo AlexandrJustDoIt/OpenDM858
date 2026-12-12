@@ -16,6 +16,10 @@ opendm858-render = { path = "../render" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-fontique-012"] }
 # Finds the Slint UI's controls by their accessible label, for the scripts' `press`; part of Slint, same licence.
 i-slint-backend-testing = { version = "=1.19.1", default-features = false }
+# Slint's software renderer, for the one thing its stable API leaves out: a frame buffer that fills its own
+# background (`TargetPixelBuffer`), which is how the charts get onto the screen without being items of it
+# (src/ui/under.rs). Part of Slint, the same version, the same licence.
+i-slint-renderer-software = { version = "=1.19.1", default-features = false, features = ["experimental"] }
 # Slint's font database would link fontconfig, a C library a static musl binary cannot carry: loaded at run time
 # instead, it is simply absent on the meter, and the UI uses only the fonts it registers itself.
 fontique = { version = "=0.12.0", default-features = false, features = ["fontconfig-dlopen"] }

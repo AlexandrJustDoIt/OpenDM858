@@ -13,7 +13,7 @@ use crate::theme::ThemeId;
 
 use super::boot::{self, BootDisk};
 use super::update::{install_package, usb_roots};
-use super::{App, ListKind, MenuPage, Overlay, Screen, Second, TrendScale, TrendSpan, ValueFont, CONT_THRESHOLD_STEPS};
+use super::{App, ListKind, MenuPage, Overlay, Screen, Second, Section, TrendScale, TrendSpan, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,10 +35,6 @@ pub enum Action {
     SensorTypeDropdown,
     /// Set the sensor type from that dropdown.
     SensorTypeSet(opendm858_hal::dm858::sensor::SensorType),
-    /// Toggle the value-size dropdown of the Display settings page.
-    ValueFontDropdown,
-    /// Set the main value's font size from that dropdown.
-    ValueFontSet(ValueFont),
     /// Open the value-font combobox of the top bar.
     ValueFaceDropdown,
     /// Set the value font from that combobox (the index into the atlas's value faces).
@@ -103,14 +99,14 @@ pub enum Action {
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
     BrightnessPreview(u8),
-    /// Open or close the list of the trend's spans.
+    /// The trend's spans, from the Display page.
     TrendSpanDropdown,
     /// Show this span of time in the trend, and keep it.
     TrendSpanSet(TrendSpan),
     /// Clear the trend and the statistics of the Math page.
     TrendClear,
-    /// The chart between time and the histogram of the readings since the last clear.
-    TrendHistogram,
+    /// A tab of the section under the reading: the view it shows.
+    Section(Section),
     /// A tap on the trend chart, `x` pixels from its left on a chart `width` wide: it stops there with a cursor.
     TrendTap { x: i32, width: i32 },
     /// A drag on the trend chart, `dx` pixels to the right on a chart `width` wide: it looks further back.
@@ -267,13 +263,6 @@ impl App {
                 self.save_state();
                 self.toast = format!("Sensor: {}", ty.name());
             }
-            Action::ValueFontDropdown => self.toggle_list(ListKind::ValueSize),
-            Action::ValueFontSet(vf) => {
-                self.value_font = vf;
-                self.close_list(ListKind::ValueSize);
-                self.save_state();
-                self.toast = format!("Value size: {}", vf.name());
-            }
             Action::ValueFaceDropdown => self.toggle_list(ListKind::ValueFace),
             Action::ValueFaceSet(i) => {
                 self.close_list(ListKind::ValueFace);
@@ -327,6 +316,9 @@ impl App {
                         self.second = Some(s);
                     }
                 }
+                // switched on to be read: its tab opens
+                self.trend.live();
+                self.section = Section::Second;
                 self.screen = Screen::Main;
             }
             Action::Swap => {
@@ -478,10 +470,14 @@ impl App {
                 let key = self.trend_key();
                 self.trend.set_manual(lo, hi, key);
             }
-            Action::TrendHistogram => {
-                // live either way: no paused chart or cursor waits behind the histogram
+            Action::Section(section) => {
+                if section == Section::Second && !self.meter.is_sim() {
+                    return Err("2ND is only supported with the simulated front end".into());
+                }
+                // live in every view: no paused chart or cursor waits behind another tab
                 self.trend.live();
-                self.trend.hist = !self.trend.hist;
+                self.section = section;
+                self.save_state();
             }
             Action::TrendScaleDropdown => self.toggle_list(ListKind::TrendScale),
             Action::UpdateCheck => self.update_check(),
@@ -515,17 +511,14 @@ impl App {
                 self.save_state();
                 self.toast = format!("Filter: {}", super::filter_name(&f));
             }
-            Action::TrendSpanDropdown => {
-                self.toggle_list(ListKind::TrendSpan);
-                self.screen = Screen::Main;
-            }
+            Action::TrendSpanDropdown => self.toggle_list(ListKind::TrendSpan),
             Action::TrendSpanSet(span) => {
                 self.trend.set_span(span, self.meter.now_ns());
                 // a span picked from the list stays: a reset keeps it
                 self.trend.before_span = None;
                 self.close_list(ListKind::TrendSpan);
                 self.save_state();
-                self.toast = format!("Trend: {}", span.label());
+                self.toast = format!("Trend span: {}", span.label());
             }
             Action::NetModeToggle => {
                 self.net.mode = match self.net.mode {

@@ -14,37 +14,84 @@ how to add a screen, the fonts, and the scripts that test it.
 
   | File | What |
   |---|---|
-  | `main.slint` | the window, 1024 x 600: the bars, the read-outs or a screen in their place, what opens over them, in drawing order |
+  | `main.slint` | the window, 1024 x 600: the rail, the reading and the section under it or a screen in their place, the function keys, what opens over them, in drawing order |
   | `meter.slint` | the `Meter` global: every property the screens show and every callback a touch fires |
-  | `theme.slint` | the colours (set from `src/theme.rs`) and the faces |
-  | `top_bar.slint`, `bottom_bar.slint` | the top bar (RUN, Single, range, rate, warm-up chip, REL, Math, Trigger, LAN, menu) and the function row |
-  | `readout.slint`, `bargraph.slint`, `trend.slint` | the read-out, its bar graph and its trend; the 2ND read-out |
+  | `theme.slint` | the colours (set from `src/theme.rs`, where each theme is a row of one palette table) and the faces |
+  | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
+  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, what is connected, REL, MATH, TRIGGER, menu) and the function keys along the bottom |
+  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
+  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
   | `overlays.slint` | the lists, the menu with its pages and the brightness slider, the toast |
-  | `pages.slint` | the screens in the body (Functions, Math, Trigger, 2ND, Network, About), the update browser, the keyboard |
-  | `widgets.slint` | the button (`Btn`), text on a baseline, the list chevron |
+  | `pages.slint` | the screens in the body (Functions, Math, Trigger, 2ND, About), the update browser, the keyboard |
+  | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
+  | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's and the menu's marks - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0) and DSEG7 Classic (SIL OFL), with their licences |
 
 - **Between them** (`meter/src/ui/`):
   - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
     takes the touch and runs the actions it asked for.
-  - `bind.rs`: the `App` into the `Meter` global, once a frame. A property set to the value it has costs nothing
-    and redraws nothing, so everything is simply set every frame.
+  - `bind.rs`: the `App` into the `Meter` global, once a frame, a part of the screen at a time (below). A property
+    set to the value it has costs nothing and redraws nothing, so everything is simply set every frame.
   - `actions.rs`: each callback to its `Action`. A list's, a menu's or a screen's buttons call back with their index;
     the action is looked up in the table `bind.rs` filled for what is on show.
   - `layout.rs`: what the lists, the menu's rows, the screens in the body, the update browser and the keyboard show,
-    and where, as `Button`s (place, label, value, action, current choice). The bars and the read-outs are laid out
-    in the `.slint` files themselves.
-  - `plot.rs`: the trend's grid and readings - or its histogram - as an image, drawn again only when they change (a
-    noisy trace as a Slint path cost some 35 ms a frame on the meter: the software renderer draws a path's whole
-    outline whenever any of it is dirty). `scale.rs`: the trend's value axis (round 1-2-5 steps, held steady) and
-    time grid. `hist.rs`: the histogram's counts.
+    and where, as `Button`s (place, label, value, action, current choice). The rail, the reading, the section and
+    the keys are laid out in the `.slint` files themselves.
+  - `plot.rs`: the trend's grid, statistics, readings and marks - or the histogram - drawn in Rust, again only when
+    they change (a noisy trace as a Slint path cost some 35 ms a frame on the meter: the software renderer draws a
+    path's whole outline whenever any of it is dirty). `bar.rs`: the bar graph's track - the range, the fill, the
+    limits' lines. `under.rs`: where those are drawn - the pixels the screen has under Slint's items (below).
+    `scale.rs`: the trend's value axis (three to six round 1-2-5 steps, held steady) and time grid. `hist.rs`: the
+    histogram's counts.
+  - `icons.rs`: the icons' sheet, drawn once at the start (below).
   - `fonts.rs`: the value's faces (below). `bench.rs`: `--ui-bench`.
+
+## The main screen
+
+Everything stands on one grid (`grid.slint`): 4 px at the screen's edges, 8 px between things, twelve key columns.
+The rail's buttons and the section's tabs are as wide as five key columns shared by four, so their outer edges are
+the keys'. A button is 34 px high on the rail and 44 px in the content, and takes a finger on 44 px either way.
+
+- **The reading card.** The value in seven segments at one size, a character a cell, right-aligned to its unit: a
+  sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
+  rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
+  ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
+  colour, why there is none: warming up, uncalibrated, overload, no specification. Under it the limit test as a
+  button, PASS or FAIL filled, that opens the limits. Across the card's foot the bar graph: continuous, from zero to
+  the newest conversion on a scale that ends where the range overloads, the limits as lines on it. A frequency and a
+  period have no bar: the duty cycle, the pulse width and the reciprocal stand there.
+- **The section** under it shows one of four views on one frame, picked by its tabs (`App::section`, kept in the
+  settings): the trend, the histogram, the statistics, and the 2ND measurement where the front end has one. The tab
+  row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
+  against. Cursors and a look back belong to the trend: another tab returns it to now.
+  - *Trend:* the readings in columns of time; behind them the average since the last clear as a line and one
+    standard deviation either side of it as a band; the limits as lines, REL's zero dashed. At its right the
+    highest, the average and the lowest reading as arrows on the plot's own scale with their values, and the
+    deviation beside its band's edge. The value scale follows the readings down to one count of the read-out's last
+    digit from top to bottom, so it resolves a tenth of that digit - the place the average and the deviation are
+    written in - and the noise under the last digit shows as what it is. A tap stops it and sets a cursor, a second one a window (the marks and the
+    count then cover the readings between them), a drag pans, LIVE returns to now. The span is set by two fingers or
+    in *Display*.
+  - *Histogram:* the readings since the last clear, counted in steps of a tenth of the read-out's last digit and
+    shown in at most forty bars of a round width: a tenth of a count each where the readings are that close, else
+    two tenths, half a count, a count, two counts and so on. The scale is in percent of the readings and settles as
+    they pile up: its top is a step of a ladder, up as soon as a bar passes it and down only once the tallest bar is
+    well under the step below. The average, the deviation's band and the limits as on the trend. Overloads and
+    readings without a number stay out of the bars. A clear, a REL change or a new resolution counts again from the
+    memory, and a signal spread over more than 4096 steps doubles the step.
+  - *Statistics:* the highest, the lowest and their distance in the reading's places, the average and the standard
+    deviation with one place more, the drift a minute (the slope of the line through the readings, in the places of
+    the range's uncertainty), the readings a second, and how many readings the limit test failed.
+  - *2nd:* a second function on the same input: its function (a button that opens the functions to pick from),
+    SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
 
 ## A frame, and a touch
 
 On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind.rs`
 sets the properties, Slint redraws what changed into a frame of our own, and only those rectangles are copied into
-the framebuffer's two buffers. A finger goes the other way: evdev (`src/input/touch.rs`) gives every finger's down,
+the framebuffer's two buffers. The reading is drawn twenty times a second and the bar graph whenever its conversion
+moved it a pixel - copied into the frame with no drawing of the screen at all (below); the section under the reading
+- the chart, the statistics, the count - ten times a second, and at once with whatever the user does. A finger goes the other way: evdev (`src/input/touch.rs`) gives every finger's down,
 move and up; `SlintView::touches` hands one finger to Slint as pointer events, so a held button shows pressed and a
 slider follows the finger, and makes two of them a gesture on the trend (below); the callbacks they fire queue
 actions, which run on the `App` right after.
@@ -61,8 +108,8 @@ actions, which run on the `App` right after.
   a click and makes the touch a gesture that never reaches Slint; lifting the fingers never taps, a third finger is
   ignored, and after a gesture nothing happens until every finger is up (or a second one lands again: a new
   gesture). The panel's fingers and the browser's are separate: they never make one gesture.
-- **A gesture on the trend** acts on the chart if the fingers' midpoint starts on its grid (`trend-grid-x/y`,
-  `trend-points`, `trend-rows`), on the main screen with nothing open over it and the time chart on show; anywhere
+- **A gesture on the trend** acts on the chart if the fingers' midpoint starts on its plot (`trend-grid-x/y`,
+  `trend-points`, `trend-rows`), on the main screen with nothing open over it and the trend on show; anywhere
   else it does nothing. The first motion past 16 px decides it for good: the fingers' horizontal separation steps the
   span (a step each factor 1.4, from a separation of at least 40 px), their vertical separation zooms the value axis
   (a manual scale, the value under the fingers kept under them: `scale::by_fingers`), the midpoint moving pans - the
@@ -75,7 +122,8 @@ actions, which run on the `App` right after.
   instead of setting a cursor, so no tap waits to see whether a second follows.
 - **Lists that scroll:** the menu, the drop lists and the update browser put their rows in a `Flickable`, its
   `content-y` two-way bound to a property of the meter global (`menu-scroll`, `list-scroll`, `browse-scroll`) so the
-  meter starts a new page at the top and a script can scroll it. A list whose rows fit passes presses on at once and
+  meter starts a new page at the top and a script can scroll it. One longer than its room shows a thin bar at its
+  right, as long as the share of its rows in sight (`ScrollMark`). A list whose rows fit passes presses on at once and
   draws as before. One that scrolls follows Slint's rules: a press shows after 100 ms, a drag of 8 px within 500 ms
   of the press scrolls, a release flings (the loop then draws at every vblank while `View::animating`).
 - **Watching the fingers:** `OPEN_DM_TOUCH_LOG=1` logs every step the decoder makes; `OPEN_DM_TOUCH_TRACE=PATH`
@@ -113,8 +161,8 @@ The page also installs updates over the network: its *Upload & install* row send
 line like any other.
 
 The WiFi settings live in the menu (*Network -> WiFi Config*): the SSID row lists the networks the dongle sees
-(the `iw` scan; the last row types the SSID by hand), the password is typed on the keyboard, and the top bar
-carries the WLAN line under LAN while WiFi is on. `OPEN_DM_FAKE_WLAN=1` reports a dongle on a PC - for the UI
+(the `iw` scan; the last row types the SSID by hand), the password is typed on the keyboard, and the rail
+carries the Wi-Fi glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a dongle on a PC - for the UI
 previews and the scripts (`=1.2.3.4` sets its address).
 
 ## Adding a screen
@@ -143,51 +191,101 @@ another folder for both.
 
 ## Drawing only what changed
 
-Slint redraws an item when a property it reads is set to a new value, and it keeps at most three rectangles to
-redraw a frame, merging the rest into their bounding boxes. Two consequences shape the main screen:
+Slint redraws an item when a property it reads is set to a new value, and it keeps what one drawing changes in three
+rectangles at most, merging every further one into the rectangle it enlarges least. Four things follow from that:
 
-- Whatever reads a struct property is redrawn when any of its fields changes. The value is therefore not in
-  `Reading` (the function, the range, the unit): a new reading would redraw the whole left column and the unit,
-  and their boxes merged with the value's into one band across the panel.
-- A model's rows are items of their own: `bind.rs` sets only the rows that differ (`sync_rows`). The value is a
+- **A frame is drawn a part of the screen at a time** (`bind::Part`, `SlintView::render`): the rail and the reading
+  with its uncertainty, then the bar graph, then the section and whatever is open. Each part is shown and drawn on
+  its own, so each gets its own three rectangles. In one drawing the digits, the bar and the trend's image - far
+  apart - would merge and take the screen between them along: more pixels than the meter draws in a frame.
+- **Whatever reads a struct property is redrawn when any of its fields changes**, so what changes with every reading
+  is not in a struct with what does not.
+- **A model's rows are items of their own:** `bind.rs` sets only the rows that differ (`sync_rows`). The value is a
   model of cells, one a character (a decimal point shares its digit's cell), so a new reading redraws only the
-  digits that changed; its size is measured on its shape (`main-shape`, the digits as 8s), which changes only when
-  the format does. The bar graph's segments are a model too.
+  digits that changed. The scales' labels, the trend's marks and the statistics' cells are models too.
+- **The screen has no `Path`:** the renderer blends a path once for every rectangle of a drawing it lies in, and
+  those may overlap - they do whenever more than three things change at once - where the path's edges then come out
+  bolder than in a whole frame, and stay so until something draws it again. An icon that stands still is not safe
+  from that: a list opening beside it is enough. So the icons are drawn once, at the start, into one image
+  (`icons.slint`, `icons.rs`: a window of its own that is drawn into a picture and dropped), and the screen shows
+  pieces of that image in the colour each place wants; images and text are drawn once however the rectangles lie.
+  The arrows of the trend's marks are drawn with the chart (`plot.rs`), which reaches into the strip for them. A
+  test holds every screen, menu page and list to having no `Path`.
+- **A rectangle that grows is drawn again whole,** from its start to its new end, and **every drawing walks the
+  whole screen** to find what changed, however little that is: on the meter some 2 ms. Hence the section's own pace
+  (above), and a bar graph whose track is no item of the screen (below): it follows every conversion, eighty a
+  second, by a pixel or two.
+
+### The charts are not items of the screen
+
+A chart as an image of the screen was the most expensive thing on it. Each time the readings moved a column, Slint
+cleared the chart's place to the window's colour, drew the panel over that, and blended the image in pixel by pixel:
+three passes over some 126 000 pixels, after the one that drew the image, on a core that moves memory slowly.
+
+So the charts are drawn into the pixels the screen has *under* Slint's items (`under.rs`). Slint's software renderer
+can be given a frame buffer that fills its own background (`TargetPixelBuffer::fill_background`, behind the
+renderer's `experimental` feature - the one thing we use that Slint's stable API leaves out, pinned to the version in
+`Cargo.toml`). Ours fills what is about to be drawn with the window's colour and, across the section, with a band of
+its own: the panel's colour with the chart on show drawn into it. The panel is the two pieces above and below the
+band. Where a chart was drawn again, a rectangle of a colour that draws nothing (`chart-drawn`) is set to another
+such colour, and Slint draws that place again: our pixels first, then whatever lies over them - a cursor's read-out,
+a list, the menu with its shade - in Slint's order. While a page stands in the section's place the band is off.
+
+`plot.rs` mixes what covers the panel only partly (the grid's dots, the bands) with the panel's colour itself, the
+way Slint blends, so the charts look as they did as images. The tests hold the frames to what a whole frame draws
+with a list, the menu, a toast, another theme and a page over each view.
+
+### Nor is the bar graph's track
+
+The bar graph's track has a band of its own across the reading card (`bar.rs` draws it: the range and what it takes
+past its full scale, the fill from zero to the newest conversion, the limits' lines in their cuts; the card is the
+two pieces above and below, as the panel is). Its scale's ticks and numbers and the limits' values stay items: they
+change with the range, the track with every conversion.
+
+A chart changes a hundred thousand pixels and is worth a drawing of the screen. The track changes a column or two,
+and the drawing's walk over every item costs a hundred times what those pixels do. So the track's band is watched:
+the frame knows which of the band's pixels it shows as they are - filled from the band when the screen last drew
+the place, and no item drawn on their line in that drawing (`under::Frame` hears every line the renderer draws an
+item on; the background it fills itself). A change of such pixels is copied from the band into the frame, and the
+screen is not asked at all: its items there are none. Where an item does lie on the track's lines - a list hanging
+over it, the menu's shade, the keyboard - a rectangle of a colour that draws nothing (`bar-drawn`) is moved onto
+what changed, and the screen draws that place again as it does a chart's. What lies over the track is never asked
+of the app's state, so a screen or a list to come needs no word about the bar.
+
+`bar.rs` puts each edge where the renderer put the rectangle that was there before it - on the nearest pixel of the
+screen, a half upwards - so the track is, pixel for pixel, the one Slint drew. The tests hold its pixels to the
+theme's colours at the range's ends, the zero, the fill's ends and the limits, and its frames to what a whole frame
+draws under a list, the menu's shade and a page.
 
 A text is drawn inside its box only. A cell's box reaches past it by `value-reach`, a share of the size: DSEG7's
 digits stay inside their advance and its point, in its digit's cell, reaches 0.018 past it (0.05); a face a user
 added may be italic (0.2). The tests hold the frames to what a whole frame draws, over random readings in both
-faces.
+faces and over every span of the trend.
 
 The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), kept by `Columns` in
 `dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one, and
-moves the columns on when time passes a slot. Its image is drawn again when a column changed: once a column holds a reading, every slot that passes moves the
-whole chart one pixel left - Slint has no blit, so the whole image is redrawn - but a steady reading that already
-fills the chart moves nothing and redraws nothing. The scale's labels are models (`trend-ylabels`, `trend-tlabels`):
-the time labels never change while the span stays, the value labels only when the axis does. The scripts set the
-simulator's noise with `noise F` and check the trend with `expect trend_span` and `expect trend_points`.
-
-*Hist*, beside *Clear*, puts the histogram in the chart's place: the readings since the last clear - those the
-statistics beside it describe - in bars one step of the read-out's resolution wide (whole steps merged where they do
-not fit, three pixels a bar at least), the count scale up the side, the values under the bars as the read-out writes
-them, the mean as a line and one standard deviation either side dashed. Overloads and readings without a number stay
-out of the bars. A frame counts the readings that came since the last one; a clear, a REL change or a new resolution
-counts again from the memory, and a signal spread over more than 4096 steps doubles the step. *Time* goes back; the
-span chip, the cursors and the look-back belong to the time chart. The scripts switch it with `press Histogram` and
-check it with `expect trend_hist on|off` (`meter/tests/histogram.txt`).
+moves the columns on when time passes a slot. The chart is drawn again when a column changed: once a column holds a
+reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already fills the
+chart moves nothing and redraws nothing. The trend and the histogram share one place and one set of labels
+(`trend-ylabels`, `trend-xlabels`): only the view on show is computed. The scripts set the simulator's noise with `noise F`, pick a view with `press Histogram` and check
+with `expect section`, `expect trend_span` and `expect trend_points`.
 
 ## Scripts and tests
 
 The script language is at the top of `src/script.rs`. A script starts from the default settings, runs on a
 simulated clock (a measurement every 100 ms) and with Slint's time standing still, so two runs give the same
-pictures. `tap X Y` touches a place, `press LABEL` the control with that accessible label (a `Btn`'s text, its
-first line), `drag` moves a finger; `expect` checks the state and stops the script with its line number when it is
-wrong.
+pictures. `tap X Y` touches a place, `press LABEL` the control with that accessible label (a button's text, its
+first line; a control without a text of its own has a name: `Menu`, `Limits`, `2nd function`), `drag` moves a
+finger; `expect` checks the state and stops the script with its line number when it is wrong.
 
 - `cargo test` in `meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows,
   a frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
   long folder scrolls and a drag through it installs nothing, a second finger cancels a held-back press, the value
   under two fingers stays under them).
 - `./build.sh test`: every script, the shots in `target/test-shots/`.
+- `./build.sh pictures`: the README's pictures again, from the simulator. `tests/readme.txt` shoots them (a reading
+  swinging slowly, so the trend has a shape: the script's `swing`; a capacitor; a frequency; the Display menu; the
+  themes) and the command copies them into `docs/images`. The script runs with the others, so it stays in step with
+  the screen: after a change to the main screen, run the command and commit the pictures with it.
 - `cargo run -- --ui-bench`: what a frame costs on this machine; `OPEN_DM_UI_STATS=1` with `--live` logs it on the
   meter. The figures are in [performance.md](performance.md).

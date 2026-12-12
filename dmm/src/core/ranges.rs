@@ -9,7 +9,7 @@
 
 use opendm858_hal::dm858::range;
 
-use crate::settings::Function;
+use crate::settings::{Function, Rate};
 
 /// The ranges a function has (0 for those with a fixed range).
 pub fn count(f: Function) -> u8 {
@@ -19,6 +19,24 @@ pub fn count(f: Function) -> u8 {
 /// A range's full scale in base units.
 pub fn full_scale(f: Function, r: u8) -> f64 {
     range::full_scale(f.wire(), r as i8)
+}
+
+/// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the rate's digits, so a
+/// range that is not a power of ten takes the decade above it (docs/resolution.md). Continuity and the diode read
+/// their fixed 1 kOhm and 2 V; not a number where a function has no range to count on (the counters, a sensor).
+pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
+    let fs = match f {
+        Function::Cont => 1000.0,
+        Function::Diode => 2.0,
+        Function::Freq | Function::Period | Function::Sensor => return f64::NAN,
+        _ => full_scale(f, r),
+    };
+    if fs <= 0.0 {
+        return f64::NAN;
+    }
+    let decade = (fs.log10() - 1e-9).ceil() as i32;
+    let counts = i32::from(rate.resolution_halves(f).saturating_sub(1) / 2);
+    10f64.powi(decade - counts)
 }
 
 /// The reading above which range `r` overloads. Continuity, diode and sensor have no range table and the counters'
@@ -139,6 +157,18 @@ mod tests {
         assert_eq!(autorange(Function::Freq, 0, 1e6, false), 0);
         assert!(!overloads(Function::Freq, 0, 1e6) && !overloads(Function::Cont, 0, 5e3), "the front end flags theirs");
         assert!(overloads(Function::Dcv, 0, f64::NAN), "no number is no reading within the range");
+    }
+
+    #[test]
+    fn a_count_is_the_decade_over_the_rates_counts() {
+        let near = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-9;
+        assert!(near(resolution(Function::Dcv, 0, Rate::Slow), 1e-6), "100 mV at 5.5 digits reads to a microvolt");
+        assert!(near(resolution(Function::Dcv, 0, Rate::Medium), 1e-5) && near(resolution(Function::Dcv, 0, Rate::Fast), 1e-5));
+        assert!(near(resolution(Function::Acv, 4, Rate::Slow), 0.01), "750 V takes the 1000 V decade");
+        assert!(near(resolution(Function::Dci, 5, Rate::Slow), 1e-4) && near(resolution(Function::Ohm2, 6, Rate::Slow), 1e3));
+        assert!(near(resolution(Function::Cap, 0, Rate::Slow), 1e-12), "capacitance is 3.5 digits at any rate");
+        assert!(near(resolution(Function::Cont, 0, Rate::Fast), 0.1) && near(resolution(Function::Diode, 0, Rate::Fast), 1e-3));
+        assert!(resolution(Function::Freq, 0, Rate::Slow).is_nan() && resolution(Function::Sensor, 0, Rate::Slow).is_nan());
     }
 
     #[test]

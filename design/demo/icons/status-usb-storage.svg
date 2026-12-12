@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     A USB stick (storage) is in: a flash drive, plug on top of the body. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<rect x="5.6" y="1.8" width="4.8" height="3.6"/>
+<rect x="4.2" y="5.4" width="7.6" height="8.8" rx="1.6"/>
+</g>
+</svg>

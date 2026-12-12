@@ -16,7 +16,7 @@ input 0.05
 key down
 key down
 key down
-press Clear trend
+press CLEAR
 calc average
 frames 3
 key up
