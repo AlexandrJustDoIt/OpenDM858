@@ -1,0 +1,80 @@
+# The front end, traced
+
+How the DM858's jacks reach the HY3131: the relays, the shunts and the divider, followed on an opened board by its
+owner with the meter off, and matched against what was measured on a running meter
+([DCPower.md](DCPower.md)). The record is [frontend.json](frontend.json): every connection with how it is known.
+[frontend.py](frontend.py) draws the picture below from it and checks its relay bytes against the stock tables
+(`python3 docs/components/frontend.py --check`, also run by CI).
+
+![The DM858's front end as traced: the relays, the shunts, the divider network and the HY3131's pins](frontend.svg)
+
+## The relay outputs
+
+The relays hang on a 74AHC595 shift register. The small ones (Hongfa HFD4/4.5-S, two poles) have their coil between
+a supply rail and the register's output, with no driver: **they pull in when their bit is 0**. The power relay
+(Hongfa HF3FF, one pole) is driven through a transistor: **it pulls in when Q3 is 1**.
+
+| Output | 595 pin | Drives | What it does |
+|---|---|---|---|
+| Q0 | 15 | RL5 | closes the PTC-protected line from the V jack to the HY3131's RLD (pin 1) through 100 Ohm: the source line of ohms, diode and capacitance. Open in DC volts only |
+| Q1 | 1 | RL1 | the V jack's coupling: released, straight through; pulled in, through C3 (100 nF) |
+| Q2 | 2 | RL3 | pulled in, joins the input to the PTC; its second pole carries RLU (pin 47) and, through a resistor, PB8 (pin 17) |
+| Q3 | 3 | power relay | released, R21 (9 mOhm) is straight across the current input; pulled in, R21 is out and the current goes to the small shunts |
+| Q4 | 4 | RL2 | which small shunt: released, the 330 Ohm; pulled in, three 10 Ohm in parallel. One pole carries the current, the other the sense line |
+| Q5 | 5 | U2027 | the select input of a 3157 analog switch on the 10 Ohm resistors; its other pins are not traced |
+| Q6 | 6 | RL4 | pulled in, the input is on the divider's 10 MOhm; released, it is not. The firmware keeps Q6 at 0 |
+
+## What each function sets
+
+From the relay bytes (`hal/src/dm858/stock_config.rs`) and the table above:
+
+| Function | Range | Byte | RL5 (Q0): ohms source line | RL1 (Q1): V jack | RL3 (Q2) | Power relay (Q3): current goes to | RL2 (Q4): small shunt | U2027 (Q5) |
+|---|---|---|---|---|---|---|---|---|
+| DC volts | 100 mV | 03 | open | DC | pulled in | R21 | 10 Ohm | 0 |
+| DC volts | 1 V | 03 | open | DC | pulled in | R21 | 10 Ohm | 0 |
+| DC volts | 10 V | 07 | open | DC | released | R21 | 10 Ohm | 0 |
+| DC volts | 100 V | 07 | open | DC | released | R21 | 10 Ohm | 0 |
+| DC volts | 1000 V | 07 | open | DC | released | R21 | 10 Ohm | 0 |
+| AC volts | 100 mV | 00 | closed | through C3 | pulled in | R21 | 10 Ohm | 0 |
+| AC volts | 1 V | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
+| AC volts | 10 V | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
+| AC volts | 100 V | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
+| AC volts | 750 V | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
+| DC current | 100 uA | 1c | closed | through C3 | released | small shunts | 330 Ohm | 0 |
+| AC current | 100 uA | 1e | closed | DC | released | small shunts | 330 Ohm | 0 |
+| DC current | 1 mA | 1c | closed | through C3 | released | small shunts | 330 Ohm | 0 |
+| AC current | 1 mA | 1e | closed | DC | released | small shunts | 330 Ohm | 0 |
+| DC current | 10 mA | 2c | closed | through C3 | released | small shunts | 10 Ohm | 1 |
+| AC current | 10 mA | 2e | closed | DC | released | small shunts | 10 Ohm | 1 |
+| DC current | 100 mA | 2c | closed | through C3 | released | small shunts | 10 Ohm | 1 |
+| AC current | 100 mA | 2e | closed | DC | released | small shunts | 10 Ohm | 1 |
+| DC current | 1 A | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
+| DC current | 3 A and 10 A | 00 | closed | through C3 | pulled in | R21 | 10 Ohm | 0 |
+| AC current | 1 A | 06 | closed | DC | released | R21 | 10 Ohm | 0 |
+| AC current | 3 A and 10 A | 02 | closed | DC | pulled in | R21 | 10 Ohm | 0 |
+| resistance, capacitance, continuity, diode | all | 02 | closed | DC | pulled in | R21 | 10 Ohm | 0 |
+
+RL4 (Q6) is pulled in throughout: the 10 MOhm is always on the input.
+
+## What follows from it
+
+- **A meter without power is a 9 mOhm path** from the current jack to COM (measured: 0 Ohm), and its V jack is off
+  the divider.
+- **DC current with a voltage on the V jack.** The stock leaves Q1 at 1 in every current range, the V jack straight
+  through. This firmware writes DC current with Q1 at 0, the jack behind C3 ([DCPower.md](DCPower.md)). An AC
+  voltage on the jack passes the capacitor: AC current, which keeps the stock's bytes, is not protected by this.
+- **The shunt is read between PB1 and PB3.** PB1 (pin 15) is on RL2's sense pole through 10 kOhm, PB3 (pin 10) is
+  on COM, where all the shunts and the clamp return. PB0 (pin 16) taps the same sense point through 1.5 MOhm.
+- **Q6 is one bit away from a high-impedance input**: with RL4 released the 10 MOhm is off the input. Taken to be
+  the stock's choice between 10 MOhm and more than 10 GOhm on the low DC volt ranges; not tried.
+- **The diode bridge clamps the small shunts**, from the fused current line to COM. R21 is outside it.
+
+## What is not traced
+
+- Which of a relay's common and normally closed contacts a trace lands on, where the record says "or": released,
+  the two are joined inside the relay. That is so for RL3's second pole (RLU, PB8), for RL4 pin 7 to RL3 pin 4, and
+  for the link at RL2 pin 2.
+- The divider network's pins (a Caddock 1776-C481: 10 MOhm with 1.1111 MOhm, 101.01 kOhm, 10.01 kOhm and
+  1.0001 kOhm by its datasheet), and where they meet the chip. Its inside is drawn as its values say.
+- RL3 pins 2 and 5, RL2 pin 4, U2027's signal pins, the 2222 transistor's other pins, the value of the resistor
+  to PB8, and the AC stage between the chip's op-amp and PB4.

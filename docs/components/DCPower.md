@@ -27,12 +27,11 @@ All hundred register rows of the stock (`hal/src/dm858/stock_config.rs`) were re
 
 ## The relay outputs
 
-The relays hang on a shift register's outputs, Q0 to Q6; the bytes the stock writes for each function and range are
-in [dm858-595-map.md](../dm858-595-map.md). What each output switches has not been traced on a board. One is known
-by measurement (below): **with Q1 on, a DC voltage on the V jack reaches the front end.** The stock has Q1 off only
-in AC volts, frequency and period, where a 5 V DC source reads 1 mV. On a traced board Q1's relay is the V jack's
-AC/DC coupling: with Q1 at 0 it is pulled in and the jack sits behind a 100 nF capacitor, with Q1 at 1 it is released
-and the jack is connected straight through. An AC voltage on the jack passes either way.
+The relays hang on a shift register's outputs, Q0 to Q6; what each one switches is in [FrontEnd.md](FrontEnd.md),
+traced on a board, and the bytes for each function and range are in [dm858-595-map.md](../dm858-595-map.md). The
+one that matters here is Q1, the V jack's coupling: **with Q1 at 1 the jack is connected straight through and a DC
+voltage on it reaches the front end; with Q1 at 0 it sits behind a 100 nF capacitor.** The stock has Q1 at 0 only
+in AC volts, frequency and period, where a 5 V DC source reads 1 mV.
 
 ## What was measured
 
