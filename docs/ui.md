@@ -223,7 +223,8 @@ The page also installs updates over the network: its *Upload & install* row send
 line like any other.
 
 The WiFi settings live in the menu (*Network -> WiFi Config*): the SSID row lists the networks the dongle sees
-(the `iw` scan; the last row types the SSID by hand), the password is typed on the keyboard, and the rail
+(the `iw` scan; the last row types the SSID by hand), the password is typed on the keyboard, *Apply* joins the
+network - or leaves it, with WiFi switched off - and the rail
 carries the Wi-Fi glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a dongle on a PC - for the UI
 previews and the scripts (`=1.2.3.4` sets its address).
 

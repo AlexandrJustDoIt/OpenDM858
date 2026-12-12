@@ -595,11 +595,14 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
             match remote_address(app) {
                 Some(ip) => {
                     v.facts.push(fact("LAN", if lan.up && !lan.ip.is_empty() { lan.ip.clone() } else { "no cable".into() }));
-                    // Wi-Fi: its network with the signal as the rail's arcs count it, and its address under it
-                    let signal = if app.wifi_dbm().is_some() { format!(", signal {} of 3", app.wifi_bars()) } else { String::new() };
-                    v.facts.push(fact("Wi-Fi", wlan.map_or("off".into(), |_| format!("{}{signal}", app.net.wifi_ssid))));
+                    // Wi-Fi: its network, its address under it, and the signal as the rail's arcs count it - on a
+                    // line of its own: beside a name of any length it was cut off
+                    v.facts.push(fact("Wi-Fi", wlan.map_or("off".into(), |_| app.net.wifi_ssid.clone())));
                     if let Some(w) = wlan {
                         v.facts.push(fact("", w.ip.clone()));
+                        if app.wifi_dbm().is_some() {
+                            v.facts.push(fact("Signal", format!("{} of 3", app.wifi_bars())));
+                        }
                     }
                     v.facts.push(fact("Remote page", format!("http://{ip}")));
                     let watching = match (&app.remote_controller, app.remote_on) {
@@ -810,6 +813,29 @@ pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Network pane's Wi-Fi rows: the network's name alone on its line, whatever its length (the signal beside it
+    /// pushed a real name off the pane), then the address, then the signal - and no signal row while none is known.
+    #[test]
+    fn the_network_pane_gives_the_signal_its_own_line() {
+        let rows = |app: &App| -> Vec<(String, String)> {
+            curtain_pane(app, crate::app::Pane::Network).facts.into_iter().map(|(name, value, _)| (name, value)).collect()
+        };
+        let row = |name: &str, value: &str| (name.to_string(), value.to_string());
+        let mut app = App::new();
+        app.pin_net(Some("192.0.2.10"), Some(("a-rather-long-network-name-5G", "192.0.2.11", Some(-62))));
+        let got = rows(&app);
+        let at = got.iter().position(|r| r.0 == "Wi-Fi").expect("a Wi-Fi row");
+        assert_eq!(got[at..at + 3], [row("Wi-Fi", "a-rather-long-network-name-5G"), row("", "192.0.2.11"), row("Signal", "2 of 3")]);
+        // a dongle that reports no signal: the two rows, and nothing made up
+        app.pin_net(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", None)));
+        let got = rows(&app);
+        assert!(got.contains(&row("Wi-Fi", "lab-net")) && !got.iter().any(|r| r.0 == "Signal"), "{got:?}");
+        // Wi-Fi off: one row saying so
+        app.pin_net(Some("192.0.2.10"), None);
+        let got = rows(&app);
+        assert!(got.contains(&row("Wi-Fi", "off")) && !got.iter().any(|r| r.0 == "Signal"), "{got:?}");
+    }
 
     #[test]
     fn every_value_face_stays_on_the_screen() {

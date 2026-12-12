@@ -87,9 +87,15 @@ CONFIG_KERNEL_LZ4=y
 CONFIG_WLAN=y
 CONFIG_CFG80211=y
 CONFIG_MAC80211=y
+# /proc/net/wireless, where the meter reads the dongle's signal for the rail's arcs and the Hardware page
+# (meter/src/sysinfo.rs): without it the file is not there and the signal reads as none
+CONFIG_CFG80211_WEXT=y
 CONFIG_WLAN_VENDOR_REALTEK=y
 CONFIG_RTL8XXXU=y
 CONFIG_WLAN_VENDOR_MEDIATEK=y
 CONFIG_MT7601U=y
+# mt7921u: the MediaTek MT7921AU sticks (Wi-Fi 6, 2.4 and 5 GHz). A module, with the mt76 parts it pulls in: the
+# init script loads it like the rtw88/rtw89 ones (initramfs.sh), and the kernel stays the size it was.
+CONFIG_MT7921U=m
 CONFIG_WLAN_VENDOR_ATH=y
 CONFIG_ATH9K_HTC=y

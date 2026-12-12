@@ -389,7 +389,7 @@ function curPane(x, y, w, h) {
       // the calibration the meter reads by (it holds no date of it: nothing here says when the next one is due)
       ['Calibration', 'the meter&#8217;s own, id 1A2B3C4D']]),
     network: () => ip ? `<div style="display:flex;gap:16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">`
-      + kv([['LAN', ui.lan ? '192.0.2.10' : 'no cable'], ['Wi-Fi', ui.wifi != null ? `lab-net, signal ${ui.wifi} of 3` : 'off'], ui.wifi != null && ['', '192.0.2.11'],
+      + kv([['LAN', ui.lan ? '192.0.2.10' : 'no cable'], ['Wi-Fi', ui.wifi != null ? 'lab-net' : 'off'], ui.wifi != null && ['', '192.0.2.11'], ui.wifi != null && ['Signal', `${ui.wifi} of 3`],
         ['Remote page', `http://${ip}`], ['Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)]])
       + `</div><div style="flex:none;width:148px">${QR.svg(`http://${ip}`, 148)}<div class="dim" style="margin-top:8px;font-size:12px;font-weight:400;line-height:16px;text-align:center">Scan to open the remote page</div></div></div>`
       + cmds(['cur:netset', 'SETTINGS'])

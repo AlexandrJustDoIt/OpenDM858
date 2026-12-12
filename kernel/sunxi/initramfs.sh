@@ -246,14 +246,15 @@ for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-j
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
 done
 
-# USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, and the rtw88/rtw89 drivers cover the
-# faster Realtek sticks (kernel/sunxi/modules/); modprobe pulls in what each needs (modules.dep).
+# USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, the rtw88/rtw89 drivers cover the
+# faster Realtek sticks (kernel/sunxi/modules/) and mt7921u the MediaTek MT7921AU ones (the kernel's
+# own, built as a module); modprobe pulls in what each needs (modules.dep).
 # A stick plugged in later comes up through the kernel's uevent helper (/sbin/hotplug, above).
 if [ -w /proc/sys/kernel/hotplug ]; then
     echo /sbin/hotplug > /proc/sys/kernel/hotplug
 fi
 echo "opendm858 init: loading WLAN modules"
-for m in rtw88_8821au rtw89_8851bu; do
+for m in rtw88_8821au rtw89_8851bu mt7921u; do
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
 done
 
@@ -648,8 +649,10 @@ display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "s
                    "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
 # The WLAN drivers of a newer kernel for the Realtek USB sticks (kernel/sunxi/modules/):
 # rtw88 for the RTL8821AU/8811AU, rtw89 for the RTL8851BU. rtl8xxxu (RTL8188EU) is in the kernel.
+# And the kernel's own mt7921u for the MediaTek MT7921AU, with the mt76 parts under it.
 wifi_modules = ("rtw88_core", "rtw88_usb", "rtw88_88xxa", "rtw88_8821a", "rtw88_8821au",
-                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu")
+                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu",
+                "mt76", "mt76-usb", "mt76-connac-lib", "mt792x-lib", "mt792x-usb", "mt7921-common", "mt7921u")
 with tarfile.open(sys.argv[8]) as t:
     members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
     found = set()

@@ -266,14 +266,20 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 - **WiFi** (a USB dongle): *System → Network → WiFi Config* sets the network and password; *Apply* joins
   it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
   driver comes up with it. The rail shows a Wi-Fi glyph with the
-  signal's strength while it has joined a network; its address is on the *WiFi Config* page. Supported sticks (tested with the OOS project's drivers,
-  built from a newer kernel beside ours):
+  signal's strength while it has joined a network; its address is on the *WiFi Config* page. Supported sticks (the
+  Realtek `rtw88`/`rtw89` ones with the OOS project's drivers, built from a newer kernel beside ours; the others
+  with the kernel's own):
 
   | Stick | Driver | Real throughput |
   |---|---|---|
+  | MT7921AU (Wi-Fi 6, 2.4/5 GHz) | `mt7921u` | ~250 Mbit/s on 5 GHz, ~90 Mbit/s on 2.4 GHz (USB 2.0 port) |
   | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
   | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
-  | RTL8188EU (2.4 GHz, N150) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
+  | RTL8188EU (2.4 GHz, N150; also TP-Link's `2357:010c`) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
+
+  One stick at a time: the meter joins with the first it finds. Several on one hub without a supply of its own can
+  also be more than the port feeds: the MT7921AU starting its radio took the whole hub off the bus every time with
+  two other sticks powered beside it, some of the times with one, and never alone.
 
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
