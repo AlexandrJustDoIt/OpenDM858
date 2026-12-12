@@ -121,3 +121,35 @@ mod tests {
         }
     }
 }
+
+/// Two conversions agree: both overloaded, or both in range and within 0.5 % of the range's full scale plus 1 % of
+/// the value. Measured on the unit: the first conversions after a change can be the old configuration's (an
+/// overload on a range that holds the value, or a value ten times off) or still settling (the RMS of ACV falling
+/// from 20 mV to 1 mV over a second on an open input) - those do not agree with the next one.
+pub fn settle_agree(a: (f64, bool), b: (f64, bool), fs: f64) -> bool {
+    match (a.1, b.1) {
+        (true, true) => true,
+        (false, false) => {
+            a.0.is_finite() && b.0.is_finite() && (a.0 - b.0).abs() <= fs.abs() * 0.005 + a.0.abs().max(b.0.abs()) * 0.01
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::settle_agree;
+
+    #[test]
+    fn only_conversions_that_agree_count_as_settled() {
+        // 4.3 kOhm on the 10k range: noise agrees, a stale value ten times off or an overload does not
+        assert!(settle_agree((4300.0, false), (4312.0, false), 10_000.0));
+        assert!(!settle_agree((43_000.0, false), (4300.0, false), 10_000.0));
+        assert!(!settle_agree((f64::INFINITY, true), (4300.0, false), 10_000.0));
+        assert!(settle_agree((f64::INFINITY, true), (1e9, true), 10_000.0));
+        // ACV on 100 mV settling down from 20 mV: not yet; 1.30 / 1.31 mV: yes
+        assert!(!settle_agree((0.0203, false), (0.0094, false), 0.1));
+        assert!(settle_agree((0.00130, false), (0.00131, false), 0.1));
+        assert!(!settle_agree((f64::NAN, false), (0.0, false), 0.1));
+    }
+}

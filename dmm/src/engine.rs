@@ -419,8 +419,10 @@ impl Meter {
         if auto && count > 1 {
             // Walk at most over every range: an overload moves one up, a readable value jumps to the smallest range
             // with 10 % headroom. The loop ends when the choice is stable, so noise cannot make it oscillate.
-            // A read that is not ready yet (a fresh counter window) ends the walk but keeps the range:
-            // aborting here lost auto_index and the walk restarted from the old range every time.
+            // A read that is not ready yet (the new range still settling, a fresh counter window) ends the walk but
+            // keeps the range: aborting here lost auto_index and the walk restarted from the old range every time.
+            // It gives no reading either: the previous range's value is not this range's, and only a reading of
+            // the range the walk stands on is shown (the next frame goes on from there).
             for _ in 0..count + 1 {
                 let target = autorange_target(function, index, &raw, count);
                 if target == index {
@@ -431,9 +433,11 @@ impl Meter {
                     index, target, raw.overload, raw.value
                 );
                 index = target;
+                self.auto_index = index;
                 match self.read_at(front, index) {
                     Ok(Some(r)) => raw = r,
-                    Ok(None) | Err(_) => break,
+                    Ok(None) => return Ok(None),
+                    Err(_) => break,
                 }
             }
             self.auto_index = index;

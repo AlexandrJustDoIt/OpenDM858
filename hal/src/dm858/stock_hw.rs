@@ -586,6 +586,12 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     freq_restart_at: Option<std::time::Instant>,
     sensor_seq: Option<SensorSeq>,
     settle_until: Option<std::time::Instant>,
+    /// After a configure, past `settle_until`: the reading waits for two fresh conversions that agree
+    /// ([`SettleCheck`]), so the first value after a function or range change is never a stale or
+    /// still-settling one.
+    settle_check: Option<SettleCheck>,
+    /// The 16 acquisition bytes of the last read: the same bytes again are the same conversion.
+    last_ad: Option<[u8; 16]>,
     freq_sum_ctb: u64,
     freq_sum_n: u64,
     freq_sum_start: Option<std::time::Instant>,
@@ -654,6 +660,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             freq_restart_at: None,
             sensor_seq: None,
             settle_until: None,
+            settle_check: None,
+            last_ad: None,
             freq_sum_ctb: 0,
             freq_sum_n: 0,
             freq_sum_start: None,
@@ -1252,6 +1260,7 @@ impl<R: Shift595> StockFrontEnd<R> {
     fn read_acv_rms(&mut self) -> Result<RawReading, FrontEndError> {
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
+        self.last_ad = Some(bytes);
         let ad = super::frontend::AdRaw { bytes, len: 16 };
         let s = ad.as_slice();
         let rms_raw = (s[9] as u64)
@@ -1310,6 +1319,64 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
+/// The settle check after a configure: the conversions seen since the settle deadline.
+#[derive(Default)]
+struct SettleCheck {
+    /// When the first conversion after the deadline came: the check gives up `SETTLE_MAX_MS` later.
+    since: Option<std::time::Instant>,
+    /// The previous fresh conversion: its bytes, value, overload and when it came.
+    prev: Option<([u8; 16], f64, bool, std::time::Instant)>,
+    /// Conversions in a row that agreed with the one before.
+    agreed: u8,
+}
+
+/// A conversion counts as a new one when its bytes differ, or when this long has passed: an overload (or a dead-steady
+/// input) gives the very same bytes conversion after conversion.
+const SETTLE_SAME_MS: u64 = 120;
+
+/// How long the settle check waits for two agreeing conversions before it takes what comes: a steady input can give
+/// the very same code conversion after conversion, and a noisy one may never agree that closely.
+const SETTLE_MAX_MS: u64 = 1500;
+
+impl<R: Shift595> StockFrontEnd<R> {
+    /// The reading if the input has settled since the last configure, else `None` (the meter keeps what it shows).
+    fn settled(&mut self, r: RawReading) -> Option<RawReading> {
+        let Some(chk) = self.settle_check.as_mut() else { return Some(r) };
+        let now = std::time::Instant::now();
+        let since = *chk.since.get_or_insert(now);
+        if now.duration_since(since) >= std::time::Duration::from_millis(SETTLE_MAX_MS) {
+            println!("opendm858: settle: no agreement in {SETTLE_MAX_MS} ms, taking {:e} (ov={})", r.value, r.overload);
+            self.settle_check = None;
+            return Some(r);
+        }
+        let bytes = self.last_ad.unwrap_or([0; 16]);
+        // the RMS of ACV/ACI falls (or rises) slowly: two neighbours agree long before it is done, three in a row do not
+        let need = if matches!(self.config.function, WireFunction::Acv | WireFunction::Aci) { 2 } else { 1 };
+        let fs = range::full_scale(self.config.function, self.config.range);
+        match chk.prev {
+            // the chip hands the last conversion over again until the next one is done: not a new one
+            Some((pb, _, _, at)) if pb == bytes && now.duration_since(at) < std::time::Duration::from_millis(SETTLE_SAME_MS) => None,
+            Some((_, pv, po, _)) if range::settle_agree((pv, po), (r.value, r.overload), fs) => {
+                chk.agreed += 1;
+                if chk.agreed >= need {
+                    self.settle_check = None;
+                    return Some(r);
+                }
+                chk.prev = Some((bytes, r.value, r.overload, now));
+                None
+            }
+            prev => {
+                if let Some((_, pv, _, _)) = prev {
+                    println!("opendm858: settle: {:e} (ov={}) after {:e} - waiting", r.value, r.overload, pv);
+                }
+                chk.agreed = 0;
+                chk.prev = Some((bytes, r.value, r.overload, now));
+                None
+            }
+        }
+    }
+}
+
 /// The conversion restarts with the new row (AD1 is enabled last — the stale-filter fix)
 /// and its first result lands about one conversion later. Reading before that returns the
 /// previous configuration's value, which made autorange walk back down and chatter the relays
@@ -1317,11 +1384,18 @@ impl<R: Shift595> StockFrontEnd<R> {
 /// the rate's conversion period (the FR-05 timings: ~400/200/100 ms for S/M/F).
 /// The settle time a configure needs. It is kept as a deadline, not a sleep: reads return
 /// "not ready" until it passes, so the UI thread is never blocked by an input change.
-fn settle_ms(rate: WireRate) -> u64 {
-    match rate {
+fn settle_ms(rate: WireRate, function: WireFunction) -> u64 {
+    let ms = match rate {
         WireRate::Slow => 450,
         WireRate::Medium => 250,
         WireRate::Fast => 150,
+    };
+    // the RMS converter of ACV/ACI settles over about a second (measured: an open input's RMS falls from 16 mV to
+    // 1 mV in that time after the switch from DCV); before that its value is the transient's, whatever the rate
+    if matches!(function, WireFunction::Acv | WireFunction::Aci) {
+        ms.max(1000)
+    } else {
+        ms
     }
 }
 
@@ -1352,7 +1426,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 self.cap_ctr_restart();
                 self.cap_last_tick = Some(std::time::Instant::now());
                 println!("opendm858: configure range={} rate={}", config.range, config.rate as u8);
-                self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
+                self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate, self.config.function)));
+                self.settle_check = Some(SettleCheck::default());
                 Ok(())
             }
             Err(stock_config::StockError::AutoRangeUnresolved) => {
@@ -1382,7 +1457,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             return Err(FrontEndError::NotImplemented);
         }
         if matches!(self.config.function, WireFunction::Acv | WireFunction::Aci) {
-            return self.read_acv_rms().map(Some);
+            let r = self.read_acv_rms()?;
+            return Ok(self.settled(r));
         }
         if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
             return self.read_counter(self.config.function == WireFunction::Period).map(Some);
@@ -1402,15 +1478,17 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             Some((value, overload)) => {
                 self.last_error = None;
                 self.last_debug = Some(dbg);
-                Ok(Some(RawReading {
+                self.last_ad = Some(bytes);
+                let r = RawReading {
                     function: self.config.function,
                     range: self.config.range,
                     value,
                     overload,
                     timestamp_ns: 0,
-            duty_pct: None,
-            internal_temp_c: None,
-                }))
+                    duty_pct: None,
+                    internal_temp_c: None,
+                };
+                Ok(self.settled(r))
             }
             None => {
                 self.last_error = Some(format!("HY3131 decode not implemented: {dbg}"));
@@ -1430,7 +1508,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         let stock = stock_config::StockConfig { hy3131: row, m595: byte };
         self.last_stock = Some(stock.clone());
         self.apply(&stock)?;
-        self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
+        self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate, self.config.function)));
+        self.settle_check = Some(SettleCheck::default());
         Ok(())
     }
 
