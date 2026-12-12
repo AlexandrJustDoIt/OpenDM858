@@ -138,6 +138,10 @@ impl App {
                         }
                     }
                     "update_check" => self.ota.at_start = v.trim() != "off",
+                    "dim_after" => {
+                        // minutes, as Display > Dim when idle offers them
+                        self.dim_after = v.trim().parse().ok().filter(|m| super::settings::DIM_AFTER.contains(m)).unwrap_or(0);
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -180,12 +184,44 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\n",
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
-            super::clock::offset_text(self.utc_offset_min)
+            super::clock::offset_text(self.utc_offset_min),
+            self.dim_after
         ));
-        content.push_str(&self.net.save_lines());
+        // the network as it was last applied: changes that wait for APPLY are not kept
+        content.push_str(&self.net_applied.save_lines());
         let _ = std::fs::write(path, content);
+    }
+
+    /// Every setting as a new install has it - the network too, applied at once - and kept. The measurement itself
+    /// (its function and range) and the boot choice, which is the loader's, stay as they are.
+    pub(super) fn reset_settings(&mut self) {
+        let fresh = opendm858_dmm::Settings::default();
+        self.set_theme(crate::theme::ThemeId::default());
+        self.cont_threshold = 10.0;
+        self.beeper = true;
+        self.meter.set_beeper(true);
+        self.brightness = 100;
+        self.dim_after = 0;
+        self.dimmed = false;
+        self.apply_brightness();
+        self.trend = super::trend::Trend::default();
+        self.section = super::Section::default();
+        self.meter.set_filter(super::filter_spec(0));
+        self.meter.set_rate(fresh.rate);
+        self.meter.set_sensor_type(fresh.sensor_type);
+        if self.meter.settings().chop != fresh.chop {
+            self.meter.set_chop(fresh.chop);
+        }
+        self.value_face = super::DEFAULT_VALUE_FACE.to_string();
+        self.remote_on = false;
+        (self.limit_on, self.limit_lo, self.limit_hi, self.limit_pass) = (false, 0.0, 1.0, None);
+        self.ota.channel = crate::ota::Channel::default();
+        self.ota.at_start = true;
+        self.utc_offset_min = 0;
+        self.net = crate::net::NetConfig::default();
+        self.apply_net();
     }
 }

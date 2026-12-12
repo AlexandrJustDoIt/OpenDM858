@@ -193,7 +193,7 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
     if f.event != 0x0a {
         return None;
     }
-    let menu_open = app.menu_page().is_some();
+    let menu_open = app.settings_page().is_some();
     let range_open = app.list_open(app::ListKind::Range);
 
     if f.code == key::SHIFT {
@@ -244,7 +244,7 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
             }
         }
         key::TRIG => app::Action::Screen(app::Screen::Trigger),
-        key::UTILITY => app::Action::MenuToggle,
+        key::UTILITY => app::Action::SettingsToggle,
         key::MATH => app::Action::Screen(app::Screen::Math),
         key::SAVE => app::Action::Unsupported("SAVE (panel)"),
         key::MEAS => app::Action::Screen(app::Screen::Functions),

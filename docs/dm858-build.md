@@ -117,9 +117,9 @@ checked in; `kernel/sunxi/config.fragment` is the authoritative delta.
 
 ## Version and releases
 
-The version lives in one place: `meter/Cargo.toml`. The meter's About screen shows it as *Firmware*, next to *Build* -
-the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the tree was not
-clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
+The version lives in one place: `meter/Cargo.toml`. The meter's About settings show it as *Firmware*, with the
+build after it - the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the
+tree was not clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
 
 A release is that version as a GitHub release:
 
@@ -127,11 +127,11 @@ A release is that version as a GitHub release:
 2. tag that commit `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag,
 3. make the GitHub release from the tag, with the artifacts (the kernel, `opendm858`, the initramfs, the GEL).
 
-CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and the About screen cannot drift
-apart. The version on a device is what About says it is: a binary built from any other commit still names its own
-commit in *Build*.
+CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and About cannot drift apart.
+The version on a device is what About says it is: a binary built from any other commit still names its own commit
+as its build.
 
-The meters find releases by themselves (`meter/src/ota.rs`, *System > Updates*), so a release follows these rules:
+The meters find releases by themselves (`meter/src/ota.rs`, the Updates settings), so a release follows these rules:
 
 - **The tag**: `v0.0.6` a release, `v0.0.6-RC` a release candidate, `v0.0.6-beta` a beta; a number may follow
   (`-RC2`, `-beta.3`), the case does not matter. `meter/Cargo.toml` carries the same version (`0.0.6-RC`), as CI

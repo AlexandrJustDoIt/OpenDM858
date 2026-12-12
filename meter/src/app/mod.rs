@@ -32,6 +32,7 @@ mod messages;
 mod meter;
 mod ota;
 mod overlay;
+pub mod settings;
 mod sheet;
 mod smooth;
 mod state;
@@ -45,12 +46,13 @@ mod tests;
 
 pub use action::{Action, ARMED, LOCKED, UNLOCK_HOLD};
 pub use usb::{Stick, Usb};
-pub use clock::{offset_text, parse_date, parse_time, Civil, Clock};
+pub use clock::{offset_text, parse_date, parse_offset, parse_time, Civil, Clock};
 pub use messages::{Mark, Pane, Severity};
 pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub(crate) use ota::note_lines;
 pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
+pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
 pub use text::{full_scale_label, is_overload, places, range_prefix, Places};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
@@ -65,7 +67,6 @@ pub enum Screen {
     Math,
     Trigger,
     Second,
-    About,
     /// What's new in the release on offer (System > Updates, or the popup when one is found)
     Notes,
 }
@@ -79,7 +80,6 @@ impl Screen {
             Self::Math => "math",
             Self::Trigger => "trigger",
             Self::Second => "second",
-            Self::About => "about",
             Self::Notes => "notes",
         }
     }
@@ -124,42 +124,26 @@ pub const DEFAULT_VALUE_FACE: &str = "DSEG7 Classic";
 /// The continuity threshold steps in ohm (the stock's short-circuit resistance, default 10 Ω).
 pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
 
-/// Pages in the main menu overlay.
+/// A command of the settings that waits for its second tap ([`ARMED`]): the meter's restart, its shut-down, forgetting
+/// the Wi-Fi network, the settings' reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuPage {
-    Root,
-    Network,
-    /// WiFi (a USB dongle): on/off, the network to join and its password.
-    Wifi,
-    Display,
-    System,
-    /// What the meter says about itself: the CPU, the SoC temperature, memory, storage, uptime, WiFi signal, and the
-    /// way to its clock.
-    Hardware,
-    /// The clock (from Hardware): the time, how chronyd keeps it and from whom, and the counter's crystal.
-    Clock,
-    /// The wired network: the addressing mode, the addresses, SSH, and the Apply.
-    Ethernet,
-    Limits,
-    /// Updates over the network: the version running, the channel, the look after a start, Check now, the release on
-    /// offer and its notes, and the USB stick's browser.
-    Updates,
+pub enum Armed {
+    Restart,
+    ShutDown,
+    Forget,
+    Reset,
 }
 
-impl MenuPage {
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Root => "Menu",
-            Self::Network => "Network",
-            Self::Wifi => "WiFi",
-            Self::Display => "Display",
-            Self::System => "System",
-            Self::Hardware => "Hardware",
-            Self::Clock => "Clock",
-            Self::Ethernet => "Ethernet",
-            Self::Limits => "Limit",
-            Self::Updates => "Updates",
-        }
+/// How dim the screen goes when it is left alone (Display > Dim when idle), in percent of the backlight at most.
+pub const DIM_LEVEL: u8 = 10;
+
+/// A Wi-Fi signal in the rail's arcs: three from -55 dBm, two from -70, one from -80, none below.
+pub fn bars(dbm: i32) -> i32 {
+    match dbm {
+        d if d >= -55 => 3,
+        d if d >= -70 => 2,
+        d if d >= -80 => 1,
+        _ => 0,
     }
 }
 
@@ -198,8 +182,8 @@ pub struct App {
     pub lan_state: crate::net::LinkStatus,
     /// The WiFi dongle's interface; `None` when the meter has none (no second line in the top bar).
     pub wlan_state: Option<crate::net::LinkStatus>,
-    /// What the last WiFi scan saw, for the SSID list.
-    pub wifi_networks: Vec<String>,
+    /// What the last Wi-Fi scan saw, for the page of networks.
+    pub wifi_networks: Vec<crate::net::WifiNet>,
     /// A network (or script) install waiting for its "Install this update?" answer: the file lives outside the
     /// browser, so its full path is kept here instead of the browser's directory.
     pub(super) pending_install: Option<std::path::PathBuf>,
@@ -228,8 +212,8 @@ pub struct App {
     /// it moves on the running meter.
     sheet: sheet::Sheet,
     pub animate: bool,
-    /// The Power pane's armed button (shut down rather than restart) and since when.
-    pub power_armed: Option<(bool, std::time::Instant)>,
+    /// The command that waits for its second tap - the Power pane's or the settings' - and since when.
+    pub armed: Option<(Armed, std::time::Instant)>,
     /// When the open curtain was last touched: left alone it closes.
     curtain_touched: std::time::Instant,
     /// The browsers watching the screen now, and the address of the one using the meter, as `live` hears it from the
@@ -251,8 +235,24 @@ pub struct App {
     pub cont_threshold: f64,
     /// Display brightness in percent (1..100), stock-like scaling applied on set.
     pub brightness: u8,
-    /// Ethernet/network configuration (persisted).
+    /// The network's settings as they are being set, and as they were last applied (what the settings file keeps): the
+    /// two differ while changes wait for APPLY.
     pub net: NetConfig,
+    pub net_applied: NetConfig,
+    /// The wire's facts on the meter (where the cable is, its hardware address, what DHCP gave it), and the meter's
+    /// name on the network: read with the Hardware figures; none on a simulated clock (a script's pictures are the
+    /// same on every machine).
+    pub wire: Option<crate::net::WireFacts>,
+    pub host_name: String,
+    /// The settings: the section they open on (the last one shown).
+    pub settings_last: SettingsSection,
+    /// Display > Dim when idle: after this many minutes without a touch or a key the backlight goes down to
+    /// [`DIM_LEVEL`] (0: never); since when nothing was touched; and whether it is down now.
+    pub dim_after: u16,
+    idle_since: std::time::Instant,
+    /// When the keyboard last had a key (or opened): its caret blinks from then ([`App::caret_on`]).
+    caret_since: std::time::Instant,
+    pub dimmed: bool,
     /// Cached network status text for UI display.
     pub net_status: String,
     /// The network worker threads' report channel: Apply and the WiFi scan run off the UI thread
@@ -373,7 +373,7 @@ impl App {
             curtain_was_open: false,
             sheet: sheet::Sheet::new(),
             animate: false,
-            power_armed: None,
+            armed: None,
             curtain_touched: clock.now(),
             remote_viewers: 0,
             remote_controller: None,
@@ -390,6 +390,14 @@ impl App {
             limit_pass: None,
             brightness: 100,
             net: NetConfig::default(),
+            net_applied: NetConfig::default(),
+            wire: None,
+            host_name: String::new(),
+            settings_last: SettingsSection::default(),
+            dim_after: 0,
+            idle_since: clock.now(),
+            caret_since: clock.now(),
+            dimmed: false,
             net_status: String::new(),
             net_tx,
             net_rx,
@@ -424,6 +432,8 @@ impl App {
             // the boot choice is what the meter boots at power-on (its loader and flags), not what was saved
             app.boot_default = boots_opendm858(&BootDisk::meter());
         }
+        // what the settings file has is what the start applied
+        app.net_applied = app.net.clone();
         app.apply_brightness();
         app.refresh_net_status();
         app.measure();
@@ -526,6 +536,8 @@ impl App {
     /// Applies an action and draws a frame. A refused action leaves the state as it was and says why in `toast`. What
     /// starts a new segment of the trend (another function, sensor type or quantity) is the core's to say.
     pub fn run(&mut self, a: Action) {
+        // a key or a tap: the screen is bright again (a touch that only woke it never got here)
+        self.woken();
         // (the line on show is forgotten with it: the same words said again are a new line, with its own time)
         self.toast.clear();
         self.toast_seen.0.clear();
@@ -560,6 +572,8 @@ impl App {
         if let Some((ssid, ..)) = wifi {
             self.net.wifi_ssid = ssid.to_string();
         }
+        // as the links are, so are the settings that made them
+        self.net_applied = self.net.clone();
     }
 
     /// Wi-Fi's link while Wi-Fi is on, a dongle is in and it has joined a network: what the rail's glyph and the
@@ -579,12 +593,7 @@ impl App {
 
     /// Wi-Fi's signal as the rail's arcs: three from -55 dBm, two from -70, one from -80, none below or unknown.
     pub fn wifi_bars(&self) -> i32 {
-        match self.wifi_dbm() {
-            Some(d) if d >= -55 => 3,
-            Some(d) if d >= -70 => 2,
-            Some(d) if d >= -80 => 1,
-            _ => 0,
-        }
+        self.wifi_dbm().map_or(0, bars)
     }
 
     /// Rescans what the WiFi dongle sees for the SSID list. On the meter the scan takes a couple of
@@ -592,16 +601,18 @@ impl App {
     /// (`poll_net`); the pretend dongle of the previews and the scripts answers at once and stays
     /// synchronous.
     pub fn wifi_scan(&mut self) {
-        if crate::net::fake_wlan().is_some() {
-            self.wifi_networks = crate::net::scan_wifi_networks();
-            self.toast = if self.wifi_networks.is_empty() {
-                "no networks found - type the SSID".to_string()
-            } else {
-                format!("{} networks", self.wifi_networks.len())
-            };
+        if crate::net::fake_wlan().is_some() || self.net_pinned {
+            self.wifi_networks = if self.wlan_state.is_some() { crate::net::fake_networks() } else { Vec::new() };
+            // the network joined is in range too, where its signal puts it
+            let joined = &self.net.wifi_ssid;
+            if self.wlan_state.as_ref().is_some_and(|w| w.up) && !joined.is_empty() && !self.wifi_networks.iter().any(|n| &n.ssid == joined) {
+                let dbm = self.wifi_dbm();
+                let at = self.wifi_networks.iter().position(|n| n.dbm < dbm).unwrap_or(self.wifi_networks.len());
+                self.wifi_networks.insert(at, crate::net::WifiNet { ssid: joined.clone(), dbm, secured: !self.net.wifi_psk.is_empty() });
+            }
             return;
         }
-        self.toast = "scanning networks...".into();
+        self.toast = "Looking for networks...".into();
         crate::net::spawn_scan(self.net_tx.clone());
     }
 
@@ -631,11 +642,9 @@ impl App {
                 }
                 crate::net::NetEvent::Scanned(v) => {
                     self.wifi_networks = v;
-                    self.toast = if self.wifi_networks.is_empty() {
-                        "no networks found - type the SSID".to_string()
-                    } else {
-                        format!("{} networks", self.wifi_networks.len())
-                    };
+                    if self.toast.starts_with("Looking for") {
+                        self.toast.clear();
+                    }
                 }
             }
         }
@@ -649,6 +658,10 @@ impl App {
         if self.sys_refresh_at.elapsed() >= std::time::Duration::from_secs(1) {
             self.sys_refresh_at = std::time::Instant::now();
             self.sys = crate::sysinfo::SysInfo::collect(self.soc_thermal.as_ref());
+            if !self.clock.is_sim() && !self.net_pinned {
+                self.wire = crate::net::wire_facts();
+                self.host_name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
+            }
             if let Some(t) = &self.timesync {
                 (self.sys.sync, self.sys.server) = t.rows();
             }

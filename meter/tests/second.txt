@@ -1,4 +1,5 @@
-# 2ND on: a second function on the same input in its tab of the section, SWAP, the Display and Utility menu pages
+# 2ND on: a second function on the same input in its tab of the section, SWAP, the settings from the Display and
+# Utility keys
 input 2.5
 key dcv
 key 2nd
@@ -13,12 +14,19 @@ expect function ACV
 expect display 2.500 V
 expect second DCV
 key display
-expect menu display
+expect settings display
 shot target/test-shots/display.png
 key back
+expect settings none
 key utility
-expect menu root
+expect settings display
 expect beeper on
+press Measurement
+expect settings measurement
+# its row is at the section's foot: a finger scrolls the pane to it
+expect hidden 2nd measurement
+drag 640 520 640 120
+expect visible 2nd measurement
 shot target/test-shots/utility.png
 key back
 second off

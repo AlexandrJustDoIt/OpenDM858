@@ -92,6 +92,8 @@ pub struct SlintView {
     holder: Option<u32>,
     /// The finger that has the curtain's sheet by its handle ([`SlintView::pull`]).
     puller: Option<u32>,
+    /// The fingers that woke a dimmed screen ([`SlintView::waking`]).
+    woken: Vec<u32>,
 }
 
 impl SlintView {
@@ -137,6 +139,7 @@ impl SlintView {
             shut_out: Vec::new(),
             holder: None,
             puller: None,
+            woken: Vec::new(),
         })
     }
 
@@ -171,6 +174,24 @@ impl SlintView {
             app.lock_hold = None;
         }
         true
+    }
+
+    /// Display > Dim when idle: a finger of the panel that comes down on a dimmed screen only wakes it - it presses
+    /// nothing it could not see, whatever it does until it lifts. Every other step of a finger keeps the screen awake
+    /// and is the screen's: a finger already down when the screen dimmed moves and lifts as it would, and a browser's
+    /// touch - its screen was never dark - acts at once. True: the step is not the screen's.
+    fn waking(&mut self, app: &mut App, t: Touch) -> bool {
+        if self.woken.contains(&t.id) {
+            if matches!(t.phase, Phase::Up | Phase::Cancel) {
+                self.woken.retain(|id| *id != t.id);
+            }
+            return true;
+        }
+        if app.touched() && t.phase == Phase::Down && t.id < REMOTE {
+            self.woken.push(t.id);
+            return true;
+        }
+        false
     }
 
     /// The curtain's handles: the rail's while the sheet is up, and the sheet's own along its lower edge while any
@@ -468,6 +489,9 @@ impl View for SlintView {
     fn touches(&mut self, app: &mut App, batch: &[Touch]) {
         let mut stale = true;
         for &t in batch {
+            if self.waking(app, t) {
+                continue;
+            }
             if t.id < REMOTE && self.shut_out(app, t) {
                 continue;
             }
@@ -561,7 +585,7 @@ impl View for SlintView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{MenuPage, Overlay, Screen};
+    use crate::app::{Overlay, Page, Screen, SettingsSection};
     use opendm858_dmm::Function;
 
     fn view() -> SlintView {
@@ -585,7 +609,7 @@ mod tests {
     #[test]
     fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
         let (mut v, mut app) = (view(), App::new());
-        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::About] {
+        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second] {
             app.run(Action::Screen(s));
             v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
             assert_eq!(app.screen, Screen::Main, "{s:?}");
@@ -597,42 +621,60 @@ mod tests {
         assert_eq!(app.meter.settings().function, Function::Dcv);
     }
 
+    /// The brightness slider of Display: its track from 10 px into its four keys' room to 62 px before their end
+    /// (1004); its value at `x` on the screen.
+    fn slider_value(x: f32) -> u8 {
+        let (x0, x1) = (1004.0 - layout::W4 + 10.0, 1004.0 - 62.0);
+        ((x - x0) * 100.0 / (x1 - x0)).round().clamp(0.0, 100.0) as u8
+    }
+
+    /// The slider's row: Display's first, under its group's title (18 px and 8 under it) and its card's padding, the
+    /// middle of its 56 px.
+    const SLIDER_Y: i32 = 46 + 26 + 8 + 28;
+
     #[test]
     fn the_brightness_follows_the_finger_and_stays_where_it_lifts() {
         let (mut v, mut app) = (view(), App::new());
-        app.run(Action::MenuOpen(MenuPage::Display));
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
         // the row's name is no slider
-        v.tap(&mut app, 640, 128);
+        v.tap(&mut app, 400, SLIDER_Y);
         assert_eq!(app.brightness, 100);
-        assert_eq!(app.toast, "no control at 640,128");
-        // the track starts at x 776 and is 132 px wide
-        v.touch(&mut app, Touch::new(0, Phase::Down, 790, 128));
+        assert_eq!(app.toast, format!("no control at 400,{SLIDER_Y}"));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 707, SLIDER_Y));
+        assert_eq!(app.brightness, slider_value(707.0));
         assert_eq!(app.brightness, 10);
-        v.touch(&mut app, Touch::new(0, Phase::Move, 842, 128));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 811, SLIDER_Y));
         assert_eq!(app.brightness, 50);
         // past the end of the track: the most there is
-        v.touch(&mut app, Touch::new(0, Phase::Move, 1000, 134));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 1000, SLIDER_Y + 6));
         assert_eq!(app.brightness, 100);
-        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 134));
-        assert_eq!(app.brightness, 93);
-        assert_eq!(app.menu_page(), Some(MenuPage::Display));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 920, SLIDER_Y + 6));
+        assert_eq!(app.brightness, slider_value(920.0));
+        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Display)));
     }
 
     #[test]
     fn the_keyboard_types_into_its_field() {
         let (mut v, mut app) = (view(), App::new());
-        app.run(Action::MenuOpen(MenuPage::Limits));
-        v.press(&mut app, "Low").unwrap();
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
+        // the limits do nothing while the test is off
+        v.press(&mut app, "Low limit").unwrap();
+        assert!(app.keyboard().is_none());
+        v.press(&mut app, "Limit test").unwrap();
+        v.press(&mut app, "Low limit").unwrap();
         assert!(app.keyboard().is_some());
-        // the menu stays under the keyboard; only the keys act
-        v.tap(&mut app, 700, 128);
-        assert!(app.keyboard().is_some());
-        for key in ["C", "1", ".", "5", "OK"] {
+        // the settings stay under the keyboard; a touch beside it lets it go
+        v.tap(&mut app, 120, 128);
+        assert!(app.keyboard().is_none());
+        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Measurement)));
+        // the first key replaces what stood there; a unit's key picks the unit
+        v.press(&mut app, "Low limit").unwrap();
+        for key in ["1", "Point", "5", "mV", "OK"] {
             v.press(&mut app, key).unwrap();
         }
         assert!(app.keyboard().is_none());
-        assert_eq!(app.limit_lo, 1.5);
-        assert_eq!(app.menu_page(), Some(MenuPage::Limits));
+        assert!((app.limit_lo - 0.0015).abs() < 1e-12, "{}", app.limit_lo);
+        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Measurement)));
     }
 
     #[test]
@@ -769,15 +811,15 @@ mod tests {
     #[test]
     fn the_slider_keeps_its_value_when_a_second_finger_cancels_it() {
         let (mut v, mut app) = (view(), App::new());
-        app.run(Action::MenuOpen(MenuPage::Display));
-        v.touch(&mut app, Touch::new(0, Phase::Down, 842, 128));
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 811, SLIDER_Y));
         assert_eq!(app.brightness, 50);
         v.touch(&mut app, Touch::new(1, Phase::Down, 600, 400));
-        v.touch(&mut app, Touch::new(0, Phase::Move, 900, 128));
-        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 128));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 900, SLIDER_Y));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 900, SLIDER_Y));
         v.touch(&mut app, Touch::new(1, Phase::Up, 600, 400));
         assert_eq!(app.brightness, 50, "kept where it was when the press ended");
-        assert_eq!(app.menu_page(), Some(MenuPage::Display));
+        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Display)));
     }
 
     #[test]
@@ -798,9 +840,9 @@ mod tests {
         v.touches(&mut app, &[Touch::new(0, Phase::Up, cx - 106, cy), Touch::new(1, Phase::Up, cx + 106, cy)]);
         assert_eq!(app.trend.span, crate::app::TrendSpan::S10, "two steps shorter");
         // nothing open over it, and no other view of the section in its place
-        app.run(Action::MenuOpen(MenuPage::Display));
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
         assert_eq!(v.chart_area(&app), None);
-        app.run(Action::MenuToggle);
+        app.run(Action::SettingsToggle);
         assert!(v.chart_area(&app).is_some());
         for section in [crate::app::Section::Histogram, crate::app::Section::Statistics, crate::app::Section::Second] {
             app.run(Action::Section(section));
@@ -1028,16 +1070,15 @@ mod tests {
         assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
         assert_eq!(told(&v), mark, "the list is gone: copied");
         whole(&mut v, &app, "after the list");
-        // the menu shades the whole screen: nothing of the track lies bare under it
-        app.run(Action::MenuToggle);
+        // the settings take the whole screen: the bar is out of sight, and a move of it draws nothing
+        app.run(Action::SettingsToggle);
         v.render(&app);
-        let mark = told(&v);
         bar_at(&mut app, 0.1000);
-        v.bar_frame(&app);
-        assert!(told(&v) != mark, "under the menu's shade");
-        whole(&mut v, &app, "under the menu");
-        app.run(Action::MenuToggle);
+        assert!(v.bar_frame(&app).0.is_empty(), "no frame of the bar's under the settings");
+        whole(&mut v, &app, "under the settings");
+        app.run(Action::SettingsToggle);
         v.render(&app);
+        whole(&mut v, &app, "the settings gone");
         // a page in the reading's place, and back: the track as it is now, under nothing
         app.run(Action::Screen(Screen::Math));
         v.render(&app);
@@ -1249,11 +1290,11 @@ mod tests {
         for section in crate::app::Section::ALL {
             app.run(Action::Section(section));
             step(&mut v, &mut app, section.word());
-            // the menu shades the screen, the chart with it
-            app.run(Action::MenuToggle);
-            step(&mut v, &mut app, "the menu");
-            app.run(Action::MenuToggle);
-            step(&mut v, &mut app, "the menu gone");
+            // the settings take the screen, the chart with it
+            app.run(Action::SettingsToggle);
+            step(&mut v, &mut app, "the settings");
+            app.run(Action::SettingsToggle);
+            step(&mut v, &mut app, "the settings gone");
             app.toast = "A toast at the section's foot".into();
             step(&mut v, &mut app, "a toast");
             app.toast.clear();
@@ -1459,6 +1500,58 @@ mod tests {
         v.touch(&mut app, Touch::new(0, Phase::Down, 512, 20));
         v.touch(&mut app, Touch::new(0, Phase::Up, 512, 20));
         assert_eq!((app.overlay_words().as_str(), app.curtain_reveal()), ("none", 0));
+    }
+
+    #[test]
+    fn a_touch_on_a_dimmed_screen_only_wakes_it() {
+        let (mut v, mut app) = (view(), scripted_app());
+        app.run(Action::DimAfter(1));
+        for _ in 0..610 {
+            app.measure();
+        }
+        assert!(app.dimmed);
+        // the ACV key, under a finger on the dimmed screen: awake, and DC volts still
+        let key = (130, 566);
+        v.touch(&mut app, Touch::new(0, Phase::Down, key.0, key.1));
+        assert!(!app.dimmed);
+        v.touch(&mut app, Touch::new(0, Phase::Up, key.0, key.1));
+        assert_eq!(app.meter.settings().function, Function::Dcv);
+        // the next touch is the screen's
+        v.touch(&mut app, Touch::new(0, Phase::Down, key.0, key.1));
+        v.touch(&mut app, Touch::new(0, Phase::Up, key.0, key.1));
+        assert_eq!(app.meter.settings().function, Function::Acv);
+        // a finger held on it meanwhile keeps it awake
+        for _ in 0..300 {
+            app.measure();
+        }
+        v.touch(&mut app, Touch::new(1, Phase::Down, 600, 150));
+        for _ in 0..400 {
+            app.measure();
+        }
+        v.touch(&mut app, Touch::new(1, Phase::Move, 602, 150));
+        for _ in 0..300 {
+            app.measure();
+        }
+        assert!(!app.dimmed, "touched 30 s ago");
+        v.touch(&mut app, Touch::new(1, Phase::Up, 602, 150));
+        // a finger already down when the screen dims lifts as it would: the ACV key's press ends in its click
+        v.touch(&mut app, Touch::new(2, Phase::Down, key.0 + 170, key.1));
+        for _ in 0..610 {
+            app.measure();
+        }
+        assert!(app.dimmed);
+        v.touch(&mut app, Touch::new(2, Phase::Up, key.0 + 170, key.1));
+        assert!(!app.dimmed);
+        assert_eq!(app.meter.settings().function, Function::Aci, "the DCI key's neighbour: ACI");
+        // a browser's touch on a dimmed screen acts at once (the browser's picture was never dark)
+        for _ in 0..610 {
+            app.measure();
+        }
+        assert!(app.dimmed);
+        v.touch(&mut app, Touch::new(REMOTE, Phase::Down, key.0 - 85, key.1));
+        v.touch(&mut app, Touch::new(REMOTE, Phase::Up, key.0 - 85, key.1));
+        assert!(!app.dimmed);
+        assert_eq!(app.meter.settings().function, Function::Dcv);
     }
 
     #[test]

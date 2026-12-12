@@ -1,22 +1,22 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! What is open over the screen: lists, menu pages, the curtain, the keyboard and the install confirmation, as one
+//! What is open over the screen: lists, the settings, the curtain, the keyboard and the install confirmation, as one
 //! stack.
 //!
 //! The top of the stack takes the taps and the Back key; what is below it waits. The screen draws the stack bottom to
 //! top, so what is drawn on top is always what a tap reaches. Every rule about opening and closing lives here:
-//! - a list from the top bar replaces whatever is open; a list of a menu page opens over that page and replaces a
-//!   sibling list, and so does one opened from the curtain (its Theme tile);
-//! - each menu page is one entry, so the menu's own back stack is the run of menu pages;
-//! - the curtain is one entry, with the pane it shows in the messages' place; it opens over the bare screen, and
-//!   the menu opened from it takes its place;
-//! - Back closes the top entry, whatever it is (a pane before its curtain); closing the menu or the curtain closes
-//!   everything opened over it.
+//! - a list from the rail replaces whatever is open; a list of the settings opens over them and replaces a sibling
+//!   list, and so does one opened from the curtain (its Theme tile);
+//! - the settings are one entry, with the section or the page they show; they open over the bare screen, the
+//!   curtain's place included;
+//! - the curtain is one entry, with the pane it shows in the messages' place; it opens over the bare screen;
+//! - Back closes the top entry, whatever it is (a pane before its curtain, a page before its section); closing the
+//!   settings or the curtain closes everything opened over them.
 
 use crate::keyboard::Keyboard;
 
-use super::{App, MenuPage, Pane};
+use super::{App, Page, Pane};
 
 /// A list that drops from a control, picks one value and closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,38 +27,24 @@ pub enum ListKind {
     Rate,
     /// The sensor types, from the AUTO button in the Sensor function.
     Sensor,
-    /// The value faces, from the Display page.
+    /// The value faces, from Display > Value font.
     ValueFace,
-    /// The themes, from the Display page.
+    /// The themes, from Display > Theme and from the curtain's Theme tile.
     Theme,
-    /// The WiFi networks the dongle sees, from the WiFi page.
-    WifiSsid,
-    /// The trend's spans, from the Display page.
+    /// The trend's spans, from Display > Span.
     TrendSpan,
-    /// The trend's value scales, from the Display page.
-    TrendScale,
-    /// The filters, from the Display page.
+    /// The filters, from Measurement > Filter.
     Filter,
-    /// The update channels, from System > Updates.
-    UpdateChannel,
 }
 
 impl ListKind {
-    /// Opened from a menu page (so it stays over the menu), rather than from the top bar.
+    /// It may be opened from the settings or the curtain (and then stays over them), rather than from the rail
+    /// alone. The sensor types are both: the rail's range button in the Sensor function, and Measurement.
     pub fn in_menu(self) -> bool {
-        matches!(
-            self,
-            ListKind::ValueFace
-                | ListKind::Theme
-                | ListKind::WifiSsid
-                | ListKind::TrendSpan
-                | ListKind::TrendScale
-                | ListKind::Filter
-                | ListKind::UpdateChannel
-        )
+        matches!(self, ListKind::ValueFace | ListKind::Theme | ListKind::TrendSpan | ListKind::Filter | ListKind::Sensor)
     }
 
-    /// The word scripts use: `range`, `rate`, `sensor`, `face`, `theme`, `wifi`, `span`, `scale`, `filter`, `channel`.
+    /// The word scripts use: `range`, `rate`, `sensor`, `face`, `theme`, `span`, `filter`.
     pub fn word(self) -> &'static str {
         match self {
             ListKind::Range => "range",
@@ -66,11 +52,8 @@ impl ListKind {
             ListKind::Sensor => "sensor",
             ListKind::ValueFace => "face",
             ListKind::Theme => "theme",
-            ListKind::WifiSsid => "wifi",
             ListKind::TrendSpan => "span",
-            ListKind::TrendScale => "scale",
             ListKind::Filter => "filter",
-            ListKind::UpdateChannel => "channel",
         }
     }
 }
@@ -79,8 +62,8 @@ impl ListKind {
 #[derive(Clone, Debug)]
 pub enum Overlay {
     List(ListKind),
-    /// One page of the settings menu; the pages under it are the way back.
-    Menu(MenuPage),
+    /// The settings, on a section or a page under one.
+    Settings(Page),
     Keyboard(Keyboard),
     /// The update browser's "install this file?" question, with the file's name.
     InstallConfirm(String),
@@ -91,11 +74,11 @@ pub enum Overlay {
 }
 
 impl Overlay {
-    /// The word scripts use: `list:rate`, `menu:display`, `keyboard`, `confirm`.
+    /// The word scripts use: `list:rate`, `settings:network`, `settings:network/wifi`, `keyboard`, `confirm`.
     pub fn word(&self) -> String {
         match self {
             Overlay::List(k) => format!("list:{}", k.word()),
-            Overlay::Menu(p) => format!("menu:{}", format!("{p:?}").to_ascii_lowercase()),
+            Overlay::Settings(p) => format!("settings:{}", p.word()),
             Overlay::Keyboard(_) => "keyboard".into(),
             Overlay::InstallConfirm(_) => "confirm".into(),
             Overlay::UpdateFound => "update".into(),
@@ -119,17 +102,12 @@ impl App {
         self.overlays.iter().map(Overlay::word).collect::<Vec<_>>().join(" ")
     }
 
-    /// The menu page on show: the highest one on the stack.
-    pub fn menu_page(&self) -> Option<MenuPage> {
-        self.overlays.iter().rev().find_map(|o| match o {
-            Overlay::Menu(p) => Some(*p),
+    /// What the settings show, while they are open.
+    pub fn settings_page(&self) -> Option<Page> {
+        self.overlays.iter().find_map(|o| match o {
+            Overlay::Settings(p) => Some(*p),
             _ => None,
         })
-    }
-
-    /// The number of menu pages open: more than one gives the page a back button.
-    pub fn menu_depth(&self) -> usize {
-        self.overlays.iter().filter(|o| matches!(o, Overlay::Menu(_))).count()
     }
 
     pub fn list_open(&self, kind: ListKind) -> bool {
@@ -157,7 +135,7 @@ impl App {
         if let Some(i) = self.overlays.iter().position(|o| matches!(o, Overlay::Curtain(_))) {
             self.overlays.truncate(i);
             self.messages_seen();
-            self.power_armed = None;
+            self.armed = None;
         }
     }
 
@@ -166,7 +144,7 @@ impl App {
         if let Some(i) = self.overlays.iter().position(|o| matches!(o, Overlay::Curtain(_))) {
             self.overlays.truncate(i + 1);
             self.overlays[i] = Overlay::Curtain(pane);
-            self.power_armed = None;
+            self.armed = None;
         }
     }
 
@@ -209,11 +187,14 @@ impl App {
         self.overlays.push(o);
     }
 
-    /// Closes the top entry, whatever it is - of the curtain its pane first; `false` when nothing was open.
+    /// Closes the top entry, whatever it is - of the curtain its pane first, of the settings a page before its
+    /// section; `false` when nothing was open.
     pub(super) fn pop_overlay(&mut self) -> bool {
         match self.overlays.last() {
             Some(Overlay::Curtain(Some(_))) => self.set_curtain_pane(None),
             Some(Overlay::Curtain(None)) => self.close_curtain(),
+            Some(Overlay::Settings(Page { sub: Some(_), .. })) => self.settings_back(),
+            Some(Overlay::Settings(_)) => self.close_settings(),
             Some(_) => {
                 self.overlays.pop();
             }
@@ -235,11 +216,11 @@ impl App {
         }
     }
 
-    /// Opens `kind`: a menu page's list over that page, or over the curtain it was opened from (closing a sibling
-    /// list or the keyboard), a top-bar list over the bare screen (closing the menu and everything else).
+    /// Opens `kind`: a list of the settings over them, or over the curtain it was opened from (closing a sibling list
+    /// or the keyboard), a list of the rail over the bare screen (closing everything else).
     pub(super) fn open_list(&mut self, kind: ListKind) {
         if kind.in_menu() {
-            let holder = self.overlays.iter().rposition(|o| matches!(o, Overlay::Menu(_) | Overlay::Curtain(_)));
+            let holder = self.overlays.iter().rposition(|o| matches!(o, Overlay::Settings(_) | Overlay::Curtain(_)));
             self.overlays.truncate(holder.map_or(0, |i| i + 1));
         } else {
             self.overlays.clear();
@@ -251,27 +232,30 @@ impl App {
         self.overlays.retain(|o| !matches!(o, Overlay::List(k) if *k == kind));
     }
 
-    /// Shows menu page `page`: over the page on show (which becomes the way back), closing whatever was open over it;
-    /// with no menu open, over the bare screen.
-    pub(super) fn open_menu_page(&mut self, page: MenuPage) {
-        match self.top_menu_index() {
-            Some(i) => self.overlays.truncate(i + 1),
+    /// Shows the settings on `page`: in place of what they showed, closing whatever was open over them; closed, over
+    /// the bare screen (whatever was open goes, the curtain too). An armed command lets go.
+    pub(super) fn open_settings(&mut self, page: Page) {
+        match self.overlays.iter().position(|o| matches!(o, Overlay::Settings(_))) {
+            Some(i) => self.overlays.truncate(i),
             None => self.overlays.clear(),
         }
-        self.overlays.push(Overlay::Menu(page));
+        self.overlays.push(Overlay::Settings(page));
+        self.settings_last = page.section;
+        self.armed = None;
     }
 
-    /// Back to the page under the one on show, closing whatever was open over it; the last page closes the menu.
-    pub(super) fn menu_back(&mut self) {
-        if let Some(i) = self.top_menu_index() {
-            self.overlays.truncate(i);
+    /// From a page of the settings to its section, closing whatever was open over it.
+    pub(super) fn settings_back(&mut self) {
+        if let Some(page) = self.settings_page() {
+            self.open_settings(Page::section(page.section));
         }
     }
 
-    /// Closes the menu and everything opened over it.
-    pub(super) fn close_menu(&mut self) {
-        if let Some(i) = self.overlays.iter().position(|o| matches!(o, Overlay::Menu(_))) {
+    /// Closes the settings and everything opened over them; an armed command lets go.
+    pub(super) fn close_settings(&mut self) {
+        if let Some(i) = self.overlays.iter().position(|o| matches!(o, Overlay::Settings(_))) {
             self.overlays.truncate(i);
+            self.armed = None;
         }
     }
 
@@ -282,7 +266,4 @@ impl App {
         self.overlays.len() != n
     }
 
-    fn top_menu_index(&self) -> Option<usize> {
-        self.overlays.iter().rposition(|o| matches!(o, Overlay::Menu(_)))
-    }
 }

@@ -95,15 +95,15 @@ slot (p10)** as an Android boot image; **p6 (the stock boot) is never written**.
   to work.
 - Back to stock: a normal reboot (and `emmc-install.sh switch normal` clears `misc` again).
 
-**The persistent default** (`emmc-install.sh default us|stock`, or the meter's System menu → Boot Default):
+**The persistent default** (`emmc-install.sh default us|stock`, or *System → Starts with* in the meter's settings):
 `adb reboot recovery` is a one-shot, so "boot OpenDM858 every power-on" needs a flag. `default us` writes the
 `boot-recovery` command into `misc` **and** breaks the magic of the stock boot image in p6 (`ANDROID!` →
 `OPEN858!`): the loader's normal path fails its image check and falls through to the recovery slot - the trick
 OOS uses on the DHO stock card (`switch.py` writes `OOSK` over `KRNL` there). `default stock` restores
 `ANDROID!` and clears `misc`, so the stock loader boots the stock again - the bytes to put back are the
 well-known magic. With our falcon loader at sector 16 the flags are not enough: it boots the recovery slot
-whatever they say ([below](#back-to-the-stock-loader)), so `default stock` and the menu's Boot Default also put
-the stock loader back from its backup, and `default us` puts ours back. The menu does the same writes directly.
+whatever they say ([below](#back-to-the-stock-loader)), so `default stock` and *Starts with: Stock* also put
+the stock loader back from its backup, and `default us` puts ours back. The settings do the same writes directly.
 
 Safety: `emmc-install.sh` backs p10 up to the UDISK volume (p1) before writing anything, refuses images that do
 not start with `ANDROID!` or do not fit, and dry-runs without `--yes`. The stock recovery image that p10 holds
@@ -208,7 +208,7 @@ bring it back. `kernel/sunxi/fuzz-installs.py` checks all of this: it runs the i
 power or fails the write at every write of every path, and reads what the meter would boot (CI runs it with
 `--quick`).
 
-**From our system** - *System > Updates > From USB stick* opens a file browser on the USB stick (the app mounts
+**From our system** - *Updates → Install from the USB stick* in the settings opens a file browser on the USB stick (the app mounts
 `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
 UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this update?* (files named like backups are refused); a GEL is unpacked to `/tmp`. The app
 takes the image and the loader from it (a bare image: the loader next to it), keeps the loader as above and puts
@@ -264,7 +264,7 @@ the kernel without them and it hangs), `run boot_recovery` (the recovery slot), 
 on the PC). The `efex` **window** ignores console keys (only the shell's `efex` command enters FEL), and only
 one process may read the UART at a time - overlapping watchers split the bytes and miss the prompts. Note that
 the `boot-recovery` command in `misc` is **not** self-clearing on this loader: once set, every power-on goes to
-the recovery slot until `emmc-install.sh switch normal` (or the menu switch) clears it.
+the recovery slot until `emmc-install.sh switch normal` (or *Starts with* in the settings) clears it.
 
 ## To verify on the unit
 
@@ -283,7 +283,7 @@ the recovery slot until `emmc-install.sh switch normal` (or the menu switch) cle
 7. **The stock updater and the GEL**: find the stock UI entry that installs `OpenDM858Update.GEL` from a USB
    stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
    so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
-   `sys.rigol.upstate` progress on screen. Then *System > Updates > From USB stick* in our app, picking the GEL on the stick.
+   `sys.rigol.upstate` progress on screen. Then *Updates → Install from the USB stick* in our app's settings, picking the GEL on the stick.
 
 ## Related
 
@@ -340,17 +340,17 @@ holds - harmless with this meter's own backup, destructive with another meter's.
 serves too: only its first 4 MiB are used.
 
 Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter - the GEL install, `loader
-install` and the menu's Boot Default (on) keep it, refreshed each time the stock loader is about to be replaced;
+install` and *Starts with: OpenDM858* keep it, refreshed each time the stock loader is about to be replaced;
 `opendm858-stock-loader.img` on the install stick (a stick that holds one already - another meter's, or from an
 earlier install - keeps it, and this one goes next to it with the date in its name); and `dm858-stock-loader-latest.img` in the UDISK folder from
-`emmc-install.sh`. The menu's Boot Default (off) and `emmc-install.sh default stock` look in the meter first,
+`emmc-install.sh`. *Starts with: Stock* and `emmc-install.sh default stock` look in the meter first,
 then on the USB sticks; without a good backup they write nothing. Each switch writes in the order that leaves a
 bootable meter if it stops half way: to the stock, the loader first, then the flags (the stock loader boots
 OpenDM858 by the flags until they change); to OpenDM858, the flags first, then our loader. With the stock loader
 still at sector 16 (installed without ours), the flags alone switch, and no backup is needed.
 
 After switching to the stock, restart the meter. OpenDM858 restarts and switches off through the front-panel MCU,
-which owns the meter's power (`kernel/sunxi/meter-power.sh`, run by init's shutdown): `reboot`, *System → Reboot*
+which owns the meter's power (`kernel/sunxi/meter-power.sh`, run by init's shutdown): `reboot`, *System → Restart*
 and the restart after an update power-cycle the whole meter, and `poweroff` switches it off as its power key does.
 A reset of the SoC alone leaves the panel powered, still holding the setup our panel driver sent it; Rigol's loader
 sets the panel up as if from power-on, so the stock would come up with the backlight on and no picture (its

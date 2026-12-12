@@ -38,8 +38,8 @@ shot out.png         PNG of the current screen
 ## The value's face
 
 The value is drawn in DSEG7 Classic (SIL Open Font License, `ui/fonts/`). Other faces can be added on the meter:
-put TrueType or OpenType files in `/data/opendm858/fonts`, and after the next start they are in *Menu → Display →
-Value font*, by family name. A face that is gone again (its file removed) gives way to DSEG7. Scripts and shots load
+put TrueType or OpenType files in `/data/opendm858/fonts`, and after the next start they are in the settings'
+*Display → Value font*, by family name. A face that is gone again (its file removed) gives way to DSEG7. Scripts and shots load
 only DSEG7, so they look the same everywhere; `OPEN_DM_FONTS_DIR` names another folder to load faces from. No font
 of the stock firmware is used.
 
@@ -51,14 +51,23 @@ of the stock firmware is used.
 | Functions | key `measure` | the settings of the current function: the continuity threshold, the sensor type |
 | Math | top bar *Math*, key `math` | NONE, REL, DB, DBM, MIN, MAX, AVERAGE, TOTAL, Clear, ZERO; MAX/MIN/AVG/P-P of the trend |
 | Trigger | top bar *Trigger*, key `trig` | Auto Trig, Single, Hold |
-| 2ND | *Menu → 2ND Measurement*, key `2nd` | Off or any function on the same input |
-| Network | *Menu → Network → Ethernet Config* | mode, SSH, Apply, Refresh; the address fields open the keyboard |
-| About | *Menu → System → About* | firmware, model, serial, front end, value face, theme |
-| Update | *Menu → System → Install Update* | the USB stick's files; an update is installed after a question |
+| 2ND | key `2nd` | Off or any function on the same input |
+| Settings | the rail's last button, key `utility` (`display`: on Display) | the settings, below |
+| Update | *Settings → Updates → Install from the USB stick* | the USB stick's files; an update is installed after a question |
 
-The menu's pages: Limit (pass/fail limits, typed on the keyboard), Display (brightness, value size, value font,
-theme), Network, System (beeper, AD1 chop, boot default, install update, reboot, continuity threshold, About, Read
-AD).
+The settings ([docs/ui.md](../docs/ui.md), "The settings"), a section each:
+
+| Section | What |
+|---|---|
+| Measurement | the filter, AD1 chop, the continuity threshold, the limit test and its limits, the sensor type |
+| Display | the brightness, dim when idle, the theme, the value's face; the trend's span and scale |
+| Sound | the beeper |
+| Network | the wire (DHCP or a fixed address), Wi-Fi (its network, on a page of the networks in range, and password), remote control, SSH; changes wait for APPLY |
+| Date & time | the date, the time, the offset from UTC; network time |
+| USB stick | its name, its room, EJECT |
+| Updates | the version, a release on offer, the channel, check at start, check now, an update from the USB stick |
+| System | what the meter starts with (OpenDM858 or the stock), restart, shut down, every setting back as a new install has it |
+| About | the model, the serial number, the firmware and its build, the front end, the calibration, the accuracy; the hardware on a page |
 
 With 2ND on, Run/Hold and Single act on both measurements. The 2ND measurement has its own meter and simulator, and
 both see the same simulated input, so the 2ND value is that input in its own function.

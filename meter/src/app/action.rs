@@ -7,13 +7,13 @@ use opendm858_dmm::{Calculation, Function, Range, Rate, Unit};
 use opendm858_hal::dm858::frontend::{Debug, DebugReply};
 use opendm858_hal::dm858::range;
 
-use crate::keyboard::{KbPage, KbTarget, Keyboard};
+use crate::keyboard::{KbPage, KbTarget, KbValue, Keyboard};
 use crate::net::NetMode;
 use crate::theme::ThemeId;
 
 use super::boot::{self, BootDisk};
 use super::update::{install_package, usb_roots};
-use super::{App, ListKind, MenuPage, Overlay, Screen, Second, Section, TrendScale, TrendSpan, CONT_THRESHOLD_STEPS};
+use super::{App, Armed, ListKind, Overlay, Page, Screen, Second, Section, TrendScale, TrendSpan, CONT_THRESHOLD_STEPS};
 
 /// Everything a control can do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,10 +57,10 @@ pub enum Action {
     Swap,
     /// The beeper on or off (the curtain's switch, Utility > Beeper): off, nothing sounds.
     Beeper,
-    /// Boot OpenDM858 by default: sets the boot-recovery command in misc and breaks the magic
-    /// of the stock boot image in p6 so the loader falls through to the recovery slot (ours);
-    /// off restores "ANDROID!" and clears misc, so a normal boot gives the stock system.
-    BootDefaultToggle,
+    /// Boot OpenDM858 by default (`true`): sets the boot-recovery command in misc and breaks the magic of the stock
+    /// boot image in p6 so the loader falls through to the recovery slot (ours); `false` restores "ANDROID!" and clears
+    /// misc, so a normal boot gives the stock system (System > Starts with).
+    BootDefaultSet(bool),
     /// Let a browser on the network use the meter - touches, commands, uploads (System > Remote control); the
     /// screen itself is served either way. The server runs in `live`; on the PC and in scripts this only keeps the
     /// setting.
@@ -100,17 +100,21 @@ pub enum Action {
     RemoteTakeBack,
     /// The USB stick's EJECT.
     UsbEject,
-    /// The Power pane's buttons: a first tap arms one for three seconds, a second does it.
+    /// The Power pane's and the settings' buttons: a first tap arms one for three seconds, a second does it.
     PowerRestart,
     PowerDown,
+    /// Network > Forget this network: the Wi-Fi network's name and password go, Wi-Fi goes off and that is applied
+    /// (armed first).
+    WifiForget,
+    /// System > Reset all settings: every setting as a new install has it, the network too, applied at once (armed
+    /// first).
+    SettingsReset,
+    /// Display > Dim when idle: after this many minutes alone the screen dims (0: never).
+    DimAfter(u16),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
     /// Close the top list: a tap outside it.
     Dismiss,
-    /// Reboot into whatever the boot flag selects (the new version after an update).
-    Reboot,
-    /// Shows the version line.
-    About,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
     ReadAd,
     /// Select a visual theme.
@@ -121,8 +125,6 @@ pub enum Action {
     ContThresholdDown,
     /// Increase continuity threshold (Ω).
     ContThresholdUp,
-    /// The brightness slider row: set by tapping it.
-    BrightnessSlider,
     /// Set the brightness in percent (0..=100) and keep it.
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
@@ -147,8 +149,7 @@ pub enum Action {
     TrendAxis { lo: f64, hi: f64 },
     /// System > Updates: a look for a newer release now.
     UpdateCheck,
-    /// System > Updates: the channel list, and a channel from it (then a look on it).
-    UpdateChannelDropdown,
+    /// Updates > Channel: a channel (then a look on it).
     UpdateChannelSet(crate::ota::Channel),
     /// System > Updates: the look after each start on or off.
     UpdateAtStartToggle,
@@ -159,52 +160,51 @@ pub enum Action {
     /// The popup or System > Updates: the release's notes; and back from them.
     UpdateNotes,
     NotesBack,
-    /// The trend's value scales, from the Display page.
-    TrendScaleDropdown,
+    /// Display > Scale: the trend's value scale.
     TrendScaleSet(TrendScale),
     /// The filters, from the Display page; one of `FILTERS`.
     FilterDropdown,
     FilterSet(u8),
-    /// Toggle network mode between DHCP and Static.
-    NetModeToggle,
+    /// Network > Addressing: DHCP or Static (applied with APPLY).
+    NetModeSet(NetMode),
     /// Toggle SSH server enable/disable.
     NetSshToggle,
-    /// Toggle WiFi (a USB dongle) on and off; the network to join is set in the WiFi page, connected with Apply.
+    /// Toggle Wi-Fi (a USB stick) on and off; the network to join is picked on its page, joined with APPLY.
     WifiToggle,
-    /// Open the list of networks the dongle sees (scans first); its last row types the SSID by hand.
-    WifiSsidDropdown,
-    /// Set the SSID from that list (an index into the scan).
+    /// The page of Wi-Fi networks' SCAN: look for networks again.
+    WifiScan,
+    /// A network of that page (an index into the scan): the one to join; the page goes back to Network.
     WifiSsidSet(usize),
     /// Toggle AD1 chopper (DC/ohm offset vs drift tradeoff).
     ChopToggle,
-    /// Apply current network settings to the system (and save).
+    /// The settings' pending bar: the network's settings applied to the system and kept; or put back as they were
+    /// last applied.
     NetApply,
-    /// Refresh network status display.
-    NetRefresh,
-    /// Open the on-screen keyboard for a network field.
+    NetDiscard,
+    /// The keyboard that suits a field (`crate::keyboard`), with what the field holds.
     KbOpen(KbTarget),
-    /// Type a character on the keyboard.
+    /// A key of the keyboard: a character (a digit, a point, a sign, a letter); the backspace; a number's point; the
+    /// sign; a unit, by its place in the pad's column.
     KbInput(char),
-    /// Delete the last character of the keyboard buffer.
     KbDel,
-    /// Clear the whole keyboard buffer.
-    KbClear,
-    /// Toggle the shift state of the letter keys.
+    KbPoint,
+    KbSign,
+    KbUnit(u8),
+    /// The letters: capitals for the next one; the letters' or the symbols' page.
     KbShift,
-    /// Take the typed value and close (an invalid address keeps the keyboard open).
-    KbOk,
-    /// Discard the typed value and close.
-    KbCancel,
-    /// Switch the keyboard to a page: the number pad (123), QWERTY (ABC) or the symbols pad (Sym).
     KbPage(KbPage),
+    /// The value typed, taken if the field can hold it (else the keyboard says why and stays open); or let go.
+    KbOk,
+    KbCancel,
     /// Toggle AUTO/range dropdown on the main screen.
     RangeDropdown,
-    /// Toggle main menu overlay.
-    MenuToggle,
-    /// Open a menu page (pushes current page to stack).
-    MenuOpen(MenuPage),
-    /// Go back in menu stack / close menu.
-    MenuBack,
+    /// The settings: the rail's button and the panel's Utility key open them on the section shown last, or close
+    /// them.
+    SettingsToggle,
+    /// The settings on a section or a page under one (over whatever is open, which goes).
+    SettingsOpen(Page),
+    /// The settings' BACK: from a page to its section.
+    SettingsBack,
     Screen(Screen),
     Back,
     /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
@@ -250,22 +250,18 @@ impl App {
         }
     }
 
-    /// A button of the Power pane: armed by a first tap, done by a second within [`ARMED`]; a tap on the other one
-    /// arms that instead.
+    /// A button of the Power pane or of System: armed by a first tap, done by a second within [`ARMED`]; a tap on
+    /// another one arms that instead.
     fn power(&mut self, down: bool) {
-        let now = self.clock.now();
-        match self.power_armed {
-            Some((armed, since)) if armed == down && now.duration_since(since) < ARMED => {
-                self.power_armed = None;
-                if down {
-                    self.toast = "Shutting down...".into();
-                    self.shut_down_meter();
-                } else {
-                    self.toast = "Rebooting...".into();
-                    self.restart_meter();
-                }
-            }
-            _ => self.power_armed = Some((down, now)),
+        if !self.arm(if down { Armed::ShutDown } else { Armed::Restart }) {
+            return;
+        }
+        if down {
+            self.toast = "Shutting down...".into();
+            self.shut_down_meter();
+        } else {
+            self.toast = "Rebooting...".into();
+            self.restart_meter();
         }
     }
 
@@ -406,16 +402,18 @@ impl App {
                 self.meter.set_beeper(self.beeper);
                 self.save_state();
             }
-            Action::BootDefaultToggle => {
+            Action::BootDefaultSet(want) => {
                 // it writes the eMMC's loader area: never on a PC (a card reader there is /dev/mmcblk0 too)
                 if self.meter.is_sim() {
                     return Err("Boot default: only on the meter, not with the simulated front end".into());
                 }
-                let want = !self.boot_default;
+                if want == self.boot_default {
+                    return Ok(());
+                }
                 match boot::switch(&BootDisk::meter(), want, &usb_roots) {
                     Ok(what) => {
                         self.boot_default = want;
-                        self.toast = format!("Boot default: {what} - from the next start (System > Reboot)");
+                        self.toast = format!("Boot default: {what} - from the next start");
                         self.save_state();
                     }
                     Err(e) => self.toast = format!("Boot default: {e}"),
@@ -514,14 +512,24 @@ impl App {
             Action::UsbEject => self.eject_stick()?,
             Action::PowerRestart => self.power(false),
             Action::PowerDown => self.power(true),
-            Action::Reboot => {
-                self.toast = "Rebooting...".into();
-                self.restart_meter();
+            Action::WifiForget => {
+                if self.arm(Armed::Forget) {
+                    self.net.wifi_ssid.clear();
+                    self.net.wifi_psk.clear();
+                    self.net.wifi_on = false;
+                    self.apply_net();
+                    self.say("Wi-Fi network forgotten");
+                }
             }
-            Action::About => {
-                // like the update browser: the settings dialog would sit on top of it
-                self.close_overlays();
-                self.screen = Screen::About;
+            Action::SettingsReset => {
+                if self.arm(Armed::Reset) {
+                    self.reset_settings();
+                    self.say("Every setting is as a new install has it");
+                }
+            }
+            Action::DimAfter(minutes) => {
+                self.dim_after = minutes;
+                self.save_state();
             }
             Action::ReadAd => match self.meter.debug(Debug::ReadAd) {
                 Ok(DebugReply::Ad(ad)) => {
@@ -540,7 +548,6 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::ThemeDropdown => self.toggle_list(ListKind::Theme),
-            Action::BrightnessSlider => {}
             Action::BrightnessSet(v) => {
                 self.brightness = v.min(100);
                 self.apply_brightness();
@@ -591,15 +598,14 @@ impl App {
                 self.section = section;
                 self.save_state();
             }
-            Action::TrendScaleDropdown => self.toggle_list(ListKind::TrendScale),
             Action::UpdateCheck => self.update_check(),
-            Action::UpdateChannelDropdown => self.toggle_list(ListKind::UpdateChannel),
             Action::UpdateChannelSet(c) => {
-                self.ota.channel = c;
-                self.ota.found = None;
-                self.close_list(ListKind::UpdateChannel);
-                self.save_state();
-                self.update_check();
+                if c != self.ota.channel {
+                    self.ota.channel = c;
+                    self.ota.found = None;
+                    self.save_state();
+                    self.update_check();
+                }
             }
             Action::UpdateAtStartToggle => {
                 self.ota.at_start = !self.ota.at_start;
@@ -611,9 +617,7 @@ impl App {
             Action::NotesBack => self.notes_back(),
             Action::TrendScaleSet(scale) => {
                 self.trend.set_scale(scale);
-                self.close_list(ListKind::TrendScale);
                 self.save_state();
-                self.toast = format!("Trend scale: {}", scale.name());
             }
             Action::FilterDropdown => self.toggle_list(ListKind::Filter),
             Action::FilterSet(i) => {
@@ -632,41 +636,27 @@ impl App {
                 self.save_state();
                 self.toast = format!("Trend span: {}", span.label());
             }
-            Action::NetModeToggle => {
-                self.net.mode = match self.net.mode {
-                    NetMode::Dhcp => NetMode::Static,
-                    NetMode::Static => NetMode::Dhcp,
-                };
-                self.save_state();
-                self.refresh_net_status();
-                self.toast = format!("Network mode: {}", self.net.mode.name());
-            }
-            Action::NetSshToggle => {
-                self.net.ssh_enabled = !self.net.ssh_enabled;
-                self.save_state();
-                self.refresh_net_status();
-                self.toast = format!("SSH: {}", if self.net.ssh_enabled { "on" } else { "off" });
-            }
+            // the network's settings wait for APPLY (the settings' pending bar): nothing is kept before it
+            Action::NetModeSet(mode) => self.net.mode = mode,
+            Action::NetSshToggle => self.net.ssh_enabled = !self.net.ssh_enabled,
             Action::WifiToggle => {
                 self.net.wifi_on = !self.net.wifi_on;
-                self.save_state();
-                self.toast = if self.net.wifi_on {
-                    "WiFi: on - set the SSID, then Apply".to_string()
-                } else {
-                    "WiFi: off".to_string()
-                };
-            }
-            Action::WifiSsidDropdown => {
-                self.wifi_scan();
-                self.toggle_list(ListKind::WifiSsid);
-            }
-            Action::WifiSsidSet(i) => {
-                self.close_list(ListKind::WifiSsid);
-                if let Some(ssid) = self.wifi_networks.get(i).cloned() {
-                    self.net.wifi_ssid = ssid;
-                    self.save_state();
-                    self.toast = format!("WiFi SSID: {}", self.net.wifi_ssid);
+                // switched on with no network chosen: the networks in range, for the page that picks one
+                if self.net.wifi_on && self.wifi_networks.is_empty() {
+                    self.wifi_scan();
                 }
+            }
+            Action::WifiScan => self.wifi_scan(),
+            Action::WifiSsidSet(i) => {
+                if let Some(w) = self.wifi_networks.get(i) {
+                    if self.net.wifi_ssid != w.ssid {
+                        // another network: its password is another one too
+                        self.net.wifi_psk.clear();
+                    }
+                    self.net.wifi_ssid = w.ssid.clone();
+                    self.net.wifi_on = true;
+                }
+                self.open_settings(Page::section(super::SettingsSection::Network));
             }
             Action::ChopToggle => {
                 let on = !self.meter.settings().chop;
@@ -675,168 +665,31 @@ impl App {
                 self.save_state();
                 self.toast = format!("AD1 chop: {}", if on { "on" } else { "off" });
             }
-            Action::NetApply => {
-                self.save_state();
-                // wpa_supplicant, udhcpc and dropbear take seconds: run them off the UI thread and
-                // pick the answer up in `poll_net` - the interface must not freeze while they work
-                self.net_busy = true;
-                self.toast = "Applying network settings...".into();
-                crate::net::spawn_apply(self.net.clone(), self.net_tx.clone());
-            }
-            Action::NetRefresh => {
-                self.refresh_net_status();
-                self.toast = "Network status refreshed".into();
-            }
+            Action::NetApply => self.apply_net(),
+            Action::NetDiscard => self.net = self.net_applied.clone(),
             Action::KbOpen(target) => {
-                let cur = match target {
-                    KbTarget::ContThreshold => format!("{:.3}", self.cont_threshold),
-                    KbTarget::LimitLo => format!("{}", self.limit_lo),
-                    KbTarget::LimitHi => format!("{}", self.limit_hi),
-                    // the clock's fields as they stand: a digit or two changed sets them (a clock that lost its time
-                    // would offer 1970: empty then)
-                    KbTarget::Date if self.clock_is_set() => self.local().date(),
-                    KbTarget::Time if self.clock_is_set() => self.local().hour_minute(),
-                    KbTarget::Date | KbTarget::Time => String::new(),
-                    KbTarget::UtcOffset => super::clock::offset_text(self.utc_offset_min),
-                    t => self.net_field_mut(t).cloned().unwrap_or_default(),
-                };
-                self.push_overlay(Overlay::Keyboard(Keyboard::new(target, cur)));
+                let kb = Keyboard::open(target, self);
+                self.push_overlay(Overlay::Keyboard(kb));
+                self.caret_since = self.clock.now();
             }
-            Action::KbInput(c) => {
-                if let Some(kb) = self.keyboard_mut() {
-                    if kb.shift && c.is_alphabetic() {
-                        kb.shift = false;
-                    }
-                    kb.buf.push(c);
-                }
-            }
-            Action::KbDel => {
-                if let Some(kb) = self.keyboard_mut() {
-                    kb.buf.pop();
-                }
-            }
-            Action::KbClear => {
-                if let Some(kb) = self.keyboard_mut() {
-                    kb.buf.clear();
-                }
-            }
-            Action::KbShift => {
-                if let Some(kb) = self.keyboard_mut() {
-                    kb.shift = !kb.shift;
-                }
-            }
-            Action::KbPage(page) => {
-                if let Some(kb) = self.keyboard_mut() {
-                    kb.page = page;
-                    kb.shift = false;
-                }
-            }
+            Action::KbInput(c) => self.with_keyboard(|kb| kb.input(c)),
+            Action::KbDel => self.with_keyboard(Keyboard::delete),
+            Action::KbPoint => self.with_keyboard(Keyboard::point),
+            Action::KbSign => self.with_keyboard(Keyboard::flip_sign),
+            Action::KbUnit(u) => self.with_keyboard(|kb| kb.pick_unit(u)),
+            Action::KbShift => self.with_keyboard(|kb| kb.shift = !kb.shift),
+            Action::KbPage(page) => self.with_keyboard(|kb| {
+                kb.page = page;
+                kb.shift = false;
+            }),
             Action::KbOk => {
-                if let Some(kb) = self.take_keyboard() {
-                    let value = kb.buf.trim().to_string();
-                    match kb.target {
-                        KbTarget::ContThreshold => match value.parse::<f64>() {
-                            Ok(v) if (0.0..=1000.0).contains(&v) => {
-                                self.cont_threshold = v;
-                                self.save_state();
-                                self.toast = format!("CONT threshold: {v:.3} Ω");
-                            }
-                            _ => {
-                                self.push_overlay(Overlay::Keyboard(kb)); // out of band keeps the keyboard open
-                                self.toast = "0.000 – 1000.000 Ω".into();
-                            }
-                        },
-                        KbTarget::LimitLo => match value.parse::<f64>() {
-                            Ok(v) if v.is_finite() => {
-                                self.limit_lo = v;
-                                self.save_state();
-                                self.toast = format!("Limit low: {v}");
-                            }
-                            _ => {
-                                self.push_overlay(Overlay::Keyboard(kb));
-                                self.toast = "enter a number".into();
-                            }
-                        },
-                        KbTarget::LimitHi => match value.parse::<f64>() {
-                            Ok(v) if v.is_finite() => {
-                                self.limit_hi = v;
-                                self.save_state();
-                                self.toast = format!("Limit high: {v}");
-                            }
-                            _ => {
-                                self.push_overlay(Overlay::Keyboard(kb));
-                                self.toast = "enter a number".into();
-                            }
-                        },
-                        KbTarget::WifiSsid => {
-                            self.net.wifi_ssid = value;
-                            self.save_state();
-                            self.toast = format!("WiFi SSID: {}", self.net.wifi_ssid);
-                        }
-                        KbTarget::WifiPsk => {
-                            self.net.wifi_psk = value;
-                            self.save_state();
-                            self.toast = if self.net.wifi_psk.is_empty() {
-                                "WiFi password: cleared".to_string()
-                            } else {
-                                format!("WiFi password: {} characters", self.net.wifi_psk.len())
-                            };
-                        }
-                        // the clock: the date keeps the time of day, the time keeps the date
-                        KbTarget::Date => match super::clock::parse_date(&value) {
-                            Some((year, month, day)) => {
-                                let at = super::Civil { year, month, day, ..self.local() };
-                                self.set_clock(at)?;
-                                self.toast = format!("Date: {}", at.date());
-                            }
-                            None => {
-                                self.push_overlay(Overlay::Keyboard(kb));
-                                self.toast = "a date as 2026-01-15".into();
-                            }
-                        },
-                        KbTarget::Time => match super::clock::parse_time(&value) {
-                            Some((hour, minute, second)) => {
-                                // a clock that lost its date gets the first day this time of day can be on: the day
-                                // this firmware was made, or the one after (1970 it is not)
-                                let (off, floor) = (self.utc_offset_min, self.clock_floor());
-                                let day = if self.clock_is_set() { self.local() } else { super::Civil::local(floor, off) };
-                                let mut at = super::Civil { hour, minute, second, ..day };
-                                if at.unix_s(off) < floor {
-                                    at = super::Civil::local(at.unix_s(off) + 86_400, off);
-                                }
-                                self.set_clock(at)?;
-                                self.toast = format!("Time: {}", at.hour_minute());
-                            }
-                            None => {
-                                self.push_overlay(Overlay::Keyboard(kb));
-                                self.toast = "a time as 14:05".into();
-                            }
-                        },
-                        KbTarget::UtcOffset => match super::clock::parse_offset(&value) {
-                            Some(min) => {
-                                self.utc_offset_min = min;
-                                self.save_state();
-                                self.toast = format!("UTC offset: {}", super::clock::offset_text(min));
-                            }
-                            None => {
-                                self.push_overlay(Overlay::Keyboard(kb));
-                                self.toast = "hours from UTC as +2 or -5:30".into();
-                            }
-                        },
-                        t => {
-                            if crate::keyboard::valid_ipv4(&value) {
-                                let name = t.name();
-                                if let Some(field) = self.net_field_mut(t) {
-                                    *field = value;
-                                }
-                                self.save_state();
-                                self.refresh_net_status();
-                                self.toast = format!("{name}: {}", self.net_field_mut(t).map(|f| f.as_str()).unwrap_or(""));
-                            } else {
-                                self.push_overlay(Overlay::Keyboard(kb)); // an invalid address keeps the keyboard open
-                                self.toast = "Not an IPv4 address".into();
-                            }
-                        }
+                let Some(kb) = self.keyboard() else { return Ok(()) };
+                match kb.check() {
+                    Err(why) => self.with_keyboard(|kb| kb.error = why),
+                    Ok(value) => {
+                        let target = kb.target;
+                        self.take_keyboard();
+                        self.take_value(target, value)?;
                     }
                 }
             }
@@ -847,20 +700,23 @@ impl App {
                 self.toggle_list(ListKind::Range);
                 self.screen = Screen::Main;
             }
-            Action::MenuToggle => {
-                if self.menu_page().is_some() {
-                    self.close_menu();
+            Action::SettingsToggle => {
+                if self.settings_page().is_some() {
+                    self.close_settings();
                 } else {
-                    self.close_overlays();
-                    self.open_menu_page(MenuPage::Root);
+                    self.open_settings(Page::section(self.settings_last));
                 }
                 self.screen = Screen::Main;
             }
-            Action::MenuOpen(p) => {
-                self.open_menu_page(p);
+            Action::SettingsOpen(page) => {
+                // the networks in range, fresh each time their page opens
+                if page.sub == Some(super::settings::Sub::Wifi) && self.settings_page() != Some(page) {
+                    self.wifi_scan();
+                }
+                self.open_settings(page);
                 self.screen = Screen::Main;
             }
-            Action::MenuBack => self.menu_back(),
+            Action::SettingsBack => self.settings_back(),
             Action::Screen(s) => {
                 self.close_overlays();
                 self.screen = s;
@@ -871,6 +727,81 @@ impl App {
                 }
             }
             Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
+        }
+        Ok(())
+    }
+
+    /// A key on the open keyboard: the caret stands still from it, then blinks again.
+    fn with_keyboard(&mut self, key: impl FnOnce(&mut Keyboard)) {
+        if let Some(kb) = self.keyboard_mut() {
+            key(kb);
+            self.caret_since = self.clock.now();
+        }
+    }
+
+    /// The keyboard's caret: shown for 530 ms after a key, then hidden as long, and so on - a text field's calm blink,
+    /// in time rather than in frames (the meter draws them as fast as the readings come).
+    pub fn caret_on(&self) -> bool {
+        const HALF_MS: u128 = 530;
+        (self.clock.now().saturating_duration_since(self.caret_since).as_millis() / HALF_MS).is_multiple_of(2)
+    }
+
+    /// What a keyboard's OK gives `target`. A threshold, a limit, the network's fields are kept (the network's wait for
+    /// APPLY); a date keeps the time of day and a time the date (the clock is set at once); the offset from UTC.
+    fn take_value(&mut self, target: KbTarget, value: KbValue) -> Result<(), String> {
+        let (number, text) = match value {
+            KbValue::Number(v) => (v, String::new()),
+            KbValue::Text(t) => (f64::NAN, t),
+        };
+        match target {
+            KbTarget::ContThreshold => {
+                self.cont_threshold = number;
+                self.save_state();
+            }
+            KbTarget::LimitLo => {
+                self.limit_lo = number;
+                self.save_state();
+            }
+            KbTarget::LimitHi => {
+                self.limit_hi = number;
+                self.save_state();
+            }
+            KbTarget::WifiSsid => {
+                if self.net.wifi_ssid != text {
+                    self.net.wifi_psk.clear();
+                }
+                self.net.wifi_ssid = text;
+                self.net.wifi_on = true;
+                if self.settings_page().is_some() {
+                    self.open_settings(Page::section(super::SettingsSection::Network));
+                }
+            }
+            KbTarget::WifiPsk => self.net.wifi_psk = text,
+            KbTarget::Date => {
+                let (year, month, day) = super::clock::parse_date(&text).ok_or("no such date")?;
+                self.set_clock(super::Civil { year, month, day, ..self.local() })?;
+            }
+            KbTarget::Time => {
+                let (hour, minute, second) = super::clock::parse_time(&text).ok_or("no such time")?;
+                // a clock that lost its date gets the first day this time of day can be on: the day this firmware was
+                // made, or the one after (1970 it is not)
+                let (off, floor) = (self.utc_offset_min, self.clock_floor());
+                let day = if self.clock_is_set() { self.local() } else { super::Civil::local(floor, off) };
+                let mut at = super::Civil { hour, minute, second, ..day };
+                if at.unix_s(off) < floor {
+                    at = super::Civil::local(at.unix_s(off) + 86_400, off);
+                }
+                self.set_clock(at)?;
+            }
+            KbTarget::UtcOffset => {
+                self.utc_offset_min = super::clock::parse_offset(&text).ok_or("no such offset")?;
+                self.save_state();
+            }
+            t => {
+                if let Some(field) = self.net_field_mut(t) {
+                    *field = text;
+                }
+            }
         }
         Ok(())
     }
@@ -914,11 +845,13 @@ impl App {
         self.meter.set_range(Range::Index(next)).map_err(String::from)
     }
 
+    /// The backlight as the brightness setting has it, or dimmed while the screen is left alone ([`super::DIM_LEVEL`]).
     pub(super) fn apply_brightness(&self) {
         if cfg!(test) {
             return;
         }
-        let _ = opendm858_hal::dm858::brightness::set_brightness_percent(self.brightness as i32);
+        let pct = if self.dimmed { self.brightness.min(super::DIM_LEVEL) } else { self.brightness };
+        let _ = opendm858_hal::dm858::brightness::set_brightness_percent(i32::from(pct));
     }
 
     pub(super) fn step_cont_threshold(&mut self, dir: i32) {

@@ -1,4 +1,4 @@
-# A tour of every screen, popup and menu page, each one shot: the visual reference for changes to the UI code.
+# A tour of every screen, popup and the settings, each one shot: the visual reference for changes to the UI code.
 # A refactor that keeps the UI keeps every picture byte-identical (compare the PNGs before and after).
 # Taps are pixel positions of the current 1024 x 600 layout; the checks after them catch a tap that missed.
 # The update browser is left out: opening it runs mount on the host.
@@ -122,75 +122,74 @@ shot target/test-shots/tour-section-second-off.png
 tap 53 313
 expect section trend
 
-# the menu and its pages
+# the settings: the Utility key opens them on the section shown last; the column on the left picks a section
 key utility
-expect menu root
-shot target/test-shots/tour-menu-root.png
-tap 700 232
-expect menu display
-shot target/test-shots/tour-menu-display.png
-tap 700 180
+expect settings measurement
+shot target/test-shots/tour-settings-measurement.png
+tap 120 134
+expect settings display
+shot target/test-shots/tour-settings-display.png
+tap 920 292
+expect overlays settings:display list:face
 shot target/test-shots/tour-dropdown-value-font.png
 tap 100 300
-tap 700 232
+tap 920 236
 shot target/test-shots/tour-dropdown-theme.png
 tap 100 300
-tap 700 284
+press Span
 shot target/test-shots/tour-dropdown-trend-span.png
 tap 100 300
-tap 800 128
-shot target/test-shots/tour-menu-display-brightness.png
-tap 628 76
-expect menu root
-tap 700 336
-expect menu system
-shot target/test-shots/tour-menu-system.png
-tap 628 76
-tap 700 284
-expect menu network
-shot target/test-shots/tour-menu-network.png
-tap 628 76
-tap 700 180
-expect menu limits
-shot target/test-shots/tour-menu-limits.png
+tap 120 494
+expect settings system
+shot target/test-shots/tour-settings-system.png
+tap 120 254
+expect settings network
+shot target/test-shots/tour-settings-network.png
 
-# the keyboard over the menu: the low limit becomes 1, the limit test goes on, the reading fails it
-tap 700 180
+# the keyboard over the settings: the low limit becomes 1 V, the limit test goes on, the reading fails it
+tap 120 74
+expect settings measurement
+press Limit test
+press Low limit
 shot target/test-shots/tour-keyboard.png
-tap 140 356
-tap 710 551
-expect toast Limit low
-tap 700 128
-shot target/test-shots/tour-menu-limits-on.png
-tap 982 76
-expect menu none
+press 1
+press OK
+expect overlays settings:measurement
+shot target/test-shots/tour-settings-limits-on.png
+press Close
+expect settings none
 shot target/test-shots/tour-limit-fail.png
 key utility
-tap 700 180
-tap 700 128
-tap 982 76
-expect menu none
+press Limit test
+press Close
+expect settings none
 
-# the Ethernet page of the menu and the keyboard of its IP field
+# the Network settings: under Static the addresses are typed, on the number pad, and wait for APPLY
 key utility
-tap 700 284
-tap 700 128
-expect menu ethernet
-shot target/test-shots/tour-screen-network.png
-tap 700 180
+tap 120 254
+press Addressing: Static
+expect visible Apply
+press Address
 shot target/test-shots/tour-keyboard-ip.png
-tap 908 551
-tap 982 76
-expect menu none
+press Cancel
+press Discard
+expect hidden Apply
+press Close
+expect settings none
 expect screen main
 
-# the About screen: the System page's last row, a scroll down its list (press scrolls to what it presses)
+# About and its Hardware page, a scroll down the pane (press scrolls to what it presses)
 key utility
-tap 700 336
-press About
-expect screen about
-shot target/test-shots/tour-screen-about.png
+tap 120 554
+expect settings about
+shot target/test-shots/tour-settings-about.png
+press Hardware
+expect settings about/hardware
+shot target/test-shots/tour-settings-hardware.png
 key back
+expect settings about
+key back
+expect settings none
 expect screen main
 
 # the AD debug lines
@@ -201,7 +200,7 @@ shot target/test-shots/tour-main-readad.png
 theme light
 shot target/test-shots/tour-theme-light.png
 key utility
-shot target/test-shots/tour-theme-light-menu.png
+shot target/test-shots/tour-theme-light-settings.png
 key utility
 theme candy
 shot target/test-shots/tour-theme-candy.png

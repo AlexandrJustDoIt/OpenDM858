@@ -19,25 +19,19 @@ frames 20
 expect section histogram
 shot target/test-shots/histogram-cleared.png
 # the limits fall on its scale as lines, as on the bar graph
-press Menu
-press Limit
-press Low
-press C
-press 0
-press .
-press 0
-press 9
-press 9
-press OK
-press High
-press C
-press 0
-press .
-press 1
-press 0
-press 1
-press OK
+settings measurement
 press Limit test
+press Low limit
+press 9
+press 9
+press mV
+press OK
+press High limit
+press 1
+press 0
+press 1
+press mV
+press OK
 press Close
 frames 40
 shot target/test-shots/histogram-limits.png

@@ -17,24 +17,24 @@ use super::App;
 pub const FRAME: Duration = Duration::from_millis(100);
 
 impl App {
-    /// The curtain's own time: left alone for a minute it closes; an armed Power button lets go after three seconds;
-    /// the handle held for two unlocks the touch screen.
+    /// The curtain's own time: left alone for a minute it closes; an armed command lets go after three seconds; the
+    /// handle held for two unlocks the touch screen.
     fn watch_curtain(&mut self) {
         let now = self.clock.now();
         if self.curtain().is_some() && now.duration_since(self.curtain_touched) >= super::action::CURTAIN_IDLE {
             self.close_curtain();
         }
-        // closed, by whatever closed it (a key that went to a page, the menu opened over it): what it listed has
+        // closed, by whatever closed it (a key that went to a page, the settings opened over it): what it listed has
         // been seen, and an armed Power button is let go
         let open = self.curtain().is_some();
         let was_open = std::mem::replace(&mut self.curtain_was_open, open);
         if was_open && !open {
             self.messages_seen();
-            self.power_armed = None;
+            self.armed = None;
         }
         self.watch_sheet(was_open);
-        if self.power_armed.is_some_and(|(_, since)| now.duration_since(since) >= super::ARMED) {
-            self.power_armed = None;
+        if self.armed.is_some_and(|(_, since)| now.duration_since(since) >= super::ARMED) {
+            self.armed = None;
         }
         if self.touch_lock && self.lock_hold.is_some_and(|since| now.duration_since(since) >= super::UNLOCK_HOLD) {
             self.touch_lock = false;
@@ -97,6 +97,7 @@ impl App {
         self.watch_warmup();
         self.poll_files();
         self.watch_curtain();
+        self.watch_idle();
         self.hold_conditions();
         self.age_toast();
         // the digits change at most every refresh period, and show the newest reading as measured

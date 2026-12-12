@@ -20,7 +20,8 @@ import { Section } from "section.slint";
 import { Keys } from "keys.slint";
 import { IconSheet } from "icons.slint";
 import { Curtain } from "curtain.slint";
-import { DropList, MenuDialog, Toast, UpdateDialog } from "overlays.slint";
+import { DropList, Toast, UpdateDialog } from "overlays.slint";
+import { Settings, SettingsList } from "settings.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
 export { Theme, Meter, ButtonData, PageLine, IconSheet }
@@ -57,16 +58,17 @@ export component MainWindow inherits Window {
     background: Theme.bg;
     default-font-family: Faces.text;
 
-    // (what the curtain's sheet covers whole is not drawn under it: the rail, then the reading, then the section)
+    // (what the curtain's sheet covers whole is not drawn under it: the rail, then the reading, then the section; nor
+    // is anything under the settings, which take the whole screen)
     top := Rail {
-        visible: Meter.curtain-stage < 1;
+        visible: Meter.curtain-stage < 1 && !Meter.settings-shown;
         x: 0px;
         y: 0px;
         width: parent.width;
     }
     // the reading card; under it the section with its tabs, which start 5 px above their row (a finger's 44 px)
     card := ReadingCard {
-        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 2;
+        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 2 && !Meter.settings-shown;
         x: Grid.edge;
         y: Grid.edge + Grid.rail-h + Grid.gap;
         width: parent.width - 2 * Grid.edge;
@@ -74,13 +76,14 @@ export component MainWindow inherits Window {
         cells: Meter.main-cells;
     }
     section := Section {
-        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 3;
+        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 3 && !Meter.settings-shown;
         x: 0px;
         y: card.y + card.height + Grid.gap - 5px;
         width: parent.width;
         height: Grid.keys-y - Grid.gap - self.y;
     }
     Keys {
+        visible: !Meter.settings-shown;
         x: 0px;
         y: Grid.keys-y;
         width: parent.width;
@@ -102,8 +105,9 @@ export component MainWindow inherits Window {
     // the curtain: over the screen down to the function keys, under what opens from it (the theme list)
     if Meter.curtain-open: Curtain {}
 
-    if Meter.menu-shown: MenuDialog {}
-    // a list opened from the menu sits over it
+    if Meter.settings-shown: Settings {}
+    // a list opened from the settings sits over them
+    if Meter.settings-list-open: SettingsList {}
     if Meter.list-open: DropList {
         anchored: Meter.list-anchor != 0;
         anchor-x: Meter.list-anchor == 2 ? top.rate-x : top.range-x;

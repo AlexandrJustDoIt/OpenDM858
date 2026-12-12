@@ -11,8 +11,10 @@
 //!   zero                REL/dB reference from the current reading
 //!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
+//!   settings PAGE       the settings on a section (measurement, display, sound, network, time, usb, updates,
+//!                       system, about) or a page under one (network/wifi, about/hardware)
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
-//!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
+//!                       the layout (the function row's buttons are DCV, ACV, ...; the settings' button is Menu)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   finger ID STEP X Y  one step of finger ID (0-9): down, move, up or cancel - several fingers, step by step
 //!   pinch CX CY FROM TO h|v
@@ -51,8 +53,10 @@
 //!                       beside it, its lines joined by " | "), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first: list:range|rate|sensor|face|theme|span|scale,
-//!                       menu:PAGE, keyboard, confirm; or none), brightness (percent), section (the view under the
+//!                       overlays (what is open, bottom first: list:range|rate|sensor|face|theme|span|filter,
+//!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none), settings (what they
+//!                       show: measurement, display, sound, network, time, usb, updates, system, about,
+//!                       network/wifi, about/hardware; or none), brightness (percent), section (the view under the
 //!                       reading: trend|histogram|statistics|second), trend_span (the span's name, e.g. 1 min),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
 //!                       (0, 1 or 2), trend_scale (auto|range|hold|manual), trend_axis LO HI [TOL] (the manual
@@ -81,7 +85,7 @@
 
 use opendm858_hal::dm858::frontend::{Debug, DebugReply};
 use opendm858_hal::dm858::sim::Profile;
-use crate::app::{Action, App, MenuPage, Screen};
+use crate::app::{Action, App, Page, Screen, SettingsSection};
 use crate::input::touch::{Phase, Touch};
 use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
@@ -274,6 +278,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             let y: i32 = arg(2)?.parse().map_err(|_| "doubletap Y is not a number")?;
             view.tap(app, x, y);
             view.tap(app, x, y);
+        }
+        "settings" => {
+            // settings PAGE: the settings on a section or a page under one (`network`, `network/wifi`)
+            let page = crate::app::Page::parse(arg(1)?).ok_or_else(|| format!("no settings page {}", arg(1).unwrap_or("")))?;
+            app.run(Action::SettingsOpen(page));
         }
         "press" => {
             let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();
@@ -483,9 +492,9 @@ fn key(name: &str) -> Option<Action> {
         "math" => Action::Screen(Screen::Math),
         "trig" => Action::Screen(Screen::Trigger),
         "measure" => Action::Screen(Screen::Functions),
-        "display" => Action::MenuOpen(MenuPage::Display),
+        "display" => Action::SettingsOpen(Page::section(SettingsSection::Display)),
         "beeper" => Action::Beeper,
-        "utility" => Action::MenuToggle,
+        "utility" => Action::SettingsToggle,
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
         "back" => Action::Back,
@@ -543,10 +552,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
-        "menu" => {
-            let got = app.menu_page().map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
-            (got, rest.to_ascii_lowercase())
-        }
+        "settings" => (app.settings_page().map_or("none".to_string(), |p| p.word()), rest.to_ascii_lowercase()),
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
         "brightness" => (app.brightness.to_string(), rest),
         "trend_span" => (app.trend.span.label().to_string(), rest.clone()),
@@ -696,7 +702,7 @@ expect range auto
         run(
             &mut app,
             "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 2.500 V\n\
-             key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper off\nkey beeper\nexpect beeper on\n",
+             key display\nexpect settings display\nkey back\nkey beeper\nexpect beeper off\nkey beeper\nexpect beeper on\n",
         )
         .unwrap();
         run(&mut app, "key back\nkey swap\nexpect function ACV\nexpect second DCV\n").unwrap();
