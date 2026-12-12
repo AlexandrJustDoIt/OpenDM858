@@ -1,0 +1,286 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The screen's icons. Each is drawn once, at the start, into one image - the sheet, a window of its own that never
+// reaches the panel (src/ui/icons.rs) - and the screen shows pieces of that image, each in the colour its place wants
+// (`Icon`). The screen itself has no `Path`: Slint's software renderer blends a path once for every rectangle of a
+// drawing it lies in, and where two of those overlap its edges come out bolder than in a whole frame, until something
+// draws it again. An image is drawn once however the rectangles lie. (A test holds the screen to that.)
+//
+// The sheet is cells of 48 x 32, an icon in the middle of each, on whole pixels, white on nothing. Row 0: the
+// function keys' symbols, in the keys' order. Row 1: the chevron of a button that opens a list, the wired network,
+// the three arcs of the Wi-Fi signal, the limit test's tick and cross, the menu's way back and its close, and the
+// chevron of a menu row that leads on.
+
+import { Faces } from "theme.slint";
+import { Meter } from "meter.slint";
+
+// A letter of a symbol: Roboto Medium whose capitals are 18 px tall.
+component Letter inherits Text {
+    font-size: 25px;
+    font-weight: 500;
+    vertical-alignment: center;
+}
+
+// A drawn part of a symbol: strokes 2.8 px, on its own box of units a pixel each.
+component Stroke inherits Path {
+    in property <color> fg;
+    stroke: root.fg;
+    stroke-width: 2.8px;
+}
+
+// A function's symbol, centred in the 18 px row it is given.
+component FnSymbol inherits Rectangle {
+    in property <int> kind;
+    in property <color> fg;
+    height: 18px;
+    // V and A with the DC mark (a line over a dashed one) or the AC mark (one period of a sine)
+    if root.kind <= 3: HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        Letter {
+            text: root.kind <= 1 ? "V" : "A";
+            color: root.fg;
+        }
+        VerticalLayout {
+            alignment: center;
+            if Math.mod(root.kind, 2) == 0: Stroke {
+                width: 16px;
+                height: 10px;
+                viewbox-width: 16;
+                viewbox-height: 10;
+                commands: "M0 1.2 H16 M0 8.8 H4 M6 8.8 H10 M12 8.8 H16";
+                fg: root.fg;
+            }
+            if Math.mod(root.kind, 2) == 1: Stroke {
+                width: 18px;
+                height: 10px;
+                viewbox-width: 18;
+                viewbox-height: 10;
+                commands: "M0 5 C1.6 2.1 2.9 1.2 4.5 1.2 C6.1 1.2 7.4 2.1 9 5 C10.6 7.9 11.9 8.8 13.5 8.8 C15.1 8.8 16.4 7.9 18 5";
+                fg: root.fg;
+            }
+        }
+    }
+    // the ohm sign with its wire count; hertz
+    if root.kind == 4 || root.kind == 5 || root.kind == 10: Letter {
+        width: parent.width;
+        text: root.kind == 4 ? "2\u{3a9}" : root.kind == 5 ? "4\u{3a9}" : "Hz";
+        color: root.fg;
+        horizontal-alignment: center;
+    }
+    // the capacitor: two plates with their leads
+    if root.kind == 6: Rectangle {
+        x: (parent.width - 28px) / 2;
+        width: 28px;
+        Stroke {
+            viewbox-width: 28;
+            viewbox-height: 18;
+            commands: "M0 9 H10.6 M17.4 9 H28";
+            fg: root.fg;
+        }
+        Rectangle { x: 10.6px; width: 2.8px; background: root.fg; }
+        Rectangle { x: 14.6px; width: 2.8px; background: root.fg; }
+    }
+    // continuity: a source and three waves, the outer one touching the top and the bottom
+    if root.kind == 7: Rectangle {
+        x: (parent.width - 18px) / 2;
+        width: 18px;
+        Rectangle { x: 0px; y: 6.2px; width: 5.6px; height: 5.6px; border-radius: 2.8px; background: root.fg; }
+        Stroke {
+            viewbox-width: 18;
+            viewbox-height: 18;
+            commands: "M6.92 6.11 A5.03 5.03 0 0 1 6.92 11.89 M10.29 3.76 A9.14 9.14 0 0 1 10.29 14.24 M13.65 1.40 A13.25 13.25 0 0 1 13.65 16.60";
+            fg: root.fg;
+        }
+    }
+    // the diode: a triangle into a bar, with its leads
+    if root.kind == 8: Rectangle {
+        x: (parent.width - 32px) / 2;
+        width: 32px;
+        Stroke {
+            viewbox-width: 32;
+            viewbox-height: 18;
+            commands: "M0 9 H8 M22 9 H32";
+            fg: root.fg;
+        }
+        Path {
+            viewbox-width: 32;
+            viewbox-height: 18;
+            commands: "M8 0 L8 18 L21 9 Z";
+            fill: root.fg;
+        }
+        Rectangle { x: 20.4px; width: 2.8px; background: root.fg; }
+    }
+    // the period: a square wave, one period marked under it
+    if root.kind == 9: Rectangle {
+        x: (parent.width - 30px) / 2;
+        width: 30px;
+        Stroke {
+            viewbox-width: 30;
+            viewbox-height: 18;
+            commands: "M0 10.6 H3.5 V1.4 H15 V10.6 H26.5 V1.4 H30";
+            fg: root.fg;
+        }
+        Stroke {
+            viewbox-width: 30;
+            viewbox-height: 18;
+            commands: "M3.5 13 V18 M26.5 13 V18 M3.5 15.5 H26.5";
+            stroke-width: 2px;
+            fg: root.fg;
+        }
+    }
+    // degrees Celsius: the C on the key's middle, the degree sign hung before it
+    if root.kind == 11: Rectangle {
+        c := Letter {
+            x: (parent.width - self.preferred-width) / 2;
+            text: "C";
+            color: root.fg;
+        }
+        Letter {
+            x: c.x - self.preferred-width + 2px;
+            text: "\u{b0}";
+            color: root.fg;
+        }
+    }
+}
+
+// A status glyph, 16 px, drawn on a 16-unit grid with 1.6-unit strokes.
+component Glyph inherits Path {
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: white;
+    stroke-width: 1.6px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+// A cell of the sheet: what is drawn in it, `w` by `h`, in its middle on whole pixels.
+component Cell inherits Rectangle {
+    in property <int> sheet-col;
+    in property <int> sheet-row;
+    in property <length> w;
+    in property <length> h;
+    x: root.sheet-col * 48px + Math.floor((48px - root.w) / 2px) * 1px;
+    y: root.sheet-row * 32px + Math.floor((32px - root.h) / 2px) * 1px;
+    width: root.w;
+    height: root.h;
+    @children
+}
+
+export component IconSheet inherits Window {
+    // its size in pixels, for Rust, which gives it a window that large
+    out property <int> sheet-width: 576;
+    out property <int> sheet-height: 64;
+    width: 576px;
+    height: 64px;
+    background: transparent;
+    default-font-family: Faces.text;
+
+    for k in 12: FnSymbol {
+        x: k * 48px;
+        y: 7px;
+        width: 48px;
+        kind: k;
+        fg: white;
+    }
+    Cell {
+        sheet-col: 0; sheet-row: 1; w: 8px; h: 5px;
+        Path {
+            viewbox-width: 8;
+            viewbox-height: 5;
+            commands: "M0 0 L8 0 L4 5 Z";
+            fill: white;
+        }
+    }
+    Cell {
+        sheet-col: 1; sheet-row: 1; w: 16px; h: 16px;
+        Glyph { commands: "M2.5 4 H13.5 V11 H11 V13 H5 V11 H2.5 Z M5.5 6.5 V8.5 M8 6.5 V8.5 M10.5 6.5 V8.5"; }
+    }
+    Cell {
+        sheet-col: 2; sheet-row: 1; w: 16px; h: 16px;
+        Glyph { commands: "M5.77 10.25 A3.1 3.1 0 0 1 10.23 10.25"; }
+    }
+    Cell {
+        sheet-col: 3; sheet-row: 1; w: 16px; h: 16px;
+        Glyph { commands: "M3.54 8.09 A6.2 6.2 0 0 1 12.46 8.09"; }
+    }
+    Cell {
+        sheet-col: 4; sheet-row: 1; w: 16px; h: 16px;
+        Glyph { commands: "M1.31 5.94 A9.3 9.3 0 0 1 14.69 5.94"; }
+    }
+    Cell {
+        sheet-col: 5; sheet-row: 1; w: 14px; h: 14px;
+        Path {
+            viewbox-width: 14;
+            viewbox-height: 14;
+            commands: "M1.5 7.5 L5.3 11.3 L12.5 3";
+            stroke: white;
+            stroke-width: 2.4px;
+        }
+    }
+    Cell {
+        sheet-col: 6; sheet-row: 1; w: 14px; h: 14px;
+        Path {
+            viewbox-width: 14;
+            viewbox-height: 14;
+            commands: "M2.5 2.5 L11.5 11.5 M11.5 2.5 L2.5 11.5";
+            stroke: white;
+            stroke-width: 2.4px;
+        }
+    }
+    Cell {
+        sheet-col: 7; sheet-row: 1; w: 14px; h: 14px;
+        Path {
+            viewbox-width: 14;
+            viewbox-height: 14;
+            commands: "M9 2 L4 7 L9 12";
+            stroke: white;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+    Cell {
+        sheet-col: 8; sheet-row: 1; w: 14px; h: 14px;
+        Path {
+            viewbox-width: 14;
+            viewbox-height: 14;
+            commands: "M2.5 2.5 L11.5 11.5 M11.5 2.5 L2.5 11.5";
+            stroke: white;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+        }
+    }
+    Cell {
+        sheet-col: 9; sheet-row: 1; w: 8px; h: 12px;
+        Path {
+            viewbox-width: 8;
+            viewbox-height: 12;
+            commands: "M1.5 1 L6.5 6 L1.5 11";
+            stroke: white;
+            stroke-width: 1.6px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+}
+
+// An icon of the sheet, in a box the icon's own size (as `Cell` has it): the cell around it, in `fg`.
+export component Icon inherits Rectangle {
+    in property <int> sheet-col;
+    in property <int> sheet-row;
+    in property <color> fg;
+    Image {
+        x: -Math.floor((48px - root.width) / 2px) * 1px;
+        y: -Math.floor((32px - root.height) / 2px) * 1px;
+        width: 48px;
+        height: 32px;
+        source: Meter.icon-sheet;
+        source-clip-x: root.sheet-col * 48;
+        source-clip-y: root.sheet-row * 32;
+        source-clip-width: 48;
+        source-clip-height: 32;
+        colorize: root.fg;
+    }
+}

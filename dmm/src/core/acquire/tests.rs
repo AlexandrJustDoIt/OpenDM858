@@ -362,6 +362,53 @@ fn a_ramp_through_the_ranges_never_turns_back() {
 }
 
 #[test]
+fn the_first_reading_on_a_range_set_by_hand_says_so() {
+    let mut rig = Rig::new(Profile::Dm858, 11, Setup::default());
+    rig.input(Function::Dcv, 0.05);
+    rig.run(S, 300_000, 0);
+    let set = |rig: &Rig| -> Vec<u64> {
+        rig.taken.iter().filter(|t| t.r.status.contains(Status::RANGE_SET)).map(|t| t.r.seq).collect()
+    };
+    assert!(set(&rig).is_empty(), "autorange found its first range by itself");
+    // a fixed range: the first reading on it, and that one alone
+    let (n, now) = (rig.taken.len(), rig.now);
+    rig.acq.set_range(Range::Index(4), now).unwrap();
+    rig.run(now + S, 300_000, 0);
+    check(&rig);
+    assert_eq!(rig.ranges()[n], 4);
+    let first = rig.taken[n].r.seq;
+    assert_eq!(set(&rig), [first]);
+    assert!(rig.taken[n].r.status.contains(Status::GAP), "it is a gap as well: the front end was configured");
+    // autorange switched on: the first reading on the range it finds
+    let (n, now) = (rig.taken.len(), rig.now);
+    rig.acq.set_range(Range::Auto, now).unwrap();
+    rig.run(now + S, 300_000, 0);
+    check(&rig);
+    assert_eq!(rig.ranges()[n], 0);
+    assert_eq!(set(&rig), [first, rig.taken[n].r.seq]);
+    // the range that runs, fixed and let go again: no other range, nothing marked
+    for range in [Range::Index(0), Range::Auto, Range::Auto] {
+        let now = rig.now;
+        rig.acq.set_range(range, now).unwrap();
+        rig.run(now + S, 300_000, 0);
+    }
+    assert_eq!(set(&rig).len(), 2);
+    // a range that autorange takes while it measures follows the signal: nothing marked
+    rig.input(Function::Dcv, 5.0);
+    let now = rig.now;
+    rig.run(now + S, 300_000, 0);
+    check(&rig);
+    assert_eq!(*rig.ranges().last().unwrap(), 2);
+    assert_eq!(set(&rig).len(), 2);
+    // set by hand and another function before a reading came: that function's ranges are not these
+    let now = rig.now;
+    rig.acq.set_range(Range::Index(4), now).unwrap();
+    rig.set(Setup { function: Function::Ohm2, ..Setup::default() });
+    rig.run(now + 2 * S, 300_000, 0);
+    assert_eq!(set(&rig).len(), 2);
+}
+
+#[test]
 fn a_noisy_input_at_a_range_boundary_settles_on_one_range() {
     for v in [1.0, 1.1, 1.19, 0.999, 0.1, 0.0999] {
         let mut rig = Rig::new(Profile::Dm858, 5, Setup::default());

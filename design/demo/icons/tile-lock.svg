@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     Touch lock: a padlock. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M5.2 7.2 V5 A2.8 2.8 0 0 1 10.8 5 V7.2"/>
+<rect x="3.4" y="7.2" width="9.2" height="6.6" rx="1.4"/>
+</g>
+</svg>

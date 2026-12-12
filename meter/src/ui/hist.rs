@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The trend's histogram: the readings since the last clear - those the statistics beside it describe - counted per
-//! step of the read-out's resolution, so a noise of a few counts shows each count as its own bar. Counting is
-//! incremental: each frame takes in only the readings that arrived since the one before; a clear, a new REL offset or
-//! a new resolution counts again from the memory. A signal that wanders over many steps doubles the step until the
-//! counts fit (`MAX_KEYS`). Overloads and readings without a number are counted apart, not in a bar.
+//! step: a tenth of a count of the read-out's last digit, the place the average and the standard deviation are
+//! written in, so a noise under the last digit still shows its shape. The bars are one step wide where few enough
+//! fit, else 2, 5, 10, 20, 50 ... steps: two tenths, half a count, a count, two counts. Counting is incremental: each
+//! frame takes in only the readings that arrived since the one before; a clear, a new REL offset or a new resolution
+//! counts again from the memory. A signal that wanders over many steps doubles the step until the counts fit
+//! (`MAX_KEYS`). Overloads and readings without a number are counted apart, not in a bar.
 
 use std::collections::BTreeMap;
 
@@ -87,13 +89,24 @@ impl Counts {
     }
 
     /// The counts in bars over `lo..hi` (values as shown), at most `max_bars` of them: one step a bar where they fit,
-    /// else whole steps merged, so no bar holds a part of a step.
+    /// else whole steps merged - 2, 5, 10, 20, 50 ... of them, the fewest that fit - so no bar holds a part of a step
+    /// and every bar is a round width.
     pub fn bars(&self, lo: f64, hi: f64, max_bars: usize) -> Bars {
         let step = self.step;
         // the keys of the ends, both in
         let first = (lo / step).round() as i64;
         let last = ((hi / step).round() as i64 + 1).max(first + 1);
-        let per = ((last - first) as usize).div_ceil(max_bars.max(1)).max(1) as i64;
+        let fits = |per: i64| (last - first).div_euclid(per) + i64::from((last - first).rem_euclid(per) > 0) <= max_bars.max(1) as i64;
+        let mut per = 1i64;
+        'found: loop {
+            for m in [1, 2, 5] {
+                if fits(m * per) {
+                    per *= m;
+                    break 'found;
+                }
+            }
+            per *= 10;
+        }
         let n = ((last - first) as usize).div_ceil(per as usize);
         let mut counts = vec![0u32; n];
         for (&k, &c) in self.counts.range(first..first + per * n as i64) {
@@ -198,9 +211,16 @@ mod tests {
         let m = memory(&values);
         let mut c = Counts::default();
         c.update(&m, 1, 0.0, 1.0);
+        // four steps a bar would do for thirty bars: five is the round width that fits
         let b = c.bars(0.0, 99.0, 30);
-        assert!(b.counts.len() <= 30);
-        assert_eq!(b.width, 4.0, "four steps a bar");
+        assert_eq!((b.counts.len(), b.width), (20, 5.0));
         assert_eq!(b.counts.iter().map(|&v| u64::from(v)).sum::<u64>(), 100);
+        // and so on up: 1, 2, 5, 10, 20, 50 steps
+        for (max, width) in [(100, 1.0), (99, 2.0), (50, 2.0), (49, 5.0), (19, 10.0), (9, 20.0), (4, 50.0), (1, 100.0)] {
+            let b = c.bars(0.0, 99.0, max);
+            assert!(b.counts.len() <= max, "{max} bars at most: {}", b.counts.len());
+            assert_eq!(b.width, width, "at most {max} bars");
+            assert_eq!(b.counts.iter().map(|&v| u64::from(v)).sum::<u64>(), 100);
+        }
     }
 }

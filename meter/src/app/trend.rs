@@ -149,12 +149,13 @@ pub struct Trend {
     pub view: TrendView,
     /// up to two cursors, as times; the second only with the first
     pub cursors: [Option<u64>; 2],
-    /// the chart shows the histogram of the readings since the last clear instead of the time
-    pub hist: bool,
     /// the value axis two fingers set (low, high), in the values as shown (REL subtracted), for [`TrendScale::Manual`]
     pub manual: (f64, f64),
     /// what the manual axis was set on (the memory shown, its generation, the REL offset's bits): it ends with them
     pub manual_for: (u64, u64, u64),
+    /// the readings the chart looks at (the memory shown and its generation): what the fingers made of it - a look
+    /// back, the cursors, a span, an axis - ends with them ([`Trend::reset`])
+    pub readings: (u64, u64),
     /// the span and the scale before the gestures, which a double tap brings back and the settings keep
     pub before_span: Option<TrendSpan>,
     pub before_scale: Option<TrendScale>,
@@ -169,9 +170,9 @@ impl Default for Trend {
             scale: TrendScale::Auto,
             view: TrendView::Live,
             cursors: [None; 2],
-            hist: false,
             manual: (0.0, 0.0),
             manual_for: (0, 0, 0),
+            readings: (0, 0),
             before_span: None,
             before_scale: None,
             last_tap: None,
@@ -303,7 +304,8 @@ impl Trend {
         }
     }
 
-    /// A double tap: live, no cursors, and the span and scale as they were before the gestures.
+    /// A double tap, and readings that started over: live, no cursors, and the span and scale as they were before the
+    /// gestures.
     pub fn reset(&mut self) {
         self.live();
         if let Some(span) = self.before_span.take() {

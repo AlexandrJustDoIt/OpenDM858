@@ -1,10 +1,11 @@
-# 2ND on: a second function on the same input, the swap icon, the Display and Utility menu pages
+# 2ND on: a second function on the same input in its tab of the section, SWAP, the Display and Utility menu pages
 input 2.5
 key dcv
 key 2nd
 expect screen second
 second acv
 expect second ACV
+expect section second
 expect second_display 2.500 V
 shot target/test-shots/second.png
 key swap

@@ -11,17 +11,30 @@ use opendm858_hal::dm858::range as hw_range;
 use opendm858_hal::dm858::sensor::SensorType;
 use opendm858_render::Rect;
 
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, TrendSpan, ValueFont};
+use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, TrendSpan};
 use crate::keyboard::KbTarget;
 use crate::theme::ThemeId;
 
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
-pub(crate) const TOP: Rect = Rect::new(0, 0, W, 46);
+/// The rail along the top (its buttons end at 38) and the function keys along the bottom; a screen in the body sits
+/// between them, 8 px from each and 4 px from the edges (ui/grid.slint).
+pub(crate) const TOP: Rect = Rect::new(0, 0, W, 38);
 const BOTTOM: Rect = Rect::new(0, H - 68, W, 68);
-const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
+const BODY: Rect = Rect::new(4, TOP.h + 8, W - 8, H - TOP.h - BOTTOM.h - 16);
+/// Between two things; inside a card's edge; a button of the content, which is also a row of a list or a menu.
 const GAP: i32 = 8;
+const PAD: i32 = 16;
+const ROW: i32 = 44;
+/// A screen's buttons: inside its card, under the room `top` leaves for its title and text.
+const fn page_area(top: i32) -> Rect {
+    Rect::new(BODY.x + PAD, BODY.y + top, BODY.w - 2 * PAD, BODY.h - top - PAD)
+}
+/// The room of a screen's title.
+const TITLE: i32 = 44;
+/// A screen's lone button along its card's bottom.
+const PAGE_FOOT: Rect = Rect::new(BODY.x + PAD, BODY.y + BODY.h - PAD - ROW, BODY.w - 2 * PAD, ROW);
 
 /// A control: where it is, what it says (a second line after a newline), its value (a menu row's setting), what a
 /// tap runs, and whether it is the current choice.
@@ -38,19 +51,22 @@ fn item(label: &str, action: Action, active: bool) -> Button {
     Button { rect: Rect::new(0, 0, 0, 0), label: label.to_string(), value: String::new(), action, active }
 }
 
-/// The lists of the top bar's range and rate buttons hang under their button and take its place and width there
-/// (`DropList` in ui/overlays.slint): their items are placed from the button's left edge (x 0) and as wide as the
-/// list, one column.
-const TOP_LIST_W: i32 = 120;
+/// The lists of the rail's range and rate buttons hang under their button, from its left edge and two buttons wide
+/// (`DropList` in ui/overlays.slint): their items are placed from that edge (x 0) and as wide as the list, one
+/// column of rows as tall as a button of the content, 8 px apart, in a panel that reaches 8 px around them.
+const TOP_LIST_W: i32 = 205;
+const LIST_ROW: i32 = ROW;
+const LIST_TOP: i32 = TOP.h + 16;
+/// Where a list's rows end at the latest, so its panel ends with the body: a longer list scrolls.
+pub(crate) const LIST_END: i32 = BODY.y + BODY.h - GAP;
 
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
-    // the items read like the top bar's buttons, 1.5 times their height
-    let (h, mut y) = (54, TOP.h + 2);
+    let (h, mut y) = (LIST_ROW, LIST_TOP);
     let mut out = Vec::new();
     let mut push = |label: String, action: Action, active: bool| {
         out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value: String::new(), action, active });
-        y += h + 2;
+        y += h + GAP;
     };
     push("AUTO".into(), Action::Auto, s.range == Range::Auto);
     for i in 0..hw_range::range_count(s.function.wire()) as u8 {
@@ -66,7 +82,7 @@ fn rate_dropdown_items(app: &App) -> Vec<Button> {
         .into_iter()
         .enumerate()
         .map(|(i, rate)| Button {
-            rect: Rect::new(0, TOP.h + 2 + i as i32 * 56, TOP_LIST_W, 54),
+            rect: Rect::new(0, LIST_TOP + i as i32 * (LIST_ROW + GAP), TOP_LIST_W, LIST_ROW),
             label: rate.word().to_uppercase(),
             value: String::new(),
             action: Action::RateSet(rate),
@@ -84,7 +100,7 @@ fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .iter()
         .enumerate()
         .map(|(i, &ty)| Button {
-            rect: Rect::new((i % 2) as i32 * (col_w + 8), TOP.h + 2 + (i / 2) as i32 * 48, col_w, 46),
+            rect: Rect::new((i % 2) as i32 * (col_w + GAP), LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP), col_w, LIST_ROW),
             label: ty.name().into(),
             value: String::new(),
             action: Action::SensorTypeSet(ty),
@@ -93,24 +109,24 @@ fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
-/// The value faces of the Display page (`App::value_faces`), to the left of the settings window: in as many columns
-/// as there is room for beside it, and with lower rows when there are more faces than those columns hold at the
-/// full height, so every face stays on the screen.
+/// The value faces of the Display page (`App::value_faces`), to the left of the settings window as the other lists of
+/// the menu: in as many columns as there is room for beside it, and with lower rows, closer together, when there are
+/// more faces than those columns hold at the full height, so every face stays on the screen.
 fn value_face_dropdown_items(app: &App) -> Vec<Button> {
     let dialog = menu_dialog_rect();
-    let (w, gap) = (220, 2);
+    let (w, top, room) = (MENU_LIST_W, dialog.y + GAP, dialog.h - 2 * GAP);
     let n = app.value_faces.len().max(1);
-    let fit = ((dialog.h + gap) / (40 + gap)).max(1) as usize;
-    let room = (dialog.x / (w + 8)).max(1) as usize;
-    let cols = n.div_ceil(fit).min(room);
+    let fit = ((room + GAP) / (ROW + GAP)).max(1) as usize;
+    let beside = ((dialog.x - 2 * GAP) / (w + GAP)).max(1) as usize;
+    let cols = n.div_ceil(fit).min(beside);
     let rows = n.div_ceil(cols);
-    let h = ((dialog.h + gap) / rows as i32 - gap).clamp(20, 40);
-    let x0 = dialog.x - cols as i32 * (w + 8);
+    let (h, gap) = if rows <= fit { (ROW, GAP) } else { (((room + 2) / rows as i32 - 2).clamp(20, ROW), 2) };
+    let x0 = dialog.x - GAP - cols as i32 * (w + GAP);
     app.value_faces
         .iter()
         .enumerate()
         .map(|(i, face)| Button {
-            rect: Rect::new(x0 + (i / rows) as i32 * (w + 8), dialog.y + (i % rows) as i32 * (h + gap), w, h),
+            rect: Rect::new(x0 + (i / rows) as i32 * (w + GAP), top + (i % rows) as i32 * (h + gap), w, h),
             label: face.clone(),
             value: String::new(),
             action: Action::ValueFaceSet(i),
@@ -151,18 +167,25 @@ pub(crate) const FN_ROW: [Function; 12] = [
 pub(crate) fn menu_items(app: &App) -> Vec<Button> {
     let Some(page) = app.menu_page() else { return Vec::new() };
     let d = menu_dialog_rect();
-    let x = d.x + 14;
-    let w = d.w - 28;
-    let mut y = d.y + 54;
-    let h = 40;
-    let gap = 4;
+    let x = d.x + PAD;
+    let w = d.w - 2 * PAD;
+    let mut y = d.y + MENU_HEAD;
+    let h = ROW;
+    let gap = GAP;
     let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
     match page {
         MenuPage::Root => {
             rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
             rows.push(("Limit".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Limits), app.limit_on));
             rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
-            rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
+            // the address the meter is reached at - the wired one, else Wi-Fi's - or how it would get one
+            let wlan = app.wlan_state.as_ref().filter(|w| app.net.wifi_on && w.up);
+            let address = match (app.lan_state.up, wlan) {
+                (true, _) => app.lan_state.value().to_string(),
+                (false, Some(w)) => w.value().to_string(),
+                (false, None) => app.net.mode.name().to_string(),
+            };
+            rows.push(("Network".into(), address, Action::MenuOpen(MenuPage::Network), false));
             rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
         }
         MenuPage::Network => {
@@ -194,9 +217,9 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
         }
         MenuPage::Display => {
             rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessSlider, false));
-            rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
             rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
             rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
+            rows.push(("Trend span".into(), app.trend.span.label().into(), Action::TrendSpanDropdown, false));
             rows.push(("Trend scale".into(), app.trend.scale.name().into(), Action::TrendScaleDropdown, false));
             rows.push(("Filter".into(), crate::app::filter_name(&app.meter.filter()), Action::FilterDropdown, false));
         }
@@ -296,19 +319,16 @@ pub fn body(app: &App) -> Vec<Button> {
                         item(&thr, Action::ContThresholdUp, true),
                         item("Back", Action::Back, false),
                     ];
-                    grid(items, 2, 2, BODY)
+                    grid(items, 2, 2, page_area(TITLE))
                 }
                 Function::Sensor => {
                     let cur = s.sensor_type;
                     let mut items: Vec<Button> =
                         SensorType::ALL.iter().map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur)).collect();
                     items.push(item("Back", Action::Back, false));
-                    grid(items, 4, 4, BODY)
+                    grid(items, 4, 4, page_area(TITLE))
                 }
-                _ => {
-                    let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
-                    grid(vec![item("Back", Action::Back, false)], 1, 1, area)
-                }
+                _ => grid(vec![item("Back", Action::Back, false)], 1, 1, PAGE_FOOT),
             }
         }
         Screen::Math => {
@@ -318,8 +338,7 @@ pub fn body(app: &App) -> Vec<Button> {
             items.push(item("ZERO", Action::Zero, false));
             items.push(item("Back", Action::Back, false));
             // the statistics take the top strip, the calculations sit below
-            let area = Rect::new(BODY.x, BODY.y + 116, BODY.w, BODY.h - 116);
-            grid(items, 4, 3, area)
+            grid(items, 4, 3, page_area(116))
         }
         Screen::Trigger => {
             let holding = app.meter.is_holding();
@@ -328,19 +347,16 @@ pub fn body(app: &App) -> Vec<Button> {
                 item("Single", Action::Single, false),
                 item("Hold", Action::RunHold, holding),
                 item("Back", Action::Back, false),
-            ], 2, 2, BODY)
+            ], 2, 2, page_area(TITLE))
         }
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
             items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 4, BODY)
+            grid(items, 4, 4, page_area(TITLE))
         }
-        Screen::About => {
-            let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
-            grid(vec![item("Back", Action::Back, false)], 1, 1, area)
-        }
+        Screen::About => grid(vec![item("Back", Action::Back, false)], 1, 1, PAGE_FOOT),
         // the notes page has its own Back (ui/pages.slint)
         Screen::Browse | Screen::Notes => Vec::new(),
     }
@@ -366,79 +382,44 @@ pub fn update_popup_items(app: &App) -> Vec<Button> {
     grid(items, n, 1, area)
 }
 
-/// The keyboard sheet's rect at the bottom of the screen.
-fn keyboard_rect() -> Rect {
-    Rect::new(12, H - 330, W - 24, 322)
-}
+/// The keyboard sheet along the bottom of the screen (ui/pages.slint `KeyboardSheet`): inside its padding the line it
+/// types into, a button high, then the keys - five rows of them a button high each on the letters' page.
+const KEYBOARD: Rect = Rect::new(4, H - 4 - 336, W - 8, 336);
 
 /// The keys of the keyboard sheet, shared by its drawing and its hit test.
 pub(crate) fn keyboard_keys(app: &App) -> Vec<Button> {
     let Some(kb) = app.keyboard() else { return Vec::new() };
-    let r = keyboard_rect();
-    kb.buttons(Rect::new(r.x + 10, r.y + 66, r.w - 20, r.h - 76))
+    let r = KEYBOARD;
+    let top = PAD + ROW + GAP;
+    kb.buttons(Rect::new(r.x + PAD, r.y + top, r.w - 2 * PAD, r.h - top - PAD))
 }
 
-/// The value-size dropdown of the Display settings page (public for the tests, like `body`).
-pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
-    // the list opens to the left of the settings window, like the font list
-    let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
-    let cur = app.value_font;
-    ValueFont::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, &vf)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
-            label: vf.name().into(),
-            value: String::new(),
-            action: Action::ValueFontSet(vf),
-            active: vf == cur,
-        })
-        .collect()
-}
-
-/// The networks the dongle sees: the list opens to the left of the settings window, like the Value size one,
-/// with slightly smaller type (a network name is longer than "Mega") and a manual-entry row at the end. The
-/// scan lists the networks in its own order (strongest first on the meter); more than the screen holds scroll.
+/// The networks the dongle sees, as a list of the menu, with a manual-entry row at the end. The scan lists the
+/// networks in its own order (strongest first on the meter); more than the screen holds scroll.
 pub fn wifi_ssid_items(app: &App) -> Vec<Button> {
-    let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
-    let mut out: Vec<Button> = app
+    let mut entries: Vec<(String, Action, bool)> = app
         .wifi_networks
         .iter()
         .enumerate()
-        .map(|(i, ssid)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
-            label: ssid.clone(),
-            value: String::new(),
-            action: Action::WifiSsidSet(i),
-            active: *ssid == app.net.wifi_ssid,
-        })
+        .map(|(i, ssid)| (ssid.clone(), Action::WifiSsidSet(i), *ssid == app.net.wifi_ssid))
         .collect();
-    out.push(Button {
-        rect: Rect::new(x, dialog.y + out.len() as i32 * 56, w, 54),
-        label: "Enter manually\u{2026}".into(),
-        value: String::new(),
-        action: Action::KbOpen(KbTarget::WifiSsid),
-        active: false,
-    });
-    out
+    entries.push(("Enter manually\u{2026}".into(), Action::KbOpen(KbTarget::WifiSsid), false));
+    menu_list(entries)
 }
 
-/// The theme list of the Display settings page: it opens to the left of the settings window
-/// (public for the tests).
-/// A list opened from a menu page: its entries left of the menu's dialog, as the theme list.
+/// How wide a list of the menu is.
+const MENU_LIST_W: i32 = 220;
+
+/// A list opened from a menu page: its rows left of the menu's dialog, from the dialog's top, in a panel that reaches
+/// 8 px around them and ends 8 px before the dialog (`DropList` in ui/overlays.slint).
 fn menu_list(entries: Vec<(String, Action, bool)>) -> Vec<Button> {
     let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
+    let x = dialog.x - 2 * GAP - MENU_LIST_W;
     entries
         .into_iter()
         .enumerate()
         .map(|(i, (label, action, active))| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
+            rect: Rect::new(x, dialog.y + GAP + i as i32 * (ROW + GAP), MENU_LIST_W, ROW),
             label,
             value: String::new(),
             action,
@@ -447,38 +428,31 @@ fn menu_list(entries: Vec<(String, Action, bool)>) -> Vec<Button> {
         .collect()
 }
 
+/// The theme list of the Display settings page (public for the tests).
 pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
-    let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
-    ThemeId::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
-            label: id.name().into(),
-            value: String::new(),
-            action: Action::Theme(id),
-            active: id == app.theme_id,
-        })
-        .collect()
+    menu_list(ThemeId::ALL.iter().map(|&id| (id.name().to_string(), Action::Theme(id), id == app.theme_id)).collect())
 }
 
+/// The settings dialog (ui/overlays.slint `MenuDialog`): the body's right end, as high as the body. Its head - the
+/// page's name between the way back and Close - is a button high inside 8 px; its rows are buttons 8 px apart.
+pub(crate) const MENU_HEAD: i32 = GAP + ROW + GAP;
+pub(crate) const MENU_PITCH: i32 = ROW + GAP;
+
 fn menu_dialog_rect() -> Rect {
-    Rect::new(W - 430 - 12, TOP.h + 4, 430, H - TOP.h - BOTTOM.h - 8)
+    Rect::new(BODY.x + BODY.w - 430, BODY.y, 430, BODY.h)
 }
 
 /// The room the menu's rows have in the dialog: its Flickable (ui/overlays.slint).
 pub(crate) fn menu_rows_area() -> Rect {
     let d = menu_dialog_rect();
-    Rect::new(d.x, d.y + 54, d.w, d.h - 54 - 8)
+    Rect::new(d.x, d.y + MENU_HEAD, d.w, d.h - MENU_HEAD - GAP)
 }
 
 /// The update browser's listing: where its entries are, as its Flickable (ui/pages.slint). A folder with more than
 /// it holds scrolls.
 pub(crate) fn browse_area() -> Rect {
     let d = menu_dialog_rect();
-    Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72)
+    Rect::new(d.x + PAD, d.y + MENU_HEAD, d.w - 2 * PAD, d.h - MENU_HEAD - PAD)
 }
 
 /// The items of an open list (public for the tests).
@@ -487,11 +461,12 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
         ListKind::Range => range_dropdown_items(app),
         ListKind::Rate => rate_dropdown_items(app),
         ListKind::Sensor => sensor_dropdown_items(app),
-        ListKind::ValueSize => value_font_dropdown_items(app),
         ListKind::ValueFace => value_face_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
         ListKind::WifiSsid => wifi_ssid_items(app),
-        ListKind::TrendSpan => trend_span_items(app),
+        ListKind::TrendSpan => menu_list(
+            TrendSpan::ALL.iter().map(|&s| (s.label().to_string(), Action::TrendSpanSet(s), s == app.trend.span)).collect(),
+        ),
         ListKind::TrendScale => menu_list(
             crate::app::TrendScale::ALL
                 .iter()
@@ -515,51 +490,6 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
             )
         }
     }
-}
-
-/// The trend's spans, three columns of three, from (0, 0): the binding moves them over the trend's chip.
-fn trend_span_items(app: &App) -> Vec<Button> {
-    TrendSpan::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, &span)| Button {
-            rect: Rect::new((i % 3) as i32 * 112, (i / 3) as i32 * 52, 110, 50),
-            label: span.label().into(),
-            value: String::new(),
-            action: Action::TrendSpanSet(span),
-            active: span == app.trend.span,
-        })
-        .collect()
-}
-
-pub(crate) fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
-    let s = range_label.strip_prefix("AUTO ").unwrap_or(range_label).trim();
-    if s.is_empty() || s == "AUTO" { return None; }
-    // "THR 10\u{3a9}" / "THR 10 \u{3a9}" - no bar scale
-    if s.starts_with("THR") { return None; }
-    let mut parts = s.split_whitespace();
-    let num = parts.next()?;
-    let unit = parts.next().unwrap_or("");
-    let v: f64 = num.replace(',', ".").parse().ok()?;
-    let mul = unit_mul(unit);
-    let base = match function {
-        Function::Ohm2 | Function::Ohm4 | Function::Cont => "\u{3a9}",
-        Function::Dcv | Function::Acv => "V",
-        Function::Dci | Function::Aci => "A",
-        Function::Cap => "F",
-        // the input's amplitude ranges (the data sheet's Range column), not hertz/seconds
-        Function::Freq | Function::Period => "V",
-        Function::Diode => "V",
-        Function::Sensor => "\u{b0}C",
-    };
-    let _ = base;
-    Some(v * mul)
-}
-
-pub(crate) fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f64> {
-    if overload || !value.is_finite() || fs <= 0.0 { return None; }
-    let f = value / fs;
-    Some(if bipolar { f.clamp(-1.0, 1.0) } else { f.clamp(0.0, 1.0) })
 }
 
 /// One number format for the whole read panel: 5 significant digits, trailing zeros trimmed, so
@@ -658,7 +588,7 @@ pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
         ("Serial".to_string(), if serial.is_empty() { "\u{2014}".to_string() } else { serial.to_string() }),
         ("Front end".to_string(), mode.to_string()),
         ("Value font".to_string(), app.value_face.clone()),
-        ("Theme".to_string(), format!("{} \u{b7} {}", app.theme_id.name(), app.value_font.name())),
+        ("Theme".to_string(), app.theme_id.name().to_string()),
     ]
 }
 

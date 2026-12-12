@@ -23,15 +23,13 @@ pub enum ListKind {
     Rate,
     /// The sensor types, from the AUTO button in the Sensor function.
     Sensor,
-    /// The value sizes, from the Display page.
-    ValueSize,
     /// The value faces, from the Display page.
     ValueFace,
     /// The themes, from the Display page.
     Theme,
     /// The WiFi networks the dongle sees, from the WiFi page.
     WifiSsid,
-    /// The trend's spans, from its chip.
+    /// The trend's spans, from the Display page.
     TrendSpan,
     /// The trend's value scales, from the Display page.
     TrendScale,
@@ -46,23 +44,22 @@ impl ListKind {
     pub fn in_menu(self) -> bool {
         matches!(
             self,
-            ListKind::ValueSize
-                | ListKind::ValueFace
+            ListKind::ValueFace
                 | ListKind::Theme
                 | ListKind::WifiSsid
+                | ListKind::TrendSpan
                 | ListKind::TrendScale
                 | ListKind::Filter
                 | ListKind::UpdateChannel
         )
     }
 
-    /// The word scripts use: `range`, `rate`, `sensor`, `size`, `face`, `theme`, `wifi`, `span`, `scale`, `filter`.
+    /// The word scripts use: `range`, `rate`, `sensor`, `face`, `theme`, `wifi`, `span`, `scale`, `filter`, `channel`.
     pub fn word(self) -> &'static str {
         match self {
             ListKind::Range => "range",
             ListKind::Rate => "rate",
             ListKind::Sensor => "sensor",
-            ListKind::ValueSize => "size",
             ListKind::ValueFace => "face",
             ListKind::Theme => "theme",
             ListKind::WifiSsid => "wifi",

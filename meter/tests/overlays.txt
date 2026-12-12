@@ -3,43 +3,43 @@
 # Taps are pixel positions of the 1024 x 600 layout (see tour.txt).
 
 # A panel key opened the menu over the open rate list, and the next tap still went to the hidden list.
-tap 330 23
+tap 373 21
 expect overlays list:rate
 key display
 expect overlays menu:display
-tap 700 256
+tap 700 232
 expect overlays menu:display list:theme
 tap 100 300
 expect overlays menu:display
 
-# Closing the menu left the value-size list armed but invisible: the next tap anywhere only closed it.
-tap 700 168
-expect overlays menu:display list:size
+# Closing the menu left a list opened from it armed but invisible: the next tap anywhere only closed it.
+tap 700 180
+expect overlays menu:display list:face
 key utility
 expect overlays none
-tap 984 23
+tap 970 21
 expect overlays menu:root
 key utility
 
 # The whole Brightness row was the slider: a tap on its label set 0 %. Only the track sets the value now.
 key display
 expect brightness 100
-tap 640 124
+tap 640 128
 expect brightness 100
-tap 834 124
+tap 842 128
 expect brightness 50
 shot target/test-shots/overlays-brightness.png
-tap 900 124
-expect brightness 98
+tap 900 128
+expect brightness 93
 # A finger moved along the track: the slider follows it, and the value stays where the finger lifts.
-drag 780 124 834 124
+drag 790 128 842 128
 expect brightness 50
 key utility
 
 # The value-font list: here only the bundled face (a script loads no other), and the face picked is the one the
 # value is drawn in. Many faces take more columns, so the last one stays on screen (the ui tests).
 key display
-tap 700 212
+tap 700 180
 expect overlays menu:display list:face
 shot target/test-shots/overlays-value-faces.png
 press DSEG7 Classic
@@ -61,18 +61,18 @@ expect range label RTD
 key dcv
 
 # Back closed only some overlays: it left the rate and sensor lists, the keyboard and the install question open.
-tap 330 23
+tap 373 21
 key back
 expect overlays none
 key sensor
-tap 224 23
+tap 266 21
 expect overlays list:sensor
 key back
 expect overlays none
 key dcv
 key utility
-tap 700 168
-tap 700 168
+tap 700 180
+tap 700 180
 expect overlays menu:root menu:limits keyboard
 key back
 expect overlays menu:root menu:limits

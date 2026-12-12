@@ -44,7 +44,7 @@ pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub(crate) use ota::note_lines;
 pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
-pub use text::full_scale_label;
+pub use text::{full_scale_label, is_overload, places, range_prefix, Places};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 use boot::{boots_opendm858, BootDisk};
 
@@ -77,47 +77,44 @@ impl Screen {
     }
 }
 
+/// What the section under the reading shows: one of four views on one frame, picked by its tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    /// The readings over time.
+    #[default]
+    Trend,
+    /// The readings since the last clear, counted by value.
+    Histogram,
+    /// Their statistics, as numbers.
+    Statistics,
+    /// The 2ND measurement, where the front end has one.
+    Second,
+}
+
+impl Section {
+    pub const ALL: [Section; 4] = [Section::Trend, Section::Histogram, Section::Statistics, Section::Second];
+
+    /// The word scripts and the settings file use.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Trend => "trend",
+            Self::Histogram => "histogram",
+            Self::Statistics => "statistics",
+            Self::Second => "second",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.word().eq_ignore_ascii_case(word.trim()))
+    }
+}
+
 /// The value face the meter ships with: DSEG7 Classic (SIL Open Font License, ui/fonts). Faces a user adds are
 /// TrueType or OpenType files in the fonts folder (see `ui::fonts`).
 pub const DEFAULT_VALUE_FACE: &str = "DSEG7 Classic";
 
 /// The continuity threshold steps in ohm (the stock's short-circuit resistance, default 10 Ω).
 pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
-
-/// The selectable size of the main value. X-Huge is what the screen drew before the setting existed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ValueFont {
-    Big,
-    Huge,
-    Xhuge,
-    Mega,
-}
-
-impl ValueFont {
-    pub const ALL: [ValueFont; 4] = [ValueFont::Big, ValueFont::Huge, ValueFont::Xhuge, ValueFont::Mega];
-
-    /// The share of the face's largest size this setting means, in percent: every face keeps its
-    /// proportions and the setting stays effective on wide and narrow faces alike. Mega is the
-    /// largest proportional size the value field fits and the steps below it are visible ones -
-    /// the old 78/93/97/100 ran two pairs almost alike.
-    pub fn fill(self) -> i32 {
-        match self {
-            Self::Big => 55,
-            Self::Huge => 70,
-            Self::Xhuge => 85,
-            Self::Mega => 100,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Big => "Big",
-            Self::Huge => "Huge",
-            Self::Xhuge => "X-Huge",
-            Self::Mega => "Mega",
-        }
-    }
-}
 
 /// Pages in the main menu overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,14 +248,14 @@ pub struct App {
     /// Update file browser: the current directory and its entries (name, is_dir).
     pub browse_dir: String,
     pub browse_entries: Vec<(String, bool)>,
-    /// The font size of the main value (the Display settings page).
-    pub value_font: ValueFont,
     /// The face the big value is drawn in: one of `value_faces`.
     pub value_face: String,
     /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
     pub value_faces: Vec<String>,
     /// The span the main read-out's trend chart shows (trend.rs); its readings are the core's memory.
     pub trend: trend::Trend,
+    /// The view the section under the reading shows.
+    pub section: Section,
     /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
     state_file: Option<PathBuf>,
     /// The time the display smoothing and the trend run on.
@@ -350,10 +347,10 @@ impl App {
             display: smooth::Throttle::default(),
             browse_dir: String::new(),
             browse_entries: Vec::new(),
-            value_font: ValueFont::Mega,
             value_face: DEFAULT_VALUE_FACE.to_string(),
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: trend::Trend::default(),
+            section: Section::default(),
             state_file,
             warmup: Warmup::new(),
             soc_thermal,

@@ -42,7 +42,7 @@ pub struct LinkStatus {
 }
 
 impl LinkStatus {
-    /// The line the top bar's chip shows: the address, or "not connected".
+    /// What the menu says of the link: its address, or "not connected".
     pub fn value(&self) -> &str {
         if self.up && !self.ip.is_empty() {
             self.ip.as_str()

@@ -1,0 +1,194 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// A simulated DM858 for the demo: functions and ranges, a signal, readings at the rate's pace, autorange, REL,
+// statistics since Clear, a history for the trend, and a 2ND measurement.
+'use strict';
+
+// [full scale, unit, scale to the unit, 1-year accuracy: % of reading, % of range] - DM858 Series Data Sheet, 23 °C ± 5 °C
+const RANGES = {
+  volts: [[0.1, 'mV', 1e3, 0.03, 0.004], [1, 'V', 1, 0.03, 0.003], [10, 'V', 1, 0.03, 0.004], [100, 'V', 1, 0.03, 0.003], [1000, 'V', 1, 0.03, 0.003]],
+  acvolts: [[0.1, 'mV', 1e3, 0.2, 0.1], [1, 'V', 1, 0.2, 0.1], [10, 'V', 1, 0.2, 0.1], [100, 'V', 1, 0.2, 0.1], [750, 'V', 1, 0.2, 0.1]],
+  amps: [[1e-4, 'µA', 1e6, 0.055, 0.005], [1e-3, 'mA', 1e3, 0.055, 0.005], [1e-2, 'mA', 1e3, 0.095, 0.020], [0.1, 'mA', 1e3, 0.070, 0.008], [1, 'A', 1, 0.170, 0.020], [10, 'A', 1, 0.250, 0.010]],
+  acamps: [[1e-4, 'µA', 1e6, 0.5, 0.1], [1e-3, 'mA', 1e3, 0.5, 0.1], [1e-2, 'mA', 1e3, 0.5, 0.1], [0.1, 'mA', 1e3, 0.3, 0.1], [1, 'A', 1, 0.5, 0.2], [10, 'A', 1, 0.5, 0.15]],
+  ohms: [[100, 'Ω', 1, 0.05, 0.02], [1e3, 'kΩ', 1e-3, 0.05, 0.02], [1e4, 'kΩ', 1e-3, 0.05, 0.02], [1e5, 'kΩ', 1e-3, 0.1, 0.05], [1e6, 'MΩ', 1e-6, 1.0, 0.05], [1e7, 'MΩ', 1e-6, 1.5, 0.05], [5e7, 'MΩ', 1e-6, 3.0, 0.05]],
+  farads: [[1e-9, 'nF', 1e9, 5, 1.5], [1e-8, 'nF', 1e9, 5, 1.5], [1e-7, 'nF', 1e9, 1, 0.5], [1e-6, 'µF', 1e6, 1, 0.5], [1e-5, 'µF', 1e6, 1, 0.5], [1e-4, 'µF', 1e6, 1, 0.5], [1e-3, 'mF', 1e3, 2, 0.5], [1e-2, 'mF', 1e3, 2, 0.5]],
+};
+const FUNCS = {
+  dcv: { short: 'DCV', long: 'DC volts', typ: 0.070, ranges: RANGES.volts, open: 'zero' },
+  acv: { short: 'ACV', long: 'AC volts', typ: 230.4, ranges: RANGES.acvolts, open: 'zero' },
+  dci: { short: 'DCI', long: 'DC current', typ: 0.01234, ranges: RANGES.amps, open: 'zero' },
+  aci: { short: 'ACI', long: 'AC current', typ: 0.452, ranges: RANGES.acamps, open: 'zero' },
+  '2w': { short: '2WR', long: 'Resistance 2-wire', typ: 4702, ranges: RANGES.ohms, open: 'ol' },
+  '4w': { short: '4WR', long: 'Resistance 4-wire', typ: 100.12, ranges: RANGES.ohms.slice(0, 5), open: 'ol' },
+  cap: { short: 'CAP', long: 'Capacitance', typ: 100.3e-9, ranges: RANGES.farads, open: 'ol' },
+  cont: { short: 'CONT', long: 'Continuity', typ: 0.42, ranges: [[1000, 'Ω', 1, 0.3, 0.15]], open: 'ol' },
+  diode: { short: 'DIODE', long: 'Diode', typ: 0.6123, ranges: [[2, 'V', 1, 0.05, 0.15]], open: 'ol' },
+  per: { short: 'PERIOD', long: 'Period', typ: 1.0003e-3, ranges: [[0.001, 'ms', 1e3, 0.01, 0.003]], open: 'ol' },
+  hz: { short: 'FREQ', long: 'Frequency', typ: 999.7, ranges: [[1000, 'Hz', 1, 0.01, 0.003]], open: 'ol' },
+  temp: { short: 'SENSOR', long: 'Temperature', typ: 23.52, ranges: [[100, '°C', 1, null, null]], open: 'hold' },
+};
+const RATES = [{ key: 'slow', label: 'Slow', per: 5, extra: 1 }, { key: 'medium', label: 'Medium', per: 20, extra: 0 }, { key: 'fast', label: 'Fast', per: 50, extra: 0 }];
+const SCENARIOS = { sine: 'Sine', probe: 'Probing', steady: 'Steady', drift: 'Drift', ripple: 'Ripple', overload: 'Overload' };
+
+function gauss() { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function fmtNum(x) { return Number.isInteger(x) ? String(x) : String(+x.toPrecision(4)); }
+
+const HN = 40000;
+const sim = {
+  fn: 'dcv', rangeIdx: 0, auto: true, rate: 1, run: 'run', rel: false, relOffset: 0,
+  scenario: 'sine', pin: null, t0: performance.now() / 1000, now: 0, nextAt: 0,
+  last: null, lastAt: 0, shown: null, shownAt: 0, digitsHz: 4,
+  hist: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
+  hist2: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
+  stats: null, view: { window: 60, live: true, end: 0 }, changed: 1,
+
+  f() { return FUNCS[this.fn]; },
+  r() { return this.f().ranges[this.rangeIdx]; },
+  clock() { return performance.now() / 1000 - this.t0; },
+  touch() { this.changed++; },
+
+  push(h, t, v) { h.t[h.head] = t; h.v[h.head] = v; h.head = (h.head + 1) % HN; h.len = Math.min(h.len + 1, HN); },
+  // mt, m2t, ct: the readings' mean time, its second moment and the time-value co-moment, for the drift (a least-squares slope)
+  clearStats() { this.stats = { n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity, since: this.now, ol: 0, low: 0, high: 0, mt: 0, m2t: 0, ct: 0 }; this.touch(); },
+  // the limits: absolute values (40 mV to 80 mV on DC volts), so they stay put when autorange changes the scale
+  limits() { const t = this.f().typ, nice = x => +x.toPrecision(2); return { lo: nice(t * 0.5715), hi: nice(t * 1.143) }; },
+
+  signal(t) {
+    const typ = this.f().typ;
+    switch (this.scenario) {
+      case 'steady': return typ;
+      case 'pin': return Array.isArray(this.pin) ? this.pin[Math.floor(t * 3) % this.pin.length] : this.pin;   // stress tests: a fixed value, or values in turn
+      case 'sine': return typ * (0.857 + 0.6 * Math.sin(2 * Math.PI * t / 20));   // 60 mV ± 42 mV on DC volts, 20 s a cycle: in and out of the 40-80 mV window
+      case 'drift': return typ * (1 + 0.004 * Math.sin(t / 9) + 0.0025 * Math.sin(t / 2.3));
+      case 'ripple': return typ * (1 + 0.12 * Math.sin(2 * Math.PI * 0.5 * t));
+      case 'overload': { const c = ((t % 16) + 16) % 16; return c < 8 ? typ * (1 + c * c * 3) : typ * 400; }
+      default: {   // probing: two points, a spike, a point a decade higher (autorange), leads off
+        const c = ((t % 16) + 16) % 16, multi = this.f().ranges.length > 1;
+        if (c < 4) return typ * 0.714;
+        if (c < 4.35) return typ * (1.43 - (c - 4) / 0.35 * 0.43);
+        if (c < 9) return typ;
+        if (c < 10.5) return multi ? typ * 2.2 : typ;
+        if (c < 13) return typ;
+        if (c < 14.6) return null;
+        return typ;
+      }
+    }
+  },
+
+  // one conversion: the signal, noise, autorange, OL; returns the value in base units or NaN for OL
+  convert(t) {
+    const f = this.f();
+    let x = this.signal(t);
+    if (x === null) {
+      if (f.open === 'ol') return NaN;
+      if (f.open === 'zero') x = 0;
+      else x = f.typ;
+    }
+    let r = f.ranges[this.rangeIdx];
+    const noise = (this.fn === 'acv' || this.fn === 'aci' ? 4e-4 : 1.6e-4) * r[0];
+    x += gauss() * noise;
+    if (this.auto && f.ranges.length > 1) {
+      const a = Math.abs(x);
+      const lower = this.rangeIdx > 0 ? f.ranges[this.rangeIdx - 1][0] : 0;
+      if (a > 1.15 * r[0] || (lower && a < 0.9 * lower)) {
+        let k = f.ranges.findIndex(rr => a <= 1.1 * rr[0]);
+        if (k < 0) k = f.ranges.length - 1;
+        if (k !== this.rangeIdx) { this.rangeIdx = k; r = f.ranges[k]; this.touch(); }
+      }
+    }
+    if (Math.abs(x) > 1.2 * r[0]) return NaN;
+    return x;
+  },
+
+  tick() {
+    this.now = this.clock();
+    if (this.nextAt === 0) this.nextAt = this.now;
+    const per = RATES[this.rate].per;
+    let n = 0;
+    while (this.nextAt <= this.now && n < 200) {
+      const t = this.nextAt;
+      this.nextAt += 1 / per;
+      n++;
+      if (this.run === 'hold') continue;
+      let x = this.convert(t);
+      if (this.rel && !isNaN(x)) x -= this.relOffset;
+      this.last = x; this.lastAt = t;
+      this.push(this.hist, t, x);
+      const s = this.stats;
+      const lim = this.limits();
+      if (isNaN(x) || x > lim.hi) s.high++; else if (x < lim.lo) s.low++;
+      if (isNaN(x)) s.ol++;
+      else {
+        s.n++; const d = x - s.mean; s.mean += d / s.n; s.m2 += d * (x - s.mean);
+        const tt = t - s.since, dt = tt - s.mt; s.mt += dt / s.n; s.ct += dt * (x - s.mean); s.m2t += dt * (tt - s.mt);
+        s.min = Math.min(s.min, x); s.max = Math.max(s.max, x);
+      }
+      // 2ND: AC volts riding on the same steps
+      const y = this.signal(t);
+      this.push(this.hist2, t, (y === null ? 0.004 : 2.533 * y / this.f().typ) + gauss() * 0.0008);
+      if (this.run === 'single') { this.run = 'hold'; this.touch(); }
+    }
+    if (this.nextAt < this.now - 1) this.nextAt = this.now;
+    if (this.last !== null && (this.shown === null || this.now - this.shownAt >= 1 / this.digitsHz)) { this.shown = this.last; this.shownAt = this.now; this.shownSeq = (this.shownSeq || 0) + 1; }
+    if (this.view.live) this.view.end = this.now;
+  },
+
+  // ---- actions (from buttons, keys and gestures)
+  setFn(k) {
+    if (!FUNCS[k] || k === this.fn) return;
+    this.fn = k; this.rangeIdx = 0; this.auto = this.f().ranges.length > 1; this.rel = false; this.relOffset = 0;
+    this.hist.len = 0; this.hist.head = 0; this.last = null; this.shown = null;
+    this.clearStats(); this.touch();
+  },
+  setRange(k) { if (k === 'auto') { this.auto = true; } else { this.auto = false; this.rangeIdx = k; } this.touch(); },
+  toggleRun() { this.run = this.run === 'run' ? 'hold' : 'run'; this.touch(); },
+  single() { this.run = 'single'; this.touch(); },
+  toggleRel() {
+    if (this.rel) { this.rel = false; this.relOffset = 0; }
+    else if (this.last !== null && !isNaN(this.last)) { this.rel = true; this.relOffset = this.last; }
+    this.clearStats(); this.touch();
+  },
+  goLive() { this.view.live = true; this.view.end = this.now; this.touch(); },
+
+  // ---- what the screen shows
+  rangeLabel() { const r = this.r(); return fmtNum(r[0] * r[2]) + ' ' + r[1]; },
+  decimals() { const ip = String(Math.floor(this.r()[0] * this.r()[2] + 1e-9)).length; return Math.max(0, 5 - ip + RATES[this.rate].extra); },
+  fmt(x) {
+    if (x === null || x === undefined) return '';
+    if (isNaN(x)) return 'OL';
+    return (x * this.r()[2]).toFixed(this.decimals());
+  },
+  // the slow state: what changes only with a key (the screen is rendered again when it does)
+  slow() {
+    const f = this.f(), r = this.r();
+    return {
+      fn: this.fn, unit: r[1], range: this.rangeLabel(), auto: this.auto, fixedRange: f.ranges.length < 2, rate: RATES[this.rate].label,
+      run: this.run, runLabel: this.run === 'run' ? 'RUN' : 'HOLD', rel: this.rel,
+      // the bar graph's scale: both full scales and their half
+      lo: '-' + fmtNum(r[0] * r[2]), hi: fmtNum(r[0] * r[2]), half: fmtNum(r[0] * r[2] / 2),
+    };
+  },
+  // the reading's uncertainty from the data sheet: ±(% of reading + % of range), plus 0.2 Ω on 2-wire without REL
+  spec() {
+    const r = this.r(), pr = r[3], pg = r[4];
+    if (pr === null || pr === undefined) return null;
+    const notes = [];
+    if (this.fn === 'acv' || this.fn === 'aci') notes.push('45 Hz – 1 kHz sine');
+    if (this.fn === '2w' && !this.rel) notes.push('+0.2 Ω without REL');
+    if (this.fn === 'cap' && !this.rel) notes.push('the spec needs REL');
+    return { pr, pg, add: this.fn === '2w' && !this.rel ? 0.2 : 0, notes };
+  },
+  uncertainty(x) { const sp = this.spec(); if (!sp || x === null || isNaN(x)) return NaN; return sp.pr / 100 * Math.abs(x) + sp.pg / 100 * this.r()[0] + sp.add; },
+  slowKey() { const s = this.slow(); return [s.fn, s.unit, s.range, s.auto, s.rate, s.run, s.rel, this.changed].join('|'); },
+};
+sim.clearStats();
+// start with a minute and a half of history, so the charts are full from the first frame
+sim.backfill = function (sec) {
+  const now = this.clock(), save = this.clock;
+  let fake = now - sec;
+  this.clock = () => fake;
+  this.stats.since = fake; this.nextAt = fake;
+  for (; fake < now; fake += 0.25) this.tick();
+  this.clock = save;
+};

@@ -8,13 +8,16 @@
 //! still.
 
 mod actions;
+mod bar;
 mod bench;
 mod bind;
 pub(crate) mod fonts;
 mod hist;
+mod icons;
 pub(crate) mod layout;
 mod plot;
 mod scale;
+mod under;
 mod xrgb;
 
 slint::include_modules!();
@@ -41,13 +44,15 @@ use xrgb::Xrgb8888;
 /// hand, so two runs draw the same.
 struct MeterPlatform {
     window: Rc<MinimalSoftwareWindow>,
+    /// a window for the next component made, in place of the meter's: the icons' sheet has its own (`icons`)
+    aside: icons::Aside,
     start: Instant,
     fixed_time: Rc<Cell<Option<Duration>>>,
 }
 
 impl Platform for MeterPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        Ok(self.window.clone())
+        Ok(self.aside.borrow_mut().take().unwrap_or_else(|| self.window.clone()))
     }
 
     fn duration_since_start(&self) -> Duration {
@@ -63,10 +68,14 @@ pub struct SlintView {
     actions: Rc<RefCell<Vec<Action>>>,
     /// The frame Slint draws into. Kept from one frame to the next, so only what changed is drawn again.
     frame: Vec<Xrgb8888>,
+    /// The lines of the frame an item was drawn on in the screen's last drawing (`under::Frame`).
+    lines: Vec<bool>,
     fixed_time: Rc<Cell<Option<Duration>>>,
     cv: Canvas,
     /// The next frame is drawn whole.
     whole: Cell<bool>,
+    /// A frame has been drawn: the first one is whole by itself.
+    started: Cell<bool>,
     /// The faces the value can be drawn in (`fonts`).
     faces: Vec<String>,
     /// The fingers: one is Slint's pointer, two a gesture on the trend (`crate::input::gesture`).
@@ -83,14 +92,19 @@ impl SlintView {
     pub fn new(scripted: bool) -> Result<Self, String> {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         let fixed_time = Rc::new(Cell::new(scripted.then_some(Duration::ZERO)));
+        let aside = icons::Aside::default();
         slint::platform::set_platform(Box::new(MeterPlatform {
             window: window.clone(),
+            aside: aside.clone(),
             start: Instant::now(),
             fixed_time: fixed_time.clone(),
         }))
         .map_err(|e| format!("slint platform: {e:?}"))?;
         let faces = fonts::register(fonts::dir(scripted).as_deref());
+        // the icons, drawn once (after the fonts: the keys' symbols have letters)
+        let sheet = icons::sheet(&aside)?;
         let ui = MainWindow::new().map_err(|e| format!("slint UI: {e}"))?;
+        ui.global::<Meter>().set_icon_sheet(sheet);
         window.set_size(PhysicalSize::new(W as u32, H as u32));
         ui.show().map_err(|e| format!("slint UI: {e}"))?;
         let actions = Rc::new(RefCell::new(Vec::new()));
@@ -102,9 +116,11 @@ impl SlintView {
             binding,
             actions,
             frame: vec![Xrgb8888::default(); (W * H) as usize],
+            lines: vec![false; H as usize],
             fixed_time,
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
+            started: Cell::new(false),
             faces,
             gestures: Gestures::default(),
             value_from: None,
@@ -117,26 +133,71 @@ impl SlintView {
     }
 
     /// Shows `app` and draws what changed since the last frame; returns the rectangles drawn (none: nothing changed).
+    /// A whole frame is one drawing; what changed is drawn a part of the screen at a time (`bind::Part`), so the
+    /// changes of one part are not merged with another's across the screen between them.
     pub fn render(&mut self, app: &App) -> Vec<Rect> {
-        self.binding.push(&self.ui, app);
-        slint::platform::update_timers_and_animations();
-        self.draw()
+        self.render_parts(app, true)
+    }
+
+    /// [`Self::render`]; without `section`, the section under the reading stays as it was drawn last (the running
+    /// meter gives it its own, slower pace: `View::frame_between`).
+    fn render_parts(&mut self, app: &App, section: bool) -> Vec<Rect> {
+        if self.whole.get() || !self.started.replace(true) {
+            self.binding.push(&self.ui, app);
+            slint::platform::update_timers_and_animations();
+            return self.draw();
+        }
+        let mut drawn = Vec::new();
+        self.binding.push_under(&self.ui, app);
+        for part in bind::Part::ALL {
+            if part == bind::Part::Rest && !section {
+                self.binding.push_over(&self.ui, app);
+            } else {
+                self.binding.push_part(&self.ui, app, part);
+            }
+            slint::platform::update_timers_and_animations();
+            drawn.extend(self.draw());
+        }
+        drawn
     }
 
     /// Draws what changed since the last frame; the rectangles drawn.
     fn draw(&mut self) -> Vec<Rect> {
         let mut drawn = Vec::new();
-        let frame = &mut self.frame;
+        // the bar graph's track first. What of it was painted anew goes straight into the frame where the frame
+        // shows its band's pixels as they are: no drawing of the screen, which would walk its every item for a
+        // column or two of the track. Where an item lies over them, the screen is told to draw the place again (a
+        // whole frame draws it with all the rest)
         let whole = self.whole.replace(false);
+        if let Some(r) = self.binding.take_bar().filter(|_| !whole) {
+            let band = self.binding.bar_under.borrow();
+            if band.bare(r) {
+                band.copy(&mut self.frame, W as usize, r);
+                drawn.push(r);
+            } else {
+                drop(band);
+                self.binding.redraw_bar(&self.ui, r);
+            }
+        }
+        let (frame, lines, binding) = (&mut self.frame, &mut self.lines, &self.binding);
         self.window.draw_if_needed(|r| {
             if whole {
                 r.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
             }
-            let region = r.render(frame, W as usize);
+            lines.fill(false);
+            let boxes: Vec<Rect> = {
+                // what the screen has under its items: the frame fills its own background from it
+                let (charts, bar) = (binding.under.borrow(), binding.bar_under.borrow());
+                let mut frame = under::Frame { px: frame, w: W as usize, under: [&charts, &bar], lines };
+                let region = r.render_into_buffer(&mut frame);
+                region.iter().map(|(p, s)| Rect::new(p.x, p.y, s.width as i32, s.height as i32)).collect()
+            };
             if whole {
                 r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
             }
-            drawn.extend(region.iter().map(|(p, s)| Rect::new(p.x, p.y, s.width as i32, s.height as i32)));
+            // what of the bar's band the frame shows as it is now: where no item was drawn over it
+            binding.bar_under.borrow_mut().drawn(&boxes, lines);
+            drawn.extend(boxes);
         });
         drawn
     }
@@ -189,9 +250,10 @@ impl SlintView {
     }
 
     /// Where the trend's grid takes two-finger gestures now: on the main screen, with nothing open over it and the
-    /// time chart on show (not the histogram).
+    /// trend on show (not another view of its section).
     fn chart_area(&self, app: &App) -> Option<Area> {
-        (app.screen == Screen::Main && app.overlays().is_empty() && !app.trend.hist).then(|| Area {
+        let trend = app.section == crate::app::Section::Trend;
+        (app.screen == Screen::Main && app.overlays().is_empty() && trend).then(|| Area {
             x: self.ui.get_trend_grid_x().round() as i32,
             y: self.ui.get_trend_grid_y().round() as i32,
             w: self.ui.get_trend_points(),
@@ -225,10 +287,17 @@ impl SlintView {
         }
     }
 
-    /// Every button on screen, in the order they are drawn.
+    /// Every button on screen, in the order they are drawn, each once (the query finds one under a `visible` binding
+    /// twice: as it is and through the binding's wrapper).
     fn buttons(&self) -> Vec<i_slint_backend_testing::ElementHandle> {
         use i_slint_backend_testing::{AccessibleRole, ElementQuery};
-        ElementQuery::from_root(&self.ui).match_descendants().match_accessible_role(AccessibleRole::Button).find_all()
+        let all = ElementQuery::from_root(&self.ui).match_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+        let key = |b: &i_slint_backend_testing::ElementHandle| {
+            let (p, s) = (b.absolute_position(), b.size());
+            (b.accessible_label(), p.x.to_bits(), p.y.to_bits(), s.width.to_bits(), s.height.to_bits())
+        };
+        let mut seen = std::collections::HashSet::new();
+        all.into_iter().filter(|b| seen.insert(key(b))).collect()
     }
 
     /// The list that scrolls holding button `el`, and where its room is on screen (top, bottom).
@@ -357,7 +426,16 @@ impl View for SlintView {
         (drawn, self.frame_words())
     }
 
+    fn frame_between(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        let drawn = self.render_parts(app, false);
+        (drawn, self.frame_words())
+    }
+
     fn bar_frame(&mut self, app: &App) -> (Vec<Rect>, &[u32]) {
+        // the first frame of all is a whole one: everything is shown before anything is drawn
+        if !self.started.get() {
+            return self.frame(app);
+        }
         self.binding.push_bar(&self.ui, app);
         let drawn = self.draw();
         (drawn, self.frame_words())
@@ -408,19 +486,19 @@ mod tests {
         let (mut v, mut app) = (view(), App::new());
         app.run(Action::MenuOpen(MenuPage::Display));
         // the row's name is no slider
-        v.tap(&mut app, 640, 124);
+        v.tap(&mut app, 640, 128);
         assert_eq!(app.brightness, 100);
-        assert_eq!(app.toast, "no control at 640,124");
-        // the track starts at x 766 and is 136 px wide
-        v.touch(&mut app, Touch::new(0, Phase::Down, 780, 124));
+        assert_eq!(app.toast, "no control at 640,128");
+        // the track starts at x 776 and is 132 px wide
+        v.touch(&mut app, Touch::new(0, Phase::Down, 790, 128));
         assert_eq!(app.brightness, 10);
-        v.touch(&mut app, Touch::new(0, Phase::Move, 834, 124));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 842, 128));
         assert_eq!(app.brightness, 50);
         // past the end of the track: the most there is
-        v.touch(&mut app, Touch::new(0, Phase::Move, 1000, 130));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 1000, 134));
         assert_eq!(app.brightness, 100);
-        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 130));
-        assert_eq!(app.brightness, 98);
+        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 134));
+        assert_eq!(app.brightness, 93);
         assert_eq!(app.menu_page(), Some(MenuPage::Display));
     }
 
@@ -431,7 +509,7 @@ mod tests {
         v.press(&mut app, "Low").unwrap();
         assert!(app.keyboard().is_some());
         // the menu stays under the keyboard; only the keys act
-        v.tap(&mut app, 700, 124);
+        v.tap(&mut app, 700, 128);
         assert!(app.keyboard().is_some());
         for key in ["C", "1", ".", "5", "OK"] {
             v.press(&mut app, key).unwrap();
@@ -576,29 +654,25 @@ mod tests {
     fn the_slider_keeps_its_value_when_a_second_finger_cancels_it() {
         let (mut v, mut app) = (view(), App::new());
         app.run(Action::MenuOpen(MenuPage::Display));
-        v.touch(&mut app, Touch::new(0, Phase::Down, 834, 124));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 842, 128));
         assert_eq!(app.brightness, 50);
         v.touch(&mut app, Touch::new(1, Phase::Down, 600, 400));
-        v.touch(&mut app, Touch::new(0, Phase::Move, 900, 124));
-        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 124));
+        v.touch(&mut app, Touch::new(0, Phase::Move, 900, 128));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 900, 128));
         v.touch(&mut app, Touch::new(1, Phase::Up, 600, 400));
         assert_eq!(app.brightness, 50, "kept where it was when the press ended");
         assert_eq!(app.menu_page(), Some(MenuPage::Display));
     }
 
     #[test]
-    fn the_grid_takes_gestures_on_the_main_screen_only() {
+    fn the_trend_takes_gestures_while_it_is_on_show() {
         let (v, mut app) = (view(), App::new());
         let mut v = v;
         v.render(&app);
-        let a = v.chart_area(&app).expect("the main screen's grid");
-        assert!(a.w > 400 && a.h > 100 && a.x + a.w <= W && a.y + a.h <= H, "{a:?}");
-        // with the 2ND the trend has less room, and a pinch on its grid still steps the span
-        app.run(Action::Second(Some(Function::Acv)));
-        v.render(&app);
-        let b = v.chart_area(&app).expect("the grid beside the 2ND");
-        assert_ne!(a, b);
-        let (cx, cy) = (b.x + b.w / 2, b.y + b.h / 2);
+        let a = v.chart_area(&app).expect("the trend's plot");
+        assert_eq!((a.x, a.y, a.w, a.h), (70, 353, 858, 135), "the plot of the section's frame");
+        // a pinch across it steps the span
+        let (cx, cy) = (a.x + a.w / 2, a.y + a.h / 2);
         v.touches(&mut app, &[Touch::new(0, Phase::Down, cx - 50, cy)]);
         v.touches(&mut app, &[Touch::new(1, Phase::Down, cx + 50, cy)]);
         for k in 1..=8 {
@@ -607,12 +681,17 @@ mod tests {
         }
         v.touches(&mut app, &[Touch::new(0, Phase::Up, cx - 106, cy), Touch::new(1, Phase::Up, cx + 106, cy)]);
         assert_eq!(app.trend.span, crate::app::TrendSpan::S10, "two steps shorter");
-        // nothing open over it, and the time chart on show
+        // nothing open over it, and no other view of the section in its place
         app.run(Action::MenuOpen(MenuPage::Display));
         assert_eq!(v.chart_area(&app), None);
         app.run(Action::MenuToggle);
-        app.trend.hist = true;
-        assert_eq!(v.chart_area(&app), None);
+        assert!(v.chart_area(&app).is_some());
+        for section in [crate::app::Section::Histogram, crate::app::Section::Statistics, crate::app::Section::Second] {
+            app.run(Action::Section(section));
+            assert_eq!(v.chart_area(&app), None, "{section:?}");
+        }
+        app.run(Action::Section(crate::app::Section::Trend));
+        assert!(v.chart_area(&app).is_some());
     }
 
     #[test]
@@ -682,13 +761,181 @@ mod tests {
             app.measure();
         }
         v.render(&app);
-        // the same shape, other digits: the left column, the unit and the unchanged digits stay (the trend box, which
-        // takes every reading as it comes, redraws apart)
+        // the same shape, other digits: the unit and the unchanged digits stay (the section under the card, which takes
+        // every reading as it comes, redraws apart)
         app.set_input(0.0517);
         app.measure();
-        let in_trend = |r: &&crate::ui::Rect| r.x >= 300 && r.y >= 280 && r.y + r.h <= 525;
-        let area: i32 = v.render(&app).iter().filter(|r| !in_trend(r)).map(|r| r.w * r.h).sum();
+        let in_section = |r: &&crate::ui::Rect| r.y >= 291 && r.y + r.h <= 525;
+        let rects = v.render(&app);
+        let area: i32 = rects.iter().filter(|r| !in_section(r)).map(|r| r.w * r.h).sum();
+        // and the section takes its own, not the screen up to the digits
+        assert!(rects.iter().all(|r| in_section(&r) || r.y + r.h <= 291), "{rects:?}");
         assert!(area > 0 && area < 60_000, "a new last digit redraws {area} px");
+    }
+
+    #[test]
+    fn a_move_of_the_bar_redraws_where_it_moved() {
+        // the bar's own frames, between the readings: the fill's end moves, and what is drawn is the columns it moved
+        // over, not the fill from zero; a conversion that leaves the end on its pixel draws nothing
+        let (mut v, mut app) = (view(), App::new());
+        let bar = bar_at;
+        bar(&mut app, 0.0850);
+        v.render(&app);
+        let area = |r: &[Rect]| r.iter().map(|r| r.w * r.h).sum::<i32>();
+        // 100 mV, 120 % each way: 0.24 mV a pixel
+        bar(&mut app, 0.0851);
+        assert!(v.bar_frame(&app).0.is_empty(), "a tenth of a millivolt is not a pixel of the bar");
+        bar(&mut app, 0.0860);
+        let rects = v.bar_frame(&app).0;
+        assert_eq!(rects, [Rect::new(20 + 841, 225, 4, 18)], "a millivolt: four columns of the track's rows");
+        // across the zero: from the one end to the other, and still not the track
+        bar(&mut app, -0.0910);
+        let rects = v.bar_frame(&app).0;
+        assert!(area(&rects) <= 984 * 18 && rects.iter().all(|r| r.h == 18), "{rects:?}");
+        // the frames leave what a whole frame draws
+        for value in [0.05, -0.03, 0.119, 0.0, -0.2, 0.0004] {
+            bar(&mut app, value);
+            v.bar_frame(&app);
+            let partial = v.canvas(&app).px.clone();
+            v.redraw_all();
+            assert!(partial == v.canvas(&app).px, "the bar at {value}: the frames differ from a whole frame");
+        }
+    }
+
+    /// A conversion for the bar: DC volts on the 100 mV range, whose track is 0.24 mV a pixel from -120 to 120 mV.
+    fn bar_at(app: &mut App, value: f64) {
+        app.bar = Some(opendm858_dmm::core::bar::Bar { function: Function::Dcv, value, overload: false, range: 0 });
+    }
+
+    #[test]
+    fn the_bars_track_is_drawn_as_the_screen_drew_it() {
+        // the track is pixels of ours under the screen's items (bar.rs): the card's colour about it, what the range
+        // takes past its full scale at both ends, the range, the fill from the zero in the middle, the limits' lines
+        let (mut v, mut app) = (view(), App::new());
+        bar_at(&mut app, 0.0600);
+        (app.limit_on, app.limit_lo, app.limit_hi) = (true, -0.03, 0.09);
+        v.render(&app);
+        let t = app.theme;
+        let px = |v: &SlintView, x: usize, y: usize| v.frame_words()[y * W as usize + x];
+        let mix = |a: u32, b: u32, f: f32| {
+            let c = |v: u32| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8);
+            let m = c(a).mix(&c(b), f);
+            (m.red() as u32) << 16 | (m.green() as u32) << 8 | m.blue() as u32
+        };
+        // the track's rows are 225 to 242, its columns 20 to 1003: 492 of them to the zero, 410 to a full scale
+        for y in [225, 242] {
+            assert_eq!(px(&v, 19, y), t.panel, "the card, left of the track");
+            assert_eq!(px(&v, 1004, y), t.panel, "and right of it");
+            assert_eq!(px(&v, 20, y), mix(t.unlit, t.panel, 0.45), "past the range's full scale");
+            assert_eq!(px(&v, 20 + 81, y), mix(t.unlit, t.panel, 0.45));
+            assert_eq!(px(&v, 20 + 82, y), t.unlit, "the range, from -100 mV");
+            assert_eq!(px(&v, 20 + 491, y), t.unlit, "up to the zero");
+            assert_eq!(px(&v, 20 + 492, y), t.bar_fill, "the fill, from the zero");
+            assert_eq!(px(&v, 20 + 737, y), t.bar_fill, "to 60 mV");
+            assert_eq!(px(&v, 20 + 738, y), t.unlit);
+            assert_eq!(px(&v, 20 + 901, y), t.unlit, "the range, to 100 mV");
+            assert_eq!(px(&v, 20 + 902, y), mix(t.unlit, t.panel, 0.45));
+            assert_eq!(px(&v, 1003, y), mix(t.unlit, t.panel, 0.45));
+        }
+        for x in [20, 500, 1003] {
+            assert_eq!((px(&v, x, 224), px(&v, x, 243)), (t.panel, t.panel), "the card over and under the track");
+        }
+        // the limits: a line of two columns in a cut of four, three rows past the track either way
+        for (value, column) in [(-0.03, 369), (0.09, 861)] {
+            for y in [222, 230, 245] {
+                let line: Vec<u32> = (column - 3..column + 3).map(|c| px(&v, 20 + c, y)).collect();
+                let beside = |c: usize| if (225..243).contains(&y) { px(&v, 20 + c, 228) } else { t.panel };
+                assert_eq!(line, [beside(column - 3), t.panel, t.limit, t.limit, t.panel, beside(column + 2)], "{value} V, row {y}");
+            }
+            // (under it the scale's ticks begin)
+            assert!(px(&v, 20 + column, 221) == t.panel && px(&v, 20 + column, 246) != t.limit, "no further");
+        }
+        // a limit failed: the fill a quieter red; an overload: the danger colour over the whole track
+        bar_at(&mut app, 0.1000);
+        app.limit_pass = Some(false);
+        v.bar_frame(&app);
+        assert_eq!(px(&v, 20 + 600, 230), mix(t.fail, t.unlit, 0.72));
+        app.limit_on = false;
+        app.bar = app.bar.map(|b| opendm858_dmm::core::bar::Bar { overload: true, ..b });
+        v.bar_frame(&app);
+        assert!((0..984).all(|c| px(&v, 20 + c, 230) == t.danger), "from end to end");
+        assert_eq!(px(&v, 19, 230), t.panel);
+        // a function without a range to fill has no bar: the card's colour where the track was
+        app.run(Action::Function(Function::Freq));
+        v.render(&app);
+        assert!((4..1020).all(|x| px(&v, x, 225) == t.panel && px(&v, x, 242) == t.panel));
+    }
+
+    #[test]
+    fn a_move_of_the_bar_under_nothing_is_no_drawing_of_the_screen() {
+        // the frame shows the track's pixels as they are wherever no item lies over them: a move there is copied
+        // into it, and the screen - which would walk its every item to draw a column or two - is not asked. Under a
+        // list or the menu's shade the screen draws the place again, with what lies there
+        let (mut v, mut app) = (view(), App::new());
+        bar_at(&mut app, -0.0600);
+        v.render(&app);
+        // whether the screen was told to draw a part of the track again: the mark's colour is another one each time
+        let told = |v: &SlintView| v.ui.global::<Meter>().get_bar_drawn();
+        fn whole(v: &mut SlintView, app: &App, what: &str) {
+            let partial = v.frame_words().to_vec();
+            v.redraw_all();
+            assert!(partial == v.canvas(app).px, "{what}: the frames differ from a whole frame");
+        }
+        let mark = told(&v);
+        bar_at(&mut app, -0.0650);
+        // 5 mV: the twenty columns from 226 to 245
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
+        assert_eq!(told(&v), mark, "copied: the screen drew nothing");
+        whole(&mut v, &app, "copied");
+        // the range's list hangs from its button over the track's columns 197 to 294, the fill's end among them
+        app.run(Action::RangeDropdown);
+        v.render(&app);
+        let mark = told(&v);
+        bar_at(&mut app, -0.0600);
+        let rects = v.bar_frame(&app).0;
+        assert!(!rects.is_empty() && told(&v) != mark, "under the list: the screen's to draw, {rects:?}");
+        whole(&mut v, &app, "under the list");
+        // beside the list, and across its edge: whichever way, what a whole frame draws (the frame knows the lines
+        // an item was drawn on, not where on them: a line with the list on it is the screen's from end to end)
+        for value in [0.0, 0.0500, -0.0600, 0.1100, -0.0450] {
+            bar_at(&mut app, value);
+            v.bar_frame(&app);
+            whole(&mut v, &app, "beside the list");
+        }
+        // the list closed: bare again from end to end
+        app.run(Action::RangeDropdown);
+        v.render(&app);
+        bar_at(&mut app, -0.0600);
+        v.bar_frame(&app);
+        let mark = told(&v);
+        bar_at(&mut app, -0.0650);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
+        assert_eq!(told(&v), mark, "the list is gone: copied");
+        whole(&mut v, &app, "after the list");
+        // the menu shades the whole screen: nothing of the track lies bare under it
+        app.run(Action::MenuToggle);
+        v.render(&app);
+        let mark = told(&v);
+        bar_at(&mut app, 0.1000);
+        v.bar_frame(&app);
+        assert!(told(&v) != mark, "under the menu's shade");
+        whole(&mut v, &app, "under the menu");
+        app.run(Action::MenuToggle);
+        v.render(&app);
+        // a page in the reading's place, and back: the track as it is now, under nothing
+        app.run(Action::Screen(Screen::Math));
+        v.render(&app);
+        bar_at(&mut app, -0.0200);
+        v.bar_frame(&app);
+        whole(&mut v, &app, "behind a page");
+        app.run(Action::Back);
+        v.render(&app);
+        whole(&mut v, &app, "back from the page");
+        let mark = told(&v);
+        bar_at(&mut app, -0.0100);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 410, 225, 41, 18)]);
+        assert_eq!(told(&v), mark);
+        whole(&mut v, &app, "copied again");
     }
 
     #[test]
@@ -725,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_redraws_only_the_trend_box() {
+    fn a_scroll_redraws_only_the_section() {
         // a steady input: the value stays, the trend's readings move left under the grid
         let (mut v, mut app) = (view(), scripted_app());
         app.set_input(0.05);
@@ -738,7 +985,7 @@ mod tests {
             app.measure();
             for r in v.render(&app) {
                 drawn += r.w * r.h;
-                assert!(r.x >= 300 && r.y >= 280 && r.y + r.h <= 525, "a scroll redraws the trend only: {r:?}");
+                assert!(r.y >= 291 && r.y + r.h <= 525, "a scroll redraws the section only: {r:?}");
             }
         }
         assert!(drawn > 0, "the readings moved");
@@ -763,12 +1010,146 @@ mod tests {
                 if i % 30 == 29 {
                     let partial = v.canvas(&app).px.clone();
                     v.redraw_all();
-                    assert!(partial == v.canvas(&app).px, "{}: the frames differ from a whole frame", span.label());
+                    let whole = v.canvas(&app).px.clone();
+                    assert!(partial == whole, "{}: the frames differ from a whole frame", span.label());
                 }
             }
             if app.meter.is_holding() {
                 app.run(Action::RunHold);
             }
+        }
+    }
+
+    #[test]
+    fn the_trend_scale_goes_by_the_readings_since_a_range_set_by_hand() {
+        // 10 mV with noise of a hundred-thousandth of the range: microvolts on 100 mV, ten millivolts on 1000 V (the
+        // simulated meter with the DM858's noise and timing)
+        let mut v = view();
+        let mut app = App::start(
+            crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Dm858, crate::app::SIM_INPUT),
+            None,
+            crate::app::Clock::sim(crate::script::FRAME),
+        );
+        app.set_noise(1e-5).unwrap();
+        app.set_input(0.01);
+        for _ in 0..5 {
+            app.measure();
+        }
+        app.run(Action::TrendClear);
+        fn span(v: &mut SlintView, app: &mut App, readings: usize) -> (f64, f64) {
+            for _ in 0..readings {
+                app.measure();
+            }
+            v.render(app);
+            v.binding.shown_axis().expect("a scale")
+        }
+        let (lo, hi) = span(&mut v, &mut app, 60);
+        assert!(hi - lo < 1e-4, "the noise of 100 mV: {lo}..{hi}");
+        app.run(Action::Range(4));
+        let (lo, hi) = span(&mut v, &mut app, 60);
+        assert!(hi - lo > 5e-3 && lo < 0.01 && hi > 0.01, "the scatter of 1000 V: {lo}..{hi}");
+        let mem = app.meter.memory();
+        let scatter = mem.range(mem.span().first, mem.span().total).map(|r| (r.value - 0.01).abs()).fold(0.0, f64::max);
+        assert!(scatter > 1e-3, "which is on show: a reading {scatter} V off");
+        // back by hand: the scale of the readings since, at once - not that of the scatter still on show
+        app.run(Action::Range(0));
+        let (lo, hi) = span(&mut v, &mut app, 3);
+        assert!(hi - lo < 1e-4 && lo < 0.01 && hi > 0.01, "the noise of 100 mV again: {lo}..{hi}");
+        // what the frames leave is what a whole frame draws: the readings before run off the scale
+        let partial = v.canvas(&app).px.clone();
+        v.redraw_all();
+        assert!(partial == v.canvas(&app).px, "the frames differ from a whole frame");
+        // set by hand into an overload: no reading with a value to go by yet, and the scale stays as it is
+        app.run(Action::Range(4));
+        app.set_input(5.0);
+        let on_1000 = span(&mut v, &mut app, 20);
+        app.run(Action::Range(0));
+        assert_eq!(span(&mut v, &mut app, 10), on_1000);
+        assert_eq!(app.main_text(), "OL mV");
+        // autorange switched on finds 10 V: by hand still. The range it takes after that follows the signal: the
+        // readings before it stay on the scale
+        app.run(Action::Auto);
+        let (lo, hi) = span(&mut v, &mut app, 20);
+        assert_eq!(app.meter.snapshot().range, 2);
+        assert!(hi - lo < 0.01 && lo < 5.0 && hi > 5.0, "the noise of 10 V: {lo}..{hi}");
+        app.set_input(0.5);
+        let (lo, hi) = span(&mut v, &mut app, 30);
+        assert_eq!(app.meter.snapshot().range, 1, "on 1 V by itself");
+        assert!(lo < 0.5 && hi > 5.0, "5 V and 0.5 V on one scale: {lo}..{hi}");
+    }
+
+    #[test]
+    fn the_bar_may_be_the_first_thing_drawn() {
+        // the running meter draws the bar as soon as a conversion is there, which may be before its first frame: that
+        // one is a whole frame all the same, the band under the section in its colour from edge to edge
+        let (mut v, mut app) = (view(), scripted_app());
+        app.measure();
+        let first = v.bar_frame(&app).0;
+        assert_eq!(first.iter().map(|r| r.w * r.h).sum::<i32>(), W * H, "the first frame is whole");
+        let partial = v.canvas(&app).px.clone();
+        v.redraw_all();
+        assert!(partial == v.canvas(&app).px, "the frames differ from a whole frame");
+        // another theme: the band under the section is another colour from edge to edge, though no item is there
+        app.run(Action::Theme(crate::theme::ThemeId::Light));
+        let partial = v.canvas(&app).px.clone();
+        let edge = partial[(layout::H as usize - 180) * W as usize + 8];
+        assert_eq!(edge, app.theme.panel, "the band's edge is the panel's colour");
+        v.redraw_all();
+        assert!(partial == v.canvas(&app).px, "after another theme the frames differ from a whole frame");
+    }
+
+    #[test]
+    fn the_charts_lie_under_what_is_open_over_them() {
+        // the charts are drawn into the pixels the screen has under its items (under.rs): what opens over one is drawn
+        // over it and goes without a trace, and another view, another theme, the menu's shade and a page in the
+        // section's place all leave what a whole frame draws
+        let (mut v, mut app) = (view(), scripted_app());
+        app.set_noise(0.01).unwrap();
+        for _ in 0..40 {
+            app.measure();
+        }
+        fn step(v: &mut SlintView, app: &mut App, what: &str) -> Vec<u32> {
+            for _ in 0..3 {
+                app.measure();
+            }
+            let partial = v.canvas(app).px.clone();
+            v.redraw_all();
+            assert!(partial == v.canvas(app).px, "{what}: the frames differ from a whole frame");
+            partial
+        }
+        // rows of the chart's top that the range list covers when it is open, under its last button
+        let covered = |px: &[u32]| (354..362).flat_map(|y| px[y * W as usize + 230..y * W as usize + 410].to_vec()).collect::<Vec<u32>>();
+        let trend = step(&mut v, &mut app, "the trend");
+        v.press(&mut app, "AUTO").unwrap();
+        let open = step(&mut v, &mut app, "a list over the trend");
+        assert_ne!(covered(&trend), covered(&open), "the list covers the chart's grid");
+        app.run(Action::Section(crate::app::Section::Statistics));
+        let over_statistics = step(&mut v, &mut app, "the list over the statistics");
+        assert_eq!(covered(&open), covered(&over_statistics), "and is the same list over anything");
+        app.run(Action::Section(crate::app::Section::Trend));
+        v.tap(&mut app, 400, 560);
+        assert!(app.overlays().is_empty());
+        step(&mut v, &mut app, "the list gone");
+        for section in crate::app::Section::ALL {
+            app.run(Action::Section(section));
+            step(&mut v, &mut app, section.word());
+            // the menu shades the screen, the chart with it
+            app.run(Action::MenuToggle);
+            step(&mut v, &mut app, "the menu");
+            app.run(Action::MenuToggle);
+            step(&mut v, &mut app, "the menu gone");
+            app.toast = "A toast at the section's foot".into();
+            step(&mut v, &mut app, "a toast");
+            app.toast.clear();
+            for id in [crate::theme::ThemeId::Light, crate::theme::ThemeId::Dark] {
+                app.run(Action::Theme(id));
+                step(&mut v, &mut app, id.name());
+            }
+            // a page takes the section's place: the window's own colour between its cards, no chart
+            app.run(Action::Screen(Screen::Math));
+            step(&mut v, &mut app, "a page");
+            app.run(Action::Back);
+            step(&mut v, &mut app, "the page gone");
         }
     }
 
@@ -785,7 +1166,7 @@ mod tests {
         }
         let px = v.canvas(&app).px.clone();
         let danger = app.theme.danger;
-        let ticks = (300..906).filter(|&x| (280..330).any(|y| px[(y * W + x) as usize] == danger)).count();
+        let ticks = (70..928).filter(|&x| (353..358).any(|y| px[(y * W + x) as usize] == danger)).count();
         assert!(ticks > 0, "a red tick at the top of the chart");
     }
 

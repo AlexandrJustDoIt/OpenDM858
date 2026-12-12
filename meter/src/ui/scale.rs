@@ -3,13 +3,14 @@
 
 //! The trend's scales: a value axis that is round and holds still, and the time grid.
 //!
-//! The value axis has [`DIVISIONS`] divisions of a 1-2-5 step, from a multiple of the step, so its labels are round
-//! numbers and only their texts change. [`AxisHold`] keeps it until the data leaves it (it grows at once, with some
-//! headroom) or has used less than [`SHRINK_BELOW`] of it for [`SHRINK_AFTER`] seconds: noise does not re-label it.
+//! The value axis is divisions of a 1-2-5 step, from a multiple of the step to another - three to
+//! [`MAX_DIVISIONS`] of them, as few as cover the data - so its labels are round numbers and the data fills most of
+//! it. [`AxisHold`] keeps it until the data leaves it (it grows at once, with some headroom) or has used less than
+//! [`SHRINK_BELOW`] of it for [`SHRINK_AFTER`] seconds: noise does not re-label it.
 //! The time grid sits at fixed distances from now (the right edge): the data scrolls under it.
 
-/// The divisions of the value axis.
-pub const DIVISIONS: u32 = 4;
+/// The most divisions a value axis has.
+pub const MAX_DIVISIONS: u32 = 6;
 /// The axis shrinks when the data uses less than this share of it ...
 pub const SHRINK_BELOW: f64 = 0.3;
 /// ... for this long (seconds).
@@ -17,20 +18,21 @@ pub const SHRINK_AFTER: f64 = 3.0;
 /// The room left above and below the data when the axis is built, as a share of the data's span.
 pub const HEADROOM: f64 = 0.05;
 
-/// A value axis: [`DIVISIONS`] steps of `step` up from `lo`.
+/// A value axis: `n` steps of `step` up from `lo`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Axis {
     pub lo: f64,
     pub step: f64,
+    pub n: u32,
 }
 
 impl Axis {
     pub fn hi(&self) -> f64 {
-        self.lo + self.step * DIVISIONS as f64
+        self.lo + self.step * self.n as f64
     }
 
     pub fn span(&self) -> f64 {
-        self.step * DIVISIONS as f64
+        self.step * self.n as f64
     }
 
     /// The value of division line `i` (0 is the bottom).
@@ -45,7 +47,8 @@ impl Axis {
     }
 }
 
-/// The smallest axis of a 1-2-5 x 10^k step that covers `lo..hi`, at least `min_span` wide.
+/// The axis of the smallest 1-2-5 x 10^k step that covers `lo..hi`, at least `min_span` wide, in no more than
+/// [`MAX_DIVISIONS`] steps: from the multiple of the step at or under `lo` to the one at or over `hi`.
 pub fn nice_axis(lo: f64, hi: f64, min_span: f64) -> Axis {
     let (mut lo, mut hi) = (lo.min(hi), lo.max(hi));
     let min_span = if min_span > 0.0 { min_span } else { (lo.abs().max(hi.abs()) * 1e-6).max(1e-15) };
@@ -54,7 +57,7 @@ pub fn nice_axis(lo: f64, hi: f64, min_span: f64) -> Axis {
         lo = c - min_span / 2.0;
         hi = c + min_span / 2.0;
     }
-    let raw = (hi - lo) / DIVISIONS as f64;
+    let raw = (hi - lo) / MAX_DIVISIONS as f64;
     let mut decade = 10f64.powf(raw.log10().floor());
     loop {
         for m in [1.0, 2.0, 5.0] {
@@ -62,9 +65,11 @@ pub fn nice_axis(lo: f64, hi: f64, min_span: f64) -> Axis {
             if step < raw * (1.0 - 1e-9) {
                 continue;
             }
-            let base = (lo / step).floor() * step;
-            if base + step * DIVISIONS as f64 >= hi - step * 1e-9 {
-                return Axis { lo: base, step };
+            // an end that is a multiple of the step, give or take the arithmetic, is that multiple
+            let base = (lo / step + 1e-9).floor();
+            let n = ((hi / step - 1e-9).ceil() - base).max(1.0);
+            if n <= MAX_DIVISIONS as f64 {
+                return Axis { lo: base * step, step, n: n as u32 };
             }
         }
         decade *= 10.0;
@@ -125,12 +130,16 @@ pub fn time_step(span: f64) -> f64 {
     TIME_STEPS.iter().copied().find(|s| span / s <= 7.0).unwrap_or(TIME_STEPS[TIME_STEPS.len() - 1])
 }
 
-/// The label of a time grid line `ago` seconds before now: `-50 s`, `-1:30`, `-5 min`, `-2 h`, `-1:30 h`.
-pub fn time_label(ago: f64) -> String {
+/// The label of a time `ago` seconds before now on a scale that reaches `furthest` seconds back. A scale's labels
+/// share one unit: seconds up to three minutes (`-50 s`, `-60 s`), then minutes (`-5 min`, and `-1:30` between whole
+/// ones), and hours past three of them (`-2 h`, `-1:30 h`). Now itself is `0 s`.
+pub fn time_label(ago: f64, furthest: f64) -> String {
     let s = ago.round() as u64;
-    if s < 60 {
+    if s == 0 {
+        "0 s".into()
+    } else if furthest < 180.5 {
         format!("-{s} s")
-    } else if s < 3600 {
+    } else if furthest < 180.5 * 60.0 {
         if s.is_multiple_of(60) { format!("-{} min", s / 60) } else { format!("-{}:{:02}", s / 60, s % 60) }
     } else if s.is_multiple_of(3600) {
         format!("-{} h", s / 3600)
@@ -194,7 +203,7 @@ pub fn by_fingers(
 pub fn axis_labels(axis: &Axis, factor: f64) -> Vec<String> {
     let step = axis.step / factor;
     let dec = (-(step.log10() + 1e-9).floor()).clamp(0.0, 6.0) as usize;
-    (0..=DIVISIONS)
+    (0..=axis.n)
         .map(|i| {
             let v = axis.value(i) / factor;
             // no "-0.0" at zero
@@ -238,12 +247,18 @@ mod tests {
 
     #[test]
     fn nice_axis_is_round_and_covers_the_data() {
-        // 2 mV steps from 50 mV end at 58 mV, short of 58.7: the smallest step that covers it is 5 mV
+        // 2 mV steps from 50 mV: five of them reach 58.7 mV, four reach 57.7; 1 mV steps would take more than six
         let a = nice_axis(0.0512, 0.0587, 0.0);
-        assert_eq!(a, Axis { lo: 0.05, step: 0.005 });
+        assert_eq!(a, Axis { lo: 0.05, step: 0.002, n: 5 });
         let a = nice_axis(0.0512, 0.0577, 0.0);
-        assert_eq!(a, Axis { lo: 0.05, step: 0.002 });
+        assert_eq!(a, Axis { lo: 0.05, step: 0.002, n: 4 });
         assert!(a.contains(0.0512, 0.0577));
+        // a swing of 20 to 100 mV with its headroom: 20 mV steps from 0 to 120, not 50 mV steps to 200
+        let a = nice_axis(0.016, 0.104, 0.0);
+        assert_eq!((a.lo, a.step, a.n), (0.0, 0.02, 6));
+        // an end on a step is that step, not one beyond it
+        let a = nice_axis(0.0, 0.1, 0.0);
+        assert_eq!((a.lo, a.step, a.n), (0.0, 0.02, 5));
         let a = nice_axis(-3.3, 12.0, 0.0);
         assert_eq!((a.lo, a.step), (-5.0, 5.0));
         // a flat trace gets the minimum span, centred
@@ -261,6 +276,7 @@ mod tests {
             let m = a.step / 10f64.powf(a.step.log10().floor());
             assert!([1.0, 2.0, 5.0].iter().any(|x| (m - x).abs() < 1e-9), "{lo}..{hi}: step {}", a.step);
             assert!(a.contains(lo, hi), "{lo}..{hi}: {a:?}");
+            assert!((3..=MAX_DIVISIONS).contains(&a.n), "{lo}..{hi}: {} divisions", a.n);
             assert!((a.lo / a.step - (a.lo / a.step).round()).abs() < 1e-6, "starts on a multiple of the step");
         }
     }
@@ -293,21 +309,27 @@ mod tests {
     }
 
     #[test]
-    fn time_labels_read_like_a_clock() {
-        assert_eq!(time_label(10.0), "-10 s");
-        assert_eq!(time_label(90.0), "-1:30");
-        assert_eq!(time_label(300.0), "-5 min");
-        assert_eq!(time_label(7200.0), "-2 h");
-        assert_eq!(time_label(5400.0), "-1:30 h");
+    fn a_scale_labels_its_times_in_one_unit() {
+        // a minute across: seconds, the left edge too
+        assert_eq!(time_label(10.0, 60.0), "-10 s");
+        assert_eq!(time_label(60.0, 60.0), "-60 s");
+        assert_eq!(time_label(0.2, 60.0), "0 s");
+        // ten minutes: minutes, and a time between two of them as a clock writes it
+        assert_eq!(time_label(300.0, 600.0), "-5 min");
+        assert_eq!(time_label(90.0, 600.0), "-1:30");
+        assert_eq!(time_label(3600.0, 3600.0), "-60 min");
+        // four hours: hours
+        assert_eq!(time_label(7200.0, 14400.0), "-2 h");
+        assert_eq!(time_label(5400.0, 14400.0), "-1:30 h");
     }
 
     #[test]
     fn labels_take_the_axis_prefix_and_the_step_decimals() {
-        let a = Axis { lo: 0.05, step: 0.002 };
+        let a = Axis { lo: 0.05, step: 0.002, n: 4 };
         let (f, p) = axis_prefix(&a);
         assert_eq!((f, p), (1e-3, "m"));
         assert_eq!(axis_labels(&a, f), ["50", "52", "54", "56", "58"]);
-        let a = Axis { lo: -1.0, step: 0.5 };
+        let a = Axis { lo: -1.0, step: 0.5, n: 4 };
         assert_eq!(axis_labels(&a, 1.0), ["-1.0", "-0.5", "0.0", "0.5", "1.0"]);
     }
 }

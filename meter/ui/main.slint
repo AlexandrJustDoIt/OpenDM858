@@ -1,8 +1,8 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// The meter's screen, 1024 x 600: the top bar, the read-outs or a screen in their place, the function row, and what
-// opens over them, drawn in the order the App's overlay stack has them. The model behind it is the App of src/app,
+// The meter's screen, 1024 x 600: the rail, the reading and the section under it or a screen in their place, the
+// function keys, and what opens over them, drawn in the order the App's overlay stack has them. The model behind it is the App of src/app,
 // pushed into the `Meter` global every frame.
 
 // Roboto (Apache 2.0) for the text, DSEG7 Classic (SIL OFL) for the value; a user's own faces are registered at
@@ -12,73 +12,88 @@ import "fonts/Roboto-Medium.ttf";
 import "fonts/DSEG7Classic-BoldItalic.ttf";
 
 import { Theme, Faces } from "theme.slint";
-import { Meter, ButtonData, PageLine, Reading } from "meter.slint";
-import { TopBar } from "top_bar.slint";
-import { MainPanel, SecondPanel } from "readout.slint";
-import { BottomBar } from "bottom_bar.slint";
+import { Meter, ButtonData, PageLine } from "meter.slint";
+import { Grid } from "grid.slint";
+import { Rail } from "rail.slint";
+import { ReadingCard } from "reading.slint";
+import { Section } from "section.slint";
+import { Keys } from "keys.slint";
+import { IconSheet } from "icons.slint";
 import { DropList, MenuDialog, Toast, UpdateDialog } from "overlays.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
-export { Theme, Meter, ButtonData, PageLine, Reading }
+export { Theme, Meter, ButtonData, PageLine, IconSheet }
 
 export component MainWindow inherits Window {
-    // the trend's grid in pixels, for the chart; the screen point the span list drops from
-    out property <int> trend-points: main.trend-points;
-    out property <int> trend-rows: main.trend-rows;
-    out property <length> trend-list-x: main.x + main.trend-chip-x;
-    out property <length> trend-list-y: main.y + main.trend-chip-y;
-    // the trend's grid on the screen (its size: trend-points x trend-rows)
-    out property <length> trend-grid-x: main.x + main.trend-grid-x;
-    out property <length> trend-grid-y: main.y + main.trend-grid-y;
-    out property <bool> trend-compact: main.trend-compact;
+    // the plots of the section's charts in pixels, for Rust, which draws them: the trend's or the histogram's, and
+    // the 2ND's own (as many rows)
+    out property <int> trend-points: section.points;
+    out property <int> trend-rows: section.rows;
+    out property <int> second-points: section.second-points;
+    // the bar graph's width in pixels
+    out property <int> bar-points: card.bar-points;
+    // what the trend's drawing has beyond its plot: columns at its right, rows above and below
+    out property <int> trend-margin: section.arrow-room;
+    out property <int> trend-reach: section.arrow-reach;
+    // the trend's plot on the screen (its size: trend-points x trend-rows), and where the 2ND's own starts
+    out property <length> trend-grid-x: section.x + section.plot-x;
+    out property <length> trend-grid-y: section.y + section.plot-y;
+    out property <length> second-grid-x: section.x + section.second-plot-x;
+    // the band of the screen the charts are drawn in, under its items (src/ui/under.rs)
+    out property <length> band-x: section.x + section.band-x;
+    out property <length> band-y: section.y + section.band-y;
+    out property <length> band-width: section.band-w;
+    out property <length> band-height: section.band-h;
+    // the band the bar graph's track is drawn in, across the reading card, and the track's left end
+    out property <length> bar-band-x: card.x;
+    out property <length> bar-band-y: card.y + card.band-y;
+    out property <length> bar-band-width: card.width;
+    out property <length> bar-band-height: card.band-h;
+    out property <length> bar-x: card.x + card.bar-x;
 
     width: 1024px;
     height: 600px;
     background: Theme.bg;
     default-font-family: Faces.text;
 
-    top := TopBar {
+    top := Rail {
         x: 0px;
         y: 0px;
         width: parent.width;
     }
-    // the body between the bars; the main read-out takes its upper part when the 2ND is on
-    main := MainPanel {
-        // drawn only on the main screen; it keeps its size for the trend's grid
+    // the reading card; under it the section with its tabs, which start 5 px above their row (a finger's 44 px)
+    card := ReadingCard {
         visible: !Meter.page-shown && !Meter.browse-shown;
-        x: 12px;
-        y: 54px;
-        width: parent.width - 24px;
-        height: Meter.second-on ? 290px : 470px;
-        reading: Meter.main;
+        x: Grid.edge;
+        y: Grid.edge + Grid.rail-h + Grid.gap;
+        width: parent.width - 2 * Grid.edge;
+        height: 242px;
         cells: Meter.main-cells;
-        shape: Meter.main-shape;
     }
-    if Meter.second-on: SecondPanel {
-        x: 12px;
-        y: 352px;
-        width: parent.width - 24px;
-        height: 172px;
-        reading: Meter.second;
-        cells: Meter.second-cells;
-    }
-    BottomBar {
+    section := Section {
+        visible: !Meter.page-shown && !Meter.browse-shown;
         x: 0px;
-        y: parent.height - 68px;
+        y: card.y + card.height + Grid.gap - 5px;
+        width: parent.width;
+        height: Grid.keys-y - Grid.gap - self.y;
+    }
+    Keys {
+        x: 0px;
+        y: Grid.keys-y;
         width: parent.width;
     }
     // after the function row: a screen's own buttons (the 2ND's DCV, ...) are the ones `press` finds first
     if Meter.page-shown: Page {
-        x: 12px;
-        y: 54px;
-        width: parent.width - 24px;
-        height: 470px;
+        x: Grid.edge;
+        y: Grid.edge + Grid.rail-h + Grid.gap;
+        width: parent.width - 2 * Grid.edge;
+        height: Grid.keys-y - Grid.gap - self.y;
     }
     if Meter.notes-shown: NotesPage {
-        x: 12px;
-        y: 54px;
-        width: parent.width - 24px;
-        height: 470px;
+        x: Grid.edge;
+        y: Grid.edge + Grid.rail-h + Grid.gap;
+        width: parent.width - 2 * Grid.edge;
+        height: Grid.keys-y - Grid.gap - self.y;
     }
     if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
 
@@ -87,13 +102,13 @@ export component MainWindow inherits Window {
     if Meter.list-open: DropList {
         anchored: Meter.list-anchor != 0;
         anchor-x: Meter.list-anchor == 2 ? top.rate-x : top.range-x;
-        anchor-width: Meter.list-anchor == 2 ? top.rate-width : top.range-width;
+        anchor-width: top.list-width;
     }
     if Meter.kb-shown: KeyboardSheet {}
     if Meter.update-shown: UpdateDialog {}
     if Meter.toast != "": Toast {
         x: (parent.width - self.width) / 2;
-        y: 54px;
+        y: Grid.keys-y - Grid.gap - 10px - self.height;
         text: Meter.toast;
     }
 }

@@ -2,7 +2,7 @@
 # the rate, nothing lost while the screen draws, and the statistics the readings' own.
 sim profile dm858
 input 1.0
-press Clear trend
+press CLEAR
 frames 50
 expect lost 0
 expect range label AUTO 1 V
@@ -12,7 +12,7 @@ expect stats_n 53
 press MEDIUM
 press FAST
 expect rate F
-press Clear trend
+press CLEAR
 frames 10
 # Fast: a reading per 25 ms window
 expect stats_n 48
@@ -23,5 +23,5 @@ press AUTO
 press 100 mV
 expect range index 0
 frames 5
-expect display OL
+expect display OL mV
 shot target/test-shots/core-dm858-ol.png

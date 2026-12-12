@@ -25,7 +25,7 @@ use crate::reading::{scpi_number, Unit};
 /// The first line.
 pub const HEADER: &str = "seq,time_s,timestamp,value,unit,function,range,status\n";
 
-const FLAGS: [(Status, &str); 11] = [
+const FLAGS: [(Status, &str); 12] = [
     (Status::OVERLOAD, "OVERLOAD"),
     (Status::SATURATED, "SATURATED"),
     (Status::NO_SIGNAL, "NO_SIGNAL"),
@@ -37,6 +37,7 @@ const FLAGS: [(Status, &str); 11] = [
     (Status::LOST, "LOST"),
     (Status::LIMIT_LO, "LIMIT_LO"),
     (Status::LIMIT_HI, "LIMIT_HI"),
+    (Status::RANGE_SET, "RANGE_SET"),
 ];
 
 /// Writes the readings the memory holds now, header first, and returns the rows written. `epoch_unix_ns` is the
@@ -164,7 +165,7 @@ mod tests {
         memory.sync_configs(&table);
         memory.push(&reading(0, 5_000_000_000, dcv.0, -6.25665493e-6, Status::NONE));
         memory.push(&reading(1, 5_400_000_000, dcv.0, 12.5, Status::OVERLOAD | Status::LIMIT_HI));
-        memory.push(&reading(2, 5_800_000_000, db.0, -3.0, Status::GAP));
+        memory.push(&reading(2, 5_800_000_000, db.0, -3.0, Status::GAP | Status::RANGE_SET));
         memory.push(&reading(3, 6_200_000_000, dcv.0, f64::NAN, Status::NO_SIGNAL));
         let mut out = Vec::new();
         // the core's time zero at 2026-12-11T09:00:00Z
@@ -175,7 +176,7 @@ mod tests {
         assert_eq!(lines[0], HEADER.trim_end());
         assert_eq!(lines[1], "0,0.000000,2026-12-11T09:00:05.000Z,-6.25665493E-06,V,DCV,1.00000000E+01,");
         assert_eq!(lines[2], "1,0.400000,2026-12-11T09:00:05.400Z,,V,DCV,1.00000000E+01,OVERLOAD|LIMIT_HI");
-        assert_eq!(lines[3], "2,0.800000,2026-12-11T09:00:05.800Z,-3.00000000E+00,dB,ACV,1.00000000E+00,GAP");
+        assert_eq!(lines[3], "2,0.800000,2026-12-11T09:00:05.800Z,-3.00000000E+00,dB,ACV,1.00000000E+00,GAP|RANGE_SET");
         assert_eq!(lines[4], "3,1.200000,2026-12-11T09:00:06.200Z,,V,DCV,1.00000000E+01,NO_SIGNAL");
     }
 

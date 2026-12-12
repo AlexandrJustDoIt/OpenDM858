@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The statistics since the last clear: count, mean, sample standard deviation (n - 1, as GUM and NIST TN 1297
-//! define it), lowest and highest with the readings they came from, an exact running total, and the readings that did
-//! not count (overloads, no signal) counted apart. They count the readings the core emits, nothing else, so the
+//! define it), lowest and highest with the readings they came from, an exact running total, the drift (the slope of
+//! the least-squares line through the readings over time), the readings a limit test failed, and the readings that
+//! did not count (overloads, no signal) counted apart. They count the readings the core emits, nothing else, so the
 //! screen, the Math page and `CALC:AVER` show the same numbers.
 
 use super::reading::{Reading, Status};
@@ -91,6 +92,14 @@ pub struct Stats {
     /// when the first and the last counted reading began
     pub first_t_ns: Option<u64>,
     pub last_t_ns: Option<u64>,
+    /// the counted readings a limit test found below its lower and above its upper limit
+    pub below: u64,
+    pub above: u64,
+    /// for the drift: the readings' mean time (seconds from the first), the sum of the squared differences from it,
+    /// and the sum of the products of the time's and the value's differences from their means
+    mean_t: f64,
+    m2_t: f64,
+    co: f64,
 }
 
 impl Stats {
@@ -115,8 +124,21 @@ impl Stats {
         let t = self.sum + v;
         self.comp += if self.sum.abs() >= v.abs() { (self.sum - t) + v } else { (v - t) + self.sum };
         self.sum = t;
-        self.first_t_ns.get_or_insert(r.t_ns);
+        let first = *self.first_t_ns.get_or_insert(r.t_ns);
         self.last_t_ns = Some(r.t_ns);
+        if r.status.contains(Status::LIMIT_LO) {
+            self.below += 1;
+        }
+        if r.status.contains(Status::LIMIT_HI) {
+            self.above += 1;
+        }
+        // the line through (time, value) in one pass, like the mean and the deviation: the value's mean is already
+        // this reading's
+        let t = r.t_ns.saturating_sub(first) as f64 * 1e-9;
+        let dt = t - self.mean_t;
+        self.mean_t += dt / self.w.n as f64;
+        self.co += dt * (v - self.w.mean);
+        self.m2_t += dt * (t - self.mean_t);
     }
 
     pub fn n(&self) -> u64 {
@@ -148,6 +170,29 @@ impl Stats {
     /// The sum of the readings.
     pub fn total(&self) -> f64 {
         self.sum + self.comp
+    }
+
+    /// The drift: the slope of the least-squares line through the readings, in their unit per second; not a number
+    /// below two readings or when they share one moment.
+    pub fn slope(&self) -> f64 {
+        if self.w.n < 2 || self.m2_t <= 0.0 {
+            f64::NAN
+        } else {
+            self.co / self.m2_t
+        }
+    }
+
+    /// The readings a second, from the first counted one to the last; not a number below two readings.
+    pub fn rate(&self) -> f64 {
+        match (self.first_t_ns, self.last_t_ns) {
+            (Some(a), Some(b)) if b > a && self.w.n >= 2 => (self.w.n - 1) as f64 / ((b - a) as f64 * 1e-9),
+            _ => f64::NAN,
+        }
+    }
+
+    /// The counted readings outside the limits.
+    pub fn outside(&self) -> u64 {
+        self.below + self.above
     }
 
     /// The counting part, for merging and recomputation.
@@ -242,6 +287,39 @@ mod tests {
         s.add(&reading(4, f64::NAN, Status::NONE));
         assert_eq!((s.n(), s.overloads, s.no_signal), (1, 3, 1));
         assert_eq!(s.max(), 1.0, "an overload is never the highest reading");
+    }
+
+    #[test]
+    fn the_drift_is_the_line_through_the_readings() {
+        // 2 + 3 t with t in seconds, a reading every 0.1 s, on top of a large offset; a scatter that cancels
+        let mut s = Stats::default();
+        for i in 0..200u64 {
+            let t = i as f64 * 0.1;
+            let wobble = if i % 2 == 0 { 1e-3 } else { -1e-3 };
+            let r = Reading { t_ns: 5_000_000_000 + i * 100_000_000, ..reading(i, 1000.0 + 2.0 + 3.0 * t + wobble, Status::NONE) };
+            s.add(&r);
+        }
+        assert!((s.slope() - 3.0).abs() < 1e-4, "{}", s.slope());
+        assert!((s.rate() - 10.0).abs() < 1e-9, "{}", s.rate());
+        assert_eq!(s.shifted(1000.0).slope(), s.slope(), "REL moves the values, not their slope");
+        // one reading, or several at one moment, have no slope and no rate
+        let mut one = Stats::default();
+        one.add(&reading(0, 1.0, Status::NONE));
+        assert!(one.slope().is_nan() && one.rate().is_nan());
+        one.add(&Reading { t_ns: 0, ..reading(1, 2.0, Status::NONE) });
+        assert!(one.slope().is_nan() && one.rate().is_nan());
+        assert!(Stats::default().slope().is_nan() && Stats::default().rate().is_nan());
+    }
+
+    #[test]
+    fn the_limit_failures_are_counted() {
+        let mut s = Stats::default();
+        for (i, st) in [Status::NONE, Status::LIMIT_LO, Status::LIMIT_HI, Status::LIMIT_HI, Status::NONE].into_iter().enumerate() {
+            s.add(&reading(i as u64, 1.0, st));
+        }
+        // an overload has no verdict: it is counted apart, never as a failure
+        s.add(&reading(5, f64::INFINITY, Status::OVERLOAD | Status::LIMIT_HI));
+        assert_eq!((s.n(), s.below, s.above, s.outside(), s.overloads), (5, 1, 2, 3, 1));
     }
 
     #[test]

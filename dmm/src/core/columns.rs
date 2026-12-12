@@ -24,6 +24,13 @@ pub struct Column {
     pub ol: bool,
     /// the trace breaks in the slot: it is not joined to the column before
     pub gap: bool,
+    /// a reading of the slot was the first on a range set by hand (RANGE_SET): those before it were taken on another
+    pub range_set: bool,
+    /// the readings with a value since that one (all of the slot's where there was none), their lowest and their
+    /// highest: what a scale that starts over at a range set by hand goes by ([`since_range_set`])
+    pub since: u32,
+    pub since_min: f64,
+    pub since_max: f64,
 }
 
 impl Column {
@@ -32,6 +39,10 @@ impl Column {
     pub fn add(&mut self, r: &Reading) {
         if r.status.intersects(Status::GAP | Status::NO_SIGNAL) {
             self.gap = true;
+        }
+        if r.status.contains(Status::RANGE_SET) {
+            self.range_set = true;
+            self.since = 0;
         }
         if !r.is_measurement() || !r.value.is_finite() {
             self.ol |= r.status.contains(Status::OVERLOAD);
@@ -46,9 +57,17 @@ impl Column {
             self.min = self.min.min(v);
             self.max = self.max.max(v);
         }
+        if self.since == 0 {
+            self.since_min = v;
+            self.since_max = v;
+        } else {
+            self.since_min = self.since_min.min(v);
+            self.since_max = self.since_max.max(v);
+        }
         self.last = v;
         self.sum += v;
         self.n += 1;
+        self.since += 1;
     }
 
     /// The average of the slot's readings.
@@ -60,6 +79,24 @@ impl Column {
     pub fn is_empty(&self) -> bool {
         self.n == 0 && !self.ol && !self.gap
     }
+}
+
+/// The lowest and the highest reading of `cols` (a chart's, in time order) since the last range set by hand that
+/// falls in them - of all of them where none does - and the column that one is in. A range picked by hand may be far
+/// from what the input needs: its readings scatter by a share of the range, which on the range picked next may be
+/// ten thousand times the readings there. A scale that held them all would show those as a flat line for as long as
+/// the chart's span.
+pub fn since_range_set(cols: &[Column]) -> (Option<(f64, f64)>, Option<usize>) {
+    let mut ends: Option<(f64, f64)> = None;
+    for (i, c) in cols.iter().enumerate().rev() {
+        if c.since > 0 {
+            ends = Some(ends.map_or((c.since_min, c.since_max), |(lo, hi)| (lo.min(c.since_min), hi.max(c.since_max))));
+        }
+        if c.range_set {
+            return (ends, Some(i));
+        }
+    }
+    (ends, None)
 }
 
 /// The slot a reading that began at `t_ns` falls in, for slots of `dt` seconds.
@@ -214,6 +251,8 @@ mod tests {
                     Status::OVERLOAD
                 } else if i.is_multiple_of(907) {
                     Status::GAP
+                } else if i.is_multiple_of(331) {
+                    Status::GAP | Status::RANGE_SET
                 } else {
                     Status::NONE
                 };
@@ -248,8 +287,53 @@ mod tests {
                 }
                 assert_eq!(c.ol, inside.iter().any(|r| r.status.contains(Status::OVERLOAD)));
                 assert_eq!(c.gap, inside.iter().any(|r| r.status.contains(Status::GAP)));
+                // since the last range set by hand in the slot: all of its readings where there was none
+                let set = inside.iter().rposition(|r| r.status.contains(Status::RANGE_SET));
+                let since: Vec<f64> = inside[set.unwrap_or(0)..].iter().filter(|r| r.is_measurement()).map(|r| r.value).collect();
+                assert_eq!((c.range_set, c.since as usize), (set.is_some(), since.len()), "dt {dt} column {i}");
+                if !since.is_empty() {
+                    assert_eq!(c.since_min, since.iter().cloned().fold(f64::INFINITY, f64::min));
+                    assert_eq!(c.since_max, since.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+                }
             }
+            // and over the chart: the readings since the last one on show
+            let last = all.iter().rposition(|r| r.status.contains(Status::RANGE_SET) && (left..=right).contains(&slot(r.t_ns, dt)));
+            let from = last.map_or(left, |i| slot(all[i].t_ns, dt));
+            let shown: Vec<f64> = all[last.unwrap_or(0)..]
+                .iter()
+                .filter(|r| r.is_measurement() && (from..=right).contains(&slot(r.t_ns, dt)))
+                .map(|r| r.value)
+                .collect();
+            let ends = shown.iter().fold(None, |a: Option<(f64, f64)>, &v| Some(a.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v)))));
+            assert_eq!(since_range_set(&cols), (ends, last.map(|_| (from - left) as usize)), "dt {dt}");
         }
+    }
+
+    #[test]
+    fn a_scale_starts_over_at_a_range_set_by_hand() {
+        // a thousand volts' range on an open input scatters by millivolts; the range picked next reads microvolts
+        let mem = Memory::new(64);
+        for (i, v) in [0.02, -0.03, 0.01].into_iter().enumerate() {
+            mem.push(&reading(i as u64, i as f64, v, Status::NONE));
+        }
+        mem.push(&reading(3, 3.2, 2e-6, Status::GAP | Status::RANGE_SET));
+        mem.push(&reading(4, 3.4, -1e-6, Status::NONE));
+        mem.push(&reading(5, 5.0, 3e-6, Status::NONE));
+        let mut cols = Vec::new();
+        // a column a reading: the one it was set in, and those after
+        build(&mem, 5, 1.0, 8, &mut cols);
+        assert_eq!(since_range_set(&cols), (Some((-1e-6, 3e-6)), Some(5)));
+        // columns of four seconds: the range was set in the middle of one, whose earlier readings do not count
+        build(&mem, 1, 4.0, 8, &mut cols);
+        assert_eq!((cols[6].min, cols[6].max), (-0.03, 0.02), "the column draws all it holds");
+        assert_eq!(since_range_set(&cols), (Some((-1e-6, 3e-6)), Some(6)));
+        // none on show (the chart looks back before it): every reading counts
+        build(&mem, 2, 1.0, 3, &mut cols);
+        assert_eq!(since_range_set(&cols), (Some((-0.03, 0.02)), None));
+        // set, and nothing but an overload since: no reading to go by yet
+        mem.push(&reading(6, 6.0, f64::INFINITY, Status::OVERLOAD | Status::GAP | Status::RANGE_SET));
+        build(&mem, 6, 1.0, 8, &mut cols);
+        assert_eq!(since_range_set(&cols), (None, Some(7)));
     }
 
     #[test]

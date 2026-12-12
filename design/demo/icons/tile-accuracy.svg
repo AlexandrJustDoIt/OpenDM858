@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     Accuracy: the plus-minus sign the reading's uncertainty wears. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M8 2.6 V9"/>
+<path d="M4.8 5.8 H11.2"/>
+<path d="M4.8 12.8 H11.2"/>
+</g>
+</svg>

@@ -17,7 +17,9 @@ changed once made, and it carries:
 - `value`, in SI units (or dB/dBm), averaged over its conversions and the filter, never clamped or zeroed;
 - `status`: OVERLOAD, SATURATED (the converter at its rail), NO_SIGNAL (a counter without a whole input cycle),
   UNCAL (no calibration: a nominal scale), EXTRAPOLATED, FILTER_FILLING, FILTER_RESET, GAP (not contiguous with the
-  reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it), LIMIT_LO/HI;
+  reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it), LIMIT_LO/HI,
+  RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
+  the trend's scale starts over there; a range autorange takes while it measures marks nothing);
 - `aux`: a thermocouple's cold junction, a counter's duty cycle.
 
 ## The rate: an averaging window

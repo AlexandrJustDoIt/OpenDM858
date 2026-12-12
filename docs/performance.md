@@ -67,6 +67,104 @@ filled the grid (after 80 s); a range is the spread of several 5 s windows.
 - The Slint spike with a constant simulated input (`--input 0.0123`, only the trend's slow changes) ran at about
   6 % CPU.
 
+### The main screen
+
+2026-12-12, `feature/main-screen` beside `develop` (390749f): both as ARMv7 release builds run from `/tmp` on one RAM
+boot (the test image, the CPU at 1200 MHz), `--live --display` with the real front end, DCV, AUTO (100 mV), open
+leads, a browser on the Remote UI all along. `OPEN_DM_UI_STATS=1`, three 5 s windows from 80 s after the start (the
+trend full), then three at Fast and three at Slow; the new screen's other views after that. With the leads open the
+reading stays within a count, so the digits and the bar stand still and the trend is what is drawn.
+
+| | The screen before | The main screen |
+|---|---|---|
+| Trend, Medium: frames in 5 s | 57-100 | 50-53 |
+| draw, average | 7.0-8.6 ms | 9.9-10.6 ms |
+| pixels a frame | 109 000-114 000 | 125 000-131 000 |
+| **CPU load** | **20-30 %** | **25 %** |
+| Trend, Fast: CPU load | 31-33 % | 28-29 % |
+| Trend, Slow: CPU load | 25-26 % | 27-28 % |
+| Histogram, Medium: CPU load | | 14-16 % |
+| Statistics, Medium: CPU load | | 13 % |
+
+The new screen draws a chart nearly half again as wide, the uncertainty beside the value and the marks beside the
+chart, at the load the screen before it had. How it got there, each step measured the same way:
+
+| Build of the main screen | Trend at Medium | at Fast | at Slow |
+|---|---|---|---|
+| the charts as images, the bar's fill one rectangle | 54 % | 72 % | 61 % |
+| the bar's fill in tiles, its ends on whole pixels | 33-34 % | 41-42 % | 37 % |
+| the charts under the items, the section at its own pace, the icons from a sheet | 25 % | 28-29 % | 27-28 % |
+
+- **Every drawing walks the whole screen,** whatever it then draws: 2.1 ms on the meter for a bar that moved a pixel
+  (2.4 ms before the icons left the screen: they were 13 paths and the items around them). The first build drew the
+  bar 80 times a second for moves of less than a pixel, which was much of its 54 %. In the next its ends sat on whole
+  pixels and its fill was tiles, so a real move drew the tile the end was in; a move was still a drawing (below).
+- **A chart as an image of the screen** cost 13.2 ms each time the readings moved a column: 3.3 ms to draw it, and
+  the rest for Slint to clear its place, cover that with the panel and blend the image in. Drawn into the pixels
+  under the screen's items it costs 8.9 ms (the histogram 10.1 ms, now 5.5 ms): [ui.md](ui.md) says how.
+- **The section's own pace** (ten drawings a second) halves what a chart costs at Fast, where every frame brought
+  readings, and takes the column steps between two readings off Medium and Slow.
+
+`--ui-bench` on the meter (beside the running app, so on a second core), the simulated input: every frame a new
+reading, with the digits, the bar and the chart all changing.
+
+| | The screen before | The main screen |
+|---|---|---|
+| a whole frame, 614 400 pixels | 19.0 ms | 17.6 ms |
+| a reading change | 12.2 ms, 183 603 pixels | 16.9 ms, 173 527 pixels |
+| of it: the reading, 30 112 pixels | | 5.5 ms |
+| the bar graph, 507 pixels | | 2.3 ms |
+| the section with the trend, 132 329 pixels | | 9.2 ms (3.4 ms to set it, the chart's drawing with that; 5.8 ms for Slint) |
+| the section alone: trend | | 8.9 ms |
+| histogram | | 5.5 ms |
+| statistics | | 8.1 ms |
+| the 2ND (off: its frame alone) | | 3.0 ms |
+
+A frame where everything changes costs the new screen more: three drawings where there was one (a part of the screen
+each, so their changes are not merged across the screen between them), larger digits, and more text. The running
+meter does not pay that at every frame: the reading changes with the readings, the section ten times a second.
+
+Memory, the same runs (`VmRSS` / `VmHWM`): 22.8 / 25.0 MB before, 22.3 / 28.2 MB now.
+
+### The bar graph's track
+
+2026-12-12, the last build above beside one whose bar graph's track is no item of the screen (`ui.md`), the same way:
+ARMv7 release builds from `/tmp` on one RAM boot. The bar follows every conversion, and with open leads no conversion
+moves it, so the runs above do not show what a moving bar costs. Here the app ran on its simulated front end (`--live --display` without `--device`;
+`sim profile dm858`, `input 0.05`, `noise 0.005`: each conversion some two pixels of the bar off the last, so the bar
+moves at nearly every refresh of the panel). The simulated meter converts as fast as it is asked and takes a core's
+time doing so: the CPU loads are for comparing the two builds, not the real meter's.
+
+| The bar moving at every conversion | Its track items of the screen | Its track copied into the frame |
+|---|---|---|
+| Medium: frames in 5 s | 328-332 | 338-339 |
+| draw, average over all frames | 5.4-5.5 ms | 2.9-3.0 ms |
+| CPU load | 69-71 % | 57-58 % |
+| Fast: draw, average | 5.5-5.6 ms | 3.1-3.2 ms |
+| CPU load | 72-74 % | 63-64 % |
+| A steady input, Medium: CPU load | 38 % | 38 % |
+
+Two thirds of those frames are the bar's own, between the paced ones: 2.1 ms each for the screen's walk over its
+items, and now the copy of a few columns. Some 2.5 ms a frame at 67 frames a second is a sixth of a core, of which
+the simulated meter took a part for itself (410 readings a second before, 525 after).
+
+`--ui-bench` on the meter, beside the running app:
+
+| | Its track items of the screen | Its track copied into the frame |
+|---|---|---|
+| the bar graph: set | 0.15 ms | 0.14 ms |
+| drawn | 2.13 ms, 507 pixels | 0.02 ms, 147 pixels |
+| a reading change | 17.1 ms | 14.5 ms |
+| of it: the reading drawn | 5.3 ms | 5.0 ms |
+| the section drawn | 5.8 ms | 5.4 ms |
+| the section alone: trend | 9.2 ms | 8.8 ms |
+| histogram | 5.6 ms | 5.3 ms |
+| statistics | 8.2 ms | 7.8 ms |
+| a whole frame | 17.9 ms | 17.7 ms |
+
+Every drawing of the screen is some 0.3 ms shorter as well: the track was thirty items (its fill alone twenty-four
+tiles) that each walk went over. On the real front end with open leads the load is as before, 24-25 % at Medium.
+
 ## Temperature
 
 2026-12-08, the same runs as above, the SoC sensor (`/sys/class/thermal/thermal_zone0/temp`, `cpu0-thermal`)
@@ -199,8 +297,9 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
   a frame, the time the loop takes to hand the Remote UI its frames and whole screens, what the encoder thread did
   (frames encoded, frames skipped while nobody watched, whole screens, and its own CPU load), the loop's context
   switches (voluntary and forced) and CPU load, the SoC temperature and the fastest core's clock.
-  `opendm858 --ui-bench` times the Slint UI without hardware (creation, first frame, whole frames, reading changes):
-  on a PC only for comparing two builds.
+  `opendm858 --ui-bench` times the Slint UI without hardware (creation, first frame, whole frames, reading changes
+  and what each part of the screen costs in them, the section alone in each view): on a PC only for comparing two
+  builds.
 - **Temperature:** `cat /sys/class/thermal/thermal_zone0/temp` (thousandths of a degree) every 10 s; give each
   phase at least 5 minutes to settle, and repeat the first phase at the end to see any drift of the room.
 - **CPU speed:** `/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq` every second for the residency; write

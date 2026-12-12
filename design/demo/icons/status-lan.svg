@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     Wired network (LAN) connected: an RJ45 port. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2.5 4 H13.5 V11 H11 V13 H5 V11 H2.5 Z"/>
+<path d="M5.5 6.5 V8.5 M8 6.5 V8.5 M10.5 6.5 V8.5"/>
+</g>
+</svg>

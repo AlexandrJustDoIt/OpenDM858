@@ -12,7 +12,8 @@
 //!   conversion that overloads a range below the top starts the search again at once; a reading that fits a smaller
 //!   range moves down after it.
 //! - **Losses** are counted: a jump in the front end's index drops the block it falls in, and the next reading is
-//!   marked LOST. A configure, a hold or a trigger wait marks the next reading GAP.
+//!   marked LOST. A configure, a hold or a trigger wait marks the next reading GAP. The first reading on a range that
+//!   was set by hand is marked RANGE_SET ([`Acquisition::set_range`]).
 //! - **The reading.** The block's conversions combine as the front end's timing says (mean, RMS or harmonic mean,
 //!   weighted by aperture); the Sensor function's temperature follows from the combined value; overload is the range
 //!   table's verdict or the front end's; then the user filter, the stored quantity (dB, dBm) and the limit verdict.
@@ -120,6 +121,8 @@ pub struct Acquisition<C> {
     seq: u64,
     /// GAP or LOST for the next reading
     mark: Status,
+    /// the range that ran when one was set by hand: the next reading says so (RANGE_SET) if it is on another
+    by_hand: Option<u8>,
     filter: Filter,
     trigger: Trigger,
     counters: Counters,
@@ -153,6 +156,7 @@ impl<C: Converter> Acquisition<C> {
             next_index: 0,
             seq: 0,
             mark: Status::NONE,
+            by_hand: None,
             filter: filter_for(&setup, 0),
             trigger: Trigger::new(TriggerModel::RUN),
             counters: Counters::default(),
@@ -338,11 +342,25 @@ impl<C: Converter> Acquisition<C> {
         self.block.clear();
     }
 
+    /// The range set by hand from `now`: a new setup like any other ([`Self::set`]), and the next reading is marked
+    /// RANGE_SET if it is on another range than the one running now - set at once, or found by the search that
+    /// autorange starts with. Set to the range that runs, nothing changes and nothing is marked.
+    pub fn set_range(&mut self, range: Range, now: u64) -> Result<(), FrontEndError> {
+        let before = self.range;
+        self.set(Setup { range, ..self.setup }, now)?;
+        self.by_hand = Some(before);
+        Ok(())
+    }
+
     /// A new setup from `now`. A new function, sensor, rate or chopper configures the front end, and so does a range
     /// other than the running one; a new filter or quantity starts the filter over.
     pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
         let old = self.setup;
         self.setup = setup;
+        if old.function != setup.function {
+            // another function's ranges are not these
+            self.by_hand = None;
+        }
         let same = old.function == setup.function
             && old.sensor == setup.sensor
             && old.rate == setup.rate
@@ -492,6 +510,9 @@ impl<C: Converter> Acquisition<C> {
         let Some(out) = out else { return (None, measured) };
         status.insert(out.status);
         status.insert(std::mem::take(&mut self.mark));
+        if self.by_hand.take().is_some_and(|before| before != self.range) {
+            status.insert(Status::RANGE_SET);
+        }
         let mut r = Reading {
             seq: self.seq,
             t_ns: out.item.t0,

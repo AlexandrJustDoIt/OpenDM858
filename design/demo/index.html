@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenDM858: the screen's design</title>
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<main id="stage"><div id="bezel"><div id="screen"></div></div></main>
+<aside id="panel">
+  <h1>OpenDM858: the screen's design</h1>
+  <p class="sub">The meter's screen, live on a simulated meter. Tap it like the meter. Pull the handle in the middle of the rail down for the curtain. On the trend: drag to look back, scroll or pinch to change the span, double-tap for now.</p>
+  <label>Palette <select id="palette"></select></label>
+  <label>Signal <select id="signal"></select></label>
+  <label>Hard cases <select id="stress"></select></label>
+  <label class="chk"><input type="checkbox" id="smooth"> 60 frames a second (the meter draws about 20)</label>
+  <p class="keys">P next palette &#183; Space hold</p>
+</aside>
+<script src="palettes.js"></script>
+<script src="sim.js"></script>
+<script src="qr.js"></script>
+<script src="screen.js"></script>
+<script src="live.js"></script>
+</body>
+</html>

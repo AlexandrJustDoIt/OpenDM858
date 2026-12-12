@@ -11,6 +11,7 @@
 //!
 //! Hardware access is behind `opendm858_hal::dm858::frontend::Converter`, so the whole crate runs and is tested on a PC.
 
+pub mod accuracy;
 pub mod core;
 pub mod reading;
 pub mod scpi;

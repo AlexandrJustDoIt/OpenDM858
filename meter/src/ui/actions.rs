@@ -52,22 +52,27 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
         move || q.borrow_mut().push(a)
     };
     g.on_run_hold(fixed(Action::RunHold));
+    g.on_limits(fixed(Action::MenuOpen(crate::app::MenuPage::Limits)));
     g.on_single(fixed(Action::Single));
     g.on_rate_button(fixed(Action::RateDropdown));
     g.on_rel(fixed(Action::Rel));
     g.on_math(fixed(Action::Screen(Screen::Math)));
     g.on_trigger(fixed(Action::Screen(Screen::Trigger)));
     g.on_menu_button(fixed(Action::MenuToggle));
-    g.on_trend_span_open(fixed(Action::TrendSpanDropdown));
     g.on_trend_clear(fixed(Action::TrendClear));
     g.on_trend_live(fixed(Action::TrendLive));
-    g.on_trend_hist_toggle(fixed(Action::TrendHistogram));
+    g.on_second_pick(fixed(Action::Screen(Screen::Second)));
+    let q = queue.clone();
+    g.on_section_pick(move |i| {
+        if let Some(&section) = usize::try_from(i).ok().and_then(|i| crate::app::Section::ALL.get(i)) {
+            q.borrow_mut().push(Action::Section(section));
+        }
+    });
     let q = queue.clone();
     g.on_trend_tap(move |x, width| q.borrow_mut().push(Action::TrendTap { x, width }));
     let q = queue.clone();
     g.on_trend_pan(move |dx, width| q.borrow_mut().push(Action::TrendPan { dx, width }));
     g.on_swap(fixed(Action::Swap));
-    g.on_back(fixed(Action::Back));
     g.on_dismiss(fixed(Action::Dismiss));
     g.on_menu_back_clicked(fixed(Action::MenuBack));
     g.on_menu_close(fixed(Action::MenuToggle));

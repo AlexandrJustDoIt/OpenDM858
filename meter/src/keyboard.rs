@@ -86,14 +86,20 @@ impl Keyboard {
         }
     }
 
+    /// Key `c` of `cols` in row `r` of `rows` over `area`: the keys 8 px apart, the outer ones on the area's edges.
+    fn key(area: Rect, (c, cols): (usize, usize), (r, rows): (usize, usize)) -> Rect {
+        const GAP: i32 = 8;
+        let x = |c: usize| area.x + c as i32 * (area.w + GAP) / cols as i32;
+        let y = |r: usize| area.y + r as i32 * (area.h + GAP) / rows as i32;
+        Rect::new(x(c), y(r), x(c + 1) - x(c) - GAP, y(r + 1) - y(r) - GAP)
+    }
+
     fn key_grid(rows: &[&[&str]], area: Rect) -> Vec<Button> {
         let mut out = Vec::new();
-        let h = area.h / rows.len() as i32;
         for (r, row) in rows.iter().enumerate() {
-            let w = area.w / row.len() as i32;
             for (c, label) in row.iter().enumerate() {
                 out.push(Button {
-                    rect: Rect::new(area.x + c as i32 * w, area.y + r as i32 * h, w - 4, h - 4),
+                    rect: Self::key(area, (c, row.len()), (r, rows.len())),
                     label: (*label).to_string(),
                     value: String::new(),
                     action: Self::key_action(label),
@@ -141,13 +147,11 @@ impl Keyboard {
             &["z", "x", "c", "v", "b", "n", "m", "@", "-", "_"][..],
         ];
         let mut out = Vec::new();
-        let h = area.h / 5;
         for (r, row) in lower.iter().enumerate() {
-            let w = area.w / row.len() as i32;
             for (c, label) in row.iter().enumerate() {
                 let label = if self.shift { label.to_uppercase() } else { (*label).to_string() };
                 out.push(Button {
-                    rect: Rect::new(area.x + c as i32 * w, area.y + r as i32 * h, w - 4, h - 4),
+                    rect: Self::key(area, (c, row.len()), (r, 5)),
                     action: Action::KbInput(label.chars().next().unwrap_or(' ')),
                     label,
                     value: String::new(),
@@ -157,18 +161,14 @@ impl Keyboard {
         }
         // the bottom row: Shift, Space, Del, Sym, OK, Cancel
         let row = ["Shift", "Sym", "Space", "Del", "OK", "Cancel"];
-        let y = area.y + 4 * h;
-        let mut x = area.x;
-        for label in row.iter() {
-            let w = area.w / row.len() as i32;
+        for (c, label) in row.iter().enumerate() {
             out.push(Button {
-                rect: Rect::new(x, y, w - 4, h - 4),
+                rect: Self::key(area, (c, row.len()), (4, 5)),
                 label: (*label).to_string(),
                 value: String::new(),
                 action: Self::key_action(label),
                 active: *label == "Shift" && self.shift,
             });
-            x += w;
         }
         out
     }
