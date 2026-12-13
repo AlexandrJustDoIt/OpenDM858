@@ -9,6 +9,8 @@ use super::App;
 
 /// A reading with the code of the one before it within this time is the same conversion read again.
 const REPEAT_WINDOW: std::time::Duration = std::time::Duration::from_millis(20);
+/// How long a toast stays up.
+const TOAST_TIME: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl App {
     /// One frame without the trend interval gate (the `frames` script command): every frame becomes
@@ -18,10 +20,26 @@ impl App {
         self.measure();
     }
 
+    /// A toast goes by itself `TOAST_TIME` after it came up (a new text starts the time again).
+    pub(super) fn expire_toast(&mut self) {
+        let now = self.clock.now();
+        match &self.toast_shown {
+            _ if self.toast.is_empty() => self.toast_shown = None,
+            Some((text, since)) if *text == self.toast => {
+                if now.saturating_duration_since(*since) >= TOAST_TIME {
+                    self.toast.clear();
+                    self.toast_shown = None;
+                }
+            }
+            _ => self.toast_shown = Some((self.toast.clone(), now)),
+        }
+    }
+
     /// One measurement of each active meter, as one frame of the stock app.
     pub fn measure(&mut self) {
         self.frames += 1;
         self.clock.tick();
+        self.expire_toast();
         self.sample_internal_temp();
         match self.meter.measure(&mut self.front) {
             // a phased read has not produced a reading yet - the screen keeps the last one

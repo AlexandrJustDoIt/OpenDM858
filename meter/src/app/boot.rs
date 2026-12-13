@@ -165,9 +165,21 @@ pub(super) fn switch(d: &BootDisk, on: bool, sticks: &dyn Fn() -> Vec<PathBuf>) 
 
 /// Our loader from its kept copy, after the flags; and before it replaces the stock loader, a copy of that in the
 /// meter. Stopped half way, the stock loader boots OpenDM858 by the flags.
+///
+/// A meter that keeps no loader of ours (OpenDM858 went into the recovery slot only, the stock loader stays) gets the
+/// misc command alone: the stock loader then boots the recovery slot, and the stock loader, its boot image and the
+/// stock system stay exactly as they are.
 fn to_opendm858(d: &BootDisk, now: Option<Loader>) -> Result<String, String> {
     let path = d.keep.join(OUR_LOADER);
-    let ours = std::fs::read(&path).map_err(|_| format!("no {} (the install keeps one)", path.display()))?;
+    let ours = match std::fs::read(&path) {
+        Ok(ours) => ours,
+        Err(_) if now == Some(Loader::Stock) => {
+            write_at(&d.misc, 0, b"boot-recovery")?;
+            write_at(&d.misc, 16 * 1024, b"boot-recovery")?;
+            return Ok("OpenDM858 (by the stock loader)".into());
+        }
+        Err(_) => return Err(format!("no {} (the install keeps one)", path.display())),
+    };
     if loader_in(&ours) != Some(Loader::Ours) {
         return Err(format!("{}: not the OpenDM858 loader", path.display()));
     }
@@ -669,6 +681,27 @@ mod tests {
     }
 
     #[test]
+    fn without_a_loader_of_ours_the_stock_loader_boots_opendm858_by_the_misc_command() {
+        let m = Meter::new("misc-only");
+        let _ = std::fs::remove_file(m.d.keep.join(OUR_LOADER));
+        let disk = std::fs::read(&m.d.disk).unwrap();
+        let boot = std::fs::read(&m.d.boot).unwrap();
+        assert!(!boots_opendm858(&m.d));
+        assert_eq!(switch(&m.d, true, &no_sticks).unwrap(), "OpenDM858 (by the stock loader)");
+        assert!(boots_opendm858(&m.d));
+        // only misc changed: the stock loader and the stock boot image are as they were
+        assert_eq!(std::fs::read(&m.d.disk).unwrap(), disk);
+        assert_eq!(std::fs::read(&m.d.boot).unwrap(), boot);
+        let misc = std::fs::read(&m.d.misc).unwrap();
+        assert_eq!(&misc[..13], b"boot-recovery");
+        assert_eq!(&misc[16384..16384 + 13], b"boot-recovery");
+        // and back
+        switch(&m.d, false, &no_sticks).unwrap();
+        assert!(!boots_opendm858(&m.d));
+        assert_eq!(std::fs::read(&m.d.disk).unwrap(), disk);
+    }
+
+    #[test]
     fn switching_to_opendm858_needs_our_loader_and_a_copy_of_the_stock_one() {
         let m = Meter::new("needs");
         let before = m.state();
@@ -676,9 +709,6 @@ mod tests {
         std::fs::write(m.d.keep.join(OUR_LOADER), stock()).unwrap();
         let e = switch(&m.d, true, &no_sticks).unwrap_err();
         assert!(e.ends_with("not the OpenDM858 loader"), "{e}");
-        std::fs::remove_file(m.d.keep.join(OUR_LOADER)).unwrap();
-        let e = switch(&m.d, true, &no_sticks).unwrap_err();
-        assert!(e.starts_with("no ") && e.contains(OUR_LOADER), "{e}");
         // the stock loader cannot be kept (something in the way of its copy): ours does not go in
         std::fs::write(m.d.keep.join(OUR_LOADER), ours()).unwrap();
         std::fs::create_dir_all(m.d.keep.join(STOCK_LOADER).with_extension("new")).unwrap();

@@ -515,3 +515,24 @@ fn the_sensor_characteristics_survive_a_restart() {
     assert_eq!(s.ntc, NtcParams { r25_ohm: 47_000, beta_k: 4050 });
     assert_eq!(s.diode, DiodeParams { vf_uv: 612_300, tc_uv: -2_100, tref_mc: 21_000 });
 }
+
+#[test]
+fn a_toast_goes_by_itself_after_three_seconds() {
+    let mut app = App::new();
+    app.clock = Clock::sim(std::time::Duration::from_millis(100));
+    app.toast = "something to say".into();
+    for _ in 0..29 {
+        app.measure();
+    }
+    assert_eq!(app.toast, "something to say", "still up before 3 s");
+    for _ in 0..3 {
+        app.measure();
+    }
+    assert!(app.toast.is_empty(), "gone after 3 s");
+    // a new text starts its own 3 s
+    app.toast = "another".into();
+    for _ in 0..10 {
+        app.measure();
+    }
+    assert_eq!(app.toast, "another");
+}

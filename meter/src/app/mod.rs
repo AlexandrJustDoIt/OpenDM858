@@ -206,6 +206,8 @@ pub struct App {
     pub(super) pending_install: Option<std::path::PathBuf>,
     /// One line of feedback: an refused action, or a note on an unsupported control.
     pub toast: String,
+    /// The toast on show and since when: it goes after `TOAST_TIME`.
+    toast_shown: Option<(String, std::time::Instant)>,
     /// Last raw HY3131 acquisition (AD1/AD2 debug) read from the front end.
     pub ad: Option<AdRaw>,
     /// Measurements taken so far, shown in the status bar and checked by scripts.
@@ -411,6 +413,7 @@ impl App {
             wifi_networks: Vec::new(),
             pending_install: None,
             toast: String::new(),
+            toast_shown: None,
             ad: None,
             frames: 0,
             theme_id: ThemeId::default(),
@@ -537,6 +540,8 @@ impl App {
     /// Applies an action and takes a measurement. A refused action leaves the state as it was and says why in `toast`.
     pub fn run(&mut self, a: Action) {
         self.toast.clear();
+        // a toast an action sets (again) gets its full time
+        self.toast_shown = None;
         // the game covers the screen: BACK ends it, another key ends it and does its own job
         if self.in_game() && !a.is_game() && a != Action::Nop {
             self.end_game();
