@@ -352,6 +352,12 @@ impl<C: Converter> Acquisition<C> {
         Ok(())
     }
 
+    /// Configures the front end again on the range it runs: its own setup changed.
+    pub fn reconfigure(&mut self, now: u64) -> Result<(), FrontEndError> {
+        let range = self.range;
+        self.configure(range, now)
+    }
+
     /// A new setup from `now`. A new function, sensor, rate or chopper configures the front end, and so does a range
     /// other than the running one; a new filter or quantity starts the filter over.
     pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {

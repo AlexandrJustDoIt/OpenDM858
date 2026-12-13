@@ -41,6 +41,9 @@ pub enum Command {
     Range(Range),
     Rate(Rate),
     Chop(bool),
+    /// The front end's own setup changed (the board's configuration version): it is configured again, and the
+    /// readings start a new segment.
+    Reconfigure,
     Filter(FilterSpec),
     /// The read-out's calculation. REL without a reference takes the next reading as one.
     Calc(Calculation),
@@ -246,6 +249,10 @@ impl<C: Converter> Instrument<C> {
             Command::Chop(on) => {
                 s.chop = on;
                 self.acq.set(s, now)?;
+                self.new_segment();
+            }
+            Command::Reconfigure => {
+                self.acq.reconfigure(now)?;
                 self.new_segment();
             }
             Command::Filter(f) => {

@@ -252,6 +252,9 @@ pub struct App {
     /// Display > Dim when idle: after this many minutes without a touch or a key the backlight goes down to
     /// [`DIM_LEVEL`] (0: never); since when nothing was touched; and whether it is down now.
     pub dim_after: u16,
+    /// Measurement > Board configuration: the configuration version set by hand (the stock's `CFGVER`, which rows the
+    /// DC volt 100 mV and 1 V ranges take), None for the meter's own.
+    pub cfg_ver: Option<u32>,
     idle_since: std::time::Instant,
     /// When the keyboard last had a key (or opened): its caret blinks from then ([`App::caret_on`]).
     caret_since: std::time::Instant,
@@ -399,6 +402,7 @@ impl App {
             host_name: String::new(),
             settings_last: SettingsSection::default(),
             dim_after: 0,
+            cfg_ver: None,
             idle_since: clock.now(),
             caret_since: clock.now(),
             dimmed: false,
