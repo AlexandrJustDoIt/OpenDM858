@@ -857,7 +857,7 @@ impl Scpi {
                 Ok(Out::Done(None))
             }
             ("ESE", false) => {
-                self.st.ese = count(one(&u.params)?, 255)? as u8;
+                self.st.ese = number(one(&u.params)?, 0.0, 255.0)?.round() as u8;
                 Ok(Out::Done(None))
             }
             ("ESE", true) => done(self.st.ese.to_string()),
@@ -867,7 +867,7 @@ impl Scpi {
                 done(v.to_string())
             }
             ("SRE", false) => {
-                self.st.sre = count(one(&u.params)?, 255)? as u8;
+                self.st.sre = number(one(&u.params)?, 0.0, 255.0)?.round() as u8;
                 Ok(Out::Done(None))
             }
             ("SRE", true) => done(self.st.sre.to_string()),

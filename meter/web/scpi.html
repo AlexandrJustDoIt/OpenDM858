@@ -6,15 +6,18 @@
 <meta http-equiv="Content-Language" content="en">
 <title>DM858 SCPI commands</title>
 <style>
-  body { font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:#1b1e24; margin:18px 22px; max-width:960px; }
-  h1 { font-size:20px; margin:0 0 6px; } h2 { font-size:16px; margin:22px 0 6px; border-bottom:1px solid #ddd; padding-bottom:3px; }
+  body { font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:#1b1e24; margin:18px 22px; max-width:1060px; }
+  h1 { font-size:20px; margin:0 0 6px; } h2 { font-size:16px; margin:24px 0 6px; border-bottom:1px solid #ddd; padding-bottom:3px; }
+  h3 { font-size:14px; margin:14px 0 4px; }
   table { border-collapse:collapse; width:100%; margin:4px 0 10px; }
   td, th { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid #eee; }
   th { background:#f3f4f6; font-weight:600; }
   code, .c { font-family:ui-monospace,Consolas,monospace; font-size:13px; }
   td.c { white-space:nowrap; }
   .ext { color:#a14d00; font-size:12px; font-weight:600; }
+  .note { color:#555; font-size:13px; }
   pre { background:#f6f7f9; border:1px solid #e3e5e8; border-radius:6px; padding:8px 10px; font-size:13px; overflow:auto; }
+  nav a { margin-right:12px; }
 </style>
 </head>
 <body>
@@ -25,92 +28,181 @@ The same commands work on both interfaces, which share one error queue and one s
   <li><b>VXI-11</b> (LXI/VISA): <code>TCPIP::&lt;address&gt;::inst0::INSTR</code> - found by VISA discovery (portmapper on port 111, TCP and UDP).</li>
   <li><b>Raw socket</b>: <code>TCPIP::&lt;address&gt;::5025::SOCKET</code> - one command line per <code>\n</code>; a query answers with one line.</li>
 </ul>
-<p>Short or long forms (<code>VOLT</code> / <code>VOLTage</code>), any case; nodes in <code>[ ]</code> are optional; several commands on a line with
-<code>;</code> (a header without a leading <code>:</code> continues the previous one's path). Numbers come back as <code>+1.23456789E+00</code>;
-an overload reads <code>+9.90000000E+37</code>. The first command takes the meter to <b>REMOTE</b>: the screen keeps measuring, the front
-panel and touch screen are locked except LOCAL (tap the REMOTE box, or press BACK).</p>
+<nav><a href="#syntax">Syntax</a><a href="#params">Parameters</a><a href="#functions">Functions &amp; ranges</a>
+<a href="#resolution">Resolution</a><a href="#measuring">Measuring</a><a href="#sense">Sense</a><a href="#trigger">Trigger</a>
+<a href="#math">Math</a><a href="#system">System</a><a href="#history">History</a><a href="#errors">Errors</a><a href="#examples">Examples</a></nav>
 
-<h2>Measuring</h2>
-<table>
-<tr><th>Command</th><th>Does</th></tr>
-<tr><td class="c">MEASure:&lt;function&gt;? [range[,resolution]]</td><td>Configures and returns one reading (or <code>SAMP:COUN</code> x <code>TRIG:COUN</code> readings).</td></tr>
-<tr><td class="c">CONFigure:&lt;function&gt; [range[,resolution]]</td><td>Sets function, range and resolution; trigger IMM, counts 1, math off.</td></tr>
-<tr><td class="c">CONFigure?</td><td>The configuration, e.g. <code>"VOLT +1.00000000E+01,+1.00000000E-05"</code>.</td></tr>
-<tr><td class="c">READ?</td><td>New readings now (INIT + FETCh?). Not with <code>TRIG:SOUR BUS</code> (-214).</td></tr>
-<tr><td class="c">INITiate[:IMMediate]</td><td>Arms an acquisition into reading memory (with BUS it waits for <code>*TRG</code>).</td></tr>
-<tr><td class="c">FETCh?</td><td>The readings of the last acquisition (waits for it to finish).</td></tr>
-<tr><td class="c">DATA:POINts?</td><td>How many readings are in reading memory.</td></tr>
-</table>
-<p>Functions: <code>VOLTage[:DC]</code> <code>VOLTage:AC</code> <code>CURRent[:DC]</code> <code>CURRent:AC</code> <code>RESistance</code> (2-wire)
-<code>FRESistance</code> (4-wire) <code>FREQuency</code> <code>PERiod</code> <code>CONTinuity</code> <code>DIODe</code>,
-and <span class="ext">EXT</span> <code>CAPacitance</code> <code>TEMPerature</code> (the sensor input).
-Range: a value (the smallest range that holds it), <code>MIN</code>, <code>MAX</code>, <code>AUTO</code>, <code>DEF</code>.</p>
+<h2 id="syntax">Syntax</h2>
+<ul>
+  <li>Short or long forms (<code>VOLT</code> / <code>VOLTage</code>): the upper-case letters are the short form; any case is accepted.
+    Nodes in <code>[ ]</code> may be left out (<code>SENS:VOLT:RANG</code> = <code>VOLT:RANG</code>).</li>
+  <li>Several commands on a line with <code>;</code>. A header without a leading <code>:</code> continues the previous one's path
+    (<code>CALC:FUNC NULL;STAT ON</code>); with a leading <code>:</code> it starts from the root.</li>
+  <li>A query ends in <code>?</code>. Parameters follow the header after a space; several parameters are separated by <code>,</code>.</li>
+  <li>Numbers come back as <code>+1.23456789E+00</code>; an overload reads <code>+9.90000000E+37</code> (<code>-9.9E+37</code> negative).
+    Several readings are separated by <code>,</code>. Booleans come back as <code>0</code> / <code>1</code>.</li>
+  <li>The first command takes the meter to <b>REMOTE</b>: the screen keeps measuring, the front panel and touch screen are locked
+    except LOCAL (tap the REMOTE box, or press BACK).</li>
+</ul>
 
-<h2>Function, range, resolution</h2>
+<h2 id="params">Parameter types</h2>
 <table>
-<tr><th>Command</th><th>Does</th></tr>
-<tr><td class="c">[SENSe:]FUNCtion "&lt;function&gt;"</td><td>e.g. <code>FUNC "VOLT:AC"</code>; query <code>FUNC?</code> -> <code>"VOLT:AC"</code>.</td></tr>
-<tr><td class="c">[SENSe:]&lt;function&gt;:RANGe[:UPPer] &lt;range&gt;</td><td>Fixed range; query returns its full scale.</td></tr>
-<tr><td class="c">[SENSe:]&lt;function&gt;:RANGe:AUTO ON|OFF|ONCE</td><td>Autorange (ONCE: fix the range it is on).</td></tr>
-<tr><td class="c">[SENSe:]&lt;function&gt;:RESolution &lt;value&gt;|MIN|MAX</td><td>Selects the rate that gives it (Slow 5.5 / Medium / Fast 4.5 digits).</td></tr>
-<tr><td class="c">[SENSe:]&lt;function&gt;:NPLCycles 0.02|0.2|1|10|100|MIN|MAX</td><td>&le;0.2 Fast, &le;2 Medium, else Slow; query: 0.2 / 1 / 10.</td></tr>
-<tr><td class="c">[SENSe:]FREQuency:VOLTage:RANGe ...</td><td>The input range of the frequency/period measurement.</td></tr>
-<tr><td class="c">[SENSe:]FREQuency:APERture 0.01|0.1|1</td><td>Accepted (the counter gate is the meter's own).</td></tr>
-<tr><td class="c">[SENSe:]DETector:BANDwidth 3|20|200</td><td>Accepted (AC filter of the 34401A).</td></tr>
-<tr><td class="c">[SENSe:]ZERO:AUTO ON|OFF|ONCE</td><td>Accepted.</td></tr>
-<tr><td class="c">INPut:IMPedance:AUTO ON|OFF</td><td>Accepted.</td></tr>
-<tr><td class="c">[SENSe:]CONTinuity:THReshold &lt;ohm&gt; <span class="ext">EXT</span></td><td>The continuity beep threshold (0..1000 ohm).</td></tr>
+<tr><th>Type</th><th>Accepted</th><th>Notes</th></tr>
+<tr><td class="c">&lt;number&gt;</td><td><code>10</code> <code>0.5</code> <code>1.5E-3</code> <code>-2</code>, with an SI prefix and an optional unit:
+  <code>100mV</code> <code>10k</code> <code>2.2uF</code> <code>1MOHM</code> <code>750 V</code></td>
+  <td>Prefixes: <code>p n u/µ m k M G T</code> - <b><code>m</code> is milli, <code>M</code> is mega</b> (case matters for these two only).
+  Outside a command's limits: -222.</td></tr>
+<tr><td class="c">MINimum | MAXimum</td><td><code>MIN</code> <code>MAX</code></td><td>Where a command lists them: its lowest / highest allowed value.</td></tr>
+<tr><td class="c">DEFault</td><td><code>DEF</code></td><td>In <code>CONF</code>/<code>MEAS</code>: the default (autorange; the rate unchanged).</td></tr>
+<tr><td class="c">&lt;bool&gt;</td><td><code>ON</code> <code>OFF</code> <code>1</code> <code>0</code></td><td>Other words: -224.</td></tr>
+<tr><td class="c">&lt;string&gt;</td><td><code>"text"</code> or <code>'text'</code></td><td>Quotes may be left out where the text has no space, comma or semicolon.</td></tr>
 </table>
 
-<h2>Triggering</h2>
+<h2 id="functions">Functions and their ranges</h2>
+<p>A <code>&lt;function&gt;</code> in <code>MEASure:&lt;function&gt;?</code>, <code>CONFigure:&lt;function&gt;</code>,
+<code>[SENSe:]&lt;function&gt;:...</code> and <code>FUNCtion "&lt;function&gt;"</code> is one of these:</p>
 <table>
-<tr><th>Command</th><th>Does</th></tr>
-<tr><td class="c">TRIGger:SOURce IMMediate|BUS</td><td>BUS: the acquisition waits for <code>*TRG</code> or the VXI-11 trigger. (No EXTernal input: -221.)</td></tr>
-<tr><td class="c">TRIGger:COUNt &lt;n&gt;|MIN|MAX</td><td>Triggers per acquisition (1..50000).</td></tr>
-<tr><td class="c">SAMPle:COUNt &lt;n&gt;|MIN|MAX</td><td>Readings per trigger (1..50000).</td></tr>
-<tr><td class="c">TRIGger:DELay &lt;s&gt; / TRIGger:DELay:AUTO ON|OFF</td><td>Accepted and reported.</td></tr>
-<tr><td class="c">*TRG</td><td>Bus trigger.</td></tr>
+<tr><th>&lt;function&gt;</th><th>Measures</th><th>FUNC? answers</th><th>Reading in</th><th>&lt;range&gt; values (full scale)</th><th>Over range</th></tr>
+<tr><td class="c">VOLTage[:DC]</td><td>DC voltage</td><td class="c">"VOLT"</td><td>V</td><td>0.1, 1, 10, 100, 1000 V</td><td>120 %, 1000 V: none</td></tr>
+<tr><td class="c">VOLTage:AC</td><td>AC voltage (true RMS)</td><td class="c">"VOLT:AC"</td><td>V</td><td>0.1, 1, 10, 100, 750 V</td><td>120 %, 750 V: none</td></tr>
+<tr><td class="c">CURRent[:DC]</td><td>DC current</td><td class="c">"CURR"</td><td>A</td><td>100 µA, 1 mA, 10 mA, 100 mA, 1 A, 3 A, 10 A</td><td>120 %, 3 A and 10 A: none</td></tr>
+<tr><td class="c">CURRent:AC</td><td>AC current (true RMS)</td><td class="c">"CURR:AC"</td><td>A</td><td>as DC current</td><td>as DC current</td></tr>
+<tr><td class="c">RESistance</td><td>2-wire resistance</td><td class="c">"RES"</td><td>Ω</td><td>100, 1 k, 10 k, 100 k, 1 M, 10 M, 50 M Ω</td><td>120 %</td></tr>
+<tr><td class="c">FRESistance</td><td>4-wire resistance</td><td class="c">"FRES"</td><td>Ω</td><td>as 2-wire</td><td>120 %</td></tr>
+<tr><td class="c">FREQuency</td><td>frequency</td><td class="c">"FREQ"</td><td>Hz</td><td>the <b>input voltage</b> range: 0.1, 1, 10, 100, 750 V</td><td>120 %</td></tr>
+<tr><td class="c">PERiod</td><td>period</td><td class="c">"PER"</td><td>s</td><td>as frequency (input voltage)</td><td>120 %</td></tr>
+<tr><td class="c">CAPacitance <span class="ext">EXT</span></td><td>capacitance</td><td class="c">"CAP"</td><td>F</td><td>1, 10, 100 nF, 1, 10, 100 µF, 1, 10 mF</td><td>120 %</td></tr>
+<tr><td class="c">CONTinuity</td><td>continuity (beeps below the threshold)</td><td class="c">"CONT"</td><td>Ω</td><td>fixed 1 kΩ: a range is accepted and ignored</td><td>-</td></tr>
+<tr><td class="c">DIODe</td><td>diode forward voltage</td><td class="c">"DIOD"</td><td>V</td><td>fixed: a range is accepted and ignored</td><td>-</td></tr>
+<tr><td class="c">TEMPerature <span class="ext">EXT</span></td><td>the sensor input (thermocouple, RTD, NTC, 1N4148)</td><td class="c">"TEMP"</td><td>°C</td><td>none: a range is accepted and ignored. The sensor type is set on the meter.</td><td>-</td></tr>
+</table>
+<p class="note">The DM858E ends at the 3 A current range (no 10 A). <code>VOLTage</code> and <code>CURRent</code> without <code>:AC</code>/<code>:DC</code> are DC.</p>
+
+<h3 id="range">&lt;range&gt;</h3>
+<table>
+<tr><th>Given</th><th>Range selected</th></tr>
+<tr><td class="c">&lt;number&gt;</td><td>The smallest range whose full scale holds it (the sign is ignored): <code>CONF:VOLT 5</code> = 10 V range,
+  <code>CONF:RES 1500</code> = 10 kΩ, <code>CONF:CURR 20mA</code> = 100 mA. Above the top range's full scale but within its
+  over range: the top range. Beyond that: -222.</td></tr>
+<tr><td class="c">MINimum / MAXimum</td><td>The lowest / highest range of the function.</td></tr>
+<tr><td class="c">AUTO, DEFault</td><td>Autorange.</td></tr>
+<tr><td class="c">(left out)</td><td>In <code>CONF</code>/<code>MEAS</code>: autorange.</td></tr>
 </table>
 
-<h2>Math</h2>
+<h2 id="resolution">&lt;resolution&gt;, rate and NPLC</h2>
+<p>The meter has three rates. A <code>&lt;resolution&gt;</code> is given in the function's unit (V, A, Ω, ...); the meter picks the
+rate that reaches it on the range in use (with autorange: the range of the last reading):</p>
 <table>
-<tr><th>Command</th><th>Does</th></tr>
-<tr><td class="c">CALCulate:FUNCtion NULL|DB|DBM|AVERage|LIMit</td><td>The math function (on with <code>CALC:STAT ON</code>).</td></tr>
-<tr><td class="c">CALCulate:STATe ON|OFF</td><td>Math on/off.</td></tr>
-<tr><td class="c">CALCulate:NULL:OFFSet &lt;value&gt;</td><td>The NULL (REL) offset; without it, NULL takes the present reading.</td></tr>
-<tr><td class="c">CALCulate:DB:REFerence &lt;dBm&gt;</td><td>The dB reference (in dBm).</td></tr>
-<tr><td class="c">CALCulate:DBM:REFerence &lt;ohm&gt;</td><td>The dBm reference resistance (50..8000).</td></tr>
-<tr><td class="c">CALCulate:AVERage:MINimum? MAXimum? AVERage? COUNt?</td><td>Statistics of the readings since AVERage was switched on.</td></tr>
-<tr><td class="c">CALCulate:LIMit:LOWer / UPPer &lt;value&gt;</td><td>The limits of the pass/fail test (shown on the screen, beeps on fail).</td></tr>
+<tr><th>Rate</th><th>Digits</th><th>Chosen when resolution &divide; full scale is</th><th>Resolution reported (CONF?, RES?)</th><th>NPLC set by</th><th>NPLC? answers</th></tr>
+<tr><td>Slow</td><td>5½</td><td>&le; 3·10<sup>-6</sup>, or <code>MIN</code></td><td>full scale × 10<sup>-6</sup></td><td>&gt; 2</td><td class="c">+1.00000000E+01</td></tr>
+<tr><td>Medium</td><td>5</td><td>&le; 3·10<sup>-5</sup></td><td>full scale × 10<sup>-5</sup></td><td>&gt; 0.2 ... 2</td><td class="c">+1.00000000E+00</td></tr>
+<tr><td>Fast</td><td>4½</td><td>larger, or <code>MAX</code></td><td>full scale × 10<sup>-4</sup></td><td>0.02 ... 0.2</td><td class="c">+2.00000000E-01</td></tr>
+</table>
+<p>Examples on the 10 V range: <code>CONF:VOLT 10,1E-5</code> (10 µV) = Slow, <code>CONF:VOLT 10,1E-4</code> = Medium,
+<code>CONF:VOLT 10,1E-3</code> = Fast. On the 1 kΩ range: 1 mΩ = Slow, 10 mΩ = Medium, 0.1 Ω = Fast.
+<code>MIN</code> is the finest resolution (Slow), <code>MAX</code> the coarsest (Fast); <code>DEF</code> or left out keeps the rate.
+For frequency and period the full scale is the input voltage range.</p>
+
+<h2 id="measuring">Measuring</h2>
+<table>
+<tr><th>Command</th><th>Parameters</th><th>Does / answers</th></tr>
+<tr><td class="c">MEASure:&lt;function&gt;? [&lt;range&gt;[,&lt;resolution&gt;]]</td><td><a href="#functions">function</a>,
+  <a href="#range">range</a>, <a href="#resolution">resolution</a></td>
+  <td>CONFigure, then READ?: one reading (or <code>SAMP:COUN</code> × <code>TRIG:COUN</code> readings).
+  With <code>TRIG:SOUR BUS</code>: -214. E.g. <code>MEAS:VOLT:DC? 10,MAX</code>, <code>MEAS:RES? AUTO</code>, <code>MEAS:FREQ?</code></td></tr>
+<tr><td class="c">CONFigure:&lt;function&gt; [&lt;range&gt;[,&lt;resolution&gt;]]</td><td>as MEASure</td>
+  <td>Sets function, range and rate without a reading; also, as on the 34401A: <code>TRIG:SOUR IMM</code>, trigger and sample
+  count 1, trigger delay auto, math off.</td></tr>
+<tr><td class="c">CONFigure?</td><td>-</td><td>The configuration: <code>"VOLT +1.00000000E+01,+1.00000000E-05"</code> (function, full scale of the
+  range in use, resolution); continuity and diode: <code>"CONT"</code>, <code>"DIOD"</code>.</td></tr>
+<tr><td class="c">READ?</td><td>-</td><td>INITiate and FETCh?: new readings. Not with <code>TRIG:SOUR BUS</code> (-214).</td></tr>
+<tr><td class="c">INITiate[:IMMediate]</td><td>-</td><td>Arms an acquisition into reading memory (with BUS it waits for <code>*TRG</code>). While one runs: -213.</td></tr>
+<tr><td class="c">FETCh?</td><td>-</td><td>The readings of the last acquisition (waits for it to finish). Nothing acquired yet: -230.</td></tr>
+<tr><td class="c">DATA:POINts?</td><td>-</td><td>How many readings are in reading memory.</td></tr>
+</table>
+<p class="note">A reading request gives up after 10 s plus 0.6 s per reading (at most 10 min): -240.</p>
+
+<h2 id="sense">Function, range, resolution (SENSe)</h2>
+<table>
+<tr><th>Command</th><th>Parameters</th><th>Does / answers</th></tr>
+<tr><td class="c">[SENSe:]FUNCtion "&lt;function&gt;"<br>[SENSe:]FUNCtion?</td><td><a href="#functions">function</a> as a string</td>
+  <td>Selects the function (with the range last set for it; the rate is the meter's, for all functions). <code>FUNC "VOLT:AC"</code>; query: <code>"VOLT:AC"</code>.</td></tr>
+<tr><td class="c">[SENSe:]&lt;function&gt;:RANGe[:UPPer] &lt;range&gt;<br>...:RANGe?</td><td><a href="#range">range</a>: number | MIN | MAX</td>
+  <td>A fixed range (autorange off). Query: the full scale of the range in use, e.g. <code>+1.00000000E+01</code>.</td></tr>
+<tr><td class="c">[SENSe:]&lt;function&gt;:RANGe:AUTO ON|OFF|ONCE<br>...:RANGe:AUTO?</td><td>bool or <code>ONCE</code></td>
+  <td>Autorange on; OFF or ONCE: keep the range it is on. Query: <code>1</code> / <code>0</code>.</td></tr>
+<tr><td class="c">[SENSe:]&lt;function&gt;:RESolution &lt;value&gt;|MIN|MAX<br>...:RESolution?</td><td><a href="#resolution">resolution</a> in the function's unit</td>
+  <td>Selects the rate that reaches it. Query: the resolution, full scale × 10<sup>-6/-5/-4</sup>.</td></tr>
+<tr><td class="c">[SENSe:]&lt;function&gt;:NPLCycles &lt;n&gt;|MIN|MAX<br>...:NPLCycles?</td><td>0.02 ... 100; MIN 0.02, MAX 100</td>
+  <td>&le; 0.2: Fast, &le; 2: Medium, else Slow. Query: <code>0.2</code> / <code>1</code> / <code>10</code>.</td></tr>
+<tr><td class="c">[SENSe:]FREQuency:VOLTage:RANGe &lt;range&gt;<br>(also PERiod:VOLTage:..., :RANGe:AUTO)</td><td>0.1 ... 750 V, MIN, MAX</td>
+  <td>The input voltage range of the frequency/period measurement.</td></tr>
+<tr><td class="c">[SENSe:]FREQuency:APERture &lt;s&gt;|MIN|MAX</td><td>0.01 ... 1 s, snapped to 0.01 / 0.1 / 1</td><td>Accepted and reported (the counter gate is the meter's own).</td></tr>
+<tr><td class="c">[SENSe:]DETector:BANDwidth &lt;Hz&gt;|MIN|MAX</td><td>3 ... 200, snapped to 3 / 20 / 200</td><td>Accepted and reported (the AC filter of the 34401A).</td></tr>
+<tr><td class="c">[SENSe:]ZERO:AUTO ON|OFF|ONCE</td><td>bool or ONCE</td><td>Accepted and reported.</td></tr>
+<tr><td class="c">INPut:IMPedance:AUTO ON|OFF</td><td>bool</td><td>Accepted and reported.</td></tr>
+<tr><td class="c">[SENSe:]CONTinuity:THReshold &lt;ohm&gt;|MIN|MAX <span class="ext">EXT</span></td><td>0 ... 1000 Ω</td><td>The continuity beep threshold. Query: the threshold.</td></tr>
 </table>
 
-<h2>System, display, status</h2>
+<h2 id="trigger">Triggering</h2>
 <table>
-<tr><th>Command</th><th>Does</th></tr>
-<tr><td class="c">*IDN?</td><td><code>RIGOL TECHNOLOGIES,DM858,&lt;serial&gt;,OpenDM858 &lt;version&gt; (34401A command set)</code>,
+<tr><th>Command</th><th>Parameters</th><th>Does / answers</th></tr>
+<tr><td class="c">TRIGger:SOURce IMMediate|BUS<br>TRIGger:SOURce?</td><td><code>IMM</code>, <code>BUS</code> (<code>EXT</code>: -221, no external input)</td>
+  <td>BUS: an acquisition waits for <code>*TRG</code> or the VXI-11 trigger. Query: <code>IMM</code> / <code>BUS</code>.</td></tr>
+<tr><td class="c">TRIGger:COUNt &lt;n&gt;|MIN|MAX</td><td>1 ... 50000</td><td>Triggers per acquisition.</td></tr>
+<tr><td class="c">SAMPle:COUNt &lt;n&gt;|MIN|MAX</td><td>1 ... 50000</td><td>Readings per trigger. A READ? returns SAMP:COUN × TRIG:COUN readings.</td></tr>
+<tr><td class="c">TRIGger:DELay &lt;s&gt;|MIN|MAX</td><td>0 ... 3600 s</td><td>Accepted and reported.</td></tr>
+<tr><td class="c">TRIGger:DELay:AUTO ON|OFF</td><td>bool</td><td>Accepted and reported.</td></tr>
+<tr><td class="c">*TRG</td><td>-</td><td>Bus trigger (only with <code>TRIG:SOUR BUS</code> and an armed acquisition; else -211).</td></tr>
+</table>
+
+<h2 id="math">Math</h2>
+<table>
+<tr><th>Command</th><th>Parameters</th><th>Does / answers</th></tr>
+<tr><td class="c">CALCulate:FUNCtion NULL|DB|DBM|AVERage|LIMit</td><td>one of the five</td>
+  <td>The math function; active with <code>CALC:STAT ON</code>. Query: <code>NULL</code> <code>DB</code> <code>DBM</code> <code>AVER</code> <code>LIM</code>.</td></tr>
+<tr><td class="c">CALCulate:STATe ON|OFF</td><td>bool</td><td>Math on/off.</td></tr>
+<tr><td class="c">CALCulate:NULL:OFFSet &lt;value&gt;|MIN|MAX</td><td>-1E9 ... 1E9</td><td>The NULL (REL) offset; without it, NULL takes the present reading.</td></tr>
+<tr><td class="c">CALCulate:DB:REFerence &lt;dBm&gt;|MIN|MAX</td><td>-200 ... 200 dBm</td><td>The dB reference (in dBm, on the dBm reference resistance).</td></tr>
+<tr><td class="c">CALCulate:DBM:REFerence &lt;ohm&gt;|MIN|MAX</td><td>50 ... 8000 Ω</td><td>The dBm reference resistance.</td></tr>
+<tr><td class="c">CALCulate:AVERage:MINimum? MAXimum? AVERage? COUNt?</td><td>-</td><td>Statistics of the readings since AVERage was switched on.</td></tr>
+<tr><td class="c">CALCulate:LIMit:LOWer &lt;value&gt;|MIN|MAX<br>CALCulate:LIMit:UPPer ...</td><td>-1.2E8 ... 1.2E8</td><td>The limits of the pass/fail test (shown on the screen, beeps on fail).</td></tr>
+</table>
+
+<h2 id="system">System, display, status</h2>
+<table>
+<tr><th>Command</th><th>Parameters</th><th>Does / answers</th></tr>
+<tr><td class="c">*IDN?</td><td>-</td><td><code>RIGOL TECHNOLOGIES,DM858,&lt;serial&gt;,OpenDM858 &lt;version&gt; (34401A command set)</code>,
   or as an HP 34401A (see <code>SYST:IDN</code>).</td></tr>
-<tr><td class="c">*RST</td><td>The 34401A's reset state: DCV, autorange, NPLC 10, trigger IMM, counts 1, math off.</td></tr>
-<tr><td class="c">*CLS, *ESE &lt;n&gt;, *ESE?, *ESR?, *SRE &lt;n&gt;, *SRE?, *STB?</td><td>IEEE 488.2 status: ESR bits 0 OPC, 2 query error, 3 device error, 4 execution error, 5 command error; STB bit 2 error queue, 4 MAV, 5 ESB, 6 MSS.</td></tr>
-<tr><td class="c">*OPC, *OPC?, *WAI, *TST?</td><td><code>*OPC?</code> answers 1 when the commands before it are done; <code>*TST?</code> answers +0.</td></tr>
-<tr><td class="c">SYSTem:ERRor?</td><td>The oldest error: <code>-113,"Undefined header"</code> ... <code>+0,"No error"</code>.</td></tr>
-<tr><td class="c">SYSTem:VERSion?</td><td>The SCPI version (1994.0).</td></tr>
-<tr><td class="c">SYSTem:REMote</td><td>Remote: the panel and the touch screen locked, LOCAL hands them back.</td></tr>
-<tr><td class="c">SYSTem:RWLock</td><td>Remote with LOCAL locked out (only SYST:LOC or the client's VXI-11 unlock end it).</td></tr>
-<tr><td class="c">SYSTem:LOCal</td><td>Back to the front panel.</td></tr>
-<tr><td class="c">SYSTem:LOCK:STATe? <span class="ext">EXT</span></td><td><code>LOCAL</code>, <code>REMOTE</code> or <code>LOCKOUT</code>.</td></tr>
-<tr><td class="c">SYSTem:IDN DM858|34401A <span class="ext">EXT</span></td><td>What <code>*IDN?</code> answers (34401A: <code>HEWLETT-PACKARD,34401A,...</code> for programs that check). Also Menu &gt; System &gt; SCPI ID.</td></tr>
-<tr><td class="c">SYSTem:BEEPer[:IMMediate], SYSTem:BEEPer:STATe ON|OFF</td><td>One beep; the beeper on/off.</td></tr>
-<tr><td class="c">DISPlay:TEXT "&lt;text&gt;" / DISPlay:TEXT:CLEar</td><td>A message on the screen (above the reading, which keeps running).</td></tr>
-<tr><td class="c">DISPlay[:STATe] ON|OFF</td><td>Accepted and reported (the screen stays on).</td></tr>
-<tr><td class="c">ROUTe:TERMinals?</td><td><code>FRON</code>.</td></tr>
+<tr><td class="c">*RST</td><td>-</td><td>The 34401A's reset state: DCV, autorange, NPLC 10 (Slow), trigger IMM, counts 1, math off, limits off.</td></tr>
+<tr><td class="c">*CLS</td><td>-</td><td>Clears the error queue and the event status register.</td></tr>
+<tr><td class="c">*ESE &lt;n&gt; / *ESE?<br>*SRE &lt;n&gt; / *SRE?</td><td>0 ... 255</td><td>Enable masks. ESR bits: 0 OPC, 2 query error, 3 device error, 4 execution error, 5 command error.
+  STB bits: 2 error queue not empty, 4 MAV (an answer waits), 5 ESB, 6 MSS.</td></tr>
+<tr><td class="c">*ESR? / *STB?</td><td>-</td><td>The event status register (read clears it) / the status byte.</td></tr>
+<tr><td class="c">*OPC, *OPC?, *WAI, *TST?</td><td>-</td><td><code>*OPC?</code> answers <code>1</code> when the commands before it are done; <code>*TST?</code> answers <code>+0</code>.</td></tr>
+<tr><td class="c">SYSTem:ERRor[:NEXT]?</td><td>-</td><td>The oldest error: <code>-113,"Undefined header"</code> ... <code>+0,"No error"</code>. See <a href="#errors">errors</a>.</td></tr>
+<tr><td class="c">SYSTem:VERSion?</td><td>-</td><td><code>1994.0</code></td></tr>
+<tr><td class="c">SYSTem:REMote</td><td>-</td><td>Remote: the panel and the touch screen locked, LOCAL hands them back.</td></tr>
+<tr><td class="c">SYSTem:RWLock</td><td>-</td><td>Remote with LOCAL locked out (only SYST:LOC or the client's VXI-11 unlock end it).</td></tr>
+<tr><td class="c">SYSTem:LOCal</td><td>-</td><td>Back to the front panel.</td></tr>
+<tr><td class="c">SYSTem:LOCK:STATe? <span class="ext">EXT</span></td><td>-</td><td><code>LOCAL</code>, <code>REMOTE</code> or <code>LOCKOUT</code>.</td></tr>
+<tr><td class="c">SYSTem:IDN DM858|34401A <span class="ext">EXT</span><br>SYSTem:IDN?</td><td><code>DM858</code> (or <code>NATive</code>), <code>34401A</code> (or <code>HP</code>)</td>
+  <td>What <code>*IDN?</code> answers (34401A: <code>HEWLETT-PACKARD,34401A,...</code> for programs that check). Kept; also Menu &gt; Network &gt; SCPI ID.</td></tr>
+<tr><td class="c">SYSTem:BEEPer[:IMMediate]</td><td>-</td><td>One beep.</td></tr>
+<tr><td class="c">SYSTem:BEEPer:STATe ON|OFF</td><td>bool</td><td>The beeper on/off.</td></tr>
+<tr><td class="c">DISPlay:TEXT[:DATA] "&lt;text&gt;"<br>DISPlay:TEXT?</td><td>string, up to 40 characters (longer is cut)</td>
+  <td>A message on the screen, above the reading (which keeps running). <code>""</code> removes it.</td></tr>
+<tr><td class="c">DISPlay:TEXT:CLEar</td><td>-</td><td>Removes the message.</td></tr>
+<tr><td class="c">DISPlay[:STATe] ON|OFF</td><td>bool</td><td>Accepted and reported (the screen stays on).</td></tr>
+<tr><td class="c">ROUTe:TERMinals?</td><td>-</td><td><code>FRON</code></td></tr>
 </table>
 
-<h2>History <span class="ext">EXT</span></h2>
+<h2 id="history">History <span class="ext">EXT</span></h2>
 <table>
-<tr><th>Command</th><th>Does</th></tr>
-<tr><td class="c">DATA:LOG:POINts?</td><td>Samples in the trend/histogram history (up to 200 000).</td></tr>
-<tr><td class="c">DATA:LOG? [n]</td><td>The last n samples (all without n), comma separated.</td></tr>
-<tr><td class="c">DATA:LOG:CLEar</td><td>Clears the history (the chart's Clear).</td></tr>
+<tr><th>Command</th><th>Parameters</th><th>Does / answers</th></tr>
+<tr><td class="c">DATA:LOG:POINts?</td><td>-</td><td>Samples in the trend/histogram history (up to 200 000).</td></tr>
+<tr><td class="c">DATA:LOG? [&lt;n&gt;]</td><td>1 ... 200000; left out: all</td><td>The last n samples, comma separated, oldest first.</td></tr>
+<tr><td class="c">DATA:LOG:CLEar</td><td>-</td><td>Clears the history (the chart's Clear).</td></tr>
 </table>
 
 <h2>VXI-11 operations</h2>
@@ -119,17 +211,44 @@ Range: a value (the smallest range that holds it), <code>MIN</code>, <code>MAX</
 local lockout and is released by <code>device_unlock</code>, <code>destroy_link</code> or the link closing; <code>device_readstb</code> is
 <code>*STB?</code> with MAV. SRQ (interrupt channel) is not supported.</p>
 
-<h2>Examples</h2>
+<h2 id="errors">Error codes</h2>
+<table>
+<tr><th>Code</th><th>Text</th><th>When</th></tr>
+<tr><td class="c">-102</td><td>Syntax error</td><td>A header with characters other than letters, digits, <code>:</code> or <code>_</code>; an empty node (<code>VOLT::RANG</code>); an empty parameter (<code>CONF:VOLT 10,</code>).</td></tr>
+<tr><td class="c">-104</td><td>Data type error</td><td>A number was expected (<code>VOLT:RANG abc</code>).</td></tr>
+<tr><td class="c">-108</td><td>Parameter not allowed</td><td>More parameters than the command takes.</td></tr>
+<tr><td class="c">-109</td><td>Missing parameter</td><td>A setting command without its value.</td></tr>
+<tr><td class="c">-113</td><td>Undefined header</td><td>A command the meter does not know, or a query form it does not have.</td></tr>
+<tr><td class="c">-211</td><td>Trigger ignored</td><td><code>*TRG</code> with nothing waiting for it.</td></tr>
+<tr><td class="c">-213</td><td>Init ignored</td><td><code>INIT</code> while an acquisition runs.</td></tr>
+<tr><td class="c">-214</td><td>Trigger deadlock</td><td><code>READ?</code> / <code>MEAS?</code> with <code>TRIG:SOUR BUS</code>.</td></tr>
+<tr><td class="c">-221</td><td>Settings conflict</td><td><code>TRIG:SOUR EXT</code> (the DM858 has no external trigger input).</td></tr>
+<tr><td class="c">-222</td><td>Data out of range</td><td>A value outside the command's limits; a range no range of the function holds.</td></tr>
+<tr><td class="c">-224</td><td>Illegal parameter value</td><td>A word the command does not take (<code>CALC:FUNC XYZ</code>, <code>FUNC "NOPE"</code>, a boolean other than ON/OFF/1/0).</td></tr>
+<tr><td class="c">-230</td><td>Data stale</td><td><code>FETC?</code> with nothing acquired.</td></tr>
+<tr><td class="c">-240</td><td>Hardware error; no reading</td><td>The measurement did not deliver in time.</td></tr>
+<tr><td class="c">-350</td><td>Queue overflow</td><td>More than 20 errors queued: the oldest 19 are kept, the last entry becomes -350.</td></tr>
+</table>
+
+<h2 id="examples">Examples</h2>
 <pre>*RST
-CONF:VOLT:DC 10,0.0001      10 V range, 4.5 digits
+CONF:VOLT:DC 10,1E-4         10 V range, Medium rate
 SAMP:COUN 5
-READ?                       5 readings
-MEAS:CURR:AC?               autoranged AC current
-TRIG:SOUR BUS;:INIT         armed ...
-*TRG                        ... triggered
+READ?                        5 readings
+MEAS:VOLT:DC? 0.5,MIN        1 V range, Slow (5½ digits)
+MEAS:CURR:AC?                autoranged AC current
+MEAS:RES? 2k                 10 kΩ range (the smallest that holds 2 kΩ)
+MEAS:CAP? 1uF                1 µF range
+MEAS:FREQ? 10                frequency on the 10 V input range
+VOLT:AC:RANG:AUTO ON
+VOLT:DC:NPLC 0.2             Fast
+TRIG:SOUR BUS;:INIT          armed ...
+*TRG                         ... triggered
 FETC?
-CALC:FUNC NULL;STAT ON      relative to the present reading
+CALC:FUNC NULL;STAT ON       relative to the present reading
+CALC:FUNC LIM;:CALC:LIM:LOW 0.99;UPP 1.01;:CALC:STAT ON
+DISP:TEXT "TEST RUNNING"
 SYST:ERR?</pre>
-<p>Python (pyvisa): <code>rm.open_resource("TCPIP::192.168.178.41::inst0::INSTR").query("MEAS:VOLT:DC?")</code></p>
+<p>Python (pyvisa): <code>rm.open_resource("TCPIP::192.168.178.41::inst0::INSTR").query("MEAS:VOLT:DC? 10,MAX")</code></p>
 </body>
 </html>
