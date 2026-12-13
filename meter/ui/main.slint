@@ -98,11 +98,21 @@ export component MainWindow inherits Window {
         y: 12px;
         width: parent.width - 32px;
         height: 40px;
-        Text {
+        title := Text {
             x: 0px;
             height: parent.height;
             text: (Meter.zoom == 1 ? "TREND  -  " : "") + Meter.main.function + "  " + Meter.main.range1 + " " + Meter.main.range2;
             color: Theme.label;
+            font-size: 20px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        // the trend over the whole display: the reading beside the title, in the value's colour
+        if Meter.zoom == 1: Text {
+            x: title.x + title.preferred-width + 32px;
+            height: parent.height;
+            text: Meter.main.value + " " + Meter.main.unit;
+            color: Meter.main.color;
             font-size: 20px;
             font-weight: 500;
             vertical-alignment: center;
