@@ -35,9 +35,10 @@ impl App {
 
     pub(super) fn restore_saved_state(&mut self) {
         let Some(path) = self.state_file.as_ref() else { return };
-        // the camera's calibration of the panel, beside the state (tools/dm858/gamma-cal.py writes it)
-        if let Some(cal) = path.parent().and_then(|d| std::fs::read_to_string(d.join("gamma-cal.txt")).ok()) {
-            self.gamma.cal = super::Gamma::parse_cal(&cal);
+        // this meter's own calibration of its panel, beside the state (tools/dm858/gamma-cal.py writes it); without
+        // one, or with one that does not read, the DM858's built-in one stays
+        if let Some(cal) = path.parent().and_then(|d| std::fs::read_to_string(d.join("gamma-cal.txt")).ok()).and_then(|c| super::Gamma::parse_cal(&c)) {
+            self.gamma.cal = Some(cal);
         }
         let Ok(text) = std::fs::read_to_string(path) else { return };
         for line in text.lines() {

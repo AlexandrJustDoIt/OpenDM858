@@ -25,9 +25,33 @@ pub struct Gamma {
     pub cal: Option<[[u8; 256]; 3]>,
 }
 
+/// The DM858 panel's calibration, measured with a camera (tools/dm858/gamma-cal.py, 2026-12-12): the code the
+/// panel needs for each sRGB code, the same for R, G and B. It skips the panel's fold (codes ~124..200 are darker
+/// than 124) and ends at 244, where the panel saturates. A meter's own gamma-cal.txt replaces it.
+pub const DM858_CAL: [u8; 256] = [
+    0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3,
+    3, 3, 3, 4, 4, 4, 5, 6, 7, 7, 8, 9, 10, 11, 13, 14,
+    15, 17, 18, 19, 21, 22, 23, 24, 25, 27, 28, 30, 32, 33, 35, 37,
+    39, 41, 43, 45, 47, 49, 51, 53, 56, 59, 61, 61, 62, 63, 64, 65,
+    66, 67, 69, 70, 71, 72, 73, 74, 76, 77, 78, 79, 80, 81, 82, 83,
+    84, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100,
+    101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116,
+    117, 118, 119, 120, 121, 122, 124, 124, 124, 200, 200, 200, 201, 201, 201, 201,
+    202, 202, 202, 203, 203, 203, 204, 204, 204, 205, 205, 205, 206, 206, 206, 207,
+    207, 207, 208, 208, 208, 209, 209, 209, 210, 210, 210, 211, 211, 211, 212, 212,
+    212, 213, 213, 213, 214, 214, 214, 214, 215, 215, 215, 216, 216, 216, 217, 217,
+    217, 217, 218, 218, 218, 219, 219, 219, 220, 220, 220, 220, 221, 221, 221, 222,
+    222, 222, 222, 223, 223, 223, 224, 224, 224, 225, 225, 225, 225, 226, 226, 226,
+    227, 227, 227, 228, 228, 228, 228, 229, 229, 229, 230, 230, 230, 231, 231, 231,
+    232, 232, 232, 232, 233, 233, 233, 233, 234, 234, 234, 235, 235, 235, 235, 236,
+    236, 236, 237, 237, 237, 238, 238, 239, 239, 239, 240, 240, 241, 242, 243, 244,
+];
+
+/// Out of the box: the curve on, straight, over the DM858's calibration - what a meter shows until its user sets
+/// the gamma (the state file's `gamma` and `gamma_points`) or measures its own panel (`gamma-cal.txt`).
 impl Default for Gamma {
     fn default() -> Self {
-        Self { on: false, points: IDENTITY, cal: None }
+        Self { on: true, points: IDENTITY, cal: Some([DM858_CAL; 3]) }
     }
 }
 
@@ -291,6 +315,14 @@ mod tests {
         assert!(g.shown()[3] > before);
         g.step(3, false);
         assert_eq!(g.shown()[3], before);
+    }
+
+    #[test]
+    fn out_of_the_box_the_panel_gets_the_dm858_calibration() {
+        let g = Gamma::default();
+        assert!(g.on);
+        assert_eq!(g.shown(), [0, 15, 66, 101, 202, 212, 222, 232, 244]);
+        assert_eq!(g.defaults(), g.shown());
     }
 
     #[test]
