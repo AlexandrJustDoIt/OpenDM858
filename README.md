@@ -146,11 +146,22 @@ For a fixed Y scale, tap the *Y AUTO* chip on the chart, which opens *Trend Y sc
 top and bottom in the unit on screen (for example 4.9 and 5.1 V). The chip then reads *Y MAN*. Each function
 keeps its own limits, and switching back to *Auto* restores the automatic scale.
 
+### The value, its size and the rate
+
+Drag the grip between the value and the chart to trade room between them. Pull it down and the value grows;
+past its largest size the digits stretch vertically. The rate sets how calm the digits are: they show the mean
+of the raw samples over 1 s (Slow), 500 ms (Medium) or 200 ms (Fast), and only a jump of more than a tenth of
+the range shows at once. The bar graph and the chart always get every reading. In FREQ and PERIOD the meter also
+shows the duty cycle and the pulse width.
+
+*Menu → Limit* sets pass/fail limits, typed on the keyboard. A reading outside them changes colour and beeps.
+
 ### SAVE, HELP and PRESET
 
 SAVE writes the history (or just what the chart shows) as CSV with a timestamp for every sample, or the screen
 as a PNG. Files go to the USB stick if one is plugged in, otherwise to `/data/opendm858/saves`. SHIFT+2ND is
-PRESET. *Display → Bar graph* turns the bar graph off and gives its room to the chart.
+PRESET. *Display → Bar graph* turns the bar graph off and gives its room to the chart. If the app ever crashes,
+the backtrace lands in `/data/opendm858/crash.log`.
 
 ### Temperature with NTCs and a diode
 
@@ -343,6 +354,7 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   |---|---|---|
   | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
   | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
+  | RTL8188CUS / RTL8192CU (2.4 GHz, N150; Edimax EW-7811Un and similar) | `rtl8xxxu` | not measured |
   | RTL8188EU (2.4 GHz, N150) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
 
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
@@ -375,7 +387,8 @@ Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the t
 
 **What the page gives:**
 
-- the screen live, frame by frame as the meter draws it (20 a second): only the parts that changed travel,
+- the screen live, frame by frame as the meter draws it (20 a second), as lossless tiles over a WebSocket.
+  Only the parts that changed travel,
   so a watching browser costs the meter little and the page keeps up even with a busy trend; a status line
   under it shows the page's frames a second (and frames merged when it fell behind), the data per frame and on
   the wire, and the decode time;
@@ -505,6 +518,21 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)).
 | `docs/` | the reverse-engineering notes, the build instructions and the verification records |
 
 ## Development
+
+On Windows, a handful of batch files in the repository root cover the daily work:
+
+| File | What it does |
+|---|---|
+| `build.bat`, `test.bat` | build the PC preview; run the tests of every crate and every UI script |
+| `run.bat` | a preview window on the PC with the front panel drawn under the screen and a simulated input that drifts, gets noisy, goes open or touches |
+| `build-firmware.bat` | builds the firmware in WSL |
+| `dm858-backup.bat` | a complete, checksum-verified backup of the meter (read only) |
+| `dm858-install.bat`, `dm858-update.bat` | install into the recovery slot only (the Rigol software stays); update from whichever system the meter runs |
+| `dm858-boot.bat opendm858` / `stock` | switch which system the meter boots |
+| `dm858-status.bat`, `dm858-restore.bat` | which system runs and what the recovery slot holds; write partitions back from the newest backup, verified |
+
+They all call `tools/dm858/dm858.ps1` and take `-Ip <meter>`. `opendm858 --serve [PORT]` runs the app headless on
+a PC, with the web page and SCPI, so you can try clients without a meter.
 
 - `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
   the tests and the viewer use.
