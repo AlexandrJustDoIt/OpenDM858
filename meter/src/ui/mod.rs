@@ -11,6 +11,8 @@ mod actions;
 mod bar;
 mod bench;
 mod bind;
+#[cfg(test)]
+mod fuzz;
 pub(crate) mod fonts;
 mod hist;
 mod icons;
@@ -83,9 +85,10 @@ pub struct SlintView {
     faces: Vec<String>,
     /// The fingers: one is Slint's pointer, two a gesture on the trend (`crate::input::gesture`).
     gestures: Gestures,
-    /// The value axis a vertical gesture took hold on (low, high): `Some(None)` when none was on show (no readings
-    /// yet), and then the gesture does nothing.
-    value_from: Option<Option<(f64, f64)>>,
+    /// The values' magnification a gesture up and down took hold on: the fingers' spreads scale it.
+    zoom_y_from: Option<f64>,
+    /// The span, in seconds, a gesture across took hold on: the fingers' distances scale it.
+    span_from: Option<f64>,
     /// The panel's fingers that came down on a locked touch screen ([`SlintView::shut_out`]), and the one of them
     /// that holds the curtain's handle.
     shut_out: Vec<u32>,
@@ -135,7 +138,8 @@ impl SlintView {
             reveal_was: Cell::new(0),
             faces,
             gestures: Gestures::default(),
-            value_from: None,
+            zoom_y_from: None,
+            span_from: None,
             shut_out: Vec::new(),
             holder: None,
             puller: None,
@@ -365,23 +369,24 @@ impl SlintView {
 
     /// What two fingers on the trend's grid ask the chart for.
     fn chart_gesture(&mut self, app: &App, c: ChartGesture) {
-        let (w, h) = (self.ui.get_trend_points(), self.ui.get_trend_rows());
+        let w = self.ui.get_trend_points();
         let action = match c {
             ChartGesture::Start | ChartGesture::End => {
-                self.value_from = None;
+                (self.zoom_y_from, self.span_from) = (None, None);
                 None
             }
-            ChartGesture::Span { steps, x } => Some(Action::TrendSpanStep { steps, x, width: w }),
+            ChartGesture::Zoom { s0, s, x } => {
+                // from the span on show when the gesture took hold, so the time under the fingers stays there
+                let from = *self.span_from.get_or_insert_with(|| app.trend.shown_seconds(&app.chart_at(w)));
+                Some(Action::TrendZoom { seconds: from * f64::from(s0) / f64::from(s), x, width: w })
+            }
             ChartGesture::Pan { dx } => Some(Action::TrendPan { dx, width: w }),
-            ChartGesture::Value { m0, s0, m, s } => {
-                // from the axis on show when the gesture took hold, so the values under the fingers stay there
-                let from = *self.value_from.get_or_insert_with(|| self.binding.shown_axis());
-                from.map(|from| {
-                    let wide = (from.1 - from.0).abs() * 1000.0;
-                    let last = (h - 1) as f64;
-                    let (lo, hi) = scale::by_fingers(from, last, (m0, s0), (m, s), (bind::trend_min_span(app), wide));
-                    Action::TrendAxis { lo, hi }
-                })
+            ChartGesture::Values { s0, s } => {
+                // from the magnification when the gesture took hold, twice as far apart twice as much - no further in
+                // than the fitted scale's span over the least a scale spans (a count), where it would draw no finer
+                let from = *self.zoom_y_from.get_or_insert(app.trend.zoom_y);
+                let most = self.binding.fitted_axis().map_or(1.0, |(lo, hi)| ((hi - lo) / bind::trend_min_span(app)).max(1.0));
+                Some(Action::TrendValueZoom { zoom: (from * f64::from(s) / f64::from(s0)).min(most) })
             }
         };
         if let Some(a) = action {
@@ -838,7 +843,9 @@ mod tests {
             v.touches(&mut app, &[Touch::new(0, Phase::Move, cx - d, cy), Touch::new(1, Phase::Move, cx + d, cy)]);
         }
         v.touches(&mut app, &[Touch::new(0, Phase::Up, cx - 106, cy), Touch::new(1, Phase::Up, cx + 106, cy)]);
-        assert_eq!(app.trend.span, crate::app::TrendSpan::S10, "two steps shorter");
+        // it took hold 128 px apart (past the slop), and they ended 212 apart: the minute by 128/212, live
+        let s = app.trend.seconds().unwrap();
+        assert!((s / (60.0 * 128.0 / 212.0) - 1.0).abs() < 0.012 && !app.trend.is_paused(), "{s}");
         // nothing open over it, and no other view of the section in its place
         app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
         assert_eq!(v.chart_area(&app), None);
@@ -853,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn the_value_under_the_fingers_stays_under_them() {
+    fn a_pinch_up_and_down_magnifies_the_values_about_the_readings_average() {
         let mut app = scripted_app();
         let mut v = view();
         app.set_input(0.05);
@@ -866,30 +873,76 @@ mod tests {
         }
         v.render(&app);
         let a = v.chart_area(&app).unwrap();
-        let (lo0, hi0) = v.binding.shown_axis().unwrap();
-        let last = (a.h - 1) as f64;
-        // the fingers about row 60 of the grid, 50 px apart, spread to 125
+        // the fingers about row 60 of the grid, 50 px apart up and down, spread to 150
         let (cx, cy) = (a.x + a.w / 2, a.y + 60);
-        let value_at = |(lo, hi): (f64, f64), row: f64| hi - row / last * (hi - lo);
-        let before = value_at((lo0, hi0), 60.0);
         v.touches(&mut app, &[Touch::new(0, Phase::Down, cx, cy - 25)]);
         v.touches(&mut app, &[Touch::new(1, Phase::Down, cx, cy + 25)]);
         for k in 1..=10 {
             let d = 25 + 5 * k;
             v.touches(&mut app, &[Touch::new(0, Phase::Move, cx, cy - d), Touch::new(1, Phase::Move, cx, cy + d)]);
         }
-        assert_eq!(app.trend.scale, crate::app::TrendScale::Manual);
-        let (lo, hi) = app.trend.manual;
-        assert!((value_at((lo, hi), 60.0) - before).abs() < (hi0 - lo0) * 1e-9, "{before} moved");
-        assert!(hi - lo < hi0 - lo0, "zoomed in: {lo}..{hi} from {lo0}..{hi0}");
-        // moved down together 30 px: the value moves down with them
+        // it joined past the slop, 70 px apart: the values magnified 150/70 about the average of the readings on
+        // show (half at 50 mV, half at 70), the scale still automatic
+        v.render(&app);
+        assert_eq!(app.trend.scale, crate::app::TrendScale::Auto);
+        assert!((app.trend.zoom_y - 150.0 / 70.0).abs() < 1e-9, "{}", app.trend.zoom_y);
+        let (fit, shown) = (v.binding.fitted_axis().unwrap(), v.binding.shown_axis().unwrap());
+        let mid = |(lo, hi): (f64, f64)| (lo + hi) / 2.0;
+        let span = |(lo, hi): (f64, f64)| hi - lo;
+        let (cols, _, _) = v.binding.trend_columns();
+        let average = cols.iter().map(|c| c.sum).sum::<f64>() / cols.iter().map(|c| f64::from(c.n)).sum::<f64>();
+        assert!(average > 0.055 && average < 0.065 && (mid(shown) - average).abs() < 1e-9, "about {average}: {shown:?}");
+        assert!((span(shown) / span(fit) - 70.0 / 150.0).abs() < 1e-9, "magnified: {shown:?} of {fit:?}");
+        // moved down together 30 px: nothing pans
         for k in 1..=6 {
             let y = cy + 5 * k;
             v.touches(&mut app, &[Touch::new(0, Phase::Move, cx, y - 75), Touch::new(1, Phase::Move, cx, y + 75)]);
         }
-        let (lo1, hi1) = app.trend.manual;
-        assert!((value_at((lo1, hi1), 90.0) - before).abs() < (hi0 - lo0) * 1e-9);
+        v.render(&app);
+        assert_eq!(v.binding.shown_axis(), Some(shown));
         v.touches(&mut app, &[Touch::new(0, Phase::Up, cx, cy - 45), Touch::new(1, Phase::Up, cx, cy + 105)]);
+        // and a double tap shows the fitted scale again
+        app.run(Action::TrendTap { x: 100, width: a.w });
+        app.run(Action::TrendTap { x: 100, width: a.w });
+        v.render(&app);
+        assert_eq!((app.trend.zoom_y, v.binding.shown_axis()), (1.0, v.binding.fitted_axis()));
+    }
+
+    #[test]
+    fn a_pinch_on_a_slant_zooms_the_span_and_the_values_at_once() {
+        let mut app = scripted_app();
+        let mut v = view();
+        app.set_input(0.05);
+        for _ in 0..50 {
+            app.measure();
+        }
+        app.set_input(0.07);
+        for _ in 0..50 {
+            app.measure();
+        }
+        v.render(&app);
+        let a = v.chart_area(&app).unwrap();
+        // two fingers on a line 45 degrees from across about row 60 of the grid, 50 px apart each way, spread to 150
+        let (cx, cy) = (a.x + a.w / 2, a.y + 60);
+        v.touches(&mut app, &[Touch::new(0, Phase::Down, cx - 25, cy - 25)]);
+        v.touches(&mut app, &[Touch::new(1, Phase::Down, cx + 25, cy + 25)]);
+        for k in 1..=10 {
+            let h = 25 + 5 * k;
+            v.touches(&mut app, &[Touch::new(0, Phase::Move, cx - h, cy - h), Touch::new(1, Phase::Move, cx + h, cy + h)]);
+        }
+        // across, from 70 px (where it took hold) to 150: the minute by 70/150, still live
+        let s = app.trend.seconds().unwrap();
+        assert!((s / (60.0 * 70.0 / 150.0) - 1.0).abs() < 0.012 && !app.trend.is_paused(), "{s}");
+        // up and down as much: the values magnified about the readings' average, the scale still automatic
+        v.render(&app);
+        assert_eq!(app.trend.scale, crate::app::TrendScale::Auto);
+        assert!((app.trend.zoom_y - 150.0 / 70.0).abs() < 1e-9, "{}", app.trend.zoom_y);
+        let (fit, shown) = (v.binding.fitted_axis().unwrap(), v.binding.shown_axis().unwrap());
+        let (cols, _, _) = v.binding.trend_columns();
+        let average = cols.iter().map(|c| c.sum).sum::<f64>() / cols.iter().map(|c| f64::from(c.n)).sum::<f64>();
+        assert!(((shown.0 + shown.1) / 2.0 - average).abs() < 1e-9, "about {average}: {shown:?}");
+        assert!(((shown.1 - shown.0) / (fit.1 - fit.0) - 70.0 / 150.0).abs() < 1e-9, "{shown:?} of {fit:?}");
+        v.touches(&mut app, &[Touch::new(0, Phase::Up, cx - 75, cy - 75), Touch::new(1, Phase::Up, cx + 75, cy + 75)]);
     }
 
     #[test]
@@ -1149,6 +1202,18 @@ mod tests {
     }
 
     #[test]
+    fn a_press_reaches_the_last_choice_of_a_long_list_by_scrolling_to_it() {
+        // the fourteen themes under their button scroll; a press finds the last one where the list has it
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
+        v.render(&app);
+        v.press(&mut app, "Theme").unwrap();
+        let last = *crate::theme::ThemeId::ALL.last().unwrap();
+        v.press(&mut app, last.name()).unwrap();
+        assert_eq!(app.theme_id, last);
+    }
+
+    #[test]
     fn the_trend_frames_add_up_to_a_whole_frame() {
         // every span, a noisy input with overloads and holds: what the frames leave is what a whole frame draws
         let (mut v, mut app) = (view(), scripted_app());
@@ -1175,6 +1240,57 @@ mod tests {
                 app.run(Action::RunHold);
             }
         }
+    }
+
+    #[test]
+    fn a_trend_looked_back_at_fits_its_scale_once_the_finger_stops() {
+        // half a minute of wide swings, then twenty seconds of quiet; ten seconds on show (the simulated DM858: its
+        // noise)
+        let mut v = view();
+        let mut app = App::start(
+            crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Dm858, crate::app::SIM_INPUT),
+            None,
+            crate::app::Clock::sim(crate::script::FRAME),
+        );
+        app.set_input(0.05);
+        app.set_noise(0.02).unwrap();
+        app.run(Action::TrendSpanSet(crate::app::TrendSpan::S10));
+        for _ in 0..300 {
+            app.measure();
+        }
+        app.set_noise(1e-4).unwrap();
+        for _ in 0..200 {
+            app.measure();
+        }
+        let shown = |v: &mut SlintView, app: &mut App, readings: usize| {
+            for _ in 0..readings {
+                app.measure();
+            }
+            v.render(app);
+            let (lo, hi) = v.binding.shown_axis().expect("a scale");
+            hi - lo
+        };
+        let quiet = shown(&mut v, &mut app, 1);
+        // two spans back, among the swings: the scale grows at once
+        let w = v.ui.get_trend_points();
+        app.run(Action::TrendPan { dx: 2 * w, width: w });
+        let wide = shown(&mut v, &mut app, 1);
+        assert!(wide > 20.0 * quiet, "the swings' scale: {wide} against {quiet}");
+        // on to the quiet: held while the finger may still move, fitted once it has stood still
+        app.run(Action::TrendPan { dx: -3 * w / 2, width: w });
+        assert_eq!(shown(&mut v, &mut app, 1), wide);
+        let mut waited = 1;
+        while shown(&mut v, &mut app, 1) == wide {
+            waited += 1;
+            assert!(waited < 10, "still the swings' scale after {waited} readings");
+        }
+        assert!(waited >= 3, "fitted before the view had stood still: after {waited} readings");
+        assert!(shown(&mut v, &mut app, 0) < 2.0 * quiet, "the quiet's scale");
+        // and back to now at once: the scale of the readings coming in, without the wait either
+        app.run(Action::TrendPan { dx: 2 * w, width: w });
+        assert_eq!(shown(&mut v, &mut app, 1), wide);
+        app.run(Action::TrendLive);
+        assert!(shown(&mut v, &mut app, 1) < 2.0 * quiet, "live again");
     }
 
     #[test]

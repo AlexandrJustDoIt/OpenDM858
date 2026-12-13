@@ -223,6 +223,37 @@ Touches for all of it were played into the panel's input device at the panel's o
 (`/dev/input/event1`: a tap, a pull, a flick are then what a finger's are): every tile and pane, the lock and its
 hold, pulls let go either side of the middle, flicks both ways, the keys under the open sheet.
 
+### The trend over hours
+
+2026-12-13, `--ui-bench` on the meter (ARMv7 release builds from `/tmp`, the app stopped): six hours of readings at
+Fast - 864 011 of the memory's million - from a simulated DM858 on its 1 V range, in stretches of noise of a
+hundred-thousandth of the range and of a tenth of it in turn; then the spans over them. Set is the section's
+properties with its chart drawn; Slint's drawing of it comes on top, 7-14 ms either way. The same bench and readings,
+the columns built from each reading of the span and from blocks:
+
+| Set | each reading | from blocks |
+|---|---|---|
+| 10 s to 4 h | 271 ms | 16 ms |
+| 4 h to All | 399 ms | 12 ms |
+| All to 10 s | 4.0 ms | 4.4 ms |
+| a pinch through every span, its nine frames | 817 ms | 91 ms |
+| 4 h, a pan of 20 columns, a frame | 10.5 ms | 4.4 ms |
+| 4 h, a zoom, a frame | 3.8 ms | 3.9 ms |
+
+A chart built anew read every reading of its span: a third of a second for hours at Fast, and a pinch through the
+spans one of those at every step. Its columns now come from the memory in blocks of 16, 256 and 4096 readings, kept
+as the readings come (`dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of seconds
+is, and a pan over hours costs what one over a minute does. A smooth pinch from 4 h - columns of another width at
+every frame, the span 5 % shorter each - is set in 16 ms and drawn in 8 ms a frame over the same readings: some 40
+frames a second.
+
+Fingers on the trend - a pan or a zoom at every frame - cost 10-11 ms a frame on the meter either way (`--ui-bench`,
+the trend over a minute): some 3 ms for the chart's drawing, 1.5 ms for Slint's drawing of its place, 1.4 ms for the
+walk over the screen that every drawing makes, and some 5 ms for the labels beside the chart (the scale's values,
+the strip's), which Slint lays out and draws again as they move. Played into the panel at its own rate - a vertical
+pinch, two fingers dragged across and up and down - the running app drew 62-71 frames a second, 7-10 ms each, at
+100-140 % of a core with a browser watching the remote screen (untouched: 2 ms a frame, 40 %).
+
 ## Temperature
 
 2026-12-08, the same runs as above, the SoC sensor (`/sys/class/thermal/thermal_zone0/temp`, `cpu0-thermal`)

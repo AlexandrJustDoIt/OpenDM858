@@ -63,26 +63,27 @@ stock's choice between 10 MOhm and more than 10 GOhm on the 100 mV and 1 V range
 
 ## UI
 
-### The trend's gestures under fuzzing
+### The trend's labels at every step of a gesture
 
-Tried by hand on a meter, the touch engine holds; the trend does not always: odd behaviour at the edges of what it
-is given, not in ordinary use. It has unit tests and UI scripts for the cases that were thought of, and nothing
-that looks for the ones that were not.
+A pan or a zoom of the trend costs 10-11 ms a frame on the meter, about half of it Slint laying out and drawing the
+labels beside the chart (the scale's values at its left, the strip's at its right), which move at every step. With
+both sides changing Slint merges their places into boxes across the chart, and draws the chart's place again with
+them ([performance.md](performance.md), "The trend over hours").
 
-- **To do:** a fuzzer for the trend's model - random sequences of touches (one and two fingers, starts and ends in
-  any order, cancels, points outside the plot), of new readings, of clears and of range and function changes
-  between them - with the invariants checked after every step: the view stays inside the data or the axis
-  limits, spans stay positive and finite, nothing panics, a gesture that ends leaves no gesture state behind.
-- **And:** every failure found kept as a fixed test, with the smallest sequence that shows it.
-- **Start with:** what was seen on the meter - touching and moving: one finger dragging the plot, and what a
-  finger that keeps moving does to it.
+- **To do:** the labels drawn into the band with the chart (`plot.rs`), from a sheet of the digits and the units drawn
+  once by Slint (as `icons.rs` does the icons); the chart and its labels then copied straight into the frame where
+  nothing lies over them, as the bar graph's track is (`under.rs`).
+- **It takes:** the glyphs at the labels' two sizes, their advances, and today's labels' places to the pixel.
 
-### The trend is slow when its vertical scale changes
+### A bar graph tick missing from the frames drawn in parts
 
-Seen on the meter: changing the vertical scale of the trend is slow, where moving along time is not.
+The trend's fuzzer (`meter/src/ui/fuzz.rs`), seed 109, found one: after a finger wandered over the function keys
+without pressing one, a minor tick of the bar graph's scale (1 px by 5, under the track) was missing from the frames
+drawn in parts, where a whole frame has it. It shows until the next whole frame. Not reproduced alone: the same
+finger path on a fresh meter draws the tick; the run gets there over limits switched on, the Range scale, holds and
+gestures before it.
 
-- **To find out:** where the time goes - the redraw of the whole plot for every step of the gesture, the axis and
-  its labels laid out again, or the columns of the history worked out again though only the scale changed.
-- **It takes:** the frame times of a vertical pinch and drag from the meter's own statistics, against a
-  horizontal one, then the cure that fits: nothing recomputed that the scale does not change, and the redraw kept
-  to the plot.
+- **To find:** what leaves the tick out - the ticks are a repeater of the bar (`ui/reading.slint`), drawn by Slint
+  in parts as the screen changes.
+- **To reproduce:** the fuzzer's seed 109 with its whole-frame check at step 947 (`OPEN_DM_FUZZ=948
+  OPEN_DM_FUZZ_SEED=109 cargo test --release fuzz -- --ignored`, the check added at the last step).

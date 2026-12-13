@@ -6,7 +6,8 @@
 //! The value axis is divisions of a 1-2-5 step, from a multiple of the step to another - three to
 //! [`MAX_DIVISIONS`] of them, as few as cover the data - so its labels are round numbers and the data fills most of
 //! it. [`AxisHold`] keeps it until the data leaves it (it grows at once, with some headroom) or has used less than
-//! [`SHRINK_BELOW`] of it for [`SHRINK_AFTER`] seconds: noise does not re-label it.
+//! [`SHRINK_BELOW`] of it for [`SHRINK_AFTER`] seconds: noise does not re-label it. A chart looked back at that has
+//! stood still for [`SETTLE`] seconds has no noise to wait out: its axis fits what it shows at once.
 //! The time grid sits at fixed distances from now (the right edge): the data scrolls under it.
 
 /// The most divisions a value axis has.
@@ -15,6 +16,8 @@ pub const MAX_DIVISIONS: u32 = 6;
 pub const SHRINK_BELOW: f64 = 0.3;
 /// ... for this long (seconds).
 pub const SHRINK_AFTER: f64 = 3.0;
+/// A chart looked back at has stood still once it has not moved for this long (seconds): [`AxisHold::settle`].
+pub const SETTLE: f64 = 0.3;
 /// The room left above and below the data when the axis is built, as a share of the data's span.
 pub const HEADROOM: f64 = 0.05;
 
@@ -96,13 +99,24 @@ impl AxisHold {
 
     /// The axis for data spanning `lo..hi` at time `t`; `None` for no data keeps the axis.
     pub fn update(&mut self, data: Option<(f64, f64)>, min_span: f64, t: f64) -> Option<Axis> {
+        self.fit(data, min_span, t, SHRINK_AFTER)
+    }
+
+    /// [`Self::update`] for data that stays as it is - a chart looked back at, standing still: nothing new comes into
+    /// it to wait for, so an axis much wider than the data shrinks at once.
+    pub fn settle(&mut self, data: Option<(f64, f64)>, min_span: f64, t: f64) -> Option<Axis> {
+        self.fit(data, min_span, t, 0.0)
+    }
+
+    /// The axis for data spanning `lo..hi`, shrunk once the data has fitted a much smaller one for `after` seconds.
+    fn fit(&mut self, data: Option<(f64, f64)>, min_span: f64, t: f64, after: f64) -> Option<Axis> {
         let Some((lo, hi)) = data else { return self.axis };
         let used = (hi - lo).max(min_span);
         let rebuild = match self.axis {
             Some(a) if a.contains(lo, hi) => {
                 if used < SHRINK_BELOW * a.span() {
                     let since = *self.small_since.get_or_insert(t);
-                    t - since >= SHRINK_AFTER
+                    t - since >= after
                 } else {
                     self.small_since = None;
                     false
@@ -160,7 +174,17 @@ pub fn axis_prefix(axis: &Axis) -> (f64, &'static str) {
     (1e-12, "p")
 }
 
-/// The round values inside `lo..hi` for a manual axis's lines and labels: the multiples of the smallest 1-2-5 step
+/// The values on show when two fingers magnified the fitted axis `a` `zoom` times (low, high): its span over the
+/// magnification - no narrower than `min_span` (a count of the last digit) and no wider than the axis itself, which,
+/// held from readings with a finer count, may be narrower than a count now - about `centre`, the average of the
+/// readings on show: the trace stays in the middle of the chart wherever the fitted scale has its middle (headroom,
+/// round divisions, the limits kept in view, wider readings it still holds).
+pub fn magnified(a: &Axis, centre: f64, zoom: f64, min_span: f64) -> (f64, f64) {
+    let half = (a.span() / zoom.max(1.0)).max(min_span).min(a.span()) / 2.0;
+    (centre - half, centre + half)
+}
+
+/// The round values inside `lo..hi` for a magnified axis's lines and labels: the multiples of the smallest 1-2-5 step
 /// that gives no more than five, and that step.
 pub fn ticks(lo: f64, hi: f64) -> (f64, Vec<f64>) {
     let (lo, hi) = (lo.min(hi), lo.max(hi));
@@ -177,25 +201,6 @@ pub fn ticks(lo: f64, hi: f64) -> (f64, Vec<f64>) {
         }
         decade *= 10.0;
     }
-}
-
-/// The value axis two fingers set: started on `from` (low, high), the value under the midpoint row `m0` (of a grid
-/// `last` + 1 rows, 0 at the top) stays under the midpoint, now at `m`, and the span follows the fingers' separation
-/// (`s0` then, `s` now), within `(min_span, max_span)`. A pan is `s` == `s0`.
-pub fn by_fingers(
-    from: (f64, f64),
-    last: f64,
-    (m0, s0): (f32, f32),
-    (m, s): (f32, f32),
-    (min_span, max_span): (f64, f64),
-) -> (f64, f64) {
-    let (lo0, hi0) = (from.0.min(from.1), from.0.max(from.1));
-    let span0 = hi0 - lo0;
-    let last = last.max(1.0);
-    let v = hi0 - m0 as f64 / last * span0;
-    let span = (span0 * s0 as f64 / s.max(1.0) as f64).clamp(min_span.min(max_span), max_span);
-    let hi = v + m as f64 / last * span;
-    (hi - span, hi)
 }
 
 /// The axis's division values as text, bottom first, in `factor` (from [`axis_prefix`]) with as many decimals as the
@@ -218,7 +223,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_manual_axis_gets_two_to_five_round_ticks_inside() {
+    fn a_magnified_axis_gets_two_to_five_round_ticks_inside() {
         let (step, t) = ticks(0.0123, 0.0178);
         assert_eq!(step, 0.001);
         assert_eq!(t.len(), 5);
@@ -230,19 +235,6 @@ mod tests {
             let m = step / 10f64.powf(step.log10().floor());
             assert!([1.0, 2.0, 5.0].iter().any(|k| (m - k).abs() < 1e-9), "a 1-2-5 step: {step}");
         }
-    }
-
-    #[test]
-    fn fingers_keep_their_value_under_them() {
-        // 0..10 over 101 rows (last 100): row 50 is 5; spread the fingers twice as far: span 5, 5 stays at row 50
-        let (lo, hi) = by_fingers((0.0, 10.0), 100.0, (50.0, 40.0), (50.0, 80.0), (0.0, 1e9));
-        assert!((lo - 2.5).abs() < 1e-12 && (hi - 7.5).abs() < 1e-12, "{lo} {hi}");
-        // a pan down 20 rows: the value at row 50 moves down with the fingers
-        let (lo, hi) = by_fingers((0.0, 10.0), 100.0, (50.0, 40.0), (70.0, 40.0), (0.0, 1e9));
-        assert!((hi - lo - 10.0).abs() < 1e-12 && (hi - 70.0 / 100.0 * 10.0 - 5.0).abs() < 1e-12, "{lo} {hi}");
-        // the span stays within its bounds
-        let (lo, hi) = by_fingers((0.0, 10.0), 100.0, (50.0, 40.0), (50.0, 4000.0), (0.5, 1e9));
-        assert!((hi - lo - 0.5).abs() < 1e-12);
     }
 
     #[test]
@@ -297,6 +289,30 @@ mod tests {
         assert!(c.span() < b.span() && c.contains(1.0, 1.01));
         // no data keeps it
         assert_eq!(h.update(None, 0.0, 9.0), Some(c));
+    }
+
+    #[test]
+    fn a_still_chart_fits_its_axis_at_once() {
+        let mut h = AxisHold::default();
+        let wide = h.update(Some((1.0, 1.5)), 0.0, 0.0).unwrap();
+        // dragged on to quieter readings: held while the finger moves
+        assert_eq!(h.update(Some((1.0, 1.01)), 0.0, 0.1), Some(wide));
+        // standing still: what it shows, at once
+        let fit = h.settle(Some((1.0, 1.01)), 0.0, 0.2).unwrap();
+        assert!(fit.span() < wide.span() && fit.contains(1.0, 1.01));
+        // and readings that use most of it keep it
+        assert_eq!(h.settle(Some((1.0, 1.008)), 0.0, 0.3), Some(fit));
+    }
+
+    #[test]
+    fn a_magnified_axis_is_its_span_over_the_zoom_about_the_readings() {
+        let a = Axis { lo: -0.5, step: 0.5, n: 4 };
+        assert_eq!(magnified(&a, 0.5, 1.0, 0.01), (-0.5, 1.5), "not magnified: all of it");
+        assert_eq!(magnified(&a, 0.5, 4.0, 0.01), (0.25, 0.75), "a quarter, about the readings' average");
+        assert_eq!(magnified(&a, 1.2, 4.0, 0.01), (0.95, 1.45), "wherever that is on the axis");
+        assert_eq!(magnified(&a, 0.5, 1000.0, 0.1), (0.45, 0.55), "no narrower than a count");
+        // an axis held from readings with a finer count than now: as wide as it, never wider
+        assert_eq!(magnified(&a, 0.5, 3.0, 10_000.0), (-0.5, 1.5));
     }
 
     #[test]

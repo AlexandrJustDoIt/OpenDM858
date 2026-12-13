@@ -143,10 +143,11 @@ pub enum Action {
     TrendPan { dx: i32, width: i32 },
     /// The trend follows the readings again.
     TrendLive,
-    /// Two fingers across the trend: `steps` spans shorter (apart) or longer, about column `x` of a chart `width` wide.
-    TrendSpanStep { steps: i32, x: i32, width: i32 },
-    /// Two fingers up and down the trend: its value axis from `lo` to `hi` (as shown), until a reset or another scale.
-    TrendAxis { lo: f64, hi: f64 },
+    /// Two fingers across the trend: the span becomes `seconds`, about column `x` of a chart `width` wide.
+    TrendZoom { seconds: f64, x: i32, width: i32 },
+    /// Two fingers up and down the trend: its values magnified `zoom` times over their fitted scale, about its middle,
+    /// until a reset or another scale.
+    TrendValueZoom { zoom: f64 },
     /// System > Updates: a look for a newer release now.
     UpdateCheck,
     /// Updates > Channel: a channel (then a look on it).
@@ -581,14 +582,11 @@ impl App {
             }
             Action::TrendLive => self.trend.live(),
             // gestures are a view: nothing is saved while the fingers move (the eMMC is not written 60 times a second)
-            Action::TrendSpanStep { steps, x, width } => {
+            Action::TrendZoom { seconds, x, width } => {
                 let at = self.chart_at(width);
-                self.trend.step_span(steps, x, &at);
+                self.trend.zoom(seconds, x, &at);
             }
-            Action::TrendAxis { lo, hi } => {
-                let key = self.trend_key();
-                self.trend.set_manual(lo, hi, key);
-            }
+            Action::TrendValueZoom { zoom } => self.trend.zoom_values(zoom),
             Action::Section(section) => {
                 if section == Section::Second && !self.meter.is_sim() {
                     return Err("2ND is only supported with the simulated front end".into());

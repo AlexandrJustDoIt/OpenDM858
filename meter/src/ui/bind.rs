@@ -163,17 +163,23 @@ struct TrendChart {
     /// the statistics of the window the two cursors set, and what they were taken for: the segment, the window and
     /// the first reading after it (a reading landing in the window moves it)
     window: Option<((u64, u64, u64, u64), opendm858_dmm::core::stats::Stats)>,
-    /// the memory, its segment, the REL offset and the column width the axis was held for: another one (a swap, a
-    /// clear, REL, another span) starts it afresh
-    held_for: (u64, u64, u64, u64),
+    /// the memory, its segment, the REL offset, the column width and whether the chart looked back the axis was held
+    /// for: another one (a swap, a clear, REL, another span, a look back or the way back to now) starts it afresh
+    held_for: (u64, u64, u64, u64, bool),
+    /// the chart's right edge and column width on the last frame, and when they last changed: a chart looked back at
+    /// stands still once the finger has left it
+    view_at: (i64, u64),
+    moved_at: f64,
     /// the slot of the last range set by hand on show: at another one the axis starts afresh
     range_set: Option<i64>,
     /// the histogram's counts, what its chart shows, and the top of its share scale in percent (0: none yet)
     hist: hist::Counts,
     hist_plot: HistPlot,
     hist_top: f64,
-    /// the value axis drawn on the last frame (low, high), in the values as shown: two fingers start from it
+    /// the value axis drawn on the last frame (low, high), in the values as shown, and the fitted one it is (all of
+    /// it, or a part about its middle that two fingers magnified)
     shown: Option<(f64, f64)>,
+    fitted: Option<(f64, f64)>,
 }
 
 /// What the 2ND measurement's chart keeps from one frame to the next: its columns, its axis, what it shows, and the
@@ -224,11 +230,13 @@ impl Binding {
         let pane = layout::pane_room(g.get_settings_pending());
         // each list that scrolls: where a button by that label is in it (its top on the screen, not scrolled, and its
         // height), its room's top and height, and the height of all of it
-        let picks_at = |i: usize| g.get_list_y() + i as f32 * 52.0;
+        // (a list's choices: a row high, 56 px or 72, 8 px apart)
+        let pick_h = g.get_settings_list_pick_h();
+        let picks_at = |i: usize| g.get_list_y() + i as f32 * (pick_h + 8.0);
         let found = [
             (List::Settings, self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)), pane.y as f32, pane.h as f32, g.get_settings_content_height()),
             (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
-            (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), 44.0)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
+            (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), pick_h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
             (List::Browse, self.browse.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), browse.y as f32, browse.h as f32, g.get_browse_content_height()),
         ];
         for (list, at, top, room, content) in found {
@@ -281,8 +289,21 @@ impl Binding {
     }
 
     /// The trend's value axis on show (low, high), as drawn on the last frame.
+    #[cfg(test)]
     pub fn shown_axis(&self) -> Option<(f64, f64)> {
         self.chart.borrow().shown
+    }
+
+    /// The fitted value axis the one on show is magnified from (low, high), as on the last frame.
+    pub fn fitted_axis(&self) -> Option<(f64, f64)> {
+        self.chart.borrow().fitted
+    }
+
+    /// The trend's columns as kept from frame to frame: they and the slot of the rightmost, and their width.
+    #[cfg(test)]
+    pub(super) fn trend_columns(&self) -> (Vec<opendm858_dmm::core::columns::Column>, i64, f64) {
+        let c = self.chart.borrow();
+        (c.cols.cols.clone(), c.cols.right(), c.cols.dt())
     }
 
     pub(super) fn new(ui: &MainWindow) -> Self {
@@ -1350,7 +1371,8 @@ fn push_trend(
 
     // the readings on show, as the read-out shows them (REL subtracted)
     let off = app.trend_offset();
-    let held_for = (std::sync::Arc::as_ptr(mem) as u64, span.generation, off.to_bits(), dt.to_bits());
+    let paused = app.trend.is_paused();
+    let held_for = (std::sync::Arc::as_ptr(mem) as u64, span.generation, off.to_bits(), dt.to_bits(), paused);
     if chart.held_for != held_for {
         if chart.held_for.0 != held_for.0 {
             // the other read-out's memory (a swap): its columns are not these
@@ -1398,6 +1420,13 @@ fn push_trend(
         marks.push((0.0, rgb(theme.get_label()), true));
     }
     let min_span = trend_min_span(app);
+    // a chart looked back at, standing still since the finger left it: nothing new comes into it, so its scale fits
+    // what it shows at once, not after the wait that keeps the noise of a running chart from re-labelling it
+    if chart.view_at != (right, dt.to_bits()) {
+        chart.view_at = (right, dt.to_bits());
+        chart.moved_at = t;
+    }
+    let still = paused && t - chart.moved_at >= scale::SETTLE;
     let axis = match app.trend.scale {
         // the readings, and the limits while they are on
         TrendScale::Auto => {
@@ -1407,7 +1436,11 @@ fn push_trend(
                 (d, None) => d,
                 (None, l) => l,
             };
-            chart.hold.update(both, min_span, t)
+            if still {
+                chart.hold.settle(both, min_span, t)
+            } else {
+                chart.hold.update(both, min_span, t)
+            }
         }
         TrendScale::Hold => chart.hold.current().or_else(|| chart.hold.update(data, min_span, t)),
         TrendScale::Range => match range_extent(app) {
@@ -1418,13 +1451,18 @@ fn push_trend(
             }
             None => chart.hold.update(data, min_span, t),
         },
-        // where two fingers put it: drawn exactly, below
-        TrendScale::Manual => None,
     };
-    let manual = (app.trend.scale == TrendScale::Manual).then_some(app.trend.manual);
-    // the scale on show, in the values as shown: low and high
-    let extent = axis.map(|a| (a.lo, a.hi())).or(manual);
-    chart.shown = extent;
+    // the scale on show, in the values as shown: low and high - the fitted one, or, magnified by two fingers, its
+    // span over the magnification about the average of the readings on show, the middle of the trace (the value axis
+    // is fitted to the readings always: nothing pans it)
+    let zoom = app.trend.zoom_y;
+    let (n_on, sum_on) = chart.cols.cols.iter().fold((0u64, 0.0), |(n, s), c| (n + u64::from(c.n), s + c.sum));
+    let magnified = axis.filter(|_| zoom > 1.0).map(|a| {
+        let centre = if n_on > 0 { sum_on / n_on as f64 - off } else { (a.lo + a.hi()) / 2.0 };
+        scale::magnified(&a, centre, zoom, min_span)
+    });
+    let extent = magnified.or(axis.map(|a| (a.lo, a.hi())));
+    (chart.shown, chart.fitted) = (extent, axis.map(|a| (a.lo, a.hi())));
 
     // the chart: value to row on the scale, the time lines at fixed distances from the right edge
     let left = right - n as i64 + 1;
@@ -1481,15 +1519,9 @@ fn push_trend(
             plot.mean = inside(mean).then(|| row(mean));
         }
     }
-    if let Some(a) = axis {
-        // a line and a label on each division inside the chart
-        plot.hlines = (1..a.n).map(|i| row(a.value(i))).collect();
-        let (factor, prefix, symbol) = label_units(app, &a);
-        ylabels = value_labels(&a, factor, rows);
-        unit = format!("{prefix}{symbol}");
-    } else if let Some((lo, hi)) = manual {
-        // the readings mapped exactly onto lo..hi (so they stay under the fingers): lines and labels at the round
-        // values inside; a label too near the top line gives way to the unit there
+    if let Some((lo, hi)) = magnified {
+        // the part magnified: lines and labels at the round values inside it; a label too near the top line gives way
+        // to the unit there
         let whole = scale::Axis { lo, step: hi - lo, n: 1 };
         let (factor, prefix, symbol) = label_units(app, &whole);
         let (step, ticks) = scale::ticks(lo, hi);
@@ -1503,6 +1535,12 @@ fn push_trend(
                 ylabels.push(AxisLabel { text: format!("{x:.dec$}").into(), y });
             }
         }
+        unit = format!("{prefix}{symbol}");
+    } else if let Some(a) = axis {
+        // a line and a label on each division inside the chart
+        plot.hlines = (1..a.n).map(|i| row(a.value(i))).collect();
+        let (factor, prefix, symbol) = label_units(app, &a);
+        ylabels = value_labels(&a, factor, rows);
         unit = format!("{prefix}{symbol}");
     }
     // the marks in the strip: the highest, the average and the lowest reading, each an arrow on the plot's own scale
