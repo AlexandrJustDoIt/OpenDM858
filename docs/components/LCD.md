@@ -154,10 +154,13 @@ With CE off the dark end follows a smooth curve - greys 1, 2 and 3 read 0.34, 0.
 from grey 0 to grey 4 (0.36, 0.44, 0.52) - so the dither came with the enhancement.
 
 **Reading registers back does not work.** The mainline DSI host reads its receive register as soon as the instruction
-sequence ends, before the panel's answer is in: every read returns `00h` (the panel's ID too). A test build that
-waits for the receive flag got real read responses (data type `21h`): page 3 `R00h` = `2Dh`, `R02h` = `11h` - but also
-`00h` for `R01h` (which measurably is not 0) and for page 1 registers the table had just written (`R18h`, `R37h`,
-`R5Dh`). The reads are not trusted; every finding here rests on measured light.
+sequence ends, before the panel's answer is in: every read returns `00h` (the panel's ID too). Read in the video's
+blanking and waiting for the receive flag (as the panel's watch does, [dm858-display.md](../dm858-display.md)), the
+panel answers every address with a one-byte response (data type `21h`), but whatever page is selected: `00h` reads
+`2Dh` and `02h` reads `11h` on pages 0 to 4 alike, a dozen addresses answer `01h`, `04h` or `88h`, and the rest -
+the ID, the power mode, the registers the table writes - `00h`. Only the sleep state shows (`11h` answers `01h` awake
+and `00h` asleep, `0Ah` the other way round, `00h` and `10h`); locking the pages or display-off change no answer. Every
+finding here rests on measured light.
 
 ## The analog gamma does not take our values
 
