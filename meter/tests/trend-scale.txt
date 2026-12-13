@@ -1,24 +1,23 @@
-# The trend's value scale and the filter, from the Display page: Auto keeps round the readings (and the limits while
-# they are on), Range shows what the range can read, Hold keeps the axis as it is; REL draws its zero on the chart; the
-# filter averages readings in the core.
+# The trend's value scale, from the Display settings: Auto keeps round the readings (and the limits while they are on),
+# Range shows what the range can read, Hold keeps the axis as it is; REL draws its zero on the chart. The filter, from
+# the Measurement settings, averages readings in the core.
 input 0.05
 frames 30
 expect trend_scale auto
 press Menu
 press Display
-press Trend scale
-expect overlays menu:root menu:display list:scale
-press Range
+press Scale: Range
+expect overlays settings:display
 expect trend_scale range
 press Close
 shot target/test-shots/trend-scale-range.png
 press Menu
 press Display
-press Trend scale
-press Hold
+press Scale: Hold
 expect trend_scale hold
+press Measurement
 press Filter
-expect overlays menu:root menu:display list:filter
+expect overlays settings:measurement list:filter
 press Moving 10
 expect filter Moving 10
 press Close
@@ -28,8 +27,7 @@ shot target/test-shots/trend-scale-hold.png
 # REL on a fixed range: its zero is a line on the chart
 press Menu
 press Display
-press Trend scale
-press Auto
+press Scale: Auto
 press Close
 press AUTO
 press 100 mV

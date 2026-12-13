@@ -41,16 +41,6 @@ pub struct LinkStatus {
     pub ip: String,
 }
 
-impl LinkStatus {
-    /// What the menu says of the link: its address, or "not connected".
-    pub fn value(&self) -> &str {
-        if self.up && !self.ip.is_empty() {
-            self.ip.as_str()
-        } else {
-            "not connected"
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetConfig {
@@ -184,10 +174,52 @@ pub(crate) fn fake_wlan() -> Option<LinkStatus> {
     Some(LinkStatus { up: true, ip })
 }
 
-/// The networks the WiFi dongle can see, for the SSID list: `iw`'s scan (the strongest first), or the
-/// pretend list with `OPEN_DM_FAKE_WLAN`. Empty when there is no dongle - the list then offers typing
-/// the SSID by hand.
-pub fn scan_wifi_networks() -> Vec<String> {
+/// A network the Wi-Fi stick sees: its name, its signal in dBm (where the scan gives one), and whether it asks for a
+/// password.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WifiNet {
+    pub ssid: String,
+    pub dbm: Option<i32>,
+    pub secured: bool,
+}
+
+/// The networks of an `iw ... scan`: one a name, the strongest of its access points, the strongest first (those
+/// without a signal last). A network is secured when it says RSN or WPA, or its capabilities say Privacy.
+pub fn parse_scan(text: &str) -> Vec<WifiNet> {
+    let mut seen: Vec<WifiNet> = Vec::new();
+    let mut cur: Option<WifiNet> = None;
+    let keep = |net: Option<WifiNet>, seen: &mut Vec<WifiNet>| {
+        let Some(net) = net.filter(|n| !n.ssid.is_empty()) else { return };
+        match seen.iter_mut().find(|n| n.ssid == net.ssid) {
+            Some(n) if net.dbm > n.dbm => *n = net,
+            Some(_) => {}
+            None => seen.push(net),
+        }
+    };
+    for line in text.lines() {
+        if line.starts_with("BSS ") {
+            keep(cur.take(), &mut seen);
+            cur = Some(WifiNet { ssid: String::new(), dbm: None, secured: false });
+            continue;
+        }
+        let Some(net) = cur.as_mut() else { continue };
+        let l = line.trim();
+        if let Some(s) = l.strip_prefix("signal:") {
+            net.dbm = s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()).map(|v| v.round() as i32);
+        } else if let Some(s) = l.strip_prefix("SSID:") {
+            net.ssid = s.trim().to_string();
+        } else if l.starts_with("RSN:") || l.starts_with("WPA:") || (l.starts_with("capability:") && l.contains("Privacy")) {
+            net.secured = true;
+        }
+    }
+    keep(cur, &mut seen);
+    seen.sort_by(|a, b| b.dbm.unwrap_or(i32::MIN).cmp(&a.dbm.unwrap_or(i32::MIN)));
+    seen
+}
+
+/// The networks the Wi-Fi stick can see: `iw`'s scan, or the pretend list with `OPEN_DM_FAKE_WLAN`. Empty when there
+/// is no stick - the page then offers typing the name by hand.
+pub fn scan_wifi_networks() -> Vec<WifiNet> {
     #[cfg(target_os = "linux")]
     {
         if let Some(wlan) = linux::wifi_iface() {
@@ -196,25 +228,62 @@ pub fn scan_wifi_networks() -> Vec<String> {
             for iw in ["iw", "/usr/sbin/iw"] {
                 if let Ok(out) = std::process::Command::new(iw).args(["dev", &wlan, "scan"]).output() {
                     if out.status.success() {
-                        let text = String::from_utf8_lossy(&out.stdout);
-                        let mut names: Vec<String> = text
-                            .lines()
-                            .filter_map(|l| l.trim().strip_prefix("SSID: ").map(|s| s.trim().to_string()))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                        names.sort();
-                        names.dedup();
-                        return names;
+                        return parse_scan(&String::from_utf8_lossy(&out.stdout));
                     }
                 }
             }
         }
     }
     if std::env::var("OPEN_DM_FAKE_WLAN").is_ok() {
-        ["MyWiFi", "Lab-2G", "Lab-5G", "Home", "Guest"].iter().map(|s| s.to_string()).collect()
+        fake_networks()
     } else {
         Vec::new()
     }
+}
+
+/// The pretend stick's networks, for the previews and the scripts.
+pub fn fake_networks() -> Vec<WifiNet> {
+    let net = |ssid: &str, dbm, secured| WifiNet { ssid: ssid.into(), dbm: Some(dbm), secured };
+    vec![net("MyWiFi", -48, true), net("Lab-2G", -60, true), net("Lab-5G", -67, true), net("Home", -74, true), net("Guest", -81, false)]
+}
+
+/// What the settings say of the wire: whether it is a USB adapter's, whether a cable is in, its hardware address, and
+/// the subnet mask, gateway and DNS server it has (DHCP's, or the static ones in use).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireFacts {
+    pub usb: bool,
+    pub carrier: bool,
+    pub mac: String,
+    pub mask: String,
+    pub gateway: String,
+    pub dns: String,
+}
+
+/// The wire's facts on the meter; `None` elsewhere, or with no wired interface.
+pub fn wire_facts() -> Option<WireFacts> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::wire_facts()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// The gateway of `iface` in `/proc/net/route`: its default route's. The kernel writes an address as the number its
+/// four bytes are in the machine's own order.
+pub fn route_gateway(route: &str, iface: &str) -> Option<String> {
+    route.lines().skip(1).find_map(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        (f.len() > 2 && f[0] == iface && f[1] == "00000000").then(|| u32::from_str_radix(f[2], 16).ok()).flatten()
+    })
+    .map(|gw| std::net::Ipv4Addr::from(gw.to_ne_bytes()).to_string())
+}
+
+/// The first name server of a `resolv.conf`.
+pub fn resolv_dns(text: &str) -> Option<String> {
+    text.lines().find_map(|l| l.trim().strip_prefix("nameserver").map(|s| s.trim().to_string())).filter(|s| !s.is_empty())
 }
 
 /// A wired interface as the meter finds it: its name, whether it hangs on USB (an Ethernet adapter and not the
@@ -309,7 +378,7 @@ pub fn watch_wire(cfg: &NetConfig, tx: std::sync::mpsc::Sender<NetEvent>) {
 #[derive(Debug)]
 pub enum NetEvent {
     Applied(Result<String, String>),
-    Scanned(Vec<String>),
+    Scanned(Vec<WifiNet>),
     /// The cable moved: the wire is a USB adapter's interface now, or the meter's own.
     Wire { usb: bool },
 }
@@ -394,6 +463,58 @@ mod linux {
     /// The wire: the wired interface in use (`pick_wire`).
     pub(super) fn wire() -> Option<String> {
         super::pick_wire(&wired_ifaces()).map(str::to_string)
+    }
+
+    /// The wire's facts (`super::WireFacts`): reads of `/sys`, `/proc` and `resolv.conf`, and one ioctl.
+    pub(super) fn wire_facts() -> Option<super::WireFacts> {
+        let found = wired_ifaces();
+        let name = super::pick_wire(&found)?.to_string();
+        let w = found.iter().find(|w| w.name == name)?;
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+        Some(super::WireFacts {
+            usb: w.usb,
+            carrier: w.carrier,
+            mac: read(&format!("/sys/class/net/{name}/address")).trim().to_ascii_uppercase(),
+            mask: read_iface_mask(&name).unwrap_or_default(),
+            gateway: super::route_gateway(&read("/proc/net/route"), &name).unwrap_or_default(),
+            dns: super::resolv_dns(&read("/etc/resolv.conf")).unwrap_or_default(),
+        })
+    }
+
+    /// The subnet mask of `iface` (SIOCGIFNETMASK), as `read_iface_ipv4` reads its address.
+    fn read_iface_mask(iface: &str) -> Option<String> {
+        #[repr(C)]
+        struct SockAddrIn {
+            sin_family: libc::sa_family_t,
+            sin_port: u16,
+            sin_addr: libc::in_addr,
+            sin_zero: [u8; 8],
+        }
+        #[repr(C)]
+        struct IfReq {
+            ifr_name: [libc::c_char; libc::IFNAMSIZ],
+            ifr_addr: SockAddrIn,
+        }
+        // SAFETY: a socket of our own, a request on the stack the size the ioctl writes, and the socket closed
+        unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+            if fd < 0 {
+                return None;
+            }
+            let mut req: IfReq = std::mem::zeroed();
+            let name = iface.as_bytes();
+            let n = name.len().min(libc::IFNAMSIZ - 1);
+            for (dst, &b) in req.ifr_name.iter_mut().zip(&name[..n]) {
+                *dst = b as libc::c_char;
+            }
+            const SIOCGIFNETMASK: libc::c_ulong = 0x891b;
+            let rc = libc::ioctl(fd, SIOCGIFNETMASK as _, &mut req as *mut _);
+            libc::close(fd);
+            if rc != 0 {
+                return None;
+            }
+            Some(std::net::Ipv4Addr::from(u32::from_be(req.ifr_addr.sin_addr.s_addr)).to_string())
+        }
     }
 
     /// The WiFi interface the dongle shows up as (wlan0, or wl*/wlp* with predictable names).
@@ -857,6 +978,57 @@ mod tests {
     }
 
     /// A DHCP client is known by what it was started with: busybox's udhcpc, by any path, for this interface.
+    #[test]
+    fn a_scan_gives_each_network_once_with_its_strongest_signal_and_its_lock() {
+        let scan = "\
+BSS 00:00:5e:00:53:01(on wlan0)
+\tfreq: 2437
+\tsignal: -71.00 dBm
+\tcapability: ESS Privacy ShortSlotTime (0x0411)
+\tSSID: lab-net
+\tRSN:\t * Version: 1
+BSS 00:00:5e:00:53:02(on wlan0)
+\tsignal: -48.00 dBm
+\tSSID: lab-net
+\tRSN:\t * Version: 1
+BSS 00:00:5e:00:53:03(on wlan0) -- associated
+\tsignal: -62.40 dBm
+\tcapability: ESS ShortSlotTime (0x0401)
+\tSSID: guest
+BSS 00:00:5e:00:53:04(on wlan0)
+\tsignal: -50.00 dBm
+\tSSID: 
+BSS 00:00:5e:00:53:05(on wlan0)
+\tSSID: no-signal
+\tWPA:\t * Version: 1
+";
+        let net = |ssid: &str, dbm, secured| WifiNet { ssid: ssid.into(), dbm, secured };
+        assert_eq!(
+            parse_scan(scan),
+            [net("lab-net", Some(-48), true), net("guest", Some(-62), false), net("no-signal", None, true)],
+            "the hidden network (no name) is left out"
+        );
+        assert!(parse_scan("").is_empty());
+    }
+
+    #[test]
+    fn the_gateway_and_the_name_server_are_read_from_the_systems_tables() {
+        // 192.0.2.1 as the kernel writes it on a little-endian machine: its bytes in memory order
+        let gw = u32::from_ne_bytes([192, 0, 2, 1]);
+        let route = format!(
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+             eth1\t00000000\t{:08X}\t0003\t0\t0\t0\t00000000\t0\t0\t0\n\
+             eth0\t0002000A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n\
+             eth0\t00000000\t{gw:08X}\t0003\t0\t0\t0\t00000000\t0\t0\t0\n",
+            u32::from_ne_bytes([198, 51, 100, 1])
+        );
+        assert_eq!(route_gateway(&route, "eth0").as_deref(), Some("192.0.2.1"));
+        assert_eq!(route_gateway(&route, "eth1").as_deref(), Some("198.51.100.1"));
+        assert_eq!(route_gateway(&route, "eth2"), None);
+        assert_eq!(resolv_dns("# by udhcpc\nsearch lan\nnameserver 192.0.2.53\nnameserver 192.0.2.54\n").as_deref(), Some("192.0.2.53"));
+        assert_eq!(resolv_dns("search lan\n"), None);
+    }
+
     #[test]
     fn a_dhcp_client_is_known_by_its_interface() {
         let words = |line: &'static str| -> Vec<&'static [u8]> { line.split(' ').map(str::as_bytes).collect() };

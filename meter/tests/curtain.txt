@@ -129,60 +129,65 @@ press CLEAR ALL
 expect messages 1
 expect hidden CLEAR ALL
 shot target/test-shots/curtain-clock.png
-# SET: the clock's page of the menu, in the curtain's place; a date and a time typed there set it
+# SET: Date & time in the settings, in the curtain's place; a date and a time typed there set it
 press SET
-expect menu clock
+expect settings time
 expect curtain shut
 press Date
-press C
 press 2
 press 0
 press 2
 press 6
-press -
 press 0
 press 3
-press -
 press 1
 press 4
 press OK
 press Time
-press C
 press 1
 press 0
-press :
 press 1
 press 5
 press OK
 expect clock 2026-03-14 10:15
 # its offset from UTC: the time everywhere is the meter's own
-press UTC offset
-press C
-press +
+press Offset from UTC
+press 0
 press 2
-press :
 press 0
 press 0
 press OK
 expect offset +02:00
 expect clock 2026-03-14 12:15
-press UTC offset
-press C
+# the sign key flips it; OK refuses fifteen hours, and says so
+press Offset from UTC
+press Sign
+press 1
+press 5
+press 0
+press 0
+press OK
+expect overlays settings:time keyboard
+shot target/test-shots/curtain-clock-refused.png
+press Cancel
+press Offset from UTC
+press 0
+press 0
+press 0
 press 0
 press OK
 expect offset +00:00
 press Close
-expect menu none
-
+expect settings none
 # what waits shows on the rail's handle: an error in its colour
 note error Front end: no answer
 shot target/test-shots/curtain-rail-error.png
 press Curtain
 expect message Front end: no answer
 press CLEAR ALL
-# All settings: the menu in the curtain's place
+# All settings: the settings in the curtain's place, on the section shown last
 press All settings
-expect menu root
+expect settings time
 expect curtain shut
 press Close
 

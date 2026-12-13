@@ -40,7 +40,7 @@ finger 0 up 512 20
 # the Display settings over it
 press Menu
 press Display
-shot target/test-shots/readme-menu-display.png
+shot target/test-shots/readme-settings-display.png
 press Close
 
 # a 500 uF capacitor: REL taken with the leads open, as the data sheet asks, then the capacitor, and a clear so the

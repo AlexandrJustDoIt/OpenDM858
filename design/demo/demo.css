@@ -97,3 +97,66 @@ body.narrow #panel{display:none}
 .lzl.hang .lzu{position:absolute;left:100%;margin-left:-3px}
 .ltag.bt.pass{background:var(--btn);border-color:var(--bl);color:var(--pass)}
 .ltag.bt.fail{background:var(--fail);border-color:var(--fail);color:var(--failfg)}
+/* the settings, at Android's list sizes. A section in the nav: an icon and a name, 56 px to touch; the open one
+   stands on a card-coloured piece (drawn under it); one weight, so nothing shifts */
+.snav{position:absolute;box-sizing:border-box;display:flex;align-items:center;gap:10px;appearance:none;border:0;margin:0;padding:0 14px;background:transparent;color:var(--dim);font:500 16px Roboto,sans-serif;white-space:nowrap;cursor:pointer;text-align:left}
+.snav.on{color:var(--text)}
+.snav:active{filter:brightness(1.35)}
+.snav .sdot{margin-left:auto;width:8px;height:8px;border-radius:4px}
+/* the pane scrolls without a bar (a mark at the screen's edge says where it is) */
+.slist{overflow-y:auto;scrollbar-width:none}
+.slist::-webkit-scrollbar{display:none}
+/* a group: its title on the ground, dim, on the rows' left edge, 16 px under the card before it and 8 px over its
+   own; then its rows on a card of their own, 8 px from the next thing */
+.sgt{box-sizing:border-box;height:34px;padding:8px 16px 0;font-size:14px;line-height:18px;font-weight:500;color:var(--dim);letter-spacing:.02em}
+.sgt:first-child{height:26px;padding-top:0}
+.scard{box-sizing:border-box;padding:8px 16px;margin-bottom:8px;border-radius:8px;background:var(--bg)}
+.scard:last-child{margin-bottom:0}
+/* a card that reports (no network, the clock not set) */
+.snote{height:56px;padding:0 16px;display:flex;align-items:center;gap:10px;font-size:16px}
+/* a row, 56 px - 72 with a dim line of explanation under its name: its name at the card's left edge, what it holds at
+   the right edge. What can be touched has a body - a switch, a button, a box - and what is only read is bare text */
+.srow{box-sizing:border-box;position:relative;height:56px;display:flex;align-items:center;gap:12px;font-size:16px}
+.srow:has(.sn2){height:72px}
+.sn{flex:1;min-width:0;display:flex;flex-direction:column;text-align:left}
+.sn1{line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sn2{margin-top:2px;font-size:14px;line-height:18px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow.off .sn1{color:var(--dim)}
+.srow.off > :not(.sn){opacity:.45}
+/* a switch, Android's size: off the track's grey, on the rail's blue; it takes touches over a button's height */
+.sw{flex:none;position:relative;box-sizing:border-box;width:52px;height:32px;border-radius:16px;background:var(--unlit);border:2px solid var(--bl)}
+.sw::after{content:'';position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:12px;background:var(--label)}
+.sw.on{background:var(--on);border-color:var(--onl)}
+.sw.on::after{left:22px;background:var(--onfg)}
+.sw[data-act]{cursor:pointer}
+.sw[data-act]::before{content:'';position:absolute;left:-14px;right:-14px;top:-12px;bottom:-12px}
+/* a choice of a few: buttons in a row, the chosen one lit like the rail's */
+.sseg{flex:none;display:flex;gap:8px}
+/* a value picked from a list: a button like the rail's AUTO, its caret says a list opens under it */
+.sdrop{flex:none;height:40px;padding:0 10px;font-size:14px;position:relative}
+.sdt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* a value with a page of its own: its arrow says it goes there */
+.sfield{flex:none;height:40px;justify-content:space-between;gap:8px;padding:0 10px;font-size:14px;position:relative}
+.sft{min-width:0;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.sft > span:last-child{overflow:hidden;text-overflow:ellipsis}
+.chev{flex:none;width:8px;height:10px;position:relative}
+.chev.go::after{content:'';position:absolute;left:0;top:1.5px;width:6px;height:6px;border-top:1.6px solid currentColor;border-right:1.6px solid currentColor;transform:rotate(45deg);opacity:.7}
+/* a value that is typed: a box in the ground's colour, its text at the right like a fact's */
+.sinput{flex:none;appearance:none;-webkit-appearance:none;box-sizing:border-box;height:40px;margin:0;padding:0 10px;border:2px solid var(--bl);border-radius:5px;background:var(--ground);color:var(--text);font:400 16px Roboto,sans-serif;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;cursor:pointer;position:relative}
+.sinput:active{filter:brightness(1.35)}
+.sdrop::after,.sfield::after,.sinput::after{content:'';position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+/* a fact: bare text, ending on the card's right edge like every row's control */
+.sfact{flex:none;max-width:440px;font-weight:400;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* a list's choice: a button like an open list's under the rail, 56 px (72 with a line under its name), the current
+   one lit */
+.spickb{flex:none;width:100%;height:56px;justify-content:flex-start;gap:12px;padding:0 10px;font-size:16px;text-align:left;margin-bottom:8px}
+.spickb:has(.sn2){height:72px}
+.spickb .sn2{color:inherit;opacity:.7}
+.spicks{padding-bottom:8px}
+/* the list that opens under a row's button: a panel 8 px around its rows */
+.smenu{box-sizing:border-box;padding:8px;background:var(--panel);border:1px solid var(--bl);border-radius:6px}
+.smenu .spickb{margin-bottom:0}
+.slater{flex:none;font-size:11px;line-height:14px;font-weight:400;color:var(--dim);border:1px dashed var(--dim);border-radius:3px;padding:0 4px}
+/* the keyboards: a panel over the dimmed settings; what is typed stands in a box in the ground's colour */
+.kpanel{box-sizing:border-box;padding:16px;background:var(--panel);border:1px solid var(--bl);border-radius:8px}
+.kdisp{box-sizing:border-box;height:52px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 2px 0 14px;border:2px solid var(--bl);border-radius:5px;background:var(--ground);font-size:28px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}

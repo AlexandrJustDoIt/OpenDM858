@@ -79,7 +79,36 @@ const GT = (() => {
 const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: true, clockSet: true, remoteCtl: true, viewers: 1, logging: false, touchlock: false, confirm: null,
   msgs: [{ sev: 'info', text: 'Warm-up done: the specification holds', t: Date.now() - 172 * 60000, t0: Date.now() - 172 * 60000, n: 1, pane: 'accuracy' },
     { sev: 'info', text: 'USB stick inserted: KINGSTON, 14.2 GB free', t: Date.now() - 25 * 60000, t0: Date.now() - 25 * 60000, n: 1, pane: 'usb' }],
-  lan: true, wifi: 2, usb: true, remote: false, warming: false, beeper: true, limitsoff: false };
+  lan: true, wifi: 2, usb: true, remote: false, warming: false, beeper: true, limitsoff: false,
+  // the settings: the open section and the page under it (null: shut); what they hold beyond the above; the network
+  // settings as they were last applied (a change waits for APPLY); the Wi-Fi networks in range
+  set: null, kb: null,
+  cfg: { filter: 'Auto', chop: true, cont: { v: 10, u: '\u03a9' }, lims: {}, limFail: false, sensor: 'Thermocouple K', font: 'DSEG7 Classic', span: '1 min', scale: 'Auto', dim: '5 min', opens: 'Trend',
+    beepCont: true, beepDiode: true, beepLim: false, click: false, mode: 'DHCP', ip: '192.0.2.10', mask: '255.255.255.0', gw: '192.0.2.1', dns: '192.0.2.1', ssh: true,
+    wifiOn: true, ssid: 'lab-net', psk: 'correct-horse', skew: 0, utc: '+02:00', ntp: 'pool.ntp.org', decimal: 'Point', columns: 'Comma', channel: 'Stable', atStart: true, boot: 'OpenDM858' },
+  applied: null,
+  nets: [['lab-net', 3, 1], ['lab-guest', 3, 0], ['Workshop', 2, 1], ['printer-setup', 2, 0], ['Building-B', 1, 1], ['field-2G', 1, 1]] };
+// what APPLY takes over, and whether something waits for it
+const NETKEYS = ['mode', 'ip', 'mask', 'gw', 'dns', 'wifiOn', 'ssid', 'psk'];
+const netNow = () => JSON.stringify(NETKEYS.map(k => ui.cfg[k]));
+ui.applied = netNow();
+// the meter's own time: the demo's clock, moved by what was typed on the Date & time page
+const nowD = () => new Date(Date.now() + (ui.cfg.skew || 0));
+// a value with an SI unit: its number in the base unit (v) and the unit it was typed in (u). The units a quantity is
+// typed in, largest first; a unit's base and its factor
+const SI = { p: 1e-12, n: 1e-9, '\u00b5': 1e-6, m: 1e-3, '': 1, k: 1e3, M: 1e6 };
+const SI_UNITS = { V: ['V', 'mV', '\u00b5V'], A: ['A', 'mA', '\u00b5A'], '\u03a9': ['M\u03a9', 'k\u03a9', '\u03a9', 'm\u03a9'], F: ['mF', '\u00b5F', 'nF', 'pF'], Hz: ['MHz', 'kHz', 'Hz'], s: ['s', 'ms', '\u00b5s'], '\u00b0C': ['\u00b0C'] };
+const MINUS = String.fromCharCode(0x2212);
+const siBase = u => Object.keys(SI_UNITS).find(b => u === b || (u.endsWith(b) && SI[u.slice(0, u.length - b.length)] !== undefined)) || u;
+const siScale = u => SI[u.slice(0, u.length - siBase(u).length)] || 1;
+const siNum = x => String(+(+x).toPrecision(6));
+const siText = q => `${q.v < 0 ? MINUS : ''}${siNum(Math.abs(q.v) / siScale(q.u))} ${q.u}`;
+// a number in the largest of the units that keeps it at 1 or more (0 in the plain unit) - as the firmware writes a
+// value, whatever unit it was typed in (`keyboard::si_unit`)
+const siUnit = (v, units) => v === 0 ? units.find(x => siScale(x) === 1) || units[0] : units.find(x => Math.abs(v) / siScale(x) >= 1) || units[units.length - 1];
+const siAuto = (v, units) => { const u = siUnit(v, units); return `${v < 0 ? MINUS : ''}${siNum(Math.abs(v) / siScale(u))} ${u}`; };
+// the limits a user typed, per function; the simulated meter's own otherwise
+{ const own = sim.limits.bind(sim); sim.limits = () => { const o = ui.cfg.lims[sim.fn] || {}, b = own(); return { lo: o.lo ? o.lo.v : b.lo, hi: o.hi ? o.hi.v : b.hi }; }; }
 const clock = (style = '') => v('clock', style);
 // the curtain: how far it is open and where it is going (0 shut, CUR.full open down to the function keys)
 const curtain = { h: 0, target: 0, drag: null };
@@ -331,7 +360,7 @@ function curtainHtml(s) {
   const tile = (col, y, act, ic, name, state, o = {}) => `<button class="b ctile${o.on ? ' on' : o.open ? ' act' : ''}${act.startsWith('cur:pane:') || act === 'cur:menu' || act === 'dd:theme' ? ' opens' : ''}${o.off ? ' off' : ''}" data-act="${act}" style="left:${GT.keyL(2 * col)}px;top:${y}px;width:${W2}px;height:${TILE}px">`
     + `<span class="ct1">${maskIcon(ic, 18)}<span>${name}</span></span><span class="ct2"${o.hook ? ` data-v="${o.hook}"` : ''}${o.warn ? ' style="color:var(--warn)"' : ''}>${state}</span></button>`;
   // the header's text starts where the tiles' icons do; the date sits on the time's baseline
-  const date = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), inset = 14;
+  const date = nowD().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), inset = 14;
   const head = `<div class="a" style="left:${GT.M + inset}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:baseline;gap:12px">${clock('font-size:26px;line-height:34px;font-variant-numeric:tabular-nums')}<span class="dim" style="font-size:14px;font-weight:400">${date}</span></div>`;
   // the switches: a tap acts, the state is written on the tile; what is on is the rail's blue
   const remote = ui.remote ? '192.0.2.50 in control' : !ui.remoteCtl ? 'Blocked' : `Allowed, ${ui.viewers} viewer${ui.viewers === 1 ? '' : 's'}`;
@@ -357,7 +386,7 @@ function curtainHtml(s) {
     + tile(2, R3, 'cur:pane:usb', 'status-usb-storage', 'USB stick', ui.usb ? '14.2 GB free' : 'None', { open: ui.pane === 'usb' })
     + tile(0, R4, 'cur:pane:software', 'tile-software', 'Software', ui.update ? '0.0.7 is on offer' : '0.0.6, up to date', { open: ui.pane === 'software' })
     + tile(1, R4, 'cur:pane:power', 'tile-power', 'Power', '', { open: ui.pane === 'power', hook: 'uptime' })
-    + tile(2, R4, 'cur:menu', 'tile-settings', 'All settings', 'Menu');
+    + tile(2, R4, 'cur:menu', 'tile-settings', 'All settings', SET_SECS.find(x => x[0] === (app.setLast || 'measure'))[1]);
   // the right half: its title on the time's baseline, starting where the messages' icons do; one command at its right
   const title = { accuracy: 'Accuracy', network: 'Network', usb: 'USB stick', software: 'Software', power: 'Power' }[ui.pane] || 'Messages';
   const cmd = (act, label) => B(act, 'hit44c', `position:absolute;left:${rx + colW - 10 - GT.RW}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
@@ -405,6 +434,301 @@ function curPane(x, y, w, h) {
   return `<div class="a" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;padding:16px;border-radius:8px;background:var(--bg);display:flex;flex-direction:column;gap:10px">${body ? body() : ''}</div>`;
 }
 
+// ---------------------------------------------------------------- the settings
+// The whole screen: the meter keeps measuring (and beeping) under it. On the ground, like the rail: its name in the
+// rail's row, with CLOSE where the menu button is (and BACK beside it on a page under a section). Two panes, as a
+// tablet's settings have them: at the left the sections on three key columns, an icon and a name each, the open one on
+// a card-coloured piece; at the right the open section's groups, each a card of its own under a small title, 8 px
+// apart. A row is a button tall: a name (a dim line of explanation under it) at the card's left edge, and what it
+// holds at its right edge. What can be touched has a body, what is only read is bare text:
+//   a switch - a choice of a few, as buttons - a value picked from a list, a button with a caret (the list opens
+//   under it, like the lists under the rail) - a value that is typed, a box in the ground's colour (it opens the
+//   keyboard that suits it) - a page of its own (the Wi-Fi networks), a button with an arrow - a command, a button
+//   in capitals - a fact, bare text.
+// Changes to the network wait for APPLY in a bar at the pane's foot.
+const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
+  ['time', 'Date & time', 'set-clock'], ['usb', 'USB stick', 'status-usb-storage'], ['updates', 'Updates', 'tile-software'], ['system', 'System', 'set-system'], ['about', 'About', 'msg-info']];
+// the pages under the sections, and the lists that open under a row's button (the key each sets in ui.cfg)
+const SET_PAGES = { wifi: 'Wi-Fi networks', hardware: 'Hardware' };
+const SET_MENUS = {
+  filter: [['Auto', 'by the reading rate'], ['None', 'every reading as measured'], ['Moving 10', 'the mean of the last 10'], ['Moving 50', 'the mean of the last 50'], ['Repeating 10', 'one reading from every 10']],
+  sensor: ['B', 'E', 'J', 'K', 'N', 'R', 'S', 'T'].map(t => ['Thermocouple ' + t, '']),
+  font: [['DSEG7 Classic', 'seven segments'], ['Roboto', 'plain digits']],
+  span: ['10 s', '30 s', '1 min', '5 min', '10 min', '30 min', '1 h', '4 h'].map(t => [t, '']),
+};
+// what a typed value is typed with (kbSpec): 'si' a number with its unit's prefix, 'num' digits and a point (an
+// address), 'mask' digits into a pattern (a date, a time), 'text' the letters
+function kbSpec(key) {
+  const c = ui.cfg, r = sim.r(), base = siBase(r[1]);
+  switch (key) {
+    case 'cont': { const units = ['k\u03a9', '\u03a9', 'm\u03a9'];
+      return { kind: 'si', name: 'Beeps below', units, min: 0, max: 1000, hint: `${siAuto(0, units)} to ${siAuto(1000, units)}`, cur: c.cont, set: q => { c.cont = q; } }; }
+    case 'limlo': case 'limhi': { const w = key === 'limlo' ? 'lo' : 'hi', neg = ['dcv', 'dci', 'temp'].includes(sim.fn), top = 1.2 * Math.max(...sim.f().ranges.map(x => x[0]));
+      const units = SI_UNITS[base] || [r[1]];
+      const cur = (c.lims[sim.fn] || {})[w] || { v: sim.limits()[w], u: siUnit(sim.limits()[w], units) };
+      return { kind: 'si', name: `${w === 'lo' ? 'Low' : 'High'} limit, ${sim.f().long}`, units, min: neg ? -top : 0, max: top, neg, hint: `${siAuto(neg ? -top : 0, units)} to ${siAuto(top, units)}`, cur,
+        set: q => { (c.lims[sim.fn] = c.lims[sim.fn] || {})[w] = q; } }; }
+    case 'ip': case 'mask': case 'gw': case 'dns': return { kind: 'num', name: { ip: 'Address', mask: 'Subnet mask', gw: 'Gateway', dns: 'DNS server' }[key], hint: 'four numbers from 0 to 255', cur: c[key],
+      ok: t => /^\d{1,3}(\.\d{1,3}){3}$/.test(t) && t.split('.').every(n => +n <= 255), set: t => { c[key] = t; } };
+    case 'date': { const d = nowD(), p2 = n => String(n).padStart(2, '0');
+      return { kind: 'mask', name: 'Date', mask: '____-__-__', hint: 'year, month, day', cur: ui.clockSet ? `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}` : '',
+        ok: t => { const y = +t.slice(0, 4), m = +t.slice(4, 6), dd = +t.slice(6, 8), x = new Date(y, m - 1, dd); return y >= 2024 && x.getMonth() === m - 1 && x.getDate() === dd; },
+        set: t => { const n = nowD(), x = new Date(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8), n.getHours(), n.getMinutes(), n.getSeconds()); c.skew = x.getTime() - Date.now(); ui.clockSet = true; } }; }
+    case 'time': { const d = nowD(), p2 = n => String(n).padStart(2, '0');
+      return { kind: 'mask', name: 'Time', mask: '__:__', hint: 'hours and minutes, 24-hour clock', cur: ui.clockSet ? p2(d.getHours()) + p2(d.getMinutes()) : '',
+        ok: t => +t.slice(0, 2) < 24 && +t.slice(2, 4) < 60,
+        set: t => { const n = nowD(), x = new Date(n.getFullYear(), n.getMonth(), n.getDate(), +t.slice(0, 2), +t.slice(2, 4), 0); c.skew = x.getTime() - Date.now(); ui.clockSet = true; } }; }
+    case 'utc': return { kind: 'mask', name: 'Offset from UTC', mask: '__:__', sign: true, hint: 'hours and minutes ahead of UTC (+) or behind it (\u2212)', cur: c.utc.replace(/[^0-9]/g, ''), neg: c.utc[0] !== '+',
+      ok: t => +t.slice(0, 2) <= 14 && +t.slice(2, 4) < 60, set: (t, neg) => { c.utc = `${neg ? '\u2212' : '+'}${t.slice(0, 2)}:${t.slice(2, 4)}`; } };
+    case 'ssid': return { kind: 'text', name: 'Network name', cur: '', ok: t => t.length > 0 && t.length <= 32, hint: 'up to 32 characters', set: t => { c.ssid = t; c.wifiOn = true; } };
+    case 'psk': return { kind: 'text', name: 'Wi-Fi password', cur: c.psk, ok: t => t.length === 0 || (t.length >= 8 && t.length <= 63), hint: '8 to 63 characters; none for an open network', set: t => { c.psk = t; } };
+    case 'ntp': return { kind: 'text', name: 'Time server', cur: c.ntp, ok: t => t.length > 0, hint: 'a name or an address', set: t => { c.ntp = t; } };
+  }
+  return null;
+}
+// the rows of a page. g: a group's title (a card of its own follows). Kinds: sw (a switch), seg (a choice), val (a
+// value: picked from a list under its button, typed on a keyboard, or on a page of its own), door (opens a page),
+// fact, cmd (a command), slider (brightness), note (a report), pick (a list's choice). later: the firmware does not
+// have it yet (the page's panel can mark these)
+function setRows(sec, page) {
+  const c = ui.cfg;
+  const sw = (name, key, o = {}) => ({ t: 'sw', name, on: o.on ?? !!c[key], act: o.act || 'set:tog:' + key, ...o });
+  const seg = (name, key, opts, o = {}) => ({ t: 'seg', name, key, opts, at: c[key], ...o });
+  const menu = (name, key, value, o = {}) => ({ t: 'val', kind: 'menu', name, key, value, act: 'set:menu:' + key, ...o });
+  const typed = (name, key, value, o = {}) => ({ t: 'val', kind: 'kb', name, key, value, act: 'set:kb:' + key, ...o });
+  const fact = (name, value, o = {}) => ({ t: 'fact', name, value, ...o });
+  const cmd = (name, label, act, o = {}) => ({ t: 'cmd', name, label, act, ...o });
+  // a door: it opens a page that has no value of its own to show here
+  const door = (name, label, act, o = {}) => ({ t: 'door', name, label, act, ...o });
+  if (page === 'wifi') return [cmd(`${ui.nets.length} networks in range`, 'SCAN', 'set:cmd:rescan'),
+    ...ui.nets.map(([name, sig, lock]) => ({ t: 'pick', name, on: c.wifiOn && c.ssid === name, act: 'set:pick:ssid:' + name, sig, lock, value: c.wifiOn && c.ssid === name && ui.wifi != null && ui.applied === netNow() ? 'Joined' : '' })),
+    typed('Another network', 'ssid', '', { hint: 'type its name', wide: 1 })];
+  if (page === 'hardware') return [fact('Processor', '12 % of 4 cores'), fact('Processor temperature', '48 \u00b0C'), fact('Memory', '61 MB of 245 MB in use'), fact('Storage', '212 MB of 3.4 GB in use'),
+    fact('Running', '', { hook: 'uptime2' }), fact('Inside', ui.warming ? '36.8 \u00b0C, rising 0.4 \u00b0C a minute' : '41.3 \u00b0C, steady'), fact('Counter clock', '24 MHz, +1.2 ppm')];
+  // (the address in use is the one last applied, not the one being typed)
+  const ip = ui.lan ? JSON.parse(ui.applied)[1] : ui.wifi != null ? '192.0.2.11' : null, dhcp = c.mode === 'DHCP';
+  const addr = (name, key) => dhcp ? fact(name, ui.lan ? c[key] : '\u2014') : typed(name, key, c[key]);
+  const lim = w => siText(kbSpec(w).cur), d = nowD(), p2 = n => String(n).padStart(2, '0');
+  switch (sec) {
+    case 'measure': return [{ g: 'Reading' },
+      menu('Filter', 'filter', c.filter, { note: 'Smooths the reading' }),
+      sw('AD1 chop', 'chop', { note: 'The converter cancels its own offset' }),
+      { g: 'Continuity' },
+      typed('Beeps below', 'cont', siText(c.cont)),
+      { g: 'Limit test' },
+      sw('Limit test', '', { on: !ui.limitsoff, act: 'set:tog:limits', note: 'PASS or FAIL beside the reading and on the bar graph' }),
+      typed('Low limit', 'limlo', lim('limlo'), { off: ui.limitsoff }), typed('High limit', 'limhi', lim('limhi'), { off: ui.limitsoff }),
+      sw('Beep on FAIL', 'limFail', { later: 1, off: ui.limitsoff }),
+      { g: 'Temperature' },
+      menu('Sensor type', 'sensor', c.sensor),
+      { g: '2nd measurement' },
+      door('2nd measurement', 'OPEN', 'set:goto:second', { note: `${ui.second ? 'AC volts' : 'Off'}: a second function on the same input, on its own tab` })];
+    case 'display': return [{ g: 'Screen' },
+      { t: 'slider', name: 'Brightness' },
+      seg('Dim when idle', 'dim', ['Off', '1 min', '5 min', '15 min'], { note: 'The first touch or key brings it back' }),
+      menu('Theme', 'theme', PAL[app.pal].name),
+      menu('Value font', 'font', c.font),
+      { g: 'Trend' },
+      menu('Span', 'span', c.span),
+      seg('Scale', 'scale', ['Auto', 'Range', 'Hold', 'Manual']),
+      { g: 'Start' },
+      seg('Opens on', 'opens', ['Trend', 'Histogram', 'Statistics'], { later: 1 })];
+    case 'sound': return [{ g: 'Beeper' },
+      sw('Beeper', '', { on: ui.beeper, act: 'set:tog:beeper', note: ui.beeper ? '' : 'Off: nothing below sounds' }),
+      { g: 'Beeps on' },
+      sw('Continuity', 'beepCont', { later: 1, off: !ui.beeper }), sw('Diode', 'beepDiode', { later: 1, off: !ui.beeper }), sw('Limit test', 'beepLim', { later: 1, off: !ui.beeper }),
+      { g: 'Touch' },
+      sw('Touch click', 'click', { later: 1, off: !ui.beeper })];
+    case 'network': return [ip ? { t: 'note', sev: 'info', text: `${ip} ${ui.lan ? 'on the meter\u2019s socket' : 'over Wi-Fi'}` } : { t: 'note', sev: 'warn', text: 'Not connected: plug in a cable, or join a Wi-Fi network' },
+      { g: 'Wired' },
+      seg('Addressing', 'mode', ['DHCP', 'Static']),
+      addr('Address', 'ip'), addr('Subnet mask', 'mask'), addr('Gateway', 'gw'), addr('DNS server', 'dns'),
+      fact('Cable', ui.lan ? 'in the meter\u2019s socket' : 'none'), fact('MAC address', '00:00:5E:00:53:10'),
+      { g: 'Wi-Fi' },
+      sw('Wi-Fi', 'wifiOn'),
+      { t: 'val', kind: 'page', name: 'Network', value: c.wifiOn ? c.ssid || 'none chosen' : '\u2014', act: 'set:page:wifi', off: !c.wifiOn, sig: c.wifiOn && ui.wifi != null && c.ssid ? ui.wifi : null },
+      typed('Password', 'psk', c.psk ? '\u2022'.repeat(Math.min(c.psk.length, 12)) : '', { off: !c.wifiOn, hint: 'none' }),
+      fact('Address', c.wifiOn && ui.wifi != null ? '192.0.2.11' : '\u2014'),
+      fact('Signal', c.wifiOn && ui.wifi != null ? `${ui.wifi} of 3` : '\u2014'),
+      cmd('Forget this network', ui.confirm === 'forget' ? 'CONFIRM' : 'FORGET', 'set:arm:forget', { armed: ui.confirm === 'forget', off: !c.ssid }),
+      { g: 'Remote access' },
+      sw('Remote control', '', { on: ui.remoteCtl, act: 'set:tog:remote', note: 'A browser may work the meter; watching is always allowed' }),
+      sw('SSH', 'ssh'),
+      fact('Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)),
+      fact('Name on the network', 'DM858-DEMO0001')];
+    case 'time': return [!ui.clockSet && { t: 'note', sev: 'warn', text: 'The clock is not set: it lost its time' },
+      { g: 'Clock' },
+      typed('Date', 'date', ui.clockSet ? `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}` : '', { hint: 'not set', note: ui.clockSet ? d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '' }),
+      typed('Time', 'time', '', { hook: ui.clockSet ? 'clock' : '', hint: 'not set' }),
+      typed('Offset from UTC', 'utc', c.utc),
+      { g: 'Network time' },
+      fact('State', ui.lan || ui.wifi != null ? 'in step, 3 ms off' : 'no network'),
+      typed('Server', 'ntp', c.ntp, { later: 1, wide: 1 })].filter(Boolean);
+    case 'usb': return [...(ui.usb ? [{ g: 'Stick' }, fact('Name', 'KINGSTON'), fact('Free', '14.2 GB of 16 GB'), fact('Saved here', 'screenshots and logs, in OpenDM858'),
+        cmd('Eject', 'EJECT', 'set:cmd:eject', { note: ui.logging ? 'Stops the log that is running' : 'Then it is safe to remove' })]
+        : [{ t: 'note', sev: 'info', text: 'No USB stick. Screenshots and logs are saved to one.' }]),
+      { g: 'Logs' },
+      seg('Decimal mark', 'decimal', ['Point', 'Comma'], { later: 1 }), seg('Columns split by', 'columns', ['Comma', 'Semicolon', 'Tab'], { later: 1 })];
+    case 'updates': return [ui.update && { t: 'note', sev: 'info', text: 'Version 0.0.7 is on offer' },
+      { g: 'This meter' },
+      fact('Installed', 'OpenDM858 0.0.6'),
+      ui.update && cmd('Version 0.0.7', 'DOWNLOAD', 'set:cmd:download', { note: '9.4 MB; asks before it installs' }),
+      ui.update && door('What\u2019s new in 0.0.7', 'OPEN', 'set:cmd:whatsnew', { note: 'Released on 12 December' }),
+      { g: 'Looking for updates' },
+      seg('Channel', 'channel', ['Stable', 'RC', 'Beta']),
+      sw('Check at start', 'atStart'),
+      cmd('Check now', 'CHECK', 'set:cmd:check', { note: 'Last checked today at 14:05' }),
+      { g: 'From a file' },
+      door('Install from the USB stick', 'BROWSE', 'set:cmd:usbupdate', { off: !ui.usb, note: ui.usb ? 'Pick an update file on it' : 'No USB stick' })].filter(Boolean);
+    case 'system': return [{ g: 'Start' },
+      seg('Starts with', 'boot', ['OpenDM858', 'Stock'], { note: 'The system the meter starts when it is switched on' }),
+      { g: 'Power' },
+      cmd('Restart', ui.confirm === 'restart' ? 'CONFIRM' : 'RESTART', 'set:arm:restart', { armed: ui.confirm === 'restart' }),
+      cmd('Shut down', ui.confirm === 'down' ? 'CONFIRM' : 'SHUT DOWN', 'set:arm:down', { armed: ui.confirm === 'down', note: 'To standby; the power key starts it again' }),
+      { g: 'Settings' },
+      cmd('Reset all settings', ui.confirm === 'reset' ? 'CONFIRM' : 'RESET', 'set:arm:reset', { armed: ui.confirm === 'reset', note: 'Back to how a new install has them' }),
+      cmd('Save settings to the USB stick', 'SAVE', 'set:cmd:save', { later: 1, off: !ui.usb }), cmd('Load settings from the USB stick', 'LOAD', 'set:cmd:load', { later: 1, off: !ui.usb }),
+      { g: 'Check' },
+      cmd('Self-test', 'RUN', 'set:cmd:selftest', { later: 1, note: 'The front end, the memory and the clock' })];
+    case 'about': return [{ g: 'This meter' },
+      fact('Model', 'DM858'), fact('Serial number', 'DEMO0001'), fact('Firmware', 'OpenDM858 0.0.6, build 51161ab'), fact('Front end', 'simulated'),
+      fact('Calibration', 'the meter\u2019s own, id 1A2B3C4D'),
+      fact('Accuracy', ui.warming ? 'warming up' : 'the 1-year spec applies', { warn: ui.warming }),
+      { g: 'More' },
+      door('Hardware', 'OPEN', 'set:page:hardware', { note: 'Processor, memory, storage, temperatures' }), door('Licences', 'OPEN', 'set:cmd:licences', { later: 1, note: 'Of the firmware and what it is built from' })];
+  }
+  return [];
+}
+// a list's choice, as a button: a theme's sample (a chip of its ground with its reading, its accent and its text on
+// it), a font's digits in the font itself, a network's lock and signal; the current one lit
+function setPick(r) {
+  const sig = r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`;
+  return `<button class="b spickb${r.on ? ' on' : ''}" data-act="${r.act}">`
+    + (r.swatch ? `<span style="flex:none;box-sizing:border-box;width:52px;height:24px;border-radius:3px;border:1px solid ${mixHex(r.swatch[0], r.swatch[3], 0.35)};background:${r.swatch[0]};display:flex;align-items:center;gap:4px;padding:0 6px">`
+      + `<i style="display:block;width:18px;height:10px;background:${r.swatch[1]}"></i><i style="display:block;width:8px;height:10px;background:${r.swatch[2]}"></i><i style="display:block;width:4px;height:10px;background:${r.swatch[3]}"></i></span>` : '')
+    + `<span class="sn"><span class="sn1"${r.face ? ` style="font-family:${r.face === 'Roboto' ? 'Roboto' : 'DSEG7'},sans-serif;${r.face === 'Roboto' ? '' : 'font-style:italic;font-weight:700'}"` : ''}>${r.face ? '1.234 567' : r.name}</span>${r.face || r.note ? `<span class="sn2">${r.face ? r.name + ', ' + r.note : r.note}</span>` : ''}</span>`
+    + (r.value ? `<span style="flex:none;font-weight:400;opacity:.85">${r.value}</span>` : '') + (r.lock ? `<span style="flex:none;opacity:.75">${maskIcon('tile-lock', 16)}</span>` : '') + sig + '</button>';
+}
+function settingsHtml(s) {
+  if (!ui.set) return '';
+  const P = PAL[app.pal], { sec, page, menu } = ui.set, top = GT.M + GT.RH + GT.GAP, navW = 3 * GT.KW + 2 * GT.GAP, cx = GT.keyL(3), cw = GT.R - cx, ch = 600 - GT.M - top, R = 8;
+  const W2 = 2 * GT.KW + GT.GAP, W3 = 3 * GT.KW + 2 * GT.GAP, W4 = 4 * GT.KW + 3 * GT.GAP;
+  // Android's list sizes: a section in the column 56 px (60 apart), a row's controls 40 px, the pending bar 56 px
+  const NAV_H = 56, NAV_P = 60, CTL_H = 40, BAR_H = 56;
+  const si = Math.max(0, SET_SECS.findIndex(e => e[0] === sec)), secName = SET_SECS[si][1], out = [];
+  // the rail's row: the name (the section and the page, on a page under one), BACK and CLOSE in the rail's last two places
+  const railBtn = (i, act, label) => B(act, 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
+  const sep = '<span style="display:inline-block;width:6px;height:6px;margin:0 12px 2px 8px;border-top:1.6px solid var(--dim);border-right:1.6px solid var(--dim);transform:rotate(45deg)"></span>';
+  out.push(`<div class="a" style="left:${GT.M + 14}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:center;font-size:20px;white-space:nowrap">`
+    + (page ? `<span class="dim">${secName}</span>${sep}<span>${SET_PAGES[page]}</span>` : 'Settings') + '</div>'
+    + (page ? railBtn(6, 'set:back', 'BACK') : '') + railBtn(7, 'set:close', 'CLOSE'));
+  // the sections, the open one on a card-coloured piece; one may carry a dot: something there wants attention
+  const ny = i => top + i * NAV_P;
+  const dots = { time: !ui.clockSet && 'var(--warn)', updates: ui.update && 'var(--text)', network: !ui.lan && ui.wifi == null && 'var(--warn)' };
+  out.push(`<div class="a" style="left:${GT.M}px;top:${ny(si)}px;width:${navW}px;height:${NAV_H}px;border-radius:${R}px;background:var(--bg)"></div>`
+    + SET_SECS.map(([k, name, ic], i) => `<button class="snav${i === si ? ' on' : ''}" data-act="set:sec:${k}" style="left:${GT.M}px;top:${ny(i)}px;width:${navW}px;height:${NAV_H}px">`
+      + `${maskIcon(ic, 18)}<span>${name}</span>${dots[k] ? `<span class="sdot" style="background:${dots[k]}"></span>` : ''}</button>`).join(''));
+  // a row: its name at the left, what it holds at the right edge
+  const later = r => r.later && app.markLater ? '<span class="slater">later</span>' : '';
+  const name = r => `<span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span>${later(r)}`;
+  const hook = r => r.hook ? ` data-v="${r.hook}"` : '';
+  const btnStyle = `flex:none;width:${GT.RW}px;height:${CTL_H}px;padding:0;font-size:14px;letter-spacing:.04em`;
+  const command = r => r.off ? `<span class="b" style="${btnStyle}">${r.label}</span>` : B(r.act, (r.armed ? 'armed ' : '') + 'hit44c', btnStyle + ';position:relative', r.label);
+  const segs = r => { const st = `flex:none;min-width:${GT.KW}px;height:${CTL_H}px;padding:0 12px;font-size:14px;position:relative`;
+    return `<span class="sseg">${r.opts.map(o => r.off ? `<span class="b${o === r.at ? ' on' : ''}" style="${st}">${o}</span>` : B(`set:pick:${r.key}:${o}`, (o === r.at ? 'on ' : '') + 'hit44c', st, o)).join('')}</span>`; };
+  const held = (r, a) => r.kind === 'menu' ? `<button class="b sdrop${menu === r.key ? ' act' : ''}"${a} data-anchor="${r.key}" style="width:${W2}px"><span class="sdt">${r.value}</span>${CARET}</button>`
+    : r.kind === 'kb' ? `<button class="sinput"${a}${hook(r)} style="width:${r.wide ? W3 : W2}px">${r.value || (r.hook ? '' : `<span class="dim">${r.hint || ''}</span>`)}</button>`
+    : `<button class="b sfield"${a} style="width:${W3}px"><span class="sft">${r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`}<span>${r.value}</span></span><i class="chev go"></i></button>`;
+  // brightness: the curtain's slider, four keys wide; the track from x0 to x1, the figure at the right
+  const slide = (x0, x1) => { const pct = (app.bright - 30) / 70;
+    return `<span data-slider data-x0="${x0}" data-x1="${x1}" style="flex:none;position:relative;width:${W4}px;height:44px;touch-action:none;cursor:pointer">`
+      + `<span style="position:absolute;left:${x0}px;width:${x1 - x0}px;top:20px;height:4px;border-radius:2px;background:var(--unlit)"></span>`
+      + `<span data-fill style="position:absolute;left:${x0}px;width:${(pct * (x1 - x0)).toFixed(1)}px;top:20px;height:4px;border-radius:2px;background:var(--text)"></span>`
+      + `<span data-thumb style="position:absolute;left:${(x0 + pct * (x1 - x0) - 10).toFixed(1)}px;top:12px;width:20px;height:20px;border-radius:10px;background:var(--text)"></span>`
+      + `<span data-pct style="position:absolute;right:0;top:0;height:44px;display:flex;align-items:center;font-size:16px;font-weight:400;color:var(--label);font-variant-numeric:tabular-nums">${app.bright} %</span></span>`; };
+  const row = r => { const off = r.off ? ' off' : '', a = r.act && !r.off ? ` data-act="${r.act}"` : '';
+    switch (r.t) {
+      case 'sw': return `<div class="srow${off}">${name(r)}<span class="sw${r.on ? ' on' : ''}" role="switch" aria-checked="${!!r.on}"${a}></span></div>`;
+      case 'seg': return `<div class="srow${off}">${name(r)}${segs(r)}</div>`;
+      case 'val': return `<div class="srow${off}">${name(r)}${held(r, a)}</div>`;
+      case 'fact': return `<div class="srow">${name(r)}<span class="sfact"${hook(r)}${r.warn ? ' style="color:var(--warn)"' : ''}>${r.value}</span></div>`;
+      case 'cmd': case 'door': return `<div class="srow${off}">${name(r)}${command(r)}</div>`;
+      case 'slider': return `<div class="srow">${name(r)}${slide(10, W4 - 62)}</div>`;
+      case 'pick': return setPick(r);
+    } return ''; };
+  // the groups: a title, then a card with the group's rows; a report is a card of its own
+  const groups = [];
+  for (const r of setRows(sec, page)) {
+    const last = groups[groups.length - 1];
+    if (r.g !== undefined) groups.push({ title: r.g, rows: [] });
+    else if (r.t === 'note') groups.push({ note: r });
+    else { if (!last || last.note) groups.push({ rows: [] }); groups[groups.length - 1].rows.push(r); }
+  }
+  const group = g => g.note ? `<div class="scard snote">${maskIcon('msg-' + g.note.sev, 16, g.note.sev === 'warn' ? 'var(--warn)' : 'var(--dim)')}<span>${g.note.text}</span></div>`
+    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}">${g.rows.map(row).join('')}</div>`;
+  const pend = ui.applied !== netNow() && sec === 'network', listH = ch - (pend ? BAR_H + GT.GAP : 0);
+  out.push(`<div class="a slist" data-slist="${sec}/${page || ''}" style="left:${cx}px;top:${top}px;width:${cw}px;height:${listH}px">${groups.map(group).join('')}</div>`
+    // where the list is, when it is longer than the pane: a mark at the screen's edge (placed by live.js)
+    + `<i class="a" data-smark style="left:${GT.R + 0.5}px;top:${top}px;width:3px;height:0;border-radius:2px;background:var(--dim);opacity:.7"></i>`);
+  // changes to the network wait here: nothing is cut off by a slip of the finger
+  if (pend) out.push(`<div class="a" style="left:${cx}px;top:${top + ch - BAR_H}px;width:${cw}px;height:${BAR_H}px;box-sizing:border-box;padding:0 16px;border-radius:${R}px;background:var(--bg);display:flex;align-items:center;gap:10px;font-size:16px">`
+    + `${maskIcon('msg-warn', 16, 'var(--warn)')}<span style="flex:1">Changes not applied</span>${B('set:cmd:discard', 'hit44c', btnStyle + ';position:relative', 'DISCARD')}${B('set:cmd:apply', 'on hit44c', btnStyle + ';position:relative', 'APPLY')}</div>`);
+  // the list under a row's button: rows like the lists under the rail, the panel 8 px around them; live.js puts it
+  // under its button (over it, where there is no room), and a touch anywhere else shuts it
+  if (menu) { const items = menu === 'theme' ? Object.entries(PAL).map(([k, p]) => ({ name: p.name, on: app.pal === k, act: 'set:theme:' + k, swatch: [p.bg, p.value, p.on, p.text] }))
+      : SET_MENUS[menu].map(([n, note]) => ({ name: n, note, on: ui.cfg[menu] === n, act: `set:pick:${menu}:${n}`, face: menu === 'font' ? n : '' }));
+    const mw = ({ theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
+    out.push(`<div class="a" data-act="set:menu:" style="left:0;top:0;width:1024px;height:600px;z-index:2"></div>`
+      + `<div class="a clist smenu" data-smenu="${menu}" style="visibility:hidden;left:0;top:0;width:${mw}px;z-index:3">${items.map(setPick).join('')}</div>`); }
+  if (ui.kb) out.push(keyboardHtml(P));
+  return `<div class="a" data-settings style="left:0;top:0;width:1024px;height:600px;z-index:60;background:${P.bg};--ground:${P.bg}">${out.join('')}</div>`;
+}
+// The keyboards, one for each kind of value; all say what is being typed, show it, and end with CANCEL and OK. The
+// first key typed replaces what was there (it stands dim until then).
+// 'si': a number with a unit - the digits, a point, a sign where the value can be negative, and the units the
+//   quantity is typed in, largest first; a unit's key picks the unit, OK takes the number in it.
+// 'num': digits and a point (an address). 'mask': digits that fill a pattern (a date, a time). These three are a pad
+//   in the middle of the pane. 'text': the letters, a sheet across the screen's foot.
+function keyboardHtml(P) {
+  const k = ui.kb, sp = kbSpec(k.key), KW = GT.KW, KH = 52, G = GT.GAP, cx = GT.keyL(3), cw = GT.R - cx;
+  const scrim = `<div class="a" data-act="set:key:cancel" style="left:0;top:0;width:1024px;height:600px;z-index:5;background:rgba(0,0,0,.55)"></div>`;
+  const key = (act, label, cls = '', style = '') => B('set:key:' + act, cls, `flex:none;width:${KW}px;height:${KH}px;padding:0;font-size:20px;${style}`, label);
+  const del = `<button class="b" data-act="set:key:del" aria-label="Delete" style="flex:none;width:44px;height:40px;padding:0;border-color:transparent;background:transparent">`
+    + `<svg width="24" height="16" viewBox="0 0 24 16" aria-hidden="true"><path d="M8 1 H22 A1 1 0 0 1 23 2 V14 A1 1 0 0 1 22 15 H8 L1.5 8 Z M11.5 5 L17.5 11 M17.5 5 L11.5 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></button>`;
+  const caret = '<i style="flex:none;width:2px;height:28px;background:var(--text)"></i>';
+  const actions = w => `<div style="display:flex;gap:${G}px;margin-top:12px">${B('set:key:cancel', '', `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CANCEL')}${B('set:key:ok', 'on', `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'OK')}</div>`;
+  const hint = `<span style="flex:none;font-size:12px;font-weight:400;color:${k.err ? 'var(--warn)' : 'var(--dim)'}">${k.err || sp.hint || ''}</span>`;
+  if (sp.kind === 'text') {
+    // the letters: the digits and three rows of ten, then SHIFT, the space, and the ends; the sheet across the foot
+    const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl.', 'zxcvbnm@-_'], kw = (GT.R - GT.M - 32 - 9 * G) / 10, h = 16 + 44 + 8 + 5 * GT.TH + 4 * G + 16, y = 600 - GT.M - h;
+    const ch = c => { const t = k.shift ? c.toUpperCase() : c; return B('set:key:ch:' + t.charCodeAt(0), '', `flex:none;width:${kw}px;height:${GT.TH}px;padding:0;font-size:18px`, t); };
+    const wide = (act, label, cls = '') => B('set:key:' + act, cls, `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
+    return scrim + `<div class="a kpanel" style="left:${GT.M}px;top:${y}px;width:${GT.R - GT.M}px;height:${h}px;z-index:6">`
+      + `<div class="kdisp" style="height:44px;font-size:18px;justify-content:flex-start;gap:12px"><span class="dim" style="flex:none;font-size:14px">${sp.name}</span>`
+      + `<span style="flex:1;min-width:0;display:flex;align-items:center;gap:2px;overflow:hidden"><span style="${k.fresh ? 'opacity:.5' : ''};white-space:pre">${k.fresh ? sp.cur : k.text}</span>${caret}</span>${hint}${del}</div>`
+      + rows.map(r => `<div style="display:flex;gap:${G}px;margin-top:${G}px">${[...r].map(ch).join('')}</div>`).join('')
+      + `<div style="display:flex;gap:${G}px;margin-top:${G}px">${wide('shift', 'SHIFT', k.shift ? 'on' : '')}${B('set:key:ch:32', '', `flex:4;height:${GT.TH}px;padding:0;font-size:14px`, 'space')}${wide('cancel', 'CANCEL')}${wide('ok', 'OK', 'on')}</div></div>`;
+  }
+  // the pad: three columns of digits, and beside them the units a number is typed in
+  const units = sp.units || [], w = 3 * KW + 2 * G + (units.length ? G + 8 + KW : 0), pw = w + 32;
+  const h = 16 + 20 + 8 + 52 + 12 + 4 * KH + 3 * G + 12 + GT.TH + 16, x = Math.round(cx + (cw - pw) / 2), y = Math.round(GT.M + GT.RH + GT.GAP + (600 - GT.M - (GT.M + GT.RH + GT.GAP) - h) / 2);
+  // what is shown: the number (a minus before it), or the pattern with what was typed in it
+  const typedText = k.fresh ? (sp.kind === 'si' ? siNum(Math.abs(sp.cur.v) / siScale(sp.cur.u)) : sp.cur) : k.text;
+  const filled = () => { let i = 0; return [...sp.mask].map(c => c === '_' ? (i < typedText.length ? `<span${k.fresh ? ' style="opacity:.5"' : ''}>${typedText[i++]}</span>` : '<span style="opacity:.35">_</span>') : `<span style="opacity:${i < typedText.length || (i === typedText.length && i > 0) ? (k.fresh ? .5 : 1) : .35}">${c}</span>`).join(''); };
+  const sign = k.neg ? '\u2212' : sp.sign ? '+' : '';
+  const shown = sp.kind === 'mask' ? `<span style="display:flex">${sign ? `<span>${sign}</span>` : ''}${filled()}</span>`
+    : `<span style="display:flex;align-items:center;gap:2px"><span style="${k.fresh ? 'opacity:.5' : ''}">${sign}${typedText || (sp.kind === 'si' ? '0' : '')}</span>${k.fresh ? '' : caret}</span>` + (sp.kind === 'si' ? `<span style="flex:none;color:var(--label)">${k.unit}</span>` : '');
+  const left = sp.neg || sp.sign ? key('sign', '\u00b1') : `<span style="flex:none;width:${KW}px"></span>`;
+  const right = sp.kind === 'mask' ? `<span style="flex:none;width:${KW}px"></span>` : key('dot', '.');
+  const digits = [[1, 2, 3], [4, 5, 6], [7, 8, 9]].map(r => `<div style="display:flex;gap:${G}px">${r.map(d => key(d, d)).join('')}</div>`).join('') + `<div style="display:flex;gap:${G}px">${left}${key(0, 0)}${right}</div>`;
+  return scrim + `<div class="a kpanel" style="left:${x}px;top:${y}px;width:${pw}px;height:${h}px;z-index:6">`
+    + `<div style="height:20px;display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap"><span style="font-size:16px;overflow:hidden;text-overflow:ellipsis">${sp.name}</span>${hint}</div>`
+    + `<div class="kdisp" style="margin-top:8px${k.err ? ';border-color:var(--warn)' : ''}">${shown}${del}</div>`
+    + `<div style="display:flex;gap:${G + 8}px;margin-top:12px"><div style="display:flex;flex-direction:column;gap:${G}px">${digits}</div>`
+    + (units.length ? `<div style="display:flex;flex-direction:column;gap:${G}px">${units.map(u => key('unit:' + u, u, u === k.unit ? 'on' : '', 'font-size:16px')).join('')}</div>` : '') + '</div>'
+    + actions(w) + '</div>';
+}
+
 // ---------------------------------------------------------------- the whole screen
 // On the ground the rail and the function keys; between them two cards 8 px from the rail, each other and the keys, 16 px
 // of padding inside: the reading with its bar graph, and the section, whose tab row stands on the ground. Everything
@@ -437,5 +761,5 @@ function screen(s) {
     + reading(s, R, inkTop, F)
     + bar(s, L, barY, R, barH)
     + section(s, { x0: GT.M, x1: GT.R, y0: c2Top, y1: c2Bot, pad: CP, ground: P.bg })
-    + keys(s) + ddList(s) + curtainHtml(s) + '</div>';
+    + keys(s) + ddList(s) + curtainHtml(s) + settingsHtml(s) + '</div>';
 }

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::ota::{self, Channel, Event, Release, Stage, Version};
 
-use super::{App, MenuPage, Overlay, Screen};
+use super::{App, Overlay, Page, Screen, SettingsSection};
 
 /// What Check now and Download say in an app without network (a script's).
 const OFFLINE: &str = "no network in a script";
@@ -267,7 +267,7 @@ impl App {
         self.ota.later = self.ota.release().map(|r| r.version);
     }
 
-    /// *What's new*: the release's notes, from the popup, the curtain's Software pane or System > Updates.
+    /// *What's new*: the release's notes, from the popup, the curtain's Software pane or the settings' Updates.
     pub(super) fn update_notes(&mut self) {
         if self.ota.release().is_none() {
             return;
@@ -292,11 +292,7 @@ impl App {
                 self.open_curtain();
                 self.set_curtain_pane(Some(super::Pane::Software));
             }
-            NotesFrom::Menu => {
-                for p in [MenuPage::Root, MenuPage::System, MenuPage::Updates] {
-                    self.push_overlay(Overlay::Menu(p));
-                }
-            }
+            NotesFrom::Menu => self.open_settings(Page::section(SettingsSection::Updates)),
         }
     }
 }
@@ -481,11 +477,11 @@ mod tests {
     #[test]
     fn the_popup_waits_for_a_free_screen_and_later_puts_it_off() {
         let mut app = App::new();
-        app.run(Action::MenuOpen(MenuPage::System));
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::System)));
         app.ota_found(Some(release("https://example.com/x".into(), 1, [0; 32])), false);
         app.poll_ota();
-        assert_eq!(app.overlay_words(), "menu:system", "not over a menu");
-        app.run(Action::MenuToggle);
+        assert_eq!(app.overlay_words(), "settings:system", "not over the settings");
+        app.run(Action::SettingsToggle);
         app.poll_ota();
         assert_eq!(app.overlay_words(), "update");
         app.run(Action::UpdateLater);

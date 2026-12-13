@@ -67,12 +67,12 @@ impl SysInfo {
         s
     }
 
-    /// The CPU row: the load and the clock of the fastest core.
+    /// The processor's row: its load, and the clock of its fastest core.
     pub fn cpu(&self) -> String {
         if self.cpu_mhz == 0 {
-            format!("{:.0}%", self.cpu_pct)
+            format!("{:.0} % busy", self.cpu_pct)
         } else {
-            format!("{:.0}% \u{b7} {} MHz", self.cpu_pct, self.cpu_mhz)
+            format!("{:.0} % busy at {} MHz", self.cpu_pct, self.cpu_mhz)
         }
     }
 
@@ -84,13 +84,12 @@ impl SysInfo {
         }
     }
 
-    /// The memory row: in use / in total, and how much of it that is.
+    /// The memory row: how much of it is in use.
     pub fn mem(&self) -> String {
         if self.mem_total_mb == 0 {
             return "\u{2014}".to_string();
         }
-        let pct = self.mem_used_mb as f64 * 100.0 / self.mem_total_mb as f64;
-        format!("{} / {} MB \u{b7} {:.0}%", self.mem_used_mb, self.mem_total_mb, pct)
+        format!("{} MB of {} MB in use", self.mem_used_mb, self.mem_total_mb)
     }
 
     /// The `/data` row: how much room is left for the backups.
@@ -126,13 +125,6 @@ impl SysInfo {
         dash_if_empty(&self.counter)
     }
 
-    /// The WiFi row: the dongle's signal.
-    pub fn wifi(&self) -> String {
-        match self.wifi_dbm {
-            Some(dbm) => format!("{dbm} dBm"),
-            None => "\u{2014}".to_string(),
-        }
-    }
 }
 
 /// A row's value, or a dash where there is none.
@@ -309,16 +301,14 @@ mod tests {
             counter: String::new(),
             wifi_dbm: Some(-61),
         };
-        assert_eq!(s.cpu(), "12% \u{b7} 1200 MHz");
+        assert_eq!(s.cpu(), "12 % busy at 1200 MHz");
         assert_eq!(s.temp(), "54.2 \u{b0}C");
-        assert_eq!(s.mem(), "128 / 512 MB \u{b7} 25%");
+        assert_eq!(s.mem(), "128 MB of 512 MB in use");
         assert_eq!(s.data(), "1.2 GB free");
         assert_eq!(s.uptime(), "3 h 12 min");
-        assert_eq!(s.wifi(), "-61 dBm");
         // nothing to report reads as a dash
         let e = SysInfo::default();
         assert_eq!(e.temp(), "\u{2014}");
-        assert_eq!(e.wifi(), "\u{2014}");
         assert_eq!(e.data(), "\u{2014}");
         assert_eq!(e.mem(), "\u{2014}");
     }

@@ -56,8 +56,7 @@ pinch 600 390 60 120 v
 expect trend_scale manual
 press Menu
 press Display
-press Trend scale
-press Range
+press Scale: Range
 expect trend_scale range
 press Close
 pinch 600 390 60 120 v
@@ -66,8 +65,7 @@ doubletap 600 390
 expect trend_scale range
 press Menu
 press Display
-press Trend scale
-press Auto
+press Scale: Auto
 press Close
 expect trend_scale auto
 

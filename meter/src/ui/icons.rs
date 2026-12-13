@@ -45,7 +45,7 @@ mod tests {
         let v = super::super::SlintView::new(true).expect("the Slint UI starts");
         let sheet = v.ui.global::<super::super::Meter>().get_icon_sheet();
         let px = sheet.to_rgba8().expect("the sheet is pixels");
-        assert_eq!((px.width(), px.height()), (576, 128));
+        assert_eq!((px.width(), px.height()), (576, 160));
         // ink in each cell, none on a cell's edge: every icon is whole inside its own
         let cell = |col: u32, row: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((row * 32 + y) * 576 + col * 48 + x) as usize].a;
@@ -62,12 +62,13 @@ mod tests {
             assert!(inside > 8 && !edge, "icon {col}: {inside} px of ink, on the edge: {edge}");
         }
         assert_eq!(cell(10, 1).0, 0, "and nothing in a cell without one");
-        // the curtain's: twelve tiles' in row 2, seven more in row 3
-        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..7).map(|c| (c, 3))) {
+        // the curtain's: twelve tiles' in row 2, seven more in row 3; the settings' five after them, and the lock in
+        // row 4
+        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..12).map(|c| (c, 3))).chain([(0, 4)]) {
             let (inside, edge) = cell(col, row);
-            assert!(inside > 8 && !edge, "the curtain's icon {col} of row {row}: {inside} px of ink, on the edge: {edge}");
+            assert!(inside > 8 && !edge, "icon {col} of row {row}: {inside} px of ink, on the edge: {edge}");
         }
-        assert_eq!(cell(7, 3).0, 0);
+        assert_eq!(cell(1, 4).0, 0);
         // white ink: the colour is given where an icon is shown
         // (to the last step: where two parts of an icon lie over each other on a pixel's edge, the blend rounds)
         assert!(px.as_slice().iter().filter(|p| p.a == 255).all(|p| p.r.min(p.g).min(p.b) >= 254));
@@ -94,9 +95,9 @@ mod tests {
 
     #[test]
     fn the_screen_draws_no_path() {
-        // ui/icons.slint says why: on every screen, with every page of the menu, a list, the keyboard and the limit
-        // test's marks on show
-        use crate::app::{Action, App, MenuPage, Screen};
+        // ui/icons.slint says why: on every screen, with every page of the settings, a list, the keyboard and the
+        // limit test's marks on show
+        use crate::app::{settings::Sub, Action, App, Page, Screen, SettingsSection};
         use crate::view::View;
         let mut v = super::super::SlintView::new(true).expect("the Slint UI starts");
         let mut app = App::new();
@@ -114,26 +115,19 @@ mod tests {
         look(&mut app, "a limit test that passes");
         (app.limit_lo, app.limit_hi) = (2.0, 3.0);
         look(&mut app, "a limit test that fails");
-        for page in [
-            MenuPage::Root,
-            MenuPage::Network,
-            MenuPage::Wifi,
-            MenuPage::Display,
-            MenuPage::System,
-            MenuPage::Hardware,
-            MenuPage::Clock,
-            MenuPage::Ethernet,
-            MenuPage::Limits,
-            MenuPage::Updates,
-        ] {
-            app.run(Action::MenuOpen(page));
-            look(&mut app, page.title());
+        app.pin_net(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", Some(-62))));
+        app.wifi_networks = crate::net::fake_networks();
+        let pages = SettingsSection::ALL.iter().map(|s| Page::section(*s)).chain([Page::sub(Sub::Wifi), Page::sub(Sub::Hardware)]);
+        for page in pages {
+            app.run(Action::SettingsOpen(page));
+            look(&mut app, &page.word());
         }
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
         app.run(Action::ThemeDropdown);
-        look(&mut app, "a list over the menu");
+        look(&mut app, "a list over the settings");
         app.run(Action::Back);
-        app.run(Action::MenuToggle);
-        for screen in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second, Screen::About] {
+        app.run(Action::SettingsToggle);
+        for screen in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second] {
             app.run(Action::Screen(screen));
             look(&mut app, screen.name());
         }

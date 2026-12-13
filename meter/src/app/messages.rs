@@ -206,7 +206,7 @@ impl App {
         }
         if !self.clock_is_set() {
             let detail = "it lost its time; logs and screenshots are stamped with it".to_string();
-            let set = Some(("SET", Action::MenuOpen(super::MenuPage::Clock)));
+            let set = Some(("SET", Action::SettingsOpen(super::Page::section(super::SettingsSection::DateTime))));
             out.push((Condition::Clock, line(Severity::Warn, "The clock is not set", detail, set, None)));
         }
         if self.warmup.state() == WarmupState::Warming {

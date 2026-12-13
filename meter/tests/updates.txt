@@ -1,14 +1,14 @@
 # Updates over the network, without the network: GitHub's list of releases from a file (a script never asks GitHub).
-# A newer release pops up once nothing is open; What's new shows its notes; System > Updates has the channel, the
-# look after each start, Check now and the USB stick's browser.
+# A newer release pops up once nothing is open; What's new shows its notes; the Updates settings have the channel,
+# the look after each start, Check now and the USB stick's browser.
 expect update not checked
 expect overlays none
 
-# found while the menu is open: the popup waits until it closes
+# found while the settings are open: the popup waits until they close
 press Menu
 update fixture tests/data/update-releases.json
 expect update 9.0.0 available
-expect overlays menu:root
+expect overlays settings:measurement
 press Close
 frames 1
 expect overlays update
@@ -31,13 +31,14 @@ frames 1
 expect overlays none
 expect update 9.0.0 available
 
-# System > Updates
+# the Updates settings, with a dot beside them in the column while a release is on offer
 press Menu
-press System
 press Updates
-expect overlays menu:root menu:system menu:updates
-expect visible Download 9.0.0
-expect visible From USB stick
+expect overlays settings:updates
+expect visible Download
+# the stick's row is at the section's foot: a finger scrolls the pane to it
+drag 640 520 640 120
+expect visible Install from the USB stick
 shot target/test-shots/update-page.png
 # a script has no network: Check now says so
 press Check now
@@ -47,21 +48,18 @@ expect update 9.0.0 available
 press What's new
 expect screen notes
 press Back
-expect overlays menu:root menu:system menu:updates
+expect overlays settings:updates
 
 # the channels: Beta also takes the betas and the RCs; a new channel starts afresh
-press Channel
-press Beta
-expect overlays menu:root menu:system menu:updates
+press Channel: Beta
+expect overlays settings:updates
 expect update failed
 update fixture tests/data/update-releases.json
 expect update 9.1.0-beta2 available
-press Channel
-press Release candidates
+press Channel: RC
 update fixture tests/data/update-releases.json
 expect update 9.0.0 available
-press Channel
-press Stable
+press Channel: Stable
 update fixture tests/data/update-releases.json
 expect update 9.0.0 available
 

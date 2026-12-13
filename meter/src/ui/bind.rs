@@ -18,9 +18,11 @@ use super::plot::{Arrow, ColPx, HistPlot, Mark, Plot};
 use super::scale::{self, AxisHold};
 use super::under::{self, Under};
 use opendm858_render::Rect;
-use super::{AxisLabel, BarLabel, ButtonData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme, TrendMark};
+use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme, TrendMark};
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
-use crate::app::{full_scale_label, Action, App, ListKind, Overlay, Places, Screen, Section, TrendScale, DEFAULT_VALUE_FACE};
+use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
+use crate::app::settings::{self, Kind};
+use crate::app::{full_scale_label, Action, App, ListKind, Overlay, Places, Screen, Section, SettingsSection, Severity, TrendScale, DEFAULT_VALUE_FACE};
 use super::layout::{self, Button};
 use crate::theme::Theme;
 
@@ -42,12 +44,11 @@ impl Part {
 pub(super) struct Binding {
     pub(super) tables: Rc<RefCell<Tables>>,
     list: Rc<VecModel<ButtonData>>,
-    menu: Rc<VecModel<ButtonData>>,
     page: Rc<VecModel<ButtonData>>,
     page_lines: Rc<VecModel<PageLine>>,
     browse: Rc<VecModel<ButtonData>>,
     confirm: Rc<VecModel<ButtonData>>,
-    keys: Rc<VecModel<ButtonData>>,
+    keys: Rc<VecModel<KeyData>>,
     /// the values, a character a cell; the lines under the uncertainty; the bar graph's scale
     main_cells: Rc<VecModel<SharedString>>,
     second_cells: Rc<VecModel<SharedString>>,
@@ -81,32 +82,44 @@ pub(super) struct Binding {
     commands: Rc<VecModel<CurtainCommand>>,
     qr: RefCell<String>,
     /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
-    scrolled: RefCell<[Scrolled; 4]>,
+    scrolled: RefCell<[Scrolled; 5]>,
+    /// the settings: the column of sections, the pane's cards, titles and rows, a list's choices over them; and where
+    /// each control of the pane is, by what a script presses it by (its label, its top from the content's top and its
+    /// height), for [`Binding::reveal`]
+    set_nav: Rc<VecModel<SettingsNav>>,
+    set_cards: Rc<VecModel<SettingsCard>>,
+    set_titles: Rc<VecModel<SettingsTitle>>,
+    set_rows: Rc<VecModel<SettingsRow>>,
+    set_picks: Rc<VecModel<SettingsPick>>,
+    set_marks: RefCell<Vec<(String, i32, i32)>>,
     /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
     update: Rc<VecModel<ButtonData>>,
     notes: Rc<VecModel<PageLine>>,
     notes_of: RefCell<String>,
 }
 
-/// A list that scrolls: its Flickable's content-y is a property of the meter global.
+/// A list that scrolls: its Flickable's content-y is a property of the meter global. A list of the rail's and one of
+/// the settings' are never open together, and share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum List {
-    Menu = 0,
+    Settings = 0,
     Drop = 1,
     Browse = 2,
     Notes = 3,
+    Pick = 4,
 }
 
 impl List {
-    pub(super) const ALL: [List; 4] = [List::Menu, List::Drop, List::Browse, List::Notes];
+    pub(super) const ALL: [List; 5] = [List::Settings, List::Drop, List::Browse, List::Notes, List::Pick];
 
     /// Its Flickable, as `ElementQuery::match_id` finds it.
     pub(super) fn element_id(self) -> &'static str {
         match self {
-            List::Menu => "MenuDialog::flick",
+            List::Settings => "Settings::pane",
             List::Drop => "DropList::flick",
             List::Browse => "BrowseDialog::flick",
             List::Notes => "NotesPage::flick",
+            List::Pick => "SettingsList::flick",
         }
     }
 
@@ -114,8 +127,8 @@ impl List {
     pub(super) fn scroll(self, ui: &MainWindow) -> f32 {
         let g = ui.global::<UiMeter>();
         match self {
-            List::Menu => g.get_menu_scroll(),
-            List::Drop => g.get_list_scroll(),
+            List::Settings => g.get_settings_scroll(),
+            List::Drop | List::Pick => g.get_list_scroll(),
             List::Browse => g.get_browse_scroll(),
             List::Notes => g.get_notes_scroll(),
         }
@@ -124,8 +137,8 @@ impl List {
     pub(super) fn set_scroll(self, ui: &MainWindow, y: f32) {
         let g = ui.global::<UiMeter>();
         match self {
-            List::Menu => g.set_menu_scroll(y),
-            List::Drop => g.set_list_scroll(y),
+            List::Settings => g.set_settings_scroll(y),
+            List::Drop | List::Pick => g.set_list_scroll(y),
             List::Browse => g.set_browse_scroll(y),
             List::Notes => g.set_notes_scroll(y),
         }
@@ -207,20 +220,24 @@ impl Binding {
     /// no element Slint's queries find); false when no list that scrolls has one.
     pub fn reveal(&self, ui: &MainWindow, label: &str) -> bool {
         let g = ui.global::<UiMeter>();
-        let (menu, browse) = (layout::menu_rows_area(), layout::browse_area());
-        let menu_content = (self.menu.row_count() as i32 * layout::MENU_PITCH - 8) as f32;
-        let lists = [
-            (List::Menu, &self.menu, menu.y as f32, menu.h as f32, menu_content),
-            (List::Drop, &self.list, g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
-            (List::Browse, &self.browse, browse.y as f32, browse.h as f32, g.get_browse_content_height()),
+        let browse = layout::browse_area();
+        let pane = layout::pane_room(g.get_settings_pending());
+        // each list that scrolls: where a button by that label is in it (its top on the screen, not scrolled, and its
+        // height), its room's top and height, and the height of all of it
+        let picks_at = |i: usize| g.get_list_y() + i as f32 * 52.0;
+        let found = [
+            (List::Settings, self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)), pane.y as f32, pane.h as f32, g.get_settings_content_height()),
+            (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
+            (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), 44.0)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
+            (List::Browse, self.browse.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), browse.y as f32, browse.h as f32, g.get_browse_content_height()),
         ];
-        for (list, model, top, room, content) in lists {
-            let Some(b) = model.iter().find(|b| b.label == label) else { continue };
+        for (list, at, top, room, content) in found {
+            let Some((y, h)) = at else { continue };
             let s = list.scroll(ui);
-            let s = if b.y + s < top {
-                top - b.y
-            } else if b.y + b.h + s > top + room {
-                top + room - (b.y + b.h)
+            let s = if y + s < top {
+                top - y
+            } else if y + h + s > top + room {
+                top + room - (y + h)
             } else {
                 s
             };
@@ -276,7 +293,6 @@ impl Binding {
         let b = Self {
             tables: Rc::new(RefCell::new(Tables::default())),
             list: Rc::new(VecModel::default()),
-            menu: Rc::new(VecModel::default()),
             page: Rc::new(VecModel::default()),
             page_lines: Rc::new(VecModel::default()),
             browse: Rc::new(VecModel::default()),
@@ -311,13 +327,23 @@ impl Binding {
             commands: Rc::new(VecModel::default()),
             qr: RefCell::default(),
             scrolled: RefCell::default(),
+            set_nav: Rc::new(VecModel::default()),
+            set_cards: Rc::new(VecModel::default()),
+            set_titles: Rc::new(VecModel::default()),
+            set_rows: Rc::new(VecModel::default()),
+            set_picks: Rc::new(VecModel::default()),
+            set_marks: RefCell::default(),
             update: Rc::new(VecModel::default()),
             notes: Rc::new(VecModel::default()),
             notes_of: RefCell::default(),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
-        g.set_menu_rows(ModelRc::from(b.menu.clone()));
+        g.set_settings_nav(ModelRc::from(b.set_nav.clone()));
+        g.set_settings_cards(ModelRc::from(b.set_cards.clone()));
+        g.set_settings_titles(ModelRc::from(b.set_titles.clone()));
+        g.set_settings_rows(ModelRc::from(b.set_rows.clone()));
+        g.set_settings_list(ModelRc::from(b.set_picks.clone()));
         g.set_page_items(ModelRc::from(b.page.clone()));
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
         g.set_browse_items(ModelRc::from(b.browse.clone()));
@@ -340,6 +366,87 @@ impl Binding {
         g.set_curtain_facts(ModelRc::from(b.facts.clone()));
         g.set_curtain_commands(ModelRc::from(b.commands.clone()));
         b
+    }
+
+    /// The settings, while they are open: the title, the column of sections with their dots, the pane's cards, titles
+    /// and rows (`layout::settings_view`), and the bar of changes that wait for APPLY.
+    fn push_settings(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
+        let g = ui.global::<UiMeter>();
+        let Some(page) = app.settings_page() else {
+            g.set_settings_shown(false);
+            sync_rows(&self.set_rows, []);
+            sync_rows(&self.set_cards, []);
+            sync_rows(&self.set_titles, []);
+            tables.settings_rows.clear();
+            tables.settings_options.clear();
+            self.set_marks.borrow_mut().clear();
+            self.keep_scroll(ui, List::Settings, String::new(), 0, 0);
+            return;
+        };
+        g.set_settings_shown(true);
+        let dots = settings::dots(app);
+        sync_rows(
+            &self.set_nav,
+            SettingsSection::ALL.iter().zip(dots).map(|(s, dot)| SettingsNav {
+                name: s.name().into(),
+                icon_col: s.icon().0,
+                icon_row: s.icon().1,
+                dot: match dot {
+                    None => 0,
+                    Some(Severity::Info) => 2,
+                    Some(_) => 1,
+                },
+            }),
+        );
+        g.set_settings_at(page.section.index() as i32);
+        let (title, sub) = match page.sub {
+            Some(sub) => (page.section.name(), sub.name()),
+            None => ("Settings", ""),
+        };
+        g.set_settings_title(title.into());
+        g.set_settings_sub(sub.into());
+        let view = layout::settings_view(app, page);
+        let open = match app.overlays().last() {
+            Some(Overlay::List(kind)) => Some(*kind),
+            _ => None,
+        };
+        sync_rows(
+            &self.set_cards,
+            view.cards.iter().map(|c| SettingsCard {
+                y: c.y as f32,
+                h: c.h as f32,
+                report: c.report.is_some(),
+                sev: c.report.as_ref().map_or(0, |(s, _)| if *s == Severity::Info { 2 } else { 1 }),
+                text: c.report.as_ref().map_or("", |(_, t)| t.as_str()).into(),
+            }),
+        );
+        sync_rows(&self.set_titles, view.titles.iter().map(|(y, t)| SettingsTitle { y: *y as f32, text: t.as_str().into() }));
+        sync_rows(&self.set_rows, view.rows.iter().map(|r| settings_row(&r.row, r.y, r.h, open)));
+        tables.settings_rows = view.rows.iter().map(|r| if r.row.off { None } else { r.row.kind.action() }).collect();
+        tables.settings_options = view
+            .rows
+            .iter()
+            .map(|r| match &r.row.kind {
+                Kind::Choice { options, .. } if !r.row.off => options.iter().map(|o| o.1).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        // what a script presses, and where it is
+        *self.set_marks.borrow_mut() = view
+            .rows
+            .iter()
+            .flat_map(|r| {
+                let labels: Vec<String> = match &r.row.kind {
+                    Kind::Choice { options, .. } => options.iter().map(|(o, _)| format!("{}: {o}", r.row.label)).collect(),
+                    Kind::Fact { .. } => Vec::new(),
+                    _ => vec![r.row.label.clone()],
+                };
+                labels.into_iter().map(move |l| (l, r.y, r.h))
+            })
+            .collect();
+        g.set_settings_content_height(view.content as f32);
+        g.set_settings_pending(view.pending);
+        self.keep_scroll(ui, List::Settings, page.word(), view.content, layout::pane_room(view.pending).h);
     }
 
     /// The curtain, while any of its sheet is in sight: how much of it, its head, its tiles, and its messages or the
@@ -504,10 +611,10 @@ impl Binding {
     }
 
     /// The reading card and the section are in sight: not under a page, nor under the curtain's sheet all the way
-    /// down. Else their bands are off, the section is not worked out at all (its chart is the most there is to set,
-    /// a frame's worth of work for nothing), and the bar graph has no frames of its own.
+    /// down, nor under the settings. Else their bands are off, the section is not worked out at all (its chart is the
+    /// most there is to set, a frame's worth of work for nothing), and the bar graph has no frames of its own.
     pub(super) fn body_in_sight(app: &App) -> bool {
-        matches!(app.screen, Screen::Main | Screen::Notes) && app.curtain_reveal() < crate::app::SHEET
+        matches!(app.screen, Screen::Main | Screen::Notes) && app.curtain_reveal() < crate::app::SHEET && app.settings_page().is_none()
     }
 
     /// A colour that draws nothing, and another one each time: set on a rectangle of the screen, it has that place
@@ -548,8 +655,42 @@ impl Binding {
         let mut tables = self.tables.borrow_mut();
         let top = app.overlays().last();
 
-        // the list on top; the menu under it
+        // the list on top: one of the settings' over them, else one of the rail's or the curtain's
+        let settings_list = match top {
+            Some(Overlay::List(kind)) if app.settings_page().is_some() => {
+                layout::settings_list(app, *kind, List::Settings.scroll(ui).round() as i32).map(|l| (*kind, l))
+            }
+            _ => None,
+        };
+        g.set_settings_list_open(settings_list.is_some());
+        if let Some((kind, l)) = settings_list {
+            g.set_list_x(l.at.x as f32);
+            g.set_list_y(l.at.y as f32);
+            g.set_list_width(l.at.w as f32);
+            g.set_list_height(l.at.h as f32);
+            g.set_list_content_height(l.content as f32);
+            g.set_settings_list_pick_h(l.pick_h as f32);
+            if self.keep_scroll(ui, List::Drop, format!("settings {kind:?}"), l.content, l.at.h) {
+                // a list just opened shows its current choice: in the middle of its room, where it scrolls
+                let on = l.picks.iter().position(|p| p.on).unwrap_or(0) as i32 * (l.pick_h + 8);
+                List::Drop.set_scroll(ui, (l.at.h / 2 - l.pick_h / 2 - on).clamp(-(l.content - l.at.h).max(0), 0) as f32);
+            }
+            let rgb = |c: u32| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8);
+            sync_rows(
+                &self.set_picks,
+                l.picks.iter().map(|p| {
+                    let [c0, c1, c2, c3] = p.swatch.unwrap_or_default().map(rgb);
+                    SettingsPick { name: p.name.as_str().into(), note: p.note.as_str().into(), face: p.face.as_str().into(), on: p.on, swatch: p.swatch.is_some(), c0, c1, c2, c3 }
+                }),
+            );
+            tables.list = l.picks.iter().map(|p| p.action).collect();
+            sync_rows(&self.list, []);
+            g.set_list_open(false);
+        } else {
+            sync_rows(&self.set_picks, []);
+        }
         match top {
+            Some(Overlay::List(_)) if g.get_settings_list_open() => {}
             Some(Overlay::List(kind)) => {
                 let items = layout::list_items(app, *kind);
                 let x0 = items.iter().map(|b| b.rect.x).min().unwrap_or(0);
@@ -576,7 +717,7 @@ impl Binding {
                 });
                 // network names are longer than "Mega" - the WiFi list's type is smaller
                 g.set_list_font(match kind {
-                    ListKind::WifiSsid | ListKind::Range | ListKind::Rate | ListKind::Sensor => 14.0,
+                    ListKind::Range | ListKind::Rate | ListKind::Sensor => 14.0,
                     _ => 18.0,
                 });
                 tables.list = sync(&self.list, &items);
@@ -588,20 +729,8 @@ impl Binding {
                 self.keep_scroll(ui, List::Drop, String::new(), 0, 0);
             }
         }
-        // the page on show of the menu, under a list or the keyboard opened from it
-        let menu = app.menu_page();
-        g.set_menu_shown(menu.is_some());
-        if let Some(page) = menu {
-            g.set_menu_title(page.title().into());
-            g.set_menu_back(app.menu_depth() > 1);
-            let rows = layout::menu_items(app);
-            let content = rows.len() as i32 * layout::MENU_PITCH - 8;
-            tables.menu = sync(&self.menu, &rows);
-            self.keep_scroll(ui, List::Menu, format!("{page:?}"), content, layout::menu_rows_area().h);
-        } else {
-            tables.menu = sync(&self.menu, &[]);
-            self.keep_scroll(ui, List::Menu, String::new(), 0, 0);
-        }
+        // the settings, under a list or the keyboard opened from them
+        self.push_settings(ui, app, &mut tables);
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 
@@ -638,17 +767,60 @@ impl Binding {
         g.set_browse_confirm(confirm.unwrap_or("").into());
         tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
 
-        match app.keyboard() {
-            Some(kb) => {
+        match (app.keyboard(), layout::keyboard(app)) {
+            (Some(kb), Some(l)) => {
+                use crate::keyboard::KbKind;
                 g.set_kb_shown(true);
-                g.set_kb_target(kb.target.name().into());
-                g.set_kb_text(kb.buf.as_str().into());
-                g.set_kb_caret((app.frames / 15).is_multiple_of(2));
-                tables.keys = sync(&self.keys, &layout::keyboard_keys(app));
+                g.set_kb_pad(!matches!(kb.kind, KbKind::Text { .. }));
+                let px = |v: i32| v as f32;
+                g.set_kb_x(px(l.panel.x));
+                g.set_kb_y(px(l.panel.y));
+                g.set_kb_w(px(l.panel.w));
+                g.set_kb_h(px(l.panel.h));
+                g.set_kb_dx(px(l.display.x));
+                g.set_kb_dy(px(l.display.y));
+                g.set_kb_dw(px(l.display.w));
+                g.set_kb_dh(px(l.display.h));
+                g.set_kb_title(kb.target.name().into());
+                let error = !kb.error.is_empty();
+                g.set_kb_error(error);
+                g.set_kb_hint(if error { kb.error.clone() } else { kb.hint() }.into());
+                // what is typed: a number with its sign and its unit; a pattern with the rest still to type; a password
+                // as dots
+                let (value, rest) = kb.filled();
+                let (value, unit) = match kb.kind {
+                    KbKind::Si { units, .. } => {
+                        let sign = if kb.negative { "-" } else { "" };
+                        let number = if value.is_empty() { "0" } else { value.as_str() };
+                        (format!("{sign}{number}"), units.get(kb.unit).map_or("", |u| u.0).to_string())
+                    }
+                    _ => (value, String::new()),
+                };
+                g.set_kb_value(value.into());
+                g.set_kb_rest(rest.into());
+                g.set_kb_unit(unit.into());
+                g.set_kb_fresh(kb.fresh);
+                g.set_kb_caret(app.caret_on());
+                sync_rows(
+                    &self.keys,
+                    l.keys.iter().map(|k| KeyData {
+                        text: k.text.as_str().into(),
+                        label: k.label.as_str().into(),
+                        on: k.on,
+                        delete: k.action == Action::KbDel,
+                        size: k.size,
+                        x: k.rect.x as f32,
+                        y: k.rect.y as f32,
+                        w: k.rect.w as f32,
+                        h: k.rect.h as f32,
+                    }),
+                );
+                tables.keys = l.keys.iter().map(|k| k.action).collect();
             }
-            None => {
+            _ => {
                 g.set_kb_shown(false);
-                tables.keys = sync(&self.keys, &[]);
+                sync_rows(&self.keys, []);
+                tables.keys.clear();
             }
         }
         g.set_toast(app.toast.as_str().into());
@@ -700,10 +872,6 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
         }
         Screen::Trigger => ("Trigger".into(), Vec::new()),
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
-        Screen::About => {
-            let rows = layout::about_rows(app).into_iter().enumerate();
-            ("About".into(), rows.map(|(i, (k, v))| line(&k, v, 3, 68 + 38 * i as i32)).collect())
-        }
         Screen::Main | Screen::Browse | Screen::Notes => (String::new(), Vec::new()),
     }
 }
@@ -754,7 +922,6 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_touch_locked(app.touch_lock);
     let held = app.lock_hold.map_or(0.0, |since| app.clock.now().duration_since(since).as_secs_f32() / crate::app::UNLOCK_HOLD.as_secs_f32());
     g.set_lock_hold(held.clamp(0.0, 1.0));
-    g.set_menu_open(app.menu_page().is_some());
 }
 
 /// The reading card but its bar graph: the value in its cells with its unit, the uncertainty beside it, the limit
@@ -1776,11 +1943,6 @@ fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
             text: b.label.as_str().into(),
             value: b.value.as_str().into(),
             active: b.active,
-            kind: match b.action {
-                Action::MenuOpen(_) => 1,
-                Action::BrightnessSlider => 2,
-                _ => 0,
-            },
             x: b.rect.x as f32,
             y: b.rect.y as f32,
             w: b.rect.w as f32,
@@ -1788,6 +1950,70 @@ fn sync(model: &VecModel<ButtonData>, buttons: &[Button]) -> Vec<Action> {
         }),
     );
     buttons.iter().map(|b| b.action).collect()
+}
+
+/// A row of the settings as the screen takes it (ui/meter.slint `SettingsRow`), its top `y` from the pane's content
+/// top; `open` is the list open over the settings, whose button is outlined.
+fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> SettingsRow {
+    let mut r = SettingsRow {
+        y: y as f32,
+        h: h as f32,
+        name: row.name.as_str().into(),
+        note: row.note.as_str().into(),
+        label: row.label.as_str().into(),
+        off: row.off,
+        signal: -1,
+        at: -1,
+        ..Default::default()
+    };
+    match &row.kind {
+        Kind::Switch { on, .. } => {
+            r.kind = 0;
+            r.on = *on;
+        }
+        Kind::Choice { options, at } => {
+            r.kind = 1;
+            let opt = |i: usize| options.get(i).map_or(SharedString::new(), |o| o.0.as_str().into());
+            (r.opt0, r.opt1, r.opt2, r.opt3) = (opt(0), opt(1), opt(2), opt(3));
+            r.n_opts = options.len().min(4) as i32;
+            r.at = at.map_or(-1, |a| a as i32);
+        }
+        Kind::Drop { value, list, .. } => {
+            r.kind = 2;
+            r.value = value.as_str().into();
+            r.open = open == Some(*list);
+        }
+        Kind::Typed { value, hint, wide, .. } => {
+            r.kind = 3;
+            r.value = value.as_str().into();
+            r.hint = hint.as_str().into();
+            r.wide = *wide;
+        }
+        Kind::Page { value, signal, .. } => {
+            r.kind = 4;
+            r.value = value.as_str().into();
+            r.signal = signal.unwrap_or(-1);
+        }
+        Kind::Command { word, armed, .. } => {
+            r.kind = 5;
+            r.value = word.as_str().into();
+            r.armed = *armed;
+        }
+        Kind::Fact { value, warn } => {
+            r.kind = 6;
+            r.value = value.as_str().into();
+            r.warn = *warn;
+        }
+        Kind::Slider => r.kind = 7,
+        Kind::Pick { on, lock, signal, value, .. } => {
+            r.kind = 8;
+            r.on = *on;
+            r.lock = *lock;
+            r.signal = signal.unwrap_or(-1);
+            r.value = value.as_str().into();
+        }
+    }
+    r
 }
 
 fn color_of(v: u32) -> Color {

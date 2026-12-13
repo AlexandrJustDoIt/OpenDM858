@@ -35,14 +35,46 @@ fn full_scale_labels_match_the_stock_ones() {
 }
 
 #[test]
-fn the_network_mode_toggles() {
+fn a_change_to_the_network_waits_for_apply() {
+    use crate::net::NetMode;
     let mut app = App::new();
-    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
-    press(&mut app, Action::NetModeToggle);
-    assert_eq!(app.net.mode, crate::net::NetMode::Static);
-    assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Static.name()));
-    press(&mut app, Action::NetModeToggle);
-    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
+    assert_eq!(app.net.mode, NetMode::Dhcp);
+    assert!(!app.settings_pending());
+    press(&mut app, Action::NetModeSet(NetMode::Static));
+    assert_eq!(app.net.mode, NetMode::Static);
+    assert!(app.settings_pending(), "set, not applied");
+    // DISCARD: as it was last applied
+    press(&mut app, Action::NetDiscard);
+    assert_eq!((app.net.mode, app.settings_pending()), (NetMode::Dhcp, false));
+    // APPLY: kept (the simulated front end touches nothing of the machine it runs on)
+    press(&mut app, Action::NetModeSet(NetMode::Static));
+    press(&mut app, Action::NetSshToggle);
+    press(&mut app, Action::NetApply);
+    assert_eq!((app.net_applied.mode, app.net_applied.ssh_enabled, app.settings_pending()), (NetMode::Static, false, false));
+    assert!(app.toast.contains("applies nothing"), "{}", app.toast);
+}
+
+#[test]
+fn the_caret_blinks_in_time_and_stands_still_after_a_key() {
+    // a measurement every 100 ms on the simulated clock
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    app.run(Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    let on_after = |app: &mut App, n: usize| {
+        for _ in 0..n {
+            app.measure();
+        }
+        app.caret_on()
+    };
+    // (`run` takes a measurement of its own: 100 ms after the keyboard opened)
+    assert!(app.caret_on());
+    assert!(on_after(&mut app, 4), "500 ms: still on");
+    assert!(!on_after(&mut app, 1), "600 ms: off");
+    assert!(!on_after(&mut app, 4), "1000 ms: off");
+    assert!(on_after(&mut app, 1), "1100 ms: on again");
+    assert!(!on_after(&mut app, 5), "1600 ms: off");
+    app.run(Action::KbInput('1'));
+    assert!(app.caret_on(), "a key: shown at once");
+    assert!(on_after(&mut app, 4), "500 ms after the key: still on");
 }
 
 #[test]
@@ -50,20 +82,18 @@ fn the_keyboard_types_an_ip_address() {
     let mut app = App::new();
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
     assert!(app.keyboard().is_some());
-    press(&mut app, Action::KbClear);
+    // the first key replaces what stood there
     for c in "10.0.0.1".chars() {
         press(&mut app, Action::KbInput(c));
     }
     press(&mut app, Action::KbOk);
     assert_eq!(app.net.gw, "10.0.0.1");
     assert!(app.keyboard().is_none());
-    // an invalid address keeps the keyboard open
+    // what is no address keeps the keyboard open, and it says what one is
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Ip));
-    press(&mut app, Action::KbClear);
     press(&mut app, Action::KbInput('9'));
     press(&mut app, Action::KbOk);
-    assert!(app.keyboard().is_some());
-    assert_eq!(app.toast, "Not an IPv4 address");
+    assert_eq!(app.keyboard().map(|k| k.error.as_str()), Some("four numbers from 0 to 255"));
 }
 
 #[test]
@@ -203,25 +233,22 @@ fn beeper_toggles_its_state() {
 }
 
 #[test]
-fn wifi_settings_type_and_survive_a_restart() {
+fn wifi_settings_type_and_survive_a_restart_once_applied() {
     let path = std::env::temp_dir().join(format!("opendm858-wifi-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    let start = || App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    let mut app = start();
     press(&mut app, Action::WifiToggle);
     assert!(app.net.wifi_on);
-    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::WifiSsid));
-    for c in "Lab-2G".chars() {
-        press(&mut app, Action::KbInput(c));
-    }
-    press(&mut app, Action::KbOk);
+    type_in(&mut app, crate::keyboard::KbTarget::WifiSsid, "Lab-2G");
     assert_eq!(app.net.wifi_ssid, "Lab-2G");
-    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::WifiPsk));
-    for c in "secret123".chars() {
-        press(&mut app, Action::KbInput(c));
-    }
-    press(&mut app, Action::KbOk);
+    type_in(&mut app, crate::keyboard::KbTarget::WifiPsk, "secret123");
     assert_eq!(app.net.wifi_psk, "secret123");
-    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    // not applied: a restart has the network as it was
+    let again = start();
+    assert!(!again.net.wifi_on && again.net.wifi_ssid.is_empty());
+    press(&mut app, Action::NetApply);
+    let again = start();
     let _ = std::fs::remove_file(&path);
     assert!(again.net.wifi_on);
     assert_eq!(again.net.wifi_ssid, "Lab-2G");
@@ -229,16 +256,82 @@ fn wifi_settings_type_and_survive_a_restart() {
 }
 
 #[test]
-fn the_ssid_list_picks_a_network_and_offers_typing() {
+fn a_network_of_the_page_is_the_one_to_join() {
+    // joined to Lab-2G over a pinned link, so the page's scan is the simulated one and answers at once (a real scan
+    // on this machine would answer when it pleases)
     let mut app = App::new();
-    app.wifi_networks = vec!["Lab-2G".to_string(), "Home".to_string()];
-    press(&mut app, Action::WifiSsidSet(1));
-    assert_eq!(app.net.wifi_ssid, "Home");
-    // the list's last row types the SSID by hand
-    let items = crate::ui::layout::wifi_ssid_items(&app);
-    assert_eq!(items.len(), 3);
-    assert!(items[2].label.starts_with("Enter manually"));
-    assert_eq!(items[2].action, Action::KbOpen(crate::keyboard::KbTarget::WifiSsid));
+    app.pin_net(None, Some(("Lab-2G", "192.0.2.11", Some(-60))));
+    app.net.wifi_psk = "secret123".into();
+    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Wifi)));
+    assert_eq!(app.overlay_words(), "settings:network/wifi");
+    assert_eq!(app.wifi_networks, crate::net::fake_networks());
+    // another network: its own password is another one; Wi-Fi goes on; back to the Network section
+    press(&mut app, Action::WifiSsidSet(3));
+    assert_eq!((app.net.wifi_ssid.as_str(), app.net.wifi_psk.as_str(), app.net.wifi_on), ("Home", "", true));
+    assert_eq!(app.overlay_words(), "settings:network");
+    // typed by hand, from the page, the same way
+    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Wifi)));
+    type_in(&mut app, crate::keyboard::KbTarget::WifiSsid, "hidden-net");
+    assert_eq!((app.net.wifi_ssid.as_str(), app.overlay_words().as_str()), ("hidden-net", "settings:network"));
+}
+
+#[test]
+fn forget_and_reset_wait_for_a_second_tap() {
+    use crate::app::Armed;
+    let mut app = clocked();
+    app.net.wifi_on = true;
+    app.net.wifi_ssid = "lab-net".into();
+    app.net.wifi_psk = "secret123".into();
+    press(&mut app, Action::WifiForget);
+    assert!(app.is_armed(Armed::Forget) && app.net.wifi_on, "armed, nothing done");
+    press(&mut app, Action::WifiForget);
+    assert!(!app.net.wifi_on && app.net.wifi_ssid.is_empty() && app.net.wifi_psk.is_empty());
+    assert!(!app.settings_pending(), "applied at once");
+    // RESET: everything as a new install has it, the network too
+    press(&mut app, Action::Theme(ThemeId::Light));
+    press(&mut app, Action::DimAfter(5));
+    press(&mut app, Action::NetModeSet(crate::net::NetMode::Static));
+    press(&mut app, Action::SettingsReset);
+    assert_eq!(app.theme_id, ThemeId::Light, "armed only");
+    // three seconds later it has let go
+    for _ in 0..31 {
+        app.measure();
+    }
+    press(&mut app, Action::SettingsReset);
+    assert_eq!(app.theme_id, ThemeId::Light);
+    press(&mut app, Action::SettingsReset);
+    assert_eq!((app.theme_id, app.dim_after, app.net.mode), (ThemeId::default(), 0, crate::net::NetMode::Dhcp));
+    assert!(!app.settings_pending());
+}
+
+#[test]
+fn a_screen_left_alone_dims_and_a_touch_only_wakes_it() {
+    let mut app = clocked();
+    press(&mut app, Action::DimAfter(1));
+    for _ in 0..590 {
+        app.measure();
+    }
+    assert!(!app.dimmed, "not yet a minute");
+    for _ in 0..20 {
+        app.measure();
+    }
+    assert!(app.dimmed);
+    // the first touch wakes it, and is no more than that
+    assert!(app.touched());
+    assert!(!app.dimmed && !app.touched());
+    // a key wakes it and acts
+    for _ in 0..610 {
+        app.measure();
+    }
+    assert!(app.dimmed);
+    press(&mut app, Action::Function(Function::Acv));
+    assert!(!app.dimmed && app.meter.settings().function == Function::Acv);
+    // never while the keyboard is open
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    for _ in 0..1300 {
+        app.measure();
+    }
+    assert!(!app.dimmed);
 }
 
 #[test]
@@ -309,44 +402,55 @@ fn back_closes_the_top_overlay_whatever_it_is() {
     press(&mut app, Action::SensorTypeDropdown);
     press(&mut app, Action::Back);
     assert_eq!(app.overlay_words(), "none");
-    press(&mut app, Action::MenuToggle);
-    press(&mut app, Action::MenuOpen(MenuPage::Limits));
+    press(&mut app, Action::SettingsToggle);
+    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Hardware)));
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::LimitLo));
-    assert_eq!(app.overlay_words(), "menu:root menu:limits keyboard");
+    assert_eq!(app.overlay_words(), "settings:about/hardware keyboard");
     press(&mut app, Action::Back);
-    assert_eq!(app.overlay_words(), "menu:root menu:limits");
+    assert_eq!(app.overlay_words(), "settings:about/hardware");
+    // a page goes back to its section, the section closes
     press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "settings:about");
     press(&mut app, Action::Back);
     assert_eq!(app.overlay_words(), "none");
+    // and they open again on the section shown last
+    press(&mut app, Action::SettingsToggle);
+    assert_eq!(app.overlay_words(), "settings:about");
 }
 
 #[test]
-fn closing_the_menu_closes_what_was_open_over_it() {
+fn closing_the_settings_closes_what_was_open_over_them() {
     let mut app = App::new();
-    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::Display)));
     press(&mut app, Action::ThemeDropdown);
-    assert_eq!(app.overlay_words(), "menu:display list:theme");
-    press(&mut app, Action::MenuToggle);
+    assert_eq!(app.overlay_words(), "settings:display list:theme");
+    press(&mut app, Action::SettingsToggle);
     assert_eq!(app.overlay_words(), "none");
 }
 
 #[test]
-fn a_list_replaces_its_sibling_and_a_menu_page_replaces_a_top_bar_list() {
+fn a_list_replaces_its_sibling_and_the_settings_replace_a_rail_list() {
     let mut app = App::new();
     press(&mut app, Action::RangeDropdown);
     press(&mut app, Action::RateDropdown);
     assert_eq!(app.overlay_words(), "list:rate");
-    // the panel's Display key opens the menu: the rate list must not stay under it and take its taps
-    press(&mut app, Action::MenuOpen(MenuPage::Display));
-    assert_eq!(app.overlay_words(), "menu:display");
+    // the panel's Display key opens the settings: the rate list must not stay under them and take their taps
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::Display)));
+    assert_eq!(app.overlay_words(), "settings:display");
     press(&mut app, Action::ThemeDropdown);
     press(&mut app, Action::ValueFaceDropdown);
-    assert_eq!(app.overlay_words(), "menu:display list:face");
+    assert_eq!(app.overlay_words(), "settings:display list:face");
     press(&mut app, Action::Dismiss);
-    assert_eq!(app.overlay_words(), "menu:display");
-    // Dismiss is for lists: it leaves a menu page alone
+    assert_eq!(app.overlay_words(), "settings:display");
+    // Dismiss is for lists: it leaves the settings alone
     press(&mut app, Action::Dismiss);
-    assert_eq!(app.overlay_words(), "menu:display");
+    assert_eq!(app.overlay_words(), "settings:display");
+    // the sensor types: from the settings over them, from the rail over the bare screen
+    press(&mut app, Action::SensorTypeDropdown);
+    assert_eq!(app.overlay_words(), "settings:display list:sensor");
+    press(&mut app, Action::SettingsToggle);
+    press(&mut app, Action::SensorTypeDropdown);
+    assert_eq!(app.overlay_words(), "list:sensor");
 }
 
 #[test]
@@ -354,16 +458,17 @@ fn the_boot_choice_is_not_switched_from_a_pc() {
     // it writes the eMMC's loader area: on a PC /dev/mmcblk0 may be a card in a reader
     let mut app = App::new();
     let before = app.boot_default;
-    press(&mut app, Action::BootDefaultToggle);
+    press(&mut app, Action::BootDefaultSet(!before));
     assert_eq!(app.boot_default, before);
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
 }
 
 #[test]
 fn reboot_restarts_only_a_meter() {
-    // the simulated front end runs on a PC: Reboot says so and restarts nothing
+    // the simulated front end runs on a PC: RESTART, confirmed, says so and restarts nothing
     let mut app = App::new();
-    press(&mut app, Action::Reboot);
+    press(&mut app, Action::PowerRestart);
+    press(&mut app, Action::PowerRestart);
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
 }
 
@@ -457,7 +562,8 @@ fn a_toast_goes_by_itself_and_an_errors_stays_longer() {
     frames(&mut app, 6);
     assert_eq!(app.toast, "", "gone after three");
     // a refused action: six
-    press(&mut app, Action::BootDefaultToggle);
+    let other = !app.boot_default;
+    press(&mut app, Action::BootDefaultSet(other));
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
     frames(&mut app, 55);
     assert!(app.toast.contains("only on the meter"), "an error's stays: {}", app.toast);
@@ -541,7 +647,6 @@ fn the_messages_are_what_holds_and_what_happened() {
 /// Types `text` on the keyboard that is open for `target` (in place of what it shows) and takes it.
 fn type_in(app: &mut App, target: crate::keyboard::KbTarget, text: &str) {
     press(app, Action::KbOpen(target));
-    press(app, Action::KbClear);
     for c in text.chars() {
         press(app, Action::KbInput(c));
     }
@@ -557,29 +662,28 @@ fn the_clock_is_local_and_set_by_hand() {
     assert!(app.clock_is_set());
     assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-15".into(), "09:30".into()), "UTC until it has an offset");
     // the offset: the same moment, two hours later on the clock; kept in the settings
-    type_in(&mut app, KbTarget::UtcOffset, "+2");
-    assert_eq!((app.utc_offset_min, app.toast.as_str()), (120, "UTC offset: +02:00"));
+    type_in(&mut app, KbTarget::UtcOffset, "+2:00");
+    assert_eq!(app.utc_offset_min, 120);
     assert_eq!(app.local().hour_minute(), "11:30");
     assert!(unix(&app) - t0 < 5, "the clock itself did not move");
     // the keypad opens on what stands there
     press(&mut app, Action::KbOpen(KbTarget::UtcOffset));
-    assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some("+02:00".into()));
+    assert_eq!(app.keyboard().map(|k| k.filled().0), Some("+02:00".into()));
     press(&mut app, Action::KbCancel);
     press(&mut app, Action::KbOpen(KbTarget::Date));
-    assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some("2026-01-15".into()));
+    assert_eq!(app.keyboard().map(|k| k.filled().0), Some("2026-01-15".into()));
     press(&mut app, Action::KbCancel);
     // the date by hand keeps the time of day; the time keeps the date
     type_in(&mut app, KbTarget::Date, "2026-03-01");
     assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-03-01".into(), "11:30".into()));
-    assert_eq!(app.toast, "Date: 2026-03-01");
     type_in(&mut app, KbTarget::Time, "14:05");
     assert_eq!((app.local().date(), app.local().time()), ("2026-03-01".into(), "14:05:00".into()));
     assert_eq!(unix(&app), crate::app::Civil { year: 2026, month: 3, day: 1, hour: 12, minute: 5, second: 0, weekday: 6 }.unix_s(0), "12:05 UTC");
     assert!(app.messages().iter().any(|m| m.text == "The clock was set: 2026-03-01 14:05" && !m.holds));
-    // what is no date, no time or no offset keeps the keypad open and says what one looks like
-    for (target, bad, hint) in [(KbTarget::Date, "2026-02-30", "a date as 2026-01-15"), (KbTarget::Time, "25:00", "a time as 14:05"), (KbTarget::UtcOffset, "+2:10", "hours from UTC as +2 or -5:30")] {
+    // what is no date, no time or no offset keeps the keypad open and says so
+    for (target, bad, why) in [(KbTarget::Date, "2026-02-30", "no such date"), (KbTarget::Time, "25:00", "no such time"), (KbTarget::UtcOffset, "+2:10", "no such offset")] {
         type_in(&mut app, target, bad);
-        assert_eq!((app.overlay_words().as_str(), app.toast.as_str()), ("keyboard", hint), "{bad}");
+        assert_eq!((app.overlay_words().as_str(), app.keyboard().map(|k| k.error.as_str())), ("keyboard", Some(why)), "{bad}");
         press(&mut app, Action::KbCancel);
     }
     assert_eq!(app.local().date(), "2026-03-01", "nothing was set by them");
@@ -596,10 +700,11 @@ fn a_clock_that_lost_its_time_says_so_until_it_is_set() {
     assert!(!app.clock_is_set());
     let m = app.messages();
     assert_eq!((m[0].text.as_str(), m[0].holds, m[0].severity), ("The clock is not set", true, crate::app::Severity::Warn));
-    assert_eq!(m[0].command, Some(("SET", Action::MenuOpen(MenuPage::Clock))));
+    let date_time = Page::section(SettingsSection::DateTime);
+    assert_eq!(m[0].command, Some(("SET", Action::SettingsOpen(date_time))));
     assert_eq!(app.handle_mark(), crate::app::Mark::Warn);
-    // SET opens the Clock page; its keypads start empty, not on 1970
-    press(&mut app, Action::MenuOpen(MenuPage::Clock));
+    // SET opens Date & time; its keypads start empty, not on 1970
+    press(&mut app, Action::SettingsOpen(date_time));
     press(&mut app, Action::KbOpen(KbTarget::Time));
     assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some(String::new()));
     press(&mut app, Action::KbCancel);
@@ -657,9 +762,9 @@ fn texts(app: &App) -> Vec<String> {
 fn the_curtain_opens_over_the_bare_screen_and_closes_with_what_is_over_it() {
     use crate::app::Pane;
     let mut app = clocked();
-    press(&mut app, Action::MenuOpen(MenuPage::Display));
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::Display)));
     press(&mut app, Action::CurtainToggle);
-    assert_eq!(app.overlay_words(), "curtain", "the menu went");
+    assert_eq!(app.overlay_words(), "curtain", "the settings went");
     assert_eq!(app.curtain(), Some(None));
     // a status tile opens its pane in the messages' place; the same tile again closes it; another one takes over
     press(&mut app, Action::CurtainPane(Pane::Usb));
@@ -683,11 +788,11 @@ fn the_curtain_opens_over_the_bare_screen_and_closes_with_what_is_over_it() {
         press(&mut app, Action::Back);
         assert_eq!(app.overlay_words(), after);
     }
-    // the menu opened from it takes its place (All settings, the clock's SET)
+    // the settings opened from it take its place (All settings, the clock's SET)
     press(&mut app, Action::CurtainToggle);
-    press(&mut app, Action::MenuOpen(MenuPage::Clock));
-    assert_eq!(app.overlay_words(), "menu:clock");
-    press(&mut app, Action::MenuToggle);
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::DateTime)));
+    assert_eq!(app.overlay_words(), "settings:time");
+    press(&mut app, Action::SettingsToggle);
     // a function key under it works and leaves it open
     press(&mut app, Action::CurtainToggle);
     press(&mut app, Action::Function(Function::Acv));
@@ -763,29 +868,30 @@ fn a_power_button_is_armed_by_one_tap_and_done_by_the_next() {
     let mut app = clocked();
     press(&mut app, Action::CurtainToggle);
     press(&mut app, Action::CurtainPane(Pane::Power));
+    let armed = |app: &App| app.armed.map(|(a, _)| a);
     press(&mut app, Action::PowerDown);
-    assert_eq!(app.power_armed.map(|(down, _)| down), Some(true));
+    assert_eq!(armed(&app), Some(crate::app::Armed::ShutDown));
     assert_eq!(app.toast, "", "armed, nothing done");
     // the other button: that one is armed instead
     press(&mut app, Action::PowerRestart);
-    assert_eq!(app.power_armed.map(|(down, _)| down), Some(false));
+    assert_eq!(armed(&app), Some(crate::app::Armed::Restart));
     // three seconds later it has let go
     for _ in 0..31 {
         app.measure();
     }
-    assert_eq!(app.power_armed, None);
+    assert_eq!(armed(&app), None);
     press(&mut app, Action::PowerRestart);
-    assert!(app.power_armed.is_some() && app.toast.is_empty());
+    assert!(armed(&app).is_some() && app.toast.is_empty());
     // the second tap does it (which a simulated meter refuses)
     press(&mut app, Action::PowerRestart);
-    assert!(app.power_armed.is_none() && app.toast.contains("Reboot: only on the meter"), "{}", app.toast);
+    assert!(armed(&app).is_none() && app.toast.contains("Reboot: only on the meter"), "{}", app.toast);
     press(&mut app, Action::PowerDown);
     press(&mut app, Action::PowerDown);
     assert!(app.toast.contains("Shut down: only on the meter"), "{}", app.toast);
     // closing the pane or the curtain disarms
     press(&mut app, Action::PowerDown);
     press(&mut app, Action::CurtainPaneClose);
-    assert_eq!(app.power_armed, None);
+    assert_eq!(armed(&app), None);
 }
 
 #[test]

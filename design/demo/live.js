@@ -25,7 +25,7 @@ function render() {
   app.blinks = [...app.root.querySelectorAll('[data-blink]')];
   app.charts = [...app.root.querySelectorAll('canvas[data-chart]')].map(setupCanvas);
   if (app.bright < 100) app.root.style.filter = `brightness(${app.bright / 100})`;
-  bindCurtain(); bindSlider();
+  bindCurtain(); bindSlider(); bindSettings();
   app.key = keyNow();
   updatePanel();
   writeHash();
@@ -54,7 +54,7 @@ function fastValues() {
     rate: st.n > 1 && sim.now > st.since ? (r => r >= 100 ? r.toFixed(0) : r.toPrecision(3))(st.n / (sim.now - st.since)) : '\u2014',
     failed: ui.limitsoff ? 'off' : String(st.low + st.high),
     sec2: sim.hist2.len ? sim.hist2.v[(sim.hist2.head - 1 + HN) % HN].toFixed(4) : '\u2014',
-    clock: new Date().toTimeString().slice(0, 5),
+    clock: nowD().toTimeString().slice(0, 5),
   };
   const U = sim.uncertainty(sim.shown), sp = sim.spec();
   const unitNow = sim.r()[1], base = unitNow.length > 1 && '\u00b5mkMn'.includes(unitNow[0]) ? unitNow.slice(1) : unitNow;
@@ -158,8 +158,8 @@ function holdUnlock(h, e) {
   app.holdRaf = requestAnimationFrame(step);
 }
 // the curtain's brightness slider: the thumb follows the finger, the screen follows the thumb
-function bindSlider() {
-  const sl = app.root.querySelector('[data-slider]'); if (!sl) return;
+function bindSlider() { app.root.querySelectorAll('[data-slider]').forEach(bindOneSlider); }
+function bindOneSlider(sl) {
   const x0 = +sl.dataset.x0, x1 = +sl.dataset.x1;
   const set = e => { const r = sl.getBoundingClientRect(), x = (e.clientX - r.left) / (r.width / sl.offsetWidth);
     app.bright = Math.round(30 + clamp((x - x0) / (x1 - x0), 0, 1) * 70); const q = (app.bright - 30) / 70;
@@ -169,6 +169,99 @@ function bindSlider() {
   sl.addEventListener('pointerdown', e => { try { sl.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is already gone */ } e.preventDefault(); app.sliding = true; app.drag = true; set(e); });
   sl.addEventListener('pointermove', e => { if (app.sliding) set(e); });
   sl.addEventListener('pointerup', end); sl.addEventListener('pointercancel', end);
+}
+
+// the settings' pane: it keeps its place over a redraw, a mark at the screen's edge says where it is when it is longer
+// than the pane, and a drag scrolls it (a finger does by itself; this is the mouse's). A list that is open goes under
+// its button, its rows on the button's right edge - or over the button, where there is more room - and scrolls
+// when it is longer than the room
+function bindSettings() {
+  const l = app.root.querySelector('[data-slist]'), mark = app.root.querySelector('[data-smark]'); if (!l) return;
+  app.setScroll = app.setScroll || {};
+  const place = () => { const over = l.scrollHeight - l.clientHeight; if (over <= 0) { mark.style.height = '0'; return; }
+    const h = Math.max(24, l.clientHeight * l.clientHeight / l.scrollHeight); mark.style.height = h.toFixed(1) + 'px'; mark.style.transform = `translateY(${(l.scrollTop / over * (l.clientHeight - h)).toFixed(1)}px)`; };
+  l.scrollTop = app.setScroll[l.dataset.slist] || 0; place();
+  l.addEventListener('scroll', () => { app.setScroll[l.dataset.slist] = l.scrollTop; place(); });
+  let from = null;
+  l.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.target.closest('[data-slider]')) from = { y: e.clientY, top: l.scrollTop, moved: false }; });
+  l.addEventListener('pointermove', e => { if (!from) return; const dy = (e.clientY - from.y) / (app.scale || 1);
+    if (Math.abs(dy) > 6) from.moved = true; if (from.moved) l.scrollTop = from.top - dy; });
+  const up = () => { if (from && from.moved) app.curtainGuard = performance.now(); from = null; };
+  l.addEventListener('pointerup', up); l.addEventListener('pointerleave', up); l.addEventListener('pointercancel', up);
+  const m = app.root.querySelector('[data-smenu]'), a = m && app.root.querySelector(`[data-anchor="${m.dataset.smenu}"]`);
+  if (m && a) { const root = app.root.querySelector('[data-settings]').getBoundingClientRect(), z = root.width / 1024, r = a.getBoundingClientRect();
+    const right = (r.right - root.left) / z, at = (r.top - root.top) / z, ab = (r.bottom - root.top) / z, full = m.scrollHeight + 2, below = 596 - (ab + 8), above = at - 8 - 46;   // (not over the rail's row)
+    let h = full, y = ab + 8;
+    if (full > below) { if (full <= above) y = at - 8 - full; else if (below >= above) h = below; else { h = above; y = at - 8 - h; } }
+    m.style.left = (right + 9 - m.offsetWidth).toFixed(1) + 'px'; m.style.top = y.toFixed(1) + 'px'; m.style.height = h.toFixed(1) + 'px'; m.style.visibility = 'visible';
+    const on = m.querySelector('.on'); if (on && h < full) m.scrollTop = on.offsetTop - h / 2 + 22; }
+}
+// the settings' taps: a section, a page under it, a switch, a choice, a list under a button, a keyboard and its
+// keys, a command; the dangerous ones wait 3 s for a second tap
+function setAct(k) {
+  const c = ui.cfg, [verb, a, ...rest] = k.split(':'), b = rest.join(':');
+  const open = (sec, page = null) => { ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
+  if (verb === 'open') open(a || (app.setLast || 'measure'), b || null);
+  else if (verb === 'close') { app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
+  else if (verb === 'sec') open(a);
+  else if (verb === 'page') open(ui.set.sec, a);
+  else if (verb === 'back') open(ui.set.sec);
+  else if (verb === 'tog') {
+    if (a === 'beeper') ui.beeper = !ui.beeper; else if (a === 'limits') ui.limitsoff = !ui.limitsoff;
+    else if (a === 'remote') curAct('remote'); else c[a] = !c[a];
+  }
+  // the list under a row's button: its button again, or a touch beside it, shuts it
+  else if (verb === 'menu') ui.set.menu = a && ui.set.menu !== a ? a : null;
+  // a choice: of a few in the row, from the list under a button, or of a network on its page (which then goes back)
+  else if (verb === 'pick') { c[a] = b; ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } }
+  else if (verb === 'theme') { app.pal = a; ui.set.menu = null; render(); }
+  else if (verb === 'goto') { ui.set = null; ui.ttab = a; }
+  else if (verb === 'kb') { const sp = kbSpec(a); ui.kb = { key: a, text: '', fresh: !!(sp.kind === 'si' || sp.cur), unit: sp.kind === 'si' ? sp.cur.u : '', neg: sp.kind === 'si' ? sp.cur.v < 0 : !!sp.neg, signed: false, shift: false, err: '' }; }
+  else if (verb === 'key') kbKey(a, b);
+  else if (verb === 'arm') {
+    if (ui.confirm === a) { ui.confirm = null;
+      if (a === 'forget') { c.ssid = ''; c.psk = ''; c.wifiOn = false; toast('Network forgotten'); }
+      else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
+    else { ui.confirm = a; clearTimeout(app.confirmT); app.confirmT = setTimeout(() => { ui.confirm = null; }, 3000); }
+  }
+  else if (verb === 'cmd') {
+    if (a === 'apply') { ui.applied = netNow(); ui.wifi = c.wifiOn && c.ssid ? (ui.nets.find(n => n[0] === c.ssid) || [0, 2])[1] : null; toast('Network settings applied'); }
+    else if (a === 'discard') { const was = JSON.parse(ui.applied); NETKEYS.forEach((key, i) => { c[key] = was[i]; }); }
+    else if (a === 'eject') curAct('eject');
+    else if (a === 'check') toast(ui.update ? 'Version 0.0.7 is on offer' : 'Checked: 0.0.6 is the newest (demo)');
+    else if (a === 'download') curAct('install');
+    else if (a === 'whatsnew') curAct('whatsnew');
+    else if (a === 'rescan') toast('Looking for networks (demo)');
+    else toast({ usbupdate: 'The files on the stick open here (the firmware has its own browser)', save: 'Settings saved to the stick (not in the firmware yet)', load: 'Settings loaded from the stick (not in the firmware yet)',
+      selftest: 'Self-test (not in the firmware yet)', licences: 'The licences open here (not in the firmware yet)' }[a] || a);
+  }
+}
+// a keyboard's key. The first key replaces what stood there; a unit's key picks the unit and keeps the number; OK
+// takes the value when it is one the field can hold, and says why not otherwise
+function kbKey(a, b) {
+  const k = ui.kb, sp = k && kbSpec(k.key); if (!sp) return;
+  // (a new number starts without the old one's sign, unless the sign's key was touched; an offset's sign is its own)
+  const start = () => { if (k.fresh) { k.text = ''; k.fresh = false; if (sp.kind === 'si' && !k.signed) k.neg = false; } k.err = ''; };
+  const max = sp.kind === 'mask' ? [...sp.mask].filter(ch => ch === '_').length : sp.kind === 'text' ? 63 : sp.kind === 'num' ? 15 : 12;
+  if (a === 'cancel') ui.kb = null;
+  else if (a === 'del') { if (k.fresh) start(); else k.text = k.text.slice(0, -1); k.err = ''; }
+  else if (a === 'sign') { k.neg = !k.neg; k.signed = true; k.err = ''; }
+  else if (a === 'shift') k.shift = !k.shift;
+  else if (a === 'unit') { if (k.fresh) { k.text = siNum(Math.abs(sp.cur.v) / siScale(sp.cur.u)); k.fresh = false; } k.unit = b; k.err = ''; }
+  else if (a === 'dot') { start(); if (sp.kind === 'num' || !k.text.includes('.')) k.text = (k.text || (sp.kind === 'si' ? '0' : '')) + '.'; }
+  else if (a === 'ch') { start(); if (k.text.length < max) k.text += String.fromCharCode(+b); k.shift = false; }
+  else if (a === 'ok') {
+    const t = k.fresh ? (sp.kind === 'si' ? siNum(Math.abs(sp.cur.v) / siScale(sp.cur.u)) : sp.cur) : k.text;
+    if (sp.kind === 'si') { const v = (k.neg ? -1 : 1) * parseFloat(t) * siScale(k.unit);
+      if (!isFinite(v)) k.err = 'type a number';
+      else if (v < sp.min - 1e-12) k.err = `at least ${siAuto(sp.min, sp.units)}`;
+      else if (v > sp.max + 1e-12) k.err = `at most ${siAuto(sp.max, sp.units)}`;
+      else { sp.set({ v, u: siUnit(v, sp.units) }); ui.kb = null; sim.clearStats(); } }
+    else if (sp.kind === 'mask' && t.length < max) k.err = sp.hint;
+    else if (sp.ok && !sp.ok(t)) k.err = sp.kind === 'mask' ? 'no such ' + (k.key === 'utc' ? 'offset' : sp.name.toLowerCase()) : sp.hint;
+    else { sp.set(t, k.neg); ui.kb = null; if (k.key === 'ssid') setAct('back'); }
+  }
+  else if (/^\d$/.test(a)) { start(); if (k.text.length < max) k.text += a; }
 }
 
 // ---------------------------------------------------------------- bar graphs: every frame, from the latest conversion
@@ -465,10 +558,10 @@ function curAct(k) {
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
   else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
-  else if (k === 'setclock') { ui.clockSet = true; toast('The clock page opens here; the demo sets it'); }
   else if (k === 'eject') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove', { pane: 'usb' }); }
-  else if (k === 'menu') { curtain.target = 0; toast('The settings menu opens here (not in the demo)'); }
-  else if (k === 'netset') { curtain.target = 0; toast('The Network page opens here (not in the demo)'); }
+  else if (k === 'menu') setAct('open');
+  else if (k === 'netset') setAct('open:network');
+  else if (k === 'setclock') setAct('open:time');
   // power: the first tap arms the button for 3 s, the second acts
   else if (k.startsWith('power:')) { const w = k.slice(6);
     if (ui.confirm === w) { ui.confirm = null; toast(w === 'restart' ? 'The meter restarts (demo)' : 'The meter shuts down to standby (demo)'); }
@@ -482,6 +575,7 @@ function act(a) {
   if (a.startsWith('fn:')) sim.setFn(a.slice(3));
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
+  else if (a.startsWith('set:')) setAct(a.slice(4));
   else if (a.startsWith('tab:')) { ui.ttab = a.slice(4); ui.dd = 0; }   // the section's views
   // the 2nd measurement: a function or off; it keeps running on every tab
   else if (a.startsWith('second:')) { ui.second = a.slice(7) === 'off' ? null : a.slice(7); ui.dd = 0; }
@@ -492,7 +586,7 @@ function act(a) {
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
   // the curtain's theme list: a pick leaves the curtain open
   else if (a.startsWith('pal:')) { app.pal = a.slice(4); ui.dd = 0; render(); }
-  else if (a === 'limits') toast(`Limits ${+(sim.limits().lo * sim.r()[2]).toPrecision(3)} \u2013 ${+(sim.limits().hi * sim.r()[2]).toPrecision(3)} ${sim.r()[1]}: the limits' page opens here (not in the demo)`);
+  else if (a === 'limits') setAct('open:measure');
   else switch (a) {
     case 'run': sim.toggleRun(); break;
     case 'single': sim.single(); break;
@@ -501,7 +595,7 @@ function act(a) {
     case 'clear': sim.clearStats(); break;
     case 'math': toast('Math (dB, dBm, statistics) opens its own page (not in the demo)'); break;
     case 'trigger': toast('The trigger settings open their own page (not in the demo)'); break;
-    case 'menu': toast('The settings menu opens here (not in the demo)'); break;
+    case 'menu': setAct('open'); break;
     default: toast(a); break;
   }
   sim.touch();
@@ -529,12 +623,19 @@ function buildPanel() {
   const pinned = (fn, range, rate, pin) => { if (sim.rel) sim.toggleRel(); sim.setFn(fn); if (FUNCS[fn].ranges.length > 1) sim.setRange(range); sim.rate = rate;
     sim.scenario = 'pin'; sim.pin = pin; sim.hist.len = 0; sim.hist.head = 0; sim.clearStats(); };
   const STRESS = [
-    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null; }],
+    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null;  ui.set = null; ui.confirm = null; Object.assign(ui.cfg, { mode: 'DHCP', ip: '192.0.2.10', wifiOn: true, ssid: 'lab-net' }); ui.applied = netNow(); ui.nets = ui.nets.slice(0, 6);  ui.kb = null; ui.cfg.lims = {}; ui.cfg.skew = 0; }],
     ['status', 'Status: LAN and Wi-Fi, remote control on, warming up', () => { ui.lan = true; ui.wifi = 3; ui.remote = true; ui.warming = true; }],
     // the curtain in its states
     ['cur1', 'Curtain: a remote user in control, the clock not set, warming up', () => { ui.lan = true; ui.remoteCtl = true; ui.remote = true; ui.clockSet = false; ui.warming = true; ui.update = true; }],
     ['cur2', 'Curtain: no network, no USB stick, nothing to report', () => { ui.lan = false; ui.wifi = null; ui.usb = false; ui.update = false; ui.remote = false; ui.clockSet = true; ui.warming = false; ui.logging = false; ui.msgs = []; }],
     ['cur3', 'Curtain: many messages', () => { for (let i = 0; i < 3; i++) pushMsg('warn', 'Overload on DC volts'); pushMsg('info', 'Network connected: 192.0.2.10', { pane: 'network' }); pushMsg('warn', 'Remote command error: -113, undefined header'); pushMsg('error', 'Logging failed: the USB stick is full', { pane: 'usb' }); pushMsg('info', 'Screenshot saved to the USB stick', { pane: 'usb' }); }],
+    // the settings in their states
+    ['set1', 'Settings: network changes waiting for APPLY', () => { ui.cfg.mode = 'Static'; ui.cfg.ip = '192.0.2.77'; ui.set = { sec: 'network', page: null }; }],
+    ['set2', 'Settings: 20 Wi-Fi networks, a 32-character name', () => { ui.nets = [['lab-net', 3, 1], ['A network name of thirty-two chars', 3, 1], ...Array.from({ length: 18 }, (_, i) => [`Network ${i + 3}`, 3 - Math.floor(i / 6), i % 3 ? 1 : 0])]; ui.set = { sec: 'network', page: 'wifi' }; }],
+    ['set3', 'Settings: no network, no USB stick, the clock not set, an update', () => { ui.lan = false; ui.wifi = null; ui.cfg.wifiOn = false; ui.applied = netNow(); ui.usb = false; ui.clockSet = false; ui.update = true; ui.set = { sec: 'time', page: null }; }],
+    ['set4', 'Settings: the list of themes, open under its button', () => { ui.kb = null; ui.set = { sec: 'display', page: null, menu: 'theme' }; }],
+    ['set5', 'Settings: typing a limit, with its units', () => { ui.set = { sec: 'measure', page: null, menu: null }; setAct('kb:limhi'); }],
+    ['set6', 'Settings: typing the Wi-Fi password', () => { ui.set = { sec: 'network', page: null, menu: null }; setAct('kb:psk'); }],
     ['neg', 'Negative over-range: -119 mV', () => pinned('dcv', 0, 1, -0.119)],
     ['slow', 'Slow rate, over-range: 119.000 mV', () => pinned('dcv', 0, 0, 0.119)],
     ['slowneg', 'Slow + negative: -119.000 mV', () => pinned('dcv', 0, 0, -0.119)],
@@ -545,6 +646,7 @@ function buildPanel() {
   $('stress').innerHTML = STRESS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
   $('stress').addEventListener('change', e => { STRESS.find(x => x[0] === e.target.value)[2](); render(); });
   $('smooth').addEventListener('change', e => { app.fps = e.target.checked ? 60 : 20; });
+  $('later').addEventListener('change', e => { app.markLater = e.target.checked; render(); });
   $('screen').addEventListener('pointerdown', () => { app.curTouch = performance.now(); }, true);   // the curtain's idle timer
   $('screen').addEventListener('click', e => {
     if (!app.root || !app.root.contains(e.target)) return;
