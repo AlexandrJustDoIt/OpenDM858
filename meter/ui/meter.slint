@@ -181,6 +181,12 @@ export global Meter {
     in property <int> brightness: 100;
 
     // the gamma screen (ui/gamma.slint): shown, the curve on, its nine output codes and the test pattern
+    // the trend (1) or the value (2) over the whole display
+    in property <int> zoom;
+    // where the trend's middle scale label sits, from the top (the grid line nearest the middle)
+    in property <float> trend-mid-at: 0.5;
+    // every grid line's label, from the top (the trend over the whole display shows them all)
+    in property <[string]> trend-ticks;
     in property <bool> gamma-shown;
     in property <bool> gamma-enabled;
     in property <bool> gamma-calibrated;
@@ -273,6 +279,10 @@ export global Meter {
     callback brightness-drag(int);
     callback brightness-set(int);
     // the gamma sliders (index, code): while the finger moves, and where it lifts (kept); ON/OFF, RESET, DONE
+    // a tap on the trend / the value: over the whole display or back; the close button
+    callback zoom-trend();
+    callback zoom-value();
+    callback zoom-off();
     callback gamma-drag(int, int);
     callback gamma-set(int, int);
     callback gamma-step(int, bool);

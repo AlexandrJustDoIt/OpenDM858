@@ -142,6 +142,11 @@ impl Binding {
             tables.menu = sync(&self.menu, &[]);
         }
         g.set_brightness(app.brightness as i32);
+        g.set_zoom(match app.zoom {
+            crate::app::Zoom::None => 0,
+            crate::app::Zoom::Trend => 1,
+            crate::app::Zoom::Value => 2,
+        });
         g.set_gamma_shown(app.gamma_screen);
         if app.gamma_screen {
             g.set_gamma_enabled(app.gamma.on);
@@ -283,7 +288,7 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
                 "Keys: DCV ... FREQ the functions, SHIFT for the blue ones (4WR, DIODE, SENSOR, PERIOD, PRESET)",
                 "RUN/HOLD freezes the reading, SINGLE takes one; AUTO the auto range, UP/DOWN a range step",
                 "MATH, TRIG, MEAS (settings of the function), UTILITY (the menu), SAVE (CSV, screenshot), BACK",
-                "The chart: drag = scroll back in the history, -/+ = zoom, double tap or LIVE = newest",
+                "The chart: drag = scroll back, -/+ = zoom, LIVE = newest; double tap chart or value = full screen",
                 "The small chart in the left column is the other view (trend / histogram): tap to swap",
                 "Clear on the chart (twice) clears the history; the chip left of the chart: interval / bins",
                 "Continuity: the THR list on the range button; Beep hold (MEAS) for quick touches",
@@ -573,7 +578,7 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
         g.set_stat_cap3("REL".into());
         let (plot, scale) = trace_plot(app, win, points, rows, colors);
         match scale {
-            Some((lo, hi, min, max)) => {
+            Some((lo, hi, min, max, step, steps)) => {
                 g.set_trend_note("".into());
                 g.set_trend_max(layout::fmt_num(max * disp).into());
                 g.set_trend_min(layout::fmt_num(min * disp).into());
@@ -582,9 +587,17 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
                 let rel = app.meter.reference().filter(|_| app.meter.calculation() == Calculation::Rel);
                 g.set_trend_rel(rel.map_or_else(|| "---".to_string(), |r| layout::fmt_num(r * disp)).into());
                 g.set_trend_rel_on(rel.is_some());
-                g.set_trend_hi(layout::fmt_num(hi * disp).into());
-                g.set_trend_mid(layout::fmt_num((hi + lo) / 2.0 * disp).into());
-                g.set_trend_lo(layout::fmt_num(lo * disp).into());
+                // the round scale's ends and the grid line nearest the middle, with the digits its step needs
+                let step = step * disp;
+                let k = steps / 2; // from the top
+                g.set_trend_hi(fmt_tick(hi * disp, step).into());
+                g.set_trend_mid(fmt_tick(hi * disp - k as f64 * step, step).into());
+                g.set_trend_mid_at(k as f32 / steps as f32);
+                let ticks: Vec<SharedString> = (0..=steps).map(|i| fmt_tick(hi * disp - i as f64 * step, step).into()).collect();
+                if g.get_trend_ticks().iter().ne(ticks.iter().cloned()) {
+                    g.set_trend_ticks(ModelRc::new(VecModel::from(ticks)));
+                }
+                g.set_trend_lo(fmt_tick(lo * disp, step).into());
             }
             None => g.set_trend_note(if n == 0 { "no trend data" } else { "OL / no data" }.into()),
         }
@@ -609,10 +622,75 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
     }
 }
 
+/// A round scale for a trace from `min` to `max`: 4, 5 or 6 grid steps of 1, 2 or 5 times a power of ten, the ends
+/// multiples of the step, the trace in the middle a little clear of both - of the three the one the trace fills
+/// most (four on a tie). Returns (low, high, step, steps).
+pub(super) fn nice_scale(min: f64, max: f64) -> (f64, f64, f64, u32) {
+    let mut best = scale_of(min, max, 4);
+    for n in [5, 6] {
+        let s = scale_of(min, max, n);
+        if s.1 - s.0 < (best.1 - best.0) * (1.0 - 1e-9) {
+            best = s;
+        }
+    }
+    best
+}
+
+/// [`nice_scale`] with `n` steps.
+fn scale_of(min: f64, max: f64, n: u32) -> (f64, f64, f64, u32) {
+    let nf = n as f64;
+    let (mut min, mut max) = (min.min(max), min.max(max));
+    if max - min < 1e-15 {
+        // a flat trace: a sliver around the value
+        let m = (min.abs() * 0.05).max(1e-6) / 2.0;
+        min -= m;
+        max += m;
+    }
+    let pad = (max - min) * 0.04;
+    let (a, b) = (min - pad, max + pad);
+    let mut step = nice_step((b - a) / nf);
+    loop {
+        let lo = (a / step).floor() * step;
+        let hi = lo + nf * step;
+        if hi >= b || step > 1e30 {
+            // centred: move down by whole steps while the room above is the larger
+            let k = (((hi - b) - (a - lo)) / (2.0 * step)).floor().max(0.0);
+            let lo = lo - k * step;
+            // the ends as multiples of the step, without the float's dust
+            let lo = (lo / step).round() * step;
+            return (lo, lo + nf * step, step, n);
+        }
+        step = next_step(step);
+    }
+}
+
+/// The 1-2-5 value at or above `raw`.
+fn nice_step(raw: f64) -> f64 {
+    let raw = raw.max(1e-15);
+    let e = raw.log10().floor();
+    let p = 10f64.powf(e);
+    let f = raw / p;
+    let m = if f <= 1.0 + 1e-9 { 1.0 } else if f <= 2.0 + 1e-9 { 2.0 } else if f <= 5.0 + 1e-9 { 5.0 } else { 10.0 };
+    m * p
+}
+
+/// The next 1-2-5 value above `step`.
+fn next_step(step: f64) -> f64 {
+    nice_step(step * 1.5)
+}
+
+/// A scale label: as many decimals as the step needs (`step` in the same unit as `v`).
+pub(super) fn fmt_tick(v: f64, step: f64) -> String {
+    let dec = (-step.abs().max(1e-15).log10() - 1e-9).ceil().max(0.0) as usize;
+    let s = format!("{:.*}", dec, v);
+    // no "-0.00"
+    if s.trim_start_matches('-').chars().all(|c| c == '0' || c == '.') { s.trim_start_matches('-').to_string() } else { s }
+}
+
 /// The trace of the window `win` in a grid `w` x `h`: one sample a column while they fit, else the span of the
 /// samples each column covers (so no peak gets lost). Returns the plot and its scale (low, high) with the samples'
 /// own lowest and highest, `None` without a finite sample.
-fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): ([u8; 3], [u8; 3])) -> (Plot, Option<(f64, f64, f64, f64)>) {
+fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): ([u8; 3], [u8; 3])) -> (Plot, Option<(f64, f64, f64, f64, f64, u32)>) {
     let mut plot = Plot { w: w as u32, h, grid, trace, ..Default::default() };
     let slice = &app.trend[win.0..win.1];
     let (min, max) = slice
@@ -622,15 +700,9 @@ fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): (
     if !min.is_finite() {
         return (plot, None);
     }
-    let (mut lo, mut hi) = (min, max);
-    if (hi - lo).abs() < 1e-12 {
-        // a flat trace: a sliver around the value
-        let m = (lo.abs() * 0.05).max(1e-6);
-        lo -= m;
-        hi += m;
-    }
-    let pad = (hi - lo) * 0.08;
-    let (lo, hi) = (lo - pad, hi + pad);
+    let (lo64, hi64, step64, steps) = nice_scale(min as f64, max as f64);
+    plot.hlines = steps;
+    let (lo, hi) = (lo64 as f32, hi64 as f32);
     let rows = h as i32;
     let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
     let n = slice.len();
@@ -657,7 +729,8 @@ fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): (
             })
             .collect()
     };
-    (plot, Some((lo as f64, hi as f64, min as f64, max as f64)))
+    // the scale as computed (not through f32: its labels would carry the float's dust)
+    (plot, Some((lo64, hi64, min as f64, max as f64, step64, steps)))
 }
 
 /// The histogram of the window `win` in a grid `w` x `h`, `bins` bars, the mean marked.
@@ -885,4 +958,42 @@ fn push_blocks(g: &UiMeter<'_>, app: &App, b: &crate::app::Blocks, cells: &VecMo
     }
     g.set_game_flash(b.t < b.flash_until);
     g.set_game_over(b.over);
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::{fmt_tick, nice_scale};
+
+    #[test]
+    fn the_trend_scale_is_round() {
+        // a trace around 125.45 with some noise: steps of 0.01 .. 0.05, ends on multiples of it
+        let (lo, hi, step, n) = nice_scale(125.431, 125.472);
+        assert!([0.01, 0.02, 0.05].iter().any(|s| (step - s).abs() < 1e-12), "{step}");
+        assert!(lo <= 125.431 && hi >= 125.472, "{lo} {hi}");
+        assert!(((lo / step).round() * step - lo).abs() < 1e-9);
+        assert!((hi - lo - n as f64 * step).abs() < 1e-9);
+        assert_eq!(fmt_tick(hi, step).split('.').nth(1).map_or(0, str::len), 2);
+        // a big span (with its margin it just passes 100: four steps of 50)
+        let (lo, hi, step, n) = nice_scale(-3.7, 96.2);
+        assert_eq!((lo, hi, step, n), (-50.0, 150.0, 50.0, 4));
+        let (lo, hi, step, n) = nice_scale(2.0, 93.0);
+        assert_eq!((lo, hi, step, n), (-20.0, 100.0, 20.0, 6));
+        // the trace that read -200 .. 200 on four steps of 100: six of 50
+        let (lo, hi, step, n) = nice_scale(-111.3, 108.2);
+        assert_eq!((lo, hi, step, n), (-150.0, 150.0, 50.0, 6));
+        // a flat zero and a flat value stay round too
+        let (lo, hi, step, _) = nice_scale(0.0, 0.0);
+        assert!(lo < 0.0 && hi > 0.0 && step > 0.0);
+        let (lo, hi, _, _) = nice_scale(5.0, 5.0);
+        assert!(lo < 5.0 && hi > 5.0);
+    }
+
+    #[test]
+    fn scale_labels_carry_the_steps_digits() {
+        assert_eq!(fmt_tick(125.45, 0.05), "125.45");
+        assert_eq!(fmt_tick(125.4, 0.1), "125.4");
+        assert_eq!(fmt_tick(150.0, 50.0), "150");
+        assert_eq!(fmt_tick(-0.0000001, 0.002), "0.000");
+        assert_eq!(fmt_tick(0.0012, 0.0002), "0.0012");
+    }
 }

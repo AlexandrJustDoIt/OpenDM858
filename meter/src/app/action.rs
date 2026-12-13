@@ -136,7 +136,9 @@ pub enum Action {
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
     BrightnessPreview(u8),
-    /// The Display page's Gamma row: the calibration screen.
+    /// A tap on the trend or the value: that part over the whole display, or back from it.
+    ZoomToggle(super::Zoom),
+    /// The display's Gamma row: the calibration screen.
     GammaOpen,
     /// Its DONE (or BACK): close it.
     GammaClose,
@@ -792,6 +794,9 @@ impl App {
                 self.brightness = v.min(100);
                 self.apply_brightness();
             }
+            Action::ZoomToggle(z) => {
+                self.zoom = if self.zoom == z { super::Zoom::None } else { z };
+            }
             Action::GammaOpen => {
                 self.overlays.clear();
                 self.gamma_screen = true;
@@ -1104,7 +1109,9 @@ impl App {
                 self.screen = s;
             }
             Action::Back => {
-                if !self.pop_overlay() {
+                if self.overlays().is_empty() && self.zoom != super::Zoom::None {
+                    self.zoom = super::Zoom::None;
+                } else if !self.pop_overlay() {
                     self.screen = Screen::Main;
                 }
             }

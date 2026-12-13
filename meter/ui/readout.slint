@@ -100,6 +100,8 @@ component Value inherits Rectangle {
 
 export component MainPanel inherits Rectangle {
     in property <Reading> reading;
+    // over the whole display: 0 no, 1 the trend, 2 the value with its bar graph (the left column goes)
+    in property <int> zoom;
     // the trend's grid in pixels, for the trace
     out property <int> trend-points: trend.points;
     // the value's size and vertical stretch, for its image when stretched
@@ -115,7 +117,7 @@ export component MainPanel inherits Rectangle {
 
     // the left column; its block moves up when the panel is short (2ND on), clear of the captions
     property <length> mid: root.height >= 340px ? root.height / 2 : (root.height - 74px - 174px) / 2 + 72px;
-    Rectangle {
+    if root.zoom == 0: Rectangle {
         x: 230px;
         y: 14px;
         width: 1px;
@@ -123,7 +125,7 @@ export component MainPanel inherits Rectangle {
         background: Theme.panel-border;
     }
     // the other view of the chart, small: a tap swaps trace and histogram (not when the 2ND makes the panel short)
-    if root.height >= 340px: Rectangle {
+    if root.height >= 340px && root.zoom == 0: Rectangle {
         x: 16px;
         y: 54px;
         width: 202px;
@@ -162,7 +164,7 @@ export component MainPanel inherits Rectangle {
             clicked => { Meter.chart-swap(); }
         }
     }
-    if root.reading.overload: Text {
+    if root.reading.overload && root.zoom == 0: Text {
         x: 16px;
         y: 18px;
         height: 32px;
@@ -173,6 +175,7 @@ export component MainPanel inherits Rectangle {
         vertical-alignment: center;
     }
     FitText {
+        visible: root.zoom == 0;
         x: 16px;
         y: root.mid - 72px;
         width: 202px;
@@ -182,6 +185,7 @@ export component MainPanel inherits Rectangle {
         max-size: 26px;
     }
     FitText {
+        visible: root.zoom == 0;
         x: 16px;
         y: root.mid - 18px;
         width: 202px;
@@ -191,6 +195,7 @@ export component MainPanel inherits Rectangle {
         max-size: 64px;
     }
     FitText {
+        visible: root.zoom == 0;
         x: 16px;
         y: root.mid + 46px;
         width: 202px;
@@ -200,7 +205,7 @@ export component MainPanel inherits Rectangle {
         max-size: 26px;
     }
     // the range mode and the resolution of the rate; READ AD's raw bytes in their place
-    if Meter.ad-text == "": Rectangle {
+    if Meter.ad-text == "" && root.zoom == 0: Rectangle {
         Text {
             x: 16px;
             y: root.height - 74px;
@@ -232,7 +237,7 @@ export component MainPanel inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    if Meter.ad-text != "": Text {
+    if Meter.ad-text != "" && root.zoom == 0: Text {
         x: 16px;
         y: root.height - 78px;
         width: 202px;
@@ -247,17 +252,43 @@ export component MainPanel inherits Rectangle {
 
     // the right side: the value hugs the top, the bar graph sticks under it, the trend takes the rest. A short panel
     // (the 2ND on) gives the value less, so the trend keeps room.
-    property <length> rx: 240px;
-    property <length> rw: root.width - 250px;
+    // zoomed, the right side takes the whole width, under the title row of the close button
+    property <length> rx: root.zoom == 0 ? 240px : 16px;
+    property <length> rw: root.zoom == 0 ? root.width - 250px : root.width - 32px;
     property <bool> short: root.height < 340px;
-    value := Value {
+    // a double tap on the value or the bar graph: the two over the whole display, or back
+    if root.zoom != 1: Rectangle {
         x: root.rx;
-        y: root.short ? 16px : 32px;
-        // the unit keeps the right edge
-        width: root.rw - 121px;
+        y: value.y;
+        width: root.rw;
+        height: (Meter.bargraph-shown ? bar.y + bar.height : value.y + value.digit-h + (root.zoom == 2 ? 92px : 12px)) - value.y;
+        accessible-role: button;
+        accessible-label: "VALUE";
+        accessible-action-default => { Meter.zoom-value(); }
+        // a double tap counted here, as on the trend (src/ui/mod.rs: no pointer stays after a lift)
+        TouchArea {
+            property <duration> last-tap: -10s;
+            clicked => {
+                if (animation-tick() - self.last-tap < 400ms) {
+                    self.last-tap = -10s;
+                    Meter.zoom-value();
+                } else {
+                    self.last-tap = animation-tick();
+                }
+            }
+        }
+    }
+    value := Value {
+        visible: root.zoom != 1;
+        x: root.rx;
+        // zoomed: the block of digits, unit and bar graph in the middle of the display, under the title row
+        y: root.zoom == 2 ? max(64px, Math.floor((root.height - self.digit-h - 92px - (Meter.bargraph-shown ? 100px : 0px)) / 2 / 1px) * 1px)
+            : root.short ? 16px : 32px;
+        // the unit keeps the right edge; zoomed it goes under the digits, which take the whole width
+        width: root.zoom == 2 ? root.rw : root.rw - 121px;
         height: self.digit-h;
-        band-h: root.short ? root.height * 0.3 : root.height / 2;
-        fill: Meter.value-fill;
+        band-h: root.zoom == 2 ? root.height * 0.55 : root.short ? root.height * 0.3 : root.height / 2;
+        fill: root.zoom == 2 ? 1.0 : Meter.value-fill;
         stretch: Meter.value-stretch;
         // the chart keeps some 70 px under the stretched digits
         max-h: root.height - 216px;
@@ -265,14 +296,15 @@ export component MainPanel inherits Rectangle {
         fg: root.reading.color;
     }
     unit := Text {
-        x: root.width - 8px - self.width;
-        y: value.y + value.digit-h - self.font-metrics.ascent;
+        visible: root.zoom != 1;
+        x: root.width - (root.zoom == 2 ? 16px : 8px) - self.width;
+        y: root.zoom == 2 ? value.y + value.digit-h + 8px : value.y + value.digit-h - self.font-metrics.ascent;
         text: root.reading.unit;
         color: Theme.reading;
-        font-size: 45px;
+        font-size: root.zoom == 2 ? 80px : 45px;
         font-weight: 500;
     }
-    if Meter.duty != "": Rectangle {
+    if Meter.duty != "" && root.zoom != 1: Rectangle {
         BaseText {
             x: root.rx;
             base: value.y + value.digit-h + 24px;
@@ -299,14 +331,14 @@ export component MainPanel inherits Rectangle {
         }
     }
     bar := BarGraph {
-        visible: Meter.bargraph-shown;
+        visible: Meter.bargraph-shown && root.zoom != 1;
         x: root.rx;
-        y: value.y + value.digit-h + (root.short ? 28px : 40px);
+        y: root.zoom == 2 ? value.y + value.digit-h + 100px : value.y + value.digit-h + (root.short ? 28px : 40px);
         width: root.rw;
-        height: (root.height < 340px ? 26px : 28px) + 20px;
+        height: root.zoom == 2 ? 84px : (root.height < 340px ? 26px : 28px) + 20px;
     }
     // the grip on the seam between the value and the chart: dragged down the value grows, up the chart does
-    if !root.short: Rectangle {
+    if !root.short && root.zoom == 0: Rectangle {
         x: root.width - 64px;
         y: (Meter.bargraph-shown ? bar.y : bar.y) - 14px;
         width: 52px;
@@ -348,10 +380,11 @@ export component MainPanel inherits Rectangle {
     }
     // without the bar graph the chart takes its room
     trend := Trend {
+        visible: root.zoom != 2;
         x: root.rx;
-        y: Meter.bargraph-shown ? bar.y + bar.height + 8px : bar.y;
+        y: root.zoom == 1 ? 56px : Meter.bargraph-shown ? bar.y + bar.height + 8px : bar.y;
         width: root.rw;
-        height: max(root.height - 10px - self.y, 40px);
+        height: max(root.height - (root.zoom == 1 ? 16px : 10px) - self.y, 40px);
     }
 }
 

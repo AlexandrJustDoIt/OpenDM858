@@ -17,6 +17,9 @@ pub trait View {
     /// A tap on the control whose label is `label`, at its centre; `Err` when no control on screen has it.
     fn press(&mut self, app: &mut App, label: &str) -> Result<(), String>;
 
+    /// Two quick taps on the control whose label is `label` (a double tap: the trend's and the value's zoom).
+    fn double_press(&mut self, app: &mut App, label: &str) -> Result<(), String>;
+
     /// The screen for `app`, drawn whole.
     fn canvas(&mut self, app: &App) -> &Canvas;
 

@@ -76,12 +76,18 @@ export component Trend inherits Rectangle {
         width: root.width - 66px - 92px - 4px;
         height: root.height - 12px;
 
-        // a finger dragged along the chart scrolls the history (to the right: back in time); a double tap: live
+        // a finger dragged along the chart scrolls the history (to the right: back in time); a double tap puts the
+        // chart over the whole display, or back (LIVE > goes back to the newest samples)
+        accessible-role: button;
+        accessible-label: "TREND";
+        accessible-action-default => { Meter.zoom-trend(); }
         drag := TouchArea {
             property <length> last-x;
+            property <bool> dragged;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down) {
                     self.last-x = self.mouse-x;
+                    self.dragged = false;
                 }
             }
             moved => {
@@ -89,9 +95,22 @@ export component Trend inherits Rectangle {
                     && self.mouse-y <= self.height && Math.abs(self.mouse-x - self.last-x) >= 2px) {
                     Meter.chart-pan(Math.round((self.mouse-x - self.last-x) / 1px));
                     self.last-x = self.mouse-x;
+                    self.dragged = true;
                 }
             }
-            double-clicked => { Meter.chart-live(); }
+            // the double tap counted here: Slint's own double click never comes on the touch screen (each lift
+            // leaves no pointer behind, which restarts its click count)
+            property <duration> last-tap: -10s;
+            clicked => {
+                if (!self.dragged) {
+                    if (animation-tick() - self.last-tap < 400ms) {
+                        self.last-tap = -10s;
+                        Meter.zoom-trend();
+                    } else {
+                        self.last-tap = animation-tick();
+                    }
+                }
+            }
         }
         // the grid and the trace, drawn in Rust one sample a pixel (see src/ui/plot.rs)
         Image {
@@ -141,13 +160,15 @@ export component Trend inherits Rectangle {
 
     // a short trend (the 2ND on) keeps the scale's ends, the highest and the lowest reading
     property <bool> compact: grid.height < 110px;
+    // over the whole display: a label on every grid line, the chips up in the chart's top left corner
+    property <bool> full: Meter.zoom == 1 && !Meter.chart-histogram;
 
     // the interval chip between the scale's top and middle labels; in the middle of a short trend
     property <length> chip-top: grid.y + 24px;
     property <length> chip-bottom: grid.y + grid.height / 2 + 3px;
     chip := Rectangle {
-        x: 3px;
-        y: root.compact ? grid.y + Math.floor((grid.height - 24px) / 2 / 1px) * 1px
+        x: root.full ? grid.x + 4px : 3px;
+        y: root.full ? grid.y + 2px : root.compact ? grid.y + Math.floor((grid.height - 24px) / 2 / 1px) * 1px
             : root.chip-bottom - root.chip-top > 24px ? root.chip-top + Math.floor((root.chip-bottom - root.chip-top - 24px) / 2 / 1px) * 1px
             : root.chip-top;
         width: 62px;
@@ -172,25 +193,38 @@ export component Trend inherits Rectangle {
     }
     // zoom: out and in, between the scale's middle and bottom labels
     if !root.compact: Chip {
-        x: 3px;
-        y: grid.y + grid.height * 3 / 4 - 12px;
+        x: root.full ? grid.x + 70px : 3px;
+        y: root.full ? grid.y + 2px : grid.y + grid.height * 3 / 4 - 12px;
         width: 29px;
         text: "-";
         label: "ZOOM-";
         clicked => { Meter.chart-zoom(-1); }
     }
     if !root.compact: Chip {
-        x: 36px;
-        y: grid.y + grid.height * 3 / 4 - 12px;
+        x: root.full ? grid.x + 103px : 36px;
+        y: root.full ? grid.y + 2px : grid.y + grid.height * 3 / 4 - 12px;
         width: 29px;
         text: "+";
         label: "ZOOM+";
         clicked => { Meter.chart-zoom(1); }
     }
 
+    // over the whole display: every grid line labelled (the top one at the top, the bottom one at the bottom)
+    if Meter.trend-note == "" && root.full: Rectangle {
+        for t[i] in Meter.trend-ticks: BaseText {
+            x: 4px;
+            base: i == 0 ? grid.y + 10px
+                : i == Meter.trend-ticks.length - 1 ? grid.y + grid.height
+                : grid.y + Math.floor(grid.height * i / (Meter.trend-ticks.length - 1) / 1px) * 1px + 5px;
+            text: t;
+            color: Theme.label;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
     if Meter.trend-note == "": Rectangle {
         // the scale, in the value's units
-        BaseText {
+        if !root.full: BaseText {
             x: 4px;
             base: grid.y + 10px;
             text: Meter.trend-hi;
@@ -198,15 +232,15 @@ export component Trend inherits Rectangle {
             font-size: 14px;
             font-weight: 500;
         }
-        if !root.compact: BaseText {
+        if !root.compact && !root.full: BaseText {
             x: 4px;
-            base: grid.y + Math.floor(grid.height / 2 / 1px) * 1px + 5px;
+            base: grid.y + Math.floor(grid.height * (Meter.chart-histogram ? 0.5 : Meter.trend-mid-at) / 1px) * 1px + 5px;
             text: Meter.trend-mid;
             color: Theme.label;
             font-size: 14px;
             font-weight: 500;
         }
-        BaseText {
+        if !root.full: BaseText {
             x: 4px;
             base: grid.y + grid.height;
             text: Meter.trend-lo;

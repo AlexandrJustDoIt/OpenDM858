@@ -186,7 +186,24 @@ impl SlintView {
     }
 
     /// Scripted time moves on a second for each tap, so two taps never count as a double click.
-    fn step_time(&self) {
+    /// The centre of the control whose label is `label`: the last one with it, the one drawn on top (a list over the
+    /// bar, the menu over the screen).
+    fn centre_of(&self, app: &App, label: &str) -> Result<(i32, i32), String> {
+        use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+        self.binding.push(&self.ui, app);
+        let buttons = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .find_all();
+        let Some(el) = buttons.iter().rev().find(|b| b.accessible_label().is_some_and(|l| l == label)) else {
+            let on_screen: Vec<String> = buttons.iter().filter_map(|b| b.accessible_label()).map(|l| l.to_string()).collect();
+            return Err(format!("no button {label:?} on screen; there are: {}", on_screen.join(", ")));
+        };
+        let (p, s) = (el.absolute_position(), el.size());
+        Ok(((p.x + s.width / 2.0) as i32, (p.y + s.height / 2.0) as i32))
+    }
+
+        fn step_time(&self) {
         if let Some(t) = self.fixed_time.get() {
             self.fixed_time.set(Some(t + Duration::from_secs(1)));
         }
@@ -212,6 +229,7 @@ impl View for SlintView {
 
     fn tap(&mut self, app: &mut App, x: i32, y: i32) {
         self.step_time();
+        slint::platform::update_timers_and_animations();
         self.binding.push(&self.ui, app);
         self.pointer(x, y, Pointer::Down);
         self.pointer(x, y, Pointer::Up);
@@ -221,21 +239,29 @@ impl View for SlintView {
     }
 
     fn press(&mut self, app: &mut App, label: &str) -> Result<(), String> {
-        use i_slint_backend_testing::{AccessibleRole, ElementQuery};
-        self.binding.push(&self.ui, app);
-        // the last button with the label is the one drawn on top (a list over the bar, the menu over the screen)
-        let buttons = ElementQuery::from_root(&self.ui)
-            .match_descendants()
-            .match_accessible_role(AccessibleRole::Button)
-            .find_all();
-        let Some(el) = buttons.iter().rev().find(|b| b.accessible_label().is_some_and(|l| l == label)) else {
-            let on_screen: Vec<String> = buttons.iter().filter_map(|b| b.accessible_label()).map(|l| l.to_string()).collect();
-            return Err(format!("no button {label:?} on screen; there are: {}", on_screen.join(", ")));
-        };
-        let (p, s) = (el.absolute_position(), el.size());
-        self.tap(app, (p.x + s.width / 2.0) as i32, (p.y + s.height / 2.0) as i32);
+        let (x, y) = self.centre_of(app, label)?;
+        self.tap(app, x, y);
         Ok(())
     }
+
+    fn double_press(&mut self, app: &mut App, label: &str) -> Result<(), String> {
+        let (x, y) = self.centre_of(app, label)?;
+        // one step of the script's clock (Slint reads it at its timer tick: a tap before is that far back), then
+        // both taps at the same moment: a double tap
+        self.step_time();
+        slint::platform::update_timers_and_animations();
+        self.binding.push(&self.ui, app);
+        for _ in 0..2 {
+            self.pointer(x, y, Pointer::Down);
+            self.pointer(x, y, Pointer::Up);
+        }
+        if self.run_actions(app) == 0 {
+            app.toast = format!("no control at {x},{y}");
+        }
+        Ok(())
+    }
+
+        // the last button with the label is the one drawn on top (a list over the bar, the menu over the screen)
 
     fn canvas(&mut self, app: &App) -> &Canvas {
         self.render(app);
@@ -475,8 +501,9 @@ mod tests {
         assert!(app.overlays().is_empty());
         assert_eq!(app.meter.settings().function, Function::Dcv);
         // a tap on nothing says so
-        v.tap(&mut app, 600, 400);
-        assert_eq!(app.toast, "no control at 600,400");
+        // (the left column's captions: the trend and the value are controls now, a tap zooms them)
+        v.tap(&mut app, 120, 470);
+        assert_eq!(app.toast, "no control at 120,470");
     }
 
     #[test]

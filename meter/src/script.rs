@@ -13,6 +13,7 @@
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
 //!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
+//!   dpress LABEL        a double tap on that control (the trend's and the value's zoom: TREND, VALUE)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
 //!   frames N            N measurements without a control (time passing)
@@ -199,6 +200,13 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             }
             view.touch(app, Touch::Up(x1, y1));
         }
+        "dpress" => {
+            let label = line.trim_start().strip_prefix("dpress").unwrap_or("").trim();
+            if label.is_empty() {
+                return Err("missing argument 1".into());
+            }
+            view.double_press(app, label)?;
+        }
         "press" => {
             let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();
             if label.is_empty() {
@@ -350,6 +358,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
+        "zoom" => (format!("{:?}", app.zoom).to_ascii_lowercase(), rest.to_ascii_lowercase()),
         "menu" => {
             let got = app.menu_page().map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
             (got, rest.to_ascii_lowercase())

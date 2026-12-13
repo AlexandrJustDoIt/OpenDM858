@@ -1,0 +1,29 @@
+# The trend and the value over the whole display: a double tap on either, BACK (the button or the key) back;
+# a single tap does nothing.
+frames 300
+press TREND
+expect zoom none
+shot target/test-shots/zoom-single-tap.png
+dpress TREND
+expect zoom trend
+frames 2
+shot target/test-shots/zoom-trend.png
+press BACK
+expect zoom none
+frames 2
+dpress VALUE
+expect zoom value
+frames 2
+shot target/test-shots/zoom-value.png
+# a double tap on the value again: back
+press VALUE
+expect zoom value
+dpress VALUE
+expect zoom none
+frames 2
+shot target/test-shots/zoom-back.png
+dpress TREND
+expect zoom trend
+key back
+expect zoom none
+expect screen main

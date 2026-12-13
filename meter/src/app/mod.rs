@@ -57,6 +57,15 @@ pub use overlay::{ListKind, Overlay};
 pub use text::full_scale_label;
 use boot::{boots_opendm858, BootDisk};
 
+/// A part of the main screen shown over the whole display: the trend, or the value with its bar graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Zoom {
+    #[default]
+    None,
+    Trend,
+    Value,
+}
+
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -225,6 +234,8 @@ pub struct App {
     /// The display's gamma curve (src/app/gamma.rs), and its calibration screen on show.
     pub gamma: Gamma,
     pub gamma_screen: bool,
+    /// The trend or the value over the whole display (a tap on it; its close button, a tap or BACK end it).
+    pub zoom: Zoom,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
     cont_beep_output: bool,
     /// Last DIODE beep range: 0=none, 1=0.030..0.75V, 2=0.75..2.0V.
@@ -412,6 +423,7 @@ impl App {
             brightness: 100,
             gamma: Gamma::default(),
             gamma_screen: false,
+            zoom: Zoom::None,
             cont_beep_output: false,
             diode_beep_range: 0,
             #[cfg(target_os = "linux")]

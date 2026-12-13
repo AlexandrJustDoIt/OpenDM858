@@ -21,6 +21,7 @@ import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
 import { GameScreen, GamePicker } from "game.slint";
 import { BlocksScreen } from "blocks.slint";
 import { GammaScreen } from "gamma.slint";
+import { Btn } from "widgets.slint";
 
 export { Theme, Meter, ButtonData, PageLine, Reading }
 
@@ -37,7 +38,10 @@ export component MainWindow inherits Window {
     background: Theme.bg;
     default-font-family: Faces.text;
 
+    // the trend or the value over the whole display (the main screen only)
+    property <bool> zoomed: Meter.zoom != 0 && !Meter.page-shown && !Meter.browse-shown && !Meter.game-on;
     top := TopBar {
+        visible: !root.zoomed;
         x: 0px;
         y: 0px;
         width: parent.width;
@@ -46,13 +50,14 @@ export component MainWindow inherits Window {
     main := MainPanel {
         // drawn only on the main screen; it keeps its size for the trend's grid
         visible: !Meter.page-shown && !Meter.browse-shown && !Meter.game-on;
-        x: 12px;
-        y: 68px;
-        width: parent.width - 24px;
-        height: Meter.second-on ? 276px : 456px;
+        x: root.zoomed ? 0px : 12px;
+        y: root.zoomed ? 0px : 68px;
+        width: root.zoomed ? parent.width : parent.width - 24px;
+        height: root.zoomed ? parent.height : Meter.second-on ? 276px : 456px;
+        zoom: root.zoomed ? Meter.zoom : 0;
         reading: Meter.main;
     }
-    if Meter.second-on: SecondPanel {
+    if Meter.second-on && !root.zoomed: SecondPanel {
         x: 12px;
         y: 352px;
         width: parent.width - 24px;
@@ -81,11 +86,36 @@ export component MainWindow inherits Window {
         }
     }
     BottomBar {
+        visible: !root.zoomed;
         x: 0px;
         y: parent.height - 68px;
         width: parent.width;
     }
     // after the function row: a screen's own buttons (the 2ND's DCV, ...) are the ones `press` finds first
+    // zoomed: what it is, and the way back
+    if root.zoomed: Rectangle {
+        x: 16px;
+        y: 12px;
+        width: parent.width - 32px;
+        height: 40px;
+        Text {
+            x: 0px;
+            height: parent.height;
+            text: (Meter.zoom == 1 ? "TREND  -  " : "") + Meter.main.function + "  " + Meter.main.range1 + " " + Meter.main.range2;
+            color: Theme.label;
+            font-size: 20px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Btn {
+            x: parent.width - self.width;
+            width: 140px;
+            height: 40px;
+            text: "BACK";
+            font-size: 18px;
+            clicked => { Meter.zoom-off(); }
+        }
+    }
     if Meter.page-shown: Page {
         x: 12px;
         y: 68px;

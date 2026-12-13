@@ -22,6 +22,8 @@ pub(super) struct Plot {
     pub bars: Vec<u32>,
     /// a marker line down the histogram at this column (the mean)
     pub marker: Option<u32>,
+    /// the steps of the scale: a dashed line across between each two (0: four, the histogram's)
+    pub hlines: u32,
 }
 
 impl Plot {
@@ -39,8 +41,9 @@ impl Plot {
                 }
             }
         };
-        for i in 1..4 {
-            let y = h * i / 4;
+        let steps = if self.hlines == 0 { 4 } else { self.hlines as usize };
+        for i in 1..steps {
+            let y = h * i / steps;
             for x in (0..w).step_by(8) {
                 fill(x, y, x + 4, y + 1, self.grid);
             }
