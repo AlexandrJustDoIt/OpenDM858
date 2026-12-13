@@ -49,7 +49,7 @@ real and verified against a calibrated Fluke.
   diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor), frequency and period - with autorange,
   the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **The screen**: a 1024×600 software-rendered UI with the big value, the stock-style bar graph, a trend chart
-  with MAX/MIN/REL, three themes (dark, light, candy) and selectable value fonts - including the stock meter's
+  with MAX/MIN/REL, six themes (dark, light, candy, amber, a red night theme and ocean) and selectable value fonts - including the stock meter's
   own seven-segment face and the fonts you add yourself. The chart keeps about 11 hours of history; you can
   scroll and pinch through it, and a double tap blows the chart or the reading up to full screen.
 - **Temperature with cheap sensors**: besides thermocouples and RTDs, the Sensor function reads common NTC

@@ -122,4 +122,10 @@ theme light
 shot target/test-shots/main-screen-theme-light.png
 theme candy
 shot target/test-shots/main-screen-theme-candy.png
+theme amber
+shot target/test-shots/main-screen-theme-amber.png
+theme night
+shot target/test-shots/main-screen-theme-night.png
+theme ocean
+shot target/test-shots/main-screen-theme-ocean.png
 theme dark

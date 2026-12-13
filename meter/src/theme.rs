@@ -12,16 +12,22 @@ pub enum ThemeId {
     Dark,
     CandyClub,
     Light,
+    Amber,
+    Night,
+    Ocean,
 }
 
 impl ThemeId {
-    pub const ALL: [Self; 3] = [Self::Dark, Self::CandyClub, Self::Light];
+    pub const ALL: [Self; 6] = [Self::Dark, Self::CandyClub, Self::Light, Self::Amber, Self::Night, Self::Ocean];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
             Self::CandyClub => "Candy Club",
             Self::Light => "Light",
+            Self::Amber => "Amber",
+            Self::Night => "Night (red)",
+            Self::Ocean => "Ocean",
         }
     }
 
@@ -30,6 +36,9 @@ impl ThemeId {
             Self::Dark => "dark",
             Self::CandyClub => "candy_club",
             Self::Light => "light",
+            Self::Amber => "amber",
+            Self::Night => "night",
+            Self::Ocean => "ocean",
         }
     }
 
@@ -38,6 +47,9 @@ impl ThemeId {
             "dark" => Some(Self::Dark),
             "candy_club" | "candy club" | "candyclub" | "candy" => Some(Self::CandyClub),
             "light" | "lite" | "day" => Some(Self::Light),
+            "amber" | "vfd" | "retro" => Some(Self::Amber),
+            "night" | "red" | "night (red)" => Some(Self::Night),
+            "ocean" | "blue" => Some(Self::Ocean),
             _ => None,
         }
     }
@@ -47,6 +59,9 @@ impl ThemeId {
             Self::Dark => Theme::dark(),
             Self::CandyClub => Theme::candy_club(),
             Self::Light => Theme::light(),
+            Self::Amber => Theme::amber(),
+            Self::Night => Theme::night(),
+            Self::Ocean => Theme::ocean(),
         }
     }
 }
@@ -186,8 +201,124 @@ impl Theme {
     }
 }
 
+impl Theme {
+    pub fn amber() -> Self {
+        // An old amber display: warm black, everything in one amber hue and its dimmer shades.
+        Self {
+            id: ThemeId::Amber,
+            bg: rgb(0x0d, 0x09, 0x04),
+            bar: rgb(0x18, 0x10, 0x08),
+            panel: rgb(0x12, 0x0c, 0x06),
+            panel_border: rgb(0x3c, 0x2a, 0x14),
+            btn: rgb(0x1f, 0x15, 0x0b),
+            btn_border: rgb(0x4c, 0x35, 0x18),
+            btn_active: rgb(0x2b, 0x1d, 0x0e),
+            btn_active_border: rgb(0xff, 0xb0, 0x00),
+            btn_on: rgb(0xff, 0xb0, 0x00),
+            btn_on_fg: rgb(0x12, 0x0c, 0x06),
+            btn_on_border: rgb(0x12, 0x0c, 0x06),
+            text: rgb(0xff, 0xd9, 0xa0),
+            label: rgb(0xe8, 0xb8, 0x78),
+            dim: rgb(0xa0, 0x7a, 0x48),
+            accent: rgb(0xff, 0xb0, 0x00),
+            reading: rgb(0xff, 0xb0, 0x00),
+            value: rgb(0xff, 0xb0, 0x00),
+            value_fg: rgb(0xff, 0xc8, 0x40),
+            plot: rgb(0xff, 0xb0, 0x00),
+            gauge: rgb(0xff, 0x8c, 0x1a),
+            bar_fill: rgb(0xe0, 0x90, 0x20),
+            ok: rgb(0xc8, 0xd0, 0x40),
+            danger: rgb(0xff, 0x50, 0x30),
+            warn: rgb(0xff, 0xd0, 0x40),
+            unit: rgb(0xe8, 0xb8, 0x78),
+            radius: 4,
+        }
+    }
+
+    pub fn night() -> Self {
+        // For a dark lab: only reds on black, nothing that spoils eyes used to the dark. Danger is the one bright
+        // colour, so it still stands out.
+        Self {
+            id: ThemeId::Night,
+            bg: rgb(0x00, 0x00, 0x00),
+            bar: rgb(0x0c, 0x03, 0x03),
+            panel: rgb(0x08, 0x02, 0x02),
+            panel_border: rgb(0x3a, 0x0e, 0x0e),
+            btn: rgb(0x14, 0x05, 0x05),
+            btn_border: rgb(0x4a, 0x14, 0x14),
+            btn_active: rgb(0x1e, 0x07, 0x07),
+            btn_active_border: rgb(0xff, 0x30, 0x30),
+            btn_on: rgb(0xa0, 0x16, 0x16),
+            btn_on_fg: rgb(0xff, 0xa0, 0x90),
+            btn_on_border: rgb(0xff, 0x30, 0x30),
+            text: rgb(0xff, 0x6a, 0x5a),
+            label: rgb(0xd8, 0x50, 0x40),
+            dim: rgb(0x8a, 0x30, 0x28),
+            accent: rgb(0xff, 0x40, 0x30),
+            reading: rgb(0xff, 0x3a, 0x2a),
+            value: rgb(0xff, 0x3a, 0x2a),
+            value_fg: rgb(0xff, 0x7a, 0x60),
+            plot: rgb(0xff, 0x3a, 0x2a),
+            gauge: rgb(0xc0, 0x28, 0x18),
+            bar_fill: rgb(0xc0, 0x28, 0x18),
+            ok: rgb(0xff, 0x8a, 0x50),
+            danger: rgb(0xff, 0xe0, 0xd0),
+            warn: rgb(0xff, 0x9a, 0x40),
+            unit: rgb(0xd8, 0x50, 0x40),
+            radius: 6,
+        }
+    }
+
+    pub fn ocean() -> Self {
+        // Deep blue-grey surfaces, a cyan reading and a warm trace that stands apart from it.
+        Self {
+            id: ThemeId::Ocean,
+            bg: rgb(0x0b, 0x16, 0x22),
+            bar: rgb(0x10, 0x20, 0x30),
+            panel: rgb(0x0e, 0x1b, 0x29),
+            panel_border: rgb(0x24, 0x40, 0x5a),
+            btn: rgb(0x15, 0x28, 0x3a),
+            btn_border: rgb(0x2c, 0x4c, 0x68),
+            btn_active: rgb(0x1a, 0x32, 0x48),
+            btn_active_border: rgb(0x5c, 0xe1, 0xe6),
+            btn_on: rgb(0x1e, 0x9b, 0xb0),
+            btn_on_fg: rgb(0xf0, 0xfb, 0xff),
+            btn_on_border: rgb(0xf0, 0xfb, 0xff),
+            text: rgb(0xe6, 0xf1, 0xf8),
+            label: rgb(0xb4, 0xca, 0xd8),
+            dim: rgb(0x78, 0x91, 0xa6),
+            accent: rgb(0x5c, 0xe1, 0xe6),
+            reading: rgb(0x5c, 0xe1, 0xe6),
+            value: rgb(0x6f, 0xf2, 0xe6),
+            value_fg: rgb(0x7e, 0xe7, 0x87),
+            plot: rgb(0xff, 0xcf, 0x5c),
+            gauge: rgb(0x3f, 0xa7, 0xd6),
+            bar_fill: rgb(0x3f, 0xa7, 0xd6),
+            ok: rgb(0x4c, 0xd8, 0x8a),
+            danger: rgb(0xff, 0x6b, 0x6b),
+            warn: rgb(0xff, 0xcf, 0x5c),
+            unit: rgb(0xb4, 0xca, 0xd8),
+            radius: 10,
+        }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self::dark()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ThemeId;
+
+    #[test]
+    fn every_theme_is_found_by_its_key_and_its_name() {
+        for id in ThemeId::ALL {
+            assert_eq!(ThemeId::parse(id.key()), Some(id));
+            assert_eq!(ThemeId::parse(id.name()), Some(id), "{}", id.name());
+            assert_eq!(id.theme().id, id);
+        }
     }
 }
