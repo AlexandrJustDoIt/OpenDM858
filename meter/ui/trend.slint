@@ -146,6 +146,16 @@ export component Trend inherits Rectangle {
             label: "LIVE";
             clicked => { Meter.chart-live(); }
         }
+        // the Y scale: automatic or the user's; a tap opens its page (min, max, on/off)
+        if !root.compact && !Meter.chart-histogram: Chip {
+            x: root.full ? 136px : 4px;
+            y: root.full ? 2px : parent.height - self.height - 2px;
+            width: 70px;
+            text: Meter.trend-yman ? "Y MAN" : "Y AUTO";
+            label: "YSCALE";
+            warn: Meter.trend-yman;
+            clicked => { Meter.trend-yscale(); }
+        }
         // Clear, with a confirming second tap
         if !root.compact: Chip {
             x: parent.width - self.width - 4px;

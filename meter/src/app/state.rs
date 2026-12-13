@@ -147,6 +147,19 @@ impl App {
                     "value_fill" => self.value_fill = v.trim().parse::<u16>().ok().filter(|p| (30..=300).contains(p)),
                     "game_best" => self.game_best = v.trim().parse().unwrap_or(0),
                     "blocks_best" => self.blocks_best = v.trim().parse().unwrap_or(0),
+                    "trend_y" => self.trend_scale_on = matches!(v.trim(), "1" | "true" | "on" | "yes"),
+                    "trend_y_scale" => {
+                        // function,low,high
+                        let p: Vec<&str> = v.split(',').map(str::trim).collect();
+                        if let [f, lo, hi] = p[..] {
+                            let f = Function::ALL.into_iter().find(|g| g.name().eq_ignore_ascii_case(f));
+                            if let (Some(f), Ok(lo), Ok(hi)) = (f, lo.parse::<f64>(), hi.parse::<f64>()) {
+                                if lo.is_finite() && hi.is_finite() && lo < hi {
+                                    self.trend_scale = Some((f, lo, hi));
+                                }
+                            }
+                        }
+                    }
                     "gamma" => self.gamma.on = matches!(v.trim(), "1" | "true" | "on" | "yes"),
                     "gamma_points" => {
                         if let Some(p) = super::Gamma::parse_points(v) {
@@ -196,7 +209,7 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "cont_hold_ms={}\nscpi_idn={}\nchart_view={}\nhist_bins={}\nbargraph={}\nvalue_fill={}\ngame_best={}\nblocks_best={}\ngame_sound={}\ngamma={}\ngamma_points={}\n",
+            "cont_hold_ms={}\nscpi_idn={}\nchart_view={}\nhist_bins={}\nbargraph={}\nvalue_fill={}\ngame_best={}\nblocks_best={}\ngame_sound={}\ngamma={}\ngamma_points={}\ntrend_y={}\ntrend_y_scale={}\n",
             self.cont_hold_ms,
             if self.scpi_idn_hp { "34401A" } else { "DM858" },
             self.chart.view.name(),
@@ -207,7 +220,9 @@ impl App {
             self.blocks_best,
             if self.game_sound { "on" } else { "off" },
             if self.gamma.on { "on" } else { "off" },
-            self.gamma.points_text()
+            self.gamma.points_text(),
+            if self.trend_scale_on { "on" } else { "off" },
+            self.trend_scale.map_or(String::new(), |(f, lo, hi)| format!("{},{lo:e},{hi:e}", f.name()))
         ));
         let (ntc, d) = (self.meter.settings().ntc, self.meter.settings().diode);
         content.push_str(&format!(

@@ -136,6 +136,8 @@ pub enum Action {
     BrightnessSet(u8),
     /// The brightness while a finger moves the slider: shown at once, kept when the finger lifts (`BrightnessSet`).
     BrightnessPreview(u8),
+    /// The trend's Y scale: automatic or the user's (its menu page sets the ends).
+    TrendScaleToggle,
     /// A tap on the trend or the value: that part over the whole display, or back from it.
     ZoomToggle(super::Zoom),
     /// The display's Gamma row: the calibration screen.
@@ -794,6 +796,20 @@ impl App {
                 self.brightness = v.min(100);
                 self.apply_brightness();
             }
+            Action::TrendScaleToggle => {
+                if self.trend_scale_active().is_some() {
+                    self.trend_scale_on = false;
+                } else {
+                    let f = self.meter.settings().function;
+                    // the first time for this function: the automatic scale as it is now, to start from
+                    if !matches!(self.trend_scale, Some((g, _, _)) if g == f) {
+                        let (lo, hi) = self.trend_auto_ends().unwrap_or((0.0, 1.0));
+                        self.trend_scale = Some((f, lo, hi));
+                    }
+                    self.trend_scale_on = true;
+                }
+                self.save_state();
+            }
             Action::ZoomToggle(z) => {
                 self.zoom = if self.zoom == z { super::Zoom::None } else { z };
             }
@@ -976,6 +992,14 @@ impl App {
                     KbTarget::DiodeVf => format!("{:.4}", self.meter.settings().diode.vf_uv as f64 / 1e6),
                     KbTarget::DiodeTc => format!("{:.2}", self.meter.settings().diode.tc_uv as f64 / 1e3),
                     KbTarget::DiodeCal => format!("{:.1}", self.meter.settings().diode.tref_mc as f64 / 1e3),
+                    KbTarget::TrendMin | KbTarget::TrendMax => {
+                        let mul = self.trend_unit_mul();
+                        match (self.trend_scale_for_function(), target) {
+                            (Some((lo, _)), KbTarget::TrendMin) => trim_num(lo / mul),
+                            (Some((_, hi)), _) => trim_num(hi / mul),
+                            _ => String::new(),
+                        }
+                    }
                     t => self.net_field_mut(t).cloned().unwrap_or_default(),
                 };
                 self.push_overlay(Overlay::Keyboard(Keyboard::new(target, cur)));
@@ -1046,6 +1070,12 @@ impl App {
                                 self.toast = "enter a number".into();
                             }
                         },
+                        KbTarget::TrendMin | KbTarget::TrendMax => {
+                            if let Err(e) = self.trend_scale_entry(kb.target, &value) {
+                                self.push_overlay(Overlay::Keyboard(kb));
+                                self.toast = e;
+                            }
+                        }
                         KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeVf | KbTarget::DiodeTc | KbTarget::DiodeCal => {
                             if let Err(e) = self.sensor_entry(kb.target, &value) {
                                 self.push_overlay(Overlay::Keyboard(kb));
@@ -1159,6 +1189,54 @@ impl App {
         self.meter.set_range(Range::Index(next)).map_err(String::from)
     }
 
+    /// The trend's own Y scale (low, high; base units) when it is on and for the function on show.
+    pub fn trend_scale_active(&self) -> Option<(f64, f64)> {
+        self.trend_scale_on.then(|| self.trend_scale_for_function()).flatten()
+    }
+
+    /// The trend's own Y scale of the function on show, on or not.
+    pub fn trend_scale_for_function(&self) -> Option<(f64, f64)> {
+        let f = self.meter.settings().function;
+        self.trend_scale.filter(|&(g, _, _)| g == f).map(|(_, lo, hi)| (lo, hi))
+    }
+
+    /// The multiplier of the unit the trend shows (mV: 1e-3), which the scale's ends are typed in.
+    pub fn trend_unit_mul(&self) -> f64 {
+        crate::ui::layout::unit_mul(&self.main_parts().1)
+    }
+
+    /// The ends of the automatic scale of the trend's window, as the screen shows it now.
+    fn trend_auto_ends(&self) -> Option<(f64, f64)> {
+        let win = self.chart_window(self.chart_points.get().max(2));
+        let (min, max) = self.trend[win.0..win.1]
+            .iter()
+            .filter(|v| v.is_finite())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+        min.is_finite().then(|| {
+            let (lo, hi, _, _) = super::nice_scale(min as f64, max as f64);
+            (lo, hi)
+        })
+    }
+
+    /// The trend's Y min or max typed in (the reading's unit): kept, and the scale on.
+    fn trend_scale_entry(&mut self, target: KbTarget, value: &str) -> Result<(), String> {
+        let v: f64 = value.trim().parse().map_err(|_| "enter a number".to_string())?;
+        if !v.is_finite() {
+            return Err("enter a number".into());
+        }
+        let v = v * self.trend_unit_mul();
+        let f = self.meter.settings().function;
+        let (lo, hi) = self.trend_scale_for_function().or_else(|| self.trend_auto_ends()).unwrap_or((0.0, 1.0));
+        let (lo, hi) = if target == KbTarget::TrendMin { (v, hi) } else { (lo, v) };
+        if lo >= hi {
+            return Err("min must be below max".into());
+        }
+        self.trend_scale = Some((f, lo, hi));
+        self.trend_scale_on = true;
+        self.save_state();
+        Ok(())
+    }
+
     /// Loads the gamma table into the display (or switches the unit off).
     pub fn apply_gamma(&self) {
         // only on the meter: its DSI panel is how the TCON is known to be the R40's (on a PC /dev/mem is something else)
@@ -1198,4 +1276,11 @@ pub fn sensor_label(s: &opendm858_dmm::Settings) -> String {
         SensorType::Thermistor => s.ntc.short(),
         t => t.name().to_string(),
     }
+}
+
+/// A number as short as it goes: `95`, `0.25`, `-1.5e-7` (no float dust: 12 significant digits).
+fn trim_num(v: f64) -> String {
+    let s = format!("{:.12}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    if s == "-0" { "0".into() } else { s }
 }

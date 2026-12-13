@@ -255,6 +255,15 @@ pub(crate) fn menu_items(app: &App) -> Vec<Button> {
             rows.push(("Apply".into(), String::new(), Action::NetApply, false));
             rows.push(("LAN IP".into(), app.lan_state.value().to_string(), Action::NetRefresh, false));
         }
+        MenuPage::TrendScale => {
+            let on = app.trend_scale_active().is_some();
+            let (mul, unit) = (app.trend_unit_mul(), app.main_parts().1);
+            let end = |v: Option<f64>| v.map_or_else(|| "auto".to_string(), |v| format!("{} {unit}", fmt_num(v / mul)));
+            let ends = app.trend_scale_for_function();
+            rows.push(("Y scale".into(), if on { "Manual" } else { "Auto" }.into(), Action::TrendScaleToggle, on));
+            rows.push(("Max".into(), end(ends.map(|e| e.1)), Action::KbOpen(KbTarget::TrendMax), false));
+            rows.push(("Min".into(), end(ends.map(|e| e.0)), Action::KbOpen(KbTarget::TrendMin), false));
+        }
         MenuPage::Limits => {
             let status = match app.limit_pass { Some(true) => "PASS", Some(false) => "FAIL", None => "---" };
             rows.push(("Limit test".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::LimitToggle, app.limit_on));

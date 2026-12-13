@@ -187,6 +187,8 @@ export global Meter {
     in property <float> trend-mid-at: 0.5;
     // every grid line's label, from the top (the trend over the whole display shows them all)
     in property <[string]> trend-ticks;
+    // the trend's Y scale is the user's (its chip says MAN)
+    in property <bool> trend-yman;
     in property <bool> gamma-shown;
     in property <bool> gamma-enabled;
     in property <bool> gamma-calibrated;
@@ -281,6 +283,8 @@ export global Meter {
     // the gamma sliders (index, code): while the finger moves, and where it lifts (kept); ON/OFF, RESET, DONE
     // a tap on the trend / the value: over the whole display or back; the close button
     callback zoom-trend();
+    // the trend's Y scale chip: its menu page
+    callback trend-yscale();
     callback zoom-value();
     callback zoom-off();
     callback gamma-drag(int, int);

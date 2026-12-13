@@ -36,6 +36,9 @@ pub enum KbTarget {
     DiodeTc,
     /// The temperature the diode is at now, for its one-point calibration (°C).
     DiodeCal,
+    /// The trend's Y scale, low and high end (in the reading's unit, as the trend shows it).
+    TrendMin,
+    TrendMax,
 }
 
 impl KbTarget {
@@ -55,6 +58,8 @@ impl KbTarget {
             Self::DiodeVf => "Diode Vf at its ref. temperature (V)",
             Self::DiodeTc => "Diode slope (mV/K)",
             Self::DiodeCal => "Diode is at this temperature now (\u{b0}C)",
+            Self::TrendMin => "Trend Y min",
+            Self::TrendMax => "Trend Y max",
         }
     }
 }

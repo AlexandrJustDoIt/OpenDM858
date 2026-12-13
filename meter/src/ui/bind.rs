@@ -15,6 +15,7 @@ use super::actions::Tables;
 use super::plot::Plot;
 use super::{ButtonData, MainWindow, Meter as UiMeter, PageLine, Reading, Theme as UiTheme};
 use crate::app::{fmt_duration, full_scale_label, Action, App, ChartView, Histogram, ListKind, MenuPage, Overlay, Screen};
+use crate::keyboard::KbTarget;
 use super::layout::{self, Button};
 use crate::theme::Theme;
 
@@ -197,7 +198,11 @@ impl Binding {
         match app.keyboard() {
             Some(kb) => {
                 g.set_kb_shown(true);
-                g.set_kb_target(kb.target.name().into());
+                g.set_kb_target(match kb.target {
+                    // the trend's ends are typed in the unit it shows
+                    KbTarget::TrendMin | KbTarget::TrendMax => format!("{} ({})", kb.target.name(), app.main_parts().1).into(),
+                    t => t.name().into(),
+                });
                 g.set_kb_text(kb.buf.as_str().into());
                 g.set_kb_caret((app.frames / 15).is_multiple_of(2));
                 tables.keys = sync(&self.keys, &layout::keyboard_keys(app));
@@ -539,6 +544,7 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
     let hist = app.chart.view == ChartView::Histogram;
     g.set_chart_histogram(hist);
     g.set_trend_live(app.chart_live());
+    g.set_trend_yman(app.trend_scale_active().is_some());
     g.set_clear_armed(app.chart_clear_armed());
     g.set_bins_label(format!("{} bins", app.chart.bins).into());
     g.set_trend_interval(app.trend_interval_label().into());
@@ -622,63 +628,6 @@ fn push_trend(ui: &MainWindow, app: &App, unit: &str, last_plot: &RefCell<Plot>,
     }
 }
 
-/// A round scale for a trace from `min` to `max`: 4, 5 or 6 grid steps of 1, 2 or 5 times a power of ten, the ends
-/// multiples of the step, the trace in the middle a little clear of both - of the three the one the trace fills
-/// most (four on a tie). Returns (low, high, step, steps).
-pub(super) fn nice_scale(min: f64, max: f64) -> (f64, f64, f64, u32) {
-    let mut best = scale_of(min, max, 4);
-    for n in [5, 6] {
-        let s = scale_of(min, max, n);
-        if s.1 - s.0 < (best.1 - best.0) * (1.0 - 1e-9) {
-            best = s;
-        }
-    }
-    best
-}
-
-/// [`nice_scale`] with `n` steps.
-fn scale_of(min: f64, max: f64, n: u32) -> (f64, f64, f64, u32) {
-    let nf = n as f64;
-    let (mut min, mut max) = (min.min(max), min.max(max));
-    if max - min < 1e-15 {
-        // a flat trace: a sliver around the value
-        let m = (min.abs() * 0.05).max(1e-6) / 2.0;
-        min -= m;
-        max += m;
-    }
-    let pad = (max - min) * 0.04;
-    let (a, b) = (min - pad, max + pad);
-    let mut step = nice_step((b - a) / nf);
-    loop {
-        let lo = (a / step).floor() * step;
-        let hi = lo + nf * step;
-        if hi >= b || step > 1e30 {
-            // centred: move down by whole steps while the room above is the larger
-            let k = (((hi - b) - (a - lo)) / (2.0 * step)).floor().max(0.0);
-            let lo = lo - k * step;
-            // the ends as multiples of the step, without the float's dust
-            let lo = (lo / step).round() * step;
-            return (lo, lo + nf * step, step, n);
-        }
-        step = next_step(step);
-    }
-}
-
-/// The 1-2-5 value at or above `raw`.
-fn nice_step(raw: f64) -> f64 {
-    let raw = raw.max(1e-15);
-    let e = raw.log10().floor();
-    let p = 10f64.powf(e);
-    let f = raw / p;
-    let m = if f <= 1.0 + 1e-9 { 1.0 } else if f <= 2.0 + 1e-9 { 2.0 } else if f <= 5.0 + 1e-9 { 5.0 } else { 10.0 };
-    m * p
-}
-
-/// The next 1-2-5 value above `step`.
-fn next_step(step: f64) -> f64 {
-    nice_step(step * 1.5)
-}
-
 /// A scale label: as many decimals as the step needs (`step` in the same unit as `v`).
 pub(super) fn fmt_tick(v: f64, step: f64) -> String {
     let dec = (-step.abs().max(1e-15).log10() - 1e-9).ceil().max(0.0) as usize;
@@ -700,7 +649,11 @@ fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): (
     if !min.is_finite() {
         return (plot, None);
     }
-    let (lo64, hi64, step64, steps) = nice_scale(min as f64, max as f64);
+    // the user's scale for this function, or a round one around the samples
+    let (lo64, hi64, step64, steps) = match app.trend_scale_active() {
+        Some((lo, hi)) => crate::app::manual_scale(lo, hi),
+        None => crate::app::nice_scale(min as f64, max as f64),
+    };
     plot.hlines = steps;
     let (lo, hi) = (lo64 as f32, hi64 as f32);
     let rows = h as i32;
@@ -962,7 +915,8 @@ fn push_blocks(g: &UiMeter<'_>, app: &App, b: &crate::app::Blocks, cells: &VecMo
 
 #[cfg(test)]
 mod scale_tests {
-    use super::{fmt_tick, nice_scale};
+    use super::fmt_tick;
+    use crate::app::{manual_scale, nice_scale};
 
     #[test]
     fn the_trend_scale_is_round() {
@@ -986,6 +940,16 @@ mod scale_tests {
         assert!(lo < 0.0 && hi > 0.0 && step > 0.0);
         let (lo, hi, _, _) = nice_scale(5.0, 5.0);
         assert!(lo < 5.0 && hi > 5.0);
+    }
+
+    #[test]
+    fn a_manual_scale_keeps_its_ends_and_finds_round_steps() {
+        assert_eq!(manual_scale(0.0, 100.0), (0.0, 100.0, 20.0, 5)); // 25 is no 1-2-5 step, 20 is
+        assert_eq!(manual_scale(90.0, 110.0), (90.0, 110.0, 5.0, 4));
+        assert_eq!(manual_scale(0.0, 1.0).3, 5); // 0.2: round on five steps
+        let (lo, hi, step, n) = manual_scale(0.0, 0.7);
+        assert_eq!((lo, hi, n), (0.0, 0.7, 4));
+        assert!((step - 0.175).abs() < 1e-12);
     }
 
     #[test]

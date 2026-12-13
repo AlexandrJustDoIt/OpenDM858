@@ -231,6 +231,77 @@ impl App {
 }
 
 /// A duration for the chart: `850 ms`, `12.5 s`, `4:05 min`, `2:10 h`.
+/// A round scale for a trace from `min` to `max`: 4, 5 or 6 grid steps of 1, 2 or 5 times a power of ten, the ends
+/// multiples of the step, the trace in the middle a little clear of both - of the three the one the trace fills
+/// most (four on a tie). Returns (low, high, step, steps).
+pub fn nice_scale(min: f64, max: f64) -> (f64, f64, f64, u32) {
+    let mut best = scale_of(min, max, 4);
+    for n in [5, 6] {
+        let s = scale_of(min, max, n);
+        if s.1 - s.0 < (best.1 - best.0) * (1.0 - 1e-9) {
+            best = s;
+        }
+    }
+    best
+}
+
+/// [`nice_scale`] with `n` steps.
+fn scale_of(min: f64, max: f64, n: u32) -> (f64, f64, f64, u32) {
+    let nf = n as f64;
+    let (mut min, mut max) = (min.min(max), min.max(max));
+    if max - min < 1e-15 {
+        // a flat trace: a sliver around the value
+        let m = (min.abs() * 0.05).max(1e-6) / 2.0;
+        min -= m;
+        max += m;
+    }
+    let pad = (max - min) * 0.04;
+    let (a, b) = (min - pad, max + pad);
+    let mut step = nice_step((b - a) / nf);
+    loop {
+        let lo = (a / step).floor() * step;
+        let hi = lo + nf * step;
+        if hi >= b || step > 1e30 {
+            // centred: move down by whole steps while the room above is the larger
+            let k = (((hi - b) - (a - lo)) / (2.0 * step)).floor().max(0.0);
+            let lo = lo - k * step;
+            // the ends as multiples of the step, without the float's dust
+            let lo = (lo / step).round() * step;
+            return (lo, lo + nf * step, step, n);
+        }
+        step = next_step(step);
+    }
+}
+
+/// The 1-2-5 value at or above `raw`.
+fn nice_step(raw: f64) -> f64 {
+    let raw = raw.max(1e-15);
+    let e = raw.log10().floor();
+    let p = 10f64.powf(e);
+    let f = raw / p;
+    let m = if f <= 1.0 + 1e-9 { 1.0 } else if f <= 2.0 + 1e-9 { 2.0 } else if f <= 5.0 + 1e-9 { 5.0 } else { 10.0 };
+    m * p
+}
+
+/// The next 1-2-5 value above `step`.
+fn next_step(step: f64) -> f64 {
+    nice_step(step * 1.5)
+}
+
+/// A scale the user set, `lo` to `hi`: 4, 5 or 6 steps when one of them is a round 1-2-5 step, else 4 equal ones.
+/// Returns (low, high, step, steps) as [`nice_scale`] does.
+pub fn manual_scale(lo: f64, hi: f64) -> (f64, f64, f64, u32) {
+    let span = hi - lo;
+    for n in [4u32, 5, 6] {
+        let step = span / n as f64;
+        let nice = nice_step(step);
+        if ((nice - step) / step).abs() < 1e-9 {
+            return (lo, hi, step, n);
+        }
+    }
+    (lo, hi, span / 4.0, 4)
+}
+
 pub fn fmt_duration(s: f64) -> String {
     if !s.is_finite() || s <= 0.0 {
         return "0 s".into();

@@ -42,7 +42,7 @@ mod tests;
 
 pub use action::Action;
 pub use history::save_dir;
-pub use chart::{fmt_duration, Chart, ChartView, Histogram, BIN_STEPS};
+pub use chart::{manual_scale, nice_scale, fmt_duration, Chart, ChartView, Histogram, BIN_STEPS};
 pub use clock::Clock;
 pub use control::{cont_hold_label, cont_threshold_list, ohm_text, RemoteMode, CONT_HOLD_STEPS};
 pub use front::Front;
@@ -154,6 +154,8 @@ pub enum MenuPage {
     /// The wired network: the addressing mode, the addresses, SSH, and the Apply.
     Ethernet,
     Limits,
+    /// The trend's Y scale: automatic or the user's low and high end.
+    TrendScale,
 }
 
 impl MenuPage {
@@ -167,6 +169,7 @@ impl MenuPage {
             Self::Hardware => "Hardware",
             Self::Ethernet => "Ethernet",
             Self::Limits => "Limit",
+            Self::TrendScale => "Trend Y scale",
         }
     }
 }
@@ -236,6 +239,10 @@ pub struct App {
     pub gamma_screen: bool,
     /// The trend or the value over the whole display (a tap on it; its close button, a tap or BACK end it).
     pub zoom: Zoom,
+    /// The trend's own Y scale: the function it is for, its low and high end (base units), and whether it is on.
+    /// Another function scales automatically until this one is back.
+    pub trend_scale: Option<(opendm858_dmm::Function, f64, f64)>,
+    pub trend_scale_on: bool,
     /// Whether continuity beeper output is currently commanded on (to toggle only on transitions).
     cont_beep_output: bool,
     /// Last DIODE beep range: 0=none, 1=0.030..0.75V, 2=0.75..2.0V.
@@ -424,6 +431,8 @@ impl App {
             gamma: Gamma::default(),
             gamma_screen: false,
             zoom: Zoom::None,
+            trend_scale: None,
+            trend_scale_on: false,
             cont_beep_output: false,
             diode_beep_range: 0,
             #[cfg(target_os = "linux")]

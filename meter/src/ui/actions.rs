@@ -100,6 +100,7 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     let q = queue.clone();
     g.on_brightness_set(move |pct| q.borrow_mut().push(Action::BrightnessSet(pct.clamp(0, 100) as u8)));
 
+    g.on_trend_yscale(fixed(Action::MenuOpen(crate::app::MenuPage::TrendScale)));
     g.on_zoom_trend(fixed(Action::ZoomToggle(crate::app::Zoom::Trend)));
     g.on_zoom_value(fixed(Action::ZoomToggle(crate::app::Zoom::Value)));
     g.on_zoom_off(fixed(Action::ZoomToggle(crate::app::Zoom::None)));

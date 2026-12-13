@@ -1,0 +1,42 @@
+# The trend's own Y scale: the Y AUTO chip opens its page; Manual starts from the automatic ends; Max and Min
+# typed in the trend's unit (mV here); Auto again turns it off.
+frames 300
+shot target/test-shots/trendscale-auto.png
+press YSCALE
+expect menu trendscale
+press Y scale
+press Max
+press C
+press 1
+press 0
+press 5
+press OK
+press Min
+press C
+press 9
+press 5
+press OK
+shot target/test-shots/trendscale-page.png
+press Close
+expect overlays none
+frames 2
+shot target/test-shots/trendscale-manual.png
+dpress TREND
+expect zoom trend
+frames 2
+shot target/test-shots/trendscale-full.png
+key back
+# min above max is refused, the keyboard stays
+press YSCALE
+press Min
+press C
+press 2
+press 0
+press 0
+press OK
+expect toast min must be below max
+press Cancel
+press Y scale
+press Close
+frames 2
+shot target/test-shots/trendscale-off.png
