@@ -75,8 +75,8 @@ const GT = (() => {
 // What the meter's simulated state does not hold: the list that is open (dd), the section's tab and the 2nd
 // measurement's function; the curtain's open pane, its messages (the events) and when they were last looked at; and the
 // meter around the measurement: the network, the USB stick, an update waiting, the clock set, control from the network
-// allowed and taken, viewers, logging, the touch lock, a command waiting for its second tap, warming up
-const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: true, clockSet: true, remoteCtl: true, viewers: 1, logging: false, touchlock: false, confirm: null,
+// allowed and taken, viewers, logging, the touch lock, a command waiting for its second tap, the power menu, warming up
+const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: true, clockSet: true, remoteCtl: true, viewers: 1, logging: false, touchlock: false, confirm: null, power: false,
   msgs: [{ sev: 'info', text: 'Warm-up done: the specification holds', t: Date.now() - 172 * 60000, t0: Date.now() - 172 * 60000, n: 1, pane: 'accuracy' },
     { sev: 'info', text: 'USB stick inserted: KINGSTON, 14.2 GB free', t: Date.now() - 25 * 60000, t0: Date.now() - 25 * 60000, n: 1, pane: 'usb' }],
   lan: true, wifi: 2, usb: true, remote: false, warming: false, beeper: true, limitsoff: false,
@@ -729,6 +729,30 @@ function keyboardHtml(P) {
     + actions(w) + '</div>';
 }
 
+// ---------------------------------------------------------------- the power menu
+// One press of the panel's power key: over the dimmed screen, SHUT DOWN and RESTART as two tiles and CANCEL under them,
+// on the function keys' columns 3-8 (the screen's middle), the card 16 px around them. A tile acts at once - the menu is
+// the question; a tap outside is CANCEL, and the key pressed again shuts down. Over everything, the curtain and the
+// settings included, and it takes touches through the touch lock.
+const PWR_ICON = {
+  down: '<path d="M15.4 13.7 A15 15 0 1 0 32.6 13.7 M24 6 V24"/>',
+  restart: '<path d="M38 25 A14 14 0 1 1 24 11 M19.5 6.5 L24 11 L19.5 15.5"/>',
+};
+function powerMenuHtml() {
+  if (!ui.power) return '';
+  const x0 = GT.keyL(3), x1 = GT.keyL(8) + GT.KW, tw = GT.keyL(5) + GT.KW - x0, th = 152, cap = 20, P = 16;
+  const h = P + cap + 12 + th + GT.GAP + GT.TH + P, body0 = GT.M + GT.RH + GT.GAP, body1 = GT.keysTop - GT.GAP;
+  const top = Math.round(body0 + (body1 - body0 - h) / 2);
+  const icon = k => `<svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${PWR_ICON[k]}</svg>`;
+  const tile = (k, label) => B('pwr:' + k, '', `width:${tw}px;height:${th}px;flex-direction:column;gap:14px;padding:0`, icon(k) + `<span>${label}</span>`, label);
+  // (the card's 1 px border outside its padding: the tiles' edges on the keys' columns)
+  return `<div class="a" data-act="pwr:cancel" data-power style="left:0;top:0;width:1024px;height:600px;z-index:70;background:rgba(0,0,0,.55)"></div>`
+    + `<div class="a kpanel" data-power style="left:${x0 - P - 1}px;top:${top - 1}px;width:${x1 - x0 + 2 * P + 2}px;height:${h + 2}px;z-index:71">`
+    + `<div class="dim" style="height:${cap}px;line-height:${cap}px;font-size:14px;text-align:center">Press the power key again to shut down</div>`
+    + `<div style="display:flex;gap:${GT.GAP}px;margin-top:12px">${tile('down', 'SHUT DOWN')}${tile('restart', 'RESTART')}</div>`
+    + `<div style="margin-top:${GT.GAP}px">${B('pwr:cancel', '', `width:${x1 - x0}px;height:${GT.TH}px`, 'CANCEL')}</div></div>`;
+}
+
 // ---------------------------------------------------------------- the whole screen
 // On the ground the rail and the function keys; between them two cards 8 px from the rail, each other and the keys, 16 px
 // of padding inside: the reading with its bar graph, and the section, whose tab row stands on the ground. Everything
@@ -761,5 +785,5 @@ function screen(s) {
     + reading(s, R, inkTop, F)
     + bar(s, L, barY, R, barH)
     + section(s, { x0: GT.M, x1: GT.R, y0: c2Top, y1: c2Bot, pad: CP, ground: P.bg })
-    + keys(s) + ddList(s) + curtainHtml(s) + settingsHtml(s) + '</div>';
+    + keys(s) + ddList(s) + curtainHtml(s) + settingsHtml(s) + powerMenuHtml() + '</div>';
 }

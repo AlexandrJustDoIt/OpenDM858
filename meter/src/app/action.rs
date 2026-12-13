@@ -103,6 +103,13 @@ pub enum Action {
     /// The Power pane's and the settings' buttons: a first tap arms one for three seconds, a second does it.
     PowerRestart,
     PowerDown,
+    /// The front panel's power key: the power menu; pressed again while the menu is open, the meter shuts down.
+    PowerKey,
+    /// The power menu's SHUT DOWN, RESTART and CANCEL: each at once, the menu having asked. CANCEL (and a tap outside
+    /// it, and Back) also tells the front panel's controller, which stops the switch-off the key started.
+    PowerMenuDown,
+    PowerMenuRestart,
+    PowerMenuCancel,
     /// Network > Forget this network: the Wi-Fi network's name and password go, Wi-Fi goes off and that is applied
     /// (armed first).
     WifiForget,
@@ -264,6 +271,29 @@ impl App {
             self.toast = "Rebooting...".into();
             self.restart_meter();
         }
+    }
+
+    /// Closes the power menu, then shuts the meter down (`Some(true)`), restarts it, or cancels (`None`): the front
+    /// panel's controller is told then, as the power key started it switching the meter off.
+    pub(super) fn power_menu(&mut self, down: Option<bool>) {
+        self.overlays.retain(|o| !matches!(o, Overlay::PowerMenu));
+        match down {
+            Some(true) => {
+                self.toast = "Shutting down...".into();
+                self.shut_down_meter();
+            }
+            Some(false) => {
+                self.toast = "Rebooting...".into();
+                self.restart_meter();
+            }
+            None => self.power_cancel = true,
+        }
+    }
+
+    /// Whether the power menu was cancelled since the last ask: the live loop then sends the front panel's controller
+    /// its CANCEL (`input::panel::PanelInput::cancel_power_off`).
+    pub fn take_power_cancel(&mut self) -> bool {
+        std::mem::take(&mut self.power_cancel)
     }
 
     pub(super) fn apply(&mut self, a: Action) -> Result<(), String> {
@@ -513,6 +543,11 @@ impl App {
             Action::UsbEject => self.eject_stick()?,
             Action::PowerRestart => self.power(false),
             Action::PowerDown => self.power(true),
+            Action::PowerKey if self.power_menu_open() => self.power_menu(Some(true)),
+            Action::PowerKey => self.push_overlay(Overlay::PowerMenu),
+            Action::PowerMenuDown => self.power_menu(Some(true)),
+            Action::PowerMenuRestart => self.power_menu(Some(false)),
+            Action::PowerMenuCancel => self.power_menu(None),
             Action::WifiForget => {
                 if self.arm(Armed::Forget) {
                     self.net.wifi_ssid.clear();

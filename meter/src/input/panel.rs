@@ -140,6 +140,20 @@ pub(crate) fn panel_frame_log(f: opendm858_hal::dm858::panel::Frame) -> String {
     format!("group={} code=0x{:02x} event=0x{:02x} name={name}", f.group, f.code, f.event)
 }
 
+/// The front panel controller's CANCEL (`POWER_CMD`): it stops the switch-off a press of the power key starts.
+pub(crate) fn power_cancel_frame() -> opendm858_hal::dm858::panel::Frame {
+    use opendm858_hal::dm858::panel::{power_cmd, send_group, Frame};
+    Frame::new(send_group::POWER_CMD, power_cmd::CANCEL, 0)
+}
+
+impl PanelInput {
+    /// Tells the front panel's controller that the power menu was cancelled: the meter stays on.
+    pub(crate) fn cancel_power_off(&self) {
+        self.send(&power_cancel_frame());
+        eprintln!("opendm858: panel: power menu cancelled, POWER_CMD CANCEL sent");
+    }
+}
+
 pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool, single: bool) {
     use opendm858_hal::dm858::panel::{led, send_group, Frame};
     let f = app.meter.settings().function;
@@ -274,11 +288,19 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
             }
         }
         key::AUTO => app::Action::Auto,
-        key::POWER => app::Action::Unsupported("POWER (panel)"),
+        key::POWER => app::Action::PowerKey,
         _ => return Some(app::Action::Unsupported("unknown panel key")),
     };
     if clear_shift {
         *shift = false;
     }
     Some(action)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cancel_is_the_frame_seen_to_keep_the_meter_on() {
+        assert_eq!(super::power_cancel_frame().encode(), [0xfa, 0x03, 0x02, 0x00, 0x67, 0xaf]);
+    }
 }

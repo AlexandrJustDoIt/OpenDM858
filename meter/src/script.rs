@@ -505,6 +505,7 @@ fn key(name: &str) -> Option<Action> {
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
         "back" => Action::Back,
+        "power" => Action::PowerKey,
         _ => return None,
     })
 }

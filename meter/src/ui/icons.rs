@@ -45,7 +45,7 @@ mod tests {
         let v = super::super::SlintView::new(true).expect("the Slint UI starts");
         let sheet = v.ui.global::<super::super::Meter>().get_icon_sheet();
         let px = sheet.to_rgba8().expect("the sheet is pixels");
-        assert_eq!((px.width(), px.height()), (576, 160));
+        assert_eq!((px.width(), px.height()), (576, 208));
         // ink in each cell, none on a cell's edge: every icon is whole inside its own
         let cell = |col: u32, row: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((row * 32 + y) * 576 + col * 48 + x) as usize].a;
@@ -69,6 +69,18 @@ mod tests {
             assert!(inside > 8 && !edge, "icon {col} of row {row}: {inside} px of ink, on the edge: {edge}");
         }
         assert_eq!(cell(1, 4).0, 0);
+        // the power menu's two, 48 x 48 in the last row (from y 160)
+        let big = |col: u32| {
+            let at = |x: u32, y: u32| px.as_slice()[((160 + y) * 576 + col * 48 + x) as usize].a;
+            let inside = (0..48).flat_map(|y| (0..48).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) > 0).count();
+            let edge = (0..48).any(|i| at(i, 0) > 0 || at(i, 47) > 0 || at(0, i) > 0 || at(47, i) > 0);
+            (inside, edge)
+        };
+        for col in 0..2 {
+            let (inside, edge) = big(col);
+            assert!(inside > 100 && !edge, "the power menu's icon {col}: {inside} px of ink, on the edge: {edge}");
+        }
+        assert_eq!(big(2).0, 0);
         // white ink: the colour is given where an icon is shown
         // (to the last step: where two parts of an icon lie over each other on a pixel's edge, the blend rounds)
         assert!(px.as_slice().iter().filter(|p| p.a == 255).all(|p| p.r.min(p.g).min(p.b) >= 254));
@@ -146,5 +158,7 @@ mod tests {
         }
         app.run(Action::TouchLock);
         look(&mut app, "the rail, touch locked");
+        app.run(Action::PowerKey);
+        look(&mut app, "the power menu");
     }
 }

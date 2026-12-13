@@ -155,7 +155,8 @@ impl SlintView {
     fn shut_out(&mut self, app: &mut App, t: Touch) -> bool {
         if t.phase == Phase::Down {
             self.shut_out.retain(|id| *id != t.id);
-            if !app.touch_lock {
+            // (the power menu takes a finger even so: the key that opened it was pressed on purpose)
+            if !app.touch_lock || app.power_menu_open() {
                 return false;
             }
             self.shut_out.push(t.id);
@@ -630,6 +631,34 @@ mod tests {
         assert_eq!(app.screen, Screen::Main);
         let err = v.press(&mut app, "No such button").unwrap_err();
         assert!(err.contains("there are: RUN, SINGLE"), "{err}");
+    }
+
+    #[test]
+    fn the_power_keys_menu_answers_its_buttons_and_draws_as_a_whole_frame() {
+        let (mut v, mut app) = (view(), App::new());
+        let mut shift = false;
+        // the panel's power key (its press) is the menu's key
+        let key = opendm858_hal::dm858::panel::Frame::new(1, opendm858_hal::dm858::panel::key::POWER, 0x0a);
+        let a = crate::input::panel::panel_action(&app, key, &mut shift).expect("the power key acts");
+        assert!(matches!(a, Action::PowerKey));
+        v.render(&app);
+        app.run(a);
+        // opening and closing it, the frames add up to what a whole frame draws
+        for _ in 0..2 {
+            let partial = v.canvas(&app).px.clone();
+            v.redraw_all();
+            assert!(partial == v.canvas(&app).px, "the frames differ from a whole frame ({})", app.overlay_words());
+            app.run(Action::PowerMenuCancel);
+        }
+        app.run(Action::PowerKey);
+        v.press(&mut app, "CANCEL").unwrap();
+        assert!(!app.power_menu_open());
+        app.run(Action::PowerKey);
+        v.press(&mut app, "RESTART").unwrap();
+        assert!(!app.power_menu_open() && app.toast.contains("Reboot"), "{}", app.toast);
+        app.run(Action::PowerKey);
+        v.press(&mut app, "SHUT DOWN").unwrap();
+        assert!(!app.power_menu_open() && app.toast.contains("Shut down"), "{}", app.toast);
     }
 
     #[test]

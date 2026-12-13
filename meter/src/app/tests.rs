@@ -895,6 +895,55 @@ fn a_power_button_is_armed_by_one_tap_and_done_by_the_next() {
 }
 
 #[test]
+fn the_power_key_opens_its_menu_and_a_second_press_shuts_down() {
+    let mut app = clocked();
+    let menu = |app: &App| matches!(app.overlays().last(), Some(Overlay::PowerMenu));
+    press(&mut app, Action::PowerKey);
+    assert!(menu(&app) && app.toast.is_empty(), "the menu, nothing done yet");
+    // CANCEL and Back close it and tell the panel's controller, once
+    press(&mut app, Action::PowerMenuCancel);
+    assert!(app.overlays().is_empty() && app.toast.is_empty());
+    assert!(app.take_power_cancel() && !app.take_power_cancel());
+    press(&mut app, Action::PowerKey);
+    assert!(!app.take_power_cancel(), "opening it tells nothing");
+    press(&mut app, Action::Back);
+    assert!(app.overlays().is_empty() && app.toast.is_empty() && app.take_power_cancel());
+    // the key again shuts down at once (which a simulated meter refuses), however long the menu stood open
+    press(&mut app, Action::PowerKey);
+    for _ in 0..300 {
+        app.measure();
+    }
+    press(&mut app, Action::PowerKey);
+    assert!(app.overlays().is_empty() && app.toast.contains("Shut down: only on the meter"), "{}", app.toast);
+    // the tiles: one tap each, nothing armed
+    press(&mut app, Action::PowerKey);
+    press(&mut app, Action::PowerMenuRestart);
+    assert!(app.overlays().is_empty() && app.toast.contains("Reboot: only on the meter"), "{}", app.toast);
+    press(&mut app, Action::PowerKey);
+    press(&mut app, Action::PowerMenuDown);
+    assert!(app.toast.contains("Shut down: only on the meter") && app.armed.is_none(), "{}", app.toast);
+    assert!(!app.take_power_cancel(), "shutting down or restarting cancels nothing");
+}
+
+#[test]
+fn the_power_menu_opens_over_whatever_is_open_and_leaves_it_there() {
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::PowerKey);
+    assert_eq!(app.overlay_words(), "curtain power");
+    press(&mut app, Action::PowerMenuCancel);
+    assert_eq!(app.overlay_words(), "curtain");
+    press(&mut app, Action::CurtainToggle);
+    // the keyboard stays under it, as it was
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    assert!(app.keyboard().is_some());
+    press(&mut app, Action::PowerKey);
+    assert!(app.power_menu_open() && app.keyboard().is_some(), "{}", app.overlay_words());
+    press(&mut app, Action::Back);
+    assert!(!app.power_menu_open() && app.keyboard().is_some());
+}
+
+#[test]
 fn a_stick_comes_and_goes_as_messages() {
     let mut app = clocked();
     assert!(app.stick().is_none() && app.messages().is_empty());

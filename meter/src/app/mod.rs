@@ -206,6 +206,9 @@ pub struct App {
     /// `lock_hold` times from when the finger came down on it.
     pub touch_lock: bool,
     pub lock_hold: Option<std::time::Instant>,
+    /// The power menu was cancelled: the front panel's controller is to be told, which stops the switch-off a press
+    /// of the power key started ([`App::take_power_cancel`]).
+    power_cancel: bool,
     /// The curtain was open at the last frame (`watch_curtain` sees it open and close).
     curtain_was_open: bool,
     /// The curtain's sheet between shut and open (`sheet.rs`), and whether it moves there or is there in one step:
@@ -370,6 +373,7 @@ impl App {
             files: files::Files::new(),
             touch_lock: false,
             lock_hold: None,
+            power_cancel: false,
             curtain_was_open: false,
             sheet: sheet::Sheet::new(),
             animate: false,

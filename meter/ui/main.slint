@@ -20,7 +20,7 @@ import { Section } from "section.slint";
 import { Keys } from "keys.slint";
 import { IconSheet } from "icons.slint";
 import { Curtain } from "curtain.slint";
-import { DropList, Toast, UpdateDialog } from "overlays.slint";
+import { DropList, PowerDialog, Toast, UpdateDialog } from "overlays.slint";
 import { Settings, SettingsList } from "settings.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
@@ -115,6 +115,8 @@ export component MainWindow inherits Window {
     }
     if Meter.kb-shown: KeyboardSheet {}
     if Meter.update-shown: UpdateDialog {}
+    // the power key's menu: over everything
+    if Meter.power-shown: PowerDialog {}
     if Meter.toast != "": Toast {
         x: (parent.width - self.width) / 2;
         y: Grid.keys-y - Grid.gap - 10px - self.height;
