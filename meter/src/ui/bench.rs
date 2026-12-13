@@ -93,9 +93,127 @@ pub fn bench(mut app: App) {
         }
         report(&format!("the section alone, {}", section.word()), &alone);
     }
+    // fingers on the trend: each frame the chart looks a little elsewhere - a pan, a few columns at a time, or the
+    // value axis zoomed by two fingers - over a minute of readings that scatter across it. Set (the chart drawn into
+    // its band) and drawn by Slint, apart
+    app.run(crate::app::Action::Section(crate::app::Section::Trend));
+    for i in 0..700u32 {
+        if app.meter.is_sim() {
+            app.set_input(0.05 + 0.0004 * f64::from((i * 7919) % 13) - 0.0024);
+        }
+        app.measure();
+    }
+    view.render(&app);
+    let width = view.ui.get_trend_points();
+    for name in ["a pan", "a value zoom"] {
+        let (mut set, mut draw, mut px) = (Duration::ZERO, Duration::ZERO, 0u64);
+        for i in 0..rounds {
+            if name == "a pan" {
+                app.run(crate::app::Action::TrendPan { dx: if i % 2 == 0 { 3 } else { -2 }, width });
+            } else {
+                app.run(crate::app::Action::TrendValueZoom { zoom: 1.0 + 0.02 * f64::from(i % 20 + 1) });
+            }
+            let t = Instant::now();
+            view.binding.push_part(&view.ui, &app, super::bind::Part::Rest);
+            slint::platform::update_timers_and_animations();
+            set += t.elapsed();
+            let t = Instant::now();
+            px += area(&view.draw());
+            draw += t.elapsed();
+        }
+        println!(
+            "ui-bench: the trend, {name} a frame: set in {:.2} ms, drawn in {:.2} ms, {} px",
+            ms(set) / f64::from(rounds),
+            ms(draw) / f64::from(rounds),
+            px / u64::from(rounds)
+        );
+    }
+    app.run(crate::app::Action::TrendLive);
+
+    // hours of readings, as a long log has them - quiet stretches and ones that swing widely - and the spans over them:
+    // to hours from seconds and back, a pinch through every span, a pan and a zoom
+    {
+        use crate::app::{Action, TrendSpan};
+        let frame = |view: &mut SlintView, app: &App| {
+            let t = Instant::now();
+            view.binding.push_part(&view.ui, app, super::bind::Part::Rest);
+            slint::platform::update_timers_and_animations();
+            let set = t.elapsed();
+            let t = Instant::now();
+            view.draw();
+            (set, t.elapsed())
+        };
+        let line = |what: &str, (set, draw): (Duration, Duration)| {
+            println!("ui-bench:   {what}: set in {:.1} ms, drawn in {:.1} ms", ms(set), ms(draw));
+        };
+        // six hours at the fastest rate - most of the memory's million readings - from a simulated DM858 of its own,
+        // whose noise makes the stretches: a hundred-thousandth of the 1 V range, then a tenth of it
+        let mut app = App::start(
+            crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Dm858, crate::app::SIM_INPUT),
+            None,
+            crate::app::Clock::sim(crate::script::FRAME),
+        );
+        app.run(Action::Range(1));
+        for (rate, hours) in [(opendm858_dmm::Rate::Fast, 6u64)] {
+            app.run(Action::RateSet(rate));
+            app.run(Action::TrendSpanSet(TrendSpan::S10));
+            let t = Instant::now();
+            for k in 0..hours * 4 {
+                app.set_input(if k % 3 == 0 { -0.03 } else { 0.05 });
+                let _ = app.set_noise(if k % 2 == 0 { 1e-5 } else { 0.1 });
+                app.meter.advance(Duration::from_secs(900));
+            }
+            app.measure();
+            view.render(&app);
+            let n = app.meter.memory().span().len();
+            println!("ui-bench: the trend over {hours} h at {rate:?}: {n} readings, made in {:.1} s", t.elapsed().as_secs_f64());
+            for (from, to) in [(TrendSpan::S10, TrendSpan::H4), (TrendSpan::H4, TrendSpan::All), (TrendSpan::All, TrendSpan::S10)] {
+                app.run(Action::TrendSpanSet(from));
+                view.render(&app);
+                app.run(Action::TrendSpanSet(to));
+                line(&format!("{} to {}", from.label(), to.label()), frame(&mut view, &app));
+            }
+            // a pinch from 10 s through every span: a frame each
+            let (mut set, mut draw) = (Duration::ZERO, Duration::ZERO);
+            for span in TrendSpan::ALL {
+                app.run(Action::TrendSpanSet(span));
+                let (s, d) = frame(&mut view, &app);
+                (set, draw) = (set + s, draw + d);
+            }
+            line("a pinch through every span, all of it", (set, draw));
+            // over 4 h: a pan of 20 columns a frame and a zoom, ten frames each
+            app.run(Action::TrendSpanSet(TrendSpan::H4));
+            view.render(&app);
+            let width = view.ui.get_trend_points();
+            let (mut set, mut draw) = (Duration::ZERO, Duration::ZERO);
+            for _ in 0..10 {
+                app.run(Action::TrendPan { dx: 20, width });
+                let (s, d) = frame(&mut view, &app);
+                (set, draw) = (set + s, draw + d);
+            }
+            line("4 h, a pan a frame (of ten)", (set / 10, draw / 10));
+            let (mut set, mut draw) = (Duration::ZERO, Duration::ZERO);
+            for i in 0..10 {
+                app.run(Action::TrendValueZoom { zoom: 1.1 + 0.1 * f64::from(i) });
+                let (s, d) = frame(&mut view, &app);
+                (set, draw) = (set + s, draw + d);
+            }
+            line("4 h, a zoom a frame (of ten)", (set / 10, draw / 10));
+            // a pinch across from 4 h, smooth: the span 5 % shorter a frame, columns of another width each time
+            app.trend.reset();
+            view.render(&app);
+            let (mut set, mut draw) = (Duration::ZERO, Duration::ZERO);
+            for i in 1..=10 {
+                app.run(Action::TrendZoom { seconds: 14400.0 * 0.95f64.powi(i), x: width / 2, width });
+                let (s, d) = frame(&mut view, &app);
+                (set, draw) = (set + s, draw + d);
+            }
+            line("4 h, a smooth pinch a frame (of ten)", (set / 10, draw / 10));
+        }
+    }
+
     // the curtain: the sheet coming down over the screen and the screen coming back, in one step each; a pane in
     // the messages' place; and a second of it open, the readings going on under it
-    app.run(crate::app::Action::Section(crate::app::Section::Trend));
     view.render(&app);
     let (mut opens, mut closes) = (Vec::new(), Vec::new());
     for _ in 0..10 {

@@ -17,9 +17,10 @@
 //!                       the layout (the function row's buttons are DCV, ACV, ...; the settings' button is Menu)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   finger ID STEP X Y  one step of finger ID (0-9): down, move, up or cancel - several fingers, step by step
-//!   pinch CX CY FROM TO h|v
-//!                       two fingers about CX CY, FROM pixels apart moving to TO apart across (h) or up and down
-//!                       (v) in eight steps, both moving at once, then lifted
+//!   pinch CX CY FROM TO h|v|d
+//!                       two fingers about CX CY, FROM pixels apart moving to TO apart across (h), up and down (v)
+//!                       or on a slant (d: 45 degrees, down to the right) in eight steps, both moving at once, then
+//!                       lifted
 //!   pan2 X1 Y1 X2 Y2    two fingers 100 pixels apart across, their midpoint moved from X1 Y1 to X2 Y2 in eight
 //!                       steps, then lifted
 //!   doubletap X Y       two taps at one spot with no time between them (a double tap)
@@ -57,10 +58,10 @@
 //!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none), settings (what they
 //!                       show: measurement, display, sound, network, time, usb, updates, system, about,
 //!                       network/wifi, about/hardware; or none), brightness (percent), section (the view under the
-//!                       reading: trend|histogram|statistics|second), trend_span (the span's name, e.g. 1 min),
+//!                       reading: trend|histogram|statistics|second), trend_span (the span's name: 1 min, 37 s),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
-//!                       (0, 1 or 2), trend_scale (auto|range|hold|manual), trend_axis LO HI [TOL] (the manual
-//!                       axis, as shown, within TOL, 1e-9 by default), update (not checked, checking, up to date,
+//!                       (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL] (the values' magnification
+//!                       over their fitted scale, within TOL, 1e-9 by default), update (not checked, checking, up to date,
 //!                       VERSION available, downloading N%, failed, ...), filter (its name: Off, Moving 10, ...),
 //!                       readings (the core's readings so far),
 //!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
@@ -241,13 +242,19 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 arg(i)?.parse().map_err(|_| format!("pinch: argument {i} is not a number"))
             };
             let (cx, cy, from, to) = (n(1)?, n(2)?, n(3)?, n(4)?);
-            let across = match arg(5)? {
-                "h" => true,
-                "v" => false,
-                other => return Err(format!("pinch: {other} is not h or v")),
+            // the line the fingers lie along: across, up and down, or 45 degrees down to the right
+            let (ux, uy) = match arg(5)? {
+                "h" => (1.0, 0.0),
+                "v" => (0.0, 1.0),
+                "d" => (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2),
+                other => return Err(format!("pinch: {other} is not h, v or d")),
             };
             // the fingers' places at separation s
-            let at = |s: i32| if across { [(cx - s / 2, cy), (cx + s - s / 2, cy)] } else { [(cx, cy - s / 2), (cx, cy + s - s / 2)] };
+            let at = |s: i32| {
+                let h = f64::from(s) / 2.0;
+                let p = |k: f64| ((f64::from(cx) + k * h * ux).round() as i32, (f64::from(cy) + k * h * uy).round() as i32);
+                [p(-1.0), p(1.0)]
+            };
             let [a, b] = at(from);
             view.touches(app, &[Touch::new(0, Phase::Down, a.0, a.1)]);
             view.touches(app, &[Touch::new(1, Phase::Down, b.0, b.1)]);
@@ -555,7 +562,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "settings" => (app.settings_page().map_or("none".to_string(), |p| p.word()), rest.to_ascii_lowercase()),
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
         "brightness" => (app.brightness.to_string(), rest),
-        "trend_span" => (app.trend.span.label().to_string(), rest.clone()),
+        "trend_span" => (app.trend.span_label(), rest.clone()),
         "trend_points" => (app.meter.memory().span().len().to_string(), rest.clone()),
         "trend_view" => {
             let got = if app.trend.is_paused() { "paused" } else { "live" };
@@ -564,21 +571,13 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "trend_cursors" => (app.trend.cursors.iter().flatten().count().to_string(), rest.clone()),
         "trend_scale" => (app.trend.scale.word().to_string(), rest.to_ascii_lowercase()),
         "update" => (app.ota.status(), rest.clone()),
-        "trend_axis" => {
+        "trend_zoom" => {
             let num = |i: usize, what: &str| -> Result<f64, String> {
-                w.get(i).ok_or("trend_axis LO HI [TOL]")?.parse().map_err(|_| format!("trend_axis: {what} is not a number"))
+                w.get(i).ok_or("trend_zoom Z [TOL]")?.parse().map_err(|_| format!("trend_zoom: {what} is not a number"))
             };
-            let (lo, hi) = (num(1, "LO")?, num(2, "HI")?);
-            let tol = if w.len() > 3 { num(3, "TOL")? } else { 1e-9 };
-            if app.trend.scale != crate::app::TrendScale::Manual {
-                return Err(format!("the trend scale is {}, not manual", app.trend.scale.word()));
-            }
-            let (a, b) = app.trend.manual;
-            return if (a - lo).abs() <= tol && (b - hi).abs() <= tol {
-                Ok(())
-            } else {
-                Err(format!("trend_axis is {a} {b}, expected {lo} {hi} within {tol}"))
-            };
+            let (z, tol) = (num(1, "Z")?, if w.len() > 2 { num(2, "TOL")? } else { 1e-9 });
+            let is = app.trend.zoom_y;
+            return if (is - z).abs() <= tol { Ok(()) } else { Err(format!("trend_zoom is {is}, expected {z} within {tol}")) };
         }
         "section" => (app.section.word().to_string(), rest.to_ascii_lowercase()),
         "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),

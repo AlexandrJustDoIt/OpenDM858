@@ -51,8 +51,8 @@ real and verified against a calibrated Fluke.
   it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
   statistics of the readings on tabs; fourteen themes (dark, light, high contrast, amber, paper, ...) and
   selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
-  Multi-touch: two fingers pinch the trend's time span or its value scale and pan it, a double tap resets the view;
-  long lists and the settings scroll.
+  Multi-touch: two fingers zoom the trend's time span and magnify its fitted values - across, up and down or both,
+  in one gesture - and pan its time; a double tap resets the view; long lists and the settings scroll.
 - **The curtain**: pulled down from the middle of the top bar, or opened at a tap - the switches one reaches for
   (the beeper, a touch lock, a screenshot and a log of the readings to a USB stick, the theme, remote control),
   the brightness, how things stand (accuracy, the network with a code to scan for the remote page, the stick, the

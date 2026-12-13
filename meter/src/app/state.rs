@@ -170,7 +170,7 @@ impl App {
             if self.beeper { "on" } else { "off" },
             self.brightness,
             self.trend.kept_span().word(),
-            self.trend.kept_scale().word(),
+            self.trend.scale.word(),
             self.section.word(),
             super::filter_name(&self.meter.filter()).to_ascii_lowercase().replace(' ', ""),
             self.meter.settings().rate.word(),

@@ -364,8 +364,8 @@ fn display(app: &App) -> Vec<Group> {
     let scale = super::TrendScale::ALL.iter().map(|s| (s.name().to_string(), Action::TrendScaleSet(*s))).collect();
     let scale_at = super::TrendScale::ALL.iter().position(|s| *s == app.trend.scale);
     let mut scale_row = choice("Scale", scale, scale_at);
-    if app.trend.scale == super::TrendScale::Manual {
-        scale_row = scale_row.note("Two fingers set it now; a double tap undoes them");
+    if app.trend.zoom_y > 1.0 {
+        scale_row = scale_row.note("Two fingers magnify it now; a double tap undoes them");
     }
     vec![
         Group::titled(
@@ -379,7 +379,7 @@ fn display(app: &App) -> Vec<Group> {
         ),
         Group::titled(
             "Trend",
-            vec![drop("Span", app.trend.span.label(), Action::TrendSpanDropdown, ListKind::TrendSpan), scale_row],
+            vec![drop("Span", app.trend.span_label(), Action::TrendSpanDropdown, ListKind::TrendSpan), scale_row],
         ),
     ]
 }
@@ -852,7 +852,7 @@ mod tests {
         let (starts, _) = options(system, "Starts with");
         assert_eq!(starts[1].1, Action::BootDefaultSet(false));
         let (scale, at) = options(display, "Scale");
-        assert_eq!(scale.len(), 3, "Auto, Range and Hold: the manual axis is two fingers'");
+        assert_eq!(scale.len(), 3, "Auto, Range and Hold: two fingers magnify whichever is on");
         assert_eq!(at, Some(0));
     }
 

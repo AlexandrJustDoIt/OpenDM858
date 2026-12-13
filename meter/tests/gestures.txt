@@ -1,6 +1,7 @@
-# Two fingers on the trend's plot: a pinch across steps the span, one up and down sets a manual value axis, the
-# midpoint pans, a double tap resets the view. Two fingers anywhere else, or on another view of the section, do
-# nothing, and a second finger never lets the first one click.
+# Two fingers on the trend's plot: a pinch across zooms the span, one up and down magnifies the values over their
+# fitted scale (the value axis is fitted always: nothing pans it), the midpoint moving across pans the time, a double
+# tap resets the view. Two fingers anywhere else, or on another view of the section, do nothing, and a second finger
+# never lets the first one click.
 input 0.05
 frames 100
 input 0.07
@@ -8,23 +9,27 @@ frames 100
 expect trend_span 1 min
 expect trend_scale auto
 
-# apart across: shorter spans, a step each time the fingers' separation grows by 1.4 (100 -> 200 px: two steps)
+# apart across: a shorter span, by as much as the fingers' distance grew from where the pinch took hold (100 -> 200 px
+# in eight moves: it takes hold at 125 px, and the minute becomes 125/200 of it)
 pinch 600 390 100 200 h
-expect trend_span 10 s
+expect trend_span 37 s
 expect trend_view live
 expect trend_cursors 0
-# together: longer again
+# together: longer again (from 175 px, where it takes hold, to 100: 175/100 of that) - and 65 s is more than the 20 s
+# of readings there are: the whole history, All
 pinch 600 390 200 100 h
-expect trend_span 1 min
+expect trend_span All
 
-# apart up and down: the value axis zooms about the fingers, a manual scale
+# apart up and down: the values magnified about the middle of their fitted scale, which stays automatic (60 -> 120 px
+# in eight moves: it joins at 82 px, so 120/82)
 pinch 600 390 60 120 v
-expect trend_scale manual
+expect trend_zoom 1.4634 0.0001
+expect trend_scale auto
 expect trend_view live
-shot target/test-shots/gestures-manual.png
-# together up and down: out again, still manual
+shot target/test-shots/gestures-magnified.png
+# together up and down: less magnified, and never less than the fitted scale (from 98 px to 60: under 1)
 pinch 600 390 120 60 v
-expect trend_scale manual
+expect trend_zoom 1
 
 # two fingers moved across together: the chart looks back
 pan2 600 390 800 390
@@ -38,6 +43,22 @@ expect trend_cursors 0
 expect trend_span 1 min
 expect trend_scale auto
 
+# two fingers moved up and down together: nothing - the value axis is never panned on its own
+pan2 600 360 600 440
+expect trend_view live
+expect trend_scale auto
+
+# apart on a slant: both at once - the span by the spread across (88 -> 142 px from where it joined: the minute by
+# 88/142), the values by the spread up and down, as much
+pinch 600 390 100 200 d
+expect trend_span 37 s
+expect trend_zoom 1.6136 0.0001
+expect trend_scale auto
+expect trend_view live
+doubletap 600 390
+expect trend_span 1 min
+expect trend_zoom 1
+
 # taps apart are two cursors, not a double tap
 tap 820 400
 tap 520 400
@@ -45,29 +66,39 @@ expect trend_cursors 2
 press LIVE
 expect trend_cursors 0
 
-# a manual axis ends with the readings it was set on: Clear
+# a scale picked from the list is shown whole, and stays after a double tap
 pinch 600 390 60 120 v
-expect trend_scale manual
-press CLEAR
-expect trend_scale auto
-
-# a scale picked from the list ends it too, and stays after a double tap
-pinch 600 390 60 120 v
-expect trend_scale manual
+expect trend_zoom 1.4634 0.0001
 press Menu
 press Display
 press Scale: Range
 expect trend_scale range
+expect trend_zoom 1
 press Close
 pinch 600 390 60 120 v
-expect trend_scale manual
+expect trend_zoom 1.4634 0.0001
+expect trend_scale range
 doubletap 600 390
 expect trend_scale range
+expect trend_zoom 1
 press Menu
 press Display
 press Scale: Auto
 press Close
 expect trend_scale auto
+
+# a magnification ends with the readings it was made on: Clear
+pinch 600 390 60 120 v
+expect trend_zoom 1.4634 0.0001
+press CLEAR
+expect trend_zoom 1
+# and over a steady reading (all there is since the clear) the fitted scale is a count of the last digit already,
+# its narrowest: a pinch magnifies no further than that (the count, 1.2 times over, rounded to its divisions)
+pinch 600 390 60 120 v
+expect trend_zoom 1.2 0.0001
+doubletap 600 390
+expect trend_zoom 1
+
 
 # two fingers on a function button: the first finger's press ends without a click
 expect function DCV

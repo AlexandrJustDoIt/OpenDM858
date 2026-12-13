@@ -519,30 +519,30 @@ fn the_chart_is_live_again_when_the_readings_start_over() {
     for _ in 0..30 {
         app.measure();
     }
-    // an hour by a pinch (`steps` spans longer), a cursor by a tap, an axis by two fingers
-    let made = |app: &mut App, steps: i32| {
-        press(app, Action::TrendSpanStep { steps, x: 400, width: 858 });
+    // 12 s by a pinch, a cursor by a tap, the values magnified by two fingers
+    let made = |app: &mut App| {
+        press(app, Action::TrendZoom { seconds: 12.0, x: 400, width: 858 });
         press(app, Action::TrendTap { x: 400, width: 858 });
-        press(app, Action::TrendAxis { lo: 0.04, hi: 0.06 });
+        press(app, Action::TrendValueZoom { zoom: 3.0 });
         assert!(app.trend.is_paused() && app.trend.cursors[0].is_some());
-        assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::H1, TrendScale::Manual));
+        assert_eq!((app.trend.span_label().as_str(), app.trend.zoom_y), ("12 s", 3.0));
     };
-    made(&mut app, -4);
+    made(&mut app);
     // a range keeps the readings, and so the view
     press(&mut app, Action::Range(1));
     assert!(app.trend.is_paused() && app.trend.cursors[0].is_some());
-    assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::H1, TrendScale::Manual));
+    assert_eq!((app.trend.span_label().as_str(), app.trend.zoom_y), ("12 s", 3.0));
     // another function starts them over
     press(&mut app, Action::Function(Function::Acv));
     assert!(!app.trend.is_paused(), "live again");
     assert_eq!(app.trend.cursors, [None, None]);
-    assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::M1, TrendScale::Auto), "as before the gestures");
+    assert_eq!((app.trend.span, app.trend.free, app.trend.zoom_y), (TrendSpan::M1, None, 1.0), "as before the gestures");
     // so does a clear; a span picked from the list is a setting, and stays
     press(&mut app, Action::TrendSpanSet(TrendSpan::M10));
-    made(&mut app, -2);
+    made(&mut app);
     press(&mut app, Action::TrendClear);
     assert!(!app.trend.is_paused() && app.trend.cursors == [None, None]);
-    assert_eq!((app.trend.span, app.trend.scale), (TrendSpan::M10, TrendScale::Auto));
+    assert_eq!((app.trend.span, app.trend.free, app.trend.zoom_y, app.trend.scale), (TrendSpan::M10, None, 1.0, TrendScale::Auto));
 }
 
 /// A meter on a clock that moves 100 ms a frame from half past nine, as in the scripts.

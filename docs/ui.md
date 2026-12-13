@@ -77,8 +77,8 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     deviation beside its band's edge. The value scale follows the readings down to one count of the read-out's last
     digit from top to bottom, so it resolves a tenth of that digit - the place the average and the deviation are
     written in - and the noise under the last digit shows as what it is. A tap stops it and sets a cursor, a second one a window (the marks and the
-    count then cover the readings between them), a drag pans, LIVE returns to now. The span is set by two fingers or
-    in *Display*.
+    count then cover the readings between them), a drag pans (back to now it is live again), LIVE returns to now. The
+    span is set in *Display*, or smoothly by two fingers to any span between.
   - *Histogram:* the readings since the last clear, counted in steps of a tenth of the read-out's last digit and
     shown in at most forty bars of a round width: a tenth of a count each where the readings are that close, else
     two tenths, half a count, a count, two counts and so on. The scale is in percent of the readings and settles as
@@ -167,12 +167,24 @@ leaves there is everything's.
   ignored, and after a gesture nothing happens until every finger is up (or a second one lands again: a new
   gesture). The panel's fingers and the browser's are separate: they never make one gesture.
 - **A gesture on the trend** acts on the chart if the fingers' midpoint starts on its plot (`trend-grid-x/y`,
-  `trend-points`, `trend-rows`), on the main screen with nothing open over it and the trend on show; anywhere
-  else it does nothing. The first motion past 16 px decides it for good: the fingers' horizontal separation steps the
-  span (a step each factor 1.4, from a separation of at least 40 px), their vertical separation zooms the value axis
-  (a manual scale, the value under the fingers kept under them: `scale::by_fingers`), the midpoint moving pans - the
-  time across, the value up and down once it has moved past 16 px. Moves are judged a frame at a time (both fingers'
-  steps of a frame, then `Gestures::flush`): one finger's step alone would look like a pinch.
+  `trend-points`, `trend-rows`), on the main screen with nothing open over it and the trend on show; anywhere else it
+  does nothing. Two fingers are a spread across, a spread up and down (each taken as 40 px at least) and a midpoint,
+  and each of three motions acts on its own once it has passed 16 px, at any moment of the gesture and from where it
+  is then, until a finger lifts: the spread across zooms the span, the spread up and down magnifies the values, the
+  midpoint moving across pans the time. A pinch across, then up and down, then on a slant, is one gesture; fingers
+  that drift a little as they pan stay within the 16 px and change nothing else. The span follows its spread smoothly
+  - the span when the zoom joined times that spread over the one now, so twice as far apart is half the span - from
+  10 s up, on a grid of 32 steps an octave (a pixel's jitter moves nothing) that lands on a preset within half a step
+  (`Trend::zoom`); asked for the whole history or more from a view that showed less of it, it is All, and a view
+  longer than the history (a long span over few readings) goes no further than 4 h. The values are magnified the same
+  way over their fitted scale (`Trend::zoom_y`): the axis on show is its span over the magnification, about the
+  average of the readings on show - the middle of the trace, wherever the fitted scale has its middle (headroom,
+  round divisions, the limits kept in view, wider readings it still holds) - so Auto stays Auto and the trace stays
+  in the chart as it pans and the readings come, and no further in than a count of the last digit, the finest a
+  fitted scale goes. The value axis is never panned: the midpoint moving up and down does nothing. A pan or a zoom
+  that asks for now or later makes the chart live again, on its span and its magnification (`Trend::look_at`). Moves
+  are judged a frame at a time (both fingers' steps of a frame, then `Gestures::flush`): one finger's step alone
+  would look like a pinch.
 - **The curtain's handles and the lock** are the screen's own, before the recognizer (`SlintView::pull`,
   `SlintView::shut_out`): a finger that comes down on a handle has the sheet until it lifts, whatever it does
   meanwhile, and nothing of it reaches Slint (the handles' own taps are a script's and the remote page's). With
@@ -400,7 +412,10 @@ faces and over every span of the trend.
 
 The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), kept by `Columns` in
 `dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one, and
-moves the columns on when time passes a slot. The chart is drawn again when a column changed: once a column holds a
+moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart is
+wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
+few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a frame
+([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a column holds a
 reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already fills the
 chart moves nothing and redraws nothing. The trend and the histogram share one place and one set of labels
 (`trend-ylabels`, `trend-xlabels`): only the view on show is computed. The scripts set the simulator's noise with `noise F`, pick a view with `press Histogram` and check
@@ -417,8 +432,21 @@ finger; `expect` checks the state and stops the script with its line number when
 - `cargo test` in `meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
   frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
   long folder scrolls and a drag through it installs nothing, a touch on a dimmed screen only wakes it, a second
-  finger cancels a held-back press, the value under two fingers stays under them, the curtain's sheet follows a finger
+  finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the curtain's sheet follows a finger
   and every frame of its way is what a whole frame draws, a locked screen takes a hold on the handle alone).
+- The trend under random fingers (`src/ui/fuzz.rs`): one and two fingers on the chart and beside it - taps, drags,
+  pinches, pans, cancels, a third finger, and now and then two fingers kept down for seconds, pinching, turning and
+  panning at once - with readings, clears, spans, scales, functions, ranges, REL and holds
+  between them, over hours of readings from the simulated DM858 (its noise and its timing) in quiet and wildly
+  swinging stretches, at each rate in turn. After every step: the view in the history and the time, the cursors, the
+  axis finite and the right way up, nothing left of a gesture once its fingers are up, no label reading NaN or inf,
+  the chart's columns those the memory makes afresh, and now and then the frames adding up to a whole frame. What the
+  runs went through is counted and printed - the checks, those of a chart looked back at or on a scale set by
+  fingers, the spans pinched, the narrowest and the widest scale, the checks with the memory full - and the brief run
+  fails when the fingers stop reaching the chart. `cargo test fuzz` runs three seeds briefly; `OPEN_DM_FUZZ=STEPS
+  cargo test --release fuzz -- --ignored --nocapture` runs eight long ones over eight hours of readings, which at
+  Fast overfill the memory (`OPEN_DM_FUZZ_HOURS`, `OPEN_DM_FUZZ_SEED`). A failure names its seed, its step and the
+  steps before it.
 - The curtain in a script (`tests/curtain.txt`): the sheet is open or shut in one step, so a picture after a tap is
   the settled screen (`App::animate` is the running meter's). What the meter would find around it is said: `net`
   (the links), `usb DIR` (a folder as the stick), `clock` (the simulated clock's time, or `lost`), `viewers` (who

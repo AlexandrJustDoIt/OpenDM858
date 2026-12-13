@@ -467,11 +467,11 @@ impl App {
         }
     }
 
-    /// What the trend's readings are as shown: the memory (the other read-out's after a swap), its segment and the
-    /// REL offset. A manual axis belongs to one of them.
-    pub(crate) fn trend_key(&self) -> (u64, u64, u64) {
+    /// What the trend's readings are: the memory (the other read-out's after a swap) and its segment. What the
+    /// fingers made of the chart belongs to them.
+    pub(crate) fn trend_key(&self) -> (u64, u64) {
         let mem = self.meter.memory();
-        (std::sync::Arc::as_ptr(&mem) as u64, mem.span().generation, self.trend_offset().to_bits())
+        (std::sync::Arc::as_ptr(&mem) as u64, mem.span().generation)
     }
 
     pub fn chart_at(&self, width: i32) -> ChartAt {

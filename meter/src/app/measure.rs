@@ -60,16 +60,12 @@ impl App {
         self.poll_ota();
         // what the fingers made of the chart belongs to the readings it was made on. When those start over (another
         // function, a clear) or the other read-out's take their place (a swap), the chart shows now again, without
-        // cursors, on the span and the scale from before the gestures: a look back would look at readings that are
-        // no more, and a span of hours would show the new ones as a line on its edge. REL only moves the values: it
-        // ends a manual axis alone
+        // cursors, on the span from before the gestures and the values as fitted: a look back would look at readings
+        // that are no more, and a span of hours would show the new ones as a line on its edge
         let key = self.trend_key();
-        if self.trend.readings != (key.0, key.1) {
+        if self.trend.readings != key {
             self.trend.reset();
-            self.trend.readings = (key.0, key.1);
-        }
-        if self.trend.scale == super::TrendScale::Manual && self.trend.manual_for != key {
-            self.trend.leave_manual();
+            self.trend.readings = key;
         }
         let now = self.clock.now();
         // the limits as the screen sets them: the core judges each reading by them

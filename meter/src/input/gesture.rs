@@ -7,10 +7,13 @@
 //! never taps, a third is ignored, and once a gesture ends nothing happens until every finger is up (or a second one
 //! lands again: a new gesture).
 //!
-//! A gesture whose midpoint starts on the trend's grid acts on the chart; anywhere else it does nothing. The first of
-//! four motions to pass [`SLOP`] decides what it is, for the whole gesture: the fingers' horizontal separation steps
-//! the time span (each factor [`STEP`]), their vertical separation zooms the value axis, and the midpoint moving pans -
-//! the time across, the value up and down. The panel's fingers and the remote page's never make one gesture together.
+//! A gesture whose midpoint starts on the trend's grid acts on the chart; anywhere else it does nothing. Two fingers
+//! are a spread across, a spread up and down, and a midpoint, and each of three motions acts on its own once it has
+//! passed [`SLOP`], at any moment of the gesture and from where it is then, until a finger lifts: the spread across
+//! zooms the time span, the spread up and down magnifies the values, the midpoint moving across pans the time. A
+//! pinch across, then up and down, then on a slant, is one gesture. The value axis is fitted to the readings always:
+//! the midpoint moving up and down does nothing, and fingers that drift as they pan stay within the slop. The panel's
+//! fingers and the remote page's never make one gesture together.
 //!
 //! A gesture's moves are judged a frame at a time ([`Gestures::flush`], after each batch of steps, or before the next
 //! finger lands or lifts): a frame moves both fingers one after the other, and one finger's step alone would look
@@ -50,13 +53,14 @@ pub(crate) enum ChartGesture {
     Start,
     /// It ended (a finger lifted).
     End,
-    /// The time span: `steps` > 0 a shorter span (the fingers apart), < 0 a longer one; `x` the midpoint's column.
-    Span { steps: i32, x: i32 },
+    /// The time span: the fingers' spread across `s` now and `s0` when the zoom joined - the span then times `s0 / s`
+    /// (apart: shorter); `x` the midpoint's column.
+    Zoom { s0: f32, s: f32, x: i32 },
     /// The midpoint moved `dx` columns across: the time pans, as a one-finger drag does.
     Pan { dx: i32 },
-    /// The value axis: the midpoint's row `m` and the fingers' vertical separation `s`, now and when it began (`m0`,
-    /// `s0`). The value under `m0` stays under the fingers; `s` == `s0` is a pan.
-    Value { m0: f32, s0: f32, m: f32, s: f32 },
+    /// The values: the fingers' spread up and down `s` now and `s0` when the magnification joined - the values
+    /// magnified then, times `s / s0` (apart: more).
+    Values { s0: f32, s: f32 },
 }
 
 /// What a finger step comes to.
@@ -70,23 +74,18 @@ pub(crate) enum Out {
 pub(crate) const SLOP: f32 = 16.0;
 /// The least separation a scale is taken from, px: two fingers close together make no wild ratios.
 const MIN_SEP: f32 = 40.0;
-/// The separation factor of one span step.
-pub(crate) const STEP: f32 = 1.4;
 
 type P = (f32, f32);
 
-/// What a two-finger gesture turned out to be.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
-    /// nothing has passed the slop yet
-    Open,
-    /// the horizontal separation steps the span; `base` the separation of the last step
-    Span { base: f32 },
-    /// the vertical separation zooms the value axis, from the midpoint row and separation when it began
-    Zoom { m0: f32, s0: f32 },
-    /// the midpoint pans: across from `x` (whole columns emitted, the rest carried), up and down from `y` once that
-    /// passed the slop (`v`)
-    Move { x: f32, y: f32, v: bool },
+/// What a two-finger gesture does: each motion, once it has passed the slop, from where it was then.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Moves {
+    /// the pan: the midpoint's x it goes on from (whole columns emitted, the rest carried)
+    pan: Option<f32>,
+    /// the span: the spread across it took hold at, and the one last reported
+    span: Option<(f32, f32)>,
+    /// the values: the spread up and down they took hold at, and the one last reported
+    values: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,7 +96,7 @@ struct Two {
     start: (P, P),
     /// the grid, when the gesture began on it
     on: Option<Area>,
-    mode: Mode,
+    moves: Moves,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -211,7 +210,7 @@ impl Group {
         if on.is_some() {
             out.push(Out::Chart(ChartGesture::Start));
         }
-        State::Two(Two { a, b, start: (pa, pb), on, mode: Mode::Open })
+        State::Two(Two { a, b, start: (pa, pb), on, moves: Moves::default() })
     }
 }
 
@@ -219,60 +218,49 @@ fn mid(a: P, b: P) -> P {
     ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
 }
 
+/// Two fingers' spreads across and up and down: a scale is taken from [`MIN_SEP`] at least.
+fn spread(a: P, b: P) -> (f32, f32) {
+    ((a.0 - b.0).abs().max(MIN_SEP), (a.1 - b.1).abs().max(MIN_SEP))
+}
+
 impl Two {
-    /// The fingers moved: decides the gesture once a motion passes the slop, then reports what it does.
+    /// The fingers moved: each motion that has passed the slop joins, and reports what it does.
     fn track(&mut self, pa: P, pb: P, out: &mut Vec<Out>) {
         let Some(area) = self.on else { return };
-        let (sx, sy) = ((pa.0 - pb.0).abs(), (pa.1 - pb.1).abs());
-        let m = mid(pa, pb);
-        if self.mode == Mode::Open {
-            let (sa, sb) = self.start;
-            let (sx0, sy0, m0) = ((sa.0 - sb.0).abs(), (sa.1 - sb.1).abs(), mid(sa, sb));
-            let motions = [(sx - sx0).abs(), (sy - sy0).abs(), (m.0 - m0.0).abs(), (m.1 - m0.1).abs()];
-            let (k, &d) = motions.iter().enumerate().fold((0, &0.0), |b, (i, d)| if *d > *b.1 { (i, d) } else { b });
-            if d <= SLOP {
-                return;
-            }
-            self.mode = match k {
-                0 => Mode::Span { base: sx0.max(MIN_SEP) },
-                1 => Mode::Zoom { m0: m.1, s0: sy.max(MIN_SEP) },
-                _ => Mode::Move { x: m.0, y: m.1, v: k == 3 },
-            };
+        let (sa, sb) = self.start;
+        let ((wide, high), (wide0, high0)) = (spread(pa, pb), spread(sa, sb));
+        let (m, m0) = (mid(pa, pb), mid(sa, sb));
+        let mv = &mut self.moves;
+        // each joins from where it is when it passes the slop, so nothing jumps
+        if mv.pan.is_none() && (m.0 - m0.0).abs() > SLOP {
+            mv.pan = Some(m.0);
+        }
+        if mv.span.is_none() && (wide - wide0).abs() > SLOP {
+            mv.span = Some((wide, wide));
+        }
+        if mv.values.is_none() && (high - high0).abs() > SLOP {
+            mv.values = Some((high, high));
         }
         let col = |x: f32| ((x - area.x as f32) as i32).clamp(0, area.w - 1);
-        let row = |y: f32| y - area.y as f32;
-        match &mut self.mode {
-            Mode::Open => {}
-            Mode::Span { base } => {
-                let mut steps = 0;
-                while sx >= *base * STEP {
-                    *base *= STEP;
-                    steps += 1;
-                }
-                while sx.max(MIN_SEP) <= *base / STEP {
-                    *base /= STEP;
-                    steps -= 1;
-                }
-                if steps != 0 {
-                    out.push(Out::Chart(ChartGesture::Span { steps, x: col(m.0) }));
-                }
+        // the pan first: the time under the fingers comes with them, then the span zooms about it
+        if let Some(x) = &mut mv.pan {
+            let dx = (m.0 - *x).trunc();
+            if dx != 0.0 {
+                out.push(Out::Chart(ChartGesture::Pan { dx: dx as i32 }));
+                *x += dx;
             }
-            Mode::Zoom { m0, s0 } => {
-                out.push(Out::Chart(ChartGesture::Value { m0: row(*m0), s0: *s0, m: row(m.1), s: sy.max(MIN_SEP) }));
+        }
+        // the span and the values follow their spreads, a pixel's change at a time
+        if let Some((s0, last)) = &mut mv.span {
+            if (wide - *last).abs() >= 1.0 {
+                *last = wide;
+                out.push(Out::Chart(ChartGesture::Zoom { s0: *s0, s: wide, x: col(m.0) }));
             }
-            Mode::Move { x, y, v } => {
-                let dx = (m.0 - *x).trunc();
-                if dx != 0.0 {
-                    out.push(Out::Chart(ChartGesture::Pan { dx: dx as i32 }));
-                    *x += dx;
-                }
-                if !*v && (m.1 - *y).abs() > SLOP {
-                    // the value joins the pan from here, so the axis does not jump
-                    (*v, *y) = (true, m.1);
-                }
-                if *v {
-                    out.push(Out::Chart(ChartGesture::Value { m0: row(*y), s0: MIN_SEP, m: row(m.1), s: MIN_SEP }));
-                }
+        }
+        if let Some((s0, last)) = &mut mv.values {
+            if (high - *last).abs() >= 1.0 {
+                *last = high;
+                out.push(Out::Chart(ChartGesture::Values { s0: *s0, s: high }));
             }
         }
     }
@@ -326,8 +314,9 @@ mod tests {
     }
 
     /// The span steps a gesture's outputs add up to.
-    fn span_steps(out: &[Out]) -> i32 {
-        chart(out).iter().map(|c| if let ChartGesture::Span { steps, .. } = c { *steps } else { 0 }).sum()
+    /// The last zoom of the span: the distances it was taken from and to, and the midpoint's column.
+    fn last_zoom(out: &[Out]) -> Option<(f32, f32, i32)> {
+        chart(out).iter().rev().find_map(|c| if let ChartGesture::Zoom { s0, s, x } = c { Some((*s0, *s, *x)) } else { None })
     }
 
     fn pointers(out: &[Out]) -> Vec<(Pointer, i32, i32)> {
@@ -379,48 +368,139 @@ mod tests {
     }
 
     #[test]
-    fn a_horizontal_pinch_steps_the_span_by_factors_of_its_step() {
-        // 100 px apart, spread to 300: log1.4(3) = 3.26, three shorter spans; the midpoint column in the grid
+    fn a_pinch_across_zooms_the_span_by_the_fingers_distance() {
+        // 100 px apart, spread to 300 at 10 px a frame: it takes hold at 120 px, and the span follows the distance
+        // from there, a zoom each frame it changes; the midpoint column in the grid
         let mut g = Gestures::default();
         let mut out = two(&mut g, (550.0, 400.0), (650.0, 400.0));
         out.extend(moves(&mut g, (550.0, 400.0), (650.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 20));
-        assert_eq!(span_steps(&out), 3);
-        // the midpoint column: both fingers' moves are one frame
-        assert!(chart(&out).iter().all(|c| !matches!(c, ChartGesture::Span { x, .. } if *x != 300)), "{out:?}");
         assert_eq!(chart(&out).first(), Some(&ChartGesture::Start));
-        // pinched back in to 50 px: log1.4(50/300) = -5.3, five longer spans on the way
+        assert_eq!(last_zoom(&out), Some((120.0, 300.0, 300)), "both fingers' moves are one frame");
+        assert_eq!(chart(&out).iter().filter(|c| matches!(c, ChartGesture::Zoom { .. })).count(), 18);
+        assert_eq!(pan(&out), 0);
+        // pinched back in to 50 px
         let out = moves(&mut g, (450.0, 400.0), (750.0, 400.0), (12.5, 0.0), (-12.5, 0.0), 10);
-        assert_eq!(span_steps(&out), -5);
+        assert_eq!(last_zoom(&out), Some((120.0, 50.0, 300)));
         assert_eq!(chart(&run(&mut g, &[t(0, Phase::Up, 575, 400)])), [ChartGesture::End]);
     }
 
     #[test]
-    fn a_vertical_pinch_zooms_the_value_from_where_it_engaged() {
+    fn a_pinch_up_and_down_magnifies_the_values_and_never_pans_them() {
+        // 40 px apart up and down, spread to 120 at 4 px a frame: it joins at 60 px, past the slop
         let mut g = Gestures::default();
         two(&mut g, (600.0, 380.0), (600.0, 420.0));
         let out = moves(&mut g, (600.0, 380.0), (600.0, 420.0), (0.0, -2.0), (0.0, 2.0), 20);
-        let values: Vec<_> = chart(&out).into_iter().filter(|c| matches!(c, ChartGesture::Value { .. })).collect();
-        let ChartGesture::Value { m0, s0, .. } = values[0] else { unreachable!() };
-        assert!(values.iter().all(|v| matches!(v, ChartGesture::Value { m0: a, s0: b, .. } if *a == m0 && *b == s0)));
-        // the midpoint stays at row 100 (400 on screen), the fingers end 120 px apart
-        assert_eq!(m0, 100.0);
-        assert_eq!(values.last(), Some(&ChartGesture::Value { m0, s0, m: 100.0, s: 120.0 }));
-        assert!(chart(&out).iter().all(|c| !matches!(c, ChartGesture::Span { .. } | ChartGesture::Pan { .. })));
+        assert_eq!(last_value(&out), Some((60.0, 120.0)));
+        assert!(chart(&out).iter().all(|c| matches!(c, ChartGesture::Values { .. })), "{out:?}");
+        // moved down together 40 px: nothing - the values are fitted, never panned
+        let out = moves(&mut g, (600.0, 340.0), (600.0, 460.0), (0.0, 4.0), (0.0, 4.0), 10);
+        assert!(chart(&out).is_empty(), "{out:?}");
+    }
+
+    fn pan(out: &[Out]) -> i32 {
+        chart(out).iter().map(|c| if let ChartGesture::Pan { dx } = c { *dx } else { 0 }).sum()
     }
 
     #[test]
-    fn moving_both_fingers_pans_the_time_and_then_the_value() {
+    fn moving_both_fingers_pans_the_time_and_never_the_value() {
         let mut g = Gestures::default();
         two(&mut g, (500.0, 400.0), (600.0, 400.0));
         // across 4 px a step: decided past 16 px, then every whole column after that
         let out = moves(&mut g, (500.0, 400.0), (600.0, 400.0), (4.0, 0.0), (4.0, 0.0), 25);
-        let dx: i32 = chart(&out).iter().map(|c| if let ChartGesture::Pan { dx } = c { *dx } else { 0 }).sum();
+        let dx = pan(&out);
         assert!((80..=84).contains(&dx), "100 px moved, the slop's worth before it engaged: {dx}");
-        assert!(chart(&out).iter().all(|c| !matches!(c, ChartGesture::Value { .. })), "no value pan yet");
-        // then down 30 px: the value joins past the slop, as a pan (s == s0)
-        let out = moves(&mut g, (600.0, 400.0), (700.0, 400.0), (0.0, 2.0), (0.0, 2.0), 15);
-        let v: Vec<_> = chart(&out).into_iter().filter(|c| matches!(c, ChartGesture::Value { .. })).collect();
-        assert!(!v.is_empty() && v.iter().all(|c| matches!(c, ChartGesture::Value { s0, s, .. } if s0 == s)));
+        // then down 30 px and on across: the time goes on panning, the value axis is left alone
+        let mut out = moves(&mut g, (600.0, 400.0), (700.0, 400.0), (0.0, 2.0), (0.0, 2.0), 15);
+        out.extend(moves(&mut g, (600.0, 430.0), (700.0, 430.0), (-4.0, 1.0), (-4.0, 1.0), 10));
+        assert_eq!(pan(&out), -40);
+        assert!(chart(&out).iter().all(|c| matches!(c, ChartGesture::Pan { .. })), "{out:?}");
+    }
+
+    #[test]
+    fn two_fingers_moved_up_and_down_together_do_nothing() {
+        let mut g = Gestures::default();
+        two(&mut g, (500.0, 300.0), (600.0, 300.0));
+        let out = moves(&mut g, (500.0, 300.0), (600.0, 300.0), (0.0, 5.0), (0.0, 5.0), 30);
+        assert!(chart(&out).is_empty(), "{out:?}");
+        // and they still can do what they would have: here a pinch across, from where they are
+        let out = moves(&mut g, (500.0, 450.0), (600.0, 450.0), (-5.0, 0.0), (5.0, 0.0), 10);
+        assert_eq!(last_zoom(&out), Some((120.0, 200.0, 250)), "100 to 200 px: {out:?}");
+    }
+
+    #[test]
+    fn a_pinch_pans_and_a_pan_pinches_without_lifting_the_fingers() {
+        // a pinch first: apart across, 100 to 300 px, the midpoint still - the span and no pan
+        let mut g = Gestures::default();
+        two(&mut g, (550.0, 400.0), (650.0, 400.0));
+        let out = moves(&mut g, (550.0, 400.0), (650.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 20);
+        assert_eq!((last_zoom(&out), pan(&out)), (Some((120.0, 300.0, 300)), 0));
+        // then both across 100 px, 4 a frame: the pan joins past the slop and follows them, the span holds
+        let out = moves(&mut g, (450.0, 400.0), (750.0, 400.0), (4.0, 0.0), (4.0, 0.0), 25);
+        assert!((80..=84).contains(&pan(&out)) && last_zoom(&out).is_none(), "{out:?}");
+        // and together again, moving back: the span while the time pans, about the midpoint where it is now
+        let out = moves(&mut g, (550.0, 400.0), (850.0, 400.0), (8.0, 0.0), (-12.0, 0.0), 10);
+        assert_eq!(pan(&out), -20);
+        assert_eq!(last_zoom(&out), Some((120.0, 100.0, 380)), "300 to 100 px");
+        // a pan first, then a pinch: the span in the same gesture, from the spread it joined at
+        let mut g = Gestures::default();
+        two(&mut g, (500.0, 400.0), (600.0, 400.0));
+        let mut out = moves(&mut g, (500.0, 400.0), (600.0, 400.0), (-5.0, 0.0), (-5.0, 0.0), 10);
+        out.extend(moves(&mut g, (450.0, 400.0), (550.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 10));
+        // (50 px back, the slop's worth before it engaged)
+        assert_eq!((pan(&out), last_zoom(&out)), (-30, Some((120.0, 200.0, 200))), "{out:?}");
+    }
+
+    /// Fingers 0 and 1 on a line through `c` at `deg` degrees from across, `d` px apart.
+    fn on_line(g: &mut Gestures, c: P, deg: f32, d: f32, phase: Phase) -> Vec<Out> {
+        let (s, k) = deg.to_radians().sin_cos();
+        let (hx, hy) = (k * d / 2.0, s * d / 2.0);
+        let at = |f: f32| (c.0 + f * hx).round() as i32;
+        let up = |f: f32| (c.1 + f * hy).round() as i32;
+        run(g, &[t(0, phase, at(-1.0), up(-1.0)), t(1, phase, at(1.0), up(1.0))])
+    }
+
+    #[test]
+    fn a_pinch_across_then_up_and_down_is_one_gesture() {
+        // apart across, 100 to 200 px: the span
+        let mut g = Gestures::default();
+        two(&mut g, (550.0, 400.0), (650.0, 400.0));
+        let out = moves(&mut g, (550.0, 400.0), (650.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 10);
+        assert_eq!((last_zoom(&out), last_value(&out)), (Some((120.0, 200.0, 300)), None));
+        // then, without a lift, apart up and down by 100 px as well: the values join, the span holds
+        let out = moves(&mut g, (500.0, 400.0), (700.0, 400.0), (0.0, -5.0), (0.0, 5.0), 10);
+        assert_eq!((last_zoom(&out), last_value(&out)), (None, Some((60.0, 100.0))), "{out:?}");
+        // and together on a slant: both at once
+        let out = moves(&mut g, (500.0, 350.0), (700.0, 450.0), (5.0, 2.5), (-5.0, -2.5), 10);
+        assert_eq!((last_zoom(&out), last_value(&out)), (Some((120.0, 100.0, 300)), Some((60.0, 50.0))), "{out:?}");
+    }
+
+    /// The last magnification of the values: the spreads up and down it was taken from and to.
+    fn last_value(out: &[Out]) -> Option<(f32, f32)> {
+        chart(out).iter().rev().find_map(|c| if let ChartGesture::Values { s0, s } = c { Some((*s0, *s)) } else { None })
+    }
+
+    #[test]
+    fn each_axis_follows_the_fingers_spread_along_it() {
+        // spread from 100 to 200 px about the same midpoint, along a line `deg` degrees from across
+        let pinch = |deg: f32| {
+            let mut g = Gestures::default();
+            let mut out = on_line(&mut g, (600.0, 400.0), deg, 100.0, Phase::Down);
+            for k in 1..=10 {
+                out.extend(on_line(&mut g, (600.0, 400.0), deg, 100.0 + 10.0 * k as f32, Phase::Move));
+            }
+            out
+        };
+        // 10 degrees: up and down they stay within 40 px of each other, a scale's least spread - the span alone
+        let out = pinch(10.0);
+        assert!(last_zoom(&out).is_some_and(|(_, s, _)| (s - 197.0).abs() < 1.5) && last_value(&out).is_none(), "{out:?}");
+        // 80: the values alone
+        let out = pinch(80.0);
+        assert!(last_zoom(&out).is_none() && last_value(&out).is_some_and(|(_, s)| (s - 197.0).abs() < 1.5), "{out:?}");
+        // 45: both, each by the spread along it - 141 px across and up and down
+        let out = pinch(45.0);
+        assert!(last_zoom(&out).is_some_and(|(_, s, _)| (s - 141.4).abs() < 1.5), "{out:?}");
+        assert!(last_value(&out).is_some_and(|(_, s)| (s - 141.4).abs() < 1.5), "{out:?}");
+        assert_eq!(pan(&out), 0, "the midpoint still");
     }
 
     #[test]
@@ -431,14 +511,32 @@ mod tests {
         let out = moves(&mut g, (550.0, 400.0), (650.0, 400.0), (25.0, 0.0), (25.0, 0.0), 8);
         let dx: i32 = chart(&out).iter().map(|c| if let ChartGesture::Pan { dx } = c { *dx } else { 0 }).sum();
         assert_eq!(dx, 175, "200 px moved, the first frame decided it: {out:?}");
-        assert_eq!(span_steps(&out), 0);
-        // a frame's moves wait for the rest of it: alone, nothing yet (the fingers are at 750 and 850 now)
+        assert_eq!(last_zoom(&out), None);
+        // a frame's moves wait for the rest of it: one finger's alone is nothing yet (they are at 750 and 850 now)
         assert!(g.feed(t(0, Phase::Move, 775, 400), Some(GRID)).is_empty());
-        assert_eq!(chart(&g.flush()), [ChartGesture::Pan { dx: 12 }]);
+        assert!(g.feed(t(1, Phase::Move, 875, 400), Some(GRID)).is_empty());
+        assert_eq!(chart(&g.flush()), [ChartGesture::Pan { dx: 25 }]);
         // and a lift judges the frame before it ends the gesture (the half column carried)
-        g.feed(t(1, Phase::Move, 875, 400), Some(GRID));
-        let out = g.feed(t(0, Phase::Up, 775, 400), Some(GRID));
-        assert_eq!(chart(&out), [ChartGesture::Pan { dx: 13 }, ChartGesture::End]);
+        g.feed(t(0, Phase::Move, 787, 400), Some(GRID));
+        g.feed(t(1, Phase::Move, 888, 400), Some(GRID));
+        let out = g.feed(t(0, Phase::Up, 787, 400), Some(GRID));
+        assert_eq!(chart(&out), [ChartGesture::Pan { dx: 12 }, ChartGesture::End]);
+    }
+
+    #[test]
+    fn fingers_that_drift_apart_a_little_as_they_pan_leave_the_span_alone() {
+        // across together, their distance wandering up to 12 px either way: a pan and no zoom
+        let mut g = Gestures::default();
+        two(&mut g, (500.0, 400.0), (600.0, 400.0));
+        let mut out = Vec::new();
+        for k in 1..=30 {
+            let w = [0, 6, 12, 6, 0, -6, -12, -6][k % 8];
+            out.extend(run(&mut g, &[t(0, Phase::Move, 500 + 4 * k as i32 - w / 2, 400), t(1, Phase::Move, 600 + 4 * k as i32 + w / 2, 400)]));
+        }
+        assert!(pan(&out) > 90 && last_zoom(&out).is_none(), "{out:?}");
+        // then apart past the slop: the span follows, from the spread it joined at
+        let out = moves(&mut g, (620.0, 400.0), (720.0, 400.0), (-3.0, 0.0), (3.0, 0.0), 10);
+        assert_eq!(last_zoom(&out), Some((118.0, 160.0, 370)));
     }
 
     #[test]
@@ -486,14 +584,17 @@ mod tests {
     }
 
     #[test]
-    fn steps_follow_the_separation_ratio() {
-        // floor(log1.4(ratio)) steps for a spread from 100 px, at any of these ratios
+    fn the_span_follows_the_distance_at_any_spread() {
+        // from 100 px apart to 100 x ratio in ten frames: the last zoom is to the distance they end at, from the one
+        // where it took hold (past the slop, within a frame's spread of it)
         for ratio in [1.3f32, 1.45, 2.0, 2.8, 4.0, 7.0] {
             let mut g = Gestures::default();
             two(&mut g, (500.0, 400.0), (600.0, 400.0));
             let half = 50.0 * (ratio - 1.0);
             let out = moves(&mut g, (500.0, 400.0), (600.0, 400.0), (-half / 10.0, 0.0), (half / 10.0, 0.0), 10);
-            assert_eq!(span_steps(&out), ratio.log(STEP).floor() as i32, "ratio {ratio}");
+            let (s0, s, _) = last_zoom(&out).expect("a zoom");
+            assert!((s - 100.0 * ratio).abs() <= 1.0, "ratio {ratio}: {s}");
+            assert!(s0 > 116.0 && s0 <= 117.0 + half / 5.0, "ratio {ratio}: took hold at {s0}");
         }
     }
 }

@@ -719,7 +719,11 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
                 PickView { face: face.clone(), ..pick(face, &note, *face == app.value_face, Action::ValueFaceSet(i)) }
             })
             .collect(),
-        ListKind::TrendSpan => TrendSpan::ALL.iter().map(|&s| pick(s.label(), "", s == app.trend.span, Action::TrendSpanSet(s))).collect(),
+        ListKind::TrendSpan => {
+            // (a span two fingers left between the presets is none of them)
+            let on = |s: TrendSpan| s == app.trend.span && app.trend.free.is_none();
+            TrendSpan::ALL.iter().map(|&s| pick(s.label(), "", on(s), Action::TrendSpanSet(s))).collect()
+        }
         ListKind::Sensor => {
             let cur = app.meter.settings().sensor_type;
             SensorType::ALL.iter().map(|&t| pick(t.name(), "", t == cur, Action::SensorTypeSet(t))).collect()

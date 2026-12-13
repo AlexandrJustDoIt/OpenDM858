@@ -6,6 +6,11 @@
 //! value - enough to draw a pixel-exact line through all of them (the M4 reduction) - and their average. [`Columns`]
 //! keeps a chart's columns up to date with the readings that came since it last looked, so a frame costs the new
 //! readings, not the whole span.
+//!
+//! A chart built anew - another span, a look back further than its width - takes its columns from [`Blocks`]: the
+//! memory in blocks of 16, 256 and 4096 readings, each block one column of them, kept as the readings come. A column
+//! is then a few dozen blocks and the readings at its two ends, not each reading of its slot: on the meter's core a
+//! span of hours over a million readings was a third of a second to build that way, and is a few milliseconds now.
 
 use super::memory::Memory;
 use super::reading::{Reading, Status};
@@ -70,6 +75,36 @@ impl Column {
         self.since += 1;
     }
 
+    /// Takes the readings that came right after this column's, as `b` holds them: as if each was taken in turn
+    /// ([`Column::add`]), but for the rounding of the sum.
+    pub fn merge(&mut self, b: &Column) {
+        self.gap |= b.gap;
+        self.ol |= b.ol;
+        if b.range_set {
+            self.range_set = true;
+            (self.since, self.since_min, self.since_max) = (b.since, b.since_min, b.since_max);
+        } else if b.since > 0 {
+            if self.since == 0 {
+                (self.since_min, self.since_max) = (b.since_min, b.since_max);
+            } else {
+                self.since_min = self.since_min.min(b.since_min);
+                self.since_max = self.since_max.max(b.since_max);
+            }
+            self.since += b.since;
+        }
+        if b.n > 0 {
+            if self.n == 0 {
+                (self.first, self.min, self.max) = (b.first, b.min, b.max);
+            } else {
+                self.min = self.min.min(b.min);
+                self.max = self.max.max(b.max);
+            }
+            self.last = b.last;
+            self.sum += b.sum;
+            self.n += b.n;
+        }
+    }
+
     /// The average of the slot's readings.
     pub fn mean(&self) -> Option<f64> {
         (self.n > 0).then(|| self.sum / self.n as f64)
@@ -122,21 +157,124 @@ pub fn build(mem: &Memory, right: i64, dt: f64, n: usize, out: &mut Vec<Column>)
     }
 }
 
-/// Clears the columns of slots `from..=to` - some of those ending with the column of slot `left` - and fills them
-/// from the memory with every reading up to `total` that began in them.
-fn fill(mem: &Memory, cols: &mut [Column], left: i64, from: i64, to: i64, dt: f64, total: u64) {
-    for c in &mut cols[(from - left) as usize..=(to - left) as usize] {
-        *c = Column::default();
+/// How many readings a block of each level holds, as a shift: 16, 256 and 4096.
+const SHIFT: [u32; 3] = [4, 8, 12];
+
+/// The memory in blocks: at each level ([`SHIFT`]) the readings `b << shift..(b + 1) << shift` of block `b` as one
+/// column, from the block of the first reading there on - kept as the readings come ([`Blocks::update`]).
+#[derive(Clone, Debug, Default)]
+pub struct Blocks {
+    levels: [std::collections::VecDeque<Column>; 3],
+    /// the number of the first block kept at each level
+    base: [u64; 3],
+    generation: u64,
+    /// the readings `..seen` are in the blocks
+    seen: u64,
+}
+
+impl Blocks {
+    /// Takes the readings that came since the last call, and lets go of the blocks of those the memory no longer
+    /// holds. A new segment (a clear) or readings it missed (the ring lapped it) and it starts over.
+    pub fn update(&mut self, mem: &Memory) {
+        let span = mem.span();
+        if span.generation != self.generation || self.seen < span.first || self.seen > span.total {
+            *self = Self { generation: span.generation, seen: span.first, base: SHIFT.map(|s| span.first >> s), ..Self::default() };
+        }
+        for (l, shift) in SHIFT.into_iter().enumerate() {
+            let keep = span.first >> shift;
+            while self.base[l] < keep && self.levels[l].pop_front().is_some() {
+                self.base[l] += 1;
+            }
+            if self.levels[l].is_empty() {
+                self.base[l] = self.base[l].max(self.seen >> shift);
+            }
+        }
+        for r in mem.range(self.seen, span.total) {
+            for (l, shift) in SHIFT.into_iter().enumerate() {
+                let Some(i) = (r.seq >> shift).checked_sub(self.base[l]) else { continue };
+                while self.levels[l].len() as u64 <= i {
+                    self.levels[l].push_back(Column::default());
+                }
+                self.levels[l][i as usize].add(&r);
+            }
+        }
+        self.seen = span.total;
     }
-    let t0 = (from as f64 * dt * 1e9).max(0.0) as u64;
-    for r in mem.range(mem.seek(t0), total) {
-        let k = slot(r.t_ns, dt);
-        if k > to {
-            break;
+
+    /// The readings `s0..s1` of the memory as one column: the largest whole blocks that fit, and readings of their own
+    /// at the ends.
+    pub fn column(&self, mem: &Memory, s0: u64, s1: u64) -> Column {
+        let mut c = Column::default();
+        let mut s = s0;
+        // (a block holds what it will only once the reading after its last came in)
+        let whole = s1.min(self.seen);
+        while s < s1 {
+            let block = SHIFT.into_iter().enumerate().rev().find_map(|(l, shift)| {
+                let size = 1u64 << shift;
+                if !s.is_multiple_of(size) || s + size > whole {
+                    return None;
+                }
+                let i = (s >> shift).checked_sub(self.base[l])?;
+                self.levels[l].get(i as usize).map(|b| (b, size))
+            });
+            match block {
+                Some((b, size)) => {
+                    c.merge(b);
+                    s += size;
+                }
+                None => {
+                    if let Some(r) = mem.get(s) {
+                        c.add(&r);
+                    }
+                    s += 1;
+                }
+            }
         }
-        if k >= from {
-            cols[(k - left) as usize].add(&r);
+        c
+    }
+}
+
+/// The first of the readings `lo..hi` (in time order) in slot `k` of `dt` seconds or a later one; `hi` when none is.
+/// Galloping from `lo` by `guess` (the readings a slot held before), then halving: a column costs the logarithm of its
+/// readings. A reading gone (overwritten) counts as before every slot.
+fn first_of_slot(mem: &Memory, lo: u64, hi: u64, k: i64, dt: f64, guess: u64) -> u64 {
+    let at = |s: u64| mem.get(s).map_or(i64::MIN, |r| slot(r.t_ns, dt));
+    // every reading before `a` is in an earlier slot; the answer is `b` or before it
+    let (mut a, mut step) = (lo, guess.max(1));
+    let mut b = loop {
+        let p = a.saturating_add(step - 1);
+        if p >= hi {
+            break hi;
         }
+        if at(p) >= k {
+            break p;
+        }
+        a = p + 1;
+        step = step.saturating_mul(2);
+    };
+    while a < b {
+        let m = a + (b - a) / 2;
+        if at(m) >= k {
+            b = m;
+        } else {
+            a = m + 1;
+        }
+    }
+    a
+}
+
+/// Clears the columns of the slots `slots` - some of those ending with the column of slot `left` - and fills them
+/// with every reading up to `total` that began in them, from the blocks.
+fn fill(mem: &Memory, blocks: &Blocks, cols: &mut [Column], left: i64, slots: std::ops::RangeInclusive<i64>, dt: f64, total: u64) {
+    let (from, to) = (*slots.start(), *slots.end());
+    let first = mem.span().first;
+    let mut s = first_of_slot(mem, first, total, from, dt, 1);
+    let mut guess = 1;
+    for k in from..=to {
+        let e = first_of_slot(mem, s, total, k + 1, dt, guess);
+        cols[(k - left) as usize] = if e > s { blocks.column(mem, s, e) } else { Column::default() };
+        guess = (e - s).max(1);
+        s = e;
     }
 }
 
@@ -160,6 +298,7 @@ pub struct Columns {
     generation: u64,
     seen: u64,
     built: bool,
+    blocks: Blocks,
 }
 
 impl Columns {
@@ -168,10 +307,16 @@ impl Columns {
         self.right
     }
 
+    /// The width of a column, in seconds.
+    pub fn dt(&self) -> f64 {
+        self.dt
+    }
+
     /// Brings the columns to `n` slots of `dt` seconds ending with slot `right`, from what changed since the last
     /// call: a shift either way (time passing a slot, or a look back dragged) fills the slots that came into view from
     /// the memory - whatever their age - and the readings that came since go into the rest.
     pub fn update(&mut self, mem: &Memory, right: i64, dt: f64, n: usize) -> Changed {
+        self.blocks.update(mem);
         let span = mem.span();
         let shift = right - self.right;
         if !self.built
@@ -181,7 +326,10 @@ impl Columns {
             || shift.unsigned_abs() >= n as u64
             || self.seen < span.first
         {
-            build(mem, right, dt, n, &mut self.cols);
+            self.cols.clear();
+            self.cols.resize(n, Column::default());
+            let left = right - n as i64 + 1;
+            fill(mem, &self.blocks, &mut self.cols, left, left..=right, dt, span.total);
             self.dt = dt;
             self.right = right;
             self.generation = span.generation;
@@ -203,7 +351,7 @@ impl Columns {
                 self.cols.rotate_right(s);
                 (left, left + s as i64 - 1)
             };
-            fill(mem, &mut self.cols, left, from, to, dt, span.total);
+            fill(mem, &self.blocks, &mut self.cols, left, from..=to, dt, span.total);
             filled = Some(from..=to);
             self.right = right;
             changed = Changed::Scroll;
@@ -236,6 +384,19 @@ mod tests {
 
     fn reading(seq: u64, t: f64, value: f64, status: Status) -> Reading {
         Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+    }
+
+    /// The same readings: every field alike, the sum but for its rounding (blocks add up in another order).
+    fn same(a: &Column, b: &Column) -> bool {
+        let sum = (a.sum - b.sum).abs() <= 1e-12 * a.sum.abs().max(b.sum.abs()).max(1.0) * f64::from(a.n.max(1));
+        Column { sum: 0.0, ..*a } == Column { sum: 0.0, ..*b } && sum
+    }
+
+    fn same_all(a: &[Column], b: &[Column]) -> Option<usize> {
+        if a.len() != b.len() {
+            return Some(a.len().min(b.len()));
+        }
+        (0..a.len()).find(|&i| !same(&a[i], &b[i]))
     }
 
     /// A noisy, spiky series at irregular times, with overloads and gaps.
@@ -427,8 +588,93 @@ mod tests {
             cols.update(&mem, right, dt, n);
             let mut fresh = Vec::new();
             build(&mem, right, dt, n, &mut fresh);
-            assert_eq!(cols.cols, fresh, "step {step}, right {right}");
+            assert_eq!(same_all(&cols.cols, &fresh), None, "step {step}, right {right}");
         }
+    }
+
+    #[test]
+    fn a_column_of_blocks_is_the_column_of_its_readings() {
+        // readings with every mark (overloads, gaps, ranges set by hand) at irregular times; columns over any stretch
+        // of them, from a reading to a whole level's block and past it
+        let mem = Memory::new(1 << 16);
+        let all = series(&mem);
+        let mut blocks = Blocks::default();
+        blocks.update(&mem);
+        let mut seed = 5u64;
+        for _ in 0..2000 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let s0 = (seed >> 33) % all.len() as u64;
+            let len = match (seed >> 20) % 4 {
+                0 => (seed >> 40) % 20,
+                1 => (seed >> 40) % 300,
+                2 => (seed >> 40) % 5000,
+                _ => 4096 + 16,
+            };
+            let s1 = (s0 + len).min(all.len() as u64);
+            let mut raw = Column::default();
+            for r in &all[s0 as usize..s1 as usize] {
+                raw.add(r);
+            }
+            assert!(same(&blocks.column(&mem, s0, s1), &raw), "{s0}..{s1}");
+        }
+    }
+
+    #[test]
+    fn spans_of_a_long_history_built_from_blocks_equal_its_readings() {
+        // 300 000 readings, in stretches of quiet and of wide swings, at every width of column a chart has
+        let mem = Memory::new(1 << 19);
+        let mut seed = 11u64;
+        let mut t = 0.0;
+        for i in 0..300_000u64 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            t += 0.025 + ((seed >> 50) % 7) as f64 * 0.001;
+            let wide = (i / 20_000) % 2 == 1;
+            let v = 0.05 + ((seed >> 30) % 1000) as f64 * if wide { 1e-3 } else { 1e-7 };
+            let status = if i % 50_021 == 0 { Status::GAP | Status::RANGE_SET } else if i % 9_973 == 0 { Status::OVERLOAD } else { Status::NONE };
+            mem.push(&reading(i, t, v, status));
+        }
+        let newest = (t * S) as u64;
+        for dt in [10.0 / 860.0, 60.0 / 860.0, 600.0 / 860.0, 3600.0 / 860.0, 14400.0 / 860.0, 10.0] {
+            for back in [0i64, 300, 2000] {
+                let right = slot(newest, dt) - back;
+                let mut cols = Columns::default();
+                cols.update(&mem, right, dt, 860);
+                let mut fresh = Vec::new();
+                build(&mem, right, dt, 860, &mut fresh);
+                assert_eq!(same_all(&cols.cols, &fresh), None, "dt {dt}, {back} back");
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_let_go_of_what_the_ring_overwrote_and_start_over_at_a_clear() {
+        let mem = Memory::new(4096);
+        let mut cols = Columns::default();
+        let push = |from: u64, to: u64| {
+            for i in from..to {
+                mem.push(&reading(i, i as f64 * 0.01, (i % 17) as f64, Status::NONE));
+            }
+        };
+        push(0, 3000);
+        cols.update(&mem, slot(2999 * 10_000_000, 0.5), 0.5, 40);
+        // the ring laps the blocks' first readings, readings at a time
+        for k in 0..20 {
+            push(3000 + k * 500, 3500 + k * 500);
+            let right = slot((3499 + k * 500) * 10_000_000, 0.5);
+            cols.update(&mem, right, 0.5, 40);
+            let mut fresh = Vec::new();
+            build(&mem, right, 0.5, 40, &mut fresh);
+            assert_eq!(same_all(&cols.cols, &fresh), None, "lap {k}");
+        }
+        // a clear: the blocks start over with the new segment
+        mem.clear();
+        push(13_000, 13_100);
+        let right = slot(13_099 * 10_000_000, 0.5);
+        cols.update(&mem, right, 0.5, 40);
+        let mut fresh = Vec::new();
+        build(&mem, right, 0.5, 40, &mut fresh);
+        assert_eq!(same_all(&cols.cols, &fresh), None, "after a clear");
+        assert_eq!(cols.cols.iter().map(|c| c.n).sum::<u32>(), 100);
     }
 
     #[test]
