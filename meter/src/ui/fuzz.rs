@@ -17,7 +17,6 @@
 use super::*;
 use crate::app::{TrendScale, TrendSpan};
 use crate::view::View;
-use slint::Model;
 
 /// xorshift64*: the same steps for the same seed, on every machine.
 struct Rng(u64);
@@ -485,12 +484,8 @@ impl Fuzz {
         }
         let g = self.v.ui.global::<Meter>();
         let bad = |t: &str| t.contains("NaN") || t.contains("inf");
-        let texts: Vec<String> = (0..g.get_trend_ylabels().row_count())
-            .filter_map(|i| g.get_trend_ylabels().row_data(i).map(|l| l.text.to_string()))
-            .chain((0..g.get_trend_xlabels().row_count()).filter_map(|i| g.get_trend_xlabels().row_data(i).map(|l| format!("{}{}{}", l.sign, l.number, l.unit))))
-            .chain((0..g.get_trend_marks().row_count()).filter_map(|i| g.get_trend_marks().row_data(i).map(|m| m.text.to_string())))
-            .chain([g.get_trend_cursor().to_string(), g.get_trend_unit().to_string()])
-            .collect();
+        // the labels drawn with the chart - the scale's, the time's, the strip's - and the cursors' read-out
+        let texts: Vec<String> = self.v.binding.trend_labels().into_iter().chain([g.get_trend_cursor().to_string()]).collect();
         if let Some(t) = texts.iter().find(|t| bad(t)) {
             self.fail(&format!("a label reads {t:?}"));
         }
@@ -557,6 +552,15 @@ fn the_trend_holds_under_random_fingers_and_readings() {
     // went from a quiet input's to wide swings'
     assert!(seen.columns > 150 && seen.paused > 50 && seen.magnified > 10 && seen.cursors > 0 && seen.spans > 3, "{seen:?}");
     assert!(seen.widest > 1000.0 * seen.narrowest, "{seen:?}");
+}
+
+#[test]
+#[ignore]
+fn a_bar_tick_stays_in_the_frames_drawn_in_parts() {
+    // the run that found a tick of the bar graph's scale left out of frames drawn in parts - its place a fraction of
+    // a pixel, where a part of the screen drawn again ended - as it ran then: seed 109 to its step 950
+    let seen = fuzz([109], 950, 8 * 60, 0);
+    eprintln!("fuzz: {seen:?}");
 }
 
 #[test]

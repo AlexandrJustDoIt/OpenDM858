@@ -146,8 +146,8 @@ the framebuffer's two buffers. The reading is drawn twenty times a second and th
 moved it a pixel - copied into the frame with no drawing of the screen at all (below); the section under the reading
 - the chart, the statistics, the count - ten times a second, and at once with whatever the user does. A finger goes the other way: evdev (`src/input/touch.rs`) gives every finger's down,
 move and up; `SlintView::touches` hands one finger to Slint as pointer events, so a held button shows pressed and a
-slider follows the finger, and makes two of them a gesture on the trend (below); the callbacks they fire queue
-actions, which run on the `App` right after.
+slider follows the finger, keeps one on the trend's grid and two of them for the chart (below); the callbacks
+they fire and the chart's gestures queue actions, which run on the `App` right after.
 
 The curtain's sheet under a finger, or on its way by itself, has frames of its own like the bar's
 (`View::sheet_frame`): where it is now is drawn alone at every vblank, and those flips leave the pace be, so the
@@ -166,6 +166,12 @@ leaves there is everything's.
   a click and makes the touch a gesture that never reaches Slint; lifting the fingers never taps, a third finger is
   ignored, and after a gesture nothing happens until every finger is up (or a second one lands again: a new
   gesture). The panel's fingers and the browser's are separate: they never make one gesture.
+- **One finger on the trend's grid** is the chart's, not Slint's: lifted on the grid before it moved 6 px across it
+  taps (a cursor where it came down, or the double tap), moved across further it pans the time, a pixel of the finger
+  a column, from the moment it passed the 6 px. A second finger makes it a gesture of two from where both fingers
+  are. Slint does not follow it because a `TouchArea` over the grid has the screen draw the grid's place again at
+  every step of the finger, on top of the chart's own drawing: a pan with one finger would draw half as much again
+  as one with two.
 - **A gesture on the trend** acts on the chart if the fingers' midpoint starts on its plot (`trend-grid-x/y`,
   `trend-points`, `trend-rows`), on the main screen with nothing open over it and the trend on show; anywhere else it
   does nothing. Two fingers are a spread across, a spread up and down (each taken as 40 px at least) and a midpoint,
@@ -346,6 +352,8 @@ rectangles at most, merging every further one into the rectangle it enlarges lea
   pieces of that image in the colour each place wants; images and text are drawn once however the rectangles lie.
   The arrows of the trend's marks are drawn with the chart (`plot.rs`), which reaches into the strip for them. A
   test holds every screen, settings page and list to having no `Path`.
+- **A line of one pixel at a fraction of one is lost where a rectangle of a drawing ends on it:** its place there
+  is cleared and the line is not drawn, until a whole frame. The bar graph's ticks are each on a whole pixel.
 - **A rectangle that grows is drawn again whole,** from its start to its new end, and **every drawing walks the
   whole screen** to find what changed, however little that is: on the meter some 2 ms. Hence the section's own pace
   (above), and a bar graph whose track is no item of the screen (below): it follows every conversion, eighty a
@@ -400,6 +408,24 @@ over it, the keyboard's shade - a rectangle of a colour that draws nothing (`bar
 what changed, and the screen draws that place again as it does a chart's. What lies over the track is never asked
 of the app's state, so a screen or a list to come needs no word about the bar.
 
+### Nor are the trend's labels
+
+The trend's labels - the unit over its scale, the scale's values, the times under it, the strip's unit, values and
+standard deviation - move with every step of a finger on the chart. As items of the screen each frame of a gesture
+was a drawing of the screen over the chart's place and around it, labels and all: some 10 ms on the meter, two
+thirds of a frame. So they are drawn with the chart (`glyphs.rs`, `plot::Picture`): the trend's band reaches over
+the unit's row above the plot and the times' row under it, and the trend draws its plot and its labels across the
+whole band. Its band is watched, as the track's is, so a frame of a gesture is the band copied into the frame and no
+drawing of the screen at all; where something lies over it - a cursor's read-out, a list - the screen draws the
+band's place again (`band-drawn`).
+
+The labels are drawn as Slint drew them, to the pixel: the same face (Roboto Medium) rasterized by the same library
+at the same version (`swash`, already part of Slint), with no hinting, the pen on the nearest quarter of a pixel, a
+glyph blended as the renderer blends one, a text cut at its box, and the boxes where the items had them - a text as
+wide as its advances rounded up to a whole pixel, which is what places one right-aligned or centred. The histogram
+keeps its labels as items (it changes ten times a second at most), and a test holds the trend's way of drawing them
+to the screen's: the histogram's labels drawn so are the screen's pixels, every one.
+
 `bar.rs` puts each edge where the renderer put the rectangle that was there before it - on the nearest pixel of the
 screen, a half upwards - so the track is, pixel for pixel, the one Slint drew. The tests hold its pixels to the
 theme's colours at the range's ends, the zero, the fill's ends and the limits, and its frames to what a whole frame
@@ -417,9 +443,10 @@ wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kep
 few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a frame
 ([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a column holds a
 reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already fills the
-chart moves nothing and redraws nothing. The trend and the histogram share one place and one set of labels
-(`trend-ylabels`, `trend-xlabels`): only the view on show is computed. The scripts set the simulator's noise with `noise F`, pick a view with `press Histogram` and check
-with `expect section`, `expect trend_span` and `expect trend_points`.
+chart moves nothing and redraws nothing. The trend and the histogram share one place; the histogram's labels are
+items (`trend-ylabels`, `trend-xlabels`), the trend's are drawn with it (above). Only the view on show is computed.
+The scripts set the simulator's noise with `noise F`, pick a view with `press Histogram` and check with `expect
+section`, `expect trend_span` and `expect trend_points`.
 
 ## Scripts and tests
 

@@ -247,12 +247,16 @@ is, and a pan over hours costs what one over a minute does. A smooth pinch from 
 every frame, the span 5 % shorter each - is set in 16 ms and drawn in 8 ms a frame over the same readings: some 40
 frames a second.
 
-Fingers on the trend - a pan or a zoom at every frame - cost 10-11 ms a frame on the meter either way (`--ui-bench`,
-the trend over a minute): some 3 ms for the chart's drawing, 1.5 ms for Slint's drawing of its place, 1.4 ms for the
-walk over the screen that every drawing makes, and some 5 ms for the labels beside the chart (the scale's values,
-the strip's), which Slint lays out and draws again as they move. Played into the panel at its own rate - a vertical
-pinch, two fingers dragged across and up and down - the running app drew 62-71 frames a second, 7-10 ms each, at
-100-140 % of a core with a browser watching the remote screen (untouched: 2 ms a frame, 40 %).
+Fingers on the trend - a pan or a zoom at every frame - are set in 5.0-5.5 ms on the meter (`--ui-bench`, the trend
+over a minute; 4.4-5.0 ms over 4 h): the columns, and the chart drawn into its band with its labels - the scale's
+values, the times, the strip's ([ui.md](ui.md), "Nor are the trend's labels"). They are brought to the screen in
+4.6-4.9 ms, the band copied into the frame; the bench's pans step back and forth at the live edge, so LIVE and the
+count beside it come and go at every frame, a drawing of the screen each time. With the labels as items of the
+screen, which Slint laid out and drew again as they moved, the same frames were set in 3.9-4.9 ms and drawn in
+6.4-9.2 ms. Played into the panel at its own rate after 8 minutes of readings - a pinch up and down, across and on a
+slant, two fingers and one dragged across, a pinch while panning and a turn, 12 s each - the running app draws 72-76
+frames a second, 6.0-7.8 ms each, where it drew 54-69 at 8.2-12.1 ms with the labels as items, at 110-140 % of a core
+either way with a browser watching the remote screen (untouched: 1.3-2.2 ms a frame, 25-45 %).
 
 ## Temperature
 
@@ -381,11 +385,12 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
 
 ## How to measure
 
-- **Screen:** `OPEN_DM_UI_STATS=1` before `opendm858 --live ...` logs every 5 s: frames (changed), readings a second,
-  draw average and worst (with the worst's time on the CPU: the rest the loop was not running), with the copy, pixels
-  a frame, the time the loop takes to hand the Remote UI its frames and whole screens, what the encoder thread did
-  (frames encoded, frames skipped while nobody watched, whole screens, and its own CPU load), the loop's context
-  switches (voluntary and forced) and CPU load, the SoC temperature and the fastest core's clock.
+- **Screen:** `OPEN_DM_UI_STATS=1` before `opendm858 --live ...` logs every 5 s: frames (changed, and those that
+  drew the whole screen), readings a second, draw average and worst (with the worst's time on the CPU: the rest the
+  loop was not running), with the copy, pixels a frame, the time the loop takes to hand the Remote UI its frames and
+  whole screens, what the encoder thread did (frames encoded, frames skipped while nobody watched, whole screens, and
+  its own CPU load), the loop's context switches (voluntary and forced) and CPU load, the SoC temperature and the
+  fastest core's clock.
   `opendm858 --ui-bench` times the Slint UI without hardware (creation, first frame, whole frames, reading changes
   and what each part of the screen costs in them, the section alone in each view, the curtain opening, closing,
   open and under a finger): on a PC only for comparing two builds.

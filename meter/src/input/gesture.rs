@@ -5,7 +5,9 @@
 //! at once, so a tap, a drag, a slider or a scrolling list never waits. A second finger ends that press without a
 //! click ([`Pointer::Cancel`]) and makes the touch a two-finger gesture that never reaches Slint; lifting the fingers
 //! never taps, a third is ignored, and once a gesture ends nothing happens until every finger is up (or a second one
-//! lands again: a new gesture).
+//! lands again: a new gesture). One finger that comes down on the trend's grid is the chart's, not Slint's: lifted
+//! on the grid before it moved [`DRAG`] across it taps ([`ChartGesture::Tap`]), moved across further it pans the time
+//! (a press Slint followed there had it draw the grid's place again at every step of the finger).
 //!
 //! A gesture whose midpoint starts on the trend's grid acts on the chart; anywhere else it does nothing. Two fingers
 //! are a spread across, a spread up and down, and a midpoint, and each of three motions acts on its own once it has
@@ -41,7 +43,7 @@ pub(crate) struct Area {
 }
 
 impl Area {
-    fn contains(&self, (x, y): (f32, f32)) -> bool {
+    pub(crate) fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.x as f32 && x < (self.x + self.w) as f32 && y >= self.y as f32 && y < (self.y + self.h) as f32
     }
 }
@@ -56,8 +58,10 @@ pub(crate) enum ChartGesture {
     /// The time span: the fingers' spread across `s` now and `s0` when the zoom joined - the span then times `s0 / s`
     /// (apart: shorter); `x` the midpoint's column.
     Zoom { s0: f32, s: f32, x: i32 },
-    /// The midpoint moved `dx` columns across: the time pans, as a one-finger drag does.
+    /// The midpoint, or the one finger, moved `dx` columns across: the time pans.
     Pan { dx: i32 },
+    /// One finger lifted on the grid before it moved [`DRAG`] across, at the column `x` it came down on: a tap.
+    Tap { x: i32 },
     /// The values: the fingers' spread up and down `s` now and `s0` when the magnification joined - the values
     /// magnified then, times `s / s0` (apart: more).
     Values { s0: f32, s: f32 },
@@ -74,6 +78,8 @@ pub(crate) enum Out {
 pub(crate) const SLOP: f32 = 16.0;
 /// The least separation a scale is taken from, px: two fingers close together make no wild ratios.
 const MIN_SEP: f32 = 40.0;
+/// How far one finger on the grid goes across before it drags (pans) rather than taps, px.
+pub(crate) const DRAG: f32 = 6.0;
 
 type P = (f32, f32);
 
@@ -105,6 +111,9 @@ enum State {
     Idle,
     /// Slint follows this finger
     One { id: u32 },
+    /// a finger on the trend's grid: the chart's - where it came down, the x the pan goes on from (whole columns
+    /// emitted, the rest carried), whether it has dragged, and the grid
+    Chart { id: u32, start: P, x: f32, dragged: bool, area: Area },
     Two(Two),
     /// fingers still down after a gesture, or more than two: nothing until all are up or a gesture begins again
     Rest,
@@ -146,10 +155,36 @@ impl Group {
         self.flush(out);
         let lifted = matches!(t.phase, Phase::Up | Phase::Cancel);
         self.state = match self.state {
-            State::Idle => {
-                out.push(Out::Pointer(Pointer::Down, t.x, t.y));
-                State::One { id: t.id }
+            State::Idle => match chart.filter(|c| c.contains(p)) {
+                Some(area) => State::Chart { id: t.id, start: p, x: p.0, dragged: false, area },
+                None => {
+                    out.push(Out::Pointer(Pointer::Down, t.x, t.y));
+                    State::One { id: t.id }
+                }
+            },
+            State::Chart { id, start, mut x, mut dragged, area } if t.id == id => {
+                let col = |x: f32| ((x - area.x as f32) as i32).clamp(0, area.w - 1);
+                match t.phase {
+                    Phase::Move => {
+                        dragged |= (p.0 - start.0).abs() > DRAG;
+                        let dx = if dragged { (p.0 - x).trunc() } else { 0.0 };
+                        if dx != 0.0 {
+                            out.push(Out::Chart(ChartGesture::Pan { dx: dx as i32 }));
+                            x += dx;
+                        }
+                        State::Chart { id, start, x, dragged, area }
+                    }
+                    // (lifted off the grid it is no tap, as a press of the screen's is no click there)
+                    Phase::Up if !dragged && area.contains(p) => {
+                        out.push(Out::Chart(ChartGesture::Tap { x: col(start.0) }));
+                        State::Idle
+                    }
+                    Phase::Up | Phase::Cancel => State::Idle,
+                    Phase::Down => State::Chart { id, start, x, dragged, area },
+                }
             }
+            // a second finger: the gesture of two, from where both are (Slint never had the first)
+            State::Chart { id, .. } => self.begin(id, t.id, chart, out),
             State::One { id } if t.id == id => match t.phase {
                 Phase::Move => {
                     out.push(Out::Pointer(Pointer::Move, t.x, t.y));
@@ -352,14 +387,15 @@ mod tests {
 
     #[test]
     fn a_second_finger_cancels_the_press_and_nothing_more_reaches_slint() {
+        // (the first finger beside the grid: Slint's)
         let mut g = Gestures::default();
-        let first = [t(0, Phase::Down, 400, 400), t(0, Phase::Move, 402, 401), t(1, Phase::Down, 600, 400)];
+        let first = [t(0, Phase::Down, 200, 400), t(0, Phase::Move, 202, 401), t(1, Phase::Down, 600, 400)];
         let mut out = run(&mut g, &first);
-        out.extend(moves(&mut g, (402.0, 401.0), (600.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 10));
+        out.extend(moves(&mut g, (202.0, 401.0), (600.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 10));
         out.extend(run(&mut g, &[t(1, Phase::Up, 650, 400), t(0, Phase::Move, 300, 300), t(0, Phase::Up, 300, 300)]));
         assert_eq!(
             pointers(&out),
-            [(Pointer::Down, 400, 400), (Pointer::Move, 402, 401), (Pointer::Cancel, 402, 401)],
+            [(Pointer::Down, 200, 400), (Pointer::Move, 202, 401), (Pointer::Cancel, 202, 401)],
             "one cancel, and lifting the fingers never taps"
         );
         // and the next single finger is the pointer again
@@ -573,14 +609,53 @@ mod tests {
 
     #[test]
     fn the_panel_and_the_remote_page_never_make_one_gesture() {
+        // (beside the grid: Slint's presses, one each)
         let mut g = Gestures::default();
-        let out = run(&mut g, &[t(0, Phase::Down, 550, 400), t(REMOTE, Phase::Down, 650, 400)]);
-        assert_eq!(pointers(&out), [(Pointer::Down, 550, 400), (Pointer::Down, 650, 400)]);
+        let out = run(&mut g, &[t(0, Phase::Down, 150, 400), t(REMOTE, Phase::Down, 250, 400)]);
+        assert_eq!(pointers(&out), [(Pointer::Down, 150, 400), (Pointer::Down, 250, 400)]);
         assert!(chart(&out).is_empty());
-        // each source pinches on its own
-        let out = run(&mut g, &[t(REMOTE + 1, Phase::Down, 750, 400)]);
-        assert_eq!(pointers(&out), [(Pointer::Cancel, 650, 400)]);
+        // each source pinches on its own: the page's two fingers, on the grid
+        let out = run(&mut g, &[t(REMOTE + 1, Phase::Down, 450, 400)]);
+        assert_eq!(pointers(&out), [(Pointer::Cancel, 250, 400)]);
         assert_eq!(chart(&out), [ChartGesture::Start]);
+    }
+
+    #[test]
+    fn one_finger_on_the_grid_taps_or_pans_and_slint_never_sees_it() {
+        let mut g = Gestures::default();
+        // down and up within the drag's 6 px: a tap at the column it came down on
+        let out = run(&mut g, &[t(0, Phase::Down, 420, 400), t(0, Phase::Move, 424, 402), t(0, Phase::Up, 424, 402)]);
+        assert_eq!((pointers(&out), chart(&out)), (vec![], vec![ChartGesture::Tap { x: 120 }]));
+        // across 30 px, 4 at a time: past the 6 px it pans, from where it came down
+        let mut out = run(&mut g, &[t(0, Phase::Down, 420, 400)]);
+        for k in 1..=8 {
+            out.extend(run(&mut g, &[t(0, Phase::Move, 420 + 4 * k, 400)]));
+        }
+        out.extend(run(&mut g, &[t(0, Phase::Up, 452, 400)]));
+        assert_eq!(pointers(&out), [], "Slint sees none of it");
+        assert_eq!(pan(&out), 32);
+        assert!(chart(&out).iter().all(|c| matches!(c, ChartGesture::Pan { .. })), "and no tap: {out:?}");
+        // a cancel: nothing; nor a finger that went up off the grid and lifted there
+        let out = run(&mut g, &[t(0, Phase::Down, 420, 400), t(0, Phase::Cancel, 420, 400)]);
+        assert!(out.is_empty());
+        let out = run(&mut g, &[t(0, Phase::Down, 420, 320), t(0, Phase::Move, 421, 250), t(0, Phase::Up, 421, 250)]);
+        assert!(out.is_empty(), "{out:?}");
+        // beside the grid: Slint's
+        let out = run(&mut g, &[t(0, Phase::Down, 100, 400), t(0, Phase::Up, 100, 400)]);
+        assert_eq!(pointers(&out), [(Pointer::Down, 100, 400), (Pointer::Up, 100, 400)]);
+    }
+
+    #[test]
+    fn a_second_finger_makes_a_finger_on_the_grid_a_gesture_of_two() {
+        let mut g = Gestures::default();
+        let mut out = run(&mut g, &[t(0, Phase::Down, 500, 400), t(0, Phase::Move, 520, 400)]);
+        assert_eq!(pan(&out), 20, "it dragged first");
+        out = run(&mut g, &[t(1, Phase::Down, 620, 400)]);
+        assert_eq!((pointers(&out), chart(&out)), (vec![], vec![ChartGesture::Start]), "no cancel: Slint never had it");
+        let out = moves(&mut g, (520.0, 400.0), (620.0, 400.0), (-5.0, 0.0), (5.0, 0.0), 10);
+        assert_eq!(last_zoom(&out), Some((120.0, 200.0, 270)), "a pinch from there");
+        let out = run(&mut g, &[t(0, Phase::Up, 470, 400), t(1, Phase::Up, 670, 400)]);
+        assert_eq!(chart(&out), [ChartGesture::End], "and no tap at the end");
     }
 
     #[test]

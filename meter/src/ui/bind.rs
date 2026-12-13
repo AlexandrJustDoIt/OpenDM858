@@ -14,11 +14,11 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::actions::Tables;
 use super::bar::{self, Bar};
 use super::hist;
-use super::plot::{Arrow, ColPx, HistPlot, Mark, Plot};
+use super::plot::{Arrow, ColPx, HistPlot, Label, Mark, Picture, Plot};
 use super::scale::{self, AxisHold};
 use super::under::{self, Under};
 use opendm858_render::Rect;
-use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme, TrendMark};
+use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme};
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
 use crate::app::settings::{self, Kind};
@@ -57,8 +57,12 @@ pub(super) struct Binding {
     /// the trend's columns, its axis and what its chart shows now; the 2ND's own
     chart: RefCell<TrendChart>,
     chart2: RefCell<SecondChart>,
-    /// what the screen has under Slint's items: the charts are drawn into it (under.rs)
+    /// what the screen has under Slint's items: the charts are drawn into it (under.rs); watched, as the bar's: the
+    /// trend's picture goes straight into the frame where nothing lies over it ([`Binding::take_chart`])
     pub(super) under: RefCell<Under>,
+    chart_changed: Cell<Option<Rect>>,
+    /// the face the trend's labels are drawn in, with its glyphs as drawn
+    pub(super) glyphs: super::glyphs::Glyphs,
     /// the like across the reading card, for the bar graph's track (bar.rs): the band, where the track's drawing is
     /// in it, the track there, and what of it was painted anew and is not in the frame yet ([`Binding::take_bar`])
     pub(super) bar_under: RefCell<Under>,
@@ -67,11 +71,10 @@ pub(super) struct Binding {
     bar_changed: Cell<Option<Rect>>,
     /// counts the drawings into them: each tells the screen that the place is to be drawn again ([`Binding::drawn`])
     drawings: Cell<u8>,
-    /// the labels of the chart's scales (the trend's or the histogram's), the trend's marks, the statistics' table,
-    /// and the labels of the 2ND's chart
+    /// the labels of the histogram's scales (the trend draws its own with its chart), the statistics' table, and the
+    /// labels of the 2ND's chart
     ylabels: Rc<VecModel<AxisLabel>>,
     xlabels: Rc<VecModel<BarLabel>>,
-    marks: Rc<VecModel<TrendMark>>,
     stat_cells: Rc<VecModel<StatCell>>,
     ylabels2: Rc<VecModel<AxisLabel>>,
     xlabels2: Rc<VecModel<BarLabel>>,
@@ -159,7 +162,8 @@ struct Scrolled {
 struct TrendChart {
     cols: opendm858_dmm::core::columns::Columns,
     hold: AxisHold,
-    plot: Plot,
+    /// what the trend drew across the band: its plot and labels
+    picture: Picture,
     /// the statistics of the window the two cursors set, and what they were taken for: the segment, the window and
     /// the first reading after it (a reading landing in the window moves it)
     window: Option<((u64, u64, u64, u64), opendm858_dmm::core::stats::Stats)>,
@@ -200,9 +204,47 @@ impl Binding {
         if *shown == plot && under.chart().is_some_and(|c| c == at) {
             return;
         }
+        // (where another drawing was across the band - the trend's, labels and all - the whole band is drawn again)
+        let elsewhere = under.chart().is_some_and(|c| c != under.clip(at));
         under.draw(at, |px, stride| draw(&plot, px, stride));
         *shown = plot;
-        ui.global::<UiMeter>().set_chart_drawn(self.drawn());
+        let g = ui.global::<UiMeter>();
+        g.set_chart_drawn(self.drawn());
+        if elsewhere {
+            g.set_band_drawn(self.drawn());
+        }
+    }
+
+    /// Shows the trend's picture across the band at `at`: drawn into the band when it is not what is there, then
+    /// brought to the frame by the screen's next drawing ([`SlintView::draw`]: straight where nothing lies over it).
+    fn draw_picture(&self, at: Rect, shown: &mut Picture, picture: Picture) {
+        let mut under = self.under.borrow_mut();
+        if *shown == picture && under.chart().is_some_and(|c| c == under.clip(at)) {
+            return;
+        }
+        under.draw(at, |px, stride| picture.draw(px, stride, &self.glyphs));
+        *shown = picture;
+        self.chart_changed.set(Some(under.clip(at)));
+    }
+
+    /// What of the section's band the trend's picture painted anew since the last take, on the screen.
+    pub(super) fn take_chart(&self) -> Option<Rect> {
+        self.chart_changed.take()
+    }
+
+    /// Has the screen draw the section's band again: the picture changed under something that lies over it.
+    pub(super) fn redraw_chart(&self, ui: &MainWindow) {
+        ui.global::<UiMeter>().set_band_drawn(self.drawn());
+    }
+
+    /// No chart in the section's band: its colour where one was, and the screen draws the band again (a trend's
+    /// labels were no items of it).
+    fn clear_chart(&self, ui: &MainWindow) {
+        let mut under = self.under.borrow_mut();
+        if under.chart().is_some() {
+            under.clear();
+            ui.global::<UiMeter>().set_band_drawn(self.drawn());
+        }
     }
 
     /// Keeps `list` scrolled where it is while it shows the same `key` (its page, list or folder; "" while closed): a
@@ -299,6 +341,12 @@ impl Binding {
         self.chart.borrow().fitted
     }
 
+    /// The texts of the trend's labels as drawn with its chart.
+    #[cfg(test)]
+    pub(super) fn trend_labels(&self) -> Vec<String> {
+        self.chart.borrow().picture.labels.iter().map(|l| l.text.clone()).collect()
+    }
+
     /// The trend's columns as kept from frame to frame: they and the slot of the rightmost, and their width.
     #[cfg(test)]
     pub(super) fn trend_columns(&self) -> (Vec<opendm858_dmm::core::columns::Column>, i64, f64) {
@@ -325,12 +373,14 @@ impl Binding {
             bar_scale: Rc::new(VecModel::default()),
             chart: RefCell::new(TrendChart::default()),
             chart2: RefCell::new(SecondChart::default()),
-            under: RefCell::new(Under::new(Rect::new(
+            under: RefCell::new(Under::watched(Rect::new(
                 ui.get_band_x().round() as i32,
                 ui.get_band_y().round() as i32,
                 ui.get_band_width().round() as i32,
                 ui.get_band_height().round() as i32,
             ))),
+            chart_changed: Cell::new(None),
+            glyphs: super::glyphs::Glyphs::new(),
             bar_under: RefCell::new(Under::watched(bar_band)),
             bar_at,
             bar: Cell::new(None),
@@ -338,7 +388,6 @@ impl Binding {
             drawings: Cell::new(0),
             ylabels: Rc::new(VecModel::default()),
             xlabels: Rc::new(VecModel::default()),
-            marks: Rc::new(VecModel::default()),
             stat_cells: Rc::new(VecModel::default()),
             ylabels2: Rc::new(VecModel::default()),
             xlabels2: Rc::new(VecModel::default()),
@@ -378,7 +427,6 @@ impl Binding {
         g.set_bar_scale(ModelRc::from(b.bar_scale.clone()));
         g.set_trend_ylabels(ModelRc::from(b.ylabels.clone()));
         g.set_trend_xlabels(ModelRc::from(b.xlabels.clone()));
-        g.set_trend_marks(ModelRc::from(b.marks.clone()));
         g.set_stat_cells(ModelRc::from(b.stat_cells.clone()));
         g.set_second_ylabels(ModelRc::from(b.ylabels2.clone()));
         g.set_second_xlabels(ModelRc::from(b.xlabels2.clone()));
@@ -1263,15 +1311,15 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         Section::Trend => push_trend(ui, app, b, &mut chart, &mem, &stats, &wr),
         Section::Histogram => push_hist(ui, app, b, &mut chart, &mem, &stats),
         Section::Statistics => {
-            // no chart: the band's colour where one was (its items went with it, so the screen draws the place again)
-            b.under.borrow_mut().clear();
+            // no chart: the band's colour where one was
+            b.clear_chart(ui);
             push_stats(app, b, &stats, &wr)
         }
         Section::Second => push_second(ui, app, b),
     }
     // the trend and the histogram share one place: each draws again when it is back
     if section != Section::Trend {
-        chart.plot = Plot::default();
+        chart.picture = Picture::default();
         chart.shown = None;
     }
     if section != Section::Histogram {
@@ -1340,6 +1388,52 @@ fn spread(rows: &[f32], height: f32) -> Vec<f32> {
         at.iter_mut().for_each(|y| *y -= over);
     }
     at
+}
+
+/// Adds a line of text to the trend's picture: its pen's start across and its baseline, in pixels of the picture. An
+/// empty text adds nothing.
+fn label(labels: &mut Vec<Label>, x: f32, base: f32, text: &str, size: u8, rgb: [u8; 3]) {
+    if !text.is_empty() {
+        labels.push(Label { x, base, text: text.to_string(), size, rgb });
+    }
+}
+
+/// The labels of a chart of the section, where the screen's `Chart` has its own (ui/section.slint), in `rgb` at 12
+/// px: from the plot's top left `(x, y)` in the picture, `n` columns by `rows`, the unit and the scale's values right
+/// of the plot's left less 6 px, each value's baseline 4 px under its row; under the plot, 19 px, the times (or the
+/// values), each number centred on its line with its sign before it and its unit 3 px after it.
+pub(super) fn chart_labels(
+    glyphs: &super::glyphs::Glyphs,
+    (x, y): (f32, f32),
+    (n, rows): (usize, u32),
+    unit: &str,
+    ylabels: &[AxisLabel],
+    xlabels: &[BarLabel],
+    rgb: [u8; 3],
+) -> Vec<Label> {
+    let mut labels = Vec::new();
+    let left = |t: &str| x - 6.0 - glyphs.width(t, 12);
+    label(&mut labels, left(unit), y + 4.0, unit, 12, rgb);
+    for l in ylabels {
+        label(&mut labels, left(&l.text), y + l.y + 4.0, &l.text, 12, rgb);
+    }
+    let base = y + rows as f32 + 19.0;
+    for l in xlabels {
+        let num = x + l.at * (n as f32 - 1.0) - glyphs.width(&l.number, 12) / 2.0;
+        label(&mut labels, num - glyphs.width(&l.sign, 12), base, &l.sign, 12, rgb);
+        label(&mut labels, num, base, &l.number, 12, rgb);
+        label(&mut labels, num + glyphs.width(&l.number, 12) + 3.0, base, &l.unit, 12, rgb);
+    }
+    labels
+}
+
+/// A mark in the strip right of the trend: its value on a line about row `at`, pushed clear of its neighbours (the
+/// arrow that points at its row is drawn with the plot). `kind`: 0 the highest or the lowest reading, 1 the average,
+/// 2 the standard deviation (no arrow: it names the band's edge).
+struct StripMark {
+    kind: i32,
+    at: f32,
+    text: String,
 }
 
 /// The trend: the readings in columns of time over a grid fixed to now (the right edge), on a value axis that holds
@@ -1546,7 +1640,7 @@ fn push_trend(
     // the marks in the strip: the highest, the average and the lowest reading, each an arrow on the plot's own scale
     // (hollow at the edge when the value lies beyond it) with its value beside it, and the standard deviation level
     // with its band's top. The average's arrow first: where two meet, the highest's or the lowest's shows
-    let mut strip: Vec<TrendMark> = Vec::new();
+    let mut strip: Vec<StripMark> = Vec::new();
     if stats.n() > 0 && extent.is_some() {
         let sd = stats.sdev();
         let (ink, quiet) = (rgb(theme.get_text()), rgb(theme.get_label()));
@@ -1557,7 +1651,7 @@ fn push_trend(
                 let colour = if kind == 1 { quiet } else { ink };
                 plot.arrows.push(Arrow { row: row as u32, colour, hollow: !(-0.5..=last_row + 0.5).contains(&y) });
             }
-            strip.push(TrendMark { kind, at: row as f32, text: text.into() });
+            strip.push(StripMark { kind, at: row as f32, text });
         };
         add(1, stats.mean(), wr.finer(stats.mean()));
         add(0, stats.max(), wr.text(stats.max()));
@@ -1566,22 +1660,36 @@ fn push_trend(
             add(2, stats.mean() + sd, wr.finer(sd));
         }
         // each value about its row; equal rows keep the order highest, average, lowest
-        let rows_at: Vec<f32> = [1, 0, 2, 3].iter().filter_map(|&i| strip.get(i).map(|m: &TrendMark| m.at)).collect();
+        let rows_at: Vec<f32> = [1, 0, 2, 3].iter().filter_map(|&i| strip.get(i).map(|m: &StripMark| m.at)).collect();
         for (&i, y) in [1usize, 0, 2, 3].iter().zip(spread(&rows_at, rows as f32)) {
             strip[i].at = y.round();
         }
     }
-    let at = Rect::new(
-        ui.get_trend_grid_x().round() as i32,
-        ui.get_trend_grid_y().round() as i32 - plot.reach as i32,
-        plot.size().0 as i32,
-        plot.size().1 as i32,
-    );
-    b.draw_chart(ui, at, &mut chart.plot, plot, |p, px, stride| p.draw(px, stride));
-    g.set_trend_unit(unit.into());
-    sync_rows(&b.ylabels, ylabels);
-    sync_rows(&b.xlabels, time_labels(&lines, n, dt, behind));
-    sync_rows(&b.marks, strip);
+    // the picture across the band: the plot, and its labels where the screen's items had them (ui/section.slint) -
+    // the chart's, and the strip's 14 px right of the plot: the unit over its values, level with the scale's. Text
+    // the screen would draw every time a gesture moves them: here a frame of a gesture is the band copied into the
+    // frame
+    let band = b.under.borrow().band();
+    let (gx, gy) = (ui.get_trend_grid_x().round() as i32, ui.get_trend_grid_y().round() as i32);
+    let (ox, oy) = ((gx - band.x) as f32, (gy - band.y) as f32);
+    let (dim, quiet, ink) = (rgb(theme.get_dim()), rgb(theme.get_label()), rgb(theme.get_text()));
+    let glyphs = &b.glyphs;
+    let mut labels = chart_labels(glyphs, (ox, oy), (n, rows), &unit, &ylabels, &time_labels(&lines, n, dt, behind), dim);
+    let sx = ox + n as f32 + 14.0;
+    if !strip.is_empty() {
+        label(&mut labels, sx, oy + 4.0, &unit, 12, dim);
+    }
+    for m in &strip {
+        if m.kind == 2 {
+            label(&mut labels, sx, oy + m.at + 4.0, "\u{3c3}", 12, dim);
+            label(&mut labels, sx + glyphs.width("\u{3c3}", 12) + 4.0, oy + m.at + 4.0, &m.text, 12, quiet);
+        } else {
+            label(&mut labels, sx, oy + m.at + 5.0, &m.text, 14, if m.kind == 1 { quiet } else { ink });
+        }
+    }
+    let plot_at = ((gx - band.x).max(0) as u32, (gy - plot.reach as i32 - band.y).max(0) as u32);
+    let picture = Picture { w: band.w as u32, h: band.h as u32, ground: rgb(theme.get_panel()), plot, plot_at, labels };
+    b.draw_picture(band, &mut chart.picture, picture);
 
     // what the cursors read: one, the time and the column's average there; two, how far apart they are
     let cursor = match app.trend.cursors {

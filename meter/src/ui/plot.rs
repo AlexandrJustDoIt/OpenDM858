@@ -177,6 +177,60 @@ pub(super) struct Mark {
     pub dashed: bool,
 }
 
+/// A line of text the trend's picture draws (glyphs.rs): where its pen starts across and its baseline, from the
+/// picture's top left; its text, its size in pixels and its colour.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Label {
+    pub x: f32,
+    pub base: f32,
+    pub text: String,
+    pub size: u8,
+    pub rgb: [u8; 3],
+}
+
+/// What the trend draws across the section's band: the band's colour, the plot ([`Plot::size`]) with its top left at
+/// `plot_at`, and the labels around it - the scale's, the time's, the strip's. An unchanged picture is not drawn
+/// again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Picture {
+    pub w: u32,
+    pub h: u32,
+    pub ground: [u8; 3],
+    pub plot: Plot,
+    pub plot_at: (u32, u32),
+    pub labels: Vec<Label>,
+}
+
+impl Picture {
+    /// Draws into `px`, rows of `stride` from the picture's top left: the ground where the plot is not (it draws its
+    /// own), the plot, and the labels over both.
+    pub fn draw(&self, px: &mut [u32], stride: usize, glyphs: &super::glyphs::Glyphs) {
+        let (w, h) = (self.w as usize, self.h as usize);
+        if w == 0 || h == 0 || stride < w || px.len() < (h - 1) * stride + w {
+            return;
+        }
+        let ground = word(self.ground);
+        let (x0, y0) = (self.plot_at.0 as usize, self.plot_at.1 as usize);
+        let (pw, ph) = (self.plot.size().0 as usize, self.plot.size().1 as usize);
+        let (x1, y1) = ((x0 + pw).min(w), (y0 + ph).min(h));
+        for y in 0..h {
+            let row = &mut px[y * stride..y * stride + w];
+            if (y0..y1).contains(&y) {
+                row[..x0.min(w)].fill(ground);
+                row[x1..].fill(ground);
+            } else {
+                row.fill(ground);
+            }
+        }
+        if x1 > x0 && y1 > y0 {
+            self.plot.draw(&mut px[y0 * stride + x0..], stride);
+        }
+        for l in &self.labels {
+            glyphs.draw(px, stride, (w, h), l.x, l.base, &l.text, l.size, l.rgb);
+        }
+    }
+}
+
 /// What the trend's chart shows. An unchanged plot is not drawn again, and the screen over it is left alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Plot {

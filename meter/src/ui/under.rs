@@ -170,7 +170,7 @@ impl Under {
         self.on && y >= self.band.y && y < self.band.y + self.band.h
     }
 
-    fn clip(&self, r: Rect) -> Rect {
+    pub fn clip(&self, r: Rect) -> Rect {
         let b = self.band;
         let (x0, y0) = (r.x.max(b.x), r.y.max(b.y));
         let (x1, y1) = ((r.x + r.w).min(b.x + b.w), (r.y + r.h).min(b.y + b.h));
