@@ -586,6 +586,9 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     freq_restart_at: Option<std::time::Instant>,
     sensor_seq: Option<SensorSeq>,
     settle_until: Option<std::time::Instant>,
+    /// The start of `RawReading::timestamp_ns`: readings carry the time since then (the engine's AC autorange waits
+    /// by it).
+    epoch: std::time::Instant,
     /// After a configure, past `settle_until`: the reading waits for two fresh conversions that agree
     /// ([`SettleCheck`]), so the first value after a function or range change is never a stale or
     /// still-settling one.
@@ -660,6 +663,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             freq_restart_at: None,
             sensor_seq: None,
             settle_until: None,
+            epoch: std::time::Instant::now(),
             settle_check: None,
             last_ad: None,
             freq_sum_ctb: 0,
@@ -1319,6 +1323,63 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
+impl<R: Shift595> StockFrontEnd<R> {
+    /// One reading, or `None` while the input settles; [`FrontEnd::read`] stamps it with the time.
+    fn read_unstamped(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        // the input is still settling after a configure: no reading yet, try again next frame
+        if let Some(t) = self.settle_until {
+            if std::time::Instant::now() < t {
+                return Ok(None);
+            }
+            self.settle_until = None;
+        }
+        // HY3131 acquisition decode is preliminary (format/calibration still being validated).
+        if !self.policy.hy3131 {
+            return Err(FrontEndError::NotImplemented);
+        }
+        if matches!(self.config.function, WireFunction::Acv | WireFunction::Aci) {
+            let r = self.read_acv_rms()?;
+            return Ok(self.settled(r));
+        }
+        if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
+            return self.read_counter(self.config.function == WireFunction::Period).map(Some);
+        }
+        if self.config.function == WireFunction::Cap {
+            return self.read_cap().map(Some);
+        }
+        if self.config.function == WireFunction::Sensor {
+            return self.read_sensor();
+        }
+        let mut bytes = [0u8; 16];
+        self.spi.acq_data(&mut bytes)?;
+        let ad = super::frontend::AdRaw { bytes, len: 16 };
+
+        let mut dbg = format!("ad={:02x?} ", ad.as_slice());
+        match decode_reading(self.config, &ad, &mut dbg) {
+            Some((value, overload)) => {
+                self.last_error = None;
+                self.last_debug = Some(dbg);
+                self.last_ad = Some(bytes);
+                let r = RawReading {
+                    function: self.config.function,
+                    range: self.config.range,
+                    value,
+                    overload,
+                    timestamp_ns: 0,
+                    duty_pct: None,
+                    internal_temp_c: None,
+                };
+                Ok(self.settled(r))
+            }
+            None => {
+                self.last_error = Some(format!("HY3131 decode not implemented: {dbg}"));
+                self.last_debug = Some(dbg);
+                Err(FrontEndError::NotImplemented)
+            }
+        }
+    }
+}
+
 /// The settle check after a configure: the conversions seen since the settle deadline.
 #[derive(Default)]
 struct SettleCheck {
@@ -1445,57 +1506,10 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
 
 
     fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
-        // the input is still settling after a configure: no reading yet, try again next frame
-        if let Some(t) = self.settle_until {
-            if std::time::Instant::now() < t {
-                return Ok(None);
-            }
-            self.settle_until = None;
-        }
-        // HY3131 acquisition decode is preliminary (format/calibration still being validated).
-        if !self.policy.hy3131 {
-            return Err(FrontEndError::NotImplemented);
-        }
-        if matches!(self.config.function, WireFunction::Acv | WireFunction::Aci) {
-            let r = self.read_acv_rms()?;
-            return Ok(self.settled(r));
-        }
-        if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
-            return self.read_counter(self.config.function == WireFunction::Period).map(Some);
-        }
-        if self.config.function == WireFunction::Cap {
-            return self.read_cap().map(Some);
-        }
-        if self.config.function == WireFunction::Sensor {
-            return self.read_sensor();
-        }
-        let mut bytes = [0u8; 16];
-        self.spi.acq_data(&mut bytes)?;
-        let ad = super::frontend::AdRaw { bytes, len: 16 };
-
-        let mut dbg = format!("ad={:02x?} ", ad.as_slice());
-        match decode_reading(self.config, &ad, &mut dbg) {
-            Some((value, overload)) => {
-                self.last_error = None;
-                self.last_debug = Some(dbg);
-                self.last_ad = Some(bytes);
-                let r = RawReading {
-                    function: self.config.function,
-                    range: self.config.range,
-                    value,
-                    overload,
-                    timestamp_ns: 0,
-                    duty_pct: None,
-                    internal_temp_c: None,
-                };
-                Ok(self.settled(r))
-            }
-            None => {
-                self.last_error = Some(format!("HY3131 decode not implemented: {dbg}"));
-                self.last_debug = Some(dbg);
-                Err(FrontEndError::NotImplemented)
-            }
-        }
+        let r = self.read_unstamped()?;
+        // never 0 (that means "no clock" to the engine)
+        let t = self.epoch.elapsed().as_nanos() as u64 + 1;
+        Ok(r.map(|r| RawReading { timestamp_ns: t, ..r }))
     }
 
     fn read_ad_raw(&mut self) -> Result<super::frontend::AdRaw, FrontEndError> {

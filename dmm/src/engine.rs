@@ -137,6 +137,9 @@ pub struct Meter {
     last: Option<Reading>,
     /// Range index autorange starts from and that the next measurement uses.
     auto_index: u8,
+    /// AC autorange: the range and the time (`RawReading::timestamp_ns`) since which every reading has wanted a
+    /// smaller range. The step down waits [`AC_DOWN_HOLD_NS`] for it.
+    down_since: Option<(u8, u64)>,
     configured: Option<Config>,
     /// What the sensor itself read for the last temperature of an NTC (ohm) or a diode (V).
     sensor_input: Option<f64>,
@@ -162,6 +165,7 @@ impl Meter {
             stats: Stats::default(),
             last: None,
             auto_index: 0,
+            down_since: None,
             configured: None,
             sensor_input: None,
         }
@@ -226,6 +230,7 @@ impl Meter {
             self.settings.function = function;
             self.settings.range = Range::Auto;
             self.auto_index = 0;
+            self.down_since = None;
             self.stats.reset();
             self.configured = None;
         }
@@ -239,6 +244,7 @@ impl Meter {
         if let Range::Index(i) = range {
             self.auto_index = i;
         }
+        self.down_since = None;
         self.stats.reset();
         self.configured = None;
         Ok(())
@@ -425,7 +431,13 @@ impl Meter {
             // the range the walk stands on is shown (the next frame goes on from there).
             for _ in 0..count + 1 {
                 let target = autorange_target(function, index, &raw, count);
+                if target >= index {
+                    self.down_since = None;
+                }
                 if target == index {
+                    break;
+                }
+                if target < index && !self.may_step_down(function, index, &raw) {
                     break;
                 }
                 println!(
@@ -474,6 +486,25 @@ impl Meter {
         }))
     }
 
+    /// Whether the autorange may go down from `index` now. The AC functions wait until their readings have asked for
+    /// a smaller range for [`AC_DOWN_HOLD_NS`]: a range switch kicks a transient through the input's coupling
+    /// capacitor (strongest with DC on the input, e.g. 3.3 V DC in ACV), the next range reads it as a large AC value,
+    /// and a quick step down started the next one - the relays clicked on for ever. Up-steps stay immediate. A front
+    /// end without a clock (timestamp 0) steps at once.
+    fn may_step_down(&mut self, function: Function, index: u8, raw: &RawReading) -> bool {
+        let t = raw.timestamp_ns;
+        if !matches!(function, Function::Acv | Function::Aci) || t == 0 {
+            return true;
+        }
+        match self.down_since {
+            Some((i, since)) if i == index => t.saturating_sub(since) >= AC_DOWN_HOLD_NS,
+            _ => {
+                self.down_since = Some((index, t));
+                false
+            }
+        }
+    }
+
     fn read_at(&mut self, front: &mut impl FrontEnd, range: u8) -> Result<Option<RawReading>, FrontEndError> {
         let config = Config {
             function: self.hw_function().wire(),
@@ -518,6 +549,9 @@ impl Meter {
         }
     }
 }
+
+/// How long an AC reading must ask for a smaller range before the autorange steps down (see `Meter::may_step_down`).
+const AC_DOWN_HOLD_NS: u64 = 3_000_000_000;
 
 fn valid_range(function: Function, range: Range) -> bool {
     match range {
@@ -685,6 +719,62 @@ mod tests {
         let r = m.measure(&mut fe).unwrap().unwrap();
         assert_eq!(r.range, Range::Index(4)); // 1000 V
         assert!(!r.overload);
+    }
+
+    /// A simulated input whose readings carry the time the test sets (ms).
+    struct Timed {
+        sim: Sim,
+        ms: u64,
+    }
+
+    impl FrontEnd for Timed {
+        fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+            self.sim.configure(config)
+        }
+
+        fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+            let ms = self.ms;
+            Ok(self.sim.read()?.map(|r| RawReading { timestamp_ns: ms * 1_000_000, ..r }))
+        }
+
+        fn config(&self) -> Config {
+            self.sim.config()
+        }
+    }
+
+    #[test]
+    fn ac_autorange_goes_up_at_once_and_down_only_after_three_seconds() {
+        let mut m = Meter::new();
+        m.set_function(Function::Acv);
+        // a range switch with DC on the input: the transient reads 15 V, then the input is at 0 V AC
+        let mut fe = Timed { sim: Sim::new(), ms: 1000 };
+        fe.sim.set_input(15.0);
+        let r = m.measure(&mut fe).unwrap().unwrap();
+        assert_eq!(r.range, Range::Index(3), "up at once: 100 V");
+        fe.sim.set_input(0.001);
+        for ms in [1100, 2000, 3000, 3900] {
+            fe.ms = ms;
+            let r = m.measure(&mut fe).unwrap().unwrap();
+            assert_eq!(r.range, Range::Index(3), "holds at {ms} ms");
+        }
+        // a reading that fits the range again restarts the wait
+        fe.sim.set_input(50.0);
+        fe.ms = 4000;
+        m.measure(&mut fe).unwrap();
+        fe.sim.set_input(0.001);
+        fe.ms = 4100;
+        assert_eq!(m.measure(&mut fe).unwrap().unwrap().range, Range::Index(3));
+        fe.ms = 7000;
+        assert_eq!(m.measure(&mut fe).unwrap().unwrap().range, Range::Index(3));
+        fe.ms = 7100;
+        assert_eq!(m.measure(&mut fe).unwrap().unwrap().range, Range::Index(0), "3 s low: down to 100 mV");
+        // DCV keeps its quick walk down
+        let mut m = Meter::new();
+        fe.sim.set_input(15.0);
+        m.measure(&mut fe).unwrap();
+        fe.sim.set_input(0.001);
+        fe.ms = 7200;
+        assert_eq!(m.measure(&mut fe).unwrap().unwrap().range, Range::Index(0));
     }
 
     #[test]
