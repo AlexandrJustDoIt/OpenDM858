@@ -820,6 +820,7 @@ impl Binding {
         tables.browse = sync(&self.browse, &entries);
         let folder = if browse { format!("folder {}", app.browse_dir) } else { String::new() };
         self.keep_scroll(ui, List::Browse, folder, content, area.h);
+        g.set_power_shown(app.power_menu_open());
         // the popup of a newer release, and its notes
         let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound));
         g.set_update_shown(popup);

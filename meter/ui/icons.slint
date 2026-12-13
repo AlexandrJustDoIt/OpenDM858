@@ -200,6 +200,31 @@ component Cell inherits Rectangle {
     @children
 }
 
+// A cell of the sheet's last row, under the 32 px ones: 48 x 48, for the power menu's tiles.
+component BigCell inherits Rectangle {
+    in property <int> sheet-col;
+    x: root.sheet-col * 48px;
+    y: 160px;
+    width: 48px;
+    height: 48px;
+    @children
+}
+
+// A power menu tile's icon: a 48-unit drawing with 4-unit strokes, in a box a stroke wider (half out at each edge: a
+// stroked Path is fitted into its box less the stroke).
+component Glyph48 inherits Path {
+    x: -2px;
+    y: -2px;
+    width: 52px;
+    height: 52px;
+    viewbox-width: 48;
+    viewbox-height: 48;
+    stroke: white;
+    stroke-width: 4px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
 // A curtain tile's icon: the design's 16-unit drawing at 18 px, its strokes with it.
 component Glyph18 inherits Path {
     x: -0.9px;
@@ -231,9 +256,9 @@ component Dot inherits Rectangle {
 export component IconSheet inherits Window {
     // its size in pixels, for Rust, which gives it a window that large
     out property <int> sheet-width: 576;
-    out property <int> sheet-height: 160;
+    out property <int> sheet-height: 208;
     width: 576px;
-    height: 160px;
+    height: 208px;
     background: transparent;
     default-font-family: Faces.text;
 
@@ -490,6 +515,34 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 0; sheet-row: 4; w: 16px; h: 16px;
         Glyph { commands: "M5.2 7.2 V5 A2.8 2.8 0 0 1 10.8 5 V7.2 M4.8 7.2 H11.2 A1.4 1.4 0 0 1 12.6 8.6 V12.4 A1.4 1.4 0 0 1 11.2 13.8 H4.8 A1.4 1.4 0 0 1 3.4 12.4 V8.6 A1.4 1.4 0 0 1 4.8 7.2 Z"; }
+    }
+    // the power menu's tiles, 48 px: shut down (a ring open at the top, a stroke down into it), restart (an arrow
+    // round three quarters of a circle)
+    BigCell {
+        sheet-col: 0;
+        Glyph48 { commands: "M15.4 13.7 A15 15 0 1 0 32.6 13.7 M24 6 V24"; }
+    }
+    BigCell {
+        sheet-col: 1;
+        Glyph48 { commands: "M38 25 A14 14 0 1 1 24 11 M19.5 6.5 L24 11 L19.5 15.5"; }
+    }
+}
+
+// A 48 px icon of the sheet's last row (`BigCell`), in `fg`.
+export component BigIcon inherits Rectangle {
+    in property <int> sheet-col;
+    in property <color> fg;
+    width: 48px;
+    height: 48px;
+    Image {
+        width: 48px;
+        height: 48px;
+        source: Meter.icon-sheet;
+        source-clip-x: root.sheet-col * 48;
+        source-clip-y: 160;
+        source-clip-width: 48;
+        source-clip-height: 48;
+        colorize: root.fg;
     }
 }
 

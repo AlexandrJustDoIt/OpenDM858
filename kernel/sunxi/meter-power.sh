@@ -11,8 +11,10 @@
 # backlight on and no picture. A power-off through the AXP221 alone leaves the MCU on, its power key
 # still green, and one press only switches it off.
 #
-#   meter-power shutdown              init's ::shutdown: stop the app, sync, unmount or remount
-#                                     read-only, then ask the MCU for what the intent says
+#   meter-power shutdown              init's ::shutdown: stop the app, release the network (Wi-Fi
+#                                     leaves its access point, every link goes down), sync, unmount
+#                                     or remount read-only (a USB stick is unmounted), then ask the
+#                                     MCU for what the intent says
 #   meter-power intent restart|off    what the next shutdown asks for: the reboot and poweroff
 #                                     wrappers write it. Without one nothing is asked: `reboot efex`
 #                                     resets the SoC alone, which FEL needs
@@ -56,6 +58,20 @@ shutdown() {
 			usleep 100000
 			i=$((i + 1))
 		done
+		# the network: wpa_supplicant leaves its access point as it stops (a Wi-Fi stick tells it the
+		# meter has gone), the DHCP clients stop, and every link but the loopback goes down - a Wi-Fi
+		# stick or a USB Ethernet adapter is idle when the power goes
+		killall -TERM wpa_supplicant udhcpc 2>/dev/null
+		i=0
+		while pidof wpa_supplicant >/dev/null 2>&1 && [ $i -lt 10 ]; do
+			usleep 100000
+			i=$((i + 1))
+		done
+		for link in /sys/class/net/*; do
+			name=${link##*/}
+			[ "$name" = lo ] || ip link set dev "$name" down 2>/dev/null
+		done
+		# then the files: everything on the eMMC and the USB sticks, each unmounted (or read-only)
 		sync
 		umount -a -r 2>/dev/null
 		sync

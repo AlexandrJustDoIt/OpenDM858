@@ -460,6 +460,11 @@ export global Meter {
     callback browse-confirm-item(int);
 
     // a newer release on GitHub (src/app/ota.rs): the popup's lines and its buttons
+    // the power key's menu (ui/overlays.slint `PowerDialog`): its three answers
+    in property <bool> power-shown;
+    callback power-down();
+    callback power-restart();
+    callback power-cancel();
     in property <bool> update-shown;
     in property <string> update-title;
     in property <string> update-detail;

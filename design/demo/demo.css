@@ -33,6 +33,7 @@ body.narrow #panel{display:none}
 #panel select{flex:1;max-width:220px;background:#2a2b2e;color:#e8eaed;border:1px solid #3c4043;border-radius:6px;padding:5px}
 #panel label.chk{justify-content:flex-start}
 #panel .keys{margin:0;color:#80868b;font-size:12px}
+#panel #powerkey{align-self:flex-start;background:#2a2b2e;color:#e8eaed;border:1px solid #3c4043;border-radius:6px;padding:6px 14px;font:inherit;cursor:pointer}
 .lzl{position:absolute;top:0;font-size:12px;line-height:14px;font-weight:600;padding:0 6px;color:var(--pass);background:var(--bg);white-space:nowrap}
 /* the bar graph: the fill's pieces */
 .cf{position:absolute;top:0;height:100%;display:none}

@@ -157,6 +157,9 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
         }
     });
     g.on_notes_back(fixed(Action::NotesBack));
+    g.on_power_down(fixed(Action::PowerMenuDown));
+    g.on_power_restart(fixed(Action::PowerMenuRestart));
+    g.on_power_cancel(fixed(Action::PowerMenuCancel));
     g.on_kb_cancel(fixed(Action::KbCancel));
     // the curtain
     g.on_curtain_handle(fixed(Action::CurtainToggle));

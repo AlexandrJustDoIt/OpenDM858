@@ -571,11 +571,24 @@ function curAct(k) {
 function toast(t) { const el = $('toast'); if (!el) return; el.textContent = t; el.classList.add('on'); app.toastMsg = t; app.toastUntil = performance.now() + 2200;
   clearTimeout(app.toastT); app.toastT = setTimeout(() => { const e2 = $('toast'); if (e2) e2.classList.remove('on'); }, 2200); }
 // ---------------------------------------------------------------- buttons
+// The power menu: SHUT DOWN and RESTART act at once (the menu is the question), CANCEL and a tap outside close it.
+function powerAct(k) {
+  ui.power = false;
+  if (k === 'down') toast('The meter shuts down to standby (demo)');
+  else if (k === 'restart') toast('The meter restarts (demo)');
+}
+// The panel's power key: the menu; pressed again while it is open, the meter shuts down.
+function powerKey() {
+  if (ui.power) powerAct('down');
+  else ui.power = true;
+}
+
 function act(a) {
   if (a.startsWith('fn:')) sim.setFn(a.slice(3));
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
   else if (a.startsWith('set:')) setAct(a.slice(4));
+  else if (a.startsWith('pwr:')) powerAct(a.slice(4));
   else if (a.startsWith('tab:')) { ui.ttab = a.slice(4); ui.dd = 0; }   // the section's views
   // the 2nd measurement: a function or off; it keeps running on every tab
   else if (a.startsWith('second:')) { ui.second = a.slice(7) === 'off' ? null : a.slice(7); ui.dd = 0; }
@@ -651,6 +664,8 @@ function buildPanel() {
   $('screen').addEventListener('click', e => {
     if (!app.root || !app.root.contains(e.target)) return;
     if (performance.now() - (app.curtainGuard || 0) < 350) return;   // the click that ends a curtain drag or tap
+    // the power menu takes every touch while it is open: over the curtain, and through the touch lock
+    if (ui.power) { const p = e.target.closest('[data-act^="pwr:"]'); if (p) act(p.dataset.act); return; }
     // (the theme list opened from the curtain is the curtain's)
     const inCurtain = e.target.closest('[data-curtain],[data-curlist]'), onPull = e.target.closest('[data-pull]');
     // the open curtain leaves the function keys in sight and in use; a touch anywhere else outside it closes it
@@ -658,10 +673,12 @@ function buildPanel() {
     if (ui.touchlock && !inCurtain) { toast('Touch is locked: hold the handle for 2 s to unlock'); return; }
     const b = e.target.closest('[data-act]'); if (b) act(b.dataset.act);
   });
+  $('powerkey').addEventListener('click', () => powerKey());
   window.addEventListener('keydown', e => {
     if (e.target.tagName === 'SELECT') return;
     if (e.key === 'p') { const ks = Object.keys(PAL); app.pal = ks[(ks.indexOf(app.pal) + 1) % ks.length]; render(); }
     else if (e.key === 'h' || e.key === ' ') { sim.toggleRun(); e.preventDefault(); }
+    else if (e.key === 'o') powerKey();
     else return;
   });
 }

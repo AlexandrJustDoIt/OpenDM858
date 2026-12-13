@@ -71,6 +71,8 @@ pub enum Overlay {
     UpdateFound,
     /// The curtain, with the pane open in its messages' place.
     Curtain(Option<Pane>),
+    /// The front panel's power key was pressed: SHUT DOWN, RESTART or CANCEL, over everything else.
+    PowerMenu,
 }
 
 impl Overlay {
@@ -84,6 +86,7 @@ impl Overlay {
             Overlay::UpdateFound => "update".into(),
             Overlay::Curtain(None) => "curtain".into(),
             Overlay::Curtain(Some(p)) => format!("curtain:{}", p.word()),
+            Overlay::PowerMenu => "power".into(),
         }
     }
 }
@@ -148,9 +151,14 @@ impl App {
         }
     }
 
-    /// The keyboard, when it is the top entry (nothing ever opens over it).
+    /// The power menu is open.
+    pub fn power_menu_open(&self) -> bool {
+        self.overlays.iter().any(|o| matches!(o, Overlay::PowerMenu))
+    }
+
+    /// The keyboard, when it is the top entry (nothing opens over it but the power menu, under which it stays).
     pub fn keyboard(&self) -> Option<&Keyboard> {
-        match self.overlays.last() {
+        match self.overlays.iter().rev().find(|o| !matches!(o, Overlay::PowerMenu)) {
             Some(Overlay::Keyboard(kb)) => Some(kb),
             _ => None,
         }
@@ -195,6 +203,7 @@ impl App {
             Some(Overlay::Curtain(None)) => self.close_curtain(),
             Some(Overlay::Settings(Page { sub: Some(_), .. })) => self.settings_back(),
             Some(Overlay::Settings(_)) => self.close_settings(),
+            Some(Overlay::PowerMenu) => self.power_menu(None),
             Some(_) => {
                 self.overlays.pop();
             }

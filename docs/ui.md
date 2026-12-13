@@ -26,7 +26,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
-  | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the toast |
+  | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
   | `pages.slint` | the screens in the body (Functions, Math, Trigger, 2ND), the update browser, the keyboards |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
@@ -130,6 +130,15 @@ A sheet that comes down from the rail's handle to the function keys, which stay 
   the remote page keep working (the page can unlock at the tile), and a restart starts unlocked.
 - **Power** has RESTART and SHUT DOWN, each armed by a first tap for three seconds and done by a second
   (`/sbin/reboot` and `/sbin/poweroff`, which go through the panel's controller). A log that runs is closed first.
+- **The power key** of the front panel opens the power menu (`Overlay::PowerMenu`, `PowerDialog` in
+  `overlays.slint`): over the dimmed screen, SHUT DOWN and RESTART as two tiles on the function keys' columns 3-8 and
+  CANCEL under them. A tile acts at once - the menu is the question - through the same commands as the Power pane;
+  CANCEL, a tap outside the card and Back close it, and the key pressed again while it is open shuts down. It opens
+  over whatever is open, which stays under it, and takes the panel's fingers through the touch lock (the key was
+  pressed on purpose). The panel's controller switches the meter off by itself some 15 s after the press: a cancel
+  tells it to stop (`POWER_CMD CANCEL`, sent by the live loop: `App::take_power_cancel`), and nothing else does - a
+  menu left alone, or an app that hangs, leaves the controller's switch-off to happen
+  ([dm858-protocols.md](dm858-protocols.md)).
 
 What a tile says and runs is `layout::curtain_tiles`, a pane `layout::curtain_pane`; `bind.rs` shows them
 (`push_curtain`) and fills the tables the callbacks look their actions up in. While all of the sheet is down the

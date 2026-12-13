@@ -8,6 +8,7 @@ import { Theme } from "theme.slint";
 import { Grid } from "grid.slint";
 import { Meter } from "meter.slint";
 import { Btn, ScrollMark } from "widgets.slint";
+import { BigIcon } from "icons.slint";
 
 // A list under its button; a tap anywhere else closes it. Anchored to a button, it starts at the button's left edge,
 // and a list of one column takes the button's width (the range and rate lists); more columns keep theirs (the
@@ -125,6 +126,108 @@ export component UpdateDialog inherits Rectangle {
             name: it.label;
             active: it.active;
             clicked => { Meter.update-item(i); }
+        }
+    }
+}
+
+// A tile of the power menu: its icon over its name, a button's colours.
+component PowerTile inherits Rectangle {
+    in property <string> text;
+    in property <int> icon;
+    callback clicked();
+    border-radius: Grid.btn-radius;
+    border-width: 2px;
+    border-color: Theme.btn-border;
+    background: touch.pressed ? Theme.btn-border : Theme.btn;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    BigIcon {
+        x: (parent.width - self.width) / 2;
+        y: 38px;
+        sheet-col: root.icon;
+        fg: Theme.text;
+    }
+    Text {
+        y: 100px;
+        height: 20px;
+        width: parent.width;
+        text: root.text;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The front panel's power key: over the dimmed screen, SHUT DOWN and RESTART as two tiles and CANCEL under them, on
+// the function keys' columns 3-8 (the screen's middle), the card 16 px around them. A tile acts at once; a tap outside
+// is CANCEL, and the key pressed again shuts down (src/app/action.rs).
+export component PowerDialog inherits Rectangle {
+    background: #0000008c;
+    property <length> left: Grid.key-x(3);
+    property <length> right: Grid.key-x(8) + Grid.key-w;
+    property <length> tile-w: Grid.key-x(5) + Grid.key-w - root.left;
+    property <length> tile-h: 152px;
+    property <length> body-top: Grid.edge + Grid.rail-h + Grid.gap;
+    property <length> body-end: Grid.keys-y - Grid.gap;
+    property <length> card-h: Grid.pad + 20px + 12px + root.tile-h + Grid.gap + Grid.btn-h + Grid.pad;
+    TouchArea {
+        clicked => { Meter.power-cancel(); }
+    }
+    card := Rectangle {
+        // (its 1 px border outside the padding: the tiles' edges on the keys')
+        x: root.left - Grid.pad - 1px;
+        y: Math.round((root.body-top + (root.body-end - root.body-top - root.card-h) / 2) / 1px) * 1px - 1px;
+        width: root.right - root.left + 2 * Grid.pad + 2px;
+        height: root.card-h + 2px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        border-radius: Grid.card-radius;
+        // a tap on the card between its buttons stays in it
+        TouchArea {}
+        Text {
+            x: Grid.pad + 1px;
+            y: Grid.pad + 1px;
+            width: root.right - root.left;
+            height: 20px;
+            text: "Press the power key again to shut down";
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        PowerTile {
+            x: Grid.pad + 1px;
+            y: Grid.pad + 1px + 20px + 12px;
+            width: root.tile-w;
+            height: root.tile-h;
+            text: "SHUT DOWN";
+            icon: 0;
+            clicked => { Meter.power-down(); }
+        }
+        PowerTile {
+            x: Grid.pad + 1px + (Grid.key-x(6) - root.left);
+            y: Grid.pad + 1px + 20px + 12px;
+            width: root.tile-w;
+            height: root.tile-h;
+            text: "RESTART";
+            icon: 1;
+            clicked => { Meter.power-restart(); }
+        }
+        Btn {
+            x: Grid.pad + 1px;
+            y: Grid.pad + 1px + 20px + 12px + root.tile-h + Grid.gap;
+            width: root.right - root.left;
+            height: Grid.btn-h;
+            text: "CANCEL";
+            clicked => { Meter.power-cancel(); }
         }
     }
 }

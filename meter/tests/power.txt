@@ -1,0 +1,66 @@
+# The front panel's power key: one press opens the power menu over everything, a second press shuts the meter down.
+# SHUT DOWN and RESTART act at once (with the simulated front end they only say so); CANCEL, a tap outside the card
+# and the Back key close it. Taps are pixel positions of the 1024 x 600 layout: the tiles on the function keys'
+# columns 3-5 and 6-8, CANCEL under them.
+
+key power
+expect overlays power
+shot target/test-shots/power-menu.png
+tap 512 381
+expect overlays none
+key power
+tap 100 300
+expect overlays none
+key power
+key back
+expect overlays none
+
+# a tap on the card between its buttons stays in it
+key power
+tap 512 355
+expect overlays power
+key back
+
+# the key again shuts down; so does SHUT DOWN, and RESTART restarts
+key power
+key power
+expect overlays none
+expect toast Shut down: only on the meter
+key power
+tap 384 275
+expect overlays none
+expect toast Shut down: only on the meter
+key power
+tap 640 275
+expect overlays none
+expect toast Reboot: only on the meter
+
+# over the curtain and the settings, which stay open under it
+press Curtain
+key power
+expect overlays curtain power
+shot target/test-shots/power-menu-curtain.png
+tap 512 381
+expect overlays curtain
+press Close curtain
+key utility
+key power
+expect overlays settings:measurement power
+tap 512 381
+expect overlays settings:measurement
+key utility
+expect overlays none
+
+# through the touch lock: the menu takes the panel's fingers, the rest of the screen stays locked
+press Curtain
+press Touch lock
+expect lock on
+key power
+finger 0 down 512 381
+finger 0 up 512 381
+expect overlays none
+expect lock on
+finger 0 down 128 564
+finger 0 up 128 564
+expect function DCV
+expect toast Touch is locked

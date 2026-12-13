@@ -201,6 +201,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             panel_last_fn = cur_fn;
         }
         panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift, panel_single);
+        // the power menu cancelled: the controller stops the switch-off the power key started
+        if app.take_power_cancel() {
+            panel.cancel_power_off();
+        }
 
         // the pace follows the frames that land, and moves on by itself while nothing changes
         if let Some(l) = display.as_mut().and_then(|d| d.landed()) {
