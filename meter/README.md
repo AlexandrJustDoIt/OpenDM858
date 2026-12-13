@@ -69,8 +69,9 @@ a non-voltage function, or a range step on a function without a range table.
 ## The chart, SAVE and HELP
 
 The trend keeps a long history: 200 000 samples (some 11 hours at the Fast rate's 200 ms). On the chart a drag
-scrolls back in time, the `-`/`+` chips (and the mouse wheel in the browser or the PC window) zoom, a double tap or
-the LIVE chip goes back to the newest samples; a window of more samples than pixels draws each column as the span of
+scrolls back in time, the `-`/`+` chips (and the mouse wheel in the browser or the PC window) zoom, so does a two-finger
+pinch, and the LIVE chip goes back to the newest samples; a double tap on the chart or the value shows it full
+screen, with *Y AUTO*/*Y MAN* for a fixed Y scale per function; a window of more samples than pixels draws each column as the span of
 its samples, so no peak is lost. The small chart in the left column is the other view of the same window - trend or
 histogram (bins, MEAN, SDEV, N) - and a tap swaps the two. Clear on the chart asks for a second tap.
 
@@ -106,5 +107,5 @@ and every script). `opendm858 --serve [PORT]` runs the same headless, for the br
 ## Not yet
 
 - The stock's LXI and the custom menus.
-- OK and the arrow keys do not move through lists and menus yet; a pinch (two fingers) does not zoom the chart.
+- OK and the arrow keys do not move through lists and menus yet.
 - The stock colours: the screen uses the OpenDM858 palettes (`src/theme.rs`), not the stock yellow read-out.

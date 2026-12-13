@@ -28,6 +28,7 @@ real and verified against a calibrated Fluke.
 - [Supported models](#supported-models)
 - [Gallery](#gallery)
 - [Status](#status)
+- [Using the meter](#using-the-meter)
 - [Getting started](#getting-started)
 - [Installing to the meter](#installing-to-the-meter)
 - [The meter on the network](#the-meter-on-the-network)
@@ -49,7 +50,12 @@ real and verified against a calibrated Fluke.
   the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **The screen**: a 1024×600 software-rendered UI with the big value, the stock-style bar graph, a trend chart
   with MAX/MIN/REL, three themes (dark, light, candy) and selectable value fonts - including the stock meter's
-  own seven-segment face and the fonts you add yourself.
+  own seven-segment face and the fonts you add yourself. The chart keeps about 11 hours of history; you can
+  scroll and pinch through it, and a double tap blows the chart or the reading up to full screen.
+- **Temperature with cheap sensors**: besides thermocouples and RTDs, the Sensor function reads common NTC
+  thermistors (or your own R25/B) and a plain 1N4148 diode.
+- **Display gamma**: the panel's uneven brightness curve is corrected out of the box, and you can tune it
+  yourself on a calibration screen with a test pattern.
 - **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
   daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
   595-driven input relays and the RTC.
@@ -58,9 +64,10 @@ real and verified against a calibrated Fluke.
 - **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
-- **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
-  for tempco work), and the meter's screen in a web browser on the network (`http://<meter>/`), where
-  *System → Remote control* makes the mouse the touch screen.
+- **Network**: SSH without a password, SCPI over VXI-11 and a raw socket (port 5025) with a full command
+  reference on the meter's web page, and the meter's screen in a web browser (`http://<meter>/`), where
+  *System → Remote control* makes the mouse the touch screen. Wired and WiFi can share one subnet.
+- **Two small games** for a quiet bench, hidden behind RUN held for two seconds.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
 
@@ -106,12 +113,89 @@ Verified on the unit against a calibrated Fluke (details and the numbers: the
   loader is backed up and one command away (`emmc-install.sh loader restore`); details in
   [the boot notes](docs/dm858-boot.md).
 
-Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference, and the SCPI daemon. The
-checklist lives in the [reference measurements](docs/dm858-reference-measurements.md).
+Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference. The checklist lives in the
+[reference measurements](docs/dm858-reference-measurements.md).
+
+After a function or range change the meter now waits for fresh conversions that agree before it shows a value
+(AC waits at least a second for three in a row), so a stale reading from the old range or a value ten times
+off no longer flashes up.
 
 The system runs from RAM (FEL boot) or from the stock loader's recovery slot; it mounts the meter's own rigol
 and data partitions - each meter measures with its own factory calibration, copied from `/rigol/data` to
 `/data/opendm858/cal` at first boot - and keeps its settings in `/data/opendm858/` across boots.
+
+## Using the meter
+
+Most of this is also on the meter: press HELP for the keys and gestures.
+
+### The trend chart
+
+The chart remembers the last 200 000 readings, roughly 11 hours at the fast rate. Drag along it to scroll back
+in time, use the `-`/`+` chips or a two-finger pinch to zoom, and press LIVE to jump back to the newest samples.
+When a window holds more samples than the chart has pixels, each column shows the full span of its samples, so
+a short spike doesn't vanish. The small chart in the left column shows the same window as a histogram (bins,
+mean, standard deviation, count); tap it to swap the two.
+
+The Y axis uses a 1-2-5 step and 4 to 6 grid lines, so the labels read 120, 125, 130 and so on.
+
+Double tap the chart and it takes the whole display, with every grid line labelled and the
+current reading in yellow next to the title. Double tap the big reading and you get the value (and the bar
+graph, if it is on) at full size. Double tap again, press BACK or the BACK button in the title row to return.
+
+For a fixed Y scale, tap the *Y AUTO* chip on the chart, which opens *Trend Y scale*. Switch it to *Manual* and type the
+top and bottom in the unit on screen (for example 4.9 and 5.1 V). The chip then reads *Y MAN*. Each function
+keeps its own limits, and switching back to *Auto* restores the automatic scale.
+
+### SAVE, HELP and PRESET
+
+SAVE writes the history (or just what the chart shows) as CSV with a timestamp for every sample, or the screen
+as a PNG. Files go to the USB stick if one is plugged in, otherwise to `/data/opendm858/saves`. SHIFT+2ND is
+PRESET. *Display → Bar graph* turns the bar graph off and gives its room to the chart.
+
+### Temperature with NTCs and a diode
+
+The Sensor function reads an NTC thermistor as a 2-wire resistance and works out the temperature with the beta
+model. The range button lists popular parts: generic 10k and 100k 3950, Semitec 103AT-2, 104GT-2 and 562CT-4,
+Murata NCP18XH103, Vishay NTCLE100E3103, and TDK B57861S and B57560G104. If yours isn't there, pick *NTC
+custom...* and enter R25 and B. A 1N4148 works too: the meter measures its forward voltage, and you can set Vf,
+the slope and a one-point calibration at a known temperature. The settings page also shows the raw ohms or
+volts, and SCPI reads the result in °C.
+
+### Display gamma
+
+The DM858's panel doesn't track brightness evenly: darks come out too bright, and the top end flattens out
+early. OpenDM858 corrects this in the display controller's gamma table, so it costs no CPU. The correction was
+measured with a webcam pointed at the screen and is switched on by default on every meter.
+
+*Menu → Display → Gamma* opens a calibration screen with a test pattern (16 grey steps, smooth
+ramps in grey, red, green and blue, and line fields whose middle square vanishes when the curve is right) and
+nine sliders. Changes show up on the panel as you drag. The numbers on the sliders are the panel codes actually
+sent; a small mark shows the factory default (0, 15, 66, 101, 202, 212, 222, 232, 244). You can also turn the
+curve off there or reset it. Whatever you set is saved and wins over the default.
+
+If your panel looks different from ours, you can calibrate it with a webcam:
+`python tools/dm858/gamma-cal.py --ip <meter> --camera <n> all` shows patterns on the meter, measures them,
+and writes and installs `gamma-cal.txt`. That file replaces the built-in table on that meter.
+
+### Small things
+
+- The 1000 V range reads in volts instead of kV.
+- One press of the power key saves the settings and shuts the meter down cleanly.
+- Continuity beeps on the raw samples with an adjustable hold (0-500 ms), so even a quick touch of the probes is
+  audible. The range button lists the thresholds 1, 10, 100 and 1000 Ω, plus your own.
+
+### Games
+
+Hold RUN for two seconds and a picker comes up. Both games are originals with a meter theme. The meter keeps
+measuring underneath, and BACK or any key takes you straight back.
+
+- PROBE RUSH: steer a test probe with your finger, catch the symbols of the function asked for and dodge the
+  high-voltage spikes. Each spike blows a fuse; three and you read OL. Every eight right catches move you up a
+  range, from 100 mV to 1000 V. The beeper plays the sound effects.
+- FULL SCALE: a falling-block puzzle on a 10 × 20 register. Clear four rows at once for a FULL SCALE, empty
+  the board for an AUTO-ZERO bonus. Every ten counts it moves up a range and falls faster.
+
+The meter saves the best score of each game.
 
 ## Getting started
 
@@ -264,9 +348,15 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
 
-- **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
-  internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
-  `--device /dev/spidev0.0` while the meter app is not running.
+- **SCPI for logging and automation**: the meter app answers the HP 34401A command set with DM858 extensions
+  over VXI-11 (`TCPIP::<address>::inst0::INSTR`, found by VISA discovery) and over a raw socket on port 5025.
+  While a client is connected the meter goes REMOTE and locks the panel; the REMOTE box in the top bar gives
+  the controls back. `*IDN?` can answer as an HP 34401A for software that looks for one (*Menu → Network → SCPI
+  ID*). The full reference, with every function, range, resolution and error code, is on the web page under
+  *SCPI commands* (`http://<meter>/scpi.html`).
+
+- **Wired and WiFi together**: both can sit in the same subnet. Unplug the cable and the meter stays reachable
+  over WiFi, because a link that is down no longer holds on to the route.
 
 ## Remote UI
 
@@ -293,12 +383,16 @@ Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the t
 and with *System → Remote control* **On** (off by default; the setting is remembered):
 
 - the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
-- a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
-  `expect function DCV`, ...) - handy for testing and automation;
-- *Upload & install* for updates without a USB stick - see [Updating](#updating).
+- the front panel with its LEDs under the screen;
+- a screenshot, the history or the chart's window as CSV, and a copy of the reading;
+- *Upload & install* for updates without a USB stick (see [Updating](#updating)), and a reboot button.
+
+Scripts and tools can still send script lines (`press FREQ`, `theme candy`, ...) with `POST /cmd`; the page
+itself no longer has a command box.
 
 There is no password, like the SSH above - a trusted network is assumed. With *Remote control* off the page
-only shows the screen, and the meter refuses the browser's touches, commands and uploads.
+only shows the screen, and the meter refuses the browser's touches, commands and uploads. Watching, the
+screenshot, the CSV files and the SCPI reference work either way.
 
 <p align="center">
   <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
@@ -403,9 +497,10 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)).
 |---|---|
 | `hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
 | `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, SCPI (Rigol, Agilent 34401A, Fluke 45) |
-| `dmmd/` | `opendm858-dmmd`, the SCPI daemon |
+| `dmmd/` | `opendm858-dmmd`, a standalone SCPI daemon (the meter app has its own SCPI server built in) |
 | `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
 | `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
+| `tools/dm858/` | PC tools: `dm858.ps1` (back up, install, update, restore over the network) and `gamma-cal.py` (webcam calibration of the panel) |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
 | `docs/` | the reverse-engineering notes, the build instructions and the verification records |
 
