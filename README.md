@@ -54,8 +54,9 @@ real and verified against a calibrated Fluke.
   scroll and pinch through it, and a double tap blows the chart or the reading up to full screen.
 - **Temperature with cheap sensors**: besides thermocouples and RTDs, the Sensor function reads common NTC
   thermistors (or your own R25/B) and a plain 1N4148 diode.
-- **Display gamma**: the panel's uneven brightness curve is corrected out of the box, and you can tune it
-  yourself on a calibration screen with a test pattern.
+- **Gamma correction**: the panel is heavily non-linear, and without correction the anti-aliased edges of the
+  digits and text look ragged. OpenDM858 corrects it out of the box, and you can tune it yourself on a
+  calibration screen with a test pattern.
 - **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
   daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
   595-driven input relays and the RTC.
@@ -174,9 +175,17 @@ volts, and SCPI reads the result in °C.
 
 ### Display gamma
 
-The DM858's panel doesn't track brightness evenly: darks come out too bright, and the top end flattens out
-early. OpenDM858 corrects this in the display controller's gamma table, so it costs no CPU. The correction was
-measured with a webcam pointed at the screen and is switched on by default on every meter.
+The DM858's panel is heavily non-linear. Dark greys come out far too bright, a band of mid codes (roughly 124
+to 200) is actually darker than code 124, and everything above about 244 looks the same. Solid colours hide
+this, but text doesn't: the fonts are drawn anti-aliased, so every glyph edge is made of in-between shades. On
+the raw panel those shades land at the wrong brightness, and strokes look uneven, too thick or oddly shaped.
+The "5" of a reading was the first place it showed.
+
+OpenDM858 corrects this in the display controller's gamma table, so it costs no CPU. The table maps each
+requested shade onto the panel code that really gives that brightness. It was measured with a webcam pointed
+at the screen, and it is switched on by default on every meter. With it, the edge pixels of the digits sit
+where the font renderer meant them to, and the type looks the way it does in the web page's copy of the
+screen.
 
 *Menu → Display → Gamma* opens a calibration screen with a test pattern (16 grey steps, smooth
 ramps in grey, red, green and blue, and line fields whose middle square vanishes when the curve is right) and
