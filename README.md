@@ -528,20 +528,16 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)).
 
 ## Development
 
-On Windows, a handful of batch files in the repository root cover the daily work:
+On a PC, `cargo run --features desktop -- --window` in `meter/` opens a preview window: the meter screen with the
+front panel drawn under it and a simulated input that drifts, gets noisy, goes open or touches.
+`opendm858 --serve [PORT]` runs the app headless, with the web page and SCPI, so you can try clients without a
+meter.
 
-| File | What it does |
-|---|---|
-| `build.bat`, `test.bat` | build the PC preview; run the tests of every crate and every UI script |
-| `run.bat` | a preview window on the PC with the front panel drawn under the screen and a simulated input that drifts, gets noisy, goes open or touches |
-| `build-firmware.bat` | builds the firmware in WSL |
-| `dm858-backup.bat` | a complete, checksum-verified backup of the meter (read only) |
-| `dm858-install.bat`, `dm858-update.bat` | install into the recovery slot only (the Rigol software stays); update from whichever system the meter runs |
-| `dm858-boot.bat opendm858` / `stock` | switch which system the meter boots |
-| `dm858-status.bat`, `dm858-restore.bat` | which system runs and what the recovery slot holds; write partitions back from the newest backup, verified |
-
-They all call `tools/dm858/dm858.ps1` and take `-Ip <meter>`. `opendm858 --serve [PORT]` runs the app headless on
-a PC, with the web page and SCPI, so you can try clients without a meter.
+`tools/dm858/dm858.ps1` (PowerShell) handles the meter over the network: `status`, a checksum-verified `backup`,
+`install` into the recovery slot only (the Rigol software stays), `update` from whichever system the meter runs,
+`restore` from the newest backup, and `boot-opendm858` / `boot-stock`. `tools/dm858/build-firmware.sh` builds the
+kernel, initramfs and update image (on Windows inside WSL) once the meter app is built for
+`armv7-unknown-linux-musleabihf`.
 
 - `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
   the tests and the viewer use.

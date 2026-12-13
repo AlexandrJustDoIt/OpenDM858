@@ -99,10 +99,10 @@ update. Anyone may watch; keys, touches, commands, updates and the reboot need *
 
 ## On a PC
 
-`build.bat`, `run.bat` (the preview window: `cargo run --features desktop -- --window`, with the front panel drawn
-under the screen and a simulated input that drifts, gets noise, goes open or touches) and `test.bat` (the unit tests
-and every script). `opendm858 --serve [PORT]` runs the same headless, for the browser and SCPI clients.
-`build-firmware.bat` builds the firmware in WSL, `dm858-*.bat` back the meter up, install, update and restore it.
+`cargo run --features desktop -- --window` is the preview window, with the front panel drawn under the screen and a
+simulated input that drifts, gets noise, goes open or touches. `opendm858 --serve [PORT]` runs the same headless,
+for the browser and SCPI clients. `../tools/dm858/dm858.ps1` backs the meter up, installs, updates and restores it;
+`../tools/dm858/build-firmware.sh` builds the firmware.
 
 ## Not yet
 

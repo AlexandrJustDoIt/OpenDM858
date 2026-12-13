@@ -292,7 +292,7 @@ function Read-Net {
 function Do-Install {
     $img = if ($Image) { $Image } else { Join-Path $Repo 'firmware\opendm858-update.img' }
     $inst = Join-Path $Repo 'firmware\emmc-install.sh'
-    if (-not (Test-Path -LiteralPath $img)) { Fail "no $img - run build-firmware.bat first" }
+    if (-not (Test-Path -LiteralPath $img)) { Fail "no $img - build the firmware first (tools/dm858/build-firmware.sh)" }
     if (-not (Test-Path -LiteralPath $inst)) { $inst = Join-Path $Repo 'kernel\sunxi\emmc-install.sh' }
     $bytes = [System.IO.File]::ReadAllBytes($img)
     if ([System.Text.Encoding]::ASCII.GetString($bytes, 0, 8) -ne 'ANDROID!') { Fail "$img is not an Android boot image" }
@@ -302,7 +302,7 @@ function Do-Install {
     if ($bytes.Length % 2048 -ne 0) { Fail 'the image is not a whole number of 2 KiB pages' }
     if (-not $NoBackupCheck) {
         $bk = Find-Backup $m.Serial
-        if (-not $bk) { Fail "no backup of meter $($m.Serial) in $BackupDir - run dm858-backup.bat first" }
+        if (-not $bk) { Fail "no backup of meter $($m.Serial) in $BackupDir - run dm858.ps1 backup first" }
         Say "backup of this meter: $bk"
     }
     $md5 = Md5-File $img
@@ -321,7 +321,7 @@ function Do-Install {
     # emmc-install.sh backs p10 up to the meter's UDISK too, then writes it
     Write-Host (Sh "sh $Tmp/emmc-install.sh install $Tmp/opendm858-update.img --yes")
     $back = Md5-Device "dd if=/dev/block/mmcblk0p10 bs=2048 count=$pages 2>/dev/null"
-    if ($back -ne $md5) { Fail "VERIFY FAILED: p10 reads back $back, the image is $md5 - restore with dm858-restore.bat" }
+    if ($back -ne $md5) { Fail "VERIFY FAILED: p10 reads back $back, the image is $md5 - restore with dm858.ps1 restore" }
     Say 'p10 verified: it holds the image byte for byte'
     Sh "rm -rf $Tmp" | Out-Null
 
@@ -348,9 +348,9 @@ function Do-Install {
     }
     Write-Host ''
     Say 'installed. The meter still boots the Rigol software on every power-on.'
-    Say 'Start OpenDM858:  dm858-boot.bat opendm858   (adb reboot recovery)'
+    Say 'Start OpenDM858:  dm858.ps1 boot-opendm858   (adb reboot recovery)'
     Say 'Note: after that, the loader keeps booting OpenDM858 until you switch back -'
-    Say '      in OpenDM858: Menu > System > Boot Default = Stock, then Reboot (or dm858-boot.bat stock).'
+    Say '      in OpenDM858: Menu > System > Boot Default = Stock, then Reboot (or dm858.ps1 boot-stock).'
     if ($Boot) { Do-BootOpen -Connected }
 }
 
@@ -393,7 +393,7 @@ function Web-Up {
 
 function Do-Update {
     $img = if ($Image) { $Image } else { Join-Path $Repo 'firmware\opendm858-update.img' }
-    if (-not (Test-Path -LiteralPath $img)) { Fail "no $img - run build-firmware.bat first" }
+    if (-not (Test-Path -LiteralPath $img)) { Fail "no $img - build the firmware first (tools/dm858/build-firmware.sh)" }
     $r = AdbRaw @('connect', $Serial)
     if ($r -match 'connected') {
         Say 'the meter runs the stock system: installing over adb'
@@ -412,7 +412,7 @@ function Do-Update {
     } catch { Fail "the upload failed: $($_.Exception.Message)" }
     if ($r.Code -eq 404) {
         Fail ("this OpenDM858 is older than the network update. Once: Menu > System > Boot Default = Stock, Reboot,`n" +
-              "      then dm858-install.bat -Boot (or the image on a USB stick: Menu > System > Install Update)")
+              "      then dm858.ps1 install -Boot (or the image on a USB stick: Menu > System > Install Update)")
     }
     try { $j = $r.Body | ConvertFrom-Json } catch { Fail "the meter answered $($r.Code): $($r.Body)" }
     if ($j.bytes -ne $bytes.Length -or $j.crc32 -ne $crc) { Fail "the meter received $($j.bytes) bytes, crc32 $($j.crc32) - sent $($bytes.Length), $crc. Install again before rebooting." }
@@ -422,7 +422,7 @@ function Do-Update {
         try { Http-Post "http://${Ip}:$WebPort/reboot" $null @{ 'X-OpenDM858-Confirm' = 'reboot' } 10 | Out-Null } catch { }
         Say 'the meter reboots into the new version'
     } else {
-        Say 'reboot the meter to start it (dm858-update.bat -Boot, or Menu > System > Reboot)'
+        Say 'reboot the meter to start it (dm858.ps1 update -Boot, or Menu > System > Reboot)'
     }
 }
 
@@ -522,7 +522,7 @@ function Do-Status {
             Say 'recovery slot p10: a boot image'
         }
         $bk = Find-Backup $m.Serial
-        Say "backup of this meter: $(if ($bk) { $bk } else { 'none yet - run dm858-backup.bat' })"
+        Say "backup of this meter: $(if ($bk) { $bk } else { 'none yet - run dm858.ps1 backup' })"
         return
     }
     if (Web-Up) {

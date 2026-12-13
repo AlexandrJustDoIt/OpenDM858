@@ -7,7 +7,7 @@ description = "OpenDM858 meter screen for the Rigol DM858 (1024 x 600): software
 license = "GPL-2.0-or-later"
 
 [features]
-# The PC preview window (`cargo run --features desktop -- --window`, run.bat); the meter build leaves it out.
+# The PC preview window (`cargo run --features desktop -- --window`); the meter build leaves it out.
 desktop = ["dep:minifb"]
 
 [dependencies]

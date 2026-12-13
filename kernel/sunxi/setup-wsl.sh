@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # setup-wsl.sh - the packages the firmware build needs in WSL (Ubuntu), without Docker: the ARM
-# cross compiler and the kernel build tools. Runs as root; build-firmware.bat calls it with
+# cross compiler and the kernel build tools. Runs as root; build-firmware.bat (local Windows helper) calls it with
 # `wsl -u root`, which needs no password. Installs only what is missing; a second run does nothing.
 set -eu
 pkgs="make gcc bc flex bison libssl-dev libelf-dev cpio xz-utils kmod python3 lz4 zstd

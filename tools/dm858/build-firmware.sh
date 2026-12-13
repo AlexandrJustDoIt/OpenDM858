@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # build-firmware.sh - the OpenDM858 firmware for the recovery slot, built in WSL (or any Linux
-# with the packages of kernel/sunxi/setup-wsl.sh). build-firmware.bat runs it after building the
+# with the packages of kernel/sunxi/setup-wsl.sh). The local build-firmware.bat runs it after building the
 # meter app; on Linux build the app first:
 #   (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
 #
@@ -23,7 +23,7 @@ img="$fw/opendm858-update.img"
 say() { echo "build-firmware: $*"; }
 die() { echo "build-firmware: $*" >&2; exit 1; }
 
-[ -f "$meter" ] || die "no $meter - build the meter app for ARM first (build-firmware.bat does)"
+[ -f "$meter" ] || die "no $meter - build the meter app for ARM first (cargo build --release --target armv7-unknown-linux-musleabihf in meter/)"
 command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || die "no ARM cross compiler - run kernel/sunxi/setup-wsl.sh as root"
 
 # the kernel: built natively (no Docker) into a work tree on the Linux file system
@@ -59,7 +59,7 @@ cp "$S/emmc-install.sh" "$fw/emmc-install.sh"
 	echo
 	(cd "$fw" && sha256sum opendm858-update.img emmc-install.sh)
 	echo
-	echo "Install:  dm858-install.bat (after dm858-backup.bat), from the meter's stock system over adb."
+	echo "Install:  dm858.ps1 install (after dm858.ps1 backup), from the meter's stock system over adb."
 	echo "Update:   the same, or copy opendm858-update.img to a USB stick and use"
 	echo "          Menu > System > Install Update in OpenDM858."
 } > "$fw/VERSION.txt"

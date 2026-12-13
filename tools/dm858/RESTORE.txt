@@ -2,7 +2,7 @@ DM858 backup - how to bring the meter back
 ==========================================
 
 This folder is a raw, checksum-verified copy of the meter's eMMC partitions, taken by
-OpenDM858's dm858-backup.bat from the running stock (Rigol) system over adb. manifest.json lists
+OpenDM858's dm858.ps1 backup from the running stock (Rigol) system over adb. manifest.json lists
 every file with its device and MD5. It holds the meter's CALIBRATION and LICENCE (p15-rigol):
 keep it safe, keep it private, and keep it even after things work.
 
@@ -10,23 +10,23 @@ What the OpenDM858 install changes
 ----------------------------------
 Only the recovery slot p10 (and, when OpenDM858 runs, the misc boot command p9 and a folder
 /data/opendm858 on the data partition). The stock loader, boot image, system, calibration and
-licence are never written by dm858-install.bat.
+licence are never written by dm858.ps1 install.
 
 1. The meter boots the Rigol software normally (the usual case)
    Everything can be put back from the PC, over the network:
 
-     dm858-restore.bat                      the recovery slot p10 (removes OpenDM858)
-     dm858-restore.bat -Partitions misc     the boot command (p9)
-     dm858-restore.bat -Partitions boot     the stock boot image (p6)
-     dm858-restore.bat -Partitions env      the U-Boot environment (p5)
-     dm858-restore.bat -Partitions loader   the stock loader (first 4 MiB of the eMMC)
+     dm858.ps1 restore                      the recovery slot p10 (removes OpenDM858)
+     dm858.ps1 restore -Partitions misc     the boot command (p9)
+     dm858.ps1 restore -Partitions boot     the stock boot image (p6)
+     dm858.ps1 restore -Partitions env      the U-Boot environment (p5)
+     dm858.ps1 restore -Partitions loader   the stock loader (first 4 MiB of the eMMC)
 
    Several at once: -Partitions recovery,misc . Each file is checked against the manifest
    before it is written and read back afterwards.
 
 2. The meter boots OpenDM858 and you want the Rigol software back
    In OpenDM858: Menu > System > Boot Default = Stock, then Reboot.
-   Or from the PC: dm858-boot.bat stock   (ssh to OpenDM858, user root, empty password).
+   Or from the PC: dm858.ps1 boot-stock   (ssh to OpenDM858, user root, empty password).
 
 3. The meter boots neither
    The R40 always has its FEL USB mode as a way in (it cannot be overwritten):

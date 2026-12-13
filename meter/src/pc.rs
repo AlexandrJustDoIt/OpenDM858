@@ -208,7 +208,7 @@ pub use window::run as window;
 
 #[cfg(not(feature = "desktop"))]
 pub fn window(_hw: HwOpts, _net: NetOpts, _input: Option<&str>, _function: Option<&str>) {
-    eprintln!("opendm858: --window needs the preview build: cargo run --features desktop -- --window (run.bat)");
+    eprintln!("opendm858: --window needs the preview build: cargo run --features desktop -- --window");
     std::process::exit(2);
 }
 
