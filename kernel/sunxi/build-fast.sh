@@ -66,11 +66,19 @@ docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v opendm858-kbuild-sunxi:/w -v
 	# display modules from it) and the flat directory
 	rm -rf "$W/modroot"
 	make -C "$K" O="$O" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	# the out-of-tree modules build.sh made (the rtw88/rtw89 WLAN drivers, ord_gpio_ctl): built again against this
+	# tree and installed with the rest, as build.sh does, so modules.tar.gz holds them (initramfs.sh packs them)
+	for m in "$W"/mod-*; do
+		[ -d "$m" ] || continue
+		make -C "$O" M="$m" ARCH=arm CROSS_COMPILE=$CROSS modules >> "$W/make-fast.log" 2>&1 || { tail -n 40 "$W/make-fast.log"; exit 1; }
+		make -C "$O" M="$m" ARCH=arm CROSS_COMPILE=$CROSS INSTALL_MOD_PATH="$W/modroot" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+	done
 	R=$(cat "$O/include/config/kernel.release")
 	rm -f "$W/modroot/lib/modules/$R/build" "$W/modroot/lib/modules/$R/source"
 	tar -C "$W/modroot" -czf /out/modules.tar.gz .
 	rm -rf /out/modules && mkdir -p /out/modules
 	find "$O" -name "*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
+	find "$W" -path "$W/mod-*/*.ko" -exec cp {} /out/modules/ \; 2>/dev/null || true
 	chown -R "$OUT_OWNER" /out
 '
 echo "fast build done"

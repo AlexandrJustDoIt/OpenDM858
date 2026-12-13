@@ -1,0 +1,295 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] drm/sun4i: dsi: commands in the video's vertical blanking
+
+Once the video runs, the DSI's instruction sequence never ends of itself (the
+jump the Allwinner BSP leaves it by is never reached in video mode): a command
+sent the way the ones before the video are times out waiting for it, aborts it
+and leaves the video stopped (the panel goes black and stays so). A command
+while the video runs is handed to the video's vblank interrupt instead (the R40
+counts its frames there, 0004), which comes just after the last active line: it
+aborts the sequence, lets the lanes rest in the stop state, sends a read first -
+the panel answers it with its report of the cut high-speed stream, and a pause
+without a read leaves the sequencer stuck starting the clock again - then the
+command (a short write, or a read of one byte, asked again for its answer),
+waits for the receive flag rather than the end of the sequence, and starts the
+clock and the video again in one sequence (the BSP's HSTX), with a new frame.
+No line is lost; that frame comes out about a millisecond longer. The panel's
+watch (0002) asks the panel so whether it is awake.
+
+---
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.h
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.h
+@@ -12,6 +12,9 @@
+ #include <drm/drm_connector.h>
+ #include <drm/drm_encoder.h>
+ #include <drm/drm_mipi_dsi.h>
++#include <linux/completion.h>
++#include <linux/mutex.h>
++#include <linux/spinlock.h>
+ 
+ #define SUN6I_DSI_TCON_DIV	4
+ 
+@@ -38,6 +41,17 @@
+ 	struct drm_panel	*panel;
+ 
+ 	const struct sun6i_dsi_variant *variant;
++
++	/*
++	 * Commands while the video runs (sun6i_dsi_transfer): the video is running, the command waiting for the
++	 * next vertical blanking (sent by the vblank interrupt), what it returned and its end; one at a time.
++	 */
++	bool			video;
++	spinlock_t		blank_lock;
++	const struct mipi_dsi_msg *blank_msg;
++	ssize_t			blank_ret;
++	struct completion	blank_done;
++	struct mutex		blank_mutex;
+ };
+ 
+ static inline struct sun6i_dsi *host_to_sun6i_dsi(struct mipi_dsi_host *host)
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+@@ -170,6 +170,8 @@
+ 	DSI_START_LPTX,
+ 	DSI_START_HSC,
+ 	DSI_START_HSD,
++	DSI_START_HSTX,
++	DSI_START_STOP,
+ };
+ 
+ enum sun6i_dsi_inst_id {
+@@ -316,6 +318,17 @@
+ 					100, 5000);
+ }
+ 
++/* sun6i_dsi_inst_wait_for_completion without sleeping, for a command in the vertical blanking */
++static int sun6i_dsi_inst_wait_atomic(struct sun6i_dsi *dsi)
++{
++	u32 val;
++
++	return regmap_read_poll_timeout_atomic(dsi->regs, SUN6I_DSI_BASIC_CTL0_REG,
++					       val,
++					       !(val & SUN6I_DSI_BASIC_CTL0_INST_ST),
++					       2, 500);
++}
++
+ static void sun6i_dsi_inst_setup(struct sun6i_dsi *dsi,
+ 				 enum sun6i_dsi_inst_id id,
+ 				 enum sun6i_dsi_inst_mode mode,
+@@ -706,6 +719,16 @@
+ 			     DSI_INST_ID_NOP  << (4 * DSI_INST_ID_DLY) |
+ 			     DSI_INST_ID_END  << (4 * DSI_INST_ID_HSCEXIT));
+ 		break;
++	/* the clock and then the video, in one sequence (the Allwinner BSP's HSTX) */
++	case DSI_START_HSTX:
++		regmap_write(dsi->regs, SUN6I_DSI_INST_JUMP_SEL_REG,
++			     DSI_INST_ID_HSC  << (4 * DSI_INST_ID_LP11) |
++			     DSI_INST_ID_NOP  << (4 * DSI_INST_ID_HSC) |
++			     DSI_INST_ID_HSD  << (4 * DSI_INST_ID_NOP) |
++			     DSI_INST_ID_DLY  << (4 * DSI_INST_ID_HSD) |
++			     DSI_INST_ID_NOP  << (4 * DSI_INST_ID_DLY) |
++			     DSI_INST_ID_END  << (4 * DSI_INST_ID_HSCEXIT));
++		break;
+ 	default:
+ 		regmap_write(dsi->regs, SUN6I_DSI_INST_JUMP_SEL_REG,
+ 			     DSI_INST_ID_END  << (4 * DSI_INST_ID_LP11));
+@@ -727,10 +750,14 @@
+  * The R40's TCON raises no interrupt of its own in DSI mode: the frames are
+  * counted on the DSI's video vblank, as the Allwinner BSP does.
+  */
++static ssize_t sun6i_dsi_blank_command(struct sun6i_dsi *dsi,
++				       const struct mipi_dsi_msg *msg);
++
+ static irqreturn_t sun6i_dsi_irq(int irq, void *private)
+ {
+ 	struct sun6i_dsi *dsi = private;
+ 	struct drm_crtc *crtc = dsi->encoder.crtc;
++	const struct mipi_dsi_msg *msg;
+ 	struct sun4i_crtc *scrtc;
+ 	u32 status;
+ 
+@@ -742,6 +769,16 @@
+ 		     SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG |
+ 		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
+ 
++	/* a command waiting for the vertical blanking: this is it (sun6i_dsi_transfer) */
++	spin_lock(&dsi->blank_lock);
++	msg = dsi->blank_msg;
++	dsi->blank_msg = NULL;
++	spin_unlock(&dsi->blank_lock);
++	if (msg) {
++		dsi->blank_ret = sun6i_dsi_blank_command(dsi, msg);
++		complete(&dsi->blank_done);
++	}
++
+ 	if (crtc) {
+ 		scrtc = container_of(crtc, struct sun4i_crtc, crtc);
+ 		drm_crtc_handle_vblank(crtc);
+@@ -842,6 +879,9 @@
+ 		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
+ 
+ 	sun6i_dsi_start(dsi, DSI_START_HSD);
++
++	/* commands go in the vertical blanking from here (sun6i_dsi_transfer) */
++	WRITE_ONCE(dsi->video, true);
+ }
+ 
+ static void sun6i_dsi_encoder_disable(struct drm_encoder *encoder)
+@@ -850,7 +890,16 @@
+ 
+ 	DRM_DEBUG_DRIVER("Disabling DSI output\n");
+ 
++	/* commands as before the video from here; one still waiting for a blanking is not sent */
++	WRITE_ONCE(dsi->video, false);
+ 	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG, 0);
++	spin_lock_irq(&dsi->blank_lock);
++	if (dsi->blank_msg) {
++		dsi->blank_msg = NULL;
++		dsi->blank_ret = -ENODEV;
++		complete(&dsi->blank_done);
++	}
++	spin_unlock_irq(&dsi->blank_lock);
+ 
+ 	if (dsi->panel) {
+ 		drm_panel_disable(dsi->panel);
+@@ -1046,12 +1095,130 @@
+ 	return 0;
+ }
+ 
++/* One low-power transfer of a short packet in the vertical blanking: a read (with the panel's answer in *rx) or a write. */
++static int sun6i_dsi_blank_lp(struct sun6i_dsi *dsi, u32 hdr, bool read, u32 *rx)
++{
++	u32 val;
++	int ret;
++
++	regmap_write(dsi->regs, SUN6I_DSI_CMD_CTL_REG,
++		     SUN6I_DSI_CMD_CTL_RX_OVERFLOW |
++		     SUN6I_DSI_CMD_CTL_RX_FLAG |
++		     SUN6I_DSI_CMD_CTL_TX_FLAG);
++	regmap_write(dsi->regs, SUN6I_DSI_CMD_TX_REG(0), hdr);
++	regmap_write(dsi->regs, SUN6I_DSI_CMD_CTL_REG, (4 - 1));
++	sun6i_dsi_start(dsi, read ? DSI_START_LPRX : DSI_START_LPTX);
++	ret = sun6i_dsi_inst_wait_atomic(dsi);
++	if (ret || !read)
++		return ret;
++	/* the sequence can end before the answer is in */
++	ret = regmap_read_poll_timeout_atomic(dsi->regs, SUN6I_DSI_CMD_CTL_REG, val,
++					      val & SUN6I_DSI_CMD_CTL_RX_FLAG, 2, 200);
++	if (ret)
++		return ret;
++	if (val & SUN6I_DSI_CMD_CTL_RX_OVERFLOW)
++		return -EIO;
++	regmap_read(dsi->regs, SUN6I_DSI_CMD_RX_REG(0), rx);
++	return 0;
++}
++
++/*
++ * A command in the vertical blanking, from the vblank interrupt (sun6i_dsi_irq). The video's sequence is aborted (it
++ * never ends of itself in video mode: the jump the BSP uses to leave it is never reached), the lanes rest in the stop
++ * state, and a read goes first, always: the panel answers it with its report of the high-speed stream that was cut
++ * off, and a pause without a read leaves the sequencer unable to start the clock again (it stays in HSC). A read is
++ * asked again then, for its answer; a write follows its read. The clock and the video start again (HSTX), with a new
++ * frame. The vblank interrupt comes just after the last active line, so no line is lost: the frame comes out about a
++ * millisecond longer. A command per frame for long enough shows (a setup sent again does); one every few seconds does
++ * not. Sent the way the commands before the video are, a command would stop the video for good.
++ */
++static ssize_t sun6i_dsi_blank_command(struct sun6i_dsi *dsi,
++				       const struct mipi_dsi_msg *msg)
++{
++	struct mipi_dsi_msg power_mode = {
++		.type = MIPI_DSI_DCS_READ,
++		.tx_buf = (u8[]){ MIPI_DCS_GET_POWER_MODE },
++		.tx_len = 1,
++	};
++	bool read = msg->type == MIPI_DSI_DCS_READ;
++	ssize_t ret;
++	u32 rx = 0;
++
++	sun6i_dsi_inst_abort(dsi);
++	sun6i_dsi_start(dsi, DSI_START_STOP);
++	sun6i_dsi_inst_wait_atomic(dsi);
++
++	ret = sun6i_dsi_blank_lp(dsi, sun6i_dsi_dcs_build_pkt_hdr(dsi, read ? msg : &power_mode), true, &rx);
++	if (read) {
++		if (!ret && (rx & 0xff) == MIPI_DSI_RX_ACKNOWLEDGE_AND_ERROR_REPORT)
++			ret = sun6i_dsi_blank_lp(dsi, sun6i_dsi_dcs_build_pkt_hdr(dsi, msg), true, &rx);
++		if (!ret) {
++			switch (rx & 0xff) {
++			case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
++			case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
++				((u8 *)msg->rx_buf)[0] = rx >> 8;
++				ret = 1;
++				break;
++			default:
++				ret = -EIO;
++			}
++		}
++	} else {
++		ret = sun6i_dsi_blank_lp(dsi, sun6i_dsi_dcs_build_pkt_hdr(dsi, msg), false, NULL);
++		if (!ret)
++			ret = msg->tx_len;
++	}
++
++	sun6i_dsi_start(dsi, DSI_START_HSTX);
++	return ret;
++}
++
++/* A command while the video runs: handed to the vblank interrupt, and waited for (sun6i_dsi_blank_command). */
++static ssize_t sun6i_dsi_transfer_in_video(struct sun6i_dsi *dsi,
++					   const struct mipi_dsi_msg *msg)
++{
++	bool read = msg->type == MIPI_DSI_DCS_READ && msg->rx_len == 1;
++	bool write = msg->type == MIPI_DSI_DCS_SHORT_WRITE ||
++		     msg->type == MIPI_DSI_DCS_SHORT_WRITE_PARAM ||
++		     msg->type == MIPI_DSI_GENERIC_SHORT_WRITE_2_PARAM;
++	bool taken;
++	ssize_t ret;
++
++	if (!read && !write)
++		return -EOPNOTSUPP;
++
++	mutex_lock(&dsi->blank_mutex);
++	reinit_completion(&dsi->blank_done);
++	spin_lock_irq(&dsi->blank_lock);
++	dsi->blank_msg = msg;
++	spin_unlock_irq(&dsi->blank_lock);
++
++	if (!wait_for_completion_timeout(&dsi->blank_done, msecs_to_jiffies(200))) {
++		/* no blanking came: taken back, unless the interrupt is sending it right now */
++		spin_lock_irq(&dsi->blank_lock);
++		taken = dsi->blank_msg == NULL;
++		dsi->blank_msg = NULL;
++		spin_unlock_irq(&dsi->blank_lock);
++		if (!taken) {
++			mutex_unlock(&dsi->blank_mutex);
++			return -ETIMEDOUT;
++		}
++		wait_for_completion(&dsi->blank_done);
++	}
++	ret = dsi->blank_ret;
++	mutex_unlock(&dsi->blank_mutex);
++	return ret;
++}
++
+ static ssize_t sun6i_dsi_transfer(struct mipi_dsi_host *host,
+ 				  const struct mipi_dsi_msg *msg)
+ {
+ 	struct sun6i_dsi *dsi = host_to_sun6i_dsi(host);
+ 	int ret;
+ 
++	if (READ_ONCE(dsi->video))
++		return sun6i_dsi_transfer_in_video(dsi, msg);
++
+ 	ret = sun6i_dsi_inst_wait_for_completion(dsi);
+ 	if (ret < 0)
+ 		sun6i_dsi_inst_abort(dsi);
+@@ -1172,6 +1339,9 @@
+ 	dsi->host.ops = &sun6i_dsi_host_ops;
+ 	dsi->host.dev = dev;
+ 	dsi->variant = variant;
++	spin_lock_init(&dsi->blank_lock);
++	init_completion(&dsi->blank_done);
++	mutex_init(&dsi->blank_mutex);
+ 
+ 	base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(base)) {
