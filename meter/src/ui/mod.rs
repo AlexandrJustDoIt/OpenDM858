@@ -11,6 +11,7 @@ mod actions;
 mod bar;
 mod bench;
 mod bind;
+mod glyphs;
 #[cfg(test)]
 mod fuzz;
 pub(crate) mod fonts;
@@ -285,6 +286,19 @@ impl SlintView {
                 self.binding.redraw_bar(&self.ui, r);
             }
         }
+        // the trend's picture likewise - its plot and its labels across the section's band - so a frame of a gesture
+        // is one copy of the band and no drawing of the screen (where something lies over it, a cursor's read-out or a
+        // list, the screen draws the band's place again)
+        if let Some(r) = self.binding.take_chart().filter(|_| !whole) {
+            let band = self.binding.under.borrow();
+            if band.bare(r) {
+                band.copy(&mut self.frame, W as usize, r);
+                drawn.push(r);
+            } else {
+                drop(band);
+                self.binding.redraw_chart(&self.ui);
+            }
+        }
         let (frame, lines, binding) = (&mut self.frame, &mut self.lines, &self.binding);
         self.window.draw_if_needed(|r| {
             if whole {
@@ -301,8 +315,9 @@ impl SlintView {
             if whole {
                 r.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
             }
-            // what of the bar's band the frame shows as it is now: where no item was drawn over it
+            // what of the bands the frame shows as they are now: where no item was drawn over them
             binding.bar_under.borrow_mut().drawn(&boxes, lines);
+            binding.under.borrow_mut().drawn(&boxes, lines);
             drawn.extend(boxes);
         });
         drawn
@@ -381,6 +396,7 @@ impl SlintView {
                 Some(Action::TrendZoom { seconds: from * f64::from(s0) / f64::from(s), x, width: w })
             }
             ChartGesture::Pan { dx } => Some(Action::TrendPan { dx, width: w }),
+            ChartGesture::Tap { x } => Some(Action::TrendTap { x, width: w }),
             ChartGesture::Values { s0, s } => {
                 // from the magnification when the gesture took hold, twice as far apart twice as much - no further in
                 // than the fitted scale's span over the least a scale spans (a count), where it would draw no finer
@@ -431,6 +447,11 @@ impl SlintView {
 
 impl View for SlintView {
     fn tap(&mut self, app: &mut App, x: i32, y: i32) {
+        // on the trend's grid a finger is the chart's: the tap goes the way a finger's does
+        if self.chart_area(app).is_some_and(|a| a.contains((x as f32, y as f32))) {
+            self.touches(app, &[Touch::new(0, Phase::Down, x, y), Touch::new(0, Phase::Up, x, y)]);
+            return;
+        }
         self.step_time();
         self.binding.push(&self.ui, app);
         self.pointer(x, y, Pointer::Down);
@@ -1173,6 +1194,54 @@ mod tests {
     }
 
     /// A meter on the simulated clock: a reading every 100 ms, as in the scripts.
+    #[test]
+    fn the_trends_labels_are_the_pixels_the_screen_draws_for_the_same_labels() {
+        // the histogram's labels are items of the screen, in the trend's place and of its kind - its unit, its
+        // scale's values, the values under it. Drawn the trend's way (bind.rs `chart_labels`, glyphs.rs) into the
+        // panel's colour they are the screen's pixels: everywhere in the band but the plot, the histogram's own
+        let mut app = scripted_app();
+        let mut v = view();
+        for k in 0..400 {
+            app.set_input(0.05 + 0.03 * ((k * 7919 % 101) as f64 / 100.0 - 0.5));
+            app.measure();
+        }
+        app.run(Action::Section(crate::app::Section::Histogram));
+        v.redraw_all();
+        let frame: Vec<u32> = v.canvas(&app).px.clone();
+        let g = v.ui.global::<Meter>();
+        use slint::Model;
+        let ylabels: Vec<AxisLabel> = g.get_trend_ylabels().iter().collect();
+        let xlabels: Vec<BarLabel> = g.get_trend_xlabels().iter().collect();
+        let unit = g.get_trend_unit().to_string();
+        assert!(!ylabels.is_empty() && xlabels.len() >= 2 && !unit.is_empty(), "{ylabels:?} {xlabels:?} {unit:?}");
+        let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+        let theme = v.ui.global::<Theme>();
+        let (dim, panel) = (rgb(theme.get_dim()), under::word(rgb(theme.get_panel())));
+        let band = v.binding.under.borrow().band();
+        let (gx, gy) = (v.ui.get_trend_grid_x().round() as i32, v.ui.get_trend_grid_y().round() as i32);
+        let (n, rows) = (v.ui.get_trend_points() as usize, v.ui.get_trend_rows() as u32);
+        let glyphs = &v.binding.glyphs;
+        let (bw, bh) = (band.w as usize, band.h as usize);
+        let mut px = vec![panel; bw * bh];
+        for l in bind::chart_labels(glyphs, ((gx - band.x) as f32, (gy - band.y) as f32), (n, rows), &unit, &ylabels, &xlabels, dim) {
+            glyphs.draw(&mut px, bw, (bw, bh), l.x, l.base, &l.text, l.size, l.rgb);
+        }
+        let plot = |x: i32, y: i32| (gx..gx + n as i32).contains(&x) && (gy..gy + rows as i32).contains(&y);
+        let mut ink = 0;
+        for y in 0..band.h {
+            for x in 0..band.w {
+                let (sx, sy) = (band.x + x, band.y + y);
+                if plot(sx, sy) {
+                    continue;
+                }
+                let ours = px[y as usize * bw + x as usize];
+                assert_eq!(frame[sy as usize * W as usize + sx as usize], ours, "at {sx},{sy}");
+                ink += usize::from(ours != panel);
+            }
+        }
+        assert!(ink > 300, "the labels' ink: {ink} px");
+    }
+
     fn scripted_app() -> App {
         App::start(
             crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, crate::app::SIM_INPUT),

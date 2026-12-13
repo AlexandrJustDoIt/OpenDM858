@@ -1,7 +1,7 @@
 # To do
 
-What is known to be open: in the measurement front end, with the features it makes possible, and in the UI. Each entry says what
-it is, why it matters and what it takes. The research behind them is in
+What is known to be open: in the measurement front end, with the features it makes possible. Each entry says what it
+is, why it matters and what it takes. The research behind them is in
 [components/FrontEnd.md](components/FrontEnd.md) and [components/DCPower.md](components/DCPower.md).
 
 ## Checks
@@ -60,30 +60,3 @@ stock's choice between 10 MOhm and more than 10 GOhm on the 100 mV and 1 V range
 - **To find out:** that the low DC volt ranges still read right with Q6 at 1, which register row the stock uses
   for it, and the input current then.
 - **Then:** a setting, and its mark on the read-out.
-
-## UI
-
-### The trend's labels at every step of a gesture
-
-A pan or a zoom of the trend costs 10-11 ms a frame on the meter, about half of it Slint laying out and drawing the
-labels beside the chart (the scale's values at its left, the strip's at its right), which move at every step. With
-both sides changing Slint merges their places into boxes across the chart, and draws the chart's place again with
-them ([performance.md](performance.md), "The trend over hours").
-
-- **To do:** the labels drawn into the band with the chart (`plot.rs`), from a sheet of the digits and the units drawn
-  once by Slint (as `icons.rs` does the icons); the chart and its labels then copied straight into the frame where
-  nothing lies over them, as the bar graph's track is (`under.rs`).
-- **It takes:** the glyphs at the labels' two sizes, their advances, and today's labels' places to the pixel.
-
-### A bar graph tick missing from the frames drawn in parts
-
-The trend's fuzzer (`meter/src/ui/fuzz.rs`), seed 109, found one: after a finger wandered over the function keys
-without pressing one, a minor tick of the bar graph's scale (1 px by 5, under the track) was missing from the frames
-drawn in parts, where a whole frame has it. It shows until the next whole frame. Not reproduced alone: the same
-finger path on a fresh meter draws the tick; the run gets there over limits switched on, the Range scale, holds and
-gestures before it.
-
-- **To find:** what leaves the tick out - the ticks are a repeater of the bar (`ui/reading.slint`), drawn by Slint
-  in parts as the screen changes.
-- **To reproduce:** the fuzzer's seed 109 with its whole-frame check at step 947 (`OPEN_DM_FUZZ=948
-  OPEN_DM_FUZZ_SEED=109 cargo test --release fuzz -- --ignored`, the check added at the last step).

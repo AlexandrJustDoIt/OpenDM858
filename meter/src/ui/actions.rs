@@ -80,10 +80,6 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
             q.borrow_mut().push(Action::Section(section));
         }
     });
-    let q = queue.clone();
-    g.on_trend_tap(move |x, width| q.borrow_mut().push(Action::TrendTap { x, width }));
-    let q = queue.clone();
-    g.on_trend_pan(move |dx, width| q.borrow_mut().push(Action::TrendPan { dx, width }));
     g.on_swap(fixed(Action::Swap));
     g.on_dismiss(fixed(Action::Dismiss));
     g.on_settings_back(fixed(Action::SettingsBack));

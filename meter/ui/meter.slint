@@ -49,15 +49,6 @@ export struct AxisLabel {
     y: length,
 }
 
-// A mark in the strip right of the trend: its value on a line about row `at`, pushed clear of its neighbours (the
-// arrow that points at its row is drawn with the trend's chart). `kind`: 0 the highest or the lowest reading, 1 the
-// average, 2 the standard deviation (no arrow: it names the band's edge).
-export struct TrendMark {
-    kind: int,
-    at: length,
-    text: string,
-}
-
 // A cell of the statistics table: a name, its value, and the value's unit.
 export struct StatCell {
     name: string,
@@ -313,18 +304,18 @@ export global Meter {
     // into the pixels the screen has under its items (src/ui/under.rs), the plot's size (MainWindow's trend-points
     // and trend-rows; the trend's reach past the plot for its marks' arrows, by trend-margin and trend-reach), and
     // sets chart-drawn to another colour that draws nothing, which is what has the chart's place drawn again. Here:
-    // the unit over its value scale, the scale's labels, and the labels under it (times before now, or values)
+    // the histogram's unit over its value scale, the scale's labels, and the values under it. The trend draws its
+    // labels with its chart, the strip's too, across the whole band (src/ui/glyphs.rs)
     in property <color> chart-drawn;
     // the same for the whole band the charts are drawn in (the panel's width), and for the bar graph's across the
-    // reading card: another such colour when the bands themselves are another - there or not, or in another colour
+    // reading card: another such colour when the bands themselves are another - there or not, or in another colour,
+    // or the trend's picture changed under something that lies over it
     in property <color> band-drawn;
     in property <string> trend-unit;
     in property <[AxisLabel]> trend-ylabels;
     in property <[BarLabel]> trend-xlabels;
     // what stands on the plot when there is nothing to draw; empty otherwise
     in property <string> trend-note;
-    // the trend's marks: the highest, the average and the lowest reading and the standard deviation, on its scale
-    in property <[TrendMark]> trend-marks;
     // looking back: the chart stays where a finger stopped it (LIVE returns to now); what the cursors read
     in property <bool> trend-paused;
     in property <string> trend-cursor;
@@ -446,8 +437,6 @@ export global Meter {
     callback section-pick(int);
     callback trend-clear();
     // a tap or a drag on the trend's chart: the pixel, or the pixels moved to the right, and the chart's width
-    callback trend-tap(int, int);
-    callback trend-pan(int, int);
     callback trend-live();
     // the 2ND's function button: the functions to pick from
     callback second-pick();

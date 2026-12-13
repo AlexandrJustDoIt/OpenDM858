@@ -347,6 +347,8 @@ struct Stats {
     switches: (i64, i64),
     frames: u32,
     changed: u32,
+    /// frames that drew the whole screen
+    screens: u32,
     draw: std::time::Duration,
     draw_max: std::time::Duration,
     draw_max_cpu: std::time::Duration,
@@ -368,6 +370,7 @@ impl Stats {
             switches: thread_switches(),
             frames: 0,
             changed: 0,
+            screens: 0,
             draw: Default::default(),
             draw_max: Default::default(),
             draw_max_cpu: Default::default(),
@@ -400,6 +403,7 @@ impl Stats {
     ) {
         self.frames += 1;
         self.changed += u32::from(pixels > 0);
+        self.screens += u32::from(pixels >= (crate::ui::layout::W * crate::ui::layout::H) as u64);
         self.draw += draw;
         if draw > self.draw_max {
             self.draw_max = draw;
@@ -415,11 +419,12 @@ impl Stats {
             let n = self.frames.max(1);
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             eprintln!(
-                "opendm858: ui {} frames ({} changed) in {:.1} s, {:.1} readings/s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
+                "opendm858: ui {} frames ({} changed, {} whole screens) in {:.1} s, {:.1} readings/s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
                  with copy avg {:.2} ms, {} px/frame, remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
                  encoder {} encoded {} skipped {} wholes cpu {:.1}%, switches {}+{} forced, cpu {:.0}%, soc {}, clock {}",
                 self.frames,
                 self.changed,
+                self.screens,
                 wall.as_secs_f64(),
                 (readings - self.readings) as f64 / wall.as_secs_f64(),
                 ms(self.draw) / n as f64,

@@ -73,11 +73,13 @@ export component BarCont inherits Rectangle {
         font-size: 12px;
         font-weight: 600;
     }
-    // the ticks: tall on every quarter of full scale and at the scale's ends
+    // the ticks: tall on every quarter of full scale and at the scale's ends. Each on a whole pixel: a line of one
+    // pixel at a fraction of one is not drawn where a part of the screen drawn again ends on it, and its place was
+    // cleared (a frame drawn in parts then lacks it until the next whole one)
     for i in root.ticks: Rectangle {
         property <float> f: (root.bipolar ? -root.over : 0) + i * 0.05;
         property <bool> major: Math.abs(self.f * 4 - Math.round(self.f * 4)) < 0.001 || i == 0 || i == root.ticks - 1;
-        x: Math.min(root.w - 1px, Math.max(0px, root.at(self.f) - 0.5px));
+        x: Math.round(Math.min(root.w - 1px, Math.max(0px, root.at(self.f) - 0.5px)) / 1px) * 1px;
         y: 38px;
         width: 1px;
         height: self.major ? 9px : 5px;
