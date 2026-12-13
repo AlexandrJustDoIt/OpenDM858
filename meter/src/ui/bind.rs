@@ -658,32 +658,77 @@ fn trace_plot(app: &App, win: (usize, usize), w: usize, h: u32, (grid, trace): (
     let (lo, hi) = (lo64 as f32, hi64 as f32);
     let rows = h as i32;
     let row = |v: f32| (((hi - v) / (hi - lo) * (rows - 1) as f32).round() as i32).clamp(0, rows - 1) as u32;
-    let n = slice.len();
-    plot.rows = if n <= w {
-        // fewer samples than columns: stretched over the whole width, a straight line from each sample to the next
-        (0..w)
-            .map(|c| {
-                let f = if n > 1 && w > 1 { c as f32 * (n - 1) as f32 / (w - 1) as f32 } else { 0.0 };
-                let i = (f.floor() as usize).min(n - 1);
-                let (a, b) = (slice[i], slice[(i + 1).min(n - 1)]);
-                let v = if a.is_finite() && b.is_finite() { a + (b - a) * (f - i as f32) } else { a };
-                v.is_finite().then(|| (row(v), row(v)))
-            })
-            .collect()
-    } else {
-        (0..w)
-            .map(|c| {
-                let part = &slice[c * n / w..((c + 1) * n / w).max(c * n / w + 1)];
-                let (a, b) = part
-                    .iter()
-                    .filter(|v| v.is_finite())
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-                a.is_finite().then(|| (row(b), row(a)))
-            })
-            .collect()
-    };
+    plot.rows = trace_columns(&app.trend, app.trend_base, win, w).into_iter().map(|c| c.map(|(a, b)| (row(b), row(a)))).collect();
     // the scale as computed (not through f32: its labels would carry the float's dust)
     (plot, Some((lo64, hi64, min as f64, max as f64, step64, steps)))
+}
+
+/// The samples of the window `win` of `trend` (whose first sample is number `base`) in `w` pixel columns: the
+/// lowest and highest value each column shows, `None` where it shows nothing.
+///
+/// The columns hang on the samples' numbers, not on the window's start. A new sample (or a scroll) then moves the
+/// picture by whole columns and leaves its shape alone; counted from the window's start, every new sample shifted
+/// each column's share of the samples (or, zoomed in, each sample's place between two columns) a little, and the
+/// trace shimmered.
+fn trace_columns(trend: &[f32], base: u64, (start, end): (usize, usize), w: usize) -> Vec<Option<(f32, f32)>> {
+    let n = end.saturating_sub(start);
+    if n == 0 || w == 0 {
+        return vec![None; w];
+    }
+    let last = base as f64 + (end - 1) as f64;
+    let at = |j: f64| -> Option<f32> {
+        let i = j - base as f64;
+        (i >= 0.0 && i < end as f64).then(|| trend[i as usize]).filter(|v| v.is_finite())
+    };
+    if n > w {
+        // more samples than columns: column b covers the samples ceil(b k) .. ceil((b + 1) k), k samples a column
+        let k = n as f64 / w as f64;
+        let newest = (last / k).floor();
+        (0..w)
+            .map(|c| {
+                let b = newest - (w - 1 - c) as f64;
+                let (from, to) = ((b * k).ceil().max(base as f64), ((b + 1.0) * k).ceil().min(last + 1.0));
+                let mut j = from;
+                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                while j < to {
+                    if let Some(v) = at(j) {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                    j += 1.0;
+                }
+                lo.is_finite().then_some((lo, hi))
+            })
+            .collect()
+    } else if n == 1 {
+        let v = at(last);
+        (0..w).map(|_| v.map(|v| (v, v))).collect()
+    } else {
+        // fewer samples than columns: sample j stands at column round(j p) less the scroll, a straight line from each
+        // sample to the next; the scroll is whole columns, so the lines between the samples keep their pixels
+        let p = (w - 1) as f64 / (n - 1) as f64;
+        let x = |j: f64| (j * p).round();
+        let off = x(last) - (w - 1) as f64;
+        (0..w)
+            .map(|c| {
+                let cx = c as f64 + off;
+                // the sample at or left of this column, and the next
+                let mut j = (cx / p).floor();
+                while x(j) > cx {
+                    j -= 1.0;
+                }
+                while x(j + 1.0) <= cx && j + 1.0 <= last {
+                    j += 1.0;
+                }
+                let (a, b) = (at(j)?, at((j + 1.0).min(last)));
+                let v = match b {
+                    Some(b) if x(j + 1.0) > x(j) && j < last => a + (b - a) * ((cx - x(j)) / (x(j + 1.0) - x(j))) as f32,
+                    _ => a,
+                };
+                Some((v, v))
+            })
+            .collect()
+    }
 }
 
 /// The histogram of the window `win` in a grid `w` x `h`, `bins` bars, the mean marked.
@@ -915,7 +960,34 @@ fn push_blocks(g: &UiMeter<'_>, app: &App, b: &crate::app::Blocks, cells: &VecMo
 
 #[cfg(test)]
 mod scale_tests {
-    use super::fmt_tick;
+    use super::{fmt_tick, trace_columns};
+
+    /// A new sample moves the chart by whole columns and keeps its shape, at every zoom.
+    #[test]
+    fn a_new_sample_shifts_the_trace_without_reshaping_it() {
+        let trend: Vec<f32> = (0..3000u32).map(|i| ((i * 7919) % 1000) as f32 / 10.0).collect();
+        let w = 100;
+        for n in [37usize, 64, 99, 100, 101, 150, 250, 777, 2000] {
+            for end in [2200usize, 2201, 2350] {
+                let a = trace_columns(&trend, 5, (end - n, end), w);
+                let b = trace_columns(&trend, 5, (end + 1 - n, end + 1), w);
+                // the old picture is the new one, some whole columns further left (the newest column grows)
+                let fits = |s: usize| (1..w - 1 - s).all(|c| a[c + s] == b[c]);
+                assert!((0..=w / 2).any(fits), "n {n}, end {end}: the trace changed shape");
+            }
+        }
+    }
+
+    #[test]
+    fn the_columns_hold_every_peak_and_the_newest_sample() {
+        let mut trend = vec![1.0f32; 1000];
+        trend[500] = 9.0;
+        let cols = trace_columns(&trend, 0, (200, 1000), 80);
+        assert_eq!(cols.iter().filter(|c| **c == Some((1.0, 9.0))).count(), 1);
+        let zoomed = trace_columns(&trend, 0, (980, 1000), 80);
+        assert_eq!(zoomed[79], Some((1.0, 1.0)));
+        assert!(zoomed.iter().all(Option::is_some));
+    }
     use crate::app::{manual_scale, nice_scale};
 
     #[test]

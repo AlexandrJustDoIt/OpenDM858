@@ -78,6 +78,7 @@ impl App {
             let drop = self.trend.len() - HISTORY_CAP;
             self.trend.drain(0..drop);
             self.trend_t.drain(0..drop);
+            self.trend_base += drop as u64;
             // a window scrolled back keeps its samples in view
             if let Some(e) = self.chart.end.as_mut() {
                 *e = e.saturating_sub(drop).max(1);
@@ -90,6 +91,7 @@ impl App {
         self.trend.clear();
         self.trend_t.clear();
         self.trend_t0 = None;
+        self.trend_base = 0;
         self.chart.end = None;
         self.chart.span = 0;
         self.chart.clear_armed = None;

@@ -319,6 +319,9 @@ pub struct App {
     /// ... and when each was taken, in seconds after `trend_t0`.
     pub trend_t: Vec<f32>,
     trend_t0: Option<std::time::Instant>,
+    /// How many samples have dropped off the front of `trend` since it was last cleared: `trend[i]` is sample
+    /// number `trend_base + i`. The chart's columns hang on these numbers, so they stay put while the window moves.
+    pub trend_base: u64,
     /// The chart: trend or histogram, its window of the history, its bins.
     pub chart: Chart,
     /// The chart's width in pixel columns as last drawn (the window a CSV of the chart takes).
@@ -468,6 +471,7 @@ impl App {
             trend: Vec::new(),
             trend_t: Vec::new(),
             trend_t0: None,
+            trend_base: 0,
             chart: Chart::default(),
             chart_points: std::cell::Cell::new(600),
             shot_request: false,
