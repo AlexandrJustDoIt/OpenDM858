@@ -137,6 +137,15 @@ The figure is shown only while the specification can hold. It gives way to a wor
 The meter cannot check the room: the sheet's 18 to 28 degrees C and the year since calibration are for the user to
 keep.
 
+## On the user's own calibration
+
+A range with a point of the user's on it (Settings > Calibration, [ui.md](ui.md#calibration)) reads by that point, and
+the figure says so: the data sheet's terms - how far the meter itself can wander - plus the uncertainty of the
+reference the points were measured against, as a share of the reading. The line that gave the period reads
+`My calibration + 0.002 %` in place of `1 year`, since the sheet's year counts from the factory's calibration. This
+is an allowance of our own, not Rigol's guarantee. A reading past the outermost points, the user's or the factory's,
+is beyond calibration as before: a point at 130 % takes the span past the factory's full scale.
+
 ## Where the code is
 
 - The tables and the arithmetic: `dmm/src/accuracy.rs` (`spec`, `uncertainty`, `rate_counts`), with figures worked

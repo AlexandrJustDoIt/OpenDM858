@@ -22,7 +22,7 @@ a supply rail and the register's output, with no driver: **they pull in when the
 | Q3 | 3 | power relay | released, R21 (9 mOhm) is straight across the current input; pulled in, R21 is out and the current goes to the small shunts |
 | Q4 | 4 | RL2 | which small shunt: released, the 330 Ohm; pulled in, three 10 Ohm in parallel. One pole carries the current, the other the sense line |
 | Q5 | 5 | U2027 | the select input of a 3157 analog switch on the 10 Ohm resistors; its other pins are not traced |
-| Q6 | 6 | RL4 | pulled in, the input is on the divider's 10 MOhm; released, it is not. The firmware keeps Q6 at 0 |
+| Q6 | 6 | RL4 | pulled in, the input is on the divider's 10 MOhm; released, it is not: more than 10 GOhm (the stock's "10G", byte 43h). The firmware sets it on 100 mV and 1 V with Measurement > Input impedance >10 GOhm |
 
 ## What each function sets
 
@@ -54,7 +54,8 @@ From the relay bytes (`hal/src/dm858/stock_config.rs`) and the table above:
 | AC current | 3 A and 10 A | 02 | closed | DC | pulled in | R21 | 10 Ohm | 0 |
 | resistance, capacitance, continuity, diode | all | 02 | closed | DC | pulled in | R21 | 10 Ohm | 0 |
 
-RL4 (Q6) is pulled in throughout: the 10 MOhm is always on the input.
+RL4 (Q6) is pulled in throughout - the 10 MOhm is on the input - but on 100 mV and 1 V with the input impedance at
+>10 GOhm, where Q6 is 1 (DC volts 43h).
 
 ## What follows from it
 
@@ -65,8 +66,16 @@ RL4 (Q6) is pulled in throughout: the 10 MOhm is always on the input.
   voltage on the jack passes the capacitor: AC current, which keeps the stock's bytes, is not protected by this.
 - **The shunt is read between PB1 and PB3.** PB1 (pin 15) is on RL2's sense pole through 10 kOhm, PB3 (pin 10) is
   on COM, where all the shunts and the clamp return. PB0 (pin 16) taps the same sense point through 1.5 MOhm.
-- **Q6 is one bit away from a high-impedance input**: with RL4 released the 10 MOhm is off the input. Taken to be
-  the stock's choice between 10 MOhm and more than 10 GOhm on the low DC volt ranges; not tried.
+- **Q6 off the divider: the high-impedance input.** With RL4 released the divider is off the input, the stock's "10G"
+  on 100 mV and 1 V (its `RIGOL_ADC_SetDcvImpe`: relay byte 43h). Measured through 3.3 MOhm: the 1 V range reads the
+  source's full voltage then, and 10.2-10.3 MOhm of input with the divider on (100 mV and 1 V alike); 11.2 MOhm
+  from 10 V up, where the divider is always on.
+- **The 100 mV range amplifies before the converter** (OP1, ten times): linear to within 0.1 mV up to +-140 mV, the
+  converter's counts ending at +-143 mV; a swing on the input is clipped there from about 185 mV peaks, silently -
+  the HY3131's comparator watches for it, and the reading is OL then
+  ([dm858-measurement.md](../dm858-measurement.md)). A high-impedance source picks up mains hum that clips so:
+  through 3.3 MOhm the 100 mV range read a fifth of the voltage, on the stock too - it looked like a load of about
+  1 MOhm, and is none (a battery behind 46 kOhm read the divider alone).
 - **The diode bridge clamps the small shunts**, from the fused current line to COM. R21 is outside it.
 
 ## What is not traced

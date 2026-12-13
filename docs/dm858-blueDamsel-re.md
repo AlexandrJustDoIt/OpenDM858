@@ -34,7 +34,7 @@
 | +44 | i32 | saved `cfg_type` (cfg+24) |
 | +48 | vec | copy of cfg+28 |
 | +60 | vec | copy of cfg+40 |
-| +72 | i32 | flag (type0: special 595/config selection when range<=1) |
+| +72 | i32 | the DCV input impedance, `RIGOL_ADC_SetDcvImpe` (1 = "10G"; type0, range<=1: 595 `0x43`, R22 = `(R22 & 0xE0) \| 0x06`). Ours sets the relay only: that R22 stops AD1 converting on our rows |
 | +92 | u8  | flag (type2,3: selects index/write variant) |
 | +96 | i32 | the board's configuration version (type0, range<2: 0 selects base T528ec, else 52954+range*52): `RIGOL_ADC_SetCfgVer`, from `SystemSetup::API_GetCfgVer` at `FunctionManage()` start, which holds `CFG_VER` of `/rigol/data/productconfig.ini` (`SYSTem:CFGVER` sets it). The two rows differ in R20 (comparator input) and R23 bit 2 (AD1RLBUF) |
 | +100 | i32 | hardware version: `RIGOL_ADC_SetHwVer`, 1 when `HW_VER` of productconfig.ini equals the string the stock compares it with, else 0 |

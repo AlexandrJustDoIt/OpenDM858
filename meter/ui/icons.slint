@@ -14,7 +14,8 @@
 // tiles' at 18 px, in the tiles' order, All settings and Wi-Fi in row 3; then at 16 px a message's three (an error,
 // a warning, a word), the USB stick's glyph for the rail, and the corner mark of a tile that opens something (the
 // settings' arrows too); then the settings' sections that have none of the curtain's, at 18 px (Display, Date & time,
-// System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password).
+// System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password), and
+// the Calibration section's dial at 18 px.
 
 import { Faces } from "theme.slint";
 import { Meter } from "meter.slint";
@@ -515,6 +516,11 @@ export component IconSheet inherits Window {
     Cell {
         sheet-col: 0; sheet-row: 4; w: 16px; h: 16px;
         Glyph { commands: "M5.2 7.2 V5 A2.8 2.8 0 0 1 10.8 5 V7.2 M4.8 7.2 H11.2 A1.4 1.4 0 0 1 12.6 8.6 V12.4 A1.4 1.4 0 0 1 11.2 13.8 H4.8 A1.4 1.4 0 0 1 3.4 12.4 V8.6 A1.4 1.4 0 0 1 4.8 7.2 Z"; }
+    }
+    // the settings' Calibration, 18 px: a dial, two of its marks and the needle on a third (design/demo/icons)
+    Cell {
+        sheet-col: 1; sheet-row: 4; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.4 12 A5.6 5.6 0 0 1 13.6 12 M8 6.4 V8 M4.04 8.04 L5.17 9.17 M8 12 L11 7.6"; }
     }
     // the power menu's tiles, 48 px: shut down (a ring open at the top, a stroke down into it), restart (an arrow
     // round three quarters of a circle)

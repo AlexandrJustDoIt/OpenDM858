@@ -83,72 +83,53 @@ struct CalPoint {
     ref_value: f64,
 }
 
-fn read_u32_le(b: &[u8], off: usize) -> Option<u32> {
-    let s = b.get(off..off + 4)?;
-    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-fn read_f64_le(b: &[u8], off: usize) -> Option<f64> {
-    let s = b.get(off..off + 8)?;
-    Some(f64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+/// The HY3131's counter status register and its latched comparator output (ACPO).
+const CTSTA: u8 = 0x14;
+const ACPO: u8 = 0x40;
+/// R20 with the comparator on PB3 (wired to COM: 0 V) and enabled; R21 with the low threshold over 0 V (code 6, the
+/// reference ladder's VDSC<11>, two steps over its middle: the latch clears), with the high one under 0 V (code 6
+/// high, VDSC<7>, two steps under it: it sets), and with both at the ladder's ends (code 0, VDSC<16> and VDSC<2>:
+/// +-162 mV at the input, measured). Codes 7 are pins (PB<7>, PB<6>), not the ladder: after a range change the
+/// pin can sit over 0 V for seconds, the latch not set, and a steady 0 V look like peaks (seen on the meter).
+const CMP_ON_PB3: u8 = 0xd0;
+const CMP_CLEAR: u8 = 0x06;
+const CMP_SET: u8 = 0x60;
+const CMP_ENDS: u8 = 0x00;
+
+/// AD2's peak hold: PKHMIN (0Eh-10h) and PKHMAX (11h-13h), 19-bit samples sign-extended to 24 bits.
+const PKHMIN: u8 = 0x0e;
+/// AD2's samples run from -2^18 to 2^18 - 1: one at either end is the input clipped there.
+const AD2_TOP: i32 = 0x3_ffff;
+
+/// Whether AD2's peak hold, as read (PKHMIN then PKHMAX), has a sample at the converter's rail: the input's peaks
+/// went past what AD2 takes, and the RMS of that window is short of the truth (AC volts at 1 V: a crest factor of 2.5
+/// at full scale read 16 % low, 3 read 30 % low - silently, the RMS converter knows nothing of it).
+fn peaks_at_rail(pk: &[u8; 6]) -> bool {
+    let s24 = |b: &[u8]| {
+        let v = i32::from(b[0]) | i32::from(b[1]) << 8 | i32::from(b[2]) << 16;
+        if v & 0x80_0000 != 0 { v - (1 << 24) } else { v }
+    };
+    s24(&pk[3..6]) >= AD2_TOP || s24(&pk[0..3]) < -AD2_TOP
 }
 
-/// Load per-function/range calibration points from stock `cali_{func}_{range}.cal`.
-/// Format (observed): 4 records * 24 bytes: u32 func, u32 range, f64 adc, f64 ref (LE).
-/// Returns `(points, path_used)` on success.
-fn load_cal_points(func: u8, range: u8) -> Option<(Vec<CalPoint>, String)> {
-    // Read once per (function, range): every decode asks, hundreds of times a second, and the files do not change
-    // while the app runs (the init copies them before it starts).
-    type Cache = std::collections::HashMap<(u8, u8), Option<(Vec<CalPoint>, String)>>;
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(&(func, range)) {
-        return hit.clone();
-    }
-    let loaded = read_cal_points(func, range);
-    cache.lock().unwrap().insert((func, range), loaded.clone());
-    loaded
+/// The points a file reads by now ([`calibration::in_use`]: the factory's, with the user's in them while they are on),
+/// as the decode takes them, its path, and the factory's largest reference - the range's full scale in the file's unit,
+/// which maps a reference to the reading whatever points the user added past it.
+fn load_cal_points(func: u8, range: u8) -> Option<(Vec<CalPoint>, String, f64)> {
+    let u = super::calibration::in_use(func, range)?;
+    Some((u.points.iter().map(|p| CalPoint { adc: p.count, ref_value: p.reference }).collect(), u.path, u.full))
 }
 
-fn read_cal_points(func: u8, range: u8) -> Option<(Vec<CalPoint>, String)> {
-    let name = format!("cali_{func}_{range}.cal");
-    // Everything of ours lives in /data/opendm858: the unit's own calibration is copied from
-    // the stock rigol partition (p15) into /data/opendm858/cal at boot - the files are unique
-    // per meter, so that copy is what gets used and nothing baked into the image is trusted.
-    let bases = [
-        "/data/opendm858/cal",
-        "/rigol/data",
-        "/mnt/stock/rigol/data",
-        "/data",
-        "/cal",
-    ];
-    let mut found: Option<(Vec<u8>, String)> = None;
-    for base in bases {
-        let p = Path::new(base).join(&name);
-        if let Ok(b) = std::fs::read(&p) {
-            found = Some((b, p.to_string_lossy().into_owned()));
-            break;
-        }
-    }
-    let (b, path) = found?;
-    parse_cal_points(&b, func, range).map(|pts| (pts, path))
-}
-
-/// The points of a calibration file for `func` and `range`: records of 24 bytes (u32 function, u32 range, f64 count,
-/// f64 reference, little-endian); `None` with fewer than two.
+/// A file's points as the decode takes them (the tests' fixtures).
+#[cfg(test)]
 fn parse_cal_points(b: &[u8], func: u8, range: u8) -> Option<Vec<CalPoint>> {
-    let mut pts = Vec::new();
-    let mut off = 0;
-    while off + 24 <= b.len() {
-        let f = read_u32_le(b, off)? as u8;
-        let r = read_u32_le(b, off + 4)? as u8;
-        let adc = read_f64_le(b, off + 8)?;
-        let refv = read_f64_le(b, off + 16)?;
-        if f == func && r == range && adc.is_finite() && refv.is_finite() {
-            pts.push(CalPoint { adc, ref_value: refv });
-        }
-        off += 24;
-    }
-    (pts.len() >= 2).then_some(pts)
+    super::calibration::parse(b, func, range).map(|pts| pts.iter().map(|p| CalPoint { adc: p.count, ref_value: p.reference }).collect())
+}
+
+/// The largest reference of points (a fixture's full scale).
+#[cfg(test)]
+fn full_of(pts: &[CalPoint]) -> f64 {
+    pts.iter().map(|p| p.ref_value.abs()).fold(0.0, f64::max)
 }
 
 /// Which calibration file a configuration's decode uses: `None` for those that need none (the counters' frequency is
@@ -156,23 +137,13 @@ fn parse_cal_points(b: &[u8], func: u8, range: u8) -> Option<Vec<CalPoint>> {
 /// ranges, 3 A and 10 A, share the stock's top file, index 5 - neither model has a sixth: the DM858E's is its 3 A
 /// calibration (the fine row), the DM858's its 10 A one (the coarse row).
 fn cal_file_of(cfg: &Config) -> Option<(u8, u8)> {
-    match cfg.function {
-        WireFunction::Freq | WireFunction::Period => None,
-        WireFunction::Cont => Some((WireFunction::Cont as u8, 0)),
-        WireFunction::Diode => Some((WireFunction::Diode as u8, 0)),
-        f @ (WireFunction::Dci | WireFunction::Aci) if cfg.range >= 5 => Some((f as u8, 5)),
-        f => Some((f as u8, cfg.range.max(0) as u8)),
-    }
+    super::calibration::file_of(cfg.function, cfg.range)
 }
 
 /// The full scale the configuration's calibration file writes its references for (`decode_points` rescales by it):
-/// its range's, but the top current file's is the model's top range - 10 A on the DM858, 3 A on the DM858E - for
-/// whichever of the two ranges reads through it.
+/// its range's, but the top current file's is the model's top range ([`super::calibration::file_full_scale`]).
 fn cal_full_scale(cfg: &Config, m: model::Model) -> f64 {
-    match cfg.function {
-        f @ (WireFunction::Dci | WireFunction::Aci) if cfg.range >= 5 => range::full_scale(f, m.top_current() as i8),
-        f => range::full_scale(f, cfg.range),
-    }
+    super::calibration::file_full_scale(cfg.function, cfg.range, m)
 }
 
 /// A calibration's id: a checksum of its points, never 0.
@@ -197,35 +168,8 @@ fn ref_to_ohms(fs: f64, ref_value: f64, max_ref: f64) -> Option<f64> {
 
 /// Piecewise-linear interpolation of ADC count to reference value using calibration points.
 fn interp_cal(count: f64, pts: &[CalPoint]) -> Option<f64> {
-    if pts.is_empty() {
-        return None;
-    }
-    let mut v = pts.to_vec();
-    v.sort_by(|a, b| a.adc.partial_cmp(&b.adc).unwrap_or(std::cmp::Ordering::Equal));
-    if count <= v[0].adc {
-        let a = v[0];
-        let b = v[1];
-        if (b.adc - a.adc).abs() < f64::EPSILON { return Some(a.ref_value); }
-        let t = (count - a.adc) / (b.adc - a.adc);
-        return Some(a.ref_value + t * (b.ref_value - a.ref_value));
-    }
-    if count >= v[v.len() - 1].adc {
-        let a = v[v.len() - 2];
-        let b = v[v.len() - 1];
-        if (b.adc - a.adc).abs() < f64::EPSILON { return Some(b.ref_value); }
-        let t = (count - a.adc) / (b.adc - a.adc);
-        return Some(a.ref_value + t * (b.ref_value - a.ref_value));
-    }
-    for w in v.windows(2) {
-        let a = w[0];
-        let b = w[1];
-        if count >= a.adc && count <= b.adc {
-            if (b.adc - a.adc).abs() < f64::EPSILON { return Some(a.ref_value); }
-            let t = (count - a.adc) / (b.adc - a.adc);
-            return Some(a.ref_value + t * (b.ref_value - a.ref_value));
-        }
-    }
-    None
+    let pts: Vec<super::calibration::Point> = pts.iter().map(|p| super::calibration::Point { count: p.adc, reference: p.ref_value }).collect();
+    super::calibration::reference_at(&pts, count)
 }
 
 /// Provisional HY3131 acquisition decode.
@@ -276,7 +220,8 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
     };
     if is_overload_raw {
         dbg.push_str(&format!("raw={raw} ad1={raw1} rms={rms:.0} count=ov overload"));
-        return Some((f64::INFINITY, true));
+        // at the converter's rail: too much, the way it went (the peaks watch arms by the sign)
+        return Some((f64::INFINITY.copysign(f64::from(raw)), true));
     }
     let count = match config.function {
         // CONT/DIODE/DCV/DCI cali use raw AD1 count; ACV: AD2 bytes 4-6 gave plausible reading before.
@@ -324,8 +269,7 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
     };
 
     // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
-    if let Some((pts, path)) = load_cal_points(func, range) {
-        let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
+    if let Some((pts, path, max_ref)) = load_cal_points(func, range) {
         if let Some(refv) = interp_cal(count, &pts) {
             if let Some(ohms) = ref_to_ohms(fs, refv, max_ref) {
                 if !ohms.is_finite() {
@@ -375,33 +319,38 @@ fn decode_cal(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool
         return None;
     }
     let (file_func, file) = cal_file_of(&config)?;
-    let (pts, path) = load_cal_points(file_func, file)?;
-    decode_points(config, count, &pts, &path, dbg)
+    let (pts, path, full) = load_cal_points(file_func, file)?;
+    decode_points_as(config, count, &pts, full, &path, dbg, model::model())
 }
 
 /// A count through calibration points to the value as measured - nothing zeroed or clamped - and the overload.
+#[cfg(test)]
 fn decode_points(config: Config, count: f64, pts: &[CalPoint], path: &str, dbg: &mut String) -> Option<(f64, bool)> {
-    decode_points_as(config, count, pts, path, dbg, model::model())
+    decode_points_as(config, count, pts, full_of(pts), path, dbg, model::model())
 }
 
 /// [`decode_points`] for model `m`.
+/// `max_ref`: the factory's largest reference, the range's full scale in the file's unit.
+#[allow(clippy::too_many_arguments)]
 fn decode_points_as(
     config: Config,
     count: f64,
     pts: &[CalPoint],
+    max_ref: f64,
     path: &str,
     dbg: &mut String,
     m: model::Model,
 ) -> Option<(f64, bool)> {
     let fs = range::full_scale(config.function, config.range);
-    let max_ref = pts.iter().map(|p| p.ref_value.abs()).fold(0.0f64, f64::max);
     let refv = interp_cal(count, pts)?;
     let v = ref_to_ohms(cal_full_scale(&config, m), refv, max_ref)?;
     if !v.is_finite() {
         dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
         return Some((f64::INFINITY, true));
     }
-    let overload = v.abs() > fs * range::overrange(config.function, config.range);
+    // a range set by hand shows to where its converter is measured linear (the DC volt 100 mV and 1 V ranges past
+    // their overrange); autorange keeps to the overrange (the core's ranges)
+    let overload = v.abs() > fs * range::shown_to(config.function, config.range);
     dbg.push_str(&format!(
         "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"
     ));
@@ -410,8 +359,19 @@ fn decode_points_as(
 
 /// Calibration-interpolated AD1 decode, shared by DCV and DCI (DC V and DC A are the
 /// same AD1 rows): `cali_{func}_{range}.cal` points map the count to display units. DCV is verified on
-/// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked — the debug line
+/// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked - the debug line
 /// shows both raw and count for that.
+/// The count lies past the configuration's outermost calibration points: its value extends their outer segment.
+fn past_the_points(config: &Config, count: f64) -> bool {
+    cal_file_of(config).and_then(|(f, r)| load_cal_points(f, r)).is_some_and(|(pts, _, _)| outside(count, &pts))
+}
+
+/// The count lies outside the points' counts.
+fn outside(count: f64, pts: &[CalPoint]) -> bool {
+    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.adc), hi.max(p.adc)));
+    count < lo || count > hi
+}
+
 fn decode_calibrated(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bool)> {
     if range::full_scale(config.function, config.range) <= 0.0 {
         dbg.push_str(&format!("fs=invalid func={} range={}", config.function as u8, config.range as u8));
@@ -426,7 +386,7 @@ fn decode_calibrated(config: Config, count: f64, dbg: &mut String) -> Option<(f6
     if !v.is_finite() {
         return Some((f64::INFINITY, true));
     }
-    let overload = v.abs() > fs * range::overrange(config.function, config.range);
+    let overload = v.abs() > fs * range::shown_to(config.function, config.range);
     dbg.push_str(&format!(" fallback v={v:.6} ov={overload}"));
     Some((v, overload))
 }
@@ -436,7 +396,7 @@ fn decode_diode(config: Config, count: f64, dbg: &mut String) -> Option<(f64, bo
     let func = config.function as u8;
     let range = 0u8;
     let fs = 2.0f64;
-    if let Some((pts, path)) = load_cal_points(func, range) {
+    if let Some((pts, path, _)) = load_cal_points(func, range) {
         if let Some(v) = interp_cal(count, &pts) {
             if !v.is_finite() {
                 dbg.push_str(&format!("cal={path} v=inf"));
@@ -607,6 +567,9 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// on edges at every window restart - the counter only starts when the mux is written in
     /// that window (write timing races made the FREQ counter start or not at random otherwise).
     last_r25: Option<u8>,
+    /// DC volts on 100 mV: the side the comparator's latch is armed for (true: positive peaks), None before the
+    /// first conversion of a configuration (peaks_seen)
+    cmp_armed: Option<bool>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
     /// The oscillator period in gate ticks of the CAP counter: the average over every counted
@@ -705,11 +668,13 @@ impl<R: Shift595> StockFrontEnd<R> {
                 rate: super::frontend::WireRate::Medium,
                 sensor: crate::dm858::sensor::SensorType::TcK,
                 chop: true,
+                dcv_input: Default::default(),
             },
             m595_mode: None,
             last_stock: None,
             last_r22: None,
             last_r25: None,
+            cmp_armed: None,
             last_r20: None,
             cap_period: 0.0,
             cap_win: std::collections::VecDeque::new(),
@@ -928,6 +893,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             timestamp_ns: 0,
             duty_pct: if self.freq_hz > 0.0 { Some(self.freq_duty) } else { None },
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
         })
     }
 
@@ -1083,6 +1050,8 @@ impl<R: Shift595> StockFrontEnd<R> {
                 timestamp_ns: 0,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
             });
         }
         // DM40 rhythm: the reading is the whole periods of the window, published a few times a
@@ -1191,6 +1160,8 @@ impl<R: Shift595> StockFrontEnd<R> {
                     timestamp_ns: 0,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
                 })
             }
             None => {
@@ -1288,6 +1259,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             // the cold junction is this reading's own internal temperature - what the two CJ codes above measured
             internal_temp_c: Some(seq.cj as f64),
+            peaks_over: false,
+            extrapolated: false,
         }))
     }
 
@@ -1317,6 +1290,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             Some((value, overload)) => {
                 self.last_error = None;
                 self.last_debug = Some(dbg);
+                let peaks_over = if self.watches_peaks() { self.peaks_seen(value >= 0.0)? } else { false };
+                let extrapolated = matches!(self.config.function, WireFunction::Dcv | WireFunction::Dci)
+                    && decode_ad1_count_raw(&ad).is_some_and(|c| past_the_points(&self.config, f64::from(c)));
                 Ok(RawReading {
                     function: self.config.function,
                     range: self.config.range,
@@ -1325,6 +1301,8 @@ impl<R: Shift595> StockFrontEnd<R> {
                     timestamp_ns: at,
                     duty_pct: None,
                     internal_temp_c: None,
+                    peaks_over,
+                    extrapolated,
                 })
             }
             None => {
@@ -1333,6 +1311,43 @@ impl<R: Shift595> StockFrontEnd<R> {
                 Err(FrontEndError::NotImplemented)
             }
         }
+    }
+
+    /// DC volts on 100 mV: the comparator watches OP1's output there (stock_config::row_for).
+    fn watches_peaks(&self) -> bool {
+        self.config.function == WireFunction::Dcv && self.config.range == 0
+    }
+
+    /// Whether the input's peaks reached where the 100 mV range's x10 amplifier clips since the last look: the
+    /// comparator on OP1's output, with both thresholds at their ends (+-162 mV at the input, measured; the amplifier
+    /// clips from about 185 mV), sets its latch (CTSTA's ACPO) over the high one and clears it under the low one. One
+    /// latch, one side at a time: armed for the side of the conversion's sign - for a positive input its positive
+    /// peaks get there first - and again after a peak it saw, or when the sign changes.
+    fn peaks_seen(&mut self, positive: bool) -> Result<bool, FrontEndError> {
+        let mut ctsta = [0u8; 1];
+        self.spi.read_data(CTSTA, &mut ctsta)?;
+        let set = ctsta[0] & ACPO != 0;
+        let seen = match self.cmp_armed {
+            Some(true) => set,
+            Some(false) => !set,
+            None => false,
+        };
+        if seen || self.cmp_armed != Some(positive) {
+            self.cmp_arm(positive)?;
+        }
+        Ok(seen)
+    }
+
+    /// Arms the comparator's latch for `positive` peaks: its input on PB3 (on COM, 0 V) with the low threshold over
+    /// 0 V clears it, the high one under 0 V sets it - whatever the input - then back on OP1's output with both
+    /// thresholds at their ends. (The thresholds alone cannot do it over +120 or under -90 mV at the input.)
+    fn cmp_arm(&mut self, positive: bool) -> Result<(), FrontEndError> {
+        let edge = if positive { CMP_CLEAR } else { CMP_SET };
+        for (reg, val) in [(0x20, CMP_ON_PB3), (0x21, edge), (0x20, stock_config::CMP_ON_OP1O), (0x21, CMP_ENDS)] {
+            self.spi.write(&[reg << 1, val])?;
+        }
+        self.cmp_armed = Some(positive);
+        Ok(())
     }
 
     fn read_acv_rms(&mut self, bytes: [u8; 16], at: u64) -> Result<RawReading, FrontEndError> {
@@ -1354,13 +1369,29 @@ impl<R: Shift595> StockFrontEnd<R> {
             ad.as_slice()
         );
 
-        // Map sqrt(RMS) to cali ADC space. DM858 ACV RMS full scale observed as 131072 (2^17).
+        // AC volts: the peak hold of AD2's samples since the last result - at the rail, the input clipped - then
+        // cleared for the next (ENPKH off clears it, on again it holds)
+        let peaks_over = if self.config.function == WireFunction::Acv {
+            let mut pk = [0u8; 6];
+            self.spi.read_data(PKHMIN, &mut pk)?;
+            let r29 = self.last_stock.as_ref().and_then(|s| (0..26).find(|&i| s.hy3131[2 * i] == 0x29).map(|i| s.hy3131[2 * i + 1]));
+            if let Some(r29) = r29 {
+                self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
+                self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
+            }
+            dbg.push_str(&format!("pk={pk:02x?} "));
+            peaks_at_rail(&pk)
+        } else {
+            false
+        };
+
+        // Map sqrt(RMS) to cali ADC space: 131072 (2^17) is the full scale of the uncalibrated scale only - AD2 runs
+        // to its rail on a sine of about 147 % (range::ceiling); the value says when it is over the range
         const SQ_FS: f64 = 131_072.0;
         let mut value = sq / SQ_FS * fs;
-        let mut overload = sq > SQ_FS;
+        let mut overload = false;
         let file = cal_file_of(&self.config).unwrap_or((self.config.function as u8, self.config.range.max(0) as u8));
-        if let Some((pts, path)) = load_cal_points(file.0, file.1) {
-            let max_ref = pts.iter().map(|p| p.ref_value).fold(0.0f64, f64::max);
+        if let Some((pts, path, max_ref)) = load_cal_points(file.0, file.1) {
             // the full scale the file's references are written for: the model's top range for 3 A and 10 A
             let file_fs = cal_full_scale(&self.config, model::model());
             // ACV RMS sq is in a common 0..SQ_FS space across ranges; cali adc points are in the
@@ -1379,10 +1410,10 @@ impl<R: Shift595> StockFrontEnd<R> {
         } else {
             dbg.push_str(&format!("nocal fs={fs:.6} v={value:.6} "));
         }
-        if !value.is_finite() || value.abs() > fs * range::overrange(self.config.function, self.config.range) {
+        if !value.is_finite() || value.abs() > fs * range::shown_to(self.config.function, self.config.range) {
             overload = true;
         }
-        dbg.push_str(&format!("ov={overload}"));
+        dbg.push_str(&format!("ov={overload} peaks={peaks_over}"));
         self.last_error = None;
         self.last_debug = Some(dbg);
         Ok(RawReading {
@@ -1393,6 +1424,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             timestamp_ns: at,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over,
+            extrapolated: false,
         })
     }
 }
@@ -1416,6 +1449,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
         let range_changed = self.config.range != config.range;
         self.config = config;
+        self.cmp_armed = None;
         match self.compute_for(config) {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());
@@ -1550,7 +1584,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         match cal_file_of(&self.config) {
             None => 1,
-            Some((f, r)) => load_cal_points(f, r).map_or(0, |(pts, _)| cal_id(&pts)),
+            Some((f, r)) => load_cal_points(f, r).map_or(0, |(pts, _, _)| cal_id(&pts)),
         }
     }
 
@@ -1597,7 +1631,7 @@ mod tests {
             .to_vec();
         let read = |range: i8, amps: f64| {
             let count = 225.0 + amps * 187_727.7;
-            decode_points_as(cfg(WireFunction::Dci, range), count, &pts, "t", &mut String::new(), Model::DM858).unwrap()
+            decode_points_as(cfg(WireFunction::Dci, range), count, &pts, full_of(&pts), "t", &mut String::new(), Model::DM858).unwrap()
         };
         for range in [5, 6] {
             let (v, over) = read(range, 1.0);
@@ -1609,12 +1643,32 @@ mod tests {
         let file = std::fs::read(format!("{}/../kernel/sunxi/caldata/cali_2_5.cal", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let e = parse_cal_points(&file, 2, 5).unwrap();
         let one = e.iter().find(|p| p.ref_value == 1.0).unwrap().adc;
-        let (v, _) = decode_points_as(cfg(WireFunction::Dci, 5), one, &e, "t", &mut String::new(), Model::DM858E).unwrap();
+        let (v, _) = decode_points_as(cfg(WireFunction::Dci, 5), one, &e, full_of(&e), "t", &mut String::new(), Model::DM858E).unwrap();
         assert!((v - 1.0).abs() < 1e-9, "{v}");
     }
 
+    /// A point of the user's past full scale (130 mV on 100 mV) adds a segment and rescales nothing: the factory's
+    /// largest reference stays the range's full scale.
+    #[test]
+    fn a_users_point_past_full_scale_rescales_nothing() {
+        use super::model::Model;
+        let factory = cal_fixture(0, 0);
+        let hundred = factory.iter().find(|p| p.ref_value == 100.0).unwrap().adc;
+        let mut pts = factory.clone();
+        pts.push(CalPoint { adc: 7_621_412.0, ref_value: 130.0021 });
+        let read = |count| decode_points_as(cfg(WireFunction::Dcv, 0), count, &pts, full_of(&factory), "t", &mut String::new(), Model::DM858).unwrap().0;
+        assert!((read(hundred) - 0.1).abs() < 1e-12, "the factory's 100 mV point still reads 100 mV: {}", read(hundred));
+        assert!((read(7_621_412.0) - 0.130_002_1).abs() < 1e-12, "the user's reads as its reference");
+        assert!(read(6_744_565.0) > 0.115 && read(6_744_565.0) < 0.116, "between them: on the new segment");
+        // below the factory's top point every reading is as it was, to the last bit
+        let factory_only = |count| decode_points_as(cfg(WireFunction::Dcv, 0), count, &factory, full_of(&factory), "t", &mut String::new(), Model::DM858).unwrap().0;
+        for count in [2_900_000.0, -1_000_000.0, 18_382.0, 5_000_000.0] {
+            assert_eq!(read(count).to_bits(), factory_only(count).to_bits(), "{count}");
+        }
+    }
+
     fn cfg(function: WireFunction, range: i8) -> Config {
-        Config { function, range, rate: WireRate::Medium, sensor: super::super::sensor::SensorType::TcK, chop: true }
+        Config { function, range, rate: WireRate::Medium, sensor: super::super::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() }
     }
 
     #[test]
@@ -1649,6 +1703,15 @@ mod tests {
         assert!(v < 0.0, "{v}");
     }
 
+    /// A count past the outermost points - the unit's 100 mV file ends at +-100 mV - is extended, not calibrated.
+    #[test]
+    fn a_count_past_the_points_is_outside_them() {
+        let p = |adc, ref_value| CalPoint { adc, ref_value };
+        let pts = [p(10_898.0, 0.0), p(5_876_696.0, 100.0), p(-5_855_673.0, -100.0), p(1_770_408.0, 30.0)];
+        assert!(!outside(5_876_696.0, &pts) && !outside(-5_855_673.0, &pts) && !outside(0.0, &pts));
+        assert!(outside(5_876_697.0, &pts) && outside(-6_000_000.0, &pts), "110 mV and past");
+    }
+
     #[test]
     fn a_configuration_s_calibration_file() {
         assert_eq!(cal_file_of(&cfg(WireFunction::Dcv, 3)), Some((0, 3)));
@@ -1676,9 +1739,37 @@ mod tests {
         let mut bytes = [0u8; 16];
         bytes[..3].copy_from_slice(&1000i32.to_le_bytes()[..3]);
         let ad = AdRaw { bytes, len: 16 };
-        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true };
+        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() };
         let (v, ov) = decode_reading(cfg, &ad, &mut String::new()).unwrap();
         assert!((v - 1000.0 * 100e-6 / 8_388_607.0).abs() < 1e-12);
         assert!(!ov);
+    }
+
+    /// AD2's peak hold: a sample at either rail is a clipped input, anything short of them is not.
+    #[test]
+    fn ad2_samples_at_the_rail_are_peaks_over() {
+        let pk = |min: i32, max: i32| {
+            let (a, b) = (min.to_le_bytes(), max.to_le_bytes());
+            [a[0], a[1], a[2], b[0], b[1], b[2]]
+        };
+        assert!(!peaks_at_rail(&pk(-178_000, 178_536)), "a sine at full scale");
+        assert!(!peaks_at_rail(&pk(-262_143, 262_142)), "one count short of both");
+        assert!(peaks_at_rail(&pk(-36_352, 262_143)), "a pulse's top at the rail");
+        assert!(peaks_at_rail(&pk(-262_144, 0)), "the bottom");
+        // as a clear leaves them, before a sample (PKHMIN 3FFFFh, PKHMAX 40000h): no peak
+        assert!(!peaks_at_rail(&pk(0x3_ffff, -0x4_0000)), "a cleared hold");
+    }
+
+    /// A count at the converter's rail is too much the way it went: the comparator's latch is armed by the sign, and
+    /// a negative overload must watch the negative peaks.
+    #[test]
+    fn a_count_at_the_rail_keeps_its_sign() {
+        let cfg = Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() };
+        for (count, sign) in [(0x7f_fff0i32, 1.0), (-0x7f_fff0, -1.0)] {
+            let mut bytes = [0u8; 16];
+            bytes[..3].copy_from_slice(&count.to_le_bytes()[..3]);
+            let (v, ov) = decode_reading(cfg, &AdRaw { bytes, len: 16 }, &mut String::new()).unwrap();
+            assert!(ov && v.is_infinite() && v.signum() == sign, "{count}: {v}");
+        }
     }
 }

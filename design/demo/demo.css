@@ -106,6 +106,8 @@ body.narrow #panel{display:none}
 .snav .sdot{margin-left:auto;width:8px;height:8px;border-radius:4px}
 /* the pane scrolls without a bar (a mark at the screen's edge says where it is) */
 .slist{overflow-y:auto;scrollbar-width:none}
+.snavs{overflow-y:auto;scrollbar-width:none}
+.snavs::-webkit-scrollbar{display:none}
 .slist::-webkit-scrollbar{display:none}
 /* a group: its title on the ground, dim, on the rows' left edge, 16 px under the card before it and 8 px over its
    own; then its rows on a card of their own, 8 px from the next thing */

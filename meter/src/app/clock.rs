@@ -171,6 +171,11 @@ impl Civil {
         format!("{:02}:{:02}", self.hour, self.minute)
     }
 
+    /// `Dec`
+    pub fn month_short(&self) -> &'static str {
+        &MONTHS[(self.month as usize + 11) % 12][..3]
+    }
+
     /// `Thursday 15 January`
     pub fn long_date(&self) -> String {
         format!("{} {} {}", DAYS[self.weekday as usize % 7], self.day, MONTHS[(self.month as usize + 11) % 12])

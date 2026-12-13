@@ -25,6 +25,9 @@ struct Rec {
     stale: bool,
     last: Option<Conversion>,
     pending: Option<Conversion>,
+    /// the peaks watch of the lowest range (the 100 mV range's comparator, AC volts' peak hold): its conversions marked
+    /// PEAKS_OVER while this is on
+    peaks: bool,
 }
 
 impl Converter for Rec {
@@ -45,9 +48,12 @@ impl Converter for Rec {
             self.pending = None;
             return Ok(Poll::New(p));
         }
-        let r = self.sim.poll(now_ns)?;
-        if let Poll::New(c) = r {
-            self.last = Some(c);
+        let mut r = self.sim.poll(now_ns)?;
+        if let Poll::New(c) = &mut r {
+            if self.peaks && self.epochs.get(&c.epoch).is_some_and(|cfg| cfg.range == 0) {
+                c.flags.insert(ConvFlags::PEAKS_OVER);
+            }
+            self.last = Some(*c);
         }
         Ok(r)
     }
@@ -74,7 +80,7 @@ impl Rig {
     fn with(profile: Profile, seed: u64, setup: Setup, stale: bool) -> Self {
         let mut sim = SimConverter::new(profile, seed);
         sim.set_noise(1e-6);
-        let rec = Rec { sim, epochs: HashMap::new(), stale, last: None, pending: None };
+        let rec = Rec { sim, epochs: HashMap::new(), stale, last: None, pending: None, peaks: false };
         let mut acq = Acquisition::new(rec, setup, 0).unwrap();
         acq.run(0);
         Self { acq, now: 0, rng: seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1, taken: Vec::new() }
@@ -308,6 +314,180 @@ fn ideal_readings_are_the_input() {
     assert!(r[0].status.contains(Status::GAP) && r[1..].iter().all(|x| x.status == Status::NONE));
 }
 
+/// The DC volt input reaches the front end: a new impedance configures it again, with the input it makes; the same
+/// one again does not.
+#[test]
+fn the_dc_volt_input_configures_the_front_end() {
+    use crate::settings::InputZ;
+    use opendm858_hal::dm858::frontend::DcvInput;
+    let setup = Setup { range: Range::Index(0), ..Setup::default() };
+    let mut rig = Rig::new(Profile::Ideal, 1, setup);
+    let last = |rig: &mut Rig| {
+        let fe = rig.acq.front_end_mut();
+        let newest = *fe.epochs.keys().max().unwrap();
+        (fe.epochs.len(), fe.epochs[&newest].dcv_input)
+    };
+    assert_eq!(last(&mut rig), (1, DcvInput::Divider));
+    rig.set(Setup { input_z: InputZ::High, ..setup });
+    assert_eq!(last(&mut rig), (2, DcvInput::High));
+    rig.set(Setup { input_z: InputZ::High, ..setup });
+    assert_eq!(last(&mut rig).0, 2, "nothing new: no configure");
+}
+
+/// DC volts on 100 mV: the comparator's PEAKS_OVER lifts autorange at once (1 V carries the peaks), with no reading
+/// of the 100 mV range - neither its value nor an OL. While the conversions on 1 V show the swing it stays there -
+/// one step, no going back and forth - and it comes back once they are quiet. Peaks the conversions do not show
+/// (averaged away) make it go back and meet them again: then it waits twice as long each time.
+#[test]
+fn peaks_over_the_range_lift_autorange() {
+    let mut rig = Rig::new(Profile::Ideal, 1, Setup { rate: Rate::Medium, ..Setup::default() });
+    let configures = |rig: &mut Rig| rig.acq.front_end_mut().epochs.len();
+    let peaks = |rig: &mut Rig, on: bool| rig.acq.front_end_mut().peaks = on;
+    let swing = |rig: &mut Rig, lo: f64, hi: f64, conversions: usize| {
+        let period = rig.acq.timing().period_ns;
+        for i in 0..conversions {
+            rig.input(Function::Dcv, if i % 2 == 0 { hi } else { lo });
+            let t = rig.now + period;
+            rig.run(t, 0, 0);
+        }
+    };
+    rig.input(Function::Dcv, 0.05);
+    let t = rig.now + S;
+    rig.run(t, 0, 0);
+    assert_eq!(rig.acq.range(), 0, "50 mV: the 100 mV range");
+    let from = rig.readings().len();
+    swing(&mut rig, 0.035, 0.065, 400);
+    assert!(rig.readings()[from..].iter().all(|r| !r.status.contains(Status::PEAKS_OVER)), "no comparator, no mark");
+    assert_eq!(rig.acq.range(), 0);
+    // the comparator fires, and the conversions show a swing of +-60 mV
+    let (from, before) = (rig.readings().len(), configures(&mut rig));
+    peaks(&mut rig, true);
+    swing(&mut rig, -0.01, 0.11, 400);
+    assert!(rig.readings()[from..].iter().all(|r| !r.status.contains(Status::PEAKS_OVER)), "nothing marked");
+    assert!(rig.readings()[from..].iter().all(|r| !r.status.contains(Status::OVERLOAD)), "no OL either");
+    assert_eq!(rig.acq.range(), 1, "up to 1 V, and there while the peaks last");
+    assert_eq!(configures(&mut rig), before + 1, "one step up, no going back and forth");
+    peaks(&mut rig, false);
+    rig.input(Function::Dcv, 0.05);
+    let t = rig.now + 3 * S;
+    rig.run(t, 0, 0);
+    assert_eq!(rig.acq.range(), 0, "steady again: back on 100 mV");
+    // peaks the conversions do not show: it goes back and meets them, each time waiting twice as long (5, 10, 20,
+    // 40 readings, then 80 each time)
+    peaks(&mut rig, true);
+    let (mut moves, mut changes) = (Vec::new(), configures(&mut rig));
+    for second in 0..30 {
+        let t = rig.now + S;
+        rig.run(t, 0, 0);
+        let now = configures(&mut rig);
+        moves.extend(std::iter::repeat_n(second, now - changes));
+        changes = now;
+    }
+    let ups: Vec<u64> = moves.iter().step_by(2).copied().collect();
+    let gaps: Vec<u64> = ups.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(ups.len() >= 4 && ups.len() <= 8, "{} trips back in 30 s: {moves:?}", ups.len());
+    // (seconds, counted whole: a second's slack)
+    assert!(gaps.windows(2).all(|w| w[1] + 1 >= w[0]), "ever more seldom: {gaps:?}");
+    assert!(gaps.last().is_some_and(|g| *g >= 6), "at last about 8 s apart: {gaps:?}");
+    peaks(&mut rig, false);
+    let t = rig.now + 20 * S;
+    rig.run(t, 0, 0);
+    assert_eq!(rig.acq.range(), 0, "and back for good once they are gone");
+}
+
+/// AC volts: the 100 mV and 1 V ranges set by hand show to 140 % (a sine is measured linear there), autorange moves up
+/// past 120 %; AD2's samples at their rail (PEAKS_OVER) lift autorange - no OL, no mark - and it comes back once they
+/// are gone (an RMS shows no peaks: it goes back by the readings' count); on a range set by hand they are an OL.
+#[test]
+fn ac_volts_overrange_and_peaks() {
+    let last = |rig: &mut Rig, v: f64| {
+        rig.input(Function::Acv, v);
+        let t = rig.now + S;
+        rig.run(t, 0, 0);
+        *rig.readings().last().unwrap()
+    };
+    let mut rig = Rig::new(Profile::Ideal, 1, Setup { function: Function::Acv, range: Range::Index(1), ..Setup::default() });
+    let r = last(&mut rig, 1.35);
+    assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 1.35).abs() < 1e-9, "1.35 V on 1 V: a value, {r:?}");
+    assert!(last(&mut rig, 1.45).status.contains(Status::OVERLOAD), "past 140 %");
+    let mut rig = Rig::new(Profile::Ideal, 1, Setup { function: Function::Acv, ..Setup::default() });
+    last(&mut rig, 0.05);
+    assert_eq!(rig.acq.range(), 0);
+    last(&mut rig, 0.125);
+    assert_eq!(rig.acq.range(), 1, "autorange: past 120 mV, the 1 V range");
+    last(&mut rig, 0.05);
+    assert_eq!(rig.acq.range(), 0);
+    let (from, before) = (rig.readings().len(), rig.acq.front_end_mut().epochs.len());
+    rig.acq.front_end_mut().peaks = true;
+    let t = rig.now + S / 4;
+    rig.run(t, 0, 0);
+    assert_eq!(rig.acq.range(), 1, "the peaks lift it");
+    assert!(rig.acq.front_end_mut().epochs.len() > before);
+    let t = rig.now + 3 * S;
+    rig.run(t, 0, 0);
+    assert!(rig.readings()[from..].iter().all(|r| !r.status.intersects(Status::PEAKS_OVER | Status::OVERLOAD) && (r.value - 0.05).abs() < 1e-9), "in auto: the 1 V range's value, no OL");
+    rig.acq.front_end_mut().peaks = false;
+    let t = rig.now + 30 * S;
+    rig.run(t, 0, 0);
+    assert_eq!(rig.acq.range(), 0, "back once they are gone");
+    rig.set(Setup { function: Function::Acv, range: Range::Index(0), ..Setup::default() });
+    rig.acq.front_end_mut().peaks = true;
+    let r = last(&mut rig, 0.05);
+    assert!(r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD), "set by hand: OL, and why - {r:?}");
+}
+
+/// The 100 mV range set by hand: peaks over it make its readings OL, PEAKS_OVER saying why - the value is not to be
+/// trusted, and no conversion of the block is clean to keep.
+#[test]
+fn peaks_over_a_fixed_range_are_an_overload() {
+    let mut rig = Rig::new(Profile::Ideal, 1, Setup { range: Range::Index(0), rate: Rate::Medium, ..Setup::default() });
+    rig.input(Function::Dcv, 0.05);
+    let t = rig.now + S;
+    rig.run(t, 0, 0);
+    let from = rig.readings().len();
+    rig.acq.front_end_mut().peaks = true;
+    let t = rig.now + S;
+    rig.run(t, 0, 0);
+    let marked = &rig.readings()[from..];
+    assert!(!marked.is_empty() && marked.iter().all(|r| r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD)), "{marked:?}");
+    assert_eq!(rig.acq.range(), 0, "set by hand: it stays");
+    rig.acq.front_end_mut().peaks = false;
+    let from = rig.readings().len();
+    let t = rig.now + S;
+    rig.run(t, 0, 0);
+    let r = rig.readings()[from..].last().copied().unwrap();
+    assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 0.05).abs() < 1e-9, "gone: the value again, {r:?}");
+}
+
+/// The DC volt 100 mV and 1 V ranges set by hand show to 140 %, where their converter is measured linear
+/// (ranges::shown_to); autorange keeps to the data sheet's 120 % and moves up past it.
+#[test]
+fn a_fixed_100mv_range_shows_past_its_overload_point() {
+    let mut rig = Rig::new(Profile::Ideal, 1, Setup { range: Range::Index(0), ..Setup::default() });
+    let last = |rig: &mut Rig, v: f64| {
+        rig.input(Function::Dcv, v);
+        let t = rig.now + S;
+        rig.run(t, 0, 0);
+        *rig.readings().last().unwrap()
+    };
+    let r = last(&mut rig, 0.13);
+    assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 0.13).abs() < 1e-9, "130 mV: a value, {r:?}");
+    assert!(last(&mut rig, 0.15).status.contains(Status::OVERLOAD), "150 mV: past what it shows");
+    assert_eq!(rig.acq.range(), 0, "set by hand: it stays");
+    rig.set(Setup { range: Range::Index(1), ..Setup::default() });
+    let r = last(&mut rig, 1.38);
+    assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 1.38).abs() < 1e-9, "1 V range, 1.38 V: a value, {r:?}");
+    assert!(last(&mut rig, 1.45).status.contains(Status::OVERLOAD), "1.45 V: past what it shows");
+    rig.set(Setup { range: Range::Index(2), ..Setup::default() });
+    assert!(last(&mut rig, 12.5).status.contains(Status::OVERLOAD), "10 V range: not measured past 120 %, 12.5 V is OL");
+    rig.set(Setup { range: Range::Index(0), ..Setup::default() });
+    let mut rig = Rig::new(Profile::Ideal, 1, Setup::default());
+    last(&mut rig, 0.05);
+    assert_eq!(rig.acq.range(), 0);
+    last(&mut rig, 0.13);
+    assert_eq!(rig.acq.range(), 1, "autorange: past 120 mV, the 1 V range");
+}
+
 #[test]
 fn autorange_goes_straight_to_the_range_that_fits() {
     let mut rig = Rig::new(Profile::Dm858, 8, Setup::default());
@@ -485,12 +665,13 @@ fn a_bus_trigger_takes_its_samples_after_its_delay() {
 #[test]
 fn overloads_and_missing_signals_are_flags_not_numbers() {
     let mut rig = Rig::new(Profile::Dm858, 1, Setup { range: Range::Index(1), ..Setup::default() });
-    // 1.3 V on the 1 V range: an overload, its value kept
-    rig.input(Function::Dcv, 1.3);
+    // 1.45 V on the 1 V range set by hand: past the 1.4 V it shows, short of the converter's rail - an overload, its
+    // value kept
+    rig.input(Function::Dcv, 1.45);
     rig.run(S, 300_000, 0);
     let r = *rig.readings().last().unwrap();
     assert!(r.status.contains(Status::OVERLOAD) && !r.status.contains(Status::SATURATED) && !r.is_measurement());
-    assert!((r.value - 1.3).abs() < 1e-3);
+    assert!((r.value - 1.45).abs() < 1e-3);
     // 2 V runs the converter into its rail
     rig.input(Function::Dcv, 2.0);
     let t = rig.now + S;

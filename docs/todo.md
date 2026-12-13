@@ -26,6 +26,26 @@ range behave otherwise - Q1's relay is on the V jack's side, not in the current'
 - **To find out:** that the 100 mA, 1 A and top ranges read a current near their full scale as before.
 - **It takes:** a supply and a load for 100 mA, 1 A and a few amps, and a reference meter in series.
 
+### The calibration's guided step on the other functions
+
+The user's calibration points are checked on the meter on DC volts 100 mV: a +130 mV point measured from the
+generator moves the range's reading there from 129.80 mV to 130.00 mV, the switch and RESET bring the factory's back.
+AC volts, the ohms and the currents go through the same step and decode and are not tried.
+
+- **To check:** a point on each with a reference on the input, the reading against the reference after it.
+
+### The first reading after 1 V to 10 V
+
+Seen on the meter, DC volts with 0 V on the input from a generator switched on a second before: the first reading
+after a step from the 1 V range to 10 V read +408 mV, the next two +22.6 and +2.1 mV, then the input's 0.3 mV - about
+300 ms to settle, where the core's settle time for that change is shorter. The same step with the input steady for a
+while read clean. It matters wherever the range steps up through 10 V: the trend and the statistics keep the stray
+reading.
+
+- **To find out:** the settling after that change against what the input did just before (open, hum, a step), and
+  the other steps into the divider's ranges.
+- **Then:** settle times that cover it, or a settle that waits for two conversions in a row to agree.
+
 ## Features
 
 ### DC power: volts times amps
@@ -50,13 +70,27 @@ in [components/DCPower.md](components/DCPower.md#ac-power).
 
 - **Order:** after DC power, on the same wiring.
 
-### A high-impedance input on the low DC volt ranges
+### A peaks watch for the DC volt 1 V range
 
-Relay output Q6 drives the relay that puts the divider's 10 MOhm on the input, and the firmware keeps it at 0: the
-10 MOhm is always there. With Q6 at 1 the relay is released and the 10 MOhm is off the input - taken to be the
-stock's choice between 10 MOhm and more than 10 GOhm on the 100 mV and 1 V ranges
-([components/FrontEnd.md](components/FrontEnd.md)).
+The 1 V range clips a swing silently from about 1.8 V peaks, as the 100 mV range does from 185 mV
+([dm858-measurement.md](dm858-measurement.md)), and has no watch: the comparator on its input misses a 50 Hz peak,
+on OP1 as a follower its thresholds sit off by some 0.3 V, and AD2 moves the reading by 0.6 %.
 
-- **To find out:** that the low DC volt ranges still read right with Q6 at 1, which register row the stock uses
-  for it, and the input current then.
-- **Then:** a setting, and its mark on the read-out.
+- **To do:** add the spread estimate for 1 V after metrology research. HARD.
+- **The estimate:** the conversions' spread as the 100 mV range had it before the comparator (their middle and 2.8
+  times half their swing past 1.7 V) - it catches mains hum, marks a 50 Hz swing from about 1.35 V peaks (early), and
+  misses ripple at 100 Hz and up, which the converter's filter hides from the conversions.
+
+### The tops of the 10 V ranges
+
+The DC volt 10 V range carries a swing to the generator's +-10 V and is not measured past 10 V (it stays at the data
+sheet's 120 %); AC volts 10 V has AD2's counts of 1 V but its front end is not measured past 7 V RMS.
+
+- **To find out:** with a supply over 10 V (and the generator on it for a swing): DC 10 V's linear end and where a
+  swing clips; AC 10 V to 14 V RMS.
+- **Then:** the 10 V ranges set by hand to their measured end, as 100 mV and 1 V.
+
+### AC current's crest
+
+AC current reads through the same RMS converter as AC volts and likely clips a high crest the same way; its rows
+have no peak hold yet. To find out on a current source with pulses, then the same watch.

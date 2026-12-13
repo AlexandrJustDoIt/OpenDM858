@@ -16,10 +16,13 @@ changed once made, and it carries:
   converter's period, the conversions per reading, the chopper, the filter, the stored quantity, the calibration);
 - `value`, in SI units (or dB/dBm), averaged over its conversions and the filter, never clamped or zeroed;
 - `status`: OVERLOAD, SATURATED (the converter at its rail), NO_SIGNAL (a counter without a whole input cycle),
-  UNCAL (no calibration: a nominal scale), EXTRAPOLATED, FILTER_FILLING, FILTER_RESET, GAP (not contiguous with the
+  UNCAL (no calibration: a nominal scale), EXTRAPOLATED (past the outermost calibration points: their outer segment
+  extended), FILTER_FILLING, FILTER_RESET, GAP (not contiguous with the
   reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it), LIMIT_LO/HI,
   RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
-  the trend's scale starts over there; a range autorange takes while it measures marks nothing);
+  the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (DC
+  volts on 100 mV, with OVERLOAD: the input's peaks within the reading reached where the range's amplifier comes
+  near clipping - why it is an overload; below);
 - `aux`: a thermocouple's cold junction, a counter's duty cycle.
 
 ## The rate: an averaging window
@@ -51,6 +54,53 @@ value is known, one range up when the converter's code is at its rail - and down
 range (its full scale, or 90 % of its overload point where that is lower), so no input bounces between two ranges. A
 conversion of a range being left is never part of a reading, so an autoranged reading is never an overload below the
 top range.
+
+**Peaks over the 100 mV range.** The 100 mV range amplifies ten times (OP1) before the converter. A steady input is
+linear to within 0.1 mV up to +-140 mV and the converter's counts end at +-143 mV (an overload, loud: the counts are
+at their rail). A swing riding on the input - mains hum on a high-impedance source, a ripple - is clipped by the
+amplifier from about 185 mV peaks on, before the converter averages it, so the conversions look sound and the reading
+is silently wrong (measured with 50 mV and a sine: no error up to 180 mV peaks, -0.5 mV at 190, -2 mV at 200, at 50
+and 60 Hz alike; a 3.3 MOhm source with mains hum read a fifth of its voltage). The HY3131's comparator watches the
+amplifier's output between the conversions: its latch is set by a peak past +-162 mV at the input, the ends of its
+reference ladder and the nearest it comes to where the clipping starts; the front end reads it with each conversion
+and marks the conversion after a peak ([dm858-hy3131.md](dm858-hy3131.md#from-the-datasheet)). No conversion of
+such a reading is clean to keep: the converter's filter spans 25 ms, four conversions, and mains hum peaks every
+20 ms, so each conversion holds clipped peaks, and leaving the worst out would cut the wave's tops and shift the
+average. So on the range set by hand the reading is an OVERLOAD, PEAKS_OVER saying why. Autorange steps up to 1 V at
+the first such conversion (`core/acquire.rs`), with no reading of the 100 mV range - neither its value nor an OL -
+and 1 V's headroom carries the swing (measured: 50 Hz on 50 mV up to 1 Vpp, peaks +550 and -450 mV, reads on 1 V as
+through the 10 V range's divider, within 0.25 mV). It stays at least there - its search too - until five readings in a row have
+peaks under 80 % of the comparator's point, estimated from their conversions (their middle and 2.8 times half their
+swing: a conversion's filter averages much of a mains swing away, half the conversions' swing measured 0.51 of a
+50 Hz sine's peak, 0.39 of a 60 Hz one's); each time going back meets the peaks again at once it waits twice as long,
+so it never goes back and forth. Checked on the meter: every wrong reading marked at 50 and 60 Hz and either
+polarity, the mark from 160 mV peaks on; none on a steady +-130 mV or 0 V, after a range change too; a swing around
++-10 mV with peaks to +-1 V both ways marked too. The watch marks the conversions after a peak, not those between,
+which look sound: the bar and the beeper take the range as overloaded for 300 ms after a marked one
+(`core/instrument.rs`). The latch is armed for the side of each conversion's sign; a count at
+the converter's rail keeps its sign for it (a negative overload watches the negative peaks).
+
+**The 1 V and 10 V ranges.** The 1 V range reads the input straight (the converter on PB<0>): linear to within
+0.3 mV up to +-1.40 V against the 10 V range, its counts at their rail between 1.40 and 1.42 V - so set by hand it
+shows to 140 % as 100 mV does (`range::shown_to`). It clips a swing the same way, from about 1.8 V peaks (50 Hz on
++0.5 V against the 10 V range: -2.6 mV at 1.8 V peaks, -30 mV at 2.0, -142 mV at 2.5, -425 mV at 10 V; the 100 mV
+range's 185 mV is the same 1.85 V or so at the converter's input), and no watch for it is built yet: the comparator on
+PB<0> trips on a steady +1.6 V or -1.7 V but misses a 50 Hz peak of 2 V; on OP1 made a follower of PB<0> it catches
+the swings but trips at +1.3 V and only from -1.7 V; AD2 with its peak hold would see the peaks but running it moves
+the 1 V reading by 0.6 % ([todo.md](todo.md)). The 10 V range carries a 50 Hz swing to +-10 V peaks (the generator's
+most) as the 100 V range reads it, within 1.5 mV; past 10 V it is not measured and stays at the data sheet's 120 %.
+
+**AC volts.** The 100 mV and 1 V ranges are linear to 140 % on a 1 kHz sine, within 0.02 % against the range over
+them, and set by hand show that far; autorange keeps the data sheet's 120 %. AD2's samples reach their rail
+(+-2^18) on a sine of about 147 % of full scale: the reading is 0.1 % low at 150 %, 1.5 % at 160 % (`range::ceiling`;
+the 10 V range has the same counts per percent of range, its front end not measured past 7 V). A wave with more crest
+than a sine reaches the rail sooner, and the RMS converter says nothing of it: on 1 V, 100 Hz pulses read right to a
+crest factor of 4 at half scale and 2 at full scale, then fall away - 16 % low at a crest factor of 2.5 at full scale,
+30 % at 3, where the data sheet promises a crest factor of 3. So the AC rows keep AD2's peaks (the peak hold, read and
+cleared with each RMS result): a sample at the rail marks the result PEAKS_OVER, an OL on a range set by hand and a
+step up in autorange as in DC volts - where the range over it reads the pulses right (0.995 V on 10 V) - and the box
+says "Peaks over range". An RMS shows no peaks, so autorange goes back by the readings' count alone, waiting longer
+each time it meets them again.
 
 A conversion the front end could not hand over in time is lost: the front end's index jumps, the core counts it,
 drops the block it falls in, and marks the next reading LOST. The core runs on a thread of its own (real-time

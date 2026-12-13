@@ -237,7 +237,6 @@ export global Meter {
     in property <bool> rate-open;
     in property <bool> rel-on;
     in property <bool> math-on;
-    in property <bool> trigger-on;
     // what is connected: the wired network; Wi-Fi, with its signal in arcs, 0 to 3; control from the network allowed
     in property <bool> lan-up;
     in property <bool> wlan-up;
@@ -262,6 +261,10 @@ export global Meter {
     in property <string> trust-unit;
     in property <string> trust-why;
     in property <[string]> trust-lines;
+    // DC volts: the input impedance in effect, and a word of warning under it (the 100 mV range straight to the
+    // converter, uncalibrated); empty in the other functions
+    in property <string> input-text;
+    in property <string> input-warn;
     // the limit test: 0 off, 1 PASS, 2 FAIL, 3 on with no verdict (an overload, no reading)
     in property <int> limit-state;
     // FREQ and PERIOD have no bar: in its place the duty cycle, the pulse width and the reciprocal (a name and a value
@@ -361,6 +364,8 @@ export global Meter {
     // The meter starts a new page or list at the top, and scrolls one to show the button a script presses.
     in-out property <length> list-scroll;
     in-out property <length> settings-scroll;
+    // how far the column of sections is scrolled (it holds more than it shows): 0 at the top, negative further down
+    in-out property <length> settings-nav-scroll;
     in-out property <length> browse-scroll;
 
     // the settings (settings.slint): the title - "Settings", or the section over a page and the page's name; the
@@ -422,14 +427,13 @@ export global Meter {
     in property <string> toast;
 
     callback run-hold();
-    // the PASS/FAIL button: the limits' page
+    // the rail's LIMITS button, PASS or FAIL while the test is on: the limits' page
     callback limits();
     callback single();
     callback range-button();
     callback rate-button();
     callback rel();
     callback math();
-    callback trigger();
     // the rail's last button: the settings
     callback menu-button();
     callback function(int);

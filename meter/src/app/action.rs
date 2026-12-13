@@ -120,6 +120,26 @@ pub enum Action {
     DimAfter(u16),
     /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
     CfgVer(Option<u32>),
+    /// Calibration > Use my calibration.
+    CalUseToggle,
+    /// Calibration > Export to the USB stick.
+    CalExport,
+    /// A point's list (measure it again, type its reference or count, back to the factory's).
+    CalPointList(super::calibration::PointRef),
+    /// The guided step for a point again, or for a 130 % place (its true value set to the place).
+    CalAgain(super::calibration::PointRef),
+    CalMeasure(super::calibration::PointRef),
+    /// The guided step for a new point of a range.
+    CalAdd(super::calibration::CalRange),
+    /// A point back to the factory's (an added one goes).
+    CalUndo(super::calibration::PointRef),
+    /// A range back to the factory's points: armed by a first tap.
+    CalReset(super::calibration::CalRange),
+    /// The step's MEASURE and SAVE.
+    CalRun,
+    CalSave,
+    /// Measurement > Input impedance: DC volts' on the 100 mV and 1 V ranges.
+    InputZSet(opendm858_dmm::InputZ),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
     /// Close the top list: a tap outside it.
@@ -573,6 +593,40 @@ impl App {
                 self.set_cfg_ver(v);
                 self.save_state();
             }
+            Action::CalUseToggle => {
+                let on = !self.cal.user.on;
+                self.cal.set_on(on);
+            }
+            Action::CalExport => self.cal_export(),
+            Action::CalPointList(p) => self.toggle_list(ListKind::CalPoint(p)),
+            Action::CalAgain(p) => {
+                self.close_list(ListKind::CalPoint(p));
+                let truth = self.cal.point(p).map(|v| v.reference);
+                self.cal_step_open(p.at, Some(p.point), truth);
+            }
+            Action::CalMeasure(p) => {
+                let truth = self.cal.point(p).map(|v| v.reference);
+                self.cal_step_open(p.at, Some(p.point), truth);
+            }
+            Action::CalAdd(at) => self.cal_step_open(at, None, None),
+            Action::CalUndo(p) => {
+                self.close_list(ListKind::CalPoint(p));
+                self.cal.undo(p);
+                self.say("The factory\u{2019}s point again");
+            }
+            Action::CalReset(at) => {
+                if self.arm(Armed::CalReset) {
+                    self.cal.reset(at);
+                    self.say("This range reads by the factory\u{2019}s points again");
+                }
+            }
+            Action::CalRun => self.cal_step_run(),
+            Action::CalSave => self.cal_step_save(),
+            Action::InputZSet(z) => {
+                self.meter.set_input_z(z);
+                self.save_state();
+            }
+
             Action::ReadAd => match self.meter.debug(Debug::ReadAd) {
                 Ok(DebugReply::Ad(ad)) => {
                     self.ad = Some(ad);
@@ -707,6 +761,10 @@ impl App {
             Action::NetApply => self.apply_net(),
             Action::NetDiscard => self.net = self.net_applied.clone(),
             Action::KbOpen(target) => {
+                // (a point's keypad, picked from its list: the list goes)
+                if let KbTarget::CalRef(p) | KbTarget::CalCount(p) = target {
+                    self.close_list(ListKind::CalPoint(p));
+                }
                 let kb = Keyboard::open(target, self);
                 self.push_overlay(Overlay::Keyboard(kb));
                 self.caret_since = self.clock.now();
@@ -835,6 +893,27 @@ impl App {
             KbTarget::UtcOffset => {
                 self.utc_offset_min = super::clock::parse_offset(&text).ok_or("no such offset")?;
                 self.save_state();
+            }
+            KbTarget::CalUncertainty => self.cal.set_uncertainty(number),
+            KbTarget::CalTruth => {
+                if let Some(s) = self.cal.step.as_mut() {
+                    s.truth = Some(number);
+                    s.result = None;
+                }
+            }
+            // a point typed: its reference or its count, the other as it is (the factory's point becomes the user's)
+            KbTarget::CalRef(p) | KbTarget::CalCount(p) => {
+                let Some(v) = self.cal.point(p) else { return Err("no such point".into()) };
+                let (reference, count) = match target {
+                    KbTarget::CalRef(_) => (number, v.count.unwrap_or(f64::NAN)),
+                    _ => (v.reference, number.round()),
+                };
+                if !count.is_finite() {
+                    return Err("measure the point first".into());
+                }
+                let point = if matches!(p.point, super::calibration::PointAt::Place(_)) { None } else { Some(p.point) };
+                let now = u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0);
+                self.cal.set(p.at, point, reference, count, opendm858_hal::dm858::calibration::How::Typed, now);
             }
             t => {
                 if let Some(field) = self.net_field_mut(t) {

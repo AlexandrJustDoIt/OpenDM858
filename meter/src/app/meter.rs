@@ -233,6 +233,7 @@ impl CoreMeter {
             rate: s.rate,
             sensor_type: s.sensor,
             chop: s.chop,
+            input_z: s.input_z,
             ..Settings::default()
         };
     }
@@ -313,6 +314,11 @@ impl CoreMeter {
 
     pub fn set_chop(&mut self, on: bool) {
         let _ = self.call(Command::Chop(on));
+    }
+
+    /// DC volts' input impedance of the 100 mV and 1 V ranges.
+    pub fn set_input_z(&mut self, z: opendm858_dmm::settings::InputZ) {
+        let _ = self.call(Command::InputZ(z));
     }
 
     /// The front end configured again: its own setup changed (the board's configuration version).

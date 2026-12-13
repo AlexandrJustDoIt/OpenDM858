@@ -641,7 +641,8 @@ export component Settings inherits Rectangle {
     // the controls' right end in a card: its padding in from its edge
     property <length> right: root.pane-w - Grid.pad;
     property <length> nav-w: 3 * Grid.key-w + 2 * Grid.gap;
-    // a section in the column: 56 px, 60 apart - the nine from the pane's top to 14 px over its foot
+    // a section in the column: 56 px, 60 apart, from the pane's top; the column runs to 4 px over the screen's foot and
+    // scrolls when the sections are more than it holds (the last one cut at its foot says there are more)
     property <length> nav-h: 56px;
     property <length> nav-pitch: 60px;
     background: Theme.bg;
@@ -697,22 +698,31 @@ export component Settings inherits Rectangle {
     }
 
     // the sections: the open one on a card-coloured piece, drawn under it
-    Rectangle {
-        x: Grid.edge;
-        y: root.pane-y + Meter.settings-at * root.nav-pitch;
-        width: root.nav-w;
-        height: root.nav-h;
-        border-radius: Grid.card-radius;
-        background: Theme.panel;
-    }
-    for n[i] in Meter.settings-nav: NavItem {
-        x: Grid.edge;
-        y: root.pane-y + i * root.nav-pitch;
-        width: root.nav-w;
-        height: root.nav-h;
-        item: n;
-        open: i == Meter.settings-at;
-        clicked => { Meter.settings-section(i); }
+    column := Flickable {
+        x: 0px;
+        y: root.pane-y;
+        width: Grid.edge + root.nav-w;
+        height: 600px - Grid.edge - root.pane-y;
+        content-width: self.width;
+        content-height: Meter.settings-nav.length * root.nav-pitch - (root.nav-pitch - root.nav-h);
+        content-y <=> Meter.settings-nav-scroll;
+        Rectangle {
+            x: Grid.edge;
+            y: Meter.settings-at * root.nav-pitch;
+            width: root.nav-w;
+            height: root.nav-h;
+            border-radius: Grid.card-radius;
+            background: Theme.panel;
+        }
+        for n[i] in Meter.settings-nav: NavItem {
+            x: Grid.edge;
+            y: i * root.nav-pitch;
+            width: root.nav-w;
+            height: root.nav-h;
+            item: n;
+            open: i == Meter.settings-at;
+            clicked => { Meter.settings-section(i); }
+        }
     }
 
     // the pane: the groups' cards, their titles, the rows

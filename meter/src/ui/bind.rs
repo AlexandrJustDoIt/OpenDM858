@@ -85,7 +85,9 @@ pub(super) struct Binding {
     commands: Rc<VecModel<CurtainCommand>>,
     qr: RefCell<String>,
     /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
-    scrolled: RefCell<[Scrolled; 5]>,
+    scrolled: RefCell<[Scrolled; 6]>,
+    /// the section the column of the settings was last brought to: a new one is scrolled into sight
+    nav_at: Cell<Option<usize>>,
     /// the settings: the column of sections, the pane's cards, titles and rows, a list's choices over them; and where
     /// each control of the pane is, by what a script presses it by (its label, its top from the content's top and its
     /// height), for [`Binding::reveal`]
@@ -101,6 +103,24 @@ pub(super) struct Binding {
     notes_of: RefCell<String>,
 }
 
+/// The settings' column of sections (ui/settings.slint): a section 56 px high, 60 apart, from the pane's top to 4 px
+/// over the screen's foot.
+const NAV_H: i32 = 56;
+const NAV_PITCH: i32 = 60;
+
+fn nav_room() -> i32 {
+    layout::H - 4 - layout::PANE.y
+}
+
+fn nav_content() -> i32 {
+    SettingsSection::ALL.len() as i32 * NAV_PITCH - (NAV_PITCH - NAV_H)
+}
+
+/// The section a script names by its label.
+fn nav_index(label: &str) -> Option<i32> {
+    SettingsSection::ALL.iter().position(|s| s.name() == label).map(|i| i as i32)
+}
+
 /// A list that scrolls: its Flickable's content-y is a property of the meter global. A list of the rail's and one of
 /// the settings' are never open together, and share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,10 +130,12 @@ pub(super) enum List {
     Browse = 2,
     Notes = 3,
     Pick = 4,
+    /// The settings' column of sections.
+    Column = 5,
 }
 
 impl List {
-    pub(super) const ALL: [List; 5] = [List::Settings, List::Drop, List::Browse, List::Notes, List::Pick];
+    pub(super) const ALL: [List; 6] = [List::Settings, List::Drop, List::Browse, List::Notes, List::Pick, List::Column];
 
     /// Its Flickable, as `ElementQuery::match_id` finds it.
     pub(super) fn element_id(self) -> &'static str {
@@ -123,6 +145,7 @@ impl List {
             List::Browse => "BrowseDialog::flick",
             List::Notes => "NotesPage::flick",
             List::Pick => "SettingsList::flick",
+            List::Column => "Settings::column",
         }
     }
 
@@ -134,6 +157,7 @@ impl List {
             List::Drop | List::Pick => g.get_list_scroll(),
             List::Browse => g.get_browse_scroll(),
             List::Notes => g.get_notes_scroll(),
+            List::Column => g.get_settings_nav_scroll(),
         }
     }
 
@@ -144,6 +168,7 @@ impl List {
             List::Drop | List::Pick => g.set_list_scroll(y),
             List::Browse => g.set_browse_scroll(y),
             List::Notes => g.set_notes_scroll(y),
+            List::Column => g.set_settings_nav_scroll(y),
         }
     }
 }
@@ -280,6 +305,7 @@ impl Binding {
             (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
             (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), pick_h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
             (List::Browse, self.browse.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), browse.y as f32, browse.h as f32, g.get_browse_content_height()),
+            (List::Column, nav_index(label).map(|i| ((layout::PANE.y + i * NAV_PITCH) as f32, NAV_H as f32)), layout::PANE.y as f32, nav_room() as f32, nav_content() as f32),
         ];
         for (list, at, top, room, content) in found {
             let Some((y, h)) = at else { continue };
@@ -397,6 +423,7 @@ impl Binding {
             commands: Rc::new(VecModel::default()),
             qr: RefCell::default(),
             scrolled: RefCell::default(),
+            nav_at: Cell::new(None),
             set_nav: Rc::new(VecModel::default()),
             set_cards: Rc::new(VecModel::default()),
             set_titles: Rc::new(VecModel::default()),
@@ -442,6 +469,7 @@ impl Binding {
     fn push_settings(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
         let g = ui.global::<UiMeter>();
         let Some(page) = app.settings_page() else {
+            self.nav_at.set(None);
             g.set_settings_shown(false);
             sync_rows(&self.set_rows, []);
             sync_rows(&self.set_cards, []);
@@ -468,9 +496,16 @@ impl Binding {
             }),
         );
         g.set_settings_at(page.section.index() as i32);
+        let at = page.section.index();
+        if self.nav_at.get() != Some(at) {
+            self.nav_at.set(Some(at));
+            let (top, s) = ((at as i32 * NAV_PITCH) as f32, List::Column.scroll(ui));
+            let s = if top + s < 0.0 { -top } else if top + NAV_H as f32 + s > nav_room() as f32 { nav_room() as f32 - top - NAV_H as f32 } else { s };
+            List::Column.set_scroll(ui, s.clamp(-((nav_content() - nav_room()).max(0) as f32), 0.0));
+        }
         let (title, sub) = match page.sub {
-            Some(sub) => (page.section.name(), sub.name()),
-            None => ("Settings", ""),
+            Some(sub) => (page.section.name().to_string(), sub.name()),
+            None => ("Settings".to_string(), String::new()),
         };
         g.set_settings_title(title.into());
         g.set_settings_sub(sub.into());
@@ -940,7 +975,6 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             };
             ("Math".into(), lines)
         }
-        Screen::Trigger => ("Trigger".into(), Vec::new()),
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
         Screen::Main | Screen::Browse | Screen::Notes => (String::new(), Vec::new()),
     }
@@ -975,7 +1009,6 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_rate_open(app.list_open(ListKind::Rate));
     g.set_rel_on(app.meter.calculation() == Calculation::Rel);
     g.set_math_on(app.screen == Screen::Math);
-    g.set_trigger_on(app.screen == Screen::Trigger);
     g.set_lan_up(app.lan_state.up);
     // Wi-Fi only while it is on, a dongle is in and it has joined a network
     let wlan = app.wifi_link();
@@ -1014,6 +1047,9 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     g.set_trust_shape(trust.shape.as_str().into());
     g.set_trust_why(trust.why.into());
     sync_rows(&b.trust_lines, trust.lines.iter().map(SharedString::from));
+    let (input, input_warn) = app.input_line().unwrap_or_default();
+    g.set_input_text(input.into());
+    g.set_input_warn(input_warn.unwrap_or_default().into());
     g.set_limit_state(match (app.limit_on, app.limit_pass) {
         (false, _) => 0,
         (true, Some(true)) => 1,
@@ -1086,14 +1122,16 @@ fn push_counter(ui: &MainWindow, app: &App) {
 }
 
 /// The bar graph: continuous, from zero to the newest conversion on its range's own scale, which ends where the range
-/// overloads (20 % past full scale on most, at full scale on the top ranges, where the RMS converter rails on AC
+/// shows (ranges::shown_to: the DC volt 100 mV and 1 V ranges to 140 %, where their converter is measured linear; elsewhere the
+/// overload point, 20 % past full scale on most, full scale on the top ranges, where the RMS converter rails on AC
 /// volts); from the centre for the functions that read both ways (DC volts and current), from the left for the rest.
 /// The limits are lines on it. A frequency, a period and a temperature have no range to fill: no bar.
 ///
 /// The scale and the limits' values go to the screen; the track comes back as it is to be drawn (bar.rs), `rows`
-/// high with its left end at the screen's column `x0`: the range, the fill - the bar colour; a quieter red when a
-/// limit failed, so the FAIL button stays the loud one; the danger colour over the whole track on an overload -
-/// and the limits' lines.
+/// high with its left end at the screen's column `x0`: the data sheet's part of the range (to the overload point) in
+/// the track's colour, what the range shows past it in the track's darker shade; the fill - the bar colour, orange
+/// (the warning colour) past the overload point, a quieter red when a limit failed, so the FAIL button stays the loud
+/// one; red, the danger colour, over the whole track on an overload only - and the limits' lines.
 fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, rows: i32) -> Option<Bar> {
     use opendm858_dmm::core::ranges;
     let g = ui.global::<UiMeter>();
@@ -1116,7 +1154,9 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     };
     let fs = fs(range);
     let top = ranges::overload_at(func, range);
-    let over = if top.is_finite() { top / fs } else { 1.2 };
+    let spec = if top.is_finite() { top / fs } else { 1.2 };
+    let end = ranges::shown_to(func, range);
+    let over = if end.is_finite() { end / fs } else { spec };
     let bipolar = matches!(func, Function::Dcv | Function::Dci);
     // a value's place on the bar, as a share of its width
     let at = |v: f64| {
@@ -1139,7 +1179,14 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
         (false, false) => ((0, 0), theme.get_bar_fill()),
         (false, true) => {
             let fill = Bar::fill(px(at(value.min(0.0))), px(at(value.max(0.0))));
-            (fill, if failed { theme.get_fail().mix(&theme.get_unlit(), 0.72) } else { theme.get_bar_fill() })
+            let ink = if value.abs() > top {
+                theme.get_warn()
+            } else if failed {
+                theme.get_fail().mix(&theme.get_unlit(), 0.72)
+            } else {
+                theme.get_bar_fill()
+            };
+            (fill, ink)
         }
     };
     // the range on the track, and the limits' lines below, where the screen's renderer puts a rectangle that starts
@@ -1148,8 +1195,9 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     let edge = |x: f32| (x + 0.5).floor() as i32 - x0;
     let over_f = over as f32;
     let place = |f: f32| if bipolar { (f / over_f + 1.0) / 2.0 * points } else { f / over_f * points };
-    let left = place(if bipolar { -1.0 } else { 0.0 });
-    let range = (edge(x0 as f32 + left), edge(x0 as f32 + left + (place(1.0) - left)));
+    let spec_f = spec as f32;
+    let left = place(if bipolar { -spec_f } else { 0.0 });
+    let range = (edge(x0 as f32 + left), edge(x0 as f32 + left + (place(spec_f) - left)));
     // the scale's numbers in the range's prefix: both full scales, their halves and zero; zero carries no unit
     let (factor, prefix) = if func == Function::Cont { (1.0, "") } else { crate::app::range_prefix(func, fs) };
     let unit = format!("{prefix}{}", func.unit().symbol());

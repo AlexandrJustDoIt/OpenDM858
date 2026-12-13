@@ -257,7 +257,8 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
                 app::Action::Unsupported("OK (panel)")
             }
         }
-        key::TRIG => app::Action::Screen(app::Screen::Trigger),
+        // the trigger key takes one reading, as SINGLE does (RUN, SINGLE and HOLD are on the rail)
+        key::TRIG => app::Action::Single,
         key::UTILITY => app::Action::SettingsToggle,
         key::MATH => app::Action::Screen(app::Screen::Math),
         key::SAVE => app::Action::Unsupported("SAVE (panel)"),

@@ -196,7 +196,7 @@ export component ReadingCard inherits Rectangle {
         x: Grid.pad;
         y: root.ink-top - 3px;
         width: root.col-w;
-        height: root.digit-h - Grid.btn-h - 2px;
+        height: root.digit-h - 2px;
         text: Meter.ad-text;
         color: Theme.dim;
         font-size: 12px;
@@ -205,47 +205,22 @@ export component ReadingCard inherits Rectangle {
         vertical-alignment: top;
     }
 
-    // the limit test, a button on the digits' bottom line: PASS or FAIL filled, the limits' page behind it
-    limit := Rectangle {
-        property <bool> pass: Meter.limit-state == 1;
-        property <bool> fail: Meter.limit-state == 2;
-        property <color> ink: self.pass ? Theme.pass-fg : self.fail ? Theme.fail-fg : Theme.text;
+    // DC volts: the input impedance in effect on the digits' bottom line, a warning over it when there is one
+    if Meter.ad-text == "" && Meter.input-warn != "": BaseText {
         x: Grid.pad;
-        y: root.ink-top + root.digit-h - Grid.btn-h;
-        width: root.col-w;
-        height: Grid.btn-h;
-        border-radius: Grid.btn-radius;
-        border-width: 2px;
-        border-color: self.pass ? Theme.pass : self.fail ? Theme.fail : Theme.btn-border;
-        background: limit-touch.pressed ? Theme.btn-border : self.pass ? Theme.pass : self.fail ? Theme.fail : Theme.btn;
-        accessible-role: button;
-        accessible-label: "Limits";
-        accessible-action-default => { Meter.limits(); }
-        HorizontalLayout {
-            alignment: center;
-            spacing: 8px;
-            if limit.pass || limit.fail: VerticalLayout {
-                alignment: center;
-                Icon {
-                    width: 14px;
-                    height: 14px;
-                    sheet-col: limit.pass ? 5 : 6;
-                    sheet-row: 1;
-                    fg: limit.ink;
-                }
-            }
-            Text {
-                text: limit.pass ? "PASS" : limit.fail ? "FAIL" : "LIMITS";
-                color: limit.ink;
-                font-size: 14px;
-                font-weight: 700;
-                letter-spacing: 0.56px;
-                vertical-alignment: center;
-            }
-        }
-        limit-touch := TouchArea {
-            clicked => { Meter.limits(); }
-        }
+        base: root.ink-top + root.digit-h - 22px;
+        text: Meter.input-warn;
+        color: Theme.warn;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    if Meter.ad-text == "" && Meter.input-text != "": BaseText {
+        x: Grid.pad;
+        base: root.ink-top + root.digit-h - 6px;
+        text: Meter.input-text;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 500;
     }
 
     // the unit, in the value's colour, its middle on the digits'; the value to its left, the digits in their cells

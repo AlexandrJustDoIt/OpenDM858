@@ -38,6 +38,11 @@ impl Status {
     /// range) or by the search that followed (autorange switched on): the readings before it were taken on another.
     /// A range that autorange takes while it measures follows the signal, and marks nothing.
     pub const RANGE_SET: Status = Status(1 << 11);
+    /// DC volts, 100 mV range: the HY3131's comparator saw the input's peaks reach +-162 mV within the reading, near
+    /// where the range's x10 amplifier clips (from about 185 mV) - before the converter averages, so the value could
+    /// be silently wrong (mains hum on a high-impedance source, a ripple). The reading is an OVERLOAD too; this says
+    /// why. A smaller swing is averaged as any reading.
+    pub const PEAKS_OVER: Status = Status(1 << 12);
 
     pub const fn bits(self) -> u16 {
         self.0

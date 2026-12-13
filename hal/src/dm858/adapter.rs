@@ -95,6 +95,12 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
         let ranged = range::range_count(f) > 0 && !counter;
         flags.insert(if ranged { ConvFlags::SATURATED } else { ConvFlags::OVERLOAD });
     }
+    if raw.peaks_over {
+        flags.insert(ConvFlags::PEAKS_OVER);
+    }
+    if raw.extrapolated {
+        flags.insert(ConvFlags::EXTRAPOLATED);
+    }
     if counter {
         if raw.value.is_nan() || raw.value <= 0.0 {
             flags.insert(ConvFlags::NO_SIGNAL);
@@ -181,7 +187,7 @@ mod tests {
     use crate::dm858::sensor::SensorType;
 
     fn cfg(function: WireFunction, range: i8) -> Config {
-        Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true }
+        Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() }
     }
 
     #[test]
@@ -275,5 +281,9 @@ mod tests {
         a.configure(cfg(WireFunction::Freq, 0), 0).unwrap();
         let Ok(Poll::New(x)) = a.poll(1) else { panic!() };
         assert!(x.flags.contains(ConvFlags::NO_SIGNAL) && x.value.is_nan());
+        // the comparator's peaks on a reading: the conversion's mark
+        let peaks = RawReading { peaks_over: true, ..RawReading::from_value(WireFunction::Dcv, 0, 0.05, 0) };
+        let (_, flags, _) = convert(&cfg(WireFunction::Dcv, 0), &peaks);
+        assert!(flags.contains(ConvFlags::PEAKS_OVER) && !flags.contains(ConvFlags::SATURATED));
     }
 }

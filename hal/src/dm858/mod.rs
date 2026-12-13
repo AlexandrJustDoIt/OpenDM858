@@ -12,6 +12,7 @@
 
 pub mod adapter;
 pub mod brightness;
+pub mod calibration;
 pub mod conversion;
 pub mod frontend;
 pub mod model;

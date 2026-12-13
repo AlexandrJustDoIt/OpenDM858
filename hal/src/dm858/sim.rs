@@ -236,6 +236,8 @@ pub struct SimConverter {
     duty: f64,
     hum: Option<Hum>,
     noise: f64,
+    /// every this many conversions one is PEAKS_OVER (0: none)
+    peaks_every: u64,
     seen: Log,
     truth: Log,
     /// Ideal: every conversion not yet fetched; Dm858: the result register
@@ -254,6 +256,7 @@ impl SimConverter {
             rate: WireRate::Medium,
             sensor: SensorType::TcK,
             chop: true,
+            dcv_input: Default::default(),
         };
         let mut s = Self {
             profile,
@@ -274,6 +277,7 @@ impl SimConverter {
             duty: 50.0,
             hum: None,
             noise: 0.0,
+            peaks_every: 0,
             seen: Log::new(0.0),
             truth: Log::new(0.0),
             queue: VecDeque::new(),
@@ -338,6 +342,12 @@ impl SimConverter {
         self.noise = share;
     }
 
+    /// Marks every `n`th conversion PEAKS_OVER (none with 0): the meter's peaks watch on a swing clipped past the
+    /// range, which flags the conversions after a peak, not those between.
+    pub fn set_peaks_every(&mut self, n: u64) {
+        self.peaks_every = n;
+    }
+
     /// Conversions overwritten in the result register before they were fetched (not counting those of an epoch a
     /// configure ended).
     pub fn lost(&self) -> u64 {
@@ -391,7 +401,8 @@ impl SimConverter {
         }
     }
 
-    /// Where the converter runs out: the RMS converter's rail on ACV 100 mV to 10 V, else 1.5 x full scale.
+    /// Where the converter runs out: AD2's rail on a sine on ACV 100 mV to 10 V (range::ceiling), else 1.5 x full
+    /// scale.
     fn rail(&self) -> f64 {
         let f = self.cfg.function;
         let c = range::ceiling(f, self.cfg.range);
@@ -457,6 +468,9 @@ impl SimConverter {
         v += self.noise_sample();
         let truth = Truth { value: self.truth.mean(e.saturating_sub(p), e), settled: a >= self.t_settled };
         let mut flags = ConvFlags::NONE;
+        if self.peaks_every > 0 && self.index.is_multiple_of(self.peaks_every) {
+            flags.insert(ConvFlags::PEAKS_OVER);
+        }
         let rail = self.rail();
         if self.profile == Profile::Dm858 && v.abs() > rail {
             v = rail.copysign(v);
@@ -694,7 +708,7 @@ mod tests {
     use super::*;
 
     fn cfg(function: WireFunction, range: i8, rate: WireRate) -> Config {
-        Config { function, range, rate, sensor: SensorType::TcK, chop: true }
+        Config { function, range, rate, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() }
     }
 
     /// Polls every `step` from `from` to `to`, collecting every conversion.
@@ -798,11 +812,12 @@ mod tests {
 
     #[test]
     fn the_rail_saturates_on_the_meter() {
+        // AC volts 1 V: AD2's rail on a sine at 147 % of the range
         for (profile, value, flags) in
-            [(Profile::Dm858, 1.05, ConvFlags::SATURATED), (Profile::Ideal, 1.1, ConvFlags::NONE)]
+            [(Profile::Dm858, 1.47, ConvFlags::SATURATED), (Profile::Ideal, 1.6, ConvFlags::NONE)]
         {
             let mut s = SimConverter::new(profile, 1);
-            s.set_input(WireFunction::Acv, 1.1, 0);
+            s.set_input(WireFunction::Acv, 1.6, 0);
             s.configure(cfg(WireFunction::Acv, 1, WireRate::Medium), 0).unwrap();
             let c = *run(&mut s, 0, 2_000 * MS, MS).last().unwrap();
             assert!((c.value - value).abs() < 1e-9 && c.flags == flags, "{profile:?}: {c:?}");

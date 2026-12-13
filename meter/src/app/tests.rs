@@ -381,15 +381,61 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     press(&mut app, Action::Theme(ThemeId::Light));
     press(&mut app, Action::Beeper);
     type_in(&mut app, crate::keyboard::KbTarget::UtcOffset, "-5:30");
+    press(&mut app, Action::InputZSet(opendm858_dmm::InputZ::High));
     let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
+    assert_eq!(again.meter.settings().input_z, opendm858_dmm::InputZ::High);
     assert_eq!(again.theme_id, ThemeId::Light);
     assert_eq!((again.beeper, again.utc_offset_min), (false, -330));
     // without a state file nothing is read back
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
     assert_eq!(fresh.theme_id, ThemeId::default());
+}
+
+/// DC volts shows the input impedance in effect on the range running: the divider's 10 MOhm on 100 mV and 1 V, more
+/// than 10 GOhm there with it off, 11.2 MOhm from 10 V up whatever the setting. Other functions show none.
+#[test]
+fn dc_volts_shows_the_input_impedance_in_effect() {
+    use opendm858_dmm::InputZ;
+    let mut app = App::new();
+    let shown = |app: &mut App, range: u8| {
+        press(app, Action::Range(range));
+        app.input_line().map(|(z, _)| z)
+    };
+    assert_eq!(shown(&mut app, 0).as_deref(), Some("Input 10 M\u{3a9}"));
+    assert_eq!(shown(&mut app, 1).as_deref(), Some("Input 10 M\u{3a9}"));
+    press(&mut app, Action::InputZSet(InputZ::High));
+    assert_eq!(shown(&mut app, 0).as_deref(), Some("Input >10 G\u{3a9}"));
+    assert_eq!(shown(&mut app, 1).as_deref(), Some("Input >10 G\u{3a9}"));
+    assert_eq!(shown(&mut app, 2).as_deref(), Some("Input 11.2 M\u{3a9}"), "the divider is the 10 V range's input");
+    press(&mut app, Action::Function(Function::Acv));
+    assert_eq!(app.input_line(), None);
+}
+
+/// DC volts says why a reading is OL when its peaks were, not its value: over the input impedance, when the input's
+/// peaks passed the range within it (the core's PEAKS_OVER, with OVERLOAD): mains hum on a high-impedance source, a
+/// ripple - where the range's amplifier clips.
+#[test]
+fn dc_volts_says_why_peaks_over_the_range_are_ol() {
+    use opendm858_dmm::core::Status;
+    let mut app = App::new();
+    app.last = Some(Reading::new(0.05, Function::Dcv, Range::Index(0), false, 0));
+    assert_eq!(app.input_line().and_then(|(_, w)| w), None);
+    let mut r = Reading::new(0.05, Function::Dcv, Range::Index(0), true, 0);
+    r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+    app.last = Some(r);
+    assert_eq!(app.input_line().and_then(|(_, w)| w), Some("Peaks over range"));
+    assert_eq!(app.uncertainty().text(), "Overload");
+    // AC volts: a crest AD2 clips - the warning alone, no impedance line
+    press(&mut app, Action::Function(Function::Acv));
+    app.last = Some(Reading::new(0.5, Function::Acv, Range::Index(1), false, 0));
+    assert_eq!(app.input_line(), None);
+    let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
+    r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+    app.last = Some(r);
+    assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
 }
 
 #[test]
@@ -1150,7 +1196,7 @@ fn the_uncertainty_is_the_data_sheets_and_says_when_it_does_not_hold() {
     r.status = Status::UNCAL;
     assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Uncalibrated");
     r.status = Status::EXTRAPOLATED;
-    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Extrapolated");
+    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Beyond calibration");
     assert_eq!(trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(), "Overload");
     // what the sheet leaves out
     assert_eq!(trust(&at(F::Sensor, 0, 23.5), Rate::Slow, DM858, W::Settled).text(), "No spec | set by the sensor");

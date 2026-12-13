@@ -371,6 +371,8 @@ impl FrontEnd for Watched {
             timestamp_ns: 0,
             duty_pct: Some(50.0),
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
         }))
     }
 
@@ -405,12 +407,14 @@ impl FrontEnd for Watched {
             timestamp_ns: 0,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
         }))
     }
 }
 
 fn config(function: WireFunction) -> Config {
-    Config { function, range: 0, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true }
+    Config { function, range: 0, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() }
 }
 
 fn watched(clock: &Rc<Cell<u64>>, period: u64) -> Native<Watched> {

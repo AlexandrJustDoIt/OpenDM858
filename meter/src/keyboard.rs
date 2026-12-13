@@ -32,6 +32,13 @@ pub enum KbTarget {
     Time,
     /// The meter's offset from UTC, `+02:00`.
     UtcOffset,
+    /// Calibration: the user's reference's uncertainty, % of its value.
+    CalUncertainty,
+    /// The guided step's reference: its true value.
+    CalTruth,
+    /// A calibration point's reference, typed (from a certificate), and its count.
+    CalRef(crate::app::calibration::PointRef),
+    CalCount(crate::app::calibration::PointRef),
 }
 
 impl KbTarget {
@@ -50,6 +57,10 @@ impl KbTarget {
             Self::Date => "Date",
             Self::Time => "Time",
             Self::UtcOffset => "Offset from UTC",
+            Self::CalUncertainty => "Reference uncertainty",
+            Self::CalTruth => "True value of the reference",
+            Self::CalRef(_) => "The point's true value",
+            Self::CalCount(_) => "The point's count",
         }
     }
 }
@@ -138,6 +149,11 @@ impl Keyboard {
         let clock = |text: String| text.chars().filter(char::is_ascii_digit).collect::<String>();
         let was = match target {
             KbTarget::ContThreshold => return kb.with_number(app.cont_threshold),
+            // (a value not set yet: an empty box)
+            KbTarget::CalUncertainty => return app.cal.user.uncertainty.map_or(kb.clone(), |u| kb.with_number(u)),
+            KbTarget::CalTruth => return app.cal.step.as_ref().and_then(|s| s.truth).map_or(kb.clone(), |t| kb.with_number(t)),
+            KbTarget::CalRef(p) => return app.cal.point(p).map_or(kb.clone(), |v| kb.with_number(v.reference)),
+            KbTarget::CalCount(p) => return app.cal.point(p).and_then(|v| v.count).map_or(kb.clone(), |c| kb.with_number(c)),
             KbTarget::LimitLo => return kb.with_number(app.limit_lo),
             KbTarget::LimitHi => return kb.with_number(app.limit_hi),
             KbTarget::Ip => app.net.ip.clone(),
@@ -178,6 +194,18 @@ impl Keyboard {
         use opendm858_dmm::Function;
         match target {
             KbTarget::ContThreshold => KbKind::Si { units: THRESHOLD_UNITS, min: 0.0, max: 1000.0, negative: false },
+            KbTarget::CalUncertainty => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
+            KbTarget::CalCount(_) => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
+            // a reference on its range: to half as much again past its full scale, below zero where the range reads both
+            // ways
+            KbTarget::CalTruth | KbTarget::CalRef(_) => {
+                let at = match target {
+                    KbTarget::CalRef(p) => Some(p.at),
+                    _ => app.cal.step.as_ref().map(|s| s.at),
+                };
+                let (f, fs, two) = at.map_or((Function::Dcv, 1.0, true), |a| (a.function, a.file_fs(), a.two_way()));
+                KbKind::Si { units: units_of(f.unit()), min: if two { -1.5 * fs } else { 0.0 }, max: 1.5 * fs, negative: two }
+            }
             KbTarget::LimitLo | KbTarget::LimitHi => {
                 let f = app.meter.settings().function;
                 let top = match f {
@@ -570,6 +598,10 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
 
 /// The continuity threshold's units: it is at most a kilohm.
 pub const THRESHOLD_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0), ("m\u{3a9}", 1e-3)];
+/// A reference's uncertainty, in % of its value.
+pub const PERCENT_UNITS: &[(&str, f64)] = &[("%", 1.0)];
+/// A converter's count, as a calibration file holds it.
+pub const COUNT_UNITS: &[(&str, f64)] = &[("counts", 1.0)];
 
 /// A number to six significant digits, without the zeros that end it (and without a point after it).
 pub fn si_number(x: f64) -> String {
