@@ -324,6 +324,7 @@ fn measurement(app: &App) -> Vec<Group> {
             vec![
                 drop("Filter", super::filter_name(&app.meter.filter()), Action::FilterDropdown, ListKind::Filter).note("Smooths the reading"),
                 switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"),
+                cfg_ver_row(app),
             ],
         ),
         Group::titled(
@@ -353,6 +354,25 @@ fn measurement(app: &App) -> Vec<Group> {
         ));
     }
     out
+}
+
+/// The configuration versions a board can be set to by hand (the stock's `SYSTem:CFGVER`).
+pub const CFG_VERS: [u32; 2] = [0, 1];
+
+/// Measurement > Board configuration: the meter's own version (Auto) or one by hand. It picks the rows the DC volt
+/// 100 mV and 1 V ranges take, as the stock's `CFGVER`; the meter was calibrated with its own.
+fn cfg_ver_row(app: &App) -> Row {
+    let mut options = vec![("Auto".to_string(), Action::CfgVer(None))];
+    options.extend(CFG_VERS.iter().map(|v| (v.to_string(), Action::CfgVer(Some(*v)))));
+    let at = match app.cfg_ver {
+        None => Some(0),
+        Some(v) => CFG_VERS.iter().position(|c| *c == v).map(|i| i + 1),
+    };
+    let own = match opendm858_hal::dm858::model::stored_cfg_ver() {
+        Some(v) => format!("Auto is the meter's own, {v}"),
+        None => "Auto is 0: the meter keeps none".to_string(),
+    };
+    choice("Board configuration", options, at).note(format!("Which rows 100 mV and 1 V DC use. {own}"))
 }
 
 /// The idle times the screen dims after, in minutes (0: never).
@@ -740,6 +760,13 @@ impl App {
         self.touched();
     }
 
+    /// The board's configuration version by hand (None: the meter's own); the front end takes it at once.
+    pub(super) fn set_cfg_ver(&mut self, v: Option<u32>) {
+        self.cfg_ver = v;
+        opendm858_hal::dm858::model::set_cfg_ver(v);
+        self.meter.reconfigure();
+    }
+
     /// Dims the screen once it has been left alone for `dim_after` minutes - never while the keyboard is open.
     pub(super) fn watch_idle(&mut self) {
         if self.dim_after == 0 || self.dimmed || self.keyboard().is_some() {
@@ -854,6 +881,9 @@ mod tests {
         let (scale, at) = options(display, "Scale");
         assert_eq!(scale.len(), 3, "Auto, Range and Hold: two fingers magnify whichever is on");
         assert_eq!(at, Some(0));
+        let (boards, at) = options(measurement, "Board configuration");
+        assert_eq!(boards, [("Auto".to_string(), Action::CfgVer(None)), ("0".to_string(), Action::CfgVer(Some(0))), ("1".to_string(), Action::CfgVer(Some(1)))]);
+        assert_eq!(at, Some(0), "the meter's own at first");
     }
 
     #[test]

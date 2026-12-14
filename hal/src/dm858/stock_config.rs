@@ -49,7 +49,9 @@ pub struct StockInput {
     pub flag72: bool,
     /// this+92: flag affecting type2/type3 index selection.
     pub flag92: bool,
-    /// this+96: flag affecting type0 range<2 base selection.
+    /// this+96: the board's configuration version (`CFG_VER` of productconfig.ini, `RIGOL_ADC_SetCfgVer`), not 0:
+    /// the DC volt 100 mV and 1 V ranges take the T52954_EXT rows instead of T528EC's (they differ in R20, the
+    /// comparator's input, and R23 bit 2, AD1RLBUF).
     pub flag96: bool,
     /// UI/stock scan rate (0=S,1=M,2=F). Not a field of the recovered `UpdateConfig` algorithm (the
     /// stock's rate mapping is not recovered); [`apply_rate_r22`] maps it to the AD1 timing (R22) of
@@ -577,7 +579,7 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         bmaincfg: ui.bmaincfg,
         flag72: false,
         flag92: false,
-        flag96: false,
+        flag96: super::model::cfg_ver() != 0,
         rate: ui.rate,
     };
 
@@ -713,6 +715,28 @@ mod tests {
         let before = r22(&s);
         assert_eq!(apply_rate_r22(&mut s.hy3131, 1, 0), None);
         assert_eq!(r22(&s), before);
+    }
+
+    /// The board's configuration version picks the DC volt 100 mV and 1 V rows: T528EC's at 0, T52954_EXT's
+    /// otherwise - R20 (the comparator's input) and R23 bit 2 (AD1RLBUF) differ, as `SYSTem:CFGVER` switches them on
+    /// the stock. The 10 V range has one row.
+    #[test]
+    fn the_config_version_picks_the_low_dc_volt_rows() {
+        let reg = |row: &[u8; 52], r: u8| (0..26).find(|i| row[2 * i] == r).map(|i| row[2 * i + 1]).unwrap();
+        let rows = |range: u8, v1: bool| {
+            let mut input =
+                ui_to_stock(&UiConfig { func: 0, range, rate: 1, autorange: false, bmaincfg: true }).unwrap();
+            input.flag96 = v1;
+            compute(&input).unwrap().hy3131
+        };
+        for range in [0, 1] {
+            let (v0, v1) = (rows(range, false), rows(range, true));
+            assert_eq!((reg(&v0, 0x20), reg(&v0, 0x23)), (T528EC[range as usize][7], 0x88), "range {range}, version 0");
+            assert_eq!((reg(&v1, 0x20), reg(&v1, 0x23)), (0x60, 0x8c), "range {range}, version 1");
+            let differ: Vec<u8> = (0..26).filter(|i| v0[2 * i + 1] != v1[2 * i + 1]).map(|i| v0[2 * i]).collect();
+            assert!(differ.iter().all(|r| [0x20, 0x23].contains(r)), "range {range}: only R20 and R23 differ, not {differ:x?}");
+        }
+        assert_eq!(rows(2, false), rows(2, true));
     }
 
     /// The 595 map of docs/dm858-595-map.md, held by the observed stock bytes.

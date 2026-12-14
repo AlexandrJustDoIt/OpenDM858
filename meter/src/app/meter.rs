@@ -315,6 +315,11 @@ impl CoreMeter {
         let _ = self.call(Command::Chop(on));
     }
 
+    /// The front end configured again: its own setup changed (the board's configuration version).
+    pub fn reconfigure(&mut self) {
+        let _ = self.call(Command::Reconfigure);
+    }
+
     pub fn set_calculation(&mut self, c: Calculation) -> Result<(), &'static str> {
         if c == Calculation::Pf {
             return Err("PF is not implemented for the DM858 yet");

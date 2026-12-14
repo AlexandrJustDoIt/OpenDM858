@@ -118,6 +118,8 @@ pub enum Action {
     SettingsReset,
     /// Display > Dim when idle: after this many minutes alone the screen dims (0: never).
     DimAfter(u16),
+    /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
+    CfgVer(Option<u32>),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
     /// Close the top list: a tap outside it.
@@ -565,6 +567,10 @@ impl App {
             }
             Action::DimAfter(minutes) => {
                 self.dim_after = minutes;
+                self.save_state();
+            }
+            Action::CfgVer(v) => {
+                self.set_cfg_ver(v);
                 self.save_state();
             }
             Action::ReadAd => match self.meter.debug(Debug::ReadAd) {

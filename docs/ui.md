@@ -297,6 +297,10 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
+- **Board configuration** (Measurement): which of the stock's two HY3131 rows the DC volt 100 mV and 1 V ranges take
+  - the stock's `CFGVER`. Auto is the meter's own (`CFG_VER` of its `productconfig.ini`, 0 without one), the one it
+  was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
+  that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
 
 ### The keyboards
 
