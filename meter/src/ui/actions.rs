@@ -68,7 +68,8 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_single(fixed(Action::Single));
     g.on_rate_button(fixed(Action::RateDropdown));
     g.on_rel(fixed(Action::Rel));
-    g.on_math(fixed(Action::Screen(Screen::Math)));
+    g.on_db_zero(fixed(Action::ZeroDb));
+    g.on_math(fixed(Action::MathDropdown));
     g.on_menu_button(fixed(Action::SettingsToggle));
     g.on_trend_clear(fixed(Action::TrendClear));
     g.on_trend_live(fixed(Action::TrendLive));

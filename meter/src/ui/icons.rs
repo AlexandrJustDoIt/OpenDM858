@@ -139,13 +139,16 @@ mod tests {
         look(&mut app, "a list over the settings");
         app.run(Action::Back);
         app.run(Action::SettingsToggle);
-        for screen in [Screen::Functions, Screen::Math, Screen::Second] {
+        for screen in [Screen::Functions, Screen::Second] {
             app.run(Action::Screen(screen));
             look(&mut app, screen.name());
         }
         app.run(Action::Screen(Screen::Main));
         app.run(Action::RangeDropdown);
         look(&mut app, "the range's list");
+        app.run(Action::MathDropdown);
+        look(&mut app, "the math list");
+        app.run(Action::MathDropdown);
         // the curtain: its tiles, a message of each kind, every pane; and the rail's padlock
         for severity in [crate::app::Severity::Error, crate::app::Severity::Warn, crate::app::Severity::Info] {
             app.note(severity, "A message", None);

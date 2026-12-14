@@ -254,6 +254,16 @@ impl CoreMeter {
         self.snap.reference
     }
 
+    /// REL on: a switch of its own beside the calculation (the rail's REL).
+    pub fn rel(&self) -> bool {
+        self.snap.rel
+    }
+
+    /// REL on, zeroed on the reading on show (dB and dBm go off), or off.
+    pub fn set_rel(&mut self, on: bool) -> Result<(), &'static str> {
+        self.call(Command::Rel(on)).map_err(|_| "REL was refused")
+    }
+
     /// No trigger model runs: Hold, or a Single that took its reading.
     pub fn is_holding(&self) -> bool {
         self.snap.trigger == trigger::State::Idle
@@ -328,18 +338,24 @@ impl CoreMeter {
 
     pub fn set_calculation(&mut self, c: Calculation) -> Result<(), &'static str> {
         if c == Calculation::Pf {
-            return Err("PF is not implemented for the DM858 yet");
+            return Err("PF is the limit test: LIMITS on the rail");
         }
         self.call(Command::Calc(c)).map_err(|_| "the calculation was refused")
     }
 
-    /// Takes the last reading as the REL and dB reference.
-    pub fn zero(&mut self) -> Result<(), &'static str> {
-        self.call(Command::Zero).map_err(|e| match e {
-            CommandError::NoReading => "no reading to use as reference",
+    /// SET 0 dB: the reading on show reads 0 dB, its power the dB reference.
+    pub fn zero_db(&mut self) -> Result<(), &'static str> {
+        self.call(Command::ZeroDb).map_err(|e| match e {
+            CommandError::NoReading => "no reading in dB yet",
             CommandError::NotAValue => "the reading is not a value: no reference taken",
+            CommandError::NotApplicable => "SET 0 dB is for dB",
             CommandError::FrontEnd(_) => "the front end refused the reference",
         })
+    }
+
+    /// dB's reference, dBm, as the core has it.
+    pub fn db_ref(&self) -> f64 {
+        self.snap.db_ref
     }
 
     pub fn hold(&mut self) {
@@ -378,6 +394,16 @@ impl CoreMeter {
         let _ = self.call(Command::Continuity(ohm));
     }
 
+    /// dB's reference, a power in dBm (-120 to 120).
+    pub fn set_db_ref(&mut self, dbm: f64) {
+        let _ = self.call(Command::DbRef(dbm));
+    }
+
+    /// The reference resistance of dBm and dB (2 to 8000 ohm).
+    pub fn set_dbm_ohm(&mut self, ohm: f64) {
+        let _ = self.call(Command::DbmOhm(ohm));
+    }
+
     /// Die probes - the front end's own temperature read between two readings - every `every`; none: none.
     pub fn set_die_every(&mut self, every: Option<Duration>) {
         let _ = self.call(Command::DieEvery(every.map(|d| d.as_nanos() as u64)));
@@ -400,8 +426,8 @@ impl CoreMeter {
         self.core.debug(req)
     }
 
-    /// The newest reading as the read-outs format it: its value through the calculation (REL subtracted, the
-    /// statistics' MIN/MAX/AVERAGE/TOTAL), labelled with the configuration it was taken in.
+    /// The newest reading as the read-outs format it: its value through the calculation (the statistics'
+    /// MIN/MAX/AVERAGE) and REL, labelled with the configuration it was taken in.
     pub fn reading(&self) -> Option<Reading> {
         let r = self.snap.last.filter(|r| self.is_fresh(r))?;
         let cfg = self.snap.config?;
@@ -409,11 +435,10 @@ impl CoreMeter {
         let (unit, calculation) = match (self.snap.calc, cfg.quantity) {
             (_, Quantity::Db { .. }) => (Unit::None, Some("dB")),
             (_, Quantity::Dbm { .. }) => (Unit::None, Some("dBm")),
-            (Calculation::Rel, _) => (f.unit(), Some("REL")),
             (Calculation::Min, _) => (f.unit(), Some("MIN")),
             (Calculation::Max, _) => (f.unit(), Some("MAX")),
             (Calculation::Average, _) => (f.unit(), Some("AVERAGE")),
-            (Calculation::Total, _) => (f.unit(), Some("TOTAL")),
+            _ if self.snap.rel => (f.unit(), Some("REL")),
             _ => (f.unit(), None),
         };
         let counter = matches!(f, Function::Freq | Function::Period);
@@ -426,6 +451,7 @@ impl CoreMeter {
             status: r.status,
             unit,
             calculation,
+            rel: self.snap.rel.then_some(self.snap.reference).flatten(),
             timestamp_ns: r.t_ns,
             duty_pct: r.aux.filter(|_| counter).map(f64::from),
             internal_temp_c: r.aux.filter(|_| f == Function::Sensor).map(f64::from),
@@ -471,13 +497,13 @@ mod tests {
         let r = m.reading().unwrap();
         assert_eq!((r.value, r.raw, r.function, r.range, r.overload), (1.5, 1.5, Function::Dcv, Range::Index(2), false));
         assert_eq!(m.set_range(Range::Index(9)), Err("range index out of range for this function"));
-        // REL: the reading stays, the read-out shows the difference
-        m.zero().unwrap();
-        m.set_calculation(Calculation::Rel).unwrap();
+        // REL: on zeroed on the reading; the reading stays, the read-out shows the difference
+        assert_eq!(m.zero_db(), Err("SET 0 dB is for dB"));
+        m.set_rel(true).unwrap();
         m.advance(FRAME);
         m.refresh();
         let r = m.reading().unwrap();
-        assert_eq!((r.raw, r.value, r.calculation), (1.5, 0.0, Some("REL")));
+        assert_eq!((r.raw, r.value, r.calculation, r.rel), (1.5, 0.0, Some("REL"), Some(1.5)));
     }
 
     #[test]

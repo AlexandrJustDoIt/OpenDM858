@@ -72,14 +72,14 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   `0.0500 V`.
 - **Continuity** reads its 1 kOhm in ohms: `1000.0 Ohm` at 4.5 digits, so 0.1 Ohm. **Diode:** its 2 V full scale
   (2.4 V with the overrange) reads to the millivolt at 4.5 digits, `0.612 V`.
-- **No range of their own:** frequency and period (their ranges are input amplitudes), a TOTAL (it outgrows any
-  range): the value's magnitude picks the prefix and the point, to the digits of the rating - `1.23456 kHz`,
+- **No range of their own:** frequency and period (their ranges are input amplitudes): the value's magnitude picks the
+  prefix and the point, to the digits of the rating - `1.23456 kHz`,
   `12.3456 kHz`, `123.456 kHz`; 999.9996 kHz rounds to `1.00000 MHz`. The digits keep their cells, the point moves.
 - **Sensor:** four integer places and two decimals, to a hundredth of a degree (a thermocouple reaches 1372 degrees).
 - **dB and dBm:** three integer places and three decimals.
 - `OL` is an overload, `---` no reading. Scripts compare the read-out without its blank places (`-12.34 mV`).
-- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak (the Statistics view, the
-  trend's marks and the Math screen) and the trend cursor's value are written in the read-out's prefix and its range's
+- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak (the Statistics view and the
+  trend's marks) and the trend cursor's value are written in the read-out's prefix and its range's
   resolution, without blank places: a statistic of one reading is the reading as shown. The trend's axis labels take
   the same prefix, their decimals following the axis step. An overload on show keeps its range's places.
 - **The average and the standard deviation take one place more** (`Places::finer`): the average of many readings
@@ -369,7 +369,7 @@ and the stock's:
 | The rating per rate and function | `Rate::resolution_halves`, `Rate::fixed_for` - `dmm/src/settings.rs` |
 | Full scales, overrange, the converter's ceiling | `hal/src/dm858/range.rs` |
 | Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `meter/src/app/text.rs` |
-| The statistics, the axis prefix, the cursor | `push_trend`, the Math screen - `meter/src/ui/bind.rs`, through `App::places` |
+| The statistics, the axis prefix, the cursor | `push_trend` - `meter/src/ui/bind.rs`, through `App::places` |
 | How SCPI writes a number, `CONF?` | `scpi_number` - `dmm/src/reading.rs`; `DECIMALS` - `dmm/src/core/format.rs`; `configuration` - `dmmd/src/session.rs` |
 | The cells and the value's size | `Digits`, `Value` - `meter/ui/readout.slint`; the shape in `meter/src/ui/bind.rs` |
 | Conversion periods | `hal/src/dm858/timing.rs` |

@@ -15,6 +15,7 @@
 //! temperatures (`SYST:TEMP?`, `SYST:TEMP:CJ?`) so a logger can record a reading together with the temperature.
 //! Commands that are not in the subset are rejected with an error instead of being ignored, so a client notices.
 
+use crate::core::math;
 use crate::{Calculation, TriggerSource};
 use crate::settings::{Function, Range, Rate};
 use opendm858_hal::dm858::range as hal_range;
@@ -113,13 +114,22 @@ pub enum Request {
     Fetch,
     Trigger,
 
-    SetCalculation(Calculation),
+    /// `CALC:FUNC`: one of the stock's calculations, REL among them - the one or the other: REL with no calculation
+    /// beside it, or a calculation with REL off.
+    SetCalculation { calc: Calculation, rel: bool },
     GetCalculation,
-    /// `Some` sets the reference, `None` clears it.
+    /// `CALC:REL:STAT`: REL on, zeroed on the last reading (the front-panel REL key), or off - beside the calculation.
+    SetRel(bool),
+    GetRel,
+    /// `CALC:REL:REF`: `Some` sets the reference, `None` clears it.
     SetReference(Option<f64>),
-    /// Use the last reading as the reference (the front-panel REL key).
-    Zero,
     GetReference,
+    /// `CALC:SCAL:DB:REF`: dB's reference, a power in dBm (MIN, MAX and DEF its ends and its start).
+    SetDbReference(f64),
+    GetDbReference,
+    /// `CALC:SCAL:DBM:REF`: the reference resistance of dBm and dB, ohm.
+    SetDbmReference(f64),
+    GetDbmReference,
 
     /// `CALC:AVER[:STAT] ON|OFF`: the statistics on or off (off at power-on, as on the stock DM858).
     SetStatistics(bool),
@@ -452,26 +462,48 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
         "CALC:FUNC" | "CALCULATE:FUNCTION" => {
             return match args {
                 None => Ok(Some(Request::GetCalculation)),
-                Some(a) => Ok(Some(Request::SetCalculation(
-                    Calculation::parse(a).ok_or_else(|| bad("calculation", a))?,
-                ))),
+                // the stock's REL is one of its calculations: REL on, none of the others
+                Some(a) if a.trim().trim_matches('"').eq_ignore_ascii_case("REL") => {
+                    Ok(Some(Request::SetCalculation { calc: Calculation::None, rel: true }))
+                }
+                Some(a) => Ok(Some(Request::SetCalculation {
+                    calc: Calculation::parse(a).ok_or_else(|| bad("calculation", a))?,
+                    rel: false,
+                })),
             }
         }
         "CALC:FUNC?" | "CALCULATE:FUNCTION?" => return Ok(Some(Request::GetCalculation)),
         "CALC:REL:STAT" | "CALC:REL:STATE" => {
             return match args {
-                None => Ok(Some(Request::GetReference)),
-                Some(a) => {
-                    if parse_bool(a)? {
-                        // Turning REL on without a value uses the last reading, like the front-panel REL key.
-                        Ok(Some(Request::Zero))
-                    } else {
-                        Ok(Some(Request::SetReference(None)))
-                    }
-                }
+                None => Ok(Some(Request::GetRel)),
+                Some(a) => Ok(Some(Request::SetRel(parse_bool(a)?))),
             }
         }
-        "CALC:REL:STAT?" | "CALC:REL:STATE?" => return Ok(Some(Request::GetReference)),
+        "CALC:REL:STAT?" | "CALC:REL:STATE?" => return Ok(Some(Request::GetRel)),
+        "CALC:SCAL:DB:REF" | "CALCULATE:SCALE:DB:REFERENCE" => {
+            return match args {
+                None => Ok(Some(Request::GetDbReference)),
+                Some(a) => Ok(Some(Request::SetDbReference(parse_bounded(
+                    a,
+                    "dB reference",
+                    (math::DB_REF_MIN, math::DB_REF_MAX),
+                    math::DB_REFERENCE_DBM,
+                )?))),
+            }
+        }
+        "CALC:SCAL:DB:REF?" | "CALCULATE:SCALE:DB:REFERENCE?" => return Ok(Some(Request::GetDbReference)),
+        "CALC:SCAL:DBM:REF" | "CALCULATE:SCALE:DBM:REFERENCE" => {
+            return match args {
+                None => Ok(Some(Request::GetDbmReference)),
+                Some(a) => Ok(Some(Request::SetDbmReference(parse_bounded(
+                    a,
+                    "dBm reference resistance",
+                    (math::DBM_OHM_MIN, math::DBM_OHM_MAX),
+                    math::DBM_REFERENCE_OHM,
+                )?))),
+            }
+        }
+        "CALC:SCAL:DBM:REF?" | "CALCULATE:SCALE:DBM:REFERENCE?" => return Ok(Some(Request::GetDbmReference)),
         "CALC:REL:REF" => {
             return match args {
                 None => Ok(Some(Request::GetReference)),
@@ -621,6 +653,17 @@ fn require(args: Option<&str>) -> Result<&str> {
 
 fn bad(what: &str, value: &str) -> ScpiError {
     ScpiError::illegal(format!("bad {what}: {value}"))
+}
+
+/// A number, or MIN, MAX or DEF for the ends of its `range` and its `default` (whether a number lies in the range is
+/// for the instrument to say).
+fn parse_bounded(s: &str, what: &str, range: (f64, f64), default: f64) -> Result<f64> {
+    match s.trim().trim_matches('"').to_ascii_uppercase().as_str() {
+        "MIN" | "MINIMUM" => Ok(range.0),
+        "MAX" | "MAXIMUM" => Ok(range.1),
+        "DEF" | "DEFAULT" => Ok(default),
+        _ => parse_number(s).ok_or_else(|| bad(what, s)),
+    }
 }
 
 fn parse_bool(s: &str) -> Result<bool> {
@@ -936,24 +979,41 @@ mod tests {
     fn calculation_and_reference() {
         assert_eq!(
             one(CommandSet::Rigol, ":CALC:FUNC DB"),
-            Request::SetCalculation(Calculation::Db)
+            Request::SetCalculation { calc: Calculation::Db, rel: false }
         );
         assert_eq!(
             one(CommandSet::Rigol, ":CALC:FUNC AVERAGE"),
-            Request::SetCalculation(Calculation::Average)
+            Request::SetCalculation { calc: Calculation::Average, rel: false }
         );
         assert_eq!(
-            one(CommandSet::Rigol, ":CALC:REL:STAT ON"),
-            Request::Zero
+            one(CommandSet::Rigol, ":CALC:FUNC REL"),
+            Request::SetCalculation { calc: Calculation::None, rel: true }
         );
-        assert_eq!(
-            one(CommandSet::Rigol, ":CALC:REL:STAT OFF"),
-            Request::SetReference(None)
-        );
+        assert_eq!(one(CommandSet::Rigol, ":CALC:REL:STAT ON"), Request::SetRel(true));
+        assert_eq!(one(CommandSet::Rigol, ":CALC:REL:STAT OFF"), Request::SetRel(false));
+        assert_eq!(one(CommandSet::Rigol, ":CALC:REL:STAT?"), Request::GetRel);
         assert_eq!(
             one(CommandSet::Rigol, ":CALC:REL:REF 1.25"),
             Request::SetReference(Some(1.25))
         );
+    }
+
+    /// The DM858's dB reference and dBm reference resistance (Programming Guide 3.9.14 and 3.9.15), long and short.
+    #[test]
+    fn the_decibel_references() {
+        assert_eq!(one(CommandSet::Rigol, ":CALCulate:SCALe:DB:REFerence 10"), Request::SetDbReference(10.0));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DB:REF -12.5"), Request::SetDbReference(-12.5));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DB:REF MIN"), Request::SetDbReference(-120.0));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DB:REF MAXimum"), Request::SetDbReference(120.0));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DB:REF DEF"), Request::SetDbReference(0.0));
+        assert_eq!(one(CommandSet::Rigol, ":CALCulate:SCALe:DB:REFerence?"), Request::GetDbReference);
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DBM:REF 100"), Request::SetDbmReference(100.0));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DBM:REF MIN"), Request::SetDbmReference(2.0));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DBM:REF MAX"), Request::SetDbmReference(8000.0));
+        assert_eq!(one(CommandSet::Rigol, "CALC:SCAL:DBM:REF DEFault"), Request::SetDbmReference(600.0));
+        assert_eq!(one(CommandSet::Rigol, ":CALCulate:SCALe:DBM:REFerence?"), Request::GetDbmReference);
+        let e = parse_line(CommandSet::Rigol, "CALC:SCAL:DBM:REF lots").unwrap_err();
+        assert_eq!(e.code(), -224, "{e}");
     }
 
     #[test]

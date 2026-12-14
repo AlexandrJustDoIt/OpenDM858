@@ -29,6 +29,8 @@ pub enum Action {
     Rate,
     /// Toggle the HY3131 polling dropdown (Slow/Medium/Fast) of the rate button.
     RateDropdown,
+    /// The calculations' list under the rail's MATH button (and the panel's MATH key).
+    MathDropdown,
     /// Set the HY3131 polling rate from that dropdown.
     RateSet(Rate),
     /// Toggle the sensor-type dropdown (TC B..T, RTD, thermistor, user) in the Sensor function.
@@ -47,8 +49,8 @@ pub enum Action {
     Run,
     Single,
     Calc(Calculation),
-    /// Takes the current reading as the `REL`/`dB` reference.
-    Zero,
+    /// SET 0 dB (the reading card, while dB is on): the level on show becomes the dB reference.
+    ZeroDb,
     /// Toggle relative mode: capture current reading as zero reference and enable REL, or disable REL.
     Rel,
     /// 2ND measurement: `None` switches it off, `Some` sets its function (and switches it on).
@@ -336,7 +338,10 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Auto => {
-                self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                // the calculations are off on AUTO; REL, a lens on the readings whatever their range, stays
+                if self.meter.calculation() != Calculation::None {
+                    self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                }
                 self.meter.set_range(Range::Auto).map_err(String::from)?;
                 self.close_list(ListKind::Range);
                 self.screen = Screen::Main;
@@ -405,22 +410,32 @@ impl App {
                     s.meter.single();
                 }
             }
-            Action::Calc(c) => self.set_calc(c)?,
+            Action::MathDropdown => {
+                self.toggle_list(ListKind::Math);
+                self.screen = Screen::Main;
+            }
+            Action::Calc(c) => {
+                self.close_list(ListKind::Math);
+                self.set_calc(c)?;
+            }
             Action::LimitToggle => {
                 self.limit_on = !self.limit_on;
                 if !self.limit_on { self.limit_pass = None; }
                 self.save_state();
                 self.toast = format!("Limit: {}", if self.limit_on { "on" } else { "off" });
             }
-            Action::Zero => self.meter.zero().map_err(String::from)?,
+            Action::ZeroDb => {
+                // the level on show reads 0 dB: its power is the dB reference, the setting's too
+                self.meter.zero_db().map_err(String::from)?;
+                self.db_ref = self.meter.db_ref();
+                self.save_state();
+                self.toast = format!("0 dB = {} dBm", crate::keyboard::si_number(self.db_ref));
+            }
             Action::Rel => {
-                if self.meter.calculation() == Calculation::Rel {
-                    self.meter.set_calculation(Calculation::None).map_err(String::from)?;
-                } else {
-                    // capture current reading as reference, then enable REL
-                    self.meter.zero().map_err(String::from)?;
-                    self.meter.set_calculation(Calculation::Rel).map_err(String::from)?;
-                }
+                // REL off, or on zeroed on the reading on show (the core takes it, in volts): beside MIN, MAX and
+                // AVERAGE, which then show the relative readings; dB and dBm go off
+                let on = !self.meter.rel();
+                self.meter.set_rel(on).map_err(String::from)?;
             }
             Action::Second(None) => {
                 self.second = None;
@@ -665,7 +680,7 @@ impl App {
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
             }
             Action::TrendClear => {
-                // the trend and MIN/MAX/AVERAGE/TOTAL are one set of statistics to the user: the core's
+                // the trend and MIN/MAX/AVERAGE are one set of statistics to the user: the core's
                 self.meter.clear();
                 self.trend.live();
                 self.toast = "statistics cleared".to_string();
@@ -861,6 +876,16 @@ impl App {
         match target {
             KbTarget::ContThreshold => {
                 self.cont_threshold = number;
+                self.save_state();
+            }
+            KbTarget::DbRef => {
+                self.db_ref = number;
+                self.meter.set_db_ref(number);
+                self.save_state();
+            }
+            KbTarget::DbmOhm => {
+                self.dbm_ohm = number;
+                self.meter.set_dbm_ohm(number);
                 self.save_state();
             }
             KbTarget::LimitLo => {

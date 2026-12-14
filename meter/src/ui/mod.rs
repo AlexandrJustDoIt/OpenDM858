@@ -624,9 +624,15 @@ mod tests {
         let (mut v, mut app) = (view(), App::new());
         v.press(&mut app, "ACV").unwrap();
         assert_eq!(app.meter.settings().function, Function::Acv);
+        // MATH: the calculations' list under its button; a pick (on a fixed range) sets it and closes the list
+        app.run(Action::Range(1));
         v.press(&mut app, "Math").unwrap();
-        assert_eq!(app.screen, Screen::Math);
-        // the stand-in for the screen not drawn yet leads back
+        assert!(app.list_open(crate::app::ListKind::Math));
+        v.press(&mut app, "MAX").unwrap();
+        assert_eq!(app.meter.calculation(), opendm858_dmm::core::math::Calculation::Max);
+        assert!(!app.list_open(crate::app::ListKind::Math));
+        // the stand-in for a screen not drawn yet leads back
+        app.run(Action::Screen(Screen::Functions));
         v.press(&mut app, "Back").unwrap();
         assert_eq!(app.screen, Screen::Main);
         let err = v.press(&mut app, "No such button").unwrap_err();
@@ -664,7 +670,7 @@ mod tests {
     #[test]
     fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
         let (mut v, mut app) = (view(), App::new());
-        for s in [Screen::Functions, Screen::Math, Screen::Second] {
+        for s in [Screen::Functions, Screen::Second] {
             app.run(Action::Screen(s));
             v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
             assert_eq!(app.screen, Screen::Main, "{s:?}");
@@ -1190,7 +1196,7 @@ mod tests {
         v.render(&app);
         whole(&mut v, &app, "the settings gone");
         // a page in the reading's place, and back: the track as it is now, under nothing
-        app.run(Action::Screen(Screen::Math));
+        app.run(Action::Screen(Screen::Functions));
         v.render(&app);
         bar_at(&mut app, -0.0200);
         v.bar_frame(&app);
@@ -1526,7 +1532,7 @@ mod tests {
                 step(&mut v, &mut app, id.name());
             }
             // a page takes the section's place: the window's own colour between its cards, no chart
-            app.run(Action::Screen(Screen::Math));
+            app.run(Action::Screen(Screen::Functions));
             step(&mut v, &mut app, "a page");
             app.run(Action::Back);
             step(&mut v, &mut app, "the page gone");

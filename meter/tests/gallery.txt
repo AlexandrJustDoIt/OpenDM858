@@ -3,7 +3,7 @@ expect function DCV
 shot target/test-shots/g-main.png
 key math
 shot target/test-shots/g-math.png
-key back
+key math
 key measure
 shot target/test-shots/g-functions.png
 key back

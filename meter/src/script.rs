@@ -54,7 +54,7 @@
 //!                       beside it, its lines joined by " | "), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first: list:range|rate|sensor|face|theme|span|filter|calpoint,
+//!                       overlays (what is open, bottom first: list:range|rate|math|sensor|face|theme|span|filter|calpoint,
 //!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none), settings (what they
 //!                       show: measurement, calibration, display, sound, network, time, usb, updates, system, about,
 //!                       network/wifi, about/hardware, calibration/dcv-0 (a range's points), calibration/dcv-0/step
@@ -121,7 +121,7 @@ pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), Stri
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
         shot_if_asked(app, view);
         // after a key or a new input the script waits for the display, as a person does
-        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "zero", "second", "input", "sim"];
+        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "rel", "second", "input", "sim"];
         if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
             app.settle();
         }
@@ -161,7 +161,17 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.run(Action::Theme(id));
         }
         "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
-        "zero" => app.run(Action::Zero),
+        // REL on or off: the rail's button, pressed if it is not so
+        "rel" => {
+            let on = match arg(1)?.to_ascii_lowercase().as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("rel on or off, not {other}")),
+            };
+            if app.meter.rel() != on {
+                app.run(Action::Rel);
+            }
+        }
         "readad" | "ad" => {
             app.run(Action::ReadAd);
             if let Some(ad) = app.ad.as_ref() {
@@ -498,7 +508,7 @@ fn key(name: &str) -> Option<Action> {
         "runhold" => Action::RunHold,
         "run" => Action::Run,
         "single" => Action::Single,
-        "math" => Action::Screen(Screen::Math),
+        "math" => Action::MathDropdown,
         "trig" => Action::Single,
         "measure" => Action::Screen(Screen::Functions),
         "display" => Action::SettingsOpen(Page::section(SettingsSection::Display)),
@@ -523,13 +533,11 @@ fn function(name: &str) -> Option<Function> {
 fn calc(name: &str) -> Result<Calculation, String> {
     let c = match name.to_ascii_lowercase().as_str() {
         "none" => Calculation::None,
-        "rel" => Calculation::Rel,
         "db" => Calculation::Db,
         "dbm" => Calculation::Dbm,
         "min" => Calculation::Min,
         "max" => Calculation::Max,
         "average" | "avg" => Calculation::Average,
-        "total" => Calculation::Total,
         _ => return Err(format!("unknown calculation {name}")),
     };
     Ok(c)
@@ -561,6 +569,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             (c.to_string(), rest.to_ascii_uppercase())
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
+        "rel" => ((if app.meter.rel() { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
         "settings" => (app.settings_page().map_or("none".to_string(), |p| p.word()), rest.to_ascii_lowercase()),
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
@@ -692,11 +701,14 @@ expect range index 3
 expect range label 100 V
 expect display 10.00 V
 key math
-expect screen math
-calc rel
-expect calc REL
+expect overlays list:math
+calc max
+expect calc MAX
+rel on
+expect rel on
 key auto
 expect calc NONE
+expect rel on
 expect range auto
 ";
         run(&mut app, script).unwrap();
@@ -713,7 +725,7 @@ expect range auto
     #[test]
     fn taps_go_through_the_same_controls_as_the_keys() {
         let mut app = App::new();
-        run(&mut app, "press Math\nexpect screen math\n").unwrap();
+        run(&mut app, "press Math\nexpect overlays list:math\npress Math\nexpect overlays none\nkey measure\nexpect screen functions\n").unwrap();
         let back = crate::ui::layout::body(&app).into_iter().find(|b| b.label == "Back").unwrap().rect;
         run(&mut app, &format!("tap {} {}\nexpect screen main\n", back.x + 4, back.y + 4)).unwrap();
     }

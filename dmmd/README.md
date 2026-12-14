@@ -16,7 +16,7 @@ Panel keys on stdin (one per line):
 ```
 dcv acv dci aci 2wr 4wr cap cont diode period freq sensor
 range <n|auto>   auto   rate <S|M|F>   digits <n>
-run hold single  rel reloff  calc <NONE|REL|DB|DBM|MIN|MAX|AVERAGE|TOTAL>
+run hold single  rel reloff  calc <NONE|DB|DBM|MIN|MAX|AVERAGE>
 input <value>    display    help    quit
 ```
 

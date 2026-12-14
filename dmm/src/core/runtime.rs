@@ -362,7 +362,7 @@ mod tests {
         // commands go through; the memory is shared
         core.call(Command::Rate(Rate::Medium)).unwrap();
         assert_eq!(core.snapshot().setup.rate, Rate::Medium);
-        assert_eq!(core.call(Command::Zero), Ok(()));
+        assert_eq!(core.call(Command::Rel(true)), Ok(()));
         assert!(core.memory().span().total >= snap.counters.readings);
     }
 }

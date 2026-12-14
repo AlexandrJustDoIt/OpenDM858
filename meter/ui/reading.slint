@@ -8,7 +8,7 @@
 import { Theme, Faces } from "theme.slint";
 import { Grid } from "grid.slint";
 import { Meter, BarLabel, LimitMark } from "meter.slint";
-import { BaseText, MarkLabel } from "widgets.slint";
+import { BaseText, MarkLabel, Btn } from "widgets.slint";
 import { Digits } from "readout.slint";
 import { Icon } from "icons.slint";
 
@@ -205,22 +205,32 @@ export component ReadingCard inherits Rectangle {
         vertical-alignment: top;
     }
 
-    // DC volts: the input impedance in effect on the digits' bottom line, a warning over it when there is one
+    // DC volts: the input impedance in effect on the digits' bottom line, a warning over it when there is one. In dB,
+    // SET 0 dB takes that line, and over it there is room for one: the warning, else the input impedance
+    property <bool> zero-db: Meter.db-zero-shown && Meter.ad-text == "";
     if Meter.ad-text == "" && Meter.input-warn != "": BaseText {
         x: Grid.pad;
-        base: root.ink-top + root.digit-h - 22px;
+        base: root.ink-top + root.digit-h - (root.zero-db ? 56px : 22px);
         text: Meter.input-warn;
         color: Theme.warn;
         font-size: 14px;
         font-weight: 500;
     }
-    if Meter.ad-text == "" && Meter.input-text != "": BaseText {
+    if Meter.ad-text == "" && Meter.input-text != "" && !(root.zero-db && Meter.input-warn != ""): BaseText {
         x: Grid.pad;
-        base: root.ink-top + root.digit-h - 6px;
+        base: root.ink-top + root.digit-h - (root.zero-db ? 56px : 6px);
         text: Meter.input-text;
         color: Theme.dim;
         font-size: 14px;
         font-weight: 500;
+    }
+    if root.zero-db: Btn {
+        x: Grid.pad;
+        y: root.ink-top + root.digit-h - Grid.btn-h;
+        width: Grid.rail-w;
+        height: Grid.btn-h;
+        text: "SET 0 dB";
+        clicked => { Meter.db-zero(); }
     }
 
     // the unit, in the value's colour, its middle on the digits'; the value to its left, the digits in their cells

@@ -370,6 +370,15 @@ fn measurement(app: &App) -> Vec<Group> {
             ],
         ),
         Group::titled(
+            "dB and dBm",
+            vec![
+                typed("dB reference", crate::keyboard::si_text(app.db_ref, crate::keyboard::DBM_UNITS), KbTarget::DbRef)
+                    .note("dB shows the reading in dBm less this"),
+                typed("Reference resistance", crate::keyboard::si_text(app.dbm_ohm, crate::keyboard::OHM_UNITS), KbTarget::DbmOhm)
+                    .note("dBm and dB take the power in it"),
+            ],
+        ),
+        Group::titled(
             "Temperature",
             vec![drop("Sensor type", s.sensor_type.name(), Action::SensorTypeDropdown, ListKind::Sensor)],
         ),

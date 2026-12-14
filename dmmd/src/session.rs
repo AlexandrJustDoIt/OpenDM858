@@ -22,7 +22,7 @@ use opendm858_dmm::core::config::FilterSpec;
 use opendm858_dmm::core::format;
 use opendm858_dmm::core::instrument::{Command, CommandError, Snapshot, Stepper};
 use opendm858_dmm::core::limits::Limits;
-use opendm858_dmm::core::math::{Calculation, Quantity};
+use opendm858_dmm::core::math::{self, Calculation, Quantity};
 use opendm858_dmm::core::memory::Memory;
 use opendm858_dmm::core::reading::{Reading, Status};
 use opendm858_dmm::core::runtime::{self, Core, SteppedCore};
@@ -58,6 +58,7 @@ fn refused(e: CommandError) -> Fail {
     exec(match e {
         CommandError::NoReading => "no reading yet".to_string(),
         CommandError::NotAValue => "the reading is not a value: no reference taken".to_string(),
+        CommandError::NotApplicable => "only in dB".to_string(),
         CommandError::FrontEnd(e) => e.to_string(),
     })
 }
@@ -199,6 +200,14 @@ impl Session {
         self.core.call(cmd).map_err(refused)
     }
 
+    /// REL on or off; on already, it stays as it is, its relative value too.
+    fn set_rel(&self, on: bool) -> Result<(), Fail> {
+        if self.core.snapshot().rel == on {
+            return Ok(());
+        }
+        self.call(Command::Rel(on))
+    }
+
     /// A command that changes what the readings are: what was taken before is stale for `FETC?`.
     fn configure(&mut self, cmd: Command) -> Result<(), Fail> {
         self.call(cmd)?;
@@ -326,11 +335,32 @@ impl Session {
             Request::Fetch => self.fetch(),
             Request::Trigger => self.call(Command::BusTrigger).map(|_| None),
 
-            Request::SetCalculation(c) => self.call(Command::Calc(c)).map(|_| None),
-            Request::GetCalculation => Ok(Some(snap.calc.name().into())),
+            Request::SetCalculation { calc, rel } => {
+                self.call(Command::Calc(calc))?;
+                self.set_rel(rel).map(|_| None)
+            }
+            // the stock's list has REL among the calculations
+            Request::GetCalculation => {
+                Ok(Some(if snap.rel && snap.calc == Calculation::None { "REL" } else { snap.calc.name() }.into()))
+            }
+            Request::SetRel(on) => self.set_rel(on).map(|_| None),
+            Request::GetRel => Ok(Some(bool_num(snap.rel))),
             Request::SetReference(reference) => self.call(Command::Reference(reference)).map(|_| None),
-            Request::Zero => self.call(Command::Zero).map(|_| None),
             Request::GetReference => Ok(Some(scpi_number(snap.reference.unwrap_or(0.0), format::DECIMALS))),
+            Request::SetDbReference(dbm) => {
+                if !(math::DB_REF_MIN..=math::DB_REF_MAX).contains(&dbm) {
+                    return Err(exec("dB reference out of range (-120..=120 dBm)"));
+                }
+                self.call(Command::DbRef(dbm)).map(|_| None)
+            }
+            Request::GetDbReference => Ok(Some(scpi_number(snap.db_ref, format::DECIMALS))),
+            Request::SetDbmReference(ohm) => {
+                if !(math::DBM_OHM_MIN..=math::DBM_OHM_MAX).contains(&ohm) {
+                    return Err(exec("dBm reference resistance out of range (2..=8000 ohm)"));
+                }
+                self.call(Command::DbmOhm(ohm)).map(|_| None)
+            }
+            Request::GetDbmReference => Ok(Some(scpi_number(snap.dbm_ohm, format::DECIMALS))),
 
             Request::SetStatistics(on) => {
                 if on && snap.setup.range == Range::Auto {
@@ -356,14 +386,17 @@ impl Session {
                 }
                 let st = snap.stats;
                 let num = |x: f64| format::scpi_value(x, Status::NONE, format::DECIMALS);
+                // of the readings as answered: through REL
+                let rel = rel_of(&snap);
                 Ok(Some(match request {
                     Request::StatisticsAll => {
-                        format!("{},{},{},{}", num(st.mean()), num(st.sdev()), num(st.min()), num(st.max()))
+                        let (mean, sdev) = (num(st.mean() - rel), num(st.sdev()));
+                        format!("{mean},{sdev},{},{}", num(st.min() - rel), num(st.max() - rel))
                     }
-                    Request::StatisticsAverage => num(st.mean()),
+                    Request::StatisticsAverage => num(st.mean() - rel),
                     Request::StatisticsCount => st.n().to_string(),
-                    Request::StatisticsMaximum => num(st.max()),
-                    Request::StatisticsMinimum => num(st.min()),
+                    Request::StatisticsMaximum => num(st.max() - rel),
+                    Request::StatisticsMinimum => num(st.min() - rel),
                     _ => num(st.sdev()),
                 }))
             }
@@ -496,8 +529,7 @@ impl Session {
 
     /// Readings as SCPI writes them: through REL, overloads and readings without a number as their codes.
     fn answer(&self, readings: &[Reading]) -> String {
-        let snap = self.core.snapshot();
-        let rel = if snap.calc == Calculation::Rel { snap.reference.unwrap_or(0.0) } else { 0.0 };
+        let rel = rel_of(&self.core.snapshot());
         readings.iter().map(|r| format::scpi_value(r.value - rel, r.status, self.digits)).collect::<Vec<_>>().join(",")
     }
 
@@ -573,11 +605,13 @@ impl Session {
             "run" | "resume" => self.call(Command::Run).map(|_| None),
             "hold" => self.call(Command::Hold).map(|_| None),
             "single" => self.call(Command::Single(1)).map(|_| None),
-            "rel" | "zero" => self.call(Command::Zero).map(|_| None),
-            "reloff" => self.call(Command::Reference(None)).map(|_| None),
+            "rel" => self.set_rel(true).map(|_| None),
+            "reloff" => self.set_rel(false).map(|_| None),
             "calc" => match Calculation::parse(arg) {
                 Some(c) => self.call(Command::Calc(c)).map(|_| None),
-                None => Err(exec(format!("calc expects one of NONE REL DB DBM MIN MAX AVERAGE TOTAL; got {arg}"))),
+                None => {
+                    Err(exec(format!("calc expects one of NONE DB DBM MIN MAX AVERAGE (REL: rel, reloff); got {arg}")))
+                }
             },
             "input" => match (arg.parse::<f64>(), self.sim.as_ref()) {
                 (Ok(v), Some(sim)) => {
@@ -621,8 +655,7 @@ fn display(snap: &Snapshot, r: &Reading) -> String {
     if r.status.intersects(Status::OVERLOAD | Status::SATURATED) {
         return "OL".into();
     }
-    let rel = if snap.calc == Calculation::Rel { snap.reference.unwrap_or(0.0) } else { 0.0 };
-    let v = r.value - rel;
+    let v = r.value - rel_of(snap);
     if !v.is_finite() {
         return "---".into();
     }
@@ -710,6 +743,11 @@ fn function_name(set: CommandSet, f: Function) -> String {
         }
         .into(),
     }
+}
+
+/// What REL takes from a reading: its relative value while REL is on.
+fn rel_of(snap: &Snapshot) -> f64 {
+    if snap.rel { snap.reference.unwrap_or(0.0) } else { 0.0 }
 }
 
 fn bool_num(b: bool) -> String {
@@ -953,6 +991,42 @@ mod tests {
         s.execute_line(":CALC:FUNC REL");
         let out = s.execute_line(":READ?");
         assert_eq!(number(&out[0]), 0.0, "{}", out[0]);
+        assert_eq!(s.execute_line(":CALC:REL:STAT?")[0], "1");
+        assert_eq!(s.execute_line(":CALC:FUNC?")[0], "REL");
+        // CALC:FUNC is the stock's one or the other; CALC:REL:STAT puts REL beside a calculation
+        s.execute_line(":CALC:FUNC MAX");
+        assert_eq!(s.execute_line(":CALC:REL:STAT?")[0], "0");
+        s.execute_line(":CALC:REL:STAT ON");
+        assert_eq!(s.execute_line(":CALC:REL:STAT?")[0], "1");
+        assert_eq!(s.execute_line(":CALC:FUNC?")[0], "MAX");
+        // a reference given with REL off is the one it goes on with
+        s.execute_line(":CALC:REL:STAT OFF");
+        s.execute_line(":CALC:REL:REF 1.25");
+        s.execute_line(":CALC:REL:STAT ON");
+        let out = s.execute_line(":READ?");
+        assert!((number(&out[0]) - 3.75).abs() < 1e-9, "{}", out[0]);
+        s.execute_line(":RANG 10;:CALC:AVER ON");
+        s.execute_line(":READ?");
+        let out = s.execute_line(":CALC:AVER:MAX?");
+        assert!((number(&out[0]) - 3.75).abs() < 1e-9, "the statistics through REL: {}", out[0]);
+    }
+
+    /// The DM858's dB reference and dBm reference resistance: set, asked, refused out of range, and taken by dB.
+    #[test]
+    fn the_decibel_references_over_scpi() {
+        let mut s = Session::default();
+        s.execute_line(":CALC:SCAL:DB:REF 10");
+        assert_eq!(number(&s.execute_line(":CALC:SCAL:DB:REF?")[0]), 10.0);
+        s.execute_line(":CALC:SCAL:DBM:REF DEF");
+        assert_eq!(number(&s.execute_line(":CALC:SCAL:DBM:REF?")[0]), 600.0);
+        s.execute_line(":CALC:SCAL:DBM:REF 9000");
+        assert!(s.execute_line(":SYST:ERR?")[0].starts_with("-222"), "out of range");
+        assert_eq!(number(&s.execute_line(":CALC:SCAL:DBM:REF?")[0]), 600.0, "refused, kept");
+        s.execute_line(":CALC:SCAL:DBM:REF 50");
+        s.sim.as_ref().unwrap().set_input(WireFunction::Dcv, 1.0);
+        s.execute_line(":CALC:FUNC DB");
+        let out = s.execute_line(":READ?");
+        assert!((number(&out[0]) - 3.010_299_956_639_812).abs() < 1e-4, "1 V at 50 ohm, against 10 dBm: {}", out[0]);
     }
 
     #[test]

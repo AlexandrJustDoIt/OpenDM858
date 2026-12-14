@@ -817,11 +817,12 @@ impl Binding {
                 g.set_list_anchor(match kind {
                     ListKind::Range | ListKind::Sensor => 1,
                     ListKind::Rate => 2,
+                    ListKind::Math => 3,
                     _ => 0,
                 });
                 // network names are longer than "Mega" - the WiFi list's type is smaller
                 g.set_list_font(match kind {
-                    ListKind::Range | ListKind::Rate | ListKind::Sensor => 14.0,
+                    ListKind::Range | ListKind::Rate | ListKind::Math | ListKind::Sensor => 14.0,
                     _ => 18.0,
                 });
                 tables.list = sync(&self.list, &items);
@@ -949,32 +950,6 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
                 other => (other.name().into(), vec![line("", "No settings for this function".into(), 0, 58)]),
             }
         }
-        Screen::Math => {
-            // the statistics as the read-out writes them: its prefix and its range's resolution; the average and the
-            // deviation with one place more
-            let wr = Writer::of(app);
-            let u = if wr.unit.is_empty() { String::new() } else { format!(" {}", wr.unit) };
-            let (num, fine) = (|v: f64| wr.text(v), |v: f64| wr.finer(v));
-            let lines = match layout::trend_stats(app) {
-                Some(s) => vec![
-                    line("", format!("MAX {}{u}    MIN {}{u}", num(s.max), num(s.min)), 1, 64),
-                    line(
-                        "",
-                        format!(
-                            "AVG {}{u}    SDEV {}{u}    P-P {}{u}    n {}",
-                            fine(s.mean),
-                            fine(s.sdev()),
-                            num(s.span()),
-                            s.n
-                        ),
-                        2,
-                        94,
-                    ),
-                ],
-                None => vec![line("", "No statistics yet".into(), 0, 70)],
-            };
-            ("Math".into(), lines)
-        }
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
         Screen::Main | Screen::Browse | Screen::Notes => (String::new(), Vec::new()),
     }
@@ -1007,8 +982,10 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
     g.set_rate_open(app.list_open(ListKind::Rate));
-    g.set_rel_on(app.meter.calculation() == Calculation::Rel);
-    g.set_math_on(app.screen == Screen::Math);
+    g.set_rel_on(app.meter.rel());
+    // MATH: its list open; on while the read-out shows a calculation (REL is a switch of its own, beside them)
+    g.set_math_open(app.list_open(ListKind::Math));
+    g.set_math_on(app.meter.calculation() != Calculation::None);
     g.set_lan_up(app.lan_state.up);
     // Wi-Fi only while it is on, a dongle is in and it has joined a network
     let wlan = app.wifi_link();
@@ -1050,6 +1027,8 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     let (input, input_warn) = app.input_line().unwrap_or_default();
     g.set_input_text(input.into());
     g.set_input_warn(input_warn.unwrap_or_default().into());
+    // dB: SET 0 dB at the card's foot
+    g.set_db_zero_shown(app.meter.calculation() == Calculation::Db);
     g.set_limit_state(match (app.limit_on, app.limit_pass) {
         (false, _) => 0,
         (true, Some(true)) => 1,
@@ -1211,10 +1190,7 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     sync_rows(scale, marks.iter().map(|m| label(m * fs)));
     // the limits where they fall on the scale; REL moves them with the reading they judge. One beyond the scale is
     // named at that end; both beyond one end, together
-    let off = match app.meter.calculation() {
-        Calculation::Rel => app.meter.reference().unwrap_or(0.0),
-        _ => 0.0,
-    };
+    let off = if app.meter.rel() { app.meter.reference().unwrap_or(0.0) } else { 0.0 };
     let (lo, hi) = (app.limit_lo.min(app.limit_hi), app.limit_lo.max(app.limit_hi));
     let name = |v: f64| format!("{} {unit}", layout::fmt_num(v / factor));
     let span = over * fs;
@@ -1350,8 +1326,8 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         }
         .into(),
     );
-    g.set_section_rel(match (app.meter.calculation(), app.meter.reference()) {
-        (Calculation::Rel, Some(r)) => format!("REL {} {}", wr.text(r), wr.unit).into(),
+    g.set_section_rel(match (app.meter.rel(), app.meter.reference()) {
+        (true, Some(r)) => format!("REL {} {}", wr.text(r), wr.unit).into(),
         _ => SharedString::new(),
     });
     g.set_trend_paused(app.trend.is_paused());
@@ -1559,7 +1535,7 @@ fn push_trend(
         marks.push((app.limit_lo, rgb(theme.get_limit()), false));
         marks.push((app.limit_hi, rgb(theme.get_limit()), false));
     }
-    if app.meter.calculation() == Calculation::Rel {
+    if app.meter.rel() {
         marks.push((0.0, rgb(theme.get_label()), true));
     }
     let min_span = trend_min_span(app);
