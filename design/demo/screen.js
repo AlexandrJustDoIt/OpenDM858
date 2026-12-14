@@ -160,7 +160,7 @@ function statusGlyphs(side) {
   if (side === 'left') return g(ui.lan, 'status-lan', 'LAN') + g(ui.wifi != null, `status-wifi-${ui.wifi ?? 0}`, `Wi-Fi, signal ${ui.wifi ?? 0} of 3`);
   return g(ui.usb, 'status-usb-storage', 'USB stick') + g(ui.remote, 'status-remote', 'Remote control');
 }
-// The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH, TRIGGER and the menu at the
+// The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH, LIMITS and the menu at the
 // right, each 34 px tall and taking touches over 44 px (hit44: 4 px up to the screen's edge, 6 px down into the gap).
 // Between them the curtain's handle with what is connected either side of it. One line each, in capitals: the range is
 // AUTO or the range itself (the reading's unit and the bar's scale tell the range on AUTO), the rate by name (the digits
@@ -171,7 +171,7 @@ function rail(s) {
   const items = [['run', dot + s.runLabel.toUpperCase(), 'act'], ['single', 'SINGLE', ''],
     // range and rate open a list under them (a caret says so); a function with one range keeps the plain button
     s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on'],
-    ['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : ''], ['rel', 'REL', s.rel ? 'on' : ''], ['math', 'MATH', ''], ['trigger', 'TRIGGER', ''], ['menu', menu, '']];
+    ['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : ''], ['rel', 'REL', s.rel ? 'on' : ''], ['math', 'MATH', ''], ['limits', 'LIMITS', ''], ['menu', menu, '']];
   // RUN's outline in its state's own colour, the same as its dot, and its fill lightly tinted the same (12 %): green
   // while running, orange while held (--hold: the palette's warning colour 40 % of the way to its red, a true orange
   // where the warning colour is amber)
@@ -446,10 +446,17 @@ function curPane(x, y, w, h) {
 //   keyboard that suits it) - a page of its own (the Wi-Fi networks), a button with an arrow - a command, a button
 //   in capitals - a fact, bare text.
 // Changes to the network wait for APPLY in a bar at the pane's foot.
-const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
+const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['cal', 'Calibration', 'set-calibration'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
   ['time', 'Date & time', 'set-clock'], ['usb', 'USB stick', 'status-usb-storage'], ['updates', 'Updates', 'tile-software'], ['system', 'System', 'set-system'], ['about', 'About', 'msg-info']];
 // the pages under the sections, and the lists that open under a row's button (the key each sets in ui.cfg)
 const SET_PAGES = { wifi: 'Wi-Fi networks', hardware: 'Hardware' };
+// a page's name: the fixed ones, a range's calibration (cal-<function>-<range>), the guided step on it (calstep-...)
+function pageName(page) {
+  const m = /^(cal|calstep)-([^-]+)-(\d+)$/.exec(page);
+  if (!m) return SET_PAGES[page];
+  const t = `${FUNCS[m[2]].long}, ${cal.label(m[2], +m[3])}`;
+  return m[1] === 'calstep' ? `${t}: a point` : t;
+}
 const SET_MENUS = {
   filter: [['Auto', 'by the reading rate'], ['None', 'every reading as measured'], ['Moving 10', 'the mean of the last 10'], ['Moving 50', 'the mean of the last 50'], ['Repeating 10', 'one reading from every 10']],
   sensor: ['B', 'E', 'J', 'K', 'N', 'R', 'S', 'T'].map(t => ['Thermocouple ' + t, '']),
@@ -460,6 +467,7 @@ const SET_MENUS = {
 // address), 'mask' digits into a pattern (a date, a time), 'text' the letters
 function kbSpec(key) {
   const c = ui.cfg, r = sim.r(), base = siBase(r[1]);
+  const calSpec = calKb(key); if (calSpec) return calSpec;
   switch (key) {
     case 'cont': { const units = ['k\u03a9', '\u03a9', 'm\u03a9'];
       return { kind: 'si', name: 'Beeps below', units, min: 0, max: 1000, hint: `${siAuto(0, units)} to ${siAuto(1000, units)}`, cur: c.cont, set: q => { c.cont = q; } }; }
@@ -500,6 +508,7 @@ function setRows(sec, page) {
   const cmd = (name, label, act, o = {}) => ({ t: 'cmd', name, label, act, ...o });
   // a door: it opens a page that has no value of its own to show here
   const door = (name, label, act, o = {}) => ({ t: 'door', name, label, act, ...o });
+  if (sec === 'cal') return calRows(page, { sw, typed, fact, cmd });
   if (page === 'wifi') return [cmd(`${ui.nets.length} networks in range`, 'SCAN', 'set:cmd:rescan'),
     ...ui.nets.map(([name, sig, lock]) => ({ t: 'pick', name, on: c.wifiOn && c.ssid === name, act: 'set:pick:ssid:' + name, sig, lock, value: c.wifiOn && c.ssid === name && ui.wifi != null && ui.applied === netNow() ? 'Joined' : '' })),
     typed('Another network', 'ssid', '', { hint: 'type its name', wide: 1 })];
@@ -620,14 +629,17 @@ function settingsHtml(s) {
   const railBtn = (i, act, label) => B(act, 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
   const sep = '<span style="display:inline-block;width:6px;height:6px;margin:0 12px 2px 8px;border-top:1.6px solid var(--dim);border-right:1.6px solid var(--dim);transform:rotate(45deg)"></span>';
   out.push(`<div class="a" style="left:${GT.M + 14}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:center;font-size:20px;white-space:nowrap">`
-    + (page ? `<span class="dim">${secName}</span>${sep}<span>${SET_PAGES[page]}</span>` : 'Settings') + '</div>'
+    + (page ? `<span class="dim">${secName}</span>${sep}<span>${pageName(page)}</span>` : 'Settings') + '</div>'
     + (page ? railBtn(6, 'set:back', 'BACK') : '') + railBtn(7, 'set:close', 'CLOSE'));
   // the sections, the open one on a card-coloured piece; one may carry a dot: something there wants attention
-  const ny = i => top + i * NAV_P;
+  // (the column scrolls when its sections are more than it holds: the last one cut at its foot says there are more)
+  const ny = i => i * NAV_P;
   const dots = { time: !ui.clockSet && 'var(--warn)', updates: ui.update && 'var(--text)', network: !ui.lan && ui.wifi == null && 'var(--warn)' };
-  out.push(`<div class="a" style="left:${GT.M}px;top:${ny(si)}px;width:${navW}px;height:${NAV_H}px;border-radius:${R}px;background:var(--bg)"></div>`
+  out.push(`<div class="a snavs" data-snav style="left:0;top:${top}px;width:${GT.M + navW}px;height:${ch}px">`
+    + `<div class="a" style="left:${GT.M}px;top:${ny(si)}px;width:${navW}px;height:${NAV_H}px;border-radius:${R}px;background:var(--bg)"></div>`
     + SET_SECS.map(([k, name, ic], i) => `<button class="snav${i === si ? ' on' : ''}" data-act="set:sec:${k}" style="left:${GT.M}px;top:${ny(i)}px;width:${navW}px;height:${NAV_H}px">`
-      + `${maskIcon(ic, 18)}<span>${name}</span>${dots[k] ? `<span class="sdot" style="background:${dots[k]}"></span>` : ''}</button>`).join(''));
+      + `${maskIcon(ic, 18)}<span>${name}</span>${dots[k] ? `<span class="sdot" style="background:${dots[k]}"></span>` : ''}</button>`).join('')
+    + `<div style="position:absolute;left:0;top:${ny(SET_SECS.length - 1) + NAV_H}px;width:1px;height:1px"></div></div>`);
   // a row: its name at the left, what it holds at the right edge
   const later = r => r.later && app.markLater ? '<span class="slater">later</span>' : '';
   const name = r => `<span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span>${later(r)}`;
@@ -676,8 +688,9 @@ function settingsHtml(s) {
   // the list under a row's button: rows like the lists under the rail, the panel 8 px around them; live.js puts it
   // under its button (over it, where there is no room), and a touch anywhere else shuts it
   if (menu) { const items = menu === 'theme' ? Object.entries(PAL).map(([k, p]) => ({ name: p.name, on: app.pal === k, act: 'set:theme:' + k, swatch: [p.bg, p.value, p.on, p.text] }))
+      : menu.startsWith('calpt|') ? calMenu(menu)
       : SET_MENUS[menu].map(([n, note]) => ({ name: n, note, on: ui.cfg[menu] === n, act: `set:pick:${menu}:${n}`, face: menu === 'font' ? n : '' }));
-    const mw = ({ theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
+    const mw = (menu.startsWith('calpt|') ? W3 : { theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
     out.push(`<div class="a" data-act="set:menu:" style="left:0;top:0;width:1024px;height:600px;z-index:2"></div>`
       + `<div class="a clist smenu" data-smenu="${menu}" style="visibility:hidden;left:0;top:0;width:${mw}px;z-index:3">${items.map(setPick).join('')}</div>`); }
   if (ui.kb) out.push(keyboardHtml(P));
@@ -779,7 +792,8 @@ function screen(s) {
     + `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
     + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">&#177; ${v('uncF')}</div><div class="dim" style="font-size:14px;margin-top:2px">${v('uncSpecA')}</div>`
     // the second line: the conditions and the period; while warming up it says so, in the palette's warning colour
-    + `<div class="${ui.warming ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`
+    // (on the user's calibration the line is theirs, in the text's colour: the range reads by a point of the user's)
+    + `<div class="${ui.warming || cal.inUse(sim.fn, sim.rangeIdx) ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`
     // PASS/FAIL is a control: it opens the limits
     + `<div class="a press" data-act="limits" role="button" style="left:${L}px;top:${inkBottom - GT.TH}px;width:${colW}px;height:${GT.TH}px;cursor:pointer"><span class="ltag bt" data-v="limit2"></span></div>`
     + reading(s, R, inkTop, F)

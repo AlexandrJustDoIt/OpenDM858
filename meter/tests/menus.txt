@@ -20,10 +20,9 @@ calc max
 expect calc MAX
 shot target/test-shots/math.png
 key back
+# the trigger key takes one reading, as SINGLE does
 key trig
-expect screen trigger
-key single
+expect screen main
 expect hold true
-shot target/test-shots/trigger.png
 key run
 expect hold false

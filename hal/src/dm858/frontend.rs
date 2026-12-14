@@ -81,6 +81,17 @@ pub enum WireRate {
     Fast = 2,
 }
 
+/// The DC volt input of the 100 mV and 1 V ranges: the divider on it (about 10 MOhm; 11.2 MOhm from the 10 V range
+/// up, which always have it), or off it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DcvInput {
+    /// The divider on the input.
+    #[default]
+    Divider,
+    /// The divider off the input (relay output Q6, the stock's "10G"): more than 10 GOhm.
+    High,
+}
+
 /// One configuration request for the front end. `range` is the stock index, `-1` for autorange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -91,6 +102,8 @@ pub struct Config {
     pub sensor: crate::dm858::sensor::SensorType,
     /// AD1 input chopper enable (R22 bits 4:3). `true` = stock chopped mode.
     pub chop: bool,
+    /// The DC volt input (ignored by the other functions).
+    pub dcv_input: DcvInput,
 }
 
 /// A raw reading.
@@ -113,11 +126,15 @@ pub struct RawReading {
     /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
     /// function's cold-junction sequence, the only time AD1 is switched over to the chip's own sensor; None otherwise.
     pub internal_temp_c: Option<f64>,
+    /// DC volts on 100 mV: the input's peaks reached where the range's amplifier clips (ConvFlags::PEAKS_OVER).
+    pub peaks_over: bool,
+    /// The count lies past the range's outermost calibration points: the value extends their outer segment.
+    pub extrapolated: bool,
 }
 
 impl RawReading {
     pub const fn from_value(function: WireFunction, range: i8, value: f64, timestamp_ns: u64) -> Self {
-        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None, internal_temp_c: None }
+        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None, internal_temp_c: None, peaks_over: false, extrapolated: false }
     }
 }
 
@@ -292,6 +309,9 @@ impl ConvFlags {
     pub const OVERLOAD: ConvFlags = ConvFlags(1 << 4);
     /// The same code as the conversion before: a steady input, or a new conversion a phase tracker could not tell.
     pub const SAME_CODE: ConvFlags = ConvFlags(1 << 5);
+    /// DC volts on 100 mV: since the conversion before, the input's peaks reached where the range's x10 amplifier
+    /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong.
+    pub const PEAKS_OVER: ConvFlags = ConvFlags(1 << 6);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0
@@ -442,7 +462,7 @@ pub struct Hy3131<B: Bus> {
 
 impl<B: Bus> Hy3131<B> {
     pub fn new(bus: B) -> Self {
-        Self { bus, config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true } }
+        Self { bus, config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() } }
     }
 }
 
@@ -624,7 +644,7 @@ impl Default for Sim {
 impl Sim {
     pub fn new() -> Self {
         Self {
-            config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true },
+            config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() },
             input: 1.234_567,
             n: 0,
             noise: 0.0,
@@ -685,6 +705,8 @@ impl FrontEnd for Sim {
             timestamp_ns: self.n * 1_000_000,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
         }))
     }
 
@@ -711,7 +733,7 @@ mod tests {
     fn sim_is_deterministic_and_reports_overload() {
         let mut s = Sim::new();
         s.set_input(2.0);
-        s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast, sensor: crate::dm858::sensor::SensorType::TcK, chop: true }).unwrap();
+        s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() }).unwrap();
         assert_eq!(s.full_scale(), 1.0);
         let r = s.read().unwrap().unwrap();
         assert!(r.overload);
@@ -745,7 +767,7 @@ mod tests {
             }
         }
         let mut h = Hy3131::new(NullBus);
-        let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true };
+        let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() };
         assert_eq!(h.configure(cfg), Err(FrontEndError::NotImplemented));
         assert!(matches!(h.read(), Err(FrontEndError::NotImplemented)));
     }

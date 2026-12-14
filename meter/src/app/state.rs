@@ -142,6 +142,11 @@ impl App {
                         // minutes, as Display > Dim when idle offers them
                         self.dim_after = v.trim().parse().ok().filter(|m| super::settings::DIM_AFTER.contains(m)).unwrap_or(0);
                     }
+                    "input_z" => {
+                        if let Some(z) = opendm858_dmm::InputZ::ALL.into_iter().find(|z| z.word() == v.trim()) {
+                            self.meter.set_input_z(z);
+                        }
+                    }
                     "cfg_ver" => {
                         // a version by hand, or "auto" for the meter's own
                         let v = v.trim().parse().ok().filter(|v| super::settings::CFG_VERS.contains(v));
@@ -189,12 +194,13 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\n",
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
             super::clock::offset_text(self.utc_offset_min),
             self.dim_after,
-            self.cfg_ver.map_or("auto".to_string(), |v| v.to_string())
+            self.cfg_ver.map_or("auto".to_string(), |v| v.to_string()),
+            self.meter.settings().input_z.word()
         ));
         // the network as it was last applied: changes that wait for APPLY are not kept
         content.push_str(&self.net_applied.save_lines());
@@ -214,6 +220,7 @@ impl App {
         if self.cfg_ver.is_some() {
             self.set_cfg_ver(None);
         }
+        self.meter.set_input_z(fresh.input_z);
         self.dimmed = false;
         self.apply_brightness();
         self.trend = super::trend::Trend::default();

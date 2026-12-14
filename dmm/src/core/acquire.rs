@@ -31,7 +31,7 @@ use super::reading::{Reading, Status};
 use super::sensor::{self, SensorParams};
 use super::timing;
 use super::trigger::{Trigger, TriggerModel};
-use crate::settings::{Function, Range, Rate};
+use crate::settings::{Function, InputZ, Range, Rate};
 
 /// What the acquisition measures, as the user set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +41,8 @@ pub struct Setup {
     pub range: Range,
     pub rate: Rate,
     pub chop: bool,
+    /// The DC volt input impedance of the 100 mV and 1 V ranges.
+    pub input_z: InputZ,
     pub filter: FilterSpec,
     pub quantity: Quantity,
     pub limits: Limits,
@@ -59,6 +61,7 @@ impl Default for Setup {
             range: Range::Auto,
             rate: Rate::Medium,
             chop: true,
+            input_z: InputZ::Divider,
             filter: FilterSpec::default(),
             quantity: Quantity::Measured,
             limits: Limits::default(),
@@ -129,6 +132,35 @@ pub struct Acquisition<C> {
     last: Option<Reading>,
     /// the conversion the last step took into a block
     taken: Option<Conversion>,
+    /// DC volts with autorange: the lowest range it may take while the input's peaks pass the one under it (set when
+    /// they sent it up); the readings in a row since whose peaks look like fitting that one; how many times in a row
+    /// going back under the floor met the peaks again at once (each doubles the readings it takes), and the readings
+    /// since it last went back
+    peaks_floor: Option<u8>,
+    fits: u8,
+    retries: u8,
+    since_release: u32,
+}
+
+/// The 100 mV range: the front end's comparator marks the conversions whose input reached this many times the
+/// range's full scale (+-162 mV, where its x10 amplifier comes near clipping) - PEAKS_OVER. On the range over it
+/// nothing watches that point, so autorange goes back under the floor when the peaks look like fitting with room to
+/// spare: from the conversions, their middle and this many times half their swing - a conversion's filter averages
+/// much of a mains swing away (half the conversions' swing measured 0.51 of a 50 Hz sine's peak, 0.39 of a 60 Hz
+/// one's, about 0.36 at an unlucky phase) - under FLOOR_ROOM of that point for FLOOR_READINGS readings in a row.
+const WATCH_SHARE: f64 = 1.62;
+const PEAK_MARGIN: f64 = 2.8;
+const FLOOR_ROOM: f64 = 0.8;
+const FLOOR_READINGS: u32 = 5;
+/// A swing the conversions do not show at all (one their filter averages away) looks like fitting at once: each
+/// time going back meets the peaks again within this many readings, the readings it takes double, up to MAX_RETRIES
+/// times.
+const RETRY_WITHIN: u32 = 10;
+const MAX_RETRIES: u8 = 4;
+
+/// The peaks of an input whose conversions ran from `lo` to `hi` (see PEAK_MARGIN).
+fn peaks(lo: f64, hi: f64) -> f64 {
+    ((hi + lo) / 2.0).abs() + PEAK_MARGIN * (hi - lo) / 2.0
 }
 
 /// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them.
@@ -162,6 +194,10 @@ impl<C: Converter> Acquisition<C> {
             counters: Counters::default(),
             last: None,
             taken: None,
+            peaks_floor: None,
+            fits: 0,
+            retries: 0,
+            since_release: u32::MAX,
         };
         let r = a.start_range(None);
         a.configure(r, now)?;
@@ -303,6 +339,7 @@ impl<C: Converter> Acquisition<C> {
             rate: s.rate.wire(),
             sensor: s.sensor,
             chop: s.chop,
+            dcv_input: s.input_z.dcv_input(),
         };
         let c = self.fe.configure(cfg, now)?;
         self.range = range;
@@ -358,11 +395,16 @@ impl<C: Converter> Acquisition<C> {
         self.configure(range, now)
     }
 
-    /// A new setup from `now`. A new function, sensor, rate or chopper configures the front end, and so does a range
+    /// A new setup from `now`. A new function, sensor, rate, chopper or DC volt input configures the front end, and so
+    /// does a range
     /// other than the running one; a new filter or quantity starts the filter over.
     pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
         let old = self.setup;
         self.setup = setup;
+        if old.function != setup.function || setup.range != Range::Auto {
+            // another function's ranges are not these; a range by hand takes no floor
+            self.peaks_floor = None;
+        }
         if old.function != setup.function {
             // another function's ranges are not these
             self.by_hand = None;
@@ -370,7 +412,8 @@ impl<C: Converter> Acquisition<C> {
         let same = old.function == setup.function
             && old.sensor == setup.sensor
             && old.rate == setup.rate
-            && old.chop == setup.chop;
+            && old.chop == setup.chop
+            && old.input_z == setup.input_z;
         let range = self.start_range(Some(old.function));
         if !same || range != self.range {
             return self.configure(range, now);
@@ -433,13 +476,25 @@ impl<C: Converter> Acquisition<C> {
         let f = self.setup.function;
         let saturated = c.flags.contains(ConvFlags::SATURATED);
         if self.phase == Phase::Search {
-            let t = ranges::autorange(f, self.range, c.value, saturated);
+            // the search decides on one conversion: never under the floor peaks over a range set
+            let t = ranges::autorange(f, self.range, c.value, saturated).max(self.peaks_floor.unwrap_or(0));
             if t != self.range {
                 self.counters.discarded += 1;
                 self.configure(t, now)?;
                 return Ok(Step::Busy);
             }
             self.phase = Phase::Measure;
+        }
+        if self.auto() && self.range < self.top() && c.flags.contains(ConvFlags::PEAKS_OVER) {
+            // peaks over this range clip its amplifier: no reading of it, as an overload; the range over it carries
+            // them - stay there while they last, longer each time going back met them again at once
+            self.counters.discarded += 1;
+            self.drop_block();
+            self.retries = if self.since_release < RETRY_WITHIN { (self.retries + 1).min(MAX_RETRIES) } else { 0 };
+            self.peaks_floor = Some(self.range + 1);
+            self.fits = 0;
+            self.configure(self.range + 1, now)?;
+            return Ok(Step::Busy);
         }
         if self.auto() && self.range < self.top() && (saturated || ranges::overloads(f, self.range, c.value)) {
             // autorange: an overload below the top range searches again at once; the block is cut short
@@ -456,7 +511,7 @@ impl<C: Converter> Acquisition<C> {
         }
         let (reading, measured) = self.finish();
         if self.auto() && measured.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
-            let t = ranges::autorange(f, self.range, measured, false);
+            let t = ranges::autorange(f, self.range, measured, false).max(self.peaks_floor.unwrap_or(0));
             if t < self.range {
                 self.configure(t, now)?;
             }
@@ -486,6 +541,30 @@ impl<C: Converter> Acquisition<C> {
             if c.flags.contains(ConvFlags::EXTRAPOLATED) {
                 status.insert(Status::EXTRAPOLATED);
             }
+            if c.flags.contains(ConvFlags::PEAKS_OVER) {
+                // (a range set by hand) peaks where the range's amplifier clips: the value cannot be trusted - an
+                // overload, and why; no conversion of the block is clean to keep, the converter's filter spans
+                // 25 ms and mains hum peaks every 20
+                status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+            }
+        }
+        if let Some(floor) = self.peaks_floor {
+            // the floor goes once the input looks like fitting the range under it again: DC volts, its conversions'
+            // peaks under 80 % of that range's watch point; AC volts show no peaks in an RMS - the readings' count
+            // alone, going back to meet the peaks again (and waiting longer each time it meets them)
+            let fits = if s.function == Function::Dcv && convs.len() > 1 {
+                let (lo, hi) = convs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| (lo.min(c.value), hi.max(c.value)));
+                peaks(lo, hi) < FLOOR_ROOM * WATCH_SHARE * ranges::full_scale(s.function, floor.saturating_sub(1))
+            } else {
+                true
+            };
+            self.fits = if fits { self.fits.saturating_add(1) } else { 0 };
+            if u32::from(self.fits) >= FLOOR_READINGS << self.retries {
+                self.peaks_floor = None;
+                self.since_release = 0;
+            }
+        } else {
+            self.since_release = self.since_release.saturating_add(1);
         }
         let combined = combine(self.timing.combine, &convs);
         let aux = last.aux;
@@ -498,8 +577,12 @@ impl<C: Converter> Acquisition<C> {
                     measured = f64::INFINITY.copysign(combined);
                 }
             }
-        } else if !status.contains(Status::NO_SIGNAL) && ranges::overloads(s.function, self.range, combined) {
-            status.insert(Status::OVERLOAD);
+        } else if !status.contains(Status::NO_SIGNAL) {
+            // a range set by hand shows what its converter carries past its overload point (ranges::shown_to)
+            let over = if self.auto() { ranges::overloads(s.function, self.range, combined) } else { ranges::overloads_shown(s.function, self.range, combined) };
+            if over {
+                status.insert(Status::OVERLOAD);
+            }
         }
         if status.contains(Status::NO_SIGNAL) {
             measured = f64::NAN;

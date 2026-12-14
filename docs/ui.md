@@ -21,13 +21,13 @@ how to add a screen, the fonts, and the scripts that test it.
   | `meter.slint` | the `Meter` global: every property the screens show and every callback a touch fires |
   | `theme.slint` | the colours (set from `src/theme.rs`, where each theme is a row of one palette table) and the faces |
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
-  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL, MATH, TRIGGER, the settings) and the function keys along the bottom |
+  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL, MATH, LIMITS - PASS or FAIL in its colour while the limit test is on - and the settings) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
   | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
-  | `pages.slint` | the screens in the body (Functions, Math, Trigger, 2ND), the update browser, the keyboards |
+  | `pages.slint` | the screens in the body (Functions, Math, 2ND), the update browser, the keyboards |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0) and DSEG7 Classic (SIL OFL), with their licences |
@@ -63,10 +63,20 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
   rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
-  colour, why there is none: warming up, uncalibrated, overload, no specification. Under it the limit test as a
-  button, PASS or FAIL filled, that opens the limits. Across the card's foot the bar graph: continuous, from zero to
-  the newest conversion on a scale that ends where the range overloads, the limits as lines on it. A frequency and a
-  period have no bar: the duty cycle, the pulse width and the reciprocal stand there.
+  colour, why there is none: warming up, uncalibrated or beyond the calibration points, overload, no specification.
+  In DC volts, at its foot, the
+  input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input
+  impedance), 11.2 MOhm from 10 V up; over it, in the warning colour, "Peaks over range" when the reading is OL for
+  its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts, alone,
+  when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). The
+  limit test is the rail's LIMITS button, PASS or FAIL in its colour, and opens the limits; the rail has no TRIGGER
+  (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
+  the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
+  the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
+  last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
+  300 ms after a conversion with peaks over its range, so the conversions between a clipped swing's peaks, which
+  look sound and are not, never show. A frequency and a period
+  have no bar: the duty cycle, the pulse width and the reciprocal stand there.
 - **The section** under it shows one of four views on one frame, picked by its tabs (`App::section`, kept in the
   settings): the trend, the histogram, the statistics, and the 2ND measurement where the front end has one. The tab
   row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
@@ -270,10 +280,12 @@ The whole screen, on its ground (`settings.slint`; the design it is built to is 
 the rail's last button and the curtain's All settings open it on the section shown last; the Display key on
 Display. In the rail's row the title - a section's name, a page's after it - with BACK on a page and CLOSE.
 
-- **The sections** in a column at the left, 56 px each: Measurement, Display, Sound, Network, Date & time, USB stick,
-  Updates, System, About. The open one stands on a piece of the cards' colour; a dot beside one says it wants a look -
-  the warning colour while the network has no link or changes wait for APPLY, or the clock is not set; the text's
-  while a release is on offer (`settings::dots`).
+- **The sections** in a column at the left, 56 px each: Measurement, Calibration, Display, Sound, Network, Date &
+  time, USB stick, Updates, System, About. The column scrolls: it holds more than the screen, and the last one it
+  shows is cut at the screen's foot to say so; a section opened by a key or a script is scrolled into sight. The open
+  one stands on a piece of the cards' colour; a dot beside one says it wants a look - the warning colour while the
+  network has no link or changes wait for APPLY, or the clock is not set; the text's while a release is on offer
+  (`settings::dots`).
 - **The open section** at the right, in groups: each a card under a small title, a report above them where the
   section has something to say (the address the meter has and by what; no Wi-Fi stick; the clock not set). The pane
   scrolls when they are taller than it.
@@ -301,6 +313,31 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   - the stock's `CFGVER`. Auto is the meter's own (`CFG_VER` of its `productconfig.ini`, 0 without one), the one it
   was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
   that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
+
+### Calibration
+
+The user's own calibration points, on the stock's calibration files (`app/calibration.rs`; the files and the decode
+in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
+
+- **The section:** Use my calibration, a switch - off, every range reads by the factory's points and the user's are
+  kept for when it is on again; the reference's uncertainty, typed once, as it goes with every point of the user's;
+  a card per function with a row per range that has a file, saying Factory or how many points of the user's it has;
+  EXPORT, which puts the factory's files as they are, the user's file and every point in a table (`points.csv`) on
+  the USB stick, in `OpenDM858/calibration/` and a folder of the date and time.
+- **A range's page** lists its points, the largest reference first: the factory's, their count in a button whose list
+  measures the point again, types its reference or its count, or gives it back to the factory's; the user's, in a
+  factory point's place or beside them; and where a range shows to 140 % (DC and AC volts 100 mV and 1 V) the
+  places at 130 % - and -130 % on DC - that nobody has measured: a point there takes the calibrated span past the
+  factory's full scale. ADD measures a point at any reference of the range; RESET, two taps, forgets the user's
+  points of the range.
+- **The guided step** (MEASURE, or Measure it again): the meter goes to the range at Slow and asks for a steady
+  reference on the input. The true value is the point's and can be typed; MEASURE waits until the reference's
+  uncertainty is typed too. It takes 32 readings, turns their mean back into the converter's count along the lines in
+  use (`hal::calibration::count_for`), and shows that count with its spread, what the factory's points read it as
+  and how far that is off. SAVE makes the point, and the meter goes back to the function, range and rate it was on.
+- **A reading on a range with a point of the user's** carries the reference's uncertainty on top of the data sheet's
+  figure, and the line that gave the period reads "My calibration + 0.002 %" in place of "1 year"
+  ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
 
 ### The keyboards
 
@@ -406,8 +443,9 @@ with a list, a toast, another theme and a page over each view.
 
 ### Nor is the bar graph's track
 
-The bar graph's track has a band of its own across the reading card (`bar.rs` draws it: the range and what it takes
-past its full scale, the fill from zero to the newest conversion, the limits' lines in their cuts; the card is the
+The bar graph's track has a band of its own across the reading card (`bar.rs` draws it: the range to its overload
+point and what it shows past that, the fill from zero to the newest conversion, the limits' lines in their cuts; the
+card is the
 two pieces above and below, as the panel is). Its scale's ticks and numbers and the limits' values stay items: they
 change with the range, the track with every conversion.
 

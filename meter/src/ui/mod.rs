@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
         let (mut v, mut app) = (view(), App::new());
-        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second] {
+        for s in [Screen::Functions, Screen::Math, Screen::Second] {
             app.run(Action::Screen(s));
             v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
             assert_eq!(app.screen, Screen::Main, "{s:?}");
@@ -1043,12 +1043,12 @@ mod tests {
         bar(&mut app, 0.0850);
         v.render(&app);
         let area = |r: &[Rect]| r.iter().map(|r| r.w * r.h).sum::<i32>();
-        // 100 mV, 120 % each way: 0.24 mV a pixel
+        // 100 mV, 140 mV each way: 0.28 mV a pixel
         bar(&mut app, 0.0851);
         assert!(v.bar_frame(&app).0.is_empty(), "a tenth of a millivolt is not a pixel of the bar");
         bar(&mut app, 0.0860);
         let rects = v.bar_frame(&app).0;
-        assert_eq!(rects, [Rect::new(20 + 841, 225, 4, 18)], "a millivolt: four columns of the track's rows");
+        assert_eq!(rects, [Rect::new(20 + 791, 225, 3, 18)], "a millivolt: three columns of the track's rows");
         // across the zero: from the one end to the other, and still not the track
         bar(&mut app, -0.0910);
         let rects = v.bar_frame(&app).0;
@@ -1063,7 +1063,7 @@ mod tests {
         }
     }
 
-    /// A conversion for the bar: DC volts on the 100 mV range, whose track is 0.24 mV a pixel from -120 to 120 mV.
+    /// A conversion for the bar: DC volts on the 100 mV range, whose track is 0.28 mV a pixel from -140 to 140 mV.
     fn bar_at(app: &mut App, value: f64) {
         app.bar = Some(opendm858_dmm::core::bar::Bar { function: Function::Dcv, value, overload: false, range: 0 });
     }
@@ -1071,7 +1071,8 @@ mod tests {
     #[test]
     fn the_bars_track_is_drawn_as_the_screen_drew_it() {
         // the track is pixels of ours under the screen's items (bar.rs): the card's colour about it, what the range
-        // takes past its full scale at both ends, the range, the fill from the zero in the middle, the limits' lines
+        // shows past the data sheet's span at both ends (a darker shade), the span, the fill from the zero in the
+        // middle, the limits' lines
         let (mut v, mut app) = (view(), App::new());
         bar_at(&mut app, 0.0600);
         (app.limit_on, app.limit_lo, app.limit_hi) = (true, -0.03, 0.09);
@@ -1083,26 +1084,28 @@ mod tests {
             let m = c(a).mix(&c(b), f);
             (m.red() as u32) << 16 | (m.green() as u32) << 8 | m.blue() as u32
         };
-        // the track's rows are 225 to 242, its columns 20 to 1003: 492 of them to the zero, 410 to a full scale
+        // the track's rows are 225 to 242, its columns 20 to 1003: 492 of them to the zero and 140 mV, 422 to the
+        // data sheet's 120 mV
+        let past = mix(t.unlit, t.panel, 0.45);
         for y in [225, 242] {
             assert_eq!(px(&v, 19, y), t.panel, "the card, left of the track");
             assert_eq!(px(&v, 1004, y), t.panel, "and right of it");
-            assert_eq!(px(&v, 20, y), mix(t.unlit, t.panel, 0.45), "past the range's full scale");
-            assert_eq!(px(&v, 20 + 81, y), mix(t.unlit, t.panel, 0.45));
-            assert_eq!(px(&v, 20 + 82, y), t.unlit, "the range, from -100 mV");
+            assert_eq!(px(&v, 20, y), past, "past the data sheet's span, what the range shows to -140 mV");
+            assert_eq!(px(&v, 20 + 69, y), past);
+            assert_eq!(px(&v, 20 + 70, y), t.unlit, "the span, from -120 mV");
             assert_eq!(px(&v, 20 + 491, y), t.unlit, "up to the zero");
             assert_eq!(px(&v, 20 + 492, y), t.bar_fill, "the fill, from the zero");
-            assert_eq!(px(&v, 20 + 737, y), t.bar_fill, "to 60 mV");
-            assert_eq!(px(&v, 20 + 738, y), t.unlit);
-            assert_eq!(px(&v, 20 + 901, y), t.unlit, "the range, to 100 mV");
-            assert_eq!(px(&v, 20 + 902, y), mix(t.unlit, t.panel, 0.45));
-            assert_eq!(px(&v, 1003, y), mix(t.unlit, t.panel, 0.45));
+            assert_eq!(px(&v, 20 + 702, y), t.bar_fill, "to 60 mV");
+            assert_eq!(px(&v, 20 + 703, y), t.unlit);
+            assert_eq!(px(&v, 20 + 913, y), t.unlit, "the span, to 120 mV");
+            assert_eq!(px(&v, 20 + 914, y), past);
+            assert_eq!(px(&v, 1003, y), past, "to 140 mV");
         }
         for x in [20, 500, 1003] {
             assert_eq!((px(&v, x, 224), px(&v, x, 243)), (t.panel, t.panel), "the card over and under the track");
         }
         // the limits: a line of two columns in a cut of four, three rows past the track either way
-        for (value, column) in [(-0.03, 369), (0.09, 861)] {
+        for (value, column) in [(-0.03, 387), (0.09, 808)] {
             for y in [222, 230, 245] {
                 let line: Vec<u32> = (column - 3..column + 3).map(|c| px(&v, 20 + c, y)).collect();
                 let beside = |c: usize| if (225..243).contains(&y) { px(&v, 20 + c, 228) } else { t.panel };
@@ -1117,6 +1120,10 @@ mod tests {
         v.bar_frame(&app);
         assert_eq!(px(&v, 20 + 600, 230), mix(t.fail, t.unlit, 0.72));
         app.limit_on = false;
+        // past the data sheet's span, short of what the range shows: the fill orange
+        bar_at(&mut app, 0.1300);
+        v.bar_frame(&app);
+        assert_eq!(px(&v, 20 + 930, 230), t.warn, "130 mV: orange");
         app.bar = app.bar.map(|b| opendm858_dmm::core::bar::Bar { overload: true, ..b });
         v.bar_frame(&app);
         assert!((0..984).all(|c| px(&v, 20 + c, 230) == t.danger), "from end to end");
@@ -1144,8 +1151,8 @@ mod tests {
         }
         let mark = told(&v);
         bar_at(&mut app, -0.0650);
-        // 5 mV: the twenty columns from 226 to 245
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
+        // 5 mV: the seventeen columns from 264 to 280
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 225, 17, 18)]);
         assert_eq!(told(&v), mark, "copied: the screen drew nothing");
         whole(&mut v, &app, "copied");
         // the range's list hangs from its button over the track's columns 197 to 294, the fill's end among them
@@ -1170,7 +1177,7 @@ mod tests {
         v.bar_frame(&app);
         let mark = told(&v);
         bar_at(&mut app, -0.0650);
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 225, 17, 18)]);
         assert_eq!(told(&v), mark, "the list is gone: copied");
         whole(&mut v, &app, "after the list");
         // the settings take the whole screen: the bar is out of sight, and a move of it draws nothing
@@ -1193,7 +1200,7 @@ mod tests {
         whole(&mut v, &app, "back from the page");
         let mark = told(&v);
         bar_at(&mut app, -0.0100);
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 410, 225, 41, 18)]);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 422, 225, 35, 18)]);
         assert_eq!(told(&v), mark);
         whole(&mut v, &app, "copied again");
     }
@@ -1352,6 +1359,8 @@ mod tests {
         );
         app.set_input(0.05);
         app.set_noise(0.02).unwrap();
+        // on 100 mV by hand: swings this wide reach past the range, and autorange would take them to 1 V
+        app.run(Action::Range(0));
         app.run(Action::TrendSpanSet(crate::app::TrendSpan::S10));
         for _ in 0..300 {
             app.measure();

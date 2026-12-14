@@ -24,6 +24,7 @@ use crate::net::NetConfig;
 mod action;
 mod beep;
 mod boot;
+pub mod calibration;
 mod clock;
 mod files;
 mod logger;
@@ -65,7 +66,6 @@ pub enum Screen {
     Browse,
     Functions,
     Math,
-    Trigger,
     Second,
     /// What's new in the release on offer (System > Updates, or the popup when one is found)
     Notes,
@@ -78,7 +78,6 @@ impl Screen {
             Self::Browse => "browse",
             Self::Functions => "functions",
             Self::Math => "math",
-            Self::Trigger => "trigger",
             Self::Second => "second",
             Self::Notes => "notes",
         }
@@ -132,6 +131,8 @@ pub enum Armed {
     ShutDown,
     Forget,
     Reset,
+    /// Calibration: a range back to the factory's points.
+    CalReset,
 }
 
 /// How dim the screen goes when it is left alone (Display > Dim when idle), in percent of the backlight at most.
@@ -306,6 +307,8 @@ pub struct App {
     pub section: Section,
     /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
     state_file: Option<PathBuf>,
+    /// The settings' Calibration section: the user's points (in a file beside the settings), the guided step.
+    pub cal: calibration::Calibration,
     /// The time the display smoothing and the trend run on.
     pub clock: Clock,
     /// The internal temperature and its warm-up judgement: the SoC sensor on the meter, the `itemp` command in scripts.
@@ -341,6 +344,10 @@ impl App {
     /// A meter on `meter` that reads its settings from `state_file` (if it exists), writes them back there on a
     /// change, and runs on `clock`.
     pub fn start(meter: CoreMeter, state_file: Option<PathBuf>, clock: Clock) -> Self {
+        // the tests read the repository's copy of a unit's calibration files: set before any test reads one, as the
+        // files are read once
+        #[cfg(test)]
+        calibration::tests::with_files();
         let soc_thermal = if meter.is_sim() {
             None
         } else {
@@ -427,6 +434,7 @@ impl App {
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: trend::Trend::default(),
             section: Section::default(),
+            cal: calibration::Calibration::load(state_file.as_deref()),
             state_file,
             warmup: Warmup::new(),
             soc_thermal,
@@ -710,6 +718,7 @@ impl App {
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
             KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
+            KbTarget::CalUncertainty | KbTarget::CalTruth | KbTarget::CalRef(_) | KbTarget::CalCount(_) => return None,
         })
     }
 

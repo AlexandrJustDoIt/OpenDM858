@@ -15,6 +15,8 @@
 #![allow(clippy::too_many_arguments)]
 
 /// 52-byte HY3131 config buffer (26 pairs of {reg, val}) + computed 595 byte.
+use super::frontend::DcvInput;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StockConfig {
     /// 26 pairs `[reg<<0, val]` in the order written by `ADCInitial` (register field, not shifted).
@@ -508,8 +510,33 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
             }
         }
     }
+    // The DC volt input of the 100 mV and 1 V ranges: High takes the divider off the input (Q6), the stock's 0x43
+    // for its "10G".
+    if ui.func == 0 && cfg.range <= 1 && cfg.dcv_input == DcvInput::High {
+        stock.m595 |= Q6_DIVIDER_OFF;
+    }
+    // The 100 mV range: the comparator watches OP1's output (the x10 amplifier) with both thresholds at their ends,
+    // +-162 mV at the input - where a swing's peaks near the amplifier's clipping (stock_hw's peaks_seen). The row's
+    // own R20 selects an input for a comparator it leaves off.
+    if ui.func == 0 && cfg.range == 0 {
+        set_reg_bits(&mut stock.hy3131, 0x20, 0xff, CMP_ON_OP1O);
+        set_reg_bits(&mut stock.hy3131, 0x21, 0xff, 0x00);
+    }
+    // AC volts: the peak hold keeps AD2's highest and lowest sample (stock_hw's AC peaks watch)
+    if ui.func == 1 {
+        set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
+    }
     Ok(stock)
 }
+
+/// R29: the peak hold on (ENPKH), and its input (PKHSEL: 00 is AD2's samples).
+pub const ENPKH: u8 = 0x04;
+const PKHSEL_MASK: u8 = 0x03;
+
+/// The 595's Q6: set, RL4 lets go and the divider's 10 MOhm is off the V jack.
+const Q6_DIVIDER_OFF: u8 = 0x40;
+/// R20: the comparator's input on OP1's output (SCMPI = 010) and the comparator on (ENCMP).
+pub const CMP_ON_OP1O: u8 = 0x50;
 
 /// The 595 byte's and the HY3131 row's indices of the top current ranges on model `m`; `None` for any other
 /// configuration. DCI "3A" is the fine row on the DM858E - its stock's top range, calibrated there by `cali_2_5` - but
@@ -638,7 +665,7 @@ mod tests {
         use super::super::frontend::{Config, WireFunction, WireRate};
         use crate::dm858::sensor::SensorType;
         for rate in [WireRate::Slow, WireRate::Medium, WireRate::Fast] {
-            let cfg = Config { function: WireFunction::Cont, range: 0, rate, sensor: SensorType::TcK, chop: true };
+            let cfg = Config { function: WireFunction::Cont, range: 0, rate, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() };
             let row = row_for(&cfg).unwrap();
             let reg = |r: u8| (0..26).map(|i| (row.hy3131[2 * i], row.hy3131[2 * i + 1])).find(|p| p.0 == r).unwrap().1;
             // the stock's AD1 over 256, a result every 1.5625 ms; the pre-filter's 10 kOhm, the rest of R33 the stock's
@@ -737,6 +764,60 @@ mod tests {
             assert!(differ.iter().all(|r| [0x20, 0x23].contains(r)), "range {range}: only R20 and R23 differ, not {differ:x?}");
         }
         assert_eq!(rows(2, false), rows(2, true));
+    }
+
+    /// The DC volt input: High takes the divider off (Q6) on 100 mV and 1 V only; no row changes.
+    #[test]
+    fn the_dc_volt_input_sets_the_low_ranges_only() {
+        use super::super::frontend::{Config, DcvInput, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let row = |function, range, dcv_input| {
+            row_for(&Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input }).unwrap()
+        };
+        let dcv = WireFunction::Dcv;
+        for range in [0, 1] {
+            let (divider, high) = (row(dcv, range, DcvInput::Divider), row(dcv, range, DcvInput::High));
+            assert_eq!(high.hy3131, divider.hy3131, "range {range}: the row stays");
+            assert_eq!((divider.m595, high.m595), (0x03, 0x43), "range {range}: the stock's 0x43");
+        }
+        for range in [2, 3, 4] {
+            assert_eq!(row(dcv, range, DcvInput::High), row(dcv, range, DcvInput::Divider), "range {range}: the divider stays");
+        }
+        assert_eq!(row(WireFunction::Acv, 0, DcvInput::High), row(WireFunction::Acv, 0, DcvInput::Divider), "DC volts only");
+    }
+
+    /// The 100 mV range turns the comparator on over OP1's output, both thresholds at their ends; no other range
+    /// touches it.
+    #[test]
+    fn the_100mv_range_watches_its_amplifier() {
+        use super::super::frontend::{Config, DcvInput, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let reg = |s: &StockConfig, r: u8| (0..26).find(|i| s.hy3131[2 * i] == r).map(|i| s.hy3131[2 * i + 1]).unwrap();
+        let row = |function, range| {
+            row_for(&Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input: DcvInput::Divider }).unwrap()
+        };
+        let mv = row(WireFunction::Dcv, 0);
+        assert_eq!((reg(&mv, 0x20), reg(&mv, 0x21)), (CMP_ON_OP1O, 0x00));
+        for (function, range) in [(WireFunction::Dcv, 1), (WireFunction::Dcv, 2), (WireFunction::Acv, 0), (WireFunction::Ohm2, 0)] {
+            assert_ne!(reg(&row(function, range), 0x20), CMP_ON_OP1O, "{function:?} {range}");
+        }
+    }
+
+    /// AC volts keep AD2's peaks (the peak hold on its samples), the RMS converter and its filter as the stock's rows
+    /// have them; nothing else has the peak hold.
+    #[test]
+    fn ac_volts_hold_their_peaks() {
+        use super::super::frontend::{Config, DcvInput, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let reg = |s: &StockConfig, r: u8| (0..26).find(|i| s.hy3131[2 * i] == r).map(|i| s.hy3131[2 * i + 1]).unwrap();
+        let row = |function, range| {
+            row_for(&Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input: DcvInput::Divider }).unwrap()
+        };
+        for range in 0..=4 {
+            assert_eq!(reg(&row(WireFunction::Acv, range), 0x29), 0xe0 | ENPKH, "range {range}");
+        }
+        assert_eq!(reg(&row(WireFunction::Aci, 0), 0x29) & ENPKH, 0, "AC current: not measured, no peaks watch");
+        assert_eq!(reg(&row(WireFunction::Dcv, 0), 0x29) & ENPKH, 0);
     }
 
     /// The 595 map of docs/dm858-595-map.md, held by the observed stock bytes.

@@ -30,7 +30,7 @@ function render() {
   updatePanel();
   writeHash();
 }
-const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui);
+const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui) + calKeyNow();
 function setupCanvas(cv) {
   const w = parseFloat(cv.style.width), h = parseFloat(cv.style.height), dpr = (window.devicePixelRatio || 1) * (app.scale || 1);
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -56,7 +56,9 @@ function fastValues() {
     sec2: sim.hist2.len ? sim.hist2.v[(sim.hist2.head - 1 + HN) % HN].toFixed(4) : '\u2014',
     clock: nowD().toTimeString().slice(0, 5),
   };
-  const U = sim.uncertainty(sim.shown), sp = sim.spec();
+  // on the user's calibration the reference's uncertainty adds to the data sheet's terms
+  const mine = cal.inUse(sim.fn, sim.rangeIdx) && cal.unc != null;
+  const U = sim.uncertainty(sim.shown) + (mine && typeof sim.shown === 'number' && isFinite(sim.shown) ? Math.abs(sim.shown) * cal.unc / 100 : 0), sp = sim.spec();
   const unitNow = sim.r()[1], base = unitNow.length > 1 && '\u00b5mkMn'.includes(unitNow[0]) ? unitNow.slice(1) : unitNow;
   // the uncertainty: one prefix and one number of decimals per range, the number padded to the range's widest with figure
   // spaces, so the line never changes width while the reading moves (only with the range): the prefix keeps the range's
@@ -82,7 +84,10 @@ function fastValues() {
   // instead of the period, which does not hold yet
   const extra = sp ? sp.notes.filter(n => !n.startsWith('+0.2')).map(n => n === 'the spec needs REL' ? 'with REL' : n.replace(' sine', '')) : [];
   vals.uncSpecA = sp ? `${sp.pr} % + ${sp.pg} %${sp.add ? ' + 0.2 \u03a9' : ''}` : 'set by the sensor';
-  vals.uncSpecB = (extra.length && sp ? extra.join(', ') + ' \u00b7 ' : '') + (ui.warming ? 'warming up' : '1 year');
+  calValues(vals);
+  // on the user's calibration the line says so, with the reference's term, in the period's place
+  const own = cal.inUse(sim.fn, sim.rangeIdx);
+  vals.uncSpecB = (extra.length && sp ? extra.join(', ') + ' \u00b7 ' : '') + (ui.warming ? 'warming up' : own ? `My calibration${mine ? ` + ${+cal.unc.toPrecision(3)} %` : ''}` : '1 year');
   vals.valueU = sim.shown;
   const lim = sim.limits();
   // the curtain: the log's count and time; how long the meter has been on (18 min while it warms up in the demo)
@@ -177,17 +182,16 @@ function bindOneSlider(sl) {
 // when it is longer than the room
 function bindSettings() {
   const l = app.root.querySelector('[data-slist]'), mark = app.root.querySelector('[data-smark]'); if (!l) return;
+  const nav = app.root.querySelector('[data-snav]');
+  if (nav) { const on = nav.querySelector('.snav.on'); nav.scrollTop = app.navScroll || 0;
+    if (on && (on.offsetTop < nav.scrollTop || on.offsetTop + on.offsetHeight > nav.scrollTop + nav.clientHeight)) nav.scrollTop = on.offsetTop + on.offsetHeight - nav.clientHeight;
+    nav.addEventListener('scroll', () => { app.navScroll = nav.scrollTop; }); dragScroll(nav); }
   app.setScroll = app.setScroll || {};
   const place = () => { const over = l.scrollHeight - l.clientHeight; if (over <= 0) { mark.style.height = '0'; return; }
     const h = Math.max(24, l.clientHeight * l.clientHeight / l.scrollHeight); mark.style.height = h.toFixed(1) + 'px'; mark.style.transform = `translateY(${(l.scrollTop / over * (l.clientHeight - h)).toFixed(1)}px)`; };
   l.scrollTop = app.setScroll[l.dataset.slist] || 0; place();
   l.addEventListener('scroll', () => { app.setScroll[l.dataset.slist] = l.scrollTop; place(); });
-  let from = null;
-  l.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.target.closest('[data-slider]')) from = { y: e.clientY, top: l.scrollTop, moved: false }; });
-  l.addEventListener('pointermove', e => { if (!from) return; const dy = (e.clientY - from.y) / (app.scale || 1);
-    if (Math.abs(dy) > 6) from.moved = true; if (from.moved) l.scrollTop = from.top - dy; });
-  const up = () => { if (from && from.moved) app.curtainGuard = performance.now(); from = null; };
-  l.addEventListener('pointerup', up); l.addEventListener('pointerleave', up); l.addEventListener('pointercancel', up);
+  dragScroll(l);
   const m = app.root.querySelector('[data-smenu]'), a = m && app.root.querySelector(`[data-anchor="${m.dataset.smenu}"]`);
   if (m && a) { const root = app.root.querySelector('[data-settings]').getBoundingClientRect(), z = root.width / 1024, r = a.getBoundingClientRect();
     const right = (r.right - root.left) / z, at = (r.top - root.top) / z, ab = (r.bottom - root.top) / z, full = m.scrollHeight + 2, below = 596 - (ab + 8), above = at - 8 - 46;   // (not over the rail's row)
@@ -196,16 +200,39 @@ function bindSettings() {
     m.style.left = (right + 9 - m.offsetWidth).toFixed(1) + 'px'; m.style.top = y.toFixed(1) + 'px'; m.style.height = h.toFixed(1) + 'px'; m.style.visibility = 'visible';
     const on = m.querySelector('.on'); if (on && h < full) m.scrollTop = on.offsetTop - h / 2 + 22; }
 }
+// a mouse's drag scrolls a list as a finger does by itself (and a drag is no tap)
+function dragScroll(l) {
+  let from = null;
+  l.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.target.closest('[data-slider]')) from = { y: e.clientY, top: l.scrollTop, moved: false }; });
+  l.addEventListener('pointermove', e => { if (!from) return; const dy = (e.clientY - from.y) / (app.scale || 1);
+    if (Math.abs(dy) > 6) from.moved = true; if (from.moved) l.scrollTop = from.top - dy; });
+  const up = () => { if (from && from.moved) app.curtainGuard = performance.now(); from = null; };
+  l.addEventListener('pointerup', up); l.addEventListener('pointerleave', up); l.addEventListener('pointercancel', up);
+}
 // the settings' taps: a section, a page under it, a switch, a choice, a list under a button, a keyboard and its
 // keys, a command; the dangerous ones wait 3 s for a second tap
 function setAct(k) {
   const c = ui.cfg, [verb, a, ...rest] = k.split(':'), b = rest.join(':');
-  const open = (sec, page = null) => { ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
+  // (leaving the guided calibration step forgets what it measured)
+  const open = (sec, page = null) => { if (cal.step && !(page || '').startsWith('calstep-')) cal.discard();
+    ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
   if (verb === 'open') open(a || (app.setLast || 'measure'), b || null);
-  else if (verb === 'close') { app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
+  else if (verb === 'close') { cal.discard(); app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
   else if (verb === 'sec') open(a);
   else if (verb === 'page') open(ui.set.sec, a);
-  else if (verb === 'back') open(ui.set.sec);
+  else if (verb === 'back') { const m = ui.set.page && /^calstep-(.+)$/.exec(ui.set.page); open(ui.set.sec, m ? 'cal-' + m[1] : null); }
+  // the calibration: the switch, a point measured (a 130 % place, again, one added), typed, back to the factory's,
+  // the guided step's MEASURE and SAVE, the export
+  else if (verb === 'cal') { const [op, ...p] = a.split('|'); ui.set.menu = null;
+    if (op === 'use') cal.use = !cal.use;
+    else if (op === 'export') { cal.export(); toast(`Saved on the stick in ${cal.exported} (demo)`); }
+    else if (op === 'measure' || op === 'again') { const [fn, r, i, ref] = p; cal.open(fn, +r, +ref, i === '' ? null : +i); open(ui.set.sec, `calstep-${fn}-${r}`); }
+    else if (op === 'add') { const [fn, r] = p; cal.open(fn, +r); open(ui.set.sec, `calstep-${fn}-${r}`); }
+    else if (op === 'edit') setAct('kb:' + p.join('|'));
+    else if (op === 'undo') { const [fn, r, i, ref] = p; cal.undo(fn, +r, { i: i === '' ? null : +i, ref: +ref }); toast(i === '' ? 'Point removed' : 'The factory\u2019s point again'); }
+    else if (op === 'run') cal.measure();
+    else if (op === 'save') { const { fn, r } = cal.step; cal.save(); open(ui.set.sec, `cal-${fn}-${r}`); toast('Point saved: this range reads by it now'); }
+  }
   else if (verb === 'tog') {
     if (a === 'beeper') ui.beeper = !ui.beeper; else if (a === 'limits') ui.limitsoff = !ui.limitsoff;
     else if (a === 'remote') curAct('remote'); else c[a] = !c[a];
@@ -221,6 +248,7 @@ function setAct(k) {
   else if (verb === 'arm') {
     if (ui.confirm === a) { ui.confirm = null;
       if (a === 'forget') { c.ssid = ''; c.psk = ''; c.wifiOn = false; toast('Network forgotten'); }
+      else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.reset(m[1], +m[2]); toast('This range reads by the factory\u2019s points again'); }
       else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
     else { ui.confirm = a; clearTimeout(app.confirmT); app.confirmT = setTimeout(() => { ui.confirm = null; }, 3000); }
   }
@@ -607,7 +635,6 @@ function act(a) {
     case 'rel': sim.toggleRel(); break;
     case 'clear': sim.clearStats(); break;
     case 'math': toast('Math (dB, dBm, statistics) opens its own page (not in the demo)'); break;
-    case 'trigger': toast('The trigger settings open their own page (not in the demo)'); break;
     case 'menu': setAct('open'); break;
     default: toast(a); break;
   }
@@ -623,6 +650,8 @@ function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (PAL[h.get('pal')]) app.pal = h.get('pal');
   if (h.get('sig') && SCENARIOS[h.get('sig')]) sim.scenario = h.get('sig');
+  // a settings section, or a page in it (set=cal:cal-dcv-0), opened at the start
+  if (h.get('set')) setAct('open:' + h.get('set'));
 }
 function writeHash() { history.replaceState(null, '', `#pal=${app.pal}&sig=${sim.scenario}`); }
 
@@ -690,6 +719,8 @@ function fit() {
 
 function frame(ts) {
   sim.tick();
+  // the guided calibration step takes its readings at 10 a second
+  if (cal.step && cal.step.phase === 'run' && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.tick(); }
   if (!app.drag && keyNow() !== app.key) render();
   if (ts - app.last >= 1000 / app.fps - 2) {
     app.last = ts;

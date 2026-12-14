@@ -62,13 +62,13 @@ mod tests {
             assert!(inside > 8 && !edge, "icon {col}: {inside} px of ink, on the edge: {edge}");
         }
         assert_eq!(cell(10, 1).0, 0, "and nothing in a cell without one");
-        // the curtain's: twelve tiles' in row 2, seven more in row 3; the settings' five after them, and the lock in
-        // row 4
-        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..12).map(|c| (c, 3))).chain([(0, 4)]) {
+        // the curtain's: twelve tiles' in row 2, seven more in row 3; the settings' five after them, and the lock and
+        // Calibration's dial in row 4
+        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..12).map(|c| (c, 3))).chain([(0, 4), (1, 4)]) {
             let (inside, edge) = cell(col, row);
             assert!(inside > 8 && !edge, "icon {col} of row {row}: {inside} px of ink, on the edge: {edge}");
         }
-        assert_eq!(cell(1, 4).0, 0);
+        assert_eq!(cell(2, 4).0, 0);
         // the power menu's two, 48 x 48 in the last row (from y 160)
         let big = |col: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((160 + y) * 576 + col * 48 + x) as usize].a;
@@ -139,7 +139,7 @@ mod tests {
         look(&mut app, "a list over the settings");
         app.run(Action::Back);
         app.run(Action::SettingsToggle);
-        for screen in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second] {
+        for screen in [Screen::Functions, Screen::Math, Screen::Second] {
             app.run(Action::Screen(screen));
             look(&mut app, screen.name());
         }

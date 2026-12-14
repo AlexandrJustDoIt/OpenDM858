@@ -35,13 +35,16 @@ pub enum ListKind {
     TrendSpan,
     /// The filters, from Measurement > Filter.
     Filter,
+    /// What a calibration point can do, from its count's button: measure it again, type its reference or its count,
+    /// back to the factory's.
+    CalPoint(super::calibration::PointRef),
 }
 
 impl ListKind {
     /// It may be opened from the settings or the curtain (and then stays over them), rather than from the rail
     /// alone. The sensor types are both: the rail's range button in the Sensor function, and Measurement.
     pub fn in_menu(self) -> bool {
-        matches!(self, ListKind::ValueFace | ListKind::Theme | ListKind::TrendSpan | ListKind::Filter | ListKind::Sensor)
+        matches!(self, ListKind::ValueFace | ListKind::Theme | ListKind::TrendSpan | ListKind::Filter | ListKind::Sensor | ListKind::CalPoint(_))
     }
 
     /// The word scripts use: `range`, `rate`, `sensor`, `face`, `theme`, `span`, `filter`.
@@ -54,6 +57,7 @@ impl ListKind {
             ListKind::Theme => "theme",
             ListKind::TrendSpan => "span",
             ListKind::Filter => "filter",
+            ListKind::CalPoint(_) => "calpoint",
         }
     }
 }
@@ -248,15 +252,23 @@ impl App {
             Some(i) => self.overlays.truncate(i),
             None => self.overlays.clear(),
         }
+        // (the calibration's step lets the meter go back to what it was, once its page is left)
+        if self.cal.step.as_ref().is_some_and(|s| page.sub != Some(super::settings::Sub::CalStep(s.at))) {
+            self.cal_step_close();
+        }
         self.overlays.push(Overlay::Settings(page));
         self.settings_last = page.section;
         self.armed = None;
     }
 
-    /// From a page of the settings to its section, closing whatever was open over it.
+    /// From a page of the settings to the one over it - a range's from its step's - or to its section, closing
+    /// whatever was open over it.
     pub(super) fn settings_back(&mut self) {
         if let Some(page) = self.settings_page() {
-            self.open_settings(Page::section(page.section));
+            match page.sub.and_then(super::settings::Sub::back) {
+                Some(up) => self.open_settings(Page::sub(up)),
+                None => self.open_settings(Page::section(page.section)),
+            }
         }
     }
 
@@ -266,6 +278,7 @@ impl App {
             self.overlays.truncate(i);
             self.armed = None;
         }
+        self.cal_step_close();
     }
 
     /// Closes the install question; `false` when it was not open.

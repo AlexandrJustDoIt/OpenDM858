@@ -185,15 +185,6 @@ pub fn body(app: &App) -> Vec<Button> {
             // the statistics take the top strip, the calculations sit below
             grid(items, 4, 3, page_area(116))
         }
-        Screen::Trigger => {
-            let holding = app.meter.is_holding();
-            grid(vec![
-                item("Auto Trig", Action::Run, !holding),
-                item("Single", Action::Single, false),
-                item("Hold", Action::RunHold, holding),
-                item("Back", Action::Back, false),
-            ], 2, 2, page_area(TITLE))
-        }
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
@@ -698,6 +689,26 @@ pub struct PickView {
 pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
     let pick = |name: &str, note: &str, on: bool, action: Action| PickView { name: name.into(), note: note.into(), face: String::new(), swatch: None, on, action };
     match kind {
+        // a calibration point's: measure it again, type its reference or its count, back to the factory's (an added one
+        // goes)
+        ListKind::CalPoint(p) => {
+            use crate::app::calibration::Whose;
+            use crate::app::settings::{cal_ref_text, count_text};
+            let mut out = vec![
+                pick("Measure it again", "Reference on the input", false, Action::CalAgain(p)),
+                pick("Type the reference", "From a certificate", false, Action::KbOpen(crate::keyboard::KbTarget::CalRef(p))),
+                pick("Type the count", "The converter\u{2019}s count", false, Action::KbOpen(crate::keyboard::KbTarget::CalCount(p))),
+            ];
+            match app.cal.point(p).map(|v| v.whose) {
+                Some(Whose::Mine { factory: Some(f), .. }) => {
+                    let was = format!("{} at {}", cal_ref_text(p.at, p.at.to_plain(f.reference)), count_text(f.count));
+                    out.push(pick("Back to the factory\u{2019}s", &was, false, Action::CalUndo(p)));
+                }
+                Some(Whose::Mine { factory: None, .. }) => out.push(pick("Remove it", "An added point", false, Action::CalUndo(p))),
+                _ => {}
+            }
+            out
+        }
         ListKind::Filter => {
             let on = crate::app::filter_name(&app.meter.filter());
             let notes = ["by the reading rate", "every reading as measured", "the mean of the last 10", "the mean of the last 50", "one reading from every 10"];

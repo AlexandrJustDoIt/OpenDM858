@@ -21,5 +21,5 @@ pub mod warmup;
 pub use crate::core::math::Calculation;
 pub use crate::core::trigger::Source as TriggerSource;
 pub use reading::{scpi_number, Reading, Unit};
-pub use settings::{Function, Range, Rate, Settings};
+pub use settings::{Function, InputZ, Range, Rate, Settings};
 pub use warmup::{Warmup, WarmupState};

@@ -44,6 +44,8 @@ pub enum Command {
     /// The front end's own setup changed (the board's configuration version): it is configured again, and the
     /// readings start a new segment.
     Reconfigure,
+    /// The DC volt input impedance of the 100 mV and 1 V ranges: a new segment.
+    InputZ(crate::settings::InputZ),
     Filter(FilterSpec),
     /// The read-out's calculation. REL without a reference takes the next reading as one.
     Calc(Calculation),
@@ -131,7 +133,13 @@ pub struct Instrument<C> {
     beeper: Beeper,
     sound: Option<Sound>,
     bar: Arc<BarSlot>,
+    /// peaks over the range: the function and range they were on, and until when they hold the bar (PEAKS_HOLD_NS)
+    peaks_held: Option<(Function, u8, u64)>,
 }
+
+/// How long a conversion with peaks over its range keeps the bar and the beeper at "too much": the conversions between
+/// a clipped swing's peaks look sound and are not (the watch flags those after a peak; the reading they make is OL).
+const PEAKS_HOLD_NS: u64 = 300_000_000;
 
 impl<C: Converter> Instrument<C> {
     /// An instrument over `fe`, configured at `now`, holding until Run.
@@ -150,6 +158,7 @@ impl<C: Converter> Instrument<C> {
             beeper: Beeper::default(),
             sound: None,
             bar: Arc::new(BarSlot::default()),
+            peaks_held: None,
         })
     }
 
@@ -255,6 +264,12 @@ impl<C: Converter> Instrument<C> {
                 self.acq.reconfigure(now)?;
                 self.new_segment();
             }
+            Command::InputZ(z) => {
+                s.input_z = z;
+                self.acq.set(s, now)?;
+                self.new_segment();
+            }
+
             Command::Filter(f) => {
                 s.filter = f;
                 self.acq.set(s, now)?;
@@ -330,10 +345,18 @@ impl<C: Converter> Instrument<C> {
         self.fault = step.as_ref().err().copied();
         if let Some(c) = self.acq.taken().copied() {
             let s = *self.acq.setup();
+            // the same end as the readings: a range set by hand shows what its converter carries (ranges::shown_to)
+            let past = if s.range == Range::Auto { ranges::overloads } else { ranges::overloads_shown };
+            let range = self.acq.range();
+            if c.flags.contains(ConvFlags::PEAKS_OVER) {
+                self.peaks_held = Some((s.function, range, now.saturating_add(PEAKS_HOLD_NS)));
+            }
+            let held = self.peaks_held.is_some_and(|(f, r, until)| f == s.function && r == range && now < until);
             let open = c.flags.contains(ConvFlags::SATURATED)
                 || c.flags.contains(ConvFlags::OVERLOAD)
+                || held
                 || !c.value.is_finite()
-                || ranges::overloads(s.function, self.acq.range(), c.value);
+                || past(s.function, range, c.value);
             let heard = Heard {
                 function: s.function,
                 value: (!open).then_some(c.value),
@@ -809,6 +832,28 @@ mod tests {
         assert!(!b.readings.is_empty(), "readings came");
         assert!(b.readings.iter().all(|r| r.status.contains(Status::OVERLOAD)), "none of them could show the touch");
         assert!(b.inst.bar().take().is_some_and(|s| s.overload), "open again");
+    }
+
+    /// A swing clipped past a range set by hand: the watch flags one conversion in three, those between look sound. The
+    /// bar stays at "too much" from the first flag, frame after frame, and lets go a while after the last.
+    #[test]
+    fn peaks_over_hold_the_bar_at_too_much() {
+        let mut b = Bench::new(Function::Dcv, 0.05, 11);
+        b.apply(Command::Range(Range::Index(0)));
+        b.run(S);
+        assert!(b.inst.bar().take().is_some_and(|s| !s.overload), "a value before");
+        b.inst.acquisition_mut().front_end_mut().set_peaks_every(3);
+        b.run(20 * MS);
+        let _ = b.inst.bar().take();
+        for frame in 0..30 {
+            b.run(16 * MS);
+            assert!(b.inst.bar().take().is_some_and(|s| s.overload), "frame {frame}: too much, not a clipped value");
+        }
+        b.inst.acquisition_mut().front_end_mut().set_peaks_every(0);
+        b.run(PEAKS_HOLD_NS + 50 * MS);
+        let _ = b.inst.bar().take();
+        b.run(16 * MS);
+        assert!(b.inst.bar().take().is_some_and(|s| !s.overload), "the swing gone: the value again");
     }
 
     #[test]

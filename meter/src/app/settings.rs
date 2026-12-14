@@ -1,15 +1,17 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The settings: what each of their sections and pages holds, as the screen shows it. Nine sections in the column at
-//! the left; the open one's rows at the right, in groups - each group a card under a small title - and two pages that
-//! open from a row (the Wi-Fi networks, the hardware). A row is a name, a dim line about it, and what it holds at the
+//! The settings: what each of their sections and pages holds, as the screen shows it. Ten sections in the column at
+//! the left (it scrolls); the open one's rows at the right, in groups - each group a card under a small title - and
+//! the pages that open from a row (the Wi-Fi networks, the hardware, a range's calibration and the step that measures
+//! a point of it). A row is a name, a dim line about it, and what it holds at the
 //! card's right edge: a switch, a choice of a few, a value picked from a list that opens under its button, a value
 //! typed on a keyboard, a page of its own, a command, or a fact that is only read. `ui/layout.rs` places them and
 //! `ui/settings.slint` draws them; a row's control runs its [`Action`].
 //!
 //! Changes to the network wait for APPLY ([`App::settings_pending`]), so a slip of the finger cuts nothing off.
 
+use super::calibration::{function_name, CalRange, PointRef, Whose, FUNCTIONS, STEP_N};
 use super::{Action, App, ListKind, Severity};
 use crate::keyboard::KbTarget;
 use crate::net::NetMode;
@@ -19,6 +21,7 @@ use crate::net::NetMode;
 pub enum SettingsSection {
     #[default]
     Measurement,
+    Calibration,
     Display,
     Sound,
     Network,
@@ -30,8 +33,9 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 9] = [
+    pub const ALL: [SettingsSection; 10] = [
         Self::Measurement,
+        Self::Calibration,
         Self::Display,
         Self::Sound,
         Self::Network,
@@ -45,6 +49,7 @@ impl SettingsSection {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Measurement => "Measurement",
+            Self::Calibration => "Calibration",
             Self::Display => "Display",
             Self::Sound => "Sound",
             Self::Network => "Network",
@@ -60,6 +65,7 @@ impl SettingsSection {
     pub const fn word(self) -> &'static str {
         match self {
             Self::Measurement => "measurement",
+            Self::Calibration => "calibration",
             Self::Display => "display",
             Self::Sound => "sound",
             Self::Network => "network",
@@ -75,6 +81,7 @@ impl SettingsSection {
     pub const fn icon(self) -> (i32, i32) {
         match self {
             Self::Measurement => (7, 2),
+            Self::Calibration => (1, 4),
             Self::Display => (7, 3),
             Self::Sound => (0, 2),
             Self::Network => (8, 2),
@@ -98,20 +105,29 @@ pub enum Sub {
     Wifi,
     /// What the meter says about its processor, memory, storage and clocks (About).
     Hardware,
+    /// A range's calibration points (Calibration).
+    CalRange(CalRange),
+    /// The guided step that measures a point of a range (Calibration, under the range's page).
+    CalStep(CalRange),
 }
 
 impl Sub {
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Wifi => "Wi-Fi networks",
-            Self::Hardware => "Hardware",
+            Self::Wifi => "Wi-Fi networks".into(),
+            Self::Hardware => "Hardware".into(),
+            Self::CalRange(r) => r.title(),
+            Self::CalStep(r) => format!("{}: a point", r.title()),
         }
     }
 
-    pub const fn word(self) -> &'static str {
+    /// The word scripts use: `wifi`, `dcv-0` (a range's calibration), `dcv-0/step`.
+    pub fn word(self) -> String {
         match self {
-            Self::Wifi => "wifi",
-            Self::Hardware => "hardware",
+            Self::Wifi => "wifi".into(),
+            Self::Hardware => "hardware".into(),
+            Self::CalRange(r) => r.word(),
+            Self::CalStep(r) => format!("{}/step", r.word()),
         }
     }
 
@@ -120,6 +136,15 @@ impl Sub {
         match self {
             Self::Wifi => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
+            Self::CalRange(_) | Self::CalStep(_) => SettingsSection::Calibration,
+        }
+    }
+
+    /// The page BACK goes to: the step's range's page, or the section.
+    pub const fn back(self) -> Option<Sub> {
+        match self {
+            Self::CalStep(r) => Some(Self::CalRange(r)),
+            _ => None,
         }
     }
 }
@@ -153,6 +178,8 @@ impl Page {
         let section = SettingsSection::ALL.into_iter().find(|s| s.word().eq_ignore_ascii_case(section))?;
         match sub {
             None => Some(Self::section(section)),
+            // (a range's calibration page; its step opens from a point, not by its word)
+            Some(word) if section == SettingsSection::Calibration => CalRange::parse(word).filter(|r| r.file().is_some()).map(|r| Self::sub(Sub::CalRange(r))),
             Some(word) => [Sub::Wifi, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
         }
     }
@@ -296,8 +323,11 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
     match page.sub {
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Hardware) => hardware_page(app),
+        Some(Sub::CalRange(r)) => cal_range_page(app, r),
+        Some(Sub::CalStep(r)) => cal_step_page(app, r),
         None => match page.section {
             SettingsSection::Measurement => measurement(app),
+            SettingsSection::Calibration => calibration(app),
             SettingsSection::Display => display(app),
             SettingsSection::Sound => sound(app),
             SettingsSection::Network => network(app),
@@ -324,9 +354,9 @@ fn measurement(app: &App) -> Vec<Group> {
             vec![
                 drop("Filter", super::filter_name(&app.meter.filter()), Action::FilterDropdown, ListKind::Filter).note("Smooths the reading"),
                 switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"),
-                cfg_ver_row(app),
             ],
         ),
+        Group::titled("DC volts", dc_volts(app)),
         Group::titled(
             "Continuity",
             vec![typed("Beeps below", crate::keyboard::si_text(app.cont_threshold, crate::keyboard::THRESHOLD_UNITS), KbTarget::ContThreshold)],
@@ -354,6 +384,18 @@ fn measurement(app: &App) -> Vec<Group> {
         ));
     }
     out
+}
+
+/// Measurement > DC volts: the input impedance of the 100 mV and 1 V ranges, and the board's configuration version.
+fn dc_volts(app: &App) -> Vec<Row> {
+    use opendm858_dmm::InputZ;
+    let s = app.meter.settings();
+    let zs = InputZ::ALL.iter().map(|z| (z.name().to_string(), Action::InputZSet(*z))).collect();
+    let z_at = InputZ::ALL.iter().position(|z| *z == s.input_z);
+    vec![
+        choice("Input impedance", zs, z_at).note("100 mV and 1 V; 10 V and up are 11.2 M\u{3a9}"),
+        cfg_ver_row(app),
+    ]
 }
 
 /// The configuration versions a board can be set to by hand (the stock's `SYSTem:CFGVER`).
@@ -543,6 +585,193 @@ fn date_time(app: &App) -> Vec<Group> {
     out
 }
 
+/// `3 points`, `1 range`
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A value on its range's page, in the range's unit (the one its full scale is written in): `+100 mV` where the
+/// function reads both ways, `0 mV`, `130 mV`, `1 k\u{3a9}`.
+pub(crate) fn cal_ref_text(at: CalRange, v: f64) -> String {
+    let (unit, factor) = crate::keyboard::si_unit(at.file_fs(), crate::keyboard::units_of(at.function.unit()));
+    let t = format!("{} {unit}", crate::keyboard::si_number(v / factor));
+    if at.two_way() && v > 0.0 { format!("+{t}") } else { t }
+}
+
+/// A count: `5\u{2009}867\u{2009}719`, its thousands apart.
+pub(crate) fn count_text(c: f64) -> String {
+    let n = c.round() as i64;
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('\u{2009}');
+        }
+        out.push(d);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+/// Whose a point is, under its reference: `Factory`, or `Yours, measured 14 Dec, 14:03 - the factory's was 5 867 719`.
+fn whose_text(app: &App, w: Whose) -> String {
+    match w {
+        Whose::Factory => "Factory".into(),
+        Whose::Nobody => String::new(),
+        Whose::Mine { how, when, factory } => {
+            let t = super::clock::Civil::local(when as i64, app.utc_offset_min);
+            let was = factory.map_or(String::new(), |f| format!(" \u{2014} the factory\u{2019}s was {}", count_text(f.count)));
+            format!("Yours, {} {} {}, {}{was}", how.word(), t.day, t.month_short(), t.hour_minute())
+        }
+    }
+}
+
+/// The reference's uncertainty as its box shows it: `0.002 %`, empty while it is not set.
+fn uncertainty_text(app: &App) -> String {
+    app.cal.user.uncertainty.map_or(String::new(), |u| format!("{} %", crate::keyboard::si_number(u)))
+}
+
+/// Calibration: whether the meter reads by the user's points and the reference's uncertainty; a card per function with
+/// a row per range (its page); the export to the stick.
+fn calibration(app: &App) -> Vec<Group> {
+    let c = &app.cal;
+    let ranges = CalRange::all();
+    let (n, k) = (c.user.points.len(), ranges.iter().filter(|r| c.mine_count(**r) > 0).count());
+    let note = if !c.user.on {
+        "Off: every range reads by the factory\u{2019}s points".to_string()
+    } else if n == 0 {
+        "No points of yours yet".to_string()
+    } else {
+        format!("{} of yours, in {}", plural(n, "point"), plural(k, "range"))
+    };
+    let mut out = vec![Group::titled(
+        "Use",
+        vec![
+            switch("Use my calibration", c.user.on, Action::CalUseToggle).note(note),
+            typed_hint("Reference uncertainty", uncertainty_text(app), "not set", KbTarget::CalUncertainty)
+                .note("Your reference\u{2019}s, added to the data sheet\u{2019}s terms on your points"),
+        ],
+    )];
+    for f in FUNCTIONS {
+        let rows: Vec<Row> = ranges
+            .iter()
+            .filter(|r| r.function == f)
+            .map(|&r| {
+                let mine = c.mine_count(r);
+                let value = if r.factory().is_none() { "No file".to_string() } else if mine > 0 { format!("{mine} of yours") } else { "Factory".to_string() };
+                Row::new(&r.label(), Kind::Page { value, signal: None, action: Action::SettingsOpen(Page::sub(Sub::CalRange(r))) }).label(&r.title())
+            })
+            .collect();
+        if !rows.is_empty() {
+            out.push(Group::titled(function_name(f), rows));
+        }
+    }
+    let stick = app.stick();
+    let note = match (&stick, &c.exported) {
+        (None, _) => "No USB stick".to_string(),
+        (Some(_), Some(e)) => format!("Last: {e}"),
+        (Some(_), None) => "The factory\u{2019}s files as they are, yours, and every point in a table".to_string(),
+    };
+    out.push(Group::titled("Files", vec![command("Export to the USB stick", "EXPORT", Action::CalExport).off(stick.is_none()).note(note)]));
+    out
+}
+
+/// A range's page: its points, the largest first - the user's in the factory's places or beside them, the 130 % places
+/// nobody has measured - then ADD, and back to the factory's for the whole range.
+fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
+    let Some((factory, path)) = at.factory() else {
+        return vec![Group::report(Severity::Warn, "No calibration file for this range: it reads on a nominal scale")];
+    };
+    let file = std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+    let mut rows: Vec<Row> = app
+        .cal
+        .points(at)
+        .into_iter()
+        .map(|p| {
+            let (name, r) = (cal_ref_text(at, p.reference), PointRef { at, point: p.point });
+            match p.count {
+                None => command(&name, "MEASURE", Action::CalMeasure(r)).note("No calibration: past the last point, its line goes on"),
+                Some(count) => drop(&name, count_text(count), Action::CalPointList(r), ListKind::CalPoint(r)).note(whose_text(app, p.whose)),
+            }
+        })
+        .collect();
+    rows.push(command("Add a point", "ADD", Action::CalAdd(at)).note("At any reference on this range"));
+    let mine = app.cal.mine_count(at);
+    let reset = armed("Back to the factory\u{2019}s", "RESET", Action::CalReset(at), app.is_armed(super::Armed::CalReset))
+        .off(mine == 0)
+        .note(if mine == 0 { "Every point is the factory\u{2019}s".to_string() } else { format!("Forgets your {} here", if mine == 1 { "point".to_string() } else { plural(mine, "point") }) });
+    vec![Group::report(Severity::Info, format!("{} factory points, from {file}", factory.len())), Group::titled("Points", rows), Group::titled("This range", vec![reset])]
+}
+
+/// The guided step's page: the reference (its true value and uncertainty), the reading now, MEASURE, and what the
+/// point came out as - its count, what the factory's points read it as - with SAVE.
+fn cal_step_page(app: &App, at: CalRange) -> Vec<Group> {
+    let Some(s) = app.cal.step.as_ref().filter(|s| s.at == at) else {
+        return vec![Group::report(Severity::Info, "Nothing measured here: a point's MEASURE opens this page")];
+    };
+    let units = crate::keyboard::units_of(at.function.unit());
+    let truth = s.truth.map(|t| cal_ref_text(at, t));
+    let ask = match &truth {
+        Some(t) => format!("Put a steady {t} on the input from your reference"),
+        None => "Put a steady reference on the input, and type its true value".to_string(),
+    };
+    let unc_set = app.cal.user.uncertainty.is_some();
+    let mut out = vec![
+        Group::report(Severity::Info, ask),
+        Group::titled(
+            "Reference",
+            vec![
+                typed_hint("True value", truth.clone().unwrap_or_default(), "not set", KbTarget::CalTruth).off(s.running),
+                typed_hint("Its uncertainty", uncertainty_text(app), "not set", KbTarget::CalUncertainty)
+                    .off(s.running)
+                    .note(if unc_set { "" } else { "Asked once: it goes with every point of yours" }),
+            ],
+        ),
+    ];
+    let now = app
+        .newest
+        .as_ref()
+        .filter(|r| r.function == at.function && !r.overload && r.raw.is_finite())
+        .map_or("\u{2014}".to_string(), |r| cal_ref_text(at, r.raw));
+    let mut m = vec![fact("Reading now", now)];
+    match (s.running, s.result) {
+        (true, _) => m.push(fact("Measuring", format!("{} of {STEP_N}", s.got.len()))),
+        (false, None) => m.push(
+            command("Measure the point", "MEASURE", Action::CalRun).off(s.truth.is_none() || !unc_set).note(if s.truth.is_none() {
+                "Type the true value first".to_string()
+            } else if !unc_set {
+                "Type its uncertainty first".to_string()
+            } else {
+                format!(
+                    "{STEP_N} readings at Slow, about {:.0} s",
+                    STEP_N as f64 * opendm858_dmm::core::timing::window_ns(opendm858_dmm::settings::Rate::Slow) as f64 / 1e9
+                )
+            }),
+        ),
+        (false, Some(r)) => {
+            m.push(fact("Count", format!("{} \u{b1} {}", count_text(r.count), r.spread.round())));
+            if let (Some(f), Some(t)) = (r.factory_reads, s.truth) {
+                m.push(fact("The factory\u{2019}s points read it as", cal_ref_text(at, f)));
+                // in the true value's unit (the range's at zero), to a ten-thousandth of it, and as a share of it
+                // but at zero; none below a billionth of the range
+                let (unit, factor) = crate::keyboard::si_unit(if t == 0.0 { at.file_fs() } else { t }, units);
+                let off = if (f - t).abs() < 1e-9 * at.file_fs() {
+                    "none".to_string()
+                } else if t == 0.0 {
+                    format!("{:+.4} {unit}", f / factor)
+                } else {
+                    format!("{:+.4} {unit}, {:.4} %", (f - t) / factor, ((f - t) / t * 100.0).abs())
+                };
+                m.push(fact("Off by", off));
+            }
+            let save_note = if s.point.is_some_and(|p| matches!(p, super::calibration::PointAt::Factory(_))) { "In the factory\u{2019}s point\u{2019}s place" } else { "Beside the factory\u{2019}s points" };
+            m.push(command("Save the point", "SAVE", Action::CalSave).note(save_note));
+            m.push(command("Measure it again", "AGAIN", Action::CalRun));
+        }
+    }
+    out.push(Group::titled("Measurement", m));
+    out
+}
+
 fn usb(app: &App) -> Vec<Group> {
     match app.stick() {
         Some(s) => vec![Group::titled(
@@ -676,8 +905,8 @@ fn hardware_page(app: &App) -> Vec<Group> {
 
 /// What wants attention in each section, by its dot in the column: the clock not set, an update on offer, no network
 /// or changes to it that wait for APPLY.
-pub fn dots(app: &App) -> [Option<Severity>; 9] {
-    let mut out = [None; 9];
+pub fn dots(app: &App) -> [Option<Severity>; SettingsSection::ALL.len()] {
+    let mut out = [None; SettingsSection::ALL.len()];
     if !app.clock_is_set() {
         out[SettingsSection::DateTime.index()] = Some(Severity::Warn);
     }
@@ -788,6 +1017,8 @@ mod tests {
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
         pages.push(Page::sub(Sub::Wifi));
         pages.push(Page::sub(Sub::Hardware));
+        pages.extend(CalRange::all().into_iter().map(|at| Page::sub(Sub::CalRange(at))));
+        pages.push(Page::sub(Sub::CalStep(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0))));
         pages
     }
 
@@ -826,6 +1057,33 @@ mod tests {
                 assert!(!labels.iter().any(|l| l == s.name()), "{}: a control named {}", page.word(), s.name());
             }
         }
+    }
+
+    /// The guided step's result: how far the factory's points are from the reference - in the true value's unit and
+    /// as a share of it, in the range's unit alone at zero, none when they agree.
+    #[test]
+    fn the_step_says_how_far_off_the_factorys_points_are() {
+        use super::super::calibration::{PointAt, StepResult};
+        let mut app = App::new();
+        let at = CalRange::new(opendm858_dmm::settings::Function::Dcv, 0);
+        app.run(Action::CalMeasure(PointRef { at, point: PointAt::Place(0) }));
+        let page = Page::sub(Sub::CalStep(at));
+        let mut off = |truth: f64, reads: f64| {
+            let s = app.cal.step.as_mut().expect("the step is open");
+            s.truth = Some(truth);
+            s.result = Some(StepResult { count: 1.0, spread: 0.0, factory_reads: Some(reads) });
+            match row(&app, page, "Off by").kind {
+                Kind::Fact { value, .. } => value,
+                k => panic!("{k:?}"),
+            }
+        };
+        assert_eq!(off(0.13, 0.1298), "-0.2000 mV, 0.1538 %");
+        assert_eq!(off(-0.07, -0.070_01), "-0.0100 mV, 0.0143 %");
+        assert_eq!(off(0.0, 3e-6), "+0.0030 mV", "at zero: no share of nothing");
+        assert_eq!(off(0.1, 0.1), "none");
+        // the labels a script presses, once each
+        let labels: Vec<String> = rows(&app, page).into_iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).map(|r| r.label).collect();
+        assert_eq!(labels, ["True value", "Its uncertainty", "Save the point", "Measure it again"]);
     }
 
     #[test]
@@ -881,6 +1139,9 @@ mod tests {
         let (scale, at) = options(display, "Scale");
         assert_eq!(scale.len(), 3, "Auto, Range and Hold: two fingers magnify whichever is on");
         assert_eq!(at, Some(0));
+        let (zs, at) = options(measurement, "Input impedance");
+        assert_eq!(zs.iter().map(|z| z.0.as_str()).collect::<Vec<_>>(), ["10 M\u{3a9}", ">10 G\u{3a9}"]);
+        assert_eq!(at, Some(0));
         let (boards, at) = options(measurement, "Board configuration");
         assert_eq!(boards, [("Auto".to_string(), Action::CfgVer(None)), ("0".to_string(), Action::CfgVer(Some(0))), ("1".to_string(), Action::CfgVer(Some(1)))]);
         assert_eq!(at, Some(0), "the meter's own at first");
@@ -921,8 +1182,12 @@ mod tests {
     #[test]
     fn a_page_goes_by_its_word() {
         for page in all_pages() {
-            assert_eq!(Page::parse(&page.word()), Some(page));
+            // (but the guided step: it opens from a point, which its word does not name)
+            let want = if matches!(page.sub, Some(Sub::CalStep(_))) { None } else { Some(page) };
+            assert_eq!(Page::parse(&page.word()), want, "{}", page.word());
         }
+        assert_eq!(Page::parse("calibration/dcv-0"), Some(Page::sub(Sub::CalRange(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0)))));
+        assert_eq!(Page::parse("calibration/freq-0"), None, "no file: no page");
         assert_eq!(Page::parse("network/wifi"), Some(Page::sub(Sub::Wifi)));
         assert_eq!(Page::parse("about/wifi"), None, "a page under another section");
         assert_eq!(Page::parse("menu"), None);

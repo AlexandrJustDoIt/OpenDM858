@@ -33,13 +33,47 @@ impl App {
         places(r, self.meter.settings().rate)
     }
 
+    /// The input line at the box's foot. DC volts: the input impedance in effect on the range running - the divider's
+    /// about 10 MOhm on 100 mV and 1 V (11.2 MOhm from 10 V up, which always have it), or more than 10 GOhm with it
+    /// off. Over it in DC and AC volts, why the newest reading is an overload when its peaks were rather than its value
+    /// (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier clips; AC: a wave
+    /// whose crest AD2 clips). None in the other functions, nor in AC volts without the warning.
+    pub fn input_line(&self) -> Option<(String, Option<&'static str>)> {
+        use opendm858_dmm::InputZ;
+        let s = self.meter.settings();
+        let over = self.last.as_ref().or(self.newest.as_ref()).is_some_and(|r| r.status.contains(Status::PEAKS_OVER));
+        let warn = over.then_some("Peaks over range");
+        match s.function {
+            Function::Dcv => {
+                let z = match (self.meter.snapshot().range, s.input_z) {
+                    (0 | 1, InputZ::High) => ">10 G\u{3a9}",
+                    (0 | 1, InputZ::Divider) => "10 M\u{3a9}",
+                    _ => "11.2 M\u{3a9}",
+                };
+                Some((format!("Input {z}"), warn))
+            }
+            Function::Acv => warn.map(|w| (String::new(), Some(w))),
+            _ => None,
+        }
+    }
+
     /// The reading's uncertainty as the block beside it says it (docs/accuracy.md): the figure while the specification
     /// holds, else why it does not. Nothing at all before a reading.
     pub fn uncertainty(&self) -> Trust {
         let Some(r) = self.last.as_ref().or(self.newest.as_ref()) else {
             return Trust::default();
         };
-        trust(r, self.meter.settings().rate, model::model(), self.warmup.state())
+        trust_own(r, self.meter.settings().rate, model::model(), self.warmup.state(), self.cal_own(r))
+    }
+
+    /// The uncertainty of the user's reference (% of its value, 0 not set) when the reading's range reads by points of
+    /// the user's; none on the factory's.
+    pub fn cal_own(&self, r: &Reading) -> Option<f64> {
+        let range = match r.range {
+            Range::Index(i) => i,
+            Range::Auto => 0,
+        };
+        self.cal.in_use(super::calibration::CalRange::new(r.function, range)).then(|| self.cal.user.uncertainty.unwrap_or(0.0))
     }
 
     /// The places a quantity much smaller than a reading is written in on the range on show - a drift a minute: those
@@ -354,7 +388,15 @@ impl Trust {
 
 /// See [`App::uncertainty`]. What stops the specification from holding comes first: an overload, a reading without
 /// calibration behind it, a meter still warming up; then what the sheet itself leaves out.
+#[cfg(test)]
 pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) -> Trust {
+    trust_own(r, rate, model, warmup, None)
+}
+
+/// [`trust`] on the user's calibration when `own` is the uncertainty of the user's reference (% of its value, 0 not
+/// set): its term adds to the data sheet's, and the line that gives the period says so in its place - the data sheet's
+/// year is the factory's calibration's.
+pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState, own: Option<f64>) -> Trust {
     if r.overload {
         return Trust::not("Overload", "");
     }
@@ -362,7 +404,7 @@ pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) 
         return Trust::not("Uncalibrated", "no calibration for this range");
     }
     if r.status.contains(Status::EXTRAPOLATED) {
-        return Trust::not("Extrapolated", "beyond the calibration points");
+        return Trust::not("Beyond calibration", "past the calibration points");
     }
     // no value on show (a counter without a signal): nothing to say of it
     if !r.value.is_finite() {
@@ -403,12 +445,18 @@ pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) 
         (None, true) => Some("+ 0.02 mV per V over 500".to_string()),
         (Some(c), true) => Some(format!("+ {c} + 0.02 mV/V")),
     };
-    let basis = if u.note == Note::Sine45To1k { "1 year, 45 Hz to 1 kHz" } else { "1 year" };
-    let lines: Vec<String> = [Some(sheet), added, Some(basis.to_string())].into_iter().flatten().collect();
+    let period = match own {
+        Some(pct) if pct > 0.0 => format!("My calibration + {} %", crate::keyboard::si_number(pct)),
+        Some(_) => "My calibration".to_string(),
+        None => "1 year".to_string(),
+    };
+    let basis = if u.note == Note::Sine45To1k { format!("{period}, 45 Hz to 1 kHz") } else { period };
+    let lines: Vec<String> = [Some(sheet), added, Some(basis)].into_iter().flatten().collect();
     if warmup == WarmupState::Warming {
         return Trust { why: "Warming up", lines, ..Trust::default() };
     }
-    let (number, prefix, shape) = uncertainty_number(&m, u.value);
+    let total = u.value + own.map_or(0.0, |pct| value.abs() * pct / 100.0);
+    let (number, prefix, shape) = uncertainty_number(&m, total);
     Trust { figure: Some((number, format!("{prefix}{}", r.unit.symbol()))), shape, why: "", lines }
 }
 

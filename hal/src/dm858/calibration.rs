@@ -1,0 +1,373 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The calibration a reading is decoded by: the factory's points of each function and range - the stock's files
+//! `cali_{function}_{range}.cal`, read once - and the user's own points, in the place of the factory's or beside them,
+//! kept in a file of their own (the factory's files are never written). With the user's switched on, a range reads by
+//! the factory's points with the user's in them. Its scale stays the factory's: the file's largest reference is the
+//! range's full scale, so a point past it (130 mV on 100 mV) adds a segment and rescales nothing.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use super::frontend::WireFunction;
+use super::model::Model;
+
+/// A point: the converter's count, and the reference it reads as - in the range's own unit (mV on 100 mV, kOhm on
+/// 1 kOhm), the factory file's largest at the range's full scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub count: f64,
+    pub reference: f64,
+}
+
+/// How a point of the user's came about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// The guided step: the reference on the input, the mean of readings.
+    Measured,
+    /// Typed by hand: its reference or its count (from a certificate).
+    Typed,
+}
+
+impl How {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::Typed => "typed",
+        }
+    }
+}
+
+/// A point of the user's in a function's and range's file: in the place of the factory's point `over` (its index in
+/// the file), or beside them; when it was made, in seconds since 1970.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserPoint {
+    pub function: u8,
+    pub range: u8,
+    pub over: Option<u8>,
+    pub point: Point,
+    pub how: How,
+    pub when: u64,
+}
+
+/// The user's calibration: whether the meter reads by it, the uncertainty of the user's reference (% of its value,
+/// asked once, at the first point), and the points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserCal {
+    pub on: bool,
+    pub uncertainty: Option<f64>,
+    pub points: Vec<UserPoint>,
+}
+
+impl Default for UserCal {
+    fn default() -> Self {
+        Self { on: true, uncertainty: None, points: Vec::new() }
+    }
+}
+
+impl UserCal {
+    /// The user's points of a function's and range's file.
+    pub fn of(&self, function: u8, range: u8) -> impl Iterator<Item = &UserPoint> {
+        self.points.iter().filter(move |p| p.function == function && p.range == range)
+    }
+
+    /// From its file: a line `on yes`/`on no`, `uncertainty 0.002` (%), and a line a point - `point` function range
+    /// over count reference how when, the over a factory point's index or `-`. Lines it does not know are left out.
+    pub fn parse(text: &str) -> Self {
+        let mut cal = Self::default();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            match w.as_slice() {
+                ["on", v] => cal.on = *v == "yes",
+                ["uncertainty", v] => cal.uncertainty = v.parse().ok().filter(|u: &f64| u.is_finite() && *u >= 0.0),
+                ["point", f, r, over, count, reference, how, when] => {
+                    let point = (|| {
+                        Some(UserPoint {
+                            function: f.parse().ok()?,
+                            range: r.parse().ok()?,
+                            over: if *over == "-" { None } else { Some(over.parse().ok()?) },
+                            point: Point { count: count.parse().ok().filter(|c: &f64| c.is_finite())?, reference: reference.parse().ok().filter(|v: &f64| v.is_finite())? },
+                            how: if *how == "typed" { How::Typed } else { How::Measured },
+                            when: when.parse().unwrap_or(0),
+                        })
+                    })();
+                    cal.points.extend(point);
+                }
+                _ => {}
+            }
+        }
+        cal
+    }
+
+    /// As its file holds it ([`UserCal::parse`]).
+    pub fn text(&self) -> String {
+        let mut out = String::from("# The user's calibration (OpenDM858): points over the factory's, which are never written.\n");
+        out.push_str(&format!("on {}\n", if self.on { "yes" } else { "no" }));
+        if let Some(u) = self.uncertainty {
+            out.push_str(&format!("uncertainty {u}\n"));
+        }
+        for p in &self.points {
+            let over = p.over.map_or("-".to_string(), |i| i.to_string());
+            out.push_str(&format!("point {} {} {over} {} {} {} {}\n", p.function, p.range, p.point.count, p.point.reference, p.how.word(), p.when));
+        }
+        out
+    }
+}
+
+/// The factory's points with the user's: each of the user's in the place of the one it is over, the others added.
+pub fn merge(factory: &[Point], user: &[&UserPoint]) -> Vec<Point> {
+    let mut out: Vec<Point> =
+        factory.iter().enumerate().map(|(i, p)| user.iter().find(|u| u.over == Some(i as u8)).map_or(*p, |u| u.point)).collect();
+    out.extend(user.iter().filter(|u| u.over.is_none_or(|i| usize::from(i) >= factory.len())).map(|u| u.point));
+    out
+}
+
+/// The points of a calibration file for `function` and `range`: records of 24 bytes (u32 function, u32 range, f64
+/// count, f64 reference, little-endian); `None` with fewer than two.
+pub fn parse(b: &[u8], function: u8, range: u8) -> Option<Vec<Point>> {
+    let mut pts = Vec::new();
+    for rec in b.as_chunks::<24>().0 {
+        let u32_at = |o: usize| u32::from_le_bytes([rec[o], rec[o + 1], rec[o + 2], rec[o + 3]]);
+        let f64_at = |o: usize| f64::from_le_bytes(rec[o..o + 8].try_into().unwrap_or([0; 8]));
+        let (count, reference) = (f64_at(8), f64_at(16));
+        if u32_at(0) == u32::from(function) && u32_at(4) == u32::from(range) && count.is_finite() && reference.is_finite() {
+            pts.push(Point { count, reference });
+        }
+    }
+    (pts.len() >= 2).then_some(pts)
+}
+
+/// Where the factory's files are looked for, first to last, after a folder the app may name ([`set_dir`]): ours (the
+/// unit's own files, copied from the stock's partition at boot - they are unique to each meter, so nothing baked into
+/// the image is trusted), then the stock's.
+const BASES: [&str; 5] = ["/data/opendm858/cal", "/rigol/data", "/mnt/stock/rigol/data", "/data", "/cal"];
+
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// A folder searched first for the factory's files: the scripts' and the tests' copy (the repository's
+/// `kernel/sunxi/caldata`). Once: the files are read once.
+pub fn set_dir(dir: impl Into<PathBuf>) {
+    let _ = DIR.set(dir.into());
+}
+
+fn bases() -> impl Iterator<Item = PathBuf> {
+    DIR.get().cloned().into_iter().chain(BASES.iter().map(PathBuf::from))
+}
+
+/// The factory's points of a function's and range's file, and the file's path; none for a missing file or one with
+/// fewer than two. Read once: the decode asks hundreds of times a second, and the files do not change while the app
+/// runs.
+pub fn factory(function: u8, range: u8) -> Option<(Vec<Point>, String)> {
+    type Cache = HashMap<(u8, u8), Option<(Vec<Point>, String)>>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&(function, range)) {
+        return hit.clone();
+    }
+    let name = format!("cali_{function}_{range}.cal");
+    let loaded = bases().find_map(|base| {
+        let p = base.join(&name);
+        let b = std::fs::read(&p).ok()?;
+        parse(&b, function, range).map(|pts| (pts, p.to_string_lossy().into_owned()))
+    });
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert((function, range), loaded.clone());
+    loaded
+}
+
+/// The factory's files as the folder they come from holds them (`cali*`: the points and the stock's own records of
+/// its calibration), for the export to copy as they are; none where there is no such folder.
+pub fn factory_files() -> Vec<PathBuf> {
+    let Some(dir) = bases().find(|b| b.join("cali_0_0.cal").is_file()) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("cali")))
+        .collect();
+    files.sort();
+    files
+}
+
+static USER: RwLock<Option<Arc<UserCal>>> = RwLock::new(None);
+
+/// The user's calibration from now on (the app's, read from its file and changed in the settings).
+pub fn set_user(cal: UserCal) {
+    *USER.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(cal));
+}
+
+/// The user's calibration as the meter reads by it now.
+pub fn user() -> Arc<UserCal> {
+    USER.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+/// The points a function's and range's file reads by now, its path, the factory's largest reference (the range's full
+/// scale in the file's unit, which maps a reference to the reading), and whether any of the points is the user's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InUse {
+    pub points: Vec<Point>,
+    pub path: String,
+    pub full: f64,
+    pub mine: bool,
+}
+
+/// The points `function`'s and `range`'s file reads by: the factory's, with the user's in them while those are on.
+pub fn in_use(function: u8, range: u8) -> Option<InUse> {
+    in_use_by(function, range, &user())
+}
+
+/// [`in_use`] by the user's calibration `cal`.
+pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
+    let (factory, path) = factory(function, range)?;
+    let full = factory.iter().map(|p| p.reference.abs()).fold(0.0, f64::max);
+    let mine: Vec<&UserPoint> = if cal.on { cal.of(function, range).collect() } else { Vec::new() };
+    let points = if mine.is_empty() { factory } else { merge(&factory, &mine) };
+    Some(InUse { points, path, full, mine: !mine.is_empty() })
+}
+
+/// The file a configuration reads by: none for those decoded without one (frequency and period are counts against the
+/// crystal; the sensor's constants are provisional). The two top current ranges, 3 A and 10 A, share the stock's top
+/// file, index 5 - neither model has a sixth: the DM858E's is its 3 A calibration (the fine row), the DM858's its
+/// 10 A one (the coarse row).
+pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
+    match function {
+        WireFunction::Freq | WireFunction::Period | WireFunction::Sensor => None,
+        WireFunction::Cont | WireFunction::Diode => Some((function as u8, 0)),
+        f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => Some((f as u8, 5)),
+        f => Some((f as u8, range.max(0) as u8)),
+    }
+}
+
+/// The full scale a configuration's file writes its references for: its range's, but the top current file's is the
+/// model's top range - 10 A on the DM858, 3 A on the DM858E - for whichever of the two ranges reads through it.
+pub fn file_full_scale(function: WireFunction, range: i8, m: Model) -> f64 {
+    match function {
+        WireFunction::Cont => 1000.0,
+        WireFunction::Diode => 2.0,
+        f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => super::range::full_scale(f, m.top_current() as i8),
+        f => super::range::full_scale(f, range),
+    }
+}
+
+/// `y` at `x` on the straight lines through points `(x, y)`: the two `x` lies between, or past the outermost the line
+/// through the outer two carried on - the decode's rule.
+fn along(mut pts: Vec<(f64, f64)>, x: f64) -> Option<f64> {
+    if pts.len() < 2 || !x.is_finite() {
+        return None;
+    }
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let i = pts.windows(2).position(|w| x <= w[1].0).unwrap_or(pts.len() - 2);
+    let (a, b) = (pts[i], pts[i + 1]);
+    if (b.0 - a.0).abs() < f64::EPSILON {
+        return Some(a.1);
+    }
+    Some(a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1))
+}
+
+/// What a count reads as on `points`, in the file's unit.
+pub fn reference_at(points: &[Point], count: f64) -> Option<f64> {
+    along(points.iter().map(|p| (p.count, p.reference)).collect(), count)
+}
+
+/// The count `points` read as `reference`: the same lines the other way.
+pub fn count_at(points: &[Point], reference: f64) -> Option<f64> {
+    along(points.iter().map(|p| (p.reference, p.count)).collect(), reference)
+}
+
+/// The count a reading of `value` (the function's plain unit) is on `function`'s `range` by the points the user's
+/// calibration `cal` puts in use: the decode the other way - the reading back to the file's unit, then along the
+/// lines. The guided step makes a point of the mean of readings so.
+pub fn count_for(function: WireFunction, range: i8, value: f64, m: Model, cal: &UserCal) -> Option<f64> {
+    let (f, r) = file_of(function, range)?;
+    let u = in_use_by(f, r, cal)?;
+    count_at(&u.points, value * u.full / file_full_scale(function, range, m))
+}
+
+/// What the factory's points alone read a count as on `function`'s `range`, in the function's plain unit.
+pub fn factory_reads(function: WireFunction, range: i8, count: f64, m: Model) -> Option<f64> {
+    let (f, r) = file_of(function, range)?;
+    let (pts, _) = factory(f, r)?;
+    let full = pts.iter().map(|p| p.reference.abs()).fold(0.0, f64::max);
+    Some(reference_at(&pts, count)? * file_full_scale(function, range, m) / full)
+}
+
+/// The user's calibration file beside the app's settings (`state.txt` -> `calibration.txt`).
+pub fn user_file_beside(state: &Path) -> PathBuf {
+    state.with_file_name("calibration.txt")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn up(over: Option<u8>, count: f64, reference: f64) -> UserPoint {
+        UserPoint { function: 0, range: 0, over, point: Point { count, reference }, how: How::Measured, when: 1 }
+    }
+
+    /// The user's points go in the place of the factory's they are over, the others beside them.
+    #[test]
+    fn the_users_points_take_their_places() {
+        let factory = [Point { count: 0.0, reference: 0.0 }, Point { count: 100.0, reference: 1.0 }];
+        let (a, b) = (up(Some(1), 101.0, 1.0), up(None, 130.0, 1.3));
+        let m = merge(&factory, &[&a, &b]);
+        assert_eq!(m, [factory[0], Point { count: 101.0, reference: 1.0 }, Point { count: 130.0, reference: 1.3 }]);
+        assert_eq!(merge(&factory, &[]), factory, "none: the factory's");
+        let stray = up(Some(9), 5.0, 0.05);
+        assert_eq!(merge(&factory, &[&stray]).len(), 3, "over a point the file has not: beside them");
+    }
+
+    /// The file round-trips; lines it does not know, and broken points, are left out.
+    #[test]
+    fn the_users_file_reads_back() {
+        let cal = UserCal { on: false, uncertainty: Some(0.002), points: vec![up(None, 7_621_412.0, 130.0021), UserPoint { how: How::Typed, over: Some(1), ..up(Some(1), -5.5, -100.0) }] };
+        assert_eq!(UserCal::parse(&cal.text()), cal);
+        let odd = UserCal::parse("on yes\npoint 0 0 - x 1 measured 0\nwhat now\nuncertainty -1\npoint 0 1 2 5 0.3 typed 7\n");
+        assert!(odd.on && odd.uncertainty.is_none() && odd.points.len() == 1 && odd.points[0].over == Some(2));
+        assert_eq!(UserCal::parse(""), UserCal::default(), "no file: on, nothing in it");
+    }
+
+    /// The records of a file: those of its function and range, two at least.
+    #[test]
+    fn a_file_parses() {
+        let rec = |f: u32, r: u32, c: f64, v: f64| [f.to_le_bytes().as_slice(), &r.to_le_bytes(), &c.to_le_bytes(), &v.to_le_bytes()].concat();
+        let b = [rec(0, 0, 1.0, 0.0), rec(0, 0, 2.0, 100.0), rec(0, 1, 3.0, 1.0)].concat();
+        assert_eq!(parse(&b, 0, 0).unwrap().len(), 2);
+        assert!(parse(&b, 0, 1).is_none(), "one point is no calibration");
+    }
+
+    /// Along the lines both ways, the outer ones carried on; the count back from a reference is the count.
+    #[test]
+    fn along_the_lines_both_ways() {
+        let pts = [Point { count: 18_382.0, reference: 0.0 }, Point { count: 5_867_719.0, reference: 100.0 }, Point { count: -5_831_003.0, reference: -100.0 }];
+        assert_eq!(reference_at(&pts, 18_382.0), Some(0.0));
+        let fifty = reference_at(&pts, 2_943_050.5).unwrap();
+        assert!((fifty - 50.0).abs() < 1e-9, "{fifty}");
+        let past = reference_at(&pts, 7_621_412.0).unwrap();
+        assert!(past > 129.9 && past < 130.1, "past the last point: its line goes on, {past}");
+        for r in [-130.0, -40.0, 0.0, 12.5, 100.0, 130.0] {
+            let c = count_at(&pts, r).unwrap();
+            assert!((reference_at(&pts, c).unwrap() - r).abs() < 1e-9, "{r}");
+        }
+        assert_eq!(reference_at(&pts[..1], 1.0), None, "one point is no line");
+    }
+
+    /// The files' mapping: frequency, period and the sensor read by none; the top current ranges by file 5; the
+    /// top current file written for the model's top range.
+    #[test]
+    fn the_files_ranges_read_by() {
+        assert_eq!(file_of(WireFunction::Freq, 0), None);
+        assert_eq!(file_of(WireFunction::Dcv, 1), Some((0, 1)));
+        assert_eq!(file_of(WireFunction::Dci, 6), Some((2, 5)));
+        assert_eq!(file_of(WireFunction::Cont, 3), Some((7, 0)));
+        assert_eq!(file_full_scale(WireFunction::Dci, 6, Model::DM858E), 3.0);
+        assert_eq!(file_full_scale(WireFunction::Dci, 5, Model::DM858), 10.0);
+        assert_eq!(file_full_scale(WireFunction::Dcv, 0, Model::DM858), 0.1);
+    }
+
+    #[test]
+    fn the_users_file_sits_beside_the_settings() {
+        assert_eq!(user_file_beside(Path::new("/data/opendm858/state.txt")), PathBuf::from("/data/opendm858/calibration.txt"));
+    }
+}

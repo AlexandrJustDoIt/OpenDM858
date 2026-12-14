@@ -157,6 +157,43 @@ impl Range {
     }
 }
 
+/// The DC volt input impedance of the 100 mV and 1 V ranges: the divider's (about 10 MOhm there; 11.2 MOhm from the
+/// 10 V range up, which always have it) or more than 10 GOhm with the divider off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputZ {
+    #[default]
+    Divider,
+    High,
+}
+
+impl InputZ {
+    pub const ALL: [InputZ; 2] = [Self::Divider, Self::High];
+
+    /// The impedance as the settings name it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Divider => "10 M\u{3a9}",
+            Self::High => ">10 G\u{3a9}",
+        }
+    }
+
+    /// The word the settings file keeps.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Divider => "10M",
+            Self::High => "10G",
+        }
+    }
+
+    /// The front end's DC volt input.
+    pub const fn dcv_input(self) -> opendm858_hal::dm858::frontend::DcvInput {
+        match self {
+            Self::Divider => opendm858_hal::dm858::frontend::DcvInput::Divider,
+            Self::High => opendm858_hal::dm858::frontend::DcvInput::High,
+        }
+    }
+}
+
 /// Sample rate (`S`, `M`, `F` in the app). The exact readings per second are not recovered from the app and are not
 /// invented here; the UI shows the letters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,6 +302,8 @@ pub struct Settings {
     /// AD1 input chopper (R22 bits 4:3). On by default; disabling can reduce offset steps but
     /// increases drift/noise. Exposed for DCV/DCI/ohm troubleshooting.
     pub chop: bool,
+    /// The DC volt input impedance of the 100 mV and 1 V ranges.
+    pub input_z: InputZ,
 }
 
 impl Default for Settings {
@@ -277,6 +316,7 @@ impl Default for Settings {
             auto_zero: true,
             sensor_type: opendm858_hal::dm858::sensor::SensorType::TcK,
             chop: true,
+            input_z: InputZ::Divider,
         }
     }
 }
