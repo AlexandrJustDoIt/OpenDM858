@@ -382,16 +382,19 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     press(&mut app, Action::Beeper);
     type_in(&mut app, crate::keyboard::KbTarget::UtcOffset, "-5:30");
     press(&mut app, Action::InputZSet(opendm858_dmm::InputZ::High));
+    assert!(!app.warmup_checks, "off as it starts");
+    press(&mut app, Action::WarmupChecksToggle);
     let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
     assert_eq!(again.meter.settings().input_z, opendm858_dmm::InputZ::High);
     assert_eq!(again.theme_id, ThemeId::Light);
-    assert_eq!((again.beeper, again.utc_offset_min), (false, -330));
+    assert_eq!((again.beeper, again.utc_offset_min, again.warmup_checks), (false, -330, true));
     // without a state file nothing is read back
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
     assert_eq!(fresh.theme_id, ThemeId::default());
+    assert!(!fresh.warmup_checks);
 }
 
 /// DC volts shows the input impedance in effect on the range running: the divider's 10 MOhm on 100 mV and 1 V, more

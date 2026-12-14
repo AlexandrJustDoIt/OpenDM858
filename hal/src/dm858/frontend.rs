@@ -248,6 +248,24 @@ pub trait FrontEnd {
     fn last_debug(&self) -> Option<String> {
         None
     }
+
+    /// Starts a reading of the converter chip's own temperature (the HY3131's die sensor) in place of the
+    /// measurement: `true` - it runs now, and the reads give nothing until it ended and the measurement settled
+    /// again; `false` - none to start, the temperature comes with the readings (the Sensor function's cold junction).
+    /// Default: no such sensor.
+    fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// A die-temperature probe is running: the reads give nothing until it ends.
+    fn probing(&self) -> bool {
+        false
+    }
+
+    /// The die temperature the last probe found, once: degrees C.
+    fn take_die(&mut self) -> Option<f64> {
+        None
+    }
 }
 
 // The front end as the measurement core drives it (contract v2): configure it, then poll it for conversions. It never
@@ -436,6 +454,18 @@ pub enum DebugReply {
 pub trait Converter {
     fn configure(&mut self, cfg: Config, now_ns: u64) -> Result<Configured, FrontEndError>;
     fn poll(&mut self, now_ns: u64) -> Result<Poll, FrontEndError>;
+
+    /// Reads the converter chip's own temperature (its die sensor) in place of the measurement, between two readings:
+    /// `Some` - the measurement paused, and a new epoch starts as after a configure of the same configuration; `None`
+    /// - read without a pause. Default: no such sensor.
+    fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// The die temperature the last probe found, once it has: degrees C.
+    fn take_die(&mut self) -> Option<f64> {
+        None
+    }
 
     /// Raw access for hardware experiments. Default: not implemented.
     fn debug(&mut self, _req: Debug) -> Result<DebugReply, FrontEndError> {

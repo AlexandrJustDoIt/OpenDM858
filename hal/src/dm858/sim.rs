@@ -45,6 +45,8 @@ const CJ_PHASE_NS: u64 = 800 * MS;
 const TC_PHASE_NS: u64 = 700 * MS;
 /// The calibration id the simulator reports: its values need none.
 const SIM_CAL: u32 = 0x5157;
+/// How long a die probe pauses the simulated converter.
+pub const PROBE_NS: u64 = 150 * MS;
 
 /// A change to the simulated input, made from another thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +54,7 @@ enum Change {
     Input(WireFunction, f64),
     ColdJunction(f64),
     Noise(f64),
+    Die(Option<f64>),
 }
 
 /// A handle on a simulator's inputs for another thread (the simulator itself runs in the core's): a change takes
@@ -77,6 +80,11 @@ impl SimRemote {
 
     pub fn set_noise(&self, share: f64) {
         self.push(Change::Noise(share));
+    }
+
+    /// The die temperature a probe reads (degrees C); `None`: the converter has no die sensor.
+    pub fn set_die(&self, c: Option<f64>) {
+        self.push(Change::Die(c));
     }
 
     fn push(&self, c: Change) {
@@ -238,6 +246,10 @@ pub struct SimConverter {
     noise: f64,
     /// every this many conversions one is PEAKS_OVER (0: none)
     peaks_every: u64,
+    /// the converter chip's temperature a die probe reads (none: no die sensor), and a probe's result with the time it
+    /// is there
+    die: Option<f64>,
+    die_found: Option<(u64, f64)>,
     seen: Log,
     truth: Log,
     /// Ideal: every conversion not yet fetched; Dm858: the result register
@@ -278,6 +290,8 @@ impl SimConverter {
             hum: None,
             noise: 0.0,
             peaks_every: 0,
+            die: None,
+            die_found: None,
             seen: Log::new(0.0),
             truth: Log::new(0.0),
             queue: VecDeque::new(),
@@ -346,6 +360,11 @@ impl SimConverter {
     /// range, which flags the conversions after a peak, not those between.
     pub fn set_peaks_every(&mut self, n: u64) {
         self.peaks_every = n;
+    }
+
+    /// The die temperature a probe reads (degrees C); `None`: the converter has no die sensor (the default).
+    pub fn set_die(&mut self, c: Option<f64>) {
+        self.die = c;
     }
 
     /// Conversions overwritten in the result register before they were fetched (not counting those of an epoch a
@@ -556,6 +575,7 @@ impl SimConverter {
                     }
                 }
                 Change::Noise(n) => self.noise = n,
+                Change::Die(c) => self.die = c,
             }
         }
     }
@@ -687,6 +707,38 @@ impl Converter for SimConverter {
         })
     }
 
+    /// The die probe: the converter pauses for PROBE_NS and starts over on the input after it, a new epoch; a
+    /// counter's gates run on through it, nothing paused.
+    fn probe_die(&mut self, now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        // as at a configure: what the epoch converted and nobody fetched is dropped, not lost (and a die set from
+        // another thread is taken in first)
+        let lost = self.lost;
+        self.advance(now_ns);
+        self.lost = lost;
+        let Some(c) = self.die else { return Err(FrontEndError::NotImplemented) };
+        let now = self.now;
+        if Self::is_counter(self.cfg.function) {
+            self.die_found = Some((now, c));
+            return Ok(None);
+        }
+        self.epoch += 1;
+        self.index = 0;
+        self.queue.clear();
+        self.t_cfg = now;
+        self.grid = Grid { t0: now + PROBE_NS, ticks: self.grid.ticks, next: 0 };
+        self.die_found = Some((now + PROBE_NS, c));
+        Ok(Some(Configured { epoch: self.epoch, timing: self.timing, cal: SIM_CAL }))
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        let (at, c) = self.die_found?;
+        if self.now < at {
+            return None;
+        }
+        self.die_found = None;
+        Some(c)
+    }
+
     /// The acquisition bytes of a pretend chip: the input's bits and a noise word, so a debug page has something to
     /// show; no registers.
     fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
@@ -722,6 +774,32 @@ mod tests {
             t += step;
         }
         out
+    }
+
+    /// A die probe pauses the converter for PROBE_NS - nothing converts meanwhile - and it starts over on the input
+    /// after, a new epoch; the temperature is there once the pause ends, once. Without a die sensor: not implemented;
+    /// a counter's gates run on through it.
+    #[test]
+    fn a_die_probe_pauses_the_converter_and_gives_the_temperature_once() {
+        let mut s = SimConverter::new(Profile::Ideal, 1);
+        s.set_input(WireFunction::Dcv, 1.5, 0);
+        let c = s.configure(cfg(WireFunction::Dcv, 1, WireRate::Medium), 0).unwrap();
+        assert_eq!(s.probe_die(10 * MS), Err(FrontEndError::NotImplemented), "no die sensor by default");
+        s.set_die(Some(31.5));
+        run(&mut s, 0, 20 * MS, MS);
+        let p = s.probe_die(20 * MS).unwrap().expect("a pause");
+        assert_eq!(p.epoch, c.epoch + 1);
+        assert_eq!(s.take_die(), None, "not before the pause ends");
+        let got = run(&mut s, 21 * MS, 20 * MS + PROBE_NS + 30 * MS, MS);
+        assert_eq!(got[0].t_end_ns, 20 * MS + PROBE_NS + 6_250_000, "the first conversion ends a period after the pause");
+        assert!(got.iter().all(|c| c.epoch == p.epoch && (c.value - 1.5).abs() < 1e-12));
+        assert_eq!((got[0].index, got.len()), (0, 4));
+        assert_eq!(s.take_die(), Some(31.5));
+        assert_eq!(s.take_die(), None, "once");
+        // a counter: read on the side
+        s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 400 * MS).unwrap();
+        assert_eq!(s.probe_die(410 * MS), Ok(None));
+        assert_eq!(s.take_die(), Some(31.5));
     }
 
     #[test]

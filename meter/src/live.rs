@@ -312,7 +312,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
                 s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), pixels, || Snapshot {
                     readings: app.readings,
                     enc: remote.encoder_load(),
-                    soc_c: app.warmup.temperature(),
+                    soc_c: app.sys.temp_c,
                     cpu_mhz: crate::sysinfo::cpu_mhz(std::path::Path::new("/sys/devices/system/cpu")),
                 });
             }

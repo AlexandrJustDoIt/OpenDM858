@@ -378,6 +378,23 @@ impl CoreMeter {
         let _ = self.call(Command::Continuity(ohm));
     }
 
+    /// Die probes - the front end's own temperature read between two readings - every `every`; none: none.
+    pub fn set_die_every(&mut self, every: Option<Duration>) {
+        let _ = self.call(Command::DieEvery(every.map(|d| d.as_nanos() as u64)));
+    }
+
+    /// One die probe, between the next two readings.
+    pub fn probe_die_once(&mut self) {
+        let _ = self.call(Command::DieOnce);
+    }
+
+    /// The simulated front end's die temperature (degrees C); `None`: no die sensor, as the simulator starts.
+    #[cfg(test)]
+    pub fn set_sim_die(&self, c: Option<f64>) -> Result<(), &'static str> {
+        self.sim.as_ref().ok_or("the die temperature is only set on the simulated front end")?.set_die(c);
+        Ok(())
+    }
+
     /// Raw access to the front end, for hardware experiments.
     pub fn debug(&self, req: Debug) -> Result<DebugReply, FrontEndError> {
         self.core.debug(req)

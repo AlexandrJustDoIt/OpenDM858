@@ -75,6 +75,11 @@ pub enum Command {
     Abort,
     /// A bus trigger.
     BusTrigger,
+    /// Die probes - the converter chip's temperature read between two readings - every so many nanoseconds; none:
+    /// none.
+    DieEvery(Option<u64>),
+    /// One die probe, between the next two readings.
+    DieOnce,
 }
 
 /// Why a command was refused.
@@ -119,6 +124,8 @@ pub struct Snapshot {
     pub fault: Option<FrontEndError>,
     /// the buzzer sounds
     pub beep: bool,
+    /// the converter chip's newest temperature, from a die probe
+    pub die: Option<super::acquire::Die>,
 }
 
 pub struct Instrument<C> {
@@ -326,6 +333,8 @@ impl<C: Converter> Instrument<C> {
             Command::BusTrigger => {
                 self.acq.signal(Source::Bus, now);
             }
+            Command::DieEvery(every) => self.acq.set_die_every(every, now),
+            Command::DieOnce => self.acq.probe_die_once(),
         }
         self.memory.sync_configs(self.acq.configs());
         Ok(())
@@ -415,6 +424,7 @@ impl<C: Converter> Instrument<C> {
             counters: self.acq.counters(),
             memory: self.memory.span(),
             fault: self.fault,
+            die: self.acq.die(),
             beep: self.beeper.is_on(),
         }
     }

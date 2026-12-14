@@ -55,7 +55,7 @@ impl App {
     pub fn measure(&mut self) {
         self.frames += 1;
         self.clock.tick();
-        self.sample_internal_temp();
+        self.watch_die();
         // what the update threads finished, and the popup once the screen is free
         self.poll_ota();
         // what the fingers made of the chart belongs to the readings it was made on. When those start over (another

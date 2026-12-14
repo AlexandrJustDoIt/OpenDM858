@@ -57,6 +57,19 @@ impl Converter for Rec {
         }
         Ok(r)
     }
+
+    fn probe_die(&mut self, now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        let c = self.sim.probe_die(now_ns)?;
+        if let Some(c) = &c {
+            // a probe's epoch measures what the one before it did
+            self.epochs.insert(c.epoch, self.sim.config());
+        }
+        Ok(c)
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        self.sim.take_die()
+    }
 }
 
 /// A reading with the conversions it was made of.
@@ -812,4 +825,78 @@ fn the_combinations_weigh_by_aperture() {
     assert_eq!(combine(Combine::Rms, &[c(3.0, 5), c(4.0, 5)]), 12.5f64.sqrt());
     // periods of 1 s and 2 s over 10 s each: 10 + 5 cycles in 20 s
     assert!((combine(Combine::Harmonic, &[c(1.0, 10), c(2.0, 10)]) - 20.0 / 15.0).abs() < 1e-12);
+}
+
+/// Die probes go between two readings, once a period asked: each pauses the converter, the reading after it is
+/// marked GAP, and every reading is still one settled block of consecutive conversions on its range - which stands
+/// (no autorange search after a probe) - in the same configuration as before; the temperature comes once a probe.
+#[test]
+fn die_probes_pause_between_readings() {
+    let setup = Setup { function: Function::Dcv, range: Range::Auto, rate: Rate::Medium, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 3, setup);
+    rig.input(Function::Dcv, 1.234);
+    rig.sim().set_die(Some(31.0));
+    rig.acq.set_die_every(Some(S), 0);
+    rig.run(6 * S + MS, 200_000, 0);
+    check(&rig);
+    let probes = rig.acq.counters().probes;
+    assert!((6..=7).contains(&probes), "about one a second: {probes}");
+    let die = rig.acq.die().expect("a temperature");
+    assert_eq!((die.celsius, u64::from(die.seq)), (31.0, probes), "one a probe");
+    let rs = rig.readings();
+    let first = rig.label(&rs[0]);
+    assert!(rs.iter().all(|r| rig.label(r) == first), "one configuration and range throughout");
+    // the readings after a probe start a pause later
+    let paused = rs.windows(2).filter(|w| w[1].t_ns >= w[0].end_ns() + opendm858_hal::dm858::sim::PROBE_NS).count();
+    let gaps = rs.iter().skip(1).filter(|r| r.status.contains(Status::GAP)).count();
+    assert!(paused as u64 >= probes - 1 && gaps == paused, "{paused} pauses, {gaps} GAPs, {probes} probes");
+}
+
+/// A front end without a die sensor is asked once and never again: nothing pauses.
+#[test]
+fn no_die_sensor_no_pause() {
+    let setup = Setup { function: Function::Dcv, range: Range::Index(2), rate: Rate::Fast, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Ideal, 4, setup);
+    rig.input(Function::Dcv, 2.5);
+    rig.acq.set_die_every(Some(100 * MS), 0);
+    rig.run(2 * S, 0, 0);
+    check(&rig);
+    assert_eq!((rig.acq.counters().probes, rig.acq.die()), (0, None));
+    assert!(rig.readings().iter().skip(1).all(|r| !r.status.contains(Status::GAP)), "nothing paused");
+}
+
+/// A shorter period brings the next probe closer; none asked, none run.
+#[test]
+fn a_shorter_die_period_brings_the_next_probe_closer() {
+    let setup = Setup { function: Function::Dcv, range: Range::Index(2), rate: Rate::Fast, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Ideal, 5, setup);
+    rig.sim().set_die(Some(30.0));
+    rig.run(S, 0, 0);
+    assert_eq!(rig.acq.counters().probes, 0, "none asked");
+    rig.acq.set_die_every(Some(10 * S), S);
+    rig.run(2 * S, 0, 0);
+    assert_eq!(rig.acq.counters().probes, 1, "the first at once");
+    rig.acq.set_die_every(Some(S), 2 * S);
+    rig.run(4 * S + 500 * MS, 0, 0);
+    assert_eq!(rig.acq.counters().probes, 3, "at 3 s and 4 s");
+    rig.acq.set_die_every(None, rig.now);
+    rig.run(8 * S, 0, 0);
+    assert_eq!(rig.acq.counters().probes, 3, "none after");
+    check(&rig);
+}
+
+/// A probe asked for once runs at the next boundary between two readings, once, with no period set.
+#[test]
+fn a_probe_asked_once_runs_once() {
+    let setup = Setup { function: Function::Dcv, range: Range::Index(2), rate: Rate::Fast, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Ideal, 6, setup);
+    rig.sim().set_die(Some(30.0));
+    rig.run(S, 0, 0);
+    rig.acq.probe_die_once();
+    rig.run(2 * S, 0, 0);
+    assert_eq!(rig.acq.counters().probes, 1);
+    assert_eq!(rig.acq.die().map(|d| d.celsius), Some(30.0));
+    rig.run(5 * S, 0, 0);
+    assert_eq!(rig.acq.counters().probes, 1, "once");
+    check(&rig);
 }

@@ -111,7 +111,9 @@ A sheet that comes down from the rail's handle to the function keys, which stay 
   wear their state - the beeper (it mutes every beep), the touch lock, a screenshot and the readings' log (both to a
   USB stick, and without one they say so and do nothing), the theme (its list opens over the messages' place), and
   remote control with who watches; the brightness; and six status tiles that say how things stand in a line or two
-  and open their details: accuracy, the network, the USB stick, the software, power, and All settings (the
+  and open their details: accuracy (the state, the specification in use, the front end's temperature and its
+  drift, or its age once it was read a while ago - the converter chip's own sensor,
+  [accuracy.md](accuracy.md#the-warm-up)), the network, the USB stick, the software, power, and All settings (the
   settings, on the section shown last).
   A tile is a button two keys wide: what is on is the rail's blue, the status tile whose details are open wears an
   open list's outline, one that opens something carries a mark in its corner, a state that is a warning is in the
@@ -309,6 +311,9 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
+- **Temperature checks after warm-up** (Measurement, off as it starts): once the meter has warmed up the front end's
+  temperature is read again only after a function change; on, every 5 minutes, a short pause in the readings each
+  time ([accuracy.md](accuracy.md#the-warm-up)).
 - **Board configuration** (Measurement): which of the stock's two HY3131 rows the DC volt 100 mV and 1 V ranges take
   - the stock's `CFGVER`. Auto is the meter's own (`CFG_VER` of its `productconfig.ini`, 0 without one), the one it
   was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858

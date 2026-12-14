@@ -373,6 +373,14 @@ fn measurement(app: &App) -> Vec<Group> {
             "Temperature",
             vec![drop("Sensor type", s.sensor_type.name(), Action::SensorTypeDropdown, ListKind::Sensor)],
         ),
+        Group::titled(
+            "Warm-up",
+            vec![switch("Temperature checks after warm-up", app.warmup_checks, Action::WarmupChecksToggle).note(if app.warmup_checks {
+                "Every 5 minutes, a short pause in the readings"
+            } else {
+                "Only after a function change"
+            })],
+        ),
     ];
     // (a second measurement where the front end has one)
     if app.meter.is_sim() {
@@ -1096,6 +1104,7 @@ mod tests {
         let action = |page, name| row(&app, page, name).kind.action();
         assert_eq!(action(measurement, "Filter"), Some(Action::FilterDropdown));
         assert_eq!(action(measurement, "AD1 chop"), Some(Action::ChopToggle));
+        assert_eq!(action(measurement, "Temperature checks after warm-up"), Some(Action::WarmupChecksToggle));
         assert_eq!(action(measurement, "Beeps below"), Some(Action::KbOpen(KbTarget::ContThreshold)));
         assert_eq!(action(measurement, "Limit test"), Some(Action::LimitToggle));
         assert_eq!(action(measurement, "Low limit"), Some(Action::KbOpen(KbTarget::LimitLo)));

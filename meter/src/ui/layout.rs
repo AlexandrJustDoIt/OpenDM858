@@ -359,14 +359,8 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                 opendm858_hal::dm858::model::Model::DM858E => "DM858E",
             };
             v.facts.push(fact("Spec in use", format!("{model} data sheet, 1 year, 23 \u{b1} 5 \u{b0}C")));
-            let w = &app.warmup;
-            if let Some(c) = w.temperature() {
-                let drift = match w.drift_c_per_min() {
-                    Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
-                    Some(_) => ", steady".into(),
-                    None => String::new(),
-                };
-                v.facts.push(fact("Inside", format!("{c:.1} \u{b0}C{drift}")));
+            if let Some(t) = app.front_end_text() {
+                v.facts.push(fact("Front end", t));
             }
             v.facts.push(fact("Running", app.running_text()));
             let cal = app.meter.snapshot().config.map(|c| c.cal.0).filter(|id| *id != 0);

@@ -541,6 +541,46 @@ impl ActuationPolicy {
 /// On `configure`, computes the stock config for the requested (function, concrete range, rate)
 /// and applies it in stock order: HY3131 `ADCInitial` (26 pairs) then 595 byte when `m_595Mode`
 /// changes. Every range of the DM858 is selectable.
+/// The HY3131's die sensor read in place of the measurement (datasheet 12.4): AD1 on the sensor's two outputs in turn
+/// (SAD1I 10, then 11), their difference free of the sensor's offset. Whatever the row, AD1 runs the Sensor row's
+/// setup for it - timing, input gain, reference - so every function reads the codes the Sensor function's cold
+/// junction does. Each switch restarts AD1, whose filter would hold the other input's samples otherwise, and its first
+/// conversions after a restart are dropped. The rows that run AD1 off - AC, the counters, the capacitance - stop AD2,
+/// AD3 and the RMS block for it (running, they put the codes kelvins off: measured 41 to 49 C for 40) and go back
+/// whole after it, as at a configure of the same configuration.
+#[derive(Clone, Debug)]
+struct DieProbe {
+    /// the row's own R22, R23, R25, R28 and R33, put back after; on a row that runs AD1 off the whole row goes back
+    row: [u8; 5],
+    /// 0: the first output (SAD1I 10), 1: the second (11)
+    phase: u8,
+    /// when the next code is read
+    next: std::time::Instant,
+    /// this phase's codes, the first PROBE_DROP not used
+    codes: Vec<i32>,
+    /// the first phase's mean code and its codes (for the log)
+    lo: f64,
+    lo_codes: Vec<i32>,
+    started: std::time::Instant,
+}
+
+/// The die probe's AD1: the Sensor row's timing (a conversion every 6.25 ms), enable byte (the reference's buffer on)
+/// and reference (PB<6> against AGND); its input gain is AD1IG 00 in R25.
+const PROBE_R22: u8 = 0x02;
+const PROBE_R23: u8 = 0x88;
+const PROBE_R28: u8 = 0x31;
+/// The conversions dropped after each AD1 restart - on the meter only the first is partial (0 or part of the code) -
+/// and those averaged.
+const PROBE_DROP: usize = 2;
+const PROBE_TAKE: usize = 8;
+
+/// The die sensor's codes (`lo` at SAD1I 10, `hi` at 11) as degrees C: the transfer the Sensor function's cold
+/// junction reads by, the DM40's and provisional - its absolute value is uncertain by some kelvin, its changes are the
+/// sensor's.
+pub fn die_celsius(lo: f64, hi: f64) -> f64 {
+    (hi - lo) / 640_000.0 * 314.15 - 289.15
+}
+
 /// The in-flight sensor mux sequence: R33 0xAE / 0xAC / 0xAF over 700/800 ms phases. The
 /// phases run across reads instead of sleeping, so the UI keeps drawing while it settles.
 #[derive(Clone, Copy)]
@@ -617,6 +657,10 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// holds 53 periods, i.e. ±2% of one count of noise).
     freq_restart_at: Option<std::time::Instant>,
     sensor_seq: Option<SensorSeq>,
+    /// The die-temperature probe running in place of the measurement, if one is, and the temperature the last one
+    /// found until it is taken.
+    probe: Option<DieProbe>,
+    die: Option<f64>,
     settle_until: Option<std::time::Instant>,
     /// Lets each conversion through once (conversion.rs): the loop reads far faster than the chip converts.
     gate: super::conversion::ConversionGate,
@@ -691,6 +735,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_last_tick: None,
             freq_restart_at: None,
             sensor_seq: None,
+            probe: None,
+            die: None,
             settle_until: None,
             gate: Default::default(),
             epoch: std::time::Instant::now(),
@@ -1177,6 +1223,78 @@ impl<R: Shift595> StockFrontEnd<R> {
         Ok(decode_ad1_count_raw(&super::frontend::AdRaw { bytes, len: 16 }).unwrap_or(0))
     }
 
+    /// The die probe's next step: a code each conversion, the second output after the first's, then the row back and
+    /// the temperature kept. A bus error puts the row back whole.
+    fn die_probe_step(&mut self) -> Result<(), FrontEndError> {
+        let Some(mut p) = self.probe.take() else { return Ok(()) };
+        let now = std::time::Instant::now();
+        if now < p.next {
+            self.probe = Some(p);
+            return Ok(());
+        }
+        let code = match self.ad1_count() {
+            Ok(c) => c,
+            Err(e) => {
+                self.end_die_probe(&p.row);
+                return Err(e);
+            }
+        };
+        p.codes.push(code);
+        // one code a conversion: never two reads within one
+        p.next = now + std::time::Duration::from_nanos(super::conversion::conversion_period_ns(PROBE_R22));
+        if p.codes.len() < PROBE_DROP + PROBE_TAKE {
+            self.probe = Some(p);
+            return Ok(());
+        }
+        let mean = p.codes[PROBE_DROP..].iter().map(|&c| f64::from(c)).sum::<f64>() / PROBE_TAKE as f64;
+        if p.phase == 0 {
+            // the second output, AD1 restarted on it
+            let switch = [(0x23, PROBE_R23 & !0x80), (0x33, (p.row[4] & !0x03) | 0x03), (0x23, PROBE_R23)];
+            if let Err(e) = switch.iter().try_for_each(|&(r, v)| self.spi.write(&[r << 1, v])) {
+                self.end_die_probe(&p.row);
+                return Err(e);
+            }
+            p.lo = mean;
+            p.lo_codes = std::mem::take(&mut p.codes);
+            p.phase = 1;
+            self.probe = Some(p);
+            return Ok(());
+        }
+        self.end_die_probe(&p.row);
+        let die = die_celsius(p.lo, mean);
+        self.die = Some(die);
+        eprintln!("opendm858: die {die:.3} C, {} ms (lo {:?} hi {:?})", p.started.elapsed().as_millis(), p.lo_codes, p.codes);
+        Ok(())
+    }
+
+    /// The row's own AD1 back after a probe - a restart, its filter empty - and the reads wait while it fills. A row
+    /// that runs AD1 off goes back whole, as at a configure of the same configuration (AD3 before AD2, the counters'
+    /// windows anew, the configure's wait; no relay moves), and so does any row should the bus fail.
+    fn end_die_probe(&mut self, row: &[u8; 5]) {
+        let [r22, r23, r25, r28, r33] = *row;
+        if r23 & 0x80 == 0 {
+            let config = self.config;
+            self.last_r22 = Some(PROBE_R22);
+            let _ = FrontEnd::configure(self, config);
+            return;
+        }
+        // ENAD1 0 -> 1 restarts AD1 with the row's own timing
+        let back = [(0x23, r23 & !0x80), (0x22, r22), (0x25, r25), (0x28, r28), (0x33, r33), (0x23, r23)];
+        if back.iter().try_for_each(|&(r, v)| self.spi.write(&[r << 1, v])).is_err() {
+            let config = self.config;
+            self.last_r22 = Some(PROBE_R22);
+            let _ = FrontEnd::configure(self, config);
+            return;
+        }
+        self.gate.reset();
+        // AD1's first conversions on the row mix the sensor in, and its input settles again (on DC volts the first
+        // reading after a probe read 20 uV high on 0.5 V without this wait): three of the row's conversions, 100 ms
+        // at least
+        let period = self.last_stock.as_ref().and_then(|s| super::conversion::row_period_ns(&s.hy3131)).unwrap_or(0);
+        let wait = (3 * period).clamp(100_000_000, 200_000_000);
+        self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_nanos(wait));
+    }
+
     /// Sensor input, the K thermocouple sequenced on the HY3131 (the
     /// sensor mux in R33: 0xAE / 0xAC / 0xAF over 700/800 ms phases): one code of the internal
     /// cold-junction sensor, its second (the CJ from their difference), then the thermocouple EMF.
@@ -1225,7 +1343,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             // is stale the second one shows it.
             let b1 = self.ad1_count()?;
             let b = self.ad1_count()?;
-            let cj = (seq.a - b) as f32 / 640_000.0 * 314.15 - 289.15;
+            let cj = die_celsius(b as f64, seq.a as f64) as f32;
+            // the cold junction is the die's temperature: a probe in this function takes it
+            self.die = Some(cj as f64);
             self.spi.write(&[0x33 << 1, 0xac])?;
             self.sensor_seq = Some(SensorSeq { phase: 2, deadline: now + Duration::from_millis(800), a: seq.a, b, b1, cj });
             return Ok(None);
@@ -1447,6 +1567,10 @@ fn settle_ms(rate: WireRate) -> u64 {
 
 impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+        if self.probe.take().is_some() {
+            // the row goes out whole; the chip runs the probe's AD1 timing, so a row at that one restarts AD1 (apply)
+            self.last_r22 = Some(PROBE_R22);
+        }
         let range_changed = self.config.range != config.range;
         self.config = config;
         self.cmp_armed = None;
@@ -1492,6 +1616,9 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
 
 
     fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        if self.probe.is_some() {
+            return self.die_probe_step().map(|()| None);
+        }
         // the input is still settling after a configure: no reading yet, try again next frame
         if let Some(t) = self.settle_until {
             if std::time::Instant::now() < t {
@@ -1524,6 +1651,52 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
         Ok(super::frontend::AdRaw { bytes, len: 16 })
+    }
+
+    /// The die probe on every function but Sensor, whose cold junction is the die's temperature already.
+    fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
+        if !self.policy.hy3131 {
+            return Err(FrontEndError::NotImplemented);
+        }
+        if self.config.function == WireFunction::Sensor {
+            return Ok(false);
+        }
+        if self.probe.is_some() {
+            return Ok(true);
+        }
+        let Some(stock) = self.last_stock.as_ref() else { return Err(FrontEndError::Invalid) };
+        let reg = |r: u8| stock.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == r).map(|p| p[1]);
+        let (Some(r22), Some(r23), Some(r25), Some(r28), Some(r33)) = (reg(0x22), reg(0x23), reg(0x25), reg(0x28), reg(0x33)) else {
+            return Err(FrontEndError::Invalid);
+        };
+        let row = [r22, r23, r25, r28, r33];
+        let now = std::time::Instant::now();
+        // a row that runs AD1 off: AD2, AD3 and the RMS block stop for the probe (the row goes back whole after it)
+        let mut start: Vec<(u8, u8)> = Vec::new();
+        if r23 & 0x80 == 0 {
+            for r in [0x26, 0x34, 0x29] {
+                if let Some(v) = reg(r) {
+                    start.push((r, v & !0x80));
+                }
+            }
+        }
+        // AD1 off, the Sensor row's setup on the first output, AD1 on: a restart with an empty filter
+        start.extend([(0x23, PROBE_R23 & !0x80), (0x22, PROBE_R22), (0x25, r25 & !0x30), (0x28, PROBE_R28), (0x33, (r33 & !0x03) | 0x02), (0x23, PROBE_R23)]);
+        if let Err(e) = start.iter().try_for_each(|&(r, v)| self.spi.write(&[r << 1, v])) {
+            self.end_die_probe(&row);
+            return Err(e);
+        }
+        let first = now + std::time::Duration::from_nanos(super::conversion::conversion_period_ns(PROBE_R22));
+        self.probe = Some(DieProbe { row, phase: 0, next: first, codes: Vec::new(), lo: 0.0, lo_codes: Vec::new(), started: now });
+        Ok(true)
+    }
+
+    fn probing(&self) -> bool {
+        self.probe.is_some()
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        self.die.take()
     }
 
     fn read_regs(&mut self, addr: u8, out: &mut [u8]) -> Result<(), FrontEndError> {
@@ -1649,6 +1822,15 @@ mod tests {
 
     /// A point of the user's past full scale (130 mV on 100 mV) adds a segment and rescales nothing: the factory's
     /// largest reference stays the range's full scale.
+    /// The die sensor's codes as degrees C: the Sensor function's cold-junction transfer - the codes measured on the
+    /// unit warm (a-b about 670000) read 39.9 C on it, and a kelvin is some 2037 codes.
+    #[test]
+    fn the_die_sensor_reads_by_the_cold_junction_transfer() {
+        assert!((die_celsius(-328_080.0, 342_256.0) - 39.890).abs() < 0.001);
+        let k = 640_000.0 / 314.15;
+        assert!((die_celsius(0.0, 670_000.0 + k) - die_celsius(0.0, 670_000.0) - 1.0).abs() < 1e-9);
+    }
+
     #[test]
     fn a_users_point_past_full_scale_rescales_nothing() {
         use super::model::Model;
