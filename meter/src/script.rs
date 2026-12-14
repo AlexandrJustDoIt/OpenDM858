@@ -763,9 +763,10 @@ expect range auto
         run(
             &mut app,
             "expect warmup unknown\nexpect itemp none\n\
-             itemp 30 5\nitemp 35 5\nexpect warmup warming\nexpect itemp 35.0\n\
+             itemp 30 2\nitemp 35 2\nexpect warmup warming\nexpect itemp 35.0\n\
              itemp 38.24 10\nexpect warmup settled\nexpect itemp 38.2\n\
-             itemp 45 5\nexpect warmup warming\n",
+             itemp 39 1\nitemp 40 1\nitemp 41 1\nitemp 42 1\nitemp 43 1\nitemp 44 1\nitemp 45 1\nitemp 46 1\nitemp 47 1\nitemp 48 1\n\
+             expect warmup warming\n",
         )
         .unwrap();
         let err = run(&mut app, "itemp warm\n").unwrap_err();

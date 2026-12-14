@@ -127,6 +127,9 @@ impl App {
                         let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
                         self.meter.set_chop(chop);
                     }
+                    "warmup_checks" => {
+                        self.warmup_checks = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
                     "limit_on" => {
                         self.limit_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
@@ -194,13 +197,14 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\n",
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
             super::clock::offset_text(self.utc_offset_min),
             self.dim_after,
             self.cfg_ver.map_or("auto".to_string(), |v| v.to_string()),
-            self.meter.settings().input_z.word()
+            self.meter.settings().input_z.word(),
+            if self.warmup_checks { "on" } else { "off" }
         ));
         // the network as it was last applied: changes that wait for APPLY are not kept
         content.push_str(&self.net_applied.save_lines());

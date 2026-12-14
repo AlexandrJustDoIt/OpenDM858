@@ -207,6 +207,9 @@ pub enum Action {
     WifiSsidSet(usize),
     /// Toggle AD1 chopper (DC/ohm offset vs drift tradeoff).
     ChopToggle,
+    /// Measurement > Temperature checks after warm-up: the front end's temperature read every 5 minutes once settled,
+    /// or (off, as it starts) only after a function change.
+    WarmupChecksToggle,
     /// The settings' pending bar: the network's settings applied to the system and kept; or put back as they were
     /// last applied.
     NetApply,
@@ -750,6 +753,11 @@ impl App {
                     self.net.wifi_on = true;
                 }
                 self.open_settings(Page::section(super::SettingsSection::Network));
+            }
+            Action::WarmupChecksToggle => {
+                self.warmup_checks = !self.warmup_checks;
+                self.save_state();
+                self.toast = format!("Temperature checks after warm-up: {}", if self.warmup_checks { "on" } else { "off" });
             }
             Action::ChopToggle => {
                 let on = !self.meter.settings().chop;

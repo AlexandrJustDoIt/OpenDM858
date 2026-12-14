@@ -26,6 +26,16 @@ range behave otherwise - Q1's relay is on the V jack's side, not in the current'
 - **To find out:** that the 100 mA, 1 A and top ranges read a current near their full scale as before.
 - **It takes:** a supply and a load for 100 mA, 1 A and a few amps, and a reference meter in series.
 
+### The warm-up's thresholds
+
+The warm-up judges the front end's temperature (the HY3131's die sensor) by thresholds not yet measured from cold:
+settled under 0.05 degrees C a minute over 3 minutes, warming again over 0.15 ([accuracy.md](accuracy.md#the-warm-up)).
+
+- **To log:** the meter off for about two hours, then on; our image back over FEL; the app logs a line a probe
+  (`die ... C`) - an hour of them, with a short on the input to see the zero settle as well.
+- **Then:** the settle threshold where the drift stands 30 minutes after power-on (the data sheet's warm-up), and a
+  time-left estimate from the curve. The SCPI daemon's `SYST:TEMP?` (`dmmd`) still reads the SoC's sensor.
+
 ### The calibration's guided step on the other functions
 
 The user's calibration points are checked on the meter on DC volts 100 mV: a +130 mV point measured from the

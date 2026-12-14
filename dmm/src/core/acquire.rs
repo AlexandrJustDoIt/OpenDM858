@@ -14,6 +14,10 @@
 //! - **Losses** are counted: a jump in the front end's index drops the block it falls in, and the next reading is
 //!   marked LOST. A configure, a hold or a trigger wait marks the next reading GAP. The first reading on a range that
 //!   was set by hand is marked RANGE_SET ([`Acquisition::set_range`]).
+//! - **The die probe.** Every so often (the caller says how often) the front end reads its converter chip's own
+//!   temperature between two readings: where that pauses the measurement it is a new epoch on the same configuration,
+//!   settled as after a configure and back to measuring without a search, the filter kept and the next reading
+//!   marked GAP; the temperature is kept as [`Die`].
 //! - **The reading.** The block's conversions combine as the front end's timing says (mean, RMS or harmonic mean,
 //!   weighted by aperture); the Sensor function's temperature follows from the combined value; overload is the range
 //!   table's verdict or the front end's; then the user filter, the stored quantity (dB, dBm) and the limit verdict.
@@ -82,7 +86,21 @@ pub struct Counters {
     /// missed: the front end's index jumped over them
     pub lost: u64,
     pub readings: u64,
+    /// die probes that paused the measurement
+    pub probes: u64,
 }
+
+/// The converter chip's temperature as a die probe found it: when (the caller's clock), degrees C, and a count of
+/// them so a reader takes each once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Die {
+    pub t_ns: u64,
+    pub celsius: f64,
+    pub seq: u32,
+}
+
+/// How long a die probe's temperature may take to come before the acquisition stops waiting for it.
+const DIE_WAIT_NS: u64 = 2_000_000_000;
 
 /// Where the acquisition is with the running configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +158,15 @@ pub struct Acquisition<C> {
     fits: u8,
     retries: u8,
     since_release: u32,
+    /// die probes: how often (none: never), when the next is due, when the one waited for was asked, the newest
+    /// temperature; the settling after a probe goes back to measuring, not to a search
+    die_every: Option<u64>,
+    die_due: u64,
+    die_asked: Option<u64>,
+    die: Option<Die>,
+    /// one probe asked for at the next boundary, whatever the period
+    die_once: bool,
+    resume: bool,
 }
 
 /// The 100 mV range: the front end's comparator marks the conversions whose input reached this many times the
@@ -198,6 +225,12 @@ impl<C: Converter> Acquisition<C> {
             fits: 0,
             retries: 0,
             since_release: u32::MAX,
+            die_every: None,
+            die_due: 0,
+            die_asked: None,
+            die: None,
+            die_once: false,
+            resume: false,
         };
         let r = a.start_range(None);
         a.configure(r, now)?;
@@ -251,6 +284,50 @@ impl<C: Converter> Acquisition<C> {
     /// The conversions of the last block that made a reading.
     pub fn last_block(&self) -> &[Conversion] {
         &self.last_block
+    }
+
+    /// The converter chip's newest temperature, if a die probe found one.
+    pub fn die(&self) -> Option<Die> {
+        self.die
+    }
+
+    /// Die probes every `every` nanoseconds from `now` (none: no more); a shorter time brings the next one closer.
+    pub fn set_die_every(&mut self, every: Option<u64>, now: u64) {
+        self.die_every = every;
+        if let Some(e) = every {
+            self.die_due = self.die_due.min(now.saturating_add(e));
+        }
+    }
+
+    /// One die probe at the next boundary between two readings, whether or not they come every so often.
+    pub fn probe_die_once(&mut self) {
+        self.die_once = true;
+    }
+
+    /// A die probe now, between two readings: the next is due a period on. A front end without a die sensor stops the
+    /// asking.
+    fn probe(&mut self, now: u64) -> Result<(), FrontEndError> {
+        self.die_once = false;
+        self.die_due = now.saturating_add(self.die_every.unwrap_or(u64::MAX));
+        match self.fe.probe_die(now) {
+            Ok(Some(c)) => {
+                // the measurement paused: a new epoch of the same configuration, settled as after a configure
+                self.epoch = c.epoch;
+                self.timing = c.timing;
+                self.cal = c.cal;
+                self.t_cfg = now;
+                self.next_index = 0;
+                self.phase = Phase::Settle { from: None };
+                self.resume = true;
+                self.mark.insert(Status::GAP);
+                self.counters.probes += 1;
+                self.die_asked = Some(now);
+            }
+            Ok(None) => self.die_asked = Some(now),
+            Err(FrontEndError::NotImplemented) => self.die_every = None,
+            Err(e) => return Err(e),
+        }
+        Ok(())
     }
 
     pub fn front_end(&self) -> &C {
@@ -333,6 +410,7 @@ impl<C: Converter> Acquisition<C> {
 
     fn configure(&mut self, range: u8, now: u64) -> Result<(), FrontEndError> {
         let s = self.setup;
+        self.resume = false;
         let cfg = Config {
             function: s.function.wire(),
             range: range as i8,
@@ -436,6 +514,22 @@ impl<C: Converter> Acquisition<C> {
     /// Takes the front end's next conversion, if one is there at `now`.
     pub fn step(&mut self, now: u64) -> Result<Step, FrontEndError> {
         self.taken = None;
+        if let Some(asked) = self.die_asked {
+            if let Some(celsius) = self.fe.take_die() {
+                self.die = Some(Die { t_ns: now, celsius, seq: self.die.map_or(1, |d| d.seq.wrapping_add(1)) });
+                self.die_asked = None;
+            } else if now.saturating_sub(asked) > DIE_WAIT_NS {
+                self.die_asked = None;
+            }
+        }
+        // a die probe when one is due, between two readings
+        let due = self.die_once || (self.die_every.is_some() && now >= self.die_due);
+        if due && self.die_asked.is_none() && self.block.is_empty() && self.phase == Phase::Measure {
+            self.probe(now)?;
+            if self.resume {
+                return Ok(Step::Busy);
+            }
+        }
         let c = match self.fe.poll(now)? {
             Poll::New(c) => c,
             Poll::Pending { due_ns } => return Ok(Step::Wait { due_ns }),
@@ -465,7 +559,9 @@ impl<C: Converter> Acquisition<C> {
                 self.counters.discarded += 1;
                 return Ok(Step::Busy);
             }
-            self.phase = if self.auto() { Phase::Search } else { Phase::Measure };
+            // after a die probe the range stands: measuring again, not a search
+            self.phase = if self.auto() && !self.resume { Phase::Search } else { Phase::Measure };
+            self.resume = false;
         }
         if !self.trigger.wants(c.t_start_ns()) {
             self.counters.discarded += 1;

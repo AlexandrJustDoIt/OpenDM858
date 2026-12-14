@@ -210,7 +210,7 @@ impl App {
             out.push((Condition::Clock, line(Severity::Warn, "The clock is not set", detail, set, None)));
         }
         if self.warmup.state() == WarmupState::Warming {
-            let detail = "the specification holds once the temperature inside has settled".to_string();
+            let detail = "the specification holds once the front end's temperature has settled".to_string();
             out.push((Condition::Warming, line(Severity::Warn, "Warming up", detail, None, Some(Pane::Accuracy))));
         }
         if self.newest.as_ref().is_some_and(|r| r.status.contains(Status::UNCAL)) {

@@ -311,14 +311,22 @@ pub struct App {
     pub cal: calibration::Calibration,
     /// The time the display smoothing and the trend run on.
     pub clock: Clock,
-    /// The internal temperature and its warm-up judgement: the SoC sensor on the meter, the `itemp` command in scripts.
+    /// The front end's temperature and its warm-up judgement: the converter chip's die sensor on the meter (the core
+    /// probes it), the `itemp` command in scripts.
     pub warmup: Warmup,
-    /// The SoC thermal zone; `None` with the simulated front end, so a PC's own sensor never reaches the screen.
+    /// The SoC thermal zone, for the system's page; `None` with the simulated front end, so a PC's own sensor never
+    /// reaches the screen.
     soc_thermal: Option<SocThermal>,
-    /// The start of the clock the SoC samples are timed on.
+    /// The start of the clock the die samples are timed on off the meter (on it: the time since it booted).
     warmup_t0: std::time::Instant,
-    /// When the next SoC sample is due; `None` until the first one.
-    warmup_next: Option<std::time::Instant>,
+    /// The last die sample taken in, and how often the core probes now (none: not, once settled), the function a
+    /// probe was last asked for.
+    die_seen: Option<u32>,
+    die_every: Option<std::time::Duration>,
+    die_fn: Option<opendm858_dmm::settings::Function>,
+    /// Measurement > Temperature checks after warm-up: once settled, the front end's temperature is read every 5
+    /// minutes; off (as it starts), only once after each function change.
+    pub warmup_checks: bool,
     /// The simulated clock of the `itemp` command, in seconds.
     itemp_clock_s: f64,
 }
@@ -439,7 +447,10 @@ impl App {
             warmup: Warmup::new(),
             soc_thermal,
             warmup_t0: clock.now(),
-            warmup_next: None,
+            die_seen: None,
+            die_every: None,
+            die_fn: None,
+            warmup_checks: false,
             itemp_clock_s: 0.0,
             clock,
         };
@@ -452,6 +463,8 @@ impl App {
         app.net_applied = app.net.clone();
         app.apply_brightness();
         app.refresh_net_status();
+        // a restart of the program on a meter that kept running: warm as it was
+        app.load_warmup();
         app.measure();
         app
     }

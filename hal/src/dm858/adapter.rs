@@ -24,6 +24,8 @@ use super::timing;
 /// conversion is seen, within these bounds - every look is an SPI read and a decode.
 const POLL_MIN_NS: u64 = 1_000_000;
 const POLL_MAX_NS: u64 = 10_000_000;
+/// How soon to look again while a die probe runs.
+const PROBE_POLL_NS: u64 = 2_000_000;
 /// How long a counter's published value may stand unchanged before it counts again: the old front end publishes at
 /// least this often.
 const COUNTER_REPEAT_NS: u64 = 2_000_000_000;
@@ -53,8 +55,11 @@ impl<F: FrontEnd> Legacy<F> {
         }
     }
 
-    /// When to look again.
+    /// When to look again: soon while a die probe runs (it reads a conversion of its own every 6.25 ms).
     fn due(&self, now_ns: u64) -> u64 {
+        if self.fe.probing() {
+            return now_ns + PROBE_POLL_NS;
+        }
         now_ns + (self.timing.period_ns / 2).clamp(POLL_MIN_NS, POLL_MAX_NS)
     }
 
@@ -160,6 +165,26 @@ impl<F: FrontEnd> Converter for Legacy<F> {
         Ok(Poll::New(c))
     }
 
+    /// A die probe pauses the old front end's reads (it settles again by itself after), so the measurement after it
+    /// is a new epoch with the configure's one discarded conversion; where the temperature comes with the readings
+    /// nothing pauses.
+    fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        if self.cfg.is_none() {
+            return Err(FrontEndError::Invalid);
+        }
+        if !self.fe.start_die_probe()? {
+            return Ok(None);
+        }
+        self.epoch += 1;
+        self.index = 0;
+        self.last = None;
+        Ok(Some(Configured { epoch: self.epoch, timing: self.timing, cal: self.fe.calibration_id() }))
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        self.fe.take_die()
+    }
+
     fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
         Ok(match req {
             Debug::ReadAd => DebugReply::Ad(self.fe.read_ad_raw()?),
@@ -203,6 +228,73 @@ mod tests {
             assert_eq!((x.epoch, x.index, x.t_end_ns, x.value), (1, k, 10 + k, 1.5));
         }
         assert_eq!(a.configure(cfg(WireFunction::Dcv, -1), 0), Err(FrontEndError::Invalid), "the core autoranges");
+    }
+
+    /// An old front end with a die probe: it reads nothing for `pause` reads after one starts, then has the
+    /// temperature; in Sensor the temperature comes with the readings.
+    struct Probed {
+        sim: Sim,
+        pause: u32,
+        left: u32,
+        found: Option<f64>,
+    }
+
+    impl FrontEnd for Probed {
+        fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+            self.sim.configure(config)
+        }
+        fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+            if self.left > 0 {
+                self.left -= 1;
+                if self.left == 0 {
+                    self.found = Some(30.25);
+                }
+                return Ok(None);
+            }
+            self.sim.read()
+        }
+        fn config(&self) -> Config {
+            self.sim.config()
+        }
+        fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
+            if self.sim.config().function == WireFunction::Sensor {
+                self.found = Some(29.0);
+                return Ok(false);
+            }
+            self.left = self.pause;
+            Ok(true)
+        }
+        fn probing(&self) -> bool {
+            self.left > 0
+        }
+        fn take_die(&mut self) -> Option<f64> {
+            self.found.take()
+        }
+    }
+
+    /// A probe of the old front end is a new epoch the core settles as after a configure, and it is looked at soon
+    /// while it runs; in Sensor it pauses nothing.
+    #[test]
+    fn an_old_die_probe_is_a_new_epoch() {
+        let mut sim = Sim::new();
+        sim.set_input(1.5);
+        let mut a = Legacy::new(Probed { sim, pause: 3, left: 0, found: None });
+        assert_eq!(a.probe_die(0), Err(FrontEndError::Invalid), "nothing configured");
+        let c = a.configure(cfg(WireFunction::Dcv, 2), 0).unwrap();
+        let Ok(Poll::New(_)) = a.poll(1) else { panic!("a conversion") };
+        let p = a.probe_die(2).unwrap().expect("a pause");
+        assert_eq!((p.epoch, p.timing), (c.epoch + 1, c.timing));
+        for t in 3..5 {
+            assert_eq!(a.poll(t), Ok(Poll::Pending { due_ns: t + PROBE_POLL_NS }), "nothing while it runs, looked at soon");
+        }
+        assert_eq!(a.take_die(), None, "not before it ends");
+        assert!(matches!(a.poll(5), Ok(Poll::Pending { .. })), "the read that ends it");
+        assert_eq!(a.take_die(), Some(30.25));
+        let Ok(Poll::New(x)) = a.poll(7) else { panic!("conversions again") };
+        assert_eq!((x.epoch, x.index), (p.epoch, 0));
+        a.configure(cfg(WireFunction::Sensor, 0), 10).unwrap();
+        assert_eq!(a.probe_die(11), Ok(None), "Sensor: no pause");
+        assert_eq!(a.take_die(), Some(29.0));
     }
 
     #[test]

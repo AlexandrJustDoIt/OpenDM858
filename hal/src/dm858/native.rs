@@ -16,13 +16,16 @@
 //!
 //! The functions not watched yet - the counters, the capacitance, the sensor - go through the old front end's `read`
 //! ([`Legacy`]), as before.
+//!
+//! A die probe - the chip's own temperature read between two readings - runs in the old front end's reads; on a
+//! watched function the watch stops for it and starts over after it, on the chip's own timing as after a configure.
 
 use std::time::Instant;
 
 use super::adapter::{convert, Legacy};
 use super::frontend::{
     AdRaw, Config, Configured, Conversion, Converter, Debug, DebugReply, EndBracket, FrontEnd, FrontEndError, Poll,
-    TimebaseSample, WireFunction,
+    TimebaseSample, Timing, WireFunction,
 };
 use super::timing;
 
@@ -56,6 +59,11 @@ const PROBE_EVERY: u32 = 64;
 const PERIOD_PER_MILLE: u64 = 10;
 /// Added to a read's measured end: the core's clock was read a little before the look began.
 const GUARD_NS: u64 = 20_000;
+/// How soon to look again while a die probe runs (it reads a conversion of its own every 6.25 ms).
+const PROBE_POLL_NS: u64 = 2_000_000;
+/// How long after a die probe the watch starts over: AD1's input on a DC row settles again in this time (measured on
+/// DC volts: the first reading after a probe read 20 uV high on 0.5 V without it, the next ones did not).
+const AFTER_PROBE_NS: u64 = 100_000_000;
 
 /// The `INTF` bit and the data registers (first, count) that watch a function: AD1 (00h-02h) for the DC functions,
 /// the RMS converter (09h-0Dh) for AC. `None`: not watched (the old `read` serves).
@@ -485,11 +493,40 @@ impl Watch {
 pub struct Native<F> {
     legacy: Legacy<F>,
     watch: Option<Watch>,
+    /// a die probe on a watched function: its configuration and epoch, watched again AFTER_PROBE_NS after it ended
+    /// (when, once it has)
+    resume: Option<(Config, u32)>,
+    resume_at: Option<u64>,
 }
 
 impl<F: FrontEnd> Native<F> {
     pub fn new(fe: F) -> Self {
-        Self { legacy: Legacy::new(fe), watch: None }
+        Self { legacy: Legacy::new(fe), watch: None, resume: None, resume_at: None }
+    }
+
+    /// Watches `cfg`'s source from `now_ns` in `epoch`: a read clears the bits left behind, and the pacer finds the
+    /// results' phase anew. `false`: the front end reads no registers (none to watch).
+    fn start_watch(&mut self, cfg: Config, epoch: u32, now_ns: u64) -> Result<bool, FrontEndError> {
+        let Some((flag, addr, len)) = source(cfg.function) else { return Ok(false) };
+        let mut intf = [0u8; 1];
+        match self.legacy.inner_mut().read_regs(INTF, &mut intf) {
+            Ok(()) => {}
+            Err(FrontEndError::NotImplemented) => return Ok(false),
+            Err(e) => return Err(e),
+        }
+        let period = timing::running_period_ns(&cfg);
+        self.watch = Some(Watch {
+            cfg,
+            epoch,
+            period,
+            flag,
+            addr,
+            len,
+            pacer: Pacer::new(period, now_ns),
+            last: None,
+            shown: (now_ns, [0; 12]),
+        });
+        Ok(true)
     }
 
     pub fn inner(&self) -> &F {
@@ -511,35 +548,52 @@ fn code_of(flag: u8, d: &[u8]) -> i64 {
 impl<F: FrontEnd> Converter for Native<F> {
     fn configure(&mut self, cfg: Config, now_ns: u64) -> Result<Configured, FrontEndError> {
         self.watch = None;
+        self.resume = None;
+        self.resume_at = None;
         let c = self.legacy.configure(cfg, now_ns)?;
-        let Some((flag, addr, len)) = source(cfg.function) else { return Ok(c) };
-        // a read now clears the bits the configuration before left behind
-        let mut intf = [0u8; 1];
-        match self.legacy.inner_mut().read_regs(INTF, &mut intf) {
-            Ok(()) => {}
-            Err(FrontEndError::NotImplemented) => return Ok(c),
-            Err(e) => return Err(e),
+        // a read now clears the bits the configuration before left behind; the chip's own timing: the settling and the
+        // discards the table gives (the old front end slept instead), and its results timed as it runs them
+        if !self.start_watch(cfg, c.epoch, now_ns)? {
+            return Ok(c);
         }
-        // the chip's own timing: the settling and the discards the table gives (the old front end slept instead), and
-        // its results timed as it runs them
-        let timing = timing::timing(&cfg);
-        let period = timing::running_period_ns(&cfg);
-        self.watch = Some(Watch {
-            cfg,
-            epoch: c.epoch,
-            period,
-            flag,
-            addr,
-            len,
-            pacer: Pacer::new(period, now_ns),
-            last: None,
-            shown: (now_ns, [0; 12]),
-        });
-        Ok(Configured { timing, ..c })
+        Ok(Configured { timing: timing::timing(&cfg), ..c })
+    }
+
+    /// A die probe: in the old front end's reads, which poll drives while it runs; a watched function is watched again
+    /// after it, and the core drops the table's discards - AD1 starts over with an empty filter. It waits out no relays
+    /// on a DC row; on an AC row the RMS block started over too, and the table's settling is waited out as after a
+    /// configure.
+    fn probe_die(&mut self, now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        let Some((cfg, flag)) = self.watch.as_ref().map(|w| (w.cfg, w.flag)) else { return self.legacy.probe_die(now_ns) };
+        let Some(c) = self.legacy.probe_die(now_ns)? else { return Ok(None) };
+        self.watch = None;
+        self.resume = Some((cfg, c.epoch));
+        let t = timing::timing(&cfg);
+        Ok(Some(Configured { timing: if flag == RMSF { t } else { Timing { settle_ns: 0, ..t } }, ..c }))
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        self.legacy.take_die()
     }
 
     fn poll(&mut self, now_ns: u64) -> Result<Poll, FrontEndError> {
-        let Self { legacy, watch } = self;
+        if let Some((cfg, epoch)) = self.resume {
+            let fe = self.legacy.inner_mut();
+            if fe.probing() {
+                fe.read()?;
+                if fe.probing() {
+                    return Ok(Poll::Pending { due_ns: now_ns + PROBE_POLL_NS });
+                }
+            }
+            let at = *self.resume_at.get_or_insert(now_ns + AFTER_PROBE_NS);
+            if now_ns < at {
+                return Ok(Poll::Pending { due_ns: at });
+            }
+            self.resume = None;
+            self.resume_at = None;
+            self.start_watch(cfg, epoch, now_ns)?;
+        }
+        let Self { legacy, watch, .. } = self;
         let Some(w) = watch.as_mut() else { return legacy.poll(now_ns) };
         if now_ns < w.pacer.due() {
             return Ok(Poll::Pending { due_ns: w.pacer.due() });
