@@ -15,7 +15,7 @@
 //! temperatures (`SYST:TEMP?`, `SYST:TEMP:CJ?`) so a logger can record a reading together with the temperature.
 //! Commands that are not in the subset are rejected with an error instead of being ignored, so a client notices.
 
-use crate::engine::{Calculation, TriggerSource};
+use crate::{Calculation, TriggerSource};
 use crate::settings::{Function, Range, Rate};
 use opendm858_hal::dm858::range as hal_range;
 
@@ -88,11 +88,26 @@ pub enum Request {
     GetRate,
     SetDigits(u8),
     GetDigits,
+    /// `CONFigure?`: the function, its range and the read-out's resolution, as the stock answers them.
+    GetConfiguration,
+    /// `[SENSe:]<function>:NPLC?`: the rate as the stock's integration time in power-line cycles.
+    GetNplc,
 
     SetTriggerSource(TriggerSource),
     GetTriggerSource,
+    /// `TRIG:COUN`: triggers before the model idles; `None` is `INF`.
+    SetTriggerCount(Option<u32>),
+    GetTriggerCount,
+    /// `TRIG:DEL`: seconds from a trigger to its first reading.
+    SetTriggerDelay(f64),
+    GetTriggerDelay,
+    /// `SAMP:COUN`: readings per trigger.
     SetSampleCount(u32),
     GetSampleCount,
+    /// `INIT`: arms the trigger model; `FETC?` returns what it takes.
+    Init,
+    /// `ABOR`: stops the trigger model.
+    Abort,
 
     Read,
     Fetch,
@@ -105,6 +120,20 @@ pub enum Request {
     /// Use the last reading as the reference (the front-panel REL key).
     Zero,
     GetReference,
+
+    /// `CALC:AVER[:STAT] ON|OFF`: the statistics on or off (off at power-on, as on the stock DM858).
+    SetStatistics(bool),
+    GetStatistics,
+    /// `CALC:AVER:ALL?`: the average, the standard deviation, the minimum and the maximum (the DM858's order).
+    StatisticsAll,
+    /// `CALC:AVER:AVER?`, `:COUN?`, `:MAX?`, `:MIN?`, `:SDEV?`.
+    StatisticsAverage,
+    StatisticsCount,
+    StatisticsMaximum,
+    StatisticsMinimum,
+    StatisticsDeviation,
+    /// `CALC:AVER:CLE[:IMM]`: clears the statistics (not the readings).
+    ClearStatistics,
 
     SetDisplay(bool),
     GetDisplay,
@@ -131,12 +160,23 @@ impl Request {
                 | Self::GetAutoRange
                 | Self::GetRate
                 | Self::GetDigits
+                | Self::GetConfiguration
+                | Self::GetNplc
                 | Self::GetTriggerSource
                 | Self::GetSampleCount
+                | Self::GetTriggerCount
+                | Self::GetTriggerDelay
                 | Self::Read
                 | Self::Fetch
                 | Self::GetCalculation
                 | Self::GetReference
+                | Self::GetStatistics
+                | Self::StatisticsAll
+                | Self::StatisticsAverage
+                | Self::StatisticsCount
+                | Self::StatisticsMaximum
+                | Self::StatisticsMinimum
+                | Self::StatisticsDeviation
                 | Self::GetDisplay
                 | Self::GetBeep
                 | Self::GetInternalTemp
@@ -273,6 +313,10 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
         return Ok(Some(Request::GetFunction));
     }
 
+    if cmd == "CONF?" || cmd == "CONFIGURE?" {
+        return Ok(Some(Request::GetConfiguration));
+    }
+
     // CONFigure<path> [range]
     if let Some(rest) = cmd.strip_prefix("CONFIGURE").or_else(|| cmd.strip_prefix("CONF")) {
         let rest = rest.strip_prefix(':').unwrap_or(rest);
@@ -316,6 +360,20 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
             };
         }
         return Err(ScpiError::unknown(format!("unsupported range path: {cmd}")));
+    }
+
+    // [SENSe:]<function>:NPLC: the stock's rate, as integration time in power-line cycles (DCV, DCI and the ohm
+    // functions): 0.4, 5 and 20 are Fast, Medium and Slow.
+    if let Some(function) = split_nplc(cmd) {
+        let f = parse_function(function)?;
+        if !matches!(f, Function::Dcv | Function::Dci | Function::Ohm2 | Function::Ohm4) {
+            return Err(ScpiError::illegal("NPLC is for DCV, DCI, RES and FRES"));
+        }
+        return if cmd.ends_with('?') {
+            Ok(Some(Request::GetNplc))
+        } else {
+            Ok(Some(Request::SetRate(parse_nplc(require(args)?)?)))
+        };
     }
 
     // Generic range: RANG / RANGE / RANG:AUTO.
@@ -363,10 +421,25 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
         "TRIG:COUN" | "TRIG:COUNT" => {
             return match args {
                 None => Err(ScpiError::illegal("missing trigger count")),
-                Some(a) => Ok(Some(Request::SetSampleCount(parse_u32(a)?))),
+                Some(a) if matches!(a.trim().to_ascii_uppercase().as_str(), "INF" | "INFINITY") => {
+                    Ok(Some(Request::SetTriggerCount(None)))
+                }
+                Some(a) => Ok(Some(Request::SetTriggerCount(Some(parse_u32(a)?)))),
             }
         }
-        "TRIG:COUN?" | "TRIG:COUNT?" => return Ok(Some(Request::GetSampleCount)),
+        "TRIG:COUN?" | "TRIG:COUNT?" => return Ok(Some(Request::GetTriggerCount)),
+        "TRIG:DEL" | "TRIG:DELAY" => {
+            return match args {
+                None => Ok(Some(Request::GetTriggerDelay)),
+                Some(a) => match parse_number(a) {
+                    Some(s) if (0.0..=3600.0).contains(&s) => Ok(Some(Request::SetTriggerDelay(s))),
+                    _ => Err(bad("trigger delay", a)),
+                },
+            }
+        }
+        "TRIG:DEL?" | "TRIG:DELAY?" => return Ok(Some(Request::GetTriggerDelay)),
+        "INIT" | "INIT:IMM" | "INITIATE" | "INITIATE:IMMEDIATE" => return Ok(Some(Request::Init)),
+        "ABOR" | "ABORT" => return Ok(Some(Request::Abort)),
         "SAMP:COUN" | "SAMPLE:COUN" => {
             return match args {
                 None => Ok(Some(Request::GetSampleCount)),
@@ -406,6 +479,24 @@ fn parse_common(cmd: &str, args: Option<&str>) -> Result<Option<Request>> {
             }
         }
         "CALC:REL:REF?" => return Ok(Some(Request::GetReference)),
+        "CALC:AVER" | "CALC:AVER:STAT" | "CALCULATE:AVERAGE" | "CALCULATE:AVERAGE:STATE" => {
+            return match args {
+                None => Ok(Some(Request::GetStatistics)),
+                Some(a) => Ok(Some(Request::SetStatistics(parse_bool(a)?))),
+            }
+        }
+        "CALC:AVER?" | "CALC:AVER:STAT?" | "CALCULATE:AVERAGE?" | "CALCULATE:AVERAGE:STATE?" => {
+            return Ok(Some(Request::GetStatistics))
+        }
+        "CALC:AVER:ALL?" | "CALCULATE:AVERAGE:ALL?" => return Ok(Some(Request::StatisticsAll)),
+        "CALC:AVER:AVER?" | "CALCULATE:AVERAGE:AVERAGE?" => return Ok(Some(Request::StatisticsAverage)),
+        "CALC:AVER:COUN?" | "CALCULATE:AVERAGE:COUNT?" => return Ok(Some(Request::StatisticsCount)),
+        "CALC:AVER:MAX?" | "CALCULATE:AVERAGE:MAXIMUM?" => return Ok(Some(Request::StatisticsMaximum)),
+        "CALC:AVER:MIN?" | "CALCULATE:AVERAGE:MINIMUM?" => return Ok(Some(Request::StatisticsMinimum)),
+        "CALC:AVER:SDEV?" | "CALCULATE:AVERAGE:SDEVIATION?" => return Ok(Some(Request::StatisticsDeviation)),
+        "CALC:AVER:CLE" | "CALC:AVER:CLE:IMM" | "CALCULATE:AVERAGE:CLEAR" | "CALCULATE:AVERAGE:CLEAR:IMMEDIATE" => {
+            return Ok(Some(Request::ClearStatistics))
+        }
         "DISP" | "DISP:ENAB" | "DISPLAY" | "DISPLAY:ENABLE" => {
             return match args {
                 None => Ok(Some(Request::GetDisplay)),
@@ -507,6 +598,23 @@ fn split_function_suffix(cmd: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// Matches `[SENSe:]<function>:NPLC[ycles]` (optionally with `?`) and returns the function path.
+fn split_nplc(cmd: &str) -> Option<&str> {
+    let core = cmd.strip_suffix('?').unwrap_or(cmd);
+    let core = core.strip_prefix("SENSE:").or_else(|| core.strip_prefix("SENS:")).unwrap_or(core);
+    let function = core.strip_suffix(":NPLCYCLES").or_else(|| core.strip_suffix(":NPLC"))?;
+    (!function.is_empty()).then_some(function)
+}
+
+/// An NPLC argument: power-line cycles, or MIN (Fast), MAX and DEF (Slow, the stock's default).
+fn parse_nplc(s: &str) -> Result<Rate> {
+    match s.trim().to_ascii_uppercase().as_str() {
+        "MIN" | "MINIMUM" => Ok(Rate::Fast),
+        "MAX" | "MAXIMUM" | "DEF" | "DEFAULT" => Ok(Rate::Slow),
+        v => v.parse::<f64>().ok().filter(|p| p.is_finite() && *p > 0.0).map(Rate::from_nplc).ok_or_else(|| bad("NPLC", s)),
+    }
+}
+
 fn require(args: Option<&str>) -> Result<&str> {
     args.ok_or_else(|| ScpiError::illegal("missing argument"))
 }
@@ -529,8 +637,8 @@ fn parse_u32(s: &str) -> Result<u32> {
 
 fn parse_digits(s: &str) -> Result<u8> {
     let v = parse_u32(s)?;
-    if !(4..=7).contains(&v) {
-        return Err(ScpiError::illegal("digits must be 4..=7"));
+    if !(4..=u32::from(crate::core::format::DECIMALS)).contains(&v) {
+        return Err(ScpiError::illegal("digits must be 4..=8"));
     }
     Ok(v as u8)
 }
@@ -686,6 +794,24 @@ mod tests {
     }
 
     #[test]
+    fn the_stocks_configuration_query_and_nplc_rates_parse() {
+        let a = CommandSet::Agilent;
+        assert_eq!(one(a, "CONF?"), Request::GetConfiguration);
+        assert_eq!(one(a, ":CONFIGURE?"), Request::GetConfiguration);
+        assert_eq!(one(a, "VOLT:DC:NPLC 20"), Request::SetRate(Rate::Slow));
+        assert_eq!(one(a, ":SENS:CURR:DC:NPLC 5"), Request::SetRate(Rate::Medium));
+        assert_eq!(one(a, "SENSE:RES:NPLC 0.4"), Request::SetRate(Rate::Fast));
+        assert_eq!(one(a, "FRES:NPLCYCLES MAX"), Request::SetRate(Rate::Slow));
+        assert_eq!(one(a, "VOLT:NPLC MIN"), Request::SetRate(Rate::Fast));
+        assert_eq!(one(a, "VOLT:DC:NPLC 1"), Request::SetRate(Rate::Medium), "between rounds up");
+        assert_eq!(one(a, "VOLT:DC:NPLC 10"), Request::SetRate(Rate::Slow));
+        assert_eq!(one(a, "FRES:NPLC?"), Request::GetNplc);
+        assert!(parse_line(a, "VOLT:AC:NPLC 5").is_err(), "the stock has no NPLC on AC");
+        assert!(parse_line(a, "VOLT:DC:NPLC fast").is_err());
+        assert!(parse_line(a, "VOLT:DC:NPLC -1").is_err());
+    }
+
+    #[test]
     fn command_set_numbers_match_the_app() {
         assert_eq!(CommandSet::Rigol.app_value(), 0);
         assert_eq!(CommandSet::Agilent.app_value(), 1);
@@ -782,7 +908,12 @@ mod tests {
             one(CommandSet::Agilent, "TRIG:SOUR IMM"),
             Request::SetTriggerSource(TriggerSource::Immediate)
         );
-        assert_eq!(one(CommandSet::Agilent, "TRIG:COUN 5"), Request::SetSampleCount(5));
+        assert_eq!(one(CommandSet::Agilent, "TRIG:COUN 5"), Request::SetTriggerCount(Some(5)));
+        assert_eq!(one(CommandSet::Agilent, "TRIG:COUN INF"), Request::SetTriggerCount(None));
+        assert_eq!(one(CommandSet::Agilent, "SAMP:COUN 3"), Request::SetSampleCount(3));
+        assert_eq!(one(CommandSet::Rigol, ":TRIG:DEL 0.5"), Request::SetTriggerDelay(0.5));
+        assert_eq!(one(CommandSet::Rigol, ":INIT"), Request::Init);
+        assert_eq!(one(CommandSet::Agilent, "ABOR"), Request::Abort);
         assert_eq!(one(CommandSet::Agilent, "SYST:ERR?"), Request::Error);
     }
 

@@ -110,10 +110,17 @@ SET_POWERNORMAL=7`.
 
 `INFORM=0, DOWN=1, CANCEL=2, RESTART=3`.
 
+The power key, pressed briefly while the meter runs, sends one key frame (`FA 01 FF 0A 69 AF`: the press; no release
+was seen) and the MCU switches the meter off 14-20 s later by itself. Answered within that time with `CANCEL`
+(`FA 03 02 00 67 AF`), the meter stays on (both seen on the unit). OpenDM858's power menu opens on the frame and
+sends `CANCEL` only when the menu is cancelled (its CANCEL, a tap outside it, Back): left alone, or with the app not
+running, the MCU's own switch-off stands.
+
 Confirmed on the unit: `RESTART` (`FA 03 03 00 6C AF`) power-cycles the whole meter at once - the power is gone
 0.3 s after the frame - and it starts again; `DOWN` (`FA 03 01 00 7A AF`) switches it off into standby (power key
-red), and one press starts it. OpenDM858's shutdown sends them (`kernel/sunxi/meter-power.sh`) after everything is
-on the eMMC.
+red), and one press starts it. OpenDM858's shutdown sends them (`kernel/sunxi/meter-power.sh`) last: after the app
+has stopped, the network is released (Wi-Fi leaves its access point, every link goes down) and everything is on the
+eMMC and the USB sticks, which are unmounted.
 
 ## 3. Measurement model
 

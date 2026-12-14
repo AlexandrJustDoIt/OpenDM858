@@ -78,8 +78,10 @@ kernel/sunxi/initramfs.sh    # -> kernel/sunxi/initramfs.cpio.zst (the install i
 
 The script packs busybox (`/init` is busybox init, which runs `/etc/init.d/rcS`), `opendm858` (the release build
 for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`kdgraphics`, `mmc-bootcfg`,
-`reboot-efex`), dropbear and the display modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`.
-`rcS` mounts the meter's partitions, resets the display path, loads the display modules and starts `opendm858 --live`.
+`reboot-efex`), dropbear, chrony (`chronyd` and `chronyc`, built by `kernel/sunxi/build-chrony.sh`) and the display
+modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`. `rcS` mounts the meter's partitions,
+resets the display path, loads the display modules and starts `opendm858 --live`; once the network is configured it
+starts `chronyd`, which sets the clock from NTP and keeps the RTC with it ([components/RTC.md](components/RTC.md)).
 
 ## 5b. The boot image and the update
 
@@ -115,9 +117,9 @@ checked in; `kernel/sunxi/config.fragment` is the authoritative delta.
 
 ## Version and releases
 
-The version lives in one place: `meter/Cargo.toml`. The meter's About screen shows it as *Firmware*, next to *Build* -
-the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the tree was not
-clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
+The version lives in one place: `meter/Cargo.toml`. The meter's About settings show it as *Firmware*, with the
+build after it - the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the
+tree was not clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
 
 A release is that version as a GitHub release:
 
@@ -125,6 +127,19 @@ A release is that version as a GitHub release:
 2. tag that commit `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag,
 3. make the GitHub release from the tag, with the artifacts (the kernel, `opendm858`, the initramfs, the GEL).
 
-CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and the About screen cannot drift
-apart. The version on a device is what About says it is: a binary built from any other commit still names its own
-commit in *Build*.
+CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and About cannot drift apart.
+The version on a device is what About says it is: a binary built from any other commit still names its own commit
+as its build.
+
+The meters find releases by themselves (`meter/src/ota.rs`, the Updates settings), so a release follows these rules:
+
+- **The tag**: `v0.0.6` a release, `v0.0.6-RC` a release candidate, `v0.0.6-beta` a beta; a number may follow
+  (`-RC2`, `-beta.3`), the case does not matter. `meter/Cargo.toml` carries the same version (`0.0.6-RC`), as CI
+  checks. For one version a beta comes before the RCs and they before the release.
+- **The channels**: Stable meters are offered releases only, Release candidates meters those and the RCs, Beta
+  meters all three - always the newest, never an older or equal version. Mark RCs and betas *pre-release* on GitHub
+  too, for people reading the page; the meter goes by the tag.
+- **The update** is the asset `OpenDM858Update.GEL`. A release without it - or without the SHA-256 GitHub lists for
+  every asset - is never offered; a download that does not match it is not installed.
+- **The notes** (the release's text) are what *What's new* shows on the meter.
+- Drafts are never offered.

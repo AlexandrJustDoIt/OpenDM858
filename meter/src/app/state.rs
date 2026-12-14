@@ -9,7 +9,7 @@ use opendm858_dmm::{Function, Rate};
 
 use crate::theme::ThemeId;
 
-use super::{App, ValueFont};
+use super::App;
 
 impl App {
     /// The settings file given by `OPEN_DM_STATE_PATH`, if any.
@@ -64,14 +64,37 @@ impl App {
                             }
                         }
                     }
+                    "beeper" => {
+                        self.beeper = v.trim() != "off";
+                        self.meter.set_beeper(self.beeper);
+                    }
                     "brightness" => {
                         if let Ok(v) = v.trim().parse::<i32>() {
                             self.brightness = v.clamp(1, 100) as u8;
                         }
                     }
-                    "trend_ms" => {
-                        if let Ok(v) = v.trim().parse::<u64>() {
-                            self.trend_ms = match v { 0 | 20 | 50 | 100 | 200 | 400 => v, _ => 0 };
+                    "trend_scale" => {
+                        if let Some(scale) = super::TrendScale::parse(v) {
+                            self.trend.scale = scale;
+                        }
+                    }
+                    "filter" => {
+                        let word = |n: &str| n.to_ascii_lowercase().replace(' ', "");
+                        if let Some(i) = super::FILTERS.iter().position(|(n, _, _)| word(n) == v.trim()) {
+                            self.meter.set_filter(super::filter_spec(i));
+                        }
+                    }
+                    "trend_span" => {
+                        if let Some(span) = super::TrendSpan::parse(v) {
+                            self.trend.span = span;
+                        }
+                    }
+                    // the 2ND's view only where there is a 2ND measurement to show
+                    "section" => {
+                        if let Some(section) = super::Section::parse(v) {
+                            if section != super::Section::Second || self.meter.is_sim() {
+                                self.section = section;
+                            }
                         }
                     }
                     "rate" => {
@@ -87,15 +110,15 @@ impl App {
                             self.meter.set_sensor_type(*t);
                         }
                     }
-                    "value_font" => {
-                        if let Some(vf) = ValueFont::ALL.iter().find(|vf| vf.name().eq_ignore_ascii_case(v.trim())) {
-                            self.value_font = *vf;
-                        }
-                    }
                     // checked against the faces there are once the UI has found them (App::set_value_faces)
                     "value_face" | "digits" if !v.trim().is_empty() => self.value_face = v.trim().to_string(),
                     "boot_default" => {
                         self.boot_default = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "utc_offset" => {
+                        if let Some(min) = super::clock::parse_offset(v) {
+                            self.utc_offset_min = min;
+                        }
                     }
                     "remote" => {
                         self.remote_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
@@ -109,6 +132,16 @@ impl App {
                     }
                     "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
+                    "update_channel" => {
+                        if let Some(c) = crate::ota::Channel::parse(v) {
+                            self.ota.channel = c;
+                        }
+                    }
+                    "update_check" => self.ota.at_start = v.trim() != "off",
+                    "dim_after" => {
+                        // minutes, as Display > Dim when idle offers them
+                        self.dim_after = v.trim().parse().ok().filter(|m| super::settings::DIM_AFTER.contains(m)).unwrap_or(0);
+                    }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
                     }
@@ -130,15 +163,18 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbrightness={}\ntrend_ms={}\nrate={}\nsensor={}\nvalue_font={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbeeper={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nsection={}\nfilter={}\nrate={}\nsensor={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.cont_threshold,
+            if self.beeper { "on" } else { "off" },
             self.brightness,
-            self.trend_ms,
+            self.trend.kept_span().word(),
+            self.trend.scale.word(),
+            self.section.word(),
+            super::filter_name(&self.meter.filter()).to_ascii_lowercase().replace(' ', ""),
             self.meter.settings().rate.word(),
             self.meter.settings().sensor_type.name(),
-            self.value_font.name(),
             self.value_face,
             if self.boot_default { "on" } else { "off" },
             if self.remote_on { "on" } else { "off" },
@@ -147,7 +183,45 @@ impl App {
             self.limit_lo,
             self.limit_hi
         );
-        content.push_str(&self.net.save_lines());
+        content.push_str(&format!(
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\n",
+            self.ota.channel.word(),
+            if self.ota.at_start { "on" } else { "off" },
+            super::clock::offset_text(self.utc_offset_min),
+            self.dim_after
+        ));
+        // the network as it was last applied: changes that wait for APPLY are not kept
+        content.push_str(&self.net_applied.save_lines());
         let _ = std::fs::write(path, content);
+    }
+
+    /// Every setting as a new install has it - the network too, applied at once - and kept. The measurement itself
+    /// (its function and range) and the boot choice, which is the loader's, stay as they are.
+    pub(super) fn reset_settings(&mut self) {
+        let fresh = opendm858_dmm::Settings::default();
+        self.set_theme(crate::theme::ThemeId::default());
+        self.cont_threshold = 10.0;
+        self.beeper = true;
+        self.meter.set_beeper(true);
+        self.brightness = 100;
+        self.dim_after = 0;
+        self.dimmed = false;
+        self.apply_brightness();
+        self.trend = super::trend::Trend::default();
+        self.section = super::Section::default();
+        self.meter.set_filter(super::filter_spec(0));
+        self.meter.set_rate(fresh.rate);
+        self.meter.set_sensor_type(fresh.sensor_type);
+        if self.meter.settings().chop != fresh.chop {
+            self.meter.set_chop(fresh.chop);
+        }
+        self.value_face = super::DEFAULT_VALUE_FACE.to_string();
+        self.remote_on = false;
+        (self.limit_on, self.limit_lo, self.limit_hi, self.limit_pass) = (false, 0.0, 1.0, None);
+        self.ota.channel = crate::ota::Channel::default();
+        self.ota.at_start = true;
+        self.utc_offset_min = 0;
+        self.net = crate::net::NetConfig::default();
+        self.apply_net();
     }
 }

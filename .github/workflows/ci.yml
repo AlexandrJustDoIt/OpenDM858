@@ -32,7 +32,12 @@ jobs:
           path: meter/target/test-shots/*.png
           if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
-        run: (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
+        # ring (the updates' TLS crypto) compiles a little C for the target with the ARM GCC (meter/.cargo/config.toml),
+        # which needs the ARM C library's headers too (kernel/sunxi/setup-host.sh installs the same two)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+          (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
       - name: Shell syntax
         run: |
           for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
@@ -50,6 +55,8 @@ jobs:
         run: sh kernel/sunxi/test-meter-power.sh
       - name: Power cuts and write errors at every write of every install and update (fake meters)
         run: python3 kernel/sunxi/fuzz-installs.py --quick
+      - name: The front end's record and its drawing (docs/components/frontend.json)
+        run: python3 docs/components/frontend.py --check
   # A release tag is the version the meter shows: `v0.0.3` for meter/Cargo.toml 0.0.3. A tag that is not that is
   # refused, so the GitHub release and the About screen cannot drift apart.
   release-tag:

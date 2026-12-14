@@ -1,0 +1,32 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The screen's grid, 1024 x 600: 4 px at the edges, 8 px between things, twelve key columns. The rail along the top,
+// the function keys along the bottom and everything between them start and end on its lines.
+
+export global Grid {
+    out property <length> edge: 4px;
+    out property <length> gap: 8px;
+    // a function key, one of twelve across the screen
+    out property <length> key-w: (1024px - 2 * 4px - 11 * 8px) / 12;
+    out property <length> key-h: 64px;
+    out property <length> keys-y: 600px - 4px - 64px;
+    // a rail button: 34 px to see, four of them over five key columns at each end of the rail
+    out property <length> rail-h: 34px;
+    out property <length> rail-w: (5 * root.key-w + root.gap) / 4;
+    // a button in the content, and what a finger needs of any control
+    out property <length> btn-h: 44px;
+    // a card's padding and corners; a button's corners
+    out property <length> pad: 16px;
+    out property <length> card-radius: 8px;
+    out property <length> btn-radius: 5px;
+
+    // where key column `i` starts
+    public pure function key-x(i: int) -> length {
+        return root.edge + i * (root.key-w + root.gap);
+    }
+    // where rail button `i` of eight starts: four from the left edge, four ending at the right edge
+    public pure function rail-x(i: int) -> length {
+        return (i < 4 ? root.key-x(0) : root.key-x(7)) + Math.mod(i, 4) * (root.rail-w + root.gap);
+    }
+}

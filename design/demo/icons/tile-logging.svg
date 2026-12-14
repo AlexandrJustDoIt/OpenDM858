@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     Logging: a record mark, a ring around a filled dot. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="8" cy="8" r="5.8"/>
+<circle cx="8" cy="8" r="2.2" fill="#000" stroke="none"/>
+</g>
+</svg>

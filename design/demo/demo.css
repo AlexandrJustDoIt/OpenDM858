@@ -1,0 +1,163 @@
+/* Copyright (C) 2026 OpenDM858
+   SPDX-License-Identifier: GPL-2.0-or-later
+   The screen's vocabulary, driven by the palette's variables on .scr, and the page around it. */
+/* the firmware's own faces (meter/ui/fonts): Roboto in its two weights, DSEG7 for the reading */
+@font-face{font-family:Roboto;src:url(../../meter/ui/fonts/Roboto-Regular.ttf) format("truetype");font-weight:400}
+@font-face{font-family:Roboto;src:url(../../meter/ui/fonts/Roboto-Medium.ttf) format("truetype");font-weight:500 900}
+@font-face{font-family:DSEG7;src:url(../../meter/ui/fonts/DSEG7Classic-BoldItalic.ttf) format("truetype");font-weight:700;font-style:italic}
+.scr{position:relative;width:1024px;height:600px;overflow:hidden;background:var(--bg);color:var(--text);font-family:Roboto,sans-serif;font-weight:500;user-select:none;-webkit-user-select:none}
+.a{position:absolute;box-sizing:border-box}
+.bb{position:absolute;left:0;bottom:0;width:1024px;height:68px;background:var(--bar);border-top:1px solid var(--line);box-sizing:border-box;display:grid;gap:8px;padding:4px 8px}
+.b{box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;border:2px solid var(--bl);border-radius:5px;background:var(--btn);color:var(--text);font:500 16px Roboto,sans-serif;padding:0 10px;white-space:nowrap;margin:0;line-height:1.15;appearance:none;-webkit-appearance:none}
+button.b{cursor:pointer}
+button.b:active{filter:brightness(1.35)}
+.b.on{background:var(--on);border-color:var(--onl);color:var(--onfg)}
+.b.act{background:var(--act);border-color:var(--actl)}
+.seg7{font-family:DSEG7,monospace;font-style:italic;font-weight:700;color:var(--value);line-height:1;white-space:nowrap}
+.dim{color:var(--dim)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:5px;background:var(--ok);transition:opacity .08s}
+.caret{display:inline-block;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid currentColor}
+/* the page */
+html,body{margin:0;height:100%;background:#202124;color:#e8eaed;font:14px/1.45 Roboto,system-ui,sans-serif}
+body{display:flex;overflow:hidden}
+#stage{flex:1;display:flex;align-items:flex-start;justify-content:center;padding:20px;min-width:0}
+#bezel{padding:0;background:none;border-radius:0;outline:1px solid #5f6368}
+#screen{position:relative;width:1024px;height:600px}
+#toast{position:absolute;left:50%;bottom:86px;transform:translateX(-50%);background:rgba(20,20,22,.94);color:#fff;border:1px solid #5f6368;border-radius:8px;padding:10px 16px;font:500 15px Roboto,sans-serif;opacity:0;pointer-events:none;transition:opacity .2s;white-space:nowrap}
+#toast.on{opacity:1}
+#panel{width:360px;flex:none;box-sizing:border-box;padding:18px 18px 18px 6px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+body.narrow #panel{display:none}
+#panel h1{margin:0;font-size:20px}
+#panel .sub{margin:0;color:#9aa0a6;font-size:13px}
+#panel label{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#bdc1c6}
+#panel select{flex:1;max-width:220px;background:#2a2b2e;color:#e8eaed;border:1px solid #3c4043;border-radius:6px;padding:5px}
+#panel label.chk{justify-content:flex-start}
+#panel .keys{margin:0;color:#80868b;font-size:12px}
+#panel #powerkey{align-self:flex-start;background:#2a2b2e;color:#e8eaed;border:1px solid #3c4043;border-radius:6px;padding:6px 14px;font:inherit;cursor:pointer}
+.lzl{position:absolute;top:0;font-size:12px;line-height:14px;font-weight:600;padding:0 6px;color:var(--pass);background:var(--bg);white-space:nowrap}
+/* the bar graph: the fill's pieces */
+.cf{position:absolute;top:0;height:100%;display:none}
+/* the limit lines: the palette's limit colour, with a 1 px cut of the ground each side so they read on any fill */
+.clim{position:absolute;z-index:2;top:-3px;width:2px;height:calc(100% + 6px);background:var(--lim);box-shadow:-1px 0 0 var(--bg),1px 0 0 var(--bg);display:none}
+[data-bar=cont] .lzl{color:var(--lim)}
+/* the trend's marks: arrows pointing left at the highest, the average and the lowest reading; their values; the standard deviation */
+.mka{position:absolute;width:8px;height:10px;color:var(--text);display:none}
+.mka svg{display:block}
+.mka path{fill:currentColor;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+.mka.out path{fill:none}
+.mkg,.mkl.mkg b{color:var(--label)}
+.mkl{position:absolute;height:14px;line-height:14px;font-size:14px;white-space:nowrap;transform:translateY(-50%);display:none}
+.mkl b{font-weight:500;color:var(--text)}
+.mkl i{font-style:normal;font-size:11px;color:var(--dim);margin-left:4px}
+.mks{padding:0 4px;background:var(--bg);font-size:12px}
+.mks i{margin:0 4px 0 0;font-size:12px}
+.mks b{font-weight:500;color:var(--label)}
+.ltag{box-sizing:border-box;display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border-radius:17px;font-size:16px;font-weight:700;letter-spacing:.06em;border:2px solid transparent;transition:background-color .15s,color .15s,border-color .15s}
+/* the tag drawn as a button: PASS a plain button with a green label, FAIL filled like an active one */
+.ltag.bt{transition:none;width:100%;height:100%;justify-content:center;gap:5px;padding:0;border-radius:5px;font:600 14px Roboto,sans-serif;letter-spacing:.04em}
+/* the rail's touch areas reach 44 px; PASS/FAIL presses like a button */
+.hit44::after{content:'';position:absolute;left:0;right:0;top:-4px;bottom:-6px}
+.hit44c::after{content:'';position:absolute;left:0;right:0;top:-5px;bottom:-5px}
+/* the curtain. A tile: a button two keys wide, its icon and name along the top, its state along the bottom in the dim
+   grey (two lines at most); what is on is the rail's blue, the open status tile wears the open list's outline; a tile that
+   opens something carries a small arrow in its top right corner */
+.ctile{position:absolute;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:0;padding:12px;font-size:14px;text-align:left;white-space:normal}
+.ctile.opens::after{content:'';position:absolute;right:15px;top:17px;width:6px;height:6px;border-top:1.6px solid var(--dim);border-right:1.6px solid var(--dim);transform:rotate(45deg)}
+.ctile .ct1{display:flex;align-items:center;gap:8px;line-height:18px;white-space:nowrap}
+.ctile .ct2{font-weight:400;color:var(--dim);line-height:18px;max-height:36px;overflow:hidden}
+.ctile.on .ct2{color:inherit;opacity:.85}
+/* a tile that can do nothing now (no USB stick): its icon and name in the dim grey */
+.ctile.off .ct1{color:var(--dim)}
+/* its messages: flat cards a key tall, 8 px apart; the list scrolls without a bar */
+.clist{display:flex;flex-direction:column;gap:8px;overflow-y:auto;scrollbar-width:none}
+.clist::-webkit-scrollbar{display:none}
+.cmsg{flex:none;box-sizing:border-box;height:64px;display:flex;align-items:center;gap:12px;padding:0 10px 0 16px;border-radius:8px;background:var(--bg)}
+.cmsg[data-act]{cursor:pointer}
+.cmsg .cm{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.cmsg .cm1{font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmsg .cm2{font-size:12px;line-height:16px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* a command that waits for its second tap (restart, shut down): the warning colour */
+.b.armed{border-color:var(--warn);color:var(--warn)}
+/* a details pane's facts: the name in a fixed column, the value after it */
+.ckv{display:flex;gap:12px;font-size:14px;line-height:20px}
+.ckv > :first-child{flex:none;width:96px;font-weight:400}
+/* the section's tabs: words on the bare ground, on the rail's grid; the open one stands on a piece of the panel (drawn
+   under it); one weight, so nothing shifts; 44 px to touch */
+.tabf{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;appearance:none;border:0;margin:0;padding:0;background:transparent;color:var(--dim);font:500 14px Roboto,sans-serif;white-space:nowrap;cursor:pointer}
+.tabf.on{color:var(--text)}
+.tabf::before{content:'';position:absolute;left:0;right:0;top:-5px;bottom:-5px}
+.tabf:active{filter:brightness(1.35)}
+.press:active .ltag{filter:brightness(1.25)}
+.main .ltag.bt.pass{color:var(--passon,#000);background:var(--pass);border-color:var(--pass)}
+/* a limit's unit: after its number; hung outside the box (hang) when the number alone is centred on the line */
+/* hung parts of a centred number: the minus before the digits, the unit after them */
+.hs{position:absolute;right:100%}
+.hu{position:absolute;left:100%;padding-left:3px}
+.lzl .lzu{margin-left:3px}
+.lzl.hang .lzs{position:absolute;right:100%;margin-right:-6px}
+.lzl.hang .lzu{position:absolute;left:100%;margin-left:-3px}
+.ltag.bt.pass{background:var(--btn);border-color:var(--bl);color:var(--pass)}
+.ltag.bt.fail{background:var(--fail);border-color:var(--fail);color:var(--failfg)}
+/* the settings, at Android's list sizes. A section in the nav: an icon and a name, 56 px to touch; the open one
+   stands on a card-coloured piece (drawn under it); one weight, so nothing shifts */
+.snav{position:absolute;box-sizing:border-box;display:flex;align-items:center;gap:10px;appearance:none;border:0;margin:0;padding:0 14px;background:transparent;color:var(--dim);font:500 16px Roboto,sans-serif;white-space:nowrap;cursor:pointer;text-align:left}
+.snav.on{color:var(--text)}
+.snav:active{filter:brightness(1.35)}
+.snav .sdot{margin-left:auto;width:8px;height:8px;border-radius:4px}
+/* the pane scrolls without a bar (a mark at the screen's edge says where it is) */
+.slist{overflow-y:auto;scrollbar-width:none}
+.slist::-webkit-scrollbar{display:none}
+/* a group: its title on the ground, dim, on the rows' left edge, 16 px under the card before it and 8 px over its
+   own; then its rows on a card of their own, 8 px from the next thing */
+.sgt{box-sizing:border-box;height:34px;padding:8px 16px 0;font-size:14px;line-height:18px;font-weight:500;color:var(--dim);letter-spacing:.02em}
+.sgt:first-child{height:26px;padding-top:0}
+.scard{box-sizing:border-box;padding:8px 16px;margin-bottom:8px;border-radius:8px;background:var(--bg)}
+.scard:last-child{margin-bottom:0}
+/* a card that reports (no network, the clock not set) */
+.snote{height:56px;padding:0 16px;display:flex;align-items:center;gap:10px;font-size:16px}
+/* a row, 56 px - 72 with a dim line of explanation under its name: its name at the card's left edge, what it holds at
+   the right edge. What can be touched has a body - a switch, a button, a box - and what is only read is bare text */
+.srow{box-sizing:border-box;position:relative;height:56px;display:flex;align-items:center;gap:12px;font-size:16px}
+.srow:has(.sn2){height:72px}
+.sn{flex:1;min-width:0;display:flex;flex-direction:column;text-align:left}
+.sn1{line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sn2{margin-top:2px;font-size:14px;line-height:18px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow.off .sn1{color:var(--dim)}
+.srow.off > :not(.sn){opacity:.45}
+/* a switch, Android's size: off the track's grey, on the rail's blue; it takes touches over a button's height */
+.sw{flex:none;position:relative;box-sizing:border-box;width:52px;height:32px;border-radius:16px;background:var(--unlit);border:2px solid var(--bl)}
+.sw::after{content:'';position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:12px;background:var(--label)}
+.sw.on{background:var(--on);border-color:var(--onl)}
+.sw.on::after{left:22px;background:var(--onfg)}
+.sw[data-act]{cursor:pointer}
+.sw[data-act]::before{content:'';position:absolute;left:-14px;right:-14px;top:-12px;bottom:-12px}
+/* a choice of a few: buttons in a row, the chosen one lit like the rail's */
+.sseg{flex:none;display:flex;gap:8px}
+/* a value picked from a list: a button like the rail's AUTO, its caret says a list opens under it */
+.sdrop{flex:none;height:40px;padding:0 10px;font-size:14px;position:relative}
+.sdt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* a value with a page of its own: its arrow says it goes there */
+.sfield{flex:none;height:40px;justify-content:space-between;gap:8px;padding:0 10px;font-size:14px;position:relative}
+.sft{min-width:0;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.sft > span:last-child{overflow:hidden;text-overflow:ellipsis}
+.chev{flex:none;width:8px;height:10px;position:relative}
+.chev.go::after{content:'';position:absolute;left:0;top:1.5px;width:6px;height:6px;border-top:1.6px solid currentColor;border-right:1.6px solid currentColor;transform:rotate(45deg);opacity:.7}
+/* a value that is typed: a box in the ground's colour, its text at the right like a fact's */
+.sinput{flex:none;appearance:none;-webkit-appearance:none;box-sizing:border-box;height:40px;margin:0;padding:0 10px;border:2px solid var(--bl);border-radius:5px;background:var(--ground);color:var(--text);font:400 16px Roboto,sans-serif;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;cursor:pointer;position:relative}
+.sinput:active{filter:brightness(1.35)}
+.sdrop::after,.sfield::after,.sinput::after{content:'';position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+/* a fact: bare text, ending on the card's right edge like every row's control */
+.sfact{flex:none;max-width:440px;font-weight:400;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* a list's choice: a button like an open list's under the rail, 56 px (72 with a line under its name), the current
+   one lit */
+.spickb{flex:none;width:100%;height:56px;justify-content:flex-start;gap:12px;padding:0 10px;font-size:16px;text-align:left;margin-bottom:8px}
+.spickb:has(.sn2){height:72px}
+.spickb .sn2{color:inherit;opacity:.7}
+.spicks{padding-bottom:8px}
+/* the list that opens under a row's button: a panel 8 px around its rows */
+.smenu{box-sizing:border-box;padding:8px;background:var(--panel);border:1px solid var(--bl);border-radius:6px}
+.smenu .spickb{margin-bottom:0}
+.slater{flex:none;font-size:11px;line-height:14px;font-weight:400;color:var(--dim);border:1px dashed var(--dim);border-radius:3px;padding:0 4px}
+/* the keyboards: a panel over the dimmed settings; what is typed stands in a box in the ground's colour */
+.kpanel{box-sizing:border-box;padding:16px;background:var(--panel);border:1px solid var(--bl);border-radius:8px}
+.kdisp{box-sizing:border-box;height:52px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 2px 0 14px;border:2px solid var(--bl);border-radius:5px;background:var(--ground);font-size:28px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}

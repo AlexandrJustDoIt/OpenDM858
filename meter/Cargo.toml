@@ -1,6 +1,6 @@
 [package]
 name = "opendm858"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 repository = "https://github.com/AlexandrJustDoIt/OpenDM858"
 description = "OpenDM858 meter screen for the Rigol DM858 (1024 x 600): software renderer, test mode with scripts and screenshots"
@@ -16,11 +16,25 @@ opendm858-render = { path = "../render" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-fontique-012"] }
 # Finds the Slint UI's controls by their accessible label, for the scripts' `press`; part of Slint, same licence.
 i-slint-backend-testing = { version = "=1.19.1", default-features = false }
+# Slint's software renderer, for the one thing its stable API leaves out: a frame buffer that fills its own
+# background (`TargetPixelBuffer`), which is how the charts get onto the screen without being items of it
+# (src/ui/under.rs). Part of Slint, the same version, the same licence.
+i-slint-renderer-software = { version = "=1.19.1", default-features = false, features = ["experimental"] }
 # Slint's font database would link fontconfig, a C library a static musl binary cannot carry: loaded at run time
 # instead, it is simply absent on the meter, and the UI uses only the fonts it registers itself.
 fontique = { version = "=0.12.0", default-features = false, features = ["fontconfig-dlopen"] }
 # Deflate for the Remote UI's frames (the browser inflates them itself): pure Rust, already in the tree via flate2.
 miniz_oxide = "0.9"
+# The trend's labels drawn with its chart (src/ui/glyphs.rs): the rasterizer Slint draws its text with, already in the
+# tree, the same version - the labels look as Slint's text does.
+swash = "=0.2.10"
+# Updates over the network (src/ota.rs): HTTPS to GitHub's releases. rustls with ring's crypto (aws-lc, ureq's default,
+# needs cmake) and Mozilla's root certificates built in - the meter has no certificate store. The API's answer is JSON;
+# a downloaded GEL is checked against the SHA-256 GitHub gives for it.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+sha2 = "0.11"
 
 [build-dependencies]
 slint-build = "=1.19.1"

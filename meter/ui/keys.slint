@@ -1,0 +1,56 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The function keys along the bottom: one a function, in the order of the front panel's keys, its symbol over its
+// name. Every symbol's ink is 18 px tall on one line, every name on one line under it; the function measured is
+// filled with the colour of what is on.
+
+import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter } from "meter.slint";
+import { Icon } from "icons.slint";
+
+export component Keys inherits Rectangle {
+    height: Grid.key-h;
+    // the names the scripts press them by, in the order of the keys
+    property <[string]> names: ["DCV", "ACV", "DCI", "ACI", "2WR", "4WR", "CAP", "CONT", "DIODE", "PERIOD", "FREQ", "SENSOR"];
+    for name[i] in root.names: Rectangle {
+        property <bool> on: i == Meter.function-index;
+        property <color> ink: self.on ? Theme.btn-on-fg : Theme.text;
+        x: Grid.key-x(i);
+        width: Grid.key-w;
+        height: Grid.key-h;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: self.on ? Theme.btn-on-border : Theme.btn-border;
+        background: touch.pressed ? Theme.btn-border : self.on ? Theme.btn-on : Theme.btn;
+        accessible-role: button;
+        accessible-label: name;
+        accessible-action-default => { Meter.function(i); }
+        // the symbol: its cell of the icons' sheet, the 18 px row of its ink where it always was
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: 12.5px;
+            width: 48px;
+            height: 18px;
+            sheet-col: i;
+            sheet-row: 0;
+            fg: parent.ink;
+        }
+        Text {
+            y: 38.5px;
+            width: parent.width;
+            height: 13px;
+            text: name;
+            // a step back from the symbol, mixed and not blended: the renderer has no cheap opacity
+            color: parent.ink.mix(parent.on ? Theme.btn-on : Theme.btn, 0.85);
+            font-size: 12px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            clicked => { Meter.function(i); }
+        }
+    }
+}

@@ -1,8 +1,11 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! A measurement reading and its formatting.
+//! A reading as a read-out shows it, and its formatting: a core reading (`crate::core::reading`) through the active
+//! calculation, labelled with its function, range and unit. The app builds it from the core's snapshot; the number
+//! format SCPI shares lives here too ([`scpi_number`]).
 
+use crate::core::reading::Status;
 use crate::settings::{Function, Range};
 
 /// Unit of a reading.
@@ -45,6 +48,9 @@ pub struct Reading {
     pub range: Range,
     /// The front end reported an overload.
     pub overload: bool,
+    /// What the core said of the reading it came from: uncalibrated, beyond the calibration points, a filter still
+    /// filling, and the rest.
+    pub status: Status,
     /// Unit of `value`; `None` when a calculation replaced it (`dB`, `dBm`).
     pub unit: Unit,
     /// Name of the active calculation, for the UI and SCPI status.
@@ -67,6 +73,7 @@ impl Reading {
             function,
             range,
             overload,
+            status: if overload { Status::OVERLOAD } else { Status::NONE },
             unit: function.unit(),
             calculation: None,
             timestamp_ns,
@@ -113,11 +120,13 @@ impl Reading {
     }
 }
 
-/// Formats a value the way a SCPI DMM answers: `1.234000E+00`. `digits` (4..=7) is the number of decimals.
+/// Formats a value the way a SCPI DMM answers: `1.23400000E+00`, `digits` decimals (the SCPI session writes
+/// `core::format::DECIMALS`, as the stock firmware). Zero is written without a sign.
 pub fn scpi_number(value: f64, digits: u8) -> String {
     if !value.is_finite() {
         return "9.9E+37".into();
     }
+    let value = if value == 0.0 { 0.0 } else { value };
     let digits = digits.clamp(0, 12) as usize;
     let s = format!("{:.*e}", digits, value);
     // Rust writes `1.234e5`; SCPI wants `1.234000E+05`.

@@ -1,0 +1,254 @@
+# The curtain: the sheet that comes down from the rail's handle to the function keys, which stay in use under it.
+# Its switches and what they do, the status tiles and their panes, the messages (what holds until it ends, what
+# happened and can be cleared), what opens over it and what closes it, the touch lock, and the sheet under a finger.
+net lan 192.0.2.10 wifi lab-net 192.0.2.11 -62
+input 0.05
+frames 20
+expect curtain shut
+shot target/test-shots/curtain-rail.png
+
+# a tap on the handle opens it; with nothing to report it says so
+press Curtain
+expect curtain open
+expect overlays curtain
+expect messages 0
+expect hidden CLEAR ALL
+shot target/test-shots/curtain-open.png
+
+# the beeper's switch mutes every beep, and wears its state
+expect beeper on
+press Beeper
+expect beeper off
+press Beeper
+expect beeper on
+# a screenshot and a log go to a USB stick: without one the tiles say so and do nothing
+press Screenshot
+expect toast No USB stick
+expect curtain open
+press Logging
+expect toast No USB stick
+expect logging off
+# the themes: a list over the messages' place, and a pick leaves the curtain open
+press Theme
+expect overlays curtain list:theme
+shot target/test-shots/curtain-themes.png
+press Light
+expect overlays curtain
+shot target/test-shots/curtain-light.png
+press Theme
+press Dark
+expect overlays curtain
+# remote control: allowed, with who watches on the tile; a browser that has the controls is a message with the
+# way to take them back, which blocks remote control
+press Remote control
+expect remote on
+viewers 2 192.0.2.50
+expect message 192.0.2.50 controls the meter
+shot target/test-shots/curtain-remote.png
+press TAKE BACK
+expect remote off
+expect message Control is back at the meter
+viewers 0
+
+# the status tiles open their details in the messages' place: the same tile again closes them, another takes over
+press Accuracy
+expect curtain accuracy
+shot target/test-shots/curtain-accuracy.png
+press Accuracy
+expect curtain open
+press Network
+expect curtain network
+shot target/test-shots/curtain-network.png
+press USB stick
+expect curtain usb
+shot target/test-shots/curtain-no-stick.png
+press Software
+expect curtain software
+press Power
+expect curtain power
+# Power's commands wait for a second tap, three seconds: the first only arms, and another one arms that instead
+press RESTART
+expect visible CONFIRM RESTART
+shot target/test-shots/curtain-power.png
+press SHUT DOWN
+expect visible CONFIRM SHUT DOWN
+expect hidden CONFIRM RESTART
+frames 31
+expect hidden CONFIRM SHUT DOWN
+# confirmed, the simulated meter says it has nothing to restart
+press RESTART
+press CONFIRM RESTART
+expect toast only on the meter
+press CLOSE
+expect curtain open
+
+# a stick: the tiles know it, a screenshot closes the curtain first and is the screen without it
+usb target/test-shots/stick KINGSTON
+expect stick KINGSTON
+expect message USB stick inserted: KINGSTON, 14.2 GB free
+shot target/test-shots/curtain-stick.png
+press Screenshot
+expect curtain shut
+frames 3
+expect toast Screenshot saved
+press Curtain
+expect message Screenshot saved
+# a log: every reading from now on, until STOP - on its tile, or in its message
+press Logging
+expect logging on
+frames 30
+expect message Logging to the USB stick
+shot target/test-shots/curtain-logging.png
+press USB stick
+expect curtain usb
+shot target/test-shots/curtain-usb.png
+press CLOSE
+press STOP
+expect logging off
+expect message Logging stopped
+# EJECT: the stick is safe to pull, and the tiles are without one again
+press USB stick
+press EJECT
+frames 3
+expect stick none
+expect message USB stick ejected
+press CLOSE
+
+# the messages: what happened once is a line with its time, again and again one line that counts; CLEAR ALL takes
+# what happened, and leaves what still holds
+note warn Overload on DC volts
+note warn Overload on DC volts
+note warn Overload on DC volts
+note error Logging failed: the USB stick is full
+clock lost
+expect clock lost
+expect message The clock is not set
+expect message 3 times since
+shot target/test-shots/curtain-messages.png
+press CLEAR ALL
+expect messages 1
+expect hidden CLEAR ALL
+shot target/test-shots/curtain-clock.png
+# SET: Date & time in the settings, in the curtain's place; a date and a time typed there set it
+press SET
+expect settings time
+expect curtain shut
+press Date
+press 2
+press 0
+press 2
+press 6
+press 0
+press 3
+press 1
+press 4
+press OK
+press Time
+press 1
+press 0
+press 1
+press 5
+press OK
+expect clock 2026-03-14 10:15
+# its offset from UTC: the time everywhere is the meter's own
+press Offset from UTC
+press 0
+press 2
+press 0
+press 0
+press OK
+expect offset +02:00
+expect clock 2026-03-14 12:15
+# the sign key flips it; OK refuses fifteen hours, and says so
+press Offset from UTC
+press Sign
+press 1
+press 5
+press 0
+press 0
+press OK
+expect overlays settings:time keyboard
+shot target/test-shots/curtain-clock-refused.png
+press Cancel
+press Offset from UTC
+press 0
+press 0
+press 0
+press 0
+press OK
+expect offset +00:00
+press Close
+expect settings none
+# what waits shows on the rail's handle: an error in its colour
+note error Front end: no answer
+shot target/test-shots/curtain-rail-error.png
+press Curtain
+expect message Front end: no answer
+press CLEAR ALL
+# All settings: the settings in the curtain's place, on the section shown last
+press All settings
+expect settings time
+expect curtain shut
+press Close
+
+# a function key under the open curtain works and leaves it open; Back closes a pane, then the curtain
+press Curtain
+press ACV
+expect function ACV
+expect curtain open
+press DCV
+press Power
+key back
+expect curtain open
+key back
+expect curtain shut
+# left alone for a minute it closes by itself
+press Curtain
+frames 590
+expect curtain open
+frames 20
+expect curtain shut
+
+# the sheet under a finger: its edge goes with the finger, the screen stays in use under it, and let go it goes to
+# the end it is nearer to
+finger 0 down 512 20
+finger 0 move 512 300
+expect curtain shut
+shot target/test-shots/curtain-pulled.png
+finger 0 move 512 420
+finger 0 up 512 420
+expect curtain open
+finger 0 down 512 506
+finger 0 move 512 120
+finger 0 up 512 120
+expect curtain shut
+# a tap on either handle: the other end
+finger 0 down 512 20
+finger 0 up 512 20
+expect curtain open
+finger 0 down 512 506
+finger 0 up 512 506
+expect curtain shut
+
+# the touch lock: the curtain closes, the panel's fingers reach nothing, and two seconds on the handle unlock
+press Curtain
+press Touch lock
+expect lock on
+expect curtain shut
+shot target/test-shots/curtain-locked.png
+finger 0 down 128 564
+finger 0 up 128 564
+expect function DCV
+expect toast Touch is locked
+finger 0 down 512 20
+frames 10
+shot target/test-shots/curtain-unlocking.png
+finger 0 up 512 20
+expect lock on
+finger 0 down 512 20
+frames 21
+expect lock off
+finger 0 up 512 20
+expect curtain shut
+expect toast Touch is unlocked
+expect overlays none

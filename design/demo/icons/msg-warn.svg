@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     A warning: an exclamation mark in a triangle. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M8 2.4 L14.2 13.2 H1.8 Z"/>
+<path d="M8 6.6 V9.4"/>
+<circle cx="8" cy="11.3" r="0.9" fill="#000" stroke="none"/>
+</g>
+</svg>

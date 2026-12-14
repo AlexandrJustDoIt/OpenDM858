@@ -9,6 +9,8 @@
 //!   opendm858 --repl [--display]  commands from stdin
 //!   opendm858 --serve [ADDR]    the running meter in a web browser (default 127.0.0.1:8080): the screen as PNG,
 //!                               the mouse as the touch screen, a command box for script lines (src/serve.rs)
+//!   opendm858 --update-check [--channel stable|rc|beta] [--download]   the release this meter would be offered on
+//!                               GitHub, and with --download its update fetched and checked into /tmp (src/ota.rs)
 //!   opendm858 --live [--display] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
@@ -25,7 +27,10 @@ mod script;
 mod serve;
 mod theme;
 mod net;
+mod ota;
 mod sysinfo;
+mod timebase;
+mod timesync;
 mod ui;
 mod view;
 
@@ -92,6 +97,8 @@ fn main() {
         serve::serve(addr.map(String::as_str), hw);
     } else if flag("--ui-bench") {
         ui_bench(hw);
+    } else if flag("--update-check") {
+        ota::cli(value("--channel").as_deref(), flag("--download"));
     } else if flag("--display-test") {
         display_test();
     } else if flag("--hy3131-probe") {
@@ -113,7 +120,7 @@ fn main() {
         println!("shot {path}");
     } else {
         eprintln!(
-            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, or --hy3131-probe\n\
+            "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, --update-check, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
              env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
              safety: 595 actuation off by default; 10A/r6 and 2WR r6 always rejected"
@@ -152,18 +159,20 @@ fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn 
     }
 }
 
-/// The meter on the front end `hw` asks for, keeping its settings in `state` (none: the defaults, nothing saved).
+/// The meter on the front end `hw` asks for, keeping its settings in `state` (none: the defaults, nothing saved). The
+/// measurement core runs on a thread of its own - or, on a simulated clock (scripts, shots, the bench), on that clock,
+/// a frame at a time, so a run is the same on every machine.
 fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App {
     if let Some(dev) = hw.device.as_deref() {
         #[cfg(target_os = "linux")]
         {
-            match app::Front::hardware(dev, hw.actuate_hy3131, hw.actuate_595) {
-                Ok(front) => {
+            match app::CoreMeter::hardware(dev, hw.actuate_hy3131, hw.actuate_595) {
+                Ok(meter) => {
                     eprintln!(
                         "opendm858: hardware front end {dev} (hy3131={}, 595={})",
                         hw.actuate_hy3131, hw.actuate_595
                     );
-                    return App::start(front, state, clock);
+                    return App::start(meter, state, clock);
                 }
                 Err(e) => {
                     eprintln!("opendm858: hardware init failed: {e}");
@@ -178,7 +187,17 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
             std::process::exit(2);
         }
     }
-    App::start(app::Front::sim_default(), state, clock)
+    let profile = opendm858_hal::dm858::sim::Profile::Ideal;
+    if matches!(clock, Clock::Sim { .. }) {
+        return App::start(app::CoreMeter::stepped(profile, app::SIM_INPUT), state, clock);
+    }
+    match app::CoreMeter::simulated(profile, app::SIM_INPUT) {
+        Ok(meter) => App::start(meter, state, clock),
+        Err(e) => {
+            eprintln!("opendm858: the simulated meter: {e}");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// Reads commands from stdin until EOF or `quit`. A refused command is reported and does not end the session.

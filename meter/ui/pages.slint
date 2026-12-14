@@ -1,28 +1,28 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// The screens that take the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About), the
-// update browser and the on-screen keyboard. Their buttons come with their places from src/ui/layout.rs (`body`,
-// `browse_items`, `keyboard_keys`), in the window's coordinates.
+// The screens that take the body instead of the read-outs (Functions, Math, Trigger, 2ND), the update browser and the
+// keyboards. Their buttons come with their places from src/ui/layout.rs (`body`, `browse_items`, `keyboard`), in the
+// window's coordinates.
 
 import { Theme } from "theme.slint";
-import { Meter } from "meter.slint";
-import { BaseText, Btn } from "widgets.slint";
+import { Grid } from "grid.slint";
+import { Meter, KeyData } from "meter.slint";
+import { BaseText, Btn, ScrollMark } from "widgets.slint";
+import { Icon } from "icons.slint";
 
-// A screen in the body: its title, its text lines and its buttons, in a framed panel. A tap beside the buttons
-// reaches nothing below it.
+// A screen in the body: its title, its text lines and its buttons, on a card like the reading's. A tap beside the
+// buttons reaches nothing below it.
 export component Page inherits Rectangle {
-    border-radius: max(Theme.radius, 8px);
-    border-width: 1px;
-    border-color: Theme.panel-border;
+    border-radius: Grid.card-radius;
     background: Theme.panel;
     TouchArea {}
     BaseText {
-        x: 14px;
-        base: 28px;
+        x: Grid.pad;
+        base: Grid.pad + 12px;
         text: Meter.page-title;
         color: Theme.text;
-        font-size: 14px;
+        font-size: 16px;
         font-weight: 500;
     }
     for line in Meter.page-lines: Rectangle {
@@ -31,7 +31,7 @@ export component Page inherits Rectangle {
         width: root.width;
         height: root.height;
         if line.kind == 3: BaseText {
-            x: 14px;
+            x: Grid.pad;
             base: line.base;
             text: line.key;
             color: Theme.dim;
@@ -39,7 +39,7 @@ export component Page inherits Rectangle {
             font-weight: 500;
         }
         BaseText {
-            x: line.kind == 3 ? 220px : 14px;
+            x: line.kind == 3 ? 220px : Grid.pad;
             base: line.base;
             text: line.text;
             color: line.kind == 1 ? Theme.reading : line.kind == 2 || line.kind == 4 ? Theme.label
@@ -54,48 +54,97 @@ export component Page inherits Rectangle {
         width: it.w;
         height: it.h;
         text: it.text;
-        accessible-label: it.label;
+        name: it.label;
         active: it.active;
         clicked => { Meter.page-item(i); }
     }
 }
 
+// What's new in the release on offer: its notes in the body's place, scrolling, and Back along the bottom like the
+// pages' (src/app/ota.rs `note_lines`).
+export component NotesPage inherits Rectangle {
+    border-radius: Grid.card-radius;
+    background: Theme.panel;
+    TouchArea {}
+    BaseText {
+        x: Grid.pad;
+        base: Grid.pad + 12px;
+        text: Meter.notes-title;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 500;
+    }
+    // the notes' room, between the title and Back (src/ui/bind.rs `push_notes`)
+    flick := Flickable {
+        x: 0px;
+        y: 44px;
+        width: parent.width;
+        height: parent.height - 44px - Grid.btn-h - 2 * Grid.pad;
+        content-width: self.width;
+        content-height: Meter.notes-content-height;
+        content-y <=> Meter.notes-scroll;
+        for line in Meter.notes-lines: BaseText {
+            x: Grid.pad;
+            base: line.base;
+            text: line.text;
+            color: line.kind == 2 ? Theme.label : Theme.text;
+            font-size: line.kind == 2 ? 16px : 14px;
+            font-weight: 500;
+        }
+    }
+    ScrollMark {
+        x: parent.width - 10px;
+        y: flick.y;
+        room: flick.height;
+        content: Meter.notes-content-height;
+        scrolled: Meter.notes-scroll;
+    }
+    Btn {
+        x: Grid.pad;
+        y: parent.height - Grid.pad - self.height;
+        width: parent.width - 2 * Grid.pad;
+        height: Grid.btn-h;
+        text: "Back";
+        clicked => { Meter.notes-back(); }
+    }
+}
+
 // The update browser: the USB stick's folder in the settings dialog's place, over a dimmed screen, and the install
-// question over the listing. Only its buttons act, so it cannot be dismissed by accident.
+// question over the listing. Only its buttons act, so it cannot be dismissed by accident. A long folder scrolls.
 export component BrowseDialog inherits Rectangle {
     background: #0000008c;
     TouchArea {
         clicked => { Meter.nop(); }
     }
     dialog := Rectangle {
-        x: parent.width - 430px - 12px;
-        y: 50px;
+        x: parent.width - Grid.edge - self.width;
+        y: Grid.edge + Grid.rail-h + Grid.gap;
         width: 430px;
-        height: parent.height - 46px - 68px - 8px;
+        height: Grid.keys-y - Grid.gap - self.y;
         background: Theme.panel;
         border-width: 1px;
-        border-color: Theme.panel-border;
-        border-radius: 8px;
+        border-color: Theme.btn-border;
+        border-radius: Grid.card-radius;
         TouchArea {
             clicked => { Meter.nop(); }
         }
         Text {
             x: 0px;
-            y: 6px;
+            y: 8px;
             width: parent.width;
-            height: 30px;
+            height: 26px;
             text: "Install update";
             color: Theme.text;
-            font-size: 14px;
+            font-size: 16px;
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         if Meter.browse-shown : Text {
-            x: 12px;
-            y: 32px;
-            width: parent.width - 24px;
-            height: 22px;
+            x: Grid.pad;
+            y: 34px;
+            width: parent.width - 2 * Grid.pad;
+            height: 20px;
             text: Meter.browse-path == "" ? "insert a USB stick with OpenDM858Update.GEL" : Meter.browse-path;
             color: Theme.dim;
             font-size: 12px;
@@ -104,16 +153,33 @@ export component BrowseDialog inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        for it[i] in Meter.browse-items: Btn {
-            x: it.x - dialog.x;
-            y: it.y - dialog.y;
-            width: it.w;
-            height: it.h;
-            text: it.text;
-            accessible-label: it.label;
-            // smaller than the dialog's other buttons: a whole update file's name fits
-            font-size: 16px;
-            clicked => { Meter.browse-item(i); }
+        // the listing's room: layout.rs `browse_area`
+        flick := Flickable {
+            x: Grid.pad;
+            y: 60px;
+            width: parent.width - 2 * Grid.pad;
+            height: parent.height - 60px - Grid.pad;
+            content-width: self.width;
+            content-height: Meter.browse-content-height;
+            content-y <=> Meter.browse-scroll;
+            for it[i] in Meter.browse-items: Btn {
+                x: it.x - dialog.x - Grid.pad;
+                y: it.y - dialog.y - 60px;
+                width: it.w;
+                height: it.h;
+                text: it.text;
+                name: it.label;
+                // smaller than the dialog's other buttons: a whole update file's name fits
+                font-size: 16px;
+                clicked => { Meter.browse-item(i); }
+            }
+        }
+        ScrollMark {
+            x: parent.width - 10px;
+            y: flick.y;
+            room: flick.height;
+            content: Meter.browse-content-height;
+            scrolled: Meter.browse-scroll;
         }
         if Meter.browse-confirm != "": Rectangle {
             x: 0px;
@@ -166,7 +232,7 @@ export component BrowseDialog inherits Rectangle {
             width: it.w;
             height: it.h;
             text: it.text;
-            accessible-label: it.label;
+            name: it.label;
             active: true;
             font-size: 18px;
             clicked => { Meter.browse-confirm-item(i); }
@@ -174,55 +240,192 @@ export component BrowseDialog inherits Rectangle {
     }
 }
 
-// The on-screen keyboard: a sheet at the bottom over a dimmed screen, the line it types into (the field's name,
-// what is typed, a blinking caret), then the keys. Only the keys act.
+// A key of the keyboard: framed like the settings' buttons, lit for the unit picked, SHIFT on and OK; the backspace
+// is its mark alone.
+component KbKey inherits Rectangle {
+    in property <KeyData> key;
+    callback clicked();
+    border-radius: Grid.btn-radius;
+    border-width: root.key.delete ? 0px : 2px;
+    border-color: root.key.on ? Theme.btn-on-border : Theme.btn-border;
+    background: touch.pressed ? Theme.btn-border : root.key.delete ? transparent : root.key.on ? Theme.btn-on : Theme.btn;
+    accessible-role: button;
+    accessible-label: root.key.label;
+    accessible-action-default => { root.clicked(); }
+    if !root.key.delete: Text {
+        x: 4px;
+        width: parent.width - 8px;
+        text: root.key.text;
+        color: root.key.on ? Theme.btn-on-fg : Theme.text;
+        font-size: root.key.size;
+        font-weight: 500;
+        letter-spacing: root.key.size <= 14px ? 0.56px : 0px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.key.delete: Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 16px;
+        sheet-col: 11;
+        sheet-row: 3;
+        fg: Theme.text;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The keyboard over the dimmed screen (src/keyboard.rs `layout`): a pad in the middle of the settings' pane - its
+// title and what it takes over the box that shows what is typed, then the keys - or the letters' sheet across the
+// screen's foot, the line typed into along its top. A touch beside it lets it go.
 export component KeyboardSheet inherits Rectangle {
-    background: #00000078;
-    TouchArea {}
+    background: #0000008c;
+    TouchArea {
+        clicked => { Meter.kb-cancel(); }
+    }
     Rectangle {
-        x: 12px;
-        y: parent.height - 330px;
-        width: parent.width - 24px;
-        height: 322px;
+        x: Meter.kb-x;
+        y: Meter.kb-y;
+        width: Meter.kb-w;
+        height: Meter.kb-h;
         background: Theme.panel;
         border-width: 1px;
-        border-color: Theme.accent;
-        border-radius: 8px;
-        Rectangle {
-            x: 10px;
-            y: 10px;
-            width: parent.width - 20px;
-            height: 46px;
-            background: Theme.bar;
-            border-width: 1px;
-            border-color: Theme.panel-border;
-            border-radius: 6px;
-            BaseText {
-                x: 12px;
-                base: 30px;
-                text: Meter.kb-target + ":";
+        border-color: Theme.btn-border;
+        border-radius: Grid.card-radius;
+        // a touch between the keys stays on the keyboard
+        TouchArea {}
+        // the pad's title row: what it types into, and what that takes (or why OK refused it)
+        if Meter.kb-pad: Text {
+            x: Grid.pad;
+            y: Grid.pad;
+            width: parent.width - 2 * Grid.pad;
+            height: 20px;
+            text: Meter.kb-title;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    // what is typed: in a box in the ground's colour, the warning colour's outline when OK refused it
+    Rectangle {
+        x: Meter.kb-dx;
+        y: Meter.kb-dy;
+        width: Meter.kb-dw;
+        height: Meter.kb-dh;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: Meter.kb-error ? Theme.warn : Theme.btn-border;
+        background: Theme.bg;
+        // the pad's value, right-aligned before the backspace: as big as it fits there (a long address shrinks)
+        if Meter.kb-pad: box := Rectangle {
+            x: 14px;
+            width: parent.width - 14px - 2px - 44px - 8px;
+            property <float> fit: Math.min(1, self.width / Math.max(1px, measure.preferred-width + 4px));
+            measure := Text {
+                visible: false;
+                text: Meter.kb-value + Meter.kb-rest + (Meter.kb-unit != "" ? "  " + Meter.kb-unit : "");
+                font-size: 28px;
+                font-weight: 400;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 2px;
+                Text {
+                    text: Meter.kb-value;
+                    color: Meter.kb-fresh ? Theme.dim : Theme.text;
+                    font-size: 28px * box.fit;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                }
+                if !Meter.kb-fresh: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 2px;
+                        height: 28px;
+                        background: Meter.kb-caret ? Theme.text : transparent;
+                    }
+                }
+                if Meter.kb-rest != "": Text {
+                    text: Meter.kb-rest;
+                    color: Theme.dim;
+                    font-size: 28px * box.fit;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                }
+                if Meter.kb-unit != "": Text {
+                    text: "  " + Meter.kb-unit;
+                    color: Theme.label;
+                    font-size: 28px * box.fit;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // the letters' line: what it types into, what is typed - its end in sight, where the caret is - and what it
+        // takes
+        if !Meter.kb-pad: HorizontalLayout {
+            x: 14px;
+            width: parent.width - 14px - 44px - 8px;
+            spacing: 12px;
+            Text {
+                text: Meter.kb-title;
                 color: Theme.dim;
                 font-size: 14px;
                 font-weight: 500;
+                vertical-alignment: center;
             }
-            BaseText {
-                x: 190px;
-                base: 30px;
-                text: Meter.kb-text + (Meter.kb-caret ? "|" : " ");
-                color: Theme.text;
-                font-size: 14px;
-                font-weight: 500;
+            Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                typed := Text {
+                    x: Math.min(0px, parent.width - self.preferred-width - 6px);
+                    text: Meter.kb-value;
+                    color: Meter.kb-fresh ? Theme.dim : Theme.text;
+                    font-size: 18px;
+                    font-weight: 400;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    x: typed.x + typed.preferred-width + 2px;
+                    y: (parent.height - self.height) / 2;
+                    width: 2px;
+                    height: 22px;
+                    background: Meter.kb-caret ? Theme.text : transparent;
+                }
+            }
+            Text {
+                text: Meter.kb-hint;
+                color: Meter.kb-error ? Theme.warn : Theme.dim;
+                font-size: 12px;
+                font-weight: 400;
+                vertical-alignment: center;
             }
         }
     }
-    for k[i] in Meter.kb-keys: Btn {
+    // the pad's hint: right of its title, on the title's line
+    if Meter.kb-pad: Text {
+        x: Meter.kb-x + Grid.pad;
+        y: Meter.kb-y + Grid.pad;
+        width: Meter.kb-w - 2 * Grid.pad;
+        height: 20px;
+        text: Meter.kb-hint;
+        color: Meter.kb-error ? Theme.warn : Theme.dim;
+        font-size: 12px;
+        font-weight: 400;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    for k[i] in Meter.kb-keys: KbKey {
         x: k.x;
         y: k.y;
         width: k.w;
         height: k.h;
-        text: k.text;
-        accessible-label: k.label;
-        active: k.active;
+        key: k;
         clicked => { Meter.kb-key(i); }
     }
 }

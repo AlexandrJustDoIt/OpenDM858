@@ -13,12 +13,12 @@ real and verified against a calibrated Fluke.
 
 <table>
 <tr>
-<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading, the bar graph and the trend chart in the dark theme"></td>
+<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading with its uncertainty, the bar graph and the trend with its statistics, in the dark theme"></td>
 <td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
 </tr>
 <tr>
 <td><img src="docs/images/freq-dark.png" alt="Frequency of a 500 Hz generator"></td>
-<td><img src="docs/images/menu-display.png" alt="The Display settings: value size, value font and theme"></td>
+<td><img src="docs/images/settings-display.png" alt="The Display settings: the brightness, dim when idle, the theme, the value's face, and the trend's span and scale"></td>
 </tr>
 </table>
 
@@ -47,9 +47,17 @@ real and verified against a calibrated Fluke.
 - **The twelve functions of the meter**: DCV, ACV, DCI, ACI, 2WR and 4WR resistance, capacitance, continuity,
   diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor), frequency and period - with autorange,
   the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
-- **The screen**: a 1024×600 software-rendered UI with the big value, the stock-style bar graph, a trend chart
-  with MAX/MIN/REL, three themes (dark, light, candy) and selectable value fonts - including the stock meter's
-  own seven-segment face and the fonts you add yourself.
+- **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
+  it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
+  statistics of the readings on tabs; fourteen themes (dark, light, high contrast, amber, paper, ...) and
+  selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
+  Multi-touch: two fingers zoom the trend's time span and magnify its fitted values - across, up and down or both,
+  in one gesture - and pan its time; a double tap resets the view; long lists and the settings scroll.
+- **The curtain**: pulled down from the middle of the top bar, or opened at a tap - the switches one reaches for
+  (the beeper, a touch lock, a screenshot and a log of the readings to a USB stick, the theme, remote control),
+  the brightness, how things stand (accuracy, the network with a code to scan for the remote page, the stick, the
+  software, power) with their details a tap away, and the messages: what needs attention, each with the one
+  command that deals with it. The function keys stay in use under it.
 - **The real hardware**: the HY3131 front end through its SPI register protocol (recovered from the stock
   daemon), the front panel keyboard and rotary encoder, touch, the display's brightness, the beeper, the
   595-driven input relays and the RTC.
@@ -60,9 +68,13 @@ real and verified against a calibrated Fluke.
   restarts of the HY3131 handled the way the stock firmware does.
 - **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
   for tempco work), and the meter's screen in a web browser on the network (`http://<meter>/`), where
-  *System → Remote control* makes the mouse the touch screen.
+  *Remote control* (on the curtain, or in the settings' Network section) makes the mouse the touch screen.
+- **Settings like a tablet's**: a column of sections and the open one's rows in cards - switches, choices, lists
+  under their button, a keyboard for each kind of value (a number with its units, an address, a date, a time, the
+  letters) that refuses what the field cannot hold and says why; the network's changes wait for APPLY, and what
+  cannot be undone waits for a second tap.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
-  written; OpenDM858 boots from USB or from the recovery slot, and one switch in the menu brings the stock back.
+  written; OpenDM858 boots from USB or from the recovery slot, and one choice in the settings brings the stock back.
 
 ## Supported models
 
@@ -72,7 +84,7 @@ real and verified against a calibrated Fluke.
 | Rigol DM858E (3 A) | the same, the 10 A circuit absent | runs, the 3 A limit follows the stock's model file |
 
 The model is read from the meter's own `productconfig.ini` (`MODEL = 8458` / `8459`), like the stock app does;
-the serial number of the About screen comes from the same file.
+the serial number in About comes from the same file.
 
 ## Gallery
 
@@ -85,7 +97,12 @@ the serial number of the About screen comes from the same file.
 <tr>
 <td><img src="docs/images/cap-dark.png" alt="Capacitance, dark theme"></td>
 <td><img src="docs/images/freq-dark.png" alt="Frequency, dark theme"></td>
-<td><img src="docs/images/menu-display.png" alt="The Display menu"></td>
+<td><img src="docs/images/settings-display.png" alt="The Display settings"></td>
+</tr>
+<tr>
+<td><img src="docs/images/curtain.png" alt="The curtain: its switches, the brightness, the status tiles, and the messages with a log that runs"></td>
+<td><img src="docs/images/curtain-network.png" alt="The curtain with the network's details: the addresses and a code to scan for the remote page"></td>
+<td><img src="docs/images/curtain-pulled.png" alt="The curtain pulled half way down, the trend going on under it"></td>
 </tr>
 </table>
 
@@ -147,7 +164,7 @@ The stock loader knows two boot paths - the stock `boot` partition and its `reco
 installs the way OOS does on the DHO scopes: into the recovery slot, with the stock system untouched. Normal
 boot gives the stock meter, the recovery slot gives OpenDM858. The install also puts the OpenDM858 loader
 (the fast boot) into the boot area of the eMMC, after keeping a copy of the stock loader in the meter - that
-part is one press back (`Boot Default` off, see [Back to the stock](#back-to-the-stock)). Every method below
+part is one press back (*Starts with: Stock*, see [Back to the stock](#back-to-the-stock)). Every method below
 ends with the same on-device state.
 
 ### 1. From the stock firmware, with a USB stick (no PC needed)
@@ -158,7 +175,7 @@ GEL and runs its `shell/do_extract.sh` as root. The screen shows the progress to
 itself into OpenDM858.
 
 The install backs up first: the stock recovery slot to the stick (`opendm858-p10-stock-recovery.img`), and this
-meter's stock loader into the meter (`/data/opendm858/opendm858-stock-loader.img`, where *Boot Default* finds it)
+meter's stock loader into the meter (`/data/opendm858/opendm858-stock-loader.img`, where *Starts with: Stock* finds it)
 and onto the stick (`opendm858-stock-loader.img`; a stick that already holds one - another meter's, or from an
 earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next to the GEL change what
 happens:
@@ -169,10 +186,11 @@ happens:
 | `opendm858-no-flag.txt` | install only: leave the default-boot flag alone |
 | `opendm858-no-loader.txt` | keep the stock loader (no fast boot) |
 
-### 2. From OpenDM858 itself (System → Install Update)
+### 2. From OpenDM858 itself (the Updates settings)
 
-Put `OpenDM858Update.GEL` on a USB stick, plug it in and press *System → Install Update*: the app opens the
-stick in a file browser. Pick the file and confirm *Install this update?*. When the meter boots with our loader and
+Over the network the meter finds a newer release by itself (see [Updating](#updating)). From a USB stick: put
+`OpenDM858Update.GEL` on it, plug it in and press *Install from the USB stick* in the settings' Updates section:
+the app opens the stick in a file browser. Pick the file and confirm *Install this update?*. When the meter boots with our loader and
 the update brings another, that goes in first (the one it replaces is kept until the new one reads back right);
 then the recovery slot is rewritten - the system runs from RAM, so
 this is safe - and the meter restarts into the new version. A stock loader stays. The slot's previous content is kept
@@ -215,8 +233,8 @@ the SPL prompt gives a full U-Boot shell (env, `efex`, mmc).
 |---|---|
 | right after the GEL install | nothing - the meter reboots into OpenDM858 itself |
 | the meter boots the stock | `adb connect <ip>:55555` then `adb reboot recovery` |
-| OpenDM858 on every power-on | *System → Boot Default* on - it also puts the fast loader back |
-| the stock on every power-on | *Boot Default* off - the stock loader comes back from its backup ([Back to the stock](#back-to-the-stock)) |
+| OpenDM858 on every power-on | *System → Starts with: OpenDM858* in the settings - it also puts the fast loader back |
+| the stock on every power-on | *Starts with: Stock* - the stock loader comes back from its backup ([Back to the stock](#back-to-the-stock)) |
 | recovery key at power-on | hold the recovery key while powering on (the stock loader's own path) |
 
 The whole story, including the boot chain and what to verify on a new unit, is in
@@ -224,7 +242,7 @@ The whole story, including the boot chain and what to verify on a new unit, is i
 
 ## Getting back into OpenDM858 from the stock (adb)
 
-With *Boot Default* off the meter boots the stock firmware - OpenDM858 is still there in the recovery slot,
+With *Starts with: Stock* the meter boots the stock firmware - OpenDM858 is still there in the recovery slot,
 one command away:
 
 ```
@@ -232,14 +250,14 @@ adb connect <the meter's ip>:55555
 adb reboot recovery
 ```
 
-To make OpenDM858 the boot of every power-on: *System → Boot Default* on. That switch is complete - it also
-puts the OpenDM858 loader back into the boot area of the eMMC (the fast ~6 s boot), and switching it off hands
-that area back to the stock loader.
+To make OpenDM858 the boot of every power-on: *System → Starts with: OpenDM858* in its settings. That choice is
+complete - it also puts the OpenDM858 loader back into the boot area of the eMMC (the fast ~6 s boot), and *Stock*
+hands that area back to the stock loader.
 
 ## The meter on the network
 
-The meter is a little Linux box on the LAN - the *LAN* chip in the top bar shows its address (DHCP by default; a
-fixed address under *System → Network*, e.g. `192.168.50.147`). It is the same device to the router as under the
+The meter is a little Linux box on the LAN - the settings' *Network* section shows its address (DHCP by default;
+a fixed address under *Wired → Addressing: Static*, e.g. `192.168.50.147`), and a glyph on the rail says it is connected. It is the same device to the router as under the
 stock firmware - the wired MAC comes from Rigol's `/rigol/data/mac.conf`, so it gets the same entry and the same DHCP
 address - and it is named after its model and serial number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
 
@@ -249,19 +267,39 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   ssh root@192.168.50.147        # no password - a trusted network is assumed
   ```
 
-- **WiFi** (a USB dongle): *System → Network → WiFi Config* sets the network and password; *Apply* joins
-  it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
-  driver comes up with it. The top bar shows the WLAN address as a
-  second line under LAN while the dongle is in. Supported sticks (tested with the OOS project's drivers,
-  built from a newer kernel beside ours):
+- **WiFi** (a USB dongle): in the settings' *Network* section, *Wi-Fi → Network* picks one of the networks in
+  range (or types its name) and *Password* takes its password; *APPLY* joins it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
+  driver comes up with it. The rail shows a Wi-Fi glyph with the
+  signal's strength while it has joined a network; its address is in the *Network* section. Supported sticks (the
+  Realtek `rtw88`/`rtw89` ones with the OOS project's drivers, built from a newer kernel beside ours; the others
+  with the kernel's own):
 
   | Stick | Driver | Real throughput |
   |---|---|---|
+  | MT7921AU (Wi-Fi 6, 2.4/5 GHz) | `mt7921u` | ~250 Mbit/s on 5 GHz, ~90 Mbit/s on 2.4 GHz (USB 2.0 port) |
   | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
   | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
-  | RTL8188EU (2.4 GHz, N150) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
+  | RTL8188EU (2.4 GHz, N150; also TP-Link's `2357:010c`) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
 
-- **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *System → Remote control* lets the
+  One stick at a time: the meter joins with the first it finds. Several on one hub without a supply of its own can
+  also be more than the port feeds: the MT7921AU starting its radio took the whole hub off the bus every time with
+  two other sticks powered beside it, some of the times with one, and never alone.
+
+- **A USB Ethernet adapter**, for a wire where the meter's own socket is not the one in reach, or a faster one (the
+  socket is 100 Mbit/s): plug it into the USB port and the cable into it. The meter **follows the cable**: the
+  wired settings (DHCP, or the fixed address) go to whichever of the two has a cable in - the meter's own socket
+  if both have - within a few seconds of plugging, and the curtain's messages say which it is now. The adapter
+  keeps its own MAC, so to the router it is another device than the meter's socket and DHCP gives it another
+  address: the rail's glyph, the curtain's *Network* tile and the settings show the one in use. Drivers:
+
+  | Adapter chip | Driver | |
+  |---|---|---|
+  | Realtek RTL8152 / RTL8153 / RTL8156 (10/100, 1G, 2.5G) | `r8152` | tried with an RTL8156: a 1G link, ~300 Mbit/s (USB 2.0 port) |
+  | ASIX AX88772 / AX88178, AX88179 | `asix`, `ax88179_178a` | built, not tried |
+  | Davicom DM9601, CoreChips SR9700 (the cheapest 10/100 ones) | `dm9601`, `sr9700` | built, not tried |
+  | anything that speaks the USB classes (CDC Ethernet, CDC NCM) | `cdc_ether`, `cdc_ncm` | built, not tried |
+
+- **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
 
 - **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
@@ -272,7 +310,8 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 
 The meter's screen in a browser on your PC or phone - the same picture as the panel. Anyone on the network can
 watch it; to use the meter from the browser (the mouse as its touch screen, commands, updates), turn on
-*System → Remote control* on the meter. Panel and browser then work side by side; what one does, the other shows.
+*Remote control* on the meter (the curtain's tile, or *Network → Remote control* in the settings). Panel and
+browser then work side by side; what one does, the other shows.
 
 **How to connect:** open the meter's page in any browser:
 
@@ -280,8 +319,7 @@ watch it; to use the meter from the browser (the mouse as its touch screen, comm
 http://192.168.50.147/
 ```
 
-Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the top bar of the screen (or
-*System → Network*). `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
+Use your meter's IP in place of `192.168.50.147` - it is in the *Network* section of the meter's settings and on the curtain's *Network* tile. `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
 
 **What the page gives:**
 
@@ -289,10 +327,15 @@ Use your meter's IP in place of `192.168.50.147` - it is the *LAN* chip in the t
   so a watching browser costs the meter little and the page keeps up even with a busy trend; a status line
   under it shows the page's frames a second (and frames merged when it fell behind), the data per frame and on
   the wire, and the decode time;
+- *Trend as CSV*: the readings the trend holds, one row each - the reading's number, its time since the first,
+  a time stamp in the meter's own time with its offset from UTC, the value, unit, function, range and the
+  reading's flags - for a spreadsheet or a script (`http://<meter>/trend.csv`; columns in
+  `dmm/src/core/csv.rs`);
 
-and with *System → Remote control* **On** (off by default; the setting is remembered):
+and with *Remote control* **On** (off by default; the setting is remembered):
 
-- the mouse or finger as the touch screen: click the buttons, run the menus, everything works like on the panel;
+- the mouse or fingers as the touch screen: click the buttons, change the settings, pinch the trend on a phone -
+  everything works like on the panel;
 - a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
   `expect function DCV`, ...) - handy for testing and automation;
 - *Upload & install* for updates without a USB stick - see [Updating](#updating).
@@ -311,42 +354,54 @@ the OpenDM858 loader the install puts there. And the **flags** the stock loader 
 command in the `misc` partition (p9) and the magic of the stock `boot` partition (p6), which send it to the
 recovery slot - where OpenDM858 lives - instead of the stock system. The OpenDM858 loader boots the recovery
 slot whatever the flags say, so with it in place only putting the stock loader back brings the stock back.
-*Boot Default* sets both:
+*Starts with* in the settings' System section sets both:
 
 | Goal | Do this |
 |---|---|
-| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Reboot* in OpenDM858 |
-| OpenDM858 on every power-on | *System → Boot Default* on, or `kernel/sunxi/emmc-install.sh default us` |
-| The stock on every power-on | *System → Boot Default* off, or `emmc-install.sh default stock` ([Back to the stock](#back-to-the-stock)) |
-| The stock right now | with the stock loader in place: `emmc-install.sh switch normal`; with the OpenDM858 loader: *Boot Default* off |
+| OpenDM858 right now | `adb reboot recovery` from the stock, or *System → Restart* in OpenDM858 |
+| OpenDM858 on every power-on | *Starts with: OpenDM858*, or `kernel/sunxi/emmc-install.sh default us` |
+| The stock on every power-on | *Starts with: Stock*, or `emmc-install.sh default stock` ([Back to the stock](#back-to-the-stock)) |
+| The stock right now | with the stock loader in place: `emmc-install.sh switch normal`; with the OpenDM858 loader: *Starts with: Stock* |
 | FEL (boot over USB, no install) | `adb reboot efex` from the stock, `/sbin/reboot-efex` from OpenDM858, or `efex` in the U-Boot serial shell |
 
-Nothing clears itself, so with *Boot Default* off the meter is exactly the stock again, and the recovery slot
-sits unused next to it. In OpenDM858, *System → Boot Default* shows what the meter boots at power-on, read from
+Nothing clears itself, so with *Starts with: Stock* the meter is exactly the stock again, and the recovery slot
+sits unused next to it. In OpenDM858, *Starts with* shows what the meter boots at power-on, read from
 the loader and the flags; `emmc-install.sh show` and `emmc-install.sh loader show` print both.
 
 ## Restoring the stock firmware
 
-If the meter keeps booting OpenDM858 and *Boot Default -> Stock* does not bring the stock
+If the meter keeps booting OpenDM858 and *Starts with: Stock* does not bring the stock
 firmware back (and you have no stock-loader backup on the device), use the self-contained
 recovery kit in [`restore-stock/`](restore-stock/) (`dm858-stock-loader.img` + script + guide).
 It restores the stock loader over SSH from a running OpenDM858 and is a dry run by default.
 
 ## Back to the stock
 
-*System → Boot Default* off makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
+*System → Starts with: Stock* in the settings makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
 puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter, or
 `opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
 until a good backup is found: 4 MiB with the stock loader in it, not one taken after the install (that holds
 the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
 stays as it is.
 
-Then restart it (*System → Reboot*): OpenDM858 restarts through the front-panel microcontroller, which
+Then restart it (*System → Restart*): OpenDM858 restarts through the front-panel microcontroller, which
 power-cycles the whole meter, so the stock comes up as from power-on.
 
 ## Updating
 
-The app updates itself: put `OpenDM858Update.GEL` on a USB stick, press *System → Install Update*, pick the
+**Over the network, by itself.** Once after each start - when the network has an address and the clock is set -
+the meter asks GitHub for the project's releases. A newer one pops up: *Later*, *What's new* (the release's notes)
+or *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-256 GitHub gives for it, and asks
+"Install this update?" as below. The settings' Updates section shows the version installed and holds the rest:
+
+- *Channel* - **Stable** (the releases, `v0.0.6`), **RC** (the release candidates too, `v0.0.6-RC`) or **Beta**
+  (those and `v0.0.6-beta`). A newer version only, never back to an older one.
+- *Check at start* - on by default; off, the meter only asks when you press *Check now*.
+- *Download* and *What's new* while a newer release is on offer; *Install from the USB stick* for the file browser.
+
+The request names the program and its version, nothing about the meter.
+
+**From a USB stick.** Put `OpenDM858Update.GEL` on a stick, press *Updates → Install from the USB stick*, pick the
 file in the browser and confirm. The update's loader goes in first when the meter boots with ours and it differs;
 then the recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts into the
 new version. The stock-side GEL installer updates the same way, and so does `emmc-install.sh install
@@ -357,9 +412,9 @@ the loader's first sectors take leaves the meter waiting on USB for a PC (FEL). 
 
 Over the network, no stick needed - **update through Remote UI** ([what it is](#remote-ui)):
 
-1. On the meter: *System → Remote control* → **On** (it is off by default).
+1. On the meter: *Remote control* → **On** (the curtain's tile, or *Network* in the settings; off by default).
 2. On your PC, open the meter's page in a browser: **`http://192.168.50.147/`**
-   (your meter's IP is the *LAN* chip in the top bar).
+   (your meter's IP is in the *Network* section of its settings).
 3. In the *Upload & install* row at the bottom of the page press *Choose file*, pick `OpenDM858Update.GEL`,
    then *Upload & install*.
 4. The meter asks "Install this update?" on its screen (panel and browser) - confirm with *Install*. The meter
@@ -382,9 +437,13 @@ The DM858 is an Allwinner A40i-H (mainline R40) meter with an HY3131 analog fron
 7.1.1, a stock meter app and a native daemon; this project recovered from those:
 
 - the HY3131 SPI protocol and its 52-byte configuration rows, including the counter windows the capacitance,
-  frequency and period measurements live on ([docs/dm858-hy3131.md](docs/dm858-hy3131.md));
+  frequency and period measurements live on ([docs/dm858-hy3131.md](docs/dm858-hy3131.md); the chip's datasheet is
+  [docs/datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf](docs/datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf));
 - the calibration file format (`cali_{func}_{range}.cal`) and the per-unit data of the rigol partition
   ([docs/dm858-storage.md](docs/dm858-storage.md));
+- the measurement core that makes, keeps and judges every reading - the rate as an averaging window, settling,
+  autorange, the statistics and the reading memory the trend draws
+  ([docs/dm858-measurement.md](docs/dm858-measurement.md));
 - the stock loader's environment and boot paths, and the update package format
   ([docs/dm858-boot.md](docs/dm858-boot.md));
 - the front panel keyboard protocol over UART3 (`FA .. AF` frames, CRC-7/MMC).
@@ -393,9 +452,13 @@ The kernel is a mainline Linux 6.12 port with a board device tree, the JD9365 di
 DSI/TCON support ([docs/dm858-kernel.md](docs/dm858-kernel.md)); U-Boot is built from mainline sources and is
 loaded over FEL or by the stock loader. The meter's screen is drawn with Slint; how it is built, and how to add a
 screen, is in [docs/ui.md](docs/ui.md). How fast it runs - boot, screen drawing, CPU load, temperature, memory and
-size - is measured in [docs/performance.md](docs/performance.md). What the SoC's parts are used for and what not, with
+size - is measured in [docs/performance.md](docs/performance.md). How many digits each range shows, and what more
+would take, is in [docs/resolution.md](docs/resolution.md). What the SoC's parts are used for and what not, with
 the measurements behind it, is in [docs/components/](docs/components/) - e.g. why neither the Ethernet nor the SPI uses
-DMA ([docs/components/DMA.md](docs/components/DMA.md)).
+DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one speed
+([docs/components/CPUFreq.md](docs/components/CPUFreq.md)), how the screen was measured and corrected
+([docs/components/LCD.md](docs/components/LCD.md)), and how the meter keeps the time - two RTCs and NTP
+([docs/components/RTC.md](docs/components/RTC.md)).
 
 ## Repository layout
 

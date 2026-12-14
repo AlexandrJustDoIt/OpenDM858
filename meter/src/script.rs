@@ -11,32 +11,83 @@
 //!   zero                REL/dB reference from the current reading
 //!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
+//!   settings PAGE       the settings on a section (measurement, display, sound, network, time, usb, updates,
+//!                       system, about) or a page under one (network/wifi, about/hardware)
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
-//!                       the layout (the function row's buttons are DCV, ACV, ...; the menu button is Menu)
+//!                       the layout (the function row's buttons are DCV, ACV, ...; the settings' button is Menu)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
+//!   finger ID STEP X Y  one step of finger ID (0-9): down, move, up or cancel - several fingers, step by step
+//!   pinch CX CY FROM TO h|v|d
+//!                       two fingers about CX CY, FROM pixels apart moving to TO apart across (h), up and down (v)
+//!                       or on a slant (d: 45 degrees, down to the right) in eight steps, both moving at once, then
+//!                       lifted
+//!   pan2 X1 Y1 X2 Y2    two fingers 100 pixels apart across, their midpoint moved from X1 Y1 to X2 Y2 in eight
+//!                       steps, then lifted
+//!   doubletap X Y       two taps at one spot with no time between them (a double tap)
+//!   update fixture PATH GitHub's list of releases from a file, as if the meter had asked (a script never goes on the
+//!                       network: Check now and Download say so); a newer release pops up once nothing is open
+//!   update check|download|later   System > Updates' Check now, the popup's Download and Later (the FIFO on the
+//!                       meter goes to GitHub)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
-//!   frames N            N measurements without a control (time passing)
+//!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
+//!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
+//!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
+//!   frames N            N frames without a control, each FRAME of time on the meter's clock
+//!   swing LO HI PERIOD FRAMES
+//!                       FRAMES frames with the simulated input swinging between LO and HI as a sine, PERIOD frames a
+//!                       cycle, from their middle upwards: a trend with a shape, for the pictures
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
 //!                       refused on the meter, which reads its SoC sensor
 //!   warmup              print the warm-up state, the internal temperature and its drift
+//!   net none | net [lan IP] [wifi SSID IP [DBM]]
+//!                       the network's links as the script says them (Wi-Fi with its signal, -62), not those of the
+//!                       machine it runs on
+//!   usb none | usb DIR [NAME]   a folder as the USB stick (the curtain's screenshots and logs go there), or none
+//!   clock lost | clock DATE TIME   the simulated clock's own time (2026-01-15 14:05), or a clock that lost it
+//!   viewers N [ADDRESS] N browsers watch the screen; the one at ADDRESS has the controls
+//!   note error|warn|info TEXT   an event for the curtain's list
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
+//!   expect visible|hidden LABEL
+//!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
-//!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), second (name or off),
+//!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), uncertainty (the block
+//!                       beside it, its lines joined by " | "), second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first: list:range|rate|sensor|size|face|theme, menu:PAGE,
-//!                       keyboard, confirm; or none), brightness (percent)
+//!                       overlays (what is open, bottom first: list:range|rate|sensor|face|theme|span|filter,
+//!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none), settings (what they
+//!                       show: measurement, display, sound, network, time, usb, updates, system, about,
+//!                       network/wifi, about/hardware; or none), brightness (percent), section (the view under the
+//!                       reading: trend|histogram|statistics|second), trend_span (the span's name: 1 min, 37 s),
+//!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
+//!                       (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL] (the values' magnification
+//!                       over their fitted scale, within TOL, 1e-9 by default), update (not checked, checking, up to date,
+//!                       VERSION available, downloading N%, failed, ...), filter (its name: Off, Moving 10, ...),
+//!                       readings (the core's readings so far),
+//!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
+//!                       (their mean within TOL, 1e-9 by default), curtain (shut | open | its pane: accuracy,
+//!                       network, usb, software, power), messages (how many the curtain lists), message (one
+//!                       contains), lock (on|off), logging (on|off), remote (on|off), stick (its name, or none),
+//!                       clock (2026-01-15 09:30, or lost), offset (+02:00)
 //!   echo TEXT           print a line
+//!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
+//!
+//! After a line that acts on the meter (key, press, tap, drag, finger, pinch, pan2, doubletap, calc, zero, second,
+//! input, sim) the script waits, as a person reading the display does, until each running read-out shows a reading
+//! taken after it (ten frames at most). Two taps at one spot on the trend less than 400 ms apart are a double tap:
+//! `frames 5` between them keeps them two.
 //!
 //! A failing `expect` stops the script with the line number; the exit status is then 1.
 //!
 //! `opendm858 --script` starts from the default settings and saves none, unless `OPEN_DM_STATE_PATH` names a settings
-//! file. It runs on a simulated clock: each measurement is [`FRAME`] after the one before, so the display smoothing and
-//! the trend come out the same on every machine and every run.
+//! file. It runs on a simulated clock: each frame is [`FRAME`] after the one before, on the app's clock and on the
+//! measurement core's, so the read-out and the trend come out the same on every machine and every run.
 
-use crate::app::{Action, App, MenuPage, Screen};
-use crate::input::touch::Touch;
+use opendm858_hal::dm858::frontend::{Debug, DebugReply};
+use opendm858_hal::dm858::sim::Profile;
+use crate::app::{Action, App, Page, Screen, SettingsSection};
+use crate::input::touch::{Phase, Touch};
 use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 
@@ -59,12 +110,19 @@ pub fn run(app: &mut App, text: &str) -> Result<(), String> {
 
 /// Runs `text` on `view`; returns the first failure as `line N: message`.
 pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), String> {
+    app.ota_offline();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+        shot_if_asked(app, view);
+        // after a key or a new input the script waits for the display, as a person does
+        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "zero", "second", "input", "sim"];
+        if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
+            app.settle();
+        }
     }
     Ok(())
 }
@@ -75,7 +133,18 @@ pub fn line(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String
     if line.is_empty() || line.starts_with('#') {
         return Ok(());
     }
-    command(app, view, line)
+    let done = command(app, view, line);
+    shot_if_asked(app, view);
+    done
+}
+
+/// A screenshot asked for by the last command (the curtain's tile): the screen as it stands after it, to the stick.
+fn shot_if_asked(app: &mut App, view: &mut dyn View) {
+    if app.take_shot() {
+        let cv = view.canvas(app);
+        let (px, w) = (cv.px.clone(), cv.w as usize);
+        app.save_shot(px, w);
+    }
 }
 
 fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String> {
@@ -102,11 +171,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "dbg" => {
             // The hardware front end's last decode trace (cap cta/ctb, cal path, ...).
-            match app.front.hw_last_debug() {
-                Some(d) => println!("{d}"),
-                None => println!("dbg: none"),
+            match app.meter.debug(Debug::LastDebug) {
+                Ok(DebugReply::Text(Some(d))) => println!("{d}"),
+                _ => println!("dbg: none"),
             }
-            if let Some(e) = app.front.hw_last_error() {
+            if let Ok(DebugReply::Text(Some(e))) = app.meter.debug(Debug::LastError) {
                 println!("dbg error: {e}");
             }
         }
@@ -122,7 +191,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| "rawcfg: bad hex")?;
             }
             let byte = u8::from_str_radix(arg(2)?, 16).map_err(|_| "rawcfg: bad 595 byte")?;
-            app.front.apply_raw(row, byte).map_err(|e| format!("rawcfg: {e}"))?;
+            app.meter.debug(Debug::ApplyRaw(row, byte)).map_err(|e| format!("rawcfg: {e}"))?;
             println!("rawcfg applied 595={byte:02x}");
         }
         "reg" => {
@@ -130,11 +199,13 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             let r = u8::from_str_radix(arg(1)?, 16).map_err(|_| "reg: register is not hex")?;
             if w.len() > 2 {
                 let v = u8::from_str_radix(arg(2)?, 16).map_err(|_| "reg: value is not hex")?;
-                app.front.write_reg(r, v).map_err(|e| format!("reg: {e}"))?;
+                app.meter.debug(Debug::WriteReg(r, v)).map_err(|e| format!("reg: {e}"))?;
                 println!("reg {r:02x} = {v:02x}");
             } else {
-                let v = app.front.read_reg(r).map_err(|e| format!("reg: {e}"))?;
-                println!("reg {r:02x} -> {v:02x}");
+                match app.meter.debug(Debug::ReadReg(r)).map_err(|e| format!("reg: {e}"))? {
+                    DebugReply::Reg(v) => println!("reg {r:02x} -> {v:02x}"),
+                    other => println!("reg {r:02x}: {other:?}"),
+                }
             }
         }
         "tap" => {
@@ -147,11 +218,78 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 arg(i)?.parse().map_err(|_| format!("drag: argument {i} is not a number"))
             };
             let (x0, y0, x1, y1) = (n(1)?, n(2)?, n(3)?, n(4)?);
-            view.touch(app, Touch::Down(x0, y0));
+            view.touch(app, Touch::new(0, Phase::Down, x0, y0));
             for k in 1..=8 {
-                view.touch(app, Touch::Move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
+                view.touch(app, Touch::new(0, Phase::Move, x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8));
             }
-            view.touch(app, Touch::Up(x1, y1));
+            view.touch(app, Touch::new(0, Phase::Up, x1, y1));
+        }
+        "finger" => {
+            let id: u32 = arg(1)?.parse().ok().filter(|i| *i < 10).ok_or("finger: ID is 0 to 9")?;
+            let phase = match arg(2)? {
+                "down" => Phase::Down,
+                "move" => Phase::Move,
+                "up" => Phase::Up,
+                "cancel" => Phase::Cancel,
+                other => return Err(format!("finger: {other} is not down, move, up or cancel")),
+            };
+            let x: i32 = arg(3)?.parse().map_err(|_| "finger: X is not a number")?;
+            let y: i32 = arg(4)?.parse().map_err(|_| "finger: Y is not a number")?;
+            view.touch(app, Touch::new(id, phase, x, y));
+        }
+        "pinch" => {
+            let n = |i: usize| -> Result<i32, String> {
+                arg(i)?.parse().map_err(|_| format!("pinch: argument {i} is not a number"))
+            };
+            let (cx, cy, from, to) = (n(1)?, n(2)?, n(3)?, n(4)?);
+            // the line the fingers lie along: across, up and down, or 45 degrees down to the right
+            let (ux, uy) = match arg(5)? {
+                "h" => (1.0, 0.0),
+                "v" => (0.0, 1.0),
+                "d" => (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2),
+                other => return Err(format!("pinch: {other} is not h, v or d")),
+            };
+            // the fingers' places at separation s
+            let at = |s: i32| {
+                let h = f64::from(s) / 2.0;
+                let p = |k: f64| ((f64::from(cx) + k * h * ux).round() as i32, (f64::from(cy) + k * h * uy).round() as i32);
+                [p(-1.0), p(1.0)]
+            };
+            let [a, b] = at(from);
+            view.touches(app, &[Touch::new(0, Phase::Down, a.0, a.1)]);
+            view.touches(app, &[Touch::new(1, Phase::Down, b.0, b.1)]);
+            let mut last = (a, b);
+            for k in 1..=8 {
+                let [a, b] = at(from + (to - from) * k / 8);
+                view.touches(app, &[Touch::new(0, Phase::Move, a.0, a.1), Touch::new(1, Phase::Move, b.0, b.1)]);
+                last = (a, b);
+            }
+            let (a, b) = last;
+            view.touches(app, &[Touch::new(0, Phase::Up, a.0, a.1), Touch::new(1, Phase::Up, b.0, b.1)]);
+        }
+        "pan2" => {
+            let n = |i: usize| -> Result<i32, String> {
+                arg(i)?.parse().map_err(|_| format!("pan2: argument {i} is not a number"))
+            };
+            let (x0, y0, x1, y1) = (n(1)?, n(2)?, n(3)?, n(4)?);
+            view.touches(app, &[Touch::new(0, Phase::Down, x0 - 50, y0)]);
+            view.touches(app, &[Touch::new(1, Phase::Down, x0 + 50, y0)]);
+            for k in 1..=8 {
+                let (x, y) = (x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8);
+                view.touches(app, &[Touch::new(0, Phase::Move, x - 50, y), Touch::new(1, Phase::Move, x + 50, y)]);
+            }
+            view.touches(app, &[Touch::new(0, Phase::Up, x1 - 50, y1), Touch::new(1, Phase::Up, x1 + 50, y1)]);
+        }
+        "doubletap" => {
+            let x: i32 = arg(1)?.parse().map_err(|_| "doubletap X is not a number")?;
+            let y: i32 = arg(2)?.parse().map_err(|_| "doubletap Y is not a number")?;
+            view.tap(app, x, y);
+            view.tap(app, x, y);
+        }
+        "settings" => {
+            // settings PAGE: the settings on a section or a page under one (`network`, `network/wifi`)
+            let page = crate::app::Page::parse(arg(1)?).ok_or_else(|| format!("no settings page {}", arg(1).unwrap_or("")))?;
+            app.run(Action::SettingsOpen(page));
         }
         "press" => {
             let label = line.trim_start().strip_prefix("press").unwrap_or("").trim();
@@ -172,6 +310,84 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.set_input(v);
             app.measure();
         }
+        "noise" => {
+            let v: f64 = arg(1)?.parse().map_err(|_| "noise is not a number")?;
+            app.set_noise(v)?;
+        }
+        "sim" => {
+            let profile = match (arg(1)?, arg(2)?.to_ascii_lowercase().as_str()) {
+                ("profile", "ideal") => Profile::Ideal,
+                ("profile", "dm858") => Profile::Dm858,
+                _ => return Err("sim profile ideal|dm858".into()),
+            };
+            app.use_simulator(profile);
+        }
+        "net" => {
+            // net none | net lan IP | net wifi SSID IP | net lan IP wifi SSID IP
+            let (mut lan, mut wifi) = (None, None);
+            let mut i = 1;
+            while let Some(&word) = w.get(i) {
+                match word {
+                    "none" => i += 1,
+                    "lan" => {
+                        lan = Some(arg(i + 1)?);
+                        i += 2;
+                    }
+                    "wifi" => {
+                        // (its signal after it, when the next word is a number: -62)
+                        let dbm = w.get(i + 3).and_then(|d| d.parse::<i32>().ok());
+                        wifi = Some((arg(i + 1)?, arg(i + 2)?, dbm));
+                        i += if dbm.is_some() { 4 } else { 3 };
+                    }
+                    other => return Err(format!("net: {other} is not none, lan or wifi")),
+                }
+            }
+            app.pin_net(lan, wifi);
+        }
+        "usb" => {
+            // usb none | usb DIR [NAME]: a folder as the USB stick (made if it is not there), 14.2 of 16 GB free
+            let stick = match arg(1)? {
+                "none" => None,
+                dir => {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("usb: {dir}: {e}"))?;
+                    let name = w.get(2).copied().unwrap_or("KINGSTON").to_string();
+                    Some(crate::app::Stick { root: dir.into(), name, free: 14_200_000_000, total: 16_000_000_000 })
+                }
+            };
+            app.usb.put(stick)?;
+            app.measure();
+        }
+        "clock" => {
+            // clock lost | clock YYYY-MM-DD HH:MM[:SS]: the simulated clock's own time (the meter's is its own)
+            let unix_s = match arg(1)? {
+                "lost" => 0,
+                date => {
+                    let (year, month, day) = crate::app::parse_date(date).ok_or("clock: a date as 2026-01-15")?;
+                    let (hour, minute, second) = crate::app::parse_time(arg(2)?).ok_or("clock: a time as 14:05")?;
+                    crate::app::Civil { year, month, day, hour, minute, second, weekday: 0 }.unix_s(app.utc_offset_min)
+                }
+            };
+            if !app.clock.set_sim_wall(i128::from(unix_s) * 1_000_000_000) {
+                return Err("clock: only on a simulated clock".into());
+            }
+            app.measure();
+        }
+        "viewers" => {
+            // viewers N [ADDRESS]: N browsers watch; the one at ADDRESS has the controls
+            app.remote_viewers = arg(1)?.parse().map_err(|_| "viewers: N is not a number")?;
+            app.remote_controller = w.get(2).map(|a| a.to_string());
+            app.measure();
+        }
+        "note" => {
+            // note error|warn|info TEXT: an event for the curtain's list
+            let severity = match arg(1)? {
+                "error" => crate::app::Severity::Error,
+                "warn" => crate::app::Severity::Warn,
+                "info" => crate::app::Severity::Info,
+                other => return Err(format!("note: {other} is not error, warn or info")),
+            };
+            app.note(severity, w[2..].join(" "), None);
+        }
         "install" => {
             // install PATH: the "Install this update?" question on a file that is already on the meter - what the
             // network upload and `echo install ... > /tmp/opendm858-cmd` end up running.
@@ -189,7 +405,22 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         "frames" => {
             let n: u32 = arg(1)?.parse().map_err(|_| "frames is not a number")?;
             for _ in 0..n {
-                app.measure_unclocked();
+                app.measure();
+            }
+        }
+        "swing" => {
+            let num = |i: usize, what: &str| -> Result<f64, String> {
+                w.get(i).ok_or("swing LO HI PERIOD FRAMES")?.parse().map_err(|_| format!("swing: {what} is not a number"))
+            };
+            let (lo, hi, period, frames) = (num(1, "LO")?, num(2, "HI")?, num(3, "PERIOD")?, num(4, "FRAMES")?);
+            if period < 1.0 || frames < 0.0 {
+                return Err("swing: PERIOD is a number of frames, 1 or more".into());
+            }
+            for k in 0..frames as u32 {
+                let v = (lo + hi) / 2.0 + (hi - lo) / 2.0 * (std::f64::consts::TAU * f64::from(k) / period).sin();
+                // to a billionth: the sine's last bit may differ from one machine to the next, the picture may not
+                app.set_input((v * 1e9).round() / 1e9);
+                app.measure();
             }
         }
         "itemp" => {
@@ -203,12 +434,42 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         "warmup" => println!("{}", app.warmup_text()),
         "shot" => {
             let path = arg(1)?;
+            app.settle_files();
             let cv = view.canvas(app);
             std::fs::write(path, opendm858_render::png::png_of(cv)).map_err(|e| format!("{path}: {e}"))?;
             println!("shot {path}");
         }
-        "expect" => expect(app, &w[1..])?,
+        "expect" if matches!(w.get(1), Some(&"visible" | &"hidden")) => {
+            // the label may have spaces: the rest of the line
+            let label = line.split_once(w[1]).map_or("", |(_, l)| l).trim();
+            if label.is_empty() {
+                return Err("missing argument 2".into());
+            }
+            let shown = view.visible(app, label);
+            if shown != (w[1] == "visible") {
+                return Err(format!("{label:?} is {}", if shown { "visible" } else { "hidden or not on screen" }));
+            }
+        }
+        "expect" => {
+            app.settle_files();
+            expect(app, &w[1..])?
+        }
+        "update" => match arg(1)? {
+            "fixture" => {
+                let path = arg(2)?;
+                let json = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+                let found = crate::ota::pick(&json, app.ota.channel, crate::ota::Version::running())?;
+                app.ota_found(found, false);
+                app.poll_ota();
+            }
+            "check" => app.run(Action::UpdateCheck),
+            "download" => app.run(Action::UpdateDownload),
+            "later" => app.run(Action::UpdateLater),
+            other => return Err(format!("update fixture PATH, check, download or later - not {other}")),
+        },
         "echo" => println!("{}", w[1..].join(" ")),
+        // a message on the screen until the next key: `toast STEP 2 OF 5 - GAMMA 1.4`
+        "toast" => app.toast = w[1..].join(" "),
         other => return Err(format!("unknown command {other}")),
     }
     Ok(())
@@ -238,12 +499,13 @@ fn key(name: &str) -> Option<Action> {
         "math" => Action::Screen(Screen::Math),
         "trig" => Action::Screen(Screen::Trigger),
         "measure" => Action::Screen(Screen::Functions),
-        "display" => Action::MenuOpen(MenuPage::Display),
+        "display" => Action::SettingsOpen(Page::section(SettingsSection::Display)),
         "beeper" => Action::Beeper,
-        "utility" => Action::MenuToggle,
+        "utility" => Action::SettingsToggle,
         "2nd" => Action::Screen(Screen::Second),
         "swap" => Action::Swap,
         "back" => Action::Back,
+        "power" => Action::PowerKey,
         _ => return None,
     })
 }
@@ -298,20 +560,77 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
-        "menu" => {
-            let got = app.menu_page().map_or("none".to_string(), |m| format!("{m:?}").to_ascii_lowercase());
-            (got, rest.to_ascii_lowercase())
-        }
+        "settings" => (app.settings_page().map_or("none".to_string(), |p| p.word()), rest.to_ascii_lowercase()),
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
         "brightness" => (app.brightness.to_string(), rest),
+        "trend_span" => (app.trend.span_label(), rest.clone()),
+        "trend_points" => (app.meter.memory().span().len().to_string(), rest.clone()),
+        "trend_view" => {
+            let got = if app.trend.is_paused() { "paused" } else { "live" };
+            (got.to_string(), rest.to_ascii_lowercase())
+        }
+        "trend_cursors" => (app.trend.cursors.iter().flatten().count().to_string(), rest.clone()),
+        "trend_scale" => (app.trend.scale.word().to_string(), rest.to_ascii_lowercase()),
+        "update" => (app.ota.status(), rest.clone()),
+        "trend_zoom" => {
+            let num = |i: usize, what: &str| -> Result<f64, String> {
+                w.get(i).ok_or("trend_zoom Z [TOL]")?.parse().map_err(|_| format!("trend_zoom: {what} is not a number"))
+            };
+            let (z, tol) = (num(1, "Z")?, if w.len() > 2 { num(2, "TOL")? } else { 1e-9 });
+            let is = app.trend.zoom_y;
+            return if (is - z).abs() <= tol { Ok(()) } else { Err(format!("trend_zoom is {is}, expected {z} within {tol}")) };
+        }
+        "section" => (app.section.word().to_string(), rest.to_ascii_lowercase()),
+        "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),
+        "readings" => (app.meter.snapshot().counters.readings.to_string(), rest.clone()),
+        "lost" => (app.meter.snapshot().counters.lost.to_string(), rest.clone()),
+        "stats_n" => (app.meter.statistics().n().to_string(), rest.clone()),
+        "stats_mean" => {
+            let want: f64 = w.get(1).ok_or("stats_mean V [TOL]")?.parse().map_err(|_| "stats_mean: V is not a number")?;
+            let tol: f64 = w.get(2).map_or(Ok(1e-9), |t| t.parse()).map_err(|_| "stats_mean: TOL is not a number")?;
+            let got = app.meter.statistics().mean();
+            return if (got - want).abs() <= tol {
+                Ok(())
+            } else {
+                Err(format!("stats_mean is {got}, expected {want} within {tol}"))
+            };
+        }
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
+        "uncertainty" => (app.uncertainty().text(), rest.clone()),
         "second_display" => (app.second_text(), rest.clone()),
         "second" => {
             let got = app.second.as_ref().map_or("OFF".to_string(), |s| s.meter.settings().function.name().to_string());
             (got, rest.to_ascii_uppercase())
         }
         "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "curtain" => {
+            let got = match app.curtain() {
+                None => "shut",
+                Some(None) => "open",
+                Some(Some(pane)) => pane.word(),
+            };
+            (got.to_string(), rest.to_ascii_lowercase())
+        }
+        "messages" => (app.messages().len().to_string(), rest.clone()),
+        "message" => {
+            return if app.messages().iter().any(|m| m.text.contains(&rest) || m.detail.contains(&rest)) {
+                Ok(())
+            } else {
+                let all: Vec<String> = app.messages().iter().map(|m| format!("{} ({})", m.text, m.detail)).collect();
+                Err(format!("no message contains {rest:?}; there are: {}", all.join("; ")))
+            };
+        }
+        "lock" => (if app.touch_lock { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "logging" => (if app.is_logging() { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "remote" => (if app.remote_on { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "stick" => (app.stick().map_or("none".to_string(), |s| s.title().to_string()), rest.clone()),
+        "clock" => {
+            let now = app.local();
+            let got = if app.clock_is_set() { format!("{} {}", now.date(), now.hour_minute()) } else { "lost".to_string() };
+            (got, rest.clone())
+        }
+        "offset" => (crate::app::offset_text(app.utc_offset_min), rest.clone()),
         "warmup" => (app.warmup.state().word().to_string(), rest.to_ascii_lowercase()),
         "itemp" => (app.internal_temp_text(), rest.to_ascii_lowercase()),
         "toast" => {
@@ -345,11 +664,11 @@ input 10
 expect function DCV
 expect range auto
 expect range label AUTO 10 V
-expect display 010.00 V
+expect display 10.000 V
 key up
 expect range index 3
 expect range label 100 V
-expect display 010.00 V
+expect display 10.00 V
 key math
 expect screen math
 calc rel
@@ -382,8 +701,8 @@ expect range auto
         let mut app = App::new();
         run(
             &mut app,
-            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 002.50 V\n\
-             key display\nexpect menu display\nkey back\nkey beeper\nexpect beeper on\nkey beeper\nexpect beeper off\n",
+            "key 2nd\nexpect screen second\nsecond acv\nexpect second ACV\ninput 2.5\nexpect second_display 2.500 V\n\
+             key display\nexpect settings display\nkey back\nkey beeper\nexpect beeper off\nkey beeper\nexpect beeper on\n",
         )
         .unwrap();
         run(&mut app, "key back\nkey swap\nexpect function ACV\nexpect second DCV\n").unwrap();
@@ -401,9 +720,15 @@ expect range auto
     #[test]
     fn a_script_on_the_simulated_clock_fills_the_trend_the_same_way_every_run() {
         let trend = || {
-            let mut app = App::start(crate::app::Front::sim_default(), None, crate::app::Clock::sim(FRAME));
+            let mut app = App::start(
+                crate::app::CoreMeter::stepped(Profile::Dm858, crate::app::SIM_INPUT),
+                None,
+                crate::app::Clock::sim(FRAME),
+            );
             run(&mut app, "input 0.05\nframes 20\ninput 0.07\nframes 20\nkey rate\n").unwrap();
-            app.trend.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            let mem = app.meter.memory();
+            let span = mem.span();
+            mem.range(span.first, span.total).map(|r| (r.t_ns, r.value.to_bits(), r.status)).collect::<Vec<_>>()
         };
         let first = trend();
         assert!(first.len() >= 30, "{} samples", first.len());

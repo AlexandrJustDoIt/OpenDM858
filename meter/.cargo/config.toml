@@ -2,3 +2,8 @@
 # musl provides crt1.o/libc; this just drives the right linker).
 [target.armv7-unknown-linux-musleabihf]
 linker = "arm-linux-gnueabihf-gcc"
+
+# ring (the TLS crypto of the updates, src/ota.rs) compiles a little C and assembly for the target: the same ARM GCC.
+[env]
+CC_armv7_unknown_linux_musleabihf = "arm-linux-gnueabihf-gcc"
+AR_armv7_unknown_linux_musleabihf = "arm-linux-gnueabihf-ar"

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     The settings' System section: a chip with its pins. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1"/>
+<path d="M6.4 2 V4.2 M9.6 2 V4.2 M6.4 11.8 V14 M9.6 11.8 V14 M2 6.4 H4.2 M2 9.6 H4.2 M11.8 6.4 H14 M11.8 9.6 H14"/>
+</g>
+</svg>

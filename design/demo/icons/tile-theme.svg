@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     The theme: a disc, half dark and half light. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="8" cy="8" r="5.8"/>
+<path d="M8 2.2 A5.8 5.8 0 0 1 8 13.8 Z" fill="#000"/>
+</g>
+</svg>

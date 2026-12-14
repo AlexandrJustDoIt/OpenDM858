@@ -1,0 +1,128 @@
+[
+ {
+  "tag_name": "v9.9.9",
+  "name": "OpenDM858 9.9.9",
+  "draft": true,
+  "prerelease": false,
+  "published_at": "2027-03-01T10:00:00Z",
+  "body": "a draft is never offered",
+  "assets": [
+   {
+    "name": "OpenDM858Update.GEL",
+    "size": 14340591,
+    "digest": "sha256:ad813070ad3beccfeed3b39d15c98815295e3e0ab20036068fc8fc13816a212b",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.9.9/OpenDM858Update.GEL"
+   },
+   {
+    "name": "opendm858-boot.img",
+    "size": 15050752,
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.9.9/opendm858-boot.img"
+   }
+  ]
+ },
+ {
+  "tag_name": "v9.2.0",
+  "name": "OpenDM858 9.2.0",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2027-03-01T10:00:00Z",
+  "body": "a release without its update is never offered",
+  "assets": [
+   {
+    "name": "opendm858-boot.img",
+    "size": 15050752,
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.2.0/opendm858-boot.img"
+   }
+  ]
+ },
+ {
+  "tag_name": "v9.1.0-beta.2",
+  "name": "OpenDM858 9.1.0-beta.2",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2027-04-02T10:00:00Z",
+  "body": "# OpenDM858 9.1.0 beta 2\n\nA beta.",
+  "assets": [
+   {
+    "name": "OpenDM858Update.GEL",
+    "size": 14340591,
+    "digest": "sha256:ad813070ad3beccfeed3b39d15c98815295e3e0ab20036068fc8fc13816a212b",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.1.0-beta.2/OpenDM858Update.GEL"
+   },
+   {
+    "name": "opendm858-boot.img",
+    "size": 15050752,
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.1.0-beta.2/opendm858-boot.img"
+   }
+  ]
+ },
+ {
+  "tag_name": "v9.0.0",
+  "name": "OpenDM858 9.0.0",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2027-03-01T10:00:00Z",
+  "body": "# OpenDM858 9.0.0\n\nRelease notes for a test release: the version is far ahead, so this file never becomes the past.\n\n## What's new since 0.0.5\n\n**Updates over the network** (the meter)\n- The meter looks for a newer release on GitHub once after each start and pops up when it finds one.\n- *What's new* shows these notes; Download fetches the update, checks its SHA-256 against the one GitHub gives, and asks before it installs.\n- Three channels: Stable, Release candidates and Beta, each with the steadier ones. See [the release notes](https://github.com/AlexandrJustDoIt/OpenDM858/releases).\n\n**The trend**\n- Two fingers pinch the time span and the value scale; a double tap resets the view.\n- Long menus and lists scroll.\n\n## Fixes\n\n- The trend's look back keeps every point when dragged.\n- A range change no longer stalls the core.\n- A second finger never clicks.\n\n## Known issues\n\n- None in this test release - it does not exist.\n- Line one of a long list to make the notes scroll.\n- Line two of a long list to make the notes scroll.\n- Line three of a long list to make the notes scroll.\n- Line four of a long list to make the notes scroll.\n- The last line of the notes.",
+  "assets": [
+   {
+    "name": "OpenDM858Update.GEL",
+    "size": 14340591,
+    "digest": "sha256:ad813070ad3beccfeed3b39d15c98815295e3e0ab20036068fc8fc13816a212b",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.0.0/OpenDM858Update.GEL"
+   },
+   {
+    "name": "opendm858-boot.img",
+    "size": 15050752,
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.0.0/opendm858-boot.img"
+   }
+  ]
+ },
+ {
+  "tag_name": "v9.0.0-RC1",
+  "name": "OpenDM858 9.0.0-RC1",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2027-02-20T10:00:00Z",
+  "body": "# OpenDM858 9.0.0 RC1\n\nA release candidate.",
+  "assets": [
+   {
+    "name": "OpenDM858Update.GEL",
+    "size": 14340591,
+    "digest": "sha256:ad813070ad3beccfeed3b39d15c98815295e3e0ab20036068fc8fc13816a212b",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.0.0-RC1/OpenDM858Update.GEL"
+   },
+   {
+    "name": "opendm858-boot.img",
+    "size": 15050752,
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v9.0.0-RC1/opendm858-boot.img"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.0.5",
+  "name": "OpenDM858 0.0.5",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-10T16:47:33Z",
+  "body": "an old release",
+  "assets": [
+   {
+    "name": "OpenDM858Update.GEL",
+    "size": 14340591,
+    "digest": "sha256:ad813070ad3beccfeed3b39d15c98815295e3e0ab20036068fc8fc13816a212b",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v0.0.5/OpenDM858Update.GEL"
+   },
+   {
+    "name": "opendm858-boot.img",
+    "size": 15050752,
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "browser_download_url": "https://github.com/AlexandrJustDoIt/OpenDM858/releases/download/v0.0.5/opendm858-boot.img"
+   }
+  ]
+ }
+]

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! What the meter says about itself on System > Hardware: the load and the clock of its cores, the SoC
-//! temperature, the memory in use, the room in `/data` (the backups live there), how long it has been up
-//! and the dongle's signal. Everything is a read of `/proc`, `/sys` and one `statvfs`; the parsers are
+//! temperature, the memory in use, the room in `/data` (the backups live there), how long it has been up,
+//! the time and how chronyd keeps it (`crate::timesync`), and the dongle's signal. Everything is a read of `/proc`, `/sys` and one `statvfs`; the parsers are
 //! pure functions so the tests do not need a meter.
 
 use std::path::Path;
@@ -27,6 +27,11 @@ pub struct SysInfo {
     pub data_total: u64,
     /// Seconds since boot.
     pub uptime_s: u64,
+    /// How chronyd keeps the clock and whom it follows (`crate::timesync`), empty where nothing asks it.
+    pub sync: String,
+    pub server: String,
+    /// The HY3131's crystal as the counter takes it (`crate::timebase`), empty where nothing measures it.
+    pub counter: String,
     /// The WiFi dongle's signal in dBm, where there is one.
     pub wifi_dbm: Option<i32>,
 }
@@ -62,12 +67,12 @@ impl SysInfo {
         s
     }
 
-    /// The CPU row: the load and the clock of the fastest core.
+    /// The processor's row: its load, and the clock of its fastest core.
     pub fn cpu(&self) -> String {
         if self.cpu_mhz == 0 {
-            format!("{:.0}%", self.cpu_pct)
+            format!("{:.0} % busy", self.cpu_pct)
         } else {
-            format!("{:.0}% \u{b7} {} MHz", self.cpu_pct, self.cpu_mhz)
+            format!("{:.0} % busy at {} MHz", self.cpu_pct, self.cpu_mhz)
         }
     }
 
@@ -79,13 +84,12 @@ impl SysInfo {
         }
     }
 
-    /// The memory row: in use / in total, and how much of it that is.
+    /// The memory row: how much of it is in use.
     pub fn mem(&self) -> String {
         if self.mem_total_mb == 0 {
             return "\u{2014}".to_string();
         }
-        let pct = self.mem_used_mb as f64 * 100.0 / self.mem_total_mb as f64;
-        format!("{} / {} MB \u{b7} {:.0}%", self.mem_used_mb, self.mem_total_mb, pct)
+        format!("{} MB of {} MB in use", self.mem_used_mb, self.mem_total_mb)
     }
 
     /// The `/data` row: how much room is left for the backups.
@@ -106,12 +110,29 @@ impl SysInfo {
         }
     }
 
-    /// The WiFi row: the dongle's signal.
-    pub fn wifi(&self) -> String {
-        match self.wifi_dbm {
-            Some(dbm) => format!("{dbm} dBm"),
-            None => "\u{2014}".to_string(),
-        }
+    /// The time sync row: how close to NTP time the clock is (`crate::timesync`).
+    pub fn time_sync(&self) -> String {
+        dash_if_empty(&self.sync)
+    }
+
+    /// The time server row: the NTP source the clock follows.
+    pub fn time_server(&self) -> String {
+        dash_if_empty(&self.server)
+    }
+
+    /// The counter clock row: how far the HY3131's crystal runs from 4.9152 MHz, and where that figure came from.
+    pub fn counter_clock(&self) -> String {
+        dash_if_empty(&self.counter)
+    }
+
+}
+
+/// A row's value, or a dash where there is none.
+fn dash_if_empty(s: &str) -> String {
+    if s.is_empty() {
+        "\u{2014}".to_string()
+    } else {
+        s.to_string()
     }
 }
 
@@ -170,7 +191,7 @@ fn wifi_dbm(text: &str) -> Option<i32> {
 }
 
 /// The highest core clock in MHz, from the cpufreq tables under `root`.
-fn cpu_mhz(root: &Path) -> u32 {
+pub(crate) fn cpu_mhz(root: &Path) -> u32 {
     let mut best = 0;
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
@@ -227,6 +248,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_clocks_rows_say_how_it_is_kept() {
+        assert_eq!(SysInfo::default().time_sync(), "\u{2014}", "nothing asks chronyd");
+        assert_eq!(SysInfo::default().time_server(), "\u{2014}");
+        let synced = SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
+        assert_eq!((synced.time_sync(), synced.time_server()), ("Synced \u{b7} 0.2 ms".into(), "192.168.1.3".into()));
+    }
+
+    #[test]
     fn the_load_is_a_percent_of_the_cores() {
         assert_eq!(load_pct("0.50 0.25 0.10 1/100 1\n", 4), 12.5);
         assert_eq!(load_pct("2.00 0.25 0.10 1/100 1\n", 4), 50.0);
@@ -267,18 +296,19 @@ mod tests {
             data_free: 1200 * 1024 * 1024,
             data_total: 2048 * 1024 * 1024,
             uptime_s: 3 * 3600 + 12 * 60,
+            sync: String::new(),
+            server: String::new(),
+            counter: String::new(),
             wifi_dbm: Some(-61),
         };
-        assert_eq!(s.cpu(), "12% \u{b7} 1200 MHz");
+        assert_eq!(s.cpu(), "12 % busy at 1200 MHz");
         assert_eq!(s.temp(), "54.2 \u{b0}C");
-        assert_eq!(s.mem(), "128 / 512 MB \u{b7} 25%");
+        assert_eq!(s.mem(), "128 MB of 512 MB in use");
         assert_eq!(s.data(), "1.2 GB free");
         assert_eq!(s.uptime(), "3 h 12 min");
-        assert_eq!(s.wifi(), "-61 dBm");
         // nothing to report reads as a dash
         let e = SysInfo::default();
         assert_eq!(e.temp(), "\u{2014}");
-        assert_eq!(e.wifi(), "\u{2014}");
         assert_eq!(e.data(), "\u{2014}");
         assert_eq!(e.mem(), "\u{2014}");
     }

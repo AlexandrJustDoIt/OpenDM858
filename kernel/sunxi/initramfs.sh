@@ -166,10 +166,11 @@ mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
 dmesg -n 1 2>/dev/null || true
 echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 
-# The CPU speed governor (schedutil) may change the speed every 3.3 ms (1.5 times the transition latency), and each
-# change writes the PMIC over I2C and relocks the CPU's PLL: at ~100 changes a second that cost the meter app ~5 %
-# CPU and 0.2 s of its start. Every 20 ms keeps what scaling saves (docs/performance.md, CPU speed).
-echo 20000 > /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us 2>/dev/null || true
+# The CPU at one speed, its highest (1200 MHz): a change of speed writes the PMIC over I2C and relocks the CPU's PLL,
+# every core on the 24 MHz oscillator meanwhile, and that holds the measurement's reads of the HY3131 up for
+# milliseconds. cpufreq stays in the kernel, and its cooling device still slows the CPU at the 80 degree trip
+# (docs/components/CPUFreq.md).
+echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null || true
 
 # fallback device nodes if devtmpfs is unavailable
 [ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
@@ -245,15 +246,22 @@ for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-j
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
 done
 
-# USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, and the rtw88/rtw89 drivers cover the
-# faster Realtek sticks (kernel/sunxi/modules/); modprobe pulls in what each needs (modules.dep).
+# USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, the rtw88/rtw89 drivers cover the
+# faster Realtek sticks (kernel/sunxi/modules/) and mt7921u the MediaTek MT7921AU ones (the kernel's
+# own, built as a module); modprobe pulls in what each needs (modules.dep).
 # A stick plugged in later comes up through the kernel's uevent helper (/sbin/hotplug, above).
 if [ -w /proc/sys/kernel/hotplug ]; then
     echo /sbin/hotplug > /proc/sys/kernel/hotplug
 fi
 echo "opendm858 init: loading WLAN modules"
-for m in rtw88_8821au rtw89_8851bu; do
+for m in rtw88_8821au rtw89_8851bu mt7921u; do
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
+done
+# USB Ethernet adapters (the kernel's r8152, asix, ax88179_178a, dm9601, sr9700, cdc_ether and cdc_ncm, as
+# modules): an adapter found before the helper above was set asked for its driver and nobody heard, so each
+# device on the bus is asked again. modprobe knows the driver by the device's own words (modules.alias).
+for a in /sys/bus/usb/devices/*/modalias; do
+    [ -e "$a" ] && modprobe -q "$(cat "$a")" 2>/dev/null
 done
 
 # Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
@@ -329,8 +337,17 @@ mkdir -p /etc/dropbear /root/.ssh /var/run /var/log
 if [ ! -x /etc/udhcpc.script ]; then
     cat > /etc/udhcpc.script <<'UDHCPC'
 #!/bin/sh
+# the NTP servers a lease names (option 42) go to chronyd, beside pool.ntp.org: a lab network may answer
+# only its own
+ntp_sources() {
+  mkdir -p /run/chrony-dhcp
+  rm -f /run/chrony-dhcp/"$interface".sources
+  for s in $1; do echo "server $s iburst" >> /run/chrony-dhcp/"$interface".sources; done
+  [ -x /usr/bin/chronyc ] && chronyc reload sources >/dev/null 2>&1
+  true
+}
 case "$1" in
-  deconfig) ip addr flush dev "$interface" 2>/dev/null || true ;;
+  deconfig) ip addr flush dev "$interface" 2>/dev/null || true; ntp_sources "" ;;
   bound|renew)
     ip addr flush dev "$interface" 2>/dev/null || true
     ip addr add "$ip/${mask:-24}" dev "$interface"
@@ -339,6 +356,7 @@ case "$1" in
       : > /etc/resolv.conf
       for ns in $dns; do echo "nameserver $ns" >> /etc/resolv.conf; done
     fi
+    ntp_sources "$ntpsrv"
     ;;
 esac
 UDHCPC
@@ -368,12 +386,15 @@ fi
 
 # Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
 (
+    # The wired interfaces: the meter's own socket, and a USB Ethernet adapter's when one is plugged in - its own
+    # first. The wire is the one with a cable in (chosen below, once the meter's MAC is set); the meter follows
+    # the cable from then on (meter/src/net.rs).
+    on_usb() { case "$(readlink -f "/sys/class/net/$1/device" 2>/dev/null)" in */usb[0-9]*) return 0 ;; esac; return 1; }
+    wired() {
+        for _w in /sys/class/net/eth* /sys/class/net/en*; do [ -e "$_w" ] && ! on_usb "${_w##*/}" && echo "${_w##*/}"; done
+        for _w in /sys/class/net/eth* /sys/class/net/en*; do [ -e "$_w" ] && on_usb "${_w##*/}" && echo "${_w##*/}"; done
+    }
     NET_IF=""
-    for _n in /sys/class/net/eth* /sys/class/net/en* /sys/class/net/end*; do
-        [ -e "$_n" ] || continue
-        NET_IF=$(basename "$_n")
-        break
-    done
     # Apply saved network config if present, else default DHCP
     STATE_FILE=""
     for _s in "$OPEN_DM_STATE_PATH" /data/opendm858/state.txt /var/lib/opendm858/state.txt /tmp/opendm858-state.txt; do
@@ -419,10 +440,26 @@ fi
         esac
     fi
     hostname "$HOST_NAME"
+    # The meter's MAC goes to its own socket (an adapter keeps the one it came with), before the interface is up.
+    # Then every wired interface is brought up, so that a cable shows, and the first with one is the wire - within
+    # ten seconds: an adapter behind a hub is found five seconds into the boot, and its link takes three more. With
+    # no cable anywhere it is the meter's own.
+    OWN_IF=""
+    for _n in $(wired); do on_usb "$_n" || { OWN_IF=$_n; break; }; done
+    [ -z "$HOST_MAC" ] || [ -z "$OWN_IF" ] || ip link set "$OWN_IF" address "$HOST_MAC" 2>/dev/null || true
+    for _i in 1 2 3 4 5 6 7 8 9 10; do
+        for _n in $(wired); do
+            ip link set "$_n" up 2>/dev/null || ifconfig "$_n" up 2>/dev/null || true
+        done
+        for _n in $(wired); do
+            [ "$(cat "/sys/class/net/$_n/carrier" 2>/dev/null)" = 1 ] && NET_IF=$_n && break
+        done
+        [ -n "$NET_IF" ] && break
+        sleep 1
+    done
+    [ -n "$NET_IF" ] || NET_IF=$(wired | head -1)
     if [ -n "$NET_IF" ]; then
         echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED name=$HOST_NAME mac=${HOST_MAC:-U-Boot's}" >/dev/ttyS0 2>&1
-        [ -z "$HOST_MAC" ] || ip link set "$NET_IF" address "$HOST_MAC" 2>/dev/null || true
-        ip link set "$NET_IF" up 2>/dev/null || ifconfig "$NET_IF" up 2>/dev/null || true
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
             # convert dotted mask to prefix length via simple cases/common default
             PREFIX="24"
@@ -437,11 +474,13 @@ fi
             if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
             if [ -n "$NET_DNS" ]; then : > /etc/resolv.conf; for ns in $NET_DNS; do echo "nameserver $ns" >> /etc/resolv.conf; done; fi
         else
-            udhcpc -i "$NET_IF" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$NET_IF" -x hostname:"$HOST_NAME" -O ntpsrv -s /etc/udhcpc.script -p /var/run/udhcpc.$NET_IF.pid -b >/dev/ttyS0 2>&1 || true
         fi
     else
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
     fi
+    # the wire is set up: from here the meter follows the cable itself (it waits for this file, meter/src/net.rs)
+    : > /var/run/opendm858-wire
     # WiFi (a USB dongle): rejoin the last network on boot - what the app's Apply (WiFi Config) saved.
     # The dongle needs a moment to probe after USB, so wait up to 5 s for its interface.
     if [ "$WIFI_ON" = "1" ] && [ -n "$WIFI_SSID" ]; then
@@ -469,7 +508,7 @@ fi
                 echo "}"
             } > /etc/wpa_supplicant.conf
             wpa_supplicant -B -i "$WLAN" -c /etc/wpa_supplicant.conf >/dev/ttyS0 2>&1 || true
-            udhcpc -i "$WLAN" -x hostname:"$HOST_NAME" -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
+            udhcpc -i "$WLAN" -x hostname:"$HOST_NAME" -O ntpsrv -s /etc/udhcpc.script -p /var/run/udhcpc.$WLAN.pid -b >/dev/ttyS0 2>&1 || true
         else
             echo "opendm858 init: wifi dongle not found (wifi_on=1)" >/dev/ttyS0 2>&1
         fi
@@ -489,6 +528,36 @@ fi
         echo "opendm858 init: dropbear SSH started (port 22)" >/dev/ttyS0 2>&1
     elif [ "$SSH_ENABLED" != "0" ]; then
         echo "opendm858 init: dropbear not installed" >/dev/ttyS0 2>&1
+    fi
+    # The clock (docs/components/RTC.md): chronyd sets it from NTP - pool.ntp.org and the servers a lease
+    # names - steps a clock that booted far off in its first three updates and slews it after, and keeps the
+    # RX8010 (rtc0) with it: the kernel writes the RTC every 11 minutes while chronyd keeps the time synced
+    # (rtcsync). Its drift file, the clock's learnt rate, lives on /data where /data takes writes (an
+    # installed meter), in RAM otherwise (a test boot mounts /data read-only). It serves no one: no NTP port,
+    # no remote chronyc, only the local socket the app asks.
+    if [ -x /usr/sbin/chronyd ]; then
+        mkdir -p /run/chrony /run/chrony-dhcp /var/lib/chrony
+        # chronyd opens its command socket (chronyc's way in) only in a directory others cannot enter
+        chmod 0770 /run/chrony
+        DRIFT=/var/lib/chrony/drift
+        if [ -d /data/opendm858 ] && touch /data/opendm858/.chrony-test 2>/dev/null; then
+            rm -f /data/opendm858/.chrony-test
+            DRIFT=/data/opendm858/chrony.drift
+        fi
+        cat > /etc/chrony.conf <<CHRONY
+pool pool.ntp.org iburst maxsources 4
+sourcedir /run/chrony-dhcp
+makestep 1 3
+rtcsync
+driftfile $DRIFT
+port 0
+cmdport 0
+CHRONY
+        if /usr/sbin/chronyd -f /etc/chrony.conf >/dev/ttyS0 2>&1; then
+            echo "opendm858 init: chronyd started (drift file $DRIFT)" >/dev/ttyS0 2>&1
+        else
+            echo "opendm858 init: chronyd failed" >/dev/ttyS0 2>&1
+        fi
     fi
 ) &
 
@@ -550,6 +619,17 @@ if os.path.exists(_iw):
     add_dir("usr/sbin")
     add_file("usr/sbin/iw", _iw, 0o755)
 
+# chrony (optional, built by build-chrony.sh): chronyd keeps the clock on NTP time and the RTC with it,
+# chronyc asks it how the clock stands (the app's Hardware page)
+_chronyd = os.path.join(os.path.dirname(out), "chronyd-arm")
+_chronyc = os.path.join(os.path.dirname(out), "chronyc-arm")
+if os.path.exists(_chronyd):
+    add_dir("usr/sbin")
+    add_file("usr/sbin/chronyd", _chronyd, 0o755)
+if os.path.exists(_chronyc):
+    add_dir("usr/bin")
+    add_file("usr/bin/chronyc", _chronyc, 0o755)
+
 # the dongles' firmware (optional): kernel/sunxi/firmware/... -> /lib/firmware/...
 # the directory entries matter: the kernel's initramfs unpacker does not create
 # parents for file entries (the files silently vanish without them)
@@ -596,15 +676,20 @@ display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "s
                    "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
 # The WLAN drivers of a newer kernel for the Realtek USB sticks (kernel/sunxi/modules/):
 # rtw88 for the RTL8821AU/8811AU, rtw89 for the RTL8851BU. rtl8xxxu (RTL8188EU) is in the kernel.
+# And the kernel's own mt7921u for the MediaTek MT7921AU, with the mt76 parts under it.
 wifi_modules = ("rtw88_core", "rtw88_usb", "rtw88_88xxa", "rtw88_8821a", "rtw88_8821au",
-                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu")
+                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu",
+                "mt76", "mt76-usb", "mt76-connac-lib", "mt792x-lib", "mt792x-usb", "mt7921-common", "mt7921u")
+# The kernel's drivers for USB Ethernet adapters (config.fragment), each loaded when its adapter is there.
+ethernet_modules = ("usbnet", "r8152", "r8153_ecm", "asix", "ax88796b", "ax88179_178a", "cdc_ether", "cdc_ncm",
+                    "dm9601", "sr9700")
 with tarfile.open(sys.argv[8]) as t:
     members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
     found = set()
     for name, m in sorted(members.items()):
         base = os.path.basename(name)
         keep = base in ("modules.dep", "modules.alias", "modules.softdep", "modules.builtin", "modules.order")
-        if base.endswith(".ko") and (base[:-3] in display_modules or base[:-3] in wifi_modules):
+        if base.endswith(".ko") and base[:-3] in display_modules + wifi_modules + ethernet_modules:
             keep = True
             found.add(base[:-3])
         if not keep:
@@ -615,7 +700,7 @@ with tarfile.open(sys.argv[8]) as t:
             if not any(e[0] == d for e in entries):
                 add_dir(d)
         add_file_data(name, t.extractfile(m).read(), 0o644)
-    missing = (set(display_modules) | set(wifi_modules)) - found
+    missing = set(display_modules + wifi_modules + ethernet_modules) - found
     if missing:
         sys.exit("initramfs.sh: modules missing from the build: " + " ".join(sorted(missing)))
 

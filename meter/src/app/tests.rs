@@ -1,12 +1,15 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-use opendm858_dmm::{Calculation, Function, Rate};
+use opendm858_dmm::{Calculation, Function, Range, Rate};
+use opendm858_hal::dm858::sim::Profile;
 
 use super::*;
 
+/// A key, and the moment a person waits for the display after it.
 fn press(app: &mut App, a: Action) {
     app.run(a);
+    app.settle();
 }
 
 #[test]
@@ -32,14 +35,46 @@ fn full_scale_labels_match_the_stock_ones() {
 }
 
 #[test]
-fn the_network_mode_toggles() {
+fn a_change_to_the_network_waits_for_apply() {
+    use crate::net::NetMode;
     let mut app = App::new();
-    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
-    press(&mut app, Action::NetModeToggle);
-    assert_eq!(app.net.mode, crate::net::NetMode::Static);
-    assert_eq!(app.toast, format!("Network mode: {}", crate::net::NetMode::Static.name()));
-    press(&mut app, Action::NetModeToggle);
-    assert_eq!(app.net.mode, crate::net::NetMode::Dhcp);
+    assert_eq!(app.net.mode, NetMode::Dhcp);
+    assert!(!app.settings_pending());
+    press(&mut app, Action::NetModeSet(NetMode::Static));
+    assert_eq!(app.net.mode, NetMode::Static);
+    assert!(app.settings_pending(), "set, not applied");
+    // DISCARD: as it was last applied
+    press(&mut app, Action::NetDiscard);
+    assert_eq!((app.net.mode, app.settings_pending()), (NetMode::Dhcp, false));
+    // APPLY: kept (the simulated front end touches nothing of the machine it runs on)
+    press(&mut app, Action::NetModeSet(NetMode::Static));
+    press(&mut app, Action::NetSshToggle);
+    press(&mut app, Action::NetApply);
+    assert_eq!((app.net_applied.mode, app.net_applied.ssh_enabled, app.settings_pending()), (NetMode::Static, false, false));
+    assert!(app.toast.contains("applies nothing"), "{}", app.toast);
+}
+
+#[test]
+fn the_caret_blinks_in_time_and_stands_still_after_a_key() {
+    // a measurement every 100 ms on the simulated clock
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    app.run(Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    let on_after = |app: &mut App, n: usize| {
+        for _ in 0..n {
+            app.measure();
+        }
+        app.caret_on()
+    };
+    // (`run` takes a measurement of its own: 100 ms after the keyboard opened)
+    assert!(app.caret_on());
+    assert!(on_after(&mut app, 4), "500 ms: still on");
+    assert!(!on_after(&mut app, 1), "600 ms: off");
+    assert!(!on_after(&mut app, 4), "1000 ms: off");
+    assert!(on_after(&mut app, 1), "1100 ms: on again");
+    assert!(!on_after(&mut app, 5), "1600 ms: off");
+    app.run(Action::KbInput('1'));
+    assert!(app.caret_on(), "a key: shown at once");
+    assert!(on_after(&mut app, 4), "500 ms after the key: still on");
 }
 
 #[test]
@@ -47,32 +82,18 @@ fn the_keyboard_types_an_ip_address() {
     let mut app = App::new();
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
     assert!(app.keyboard().is_some());
-    press(&mut app, Action::KbClear);
+    // the first key replaces what stood there
     for c in "10.0.0.1".chars() {
         press(&mut app, Action::KbInput(c));
     }
     press(&mut app, Action::KbOk);
     assert_eq!(app.net.gw, "10.0.0.1");
     assert!(app.keyboard().is_none());
-    // an invalid address keeps the keyboard open
+    // what is no address keeps the keyboard open, and it says what one is
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Ip));
-    press(&mut app, Action::KbClear);
     press(&mut app, Action::KbInput('9'));
     press(&mut app, Action::KbOk);
-    assert!(app.keyboard().is_some());
-    assert_eq!(app.toast, "Not an IPv4 address");
-}
-
-#[test]
-fn the_value_font_size_is_a_setting() {
-    let mut app = App::new();
-    assert_eq!(app.value_font, ValueFont::Mega);
-    press(&mut app, Action::ValueFontDropdown);
-    assert!(app.list_open(ListKind::ValueSize));
-    press(&mut app, Action::ValueFontSet(ValueFont::Big));
-    assert_eq!(app.value_font, ValueFont::Big);
-    assert!(!app.list_open(ListKind::ValueSize));
-    assert_eq!(app.toast, "Value size: Big");
+    assert_eq!(app.keyboard().map(|k| k.error.as_str()), Some("four numbers from 0 to 255"));
 }
 
 #[test]
@@ -147,13 +168,17 @@ fn range_keys_step_and_stop_at_the_ends() {
 #[test]
 fn single_takes_one_reading_and_holds() {
     let mut app = App::new();
-    let before = app.frames;
+    press(&mut app, Action::RunHold);
+    let before = app.readings;
     press(&mut app, Action::Single);
     assert!(app.meter.is_holding());
-    let held = app.frames;
+    assert_eq!(app.readings, before + 1, "one reading");
+    for _ in 0..5 {
+        app.measure();
+    }
+    assert_eq!(app.readings, before + 1, "then it holds");
     press(&mut app, Action::RunHold);
     assert!(!app.meter.is_holding());
-    assert_eq!(held, before + 1);
 }
 
 #[test]
@@ -163,7 +188,7 @@ fn second_measures_the_same_input_in_its_own_function() {
     press(&mut app, Action::Second(Some(Function::Acv)));
     assert_eq!(app.screen, Screen::Main);
     assert_eq!(app.second.as_ref().unwrap().meter.settings().function, Function::Acv);
-    assert_eq!(app.second_text(), "002.50 V");
+    assert_eq!(app.second_text(), "2.500 V");
     press(&mut app, Action::Second(None));
     assert_eq!(app.second_text(), "off");
 }
@@ -200,32 +225,30 @@ fn unsupported_controls_say_so() {
 #[test]
 fn beeper_toggles_its_state() {
     let mut app = App::new();
-    press(&mut app, Action::Beeper);
-    assert!(app.beeper);
+    assert!(app.beeper, "on until it is switched off");
     press(&mut app, Action::Beeper);
     assert!(!app.beeper);
+    press(&mut app, Action::Beeper);
+    assert!(app.beeper);
 }
 
 #[test]
-fn wifi_settings_type_and_survive_a_restart() {
+fn wifi_settings_type_and_survive_a_restart_once_applied() {
     let path = std::env::temp_dir().join(format!("opendm858-wifi-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let start = || App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    let mut app = start();
     press(&mut app, Action::WifiToggle);
     assert!(app.net.wifi_on);
-    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::WifiSsid));
-    for c in "Lab-2G".chars() {
-        press(&mut app, Action::KbInput(c));
-    }
-    press(&mut app, Action::KbOk);
+    type_in(&mut app, crate::keyboard::KbTarget::WifiSsid, "Lab-2G");
     assert_eq!(app.net.wifi_ssid, "Lab-2G");
-    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::WifiPsk));
-    for c in "secret123".chars() {
-        press(&mut app, Action::KbInput(c));
-    }
-    press(&mut app, Action::KbOk);
+    type_in(&mut app, crate::keyboard::KbTarget::WifiPsk, "secret123");
     assert_eq!(app.net.wifi_psk, "secret123");
-    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    // not applied: a restart has the network as it was
+    let again = start();
+    assert!(!again.net.wifi_on && again.net.wifi_ssid.is_empty());
+    press(&mut app, Action::NetApply);
+    let again = start();
     let _ = std::fs::remove_file(&path);
     assert!(again.net.wifi_on);
     assert_eq!(again.net.wifi_ssid, "Lab-2G");
@@ -233,16 +256,82 @@ fn wifi_settings_type_and_survive_a_restart() {
 }
 
 #[test]
-fn the_ssid_list_picks_a_network_and_offers_typing() {
+fn a_network_of_the_page_is_the_one_to_join() {
+    // joined to Lab-2G over a pinned link, so the page's scan is the simulated one and answers at once (a real scan
+    // on this machine would answer when it pleases)
     let mut app = App::new();
-    app.wifi_networks = vec!["Lab-2G".to_string(), "Home".to_string()];
-    press(&mut app, Action::WifiSsidSet(1));
-    assert_eq!(app.net.wifi_ssid, "Home");
-    // the list's last row types the SSID by hand
-    let items = crate::ui::layout::wifi_ssid_items(&app);
-    assert_eq!(items.len(), 3);
-    assert!(items[2].label.starts_with("Enter manually"));
-    assert_eq!(items[2].action, Action::KbOpen(crate::keyboard::KbTarget::WifiSsid));
+    app.pin_net(None, Some(("Lab-2G", "192.0.2.11", Some(-60))));
+    app.net.wifi_psk = "secret123".into();
+    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Wifi)));
+    assert_eq!(app.overlay_words(), "settings:network/wifi");
+    assert_eq!(app.wifi_networks, crate::net::fake_networks());
+    // another network: its own password is another one; Wi-Fi goes on; back to the Network section
+    press(&mut app, Action::WifiSsidSet(3));
+    assert_eq!((app.net.wifi_ssid.as_str(), app.net.wifi_psk.as_str(), app.net.wifi_on), ("Home", "", true));
+    assert_eq!(app.overlay_words(), "settings:network");
+    // typed by hand, from the page, the same way
+    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Wifi)));
+    type_in(&mut app, crate::keyboard::KbTarget::WifiSsid, "hidden-net");
+    assert_eq!((app.net.wifi_ssid.as_str(), app.overlay_words().as_str()), ("hidden-net", "settings:network"));
+}
+
+#[test]
+fn forget_and_reset_wait_for_a_second_tap() {
+    use crate::app::Armed;
+    let mut app = clocked();
+    app.net.wifi_on = true;
+    app.net.wifi_ssid = "lab-net".into();
+    app.net.wifi_psk = "secret123".into();
+    press(&mut app, Action::WifiForget);
+    assert!(app.is_armed(Armed::Forget) && app.net.wifi_on, "armed, nothing done");
+    press(&mut app, Action::WifiForget);
+    assert!(!app.net.wifi_on && app.net.wifi_ssid.is_empty() && app.net.wifi_psk.is_empty());
+    assert!(!app.settings_pending(), "applied at once");
+    // RESET: everything as a new install has it, the network too
+    press(&mut app, Action::Theme(ThemeId::Light));
+    press(&mut app, Action::DimAfter(5));
+    press(&mut app, Action::NetModeSet(crate::net::NetMode::Static));
+    press(&mut app, Action::SettingsReset);
+    assert_eq!(app.theme_id, ThemeId::Light, "armed only");
+    // three seconds later it has let go
+    for _ in 0..31 {
+        app.measure();
+    }
+    press(&mut app, Action::SettingsReset);
+    assert_eq!(app.theme_id, ThemeId::Light);
+    press(&mut app, Action::SettingsReset);
+    assert_eq!((app.theme_id, app.dim_after, app.net.mode), (ThemeId::default(), 0, crate::net::NetMode::Dhcp));
+    assert!(!app.settings_pending());
+}
+
+#[test]
+fn a_screen_left_alone_dims_and_a_touch_only_wakes_it() {
+    let mut app = clocked();
+    press(&mut app, Action::DimAfter(1));
+    for _ in 0..590 {
+        app.measure();
+    }
+    assert!(!app.dimmed, "not yet a minute");
+    for _ in 0..20 {
+        app.measure();
+    }
+    assert!(app.dimmed);
+    // the first touch wakes it, and is no more than that
+    assert!(app.touched());
+    assert!(!app.dimmed && !app.touched());
+    // a key wakes it and acts
+    for _ in 0..610 {
+        app.measure();
+    }
+    assert!(app.dimmed);
+    press(&mut app, Action::Function(Function::Acv));
+    assert!(!app.dimmed && app.meter.settings().function == Function::Acv);
+    // never while the keyboard is open
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    for _ in 0..1300 {
+        app.measure();
+    }
+    assert!(!app.dimmed);
 }
 
 #[test]
@@ -276,9 +365,9 @@ fn remote_control_toggles_and_survives_a_restart() {
     // the setting is kept through the state file
     let path = std::env::temp_dir().join(format!("opendm858-remote-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     press(&mut app, Action::RemoteToggle);
-    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert!(again.remote_on);
 }
@@ -287,13 +376,16 @@ fn remote_control_toggles_and_survives_a_restart() {
 fn the_settings_survive_a_restart_only_through_a_state_file() {
     let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    let mut app = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     press(&mut app, Action::Function(Function::Acv));
     press(&mut app, Action::Theme(ThemeId::Light));
-    let again = App::start(Front::sim_default(), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Beeper);
+    type_in(&mut app, crate::keyboard::KbTarget::UtcOffset, "-5:30");
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
     assert_eq!(again.theme_id, ThemeId::Light);
+    assert_eq!((again.beeper, again.utc_offset_min), (false, -330));
     // without a state file nothing is read back
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
@@ -310,44 +402,55 @@ fn back_closes_the_top_overlay_whatever_it_is() {
     press(&mut app, Action::SensorTypeDropdown);
     press(&mut app, Action::Back);
     assert_eq!(app.overlay_words(), "none");
-    press(&mut app, Action::MenuToggle);
-    press(&mut app, Action::MenuOpen(MenuPage::Limits));
+    press(&mut app, Action::SettingsToggle);
+    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Hardware)));
     press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::LimitLo));
-    assert_eq!(app.overlay_words(), "menu:root menu:limits keyboard");
+    assert_eq!(app.overlay_words(), "settings:about/hardware keyboard");
     press(&mut app, Action::Back);
-    assert_eq!(app.overlay_words(), "menu:root menu:limits");
+    assert_eq!(app.overlay_words(), "settings:about/hardware");
+    // a page goes back to its section, the section closes
     press(&mut app, Action::Back);
+    assert_eq!(app.overlay_words(), "settings:about");
     press(&mut app, Action::Back);
     assert_eq!(app.overlay_words(), "none");
+    // and they open again on the section shown last
+    press(&mut app, Action::SettingsToggle);
+    assert_eq!(app.overlay_words(), "settings:about");
 }
 
 #[test]
-fn closing_the_menu_closes_what_was_open_over_it() {
+fn closing_the_settings_closes_what_was_open_over_them() {
     let mut app = App::new();
-    press(&mut app, Action::MenuOpen(MenuPage::Display));
-    press(&mut app, Action::ValueFontDropdown);
-    assert_eq!(app.overlay_words(), "menu:display list:size");
-    press(&mut app, Action::MenuToggle);
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::Display)));
+    press(&mut app, Action::ThemeDropdown);
+    assert_eq!(app.overlay_words(), "settings:display list:theme");
+    press(&mut app, Action::SettingsToggle);
     assert_eq!(app.overlay_words(), "none");
 }
 
 #[test]
-fn a_list_replaces_its_sibling_and_a_menu_page_replaces_a_top_bar_list() {
+fn a_list_replaces_its_sibling_and_the_settings_replace_a_rail_list() {
     let mut app = App::new();
     press(&mut app, Action::RangeDropdown);
     press(&mut app, Action::RateDropdown);
     assert_eq!(app.overlay_words(), "list:rate");
-    // the panel's Display key opens the menu: the rate list must not stay under it and take its taps
-    press(&mut app, Action::MenuOpen(MenuPage::Display));
-    assert_eq!(app.overlay_words(), "menu:display");
+    // the panel's Display key opens the settings: the rate list must not stay under them and take their taps
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::Display)));
+    assert_eq!(app.overlay_words(), "settings:display");
     press(&mut app, Action::ThemeDropdown);
     press(&mut app, Action::ValueFaceDropdown);
-    assert_eq!(app.overlay_words(), "menu:display list:face");
+    assert_eq!(app.overlay_words(), "settings:display list:face");
     press(&mut app, Action::Dismiss);
-    assert_eq!(app.overlay_words(), "menu:display");
-    // Dismiss is for lists: it leaves a menu page alone
+    assert_eq!(app.overlay_words(), "settings:display");
+    // Dismiss is for lists: it leaves the settings alone
     press(&mut app, Action::Dismiss);
-    assert_eq!(app.overlay_words(), "menu:display");
+    assert_eq!(app.overlay_words(), "settings:display");
+    // the sensor types: from the settings over them, from the rail over the bare screen
+    press(&mut app, Action::SensorTypeDropdown);
+    assert_eq!(app.overlay_words(), "settings:display list:sensor");
+    press(&mut app, Action::SettingsToggle);
+    press(&mut app, Action::SensorTypeDropdown);
+    assert_eq!(app.overlay_words(), "list:sensor");
 }
 
 #[test]
@@ -355,15 +458,997 @@ fn the_boot_choice_is_not_switched_from_a_pc() {
     // it writes the eMMC's loader area: on a PC /dev/mmcblk0 may be a card in a reader
     let mut app = App::new();
     let before = app.boot_default;
-    press(&mut app, Action::BootDefaultToggle);
+    press(&mut app, Action::BootDefaultSet(!before));
     assert_eq!(app.boot_default, before);
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
 }
 
 #[test]
 fn reboot_restarts_only_a_meter() {
-    // the simulated front end runs on a PC: Reboot says so and restarts nothing
+    // the simulated front end runs on a PC: RESTART, confirmed, says so and restarts nothing
     let mut app = App::new();
-    press(&mut app, Action::Reboot);
+    press(&mut app, Action::PowerRestart);
+    press(&mut app, Action::PowerRestart);
     assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+}
+
+#[test]
+fn pressing_the_current_function_again_keeps_the_trend() {
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    app.set_input(0.05);
+    for _ in 0..30 {
+        app.measure();
+    }
+    let n = app.meter.memory().span().len();
+    assert!(n > 0, "the trend filled");
+    // (`run` measures once after the action: the trend grows by that reading)
+    press(&mut app, Action::Function(Function::Dcv));
+    assert!(app.meter.memory().span().len() >= n, "the function the meter is in, pressed again, keeps the trend");
+    press(&mut app, Action::Function(Function::Acv));
+    let mem = app.meter.memory();
+    let span = mem.span();
+    assert!(span.first >= n && span.len() <= 2, "another function starts afresh: {span:?}");
+    for r in mem.range(span.first, span.total) {
+        assert_eq!(mem.config(r.cfg).unwrap().function, Function::Acv);
+    }
+}
+
+#[test]
+fn clear_also_clears_the_engine_statistics() {
+    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE/TOTAL are one set of statistics to the user
+    let mut app = App::new();
+    app.set_input(0.05);
+    for _ in 0..5 {
+        app.measure();
+    }
+    assert!(app.meter.statistics().n() > 0);
+    press(&mut app, Action::TrendClear);
+    // only the readings since the clear count: those the memory holds since it
+    let since = app.meter.memory().span().len();
+    assert!(since <= 3, "{since}");
+    assert_eq!(app.meter.statistics().n(), since);
+}
+
+#[test]
+fn the_chart_is_live_again_when_the_readings_start_over() {
+    // a look back, its cursor, a span pinched out and an axis set by two fingers belong to the readings they were
+    // made on. Another function clears those: the chart would stay on a time with nothing in it, or show the new
+    // readings as a line on the edge of an hour
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    app.set_input(0.05);
+    for _ in 0..30 {
+        app.measure();
+    }
+    // 12 s by a pinch, a cursor by a tap, the values magnified by two fingers
+    let made = |app: &mut App| {
+        press(app, Action::TrendZoom { seconds: 12.0, x: 400, width: 858 });
+        press(app, Action::TrendTap { x: 400, width: 858 });
+        press(app, Action::TrendValueZoom { zoom: 3.0 });
+        assert!(app.trend.is_paused() && app.trend.cursors[0].is_some());
+        assert_eq!((app.trend.span_label().as_str(), app.trend.zoom_y), ("12 s", 3.0));
+    };
+    made(&mut app);
+    // a range keeps the readings, and so the view
+    press(&mut app, Action::Range(1));
+    assert!(app.trend.is_paused() && app.trend.cursors[0].is_some());
+    assert_eq!((app.trend.span_label().as_str(), app.trend.zoom_y), ("12 s", 3.0));
+    // another function starts them over
+    press(&mut app, Action::Function(Function::Acv));
+    assert!(!app.trend.is_paused(), "live again");
+    assert_eq!(app.trend.cursors, [None, None]);
+    assert_eq!((app.trend.span, app.trend.free, app.trend.zoom_y), (TrendSpan::M1, None, 1.0), "as before the gestures");
+    // so does a clear; a span picked from the list is a setting, and stays
+    press(&mut app, Action::TrendSpanSet(TrendSpan::M10));
+    made(&mut app);
+    press(&mut app, Action::TrendClear);
+    assert!(!app.trend.is_paused() && app.trend.cursors == [None, None]);
+    assert_eq!((app.trend.span, app.trend.free, app.trend.zoom_y, app.trend.scale), (TrendSpan::M10, None, 1.0, TrendScale::Auto));
+}
+
+/// A meter on a clock that moves 100 ms a frame from half past nine, as in the scripts.
+fn clocked() -> App {
+    App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)))
+}
+
+#[test]
+fn a_toast_goes_by_itself_and_an_errors_stays_longer() {
+    let mut app = clocked();
+    let frames = |app: &mut App, n: usize| (0..n).for_each(|_| app.measure());
+    // a word on what was done: three seconds
+    press(&mut app, Action::TrendClear);
+    assert_eq!(app.toast, "statistics cleared");
+    frames(&mut app, 25);
+    assert_eq!(app.toast, "statistics cleared", "still there after 2.5 s");
+    frames(&mut app, 6);
+    assert_eq!(app.toast, "", "gone after three");
+    // a refused action: six
+    let other = !app.boot_default;
+    press(&mut app, Action::BootDefaultSet(other));
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+    frames(&mut app, 55);
+    assert!(app.toast.contains("only on the meter"), "an error's stays: {}", app.toast);
+    frames(&mut app, 6);
+    assert_eq!(app.toast, "");
+    // the same words again start their time again; another action's word takes the place at once
+    press(&mut app, Action::TrendClear);
+    frames(&mut app, 20);
+    press(&mut app, Action::TrendClear);
+    frames(&mut app, 20);
+    assert_eq!(app.toast, "statistics cleared", "two seconds after the second");
+    press(&mut app, Action::RunHold);
+    assert_eq!(app.toast, "", "an action without a word clears it");
+}
+
+#[test]
+fn the_messages_are_what_holds_and_what_happened() {
+    use crate::app::{Mark, Pane, Severity};
+    let mut app = clocked();
+    assert!(app.messages().is_empty() && app.handle_mark() == Mark::Quiet && !app.has_events());
+    // events: the newest first, with when; one like the last is that one again
+    app.note(Severity::Info, "USB stick inserted: KINGSTON", Some(Pane::Usb));
+    for _ in 0..600 {
+        app.measure();
+    }
+    app.note(Severity::Error, "Front end: no answer", None);
+    app.note(Severity::Error, "Front end: no answer", None);
+    for _ in 0..600 {
+        app.measure();
+    }
+    app.note(Severity::Error, "Front end: no answer", None);
+    let m = app.messages();
+    assert_eq!(m.iter().map(|m| (m.text.as_str(), m.detail.as_str())).collect::<Vec<_>>(), [
+        ("Front end: no answer", "3 times since 09:31"),
+        ("USB stick inserted: KINGSTON", "09:30"),
+    ]);
+    assert!(m.iter().all(|m| !m.holds && m.fresh && m.command.is_none()));
+    assert_eq!((m[0].pane, m[1].pane), (None, Some(Pane::Usb)));
+    assert_eq!(app.handle_mark(), Mark::Error, "an error came unseen");
+    // the time is the meter's own: two hours east
+    app.utc_offset_min = 120;
+    assert_eq!(app.messages()[1].detail, "11:30");
+    app.utc_offset_min = 0;
+    // looked at: nothing is new, and an error that only happened leaves no mark
+    app.measure();
+    app.messages_seen();
+    assert!(app.messages().iter().all(|m| !m.fresh));
+    assert_eq!(app.handle_mark(), Mark::Quiet);
+    app.measure();
+    app.note(Severity::Info, "Screenshot saved", Some(Pane::Usb));
+    assert_eq!(app.handle_mark(), Mark::Fresh, "something new, nothing wrong");
+    // a condition: warming up holds, new until looked at, the worst first, and keeps its mark while it holds
+    app.feed_internal_temp(30.0, 0.0).unwrap();
+    app.measure();
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].severity, m[0].holds, m[0].fresh, m[0].pane), ("Warming up", Severity::Warn, true, true, Some(Pane::Accuracy)));
+    assert_eq!(m.len(), 4);
+    app.measure();
+    app.messages_seen();
+    assert!(!app.messages()[0].fresh);
+    assert_eq!(app.handle_mark(), Mark::Warn, "it still holds");
+    // CLEAR ALL takes the events; what holds is not the list's to end
+    assert!(app.has_events());
+    app.clear_messages();
+    assert_eq!(app.messages().iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Warming up"]);
+    assert!(!app.has_events());
+    // it ends by itself: settled is an event, and the condition is gone
+    app.feed_internal_temp(30.0, 10.0).unwrap();
+    app.measure();
+    let m = app.messages();
+    assert_eq!(m.iter().map(|m| (m.text.as_str(), m.holds)).collect::<Vec<_>>(), [("Warm-up done: the specification holds", false)]);
+    assert_eq!(app.handle_mark(), Mark::Fresh);
+    // the list keeps the last fifty
+    for i in 0..60 {
+        app.note(Severity::Info, format!("event {i}"), None);
+    }
+    let m = app.messages();
+    assert_eq!((m.len(), m[0].text.as_str(), m[49].text.as_str()), (50, "event 59", "event 10"));
+}
+
+/// Types `text` on the keyboard that is open for `target` (in place of what it shows) and takes it.
+fn type_in(app: &mut App, target: crate::keyboard::KbTarget, text: &str) {
+    press(app, Action::KbOpen(target));
+    for c in text.chars() {
+        press(app, Action::KbInput(c));
+    }
+    press(app, Action::KbOk);
+}
+
+#[test]
+fn the_clock_is_local_and_set_by_hand() {
+    use crate::keyboard::KbTarget;
+    let mut app = clocked();
+    let unix = |app: &App| (app.clock.unix_ns() / 1_000_000_000) as i64;
+    let t0 = unix(&app);
+    assert!(app.clock_is_set());
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-15".into(), "09:30".into()), "UTC until it has an offset");
+    // the offset: the same moment, two hours later on the clock; kept in the settings
+    type_in(&mut app, KbTarget::UtcOffset, "+2:00");
+    assert_eq!(app.utc_offset_min, 120);
+    assert_eq!(app.local().hour_minute(), "11:30");
+    assert!(unix(&app) - t0 < 5, "the clock itself did not move");
+    // the keypad opens on what stands there
+    press(&mut app, Action::KbOpen(KbTarget::UtcOffset));
+    assert_eq!(app.keyboard().map(|k| k.filled().0), Some("+02:00".into()));
+    press(&mut app, Action::KbCancel);
+    press(&mut app, Action::KbOpen(KbTarget::Date));
+    assert_eq!(app.keyboard().map(|k| k.filled().0), Some("2026-01-15".into()));
+    press(&mut app, Action::KbCancel);
+    // the date by hand keeps the time of day; the time keeps the date
+    type_in(&mut app, KbTarget::Date, "2026-03-01");
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-03-01".into(), "11:30".into()));
+    type_in(&mut app, KbTarget::Time, "14:05");
+    assert_eq!((app.local().date(), app.local().time()), ("2026-03-01".into(), "14:05:00".into()));
+    assert_eq!(unix(&app), crate::app::Civil { year: 2026, month: 3, day: 1, hour: 12, minute: 5, second: 0, weekday: 6 }.unix_s(0), "12:05 UTC");
+    assert!(app.messages().iter().any(|m| m.text == "The clock was set: 2026-03-01 14:05" && !m.holds));
+    // what is no date, no time or no offset keeps the keypad open and says so
+    for (target, bad, why) in [(KbTarget::Date, "2026-02-30", "no such date"), (KbTarget::Time, "25:00", "no such time"), (KbTarget::UtcOffset, "+2:10", "no such offset")] {
+        type_in(&mut app, target, bad);
+        assert_eq!((app.overlay_words().as_str(), app.keyboard().map(|k| k.error.as_str())), ("keyboard", Some(why)), "{bad}");
+        press(&mut app, Action::KbCancel);
+    }
+    assert_eq!(app.local().date(), "2026-03-01", "nothing was set by them");
+}
+
+#[test]
+fn a_clock_that_lost_its_time_says_so_until_it_is_set() {
+    use crate::keyboard::KbTarget;
+    let mut app = clocked();
+    assert!(app.messages().is_empty());
+    // the RTC lost power: the meter starts in 1970
+    app.clock.set_sim_wall(40_000_000_000);
+    app.measure();
+    assert!(!app.clock_is_set());
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].severity), ("The clock is not set", true, crate::app::Severity::Warn));
+    let date_time = Page::section(SettingsSection::DateTime);
+    assert_eq!(m[0].command, Some(("SET", Action::SettingsOpen(date_time))));
+    assert_eq!(app.handle_mark(), crate::app::Mark::Warn);
+    // SET opens Date & time; its keypads start empty, not on 1970
+    press(&mut app, Action::SettingsOpen(date_time));
+    press(&mut app, Action::KbOpen(KbTarget::Time));
+    assert_eq!(app.keyboard().map(|k| k.buf.clone()), Some(String::new()));
+    press(&mut app, Action::KbCancel);
+    // the time alone: on the first day it can be - the day this firmware's own time starts (half past nine on
+    // 15 January here), or the one after for a time before that
+    type_in(&mut app, KbTarget::Time, "10:40");
+    assert!(app.clock_is_set(), "{:?}", app.local());
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-15".into(), "10:40".into()));
+    app.clock.set_sim_wall(40_000_000_000);
+    type_in(&mut app, KbTarget::Time, "08:15");
+    assert!(app.clock_is_set(), "{:?}", app.local());
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-16".into(), "08:15".into()));
+    type_in(&mut app, KbTarget::Date, "2026-06-30");
+    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-06-30".into(), "08:15".into()));
+    app.measure();
+    assert!(app.messages().iter().all(|m| !m.holds), "the condition ended");
+}
+
+#[test]
+fn a_pcs_own_clock_is_not_the_meters_to_set() {
+    // the simulated front end on the system clock (the REPL, a PC running --live): setting it is refused
+    let mut app = App::new();
+    let before = app.clock.unix_ns();
+    type_in(&mut app, crate::keyboard::KbTarget::Date, "2030-01-01");
+    assert!(app.toast.contains("only on the meter"), "{}", app.toast);
+    assert!((app.clock.unix_ns() - before).abs() < 60_000_000_000);
+}
+
+/// A folder that stands in for a USB stick, put into `app`.
+fn stick_in(app: &mut App, tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("opendm858-stick-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stick = crate::app::Stick { root: dir.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 };
+    app.usb.put(Some(stick)).unwrap();
+    app.measure();
+    dir
+}
+
+/// Frames until `done` says so (a worker thread is at it): two seconds at most.
+fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let t = std::time::Instant::now();
+    while !done(app) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{what}: not within ten seconds");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.measure();
+    }
+}
+
+fn texts(app: &App) -> Vec<String> {
+    app.messages().iter().map(|m| m.text.clone()).collect()
+}
+
+#[test]
+fn the_curtain_opens_over_the_bare_screen_and_closes_with_what_is_over_it() {
+    use crate::app::Pane;
+    let mut app = clocked();
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::Display)));
+    press(&mut app, Action::CurtainToggle);
+    assert_eq!(app.overlay_words(), "curtain", "the settings went");
+    assert_eq!(app.curtain(), Some(None));
+    // a status tile opens its pane in the messages' place; the same tile again closes it; another one takes over
+    press(&mut app, Action::CurtainPane(Pane::Usb));
+    assert_eq!((app.overlay_words().as_str(), app.curtain()), ("curtain:usb", Some(Some(Pane::Usb))));
+    press(&mut app, Action::CurtainPane(Pane::Power));
+    assert_eq!(app.overlay_words(), "curtain:power");
+    press(&mut app, Action::CurtainPane(Pane::Power));
+    assert_eq!(app.overlay_words(), "curtain");
+    press(&mut app, Action::CurtainPane(Pane::Network));
+    press(&mut app, Action::CurtainPaneClose);
+    assert_eq!(app.overlay_words(), "curtain");
+    // the theme list opens over it, and picking a theme leaves the curtain open
+    press(&mut app, Action::ThemeDropdown);
+    assert_eq!(app.overlay_words(), "curtain list:theme");
+    press(&mut app, Action::Theme(ThemeId::Light));
+    assert_eq!((app.overlay_words().as_str(), app.theme_id), ("curtain", ThemeId::Light));
+    // Back: the list, then the pane, then the curtain
+    press(&mut app, Action::CurtainPane(Pane::Accuracy));
+    press(&mut app, Action::ThemeDropdown);
+    for after in ["curtain:accuracy", "curtain", "none"] {
+        press(&mut app, Action::Back);
+        assert_eq!(app.overlay_words(), after);
+    }
+    // the settings opened from it take its place (All settings, the clock's SET)
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::SettingsOpen(Page::section(SettingsSection::DateTime)));
+    assert_eq!(app.overlay_words(), "settings:time");
+    press(&mut app, Action::SettingsToggle);
+    // a function key under it works and leaves it open
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::Function(Function::Acv));
+    assert_eq!((app.overlay_words().as_str(), app.meter.settings().function), ("curtain", Function::Acv));
+    // left alone for a minute it closes; touched, its minute starts again
+    for _ in 0..590 {
+        app.measure();
+    }
+    press(&mut app, Action::CurtainPane(Pane::Usb));
+    for _ in 0..590 {
+        app.measure();
+    }
+    assert_eq!(app.overlay_words(), "curtain:usb");
+    for _ in 0..20 {
+        app.measure();
+    }
+    assert_eq!(app.overlay_words(), "none");
+}
+
+#[test]
+fn opening_and_closing_the_curtain_is_looking_at_its_messages() {
+    use crate::app::{Mark, Severity};
+    let mut app = clocked();
+    app.note(Severity::Error, "Front end: no answer", None);
+    assert_eq!(app.handle_mark(), Mark::Error);
+    app.measure();
+    press(&mut app, Action::CurtainToggle);
+    assert!(app.messages().iter().all(|m| !m.fresh));
+    // what comes while it is open is seen when it closes
+    app.note(Severity::Info, "Screenshot saved", None);
+    assert!(app.messages()[0].fresh);
+    app.measure();
+    press(&mut app, Action::CurtainToggle);
+    assert_eq!(app.handle_mark(), Mark::Quiet);
+    // CLEAR ALL
+    press(&mut app, Action::MessagesClear);
+    assert!(app.messages().is_empty());
+}
+
+#[test]
+fn the_touch_lock_closes_the_curtain_and_a_held_handle_opens_it() {
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::TouchLock);
+    assert!(app.touch_lock);
+    assert_eq!(app.overlay_words(), "none");
+    assert!(app.toast.contains("hold the handle"), "{}", app.toast);
+    // a finger on the handle: two seconds of it unlock; lifted before, nothing
+    app.lock_hold = Some(app.clock.now());
+    for _ in 0..15 {
+        app.measure();
+    }
+    app.lock_hold = None;
+    for _ in 0..30 {
+        app.measure();
+    }
+    assert!(app.touch_lock, "let go after a second and a half");
+    app.lock_hold = Some(app.clock.now());
+    for _ in 0..19 {
+        app.measure();
+    }
+    assert!(app.touch_lock);
+    for _ in 0..2 {
+        app.measure();
+    }
+    assert!(!app.touch_lock && app.lock_hold.is_none());
+    assert_eq!(app.toast, "Touch is unlocked");
+}
+
+#[test]
+fn a_power_button_is_armed_by_one_tap_and_done_by_the_next() {
+    use crate::app::Pane;
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::CurtainPane(Pane::Power));
+    let armed = |app: &App| app.armed.map(|(a, _)| a);
+    press(&mut app, Action::PowerDown);
+    assert_eq!(armed(&app), Some(crate::app::Armed::ShutDown));
+    assert_eq!(app.toast, "", "armed, nothing done");
+    // the other button: that one is armed instead
+    press(&mut app, Action::PowerRestart);
+    assert_eq!(armed(&app), Some(crate::app::Armed::Restart));
+    // three seconds later it has let go
+    for _ in 0..31 {
+        app.measure();
+    }
+    assert_eq!(armed(&app), None);
+    press(&mut app, Action::PowerRestart);
+    assert!(armed(&app).is_some() && app.toast.is_empty());
+    // the second tap does it (which a simulated meter refuses)
+    press(&mut app, Action::PowerRestart);
+    assert!(armed(&app).is_none() && app.toast.contains("Reboot: only on the meter"), "{}", app.toast);
+    press(&mut app, Action::PowerDown);
+    press(&mut app, Action::PowerDown);
+    assert!(app.toast.contains("Shut down: only on the meter"), "{}", app.toast);
+    // closing the pane or the curtain disarms
+    press(&mut app, Action::PowerDown);
+    press(&mut app, Action::CurtainPaneClose);
+    assert_eq!(armed(&app), None);
+}
+
+#[test]
+fn the_power_key_opens_its_menu_and_a_second_press_shuts_down() {
+    let mut app = clocked();
+    let menu = |app: &App| matches!(app.overlays().last(), Some(Overlay::PowerMenu));
+    press(&mut app, Action::PowerKey);
+    assert!(menu(&app) && app.toast.is_empty(), "the menu, nothing done yet");
+    // CANCEL and Back close it and tell the panel's controller, once
+    press(&mut app, Action::PowerMenuCancel);
+    assert!(app.overlays().is_empty() && app.toast.is_empty());
+    assert!(app.take_power_cancel() && !app.take_power_cancel());
+    press(&mut app, Action::PowerKey);
+    assert!(!app.take_power_cancel(), "opening it tells nothing");
+    press(&mut app, Action::Back);
+    assert!(app.overlays().is_empty() && app.toast.is_empty() && app.take_power_cancel());
+    // the key again shuts down at once (which a simulated meter refuses), however long the menu stood open
+    press(&mut app, Action::PowerKey);
+    for _ in 0..300 {
+        app.measure();
+    }
+    press(&mut app, Action::PowerKey);
+    assert!(app.overlays().is_empty() && app.toast.contains("Shut down: only on the meter"), "{}", app.toast);
+    // the tiles: one tap each, nothing armed
+    press(&mut app, Action::PowerKey);
+    press(&mut app, Action::PowerMenuRestart);
+    assert!(app.overlays().is_empty() && app.toast.contains("Reboot: only on the meter"), "{}", app.toast);
+    press(&mut app, Action::PowerKey);
+    press(&mut app, Action::PowerMenuDown);
+    assert!(app.toast.contains("Shut down: only on the meter") && app.armed.is_none(), "{}", app.toast);
+    assert!(!app.take_power_cancel(), "shutting down or restarting cancels nothing");
+}
+
+#[test]
+fn the_power_menu_opens_over_whatever_is_open_and_leaves_it_there() {
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    press(&mut app, Action::PowerKey);
+    assert_eq!(app.overlay_words(), "curtain power");
+    press(&mut app, Action::PowerMenuCancel);
+    assert_eq!(app.overlay_words(), "curtain");
+    press(&mut app, Action::CurtainToggle);
+    // the keyboard stays under it, as it was
+    press(&mut app, Action::KbOpen(crate::keyboard::KbTarget::Gw));
+    assert!(app.keyboard().is_some());
+    press(&mut app, Action::PowerKey);
+    assert!(app.power_menu_open() && app.keyboard().is_some(), "{}", app.overlay_words());
+    press(&mut app, Action::Back);
+    assert!(!app.power_menu_open() && app.keyboard().is_some());
+}
+
+#[test]
+fn a_stick_comes_and_goes_as_messages() {
+    let mut app = clocked();
+    assert!(app.stick().is_none() && app.messages().is_empty());
+    let dir = stick_in(&mut app, "comes");
+    assert_eq!(texts(&app), ["USB stick inserted: KINGSTON, 14.2 GB free"]);
+    assert_eq!(app.messages()[0].pane, Some(crate::app::Pane::Usb));
+    // EJECT: unmounted by a worker, then it is safe to pull
+    press(&mut app, Action::UsbEject);
+    until(&mut app, "the eject", |a| a.messages().len() == 2);
+    assert_eq!(texts(&app)[0], "USB stick ejected: it is safe to remove");
+    assert!(app.stick().is_none());
+    press(&mut app, Action::UsbEject);
+    assert_eq!(app.toast, "No USB stick");
+    // pulled without an eject: a warning
+    stick_in(&mut app, "comes");
+    app.usb.put(None).unwrap();
+    app.measure();
+    assert_eq!(texts(&app)[0], "USB stick removed without EJECT");
+    assert_eq!(app.messages()[0].severity, crate::app::Severity::Warn);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_screenshot_is_the_frame_after_the_curtain_closed_on_the_stick() {
+    let mut app = clocked();
+    press(&mut app, Action::CurtainToggle);
+    // without a stick: refused, and the curtain stays
+    press(&mut app, Action::Screenshot);
+    assert!(app.toast.starts_with("No USB stick"), "{}", app.toast);
+    assert_eq!(app.overlay_words(), "curtain");
+    assert!(!app.take_shot());
+    let dir = stick_in(&mut app, "shot");
+    press(&mut app, Action::Screenshot);
+    assert_eq!(app.overlay_words(), "none", "the curtain is not in the picture");
+    assert!(app.take_shot() && !app.take_shot(), "the next frame, once");
+    // a frame of 4 x 2: one red pixel
+    let mut frame = vec![0x101010u32; 8];
+    frame[5] = 0xff0000;
+    // named by the meter's own time
+    let name = format!("{}.png", app.local().stamp());
+    assert!(name.starts_with("2026-01-15_09300"), "{name}");
+    app.save_shot(frame, 4);
+    until(&mut app, "the screenshot", |a| a.messages().iter().any(|m| m.text.starts_with("Screenshot saved")));
+    assert_eq!(texts(&app)[0], format!("Screenshot saved: {name}"));
+    assert_eq!(app.toast, format!("Screenshot saved: {name}"));
+    let png = std::fs::read(dir.join("OpenDM858/screenshots").join(&name)).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..24], [0, 0, 0, 4, 0, 0, 0, 2], "4 x 2");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_log_is_started_and_stopped_from_the_curtain_and_ends_with_its_stick() {
+    let mut app = clocked();
+    press(&mut app, Action::LogToggle);
+    assert!(app.toast.starts_with("No USB stick") && !app.is_logging(), "{}", app.toast);
+    let dir = stick_in(&mut app, "log");
+    press(&mut app, Action::LogToggle);
+    assert!(app.is_logging());
+    for _ in 0..30 {
+        app.measure();
+    }
+    // it holds as a condition, with what it has and a STOP (the log's thread has its own time: every reading so
+    // far is waited for)
+    app.settle_files();
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].command), ("Logging to the USB stick", true, Some(("STOP", Action::LogToggle))));
+    assert!(m[0].detail.contains("readings, 0:0"), "{}", m[0].detail);
+    press(&mut app, Action::LogToggle);
+    assert!(!app.is_logging());
+    let stopped = texts(&app)[0].clone();
+    assert!(stopped.starts_with("Logging stopped: ") && stopped.ends_with("in 2026-01-15_093000.csv"), "{stopped}");
+    let text = std::fs::read_to_string(dir.join("OpenDM858/logs/2026-01-15_093000.csv")).unwrap();
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(rows[0], opendm858_dmm::core::csv::HEADER.trim_end());
+    assert!(rows.len() > 20, "a reading a frame: {}", rows.len());
+    assert!(rows[1].contains(",2026-01-15T09:30:0") && rows[1].contains(",V,DCV,"), "{}", rows[1]);
+    // EJECT closes a log that runs before the stick goes
+    press(&mut app, Action::LogToggle);
+    for _ in 0..5 {
+        app.measure();
+    }
+    press(&mut app, Action::UsbEject);
+    assert!(!app.is_logging());
+    until(&mut app, "the eject", |a| a.messages().iter().any(|m| m.text.starts_with("USB stick ejected")));
+    // pulled while it logs: the log ends, and says why
+    stick_in(&mut app, "log");
+    press(&mut app, Action::LogToggle);
+    app.usb.put(None).unwrap();
+    app.measure();
+    assert!(!app.is_logging());
+    assert!(texts(&app).iter().any(|t| t.starts_with("Logging stopped, ") && t.ends_with(": the stick was removed")), "{:?}", texts(&app));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_browser_with_the_controls_is_named_and_can_be_shut_out() {
+    let mut app = clocked();
+    app.remote_on = true;
+    app.remote_viewers = 2;
+    app.remote_controller = Some("192.0.2.50".into());
+    app.measure();
+    let m = app.messages();
+    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].command), ("192.0.2.50 controls the meter", true, Some(("TAKE BACK", Action::RemoteTakeBack))));
+    press(&mut app, Action::RemoteTakeBack);
+    assert!(!app.remote_on);
+    assert_eq!(texts(&app), ["Control is back at the meter: remote control is blocked"], "blocked: nobody has the controls");
+}
+
+/// The read-out's number and SI prefix as a value.
+fn shown_value(app: &App) -> f64 {
+    let (n, _) = app.main_parts();
+    n.split_whitespace().collect::<String>().parse::<f64>().unwrap_or(f64::NAN) * prefix(app)
+}
+
+/// The read-out's SI prefix as a factor.
+fn prefix(app: &App) -> f64 {
+    let (_, unit) = app.main_parts();
+    match unit.chars().next() {
+        Some('m') if unit.len() > 1 => 1e-3,
+        Some('u') | Some('\u{b5}') if unit.len() > 1 => 1e-6,
+        Some('n') if unit.len() > 1 => 1e-9,
+        Some('k') => 1e3,
+        Some('M') if unit.len() > 1 => 1e6,
+        _ => 1.0,
+    }
+}
+
+#[test]
+fn the_screen_shows_the_reading_scpi_writes() {
+    // one core: the digits are the reading SCPI writes, to the read-out's resolution
+    let mut app = App::new();
+    for v in [0.012_345_6, 0.099_996, 0.5, 1.234_567, 12.345_6, 123.456, -0.042_345, -7.654_32, 0.999_999_6] {
+        app.set_input(v);
+        app.settle();
+        let r = app.meter.snapshot().last.unwrap();
+        let scpi: f64 = opendm858_dmm::core::format::scpi(&r, 6).parse().unwrap();
+        let (n, _) = app.main_parts();
+        let decimals = n.split('.').nth(1).map_or(0, str::len) as i32;
+        let resolution = 10f64.powi(-decimals) * prefix(&app);
+        assert!((shown_value(&app) - scpi).abs() <= resolution / 2.0 * (1.0 + 1e-9), "{v}: screen {n} vs SCPI {scpi}");
+    }
+}
+
+#[test]
+fn every_range_reads_to_its_resolution() {
+    use opendm858_dmm::{Function as F, Rate};
+    let read = |f: F, i: u8, v: f64, rate: Rate| {
+        super::text::read_parts(Some(&Reading::new(v, f, Range::Index(i), false, 0)), rate)
+    };
+    let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+    // 5.5 digits (Slow): the range's decade over 10^5, the leading place the half digit
+    assert_eq!(read(F::Dcv, 0, 0.059_992_7, Rate::Slow), p("  59.993", "mV"));
+    assert_eq!(read(F::Dcv, 0, -0.119_999, Rate::Slow), p("-119.999", "mV"));
+    assert_eq!(read(F::Dcv, 1, 1.0, Rate::Slow), p(" 1.00000", "V"));
+    assert_eq!(read(F::Dcv, 2, -1.234_567, Rate::Slow), p("- 1.2346", "V"));
+    assert_eq!(read(F::Dcv, 4, 1000.0, Rate::Slow), p(" 1000.00", "V"));
+    assert_eq!(read(F::Acv, 4, 750.0, Rate::Slow), p(" 750.00", "V"));
+    assert_eq!(read(F::Dci, 0, 50e-6, Rate::Slow), p("  50.000", "\u{b5}A"));
+    assert_eq!(read(F::Dci, 5, 2.5, Rate::Slow), p(" 2.5000", "A"));
+    assert_eq!(read(F::Dci, 6, 10.0, Rate::Slow), p(" 10.0000", "A"));
+    assert_eq!(read(F::Ohm2, 1, 999.9, Rate::Slow), p(" 0.99990", "k\u{3a9}"));
+    assert_eq!(read(F::Ohm2, 6, 4.2e7, Rate::Slow), p(" 42.000", "M\u{3a9}"));
+    // 4.5 (Medium, Fast): a place less
+    assert_eq!(read(F::Dcv, 0, -0.012_34, Rate::Medium), p("- 12.34", "mV"));
+    assert_eq!(read(F::Acv, 4, 750.0, Rate::Fast), p(" 750.0", "V"));
+    // the fixed ones: continuity and the diode 4.5, capacitance 3.5, the counters 5.5 in significant digits
+    assert_eq!(read(F::Cont, 0, 1.3, Rate::Medium), p("    1.3", "\u{3a9}"));
+    assert_eq!(read(F::Diode, 0, 0.6123, Rate::Slow), p(" 0.612", "V"));
+    assert_eq!(read(F::Cap, 0, 4.7e-10, Rate::Medium), p(" 0.470", "nF"));
+    assert_eq!(read(F::Freq, 0, 1234.56, Rate::Medium), p(" 1.23456", "kHz"));
+    assert_eq!(read(F::Freq, 0, 999_999.6, Rate::Medium), p(" 1.00000", "MHz"));
+    assert_eq!(read(F::Freq, 0, 99.999_996, Rate::Medium), p(" 100.000", "Hz"));
+}
+
+/// The block beside the reading: the data sheet's figure in the range's own places while the specification holds,
+/// else the reason in a word (docs/accuracy.md).
+#[test]
+fn the_uncertainty_is_the_data_sheets_and_says_when_it_does_not_hold() {
+    use super::text::trust;
+    use opendm858_dmm::core::Status;
+    use opendm858_dmm::{Function as F, Rate, WarmupState as W};
+    use opendm858_hal::dm858::model::Model::{DM858, DM858E};
+    let at = |f: F, range: u8, v: f64| Reading::new(v, f, Range::Index(range), false, 0);
+    // 64.52 mV on 100 mV at Slow: 23.356 uV, rounded up to the range's tenth of a microvolt
+    let t = trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Settled);
+    assert_eq!(t.text(), "\u{b1} 23.4 \u{b5}V | 0.03 % + 0.004 % | 1 year");
+    assert_eq!(t.shape, "40.0", "the widest figure of the range, at its overload point");
+    assert_eq!(trust(&at(F::Dcv, 0, -0.06452), Rate::Slow, DM858, W::Settled).figure, t.figure, "the sign does not matter");
+    // Medium and Fast add counts of their 4.5 digits, and say so; without a temperature sensor nothing is held back
+    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Medium, DM858, W::Unknown).text(), "\u{b1} 34 \u{b5}V | 0.03 % + 0.004 % | + 1 count | 1 year");
+    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Fast, DM858E, W::Settled).text(), "\u{b1} 63 \u{b5}V | 0.06 % + 0.004 % | + 2 counts | 1 year");
+    // above 500 V the sheet's extra term has its own line, shared with the counts where both apply
+    assert_eq!(trust(&at(F::Dcv, 4, 800.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 276 mV | 0.03 % + 0.003 % | + 0.02 mV per V over 500 | 1 year");
+    assert_eq!(trust(&at(F::Dcv, 4, 800.0), Rate::Medium, DM858, W::Settled).lines[1], "+ 1 count + 0.02 mV/V");
+    // the leads on 2-wire, the band on AC, a frequency by its own size
+    assert_eq!(trust(&at(F::Ohm2, 1, 470.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.64 \u{3a9} | 0.05 % + 0.02 % + 0.2 \u{3a9} | 1 year");
+    assert_eq!(trust(&at(F::Acv, 2, 5.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 20 mV | 0.2 % + 0.1 % | 1 year, 45 Hz to 1 kHz");
+    assert_eq!(trust(&at(F::Freq, 0, 1e3), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.16 Hz | 0.01 % + 0.003 % | 1 year");
+    assert_eq!(trust(&at(F::Period, 0, 1e-3), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.16 \u{b5}s | 0.01 % + 0.003 % | 1 year");
+    // what stops the specification from holding, as a word in the figure's place
+    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Warming).text(), "Warming up | 0.03 % + 0.004 % | 1 year");
+    let mut r = at(F::Dcv, 0, 0.06452);
+    r.status = Status::UNCAL;
+    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Uncalibrated");
+    r.status = Status::EXTRAPOLATED;
+    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Extrapolated");
+    assert_eq!(trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(), "Overload");
+    // what the sheet leaves out
+    assert_eq!(trust(&at(F::Sensor, 0, 23.5), Rate::Slow, DM858, W::Settled).text(), "No spec | set by the sensor");
+    assert_eq!(trust(&at(F::Cap, 3, 0.47e-6), Rate::Slow, DM858, W::Settled).text(), "Needs REL | specified with REL on");
+    assert_eq!(trust(&at(F::Acv, 2, 0.2), Rate::Slow, DM858, W::Settled).text(), "Low input | specified from 5 % of range");
+    assert_eq!(trust(&at(F::Dci, 5, 2.0), Rate::Slow, DM858, W::Settled).text(), "No spec | not specified for this range");
+    assert_eq!(trust(&at(F::Freq, 0, 5.0), Rate::Slow, DM858, W::Settled).text(), "Out of band | specified 20 Hz to 100 kHz");
+    // the app's own: a figure for the reading on show (Medium, no temperature sensor on the PC), nothing before one
+    let mut app = App::new();
+    app.run(Action::Range(0));
+    app.set_input(0.06452);
+    app.settle();
+    assert_eq!(app.uncertainty().text(), "\u{b1} 34 \u{b5}V | 0.03 % + 0.004 % | + 1 count | 1 year");
+}
+
+#[test]
+fn the_statistics_read_as_the_read_out_does() {
+    // 100 mV at Medium: the statistics in mV, to the hundredth, as the digits
+    let mut app = App::new();
+    app.run(Action::Range(0));
+    app.set_input(0.012_34);
+    app.settle();
+    let p = app.places().unwrap();
+    assert_eq!((p.prefix, p.int, p.dec), ("m", 3, 2));
+    let v = app.meter.snapshot().last.unwrap().value;
+    assert_eq!(format!("{} mV", p.text(v)), app.main_text(), "a statistic of one reading reads as the read-out");
+    assert_eq!(p.text(-0.957_557), "-957.56");
+    assert_eq!(p.text(0.050_460_5), "50.46");
+    assert_eq!(p.text(-0.000_001), "0.00");
+    // the average and the standard deviation: one place more
+    assert_eq!((p.finer(0.050_460_6), p.finer(0.000_004_4), p.finer(-0.957_557_4)), ("50.461".into(), "0.004".into(), "-957.557".into()));
+    assert_eq!(p.finer(f64::NAN), "---");
+    assert_eq!(p.text(1.058_48), "1058.48", "past the range: the integer places it needs");
+    assert_eq!(p.text(f64::NAN), "---");
+    // an overload on show: still the range's places
+    app.set_input(1.0);
+    app.settle();
+    assert_eq!(app.main_text(), "OL mV", "an overload keeps its range's unit");
+    assert_eq!(app.places(), Some(p));
+}
+
+#[test]
+fn the_sign_and_the_point_keep_their_places_on_a_range() {
+    // 100.00 mV: a sign cell, three integer places with the leading zeros blank, two decimals
+    let mut app = App::new();
+    app.run(Action::Range(0));
+    for (v, shown) in [(-0.012_34, "- 12.34"), (0.012_34, "  12.34"), (-0.001_23, "-  1.23"), (0.000_12, "   0.12"),
+        (-0.000_001, "   0.00"), (0.1, " 100.00"), (-0.119_99, "-119.99")] {
+        app.set_input(v);
+        app.settle();
+        assert_eq!(app.main_parts(), (shown.to_string(), "mV".to_string()), "{v}");
+    }
+    assert_eq!(app.main_text(), "-119.99 mV", "the scripts' form has no blank places");
+}
+
+#[test]
+fn the_range_sets_the_places() {
+    let mut app = App::new();
+    // 1 V: one integer place, four decimals; the value as measured, not 1000.0 mV
+    app.set_input(0.999_999_6);
+    app.settle();
+    assert_eq!(app.main_parts(), (" 1.0000".to_string(), "V".to_string()));
+    app.set_input(-0.999_999_6);
+    app.settle();
+    assert_eq!(app.main_parts(), ("-1.0000".to_string(), "V".to_string()));
+    // 1000 V: four integer places, one decimal
+    app.run(Action::Range(4));
+    app.set_input(12.345);
+    app.settle();
+    assert_eq!(app.main_parts(), ("   12.3".to_string(), "V".to_string()));
+}
+
+#[test]
+fn hold_freezes_the_reading_as_measured() {
+    let mut app = App::new();
+    app.set_input(1.234_567);
+    app.settle();
+    press(&mut app, Action::RunHold);
+    let held = app.main_text();
+    let reading = app.meter.snapshot().last.unwrap().value;
+    app.set_input(2.0);
+    for _ in 0..20 {
+        app.measure();
+    }
+    assert_eq!(app.main_text(), held);
+    assert_eq!(app.meter.snapshot().last.unwrap().value, reading, "the core took no reading while holding");
+    assert_eq!(reading, 1.234_567, "the reading as measured, nothing smoothed into it");
+}
+
+#[test]
+fn min_max_and_average_are_the_core_statistics() {
+    let mut app = App::new();
+    press(&mut app, Action::Range(2));
+    for v in [1.0, 3.0, 2.0] {
+        app.set_input(v);
+        for _ in 0..5 {
+            app.measure();
+        }
+    }
+    for c in [Calculation::Min, Calculation::Max, Calculation::Average] {
+        press(&mut app, Action::Calc(c));
+        let s = app.meter.statistics();
+        let want = match c {
+            Calculation::Min => s.min(),
+            Calculation::Max => s.max(),
+            _ => s.mean(),
+        };
+        assert_eq!(app.last.as_ref().unwrap().value, want, "{c:?}: the read-out is the core's statistic");
+    }
+}
+
+#[test]
+fn the_range_label_belongs_to_the_reading_on_show() {
+    let mut app = App::new();
+    app.set_input(0.05);
+    app.settle();
+    assert_eq!(app.range_label(), "AUTO 100 mV");
+    // 5 V: the search runs over the next frames; whatever is on show carries the range it was taken in
+    app.set_input(5.0);
+    for _ in 0..4 {
+        app.measure();
+        let r = app.meter.snapshot().last.unwrap();
+        let cfg = app.meter.memory().config(r.cfg).unwrap();
+        assert_eq!(app.last.as_ref().unwrap().range, Range::Index(cfg.range));
+    }
+    app.settle();
+    assert_eq!(app.range_label(), "AUTO 10 V");
+    assert_eq!(app.main_text(), "5.000 V");
+}
+
+/// The range table of docs/resolution.md is what the read-out shows: every range of every ranged function, at each
+/// rating, so the guide and the code cannot drift apart.
+#[test]
+fn the_resolution_guide_matches_the_read_out() {
+    use opendm858_dmm::{Function as F, Rate};
+    use opendm858_hal::dm858::range;
+    let guide = include_str!("../../../docs/resolution.md");
+    let table = guide.split("<!-- resolution table:").nth(1).expect("the guide's range table");
+    let ascii = |s: String| s.replace('\u{3a9}', "Ohm").replace('\u{b5}', "u");
+    let functions = [F::Dcv, F::Acv, F::Dci, F::Aci, F::Ohm2, F::Ohm4, F::Cap, F::Cont, F::Diode];
+    let mut seen = std::collections::BTreeSet::new();
+    for line in table.lines().skip(3).take_while(|l| l.starts_with('|')) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let f = *functions.iter().find(|f| f.name() == cells[1]).unwrap_or_else(|| panic!("no function: {line}"));
+        let (index, fs) = match f {
+            F::Cont => (0, 1000.0),
+            F::Diode => (0, 2.0),
+            _ => (0..range::range_count(f.wire()) as u8)
+                .find(|&i| ascii(super::text::full_scale_label(f, i)) == cells[2])
+                .map(|i| (i, range::full_scale(f.wire(), i as i8)))
+                .unwrap_or_else(|| panic!("no such range: {line}")),
+        };
+        assert_eq!(cells[2], match f { F::Cont => "1 kOhm", F::Diode => "2 V", _ => cells[2] }, "{line}");
+        let show = |rate| {
+            let (v, u) = super::text::read_parts(Some(&Reading::new(fs, f, Range::Index(index), false, 0)), rate);
+            format!("`{}`", ascii(format!("{} {u}", v.split_whitespace().collect::<String>())))
+        };
+        assert_eq!((show(Rate::Slow), show(Rate::Medium), show(Rate::Fast)), (cells[3].into(), cells[4].into(), cells[4].into()), "{line}");
+        assert!(seen.insert((f.name(), index)), "listed twice: {line}");
+    }
+    for f in functions {
+        for i in 0..range::range_count(f.wire()).max(1) as u8 {
+            assert!(seen.contains(&(f.name(), i)), "{} range {i} is not in the guide", f.name());
+        }
+    }
+}
+
+/// A meter whose clock moves 10 ms a frame, with the curtain's sheet moving as on the running meter.
+fn sheeted() -> App {
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(10)));
+    app.animate = true;
+    app
+}
+
+/// Frames until the sheet is at rest: it only ever goes one way meanwhile; where it ends.
+fn settle(app: &mut App) -> i32 {
+    let (from, mut last) = (app.curtain_reveal(), app.curtain_reveal());
+    for _ in 0..60 {
+        if !app.curtain_moving() {
+            return last;
+        }
+        app.measure();
+        let h = app.curtain_reveal();
+        assert!((h - from).signum() * (h - last).signum() >= 0, "from {from}: {h} after {last}");
+        last = h;
+    }
+    panic!("the sheet is still on its way after 600 ms, at {last}");
+}
+
+#[test]
+fn the_sheet_follows_the_finger_and_goes_to_the_end_it_is_let_go_for() {
+    use crate::app::SHEET;
+    let mut app = sheeted();
+    // (a step of the finger and one frame, 10 ms: `press` would wait for a reading)
+    let step = |app: &mut App, a: Action| app.run(a);
+    let stand = |app: &mut App| (0..12).for_each(|_| app.measure());
+    assert_eq!((app.curtain_reveal(), app.curtain_shown()), (0, None));
+    // a finger on the rail's handle: nothing moves until it has
+    step(&mut app, Action::CurtainPullStart(20));
+    step(&mut app, Action::CurtainPull(23));
+    assert_eq!((app.curtain_reveal(), app.curtain_shown()), (0, None));
+    // then the sheet's edge goes with it. The curtain is not open yet: its messages show, the screen is in use
+    step(&mut app, Action::CurtainPull(120));
+    assert_eq!((app.curtain_reveal(), app.curtain(), app.curtain_shown()), (100, None, Some(None)));
+    step(&mut app, Action::CurtainPull(900));
+    assert_eq!(app.curtain_reveal(), SHEET, "no further than all of it");
+    step(&mut app, Action::CurtainPull(120));
+    // let go at rest above the middle: back up, by itself
+    stand(&mut app);
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert!(app.curtain().is_none() && app.curtain_moving());
+    assert!((1..100).contains(&app.curtain_reveal()), "{}", app.curtain_reveal());
+    assert_eq!((settle(&mut app), app.curtain_shown()), (0, None));
+    // let go below the middle: open
+    step(&mut app, Action::CurtainPullStart(20));
+    step(&mut app, Action::CurtainPull(300));
+    stand(&mut app);
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert_eq!((app.curtain(), app.curtain_moving()), (Some(None), true));
+    assert_eq!(settle(&mut app), SHEET);
+    // flicked up by its own handle, it closes from nearly all the way down
+    step(&mut app, Action::CurtainPullStart(506));
+    step(&mut app, Action::CurtainPull(480));
+    step(&mut app, Action::CurtainPull(440));
+    assert_eq!(app.curtain_reveal(), SHEET - 66);
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert_eq!(app.curtain(), None);
+    assert_eq!(settle(&mut app), 0);
+    // and flicked down it opens from nearly shut; a finger that was lost flicks nothing
+    for (lifted, open) in [(false, false), (true, true)] {
+        step(&mut app, Action::CurtainPullStart(20));
+        step(&mut app, Action::CurtainPull(40));
+        step(&mut app, Action::CurtainPull(80));
+        step(&mut app, Action::CurtainPullEnd(lifted));
+        assert_eq!(app.curtain().is_some(), open, "lifted {lifted}");
+        assert_eq!(settle(&mut app), if open { SHEET } else { 0 });
+    }
+    // a tap on a handle: the other end; a lost finger tapped nothing
+    for (lifted, open) in [(false, true), (true, false), (false, false), (true, true)] {
+        step(&mut app, Action::CurtainPullStart(20));
+        step(&mut app, Action::CurtainPullEnd(lifted));
+        assert_eq!(app.curtain().is_some(), open, "lifted {lifted}");
+        assert_eq!(settle(&mut app), if open { SHEET } else { 0 });
+    }
+    // caught on its way up, it stops under the finger, and let go there it goes to the nearer end
+    step(&mut app, Action::CurtainToggle);
+    assert!(app.curtain().is_none() && app.curtain_moving());
+    app.measure();
+    let caught = app.curtain_reveal();
+    assert!((1..SHEET).contains(&caught), "{caught}");
+    step(&mut app, Action::CurtainPullStart(100));
+    stand(&mut app);
+    assert_eq!((app.curtain_reveal(), app.curtain_moving()), (caught, false));
+    step(&mut app, Action::CurtainPullEnd(true));
+    assert_eq!(app.curtain().is_some(), caught >= SHEET / 2);
+    settle(&mut app);
+}
+
+#[test]
+fn the_sheet_goes_up_with_what_it_showed_whatever_closed_it() {
+    use crate::app::{Pane, SHEET};
+    let mut app = sheeted();
+    // a tap: it comes down by itself
+    app.run(Action::CurtainToggle);
+    assert!(app.curtain_moving() && app.curtain_reveal() < SHEET);
+    assert_eq!(settle(&mut app), SHEET);
+    // closed with a pane open: on its way up it still shows the pane
+    app.run(Action::CurtainPane(Pane::Power));
+    app.run(Action::CurtainToggle);
+    assert_eq!((app.curtain(), app.curtain_shown()), (None, Some(Some(Pane::Power))));
+    assert!(app.curtain_moving());
+    assert_eq!((settle(&mut app), app.curtain_shown()), (0, None));
+    // closed by the Back key, by a key that goes to a page: up it goes
+    for close in [Action::Back, Action::Screen(Screen::Math)] {
+        app.run(Action::CurtainToggle);
+        settle(&mut app);
+        app.run(close);
+        assert!(app.curtain().is_none() && app.curtain_moving(), "{close:?}");
+        assert_eq!(settle(&mut app), 0);
+    }
+    app.run(Action::Screen(Screen::Main));
+    // a screenshot waits for the sheet to be gone: it is not in the picture
+    let dir = stick_in(&mut app, "sheet");
+    app.run(Action::CurtainToggle);
+    settle(&mut app);
+    app.run(Action::Screenshot);
+    assert!(app.curtain().is_none() && app.curtain_reveal() > 0);
+    assert!(!app.take_shot(), "not while the sheet is in sight");
+    settle(&mut app);
+    assert!(app.take_shot() && !app.take_shot());
+    let _ = std::fs::remove_dir_all(dir);
+    // in a script it is there in one step, pulled or tapped
+    app.animate = false;
+    app.run(Action::CurtainToggle);
+    assert_eq!((app.curtain_reveal(), app.curtain_moving()), (SHEET, false));
+    app.run(Action::CurtainPullStart(506));
+    app.run(Action::CurtainPull(200));
+    assert_eq!(app.curtain_reveal(), SHEET - 306);
+    app.run(Action::CurtainPullEnd(true));
+    assert_eq!((app.curtain(), app.curtain_reveal(), app.curtain_moving()), (None, 0, false));
 }

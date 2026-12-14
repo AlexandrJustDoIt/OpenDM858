@@ -10,8 +10,12 @@ use super::boot::{self, BootDisk, OUR_LOADER};
 use super::{App, Overlay};
 
 /// Install an update package the user picked: a GEL (the stock updater's gzip tar) or a boot image, with the loader
-/// of its release (in the GEL, or next to the image); see `install_package_on`.
+/// of its release (in the GEL, or next to the image); see `install_package_on`. `OPEN_DM_NO_INSTALL=1` refuses every
+/// install, whoever answers the question: for trying the update flow on a meter that must not be written.
 pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
+    if std::env::var_os("OPEN_DM_NO_INSTALL").is_some() {
+        return Err("installs are off in this run (OPEN_DM_NO_INSTALL)".into());
+    }
     install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"))
 }
 
@@ -203,6 +207,8 @@ impl App {
         }
         update_file_kind(&name)?;
         self.pending_install = Some(p.to_path_buf());
+        // (the question is drawn under the curtain: the curtain goes)
+        self.close_curtain();
         self.push_overlay(Overlay::InstallConfirm(name));
         Ok(())
     }
@@ -225,10 +231,7 @@ fn update_file_kind(name: &str) -> Result<(), String> {
 /// The USB sticks with something on them: mounted at /mnt/usb if the system has not mounted one, then the places the
 /// stock Android mounts them.
 pub(super) fn usb_roots() -> Vec<std::path::PathBuf> {
-    let _ = std::process::Command::new("mkdir").args(["-p", "/mnt/usb"]).status();
-    for dev in ["/dev/sda1", "/dev/sda", "/dev/sdb1", "/dev/sdc1"] {
-        let _ = std::process::Command::new("mount").args(["-t", "vfat", dev, "/mnt/usb"]).status();
-    }
+    super::usb::mount_now();
     let has_files = |p: &std::path::Path| p.is_dir() && std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
     let mut roots = Vec::new();
     if has_files(std::path::Path::new("/mnt/usb")) {

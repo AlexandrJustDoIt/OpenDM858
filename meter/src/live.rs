@@ -24,9 +24,19 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             None
         }
     });
-    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(Stats::new);
+    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(0, Default::default()));
     let mut first_frame = true;
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
+    app.timesync = Some(crate::timesync::TimeSync::start());
+    app.timebase = Some(crate::timebase::Timebase::start(&app::App::default_state_path()));
+    // the USB socket is the meter's: with the simulated front end (a PC) nothing is mounted or looked for
+    if !app.meter.is_sim() {
+        app.usb = app::Usb::watch();
+        // and so is the network: the wire follows the cable between the meter's socket and a USB adapter's
+        app.watch_wire();
+    }
+    // the curtain's sheet moves on the running meter (a script has it open or shut in one step)
+    app.animate = true;
     let mut view = crate::make_view(&mut app, false);
     // The meter's screen in a browser on the network, from the start: anyone on the network may watch it, and System >
     // Remote control lets the browser use it (touches, commands, uploads). OPEN_DM_REMOTE_ADDR moves the server.
@@ -43,7 +53,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         }
     };
     if let Some(v) = input.and_then(|v| v.parse::<f64>().ok()) {
-        if app.front.is_sim() {
+        if app.meter.is_sim() {
             app.set_input(v);
             app.measure();
         } else {
@@ -77,6 +87,12 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     // shown at once (the next vblank), and the count starts again from there. Without a display (a PC), the same
     // pace on a nominal 12.5 ms.
     const PACE: u64 = 4;
+    // The section under the reading - the chart with its scales and marks, the statistics, the count - has a pace of
+    // its own: every SECTION-th of those frames, ten a second. A chart is the most there is to draw and costs the
+    // same however little its readings moved; ten a second moves a minute's trend a column or two at a time, and
+    // no count or statistic is read faster. What the user does is drawn at once, the section with it.
+    const SECTION: u32 = 2;
+    let mut since_section = SECTION;
     let period = display.as_ref().map_or(12_500, |d| d.period_us());
     let mut grid = now_us(); // the vblank the last frame landed on (or its slot, when nothing changed)
     let mut drawn_for = 0u64; // the slot the last paced frame was drawn for
@@ -84,14 +100,28 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut held_at = 0u64; // when the held frame is flipped in
     let mut held_draw = std::time::Duration::ZERO;
     let mut held_draw_cpu = std::time::Duration::ZERO; // the loop thread's own CPU in the drawing
+    // The bar is not paced: when its conversion changes it is drawn alone and flipped in at the next vblank, with a
+    // frame held for its slot if there is one, and never waits for a flip on its way. Its own flips leave the pace be.
+    let mut bar_drawn = None; // the bar's conversion last drawn
+    let mut held_bar_only = false; // what is held is the bar alone
+    let mut flipped_bar_only = false; // so was the last flip
+    let mut landed_at = 0u64;
     loop {
         app.measure();
         let mut user = false;
 
-        // touch input (poll frequently for responsiveness)
-        for t in touch.poll_touches() {
-            view.touch(&mut app, t);
-            user = true;
+        // touch input (poll frequently for responsiveness): every finger's steps since the last turn, together
+        // (a finger that has the curtain's sheet moves the sheet alone: its frames are its own, below)
+        let mut sheet = false;
+        let fingers = touch.poll_touches();
+        if !fingers.is_empty() {
+            let held = app.curtain_held();
+            view.touches(&mut app, &fingers);
+            if held && app.curtain_held() {
+                sheet = true;
+            } else {
+                user = true;
+            }
         }
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
         for f in panel.poll() {
@@ -137,12 +167,23 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
         // the network workers' answers (Apply, the WiFi scan) and the fresh link lamps
         app.poll_net();
+        // the look for a newer release after the start, once the network and the clock are up
+        app.start_ota_check();
 
         // the browser's touches and commands go the same way as the panel's and the FIFO's, while the meter allows them
         remote.set_control(app.remote_on);
-        for t in remote.drain_touches() {
-            view.touch(&mut app, t);
-            user = true;
+        app.remote_viewers = remote.viewers();
+        app.remote_controller = remote.controller();
+        remote.set_export(app.meter.memory(), app.meter.now_ns(), app.utc_offset_min);
+        let fingers = remote.drain_touches();
+        if !fingers.is_empty() {
+            let held = app.curtain_held();
+            view.touches(&mut app, &fingers);
+            if held && app.curtain_held() {
+                sheet = true;
+            } else {
+                user = true;
+            }
         }
         for (line, reply) in remote.drain_cmds() {
             let answer = match script::line(&mut app, &mut view, &line) {
@@ -160,20 +201,39 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             panel_last_fn = cur_fn;
         }
         panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift, panel_single);
+        // the power menu cancelled: the controller stops the switch-off the power key started
+        if app.take_power_cancel() {
+            panel.cancel_power_off();
+        }
 
         // the pace follows the frames that land, and moves on by itself while nothing changes
         if let Some(l) = display.as_mut().and_then(|d| d.landed()) {
-            grid = grid.max(l);
+            if l != landed_at {
+                landed_at = l;
+                if !flipped_bar_only {
+                    grid = grid.max(l);
+                }
+            }
         }
         let now = now_us();
         while held.is_empty() && now > grid + (PACE + 1) * period {
             grid += PACE * period;
         }
         let slot = grid + PACE * period;
+        // a list still gliding after a flick: a frame at every vblank until it stops (drawn when the last one is shown)
+        if view.animating() && held.is_empty() && display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            user = true;
+        }
         if user || (held.is_empty() && drawn_for != slot && now >= grid + period) {
             let t = std::time::Instant::now();
             let c = thread_cpu();
-            let (rects, frame) = view.frame(&app);
+            since_section += 1;
+            let (rects, frame) = if user || since_section >= SECTION {
+                since_section = 0;
+                view.frame(&app)
+            } else {
+                view.frame_between(&app)
+            };
             held_draw += t.elapsed();
             held_draw_cpu += thread_cpu() - c;
             // the same changes for the browsers on the network, kept only while one watches
@@ -185,12 +245,58 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
                 }
             }
             held.extend_from_slice(&rects);
+            held_bar_only = false;
             if !user {
                 drawn_for = slot;
                 held_at = slot - period + 1500;
             }
+            // a screenshot was asked for: this frame is it (the curtain it was asked from has closed in it)
+            if app.take_shot() {
+                app.save_shot(view.frame_words().to_vec(), crate::ui::layout::W as usize);
+            }
         }
-        if !held.is_empty() && (user || now_us() >= held_at) {
+        // The curtain's sheet under a finger, or on its way by itself, is not paced either: where it is now is drawn
+        // alone, at every vblank, and like the bar's its flips leave the pace be - the reading and the section go on
+        // at theirs under it.
+        if (sheet || app.curtain_moving()) && !user && display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            let t = std::time::Instant::now();
+            let c = thread_cpu();
+            let (rects, frame) = view.sheet_frame(&app);
+            held_draw += t.elapsed();
+            held_draw_cpu += thread_cpu() - c;
+            if !rects.is_empty() {
+                if remote_running {
+                    remote.drawn(&rects, frame, crate::ui::layout::W as usize);
+                }
+                if held.is_empty() {
+                    held_bar_only = true;
+                }
+                held.extend_from_slice(&rects);
+                held_at = 0;
+            }
+        }
+        if display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            app.take_bar();
+        }
+        if app.bar != bar_drawn && display.as_mut().is_none_or(|d| !d.flip_pending()) {
+            bar_drawn = app.bar;
+            let t = std::time::Instant::now();
+            let c = thread_cpu();
+            let (rects, frame) = view.bar_frame(&app);
+            held_draw += t.elapsed();
+            held_draw_cpu += thread_cpu() - c;
+            if !rects.is_empty() {
+                if remote_running {
+                    remote.drawn(&rects, frame, crate::ui::layout::W as usize);
+                }
+                if held.is_empty() {
+                    held_bar_only = true;
+                }
+                held.extend_from_slice(&rects);
+                held_at = 0;
+            }
+        }
+        if !held.is_empty() && (user || now_us() >= held_at) && display.as_mut().is_none_or(|d| !d.flip_pending()) {
             let t = std::time::Instant::now();
             if let Some(d) = display.as_mut() {
                 if let Err(e) = d.present(view.frame_words(), crate::ui::layout::W as usize, &held) {
@@ -202,9 +308,17 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
                 first_frame = false;
             }
             if let Some(s) = stats.as_mut() {
-                s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), held.iter().map(|r| (r.w * r.h) as u64).sum());
+                let pixels = held.iter().map(|r| (r.w * r.h) as u64).sum();
+                s.add(held_draw, held_draw_cpu, held_draw + t.elapsed(), pixels, || Snapshot {
+                    readings: app.readings,
+                    enc: remote.encoder_load(),
+                    soc_c: app.warmup.temperature(),
+                    cpu_mhz: crate::sysinfo::cpu_mhz(std::path::Path::new("/sys/devices/system/cpu")),
+                });
             }
+            flipped_bar_only = held_bar_only;
             held.clear();
+            held_bar_only = false;
             held_draw = std::time::Duration::ZERO;
             held_draw_cpu = std::time::Duration::ZERO;
         }
@@ -225,13 +339,20 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 
 /// What the live loop's drawing costs, reported every 5 s: frames, the time to draw one (and, for the slowest, the
 /// CPU the loop thread spent on it: the rest it was not running) and to copy it to the framebuffer, the pixels drawn,
-/// what the loop spent on the Remote UI, the loop thread's context switches, and the CPU the whole process used.
+/// what the loop spent on the Remote UI and what the encoder thread did, the loop thread's context switches, the CPU
+/// the whole process used, and the SoC's temperature and fastest core clock (what a draw time depends on besides the
+/// screen).
 struct Stats {
     since: std::time::Instant,
     cpu: std::time::Duration,
+    /// the readings and the encoder thread's work at the window's start
+    readings: u64,
+    enc: serve::EncoderLoad,
     switches: (i64, i64),
     frames: u32,
     changed: u32,
+    /// frames that drew the whole screen
+    screens: u32,
     draw: std::time::Duration,
     draw_max: std::time::Duration,
     draw_max_cpu: std::time::Duration,
@@ -244,13 +365,16 @@ struct Stats {
 }
 
 impl Stats {
-    fn new() -> Self {
+    fn new(readings: u64, enc: serve::EncoderLoad) -> Self {
         Self {
             since: std::time::Instant::now(),
             cpu: cpu_time(),
+            readings,
+            enc,
             switches: thread_switches(),
             frames: 0,
             changed: 0,
+            screens: 0,
             draw: Default::default(),
             draw_max: Default::default(),
             draw_max_cpu: Default::default(),
@@ -273,9 +397,17 @@ impl Stats {
         self.whole_max = self.whole_max.max(t);
     }
 
-    fn add(&mut self, draw: std::time::Duration, draw_cpu: std::time::Duration, total: std::time::Duration, pixels: u64) {
+    fn add(
+        &mut self,
+        draw: std::time::Duration,
+        draw_cpu: std::time::Duration,
+        total: std::time::Duration,
+        pixels: u64,
+        now: impl FnOnce() -> Snapshot,
+    ) {
         self.frames += 1;
         self.changed += u32::from(pixels > 0);
+        self.screens += u32::from(pixels >= (crate::ui::layout::W * crate::ui::layout::H) as u64);
         self.draw += draw;
         if draw > self.draw_max {
             self.draw_max = draw;
@@ -285,17 +417,20 @@ impl Stats {
         self.pixels += pixels;
         let wall = self.since.elapsed();
         if wall.as_secs() >= 5 {
+            let Snapshot { readings, enc, soc_c, cpu_mhz } = now();
             let cpu = cpu_time() - self.cpu;
             let (vol, invol) = thread_switches();
             let n = self.frames.max(1);
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             eprintln!(
-                "opendm858: ui {} frames ({} changed) in {:.1} s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
+                "opendm858: ui {} frames ({} changed, {} whole screens) in {:.1} s, {:.1} readings/s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
                  with copy avg {:.2} ms, {} px/frame, remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
-                 switches {}+{} forced, cpu {:.0}%",
+                 encoder {} encoded {} skipped {} wholes cpu {:.1}%, switches {}+{} forced, cpu {:.0}%, soc {}, clock {}",
                 self.frames,
                 self.changed,
+                self.screens,
                 wall.as_secs_f64(),
+                (readings - self.readings) as f64 / wall.as_secs_f64(),
                 ms(self.draw) / n as f64,
                 ms(self.draw_max),
                 ms(self.draw_max_cpu),
@@ -305,17 +440,33 @@ impl Stats {
                 ms(self.remote_max),
                 self.wholes,
                 ms(self.whole_max),
+                enc.encoded - self.enc.encoded,
+                enc.skipped - self.enc.skipped,
+                enc.wholes - self.enc.wholes,
+                (enc.cpu.saturating_sub(self.enc.cpu)).as_secs_f64() * 100.0 / wall.as_secs_f64(),
                 vol - self.switches.0,
                 invol - self.switches.1,
                 cpu.as_secs_f64() * 100.0 / wall.as_secs_f64(),
+                soc_c.map_or_else(|| "-".to_string(), |c| format!("{c:.1} C")),
+                if cpu_mhz > 0 { format!("{cpu_mhz} MHz") } else { "-".to_string() },
             );
-            *self = Self::new();
+            *self = Self::new(readings, enc);
         }
     }
 }
 
+/// What the statistics read only when they report: the readings so far, the encoder thread's work, the SoC
+/// temperature (the last warm-up sample) and the fastest core's clock.
+struct Snapshot {
+    /// the readings the main meter produced so far
+    readings: u64,
+    enc: serve::EncoderLoad,
+    soc_c: Option<f64>,
+    cpu_mhz: u32,
+}
+
 /// The CPU time the calling thread has used.
-fn thread_cpu() -> std::time::Duration {
+pub(crate) fn thread_cpu() -> std::time::Duration {
     let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
     unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
     std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! What the screens show and where: the lists, the menu's rows, the buttons of the screens in the body, the update
+//! What the screens show and where: the lists, the settings' rows, the buttons of the screens in the body, the update
 //! browser and the keyboard's keys, each with its label, its action and its place in the window (1024 x 600). The
 //! Slint UI draws them (`bind.rs`), and a tap on one runs its action. The top bar, the read-outs and the function row
 //! are laid out in `ui/*.slint` itself.
@@ -11,21 +11,34 @@ use opendm858_hal::dm858::range as hw_range;
 use opendm858_hal::dm858::sensor::SensorType;
 use opendm858_render::Rect;
 
-use crate::app::{full_scale_label, Action, App, ListKind, MenuPage, Screen, ValueFont};
-use crate::keyboard::KbTarget;
+use crate::app::settings::{self, Kind, Row};
+use crate::app::{full_scale_label, Action, App, ListKind, Page, Pane, Screen, SettingsSection, Severity, TrendSpan};
 use crate::theme::ThemeId;
 
 pub const W: i32 = 1024;
 pub const H: i32 = 600;
 
-const TOP: Rect = Rect::new(0, 0, W, 46);
+/// The rail along the top (its buttons end at 38) and the function keys along the bottom; a screen in the body sits
+/// between them, 8 px from each and 4 px from the edges (ui/grid.slint).
+pub(crate) const TOP: Rect = Rect::new(0, 0, W, 38);
 const BOTTOM: Rect = Rect::new(0, H - 68, W, 68);
-const BODY: Rect = Rect::new(12, TOP.h + 8, W - 24, H - TOP.h - BOTTOM.h - 16);
+const BODY: Rect = Rect::new(4, TOP.h + 8, W - 8, H - TOP.h - BOTTOM.h - 16);
+/// Between two things; inside a card's edge; a button of the content, which is also a row of a list or a menu.
 const GAP: i32 = 8;
+const PAD: i32 = 16;
+const ROW: i32 = 44;
+/// A screen's buttons: inside its card, under the room `top` leaves for its title and text.
+const fn page_area(top: i32) -> Rect {
+    Rect::new(BODY.x + PAD, BODY.y + top, BODY.w - 2 * PAD, BODY.h - top - PAD)
+}
+/// The room of a screen's title.
+const TITLE: i32 = 44;
+/// A screen's lone button along its card's bottom.
+const PAGE_FOOT: Rect = Rect::new(BODY.x + PAD, BODY.y + BODY.h - PAD - ROW, BODY.w - 2 * PAD, ROW);
 
 /// A control: where it is, what it says (a second line after a newline), its value (a menu row's setting), what a
 /// tap runs, and whether it is the current choice.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Button {
     pub rect: Rect,
     pub label: String,
@@ -38,19 +51,22 @@ fn item(label: &str, action: Action, active: bool) -> Button {
     Button { rect: Rect::new(0, 0, 0, 0), label: label.to_string(), value: String::new(), action, active }
 }
 
-/// The lists of the top bar's range and rate buttons hang under their button and take its place and width there
-/// (`DropList` in ui/overlays.slint): their items are placed from the button's left edge (x 0) and as wide as the
-/// list, one column.
-const TOP_LIST_W: i32 = 120;
+/// The lists of the rail's range and rate buttons hang under their button, from its left edge and two buttons wide
+/// (`DropList` in ui/overlays.slint): their items are placed from that edge (x 0) and as wide as the list, one
+/// column of rows as tall as a button of the content, 8 px apart, in a panel that reaches 8 px around them.
+const TOP_LIST_W: i32 = 205;
+const LIST_ROW: i32 = ROW;
+const LIST_TOP: i32 = TOP.h + 16;
+/// Where a list's rows end at the latest, so its panel ends with the body: a longer list scrolls.
+pub(crate) const LIST_END: i32 = BODY.y + BODY.h - GAP;
 
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
-    // the items read like the top bar's buttons, 1.5 times their height
-    let (h, mut y) = (54, TOP.h + 2);
+    let (h, mut y) = (LIST_ROW, LIST_TOP);
     let mut out = Vec::new();
     let mut push = |label: String, action: Action, active: bool| {
         out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value: String::new(), action, active });
-        y += h + 2;
+        y += h + GAP;
     };
     push("AUTO".into(), Action::Auto, s.range == Range::Auto);
     for i in 0..hw_range::range_count(s.function.wire()) as u8 {
@@ -66,7 +82,7 @@ fn rate_dropdown_items(app: &App) -> Vec<Button> {
         .into_iter()
         .enumerate()
         .map(|(i, rate)| Button {
-            rect: Rect::new(0, TOP.h + 2 + i as i32 * 56, TOP_LIST_W, 54),
+            rect: Rect::new(0, LIST_TOP + i as i32 * (LIST_ROW + GAP), TOP_LIST_W, LIST_ROW),
             label: rate.word().to_uppercase(),
             value: String::new(),
             action: Action::RateSet(rate),
@@ -84,37 +100,11 @@ fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .iter()
         .enumerate()
         .map(|(i, &ty)| Button {
-            rect: Rect::new((i % 2) as i32 * (col_w + 8), TOP.h + 2 + (i / 2) as i32 * 48, col_w, 46),
+            rect: Rect::new((i % 2) as i32 * (col_w + GAP), LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP), col_w, LIST_ROW),
             label: ty.name().into(),
             value: String::new(),
             action: Action::SensorTypeSet(ty),
             active: ty == cur,
-        })
-        .collect()
-}
-
-/// The value faces of the Display page (`App::value_faces`), to the left of the settings window: in as many columns
-/// as there is room for beside it, and with lower rows when there are more faces than those columns hold at the
-/// full height, so every face stays on the screen.
-fn value_face_dropdown_items(app: &App) -> Vec<Button> {
-    let dialog = menu_dialog_rect();
-    let (w, gap) = (220, 2);
-    let n = app.value_faces.len().max(1);
-    let fit = ((dialog.h + gap) / (40 + gap)).max(1) as usize;
-    let room = (dialog.x / (w + 8)).max(1) as usize;
-    let cols = n.div_ceil(fit).min(room);
-    let rows = n.div_ceil(cols);
-    let h = ((dialog.h + gap) / rows as i32 - gap).clamp(20, 40);
-    let x0 = dialog.x - cols as i32 * (w + 8);
-    app.value_faces
-        .iter()
-        .enumerate()
-        .map(|(i, face)| Button {
-            rect: Rect::new(x0 + (i / rows) as i32 * (w + 8), dialog.y + (i % rows) as i32 * (h + gap), w, h),
-            label: face.clone(),
-            value: String::new(),
-            action: Action::ValueFaceSet(i),
-            active: *face == app.value_face,
         })
         .collect()
 }
@@ -148,104 +138,6 @@ pub(crate) const FN_ROW: [Function; 12] = [
     Function::Sensor,
 ];
 
-pub(crate) fn menu_items(app: &App) -> Vec<Button> {
-    let Some(page) = app.menu_page() else { return Vec::new() };
-    let d = menu_dialog_rect();
-    let x = d.x + 14;
-    let w = d.w - 28;
-    let mut y = d.y + 54;
-    let h = 40;
-    let gap = 4;
-    let mut rows: Vec<(String, String, Action, bool)> = Vec::new();
-    match page {
-        MenuPage::Root => {
-            rows.push(("2ND Measurement".into(), if app.second.is_some() { "On" } else { "Off" }.into(), Action::Screen(Screen::Second), app.second.is_some()));
-            rows.push(("Limit".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Limits), app.limit_on));
-            rows.push(("Display".into(), format!("{}%  {}", app.brightness, app.theme_id.name()), Action::MenuOpen(MenuPage::Display), false));
-            rows.push(("Network".into(), app.net.mode.name().into(), Action::MenuOpen(MenuPage::Network), false));
-            rows.push(("System".into(), String::new(), Action::MenuOpen(MenuPage::System), false));
-        }
-        MenuPage::Network => {
-            rows.push(("Ethernet Config".into(), String::new(), Action::MenuOpen(MenuPage::Ethernet), false));
-            rows.push(("WiFi Config".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::MenuOpen(MenuPage::Wifi), app.net.wifi_on));
-            rows.push(("Refresh Status".into(), String::new(), Action::NetRefresh, false));
-        }
-        MenuPage::Wifi => {
-            rows.push(("WiFi".into(), if app.net.wifi_on { "On" } else { "Off" }.into(), Action::WifiToggle, app.net.wifi_on));
-            rows.push((
-                "SSID".into(),
-                if app.net.wifi_ssid.is_empty() { "\u{2014}".to_string() } else { app.net.wifi_ssid.clone() },
-                Action::WifiSsidDropdown,
-                false,
-            ));
-            rows.push((
-                "Password".into(),
-                if app.net.wifi_psk.is_empty() { "\u{2014}".to_string() } else { "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}".to_string() },
-                Action::KbOpen(KbTarget::WifiPsk),
-                false,
-            ));
-            rows.push((
-                "WLAN IP".into(),
-                app.wlan_state.as_ref().map(|w| w.value().to_string()).unwrap_or_else(|| "no dongle".into()),
-                Action::NetRefresh,
-                false,
-            ));
-            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
-        }
-        MenuPage::Display => {
-            rows.push(("Brightness".into(), format!("{}%", app.brightness), Action::BrightnessSlider, false));
-            rows.push(("Value size".into(), app.value_font.name().into(), Action::ValueFontDropdown, false));
-            rows.push(("Value font".into(), app.value_face.clone(), Action::ValueFaceDropdown, false));
-            rows.push(("Theme".into(), app.theme_id.name().into(), Action::ThemeDropdown, false));
-        }
-        MenuPage::System => {
-            rows.push(("AD1 Chop".into(), if app.meter.settings().chop { "On" } else { "Off" }.into(), Action::ChopToggle, app.meter.settings().chop));
-            rows.push(("Beeper".into(), if app.beeper { "On" } else { "Off" }.into(), Action::Beeper, app.beeper));
-            rows.push(("Boot Default".into(), if app.boot_default { "OpenDM858" } else { "Stock" }.into(), Action::BootDefaultToggle, app.boot_default));
-            rows.push(("Continuity Threshold".into(), format!("{:.3} \u{3a9}", app.cont_threshold), Action::KbOpen(KbTarget::ContThreshold), false));
-            rows.push(("Remote control".into(), if app.remote_on { "On" } else { "Off" }.into(), Action::RemoteToggle, app.remote_on));
-            rows.push(("Reboot".into(), String::new(), Action::Reboot, false));
-            rows.push(("Install Update".into(), String::new(), Action::UpdateBrowse, false));
-            rows.push(("Hardware".into(), String::new(), Action::MenuOpen(MenuPage::Hardware), false));
-            rows.push(("About".into(), String::new(), Action::About, false));
-        }
-        MenuPage::Hardware => {
-            let s = &app.sys;
-            rows.push(("CPU".into(), s.cpu(), Action::Nop, false));
-            rows.push(("SoC temperature".into(), s.temp(), Action::Nop, false));
-            rows.push(("Memory".into(), s.mem(), Action::Nop, false));
-            rows.push(("Storage /data".into(), s.data(), Action::Nop, false));
-            rows.push(("Uptime".into(), s.uptime(), Action::Nop, false));
-            rows.push(("WiFi signal".into(), s.wifi(), Action::Nop, false));
-        }
-        MenuPage::Ethernet => {
-            // the wired network: the same row style as WiFi Config
-            rows.push(("Mode".into(), app.net.mode.name().into(), Action::NetModeToggle, false));
-            rows.push(("IP address".into(), app.net.ip.clone(), Action::KbOpen(KbTarget::Ip), false));
-            rows.push(("Subnet mask".into(), app.net.mask.clone(), Action::KbOpen(KbTarget::Mask), false));
-            rows.push(("Gateway".into(), app.net.gw.clone(), Action::KbOpen(KbTarget::Gw), false));
-            rows.push(("DNS server".into(), app.net.dns.clone(), Action::KbOpen(KbTarget::Dns), false));
-            rows.push(("SSH".into(), if app.net.ssh_enabled { "On" } else { "Off" }.into(), Action::NetSshToggle, app.net.ssh_enabled));
-            rows.push(("Apply".into(), String::new(), Action::NetApply, false));
-            rows.push(("LAN IP".into(), app.lan_state.value().to_string(), Action::NetRefresh, false));
-        }
-        MenuPage::Limits => {
-            let status = match app.limit_pass { Some(true) => "PASS", Some(false) => "FAIL", None => "---" };
-            rows.push(("Limit test".into(), if app.limit_on { "On" } else { "Off" }.into(), Action::LimitToggle, app.limit_on));
-            rows.push(("Low".into(), format!("{}", app.limit_lo), Action::KbOpen(KbTarget::LimitLo), false));
-            rows.push(("High".into(), format!("{}", app.limit_hi), Action::KbOpen(KbTarget::LimitHi), false));
-            rows.push(("Result".into(), status.into(), Action::Nop, matches!(app.limit_pass, Some(true))));
-        }
-    }
-    let mut out = Vec::new();
-    for (label, value, action, active) in rows {
-        if y + h > d.y + d.h - 12 { break; }
-        out.push(Button { rect: Rect::new(x, y, w, h), label, value, action, active });
-        y += h + gap;
-    }
-    out
-}
-
 fn grid(mut items: Vec<Button>, cols: i32, rows: i32, area: Rect) -> Vec<Button> {
     let cw = (area.w - (cols - 1) * GAP) / cols;
     let ch = (area.h - (rows - 1) * GAP) / rows;
@@ -272,19 +164,16 @@ pub fn body(app: &App) -> Vec<Button> {
                         item(&thr, Action::ContThresholdUp, true),
                         item("Back", Action::Back, false),
                     ];
-                    grid(items, 2, 2, BODY)
+                    grid(items, 2, 2, page_area(TITLE))
                 }
                 Function::Sensor => {
                     let cur = s.sensor_type;
                     let mut items: Vec<Button> =
                         SensorType::ALL.iter().map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur)).collect();
                     items.push(item("Back", Action::Back, false));
-                    grid(items, 4, 4, BODY)
+                    grid(items, 4, 4, page_area(TITLE))
                 }
-                _ => {
-                    let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
-                    grid(vec![item("Back", Action::Back, false)], 1, 1, area)
-                }
+                _ => grid(vec![item("Back", Action::Back, false)], 1, 1, PAGE_FOOT),
             }
         }
         Screen::Math => {
@@ -294,8 +183,7 @@ pub fn body(app: &App) -> Vec<Button> {
             items.push(item("ZERO", Action::Zero, false));
             items.push(item("Back", Action::Back, false));
             // the statistics take the top strip, the calculations sit below
-            let area = Rect::new(BODY.x, BODY.y + 116, BODY.w, BODY.h - 116);
-            grid(items, 4, 3, area)
+            grid(items, 4, 3, page_area(116))
         }
         Screen::Trigger => {
             let holding = app.meter.is_holding();
@@ -304,149 +192,285 @@ pub fn body(app: &App) -> Vec<Button> {
                 item("Single", Action::Single, false),
                 item("Hold", Action::RunHold, holding),
                 item("Back", Action::Back, false),
-            ], 2, 2, BODY)
+            ], 2, 2, page_area(TITLE))
         }
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
             items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
-            grid(items, 4, 4, BODY)
+            grid(items, 4, 4, page_area(TITLE))
         }
-        Screen::About => {
-            let area = Rect::new(BODY.x, BODY.y + BODY.h - 70, BODY.w, 60);
-            grid(vec![item("Back", Action::Back, false)], 1, 1, area)
-        }
-        Screen::Browse => Vec::new(),
+        // the notes page has its own Back (ui/pages.slint)
+        Screen::Browse | Screen::Notes => Vec::new(),
     }
 }
 
-/// The keyboard sheet's rect at the bottom of the screen.
-fn keyboard_rect() -> Rect {
-    Rect::new(12, H - 330, W - 24, 322)
+/// The popup of a newer release (ui/overlays.slint `UpdateDialog`): a box in the middle of the screen.
+pub(crate) const UPDATE_DIALOG: Rect = Rect::new((W - 600) / 2, 140, 600, 270);
+
+/// The popup's buttons along its bottom: Later, What's new, Download - Later alone while it downloads.
+pub fn update_popup_items(app: &App) -> Vec<Button> {
+    let d = UPDATE_DIALOG;
+    let area = Rect::new(d.x + 20, d.y + d.h - 20 - 54, d.w - 40, 54);
+    let items = if matches!(app.ota.busy, crate::app::OtaBusy::Downloading(..)) {
+        vec![item("Later", Action::UpdateLater, false)]
+    } else {
+        vec![
+            item("Later", Action::UpdateLater, false),
+            item("What's new", Action::UpdateNotes, false),
+            item("Download", Action::UpdateDownload, true),
+        ]
+    };
+    let n = items.len() as i32;
+    grid(items, n, 1, area)
 }
 
-/// The keys of the keyboard sheet, shared by its drawing and its hit test.
-pub(crate) fn keyboard_keys(app: &App) -> Vec<Button> {
-    let Some(kb) = app.keyboard() else { return Vec::new() };
-    let r = keyboard_rect();
-    kb.buttons(Rect::new(r.x + 10, r.y + 66, r.w - 20, r.h - 76))
+/// The keyboard on the screen (ui/pages.slint `KeyboardSheet`): a pad in the middle of the settings' pane, or the
+/// letters' sheet across the screen's foot (`Keyboard::layout`).
+pub(crate) fn keyboard(app: &App) -> Option<crate::keyboard::KbLayout> {
+    app.keyboard().map(|kb| kb.layout(PANE))
 }
 
-/// The value-size dropdown of the Display settings page (public for the tests, like `body`).
-pub fn value_font_dropdown_items(app: &App) -> Vec<Button> {
-    // the list opens to the left of the settings window, like the font list
-    let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
-    let cur = app.value_font;
-    ValueFont::ALL
-        .iter()
+/// How wide a list is that opens from neither the rail nor the settings: the curtain's theme list.
+const LIST_W: i32 = 220;
+
+/// A list opened from the curtain (its Theme tile): over the messages' place, from its left edge and its top; or, from
+/// nowhere in particular, along the screen's right edge under the rail (a script's).
+fn side_list(app: &App, entries: Vec<(String, Action, bool)>) -> Vec<Button> {
+    let (x, y) = if app.curtain().is_some() { (CURTAIN_RIGHT + GAP, CURTAIN_ROWS + GAP) } else { (W - 2 * GAP - LIST_W, LIST_TOP) };
+    entries
+        .into_iter()
         .enumerate()
-        .map(|(i, &vf)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
-            label: vf.name().into(),
-            value: String::new(),
-            action: Action::ValueFontSet(vf),
-            active: vf == cur,
-        })
+        .map(|(i, (label, action, active))| Button { rect: Rect::new(x, y + i as i32 * (ROW + GAP), LIST_W, ROW), label, value: String::new(), action, active })
         .collect()
 }
 
-/// The networks the dongle sees: the list opens to the left of the settings window, like the Value size one,
-/// with slightly smaller type (a network name is longer than "Mega") and a manual-entry row at the end. The
-/// scan lists the networks in its own order (strongest first on the meter); the screen holds eight.
-pub fn wifi_ssid_items(app: &App) -> Vec<Button> {
-    let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
-    let mut out: Vec<Button> = app
-        .wifi_networks
-        .iter()
-        .take(8)
-        .enumerate()
-        .map(|(i, ssid)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
-            label: ssid.clone(),
-            value: String::new(),
-            action: Action::WifiSsidSet(i),
-            active: *ssid == app.net.wifi_ssid,
-        })
-        .collect();
-    out.push(Button {
-        rect: Rect::new(x, dialog.y + out.len() as i32 * 56, w, 54),
-        label: "Enter manually\u{2026}".into(),
-        value: String::new(),
-        action: Action::KbOpen(KbTarget::WifiSsid),
-        active: false,
-    });
-    out
-}
-
-/// The theme list of the Display settings page: it opens to the left of the settings window
-/// (public for the tests).
+/// The theme list of the curtain's Theme tile (public for the tests).
 pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
-    let dialog = menu_dialog_rect();
-    let w = 220;
-    let x = dialog.x - 8 - w;
-    ThemeId::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| Button {
-            rect: Rect::new(x, dialog.y + i as i32 * 56, w, 54),
-            label: id.name().into(),
-            value: String::new(),
-            action: Action::Theme(id),
-            active: id == app.theme_id,
-        })
-        .collect()
+    side_list(app, ThemeId::ALL.iter().map(|&id| (id.name().to_string(), Action::Theme(id), id == app.theme_id)).collect())
 }
 
-fn menu_dialog_rect() -> Rect {
-    Rect::new(W - 430 - 12, TOP.h + 4, 430, H - TOP.h - BOTTOM.h - 8)
+/// The curtain (ui/curtain.slint): the handle in the middle of the rail, between its two groups of buttons, from the
+/// screen's top to the rail's foot; where its right half starts, and where the rows under its head do.
+pub(crate) const HANDLE: Rect = Rect::new(431, 0, 162, TOP.h);
+/// The lines the sheet's lower edge passes on its way down (`Meter.curtain-stage`): the rail's foot; the foot of its
+/// own brightness row, which is past the reading card's; its own, all the way down.
+pub(crate) const CURTAIN_STAGES: [i32; 3] = [TOP.h, CURTAIN_ROWS + 2 * (84 + GAP) + PAD - GAP + ROW, crate::app::SHEET];
+/// The sheet's own handle: along its lower edge, a finger tall, with `reveal` lines of the sheet in sight.
+pub(crate) fn sheet_handle(reveal: i32) -> Rect {
+    Rect::new(0, reveal - ROW, W, ROW)
+}
+const CURTAIN_RIGHT: i32 = 516;
+const CURTAIN_ROWS: i32 = TOP.h + PAD;
+/// Where the rows of a list over the curtain end at the latest: its panel ends with the curtain's tiles.
+pub(crate) const CURTAIN_LIST_END: i32 = CURTAIN_STAGES[1] + PAD + 2 * 84 + GAP - GAP;
+
+/// A tile of the curtain: its icon (the sheet's column and row), its name, its state in a line or two, and what a tap
+/// runs. `on`: a switch that is on; `open`: its pane is; `opens`: it opens something; `warn`: its state is a warning;
+/// `off`: it can do nothing now (no stick).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub icon: (i32, i32),
+    pub name: &'static str,
+    pub state: String,
+    pub on: bool,
+    pub open: bool,
+    pub opens: bool,
+    pub warn: bool,
+    pub off: bool,
+    pub action: Action,
 }
 
-/// The items of an open list (public for the tests).
+/// `n viewers`, as a person says it.
+fn viewers(n: usize) -> String {
+    format!("{n} viewer{}", if n == 1 { "" } else { "s" })
+}
+
+/// The curtain's twelve tiles: the six switches, then the six status tiles, each row by row.
+pub fn curtain_tiles(app: &App) -> Vec<Tile> {
+    let pane = app.curtain_shown().flatten();
+    let stick = app.stick();
+    let tile = |icon, name, state: String, action| Tile { icon, name, state, on: false, open: false, opens: false, warn: false, off: false, action };
+    let status = |icon, name, state: String, p: Pane| Tile { open: pane == Some(p), opens: true, ..tile(icon, name, state, Action::CurtainPane(p)) };
+    let no_stick = || "No USB stick".to_string();
+    let remote = match (&app.remote_controller, app.remote_on) {
+        (_, false) => "Blocked".to_string(),
+        (Some(who), true) => format!("{who} in control"),
+        (None, true) => format!("Allowed, {}", viewers(app.remote_viewers)),
+    };
+    let (accuracy, warn) = app.accuracy_state();
+    let lan = &app.lan_state;
+    let wlan = app.wifi_link();
+    let network = match (lan.up && !lan.ip.is_empty(), wlan) {
+        (true, Some(_)) => format!("{}\nWi-Fi {}", lan.ip, app.net.wifi_ssid),
+        (true, None) => lan.ip.clone(),
+        (false, Some(w)) => format!("Wi-Fi {}\n{}", app.net.wifi_ssid, w.ip),
+        (false, None) => "Not connected".to_string(),
+    };
+    let running = crate::ota::Version::running();
+    let software = match (app.ota.release(), app.ota.status().as_str()) {
+        (Some(r), _) => format!("{} is on offer", r.version),
+        (None, "up to date") => format!("{running}, up to date"),
+        (None, _) => running.to_string(),
+    };
+    vec![
+        Tile { on: app.beeper, ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
+        // (locked, the panel's fingers do not reach it: the remote page's do, and unlock)
+        Tile {
+            on: app.touch_lock,
+            ..tile((1, 2), "Touch lock", if app.touch_lock { "On" } else { "Off" }.into(), if app.touch_lock { Action::TouchUnlock } else { Action::TouchLock })
+        },
+        Tile { off: stick.is_none(), ..tile((2, 2), "Screenshot", if stick.is_some() { "To the USB stick".into() } else { no_stick() }, Action::Screenshot) },
+        Tile {
+            on: app.is_logging(),
+            off: stick.is_none() && !app.is_logging(),
+            ..tile((3, 2), "Logging", app.log_text().unwrap_or_else(|| if stick.is_some() { "Off".into() } else { no_stick() }), Action::LogToggle)
+        },
+        Tile { opens: true, ..tile((4, 2), "Theme", app.theme_id.name().to_string(), Action::ThemeDropdown) },
+        Tile { on: app.remote_on, ..tile((5, 2), "Remote control", remote, Action::RemoteToggle) },
+        Tile { warn, ..status((7, 2), "Accuracy", accuracy, Pane::Accuracy) },
+        status(if wlan.is_some() && !lan.up { (1, 3) } else { (8, 2) }, "Network", network, Pane::Network),
+        status((9, 2), "USB stick", stick.as_ref().map_or("None".into(), |s| s.free_text()), Pane::Usb),
+        status((10, 2), "Software", software, Pane::Software),
+        status((11, 2), "Power", format!("On for {}", app.running_text()), Pane::Power),
+        // the section it opens on: the one shown last
+        Tile { opens: true, ..tile((0, 3), "All settings", app.settings_last.name().into(), Action::SettingsOpen(Page::section(app.settings_last))) },
+    ]
+}
+
+/// A pane of the curtain: its facts (a name, its value, whether that is a warning), a note under them, its commands
+/// (the word, what it runs, whether it is armed) and the text its QR code holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneView {
+    pub facts: Vec<(String, String, bool)>,
+    pub note: String,
+    pub commands: Vec<(String, Action, bool)>,
+    pub qr: Option<String>,
+}
+
+/// The address the remote page is at: the wire's, else Wi-Fi's.
+pub fn remote_address(app: &App) -> Option<String> {
+    let up = |l: &crate::net::LinkStatus| (l.up && !l.ip.is_empty()).then(|| l.ip.clone());
+    up(&app.lan_state).or_else(|| app.wifi_link().and_then(up))
+}
+
+/// What a pane of the curtain shows.
+pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
+    let fact = |name: &str, value: String| (name.to_string(), value, false);
+    let mut v = PaneView::default();
+    match pane {
+        Pane::Accuracy => {
+            let (state, warn) = app.accuracy_state();
+            v.facts.push(("State".into(), state, warn));
+            let model = match opendm858_hal::dm858::model::model() {
+                opendm858_hal::dm858::model::Model::DM858 => "DM858",
+                opendm858_hal::dm858::model::Model::DM858E => "DM858E",
+            };
+            v.facts.push(fact("Spec in use", format!("{model} data sheet, 1 year, 23 \u{b1} 5 \u{b0}C")));
+            let w = &app.warmup;
+            if let Some(c) = w.temperature() {
+                let drift = match w.drift_c_per_min() {
+                    Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
+                    Some(_) => ", steady".into(),
+                    None => String::new(),
+                };
+                v.facts.push(fact("Inside", format!("{c:.1} \u{b0}C{drift}")));
+            }
+            v.facts.push(fact("Running", app.running_text()));
+            let cal = app.meter.snapshot().config.map(|c| c.cal.0).filter(|id| *id != 0);
+            v.facts.push(match cal {
+                Some(id) => fact("Calibration", format!("the meter's own, id {id:08X}")),
+                None => ("Calibration".into(), "none: a nominal scale".into(), true),
+            });
+        }
+        Pane::Network => {
+            let lan = &app.lan_state;
+            let wlan = app.wifi_link();
+            match remote_address(app) {
+                Some(ip) => {
+                    v.facts.push(fact("LAN", if lan.up && !lan.ip.is_empty() { lan.ip.clone() } else { "no cable".into() }));
+                    // Wi-Fi: its network, its address under it, and the signal as the rail's arcs count it - on a
+                    // line of its own: beside a name of any length it was cut off
+                    v.facts.push(fact("Wi-Fi", wlan.map_or("off".into(), |_| app.net.wifi_ssid.clone())));
+                    if let Some(w) = wlan {
+                        v.facts.push(fact("", w.ip.clone()));
+                        if app.wifi_dbm().is_some() {
+                            v.facts.push(fact("Signal", format!("{} of 3", app.wifi_bars())));
+                        }
+                    }
+                    v.facts.push(fact("Remote page", format!("http://{ip}")));
+                    let watching = match (&app.remote_controller, app.remote_on) {
+                        (Some(who), true) => format!("{}, {who} in control", app.remote_viewers),
+                        _ => app.remote_viewers.to_string(),
+                    };
+                    v.facts.push(fact("Viewers", watching));
+                    v.qr = Some(format!("http://{ip}"));
+                }
+                None => v.note = "No network. Plug in a cable, or join a Wi-Fi network.".into(),
+            }
+            v.commands.push(("SETTINGS".into(), Action::SettingsOpen(Page::section(SettingsSection::Network)), false));
+        }
+        Pane::Usb => match app.stick() {
+            Some(s) => {
+                v.facts.push(fact("Name", if s.name.is_empty() { "none".into() } else { s.name.clone() }));
+                v.facts.push(fact("Free", s.room_text()));
+                v.facts.push(fact("Saved here", "screenshots and logs, in OpenDM858".into()));
+                v.commands.push(("EJECT".into(), Action::UsbEject, false));
+            }
+            None => v.note = "No USB stick. Screenshots and logs are saved to one: put a stick in to take them.".into(),
+        },
+        Pane::Software => {
+            let running = crate::ota::Version::running();
+            v.facts.push(fact("Running", format!("OpenDM858 {running}")));
+            v.facts.push(fact("Newest", match app.ota.release() {
+                Some(r) => format!("{}, on offer", r.version),
+                None => app.ota.status(),
+            }));
+            v.facts.push(fact("Channel", app.ota.channel.name().into()));
+            if app.ota.release().is_some() {
+                v.commands.push(("WHAT'S NEW".into(), Action::UpdateNotes, false));
+                v.commands.push(("DOWNLOAD".into(), Action::UpdateDownload, false));
+            } else {
+                v.commands.push(("CHECK NOW".into(), Action::UpdateCheck, false));
+            }
+        }
+        Pane::Power => {
+            v.facts.push(fact("Running", app.running_text()));
+            v.note = "Shut down leaves the meter in standby; its power key starts it again.".into();
+            let (restart, down) = (app.is_armed(crate::app::Armed::Restart), app.is_armed(crate::app::Armed::ShutDown));
+            v.commands.push((if restart { "CONFIRM RESTART" } else { "RESTART" }.into(), Action::PowerRestart, restart));
+            v.commands.push((if down { "CONFIRM SHUT DOWN" } else { "SHUT DOWN" }.into(), Action::PowerDown, down));
+        }
+    }
+    v
+}
+
+/// The update browser's dialog (ui/pages.slint `BrowseDialog`): the body's right end, as high as the body, its head a
+/// button high inside 8 px.
+const DIALOG_HEAD: i32 = GAP + ROW + GAP;
+
+fn dialog_rect() -> Rect {
+    Rect::new(BODY.x + BODY.w - 430, BODY.y, 430, BODY.h)
+}
+
+/// The update browser's listing: where its entries are, as its Flickable (ui/pages.slint). A folder with more than
+/// it holds scrolls.
+pub(crate) fn browse_area() -> Rect {
+    let d = dialog_rect();
+    Rect::new(d.x + PAD, d.y + DIALOG_HEAD, d.w - 2 * PAD, d.h - DIALOG_HEAD - PAD)
+}
+
+/// The items of an open list that is not the settings' (public for the tests): under the rail's buttons, over the
+/// curtain's messages.
 pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
     match kind {
         ListKind::Range => range_dropdown_items(app),
         ListKind::Rate => rate_dropdown_items(app),
         ListKind::Sensor => sensor_dropdown_items(app),
-        ListKind::ValueSize => value_font_dropdown_items(app),
-        ListKind::ValueFace => value_face_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
-        ListKind::WifiSsid => wifi_ssid_items(app),
+        other => side_list(app, picks(app, other).into_iter().map(|p| (p.name, p.action, p.on)).collect()),
     }
-}
-
-pub(crate) fn parse_range_full_scale(range_label: &str, function: Function) -> Option<f64> {
-    let s = range_label.strip_prefix("AUTO ").unwrap_or(range_label).trim();
-    if s.is_empty() || s == "AUTO" { return None; }
-    // "THR 10\u{3a9}" / "THR 10 \u{3a9}" - no bar scale
-    if s.starts_with("THR") { return None; }
-    let mut parts = s.split_whitespace();
-    let num = parts.next()?;
-    let unit = parts.next().unwrap_or("");
-    let v: f64 = num.replace(',', ".").parse().ok()?;
-    let mul = unit_mul(unit);
-    let base = match function {
-        Function::Ohm2 | Function::Ohm4 | Function::Cont => "\u{3a9}",
-        Function::Dcv | Function::Acv => "V",
-        Function::Dci | Function::Aci => "A",
-        Function::Cap => "F",
-        // the input's amplitude ranges (the data sheet's Range column), not hertz/seconds
-        Function::Freq | Function::Period => "V",
-        Function::Diode => "V",
-        Function::Sensor => "\u{b0}C",
-    };
-    let _ = base;
-    Some(v * mul)
-}
-
-pub(crate) fn bar_fraction(value: f64, fs: f64, overload: bool, bipolar: bool) -> Option<f64> {
-    if overload || !value.is_finite() || fs <= 0.0 { return None; }
-    let f = value / fs;
-    Some(if bipolar { f.clamp(-1.0, 1.0) } else { f.clamp(0.0, 1.0) })
 }
 
 /// One number format for the whole read panel: 5 significant digits, trailing zeros trimmed, so
@@ -494,8 +518,7 @@ pub(crate) fn fmt_seconds(v: f64) -> String {
 /// The update file browser listing: the current directory of the USB stick. The first cell
 /// goes up, the last closes; tapping an update file asks for confirmation.
 pub fn browse_items(app: &App) -> Vec<Button> {
-    let d = menu_dialog_rect();
-    let area = Rect::new(d.x + 12, d.y + 56, d.w - 24, d.h - 72);
+    let area = browse_area();
     // names are long (opendm858-p10-stock-recovery-19700101-003445.img): keep the head and
     // the extension so the cells stay readable instead of overlapping
     let fit = |name: &str| -> String {
@@ -519,7 +542,7 @@ pub fn browse_items(app: &App) -> Vec<Button> {
 
 /// Install / cancel over the listing.
 pub fn browse_confirm_items() -> Vec<Button> {
-    let d = menu_dialog_rect();
+    let d = dialog_rect();
     let area = Rect::new(d.x + 40, d.y + d.h / 2 + 10, d.w - 80, 52);
     grid(vec![
         item("Install", Action::BrowseConfirm, true),
@@ -527,62 +550,329 @@ pub fn browse_confirm_items() -> Vec<Button> {
     ], 2, 1, area)
 }
 
-/// The statistics of the trend, or `None` while it holds no reading.
-pub(crate) fn trend_stats(app: &App) -> Option<(f64, f64, f64, usize)> {
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
-    let mut sum = 0.0;
-    let mut n = 0usize;
-    for &v in &app.trend {
-        if v.is_finite() {
-            let v = v as f64;
-            lo = lo.min(v);
-            hi = hi.max(v);
-            sum += v;
-            n += 1;
-        }
-    }
-    (n > 0).then(|| (lo, hi, sum / n as f64, n))
+/// The core's statistics since the last clear, as the read-out shows values (REL subtracted); `None` while there is no
+/// reading.
+pub(crate) fn trend_stats(app: &App) -> Option<opendm858_dmm::core::stats::Welford> {
+    let s = app.meter.statistics().shifted(app.trend_offset()).welford();
+    (s.n > 0).then_some(s)
 }
 
-/// What the About page lists: what runs here and how it is set.
-pub(crate) fn about_rows(app: &App) -> Vec<(String, String)> {
-    let model = opendm858_hal::dm858::model::model();
-    let serial = opendm858_hal::dm858::model::serial();
-    let mode = if app.front.is_sim() { "simulated front end" } else { "hardware front end" };
-    vec![
-        ("Firmware".to_string(), format!("OpenDM858 {}", env!("CARGO_PKG_VERSION"))),
-        ("Build".to_string(), env!("OPENDM858_GIT").to_string()),
-        ("Model".to_string(), format!("{} (MODEL = {})", model.name(), model.stock_code())),
-        ("Serial".to_string(), if serial.is_empty() { "\u{2014}".to_string() } else { serial.to_string() }),
-        ("Front end".to_string(), mode.to_string()),
-        ("Value font".to_string(), app.value_face.clone()),
-        ("Theme".to_string(), format!("{} \u{b7} {}", app.theme_id.name(), app.value_font.name())),
-    ]
+/// The settings (ui/settings.slint): their pane on the screen - from the fourth key column's left to 4 px from the
+/// screen's right edge, under the rail's row down to 4 px from its foot, less the pending bar's row and a gap while
+/// that shows - and the column of sections at its left.
+pub(crate) const PANE: Rect = Rect::new(260, TOP.h + GAP, W - 4 - 260, H - 4 - TOP.h - GAP);
+/// The bar that says changes wait for APPLY: a row high, 8 px under the pane.
+const PENDING_ROOM: i32 = ROW_ONE + GAP;
+/// A row's control ends this far in from the pane's right edge (a card's padding): on the screen at 1004.
+const INSET: i32 = PAD;
+/// A row, at Android's list sizes: one line 56 px, a name with a line under it 72 px ([`row_h`]).
+pub(crate) const ROW_ONE: i32 = 56;
+pub(crate) const ROW_TWO: i32 = 72;
+/// A row's control - a button, a box, a choice's keys - 40 px tall, centred in its row; a switch 52 x 32.
+const CONTROL_H: i32 = 40;
+/// A card's padding above its first row and under its last.
+const CARD_PAD: i32 = 8;
+/// A group's title: 16 px under the card before it, its text 18 px high, 8 px over its own card.
+const TITLE_ABOVE: i32 = 16;
+const TITLE_H: i32 = 18;
+const TITLE_BELOW: i32 = 8;
+/// A card that reports: a row high.
+const REPORT_H: i32 = ROW_ONE;
+
+/// How high a row of the settings is: a line under its name makes it two.
+pub fn row_h(row: &Row) -> i32 {
+    if row.note.is_empty() { ROW_ONE } else { ROW_TWO }
+}
+
+/// The widths of the settings' controls, on the screen's grid: a key of the function row, two, three and four of them
+/// with the gaps between, a rail button.
+const KEY_W: f32 = (W as f32 - 2.0 * 4.0 - 11.0 * 8.0) / 12.0;
+pub(crate) const W2: f32 = 2.0 * KEY_W + 8.0;
+pub(crate) const W3: f32 = 3.0 * KEY_W + 16.0;
+pub(crate) const W4: f32 = 4.0 * KEY_W + 24.0;
+pub(crate) const RAIL_W: f32 = (5.0 * KEY_W + 8.0) / 4.0;
+
+/// The room the pane's rows have on the screen while changes wait for APPLY or not.
+pub(crate) fn pane_room(pending: bool) -> Rect {
+    Rect::new(PANE.x, PANE.y, PANE.w, PANE.h - if pending { PENDING_ROOM } else { 0 })
+}
+
+/// A row of the settings, its top from the pane's content top, and its height ([`row_h`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowView {
+    pub row: Row,
+    pub y: i32,
+    pub h: i32,
+}
+
+impl RowView {
+    /// Where its control is on the screen, the pane not scrolled, centred in the row (a choice's and a fact's width are
+    /// their text's: not known here).
+    pub fn control(&self) -> Option<Rect> {
+        let right = (PANE.x + PANE.w - INSET) as f32;
+        let at = |w: f32, h: i32| {
+            let x = (right - w).round() as i32;
+            Some(Rect::new(x, PANE.y + self.y + (self.h - h) / 2, right as i32 - x, h))
+        };
+        match &self.row.kind {
+            Kind::Switch { .. } => at(52.0, 32),
+            Kind::Drop { .. } => at(W2, CONTROL_H),
+            Kind::Typed { wide, .. } => at(if *wide { W3 } else { W2 }, CONTROL_H),
+            Kind::Page { .. } => at(W3, CONTROL_H),
+            Kind::Command { .. } => at(RAIL_W, CONTROL_H),
+            Kind::Slider => at(W4, self.h),
+            Kind::Pick { .. } => Some(Rect::new(PANE.x + INSET, PANE.y + self.y, PANE.w - 2 * INSET, self.h)),
+            Kind::Choice { .. } | Kind::Fact { .. } => None,
+        }
+    }
+}
+
+/// A card of the settings' pane, from its content top; one that reports carries its mark and its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardView {
+    pub y: i32,
+    pub h: i32,
+    pub report: Option<(Severity, String)>,
+}
+
+/// What the settings' pane shows: its cards, the groups' titles (their text's top), the rows, and how high all of it
+/// is; whether the bar that says changes to the network wait for APPLY shows (on the Network section and its page).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsView {
+    pub cards: Vec<CardView>,
+    pub titles: Vec<(i32, String)>,
+    pub rows: Vec<RowView>,
+    pub content: i32,
+    pub pending: bool,
+}
+
+/// The settings on `page`, laid out: each group a card of its rows ([`row_h`] high each, 8 px of the card above the
+/// first and under the last; a pick, a button, with 8 px under it) under its title, 8 px from the next card; a card
+/// that reports is a row high.
+pub fn settings_view(app: &App, page: Page) -> SettingsView {
+    let pending = app.settings_pending() && page.section == SettingsSection::Network;
+    let mut view = SettingsView { cards: Vec::new(), titles: Vec::new(), rows: Vec::new(), content: 0, pending };
+    let mut y = 0;
+    for g in settings::groups(app, page) {
+        if let Some(title) = g.title {
+            // (y is 8 px under the card before: the title goes 16 px under it)
+            let at = if y == 0 { 0 } else { y - GAP + TITLE_ABOVE };
+            view.titles.push((at, title));
+            y = at + TITLE_H + TITLE_BELOW;
+        }
+        if let Some(report) = g.report {
+            view.cards.push(CardView { y, h: REPORT_H, report: Some(report) });
+            y += REPORT_H + GAP;
+            continue;
+        }
+        let top = y;
+        y += CARD_PAD;
+        for row in g.rows {
+            let h = row_h(&row);
+            let pitch = if matches!(row.kind, Kind::Pick { .. }) { h + GAP } else { h };
+            view.rows.push(RowView { row, y, h });
+            y += pitch;
+        }
+        y += CARD_PAD;
+        view.cards.push(CardView { y: top, h: y - top, report: None });
+        y += GAP;
+    }
+    view.content = (y - GAP).max(0);
+    view
+}
+
+/// A choice of a list of the settings: its name, a dim line under it, a value face's family to draw its sample in, a
+/// theme's colours (its ground, its reading, its lit button, its text), whether it is the current one, and what a
+/// tap runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickView {
+    pub name: String,
+    pub note: String,
+    pub face: String,
+    pub swatch: Option<[u32; 4]>,
+    pub on: bool,
+    pub action: Action,
+}
+
+/// The choices of a list.
+pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
+    let pick = |name: &str, note: &str, on: bool, action: Action| PickView { name: name.into(), note: note.into(), face: String::new(), swatch: None, on, action };
+    match kind {
+        ListKind::Filter => {
+            let on = crate::app::filter_name(&app.meter.filter());
+            let notes = ["by the reading rate", "every reading as measured", "the mean of the last 10", "the mean of the last 50", "one reading from every 10"];
+            crate::app::FILTERS.iter().enumerate().map(|(i, (name, _, _))| pick(name, notes.get(i).copied().unwrap_or(""), *name == on, Action::FilterSet(i as u8))).collect()
+        }
+        ListKind::Theme => ThemeId::ALL
+            .iter()
+            .map(|&id| {
+                let t = id.theme();
+                PickView { swatch: Some([t.bg, t.value, t.btn_on, t.text]), ..pick(id.name(), "", id == app.theme_id, Action::Theme(id)) }
+            })
+            .collect(),
+        ListKind::ValueFace => app
+            .value_faces
+            .iter()
+            .enumerate()
+            .map(|(i, face)| {
+                let note = if face == crate::app::DEFAULT_VALUE_FACE { format!("{face}, seven segments") } else { face.clone() };
+                PickView { face: face.clone(), ..pick(face, &note, *face == app.value_face, Action::ValueFaceSet(i)) }
+            })
+            .collect(),
+        ListKind::TrendSpan => {
+            // (a span two fingers left between the presets is none of them)
+            let on = |s: TrendSpan| s == app.trend.span && app.trend.free.is_none();
+            TrendSpan::ALL.iter().map(|&s| pick(s.label(), "", on(s), Action::TrendSpanSet(s))).collect()
+        }
+        ListKind::Sensor => {
+            let cur = app.meter.settings().sensor_type;
+            SensorType::ALL.iter().map(|&t| pick(t.name(), "", t == cur, Action::SensorTypeSet(t))).collect()
+        }
+        ListKind::Range | ListKind::Rate => Vec::new(),
+    }
+}
+
+/// A list of the settings, placed: its rows' room on the screen (x, y, w, h), how high they are together, the choices,
+/// and how high each is (a row's sizes: two lines where they carry a note or a face's name).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsList {
+    pub at: Rect,
+    pub content: i32,
+    pub picks: Vec<PickView>,
+    pub pick_h: i32,
+}
+
+/// Where the rows of a list end at the latest, and start at the earliest: its panel, 8 px around them, stays off the
+/// rail's row and inside the screen's 4 px edge.
+const SETTINGS_LIST_TOP: i32 = TOP.h + GAP + GAP;
+const SETTINGS_LIST_END: i32 = H - 4 - GAP;
+
+/// The list `kind` of the settings on show, its pane scrolled `scroll` (its content's offset, 0 or less): under the
+/// button that opened it, its rows' right edge on the button's and their panel 8 px under it - two keys wide, three for
+/// the themes, the faces and the filters. Where it does not fit under the button and does over it, over it; where it
+/// fits neither way, on the side with more room, scrolling.
+pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsList> {
+    let page = app.settings_page()?;
+    let view = settings_view(app, page);
+    let button = view.rows.iter().find(|r| matches!(&r.row.kind, Kind::Drop { list, .. } if *list == kind))?.control()?;
+    let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
+    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter) { W3 } else { W2 }.round() as i32;
+    let picks = picks(app, kind);
+    let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };
+    let full = (picks.len() as i32 * (pick_h + GAP) - GAP).max(0);
+    let below = SETTINGS_LIST_END - (bottom + 2 * GAP);
+    let above = top - 2 * GAP - SETTINGS_LIST_TOP;
+    let (y, h) = if full <= below {
+        (bottom + 2 * GAP, full)
+    } else if full <= above {
+        (top - 2 * GAP - full, full)
+    } else if below >= above {
+        (bottom + 2 * GAP, below)
+    } else {
+        (top - 2 * GAP - above, above)
+    };
+    Some(SettingsList { at: Rect::new(button.x + button.w - w, y, w, h), content: full, picks, pick_h })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The Network pane's Wi-Fi rows: the network's name alone on its line, whatever its length (the signal beside it
+    /// pushed a real name off the pane), then the address, then the signal - and no signal row while none is known.
     #[test]
-    fn every_value_face_stays_on_the_screen() {
+    fn the_network_pane_gives_the_signal_its_own_line() {
+        let rows = |app: &App| -> Vec<(String, String)> {
+            curtain_pane(app, crate::app::Pane::Network).facts.into_iter().map(|(name, value, _)| (name, value)).collect()
+        };
+        let row = |name: &str, value: &str| (name.to_string(), value.to_string());
         let mut app = App::new();
-        for n in [1, 11, 12, 22, 40] {
-            app.set_value_faces((0..n).map(|i| format!("Face {i}")).collect());
-            let items = list_items(&app, ListKind::ValueFace);
-            assert_eq!(items.len(), n);
-            for b in &items {
-                let r = b.rect;
-                assert!(r.x >= 0 && r.y >= TOP.h && r.x + r.w <= W && r.y + r.h <= H - BOTTOM.h, "{n} faces: {b:?}");
+        app.pin_net(Some("192.0.2.10"), Some(("a-rather-long-network-name-5G", "192.0.2.11", Some(-62))));
+        let got = rows(&app);
+        let at = got.iter().position(|r| r.0 == "Wi-Fi").expect("a Wi-Fi row");
+        assert_eq!(got[at..at + 3], [row("Wi-Fi", "a-rather-long-network-name-5G"), row("", "192.0.2.11"), row("Signal", "2 of 3")]);
+        // a dongle that reports no signal: the two rows, and nothing made up
+        app.pin_net(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", None)));
+        let got = rows(&app);
+        assert!(got.contains(&row("Wi-Fi", "lab-net")) && !got.iter().any(|r| r.0 == "Signal"), "{got:?}");
+        // Wi-Fi off: one row saying so
+        app.pin_net(Some("192.0.2.10"), None);
+        let got = rows(&app);
+        assert!(got.contains(&row("Wi-Fi", "off")) && !got.iter().any(|r| r.0 == "Signal"), "{got:?}");
+    }
+
+    /// The settings' pages as the eye checks them: names at 276, every control ending at 1004 inside its card, rows a
+    /// button high, cards 8 px apart, and every row inside the content the pane scrolls through.
+    #[test]
+    fn the_settings_rows_line_up_in_their_cards() {
+        use crate::app::{settings::Sub, SettingsSection};
+        let mut app = App::new();
+        app.pin_net(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", Some(-62))));
+        app.wifi_networks = crate::net::fake_networks();
+        app.net.wifi_on = true;
+        let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
+        pages.extend([Page::sub(Sub::Wifi), Page::sub(Sub::Hardware)]);
+        for page in pages {
+            app.run(Action::SettingsOpen(page));
+            let v = settings_view(&app, page);
+            // 8 px between cards, 42 across a title (16 over it, its 18, 8 under it)
+            for w in v.cards.windows(2) {
+                let gap = w[1].y - (w[0].y + w[0].h);
+                assert!(gap == GAP || gap == TITLE_ABOVE + TITLE_H + TITLE_BELOW, "{}: cards {gap} px apart", page.word());
             }
-            for (i, a) in items.iter().enumerate() {
-                assert!(items[i + 1..].iter().all(|b| !overlap(a.rect, b.rect)), "{n} faces: {} overlaps", a.label);
+            for r in &v.rows {
+                assert_eq!(r.h, if r.row.note.is_empty() { 56 } else { 72 }, "{}: {}", page.word(), r.row.name);
+                let card = v.cards.iter().find(|c| c.y <= r.y && r.y + r.h <= c.y + c.h).unwrap_or_else(|| panic!("{}: {} is in no card", page.word(), r.row.name));
+                assert!(card.report.is_none());
+                if let Some(c) = r.control() {
+                    assert_eq!(c.x + c.w, 1004, "{}: {} ends at {}", page.word(), r.row.name, c.x + c.w);
+                    assert!(c.y >= PANE.y + card.y && c.y + c.h <= PANE.y + card.y + card.h, "{}: {} out of its card", page.word(), r.row.name);
+                    // centred in the row
+                    assert_eq!((c.y - (PANE.y + r.y)) * 2 + c.h, r.h, "{}: {} off its row's middle", page.word(), r.row.name);
+                }
+                assert!(r.y + r.h <= v.content, "{}: {} past the content", page.word(), r.row.name);
             }
+            let last = v.cards.last().unwrap();
+            assert_eq!(last.y + last.h, v.content, "{}", page.word());
         }
     }
 
-    fn overlap(a: Rect, b: Rect) -> bool {
-        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    #[test]
+    fn a_list_of_the_settings_hangs_under_its_button_or_over_it_and_stays_on_the_screen() {
+        use crate::app::SettingsSection;
+        let mut app = App::new();
+        // the filter's five, two lines each, under its button: rows from 16 px under it, their right edge on the
+        // button's, 72 px high and 8 apart
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
+        let measurement = settings_view(&app, Page::section(SettingsSection::Measurement));
+        let b = measurement.rows.iter().find(|r| r.row.name == "Filter").and_then(RowView::control).unwrap();
+        let filter = settings_list(&app, ListKind::Filter, 0).unwrap();
+        assert_eq!((filter.at.y, filter.at.x + filter.at.w), (b.y + b.h + 16, b.x + b.w));
+        assert_eq!((filter.pick_h, filter.content, filter.at.h), (72, 5 * 80 - 8, 5 * 80 - 8));
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
+        // one line each where they carry no note: the spans
+        assert_eq!(settings_list(&app, ListKind::TrendSpan, 0).unwrap().pick_h, 56);
+        // the fourteen themes fit neither under nor over their button: on the side with more room, scrolling, and
+        // never past the screen's foot or over the rail's row
+        let themes = settings_list(&app, ListKind::Theme, 0).unwrap();
+        assert!(themes.content > themes.at.h, "they scroll");
+        assert!(themes.at.y >= 54 && themes.at.y + themes.at.h <= 588, "{:?}", themes.at);
+        assert_eq!(themes.at.w, W3.round() as i32);
+        // a list follows the pane's scroll
+        app.set_value_faces((0..3).map(|i| format!("Face {i}")).collect());
+        let faces = settings_list(&app, ListKind::ValueFace, 0).unwrap();
+        let faces_scrolled = settings_list(&app, ListKind::ValueFace, -40).unwrap();
+        assert_eq!(faces_scrolled.at.y, faces.at.y - 40, "it follows the pane's scroll");
+        // many faces: every one on the screen, by scrolling
+        for n in [1, 11, 40] {
+            app.set_value_faces((0..n).map(|i| format!("Face {i}")).collect());
+            let l = settings_list(&app, ListKind::ValueFace, 0).unwrap();
+            assert_eq!(l.picks.len(), n);
+            assert!(l.at.y >= 54 && l.at.y + l.at.h <= 588, "{n} faces: {:?}", l.at);
+            assert_eq!(l.content, n as i32 * 80 - 8, "a face's sample over its name: two lines");
+        }
+        // not open: no list
+        app.run(Action::SettingsToggle);
+        assert_eq!(settings_list(&app, ListKind::Theme, 0), None);
     }
 }

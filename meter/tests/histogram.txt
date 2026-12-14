@@ -1,0 +1,37 @@
+# The section's histogram: the readings since the last clear in bars of the read-out's resolution, on a scale in
+# percent of the readings; the tabs switch the view, and a clear starts the bars again
+sim profile dm858
+input 0.1
+noise 0.001
+key dcv
+frames 120
+expect section trend
+press Histogram
+expect section histogram
+expect trend_view live
+frames 40
+shot target/test-shots/histogram.png
+press Trend
+expect section trend
+press Histogram
+press CLEAR
+frames 20
+expect section histogram
+shot target/test-shots/histogram-cleared.png
+# the limits fall on its scale as lines, as on the bar graph
+settings measurement
+press Limit test
+press Low limit
+press 9
+press 9
+press mV
+press OK
+press High limit
+press 1
+press 0
+press 1
+press mV
+press OK
+press Close
+frames 40
+shot target/test-shots/histogram-limits.png

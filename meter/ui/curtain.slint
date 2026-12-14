@@ -1,0 +1,532 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The curtain: the sheet that comes down from the rail to the function keys, which stay in sight and in use. It
+// follows the finger that pulls its handle - the rail's, or its own along its lower edge - and a tap on either
+// opens and closes it. On the
+// screen's ground, like the rail. At the left, on the keys' grid: the time and the date; six switches that wear
+// their state; the brightness; six status tiles that open their details. At the right: the messages - what needs
+// attention, each with one command at most - or the details of the status tile that was tapped, in their place. No
+// pop-ups: details open in place. What it shows, and what a tap runs, comes from src/ui/layout.rs and
+// src/app/messages.rs.
+
+import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter, CurtainTile, CurtainMessage } from "meter.slint";
+import { BaseText } from "widgets.slint";
+import { Icon } from "icons.slint";
+
+// A command of the curtain: a button with its word in capitals. Armed (a command that waits for its second tap), it
+// wears the warning colour. `reach` is how far a finger may miss it above and below (a rail-size one takes 44 px).
+component Command inherits Rectangle {
+    in property <string> text;
+    in property <bool> armed;
+    in property <length> reach: 0px;
+    callback clicked();
+    border-radius: Grid.btn-radius;
+    border-width: 2px;
+    border-color: root.armed ? Theme.warn : Theme.btn-border;
+    background: touch.pressed ? Theme.btn-border : Theme.btn;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.text;
+        color: root.armed ? Theme.warn : Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: 0.56px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        y: -root.reach;
+        height: parent.height + 2 * root.reach;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A tile: a button two keys wide. Its icon and name along the top, its state along the bottom in the dim grey, two
+// lines at most. What is on is the rail's blue; the status tile whose details are open wears the open list's
+// outline; one that opens something carries a small mark in its top right corner; one that can do nothing now is dim.
+component Tile inherits Rectangle {
+    in property <CurtainTile> tile;
+    callback clicked();
+    property <color> ink: root.tile.on ? Theme.btn-on-fg : root.tile.off ? Theme.dim : Theme.text;
+    property <color> quiet: root.tile.warn ? Theme.warn : root.tile.on ? Theme.btn-on-fg.mix(Theme.btn-on, 0.85) : Theme.dim;
+    // its content's distance from its edge: the outline and 12 px
+    property <length> inset: 14px;
+    border-radius: Grid.btn-radius;
+    border-width: 2px;
+    border-color: root.tile.on ? Theme.btn-on-border : root.tile.open ? Theme.btn-active-border : Theme.btn-border;
+    background: touch.pressed ? Theme.btn-border : root.tile.on ? Theme.btn-on : root.tile.open ? Theme.btn-active : Theme.btn;
+    accessible-role: button;
+    accessible-label: root.tile.name;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: root.inset;
+        y: root.inset;
+        width: 18px;
+        height: 18px;
+        sheet-col: root.tile.icon-col;
+        sheet-row: root.tile.icon-row;
+        fg: root.ink;
+    }
+    Text {
+        x: root.inset + 18px + 8px;
+        y: root.inset;
+        width: parent.width - self.x - (root.tile.opens ? 28px : root.inset);
+        height: 18px;
+        text: root.tile.name;
+        color: root.ink;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.tile.opens: Icon {
+        x: parent.width - 22px;
+        y: 17px;
+        width: 7px;
+        height: 12px;
+        sheet-col: 6;
+        sheet-row: 3;
+        fg: root.tile.on ? Theme.btn-on-fg : Theme.dim;
+    }
+    Text {
+        x: root.inset;
+        y: parent.height - root.inset - (root.tile.state2 != "" ? 36px : 18px);
+        width: parent.width - 2 * root.inset;
+        height: 18px;
+        text: root.tile.state;
+        color: root.quiet;
+        font-size: 14px;
+        font-weight: 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.tile.state2 != "": Text {
+        x: root.inset;
+        y: parent.height - root.inset - 18px;
+        width: parent.width - 2 * root.inset;
+        height: 18px;
+        text: root.tile.state2;
+        color: root.quiet;
+        font-size: 14px;
+        font-weight: 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A message: a flat card a key tall. Its mark alone is coloured - an error's, a warning's, grey for a word; under
+// its line, when it happened or what follows from it. One that has more to say opens its pane at a tap.
+component MessageRow inherits Rectangle {
+    in property <CurtainMessage> m;
+    callback open();
+    callback command();
+    property <bool> has-command: root.m.command != "";
+    height: Grid.key-h;
+    border-radius: Grid.card-radius;
+    background: Theme.panel;
+    Icon {
+        x: 16px;
+        y: (parent.height - 16px) / 2;
+        width: 16px;
+        height: 16px;
+        sheet-col: 2 + root.m.severity;
+        sheet-row: 3;
+        fg: root.m.severity == 0 ? Theme.danger : root.m.severity == 1 ? Theme.warn : Theme.dim;
+    }
+    Text {
+        x: 44px;
+        y: 13px;
+        width: parent.width - self.x - (root.has-command ? Grid.rail-w + 22px : 16px);
+        height: 20px;
+        text: root.m.text;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 44px;
+        y: 35px;
+        width: parent.width - self.x - (root.has-command ? Grid.rail-w + 22px : 16px);
+        height: 16px;
+        text: root.m.detail;
+        color: Theme.dim;
+        font-size: 12px;
+        font-weight: 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.m.opens: TouchArea {
+        clicked => { root.open(); }
+    }
+    if root.has-command: Command {
+        x: parent.width - 10px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: Grid.rail-w;
+        height: Grid.btn-h;
+        text: root.m.command;
+        clicked => { root.command(); }
+    }
+}
+
+// The brightness: a drawn slider. The thumb follows the finger and the screen follows the thumb; where the finger
+// lifts the value is kept (the menu's row does the same, and shares its callbacks).
+component Brightness inherits Rectangle {
+    property <length> x0: 52px;
+    property <length> x1: root.width - 72px;
+    property <length> at: Math.round((root.x1 - root.x0) * Meter.brightness / 100 / 1px) * 1px;
+    accessible-role: button;
+    accessible-label: "Curtain brightness";
+    // the value at `x` from the row's left
+    pure function value(x: length) -> int {
+        Math.clamp(Math.round((x - root.x0) * 100 / (root.x1 - root.x0)), 0, 100)
+    }
+    Icon {
+        x: 14px;
+        y: 13px;
+        width: 18px;
+        height: 18px;
+        sheet-col: 6;
+        sheet-row: 2;
+        fg: Theme.label;
+    }
+    Rectangle {
+        x: root.x0;
+        y: 20px;
+        width: root.x1 - root.x0;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.unlit;
+    }
+    Rectangle {
+        x: root.x0;
+        y: 20px;
+        width: root.at;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.text;
+    }
+    Rectangle {
+        x: root.x0 + root.at - 10px;
+        y: 12px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.text;
+    }
+    Text {
+        x: parent.width - 14px - self.width;
+        width: 52px;
+        height: parent.height;
+        text: Meter.brightness + " %";
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 400;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        x: root.x0 - 22px;
+        width: root.x1 - root.x0 + 44px;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                Meter.brightness-drag(root.value(self.mouse-x + self.x));
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up
+                    && self.mouse-y >= 0 && self.mouse-y < self.height {
+                Meter.brightness-set(root.value(self.mouse-x + self.x));
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                // a press that ends without a lift on the row keeps what it showed
+                Meter.brightness-set(Meter.brightness);
+            }
+        }
+        moved => {
+            if self.pressed {
+                Meter.brightness-drag(root.value(self.mouse-x + self.x));
+            }
+        }
+    }
+}
+
+export component Curtain inherits Rectangle {
+    // the tiles' width and height; the rows: the switches, the brightness, the status tiles; the right half
+    property <length> tile-w: 2 * Grid.key-w + Grid.gap;
+    property <length> tile-h: 84px;
+    property <length> r1: Grid.edge + Grid.rail-h + Grid.pad;
+    property <length> r2: root.r1 + root.tile-h + Grid.gap;
+    property <length> slider-y: root.r2 + root.tile-h + Grid.pad;
+    property <length> r3: root.slider-y + Grid.btn-h + Grid.pad;
+    property <length> r4: root.r3 + root.tile-h + Grid.gap;
+    property <length> foot: root.r4 + root.tile-h;
+    property <length> col-w: 6 * Grid.key-w + 5 * Grid.gap;
+    property <length> right-x: Grid.key-x(6);
+    // the head's text: on one baseline, in the rail's row
+    property <length> base: Grid.edge + 26px;
+    pure function tile-y(i: int) -> length {
+        return i < 3 ? root.r1 : i < 6 ? root.r2 : i < 9 ? root.r3 : root.r4;
+    }
+
+    // The sheet's height, open, and how much of it is down (src/app/sheet.rs): on its way it shows that much of
+    // itself from its top, cut at its lower edge, and its handle goes with the edge.
+    //
+    // It is not one clipped rectangle: the screen draws again every child of a clip that changed, wherever the
+    // child is, so a sheet cut that way would be drawn whole - and the screen under it - at every step of the
+    // finger. Each thing on it is cut by itself instead, and only what the edge is passing is drawn again: the
+    // ground in strips; a tile, a message, the pane in a cut of its own; and what is no taller than the handle
+    // simply appears once the edge is past it, behind the handle (by `Meter.curtain-stage`: see there).
+    property <length> full: Grid.keys-y - Grid.edge;
+    property <length> down: Meter.curtain-reveal;
+    property <length> handle-h: root.full - root.foot - 2px;
+    // how much of something `tall` at `y` is above the edge
+    pure function above(y: length, tall: length) -> length {
+        return Math.clamp(root.down - y, 0px, tall);
+    }
+    x: 0px;
+    y: 0px;
+    width: 1024px;
+    height: root.full;
+
+    for i in 8: Rectangle {
+        y: i * root.full / 8;
+        height: root.above(self.y, root.full / 8);
+        background: Theme.bg;
+    }
+    // a touch on the sheet itself does nothing (and reaches nothing under it)
+    TouchArea {
+        height: root.down;
+    }
+
+    // the head: the time large, the date beside it on its baseline; the text starts where the tiles' icons do
+    time := BaseText {
+        visible: Meter.curtain-stage >= 1;
+        x: Grid.edge + 14px;
+        base: root.base;
+        text: Meter.curtain-time;
+        color: Theme.text;
+        font-size: 26px;
+        font-weight: 500;
+    }
+    BaseText {
+        visible: time.visible;
+        x: time.x + time.preferred-width + 12px;
+        base: root.base;
+        text: Meter.curtain-date;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 400;
+    }
+
+    // the twelve tiles: the switches in two rows, the status tiles in two under the brightness
+    for t[i] in Meter.curtain-tiles: Rectangle {
+        x: Math.round(Grid.key-x(2 * Math.mod(i, 3)) / 1px) * 1px;
+        y: root.tile-y(i);
+        width: Math.round((Grid.key-x(2 * Math.mod(i, 3)) + root.tile-w) / 1px) * 1px - self.x;
+        height: root.above(self.y, root.tile-h);
+        clip: true;
+        Tile {
+            y: 0px;
+            height: root.tile-h;
+            tile: t;
+            clicked => { Meter.curtain-tile(i); }
+        }
+    }
+    Brightness {
+        visible: Meter.curtain-stage >= 2;
+        x: Grid.edge;
+        y: root.slider-y;
+        width: root.col-w;
+        height: Grid.btn-h;
+    }
+
+    // the right half's head: what it shows, and its one command
+    BaseText {
+        visible: time.visible;
+        x: root.right-x + 16px;
+        base: root.base;
+        text: Meter.curtain-title;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    if Meter.curtain-head-command != "": Command {
+        visible: time.visible;
+        x: Math.round((root.right-x + root.col-w - 10px - Grid.rail-w) / 1px) * 1px;
+        y: Grid.edge;
+        width: Math.round(Grid.rail-w / 1px) * 1px;
+        height: Grid.rail-h;
+        reach: 5px;
+        text: Meter.curtain-head-command;
+        clicked => { Meter.curtain-head(); }
+    }
+
+    // the messages, 8 px apart; more than fit scroll
+    if Meter.curtain-pane < 0 && Meter.curtain-messages.length == 0: Text {
+        visible: Meter.curtain-stage >= 2;
+        x: root.right-x;
+        y: (root.r1 + root.foot - self.height) / 2;
+        width: root.col-w;
+        height: 20px;
+        text: "Nothing needs attention.";
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if Meter.curtain-pane < 0 && Meter.curtain-messages.length > 0: list := Flickable {
+        x: Math.round(root.right-x / 1px) * 1px;
+        y: root.r1;
+        width: Math.round(root.col-w / 1px) * 1px;
+        height: root.foot - root.r1;
+        content-width: self.width;
+        content-height: Meter.curtain-messages.length * (Grid.key-h + Grid.gap) - Grid.gap;
+        // (it scrolls once the sheet is down: on its way its lower part is the screen's)
+        interactive: Meter.curtain-stage >= 3;
+        for m[i] in Meter.curtain-messages: Rectangle {
+            y: i * (Grid.key-h + Grid.gap);
+            width: parent.width;
+            height: root.above(list.y + list.content-y + self.y, Grid.key-h);
+            clip: true;
+            MessageRow {
+                y: 0px;
+                m: m;
+                open => { Meter.curtain-message(i); }
+                command => { Meter.curtain-command(i); }
+            }
+        }
+    }
+
+    // a status tile's details: one flat card in the messages' place. Its facts as a name and a value, a note under
+    // them, its commands right under that; the network's has the remote page's address as a code to scan
+    if Meter.curtain-pane >= 0: Rectangle {
+        x: Math.round(root.right-x / 1px) * 1px;
+        y: root.r1;
+        width: Math.round(root.col-w / 1px) * 1px;
+        height: root.above(self.y, root.foot - root.r1);
+        clip: true;
+        Rectangle {
+            y: 0px;
+            height: root.foot - root.r1;
+            border-radius: Grid.card-radius;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: Grid.pad;
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: Grid.pad;
+                    VerticalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        for f in Meter.curtain-facts: HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                width: 96px;
+                                height: 20px;
+                                text: f.name;
+                                color: Theme.dim;
+                                font-size: 14px;
+                                font-weight: 400;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                height: 20px;
+                                text: f.value;
+                                color: f.warn ? Theme.warn : Theme.text;
+                                font-size: 14px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        if Meter.curtain-note != "": Text {
+                            text: Meter.curtain-note;
+                            color: Theme.dim;
+                            font-size: 14px;
+                            font-weight: 400;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if Meter.curtain-qr-shown: VerticalLayout {
+                        width: 148px;
+                        spacing: 8px;
+                        alignment: start;
+                        Image {
+                            width: 148px;
+                            height: 148px;
+                            source: Meter.curtain-qr;
+                            image-rendering: pixelated;
+                        }
+                        // (two lines 16 px apart, as the design's)
+                        Rectangle {
+                            height: 32px;
+                            for line[i] in ["Scan to open the remote", "page"]: Text {
+                                y: i * 16px;
+                                width: parent.width;
+                                height: 16px;
+                                text: line;
+                                color: Theme.dim;
+                                font-size: 12px;
+                                font-weight: 400;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                if Meter.curtain-commands.length > 0: Rectangle {
+                    height: Grid.btn-h + 6px;
+                    for c[i] in Meter.curtain-commands: Command {
+                        property <length> w: Math.floor((root.col-w - 2 * Grid.pad - Grid.gap) / 2px) * 1px;
+                        x: i * (self.w + Grid.gap);
+                        y: 6px;
+                        width: self.w;
+                        height: Grid.btn-h;
+                        text: c.label;
+                        armed: c.armed;
+                        clicked => { Meter.curtain-pane-command(i); }
+                    }
+                }
+            }
+        }
+    }
+
+    // the handle along the sheet's lower edge, a finger tall, and the line that ends the sheet: over what the sheet
+    // shows there while it is not all down. (A finger on it is the screen's own to follow, src/ui/mod.rs; the tap
+    // here is a script's and the remote page's.)
+    Rectangle {
+        y: root.down - self.height;
+        height: root.handle-h;
+        background: Theme.bg;
+        accessible-role: button;
+        accessible-label: "Close curtain";
+        accessible-action-default => { Meter.curtain-handle(); }
+        Rectangle {
+            x: (parent.width - 32px) / 2;
+            y: (parent.height - 5px) / 2;
+            width: 32px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Theme.dim;
+        }
+        TouchArea {
+            clicked => { Meter.curtain-handle(); }
+        }
+    }
+    Rectangle {
+        y: root.down - 1px;
+        height: 1px;
+        background: Theme.btn-border;
+    }
+}

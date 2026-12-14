@@ -16,10 +16,11 @@ kernel from kernel.org instead:
 | `layout.env` | where each part goes in RAM: U-Boot's standard sunxi addresses; `check-layout.sh` holds the DTS, the loaders and the tools to it |
 | `mkbootimg.py` / `build-gel.py` | the boot image (`out/opendm858-boot.img`: the exact initramfs range in the appended DTB) and the update (`out/OpenDM858Update.GEL`: image + loader); `test_mkbootimg.py` |
 | `emmc-install.sh` / `gel/do_extract.sh` | the installs; `test-boot-choice.sh` runs them on files standing in for the eMMC |
-| `meter-power.sh` | `/sbin/meter-power`: init's shutdown restarts or switches off the whole meter through the front-panel MCU, so the panel restarts too; `test-meter-power.sh` checks its frames |
+| `meter-power.sh` | `/sbin/meter-power`: init's shutdown stops the app, releases the network, unmounts (the USB sticks too), then restarts or switches off the whole meter through the front-panel MCU, so the panel restarts too; `test-meter-power.sh` checks its frames |
 | `draw-layout.py` | draws the layout picture in `docs/dm858-boot.md` from `layout.env`; `--check` (run by `check-layout.sh`) fails when the committed one is stale |
 | `fuzz-installs.py` | cuts the power, or fails the write, at every write of every install and update path on fake meters, and checks what the meter would boot (CI: `--quick`) |
 | `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC); `IMG=` boots an install image as an installed meter does |
+| `test-image.sh` | a copy of an initramfs to try a change with: the eMMC read-only, and FEL when the host stops answering (`out/test/initramfs.cpio.zst`, booted with `INITRAMFS=`) |
 
 ```sh
 kernel/sunxi/build.sh
@@ -48,6 +49,19 @@ the patches change, hence `build.sh` first). It then rebuilds and re-runs `initr
 step matters: the FEL boot loads the display modules **from the initramfs**, so a stale `initramfs.cpio.zst`
 silently boots the previous driver. `fel-boot.sh` refuses the default initramfs when it is older
 than the built modules.
+
+To try a change that could cut the meter off - the network, the kernel, the init script - or on a meter that
+nobody can power-cycle, boot a test copy of the initramfs:
+
+```sh
+kernel/sunxi/test-image.sh                        # out/test/initramfs.cpio.zst
+INITRAMFS=kernel/sunxi/out/test/initramfs.cpio.zst kernel/sunxi/fel-boot.sh
+```
+
+The copy sets the eMMC read-only before anything mounts it (`/data` still reads), and reboots the meter into FEL
+when this machine gives no answer in the first 120 s after the kernel starts, or none for 20 s after one
+(`GUARD_HOST`, `GUARD_FIRST`, `GUARD_QUIET`; `touch /tmp/guard-off` on the meter pauses it). In FEL the meter waits
+for the next `fel-boot.sh`.
 
 A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture, troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
 

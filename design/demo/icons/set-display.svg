@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     The settings' Display section: a screen on its foot. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2" y="2.8" width="12" height="8.2" rx="1.2"/>
+<path d="M8 11 V13.4"/>
+<path d="M5.2 13.4 H10.8"/>
+</g>
+</svg>

@@ -3,8 +3,8 @@
 
 //! `opendm858-dmmd`: the DM858 daemon.
 //!
-//! Runs against the simulated front end on a PC, or against real HY3131/595 hardware on Linux when `--device` is
-//! provided. Serves SCPI on TCP and takes panel-style keys from stdin.
+//! Runs the measurement core against the simulated front end on a PC, or against real HY3131/595 hardware on Linux
+//! when `--device` is provided. Serves SCPI on TCP and takes panel-style keys from stdin.
 //!
 //! ```text
 //! opendm858-dmmd --input 1.25 --scpi 127.0.0.1:5025
@@ -21,14 +21,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use opendm858_dmm::core::acquire::Setup;
 use opendm858_dmm::scpi::CommandSet;
 use opendm858_dmm::{Function, Range, Rate};
-use session::{Front, Session};
+use opendm858_hal::dm858::range as hal_range;
+use opendm858_hal::dm858::sim::Profile;
+use session::Session;
 
 struct Args {
     scpi: Option<SocketAddr>,
     command_set: CommandSet,
     input: f64,
+    profile: Profile,
     function: Function,
     range: Option<Range>,
     rate: Option<Rate>,
@@ -50,39 +54,39 @@ fn main() {
         }
     };
 
-    let front = match args.device.as_deref() {
+    if let Some(Range::Index(i)) = args.range {
+        if !hal_range::is_valid(args.function.wire(), i as i8) {
+            eprintln!("opendm858-dmmd: {} has no range {i}", args.function.name());
+            std::process::exit(2);
+        }
+    }
+    let setup = Setup {
+        function: args.function,
+        range: args.range.unwrap_or(Range::Auto),
+        rate: args.rate.unwrap_or(Rate::Medium),
+        ..Setup::default()
+    };
+    let session = match args.device.as_deref() {
         Some(path) => {
             #[cfg(target_os = "linux")]
             {
-                match Front::hardware(path, args.actuate_hy3131, args.actuate_595) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        eprintln!("opendm858-dmmd: {e}");
-                        std::process::exit(1);
-                    }
-                }
+                Session::hardware(args.command_set, path, args.actuate_hy3131, args.actuate_595, setup)
             }
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = path;
-                eprintln!("opendm858-dmmd: --device is only supported on Linux");
-                std::process::exit(2);
+                Err("--device is only supported on Linux".to_string())
             }
         }
-        None => Front::sim(args.input),
+        None => Session::simulated(args.command_set, args.profile, args.input, setup),
     };
-
-    let mut session = Session::with_front(args.command_set, front);
-    session.meter.set_function(args.function);
-    if let Some(range) = args.range {
-        if let Err(e) = session.meter.set_range(range) {
+    let mut session = match session {
+        Ok(s) => s,
+        Err(e) => {
             eprintln!("opendm858-dmmd: {e}");
-            std::process::exit(2);
+            std::process::exit(1);
         }
-    }
-    if let Some(rate) = args.rate {
-        session.meter.set_rate(rate);
-    }
+    };
     session.display = !args.quiet;
 
     let is_hw = args.device.is_some();
@@ -94,7 +98,7 @@ fn main() {
             args.actuate_595
         )
     } else {
-        "simulated".to_string()
+        format!("simulated, {} profile", if args.profile == Profile::Ideal { "ideal" } else { "DM858" })
     };
 
     let state = Arc::new(Mutex::new(session));
@@ -173,6 +177,7 @@ usage: opendm858-dmmd [options]
   --scpi ADDR         SCPI listen address (default 127.0.0.1:5025; 'off' to disable)
   --set SET           SCPI language: rigol (default), agilent (34401A), fluke (45)
   --input VALUE       simulated input in display units (default 1.234567; sim only)
+  --profile P         simulated meter: dm858 (timing, settling, noise; default) or ideal (exact, at once)
   --function NAME     start function, e.g. DCV, ACV, DCI, ACI, 2WR, 4WR, CAP, CONT, DIODE, PERIOD, FREQ, SENSOR
   --range N|auto      start range index (0-based, as the app numbers them)
   --rate S|M|F        start rate
@@ -188,16 +193,17 @@ usage: opendm858-dmmd [options]
 Panel keys:
   dcv acv dci aci 2wr 4wr cap cont diode period freq sensor
   range <n|auto>  auto  rate <S|M|F>  digits <n>  run hold single
-  rel reloff  calc <NONE|REL|DB|DBM|MIN|MAX|AVERAGE|TOTAL>  input <value>  adraw  hw  display  help  quit
+  rel reloff  calc <NONE|REL|DB|DBM|MIN|MAX|AVERAGE|TOTAL>  input <value>  hw  display  help  quit
 
 Safety: 595 actuation is gated (off by default). 10A/current range 6 and Ω 2WR range 6 are always rejected.
-With --device, measurement decode is not implemented; :READ? may fail, but config applies and `adraw` returns raw AD.";
+With --device, the measurement core drives the HY3131 front end through its first interface (hal adapter.rs).";
 
 fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
     let mut out = Args {
         scpi: Some("127.0.0.1:5025".parse().expect("static address")),
         command_set: CommandSet::Rigol,
         input: 1.234_567,
+        profile: Profile::Dm858,
         function: Function::Dcv,
         range: None,
         rate: None,
@@ -230,6 +236,14 @@ fn parse_args<I: Iterator<Item = String>>(args: I) -> Result<Args, String> {
             "--input" => {
                 let v = value("--input")?;
                 out.input = v.parse().map_err(|_| format!("bad input value: {v}"))?;
+            }
+            "--profile" => {
+                let v = value("--profile")?;
+                out.profile = match v.to_ascii_lowercase().as_str() {
+                    "ideal" => Profile::Ideal,
+                    "dm858" => Profile::Dm858,
+                    _ => return Err(format!("unknown profile: {v} (dm858, ideal)")),
+                };
             }
             "--function" => {
                 let v = value("--function")?;
@@ -308,6 +322,8 @@ mod tests {
         assert_eq!(a.function, Function::Ohm4);
         assert_eq!(a.range, Some(Range::Index(3)));
         assert_eq!(a.rate, Some(Rate::Fast));
+        assert_eq!(parse(&["--profile", "ideal"]).unwrap().profile, Profile::Ideal);
+        assert!(parse(&["--profile", "nope"]).is_err());
 
         let a = parse(&["--scpi", "off", "--interval", "0", "--quiet", "--no-panel"]).unwrap();
         assert_eq!(a.scpi, None);

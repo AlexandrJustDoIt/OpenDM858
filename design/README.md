@@ -1,0 +1,61 @@
+# The screen's design
+
+`demo/` is the meter's screen as a live page: the design the firmware's UI (`meter/ui`) is built from, on a
+simulated meter. It is where a change to the screen is tried, looked at and agreed before it is built in Slint, and
+where the next screens are drawn first.
+
+## Running it
+
+From the repository's root (the page takes its fonts from `meter/ui/fonts`):
+
+```sh
+python3 -m http.server 8858 --bind 127.0.0.1
+```
+
+then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing is fetched from the network.
+
+- Tap the screen like the meter. Pull the handle in the middle of the rail down for the curtain.
+- On the trend: drag to look back, scroll or pinch to change the span, double-tap for now.
+- *Palette* shows the screen in each of the firmware's themes; *Signal* changes what the simulated meter reads; *Hard
+  cases* pins the states that are hard to lay out (the widest values, a remote user in control, many messages).
+- `#pal=light&sig=steady` in the address opens it in a palette and a signal.
+
+## The files
+
+| File | What |
+|---|---|
+| `palettes.js` | the palettes: each a set of colours by what they are for |
+| `sim.js` | the simulated meter: functions, ranges, a signal, readings at the rate's pace, statistics, a 2ND measurement |
+| `screen.js` | the screen's markup from the meter's state: the rail, the reading card, the section with its tabs, the function keys, the lists, the curtain |
+| `live.js` | the loop: fills the screen's hooks every frame, draws the charts, handles the buttons, the curtain and the gestures |
+| `qr.js` | the QR code of the curtain's Network pane |
+| `demo.css`, `index.html` | the styles and the page |
+| `icons/` | the status and curtain icons, 16 px, one colour |
+
+## The design, in short
+
+- **One grid:** 4 px at the screen's edges, 8 px between things, twelve key columns; cards with 16 px of padding and
+  8 px corners. A button is 34 px on the rail and 44 px in the content, and takes a finger on 44 px either way.
+- **Flat:** fills and lines, no gradients, no glow, no shadows.
+- **Values never jump:** fixed places, a number right-aligned to its unit, labels centred on what they label with
+  their units and minus signs hung outside the centring.
+- **Words:** sentence case for names and tabs, capitals for commands (CLEAR, the rail).
+- **Colour is a palette's, never a component's:** `palettes.js` names each colour by what it is for.
+
+## The demo and the firmware
+
+The firmware's themes are these palettes: `meter/src/theme.rs` holds the same table, and its tests compare the two and
+hold every pair that must be read to a contrast. A colour changed here is changed there in the same commit.
+
+The numbers are the firmware's own, not the demo's. The simulated meter is there to move the screen; how a reading
+is rounded, which places it has and what its uncertainty is come from the measurement core (`docs/resolution.md`,
+`docs/accuracy.md`). Where the two differ, the firmware is right:
+
+- the bar graph starts at the left for the functions that read one way; the demo's always starts at its centre;
+- the uncertainty's lines say what the firmware adds at the faster rates, and why there is no figure when there is
+  none;
+- looking back in the trend, the firmware's tab row offers LIVE and its plot shows what the cursors read; while REL is
+  on the row names the reference;
+- the trend's value scale takes three to six round steps, and its times share one unit.
+
+The curtain is designed here and not yet built in the firmware.
