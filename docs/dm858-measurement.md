@@ -45,7 +45,14 @@ aperture.
 
 After a configure (`core/acquire.rs`) a conversion counts once its aperture began the configuration's settle time
 later, and the `discard` conversions after the first such one drop too (the converter's filter still holds older
-input). The settle times are generous seeds until the meter measures them.
+input). The settle times (`hal/src/dm858/timing.rs`) are generous seeds until the meter measures them; DC volts' are
+measured. Its ranges from 10 V up read through the input divider's taps into the converter's input filter, and 10 V's
+tap charges it through about 1 MOhm, a 35 ms time constant: with the 50 ms the other ranges take, 10 V's first reading
+coming from the 1 V range read 0.5 V high on 1 V. 10 V waits 400 ms, 100 V and 1000 V 150 ms. What is left is the
+filter's dielectric absorption, about a thousandth of the step on it: after 1 V to 10 V on 1 V the first reading is a
+few millivolts high (3 mV at Medium, 2.5 mV at Slow), fading over a second or two. The readings begun within 2 s of a
+switch to one of these ranges - another function or range, not a rate - carry `SETTLING` (the tail in the timing table,
+`Timing::tail_ns`), and the uncertainty block says Settling in place of the figure until then.
 
 Autorange is a search across conversions: the first settled conversion on a range decides whether it is the range. A
 range overloads above its full scale times the smaller of its overrange (120 %, none on the top ranges) and its

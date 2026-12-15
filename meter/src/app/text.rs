@@ -454,6 +454,10 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
     };
     let basis = if u.note == Note::Sine45To1k { format!("{period}, 45 Hz to 1 kHz") } else { period };
     let lines: Vec<String> = [Some(sheet), added, Some(basis)].into_iter().flatten().collect();
+    // a range just switched to, still in its filter's tail: right to within a few counts, the figure not yet
+    if r.status.contains(Status::SETTLING) {
+        return Trust { why: "Settling", lines, ..Trust::default() };
+    }
     if warmup == WarmupState::Warming {
         return Trust { why: "Warming up", lines, ..Trust::default() };
     }

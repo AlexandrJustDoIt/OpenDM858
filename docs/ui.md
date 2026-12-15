@@ -63,7 +63,8 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
   rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
-  colour, why there is none: warming up, uncalibrated or beyond the calibration points, overload, no specification.
+  colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
+  beyond the calibration points, overload, no specification.
   In DC volts, at its foot, the
   input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input
   impedance), 11.2 MOhm from 10 V up; over it, in the warning colour, "Peaks over range" when the reading is OL for

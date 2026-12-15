@@ -297,6 +297,10 @@ pub struct Timing {
     /// before.
     pub discard: u16,
     pub combine: Combine,
+    /// How long after a configure that moved the input's path the readings may still carry a slow tail of the input
+    /// before it - the input filter's dielectric absorption: right to within a few counts, not yet to the
+    /// specification. 0 where there is none.
+    pub tail_ns: u64,
 }
 
 /// What a configure did.

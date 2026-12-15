@@ -568,7 +568,8 @@ impl<F: FrontEnd> Converter for Native<F> {
         let Some(c) = self.legacy.probe_die(now_ns)? else { return Ok(None) };
         self.watch = None;
         self.resume = Some((cfg, c.epoch));
-        let t = timing::timing(&cfg);
+        // the input's path stays as it was: no tail of a switch
+        let t = Timing { tail_ns: 0, ..timing::timing(&cfg) };
         Ok(Some(Configured { timing: if flag == RMSF { t } else { Timing { settle_ns: 0, ..t } }, ..c }))
     }
 

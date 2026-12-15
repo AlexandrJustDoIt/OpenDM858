@@ -132,7 +132,18 @@ pub fn running_period_ns(cfg: &Config) -> u64 {
 pub fn settle(cfg: &Config) -> (u64, u16) {
     use WireFunction as F;
     match cfg.function {
-        F::Dcv | F::Dci | F::Diode | F::Sensor => (50 * MS, 2),
+        // DC volts from 10 V up reads through the input divider's taps into the converter's input filter. 10 V's tap
+        // charges it through about 1 MOhm, a 35 ms time constant (measured at Fast: the error halves every 25 ms):
+        // after the 50 ms the other rows take, 10 V's first reading read 0.5 V high on 1 V coming from the 1 V range
+        // (Medium), and 0.94 V low on 9 V coming from 100 V (Fast). 400 ms takes that below a count. The 100 V and
+        // 1000 V taps are stiffer; their 150 ms takes the steep start off the tail every tap then keeps - the filter's
+        // dielectric absorption, about a thousandth of the step on it, millivolts fading over a second
+        F::Dcv => match cfg.range {
+            2 => (400 * MS, 2),
+            3 | 4 => (150 * MS, 2),
+            _ => (50 * MS, 2),
+        },
+        F::Dci | F::Diode | F::Sensor => (50 * MS, 2),
         // the high ohm ranges charge the cable's capacitance through megohms
         F::Ohm2 | F::Ohm4 => match cfg.range {
             5 => (150 * MS, 2),
@@ -148,6 +159,17 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
     }
 }
 
+/// The tail a configure leaves after its settling (`Timing::tail_ns`): on DC volts' divider ranges the input filter's
+/// dielectric absorption, about a thousandth of the step on the filter, takes the readings into the specification
+/// within about 2 s - measured from 1 V to 10 V on 1 V at Slow: +2.5 mV at 0.9 s, +0.8 mV at 1.7 s (the figure there),
+/// +0.5 mV at 2.1 s. The ranges straight to the converter settle within theirs.
+pub fn tail(cfg: &Config) -> u64 {
+    match (cfg.function, cfg.range) {
+        (WireFunction::Dcv, 2..=4) => 2000 * MS,
+        _ => 0,
+    }
+}
+
 /// How a function's reading combines its conversions.
 pub const fn combine(f: WireFunction) -> Combine {
     match f {
@@ -160,7 +182,8 @@ pub const fn combine(f: WireFunction) -> Combine {
 /// A configuration's timing on the DM858.
 pub fn timing(cfg: &Config) -> Timing {
     let (settle_ns, discard) = settle(cfg);
-    Timing { period_ns: ticks_ns(period_ticks(cfg)), settle_ns, discard, combine: combine(cfg.function) }
+    let combine = combine(cfg.function);
+    Timing { period_ns: ticks_ns(period_ticks(cfg)), settle_ns, discard, combine, tail_ns: tail(cfg) }
 }
 
 #[cfg(test)]
@@ -184,6 +207,22 @@ mod tests {
         for f in [WireFunction::Acv, WireFunction::Aci, WireFunction::Freq, WireFunction::Period, WireFunction::Cap] {
             assert_eq!(exact_period_ticks(&cfg(f, true)), None, "{f:?}");
         }
+    }
+
+    /// DC volts waits for the divider's taps: 10 V's, through about 1 MOhm, 400 ms; 100 V's and 1000 V's 150 ms; the
+    /// ranges straight to the converter the 50 ms of the other rows - whatever the rate.
+    #[test]
+    fn dc_volts_settles_by_the_divider_tap() {
+        let dcv = |range, rate| Config { function: WireFunction::Dcv, range, rate, sensor: SensorType::TcK, chop: false, dcv_input: Default::default() };
+        for rate in [WireRate::Slow, WireRate::Medium, WireRate::Fast] {
+            let at = |r| settle(&dcv(r, rate));
+            assert_eq!([at(0), at(1), at(2), at(3), at(4)], [(50 * MS, 2), (50 * MS, 2), (400 * MS, 2), (150 * MS, 2), (150 * MS, 2)]);
+            // and the divider's ranges keep a tail after it
+            let tails: Vec<u64> = (0..5).map(|r| timing(&dcv(r, rate)).tail_ns).collect();
+            assert_eq!(tails, [0, 0, 2000 * MS, 2000 * MS, 2000 * MS]);
+        }
+        let dci = Config { function: WireFunction::Dci, ..dcv(2, WireRate::Medium) };
+        assert_eq!((settle(&dci), tail(&dci)), ((50 * MS, 2), 0), "DC current has no divider");
     }
 
     #[test]

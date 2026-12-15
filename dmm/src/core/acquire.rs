@@ -167,6 +167,10 @@ pub struct Acquisition<C> {
     /// one probe asked for at the next boundary, whatever the period
     die_once: bool,
     resume: bool,
+    /// the function and range the input's path was last configured for
+    path: Option<(Function, u8)>,
+    /// readings begun before this are SETTLING: the tail of the last move of the input's path
+    tail_until: u64,
 }
 
 /// The 100 mV range: the front end's comparator marks the conversions whose input reached this many times the
@@ -204,7 +208,7 @@ impl<C: Converter> Acquisition<C> {
             configs: ConfigTable::default(),
             range: 0,
             epoch: 0,
-            timing: Timing { period_ns: 1, settle_ns: 0, discard: 0, combine: Combine::Mean },
+            timing: Timing { period_ns: 1, settle_ns: 0, discard: 0, combine: Combine::Mean, tail_ns: 0 },
             cal: 0,
             key: ConfigKey(0),
             t_cfg: now,
@@ -231,6 +235,8 @@ impl<C: Converter> Acquisition<C> {
             die: None,
             die_once: false,
             resume: false,
+            path: None,
+            tail_until: 0,
         };
         let r = a.start_range(None);
         a.configure(r, now)?;
@@ -420,6 +426,12 @@ impl<C: Converter> Acquisition<C> {
             dcv_input: s.input_z.dcv_input(),
         };
         let c = self.fe.configure(cfg, now)?;
+        // the input's path moved (another function or range): its readings are SETTLING for the tail's length (a rate
+        // or a chopper on the same path leaves a tail running as it was)
+        if self.path != Some((s.function, range)) {
+            self.path = Some((s.function, range));
+            self.tail_until = now.saturating_add(c.timing.tail_ns);
+        }
         self.range = range;
         self.epoch = c.epoch;
         self.timing = c.timing;
@@ -697,6 +709,9 @@ impl<C: Converter> Acquisition<C> {
         status.insert(std::mem::take(&mut self.mark));
         if self.by_hand.take().is_some_and(|before| before != self.range) {
             status.insert(Status::RANGE_SET);
+        }
+        if out.item.t0 < self.tail_until {
+            status.insert(Status::SETTLING);
         }
         let mut r = Reading {
             seq: self.seq,

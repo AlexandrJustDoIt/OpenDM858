@@ -1206,6 +1206,13 @@ fn the_uncertainty_is_the_data_sheets_and_says_when_it_does_not_hold() {
     assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Uncalibrated");
     r.status = Status::EXTRAPOLATED;
     assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Beyond calibration");
+    // a range just switched to, still in its filter's tail: the word, the sheet's lines under it - over warming up
+    let mut s = at(F::Dcv, 2, 1.0);
+    s.status = Status::SETTLING;
+    for w in [W::Settled, W::Warming] {
+        let t = trust(&s, Rate::Slow, DM858, w);
+        assert!(t.why == "Settling" && t.figure.is_none() && !t.lines.is_empty(), "{}", t.text());
+    }
     assert_eq!(trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(), "Overload");
     // what the sheet leaves out
     assert_eq!(trust(&at(F::Sensor, 0, 23.5), Rate::Slow, DM858, W::Settled).text(), "No spec | set by the sensor");

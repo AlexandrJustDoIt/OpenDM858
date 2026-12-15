@@ -813,6 +813,29 @@ mod tests {
         assert!((s.snapshot().last.unwrap().value - want).abs() < 1e-9, "120 dBm, 2 ohm at most and least");
     }
 
+    /// A range switched to on DC volts from 10 V up: its readings are SETTLING for the tail's 2 s from the switch - not
+    /// after a rate on the same range, nor on the ranges straight to the converter.
+    #[test]
+    fn the_divider_ranges_readings_settle_for_their_tail() {
+        let settling = |r: &Reading| r.status.contains(Status::SETTLING);
+        let mut s = stepper(Profile::Dm858, 3);
+        s.apply(Command::Range(Range::Index(1))).unwrap();
+        input(&mut s, Function::Dcv, 1.0);
+        assert!(!s.advance(3 * S).unwrap().iter().any(settling), "1 V: none");
+        let t_cfg = s.now();
+        s.apply(Command::Range(Range::Index(2))).unwrap();
+        let got = s.advance(3 * S).unwrap();
+        for r in &got {
+            assert_eq!(settling(r), r.t_ns < t_cfg + 2 * S, "{} ms after the switch", (r.t_ns - t_cfg) / 1_000_000);
+        }
+        assert!(got.iter().any(settling) && !got.iter().all(settling), "{} readings", got.len());
+        // a rate on the same range: no tail of its own
+        s.apply(Command::Rate(Rate::Fast)).unwrap();
+        assert!(!s.advance(S).unwrap().iter().any(settling));
+        s.apply(Command::Range(Range::Index(1))).unwrap();
+        assert!(!s.advance(S).unwrap().iter().any(settling), "back on 1 V: none");
+    }
+
     #[test]
     fn single_and_hold_through_commands() {
         let mut s = stepper(Profile::Ideal, 1);
