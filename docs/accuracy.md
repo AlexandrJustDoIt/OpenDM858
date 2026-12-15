@@ -130,6 +130,10 @@ The figure is shown only while the specification can hold. It gives way to a wor
 
 - the meter is still warming up (`Warmup`, `dmm/src/warmup.rs`: the front end's temperature is still drifting,
   [below](#the-warm-up)),
+- a DC volts range from 10 V up was switched to within about 2 s, and its input filter's tail may still hold a few
+  counts of the input before (`Status::SETTLING`,
+  [dm858-measurement.md](dm858-measurement.md#settling-autorange-losses)): Settling, in place of warming up while both
+  hold,
 - the reading has no calibration behind it, or lies beyond the calibration points (`Status::UNCAL`,
   `Status::EXTRAPOLATED`),
 - the input overloads the range, or there is no reading,

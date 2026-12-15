@@ -376,7 +376,7 @@ impl SimConverter {
     fn timing_for(&self, cfg: &Config) -> Timing {
         let t = timing::timing(cfg);
         match self.profile {
-            Profile::Ideal => Timing { settle_ns: 0, discard: 0, ..t },
+            Profile::Ideal => Timing { settle_ns: 0, discard: 0, tail_ns: 0, ..t },
             Profile::Dm858 => t,
         }
     }

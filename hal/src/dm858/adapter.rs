@@ -50,7 +50,13 @@ impl<F: FrontEnd> Legacy<F> {
             cfg: None,
             epoch: 0,
             index: 0,
-            timing: Timing { period_ns: 1, settle_ns: 0, discard: 1, combine: super::frontend::Combine::Mean },
+            timing: Timing {
+                period_ns: 1,
+                settle_ns: 0,
+                discard: 1,
+                combine: super::frontend::Combine::Mean,
+                tail_ns: 0,
+            },
             last: None,
         }
     }

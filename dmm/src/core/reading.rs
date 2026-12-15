@@ -43,6 +43,10 @@ impl Status {
     /// be silently wrong (mains hum on a high-impedance source, a ripple). The reading is an OVERLOAD too; this says
     /// why. A smaller swing is averaged as any reading.
     pub const PEAKS_OVER: Status = Status(1 << 12);
+    /// DC volts, a range from 10 V up within about 2 s of being switched to (`Timing::tail_ns`): the input filter's
+    /// dielectric absorption may still hold a few counts of the input it had before. The reading is right to within
+    /// them, not yet to the specification.
+    pub const SETTLING: Status = Status(1 << 13);
 
     pub const fn bits(self) -> u16 {
         self.0

@@ -517,7 +517,7 @@ fn a_die_probe_stops_the_watch_and_starts_it_over() {
     clock.set(100 * MS);
     let p = n.probe_die(100 * MS).unwrap().expect("a pause");
     assert_eq!(p.epoch, 2);
-    assert_eq!(p.timing, Timing { settle_ns: 0, ..timing::timing(&config(WireFunction::Dcv)) });
+    assert_eq!(p.timing, Timing { settle_ns: 0, tail_ns: 0, ..timing::timing(&config(WireFunction::Dcv)) });
     let reads = n.inner().reads;
     assert_eq!(n.poll(100 * MS), Ok(Poll::Pending { due_ns: 100 * MS + PROBE_POLL_NS }), "nothing while it runs");
     assert_eq!(n.take_die(), None);
