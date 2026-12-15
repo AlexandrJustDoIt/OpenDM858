@@ -46,7 +46,6 @@ pub(super) struct Binding {
     list: Rc<VecModel<ButtonData>>,
     page: Rc<VecModel<ButtonData>>,
     page_lines: Rc<VecModel<PageLine>>,
-    browse: Rc<VecModel<ButtonData>>,
     confirm: Rc<VecModel<ButtonData>>,
     keys: Rc<VecModel<KeyData>>,
     /// the values, a character a cell; the lines under the uncertainty; the bar graph's scale
@@ -66,7 +65,7 @@ pub(super) struct Binding {
     /// the like across the reading card, for the bar graph's track (bar.rs): the band, where the track's drawing is
     /// in it, the track there, and what of it was painted anew and is not in the frame yet ([`Binding::take_bar`])
     pub(super) bar_under: RefCell<Under>,
-    bar_at: Rect,
+    bar_at: Cell<Rect>,
     bar: Cell<Option<Bar>>,
     bar_changed: Cell<Option<Rect>>,
     /// counts the drawings into them: each tells the screen that the place is to be drawn again ([`Binding::drawn`])
@@ -85,7 +84,7 @@ pub(super) struct Binding {
     commands: Rc<VecModel<CurtainCommand>>,
     qr: RefCell<String>,
     /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
-    scrolled: RefCell<[Scrolled; 6]>,
+    scrolled: RefCell<[Scrolled; 5]>,
     /// the section the column of the settings was last brought to: a new one is scrolled into sight
     nav_at: Cell<Option<usize>>,
     /// the settings: the column of sections, the pane's cards, titles and rows, a list's choices over them; and where
@@ -127,22 +126,20 @@ fn nav_index(label: &str) -> Option<i32> {
 pub(super) enum List {
     Settings = 0,
     Drop = 1,
-    Browse = 2,
-    Notes = 3,
-    Pick = 4,
+    Notes = 2,
+    Pick = 3,
     /// The settings' column of sections.
-    Column = 5,
+    Column = 4,
 }
 
 impl List {
-    pub(super) const ALL: [List; 6] = [List::Settings, List::Drop, List::Browse, List::Notes, List::Pick, List::Column];
+    pub(super) const ALL: [List; 5] = [List::Settings, List::Drop, List::Notes, List::Pick, List::Column];
 
     /// Its Flickable, as `ElementQuery::match_id` finds it.
     pub(super) fn element_id(self) -> &'static str {
         match self {
             List::Settings => "Settings::pane",
             List::Drop => "DropList::flick",
-            List::Browse => "BrowseDialog::flick",
             List::Notes => "NotesPage::flick",
             List::Pick => "SettingsList::flick",
             List::Column => "Settings::column",
@@ -155,7 +152,6 @@ impl List {
         match self {
             List::Settings => g.get_settings_scroll(),
             List::Drop | List::Pick => g.get_list_scroll(),
-            List::Browse => g.get_browse_scroll(),
             List::Notes => g.get_notes_scroll(),
             List::Column => g.get_settings_nav_scroll(),
         }
@@ -166,7 +162,6 @@ impl List {
         match self {
             List::Settings => g.set_settings_scroll(y),
             List::Drop | List::Pick => g.set_list_scroll(y),
-            List::Browse => g.set_browse_scroll(y),
             List::Notes => g.set_notes_scroll(y),
             List::Column => g.set_settings_nav_scroll(y),
         }
@@ -293,7 +288,6 @@ impl Binding {
     /// no element Slint's queries find); false when no list that scrolls has one.
     pub fn reveal(&self, ui: &MainWindow, label: &str) -> bool {
         let g = ui.global::<UiMeter>();
-        let browse = layout::browse_area();
         let pane = layout::pane_room(g.get_settings_pending());
         // each list that scrolls: where a button by that label is in it (its top on the screen, not scrolled, and its
         // height), its room's top and height, and the height of all of it
@@ -304,7 +298,6 @@ impl Binding {
             (List::Settings, self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)), pane.y as f32, pane.h as f32, g.get_settings_content_height()),
             (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
             (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), pick_h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
-            (List::Browse, self.browse.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), browse.y as f32, browse.h as f32, g.get_browse_content_height()),
             (List::Column, nav_index(label).map(|i| ((layout::PANE.y + i * NAV_PITCH) as f32, NAV_H as f32)), layout::PANE.y as f32, nav_room() as f32, nav_content() as f32),
         ];
         for (list, at, top, room, content) in found {
@@ -390,7 +383,6 @@ impl Binding {
             list: Rc::new(VecModel::default()),
             page: Rc::new(VecModel::default()),
             page_lines: Rc::new(VecModel::default()),
-            browse: Rc::new(VecModel::default()),
             confirm: Rc::new(VecModel::default()),
             keys: Rc::new(VecModel::default()),
             main_cells: Rc::new(VecModel::default()),
@@ -408,7 +400,7 @@ impl Binding {
             chart_changed: Cell::new(None),
             glyphs: super::glyphs::Glyphs::new(),
             bar_under: RefCell::new(Under::watched(bar_band)),
-            bar_at,
+            bar_at: Cell::new(bar_at),
             bar: Cell::new(None),
             bar_changed: Cell::new(None),
             drawings: Cell::new(0),
@@ -443,7 +435,6 @@ impl Binding {
         g.set_settings_list(ModelRc::from(b.set_picks.clone()));
         g.set_page_items(ModelRc::from(b.page.clone()));
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
-        g.set_browse_items(ModelRc::from(b.browse.clone()));
         g.set_browse_confirm_items(ModelRc::from(b.confirm.clone()));
         g.set_update_items(ModelRc::from(b.update.clone()));
         g.set_notes_lines(ModelRc::from(b.notes.clone()));
@@ -504,7 +495,7 @@ impl Binding {
             List::Column.set_scroll(ui, s.clamp(-((nav_content() - nav_room()).max(0) as f32), 0.0));
         }
         let (title, sub) = match page.sub {
-            Some(sub) => (page.section.name().to_string(), sub.name()),
+            Some(sub) => (page.section.name().to_string(), app.page_title(sub)),
             None => ("Settings".to_string(), String::new()),
         };
         g.set_settings_title(title.into());
@@ -632,14 +623,15 @@ impl Binding {
 
     /// The curtain's sheet, `reveal` lines of it down, lies over the whole of the bar graph's track.
     pub(super) fn bar_covered(&self, reveal: i32) -> bool {
-        reveal >= self.bar_at.y + self.bar_at.h
+        let at = self.bar_at.get();
+        reveal >= at.y + at.h
     }
 
     /// The bargraph alone: what a frame between the paced ones shows (live.rs). Its scale and the limits' values
     /// are the screen's; its track is painted into the band under the screen's items, where it is another than the
     /// one there, and what that changed is kept for the frame ([`Binding::take_bar`]).
     pub(super) fn push_bar(&self, ui: &MainWindow, app: &App) {
-        let at = self.bar_at;
+        let at = self.bar_at.get();
         let bar = push_bar(ui, app, &self.bar_scale, at.x + bar::SIDE, at.h - 2 * bar::REACH);
         let mut under = self.bar_under.borrow_mut();
         // the track that is there: none once the band was another colour
@@ -704,9 +696,34 @@ impl Binding {
         let on = Self::body_in_sight(app);
         let panel = app.theme.panel;
         let mut changed = false;
-        for under in [&self.under, &self.bar_under] {
+        // the reading card's band (the bar graph off: none, and the section takes the room): the section's band is
+        // then elsewhere, and is the band there - its chart drawn into it whole by the part that draws it
+        let card_band = app.card_band();
+        let g = ui.global::<UiMeter>();
+        if g.get_card_band() != card_band {
+            g.set_card_band(card_band);
+        }
+        // the limits' row over the bar while the limit test is on: without it the bar (and its band) moves up
+        if g.get_bar_labels() != app.limit_on {
+            g.set_bar_labels(app.limit_on);
+        }
+        let px = |v: f32| v.round() as i32;
+        let band = Rect::new(px(ui.get_band_x()), px(ui.get_band_y()), px(ui.get_band_width()), px(ui.get_band_height()));
+        if self.under.borrow().band() != band {
+            *self.under.borrow_mut() = Under::watched(band);
+            changed = true;
+        }
+        let bar_band = Rect::new(px(ui.get_bar_band_x()), px(ui.get_bar_band_y()), px(ui.get_bar_band_width()), px(ui.get_bar_band_height()));
+        if self.bar_under.borrow().band() != bar_band {
+            *self.bar_under.borrow_mut() = Under::watched(bar_band);
+            self.bar_at.set(Rect::new(px(ui.get_bar_x()) - bar::SIDE, bar_band.y, ui.get_bar_points() + 2 * bar::SIDE, bar_band.h));
+            // (the track is painted whole into the new band)
+            self.bar.set(None);
+            changed = true;
+        }
+        for (under, shown) in [(&self.under, on), (&self.bar_under, on && card_band)] {
             let mut under = under.borrow_mut();
-            changed |= under.show(on);
+            changed |= under.show(shown);
             changed |= under.ground([(panel >> 16) as u8, (panel >> 8) as u8, panel as u8]);
         }
         if changed {
@@ -839,23 +856,13 @@ impl Binding {
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 
-        let shown = !matches!(app.screen, Screen::Main | Screen::Browse | Screen::Notes);
+        let shown = !matches!(app.screen, Screen::Main | Screen::Notes);
         g.set_page_shown(shown);
         let (title, lines) = if shown { page_text(app) } else { (String::new(), Vec::new()) };
         g.set_page_title(title.into());
         sync_lines(&self.page_lines, lines);
         tables.page = sync(&self.page, &if shown { layout::body(app) } else { Vec::new() });
 
-        let browse = app.screen == Screen::Browse;
-        g.set_browse_shown(browse);
-        g.set_browse_path(app.browse_dir.as_str().into());
-        let entries = if browse { layout::browse_items(app) } else { Vec::new() };
-        let area = layout::browse_area();
-        let content = entries.iter().map(|b| b.rect.y + b.rect.h - area.y).max().unwrap_or(0);
-        g.set_browse_content_height(content as f32);
-        tables.browse = sync(&self.browse, &entries);
-        let folder = if browse { format!("folder {}", app.browse_dir) } else { String::new() };
-        self.keep_scroll(ui, List::Browse, folder, content, area.h);
         g.set_power_shown(app.power_menu_open());
         // the popup of a newer release, and its notes
         let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound));
@@ -868,7 +875,8 @@ impl Binding {
         }
         tables.update = sync(&self.update, &if popup { layout::update_popup_items(app) } else { Vec::new() });
         self.push_notes(ui, app);
-        // the install question draws over any screen: the browser's, or the main one after a network upload
+        // the install question draws over any screen: the settings' (a file's page of the USB stick), or the main one
+        // after a network upload
         let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
         tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
@@ -951,7 +959,7 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             }
         }
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
-        Screen::Main | Screen::Browse | Screen::Notes => (String::new(), Vec::new()),
+        Screen::Main | Screen::Notes => (String::new(), Vec::new()),
     }
 }
 
@@ -1140,7 +1148,10 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
         Function::Diode => 2.0,
         f => ranges::full_scale(f, range),
     };
-    let Some((value, overload, range)) = sample.filter(|s| !matches!(func, Function::Freq | Function::Period | Function::Sensor) && fs(s.2) > 0.0) else {
+    // (none while Display > Bar graph is off)
+    let Some((value, overload, range)) =
+        sample.filter(|s| app.bar_on && !matches!(func, Function::Freq | Function::Period | Function::Sensor) && fs(s.2) > 0.0)
+    else {
         g.set_bar_shown(false);
         return None;
     };
@@ -2190,12 +2201,18 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
             r.warn = *warn;
         }
         Kind::Slider => r.kind = 7,
-        Kind::Pick { on, lock, signal, value, .. } => {
+        Kind::Pick { on, lock, signal, value, glyph, leads, .. } => {
             r.kind = 8;
             r.on = *on;
             r.lock = *lock;
             r.signal = signal.unwrap_or(-1);
             r.value = value.as_str().into();
+            r.glyph = match glyph {
+                settings::Glyph::None => -1,
+                settings::Glyph::Folder => 0,
+                settings::Glyph::File => 1,
+            };
+            r.leads = *leads;
         }
     }
     r

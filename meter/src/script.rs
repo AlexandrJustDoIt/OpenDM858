@@ -647,6 +647,9 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             (got, rest.to_ascii_uppercase())
         }
         "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        // Display > Bar graph, and whether the reading card has its band under the digits
+        "bar" => (if app.bar_on { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "card_band" => (if app.card_band() { "yes" } else { "no" }.to_string(), rest.to_ascii_lowercase()),
         "curtain" => {
             let got = match app.curtain() {
                 None => "shut",

@@ -147,6 +147,7 @@ impl App {
                     "remote" => {
                         self.remote_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    "bar" => self.bar_on = !matches!(v.trim(), "0" | "false" | "off" | "no"),
                     "scpi" => {
                         self.scpi_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
@@ -253,6 +254,7 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!("beeper_hz={}\n", self.beeper_hz));
+        content.push_str(&format!("bar={}\n", if self.bar_on { "on" } else { "off" }));
         content.push_str(&format!(
             "scpi={}\nscpi_language={}\ntemp_unit={}\nmdns={}\nmdns_name={}\n",
             if self.scpi_on { "on" } else { "off" },
@@ -294,6 +296,7 @@ impl App {
         self.beeper = true;
         self.meter.set_beeper(true);
         self.beeper_hz = super::STOCK_TONE_HZ;
+        self.bar_on = true;
         self.meter.set_beeper_tone(self.beeper_hz, false);
         self.brightness = 100;
         self.dim_after = 0;

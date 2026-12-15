@@ -1722,6 +1722,84 @@ fn the_beeper_tone_is_a_setting() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A folder of the temp dir as the USB stick: OpenDM858/logs/a.csv and notes.txt in it.
+fn files_stick(tag: &str) -> (App, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("opendm858-app-stick-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("OpenDM858/logs")).unwrap();
+    std::fs::write(root.join("OpenDM858/logs/a.csv"), b"seq,t\n").unwrap();
+    std::fs::write(root.join("notes.txt"), b"hello").unwrap();
+    let mut app = clocked();
+    app.usb.put(Some(crate::app::Stick { root: root.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 })).unwrap();
+    app.run(Action::FilesOpen);
+    (app, root)
+}
+
+fn file_names(app: &App) -> Vec<String> {
+    app.files_view.list.iter().map(|e| e.name.clone()).collect()
+}
+
+/// The stick's Files: folders open, a file's page opens, RENAME takes a free name, DELETE takes two taps, and BACK
+/// walks up to the section.
+#[test]
+fn the_stick_files_open_rename_and_delete() {
+    use crate::app::settings::Sub;
+    let (mut app, root) = files_stick("walk");
+    let sub = |app: &App| app.settings_page().and_then(|p| p.sub);
+    assert_eq!(sub(&app), Some(Sub::Files));
+    assert_eq!(file_names(&app), ["OpenDM858", "notes.txt"], "a folder first");
+    app.run(Action::FilesEnter(0));
+    assert_eq!(app.page_title(Sub::Files), "OpenDM858");
+    app.run(Action::FilesEnter(0));
+    app.run(Action::FilesEnter(0));
+    assert_eq!((sub(&app), app.files_view.file.as_deref()), (Some(Sub::File), Some("a.csv")));
+    // a free name, then one the folder has already (FAT does not tell capitals apart)
+    app.files_rename("b.csv").unwrap();
+    assert!(root.join("OpenDM858/logs/b.csv").is_file() && !root.join("OpenDM858/logs/a.csv").exists());
+    std::fs::write(root.join("OpenDM858/logs/c.csv"), b"").unwrap();
+    assert!(app.files_rename("C.CSV").unwrap_err().contains("in this folder already"));
+    assert!(app.files_rename("x/y").is_err());
+    // DELETE: the first tap arms it, the second deletes on a worker, and the page goes back to the folder
+    app.run(Action::FilesDelete);
+    assert!(root.join("OpenDM858/logs/b.csv").exists(), "armed only");
+    app.run(Action::FilesDelete);
+    for _ in 0..50 {
+        if !root.join("OpenDM858/logs/b.csv").exists() && app.files_view.deleting.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        app.measure();
+    }
+    assert!(!root.join("OpenDM858/logs/b.csv").exists());
+    assert_eq!(sub(&app), Some(Sub::Files));
+    assert_eq!(file_names(&app), ["c.csv"]);
+    // BACK: logs, OpenDM858, the stick's root, then the section
+    app.run(Action::SettingsBack);
+    assert_eq!(app.page_title(Sub::Files), "OpenDM858");
+    app.run(Action::SettingsBack);
+    assert_eq!(app.page_title(Sub::Files), "Files");
+    app.run(Action::SettingsBack);
+    assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Usb)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The folder the running log is written in is not deleted under it.
+#[test]
+fn the_running_log_is_not_deleted() {
+    let (mut app, root) = files_stick("log");
+    app.run(Action::LogToggle);
+    assert!(app.is_logging());
+    app.run(Action::FilesEnter(0));
+    app.run(Action::FilesEnter(0));
+    assert_eq!(app.page_title(crate::app::settings::Sub::Files), "logs");
+    app.run(Action::FilesDelete);
+    app.run(Action::FilesDelete);
+    assert!(app.toast.contains("stop it first"), "{}", app.toast);
+    assert!(root.join("OpenDM858/logs").is_dir());
+    app.run(Action::LogToggle);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A program has the meter (REMOTE): what changes the measurement is refused with a note, looking stays free, the
 /// settings are read and not changed, and LOCAL gives the meter back - unless the program locked it out too.
 #[test]

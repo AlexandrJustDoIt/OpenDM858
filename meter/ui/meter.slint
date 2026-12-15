@@ -167,6 +167,9 @@ export struct SettingsRow {
     open: bool,
     lock: bool,
     signal: int,
+    // a list entry's glyph: -1 none, 0 a folder, 1 a file (the USB stick's files); and that it leads on (a chevron)
+    glyph: int,
+    leads: bool,
     opt0: string,
     opt1: string,
     opt2: string,
@@ -299,6 +302,12 @@ export global Meter {
     // changed (in the card's band, from its top left corner)
     in property <bool> bar-bipolar: true;
     in property <bool> bar-shown: true;
+    // the reading card's band under the digits is there (the bar graph on, or a counter's values in its place); else
+    // the card ends under the digits and the section takes the room (Display > Bar graph)
+    in property <bool> card-band: true;
+    // the bar graph's row of the limits' values is there (the limit test on); without it the bar sits 16 px under the
+    // digits, as far as the digits are under the card's top, and the card is that much shorter
+    in property <bool> bar-labels: true;
     in property <float> bar-over: 1.2;
     in property <[BarLabel]> bar-scale;
     in property <LimitMark> bar-lo;
@@ -380,7 +389,6 @@ export global Meter {
     in-out property <length> settings-scroll;
     // how far the column of sections is scrolled (it holds more than it shows): 0 at the top, negative further down
     in-out property <length> settings-nav-scroll;
-    in-out property <length> browse-scroll;
 
     // the settings (settings.slint): the title - "Settings", or the section over a page and the page's name; the
     // column of sections and the one open; the pane's cards, titles and rows, and how high they are together; the
@@ -407,11 +415,7 @@ export global Meter {
     in property <[ButtonData]> page-items;
 
     // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
-    in property <bool> browse-shown;
-    in property <string> browse-path;
-    in property <[ButtonData]> browse-items;
     // the height of all the entries: more than the listing's room and it scrolls
-    in property <length> browse-content-height;
     in property <string> browse-confirm;
     in property <[ButtonData]> browse-confirm-items;
 
@@ -478,7 +482,6 @@ export global Meter {
     // the brightness slider: while the finger moves (shown, not kept), and where it lifts (kept)
     callback brightness-drag(int);
     callback brightness-set(int);
-    callback browse-item(int);
     callback browse-confirm-item(int);
 
     // a newer release on GitHub (src/app/ota.rs): the popup's lines and its buttons

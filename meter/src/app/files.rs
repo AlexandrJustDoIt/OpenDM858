@@ -19,6 +19,8 @@ pub(super) enum Done {
     Shot(Result<String, String>),
     /// the eject: the stick can be pulled, or why it cannot
     Ejected(Result<(), String>),
+    /// a file or a folder deleted (Settings > USB stick > Files): its name, or why it is not
+    Deleted(Result<String, String>),
 }
 
 /// The channel the workers answer on, and what is under way.
@@ -172,6 +174,20 @@ impl App {
     }
 
     /// Every frame: what the workers finished, a log that ended by itself, and a stick that came or went.
+    /// Where a worker of the Files page answers (a delete), and that one is under way.
+    pub(super) fn files_tx(&self) -> mpsc::Sender<Done> {
+        self.files.tx.clone()
+    }
+
+    pub(super) fn files_worker_started(&mut self) {
+        self.files.under_way += 1;
+    }
+
+    /// Where the log that is being written is.
+    pub(super) fn log_path(&self) -> Option<std::path::PathBuf> {
+        self.files.log.as_ref().map(|l| l.path.clone())
+    }
+
     pub(super) fn poll_files(&mut self) {
         while let Ok(done) = self.files.rx.try_recv() {
             self.files.under_way = self.files.under_way.saturating_sub(1);
@@ -186,9 +202,14 @@ impl App {
                     self.note(Severity::Info, "USB stick ejected: it is safe to remove", Some(Pane::Usb));
                 }
                 Done::Ejected(Err(e)) => self.note(Severity::Error, e, Some(Pane::Usb)),
+                Done::Deleted(r) => {
+                    self.files_deleted(r);
+                    continue;
+                }
             }
             self.files.ejecting = false;
         }
+        self.files_refresh(false);
         if let Some(ended) = self.files.log.as_ref().and_then(Logger::ended) {
             self.stop_log(Some(ended.unwrap_or_else(|| "it ended".into())));
         }

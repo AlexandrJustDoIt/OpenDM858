@@ -70,11 +70,8 @@ pub enum Action {
     /// setting.
     RemoteToggle,
     /// Open the file browser (the USB stick) and pick an update package by hand.
-    UpdateBrowse,
     /// Enter/choose a browser entry (index into the listing).
-    BrowseEntry(usize),
     /// Go to the parent directory in the browser.
-    BrowseUp,
     /// Install the chosen update file (after the confirmation).
     BrowseConfirm,
     /// Close the confirmation or the browser.
@@ -204,6 +201,15 @@ pub enum Action {
     FilterSet(u8),
     /// Measurement > Temperature > Unit: the unit temperatures are read and shown in.
     TempUnitSet(opendm858_dmm::settings::TempUnit),
+    /// Display > Bar graph: on or off.
+    BarToggle,
+    /// Settings > USB stick > Files: the stick's root (the section's Files, the curtain's FILES, the update section's
+    /// BROWSE); an entry of the folder open (a folder opens, a file's page does); INSTALL on an update's page; DELETE
+    /// of the file or the folder (it waits for its second tap).
+    FilesOpen,
+    FilesEnter(usize),
+    FilesInstall,
+    FilesDelete,
     /// LOCAL: a program has the meter, and the panel takes it back (the rail's LOCAL, the panel's SHIFT, the message's
     /// LOCAL).
     Local,
@@ -313,6 +319,9 @@ impl Action {
                 | Action::BrightnessSet(_)
                 | Action::BrightnessPreview(_)
                 | Action::DimAfter(_)
+                | Action::BarToggle
+                | Action::FilesOpen
+                | Action::FilesEnter(_)
                 | Action::ValueFaceDropdown
                 | Action::ValueFaceSet(_)
                 | Action::TrendSpanDropdown
@@ -599,21 +608,12 @@ impl App {
                     "Remote control: off - the screen stays viewable".to_string()
                 };
             }
-            Action::UpdateBrowse => {
-                // the settings dialog would sit on top of the browser and eat every tap
-                self.close_overlays();
-                self.browse_open();
-                self.screen = Screen::Browse;
-            }
-            Action::BrowseUp => self.browse_up(),
-            Action::BrowseEntry(i) => self.browse_pick(i),
             Action::BrowseConfirm => {
                 if let Some(name) = self.install_confirm().map(str::to_string) {
                     self.close_install_confirm();
-                    // a network (or script) install brings its own path; the browser's file is under its directory
-                    let path = match self.pending_install.take() {
-                        Some(p) => p,
-                        None => std::path::Path::new(&self.browse_dir).join(&name),
+                    // every install brings its own path: the Files page's file, a network upload's, a script's
+                    let Some(path) = self.pending_install.take() else {
+                        return Err(format!("{name}: no file to install"));
                     };
                     match install_package(&path) {
                         Ok(msg) => {
@@ -857,6 +857,18 @@ impl App {
                 self.set_temp_unit(u);
                 self.save_state();
             }
+            Action::BarToggle => {
+                self.bar_on = !self.bar_on;
+                self.save_state();
+            }
+            Action::FilesOpen => self.files_open(),
+            Action::FilesEnter(i) => self.files_enter(i),
+            Action::FilesInstall => self.files_install()?,
+            Action::FilesDelete => {
+                if self.arm(Armed::FilesDelete) {
+                    self.files_delete()?;
+                }
+            }
             Action::Local => self.ask_local(),
             Action::Locked => self.toast = super::PROGRAM_LOCKED.into(),
             Action::IdentifyOff => self.identify = false,
@@ -964,7 +976,12 @@ impl App {
                 self.open_settings(page);
                 self.screen = Screen::Main;
             }
-            Action::SettingsBack => self.settings_back(),
+            Action::SettingsBack => {
+                let on_files = matches!(self.settings_page().and_then(|p| p.sub), Some(super::settings::Sub::Files | super::settings::Sub::File));
+                if !(on_files && self.files_back()) {
+                    self.settings_back();
+                }
+            }
             Action::Screen(s) => {
                 self.close_overlays();
                 self.screen = s;
@@ -1051,6 +1068,7 @@ impl App {
                 }
             }
             KbTarget::WifiPsk => self.net.wifi_psk = text,
+            KbTarget::FileName => self.files_rename(&text)?,
             KbTarget::Date => {
                 let (year, month, day) = super::clock::parse_date(&text).ok_or("no such date")?;
                 self.set_clock(super::Civil { year, month, day, ..self.local() })?;

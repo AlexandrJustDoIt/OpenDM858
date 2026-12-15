@@ -171,6 +171,11 @@ impl Civil {
         format!("{:02}:{:02}", self.hour, self.minute)
     }
 
+    /// `December`
+    pub fn month_name(&self) -> &'static str {
+        MONTHS[(self.month as usize + 11) % 12]
+    }
+
     /// `Dec`
     pub fn month_short(&self) -> &'static str {
         &MONTHS[(self.month as usize + 11) % 12][..3]

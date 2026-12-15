@@ -68,15 +68,16 @@ export component MainWindow inherits Window {
     }
     // the reading card; under it the section with its tabs, which start 5 px above their row (a finger's 44 px)
     card := ReadingCard {
-        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 2 && !Meter.settings-shown;
+        visible: !Meter.page-shown && Meter.curtain-stage < 2 && !Meter.settings-shown;
         x: Grid.edge;
         y: Grid.edge + Grid.rail-h + Grid.gap;
         width: parent.width - 2 * Grid.edge;
-        height: 242px;
+        // the digits and their padding, and the band under them while it is there (ui/reading.slint)
+        height: !Meter.card-band ? Grid.pad + 122px + Grid.pad : Meter.bar-labels ? 242px : 217px;
         cells: Meter.main-cells;
     }
     section := Section {
-        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 3 && !Meter.settings-shown;
+        visible: !Meter.page-shown && Meter.curtain-stage < 3 && !Meter.settings-shown;
         x: 0px;
         y: card.y + card.height + Grid.gap - 5px;
         width: parent.width;
@@ -101,7 +102,6 @@ export component MainWindow inherits Window {
         width: parent.width - 2 * Grid.edge;
         height: Grid.keys-y - Grid.gap - self.y;
     }
-    if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
     // the curtain: over the screen down to the function keys, under what opens from it (the theme list)
     if Meter.curtain-open: Curtain {}
 
@@ -114,6 +114,8 @@ export component MainWindow inherits Window {
         anchor-width: top.list-width;
     }
     if Meter.kb-shown: KeyboardSheet {}
+    // the install question: over the settings (an update's page of the USB stick's files) and the screen
+    if Meter.browse-confirm != "": BrowseDialog {}
     if Meter.update-shown: UpdateDialog {}
     // a program switched the display off (DISPlay OFF): the ground and nothing on it but one line and LOCAL, in the
     // screen's middle. The meter measures on, and the backlight stays, so whoever looks sees why it is dark; the

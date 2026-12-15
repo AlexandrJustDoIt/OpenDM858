@@ -394,10 +394,12 @@ export component Section inherits Rectangle {
 
     // what CLEAR resets, in words; before it the REL reference the readings are shown against
     property <bool> paused: Meter.section == 0 && Meter.trend-paused;
+    // (on the middle of CLEAR's face: 8 px clear of the card above and of the panel below)
+    property <length> face-h: Grid.rail-h - Grid.gap;
     count := Text {
         x: Grid.rail-x(root.paused ? 6 : 7) - 12px - self.preferred-width;
         y: root.row-y;
-        height: Grid.rail-h;
+        height: root.face-h;
         text: Meter.section-count;
         color: Theme.dim;
         font-size: 14px;
@@ -407,7 +409,7 @@ export component Section inherits Rectangle {
     if Meter.section-rel != "": Text {
         x: count.x - 24px - self.preferred-width;
         y: root.row-y;
-        height: Grid.rail-h;
+        height: root.face-h;
         text: Meter.section-rel;
         color: Theme.dim;
         font-size: 14px;
@@ -418,12 +420,14 @@ export component Section inherits Rectangle {
     if root.paused: RailBtn {
         x: Grid.rail-x(6);
         y: root.row-y - Grid.edge;
+        face-h: root.face-h;
         text: "LIVE";
         clicked => { Meter.trend-live(); }
     }
     RailBtn {
         x: Grid.rail-x(7);
         y: root.row-y - Grid.edge;
+        face-h: root.face-h;
         text: "CLEAR";
         enabled: !Meter.remote;
         clicked => { Meter.trend-clear(); }

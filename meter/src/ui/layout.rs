@@ -205,7 +205,7 @@ pub fn body(app: &App) -> Vec<Button> {
             grid(items, 4, 4, page_area(TITLE))
         }
         // the notes page has its own Back (ui/pages.slint)
-        Screen::Browse | Screen::Notes => Vec::new(),
+        Screen::Notes => Vec::new(),
     }
 }
 
@@ -416,6 +416,7 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                 v.facts.push(fact("Name", if s.name.is_empty() { "none".into() } else { s.name.clone() }));
                 v.facts.push(fact("Free", s.room_text()));
                 v.facts.push(fact("Saved here", "screenshots and logs, in OpenDM858".into()));
+                v.commands.push(("FILES".into(), Action::FilesOpen, false));
                 v.commands.push(("EJECT".into(), Action::UsbEject, false));
             }
             None => v.note = "No USB stick. Screenshots and logs are saved to one: put a stick in to take them.".into(),
@@ -446,20 +447,11 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
     v
 }
 
-/// The update browser's dialog (ui/pages.slint `BrowseDialog`): the body's right end, as high as the body, its head a
-/// button high inside 8 px.
-const DIALOG_HEAD: i32 = GAP + ROW + GAP;
-
+/// The install question's dialog (ui/pages.slint `BrowseDialog`): the body's right end, as high as the body.
 fn dialog_rect() -> Rect {
     Rect::new(BODY.x + BODY.w - 430, BODY.y, 430, BODY.h)
 }
 
-/// The update browser's listing: where its entries are, as its Flickable (ui/pages.slint). A folder with more than
-/// it holds scrolls.
-pub(crate) fn browse_area() -> Rect {
-    let d = dialog_rect();
-    Rect::new(d.x + PAD, d.y + DIALOG_HEAD, d.w - 2 * PAD, d.h - DIALOG_HEAD - PAD)
-}
 
 /// The items of an open list that is not the settings' (public for the tests): under the rail's buttons, over the
 /// curtain's messages.
@@ -516,32 +508,7 @@ pub(crate) fn fmt_seconds(v: f64) -> String {
     format!("{scaled:.digits$} {prefix}s")
 }
 
-/// The update file browser listing: the current directory of the USB stick. The first cell
-/// goes up, the last closes; tapping an update file asks for confirmation.
-pub fn browse_items(app: &App) -> Vec<Button> {
-    let area = browse_area();
-    // names are long (opendm858-p10-stock-recovery-19700101-003445.img): keep the head and
-    // the extension so the cells stay readable instead of overlapping
-    let fit = |name: &str| -> String {
-        const MAX: usize = 22;
-        if name.chars().count() <= MAX {
-            name.to_string()
-        } else {
-            let head: String = name.chars().take(MAX - 7).collect();
-            let tail: String = name.chars().skip(name.chars().count() - 6).collect();
-            format!("{head}\u{2026}{tail}")
-        }
-    };
-    let mut items = vec![item("..", Action::BrowseUp, false)];
-    for (i, (name, is_dir)) in app.browse_entries.iter().enumerate() {
-        let label = if *is_dir { format!("{}/", fit(name)) } else { fit(name) };
-        items.push(item(&label, Action::BrowseEntry(i), false));
-    }
-    items.push(item("Close", Action::BrowseCancel, false));
-    grid(items, 2, 8, area)
-}
-
-/// Install / cancel over the listing.
+/// Install and Cancel under the install question.
 pub fn browse_confirm_items() -> Vec<Button> {
     let d = dialog_rect();
     let area = Rect::new(d.x + 40, d.y + d.h / 2 + 10, d.w - 80, 52);

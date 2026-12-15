@@ -738,23 +738,40 @@ mod tests {
         assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Measurement)));
     }
 
+    /// A folder of the temp dir as the USB stick, with `files` in it: each `name` written `ago` seconds back.
+    fn stick_with(tag: &str, files: &[(String, u64)]) -> App {
+        let root = std::env::temp_dir().join(format!("opendm858-ui-stick-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, ago) in files {
+            let p = root.join(name);
+            std::fs::write(&p, b"update").unwrap();
+            let t = std::time::SystemTime::now() - Duration::from_secs(*ago);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        let mut app = App::new();
+        app.usb.put(Some(crate::app::Stick { root, name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 })).unwrap();
+        app.run(crate::app::Action::FilesOpen);
+        app
+    }
+
     #[test]
-    fn the_update_browser_asks_before_it_installs() {
-        let (mut v, mut app) = (view(), App::new());
-        app.screen = Screen::Browse;
-        app.browse_dir = "/nonexistent".into();
-        app.browse_entries = vec![("opendm858-update.img".into(), false)];
+    fn an_update_on_the_stick_asks_before_it_installs() {
+        let mut v = view();
+        let mut app = stick_with("install", &[("opendm858-update.img".into(), 5)]);
         v.press(&mut app, "opendm858-update.img").unwrap();
+        assert_eq!(app.files_view.file.as_deref(), Some("opendm858-update.img"), "its page");
+        v.press(&mut app, "Install this update").unwrap();
         assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
-        // only Install and Cancel act while it asks; a tap beside them is taken without a word
+        // only Install and Cancel act while it asks, over the settings; a tap beside them is taken without a word
         v.tap(&mut app, 700, 160);
         assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
         assert!(app.toast.is_empty(), "{}", app.toast);
         v.press(&mut app, "Cancel").unwrap();
         assert_eq!(app.install_confirm(), None);
-        assert_eq!(app.screen, Screen::Browse);
+        assert!(app.settings_page().is_some(), "back on the file's page");
         v.press(&mut app, "Close").unwrap();
-        assert_eq!(app.screen, Screen::Main);
+        assert!(app.settings_page().is_none());
     }
 
     #[test]
@@ -815,58 +832,58 @@ mod tests {
         v.render(app);
     }
 
-    /// The update browser on a folder of `n` update files.
+    /// The USB stick's Files on a folder of `n` update files, the first the newest (on top).
     fn long_folder(n: usize) -> App {
-        let mut app = App::new();
-        app.screen = Screen::Browse;
-        app.browse_dir = "/nonexistent".into();
-        app.browse_entries = (0..n).map(|i| (format!("update-{i:02}.img"), false)).collect();
-        app
+        stick_with(&format!("long{n}"), &(0..n).map(|i| (format!("update-{i:02}.img"), 60 + i as u64)).collect::<Vec<_>>())
+    }
+
+    fn on_page(app: &App) -> Option<crate::app::settings::Sub> {
+        app.settings_page().and_then(|p| p.sub)
     }
 
     #[test]
-    fn a_long_folder_scrolls_and_a_drag_through_it_installs_nothing() {
+    fn a_long_folder_scrolls_and_a_drag_through_it_opens_nothing() {
+        use crate::app::settings::Sub;
         let (mut v, mut app) = (view(), long_folder(30));
-        // two entries a row, eight rows in the room: the last ones and Close are below it
+        // a file a row: the last ones are below the room
         assert!(v.visible(&app, "update-00.img"));
         assert!(!v.visible(&app, "update-29.img"));
-        assert!(!v.visible(&app, "Close"));
-        // a finger dragged up through the entries scrolls them, and nothing is installed
+        // a finger dragged up through the entries scrolls them, and opens nothing
         finger_drag(&mut v, &mut app, (700, 400), 150);
-        assert_eq!(app.install_confirm(), None);
+        assert_eq!(on_page(&app), Some(Sub::Files));
         assert!(!v.visible(&app, "update-00.img"), "the first rows went up out of the room");
-        // a tap on an entry in a list that scrolls still asks (the press held back, then let go with the lift)
+        // a tap on an entry in a list that scrolls still opens it (the press held back, then let go with the lift)
         v.press(&mut app, "update-29.img").unwrap();
-        assert_eq!(app.install_confirm(), Some("update-29.img"));
-        v.press(&mut app, "Cancel").unwrap();
+        assert_eq!((on_page(&app), app.files_view.file.as_deref()), (Some(Sub::File), Some("update-29.img")));
+        v.press(&mut app, "Back").unwrap();
+        assert_eq!(on_page(&app), Some(Sub::Files));
         // press scrolls to what it presses
         v.press(&mut app, "update-00.img").unwrap();
-        assert_eq!(app.install_confirm(), Some("update-00.img"));
-        v.press(&mut app, "Cancel").unwrap();
+        assert_eq!(app.files_view.file.as_deref(), Some("update-00.img"));
         v.press(&mut app, "Close").unwrap();
-        assert_eq!(app.screen, Screen::Main);
-        v.render(&app);
-        assert!(!v.visible(&app, "update-00.img"));
-        // opened again (Close scrolled it to the end), it starts at the top
-        app.screen = Screen::Browse;
+        assert!(app.settings_page().is_none());
+        // opened again, it starts at the top
+        app.run(crate::app::Action::FilesOpen);
         assert!(v.visible(&app, "update-00.img"));
-        assert!(!v.visible(&app, "Close"));
+        assert!(!v.visible(&app, "update-29.img"));
     }
 
     #[test]
     fn a_second_finger_cancels_a_press_the_list_still_holds_back() {
+        use crate::app::settings::Sub;
         let (mut v, mut app) = (view(), long_folder(30));
+        v.render(&app);
         // the list scrolls, so it holds a press back for a moment: a second finger lands within it
-        v.touch(&mut app, Touch::new(0, Phase::Down, 700, 140));
-        v.touch(&mut app, Touch::new(1, Phase::Down, 800, 300));
-        v.touch(&mut app, Touch::new(0, Phase::Up, 700, 140));
-        v.touch(&mut app, Touch::new(1, Phase::Up, 800, 300));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 700, 230));
+        v.touch(&mut app, Touch::new(1, Phase::Down, 800, 400));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 700, 230));
+        v.touch(&mut app, Touch::new(1, Phase::Up, 800, 400));
         v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_secs(1)));
         v.render(&app);
-        assert_eq!(app.install_confirm(), None, "the held-back press never clicks");
+        assert_eq!(on_page(&app), Some(Sub::Files), "the held-back press never clicks");
         // and the next finger taps as ever
         v.press(&mut app, "update-01.img").unwrap();
-        assert_eq!(app.install_confirm(), Some("update-01.img"));
+        assert_eq!(app.files_view.file.as_deref(), Some("update-01.img"));
     }
 
     #[test]
@@ -889,7 +906,8 @@ mod tests {
         let mut v = v;
         v.render(&app);
         let a = v.chart_area(&app).expect("the trend's plot");
-        assert_eq!((a.x, a.y, a.w, a.h), (70, 353, 858, 135), "the plot of the section's frame");
+        // (the limit test off: the reading card 217 px tall, the plot 25 px higher and taller than with its row)
+        assert_eq!((a.x, a.y, a.w, a.h), (70, 328, 858, 160), "the plot of the section's frame");
         // a pinch across it steps the span
         let (cx, cy) = (a.x + a.w / 2, a.y + a.h / 2);
         v.touches(&mut app, &[Touch::new(0, Phase::Down, cx - 50, cy)]);
@@ -1032,11 +1050,12 @@ mod tests {
         // every reading as it comes, redraws apart)
         app.set_input(0.0517);
         app.measure();
-        let in_section = |r: &&crate::ui::Rect| r.y >= 291 && r.y + r.h <= 525;
+        // (the limit test off: the card 217 px tall, the section's tab row from 266)
+        let in_section = |r: &&crate::ui::Rect| r.y >= 266 && r.y + r.h <= 525;
         let rects = v.render(&app);
         let area: i32 = rects.iter().filter(|r| !in_section(r)).map(|r| r.w * r.h).sum();
         // and the section takes its own, not the screen up to the digits
-        assert!(rects.iter().all(|r| in_section(&r) || r.y + r.h <= 291), "{rects:?}");
+        assert!(rects.iter().all(|r| in_section(&r) || r.y + r.h <= 266), "{rects:?}");
         assert!(area > 0 && area < 60_000, "a new last digit redraws {area} px");
     }
 
@@ -1054,7 +1073,8 @@ mod tests {
         assert!(v.bar_frame(&app).0.is_empty(), "a tenth of a millivolt is not a pixel of the bar");
         bar(&mut app, 0.0860);
         let rects = v.bar_frame(&app).0;
-        assert_eq!(rects, [Rect::new(20 + 791, 225, 3, 18)], "a millivolt: three columns of the track's rows");
+        // (the limit test off: the track's rows from 200, with no limits' row over the bar)
+        assert_eq!(rects, [Rect::new(20 + 791, 200, 3, 18)], "a millivolt: three columns of the track's rows");
         // across the zero: from the one end to the other, and still not the track
         bar(&mut app, -0.0910);
         let rects = v.bar_frame(&app).0;
@@ -1157,8 +1177,8 @@ mod tests {
         }
         let mark = told(&v);
         bar_at(&mut app, -0.0650);
-        // 5 mV: the seventeen columns from 264 to 280
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 225, 17, 18)]);
+        // 5 mV: the seventeen columns from 264 to 280 (the limit test off: the track's rows from 200)
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 200, 17, 18)]);
         assert_eq!(told(&v), mark, "copied: the screen drew nothing");
         whole(&mut v, &app, "copied");
         // the range's list hangs from its button over the track's columns 197 to 294, the fill's end among them
@@ -1183,7 +1203,7 @@ mod tests {
         v.bar_frame(&app);
         let mark = told(&v);
         bar_at(&mut app, -0.0650);
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 225, 17, 18)]);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 200, 17, 18)]);
         assert_eq!(told(&v), mark, "the list is gone: copied");
         whole(&mut v, &app, "after the list");
         // the settings take the whole screen: the bar is out of sight, and a move of it draws nothing
@@ -1206,7 +1226,7 @@ mod tests {
         whole(&mut v, &app, "back from the page");
         let mark = told(&v);
         bar_at(&mut app, -0.0100);
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 422, 225, 35, 18)]);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 422, 200, 35, 18)]);
         assert_eq!(told(&v), mark);
         whole(&mut v, &app, "copied again");
     }
@@ -1306,7 +1326,8 @@ mod tests {
             app.measure();
             for r in v.render(&app) {
                 drawn += r.w * r.h;
-                assert!(r.y >= 291 && r.y + r.h <= 525, "a scroll redraws the section only: {r:?}");
+                // (the limit test off: the section from 266)
+                assert!(r.y >= 266 && r.y + r.h <= 525, "a scroll redraws the section only: {r:?}");
             }
         }
         assert!(drawn > 0, "the readings moved");
@@ -1854,7 +1875,8 @@ mod tests {
         }
         let px = v.canvas(&app).px.clone();
         let danger = app.theme.danger;
-        let ticks = (70..928).filter(|&x| (353..358).any(|y| px[(y * W + x) as usize] == danger)).count();
+        // (the chart's top at 328 while the limit test is off)
+        let ticks = (70..928).filter(|&x| (328..333).any(|y| px[(y * W + x) as usize] == danger)).count();
         assert!(ticks > 0, "a red tick at the top of the chart");
     }
 
