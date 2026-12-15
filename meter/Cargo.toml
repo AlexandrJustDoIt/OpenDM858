@@ -10,6 +10,7 @@ license = "GPL-2.0-or-later"
 libc = "0.2"
 opendm858-dmm = { path = "../dmm" }
 opendm858-hal = { path = "../hal" }
+opendm858-remote = { path = "../remote" }
 opendm858-render = { path = "../render" }
 # The UI toolkit (spike): its software renderer, path drawing for icons and the trend, and TrueType fonts
 # rendered at run time. No windowing backend: the meter drives Slint through its own platform (src/ui).

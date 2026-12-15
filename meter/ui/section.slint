@@ -166,6 +166,7 @@ component SecondView inherits Rectangle {
         align: left;
         text-left: 14px;
         font-size: 14px;
+        enabled: !Meter.remote;
         clicked => { Meter.second-pick(); }
         Icon {
             x: parent.width - 14px - self.width;
@@ -185,6 +186,7 @@ component SecondView inherits Rectangle {
         text: "SWAP";
         font-size: 14px;
         spacing: 0.56px;
+        enabled: !Meter.remote;
         clicked => { Meter.swap(); }
     }
     if Meter.second-on: Rectangle {
@@ -423,6 +425,7 @@ export component Section inherits Rectangle {
         x: Grid.rail-x(7);
         y: root.row-y - Grid.edge;
         text: "CLEAR";
+        enabled: !Meter.remote;
         clicked => { Meter.trend-clear(); }
     }
 

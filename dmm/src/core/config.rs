@@ -8,7 +8,8 @@
 use opendm858_hal::dm858::sensor::SensorType;
 
 use super::math::Quantity;
-use crate::settings::{Function, Rate};
+use crate::reading::Unit;
+use crate::settings::{Function, Rate, TempUnit};
 
 /// The user filter's kind: the meter's choice by function and rate ([`FilterSpec::effective`]), off, a moving average
 /// (a new average every reading), or a repeating one (one average per `count` readings).
@@ -66,6 +67,8 @@ pub struct MeasConfig {
     pub function: Function,
     /// The Sensor function's sensor type; `None` for the others.
     pub sensor: Option<SensorType>,
+    /// The unit the Sensor function's temperatures are in (the others: Celsius, unused).
+    pub temp_unit: TempUnit,
     pub range: u8,
     /// The range was picked by autorange.
     pub auto: bool,
@@ -78,6 +81,17 @@ pub struct MeasConfig {
     /// What the value is: the measured quantity, or dB or dBm of it.
     pub quantity: Quantity,
     pub cal: CalId,
+}
+
+impl MeasConfig {
+    /// The unit its readings are in: the function's, a temperature's in the unit it was read in.
+    pub fn unit(&self) -> Unit {
+        if self.function == Function::Sensor {
+            self.temp_unit.unit()
+        } else {
+            self.function.unit()
+        }
+    }
 }
 
 /// A configuration's place in its [`ConfigTable`].
@@ -145,6 +159,7 @@ mod tests {
         MeasConfig {
             function: Function::Dcv,
             sensor: None,
+            temp_unit: TempUnit::C,
             range,
             auto: true,
             period_ns: 6_250_000,

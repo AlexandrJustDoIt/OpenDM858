@@ -992,6 +992,19 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_wlan_up(wlan.is_some());
     g.set_wlan_bars(if wlan.is_some() { app.wifi_bars() } else { 0 });
     g.set_remote_on(app.remote_on);
+    // a program has the meter: LOCAL, the locks, its glyph (blinking twice a second while it asks where the meter is),
+    // the display it switched off
+    use opendm858_dmm::scpi::RemoteMode;
+    g.set_remote(app.program_has_meter());
+    g.set_lockout(app.remote_mode == RemoteMode::Lockout);
+    let blink = app.identify && (app.meter.now_ns() / 500_000_000) % 2 == 1;
+    g.set_program_glyph((app.program_has_meter() || app.identify) && !blink);
+    g.set_display_off(!app.display_on);
+    g.set_temp_unit(match app.meter.settings().temp_unit {
+        opendm858_dmm::settings::TempUnit::C => 0,
+        opendm858_dmm::settings::TempUnit::F => 1,
+        opendm858_dmm::settings::TempUnit::K => 2,
+    });
     g.set_usb_in(app.stick().is_some());
     g.set_handle_mark(match app.handle_mark() {
         crate::app::Mark::Quiet => 0,
@@ -1250,7 +1263,7 @@ impl Writer {
         let symbol = match app.meter.calculation() {
             Calculation::Db => "dB",
             Calculation::Dbm => "dBm",
-            _ => app.meter.settings().function.unit().symbol(),
+            _ => app.meter.settings().unit().symbol(),
         };
         let unit = places.map_or_else(|| app.main_parts().1, |p| format!("{}{symbol}", p.prefix));
         let disp = if unit.is_empty() { 1.0 } else { 1.0 / layout::unit_mul(&unit) };
@@ -1844,7 +1857,7 @@ fn push_hist(
             let unit = format!("{prefix}{}", match app.meter.calculation() {
                 Calculation::Db => "dB",
                 Calculation::Dbm => "dBm",
-                _ => app.meter.settings().function.unit().symbol(),
+                _ => app.meter.settings().unit().symbol(),
             });
             for (i, text) in scale::axis_labels(&a, factor).iter().enumerate() {
                 let zero = text.bytes().all(|c| matches!(c, b'0' | b'.' | b'-'));
@@ -1899,7 +1912,7 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
     let (drift, drift_unit) = match (app.fine_places(), wr.places) {
         (Some(fine), _) => {
             let (text, prefix) = drift_text(per_min, fine);
-            (text, format!("{prefix}{}/min", app.meter.settings().function.unit().symbol()))
+            (text, format!("{prefix}{}/min", app.meter.settings().unit().symbol()))
         }
         // no figure to take the places from: the read-out's, one finer
         (None, Some(p)) => (signed(per_min / p.factor, p.dec + 1), format!("{unit}/min")),
@@ -2001,7 +2014,7 @@ fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
                 let places = s.last.as_ref().and_then(|r| crate::app::places(r, settings.rate));
                 let (factor, prefix) = places.map_or_else(|| scale::axis_prefix(&a), |p| (p.factor, p.prefix));
                 ylabels = value_labels(&a, factor, rows);
-                unit = format!("{prefix}{}", settings.function.unit().symbol());
+                unit = format!("{prefix}{}", settings.unit().symbol());
             }
         }
     }
@@ -2055,7 +2068,7 @@ fn label_units(app: &App, axis: &scale::Axis) -> (f64, &'static str, &'static st
     let symbol = match db {
         Calculation::Db => "dB",
         Calculation::Dbm => "dBm",
-        _ => app.meter.settings().function.unit().symbol(),
+        _ => app.meter.settings().unit().symbol(),
     };
     (factor, prefix, symbol)
 }
@@ -2133,6 +2146,7 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
         note: row.note.as_str().into(),
         label: row.label.as_str().into(),
         off: row.off,
+        locked: row.locked,
         signal: -1,
         at: -1,
         ..Default::default()

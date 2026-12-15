@@ -6,8 +6,8 @@
 //! The crate is platform independent: [`Function`], [`Range`] and [`Rate`] mirror the values the stock app sends to its
 //! hardware daemon; [`core`] is the measurement core - the acquisition that owns the front end, the readings, their
 //! memory and statistics, the user calculations the app offers (`REL`, `dB`, `dBm`, min/max/average) - and the
-//! one source of every number the meter shows or answers; [`scpi`] parses the three command sets the app knows (Rigol,
-//! Agilent 34401A, Fluke 45).
+//! one source of every number the meter shows or answers; [`scpi`] is the language a program drives the meter with
+//! (Keysight's Truevolt commands, or the 34401A's).
 //!
 //! Hardware access is behind `opendm858_hal::dm858::frontend::Converter`, so the whole crate runs and is tested on a PC.
 

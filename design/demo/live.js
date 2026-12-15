@@ -240,7 +240,7 @@ function setAct(k) {
   // the list under a row's button: its button again, or a touch beside it, shuts it
   else if (verb === 'menu') ui.set.menu = a && ui.set.menu !== a ? a : null;
   // a choice: of a few in the row, from the list under a button, or of a network on its page (which then goes back)
-  else if (verb === 'pick') { c[a] = b; ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } }
+  else if (verb === 'pick') { c[a] = b; ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } if (a === 'tunit') sim.setTempUnit(b); }
   else if (verb === 'theme') { app.pal = a; ui.set.menu = null; render(); }
   else if (verb === 'goto') { ui.set = null; ui.ttab = a; }
   else if (verb === 'kb') { const sp = kbSpec(a); ui.kb = { key: a, text: '', fresh: !!(sp.kind === 'si' || sp.cur), unit: sp.kind === 'si' ? sp.cur.u : '', neg: sp.kind === 'si' ? sp.cur.v < 0 : !!sp.neg, signed: false, shift: false, err: '' }; }
@@ -583,6 +583,7 @@ function curAct(k) {
   else if (k === 'clear') ui.msgs = [];
   // TAKE BACK blocks remote control, as the tile does: watching stays
   else if (k === 'takeback') { ui.remote = false; ui.remoteCtl = false; pushMsg('info', 'Control is back at the meter: remote control is blocked', { pane: 'network' }); }
+  else if (k === 'identoff') ui.ident = false;
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
   else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
@@ -611,8 +612,25 @@ function powerKey() {
   else ui.power = true;
 }
 
+// a program's control: LOCAL gives the meter back to the panel (and its display); the program stays connected, and its
+// next command takes the meter again. A locked control, or LOCAL under a lockout, says why it does nothing
+const LOCKED = 'A program controls the meter: LOCAL gives it back';
+function local() {
+  if (!ui.prog || ui.ctl === 'local') return;
+  if (ui.ctl === 'lockout') { toast('The program has locked LOCAL out: only it can give the meter back'); return; }
+  ui.ctl = 'local'; ui.dispOff = false; ui.ident = false; ui.dd = 0;
+  pushMsg('info', `The panel has the meter again: ${ui.prog.at} stays connected`, { pane: 'network' });
+}
+// the panel's keys: SHIFT is LOCAL while a program has the meter, as on Keysight's meters; any other key is locked then
+function panelKey(k) {
+  if (ui.prog && ui.ctl !== 'local') { if (k === 'shift') local(); else toast(LOCKED); }
+  else toast(k === 'shift' ? 'SHIFT: a key\u2019s second function (not in the demo)' : 'The panel\u2019s keys are not in the demo');
+}
+
 function act(a) {
-  if (a.startsWith('fn:')) sim.setFn(a.slice(3));
+  if (a === 'local' || a === 'lockedout') local();
+  else if (a === 'locked') toast(LOCKED);
+  else if (a.startsWith('fn:')) sim.setFn(a.slice(3));
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
   else if (a.startsWith('set:')) setAct(a.slice(4));
@@ -642,8 +660,11 @@ function act(a) {
 }
 
 // ---------------------------------------------------------------- the page: its controls, keys, the URL
+// what the program does, as the page's list names it
+const progNow = () => !ui.prog ? '' : ui.ctl === 'local' ? 'local' : ui.ctl === 'lockout' ? 'lockout' : ui.dispOff ? 'dispoff' : ui.ident ? 'ident' : 'remote';
 function updatePanel() {
   $('palette').value = app.pal;
+  $('program').value = progNow();
   $('smooth').checked = app.fps > 30;
 }
 function readHash() {
@@ -685,6 +706,15 @@ function buildPanel() {
     ['rel', 'REL on resistance: -119 Ω', () => { pinned('2w', 0, 1, 119); setTimeout(() => { sim.toggleRel(); sim.pin = 0; sim.clearStats(); }, 1200); }],
     ['lim', 'Limits outside the range: AC volts on 100 mV', () => pinned('acv', 0, 1, 0.05)],
   ];
+  // a program over SCPI and what it does to the screen
+  const PROGRAM = [['', 'None connected'], ['remote', 'Has the meter, over VXI-11 (REMOTE)'], ['lockout', 'Has it, LOCAL locked out (SYST:RWLock)'],
+    ['dispoff', 'Has it, the display off (DISPlay OFF)'], ['ident', 'Has it, asks where it is (LXI identify)'], ['local', 'Connected; the panel has the meter (after LOCAL)']];
+  $('program').innerHTML = PROGRAM.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+  $('program').addEventListener('change', e => { const k = e.target.value;
+    ui.prog = k ? { at: '192.0.2.50', via: 'VXI-11' } : null; ui.ctl = !k || k === 'local' ? 'local' : k === 'lockout' ? 'lockout' : 'remote';
+    ui.dispOff = k === 'dispoff'; ui.ident = k === 'ident'; ui.dd = 0; render(); });
+  $('shiftkey').addEventListener('click', () => { panelKey('shift'); render(); });
+  $('otherkey').addEventListener('click', () => panelKey('other'));
   $('stress').innerHTML = STRESS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
   $('stress').addEventListener('change', e => { STRESS.find(x => x[0] === e.target.value)[2](); render(); });
   $('smooth').addEventListener('change', e => { app.fps = e.target.checked ? 60 : 20; });
@@ -708,6 +738,7 @@ function buildPanel() {
     if (e.key === 'p') { const ks = Object.keys(PAL); app.pal = ks[(ks.indexOf(app.pal) + 1) % ks.length]; render(); }
     else if (e.key === 'h' || e.key === ' ') { sim.toggleRun(); e.preventDefault(); }
     else if (e.key === 'o') powerKey();
+    else if (e.key === 's') { panelKey('shift'); render(); }
     else return;
   });
 }

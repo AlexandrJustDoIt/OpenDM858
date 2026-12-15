@@ -782,6 +782,10 @@ export component Settings inherits Rectangle {
             if r.kind == 6: FactRow { line: r; right: root.right; }
             if r.kind == 7: SliderRow { line: r; right: root.right; }
             if r.kind == 8: PickRow { line: r; index: i; right: root.right; }
+            // a program has the meter: the row does nothing, and a touch on it says why
+            if r.locked: TouchArea {
+                clicked => { Meter.locked-note(); }
+            }
         }
     }
     // where the pane is, when it is longer than its room: a mark at the screen's edge

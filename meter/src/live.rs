@@ -26,6 +26,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     });
     let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(0, Default::default()));
     let mut first_frame = true;
+    let scpi_cfg = crate::scpi::config(hw.scpi.as_deref(), hw.vxi11.as_deref(), true);
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
     app.timesync = Some(crate::timesync::TimeSync::start());
     app.timebase = Some(crate::timebase::Timebase::start(&app::App::default_state_path()));
@@ -42,6 +43,10 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     // Remote control lets the browser use it (touches, commands, uploads). OPEN_DM_REMOTE_ADDR moves the server.
     let remote = Arc::new(serve::Shared::new());
     let remote_addr = std::env::var("OPEN_DM_REMOTE_ADDR").unwrap_or_else(|_| "0.0.0.0:80".to_string());
+    // programs drive the meter over the network (SCPI on the socket, VXI-11), while the settings have it on
+    let web_port = remote_addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
+    let mut scpi = crate::scpi::Scpi::new(scpi_cfg, &app, web_port);
+    let mut lxi_at = std::time::Instant::now() - std::time::Duration::from_secs(10);
     let remote_running = match serve::start_server(&remote_addr, Arc::clone(&remote)) {
         Ok(()) => {
             eprintln!("opendm858: the screen at http://{remote_addr}/");
@@ -192,6 +197,14 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             };
             let _ = reply.send(answer);
             user = true;
+        }
+
+        // what programs sent over the network, run on the meter as its own controls would
+        scpi.turn(&mut app, Some((view.frame_words(), crate::ui::layout::W as usize)));
+        // the LXI identification the web server gives, current to a second (a DHCP lease, a Wi-Fi network)
+        if remote_running && lxi_at.elapsed() >= std::time::Duration::from_secs(1) {
+            lxi_at = std::time::Instant::now();
+            remote.set_lxi(app.lxi_identification());
         }
 
         let cur_fn = app.meter.settings().function;

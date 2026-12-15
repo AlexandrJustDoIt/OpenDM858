@@ -32,15 +32,12 @@ A power cycle from FEL/custom boot returns the instrument to stock.
 
 ## 3. Build (before booting)
 
-### 3.1 Userspace (`opendm858`, `opendm858-dmmd`) for ARM
+### 3.1 Userspace (`opendm858`) for ARM
 From the repository root:
 ```bash
 cd meter && cargo build --release --target armv7-unknown-linux-musleabihf
-cd ../dmmd && cargo build --release --target armv7-unknown-linux-musleabihf
 ```
-Artifacts:
-- `meter/target/armv7-unknown-linux-musleabihf/release/opendm858`
-- `dmmd/target/armv7-unknown-linux-musleabihf/release/opendm858-dmmd`
+Artifact: `meter/target/armv7-unknown-linux-musleabihf/release/opendm858`
 
 ### 3.2 Initramfs (required after changing `opendm858`/rcS)
 `fel-boot.sh` loads an initramfs that contains `opendm858` and the display modules (from `out/base/modules.tar.gz`). If the initramfs is older than the built modules, `fel-boot.sh` (by default) refuses to run.

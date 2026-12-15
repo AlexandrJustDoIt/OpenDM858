@@ -14,7 +14,7 @@ import "fonts/DSEG7Classic-BoldItalic.ttf";
 import { Theme, Faces } from "theme.slint";
 import { Meter, ButtonData, PageLine } from "meter.slint";
 import { Grid } from "grid.slint";
-import { Rail } from "rail.slint";
+import { Rail, RailBtn } from "rail.slint";
 import { ReadingCard } from "reading.slint";
 import { Section } from "section.slint";
 import { Keys } from "keys.slint";
@@ -115,6 +115,33 @@ export component MainWindow inherits Window {
     }
     if Meter.kb-shown: KeyboardSheet {}
     if Meter.update-shown: UpdateDialog {}
+    // a program switched the display off (DISPlay OFF): the ground and nothing on it but one line and LOCAL, in the
+    // screen's middle. The meter measures on, and the backlight stays, so whoever looks sees why it is dark; the
+    // power menu still comes over it
+    if Meter.display-off: Rectangle {
+        background: Theme.bg;
+        TouchArea {}
+        Text {
+            y: 265px;
+            width: parent.width;
+            height: 20px;
+            text: "Display off by a program";
+            color: Theme.dim;
+            font-size: 16px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        RailBtn {
+            x: Math.round((parent.width - self.width) / 2 / 1px) * 1px;
+            y: 301px - Grid.edge;
+            text: "LOCAL";
+            tinted: true;
+            dot: false;
+            tint: Theme.warn;
+            enabled: !Meter.lockout;
+            clicked => { Meter.local(); }
+        }
+    }
     // the power key's menu: over everything
     if Meter.power-shown: PowerDialog {}
     if Meter.toast != "": Toast {

@@ -159,6 +159,8 @@ export struct SettingsRow {
     label: string,
     on: bool,
     off: bool,
+    // a program has the meter: dimmed as `off`, and a touch says why
+    locked: bool,
     armed: bool,
     warn: bool,
     wide: bool,
@@ -244,6 +246,14 @@ export global Meter {
     in property <bool> wlan-up;
     in property <int> wlan-bars;
     in property <bool> remote-on;
+    // a program has the meter (REMOTE): the panel is for looking and RUN is LOCAL; `lockout`: LOCAL is the program's
+    // too. Its glyph on the rail (blinking while it asks where the meter is); the display it switched off
+    in property <bool> remote;
+    in property <bool> lockout;
+    in property <bool> program-glyph;
+    in property <bool> display-off;
+    // the unit temperatures are read in, for the SENSOR key's symbol: 0 Celsius, 1 Fahrenheit, 2 kelvin
+    in property <int> temp-unit;
 
     // the main read-out: its value, a character a cell (a decimal point shares its digit's), so a new reading redraws
     // only the characters that changed
@@ -431,6 +441,9 @@ export global Meter {
     in property <string> toast;
 
     callback run-hold();
+    // LOCAL: the panel takes the meter back from a program; a locked control's touch: the note that says why
+    callback local();
+    callback locked-note();
     // the rail's LIMITS button, PASS or FAIL while the test is on: the limits' page
     callback limits();
     callback single();

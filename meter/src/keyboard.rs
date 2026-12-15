@@ -241,10 +241,15 @@ impl Keyboard {
             }
             KbTarget::LimitLo | KbTarget::LimitHi => {
                 let f = app.meter.settings().function;
+                let unit = app.meter.settings().temp_unit;
+                // a temperature: from absolute zero to a fifth past the hottest thermocouple's top, in the unit shown
+                if f == Function::Sensor {
+                    let (min, max) = (unit.from_celsius(-273.15), unit.from_celsius(1.2 * 1820.0));
+                    return KbKind::Si { units: units_of(unit.unit()), min, max, negative: min < 0.0 };
+                }
                 let top = match f {
                     Function::Freq => 1e6,
                     Function::Period => 1.0,
-                    Function::Sensor => 1820.0,
                     Function::Diode => 2.0,
                     Function::Cont => 1000.0,
                     f => {
@@ -253,7 +258,7 @@ impl Keyboard {
                     }
                 };
                 let max = 1.2 * top;
-                let negative = matches!(f, Function::Dcv | Function::Dci | Function::Sensor);
+                let negative = matches!(f, Function::Dcv | Function::Dci);
                 KbKind::Si { units: units_of(f.unit()), min: if negative { -max } else { 0.0 }, max, negative }
             }
             KbTarget::Ip | KbTarget::Mask | KbTarget::Gw | KbTarget::Dns => KbKind::Number,
@@ -625,6 +630,8 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
         Unit::Hertz => &[("MHz", 1e6), ("kHz", 1e3), ("Hz", 1.0)],
         Unit::Second => &[("s", 1.0), ("ms", 1e-3), ("\u{b5}s", 1e-6)],
         Unit::DegreeCelsius => &[("\u{b0}C", 1.0)],
+        Unit::DegreeFahrenheit => &[("\u{b0}F", 1.0)],
+        Unit::Kelvin => &[("K", 1.0)],
         Unit::None => &[("", 1.0)],
     }
 }

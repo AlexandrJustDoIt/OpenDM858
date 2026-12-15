@@ -70,7 +70,7 @@ pub fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, stamps:
     let (unit, function, range) = match memory.config(r.cfg) {
         Some(c) => {
             let unit = match c.quantity {
-                Quantity::Measured => unit_name(c.function.unit()),
+                Quantity::Measured => unit_name(c.unit()),
                 Quantity::Db { .. } => "dB",
                 Quantity::Dbm { .. } => "dBm",
             };
@@ -106,6 +106,8 @@ fn unit_name(u: Unit) -> &'static str {
         Unit::Hertz => "Hz",
         Unit::Second => "s",
         Unit::DegreeCelsius => "degC",
+        Unit::DegreeFahrenheit => "degF",
+        Unit::Kelvin => "K",
         Unit::None => "",
     }
 }
@@ -153,6 +155,7 @@ mod tests {
         MeasConfig {
             function,
             sensor: None,
+            temp_unit: Default::default(),
             range,
             auto: false,
             period_ns: 6_250_000,

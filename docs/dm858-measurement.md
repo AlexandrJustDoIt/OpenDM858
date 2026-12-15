@@ -1,7 +1,7 @@
 # The measurement core
 
 One part of OpenDM858 measures: the core in `dmm/src/core/`. It owns the front end, makes the readings, keeps them,
-and works out what follows from them. The screen, SCPI (`dmmd`), the web page, the trend chart, the statistics, the
+and works out what follows from them. The screen, SCPI, the web page, the trend chart, the statistics, the
 limits and the continuity beeper read it; none of them makes or changes a number of its own.
 
 ## A reading
@@ -195,19 +195,17 @@ conversion tagged with the truth so the tests can check what the core made of it
 
 ## SCPI
 
-`dmmd` runs the same core. `READ?` stops the trigger model, arms it and returns fresh readings (after a function change,
-settled readings of the new function); `INIT` arms it and `FETC?` returns what it took (-230 when there is no reading
-of the present configuration); `TRIG:COUN` and `SAMP:COUN` count apart; `READ?` that would wait for a bus trigger is
--214. An overload is 9.9E+37 by its sign, a reading without a number 9.91E+37.
+SCPI (`dmm/src/scpi/`, [scpi.md](scpi.md)) runs on the same core, through the app. `READ?` stops the trigger model,
+arms it with the trigger settings and answers the readings it takes - fresh ones, taken after a configuration change
+and its settling; `INIT` arms it and `FETC?` answers what it took once it is done; `TRIG:COUN` and `SAMP:COUN` count
+apart; a `READ?` that would wait for a bus trigger is -214. The reading memory SCPI reads is a window of the core's
+memory: the acquisition's readings, the oldest taken out by `R?` and `DATA:REMove?`. An overload is 9.9E+37 by its
+sign, a reading without a number 9.91E+37.
 
-Numbers are written as the stock firmware writes them, eight decimals in scientific notation (`-6.25665493E-06`,
-`0.00000000E+00`; `DIG` takes 4 to 8). `CONF?` answers as the stock does: the function by its 34401A name, the range in
-use and the resolution the read-out shows there (`VOLT 1.00000000E+01,1.00000000E-04`; a function without a range
-answers with its name). The rate can also be set the stock's way, as integration time in power-line cycles:
-`[SENSe:]<function>:NPLC 0.4|5|20` (Fast, Medium, Slow; a value between rounds up, `MIN` is 0.4, `MAX` and `DEF` 20)
-on DCV, DCI, RES and FRES, and `<function>:NPLC?` answers it. Two differences remain: the rate is one for all
-functions, where the stock keeps an NPLC per function, and `CONF?` gives the resolution of our read-out - 4.5 digits
-at Fast, where the stock's says 3.5.
+Numbers are written as Keysight's meters write them, nine digits with their signs (`+1.49998600E+00`). The rate is
+the integration time in power-line cycles: `[SENSe:]<function>:NPLC 0.4|5|20` (Fast, Medium, Slow; a value between
+rounds up, beyond 20 is 20 and -222), a resolution the fastest rate that reaches it on the range in use. Each function
+keeps its own range, rate and null on SCPI's side, the present function's following the core.
 
 ## Checked on the meter, still to come
 

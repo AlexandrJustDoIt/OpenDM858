@@ -84,10 +84,9 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   the same prefix, their decimals following the axis step. An overload on show keeps its range's places.
 - **The average and the standard deviation take one place more** (`Places::finer`): the average of many readings
   resolves more than one of them (see below), and a deviation below a count would otherwise read zero.
-- **SCPI writes every number with eight decimals** in scientific notation (`-6.25665493E-06`), whatever the range,
-  as the stock firmware does: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?` gives
-  the range in use and the resolution the read-out shows there (`VOLT 1.00000000E+01,1.00000000E-04`); `DIG` sets 4
-  to 8 decimals.
+- **SCPI writes every number with nine significant digits** in scientific notation (`-6.25665493E-06`), whatever
+  the range, as Keysight's meters do: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?`
+  gives the range in use and the resolution the read-out shows there (`"VOLT +1.00000000E+01,+1.00000000E-04"`).
 
 These cases are pinned by `every_range_reads_to_its_resolution`, `the_sign_and_the_point_keep_their_places_on_a_range`
 and `the_statistics_read_as_the_read_out_does` (`meter/src/app/tests.rs`).
@@ -177,7 +176,7 @@ a run of hours for the Allan deviation; the Fluke alongside for linearity.
 ## The noise measured
 
 2026-12-10, on a 4-wire (Kelvin) short at the input terminals, the current inputs open; the meter on for hours (the
-SoC at 52-54 degrees). Our firmware through SCPI (`dmmd`, `CONF`, `RATE`, `SAMP:COUN`, `READ?`), single readings
+SoC at 52-54 degrees). Our firmware through SCPI (`CONF`, `RATE`, `SAMP:COUN`, `READ?`), single readings
 (no filter): 200 readings a rate
 on DCV and 4WR, 100 (Slow 50) elsewhere, the first 5 of each set dropped. The table gives the readings' standard
 deviation in counts of the rating the read-out shows at that rate - 4.5 digits at Fast and Medium, 5.5 at Slow - and
@@ -370,7 +369,7 @@ and the stock's:
 | Full scales, overrange, the converter's ceiling | `hal/src/dm858/range.rs` |
 | Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `meter/src/app/text.rs` |
 | The statistics, the axis prefix, the cursor | `push_trend` - `meter/src/ui/bind.rs`, through `App::places` |
-| How SCPI writes a number, `CONF?` | `scpi_number` - `dmm/src/reading.rs`; `DECIMALS` - `dmm/src/core/format.rs`; `configuration` - `dmmd/src/session.rs` |
+| How SCPI writes a number, `CONF?` | `nr3`, `reading` - `dmm/src/scpi/format.rs`; `conf_text`, `resolution` - `dmm/src/scpi/model.rs` |
 | The cells and the value's size | `Digits`, `Value` - `meter/ui/readout.slint`; the shape in `meter/src/ui/bind.rs` |
 | Conversion periods | `hal/src/dm858/timing.rs` |
 | Rate windows | `dmm/src/core/timing.rs` |

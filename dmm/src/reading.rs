@@ -18,6 +18,8 @@ pub enum Unit {
     Hertz,
     Second,
     DegreeCelsius,
+    DegreeFahrenheit,
+    Kelvin,
     /// No unit (a ratio, e.g. after a dB calculation).
     None,
 }
@@ -32,6 +34,8 @@ impl Unit {
             Self::Hertz => "Hz",
             Self::Second => "s",
             Self::DegreeCelsius => "°C",
+            Self::DegreeFahrenheit => "°F",
+            Self::Kelvin => "K",
             Self::None => "",
         }
     }

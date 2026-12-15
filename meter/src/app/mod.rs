@@ -33,6 +33,7 @@ mod messages;
 mod meter;
 mod ota;
 mod overlay;
+mod remote;
 pub mod settings;
 mod sheet;
 mod smooth;
@@ -53,6 +54,7 @@ pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub(crate) use ota::note_lines;
 pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
+pub use remote::Remote;
 pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
 pub use text::{full_scale_label, is_overload, places, range_prefix, Places};
@@ -183,6 +185,27 @@ pub struct App {
     pub boot_default: bool,
     /// A browser on the network may use the meter (System > Remote control); the screen is served either way, by `live`.
     pub remote_on: bool,
+    /// Programs may drive the meter over the network (SCPI on the socket and VXI-11): the setting, and the language.
+    pub scpi_on: bool,
+    pub scpi_language: opendm858_dmm::scpi::Language,
+    /// Who controls the meter: the panel, or a program (remote.rs).
+    pub remote_mode: opendm858_dmm::scpi::RemoteMode,
+    /// The programs connected (their addresses), and what of the servers could not start.
+    /// The programs connected: each one's address and how it came (VXI-11, the socket).
+    pub scpi_peers: Vec<(String, &'static str)>,
+    pub scpi_errors: Vec<String>,
+    /// LOCAL was pressed: the loop hands the meter back.
+    pub(super) local_asked: bool,
+    /// A program blanked the read-out (DISPlay OFF), or asks the meter to show it is the one looked for (LXI identify).
+    pub display_on: bool,
+    pub identify: bool,
+    /// mDNS: the meter announces itself on the network; the service name asked for (empty: the meter's own).
+    pub mdns_on: bool,
+    pub mdns_name: String,
+    /// The service name mDNS announces the meter with: the one asked for, or another after a conflict.
+    pub mdns_resolved: String,
+    /// The remote control's changes come in bursts: they are saved once they stop (and on LOCAL).
+    pub(super) save_after: Option<std::time::Instant>,
     /// The wired interface as the top bar shows it; refreshed with `refresh_net_status`.
     pub lan_state: crate::net::LinkStatus,
     /// The WiFi dongle's interface; `None` when the meter has none (no second line in the top bar).
@@ -345,6 +368,65 @@ impl Default for App {
     }
 }
 
+/// What a control a program's REMOTE locks says when it is touched.
+pub const PROGRAM_LOCKED: &str = "A program controls the meter: LOCAL gives it back";
+
+impl App {
+    /// A program has the meter (REMOTE, or REMOTE with LOCAL locked out): the panel is for looking.
+    pub fn program_has_meter(&self) -> bool {
+        self.remote_mode != opendm858_dmm::scpi::RemoteMode::Local
+    }
+
+    /// Why `a` does nothing now, while a program has the meter; `None`: it may run.
+    fn remote_refuses(&self, a: Action) -> Option<&'static str> {
+        use opendm858_dmm::scpi::RemoteMode;
+        match self.remote_mode {
+            RemoteMode::Local => None,
+            RemoteMode::Lockout if a == Action::Local => Some("The program has locked LOCAL out: only it can give the meter back"),
+            _ if a.free_while_remote() => None,
+            _ => Some(PROGRAM_LOCKED),
+        }
+    }
+
+    /// Who has the meter, in words: a program's address and how it came, or how many are connected.
+    pub fn program_words(&self) -> (String, String) {
+        let lockout = self.remote_mode == opendm858_dmm::scpi::RemoteMode::Lockout;
+        let panel = if lockout { "it has locked LOCAL out too" } else { "the panel is locked" };
+        match self.scpi_peers.as_slice() {
+            [(at, via)] => (format!("A program at {at} controls the meter"), format!("over {via}; {panel}")),
+            [] => ("A program controls the meter".into(), panel.into()),
+            more => (format!("{} programs are connected", more.len()), format!("one controls the meter; {panel}")),
+        }
+    }
+
+    /// The programs connected, as the settings and the Network pane say it.
+    pub fn programs_text(&self) -> String {
+        match self.scpi_peers.as_slice() {
+            [] => "none".into(),
+            [(at, _)] if self.program_has_meter() => format!("1, {at}, in control"),
+            [(at, _)] => format!("1, {at}"),
+            more => format!("{}{}", more.len(), if self.program_has_meter() { ", one in control" } else { "" }),
+        }
+    }
+}
+
+impl App {
+    /// The unit temperatures are read and shown in (the settings' Unit, SCPI's UNIT:TEMP). The core reads in it from
+    /// now on and starts the readings again; the limits, temperatures while the Sensor function is on, keep their
+    /// meaning in it.
+    pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
+        let was = self.meter.settings().temp_unit;
+        if u == was {
+            return;
+        }
+        if self.meter.settings().function == opendm858_dmm::settings::Function::Sensor {
+            self.limit_lo = u.from(was, self.limit_lo);
+            self.limit_hi = u.from(was, self.limit_hi);
+        }
+        self.meter.set_temp_unit(u);
+    }
+}
+
 impl App {
     /// DCV, auto range, 99.996 mV on the simulated input (the reference picture's value), on a core that moves a
     /// frame at a time.
@@ -386,6 +468,18 @@ impl App {
             beeper_hz: STOCK_TONE_HZ,
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
+            scpi_on: true,
+            scpi_language: opendm858_dmm::scpi::Language::Truevolt,
+            remote_mode: opendm858_dmm::scpi::RemoteMode::Local,
+            scpi_peers: Vec::new(),
+            scpi_errors: Vec::new(),
+            local_asked: false,
+            display_on: true,
+            identify: false,
+            mdns_on: true,
+            mdns_name: String::new(),
+            mdns_resolved: String::new(),
+            save_after: None,
             lan_state: crate::net::LinkStatus::default(),
             wlan_state: None,
             wifi_networks: Vec::new(),
@@ -582,7 +676,9 @@ impl App {
         self.toast.clear();
         self.toast_seen.0.clear();
         self.toast_error = false;
-        if let Err(e) = self.apply(a) {
+        if let Some(why) = self.remote_refuses(a) {
+            self.toast = why.into();
+        } else if let Err(e) = self.apply(a) {
             self.toast = e;
             self.toast_error = true;
         }
@@ -774,7 +870,7 @@ impl App {
 
     /// Sets the wall clock to the local time `at`: the system's and its RTC on the meter, a script's simulated one.
     /// Not a PC's own clock, which is not the meter's to set.
-    fn set_clock(&mut self, at: clock::Civil) -> Result<(), String> {
+    pub(super) fn set_clock(&mut self, at: clock::Civil) -> Result<(), String> {
         let unix_s = at.unix_s(self.utc_offset_min);
         if !self.clock.set_sim_wall(i128::from(unix_s) * 1_000_000_000) {
             if self.meter.is_sim() {

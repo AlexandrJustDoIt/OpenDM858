@@ -230,6 +230,7 @@ export component ReadingCard inherits Rectangle {
         width: Grid.rail-w;
         height: Grid.btn-h;
         text: "SET 0 dB";
+        enabled: !Meter.remote;
         clicked => { Meter.db-zero(); }
     }
 

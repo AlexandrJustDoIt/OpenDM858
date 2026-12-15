@@ -39,6 +39,8 @@ pub enum ListKind {
     Filter,
     /// The thermistor parts, from Measurement > Thermistor.
     NtcPreset,
+    /// The command languages programs speak, from Network > Programs > Commands.
+    ScpiLanguage,
     /// What a calibration point can do, from its count's button: measure it again, type its reference or its count,
     /// back to the factory's.
     CalPoint(super::calibration::PointRef),
@@ -55,6 +57,7 @@ impl ListKind {
                 | ListKind::TrendSpan
                 | ListKind::Filter
                 | ListKind::NtcPreset
+                | ListKind::ScpiLanguage
                 | ListKind::Sensor
                 | ListKind::CalPoint(_)
         )
@@ -72,6 +75,7 @@ impl ListKind {
             ListKind::TrendSpan => "span",
             ListKind::Filter => "filter",
             ListKind::NtcPreset => "ntc",
+            ListKind::ScpiLanguage => "commands",
             ListKind::CalPoint(_) => "calpoint",
         }
     }

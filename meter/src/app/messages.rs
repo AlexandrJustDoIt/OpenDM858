@@ -71,8 +71,12 @@ impl Pane {
 /// A condition, by what it is about: its words may change while it holds (an address, a count).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Condition {
+    /// a program has the meter (REMOTE)
+    Program,
     /// a browser on the network has the controls
     Remote,
+    /// a program asks where the meter is (LXI identify)
+    Identify,
     /// the clock lost its time
     Clock,
     /// warming up: the specification does not hold yet
@@ -200,6 +204,15 @@ impl App {
             fresh: false,
         };
         let mut out = Vec::new();
+        if self.program_has_meter() {
+            let (text, sub) = self.program_words();
+            let local = (self.remote_mode != opendm858_dmm::scpi::RemoteMode::Lockout).then_some(("LOCAL", Action::Local));
+            out.push((Condition::Program, line(Severity::Warn, &text, sub, local, Some(Pane::Network))));
+        }
+        if self.identify {
+            let sub = "LXI identify: the program\u{2019}s glyph on the rail blinks".to_string();
+            out.push((Condition::Identify, line(Severity::Info, "A program asks where this meter is", sub, Some(("STOP", Action::IdentifyOff)), None)));
+        }
         if let Some(who) = self.remote_controller.as_ref().filter(|_| self.remote_on) {
             let take = Some(("TAKE BACK", Action::RemoteTakeBack));
             out.push((Condition::Remote, line(Severity::Warn, &format!("{who} controls the meter"), "over the network".into(), take, Some(Pane::Network))));

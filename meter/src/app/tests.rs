@@ -1721,3 +1721,99 @@ fn the_beeper_tone_is_a_setting() {
     assert_eq!(app.beeper_hz, 2000);
     let _ = std::fs::remove_file(&path);
 }
+
+/// A program has the meter (REMOTE): what changes the measurement is refused with a note, looking stays free, the
+/// settings are read and not changed, and LOCAL gives the meter back - unless the program locked it out too.
+#[test]
+fn a_program_with_the_meter_leaves_the_panel_for_looking() {
+    use crate::app::settings::{groups, Kind};
+    use opendm858_dmm::scpi::RemoteMode;
+    let mut app = clocked();
+    app.remote_mode = RemoteMode::Remote;
+    app.scpi_peers = vec![("10.0.0.9".into(), "VXI-11")];
+    app.run(Action::Function(Function::Acv));
+    assert_eq!(app.meter.settings().function, Function::Dcv, "the function stays the program's");
+    assert_eq!(app.toast, crate::app::PROGRAM_LOCKED);
+    app.run(Action::Rate);
+    assert_eq!(app.toast, crate::app::PROGRAM_LOCKED);
+    // the curtain and the settings open: to look
+    app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
+    assert!(app.settings_page().is_some());
+    let g = groups(&app, Page::section(SettingsSection::Measurement));
+    assert!(g[0].report.as_ref().is_some_and(|(_, t)| t.starts_with("A program controls the meter")));
+    let rows: Vec<_> = g.iter().flat_map(|g| g.rows.iter()).collect();
+    assert!(rows.iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).all(|r| r.locked && r.off), "every control locked");
+    // how the screen looks is the panel's still
+    let display = groups(&app, Page::section(SettingsSection::Display));
+    assert!(display.iter().flat_map(|g| g.rows.iter()).all(|r| !r.locked));
+    // what the curtain says, with LOCAL
+    let m = app.messages();
+    assert_eq!(m[0].text, "A program at 10.0.0.9 controls the meter");
+    assert_eq!(m[0].detail, "over VXI-11; the panel is locked");
+    assert_eq!(m[0].command.map(|c| c.1), Some(Action::Local));
+    // LOCAL: asked of the loop that runs SCPI
+    app.run(Action::Local);
+    assert!(app.take_local_ask());
+    // a lockout: LOCAL is the program's too
+    app.remote_mode = RemoteMode::Lockout;
+    app.run(Action::Local);
+    assert!(!app.take_local_ask());
+    assert!(app.toast.contains("locked LOCAL out"), "{}", app.toast);
+    assert_eq!(app.messages()[0].command, None);
+    // back with the panel: everything as before
+    app.remote_mode = RemoteMode::Local;
+    app.run(Action::Function(Function::Acv));
+    assert_eq!(app.meter.settings().function, Function::Acv);
+}
+
+/// The panel's keys while a program has the meter: SHIFT is LOCAL, every other key says it is locked.
+#[test]
+fn shift_is_local_while_a_program_has_the_meter() {
+    use opendm858_hal::dm858::panel::{get_group, key, Frame};
+    let mut app = clocked();
+    app.remote_mode = opendm858_dmm::scpi::RemoteMode::Remote;
+    let press = |code| Frame::new(get_group::KEYCODE, code, 0x0a);
+    let mut shift = false;
+    assert_eq!(crate::input::panel::panel_action(&app, press(key::SHIFT), &mut shift), Some(Action::Local));
+    assert_eq!(crate::input::panel::panel_action(&app, press(key::DCV), &mut shift), Some(Action::Locked));
+    assert!(!shift, "SHIFT no shift then");
+}
+
+/// The temperature unit: the read-out comes in it, and the limits set for temperatures keep their meaning.
+#[test]
+fn the_temperature_unit_takes_the_limits_along() {
+    use opendm858_dmm::settings::TempUnit;
+    let mut app = clocked();
+    app.run(Action::Function(Function::Sensor));
+    (app.limit_lo, app.limit_hi) = (20.0, 30.0);
+    app.run(Action::TempUnitSet(TempUnit::F));
+    assert_eq!(app.meter.settings().temp_unit, TempUnit::F);
+    assert!((app.limit_lo - 68.0).abs() < 1e-9 && (app.limit_hi - 86.0).abs() < 1e-9, "{} {}", app.limit_lo, app.limit_hi);
+    assert_eq!(app.meter.settings().unit(), opendm858_dmm::reading::Unit::DegreeFahrenheit);
+    // another function's limits are not temperatures
+    app.run(Action::Function(Function::Dcv));
+    (app.limit_lo, app.limit_hi) = (1.0, 2.0);
+    app.run(Action::TempUnitSet(TempUnit::K));
+    assert_eq!((app.limit_lo, app.limit_hi), (1.0, 2.0));
+}
+
+#[test]
+fn the_lxi_identification_names_the_meter_and_its_addresses() {
+    let mut app = clocked();
+    app.host_name = "meter-a".into();
+    app.lan_state = crate::net::LinkStatus { up: true, ip: "10.0.0.7".into() };
+    let x = app.lxi_identification();
+    assert!(x.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
+    assert!(x.contains("<Manufacturer>RIGOL TECHNOLOGIES</Manufacturer>"));
+    assert!(x.contains("<InstrumentAddressString>TCPIP::10.0.0.7::INSTR</InstrumentAddressString>"));
+    assert!(x.contains("<InstrumentAddressString>TCPIP::10.0.0.7::5025::SOCKET</InstrumentAddressString>"));
+    assert!(x.contains("<Hostname>meter-a</Hostname>"));
+    assert!(x.contains(&format!("<FirmwareRevision>OpenDM858 {}</FirmwareRevision>", env!("CARGO_PKG_VERSION"))));
+    // the elements in the schema's order, each once
+    let order = ["<Manufacturer>", "<Model>", "<SerialNumber>", "<FirmwareRevision>", "<ManufacturerDescription>", "<HomepageURL>", "<DriverURL>", "<UserDescription>", "<IdentificationURL>", "<Interface ", "<LXIVersion>"];
+    let at: Vec<usize> = order.iter().map(|t| x.find(t).unwrap_or_else(|| panic!("{t}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
+    // a name with markup characters stays text
+    app.host_name = "a<b&c".into();
+    assert!(app.lxi_identification().contains("<Hostname>a&lt;b&amp;c</Hostname>"));
+}

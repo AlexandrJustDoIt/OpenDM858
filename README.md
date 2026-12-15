@@ -66,9 +66,10 @@ real and verified against a calibrated Fluke.
 - **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
-- **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
-  for tempco work), and the meter's screen in a web browser on the network (`http://<meter>/`), where
-  *Remote control* (on the curtain, or in the settings' Network section) makes the mouse the touch screen.
+- **Network**: SSH without a password; remote control by programs - SCPI in Keysight's Truevolt language (or the
+  34401A's) over VXI-11 and the raw socket, found by VISA tools and mDNS ([docs/scpi.md](docs/scpi.md)); and the
+  meter's screen in a web browser on the network (`http://<meter>/`), where *Remote control* (on the curtain, or in
+  the settings' Network section) makes the mouse the touch screen.
 - **Settings like a tablet's**: a column of sections and the open one's rows in cards - switches, choices, lists
   under their button, a keyboard for each kind of value (a number with its units, an address, a date, a time, the
   letters) that refuses what the field cannot hold and says why; the network's changes wait for APPLY, and what
@@ -123,8 +124,8 @@ Verified on the unit against a calibrated Fluke (details and the numbers: the
   loader is backed up and one command away (`emmc-install.sh loader restore`); details in
   [the boot notes](docs/dm858-boot.md).
 
-Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference, and the SCPI daemon. The
-checklist lives in the [reference measurements](docs/dm858-reference-measurements.md).
+Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference. The checklist lives in the
+[reference measurements](docs/dm858-reference-measurements.md).
 
 The system runs from RAM (FEL boot) or from the stock loader's recovery slot; it mounts the meter's own rigol
 and data partitions - each meter measures with its own factory calibration, copied from `/rigol/data` to
@@ -303,9 +304,10 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
 
-- **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
-  internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
-  `--device /dev/spidev0.0` while the meter app is not running.
+- **SCPI for logging and automation**: open `TCPIP::<meter>::INSTR` (VXI-11) or `TCPIP::<meter>::5025::SOCKET` in
+  any VISA library - Keysight's Truevolt commands, readings, triggers, statistics, the chip's temperature
+  (`SYST:TEMP?`) for tempco work. See [docs/scpi.md](docs/scpi.md); `opendm858 --serve` answers the same on a PC,
+  against the simulator.
 
 ## Remote UI
 
@@ -466,8 +468,8 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one 
 | Directory | What it is |
 |---|---|
 | `hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
-| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, SCPI (Rigol, Agilent 34401A, Fluke 45) |
-| `dmmd/` | `opendm858-dmmd`, the SCPI daemon |
+| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI - the language a program drives the meter with (Keysight Truevolt, HP 34401A) |
+| `remote/` | `opendm858-remote`, remote control over the network: the raw SCPI socket, VXI-11 with its portmapper, mDNS |
 | `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
 | `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |

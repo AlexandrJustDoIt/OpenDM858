@@ -34,7 +34,7 @@ settled under 0.05 degrees C a minute over 3 minutes, warming again over 0.15 ([
 - **To log:** the meter off for about two hours, then on; our image back over FEL; the app logs a line a probe
   (`die ... C`) - an hour of them, with a short on the input to see the zero settle as well.
 - **Then:** the settle threshold where the drift stands 30 minutes after power-on (the data sheet's warm-up), and a
-  time-left estimate from the curve. The SCPI daemon's `SYST:TEMP?` (`dmmd`) still reads the SoC's sensor.
+  time-left estimate from the curve. SCPI's `SYST:TEMP?` reads the die sensor too.
 
 ### The calibration's guided step on the other functions
 

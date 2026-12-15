@@ -14,8 +14,9 @@
 // tiles' at 18 px, in the tiles' order, All settings and Wi-Fi in row 3; then at 16 px a message's three (an error,
 // a warning, a word), the USB stick's glyph for the rail, and the corner mark of a tile that opens something (the
 // settings' arrows too); then the settings' sections that have none of the curtain's, at 18 px (Display, Date & time,
-// System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password), and
-// the Calibration section's dial at 18 px.
+// System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password), the
+// Calibration section's dial at 18 px, the SENSOR key's symbol in Fahrenheit and in kelvin, and the rail's prompt of a
+// program that has the meter at 16 px.
 
 import { Faces } from "theme.slint";
 import { Meter } from "meter.slint";
@@ -159,11 +160,17 @@ component FnSymbol inherits Rectangle {
             fg: root.fg;
         }
     }
-    // degrees Celsius: the C on the key's middle, the degree sign hung before it
-    if root.kind == 11: Rectangle {
+    // kelvin: the K on the key's middle
+    if root.kind == 13: Letter {
+        x: (parent.width - self.preferred-width) / 2;
+        text: "K";
+        color: root.fg;
+    }
+    // degrees Celsius (and Fahrenheit, 12): the letter on the key's middle, the degree sign hung before it
+    if root.kind == 11 || root.kind == 12: Rectangle {
         c := Letter {
             x: (parent.width - self.preferred-width) / 2;
-            text: "C";
+            text: root.kind == 12 ? "F" : "C";
             color: root.fg;
         }
         Letter {
@@ -511,6 +518,26 @@ export component IconSheet inherits Window {
             stroke-line-cap: round;
             stroke-line-join: round;
         }
+    }
+    // the SENSOR key's symbol in Fahrenheit and in kelvin, in row 4 as the keys' are in row 0
+    FnSymbol {
+        x: 2 * 48px;
+        y: 4 * 32px + 7px;
+        width: 48px;
+        kind: 12;
+        fg: white;
+    }
+    FnSymbol {
+        x: 3 * 48px;
+        y: 4 * 32px + 7px;
+        width: 48px;
+        kind: 13;
+        fg: white;
+    }
+    // a program has the meter: a prompt, 16 px (design/demo/icons/status-program.svg)
+    Cell {
+        sheet-col: 4; sheet-row: 4; w: 16px; h: 16px;
+        Glyph { commands: "M2.6 4 L6.6 8 L2.6 12 M8.6 12.4 H13.4"; }
     }
     // a lock, 16 px
     Cell {
