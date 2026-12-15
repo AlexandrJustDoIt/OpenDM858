@@ -22,7 +22,7 @@ use super::bar::{Bar, BarSlot};
 use super::beeper::{Beeper, Heard, Sound};
 use super::config::{FilterSpec, MeasConfig};
 use super::limits::{Limits, Verdict};
-use super::math::{self, Calculation, Quantity, DBM_REFERENCE_OHM};
+use super::math::{self, Calculation, Quantity, DBM_REFERENCE_OHM, DB_REFERENCE_DBM};
 use super::memory::{Memory, Span};
 use super::ranges;
 use super::reading::{Reading, Status};
@@ -47,13 +47,21 @@ pub enum Command {
     /// The DC volt input impedance of the 100 mV and 1 V ranges: a new segment.
     InputZ(crate::settings::InputZ),
     Filter(FilterSpec),
-    /// The read-out's calculation. REL without a reference takes the next reading as one.
+    /// The read-out's calculation. dB and dBm turn REL off: REL is in volts, they have their own reference.
     Calc(Calculation),
-    /// REL's and dB's reference from the last reading.
-    Zero,
-    /// REL's and dB's reference as given; `None` clears it.
+    /// REL on or off: a switch of its own beside the calculation, as the DM858's Relative - the read-out, the
+    /// statistics it shows and the limits take the readings less the relative value. On, it is zeroed on the reading on
+    /// show, as the DM858 takes the relative value - on the next one measured where the last is not a value or is a dB
+    /// or dBm number; or on a reference given while it was off (`Reference`) - and it turns dB and dBm off.
+    Rel(bool),
+    /// SET 0 dB: the reading on show reads 0 dB - its power becomes the dB reference. Only in dB, on a reading taken
+    /// in dB as it is now.
+    ZeroDb,
+    /// REL's relative value as given: at once with REL on, else when REL next goes on; `None` clears it.
     Reference(Option<f64>),
-    /// The impedance dBm refers to.
+    /// dB's reference, a power in dBm (-120 to 120).
+    DbRef(f64),
+    /// The reference resistance of dBm and dB (2 to 8000 ohm).
     DbmOhm(f64),
     Limits(Limits),
     /// The continuity threshold, ohms.
@@ -85,10 +93,12 @@ pub enum Command {
 /// Why a command was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandError {
-    /// A reference needs a reading.
+    /// SET 0 dB needs a reading, taken in dB as it is now.
     NoReading,
     /// The reading is no value (an overload, no signal).
     NotAValue,
+    /// Nothing for it to do (SET 0 dB outside dB).
+    NotApplicable,
     FrontEnd(FrontEndError),
 }
 
@@ -109,7 +119,12 @@ pub struct Snapshot {
     pub verdict: Option<Verdict>,
     pub setup: Setup,
     pub calc: Calculation,
+    /// REL on: `shown` and the limits are less `reference`
+    pub rel: bool,
     pub reference: Option<f64>,
+    /// dB's reference (dBm) and the reference resistance of dBm and dB (ohm)
+    pub db_ref: f64,
+    pub dbm_ohm: f64,
     pub stats: Stats,
     /// the range running, and where the acquisition is
     pub range: u8,
@@ -133,9 +148,15 @@ pub struct Instrument<C> {
     memory: Arc<Memory>,
     stats: Stats,
     calc: Calculation,
+    /// REL on (`reference` its relative value, or `zero_pending`)
+    rel: bool,
     reference: Option<f64>,
+    /// `reference` was given with REL off: REL's next turn on takes it, not a reading
+    given: bool,
     zero_pending: bool,
     dbm_ohm: f64,
+    /// dB's reference, dBm
+    db_ref: f64,
     fault: Option<FrontEndError>,
     beeper: Beeper,
     sound: Option<Sound>,
@@ -158,9 +179,12 @@ impl<C: Converter> Instrument<C> {
             memory,
             stats: Stats::default(),
             calc: Calculation::None,
+            rel: false,
             reference: None,
+            given: false,
             zero_pending: false,
             dbm_ohm: DBM_REFERENCE_OHM,
+            db_ref: DB_REFERENCE_DBM,
             fault: None,
             beeper: Beeper::default(),
             sound: None,
@@ -201,8 +225,20 @@ impl<C: Converter> Instrument<C> {
         &self.stats
     }
 
-    fn quantity(&self, calc: Calculation, reference: Option<f64>) -> Quantity {
-        Quantity::of(calc, reference, self.dbm_ohm)
+    fn quantity(&self, calc: Calculation) -> Quantity {
+        Quantity::of(calc, self.db_ref, self.dbm_ohm)
+    }
+
+    /// REL zeroed on the reading on show, if it is a value in volts (the readings' quantity measured), else on the next.
+    fn rel_here(&mut self, quantity: Quantity) {
+        self.reference = None;
+        self.zero_pending = true;
+        if quantity == Quantity::Measured {
+            if let Ok(v) = math::zero(self.acq.last()) {
+                self.reference = Some(v);
+                self.zero_pending = false;
+            }
+        }
     }
 
     /// A new segment: the memory and the statistics start over.
@@ -211,10 +247,15 @@ impl<C: Converter> Instrument<C> {
         self.stats = Stats::default();
     }
 
-    /// Applies the calculation and reference to the acquisition's setup; a new quantity starts a new segment.
+    /// REL's relative value while REL is on and has one.
+    fn rel_reference(&self) -> Option<f64> {
+        self.rel.then_some(self.reference).flatten()
+    }
+
+    /// Applies the calculation and REL to the acquisition's setup; a new quantity starts a new segment.
     fn apply_math(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
-        let quantity = self.quantity(self.calc, self.reference);
-        let rel = (self.calc == Calculation::Rel).then_some(self.reference).flatten();
+        let quantity = self.quantity(self.calc);
+        let rel = self.rel_reference();
         let changed = quantity != setup.quantity;
         self.acq.set(Setup { quantity, rel, ..setup }, now)?;
         if changed {
@@ -231,7 +272,9 @@ impl<C: Converter> Instrument<C> {
                 s.function = f;
                 s.range = Range::Auto;
                 self.calc = Calculation::None;
+                self.rel = false;
                 self.reference = None;
+                self.given = false;
                 self.zero_pending = false;
                 let quiet = self.beeper.silence();
                 self.sound(quiet);
@@ -296,30 +339,56 @@ impl<C: Converter> Instrument<C> {
                 }
             }
             Command::Calc(c) => {
+                if matches!(c, Calculation::Db | Calculation::Dbm) {
+                    // REL is in volts, the decibels have their own reference: they do not combine (and a zero waiting
+                    // for a reading goes with REL)
+                    self.rel = false;
+                    self.zero_pending = false;
+                }
                 self.calc = c;
-                if c == Calculation::Rel && self.reference.is_none() {
-                    match math::zero(self.acq.last()) {
-                        Ok(v) => self.reference = Some(v),
-                        Err(_) => self.zero_pending = true,
+                self.apply_math(s, now)?;
+            }
+            Command::Rel(on) => {
+                // a zero waiting for a reading goes with REL
+                self.zero_pending = false;
+                self.rel = on;
+                if on {
+                    if matches!(self.calc, Calculation::Db | Calculation::Dbm) {
+                        self.calc = Calculation::None;
+                    }
+                    if !std::mem::take(&mut self.given) {
+                        self.rel_here(s.quantity);
                     }
                 }
                 self.apply_math(s, now)?;
             }
-            Command::Zero => {
-                let r = self.acq.last().ok_or(CommandError::NoReading)?;
-                let v = math::zero(Some(r)).map_err(|_| CommandError::NotAValue)?;
-                self.reference = Some(v);
-                self.zero_pending = false;
+            Command::ZeroDb => {
+                if self.calc != Calculation::Db {
+                    return Err(CommandError::NotApplicable);
+                }
+                // a reading taken in dB as it is now, not one from before dB or this reference
+                let configs = self.acq.configs();
+                let r = self.acq.last().filter(|r| configs.get(r.cfg).is_some_and(|c| c.quantity == s.quantity));
+                let v = math::zero(Some(r.ok_or(CommandError::NoReading)?)).map_err(|_| CommandError::NotAValue)?;
+                // the reading is its power less the reference: that power is the reference from now
+                self.db_ref = (v + self.db_ref).clamp(math::DB_REF_MIN, math::DB_REF_MAX);
                 self.apply_math(s, now)?;
             }
             Command::Reference(v) => {
                 self.reference = v.filter(|x| x.is_finite());
                 self.zero_pending = false;
+                self.given = !self.rel && self.reference.is_some();
+                self.apply_math(s, now)?;
+            }
+            Command::DbRef(dbm) => {
+                if dbm.is_finite() {
+                    self.db_ref = dbm.clamp(math::DB_REF_MIN, math::DB_REF_MAX);
+                }
                 self.apply_math(s, now)?;
             }
             Command::DbmOhm(ohm) => {
-                if ohm.is_finite() && ohm > 0.0 {
-                    self.dbm_ohm = ohm;
+                if ohm.is_finite() {
+                    self.dbm_ohm = ohm.clamp(math::DBM_OHM_MIN, math::DBM_OHM_MAX);
                 }
                 self.apply_math(s, now)?;
             }
@@ -409,11 +478,14 @@ impl<C: Converter> Instrument<C> {
         Snapshot {
             last,
             config: last.and_then(|r| self.acq.configs().get(r.cfg).copied()),
-            shown: last.map_or(f64::NAN, |r| math::shown(self.calc, self.reference, r.value, &self.stats)),
+            shown: last.map_or(f64::NAN, |r| math::shown(self.calc, self.rel_reference(), r.value, &self.stats)),
             verdict,
             setup: *self.acq.setup(),
             calc: self.calc,
+            rel: self.rel,
             reference: self.reference,
+            db_ref: self.db_ref,
+            dbm_ohm: self.dbm_ohm,
             stats: self.stats,
             range: self.acq.range(),
             phase: self.acq.phase(),
@@ -508,7 +580,7 @@ mod tests {
             (None, 1.5),
             (Some(Command::Range(Range::Index(3))), 2.5),
             (Some(Command::Rate(Rate::Fast)), 0.2),
-            (Some(Command::Calc(Calculation::Rel)), 0.25),
+            (Some(Command::Rel(true)), 0.25),
             (Some(Command::Filter(FilterSpec::default())), 0.3),
             (Some(Command::Range(Range::Auto)), 7.0),
             (Some(Command::Hold), 7.0),
@@ -566,18 +638,27 @@ mod tests {
         let snap = s.snapshot();
         assert!(snap.stats.n() > n && snap.memory.first == 0, "{snap:?}");
         // REL is a lens: kept, and the readings stay what was measured
-        s.apply(Command::Calc(Calculation::Rel)).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
         s.advance(S).unwrap();
         let snap = s.snapshot();
         assert_eq!(snap.memory.first, 0);
         assert!((snap.last.unwrap().value - 1.0).abs() < 1e-12 && snap.shown.abs() < 1e-12);
-        // dB is another quantity: a new segment
+        // dB is another quantity: a new segment, and REL off
         s.apply(Command::Calc(Calculation::Db)).unwrap();
         let snap = s.snapshot();
-        assert_eq!((snap.stats.n(), snap.memory.len()), (0, 0));
+        assert_eq!((snap.stats.n(), snap.memory.len(), snap.rel), (0, 0, false));
         s.advance(S).unwrap();
         let snap = s.snapshot();
-        assert!(snap.last.unwrap().value.abs() < 1e-9, "1 V against its own 1 V reference: 0 dB");
+        assert!((snap.last.unwrap().value - 2.218_487_496_163_564).abs() < 1e-9, "1 V at 600 ohm against 0 dBm: 2.2185 dB");
+        // a new dB reference, a new reference resistance: new segments
+        s.apply(Command::DbRef(2.0)).unwrap();
+        assert_eq!(s.snapshot().stats.n(), 0);
+        s.advance(S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 0.218_487_496_163_564).abs() < 1e-9);
+        s.apply(Command::DbmOhm(50.0)).unwrap();
+        assert_eq!(s.snapshot().stats.n(), 0);
+        s.advance(S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - (13.010_299_956_639_812 - 2.0)).abs() < 1e-9);
         // a new function: a new segment, math off
         s.apply(Command::Function(Function::Ohm2)).unwrap();
         let snap = s.snapshot();
@@ -597,7 +678,7 @@ mod tests {
     fn rel_without_a_reading_takes_the_next() {
         let mut s = stepper(Profile::Ideal, 1);
         input(&mut s, Function::Dcv, 2.0);
-        s.apply(Command::Calc(Calculation::Rel)).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
         assert_eq!(s.snapshot().reference, None);
         s.advance(S).unwrap();
         let snap = s.snapshot();
@@ -606,14 +687,130 @@ mod tests {
         assert_eq!(s.apply(Command::Function(Function::Dcv)), Ok(()));
     }
 
+    /// SET 0 dB: only in dB, on a reading taken in dB that is a value.
     #[test]
-    fn zero_refuses_an_overload() {
+    fn set_0_db_wants_a_value_in_db() {
         let mut s = stepper(Profile::Ideal, 1);
         s.apply(Command::Range(Range::Index(1))).unwrap();
-        input(&mut s, Function::Dcv, 5.0);
-        assert_eq!(s.apply(Command::Zero), Err(CommandError::NoReading));
+        input(&mut s, Function::Dcv, 0.5);
         s.advance(S).unwrap();
-        assert_eq!(s.apply(Command::Zero), Err(CommandError::NotAValue));
+        assert_eq!(s.apply(Command::ZeroDb), Err(CommandError::NotApplicable), "only in dB");
+        s.apply(Command::Calc(Calculation::Db)).unwrap();
+        assert_eq!(s.apply(Command::ZeroDb), Err(CommandError::NoReading), "not the reading in volts from before");
+        input(&mut s, Function::Dcv, 5.0);
+        s.advance(S).unwrap();
+        assert_eq!(s.apply(Command::ZeroDb), Err(CommandError::NotAValue), "an overload");
+    }
+
+    /// REL goes on zeroed on the reading on show, every time - never on a reference from before, nor on a dB or dBm
+    /// number: coming from dB it takes the next reading, in volts. A zero still waiting goes when REL does.
+    #[test]
+    fn rel_zeroes_on_a_measured_reading_every_time() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Range(Range::Index(2))).unwrap();
+        input(&mut s, Function::Dcv, 1.0);
+        s.advance(S).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        assert_eq!(s.snapshot().reference, Some(1.0));
+        s.apply(Command::Rel(false)).unwrap();
+        input(&mut s, Function::Dcv, 2.0);
+        s.advance(S).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        assert_eq!(s.snapshot().reference, Some(2.0), "not the 1 V of before");
+        // from dB: dB goes off, and REL takes the next reading, in volts
+        s.apply(Command::Calc(Calculation::Db)).unwrap();
+        s.advance(S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 8.239_087_409_443_188).abs() < 1e-9, "2 V at 600 ohm");
+        s.apply(Command::Rel(true)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.reference, snap.calc, snap.rel), (None, Calculation::None, true), "not the dB number");
+        input(&mut s, Function::Dcv, 3.0);
+        s.advance(S).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.reference, Some(3.0));
+        assert!(snap.shown.abs() < 1e-12);
+        // a zero waiting for a value goes with REL: an overload, REL off, then values - no reference taken
+        s.apply(Command::Range(Range::Index(1))).unwrap();
+        input(&mut s, Function::Dcv, 5.0);
+        s.advance(S).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        s.apply(Command::Rel(false)).unwrap();
+        input(&mut s, Function::Dcv, 0.5);
+        s.advance(S).unwrap();
+        assert_eq!(s.snapshot().reference, None);
+    }
+
+    /// REL stays on beside the statistics, as the DM858's Relative: MIN, MAX and AVERAGE of the relative readings, the
+    /// limits judging them; off and on again, zeroed on the reading now; dB turns it off.
+    #[test]
+    fn rel_stays_on_beside_the_statistics() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Range(Range::Index(2))).unwrap();
+        input(&mut s, Function::Dcv, 1.0);
+        s.advance(S).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        s.apply(Command::ClearStats).unwrap();
+        s.apply(Command::Calc(Calculation::Max)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.rel, snap.calc, snap.setup.rel), (true, Calculation::Max, Some(1.0)), "the limits see REL");
+        input(&mut s, Function::Dcv, 3.0);
+        s.advance(S).unwrap();
+        input(&mut s, Function::Dcv, 2.0);
+        s.advance(S).unwrap();
+        assert!((s.snapshot().shown - 2.0).abs() < 1e-12, "the 3 V less the 1 V");
+        s.apply(Command::Calc(Calculation::Min)).unwrap();
+        assert!((s.snapshot().shown - 1.0).abs() < 1e-12);
+        s.apply(Command::Rel(false)).unwrap();
+        assert!((s.snapshot().shown - 2.0).abs() < 1e-12, "REL off: MIN as measured");
+        s.apply(Command::Rel(true)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.reference, snap.calc), (Some(2.0), Calculation::Min));
+        assert!(snap.shown.abs() < 1e-12, "on again: the least, 2 V, less the 2 V now");
+        s.apply(Command::Calc(Calculation::Dbm)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!((snap.rel, snap.setup.rel), (false, None));
+    }
+
+    /// A reference given with REL off (CALC:REL:REF) is the one REL goes on with, once; given with REL on, it is used
+    /// at once.
+    #[test]
+    fn a_given_reference_is_used_when_rel_goes_on() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Range(Range::Index(2))).unwrap();
+        input(&mut s, Function::Dcv, 1.0);
+        s.advance(S).unwrap();
+        s.apply(Command::Reference(Some(0.25))).unwrap();
+        assert!((s.snapshot().shown - 1.0).abs() < 1e-12, "REL still off");
+        s.apply(Command::Rel(true)).unwrap();
+        assert!((s.snapshot().shown - 0.75).abs() < 1e-12);
+        s.apply(Command::Reference(Some(0.5))).unwrap();
+        assert!((s.snapshot().shown - 0.5).abs() < 1e-12);
+        s.apply(Command::Rel(false)).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        assert!(s.snapshot().shown.abs() < 1e-12, "used once: zeroed on the reading again");
+    }
+
+    /// SET 0 dB: the reading's power becomes the dB reference, the reading 0 dB.
+    #[test]
+    fn set_0_db_takes_the_power_as_the_reference() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Range(Range::Index(2))).unwrap();
+        input(&mut s, Function::Dcv, 2.0);
+        s.apply(Command::Calc(Calculation::Db)).unwrap();
+        s.advance(S).unwrap();
+        s.apply(Command::ZeroDb).unwrap();
+        assert!((s.snapshot().db_ref - 8.239_087_409_443_188).abs() < 1e-9, "2 V at 600 ohm");
+        s.advance(S).unwrap();
+        assert!(s.snapshot().last.unwrap().value.abs() < 1e-9);
+        input(&mut s, Function::Dcv, 4.0);
+        s.advance(S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 20.0 * 2f64.log10()).abs() < 1e-9, "twice the voltage: 6.02 dB");
+        // the references stay in their bounds
+        s.apply(Command::DbRef(500.0)).unwrap();
+        s.apply(Command::DbmOhm(0.5)).unwrap();
+        s.advance(S).unwrap();
+        let want = 10.0 * (16.0f64 / 2.0 / 1e-3).log10() - 120.0;
+        assert!((s.snapshot().last.unwrap().value - want).abs() < 1e-9, "120 dBm, 2 ohm at most and least");
     }
 
     #[test]

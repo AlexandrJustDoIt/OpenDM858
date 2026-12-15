@@ -57,6 +57,22 @@ impl App {
                             self.theme = id.theme();
                         }
                     }
+                    "db_ref" => {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            if v.is_finite() {
+                                self.db_ref = v.clamp(opendm858_dmm::core::math::DB_REF_MIN, opendm858_dmm::core::math::DB_REF_MAX);
+                                self.meter.set_db_ref(self.db_ref);
+                            }
+                        }
+                    }
+                    "dbm_ohm" => {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            if v.is_finite() {
+                                self.dbm_ohm = v.clamp(opendm858_dmm::core::math::DBM_OHM_MIN, opendm858_dmm::core::math::DBM_OHM_MAX);
+                                self.meter.set_dbm_ohm(self.dbm_ohm);
+                            }
+                        }
+                    }
                     "cont_threshold" => {
                         if let Ok(v) = v.trim().parse::<f64>() {
                             if v.is_finite() && v > 0.0 {
@@ -197,14 +213,16 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\n",
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
             super::clock::offset_text(self.utc_offset_min),
             self.dim_after,
             self.cfg_ver.map_or("auto".to_string(), |v| v.to_string()),
             self.meter.settings().input_z.word(),
-            if self.warmup_checks { "on" } else { "off" }
+            if self.warmup_checks { "on" } else { "off" },
+            self.db_ref,
+            self.dbm_ohm
         ));
         // the network as it was last applied: changes that wait for APPLY are not kept
         content.push_str(&self.net_applied.save_lines());

@@ -75,9 +75,9 @@ expect rate M
 
 # the screens
 key math
-expect screen math
-shot target/test-shots/tour-screen-math.png
-key back
+expect overlays list:math
+shot target/test-shots/tour-math.png
+key math
 key trig
 expect screen main
 expect hold true

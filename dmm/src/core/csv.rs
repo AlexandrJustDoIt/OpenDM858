@@ -191,7 +191,7 @@ mod tests {
         let memory = Memory::new(16);
         let mut table = ConfigTable::default();
         let dcv = table.key(config(Function::Dcv, 2, Quantity::Measured));
-        let db = table.key(config(Function::Acv, 1, Quantity::Db { reference: 1.0 }));
+        let db = table.key(config(Function::Acv, 1, Quantity::Db { ohm: 600.0, reference: 0.0 }));
         memory.sync_configs(&table);
         memory.push(&reading(0, 5_000_000_000, dcv.0, -6.25665493e-6, Status::NONE));
         memory.push(&reading(1, 5_400_000_000, dcv.0, 12.5, Status::OVERLOAD | Status::LIMIT_HI));

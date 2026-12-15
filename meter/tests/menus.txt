@@ -14,12 +14,16 @@ key back
 expect screen main
 key dcv
 key down
+# MATH: the calculations in a list under the button; a pick sets one and closes it
 key math
-expect screen math
-calc max
+expect overlays list:math
+press MAX
 expect calc MAX
+expect overlays none
+key math
 shot target/test-shots/math.png
-key back
+key math
+expect overlays none
 # the trigger key takes one reading, as SINGLE does
 key trig
 expect screen main

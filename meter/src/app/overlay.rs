@@ -25,6 +25,8 @@ pub enum ListKind {
     Range,
     /// The reading rates, from the top bar's rate button.
     Rate,
+    /// The calculations the read-out shows, and ZERO, from the top bar's MATH button (and the panel's MATH key).
+    Math,
     /// The sensor types, from the AUTO button in the Sensor function.
     Sensor,
     /// The value faces, from Display > Value font.
@@ -47,11 +49,12 @@ impl ListKind {
         matches!(self, ListKind::ValueFace | ListKind::Theme | ListKind::TrendSpan | ListKind::Filter | ListKind::Sensor | ListKind::CalPoint(_))
     }
 
-    /// The word scripts use: `range`, `rate`, `sensor`, `face`, `theme`, `span`, `filter`.
+    /// The word scripts use: `range`, `rate`, `math`, `sensor`, `face`, `theme`, `span`, `filter`.
     pub fn word(self) -> &'static str {
         match self {
             ListKind::Range => "range",
             ListKind::Rate => "rate",
+            ListKind::Math => "math",
             ListKind::Sensor => "sensor",
             ListKind::ValueFace => "face",
             ListKind::Theme => "theme",

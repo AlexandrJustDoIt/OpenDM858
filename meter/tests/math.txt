@@ -1,15 +1,22 @@
-# math: refused in AUTO, allowed on a fixed range, cleared by AUTO again
+# math: refused in AUTO, allowed on a fixed range, turned off by AUTO again; REL is the rail's switch beside them
+# (a lens on the readings, whatever their range) - on in AUTO, kept by MAX and by AUTO
 expect function DCV
-calc rel
+calc max
 expect toast AUTO
 expect calc NONE
+rel on
+expect rel on
 key down
 key down
 key down
-calc rel
-expect calc REL
+calc max
+expect calc MAX
+expect rel on
 key auto
 expect calc NONE
+expect rel on
+rel off
+expect rel off
 # AVERAGE on a fixed range, then another range: the statistics count from the clear and survive the range change
 # (the average was of nothing after a range change, and the display then showed "---" for good)
 input 0.05
@@ -22,3 +29,21 @@ frames 3
 key up
 frames 3
 expect display 0.0500 V
+# dB: SET 0 dB at the reading card's foot, where the input line was (now over it), makes the level on show 0 dB;
+# twice the voltage then reads +6.02 dB; outside dB the button is not there
+calc none
+expect range index 1
+input 0.5
+frames 3
+calc db
+frames 3
+shot target/test-shots/math-db-set0.png
+press SET 0 dB
+expect toast 0 dB = -3.80211 dBm
+frames 3
+expect display 0.000 dB
+input 1
+frames 3
+expect display 6.021 dB
+calc none
+frames 2

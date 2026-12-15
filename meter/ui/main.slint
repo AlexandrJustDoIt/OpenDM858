@@ -110,7 +110,7 @@ export component MainWindow inherits Window {
     if Meter.settings-list-open: SettingsList {}
     if Meter.list-open: DropList {
         anchored: Meter.list-anchor != 0;
-        anchor-x: Meter.list-anchor == 2 ? top.rate-x : top.range-x;
+        anchor-x: Meter.list-anchor == 2 ? top.rate-x : Meter.list-anchor == 3 ? top.math-x : top.range-x;
         anchor-width: top.list-width;
     }
     if Meter.kb-shown: KeyboardSheet {}

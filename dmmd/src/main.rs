@@ -193,7 +193,7 @@ usage: opendm858-dmmd [options]
 Panel keys:
   dcv acv dci aci 2wr 4wr cap cont diode period freq sensor
   range <n|auto>  auto  rate <S|M|F>  digits <n>  run hold single
-  rel reloff  calc <NONE|REL|DB|DBM|MIN|MAX|AVERAGE|TOTAL>  input <value>  hw  display  help  quit
+  rel reloff  calc <NONE|DB|DBM|MIN|MAX|AVERAGE>  input <value>  hw  display  help  quit
 
 Safety: 595 actuation is gated (off by default). 10A/current range 6 and Ω 2WR range 6 are always rejected.
 With --device, the measurement core drives the HY3131 front end through its first interface (hal adapter.rs).";

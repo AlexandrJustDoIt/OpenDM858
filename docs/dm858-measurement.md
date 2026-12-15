@@ -113,9 +113,13 @@ reading leaves 1 % of the range's full scale. Its default, Auto (`FilterSpec::ef
 does, at Slow: DCI over 8 readings and the ohms over 16 (3.2 s and 6.4 s), moving, starting over when a reading strays
 ten counts of the 5.5 digits shown (0.01 % of the decade the range reads in: 1 mA on 3 A), so a step shows at once;
 elsewhere it leaves the readings as measured. A reading records the filter it went through (its configuration's
-`filter`). dB and dBm are stored quantities: a reading is stored in dB. REL is a lens: the readings stay as measured and
-the reference is subtracted where they are shown, so REL on, off or zeroed keeps the history. A reference is never an
-overload or a reading without a number. The limits judge each reading as shown.
+`filter`). dB and dBm are stored quantities: a reading is stored in dB or dBm, as the DM858 defines them (dBm at the
+reference resistance, 600 Ω as it starts; dB the dBm less a dB reference, 0 dBm as it starts - Measurement > dB and
+dBm). REL is a switch of its own beside the calculations, as the DM858's Relative, and a lens: the readings stay as
+measured and the reference is subtracted where they are shown - MIN, MAX and AVERAGE too - so REL on, off or zeroed
+keeps the history. REL goes on zeroed on the reading on show, every time, and only ever on a reading in volts - turned
+on in dB, it turns dB off and waits for the next one; dB and dBm turn it off. A reference is never an overload or a
+reading without a number. The limits judge each reading as shown.
 
 ## The beeper
 
@@ -148,8 +152,8 @@ overload when any conversion of its block is) still reaches the bar; the screen 
 
 The statistics (`core/stats.rs`) count the readings since the last clear: n, mean, the sample standard deviation
 (n - 1), the lowest and the highest (with the readings they came from), an exact running total; overloads and readings
-without a signal are counted apart, not included. MIN, MAX, AVERAGE and TOTAL on the read-out, the trend's column,
-the Math page and `CALC:AVER` are these numbers.
+without a signal are counted apart, not included. MIN, MAX and AVERAGE on the read-out, the trend's column,
+the Statistics view and `CALC:AVER` are these numbers.
 
 The memory (`core/memory.rs`) keeps the newest million readings in a ring that one writer fills and any reader reads
 without locks; a reader gets a reading whole or learns that it is gone. The trend chart's columns
@@ -159,8 +163,8 @@ What clears what:
 
 | Event | Memory (trend) | Statistics |
 |---|---|---|
-| Another function, sensor type, chopper setting; dB/dBm on or off, a new dB reference | cleared | reset |
-| The same function again; REL on, off or zeroed; MIN/MAX/AVERAGE/TOTAL; range, rate, filter | kept (a gap) | kept |
+| Another function, sensor type, chopper setting; dB/dBm on or off, a new dB reference or reference resistance | cleared | reset |
+| The same function again; REL on, off or zeroed; MIN/MAX/AVERAGE; range, rate, filter | kept (a gap) | kept |
 | Hold, Single | a gap, a lone reading | kept |
 | An overload, no signal | a marked reading | counted, not included |
 | Clear | cleared | reset |

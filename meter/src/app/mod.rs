@@ -65,7 +65,6 @@ pub enum Screen {
     Main,
     Browse,
     Functions,
-    Math,
     Second,
     /// What's new in the release on offer (System > Updates, or the popup when one is found)
     Notes,
@@ -77,7 +76,6 @@ impl Screen {
             Self::Main => "main",
             Self::Browse => "browse",
             Self::Functions => "functions",
-            Self::Math => "math",
             Self::Second => "second",
             Self::Notes => "notes",
         }
@@ -237,6 +235,10 @@ pub struct App {
     /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold); the core judges each conversion
     /// by it.
     pub cont_threshold: f64,
+    /// Measurement > dB reference (dBm) and Reference resistance (ohm): dB is the reading in dBm less the reference,
+    /// both at the resistance - the DM858's, which start at 0 dBm and 600 ohm.
+    pub db_ref: f64,
+    pub dbm_ohm: f64,
     /// Display brightness in percent (1..100), stock-like scaling applied on set.
     pub brightness: u8,
     /// The network's settings as they are being set, and as they were last applied (what the settings file keeps): the
@@ -406,6 +408,8 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             cont_threshold: 10.0,
+            db_ref: opendm858_dmm::core::math::DB_REFERENCE_DBM,
+            dbm_ohm: opendm858_dmm::core::math::DBM_REFERENCE_OHM,
             limit_on: false,
             limit_lo: 0.0,
             limit_hi: 1.0,
@@ -489,7 +493,7 @@ impl App {
     /// What the trend subtracts from its readings to show them: the REL reference while REL is on (the trend keeps the
     /// readings themselves, so REL on, off or zeroed keeps the history).
     pub(crate) fn trend_offset(&self) -> f64 {
-        if self.meter.calculation() == opendm858_dmm::Calculation::Rel {
+        if self.meter.rel() {
             self.meter.reference().unwrap_or(0.0)
         } else {
             0.0
@@ -729,7 +733,7 @@ impl App {
             KbTarget::Dns => &mut self.net.dns,
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
-            KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
             KbTarget::CalUncertainty | KbTarget::CalTruth | KbTarget::CalRef(_) | KbTarget::CalCount(_) => return None,
         })

@@ -76,6 +76,27 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
 }
 
 /// The reading rates, under the rate button.
+/// The calculations the read-out shows, under the MATH button - REL is the rail's, a switch of its own beside them: two
+/// columns of the rail's buttons' width, so the list stays over MATH and LIMITS inside the screen and ends above the
+/// function keys.
+fn math_dropdown_items(app: &App) -> Vec<Button> {
+    let cur = app.meter.calculation();
+    let col = (TOP_LIST_W - GAP) / 2;
+    let picks: Vec<(String, Action, bool)> =
+        Calculation::ALL.iter().filter(|&&c| c != Calculation::Pf).map(|&c| (c.name().to_string(), Action::Calc(c), c == cur)).collect();
+    picks
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, action, active))| Button {
+            rect: Rect::new((i % 2) as i32 * (col + GAP), LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP), col, LIST_ROW),
+            label,
+            value: String::new(),
+            action,
+            active,
+        })
+        .collect()
+}
+
 fn rate_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().rate;
     [Rate::Slow, Rate::Medium, Rate::Fast]
@@ -175,15 +196,6 @@ pub fn body(app: &App) -> Vec<Button> {
                 }
                 _ => grid(vec![item("Back", Action::Back, false)], 1, 1, PAGE_FOOT),
             }
-        }
-        Screen::Math => {
-            let c = app.meter.calculation();
-            let mut items: Vec<Button> = Calculation::ALL.iter().filter(|&&x| x != Calculation::Pf).map(|&x| item(x.name(), Action::Calc(x), x == c)).collect();
-            items.push(item("Clear", Action::TrendClear, false));
-            items.push(item("ZERO", Action::Zero, false));
-            items.push(item("Back", Action::Back, false));
-            // the statistics take the top strip, the calculations sit below
-            grid(items, 4, 3, page_area(116))
         }
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
@@ -452,6 +464,7 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
     match kind {
         ListKind::Range => range_dropdown_items(app),
         ListKind::Rate => rate_dropdown_items(app),
+        ListKind::Math => math_dropdown_items(app),
         ListKind::Sensor => sensor_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
         other => side_list(app, picks(app, other).into_iter().map(|p| (p.name, p.action, p.on)).collect()),
@@ -533,13 +546,6 @@ pub fn browse_confirm_items() -> Vec<Button> {
         item("Install", Action::BrowseConfirm, true),
         item("Cancel", Action::BrowseCancel, false),
     ], 2, 1, area)
-}
-
-/// The core's statistics since the last clear, as the read-out shows values (REL subtracted); `None` while there is no
-/// reading.
-pub(crate) fn trend_stats(app: &App) -> Option<opendm858_dmm::core::stats::Welford> {
-    let s = app.meter.statistics().shifted(app.trend_offset()).welford();
-    (s.n > 0).then_some(s)
 }
 
 /// The settings (ui/settings.slint): their pane on the screen - from the fourth key column's left to 4 px from the
@@ -733,7 +739,7 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             let cur = app.meter.settings().sensor_type;
             SensorType::ALL.iter().map(|&t| pick(t.name(), "", t == cur, Action::SensorTypeSet(t))).collect()
         }
-        ListKind::Range | ListKind::Rate => Vec::new(),
+        ListKind::Range | ListKind::Rate | ListKind::Math => Vec::new(),
     }
 }
 

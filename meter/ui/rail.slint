@@ -129,6 +129,7 @@ export component Rail inherits Rectangle {
     // where the range and the rate buttons are, and how wide the lists that open under them
     out property <length> range-x: Grid.rail-x(2);
     out property <length> rate-x: Grid.rail-x(3);
+    out property <length> math-x: Grid.rail-x(5);
     out property <length> list-width: 2 * Grid.rail-w + Grid.gap;
     height: 44px;
 
@@ -170,7 +171,9 @@ export component Rail inherits Rectangle {
         x: Grid.rail-x(5);
         text: "MATH";
         name: "Math";
-        active: Meter.math-on;
+        on: Meter.math-on;
+        active: Meter.math-open;
+        caret: true;
         clicked => { Meter.math(); }
     }
     // the limit test: LIMITS, or its verdict in its colour while it is on

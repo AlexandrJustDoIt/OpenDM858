@@ -152,9 +152,29 @@ were **not** recovered. `hal/src/dm858/range.rs` returns “unknown” for them 
 
 ### Calculations
 
-`NONE, REL, DB, DBM, MIN, MAX, AVERAGE, TOTAL, PF`. The engine implements all except `PF`, whose definition for this
-meter was not recovered; `PF` is rejected rather than approximated. `dBm` uses 50 Ω as a documented starting
-assumption (`engine::DBM_REFERENCE_OHM`).
+`NONE, REL, DB, DBM, MIN, MAX, AVERAGE, TOTAL, PF`, inherited from the DM3058's command set. The DM858 defines its own
+math in its User Guide (5.6) and Programming Guide (`CALCulate:SCALe`, `CALCulate:AVERage`), and the engine follows it:
+
+- **REL** (the DM858's Relative): the reading less the relative value, taken from the reading on show when REL goes
+  on. A switch of its own beside the calculations, as on the DM858: MIN, MAX, AVERAGE and the limits then take the
+  relative readings. It does not combine with dB and dBm (it is in volts; they have their own reference): either turns
+  the other off.
+- **dBm:** 10 log10(reading^2 / R / 1 mW), R the reference resistance, 2 to 8000 Ω, 600 Ω as the DM858 starts
+  (`CALCulate:SCALe:DBM:REFerence`).
+- **dB:** the reading's dBm less a dB reference in dBm, -120 to 120, 0 dBm as the DM858 starts
+  (`CALCulate:SCALe:DB:REFerence`); with the default it reads as dBm. The DM858 takes it typed; here SET 0 dB in the
+  reading card also takes it from the reading on show.
+- **MIN, MAX, AVERAGE:** the statistics since the last clear (the DM858's Statistics: maximum, minimum, average, standard
+  deviation, count).
+- **TOTAL** is not the DM858's (the DM3058's word for all the statistics at once): not offered. **PF** is pass/fail,
+  the limit operation: the limit test here (`CALCulate:LIMit`), beside any calculation, not a read-out of its own.
+
+Over SCPI, `CALC:FUNC` keeps the stock's one or the other: `CALC:FUNC REL` is REL with no calculation beside it, any
+other turns REL off, and `CALC:FUNC?` answers `REL` for REL alone. `CALC:REL:STAT ON|OFF` puts REL on or off beside the
+calculation (`CALC:REL:STAT?` answers 1 or 0); `CALC:REL:REF <value>` gives the relative value, used at once with REL
+on, else when it next goes on. `CALC:SCAL:DB:REF` and `CALC:SCAL:DBM:REF` take a value or `MIN`, `MAX` or `DEF`, as the
+DM858 does; a value outside the range is refused (-222). The statistics' queries (`CALC:AVER:...?`) answer through REL,
+as the readings do.
 
 ## 4. SCPI
 
@@ -168,7 +188,8 @@ The stock app has a setting for the SCPI language (`ScpiCmdEnum`):
 
 `dmm/src/scpi.rs` parses a useful subset of all three: `*IDN?`, `*RST`, `*CLS`, `*OPC?`, `*TRG`, function and range
 selection (`FUNC`, `:FUNC`, `MEAS...?`, `CONF...`, `RANG`, `VOLT:DC:RANG`, Fluke `VDC`…), autorange, rate, digits,
-trigger source/count, sample count, `READ?`, `FETCh?`, calculations, the REL reference, display and beeper.
+trigger source/count, sample count, `READ?`, `FETCh?`, calculations, REL and its reference, the DM858's statistics
+(`CALC:AVER`) and dB and dBm references (`CALC:SCAL:DB:REF`, `CALC:SCAL:DBM:REF`), display and beeper.
 
 **Open:** the exact command tables of the DM858 firmware were not extracted from the app (the app only stores the
 language choice; the text commands travel over the protobuf service). The parser's aliases are therefore based on the

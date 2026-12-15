@@ -82,7 +82,7 @@ impl App {
     pub fn fine_places(&self) -> Option<(f64, &'static str, usize)> {
         let r = self.last.as_ref().or(self.newest.as_ref())?;
         let Range::Index(index) = r.range else { return None };
-        if matches!(r.calculation, Some("dB" | "dBm" | "TOTAL")) {
+        if matches!(r.calculation, Some("dB" | "dBm")) {
             return None;
         }
         // with REL, which the sheet asks of some ranges: the places are the range's either way
@@ -93,6 +93,8 @@ impl App {
     /// One line for the REPL: screen, read-outs, range, math, hold and the frame count.
     pub fn status(&self) -> String {
         let s = self.meter.settings();
+        let calc = self.meter.calculation().name();
+        let math = if self.meter.rel() { format!("{calc} REL") } else { calc.to_string() };
         format!(
             "[{}] {} | 2ND {} | {} | {} | {} | {} | frame {}",
             self.screen.name(),
@@ -101,7 +103,7 @@ impl App {
             s.function.name(),
             self.range_label(),
             if self.meter.is_holding() { "HOLD" } else { "RUN" },
-            self.meter.calculation().name(),
+            math,
             self.frames
         )
     }
@@ -209,7 +211,7 @@ impl Places {
 }
 
 /// The places a reading is written in (see [`read_parts`]): its range's, whatever its value - an overload's too; a
-/// counter's (and a TOTAL's) from its value, so `None` for a counter without one.
+/// counter's from its value, so `None` for a counter without one.
 pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
     if matches!(r.calculation, Some("dB" | "dBm")) {
         return Some(Places { factor: 1.0, prefix: "", int: 3, dec: 3 });
@@ -228,8 +230,8 @@ pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
     match r.function {
         Function::Sensor => Some(Places { factor: 1.0, prefix: "", int: 4, dec: 2 }),
         Function::Freq | Function::Period => counter_places(r.value, halves),
-        // TOTAL adds the readings up: it outgrows any range
-        _ if fs <= 0.0 || r.calculation == Some("TOTAL") => counter_places(r.value, halves),
+        // a range without a full scale: from the value, as a counter's
+        _ if fs <= 0.0 => counter_places(r.value, halves),
         f => {
             let (factor, prefix) = if f == Function::Cont { (1.0, "") } else { range_prefix(f, fs) };
             let int = integer_places(fs * range::overrange(f.wire(), index.max(0)) / factor);
@@ -410,15 +412,15 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
     if !r.value.is_finite() {
         return Trust::default();
     }
-    if matches!(r.calculation, Some("dB" | "dBm" | "TOTAL")) {
+    if matches!(r.calculation, Some("dB" | "dBm")) {
         return Trust::not("No spec", "not for this calculation");
     }
     let Range::Index(index) = r.range else {
         return Trust::default();
     };
-    // the value the figure is for: the measured one, before REL; a statistic on show is its own
-    let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value };
-    let m = Measured { model, function: r.function, range: index, rate, value, rel: r.calculation == Some("REL") };
+    // the value the figure is for: the measured one, before REL; a statistic on show is its own, before REL too
+    let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value + r.rel.unwrap_or(0.0) };
+    let m = Measured { model, function: r.function, range: index, rate, value, rel: r.rel.is_some() };
     let u = match accuracy::uncertainty(&m) {
         Ok(u) => u,
         Err(Unspecified::NoSpec) if r.function == Function::Sensor => return Trust::not("No spec", "set by the sensor"),

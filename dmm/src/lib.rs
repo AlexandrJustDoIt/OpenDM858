@@ -5,7 +5,7 @@
 //!
 //! The crate is platform independent: [`Function`], [`Range`] and [`Rate`] mirror the values the stock app sends to its
 //! hardware daemon; [`core`] is the measurement core - the acquisition that owns the front end, the readings, their
-//! memory and statistics, the user calculations the app offers (`REL`, `dB`, `dBm`, min/max/average, total) - and the
+//! memory and statistics, the user calculations the app offers (`REL`, `dB`, `dBm`, min/max/average) - and the
 //! one source of every number the meter shows or answers; [`scpi`] parses the three command sets the app knows (Rigol,
 //! Agilent 34401A, Fluke 45).
 //!

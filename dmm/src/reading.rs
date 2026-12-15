@@ -53,8 +53,10 @@ pub struct Reading {
     pub status: Status,
     /// Unit of `value`; `None` when a calculation replaced it (`dB`, `dBm`).
     pub unit: Unit,
-    /// Name of the active calculation, for the UI and SCPI status.
+    /// Name of the active calculation, for the UI and SCPI status (`REL` with REL on and no other).
     pub calculation: Option<&'static str>,
+    /// REL's relative value while REL is on: `value` is less it, a statistic's too.
+    pub rel: Option<f64>,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
     /// Duty cycle in percent, when measured (frequency/period counter mode).
@@ -76,6 +78,7 @@ impl Reading {
             status: if overload { Status::OVERLOAD } else { Status::NONE },
             unit: function.unit(),
             calculation: None,
+            rel: None,
             timestamp_ns,
             duty_pct: None,
             internal_temp_c: None,

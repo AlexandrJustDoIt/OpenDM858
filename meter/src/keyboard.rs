@@ -8,6 +8,7 @@
 //! (shown dim until then), and OK refuses a value the field cannot hold, saying why, and stays open. `ui/pages.slint`
 //! draws them; [`Keyboard::layout`] places them.
 
+use opendm858_dmm::core::math;
 use crate::app::{Action, App};
 use opendm858_render::Rect;
 
@@ -20,6 +21,10 @@ pub enum KbTarget {
     Dns,
     /// The continuity threshold, 0 to 1 kilohm.
     ContThreshold,
+    /// dB's reference, a power in dBm.
+    DbRef,
+    /// The reference resistance of dBm and dB.
+    DbmOhm,
     /// The limit test's low and high limit, in the function's unit.
     LimitLo,
     LimitHi,
@@ -50,6 +55,8 @@ impl KbTarget {
             Self::Gw => "Gateway",
             Self::Dns => "DNS server",
             Self::ContThreshold => "Beeps below",
+            Self::DbRef => "dB reference",
+            Self::DbmOhm => "Reference resistance",
             Self::LimitLo => "Low limit",
             Self::LimitHi => "High limit",
             Self::WifiSsid => "Network name",
@@ -149,6 +156,8 @@ impl Keyboard {
         let clock = |text: String| text.chars().filter(char::is_ascii_digit).collect::<String>();
         let was = match target {
             KbTarget::ContThreshold => return kb.with_number(app.cont_threshold),
+            KbTarget::DbRef => return kb.with_number(app.db_ref),
+            KbTarget::DbmOhm => return kb.with_number(app.dbm_ohm),
             // (a value not set yet: an empty box)
             KbTarget::CalUncertainty => return app.cal.user.uncertainty.map_or(kb.clone(), |u| kb.with_number(u)),
             KbTarget::CalTruth => return app.cal.step.as_ref().and_then(|s| s.truth).map_or(kb.clone(), |t| kb.with_number(t)),
@@ -194,6 +203,8 @@ impl Keyboard {
         use opendm858_dmm::Function;
         match target {
             KbTarget::ContThreshold => KbKind::Si { units: THRESHOLD_UNITS, min: 0.0, max: 1000.0, negative: false },
+            KbTarget::DbRef => KbKind::Si { units: DBM_UNITS, min: math::DB_REF_MIN, max: math::DB_REF_MAX, negative: true },
+            KbTarget::DbmOhm => KbKind::Si { units: OHM_UNITS, min: math::DBM_OHM_MIN, max: math::DBM_OHM_MAX, negative: false },
             KbTarget::CalUncertainty => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
             KbTarget::CalCount(_) => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
             // a reference on its range: to half as much again past its full scale, below zero where the range reads both
@@ -600,6 +611,10 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
 pub const THRESHOLD_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0), ("m\u{3a9}", 1e-3)];
 /// A reference's uncertainty, in % of its value.
 pub const PERCENT_UNITS: &[(&str, f64)] = &[("%", 1.0)];
+/// A power, as dB's reference.
+pub const DBM_UNITS: &[(&str, f64)] = &[("dBm", 1.0)];
+/// dBm's reference resistance.
+pub const OHM_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0)];
 /// A converter's count, as a calibration file holds it.
 pub const COUNT_UNITS: &[(&str, f64)] = &[("counts", 1.0)];
 
@@ -665,6 +680,8 @@ mod tests {
         app.limit_on = true;
         let targets = [
             KbTarget::ContThreshold,
+            KbTarget::DbRef,
+            KbTarget::DbmOhm,
             KbTarget::LimitLo,
             KbTarget::Ip,
             KbTarget::Date,

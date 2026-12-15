@@ -78,7 +78,7 @@ press 1 min
 expect trend_span 1 min
 press Close
 press REL
-expect calc REL
+expect rel on
 frames 10
 shot target/test-shots/main-screen-rel.png
 press REL
@@ -132,8 +132,8 @@ expect section trend
 press DCV
 
 # a screen the Slint UI does not draw yet stands in, with the way back
-press Math
-expect screen math
+key measure
+expect screen functions
 shot target/test-shots/main-screen-not-yet.png
 press Back
 expect screen main

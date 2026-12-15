@@ -143,8 +143,11 @@ fn the_rate_dropdown_sets_the_hy3131_polling() {
 #[test]
 fn math_is_refused_in_auto_and_for_current_db() {
     let mut app = App::new();
-    press(&mut app, Action::Calc(Calculation::Rel));
+    press(&mut app, Action::Calc(Calculation::Max));
     assert_eq!(app.toast, "math is off in AUTO range");
+    // (but REL, a lens on the readings whatever their range)
+    press(&mut app, Action::Rel);
+    assert!(app.meter.rel());
     press(&mut app, Action::Function(Function::Dci));
     press(&mut app, Action::Auto);
     press(&mut app, Action::RangeDown);
@@ -384,12 +387,15 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     press(&mut app, Action::InputZSet(opendm858_dmm::InputZ::High));
     assert!(!app.warmup_checks, "off as it starts");
     press(&mut app, Action::WarmupChecksToggle);
+    type_signed(&mut app, crate::keyboard::KbTarget::DbRef, "3.5");
+    type_in(&mut app, crate::keyboard::KbTarget::DbmOhm, "50");
     let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
     assert_eq!(again.meter.settings().input_z, opendm858_dmm::InputZ::High);
     assert_eq!(again.theme_id, ThemeId::Light);
     assert_eq!((again.beeper, again.utc_offset_min, again.warmup_checks), (false, -330, true));
+    assert_eq!((again.db_ref, again.dbm_ohm), (-3.5, 50.0));
     // without a state file nothing is read back
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
@@ -544,7 +550,7 @@ fn pressing_the_current_function_again_keeps_the_trend() {
 
 #[test]
 fn clear_also_clears_the_engine_statistics() {
-    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE/TOTAL are one set of statistics to the user
+    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE are one set of statistics to the user
     let mut app = App::new();
     app.set_input(0.05);
     for _ in 0..5 {
@@ -1473,7 +1479,7 @@ fn the_sheet_goes_up_with_what_it_showed_whatever_closed_it() {
     assert!(app.curtain_moving());
     assert_eq!((settle(&mut app), app.curtain_shown()), (0, None));
     // closed by the Back key, by a key that goes to a page: up it goes
-    for close in [Action::Back, Action::Screen(Screen::Math)] {
+    for close in [Action::Back, Action::Screen(Screen::Functions)] {
         app.run(Action::CurtainToggle);
         settle(&mut app);
         app.run(close);
@@ -1500,4 +1506,150 @@ fn the_sheet_goes_up_with_what_it_showed_whatever_closed_it() {
     assert_eq!(app.curtain_reveal(), SHEET - 306);
     app.run(Action::CurtainPullEnd(true));
     assert_eq!((app.curtain(), app.curtain_reveal(), app.curtain_moving()), (None, 0, false));
+}
+
+/// MATH opens its list under the button: the calculations and ZERO, two columns, above the function keys, the one on
+/// show marked; a pick sets it and closes the list - refused in AUTO, as math always was.
+#[test]
+fn math_opens_the_calculations_under_its_button() {
+    let mut app = App::new();
+    press(&mut app, Action::MathDropdown);
+    assert!(app.list_open(ListKind::Math) && app.screen == Screen::Main, "a list over the main screen, not a page");
+    let items = crate::ui::layout::list_items(&app, ListKind::Math);
+    let names: Vec<&str> = items.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(names, ["NONE", "DB", "DBM", "MIN", "MAX", "AVERAGE"], "REL is the rail's");
+    assert!(items.iter().all(|b| b.rect.y + b.rect.h <= crate::ui::layout::LIST_END), "above the function keys");
+    assert_eq!(items.iter().map(|b| b.rect.x).collect::<std::collections::BTreeSet<_>>().len(), 2, "two columns");
+    assert_eq!(items.iter().filter(|b| b.active).map(|b| b.label.as_str()).collect::<Vec<_>>(), ["NONE"]);
+    press(&mut app, Action::Calc(Calculation::Max));
+    assert!(app.toast.contains("AUTO") && !app.list_open(ListKind::Math), "refused in AUTO: {}", app.toast);
+    assert_eq!(app.meter.calculation(), Calculation::None);
+    press(&mut app, Action::Range(1));
+    press(&mut app, Action::MathDropdown);
+    press(&mut app, Action::Calc(Calculation::Max));
+    assert_eq!(app.meter.calculation(), Calculation::Max);
+    assert!(!app.list_open(ListKind::Math));
+    press(&mut app, Action::MathDropdown);
+    let items = crate::ui::layout::list_items(&app, ListKind::Math);
+    assert_eq!(items.iter().filter(|b| b.active).map(|b| b.label.as_str()).collect::<Vec<_>>(), ["MAX"]);
+    // the button again closes it
+    press(&mut app, Action::MathDropdown);
+    assert!(!app.list_open(ListKind::Math));
+}
+
+/// What a reading reads as on the read-out, after a few frames.
+fn shown_after(app: &mut App) -> f64 {
+    for _ in 0..12 {
+        app.measure();
+    }
+    app.meter.reading().unwrap().value
+}
+
+/// REL from the list or the rail goes on zeroed on the reading on show, every time - also coming from dB, where the
+/// reading is a dB number (that took the number for volts: 1 V read 65.5 V) - and on AUTO, as the rail's REL did.
+/// A value below zero on its keypad: the sign key, then the digits.
+fn type_signed(app: &mut App, target: crate::keyboard::KbTarget, digits: &str) {
+    press(app, Action::KbOpen(target));
+    press(app, Action::KbSign);
+    for c in digits.chars() {
+        press(app, Action::KbInput(c));
+    }
+    press(app, Action::KbOk);
+}
+
+#[test]
+fn rel_goes_on_zeroed_on_the_reading_in_volts() {
+    let mut app = App::new();
+    app.set_input(0.000594);
+    press(&mut app, Action::Range(0));
+    press(&mut app, Action::Calc(Calculation::Db));
+    let db = shown_after(&mut app);
+    assert!((db - (10.0 * (0.000594f64.powi(2) / 600.0 / 1e-3).log10())).abs() < 1e-9, "dB at 600 ohm, 0 dBm: {db}");
+    press(&mut app, Action::Rel);
+    assert_eq!((app.meter.rel(), app.meter.calculation()), (true, Calculation::None), "dB goes off");
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    let rel = shown_after(&mut app);
+    assert!((rel - (1.0 - 0.000594)).abs() < 1e-9, "the 0.594 mV, not the dB number: {rel}");
+    // off and on again: zeroed on the reading on show, not the old reference
+    press(&mut app, Action::Rel);
+    assert!(!app.meter.rel());
+    app.set_input(2.0);
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    assert!(shown_after(&mut app).abs() < 1e-12);
+    // on AUTO too
+    press(&mut app, Action::Rel);
+    press(&mut app, Action::Auto);
+    app.set_input(3.0);
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    assert!(app.meter.rel(), "REL on AUTO");
+    assert!(shown_after(&mut app).abs() < 1e-12);
+    press(&mut app, Action::Calc(Calculation::Max));
+    assert!(app.toast.contains("AUTO"), "the calculations stay off on AUTO: {}", app.toast);
+    assert!(app.meter.rel(), "and REL stays");
+}
+
+/// REL stays on beside the MATH list's statistics, as the DM858's Relative: MAX of the relative readings, the
+/// read-out's REL light and MATH light both on; dB turns it off.
+#[test]
+fn rel_stays_on_beside_the_statistics() {
+    let mut app = App::new();
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    press(&mut app, Action::Calc(Calculation::Max));
+    press(&mut app, Action::TrendClear);
+    app.set_input(1.75);
+    shown_after(&mut app);
+    app.set_input(1.5);
+    let max = shown_after(&mut app);
+    assert!((max - 0.75).abs() < 1e-12, "MAX of the relative readings: {max}");
+    assert_eq!((app.meter.rel(), app.meter.calculation()), (true, Calculation::Max));
+    let r = app.meter.reading().unwrap();
+    assert_eq!((r.calculation, r.rel), (Some("MAX"), Some(1.0)));
+    press(&mut app, Action::Calc(Calculation::Db));
+    assert!(!app.meter.rel(), "dB turns REL off");
+}
+
+/// SET 0 dB, in the reading card while dB is on: the level on show becomes the dB reference - it reads 0 dB, twice the
+/// voltage +6.02 dB - and the setting follows, kept with the others.
+#[test]
+fn set_0_db_makes_the_level_on_show_the_reference() {
+    let mut app = App::new();
+    app.set_input(2.0);
+    press(&mut app, Action::Range(2));
+    shown_after(&mut app);
+    press(&mut app, Action::ZeroDb);
+    assert_eq!(app.toast, "SET 0 dB is for dB");
+    press(&mut app, Action::Calc(Calculation::Db));
+    shown_after(&mut app);
+    press(&mut app, Action::ZeroDb);
+    assert!((app.db_ref - 8.239_087_409_443_188).abs() < 1e-9, "the power of 2 V at 600 ohm: {}", app.db_ref);
+    assert_eq!(app.toast, "0 dB = 8.23909 dBm");
+    assert!(shown_after(&mut app).abs() < 1e-9, "0 dB");
+    app.set_input(4.0);
+    assert!((shown_after(&mut app) - 20.0 * 2f64.log10()).abs() < 1e-9, "twice the voltage: +6.02 dB");
+}
+
+/// The dB reference and the reference resistance: Measurement's rows, typed on their keypads, and dBm and dB take them.
+#[test]
+fn the_db_reference_and_the_resistance_are_settings() {
+    use crate::keyboard::KbTarget;
+    let mut app = App::new();
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    press(&mut app, Action::Calc(Calculation::Dbm));
+    assert!((shown_after(&mut app) - 2.218_487_496_163_564).abs() < 1e-9, "1 V at 600 ohm, as the DM858 starts");
+    type_in(&mut app, KbTarget::DbmOhm, "50");
+    assert_eq!(app.dbm_ohm, 50.0);
+    assert!((shown_after(&mut app) - 13.010_299_956_639_812).abs() < 1e-9);
+    press(&mut app, Action::Calc(Calculation::Db));
+    type_in(&mut app, KbTarget::DbRef, "10");
+    assert!((shown_after(&mut app) - 3.010_299_956_639_812).abs() < 1e-9, "dBm less 10");
+    type_signed(&mut app, KbTarget::DbRef, "200");
+    assert_eq!(app.db_ref, 10.0, "refused past -120 dBm");
+    assert!(app.keyboard().is_some(), "the keypad stays, saying why");
 }

@@ -236,6 +236,8 @@ export global Meter {
     in property <bool> rate-fixed;
     in property <bool> rate-open;
     in property <bool> rel-on;
+    // the MATH button: its list open; a calculation other than REL on the read-out
+    in property <bool> math-open;
     in property <bool> math-on;
     // what is connected: the wired network; Wi-Fi, with its signal in arcs, 0 to 3; control from the network allowed
     in property <bool> lan-up;
@@ -265,6 +267,8 @@ export global Meter {
     // converter, uncalibrated); empty in the other functions
     in property <string> input-text;
     in property <string> input-warn;
+    // dB on: SET 0 dB at the reading card's foot, the level on show made the dB reference
+    in property <bool> db-zero-shown;
     // the limit test: 0 off, 1 PASS, 2 FAIL, 3 on with no verdict (an overload, no reading)
     in property <int> limit-state;
     // FREQ and PERIOD have no bar: in its place the duty cycle, the pulse width and the reciprocal (a name and a value
@@ -434,6 +438,7 @@ export global Meter {
     callback rate-button();
     callback rel();
     callback math();
+    callback db-zero();
     // the rail's last button: the settings
     callback menu-button();
     callback function(int);
