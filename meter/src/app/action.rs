@@ -59,6 +59,8 @@ pub enum Action {
     Swap,
     /// The beeper on or off (the curtain's switch, Utility > Beeper): off, nothing sounds.
     Beeper,
+    /// Sound > Tone: the beeper's tone in Hz, heard at once.
+    BeeperTone(u32),
     /// Boot OpenDM858 by default (`true`): sets the boot-recovery command in misc and breaks the magic of the stock
     /// boot image in p6 so the loader falls through to the recovery slot (ours); `false` restores "ANDROID!" and clears
     /// misc, so a normal boot gives the stock system (System > Starts with).
@@ -475,6 +477,12 @@ impl App {
                 self.beeper = !self.beeper;
                 self.meter.set_beeper(self.beeper);
                 self.save_state();
+            }
+            Action::BeeperTone(hz) => {
+                self.beeper_hz = hz;
+                self.meter.set_beeper_tone(hz, true);
+                self.save_state();
+                self.toast = format!("Beeper tone: {} kHz", crate::keyboard::si_number(f64::from(hz) / 1000.0));
             }
             Action::BootDefaultSet(want) => {
                 // it writes the eMMC's loader area: never on a PC (a card reader there is /dev/mmcblk0 too)

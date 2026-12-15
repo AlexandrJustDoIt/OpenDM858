@@ -506,7 +506,14 @@ fn display(app: &App) -> Vec<Group> {
 fn sound(app: &App) -> Vec<Group> {
     let beeper = switch("Beeper", app.beeper, Action::Beeper);
     let beeper = if app.beeper { beeper.note("Continuity, the diode and the limit test") } else { beeper.note("Off: nothing sounds") };
-    vec![Group::titled("Beeper", vec![beeper])]
+    // the tones, the stock's 2 kHz among them; a tone picked beeps once in it
+    let tones = super::BEEPER_TONES
+        .iter()
+        .map(|&hz| (format!("{} kHz", crate::keyboard::si_number(f64::from(hz) / 1000.0)), Action::BeeperTone(hz)))
+        .collect();
+    let at = super::BEEPER_TONES.iter().position(|&hz| hz == app.beeper_hz);
+    let tone = choice("Tone", tones, at).note("2 kHz is the stock's");
+    vec![Group::titled("Beeper", vec![beeper, tone])]
 }
 
 /// Where the wire's address comes from, in words: the meter's own socket or a USB adapter's.
@@ -1227,6 +1234,19 @@ mod tests {
         assert_eq!(value(&app, "Calibrate"), "0.6200 V at 25 \u{b0}C");
         assert_eq!(value(&app, "Slope"), "-2 mV/K");
         assert!(!names(&app).iter().any(|n| n == "R25"));
+    }
+
+    /// Sound > Tone offers the beeper's tones, the stock's 2 kHz marked as it starts.
+    #[test]
+    fn the_sound_page_offers_the_beeper_tones() {
+        let mut app = App::new();
+        let sound = Page::section(SettingsSection::Sound);
+        let Kind::Choice { options, at } = row(&app, sound, "Tone").kind else { panic!("Tone is a choice") };
+        let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!((labels, at), (vec!["1 kHz", "2 kHz", "3 kHz", "4 kHz"], Some(1)));
+        app.run(Action::BeeperTone(4000));
+        let Kind::Choice { at, .. } = row(&app, sound, "Tone").kind else { panic!("Tone is a choice") };
+        assert_eq!(at, Some(3));
     }
 
     #[test]

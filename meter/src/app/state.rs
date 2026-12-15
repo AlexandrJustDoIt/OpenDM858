@@ -84,6 +84,14 @@ impl App {
                         self.beeper = v.trim() != "off";
                         self.meter.set_beeper(self.beeper);
                     }
+                    "beeper_hz" => {
+                        if let Ok(hz) = v.trim().parse::<u32>() {
+                            if (50..=20_000).contains(&hz) {
+                                self.beeper_hz = hz;
+                                self.meter.set_beeper_tone(hz, false);
+                            }
+                        }
+                    }
                     "brightness" => {
                         if let Ok(v) = v.trim().parse::<i32>() {
                             self.brightness = v.clamp(1, 100) as u8;
@@ -227,6 +235,7 @@ impl App {
             self.limit_lo,
             self.limit_hi
         );
+        content.push_str(&format!("beeper_hz={}\n", self.beeper_hz));
         let sensors = self.meter.sensor_params();
         content.push_str(&format!(
             "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
@@ -259,6 +268,8 @@ impl App {
         self.cont_threshold = 10.0;
         self.beeper = true;
         self.meter.set_beeper(true);
+        self.beeper_hz = super::STOCK_TONE_HZ;
+        self.meter.set_beeper_tone(self.beeper_hz, false);
         self.brightness = 100;
         self.dim_after = 0;
         if self.cfg_ver.is_some() {
