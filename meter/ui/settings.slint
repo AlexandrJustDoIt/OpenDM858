@@ -546,14 +546,36 @@ component PickRow inherits Rectangle {
             padding-left: 10px;
             padding-right: 10px;
             spacing: 12px;
-            Text {
+            // a folder's or a file's glyph (the USB stick's files), 18 px, in the row's ink
+            if root.line.glyph >= 0: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 18px;
+                    height: 18px;
+                    sheet-col: 5 + root.line.glyph;
+                    sheet-row: 4;
+                    fg: root.ink;
+                }
+            }
+            // the name, and a dim line under it (a file's size and time)
+            VerticalLayout {
                 horizontal-stretch: 1;
-                text: root.line.name;
-                color: root.ink;
-                font-size: 16px;
-                font-weight: 500;
-                vertical-alignment: center;
-                overflow: elide;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.line.name;
+                    color: root.ink;
+                    font-size: 16px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                if root.line.note != "": Text {
+                    text: root.line.note;
+                    color: root.ink.mix(root.line.on ? Theme.btn-on : Theme.btn, 0.7);
+                    font-size: 14px;
+                    font-weight: 400;
+                    overflow: elide;
+                }
             }
             if root.line.value != "": Text {
                 text: root.line.value;
@@ -576,6 +598,17 @@ component PickRow inherits Rectangle {
                 alignment: center;
                 Signal {
                     bars: root.line.signal;
+                    fg: root.ink;
+                }
+            }
+            // what leads on: the settings' chevron
+            if root.line.leads: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 7px;
+                    height: 12px;
+                    sheet-col: 6;
+                    sheet-row: 3;
                     fg: root.ink;
                 }
             }

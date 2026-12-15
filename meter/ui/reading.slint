@@ -105,29 +105,35 @@ export component ReadingCard inherits Rectangle {
     property <length> col-w: 2 * Grid.key-w;
     property <length> ink-top: Grid.pad;
     property <length> digit-h: 122px;
-    property <length> bar-y: root.ink-top + root.digit-h + 24px;
+    // (the track 41 px under the digits' ink with the limits' row over it, 16 px without: the row's 14 px, its 3 px
+    // and 8 more go)
+    property <length> bar-y: root.ink-top + root.digit-h + (Meter.bar-labels ? 24px : -1px);
 
     // the card, in the two pieces above and below that band: there the pixels under the screen's items are the
-    // card's colour already, with the track in them
-    Rectangle {
+    // card's colour already, with the track in them. Without the band (the bar graph off) the card is one piece
+    if Meter.card-band: Rectangle {
         y: 0px;
         height: root.band-y;
         border-top-left-radius: Grid.card-radius;
         border-top-right-radius: Grid.card-radius;
         background: Theme.panel;
     }
-    Rectangle {
+    if Meter.card-band: Rectangle {
         y: root.band-y + root.band-h;
         height: root.height - self.y;
         border-bottom-left-radius: Grid.card-radius;
         border-bottom-right-radius: Grid.card-radius;
         background: Theme.panel;
     }
+    if !Meter.card-band: Rectangle {
+        border-radius: Grid.card-radius;
+        background: Theme.panel;
+    }
     // the band's place, in a colour that draws nothing and is another one whenever the band is (the section's
     // charts' band has the like): the screen then draws the place again, from edge to edge. In it the part of the
     // track that changed under something lying over it - a list, the menu's shade - which the screen is to draw
     // again with what lies there; a part nothing lies over is copied into the frame, and no item changes for it
-    Rectangle {
+    if Meter.card-band: Rectangle {
         y: root.band-y;
         height: root.band-h;
         background: Meter.band-drawn;
@@ -255,13 +261,13 @@ export component ReadingCard inherits Rectangle {
     }
 
     // the bar graph, edge to edge; the counters have none: in its place what came with the count
-    if Meter.bar-shown: BarCont {
+    if Meter.card-band && Meter.bar-shown: BarCont {
         x: root.bar-x;
         y: root.bar-y;
         width: root.width - 2 * Grid.pad;
         height: 64px;
     }
-    if !Meter.bar-shown: Rectangle {
+    if Meter.card-band && !Meter.bar-shown: Rectangle {
         y: root.bar-y;
         height: 64px;
         for it[i] in [

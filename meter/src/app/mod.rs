@@ -38,6 +38,7 @@ pub mod settings;
 mod sheet;
 mod smooth;
 mod state;
+pub mod stick_files;
 mod text;
 mod trend;
 mod update;
@@ -65,7 +66,6 @@ use boot::{boots_opendm858, BootDisk};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
-    Browse,
     Functions,
     Second,
     /// What's new in the release on offer (System > Updates, or the popup when one is found)
@@ -76,7 +76,6 @@ impl Screen {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Main => "main",
-            Self::Browse => "browse",
             Self::Functions => "functions",
             Self::Second => "second",
             Self::Notes => "notes",
@@ -127,6 +126,8 @@ pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 10
 /// the Wi-Fi network, the settings' reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Armed {
+    /// Settings > USB stick > Files: DELETE of a file or a folder.
+    FilesDelete,
     Restart,
     ShutDown,
     Forget,
@@ -181,6 +182,10 @@ pub struct App {
     pub beeper: bool,
     /// Sound > Tone: the beeper's tone in Hz, the stock's 2 kHz as it starts ([`BEEPER_TONES`]).
     pub beeper_hz: u32,
+    /// Display > Bar graph: the bar graph under the reading; off, the trend takes its room.
+    pub bar_on: bool,
+    /// Settings > USB stick > Files: the folder open, the file whose page is open, the folder's entries.
+    pub files_view: stick_files::FilesView,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
     /// A browser on the network may use the meter (System > Remote control); the screen is served either way, by `live`.
@@ -326,8 +331,6 @@ pub struct App {
     /// How often the read-out's digits change (smooth.rs): at most every refresh period.
     display: smooth::Throttle,
     /// Update file browser: the current directory and its entries (name, is_dir).
-    pub browse_dir: String,
-    pub browse_entries: Vec<(String, bool)>,
     /// The face the big value is drawn in: one of `value_faces`.
     pub value_face: String,
     /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
@@ -365,6 +368,16 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl App {
+    /// The reading card's band under the digits is there: for the bar graph while it is on, and for what a counter
+    /// shows in its place (a duty cycle, a pulse width) whatever the setting. Without it the card ends under the
+    /// digits and the section takes the room.
+    pub fn card_band(&self) -> bool {
+        use opendm858_dmm::Function;
+        self.bar_on || matches!(self.meter.settings().function, Function::Freq | Function::Period)
     }
 }
 
@@ -466,6 +479,8 @@ impl App {
             second: None,
             beeper: true,
             beeper_hz: STOCK_TONE_HZ,
+            bar_on: true,
+            files_view: stick_files::FilesView::default(),
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
             scpi_on: true,
@@ -541,8 +556,6 @@ impl App {
             timebase_at: std::time::Instant::now(),
             overlays: Vec::new(),
             display: smooth::Throttle::default(),
-            browse_dir: String::new(),
-            browse_entries: Vec::new(),
             value_face: DEFAULT_VALUE_FACE.to_string(),
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: trend::Trend::default(),
@@ -836,6 +849,7 @@ impl App {
             KbTarget::Dns => &mut self.net.dns,
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
+            KbTarget::FileName => return None,
             KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
             KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,

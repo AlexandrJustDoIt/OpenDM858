@@ -138,61 +138,6 @@ pub(super) fn blkdev(part: &str) -> String {
 }
 
 impl App {
-    /// Bring up the USB stick if the system has not mounted it, and open the first root
-    /// that has something in it.
-    pub(super) fn browse_open(&mut self) {
-        self.close_install_confirm();
-        // the browser is the USB stick - the internal UDISK backups are not update files
-        let Some(root) = usb_roots().into_iter().next() else {
-            self.toast = "USB stick not found".to_string();
-            self.browse_dir.clear();
-            self.browse_entries.clear();
-            return;
-        };
-        self.browse_dir = root.display().to_string();
-        self.browse_reload();
-    }
-
-    pub(super) fn browse_reload(&mut self) {
-        let mut ents: Vec<(String, bool)> = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(&self.browse_dir) {
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                ents.push((name, e.path().is_dir()));
-            }
-        }
-        ents.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-        ents.truncate(14);
-        self.browse_entries = ents;
-    }
-
-    pub(super) fn browse_up(&mut self) {
-        let p = std::path::Path::new(&self.browse_dir);
-        if let Some(parent) = p.parent() {
-            self.browse_dir = parent.display().to_string();
-            self.browse_reload();
-        }
-    }
-
-    pub(super) fn browse_pick(&mut self, i: usize) {
-        let Some((name, is_dir)) = self.browse_entries.get(i).cloned() else {
-            return;
-        };
-        let path = std::path::Path::new(&self.browse_dir).join(&name);
-        if is_dir {
-            self.browse_dir = path.display().to_string();
-            self.browse_reload();
-            return;
-        }
-        match update_file_kind(&name) {
-            Ok(()) => self.push_overlay(Overlay::InstallConfirm(name)),
-            Err(e) => self.toast = e,
-        }
-    }
-
     /// An install request with a full path - over the network (Remote UI's upload, the command FIFO) or from a
     /// script's `install` command. The same "Install this update?" question as the file browser, and the same
     /// refusals; the file lives outside the browser, so the path is kept until the question is answered.
@@ -216,7 +161,7 @@ impl App {
 
 /// What may be installed, by a file's name: the update files, never the backups that sit next to them (picking a
 /// backup would install the old system back - the report of an update that changed nothing).
-fn update_file_kind(name: &str) -> Result<(), String> {
+pub(super) fn update_file_kind(name: &str) -> Result<(), String> {
     let lower = name.to_lowercase();
     if lower.contains("backup") || lower.contains("stock-loader") || lower.starts_with("dm858-") {
         return Err(format!("{name}: this is a backup, not an update"));

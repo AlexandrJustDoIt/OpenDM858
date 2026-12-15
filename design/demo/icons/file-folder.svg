@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     A folder of the USB stick's files: a folder with its tab. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M1.8 4.2 A1 1 0 0 1 2.8 3.2 H6.2 L7.8 4.8 H13.2 A1 1 0 0 1 14.2 5.8 V12 A1 1 0 0 1 13.2 13 H2.8 A1 1 0 0 1 1.8 12 Z"/>
+</g>
+</svg>

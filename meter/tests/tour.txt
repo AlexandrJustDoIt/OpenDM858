@@ -99,24 +99,24 @@ second acv
 expect screen main
 expect section second
 shot target/test-shots/tour-main-second.png
-tap 245 375
+press SWAP
 expect function ACV
 shot target/test-shots/tour-main-second-swapped.png
 second off
 key dcv
 expect second off
 
-# the section's tabs
-tap 160 313
+# the section's tabs (their row's middle at 288 while the limit test is off)
+tap 160 288
 expect section histogram
 shot target/test-shots/tour-section-histogram.png
-tap 266 313
+tap 266 288
 expect section statistics
 shot target/test-shots/tour-section-statistics.png
-tap 373 313
+tap 373 288
 expect section second
 shot target/test-shots/tour-section-second-off.png
-tap 53 313
+tap 53 288
 expect section trend
 
 # the settings: the Utility key opens them on the section shown last; the column on the left picks a section

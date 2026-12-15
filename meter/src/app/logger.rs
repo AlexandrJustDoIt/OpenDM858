@@ -38,8 +38,9 @@ struct State {
 /// A log that is being written.
 pub struct Logger {
     state: Arc<State>,
-    /// the file's name on the stick
+    /// the file's name on the stick, and where it is
     pub name: String,
+    pub path: PathBuf,
     pub started: Instant,
 }
 
@@ -50,7 +51,8 @@ impl Logger {
         let mut file = std::fs::File::create(path).map_err(|e| format!("Logging: {name}: {e}"))?;
         file.write_all(csv::HEADER.as_bytes()).map_err(|e| format!("Logging: {name}: {e}"))?;
         let state = Arc::new(State::default());
-        let (s, path) = (Arc::clone(&state), PathBuf::from(path));
+        let kept = PathBuf::from(path);
+        let (s, path) = (Arc::clone(&state), kept.clone());
         let from = memory.span().total;
         std::thread::Builder::new()
             .name("logger".into())
@@ -62,7 +64,7 @@ impl Logger {
                 s.done.store(true, Ordering::Release);
             })
             .map_err(|e| format!("Logging: {e}"))?;
-        Ok(Self { state, name, started })
+        Ok(Self { state, name, path: kept, started })
     }
 
     /// The rows written so far.

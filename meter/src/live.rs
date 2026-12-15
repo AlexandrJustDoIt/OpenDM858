@@ -205,6 +205,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         if remote_running && lxi_at.elapsed() >= std::time::Duration::from_secs(1) {
             lxi_at = std::time::Instant::now();
             remote.set_lxi(app.lxi_identification());
+            remote.set_stick(app.files_root());
         }
 
         let cur_fn = app.meter.settings().function;

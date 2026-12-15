@@ -74,6 +74,9 @@ real and verified against a calibrated Fluke.
   under their button, a keyboard for each kind of value (a number with its units, an address, a date, a time, the
   letters) that refuses what the field cannot hold and says why; the network's changes wait for APPLY, and what
   cannot be undone waits for a second tap.
+- **The USB stick's files**: Settings → USB stick → Files (or FILES in the curtain's USB pane) walks the whole
+  stick, a folder at a time - renames, deletes (a second tap), installs an update from it - and the web page
+  downloads them. Display → *Bar graph* off gives the bar's room to the trend.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one choice in the settings brings the stock back.
 
@@ -191,7 +194,8 @@ happens:
 
 Over the network the meter finds a newer release by itself (see [Updating](#updating)). From a USB stick: put
 `OpenDM858Update.GEL` on it, plug it in and press *Install from the USB stick* in the settings' Updates section:
-the app opens the stick in a file browser. Pick the file and confirm *Install this update?*. When the meter boots with our loader and
+the app opens the stick's Files. Open the file, press *INSTALL* and confirm *Install this update?*. When the meter
+boots with our loader and
 the update brings another, that goes in first (the one it replaces is kept until the new one reads back right);
 then the recovery slot is rewritten - the system runs from RAM, so
 this is safe - and the meter restarts into the new version. A stock loader stays. The slot's previous content is kept
@@ -341,10 +345,12 @@ and with *Remote control* **On** (off by default; the setting is remembered):
   everything works like on the panel;
 - a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
   `expect function DCV`, ...) - handy for testing and automation;
-- *Upload & install* for updates without a USB stick - see [Updating](#updating).
+- *Upload & install* for updates without a USB stick - see [Updating](#updating);
+- the USB stick's files, a folder at a time, to download.
 
 There is no password, like the SSH above - a trusted network is assumed. With *Remote control* off the page
-only shows the screen, and the meter refuses the browser's touches, commands and uploads.
+only shows the screen, and the meter refuses the browser's touches, commands, uploads and downloads of the stick's
+files.
 
 <p align="center">
   <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
@@ -400,12 +406,13 @@ or *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-25
 - *Channel* - **Stable** (the releases, `v0.0.6`), **RC** (the release candidates too, `v0.0.6-RC`) or **Beta**
   (those and `v0.0.6-beta`). A newer version only, never back to an older one.
 - *Check at start* - on by default; off, the meter only asks when you press *Check now*.
-- *Download* and *What's new* while a newer release is on offer; *Install from the USB stick* for the file browser.
+- *Download* and *What's new* while a newer release is on offer; *Install from the USB stick* opens the stick's
+  Files.
 
 The request names the program and its version, nothing about the meter.
 
-**From a USB stick.** Put `OpenDM858Update.GEL` on a stick, press *Updates → Install from the USB stick*, pick the
-file in the browser and confirm. The update's loader goes in first when the meter boots with ours and it differs;
+**From a USB stick.** Put `OpenDM858Update.GEL` on a stick, press *Updates → Install from the USB stick*, open the
+file, press *INSTALL* and confirm. The update's loader goes in first when the meter boots with ours and it differs;
 then the recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts into the
 new version. The stock-side GEL installer updates the same way, and so does `emmc-install.sh install
 opendm858-boot.img --yes` over ssh (method 3), with `u-boot-sunxi-with-spl.bin` in the same folder. A power cut

@@ -1,0 +1,34 @@
+# Display > Bar graph: off, the reading card ends under the digits and the section takes the room; a counter keeps
+# the card's band, for what it shows there (its duty cycle, its pulse width), whatever the setting.
+input 0.05
+frames 10
+expect bar on
+expect card_band yes
+
+key utility
+press Display
+expect settings display
+press Bar graph
+expect bar off
+shot target/test-shots/settings-display-bar-off.png
+press Close
+frames 5
+expect card_band no
+shot target/test-shots/main-bar-off.png
+
+# a counter keeps the band; back on DC volts it goes again
+press FREQ
+frames 5
+expect card_band yes
+press DCV
+frames 5
+expect card_band no
+
+key utility
+press Display
+press Bar graph
+expect bar on
+press Close
+frames 5
+expect card_band yes
+shot target/test-shots/main-bar-on.png

@@ -109,6 +109,9 @@ pub enum Sub {
     CalRange(CalRange),
     /// The guided step that measures a point of a range (Calibration, under the range's page).
     CalStep(CalRange),
+    /// The USB stick's files: the folder open (USB stick), and a file's own page.
+    Files,
+    File,
 }
 
 impl Sub {
@@ -118,6 +121,9 @@ impl Sub {
             Self::Hardware => "Hardware".into(),
             Self::CalRange(r) => r.title(),
             Self::CalStep(r) => format!("{}: a point", r.title()),
+            // (titled by the folder or the file: App::page_title)
+            Self::Files => "Files".into(),
+            Self::File => "File".into(),
         }
     }
 
@@ -128,6 +134,8 @@ impl Sub {
             Self::Hardware => "hardware".into(),
             Self::CalRange(r) => r.word(),
             Self::CalStep(r) => format!("{}/step", r.word()),
+            Self::Files => "files".into(),
+            Self::File => "file".into(),
         }
     }
 
@@ -137,6 +145,7 @@ impl Sub {
             Self::Wifi => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
             Self::CalRange(_) | Self::CalStep(_) => SettingsSection::Calibration,
+            Self::Files | Self::File => SettingsSection::Usb,
         }
     }
 
@@ -185,6 +194,14 @@ impl Page {
     }
 }
 
+/// The glyph before a list entry's name: none, a folder's, a file's (the USB stick's files).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    None,
+    Folder,
+    File,
+}
+
 /// What a row holds at the card's right edge.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -207,7 +224,7 @@ pub enum Kind {
     Slider,
     /// A choice of a page of choices (a Wi-Fi network): a button across the card with its lock and its signal, and
     /// a word at its end ("Joined").
-    Pick { on: bool, lock: bool, signal: Option<i32>, value: String, action: Action },
+    Pick { on: bool, lock: bool, signal: Option<i32>, value: String, action: Action, glyph: Glyph, leads: bool },
 }
 
 impl Kind {
@@ -363,6 +380,97 @@ fn temperature_rows(app: &App) -> Vec<Row> {
     rows
 }
 
+/// Where the folder open is, from the stick's name down: `KINGSTON / OpenDM858 / logs`.
+fn files_where(app: &App) -> String {
+    let (Some(stick), dir) = (app.stick(), &app.files_view.dir) else { return NONE.into() };
+    let rel = dir.strip_prefix(&stick.root).ok().map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>());
+    std::iter::once(stick.title().to_string()).chain(rel.unwrap_or_default()).collect::<Vec<_>>().join(" / ")
+}
+
+/// Settings > USB stick > Files: where the folder is and what it holds, its entries as buttons - its folders by name,
+/// then its files newest first - and, under the stick's root, RENAME and DELETE of the folder itself.
+fn files_page(app: &App) -> Vec<Group> {
+    use super::stick_files::{bytes_text, count_text, deep_count, is_update, when_text};
+    let Some(stick) = app.stick() else { return vec![Group::report(Severity::Info, "No USB stick. Put one in to see its files.")] };
+    let v = &app.files_view;
+    let mut out = Vec::new();
+    if let Some(e) = &v.error {
+        out.push(Group::report(Severity::Warn, format!("This folder cannot be read: {e}")));
+    }
+    let held = if v.total == 0 { "Empty".to_string() } else { count_text(v.total) };
+    let deleting = v.deleting.as_ref().map(|n| format!("; deleting {n}")).unwrap_or_default();
+    out.push(Group { title: None, report: None, rows: vec![fact("Folder", files_where(app)).note(format!("{held}; {}{deleting}", stick.free_text()))] });
+    let now = (app.clock.unix_ns() / 1_000_000_000) as i64;
+    let mut rows: Vec<Row> = v
+        .list
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let note = if e.dir {
+                count_text(e.count)
+            } else {
+                let when = e.modified.map(|t| format!(", {}", when_text(t, now, app.utc_offset_min))).unwrap_or_default();
+                format!("{}{}{when}", if is_update(&e.name) { "An update, " } else { "" }, bytes_text(e.size))
+            };
+            let glyph = if e.dir { Glyph::Folder } else { Glyph::File };
+            let kind = Kind::Pick { on: false, lock: false, signal: None, value: String::new(), action: Action::FilesEnter(i), glyph, leads: true };
+            Row::new(&e.name, kind).note(note)
+        })
+        .collect();
+    if v.total > v.list.len() {
+        rows.push(fact("And more", format!("{} not listed", v.total - v.list.len())));
+    }
+    if !rows.is_empty() {
+        out.push(Group { title: None, report: None, rows });
+    }
+    // the folder itself, under the root: what DELETE takes along is said
+    if v.dir != stick.root {
+        let n = deep_count(&v.dir);
+        let armed_now = app.is_armed(super::Armed::FilesDelete);
+        let note = if n == 0 { "It is empty".to_string() } else { format!("With the {} in it", count_text(n)) };
+        out.push(Group::titled(
+            "This folder",
+            vec![
+                command("Rename", "RENAME", Action::KbOpen(KbTarget::FileName)).label("Rename the folder"),
+                armed("Delete", "DELETE", Action::FilesDelete, armed_now).note(note).label("Delete the folder"),
+            ],
+        ));
+    }
+    out
+}
+
+/// A file's page: its size, its time and its folder; INSTALL for an update; RENAME and DELETE.
+fn file_page(app: &App) -> Vec<Group> {
+    use super::stick_files::{bytes_text, is_update, when_text};
+    let v = &app.files_view;
+    let Some(e) = v.file.as_ref().and_then(|f| v.list.iter().find(|e| &e.name == f && !e.dir)) else {
+        return vec![Group::report(Severity::Info, "The file is not there any more.")];
+    };
+    let now = (app.clock.unix_ns() / 1_000_000_000) as i64;
+    let mut out = vec![Group {
+        title: None,
+        report: None,
+        rows: vec![
+            fact("Size", bytes_text(e.size)),
+            fact("Changed", e.modified.map_or(NONE.to_string(), |t| when_text(t, now, app.utc_offset_min))),
+            fact("Folder", files_where(app)),
+        ],
+    }];
+    if is_update(&e.name) {
+        let install = command("Install this update", "INSTALL", Action::FilesInstall).note("Asks before it installs; the meter restarts with it");
+        out.push(Group::titled("Update", vec![install]));
+    }
+    let armed_now = app.is_armed(super::Armed::FilesDelete);
+    out.push(Group::titled(
+        "This file",
+        vec![
+            command("Rename", "RENAME", Action::KbOpen(KbTarget::FileName)),
+            armed("Delete", "DELETE", Action::FilesDelete, armed_now).note("From the stick, for good"),
+        ],
+    ));
+    out
+}
+
 fn or_none(s: &str) -> String {
     if s.is_empty() { NONE.into() } else { s.into() }
 }
@@ -389,6 +497,8 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
 
 fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
     match page.sub {
+        Some(Sub::Files) => files_page(app),
+        Some(Sub::File) => file_page(app),
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalRange(r)) => cal_range_page(app, r),
@@ -519,6 +629,11 @@ fn display(app: &App) -> Vec<Group> {
                 choice("Dim when idle", dim, dim_at).note("The first touch or key brings it back"),
                 drop("Theme", app.theme_id.name(), Action::ThemeDropdown, ListKind::Theme),
                 drop("Value font", app.value_face.clone(), Action::ValueFaceDropdown, ListKind::ValueFace),
+                switch("Bar graph", app.bar_on, Action::BarToggle).note(if app.bar_on {
+                    "Under the reading, with the limits on it"
+                } else {
+                    "Off: the trend takes its room"
+                }),
             ],
         ),
         Group::titled(
@@ -658,6 +773,8 @@ fn wifi_page(app: &App) -> Vec<Group> {
                 signal: w.dbm.map(super::bars),
                 value: if on && joined { "Joined".into() } else { String::new() },
                 action: Action::WifiSsidSet(i),
+                glyph: Glyph::None,
+                leads: false,
             },
         ));
     }
@@ -886,6 +1003,7 @@ fn usb(app: &App) -> Vec<Group> {
                 fact("Name", if s.name.is_empty() { NONE.into() } else { s.name.clone() }),
                 fact("Free", s.room_text()),
                 fact("Saved here", "screenshots and logs, in OpenDM858"),
+                command("Files", "OPEN", Action::FilesOpen).note("Everything on the stick: rename, delete, install an update"),
                 command("Eject", "EJECT", Action::UsbEject).note(if app.is_logging() { "Stops the log that is running" } else { "Then it is safe to remove" }),
             ],
         )],
@@ -924,7 +1042,7 @@ fn updates(app: &App) -> Vec<Group> {
     let stick = app.stick().is_some();
     out.push(Group::titled(
         "From a file",
-        vec![command("Install from the USB stick", "BROWSE", Action::UpdateBrowse)
+        vec![command("Install from the USB stick", "BROWSE", Action::FilesOpen)
             .note(if stick { "Pick an update file on it" } else { "No USB stick" })
             .off(!stick)],
     ));
@@ -1225,7 +1343,7 @@ mod tests {
         let updates = Page::section(SettingsSection::Updates);
         assert_eq!(action(updates, "Check at start"), Some(Action::UpdateAtStartToggle));
         assert_eq!(action(updates, "Check now"), Some(Action::UpdateCheck));
-        assert_eq!(action(updates, "Install from the USB stick"), Some(Action::UpdateBrowse));
+        assert_eq!(action(updates, "Install from the USB stick"), Some(Action::FilesOpen));
         let system = Page::section(SettingsSection::System);
         assert_eq!(action(system, "Restart"), Some(Action::PowerRestart));
         assert_eq!(action(system, "Shut down"), Some(Action::PowerDown));

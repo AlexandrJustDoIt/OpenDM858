@@ -90,7 +90,9 @@ const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: t
   cfg: { filter: 'Auto', chop: true, cont: { v: 10, u: '\u03a9' }, lims: {}, limFail: false, sensor: 'Thermocouple K', font: 'DSEG7 Classic', span: '1 min', scale: 'Auto', dim: '5 min', opens: 'Trend',
     beepCont: true, beepDiode: true, beepLim: false, click: false, mode: 'DHCP', ip: '192.0.2.10', mask: '255.255.255.0', gw: '192.0.2.1', dns: '192.0.2.1', ssh: true,
     wifiOn: true, ssid: 'lab-net', psk: 'correct-horse', skew: 0, utc: '+02:00', ntp: 'pool.ntp.org', decimal: 'Point', columns: 'Comma', channel: 'Stable', atStart: true, boot: 'OpenDM858',
-    scpi: true, lang: 'Keysight Truevolt', mdns: true, tunit: '\u00b0C' },
+    scpi: true, lang: 'Keysight Truevolt', mdns: true, tunit: '\u00b0C', bar: true },
+  // the Files page: the folder open (its names from the stick's root down) and the file whose page is open
+  files: { path: [], file: null },
   applied: null,
   nets: [['lab-net', 3, 1], ['lab-guest', 3, 0], ['Workshop', 2, 1], ['printer-setup', 2, 0], ['Building-B', 1, 1], ['field-2G', 1, 1]] };
 // what APPLY takes over, and whether something waits for it
@@ -304,8 +306,10 @@ function section(s, G) {
   const dot = `<span style="position:absolute;left:100%;top:50%;width:8px;height:8px;margin:-4px 0 0 6px;border-radius:4px;background:${s.run === 'run' ? 'var(--ok)' : 'var(--hold)'}"></span>`;
   out.push(TABS.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${k === 'second' && ui.second ? dot : ''}</span></button>`).join(''));
   const cx = GT.railX(7);
-  out.push(`<div class="a" style="right:${1024 - cx + 12}px;top:${G.y0}px;height:${H}px;display:flex;align-items:center"><span class="dim" style="font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap"><span data-v="n"></span> readings in <span data-v="time"></span></span></div>`
-    + B(lockedAct('clear'), lockedCls('hit44c'), `position:absolute;left:${cx}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CLEAR'));
+  // CLEAR's face 8 px short of the row: as clear of the panel below as of the card above; the count on its middle
+  const FH = H - GT.GAP;
+  out.push(`<div class="a" style="right:${1024 - cx + 12}px;top:${G.y0}px;height:${FH}px;display:flex;align-items:center"><span class="dim" style="font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap"><span data-v="n"></span> readings in <span data-v="time"></span></span></div>`
+    + B(lockedAct('clear'), lockedCls('hit44c'), `position:absolute;left:${cx}px;top:${G.y0}px;width:${GT.RW}px;height:${FH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CLEAR'));
   const A = { x0: G.x0 + G.pad, x1: G.x1 - G.pad }, y0 = py + G.pad + 7, y1 = G.y1 - G.pad - 20;
   if (view === 'trend' || view === 'hist') out.push(chart(s, y0, y1, { x: A.x0, right: A.x1, view }));
   else if (view === 'stats') out.push(statsGrid(s, A, y0, y1));
@@ -452,7 +456,7 @@ function curPane(x, y, w, h) {
       + `</div><div style="flex:none;width:148px">${QR.svg(`http://${ip}`, 148)}<div class="dim" style="margin-top:8px;font-size:12px;font-weight:400;line-height:16px;text-align:center">Scan to open the remote page</div></div></div>`
       + cmds(['cur:netset', 'SETTINGS'])
       : note('No network. Plug in a cable, or join a Wi-Fi network.') + cmds(['cur:netset', 'SETTINGS']),
-    usb: () => ui.usb ? kv([['Name', 'KINGSTON'], ['Free', '14.2 GB of 16 GB'], ['Saved here', 'screenshots and logs, in OpenDM858']]) + cmds(['cur:eject', 'EJECT'])
+    usb: () => ui.usb ? kv([['Name', 'KINGSTON'], ['Free', '14.2 GB of 16 GB'], ['Saved here', 'screenshots and logs, in OpenDM858']]) + cmds(['cur:files', 'FILES'], ['cur:eject', 'EJECT'])
       : note('No USB stick. Screenshots and logs are saved to one: put a stick in to take them.'),
     software: () => kv([['Running', 'OpenDM858 0.0.6'], ['Newest', ui.update ? '0.0.7, on offer' : 'up to date'], ['Channel', 'Stable']])
       + (ui.update ? cmds(['cur:whatsnew', 'WHAT&#8217;S NEW'], ['cur:install', 'DOWNLOAD']) : cmds(['cur:check', 'CHECK NOW'])),
@@ -481,6 +485,8 @@ const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['cal', 'Calibrat
 const SET_PAGES = { wifi: 'Wi-Fi networks', hardware: 'Hardware' };
 // a page's name: the fixed ones, a range's calibration (cal-<function>-<range>), the guided step on it (calstep-...)
 function pageName(page) {
+  if (page === 'files') return ui.files.path.length ? ui.files.path[ui.files.path.length - 1] : 'Files';
+  if (page === 'file') return ui.files.file;
   const m = /^(cal|calstep)-([^-]+)-(\d+)$/.exec(page);
   if (!m) return SET_PAGES[page];
   const t = `${FUNCS[m[2]].long}, ${cal.label(m[2], +m[3])}`;
@@ -521,9 +527,45 @@ function kbSpec(key) {
     case 'ssid': return { kind: 'text', name: 'Network name', cur: '', ok: t => t.length > 0 && t.length <= 32, hint: 'up to 32 characters', set: t => { c.ssid = t; c.wifiOn = true; } };
     case 'psk': return { kind: 'text', name: 'Wi-Fi password', cur: c.psk, ok: t => t.length === 0 || (t.length >= 8 && t.length <= 63), hint: '8 to 63 characters; none for an open network', set: t => { c.psk = t; } };
     case 'ntp': return { kind: 'text', name: 'Time server', cur: c.ntp, ok: t => t.length > 0, hint: 'a name or an address', set: t => { c.ntp = t; } };
+    // a file's or a folder's new name: not empty, no slash, not one its folder has already
+    case 'fname': { const file = ui.set.page === 'file', parent = file ? stickDir() : stickDir(ui.files.path.slice(0, -1)), was = file ? ui.files.file : ui.files.path[ui.files.path.length - 1];
+      return { kind: 'text', name: file ? 'File name' : 'Folder name', cur: was, hint: 'not one its folder has already; no slash',
+        ok: t => t.trim().length > 0 && !t.includes('/') && (t === was || !parent.kids.some(k => k.name === t)),
+        set: t => { parent.kids.find(k => k.name === was).name = t; if (file) ui.files.file = t; else ui.files.path[ui.files.path.length - 1] = t; toast(`Renamed: ${t}`); } }; }
   }
   return null;
 }
+// ---------------------------------------------------------------- the stick's files
+// The USB stick the demo has in: folders and files with their sizes and times. The Files page walks the whole stick: a
+// folder's own folders first by name, then its files newest first; a file opens a page of its own with what it is and
+// what can be done to it - RENAME, DELETE (a second tap within 3 s does it), and INSTALL for an update file.
+const DAY = 86400000;
+const stickFile = (name, size, ago) => ({ name, size, t: Date.now() - ago });
+const STICK = { name: 'KINGSTON', dir: true, kids: [
+  { name: 'OpenDM858', dir: true, kids: [
+    { name: 'screenshots', dir: true, kids: [stickFile('2026-12-15_140502.png', 41210, 25 * 60000), stickFile('2026-12-15_093511.png', 39874, 5 * 3600000), stickFile('2026-12-12_171203.png', 40566, 3 * DAY)] },
+    { name: 'logs', dir: true, kids: [stickFile('2026-12-15_101500.csv', 2412233, 4 * 3600000), stickFile('2026-12-14_160000.csv', 845120, DAY + 3600000)] },
+    { name: 'calibration', dir: true, kids: [stickFile('calibration-1A2B3C4D.csv', 6143, 2 * DAY)] }] },
+  stickFile('OpenDM858Update-0.0.8.GEL', 9876543, 2 * 3600000),
+  { name: 'photos', dir: true, kids: [stickFile('bench.jpg', 2310442, 9 * DAY), stickFile('probe.jpg', 1844102, 9 * DAY)] },
+  stickFile('notes.txt', 1204, 30 * DAY)] };
+// the folder at `path` (names from the root), and the entry `name` in it
+const stickDir = (path = ui.files.path) => path.reduce((d, n) => (d && d.kids.find(k => k.dir && k.name === n)) || null, STICK);
+const stickEntry = name => (stickDir() || STICK).kids.find(k => k.name === name);
+const sizeText = b => b < 1e3 ? `${b} bytes` : b < 1e6 ? `${(b / 1e3).toFixed(1)} kB` : b < 1e9 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e9).toFixed(2)} GB`;
+// a time as a person says it: today at 14:05, yesterday at 09:30, 12 December at 17:12
+function whenText(t) {
+  const d = new Date(t), now = nowD(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const at = `at ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const days = Math.round((day(now) - day(d)) / DAY);
+  return days === 0 ? `today ${at}` : days === 1 ? `yesterday ${at}` : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })} ${at}`;
+}
+const countText = n => `${n} item${n === 1 ? '' : 's'}`;
+// an update file: the meter installs it (its name tells, as the firmware's update_file_kind does)
+const isUpdate = n => /\.(gel|img|tar\.gz)$/i.test(n) && !/backup|stock-loader|^dm858-/i.test(n);
+// what a folder holds, all the way down (its DELETE says so)
+const deepCount = d => d.kids.reduce((n, k) => n + 1 + (k.dir ? deepCount(k) : 0), 0);
+
 // the rows of a page. g: a group's title (a card of its own follows). Kinds: sw (a switch), seg (a choice), val (a
 // value: picked from a list under its button, typed on a keyboard, or on a page of its own), door (opens a page),
 // fact, cmd (a command), slider (brightness), note (a report), pick (a list's choice). later: the firmware does not
@@ -551,6 +593,28 @@ function setRowsAll(sec, page) {
   if (page === 'wifi') return [cmd(`${ui.nets.length} networks in range`, 'SCAN', 'set:cmd:rescan'),
     ...ui.nets.map(([name, sig, lock]) => ({ t: 'pick', name, on: c.wifiOn && c.ssid === name, act: 'set:pick:ssid:' + name, sig, lock, value: c.wifiOn && c.ssid === name && ui.wifi != null && ui.applied === netNow() ? 'Joined' : '' })),
     typed('Another network', 'ssid', '', { hint: 'type its name', wide: 1 })];
+  if (page === 'files') {
+    const d = stickDir(); if (!d) return [{ t: 'note', sev: 'info', text: 'No USB stick. Put one in to see its files.' }];
+    const kids = [...d.kids].sort((x, y) => (!!y.dir - !!x.dir) || (x.dir ? x.name.localeCompare(y.name) : y.t - x.t));
+    const where = [STICK.name, ...ui.files.path].join(' / ');
+    return [fact('Folder', where, { note: d.kids.length ? `${countText(d.kids.length)}; 14.2 GB free` : 'Empty; 14.2 GB free' }),
+      { g: '' },
+      // a folder's glyph or a page's; an update says it is one
+      ...(kids.length ? kids.map(k => ({ t: 'pick', name: k.name, icon: k.dir ? 'file-folder' : 'file-page', act: 'set:files:go:' + k.name, go: true,
+        note: k.dir ? countText(k.kids.length) : `${isUpdate(k.name) ? 'An update, ' : ''}${sizeText(k.size)}, ${whenText(k.t)}` })) : [{ t: 'note', sev: 'info', text: 'Nothing in this folder.' }]),
+      ...(ui.files.path.length ? [{ g: 'This folder' },
+        cmd('Rename', 'RENAME', 'set:kb:fname'),
+        cmd('Delete', ui.confirm === 'fdel' ? 'CONFIRM' : 'DELETE', 'set:arm:fdel', { armed: ui.confirm === 'fdel', note: d.kids.length ? `With the ${countText(deepCount(d))} in it` : 'It is empty' })] : [])];
+  }
+  if (page === 'file') {
+    const f = stickEntry(ui.files.file); if (!f) return [];
+    // (its name is the page's title)
+    return [{ g: '' }, fact('Size', sizeText(f.size)), fact('Changed', whenText(f.t)), fact('Folder', [STICK.name, ...ui.files.path].join(' / ')),
+      ...(isUpdate(f.name) ? [{ g: 'Update' }, cmd('Install this update', 'INSTALL', 'set:files:install', { note: 'Asks before it installs; the meter restarts with it' })] : []),
+      { g: 'This file' },
+      cmd('Rename', 'RENAME', 'set:kb:fname'),
+      cmd('Delete', ui.confirm === 'fdel' ? 'CONFIRM' : 'DELETE', 'set:arm:fdel', { armed: ui.confirm === 'fdel', note: 'From the stick, for good' })];
+  }
   if (page === 'hardware') return [fact('Processor', '12 % of 4 cores'), fact('Processor temperature', '48 \u00b0C'), fact('Memory', '61 MB of 245 MB in use'), fact('Storage', '212 MB of 3.4 GB in use'),
     fact('Running', '', { hook: 'uptime2' }), fact('Inside', ui.warming ? '36.8 \u00b0C, rising 0.4 \u00b0C a minute' : '41.3 \u00b0C, steady'), fact('Counter clock', '24 MHz, +1.2 ppm')];
   // (the address in use is the one last applied, not the one being typed)
@@ -577,6 +641,7 @@ function setRowsAll(sec, page) {
       seg('Dim when idle', 'dim', ['Off', '1 min', '5 min', '15 min'], { note: 'The first touch or key brings it back' }),
       menu('Theme', 'theme', PAL[app.pal].name),
       menu('Value font', 'font', c.font),
+      sw('Bar graph', 'bar', { note: c.bar ? 'Under the reading, with the limits on it' : 'Off: the trend takes its room' }),
       { g: 'Trend' },
       menu('Span', 'span', c.span),
       seg('Scale', 'scale', ['Auto', 'Range', 'Hold', 'Manual']),
@@ -622,6 +687,7 @@ function setRowsAll(sec, page) {
       fact('State', ui.lan || ui.wifi != null ? 'in step, 3 ms off' : 'no network'),
       typed('Server', 'ntp', c.ntp, { later: 1, wide: 1 })].filter(Boolean);
     case 'usb': return [...(ui.usb ? [{ g: 'Stick' }, fact('Name', 'KINGSTON'), fact('Free', '14.2 GB of 16 GB'), fact('Saved here', 'screenshots and logs, in OpenDM858'),
+        door('Files', 'OPEN', 'set:files:open', { note: 'Everything on the stick: rename, delete, install an update' }),
         cmd('Eject', 'EJECT', 'set:cmd:eject', { note: ui.logging ? 'Stops the log that is running' : 'Then it is safe to remove' })]
         : [{ t: 'note', sev: 'info', text: 'No USB stick. Screenshots and logs are saved to one.' }]),
       { g: 'Logs' },
@@ -636,7 +702,7 @@ function setRowsAll(sec, page) {
       sw('Check at start', 'atStart'),
       cmd('Check now', 'CHECK', 'set:cmd:check', { note: 'Last checked today at 14:05' }),
       { g: 'From a file' },
-      door('Install from the USB stick', 'BROWSE', 'set:cmd:usbupdate', { off: !ui.usb, note: ui.usb ? 'Pick an update file on it' : 'No USB stick' })].filter(Boolean);
+      door('Install from the USB stick', 'BROWSE', 'set:files:open', { off: !ui.usb, note: ui.usb ? 'Pick an update file on it' : 'No USB stick' })].filter(Boolean);
     case 'system': return [{ g: 'Start' },
       seg('Starts with', 'boot', ['OpenDM858', 'Stock'], { note: 'The system the meter starts when it is switched on' }),
       { g: 'Power' },
@@ -660,11 +726,12 @@ function setRowsAll(sec, page) {
 // it), a font's digits in the font itself, a network's lock and signal; the current one lit
 function setPick(r) {
   const sig = r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`;
-  return `<button class="b spickb${r.on ? ' on' : ''}${r.locked ? ' locked' : ''}" data-act="${r.act}">`
+  return `<button class="b spickb${r.on ? ' on' : ''}${r.locked ? ' locked' : ''}" data-act="${r.act}">` + (r.icon ? maskIcon(r.icon, 18) : '')
     + (r.swatch ? `<span style="flex:none;box-sizing:border-box;width:52px;height:24px;border-radius:3px;border:1px solid ${mixHex(r.swatch[0], r.swatch[3], 0.35)};background:${r.swatch[0]};display:flex;align-items:center;gap:4px;padding:0 6px">`
       + `<i style="display:block;width:18px;height:10px;background:${r.swatch[1]}"></i><i style="display:block;width:8px;height:10px;background:${r.swatch[2]}"></i><i style="display:block;width:4px;height:10px;background:${r.swatch[3]}"></i></span>` : '')
     + `<span class="sn"><span class="sn1"${r.face ? ` style="font-family:${r.face === 'Roboto' ? 'Roboto' : 'DSEG7'},sans-serif;${r.face === 'Roboto' ? '' : 'font-style:italic;font-weight:700'}"` : ''}>${r.face ? '1.234 567' : r.name}</span>${r.face || r.note ? `<span class="sn2">${r.face ? r.name + ', ' + r.note : r.note}</span>` : ''}</span>`
-    + (r.value ? `<span style="flex:none;font-weight:400;opacity:.85">${r.value}</span>` : '') + (r.lock ? `<span style="flex:none;opacity:.75">${maskIcon('tile-lock', 16)}</span>` : '') + sig + '</button>';
+    + (r.value ? `<span style="flex:none;font-weight:400;opacity:.85">${r.value}</span>` : '') + (r.lock ? `<span style="flex:none;opacity:.75">${maskIcon('tile-lock', 16)}</span>` : '') + sig
+    + (r.go ? '<i class="chev go" style="margin-right:6px"></i>' : '') + '</button>';
 }
 function settingsHtml(s) {
   if (!ui.set) return '';
@@ -834,7 +901,11 @@ function dispOffHtml() {
 // left-aligned on the cards' inner edge; the bar edge to edge.
 function screen(s) {
   const CP = 16, c1Top = GT.M + GT.RH + GT.GAP, c2Bot = GT.keysTop - GT.GAP, L = GT.M + CP, R = GT.R - CP;
-  const F = 122, colW = 2 * GT.KW, barH = 64, inkTop = c1Top + CP, inkBottom = inkTop + F, barY = inkBottom + 24, c1Bot = barY + barH + CP, c2Top = c1Bot + GT.GAP;
+  // (the bar graph off - Display > Bar graph: the card ends under the digits and the section below takes the room)
+  // (the bar's row of the limits' values only while the limit test is on: without it the track is 16 px under the
+  // digits, as far as they are under the card's top, and the card is 25 px shorter)
+  const F = 122, colW = 2 * GT.KW, barH = 64, inkTop = c1Top + CP, inkBottom = inkTop + F, barY = inkBottom + (ui.limitsoff ? -1 : 24), bars = ui.cfg.bar;
+  const c1Bot = bars ? barY + barH + CP : inkBottom + CP, c2Top = c1Bot + GT.GAP;
   // the outlines (buttons, keys, lists) a step quieter than the palette's - its outline colour 62 % toward the ground -
   // and the buttons' fill one step toward the text, so the fill carries the button's shape
   const P = PAL[app.pal], quiet = `--bl:color-mix(in srgb, ${P.bl} 62%, ${P.bg});--btn:color-mix(in srgb, ${P.btn} 88%, ${P.text})`;
@@ -859,7 +930,7 @@ function screen(s) {
     // PASS/FAIL is a control: it opens the limits
     + `<div class="a press" data-act="limits" role="button" style="left:${L}px;top:${inkBottom - GT.TH}px;width:${colW}px;height:${GT.TH}px;cursor:pointer"><span class="ltag bt" data-v="limit2"></span></div>`
     + reading(s, R, inkTop, F)
-    + bar(s, L, barY, R, barH)
+    + (bars ? bar(s, L, barY, R, barH) : '')
     + section(s, { x0: GT.M, x1: GT.R, y0: c2Top, y1: c2Bot, pad: CP, ground: P.bg })
     + keys(s) + ddList(s) + curtainHtml(s) + settingsHtml(s) + dispOffHtml() + powerMenuHtml() + '</div>';
 }

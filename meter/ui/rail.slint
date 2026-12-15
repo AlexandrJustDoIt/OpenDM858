@@ -18,6 +18,8 @@ export component RailBtn inherits Rectangle {
     in property <bool> on;
     in property <bool> active;
     in property <bool> enabled: true;
+    // its face's height (the section's CLEAR and LIVE are shorter: 8 px clear of the card and of the panel)
+    in property <length> face-h: Grid.rail-h;
     // a list opens under it
     in property <bool> caret;
     // a state of its own colour (RUN green, HOLD orange): a dot, the outline, and the fill lightly tinted; LOCAL
@@ -37,7 +39,7 @@ export component RailBtn inherits Rectangle {
     property <color> ink: !root.enabled ? Theme.dim : root.on ? Theme.btn-on-fg : Theme.text;
     Rectangle {
         y: Grid.edge;
-        height: Grid.rail-h;
+        height: root.face-h;
         border-radius: Grid.btn-radius;
         border-width: 2px;
         border-color: root.tinted ? root.tint : root.on ? Theme.btn-on-border : root.active ? Theme.btn-active-border : Theme.btn-border;

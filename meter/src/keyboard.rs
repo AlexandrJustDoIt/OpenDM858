@@ -36,6 +36,8 @@ pub enum KbTarget {
     LimitHi,
     /// A Wi-Fi network's name (typed when it is not in range), and its password (WPA-PSK passphrase).
     WifiSsid,
+    /// A new name for a file or a folder of the USB stick (Files: RENAME).
+    FileName,
     WifiPsk,
     /// The date, `2026-01-15`.
     Date,
@@ -71,6 +73,7 @@ impl KbTarget {
             Self::LimitHi => "High limit",
             Self::WifiSsid => "Network name",
             Self::WifiPsk => "Wi-Fi password",
+            Self::FileName => "New name",
             Self::Date => "Date",
             Self::Time => "Time",
             Self::UtcOffset => "Offset from UTC",
@@ -92,7 +95,7 @@ pub enum KbKind {
     Number,
     /// Digits into `pattern` (`_` a digit); with a sign key before them where `sign`.
     Mask { pattern: &'static str, sign: bool },
-    /// The letters: a network's name (1 to 32 characters), or its password (none, or 8 to 63).
+    /// The letters: a network's name (1 to 32 characters), its password (none, or 8 to 63), a file's new name.
     Text { password: bool },
 }
 
@@ -188,6 +191,8 @@ impl Keyboard {
             KbTarget::Gw => app.net.gw.clone(),
             KbTarget::Dns => app.net.dns.clone(),
             KbTarget::WifiSsid => String::new(),
+            // (what it is called now, to change)
+            KbTarget::FileName => app.files_target().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default(),
             KbTarget::WifiPsk => app.net.wifi_psk.clone(),
             // a clock that lost its time offers no 1970: nothing then
             KbTarget::Date if app.clock_is_set() => clock(app.local().date()),
@@ -265,7 +270,7 @@ impl Keyboard {
             KbTarget::Date => KbKind::Mask { pattern: "____-__-__", sign: false },
             KbTarget::Time => KbKind::Mask { pattern: "__:__", sign: false },
             KbTarget::UtcOffset => KbKind::Mask { pattern: "__:__", sign: true },
-            KbTarget::WifiSsid => KbKind::Text { password: false },
+            KbTarget::WifiSsid | KbTarget::FileName => KbKind::Text { password: false },
             KbTarget::WifiPsk => KbKind::Text { password: true },
         }
     }

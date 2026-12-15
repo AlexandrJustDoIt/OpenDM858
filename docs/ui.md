@@ -27,7 +27,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
-  | `pages.slint` | the screens in the body (Functions, 2ND), the update browser, the keyboards |
+  | `pages.slint` | the screens in the body (Functions, 2ND), the install question, the keyboards |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0) and DSEG7 Classic (SIL OFL), with their licences |
@@ -39,7 +39,7 @@ how to add a screen, the fonts, and the scripts that test it.
     set to the value it has costs nothing and redraws nothing, so everything is simply set every frame.
   - `actions.rs`: each callback to its `Action`. A list's, a settings row's or a screen's buttons call back with
     their index; the action is looked up in the table `bind.rs` filled for what is on show.
-  - `layout.rs`: what the lists, the screens in the body and the update browser show, and where, as `Button`s (place,
+  - `layout.rs`: what the lists, the screens in the body and the install question show, and where, as `Button`s (place,
     label, value, action, current choice); where the settings' cards and rows go, and the lists under their buttons;
     and what the curtain's tiles and panes say and run. The keyboards place their own keys (`Keyboard::layout`). The
     rail, the reading, the section, the keys and the curtain are laid out in the `.slint` files themselves.
@@ -227,8 +227,8 @@ leaves there is everything's.
   `Flickable` still holds back (its first 100 ms). The brightness slider keeps the value it shows on a cancel.
 - **The double tap** is the trend's own (`Trend::tap`): a tap within 400 ms and 20 px of the last one resets the view
   instead of setting a cursor, so no tap waits to see whether a second follows.
-- **Lists that scroll:** the settings' pane, the lists and the update browser put their rows in a `Flickable`, its
-  `content-y` two-way bound to a property of the meter global (`settings-scroll`, `list-scroll`, `browse-scroll`) so
+- **Lists that scroll:** the settings' pane and the lists put their rows in a `Flickable`, its
+  `content-y` two-way bound to a property of the meter global (`settings-scroll`, `list-scroll`) so
   the meter starts a new page at the top and a script can scroll it. One longer than its room shows a thin bar at its
   right, as long as the share of its rows in sight (`ScrollMark`). A list whose rows fit passes presses on at once and
   draws as before. One that scrolls follows Slint's rules: a press shows after 100 ms, a drag of 8 px within 500 ms
@@ -311,6 +311,16 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
 - **A command that cannot be undone waits for a second tap:** RESTART, SHUT DOWN, FORGET (the Wi-Fi network) and
   RESET (every setting as a new install has it, the network too, applied at once) turn to CONFIRM in the warning
   colour for three seconds, and another section lets them go.
+- **Bar graph** (Display, on as it starts): off, the reading card ends under the digits and the section under it
+  takes the room. A counter keeps the card's band for what it shows there (a duty cycle, a pulse width).
+- **Files** (USB stick; also FILES in the curtain's USB pane and the Updates section's BROWSE): the whole stick, a
+  folder at a time - where it is and what it holds, then its folders by name and its files newest first, each a
+  button with its glyph, its size and its time (`app::stick_files`). A folder opens into it, a file to a page of its
+  own: its size, time and folder, INSTALL for an update (the install question first), RENAME on the letters'
+  keyboard (a name its folder has already is refused - FAT does not tell capitals apart) and DELETE (a second tap; a
+  folder with what is in it, on a worker, never the one the running log is written in). BACK walks up a folder at a
+  time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
+  two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
@@ -477,6 +487,16 @@ screen is not asked at all: its items there are none. Where an item does lie on 
 over it, the keyboard's shade - a rectangle of a colour that draws nothing (`bar-drawn`) is moved onto
 what changed, and the screen draws that place again as it does a chart's. What lies over the track is never asked
 of the app's state, so a screen or a list to come needs no word about the bar.
+
+With Display > Bar graph off the card has no band at all: one piece of the card's colour, and the band's watching
+off (`push_under`), so no old track shows where the section now is. The section's own band has moved with it: its
+place is measured again whenever it differs from the one watched, and the chart is drawn into the new one whole.
+The bar's row of the limits' values is there only while the limit test is on: without it the track sits 16 px under
+the digits - as far as the digits are under the card's top - and the card is 25 px shorter; the bar's band is
+measured again where it moved, as the section's is.
+
+In the section's tab row CLEAR (and LIVE, looking back) have a face 8 px short of the row: as clear of the panel
+under them as of the reading card over them, the count of readings on their middle.
 
 ### Nor are the trend's labels
 

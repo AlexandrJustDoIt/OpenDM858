@@ -217,9 +217,18 @@ function setAct(k) {
   const open = (sec, page = null) => { if (cal.step && !(page || '').startsWith('calstep-')) cal.discard();
     ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
   if (verb === 'open') open(a || (app.setLast || 'measure'), b || null);
+  else if (verb === 'files') {
+    if (a === 'open') { ui.files = { path: [], file: null }; open('usb', 'files'); }
+    else if (a === 'go') { const e = stickEntry(b); if (!e) return;
+      if (e.dir) { ui.files.path.push(b); ui.confirm = null; ui.set.page = 'files'; } else { ui.files.file = b; ui.confirm = null; ui.set.page = 'file'; } }
+    else if (a === 'install') toast('Install this update? The meter asks first, as it does today (demo)');
+  }
   else if (verb === 'close') { cal.discard(); app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
   else if (verb === 'sec') open(a);
   else if (verb === 'page') open(ui.set.sec, a);
+  // (in the stick's files BACK goes up a folder, from a file's page to its folder)
+  else if (verb === 'back' && ui.set.page === 'file') { ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
+  else if (verb === 'back' && ui.set.page === 'files' && ui.files.path.length) { ui.files.path.pop(); ui.confirm = null; }
   else if (verb === 'back') { const m = ui.set.page && /^calstep-(.+)$/.exec(ui.set.page); open(ui.set.sec, m ? 'cal-' + m[1] : null); }
   // the calibration: the switch, a point measured (a 130 % place, again, one added), typed, back to the factory's,
   // the guided step's MEASURE and SAVE, the export
@@ -248,6 +257,9 @@ function setAct(k) {
   else if (verb === 'arm') {
     if (ui.confirm === a) { ui.confirm = null;
       if (a === 'forget') { c.ssid = ''; c.psk = ''; c.wifiOn = false; toast('Network forgotten'); }
+      // a file goes, or a folder with what is in it; the page goes back to the folder it was in
+      else if (a === 'fdel') { if (ui.set.page === 'file') { const d = stickDir(); d.kids = d.kids.filter(k => k.name !== ui.files.file); toast(`Deleted: ${ui.files.file}`); ui.files.file = null; ui.set.page = 'files'; }
+        else { const name = ui.files.path.pop(), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); toast(`Deleted: ${name}`); } }
       else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.reset(m[1], +m[2]); toast('This range reads by the factory\u2019s points again'); }
       else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
     else { ui.confirm = a; clearTimeout(app.confirmT); app.confirmT = setTimeout(() => { ui.confirm = null; }, 3000); }
@@ -587,6 +599,7 @@ function curAct(k) {
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
   else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
+  else if (k === 'files') setAct('files:open');
   else if (k === 'eject') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove', { pane: 'usb' }); }
   else if (k === 'menu') setAct('open');
   else if (k === 'netset') setAct('open:network');
