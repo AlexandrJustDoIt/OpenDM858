@@ -183,6 +183,15 @@ echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/d
 # settings, the state. Nothing baked into the image is trusted for calibration: one unit's
 # files would silently read another unit wrong.
 mkdir -p /rigol /data
+# The partitions show once the MMC driver has scanned the card, and with four cores up this script can get there
+# first (on the meter they showed only 0.17 s before it): without p8 there are no settings, and the network falls
+# back to DHCP. Wait for them, up to 10 s.
+_w=0
+while [ "$_w" -lt 100 ] && { [ ! -b /dev/mmcblk0p8 ] || [ ! -b /dev/mmcblk0p15 ]; }; do
+    usleep 100000 2>/dev/null || { sleep 1; _w=$((_w + 9)); }
+    _w=$((_w + 1))
+done
+[ "$_w" -eq 0 ] || echo "opendm858 init: waited $((_w / 10)).$((_w % 10)) s for the eMMC partitions"
 if [ -b /dev/mmcblk0p8 ]; then
     mount -t ext4 /dev/mmcblk0p8 /data 2>/dev/null \
         && echo "opendm858 init: data partition (p8) mounted at /data" \
@@ -440,6 +449,16 @@ fi
         esac
     fi
     hostname "$HOST_NAME"
+    # Loopback up, and the links side by side - the wire and a WiFi dongle, in one subnet too: a route on a link
+    # without carrier is ignored (an unplugged wire kept its subnet route first, and every reply went out of the
+    # dead socket), and an interface answers ARP only for its own address, and asks with it. The kernel takes
+    # "all" for every interface, a dongle plugged in later too.
+    ip link set lo up 2>/dev/null || true
+    for _c in all default; do
+        echo 1 > /proc/sys/net/ipv4/conf/$_c/ignore_routes_with_linkdown 2>/dev/null || true
+        echo 1 > /proc/sys/net/ipv4/conf/$_c/arp_ignore 2>/dev/null || true
+        echo 2 > /proc/sys/net/ipv4/conf/$_c/arp_announce 2>/dev/null || true
+    done
     # The meter's MAC goes to its own socket (an adapter keeps the one it came with), before the interface is up.
     # Then every wired interface is brought up, so that a cable shows, and the first with one is the wire - within
     # ten seconds: an adapter behind a hub is found five seconds into the boot, and its link takes three more. With
@@ -461,14 +480,17 @@ fi
     if [ -n "$NET_IF" ]; then
         echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED name=$HOST_NAME mac=${HOST_MAC:-U-Boot's}" >/dev/ttyS0 2>&1
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
-            # convert dotted mask to prefix length via simple cases/common default
-            PREFIX="24"
-            case "$NET_MASK" in
-                255.0.0.0) PREFIX="8" ;; 255.255.0.0) PREFIX="16" ;; 255.255.255.0) PREFIX="24" ;;
-                255.255.255.128) PREFIX="25" ;; 255.255.255.192) PREFIX="26" ;; 255.255.255.224) PREFIX="27" ;;
-                255.255.255.240) PREFIX="28" ;; 255.255.255.248) PREFIX="29" ;; 255.255.255.252) PREFIX="30" ;;
-                "") PREFIX="24" ;;
-            esac
+            # the dotted mask as a prefix length, octet by octet - any mask (255.255.252.0 is /22; the list of the
+            # common ones made it /24); 24 when it gives none
+            PREFIX=0
+            for _o in $(echo "${NET_MASK:-255.255.255.0}" | tr . ' '); do
+                case "$_o" in
+                    255) PREFIX=$((PREFIX + 8)) ;; 254) PREFIX=$((PREFIX + 7)) ;; 252) PREFIX=$((PREFIX + 6)) ;;
+                    248) PREFIX=$((PREFIX + 5)) ;; 240) PREFIX=$((PREFIX + 4)) ;; 224) PREFIX=$((PREFIX + 3)) ;;
+                    192) PREFIX=$((PREFIX + 2)) ;; 128) PREFIX=$((PREFIX + 1)) ;;
+                esac
+            done
+            [ "$PREFIX" -gt 0 ] || PREFIX=24
             ip addr flush dev "$NET_IF" 2>/dev/null || true
             ip addr add "$NET_IP/$PREFIX" dev "$NET_IF" 2>/dev/null || ifconfig "$NET_IF" "$NET_IP" netmask "${NET_MASK:-255.255.255.0}" 2>/dev/null || true
             if [ -n "$NET_GW" ]; then ip route add default via "$NET_GW" dev "$NET_IF" 2>/dev/null || route add default gw "$NET_GW" "$NET_IF" 2>/dev/null || true; fi
