@@ -734,6 +734,7 @@ impl App {
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
             KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
             KbTarget::CalUncertainty | KbTarget::CalTruth | KbTarget::CalRef(_) | KbTarget::CalCount(_) => return None,
         })

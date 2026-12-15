@@ -1660,3 +1660,47 @@ fn the_db_reference_and_the_resistance_are_settings() {
     assert_eq!(app.db_ref, 10.0, "refused past -120 dBm");
     assert!(app.keyboard().is_some(), "the keypad stays, saying why");
 }
+
+/// The Sensor function's thermistor and 1N4148 on the simulated input: a part from the list, its own B typed, the
+/// diode calibrated at a known temperature and its slope typed - kept with the settings, and back to the defaults by
+/// Reset, with the dB reference and resistance and the warm-up checks.
+#[test]
+fn the_thermistor_and_the_diode_sensors() {
+    use crate::keyboard::KbTarget;
+    use opendm858_dmm::core::sensor::SensorParams;
+    use opendm858_hal::dm858::sensor::SensorType;
+    let path = std::env::temp_dir().join(format!("opendm858-sensor-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeSet(SensorType::Thermistor));
+    app.set_input(10_000.0);
+    // the second part: Semitec's 103AT-2, 10k and B 3435
+    press(&mut app, Action::NtcPresetSet(1));
+    let p = app.meter.sensor_params();
+    assert_eq!((p.ntc_r25, p.ntc_beta), (10_000.0, 3435.0));
+    assert!((shown_after(&mut app) - 25.0).abs() < 1e-3, "25 C at its R25");
+    assert!((app.meter.sensor_raw().unwrap() - 10_000.0).abs() < 1e-6, "the ohms it read");
+    type_in(&mut app, KbTarget::NtcBeta, "3500");
+    assert_eq!(app.meter.sensor_params().ntc_beta, 3500.0);
+    // the diode: 0.618 V is 26 C on the default line (0.620 V at 25 C, -2 mV/K)
+    press(&mut app, Action::SensorTypeSet(SensorType::Diode));
+    app.set_input(0.618);
+    assert!((shown_after(&mut app) - 26.0).abs() < 1e-6);
+    type_in(&mut app, KbTarget::DiodeCal, "21.5");
+    assert_eq!(app.toast, "1N4148: 0.6180 V at 21.5 \u{b0}C");
+    assert!((shown_after(&mut app) - 21.5).abs() < 1e-6, "calibrated where it is");
+    type_in(&mut app, KbTarget::DiodeSlope, "-2.5");
+    assert!((app.meter.sensor_params().diode.slope + 0.0025).abs() < 1e-12);
+    let kept = app.meter.sensor_params();
+    // kept with the settings
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(again.meter.sensor_params(), kept);
+    // Reset: the defaults, the dB ones and the warm-up checks too
+    type_in(&mut app, KbTarget::DbmOhm, "50");
+    press(&mut app, Action::WarmupChecksToggle);
+    app.reset_settings();
+    assert_eq!(app.meter.sensor_params(), SensorParams::default());
+    assert_eq!((app.dbm_ohm, app.db_ref, app.warmup_checks), (600.0, 0.0, false));
+    let _ = std::fs::remove_file(&path);
+}

@@ -196,6 +196,9 @@ pub enum Action {
     TrendScaleSet(TrendScale),
     /// The filters, from the Display page; one of `FILTERS`.
     FilterDropdown,
+    /// Measurement > Thermistor: the parts' list; a part, its R25 and B.
+    NtcPresetDropdown,
+    NtcPresetSet(u8),
     FilterSet(u8),
     /// Network > Addressing: DHCP or Static (applied with APPLY).
     NetModeSet(NetMode),
@@ -731,6 +734,17 @@ impl App {
                 self.save_state();
             }
             Action::FilterDropdown => self.toggle_list(ListKind::Filter),
+            Action::NtcPresetDropdown => self.toggle_list(ListKind::NtcPreset),
+            Action::NtcPresetSet(i) => {
+                if let Some(t) = opendm858_dmm::core::sensor::NTC_PRESETS.get(usize::from(i)) {
+                    let mut p = self.meter.sensor_params();
+                    (p.ntc_r25, p.ntc_beta) = (t.r25, t.beta);
+                    self.meter.set_sensor_params(p);
+                    self.save_state();
+                    self.toast = format!("Thermistor: {}", t.name);
+                }
+                self.close_list(ListKind::NtcPreset);
+            }
             Action::FilterSet(i) => {
                 let f = super::filter_spec(i as usize);
                 self.meter.set_filter(f);
@@ -891,6 +905,22 @@ impl App {
             KbTarget::LimitLo => {
                 self.limit_lo = number;
                 self.save_state();
+            }
+            KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeSlope => {
+                let mut p = self.meter.sensor_params();
+                match target {
+                    KbTarget::NtcR25 => p.ntc_r25 = number,
+                    KbTarget::NtcBeta => p.ntc_beta = number,
+                    _ => p.diode.slope = number,
+                }
+                self.meter.set_sensor_params(p);
+                self.save_state();
+            }
+            KbTarget::DiodeCal => {
+                self.meter.calibrate_diode(number).map_err(String::from)?;
+                self.save_state();
+                let d = self.meter.sensor_params().diode;
+                self.toast = format!("1N4148: {:.4} V at {} \u{b0}C", d.vf, crate::keyboard::si_number(d.t_ref));
             }
             KbTarget::LimitHi => {
                 self.limit_hi = number;

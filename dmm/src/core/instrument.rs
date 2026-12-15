@@ -38,6 +38,8 @@ pub enum Command {
     Function(Function),
     Sensor(SensorType),
     SensorParams(SensorParams),
+    /// The 1N4148 is at this temperature (degrees C) now: its line goes through the forward voltage it reads now.
+    DiodeCalibrate(f64),
     Range(Range),
     Rate(Rate),
     Chop(bool),
@@ -97,7 +99,7 @@ pub enum CommandError {
     NoReading,
     /// The reading is no value (an overload, no signal).
     NotAValue,
-    /// Nothing for it to do (SET 0 dB outside dB).
+    /// Nothing for it to do (SET 0 dB outside dB, a diode calibration without the diode).
     NotApplicable,
     FrontEnd(FrontEndError),
 }
@@ -141,6 +143,9 @@ pub struct Snapshot {
     pub beep: bool,
     /// the converter chip's newest temperature, from a die probe
     pub die: Option<super::acquire::Die>,
+    /// the Sensor function's own value of the last reading: a thermistor's or an RTD's ohms, a diode's volts, a
+    /// thermocouple's EMF in volts
+    pub sensor_raw: Option<f64>,
 }
 
 pub struct Instrument<C> {
@@ -292,13 +297,22 @@ impl<C: Converter> Instrument<C> {
             }
             Command::SensorParams(p) => {
                 let measuring = s.function == Function::Sensor
-                    && matches!(s.sensor, SensorType::Rtd | SensorType::Thermistor)
+                    && matches!(s.sensor, SensorType::Rtd | SensorType::Thermistor | SensorType::Diode)
                     && p != s.sensor_params;
                 s.sensor_params = p;
                 self.acq.set(s, now)?;
                 if measuring {
                     self.new_segment();
                 }
+            }
+            Command::DiodeCalibrate(t) => {
+                if s.function != Function::Sensor || s.sensor != SensorType::Diode || !t.is_finite() {
+                    return Err(CommandError::NotApplicable);
+                }
+                let vf = self.acq.sensor_raw().ok_or(CommandError::NoReading)?;
+                s.sensor_params.diode = s.sensor_params.diode.calibrated(vf, t);
+                self.acq.set(s, now)?;
+                self.new_segment();
             }
             Command::Range(r) => self.acq.set_range(r, now)?,
             Command::Rate(r) => {
@@ -497,6 +511,7 @@ impl<C: Converter> Instrument<C> {
             memory: self.memory.span(),
             fault: self.fault,
             die: self.acq.die(),
+            sensor_raw: self.acq.sensor_raw(),
             beep: self.beeper.is_on(),
         }
     }
@@ -834,6 +849,41 @@ mod tests {
         assert!(!s.advance(S).unwrap().iter().any(settling));
         s.apply(Command::Range(Range::Index(1))).unwrap();
         assert!(!s.advance(S).unwrap().iter().any(settling), "back on 1 V: none");
+    }
+
+    /// The Sensor function measures a thermistor in 2-wire ohms and a diode in the diode function, as the stock does:
+    /// the simulator gives only that function's input, so a right temperature says it was measured there. The
+    /// diode's line takes one point at a known temperature.
+    #[test]
+    fn sensors_are_measured_in_their_own_function() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Function(Function::Sensor)).unwrap();
+        s.apply(Command::Sensor(SensorType::Thermistor)).unwrap();
+        input(&mut s, Function::Ohm2, 10_000.0);
+        s.advance(3 * S).unwrap();
+        let snap = s.snapshot();
+        assert!((snap.last.unwrap().value - 25.0).abs() < 1e-3, "{:?}", snap.last);
+        assert_eq!(snap.config.unwrap().function, Function::Sensor, "a temperature, read through the ohms");
+        assert!((snap.sensor_raw.unwrap() - 10_000.0).abs() < 1e-6);
+        assert_eq!(s.apply(Command::DiodeCalibrate(20.0)), Err(CommandError::NotApplicable), "not the diode");
+        // the diode: 0.620 V at 25 C, 2 mV less a kelvin warmer
+        s.apply(Command::Sensor(SensorType::Diode)).unwrap();
+        assert_eq!(s.apply(Command::DiodeCalibrate(20.0)), Err(CommandError::NoReading), "nothing read yet");
+        input(&mut s, Function::Diode, 0.618);
+        s.advance(2 * S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 26.0).abs() < 1e-6);
+        // it is at 21.5 C in fact: the line through 0.618 V there
+        s.apply(Command::DiodeCalibrate(21.5)).unwrap();
+        let p = s.snapshot().setup.sensor_params.diode;
+        assert!((p.vf - 0.618).abs() < 1e-12 && p.t_ref == 21.5 && p.slope == -0.002);
+        input(&mut s, Function::Diode, 0.616);
+        s.advance(2 * S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 22.5).abs() < 1e-6, "a kelvin warmer than the point");
+        // a thermocouple stays on the sensor row, its own value its EMF
+        s.apply(Command::Sensor(SensorType::TcK)).unwrap();
+        s.advance(S).unwrap();
+        let snap = s.snapshot();
+        assert!(snap.sensor_raw.is_some_and(|v| v.abs() < 0.1), "an EMF in volts: {:?}", snap.sensor_raw);
     }
 
     #[test]

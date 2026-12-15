@@ -25,7 +25,7 @@ pub enum ListKind {
     Range,
     /// The reading rates, from the top bar's rate button.
     Rate,
-    /// The calculations the read-out shows, and ZERO, from the top bar's MATH button (and the panel's MATH key).
+    /// The calculations the read-out shows, from the top bar's MATH button (and the panel's MATH key).
     Math,
     /// The sensor types, from the AUTO button in the Sensor function.
     Sensor,
@@ -37,6 +37,8 @@ pub enum ListKind {
     TrendSpan,
     /// The filters, from Measurement > Filter.
     Filter,
+    /// The thermistor parts, from Measurement > Thermistor.
+    NtcPreset,
     /// What a calibration point can do, from its count's button: measure it again, type its reference or its count,
     /// back to the factory's.
     CalPoint(super::calibration::PointRef),
@@ -46,7 +48,16 @@ impl ListKind {
     /// It may be opened from the settings or the curtain (and then stays over them), rather than from the rail
     /// alone. The sensor types are both: the rail's range button in the Sensor function, and Measurement.
     pub fn in_menu(self) -> bool {
-        matches!(self, ListKind::ValueFace | ListKind::Theme | ListKind::TrendSpan | ListKind::Filter | ListKind::Sensor | ListKind::CalPoint(_))
+        matches!(
+            self,
+            ListKind::ValueFace
+                | ListKind::Theme
+                | ListKind::TrendSpan
+                | ListKind::Filter
+                | ListKind::NtcPreset
+                | ListKind::Sensor
+                | ListKind::CalPoint(_)
+        )
     }
 
     /// The word scripts use: `range`, `rate`, `math`, `sensor`, `face`, `theme`, `span`, `filter`.
@@ -60,6 +71,7 @@ impl ListKind {
             ListKind::Theme => "theme",
             ListKind::TrendSpan => "span",
             ListKind::Filter => "filter",
+            ListKind::NtcPreset => "ntc",
             ListKind::CalPoint(_) => "calpoint",
         }
     }

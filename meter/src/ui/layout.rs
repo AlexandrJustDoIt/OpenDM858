@@ -739,6 +739,19 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             let cur = app.meter.settings().sensor_type;
             SensorType::ALL.iter().map(|&t| pick(t.name(), "", t == cur, Action::SensorTypeSet(t))).collect()
         }
+        ListKind::NtcPreset => {
+            use opendm858_dmm::core::sensor::NTC_PRESETS;
+            let p = app.meter.sensor_params();
+            NTC_PRESETS
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let r25 = crate::keyboard::si_text(t.r25, crate::keyboard::OHM_UNITS);
+                    let note = format!("{}: {r25}, {} K", t.part, t.beta);
+                    pick(t.name, &note, t.r25 == p.ntc_r25 && t.beta == p.ntc_beta, Action::NtcPresetSet(i as u8))
+                })
+                .collect()
+        }
         ListKind::Range | ListKind::Rate | ListKind::Math => Vec::new(),
     }
 }
@@ -767,7 +780,7 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
     let view = settings_view(app, page);
     let button = view.rows.iter().find(|r| matches!(&r.row.kind, Kind::Drop { list, .. } if *list == kind))?.control()?;
     let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
-    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter) { W3 } else { W2 }.round() as i32;
+    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset) { W3 } else { W2 }.round() as i32;
     let picks = picks(app, kind);
     let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };
     let full = (picks.len() as i32 * (pick_h + GAP) - GAP).max(0);

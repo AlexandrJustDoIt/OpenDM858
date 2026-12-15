@@ -45,8 +45,8 @@ real and verified against a calibrated Fluke.
 ## What OpenDM858 does
 
 - **The twelve functions of the meter**: DCV, ACV, DCI, ACI, 2WR and 4WR resistance, capacitance, continuity,
-  diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor), frequency and period - with autorange,
-  the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
+  diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor, a 1N4148 diode), frequency and period - with
+  autorange, the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
   it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
   statistics of the readings on tabs; fourteen themes (dark, light, high contrast, amber, paper, ...) and

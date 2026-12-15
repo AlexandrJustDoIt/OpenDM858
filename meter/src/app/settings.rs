@@ -314,6 +314,49 @@ fn fact(name: &str, value: impl Into<String>) -> Row {
 /// What a fact says where there is nothing to say.
 const NONE: &str = "\u{2014}";
 
+/// Measurement > Temperature: the sensor type, and what the type takes - a thermistor's part (or its own R25 and
+/// B), the 1N4148's calibration at a known temperature and its slope.
+fn temperature_rows(app: &App) -> Vec<Row> {
+    use crate::keyboard::{si_number, si_text, OHM_UNITS};
+    use opendm858_dmm::core::sensor::ntc_preset;
+    use opendm858_hal::dm858::sensor::SensorType;
+    let s = app.meter.settings();
+    let p = app.meter.sensor_params();
+    let mut rows = vec![drop("Sensor type", s.sensor_type.name(), Action::SensorTypeDropdown, ListKind::Sensor)];
+    // what the sensor reads now, in the Sensor function
+    let now = |unit: &str, digits: usize| {
+        app.meter.sensor_raw().filter(|_| s.function == opendm858_dmm::Function::Sensor).map(|v| match unit {
+            "ohm" => format!("Reads {} now", si_text(v, OHM_UNITS)),
+            _ => format!("Reads {v:.digits$} V now"),
+        })
+    };
+    match s.sensor_type {
+        SensorType::Thermistor => {
+            let part = ntc_preset(p.ntc_r25, p.ntc_beta).map_or("Its own", |t| t.name);
+            let list = drop("Thermistor", part, Action::NtcPresetDropdown, ListKind::NtcPreset);
+            rows.push(list.note("A part sets R25 and B"));
+            rows.push(
+                typed("R25", si_text(p.ntc_r25, OHM_UNITS), KbTarget::NtcR25)
+                    .note(now("ohm", 0).unwrap_or_else(|| "Its resistance at 25 \u{b0}C".into())),
+            );
+            rows.push(typed("B constant", format!("{} K", si_number(p.ntc_beta)), KbTarget::NtcBeta));
+        }
+        SensorType::Diode => {
+            let d = p.diode;
+            let point = format!("{:.4} V at {} \u{b0}C", d.vf, si_number(d.t_ref));
+            let note = match now("V", 4) {
+                Some(n) => format!("{n}: type its temperature"),
+                None => "Type its temperature now".into(),
+            };
+            rows.push(typed("Calibrate", point, KbTarget::DiodeCal).note(note));
+            let slope = format!("{} mV/K", si_number(d.slope * 1e3));
+            rows.push(typed("Slope", slope, KbTarget::DiodeSlope).note("A 1N4148: about -2"));
+        }
+        _ => {}
+    }
+    rows
+}
+
 fn or_none(s: &str) -> String {
     if s.is_empty() { NONE.into() } else { s.into() }
 }
@@ -378,10 +421,7 @@ fn measurement(app: &App) -> Vec<Group> {
                     .note("dBm and dB take the power in it"),
             ],
         ),
-        Group::titled(
-            "Temperature",
-            vec![drop("Sensor type", s.sensor_type.name(), Action::SensorTypeDropdown, ListKind::Sensor)],
-        ),
+        Group::titled("Temperature", temperature_rows(app)),
         Group::titled(
             "Warm-up",
             vec![switch("Temperature checks after warm-up", app.warmup_checks, Action::WarmupChecksToggle).note(if app.warmup_checks {
@@ -1163,6 +1203,30 @@ mod tests {
         let (boards, at) = options(measurement, "Board configuration");
         assert_eq!(boards, [("Auto".to_string(), Action::CfgVer(None)), ("0".to_string(), Action::CfgVer(Some(0))), ("1".to_string(), Action::CfgVer(Some(1)))]);
         assert_eq!(at, Some(0), "the meter's own at first");
+    }
+
+    /// Measurement > Temperature shows what the sensor type takes: a thermistor's part, R25 and B; the 1N4148's
+    /// calibration and slope; a thermocouple nothing more.
+    #[test]
+    fn the_temperature_rows_follow_the_sensor_type() {
+        use opendm858_hal::dm858::sensor::SensorType;
+        let mut app = App::new();
+        let measurement = Page::section(SettingsSection::Measurement);
+        let names = |app: &App| rows(app, measurement).into_iter().map(|r| r.name).collect::<Vec<_>>();
+        let value = |app: &App, name: &str| match row(app, measurement, name).kind {
+            Kind::Drop { value, .. } | Kind::Typed { value, .. } => value,
+            _ => String::new(),
+        };
+        app.run(Action::SensorTypeSet(SensorType::TcK));
+        assert!(!names(&app).iter().any(|n| n == "R25" || n == "Calibrate"), "a thermocouple takes nothing more");
+        app.run(Action::SensorTypeSet(SensorType::Thermistor));
+        assert_eq!(row(&app, measurement, "Thermistor").kind.action(), Some(Action::NtcPresetDropdown));
+        assert_eq!(value(&app, "Thermistor"), "10k 3950", "the default R25 and B are the generic probe's");
+        assert_eq!((value(&app, "R25"), value(&app, "B constant")), ("10 k\u{3a9}".to_string(), "3950 K".to_string()));
+        app.run(Action::SensorTypeSet(SensorType::Diode));
+        assert_eq!(value(&app, "Calibrate"), "0.6200 V at 25 \u{b0}C");
+        assert_eq!(value(&app, "Slope"), "-2 mV/K");
+        assert!(!names(&app).iter().any(|n| n == "R25"));
     }
 
     #[test]

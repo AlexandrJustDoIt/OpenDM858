@@ -26,12 +26,14 @@ pub enum SensorType {
     Rtd,
     /// NTC thermistor (the beta model).
     Thermistor,
+    /// A silicon diode (a 1N4148) as sensor: its forward voltage in the diode function falls about 2 mV per kelvin.
+    Diode,
     /// User-defined sensor (a raw source for now).
     User,
 }
 
 impl SensorType {
-    pub const ALL: [SensorType; 11] = [
+    pub const ALL: [SensorType; 12] = [
         SensorType::TcB,
         SensorType::TcE,
         SensorType::TcJ,
@@ -42,6 +44,7 @@ impl SensorType {
         SensorType::TcT,
         SensorType::Rtd,
         SensorType::Thermistor,
+        SensorType::Diode,
         SensorType::User,
     ];
 
@@ -58,6 +61,7 @@ impl SensorType {
             Self::TcT => "TC T",
             Self::Rtd => "RTD",
             Self::Thermistor => "Thermistor",
+            Self::Diode => "1N4148",
             Self::User => "User",
         }
     }
@@ -260,10 +264,11 @@ mod tests {
 
     #[test]
     fn the_sensor_menu_lists_every_type() {
-        assert_eq!(SensorType::ALL.len(), 11);
+        assert_eq!(SensorType::ALL.len(), 12);
         assert_eq!(SensorType::TcK.name(), "TC K");
+        assert_eq!(SensorType::Diode.name(), "1N4148");
         assert!(SensorType::TcB.is_tc());
-        assert!(!SensorType::Rtd.is_tc());
+        assert!(!SensorType::Rtd.is_tc() && !SensorType::Diode.is_tc());
     }
 
     #[test]

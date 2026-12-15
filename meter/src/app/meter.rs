@@ -21,6 +21,7 @@ use opendm858_dmm::core::math::{Calculation, Quantity};
 use opendm858_dmm::core::memory::{Memory, CAPACITY};
 use opendm858_dmm::core::reading::Status;
 use opendm858_dmm::core::runtime::{self, Core, SteppedCore};
+use opendm858_dmm::core::sensor::SensorParams;
 use opendm858_dmm::core::stats::Stats;
 use opendm858_dmm::core::trigger;
 use opendm858_dmm::{Function, Range, Rate, Reading, Settings, Unit};
@@ -320,6 +321,32 @@ impl CoreMeter {
             let _ = self.call(Command::Sensor(ty));
             self.fresh();
         }
+    }
+
+    /// The sensors' constants as the core has them: the thermistor's R25 and B, the RTD's R0, the diode's line.
+    pub fn sensor_params(&self) -> SensorParams {
+        self.snap.setup.sensor_params
+    }
+
+    pub fn set_sensor_params(&mut self, p: SensorParams) {
+        if p != self.sensor_params() {
+            let _ = self.call(Command::SensorParams(p));
+        }
+    }
+
+    /// What the sensor itself read for the last temperature: a thermistor's or an RTD's ohms, a diode's forward
+    /// voltage, a thermocouple's EMF.
+    pub fn sensor_raw(&self) -> Option<f64> {
+        self.snap.sensor_raw
+    }
+
+    /// The 1N4148 is at `t` degrees C now: its line goes through the forward voltage it reads.
+    pub fn calibrate_diode(&mut self, t: f64) -> Result<(), &'static str> {
+        self.call(Command::DiodeCalibrate(t)).map_err(|e| match e {
+            CommandError::NoReading => "no forward voltage read yet",
+            CommandError::NotApplicable => "the calibration is the 1N4148's, in the Sensor function",
+            _ => "the calibration was refused",
+        })
     }
 
     pub fn set_chop(&mut self, on: bool) {

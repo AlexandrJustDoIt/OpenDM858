@@ -169,6 +169,9 @@ pub struct Acquisition<C> {
     resume: bool,
     /// the function and range the input's path was last configured for
     path: Option<(Function, u8)>,
+    /// the Sensor function's own value of the last reading: a resistive sensor's ohms, a diode's or a thermocouple's
+    /// volts
+    sensor_raw: Option<f64>,
     /// readings begun before this are SETTLING: the tail of the last move of the input's path
     tail_until: u64,
 }
@@ -194,9 +197,11 @@ fn peaks(lo: f64, hi: f64) -> f64 {
     ((hi + lo) / 2.0).abs() + PEAK_MARGIN * (hi - lo) / 2.0
 }
 
-/// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them.
+/// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them - a sensor
+/// measured in another function, that function's.
 fn filter_for(setup: &Setup, range: u8) -> Filter {
-    Filter::new(setup.filter.effective(setup.function, setup.rate, ranges::full_scale(setup.function, range)))
+    let f = sensor::measured_as(setup.function, setup.sensor);
+    Filter::new(setup.filter.effective(f, setup.rate, ranges::full_scale(f, range)))
 }
 
 impl<C: Converter> Acquisition<C> {
@@ -236,6 +241,7 @@ impl<C: Converter> Acquisition<C> {
             die_once: false,
             resume: false,
             path: None,
+            sensor_raw: None,
             tail_until: 0,
         };
         let r = a.start_range(None);
@@ -271,6 +277,12 @@ impl<C: Converter> Acquisition<C> {
 
     pub fn counters(&self) -> Counters {
         self.counters
+    }
+
+    /// The Sensor function's own value of the last reading - a thermistor's or an RTD's ohms, a diode's forward
+    /// voltage, a thermocouple's EMF - while it was a value.
+    pub fn sensor_raw(&self) -> Option<f64> {
+        self.sensor_raw
     }
 
     /// The configurations the readings were taken in.
@@ -384,8 +396,13 @@ impl<C: Converter> Acquisition<C> {
         self.trigger.signal(source, now)
     }
 
+    /// The function the front end measures in: the setup's, or the one its sensor is measured in.
+    fn hw(&self) -> Function {
+        sensor::measured_as(self.setup.function, self.setup.sensor)
+    }
+
     fn count(&self) -> u8 {
-        ranges::count(self.setup.function)
+        ranges::count(self.hw())
     }
 
     fn top(&self) -> u8 {
@@ -394,22 +411,21 @@ impl<C: Converter> Acquisition<C> {
 
     /// Autorange runs: a ranged function set to Auto (the counters keep their input range).
     fn auto(&self) -> bool {
-        self.setup.range == Range::Auto
-            && self.count() > 1
-            && !matches!(self.setup.function, Function::Freq | Function::Period)
+        self.setup.range == Range::Auto && self.count() > 1 && !matches!(self.hw(), Function::Freq | Function::Period)
     }
 
     /// The range a setup starts on: a fixed one as set (the top if beyond); with autorange the running range when the
-    /// function stays, else the top, whose first conversion is never saturated.
+    /// function the front end measures in stays (`previous`), else the top, whose first conversion is never saturated.
     fn start_range(&self, previous: Option<Function>) -> u8 {
         let n = self.count();
         if n == 0 {
             return 0;
         }
+        let hw = self.hw();
         match self.setup.range {
             Range::Index(i) => i.min(n - 1),
-            Range::Auto if matches!(self.setup.function, Function::Freq | Function::Period) => 0,
-            Range::Auto if previous == Some(self.setup.function) => self.range.min(n - 1),
+            Range::Auto if matches!(hw, Function::Freq | Function::Period) => 0,
+            Range::Auto if previous == Some(hw) => self.range.min(n - 1),
             Range::Auto => n - 1,
         }
     }
@@ -417,8 +433,9 @@ impl<C: Converter> Acquisition<C> {
     fn configure(&mut self, range: u8, now: u64) -> Result<(), FrontEndError> {
         let s = self.setup;
         self.resume = false;
+        let hw = self.hw();
         let cfg = Config {
-            function: s.function.wire(),
+            function: hw.wire(),
             range: range as i8,
             rate: s.rate.wire(),
             sensor: s.sensor,
@@ -428,8 +445,9 @@ impl<C: Converter> Acquisition<C> {
         let c = self.fe.configure(cfg, now)?;
         // the input's path moved (another function or range): its readings are SETTLING for the tail's length (a rate
         // or a chopper on the same path leaves a tail running as it was)
-        if self.path != Some((s.function, range)) {
-            self.path = Some((s.function, range));
+        if self.path != Some((hw, range)) {
+            self.path = Some((hw, range));
+            self.sensor_raw = None;
             self.tail_until = now.saturating_add(c.timing.tail_ns);
         }
         self.range = range;
@@ -504,7 +522,7 @@ impl<C: Converter> Acquisition<C> {
             && old.rate == setup.rate
             && old.chop == setup.chop
             && old.input_z == setup.input_z;
-        let range = self.start_range(Some(old.function));
+        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor)));
         if !same || range != self.range {
             return self.configure(range, now);
         }
@@ -581,7 +599,7 @@ impl<C: Converter> Acquisition<C> {
             self.mark.insert(Status::GAP);
             return Ok(Step::Busy);
         }
-        let f = self.setup.function;
+        let f = self.hw();
         let saturated = c.flags.contains(ConvFlags::SATURATED);
         if self.phase == Phase::Search {
             // the search decides on one conversion: never under the floor peaks over a range set
@@ -617,9 +635,9 @@ impl<C: Converter> Acquisition<C> {
         if self.block.len() < self.block_len as usize {
             return Ok(Step::Busy);
         }
-        let (reading, measured) = self.finish();
-        if self.auto() && measured.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
-            let t = ranges::autorange(f, self.range, measured, false).max(self.peaks_floor.unwrap_or(0));
+        let (reading, judged) = self.finish();
+        if self.auto() && judged.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
+            let t = ranges::autorange(f, self.range, judged, false).max(self.peaks_floor.unwrap_or(0));
             if t < self.range {
                 self.configure(t, now)?;
             }
@@ -627,7 +645,8 @@ impl<C: Converter> Acquisition<C> {
         Ok(reading.map_or(Step::Busy, Step::Reading))
     }
 
-    /// The reading of the full block, and the measured value it came from (`None`: a repeating filter not full).
+    /// The reading of the full block (`None`: a repeating filter not full), and the value autorange judges: what the
+    /// front end measured - a sensor's ohms or volts, not its temperature.
     fn finish(&mut self) -> (Option<Reading>, f64) {
         let convs = std::mem::take(&mut self.block);
         let s = self.setup;
@@ -677,7 +696,13 @@ impl<C: Converter> Acquisition<C> {
         let combined = combine(self.timing.combine, &convs);
         let aux = last.aux;
         let mut measured = combined;
+        let mut judged = combined;
+        let hw = self.hw();
         if s.function == Function::Sensor {
+            // what the sensor itself read - a thermistor's or an RTD's ohms, a diode's or a thermocouple's volts -
+            // while it is a value
+            let clean = !status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
+            self.sensor_raw = (clean && combined.is_finite()).then_some(combined);
             match sensor::temperature(s.sensor, combined, aux, &s.sensor_params) {
                 Some(t) => measured = t,
                 None => {
@@ -687,24 +712,25 @@ impl<C: Converter> Acquisition<C> {
             }
         } else if !status.contains(Status::NO_SIGNAL) {
             // a range set by hand shows what its converter carries past its overload point (ranges::shown_to)
-            let over = if self.auto() { ranges::overloads(s.function, self.range, combined) } else { ranges::overloads_shown(s.function, self.range, combined) };
+            let over = if self.auto() { ranges::overloads(hw, self.range, combined) } else { ranges::overloads_shown(hw, self.range, combined) };
             if over {
                 status.insert(Status::OVERLOAD);
             }
         }
         if status.contains(Status::NO_SIGNAL) {
             measured = f64::NAN;
+            judged = f64::NAN;
         }
         let item = filter::Item { value: measured, t0: first.t_start_ns(), t1: last.t_end_ns, n: convs.len() as u32 };
         self.last_block = convs;
         let out = if status.is_measurement() {
-            let fs = ranges::full_scale(s.function, self.range);
+            let fs = ranges::full_scale(hw, self.range);
             self.filter.push(item, fs)
         } else {
             self.filter.reset();
             Some(filter::Out { item, status: Status::NONE })
         };
-        let Some(out) = out else { return (None, measured) };
+        let Some(out) = out else { return (None, judged) };
         status.insert(out.status);
         status.insert(std::mem::take(&mut self.mark));
         if self.by_hand.take().is_some_and(|before| before != self.range) {
@@ -732,7 +758,7 @@ impl<C: Converter> Acquisition<C> {
         self.counters.readings += 1;
         self.last = Some(r);
         self.trigger.took(last.t_start_ns(), last.t_end_ns);
-        (Some(r), measured)
+        (Some(r), judged)
     }
 }
 
