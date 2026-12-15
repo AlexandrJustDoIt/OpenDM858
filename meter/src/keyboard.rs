@@ -23,6 +23,12 @@ pub enum KbTarget {
     ContThreshold,
     /// dB's reference, a power in dBm.
     DbRef,
+    /// The thermistor's R25 and B.
+    NtcR25,
+    NtcBeta,
+    /// The 1N4148's temperature now, for its line's point; its slope.
+    DiodeCal,
+    DiodeSlope,
     /// The reference resistance of dBm and dB.
     DbmOhm,
     /// The limit test's low and high limit, in the function's unit.
@@ -56,6 +62,10 @@ impl KbTarget {
             Self::Dns => "DNS server",
             Self::ContThreshold => "Beeps below",
             Self::DbRef => "dB reference",
+            Self::NtcR25 => "R25",
+            Self::NtcBeta => "B constant",
+            Self::DiodeCal => "Its temperature now",
+            Self::DiodeSlope => "Slope",
             Self::DbmOhm => "Reference resistance",
             Self::LimitLo => "Low limit",
             Self::LimitHi => "High limit",
@@ -157,6 +167,14 @@ impl Keyboard {
         let was = match target {
             KbTarget::ContThreshold => return kb.with_number(app.cont_threshold),
             KbTarget::DbRef => return kb.with_number(app.db_ref),
+            KbTarget::NtcR25 => return kb.with_number(app.meter.sensor_params().ntc_r25),
+            KbTarget::NtcBeta => return kb.with_number(app.meter.sensor_params().ntc_beta),
+            KbTarget::DiodeSlope => return kb.with_number(app.meter.sensor_params().diode.slope),
+            // the temperature it reads now, to set right
+            KbTarget::DiodeCal => {
+                let now = app.meter.reading().map(|r| r.value).filter(|v| v.is_finite());
+                return now.map_or(kb.clone(), |t| kb.with_number(t));
+            }
             KbTarget::DbmOhm => return kb.with_number(app.dbm_ohm),
             // (a value not set yet: an empty box)
             KbTarget::CalUncertainty => return app.cal.user.uncertainty.map_or(kb.clone(), |u| kb.with_number(u)),
@@ -204,6 +222,10 @@ impl Keyboard {
         match target {
             KbTarget::ContThreshold => KbKind::Si { units: THRESHOLD_UNITS, min: 0.0, max: 1000.0, negative: false },
             KbTarget::DbRef => KbKind::Si { units: DBM_UNITS, min: math::DB_REF_MIN, max: math::DB_REF_MAX, negative: true },
+            KbTarget::NtcR25 => KbKind::Si { units: OHM_UNITS, min: 100.0, max: 1e6, negative: false },
+            KbTarget::NtcBeta => KbKind::Si { units: KELVIN_UNITS, min: 1000.0, max: 10_000.0, negative: false },
+            KbTarget::DiodeCal => KbKind::Si { units: CELSIUS_UNITS, min: -55.0, max: 150.0, negative: true },
+            KbTarget::DiodeSlope => KbKind::Si { units: SLOPE_UNITS, min: -0.01, max: -0.0001, negative: true },
             KbTarget::DbmOhm => KbKind::Si { units: OHM_UNITS, min: math::DBM_OHM_MIN, max: math::DBM_OHM_MAX, negative: false },
             KbTarget::CalUncertainty => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
             KbTarget::CalCount(_) => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
@@ -613,8 +635,14 @@ pub const THRESHOLD_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0
 pub const PERCENT_UNITS: &[(&str, f64)] = &[("%", 1.0)];
 /// A power, as dB's reference.
 pub const DBM_UNITS: &[(&str, f64)] = &[("dBm", 1.0)];
-/// dBm's reference resistance.
+/// dBm's reference resistance, a thermistor's R25.
 pub const OHM_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0)];
+/// A thermistor's B constant.
+pub const KELVIN_UNITS: &[(&str, f64)] = &[("K", 1.0)];
+/// A temperature.
+pub const CELSIUS_UNITS: &[(&str, f64)] = &[("\u{b0}C", 1.0)];
+/// A diode's slope, typed in millivolts per kelvin.
+pub const SLOPE_UNITS: &[(&str, f64)] = &[("mV/K", 1e-3)];
 /// A converter's count, as a calibration file holds it.
 pub const COUNT_UNITS: &[(&str, f64)] = &[("counts", 1.0)];
 
@@ -682,6 +710,10 @@ mod tests {
             KbTarget::ContThreshold,
             KbTarget::DbRef,
             KbTarget::DbmOhm,
+            KbTarget::NtcR25,
+            KbTarget::NtcBeta,
+            KbTarget::DiodeCal,
+            KbTarget::DiodeSlope,
             KbTarget::LimitLo,
             KbTarget::Ip,
             KbTarget::Date,

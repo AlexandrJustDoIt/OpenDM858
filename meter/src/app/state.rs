@@ -146,6 +146,21 @@ impl App {
                     "warmup_checks" => {
                         self.warmup_checks = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    // the sensors' constants: a thermistor's R25 and B, the 1N4148's line
+                    "ntc_r25" | "ntc_beta" | "diode_vf" | "diode_t_ref" | "diode_slope" => {
+                        if let Ok(x) = v.trim().parse::<f64>() {
+                            let mut p = self.meter.sensor_params();
+                            match k.trim() {
+                                "ntc_r25" if x > 0.0 && x.is_finite() => p.ntc_r25 = x,
+                                "ntc_beta" if x > 0.0 && x.is_finite() => p.ntc_beta = x,
+                                "diode_vf" if x.is_finite() => p.diode.vf = x,
+                                "diode_t_ref" if x.is_finite() => p.diode.t_ref = x,
+                                "diode_slope" if x < 0.0 && x.is_finite() => p.diode.slope = x,
+                                _ => {}
+                            }
+                            self.meter.set_sensor_params(p);
+                        }
+                    }
                     "limit_on" => {
                         self.limit_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
@@ -212,8 +227,10 @@ impl App {
             self.limit_lo,
             self.limit_hi
         );
+        let sensors = self.meter.sensor_params();
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n",
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
+             ntc_r25={}\nntc_beta={}\ndiode_vf={}\ndiode_t_ref={}\ndiode_slope={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
             super::clock::offset_text(self.utc_offset_min),
@@ -222,7 +239,12 @@ impl App {
             self.meter.settings().input_z.word(),
             if self.warmup_checks { "on" } else { "off" },
             self.db_ref,
-            self.dbm_ohm
+            self.dbm_ohm,
+            sensors.ntc_r25,
+            sensors.ntc_beta,
+            sensors.diode.vf,
+            sensors.diode.t_ref,
+            sensors.diode.slope
         ));
         // the network as it was last applied: changes that wait for APPLY are not kept
         content.push_str(&self.net_applied.save_lines());
@@ -243,6 +265,12 @@ impl App {
             self.set_cfg_ver(None);
         }
         self.meter.set_input_z(fresh.input_z);
+        self.warmup_checks = false;
+        self.db_ref = opendm858_dmm::core::math::DB_REFERENCE_DBM;
+        self.meter.set_db_ref(self.db_ref);
+        self.dbm_ohm = opendm858_dmm::core::math::DBM_REFERENCE_OHM;
+        self.meter.set_dbm_ohm(self.dbm_ohm);
+        self.meter.set_sensor_params(opendm858_dmm::core::sensor::SensorParams::default());
         self.dimmed = false;
         self.apply_brightness();
         self.trend = super::trend::Trend::default();

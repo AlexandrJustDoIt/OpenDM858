@@ -314,6 +314,11 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
+- **Temperature** (Measurement): the sensor type, and what it takes. A thermistor: its part, from a list of common
+  ones (generic 10k and 100k 3950 probes, Semitec, Murata, Vishay and TDK parts), which sets its R25 and B, or the
+  two typed. The 1N4148: its line's point, set by typing the temperature it is at now (its forward voltage now is
+  taken), and its slope, -2 mV/K as it starts. Each row's note says what the sensor reads now, in the Sensor
+  function.
 - **dB and dBm** (Measurement): the dB reference (a power in dBm, -120 to 120, 0 as the DM858 starts; SET 0 dB in
   the reading card takes it from the reading) and the reference resistance (2 to 8000 Ω, 600 Ω as it starts) that dBm
   and dB take the power in.
