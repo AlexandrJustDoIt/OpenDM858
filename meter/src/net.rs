@@ -353,6 +353,37 @@ impl WireFollow {
     }
 }
 
+/// The Wi-Fi stick dropping off USB again and again. On a hub without power of its own the radio's start takes the
+/// hub down, and wpa_supplicant starts the radio again each time the stick comes back: a loop with no end. A look a
+/// second at the stick's interface - gone, or back as another one (its index changes) - counts a drop; three in a
+/// minute stop Wi-Fi until it is applied again.
+#[derive(Debug, Default)]
+pub struct StickDrops {
+    index: Option<u32>,
+    drops: Vec<u64>,
+}
+
+impl StickDrops {
+    /// The drops in a minute that stop Wi-Fi.
+    pub const STOP_AT: usize = 3;
+    const WINDOW_MS: u64 = 60_000;
+
+    /// A look at `now_ms`: the stick's interface index, `None` without a stick. True when the stick has dropped
+    /// often enough to stop Wi-Fi; the count starts again from there.
+    pub fn look(&mut self, index: Option<u32>, now_ms: u64) -> bool {
+        if self.index.is_some() && index != self.index {
+            self.drops.push(now_ms);
+        }
+        self.index = index;
+        self.drops.retain(|t| now_ms.saturating_sub(*t) < Self::WINDOW_MS);
+        if self.drops.len() < Self::STOP_AT {
+            return false;
+        }
+        self.drops.clear();
+        true
+    }
+}
+
 /// Whether a process started with these words is the DHCP client (busybox's udhcpc) of `iface`.
 pub fn is_dhcp_client_of(words: &[&[u8]], iface: &str) -> bool {
     let Some(first) = words.first() else { return false };
@@ -372,6 +403,18 @@ pub fn watch_wire(cfg: &NetConfig, tx: std::sync::mpsc::Sender<NetEvent>) {
     }
 }
 
+/// Watches the Wi-Fi stick (the meter only, [`StickDrops`]): `tx` hears when Wi-Fi was stopped for it.
+pub fn watch_wifi(tx: std::sync::mpsc::Sender<NetEvent>) {
+    #[cfg(target_os = "linux")]
+    {
+        linux::watch_wifi(tx);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = tx;
+    }
+}
+
 /// What a background network worker finished. Apply and the WiFi scan take seconds (wpa_supplicant,
 /// udhcpc, `iw`) and must not freeze the UI thread, so they run in worker threads and report back
 /// through the channel `App` keeps; `App::poll_net` picks the events up on its next pass.
@@ -381,6 +424,8 @@ pub enum NetEvent {
     Scanned(Vec<WifiNet>),
     /// The cable moved: the wire is a USB adapter's interface now, or the meter's own.
     Wire { usb: bool },
+    /// Wi-Fi was stopped: its stick kept dropping off USB ([`StickDrops`]).
+    WifiStopped,
 }
 
 /// Runs the blocking network work (the whole Apply: the wire, WiFi, SSH) off the UI thread.
@@ -730,6 +775,38 @@ mod linux {
         });
     }
 
+    /// The Wi-Fi stick's interface index, when there is a stick.
+    fn wifi_index() -> Option<u32> {
+        let wlan = wifi_iface()?;
+        std::fs::read_to_string(format!("/sys/class/net/{wlan}/ifindex")).ok()?.trim().parse().ok()
+    }
+
+    /// Watches the Wi-Fi stick, a look a second ([`super::StickDrops`]): when it keeps dropping off USB while Wi-Fi
+    /// is on, the supplicant stops, the stick's client and radio with it, so the hub stays up; the app hears of it.
+    /// The next Apply starts Wi-Fi again.
+    pub(super) fn watch_wifi(tx: std::sync::mpsc::Sender<super::NetEvent>) {
+        let _ = std::thread::Builder::new().name("wifi-stick".into()).spawn(move || {
+            let start = std::time::Instant::now();
+            let mut drops = super::StickDrops::default();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let stop = drops.look(wifi_index(), start.elapsed().as_millis() as u64);
+                let on = IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.wifi_on);
+                if !(stop && on) {
+                    continue;
+                }
+                let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+                run_ok("killall", &["wpa_supplicant"]);
+                if let Some(wlan) = wifi_iface() {
+                    stop_dhcp(&wlan);
+                    run_ok("ip", &["link", "set", &wlan, "down"]);
+                }
+                eprintln!("opendm858: Wi-Fi stopped: its stick dropped off USB {} times in a minute", super::StickDrops::STOP_AT);
+                let _ = tx.send(super::NetEvent::WifiStopped);
+            }
+        });
+    }
+
     pub fn apply(cfg: &NetConfig) -> Result<String, String> {
         let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         *IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg.clone());
@@ -934,6 +1011,32 @@ mod tests {
         assert_eq!(f.look(&[]), None);
         assert_eq!(f.look(&[own(false), adapter(true)]), None);
         assert_eq!(f.look(&[own(false), adapter(true)]), moved(Some("eth0"), "eth1"));
+    }
+
+    /// A stick that drops off USB three times in a minute stops Wi-Fi: gone between two looks, or back as another
+    /// interface within one, each is a drop; a stick plugged in, or one that stays, is none; drops a minute apart
+    /// are not a loop.
+    #[test]
+    fn a_stick_that_keeps_dropping_off_stops_wifi() {
+        let mut d = StickDrops::default();
+        // none, then one plugged in, which stays
+        assert!(!d.look(None, 0));
+        for t in 1..10 {
+            assert!(!d.look(Some(5), t * 1000));
+        }
+        // the hub drops: gone for a look and back as another interface, then back within a look - two drops
+        assert!(!d.look(None, 10_000));
+        assert!(!d.look(Some(6), 11_000));
+        assert!(!d.look(Some(7), 12_000));
+        // the third in the minute stops it, once: the count starts again
+        assert!(d.look(None, 20_000));
+        assert!(!d.look(None, 21_000));
+        assert!(!d.look(Some(8), 22_000));
+        // drops spread wider than a minute never add up to three in one
+        let mut d = StickDrops::default();
+        for (i, t) in (0..6).map(|i| (i, 40_000 * i as u64)) {
+            assert!(!d.look(Some(10 + i), t), "drop {i}");
+        }
     }
 
     /// A cable put into the interface that holds the settings is said once, so its DHCP client asks at once: the

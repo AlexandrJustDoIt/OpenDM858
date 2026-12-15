@@ -49,7 +49,7 @@ real and verified against a calibrated Fluke.
   autorange, the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
   it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
-  statistics of the readings on tabs; fourteen themes (dark, light, high contrast, amber, paper, ...) and
+  statistics of the readings on tabs; fifteen themes (dark, light, high contrast, amber, a red night, ...) and
   selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
   Multi-touch: two fingers zoom the trend's time span and magnify its fitted values - across, up and down or both,
   in one gesture - and pan its time; a double tap resets the view; long lists and the settings scroll.
@@ -289,7 +289,8 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 
   One stick at a time: the meter joins with the first it finds. Several on one hub without a supply of its own can
   also be more than the port feeds: the MT7921AU starting its radio took the whole hub off the bus every time with
-  two other sticks powered beside it, some of the times with one, and never alone.
+  two other sticks powered beside it, some of the times with one, and never alone. A stick that drops off like
+  that three times in a minute stops Wi-Fi, so the hub stays up, and the curtain says so; *Apply* starts it again.
 
 - **A USB Ethernet adapter**, for a wire where the meter's own socket is not the one in reach, or a faster one (the
   socket is 100 Mbit/s): plug it into the USB port and the cable into it. The meter **follows the cable**: the

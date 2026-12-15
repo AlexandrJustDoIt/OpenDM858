@@ -225,7 +225,8 @@ pub(super) struct Shared {
     touches: Mutex<Fingers>,
     /// Script lines from the page's command box, with where each answer goes.
     cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
-    /// The browser may control the meter - touches, commands, uploads: System > Remote control switches it (`--serve`
+    /// The browser may control the meter - touches, commands, uploads: Remote control switches it, the curtain's tile
+    /// or Settings > Network > Remote access (`--serve`
     /// keeps it on). The screen is shown either way.
     control: AtomicBool,
     /// What the encoder thread has done, for the loop's statistics: frames encoded, frames skipped (nobody watched),
@@ -661,7 +662,7 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         let control = shared.control.load(Ordering::Relaxed);
         // the screen is anyone's on the network; using the meter from the browser is the meter's choice
         if !control && (matches!(path, "/touch" | "/cmd" | "/update" | "/files.json") || path.starts_with("/files/")) {
-            return respond(&mut s, "403 Forbidden", "text/plain", b"remote control is off: System > Remote control on the meter");
+            return respond(&mut s, "403 Forbidden", "text/plain", b"remote control is off: turn it on on the meter (the curtain, or Settings > Network)");
         }
         // who watches, and who has the controls (the curtain says)
         if let Some(who) = peer {
@@ -979,8 +980,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
 </head>
 <body>
 <h1>OpenDM858 - the meter's screen</h1>
-<p class="sub" id="sub">View only: turn on <b>System &gt; Remote control</b> on the meter to use the mouse as its
-touch screen.</p>
+<p class="sub" id="sub">View only: turn on <b>Remote control</b> on the meter (the curtain's tile, or Settings &gt;
+Network) to use the mouse as its touch screen.</p>
 <canvas id="scr" width="1024" height="600"></canvas>
 <div id="st">connecting...</div>
 <div class="row"><a class="btn" href="/trend.csv" download>Trend as CSV</a>
@@ -1018,7 +1019,7 @@ const VIEW = sub.innerHTML;
 const CONTROL = 'Click or tap the screen: the mouse is the touch screen, and on a touch screen two fingers pinch ' +
   'and pan the trend as on the meter. The command box runs script lines, e.g. ' +
   '<code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, <code>expect function DCV</code>.';
-// the meter says with every frame whether it takes control from the browser (System > Remote control)
+// the meter says with every frame whether it takes control from the browser (its Remote control switch)
 function setControl(on) {
   if (on === control) return;
   control = on;

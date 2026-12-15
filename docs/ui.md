@@ -271,7 +271,11 @@ The Wi-Fi settings are in the settings' Network section: the switch, the network
 sees - the `iw` scan, a line a network, the strongest first, a padlock on the secured - and types another's name),
 the password on the letters. APPLY joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi
 glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on
-a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address).
+a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address). On the meter a thread looks at the stick
+once a second (`net::watch_wifi`): gone between two looks, or back as another interface, is a drop, and three in a
+minute (`net::StickDrops`) - a hub without power of its own, which the radio's start takes off the bus each time
+wpa_supplicant starts it again - stop the supplicant and the stick's radio until the next APPLY, with a line in the
+curtain's list.
 
 The wired settings (*Network → Wired*) belong to the wire, and the wire is where the cable is: the meter's own socket
 or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved

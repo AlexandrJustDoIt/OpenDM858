@@ -188,7 +188,8 @@ pub struct App {
     pub files_view: stick_files::FilesView,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
-    /// A browser on the network may use the meter (System > Remote control); the screen is served either way, by `live`.
+    /// A browser on the network may use the meter (Remote control: the curtain's tile, Settings > Network); the
+    /// screen is served either way, by `live`.
     pub remote_on: bool,
     /// Programs may drive the meter over the network (SCPI on the socket and VXI-11): the setting, and the language.
     pub scpi_on: bool,
@@ -217,8 +218,8 @@ pub struct App {
     pub wlan_state: Option<crate::net::LinkStatus>,
     /// What the last Wi-Fi scan saw, for the page of networks.
     pub wifi_networks: Vec<crate::net::WifiNet>,
-    /// A network (or script) install waiting for its "Install this update?" answer: the file lives outside the
-    /// browser, so its full path is kept here instead of the browser's directory.
+    /// An install waiting for its "Install this update?" answer - a file picked in Files, an upload, a script's: the
+    /// file's full path.
     pub(super) pending_install: Option<std::path::PathBuf>,
     /// One line of feedback: an refused action, or a note on an unsupported control. It goes by itself
     /// (`messages.rs`): `toast_seen` is the line on show and since when, `toast_error` that it says something failed.
@@ -330,7 +331,6 @@ pub struct App {
     pub limit_pass: Option<bool>,
     /// How often the read-out's digits change (smooth.rs): at most every refresh period.
     display: smooth::Throttle,
-    /// Update file browser: the current directory and its entries (name, is_dir).
     /// The face the big value is drawn in: one of `value_faces`.
     pub value_face: String,
     /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
@@ -771,6 +771,12 @@ impl App {
         crate::net::watch_wire(&self.net, self.net_tx.clone());
     }
 
+    /// The Wi-Fi stick is watched from here on (the meter only): one that keeps dropping off USB - a hub without
+    /// power of its own - stops Wi-Fi, with a message, rather than loop (`poll_net`).
+    pub fn watch_wifi(&self) {
+        crate::net::watch_wifi(self.net_tx.clone());
+    }
+
     /// Picks up what the network worker threads finished (Apply and the scan run off the UI thread -
     /// they take seconds), and keeps the top-bar link lamps fresh while it is here.
     pub fn poll_net(&mut self) {
@@ -788,6 +794,10 @@ impl App {
                     self.refresh_net_status();
                     let text = if usb { "Network cable: on the USB adapter" } else { "Network cable: on the meter's socket" };
                     self.note(Severity::Info, text, Some(Pane::Network));
+                }
+                crate::net::NetEvent::WifiStopped => {
+                    self.refresh_net_status();
+                    self.note(Severity::Warn, "Wi-Fi stopped: its USB stick kept dropping off", Some(Pane::Network));
                 }
                 crate::net::NetEvent::Scanned(v) => {
                     self.wifi_networks = v;

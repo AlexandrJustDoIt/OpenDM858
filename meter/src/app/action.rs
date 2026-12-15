@@ -65,16 +65,13 @@ pub enum Action {
     /// boot image in p6 so the loader falls through to the recovery slot (ours); `false` restores "ANDROID!" and clears
     /// misc, so a normal boot gives the stock system (System > Starts with).
     BootDefaultSet(bool),
-    /// Let a browser on the network use the meter - touches, commands, uploads (System > Remote control); the
-    /// screen itself is served either way. The server runs in `live`; on the PC and in scripts this only keeps the
-    /// setting.
+    /// Let a browser on the network use the meter - touches, commands, uploads (Remote control: the curtain's tile,
+    /// Settings > Network); the screen itself is served either way. The server runs in `live`; on the PC and in
+    /// scripts this only keeps the setting.
     RemoteToggle,
-    /// Open the file browser (the USB stick) and pick an update package by hand.
-    /// Enter/choose a browser entry (index into the listing).
-    /// Go to the parent directory in the browser.
-    /// Install the chosen update file (after the confirmation).
+    /// Install the update file picked in Files (the question's YES).
     BrowseConfirm,
-    /// Close the confirmation or the browser.
+    /// Leave the install question unanswered.
     BrowseCancel,
     /// The curtain: opened or shut by its handle.
     CurtainToggle,
