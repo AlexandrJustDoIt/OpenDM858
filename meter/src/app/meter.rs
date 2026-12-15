@@ -193,6 +193,14 @@ impl CoreMeter {
         self.mute.set(on);
     }
 
+    /// The beeper's tone from its next beep, in Hz (0: the stock's 2 kHz), and a short beep in it to hear it.
+    pub fn set_beeper_tone(&self, hz: u32, chirp: bool) {
+        super::beep::set_tone(hz);
+        if chirp {
+            self.mute.chirp();
+        }
+    }
+
     pub fn is_sim(&self) -> bool {
         self.sim.is_some()
     }

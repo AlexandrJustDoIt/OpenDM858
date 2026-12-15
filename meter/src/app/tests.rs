@@ -1704,3 +1704,20 @@ fn the_thermistor_and_the_diode_sensors() {
     assert_eq!((app.dbm_ohm, app.db_ref, app.warmup_checks), (600.0, 0.0, false));
     let _ = std::fs::remove_file(&path);
 }
+
+/// Sound > Tone: the beeper's tones, the stock's 2 kHz as it starts; a pick is kept with the settings, and Reset
+/// brings back 2 kHz.
+#[test]
+fn the_beeper_tone_is_a_setting() {
+    let path = std::env::temp_dir().join(format!("opendm858-tone-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(app.beeper_hz, 2000);
+    press(&mut app, Action::BeeperTone(3000));
+    assert_eq!((app.beeper_hz, app.toast.as_str()), (3000, "Beeper tone: 3 kHz"));
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(again.beeper_hz, 3000, "kept");
+    app.reset_settings();
+    assert_eq!(app.beeper_hz, 2000);
+    let _ = std::fs::remove_file(&path);
+}

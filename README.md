@@ -280,6 +280,7 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
   | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
   | RTL8188EU (2.4 GHz, N150; also TP-Link's `2357:010c`) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
+  | RTL8188CUS / RTL8192CU (2.4 GHz; the Edimax EW-7811Un `7392:7811` and the like) | `rtl8xxxu` | not tried on the meter yet |
 
   One stick at a time: the meter joins with the first it finds. Several on one hub without a supply of its own can
   also be more than the port feeds: the MT7921AU starting its radio took the whole hub off the bus every time with

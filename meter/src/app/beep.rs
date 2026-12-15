@@ -48,13 +48,42 @@ impl Mute {
     fn is_off(&self) -> bool {
         self.0.off.load(Ordering::Relaxed)
     }
+
+    /// A short beep in the tone set now, so a new tone is heard (nothing while the beeper is off).
+    pub fn chirp(&self) {
+        if self.is_off() {
+            return;
+        }
+        if let Some(buzzer) = self.0.buzzer.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            CHIRP.store(true, Ordering::Relaxed);
+            // (a word to wake the buzzer's thread; silent is what it is told)
+            (buzzer.lock().unwrap_or_else(|e| e.into_inner()))(false);
+        }
+    }
 }
 
-/// The stock ioctls: the beeper's state (the driver switches nothing while it is off), the beeper on or off.
+/// The buzzer's tone in Hz, for its thread to set before its next beep; 0, the stock's 2 kHz.
+static TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// A short beep asked for ([`Mute::chirp`]).
+static CHIRP: AtomicBool = AtomicBool::new(false);
+
+/// The buzzer's tone from its next beep: `hz` (the driver keeps 50 Hz to 20 kHz), or 0 for the stock's 2 kHz.
+pub fn set_tone(hz: u32) {
+    TONE_HZ.store(hz, Ordering::Relaxed);
+}
+
+/// The stock ioctls: the beeper's state (the driver switches nothing while it is off), the beeper on or off, a
+/// 100 ms test pulse.
 #[cfg(target_os = "linux")]
 const STATE_SET: libc::c_ulong = 0x4004_7804;
 #[cfg(target_os = "linux")]
 const SWITCH: libc::c_ulong = 0x4004_7808;
+#[cfg(target_os = "linux")]
+const TEST: libc::c_ulong = 0x7807;
+/// OpenDM858's own: the beeper's tone in Hz, 0 for the stock's 2 kHz (kernel/sunxi/modules/ord_gpio_ctl). A driver
+/// without it takes it as one of the stock's other ioctls, and does nothing.
+#[cfg(target_os = "linux")]
+const FREQ: libc::c_ulong = 0x4004_7809;
 
 /// The driver's file while the buzzer thread holds it, for the signal handler; -1 when there is none.
 #[cfg(target_os = "linux")]
@@ -94,14 +123,24 @@ pub fn buzzer() -> Option<Sound> {
             // whatever an app before this one left on
             ioctl(SWITCH, 0);
             let mut on = false;
+            let mut tone = u32::MAX;
             while let Ok(mut want) = rx.recv() {
                 // the newest word counts: a beep's end and the next one's start may come together
                 while let Ok(w) = rx.try_recv() {
                     want = w;
                 }
+                // the tone set, before the next beep
+                let hz = TONE_HZ.load(Ordering::Relaxed);
+                if hz != tone {
+                    ioctl(FREQ, libc::c_ulong::from(hz));
+                    tone = hz;
+                }
                 if want != on {
                     ioctl(SWITCH, libc::c_ulong::from(want));
                     on = want;
+                }
+                if CHIRP.swap(false, Ordering::Relaxed) && !on {
+                    ioctl(TEST, 0);
                 }
             }
             DEVICE.store(-1, std::sync::atomic::Ordering::Relaxed);
@@ -156,5 +195,23 @@ mod tests {
         let none = Mute::default();
         none.set(false);
         none.set(true);
+    }
+
+    /// A tone is heard when it is picked: a chirp wakes the buzzer with a silent word (its thread then pulses it) -
+    /// not while the beeper is off.
+    #[test]
+    fn a_chirp_wakes_the_buzzer_only_while_the_beeper_is_on() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let h = heard.clone();
+        let mute = Mute::default();
+        let _sound = mute.gate(Box::new(move |on| h.lock().unwrap().push(on)));
+        mute.chirp();
+        assert_eq!(*heard.lock().unwrap(), [false], "a silent word wakes it");
+        assert!(CHIRP.swap(false, Ordering::Relaxed), "and the pulse is asked for");
+        mute.set(false);
+        heard.lock().unwrap().clear();
+        mute.chirp();
+        assert!(!CHIRP.load(Ordering::Relaxed), "off: no pulse");
+        assert!(heard.lock().unwrap().is_empty());
     }
 }

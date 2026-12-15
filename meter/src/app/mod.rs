@@ -159,6 +159,10 @@ impl Second {
     }
 }
 
+/// The beeper's tones to pick from (Sound > Tone), in Hz; the stock's is 2 kHz.
+pub const BEEPER_TONES: [u32; 4] = [1000, 2000, 3000, 4000];
+pub const STOCK_TONE_HZ: u32 = 2000;
+
 pub struct App {
     /// The measurement core, through the calls the screens use.
     pub meter: CoreMeter,
@@ -173,6 +177,8 @@ pub struct App {
     /// The beeper's switch (the curtain's, Utility > Beeper), kept in the settings: off, nothing sounds - continuity, a
     /// diode and the limits are judged all the same.
     pub beeper: bool,
+    /// Sound > Tone: the beeper's tone in Hz, the stock's 2 kHz as it starts ([`BEEPER_TONES`]).
+    pub beeper_hz: u32,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
     /// A browser on the network may use the meter (System > Remote control); the screen is served either way, by `live`.
@@ -377,6 +383,7 @@ impl App {
             bar: None,
             second: None,
             beeper: true,
+            beeper_hz: STOCK_TONE_HZ,
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
             lan_state: crate::net::LinkStatus::default(),
