@@ -193,6 +193,11 @@ impl CoreMeter {
         self.mute.set(on);
     }
 
+    /// One short beep (nothing while the beeper is off).
+    pub fn beep_once(&self) {
+        self.mute.chirp();
+    }
+
     /// The beeper's tone from its next beep, in Hz (0: the stock's 2 kHz), and a short beep in it to hear it.
     pub fn set_beeper_tone(&self, hz: u32, chirp: bool) {
         super::beep::set_tone(hz);
@@ -241,6 +246,7 @@ impl CoreMeter {
             range: s.range,
             rate: s.rate,
             sensor_type: s.sensor,
+            temp_unit: s.temp_unit,
             chop: s.chop,
             input_z: s.input_z,
             ..Settings::default()
@@ -271,6 +277,16 @@ impl CoreMeter {
     /// REL on, zeroed on the reading on show (dB and dBm go off), or off.
     pub fn set_rel(&mut self, on: bool) -> Result<(), &'static str> {
         self.call(Command::Rel(on)).map_err(|_| "REL was refused")
+    }
+
+    /// REL's value as given: at once while REL is on, else when it next goes on; `None`: the reading on show.
+    pub fn set_reference(&mut self, v: Option<f64>) {
+        let _ = self.call(Command::Reference(v));
+    }
+
+    /// The core itself, for SCPI: its snapshot, its reading memory and its trigger model.
+    pub fn core(&self) -> &dyn opendm858_dmm::core::runtime::Core {
+        &*self.core
     }
 
     /// No trigger model runs: Hold, or a Single that took its reading.
@@ -332,6 +348,14 @@ impl CoreMeter {
     }
 
     /// The sensors' constants as the core has them: the thermistor's R25 and B, the RTD's R0, the diode's line.
+    /// The unit temperatures are read in; the readings start again in it.
+    pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
+        if u != self.settings.temp_unit {
+            let _ = self.call(Command::TempUnit(u));
+            self.fresh();
+        }
+    }
+
     pub fn sensor_params(&self) -> SensorParams {
         self.snap.setup.sensor_params
     }
@@ -470,11 +494,11 @@ impl CoreMeter {
         let (unit, calculation) = match (self.snap.calc, cfg.quantity) {
             (_, Quantity::Db { .. }) => (Unit::None, Some("dB")),
             (_, Quantity::Dbm { .. }) => (Unit::None, Some("dBm")),
-            (Calculation::Min, _) => (f.unit(), Some("MIN")),
-            (Calculation::Max, _) => (f.unit(), Some("MAX")),
-            (Calculation::Average, _) => (f.unit(), Some("AVERAGE")),
-            _ if self.snap.rel => (f.unit(), Some("REL")),
-            _ => (f.unit(), None),
+            (Calculation::Min, _) => (cfg.unit(), Some("MIN")),
+            (Calculation::Max, _) => (cfg.unit(), Some("MAX")),
+            (Calculation::Average, _) => (cfg.unit(), Some("AVERAGE")),
+            _ if self.snap.rel => (cfg.unit(), Some("REL")),
+            _ => (cfg.unit(), None),
         };
         let counter = matches!(f, Function::Freq | Function::Period);
         Some(Reading {

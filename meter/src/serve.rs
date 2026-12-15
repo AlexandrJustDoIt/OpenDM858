@@ -239,6 +239,8 @@ pub(super) struct Shared {
     export: Mutex<Option<(Arc<Memory>, csv::Stamps)>>,
     /// Who watches and who has the controls, for the curtain.
     peers: Mutex<Peers>,
+    /// The LXI identification (XML) discovery tools read at `/lxi/identification`; the loop keeps it current.
+    lxi: Mutex<String>,
 }
 
 /// What the encoder thread has done so far (`Shared::encoder_load`).
@@ -267,6 +269,7 @@ impl Shared {
             encoder_cpu_ns: AtomicU64::new(0),
             export: Mutex::new(None),
             peers: Mutex::new(Peers::default()),
+            lxi: Mutex::new(String::new()),
         }
     }
 
@@ -298,6 +301,11 @@ impl Shared {
             wholes: self.wholes.load(Ordering::Relaxed),
             cpu: Duration::from_nanos(self.encoder_cpu_ns.load(Ordering::Relaxed)),
         }
+    }
+
+    /// The LXI identification as the meter has it now.
+    pub(super) fn set_lxi(&self, xml: String) {
+        *self.lxi.lock().unwrap() = xml;
     }
 
     /// Whether the browser may control the meter. Turned off, the browser's fingers that are down are cancelled: none
@@ -563,6 +571,7 @@ pub(super) fn start_server(addr: &str, shared: Arc<Shared>) -> Result<(), String
 /// hardware one with `--device`) measures for real, the clock runs, the trend fills; only the glass is the browser.
 pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     let addr = addr.unwrap_or("127.0.0.1:8080");
+    let (hw_scpi, hw_vxi11) = (hw.scpi.clone(), hw.vxi11.clone());
     let shared = Arc::new(Shared::new());
     shared.set_control(true);
     if let Err(e) = start_server(addr, Arc::clone(&shared)) {
@@ -575,6 +584,8 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     app.timesync = Some(crate::timesync::TimeSync::start());
     app.timebase = Some(crate::timebase::Timebase::start(&crate::app::App::default_state_path()));
     let mut view = make_view(&mut app, false);
+    // SCPI too, on this machine unless the command line says otherwise
+    let mut scpi = crate::scpi::Scpi::new(crate::scpi::config(hw_scpi.as_deref(), hw_vxi11.as_deref(), false), &app, None);
     loop {
         app.measure();
         shared.set_export(app.meter.memory(), app.meter.now_ns(), app.utc_offset_min);
@@ -588,6 +599,10 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
                 Err(e) => e,
             };
             let _ = reply.send(answer);
+        }
+        scpi.turn(&mut app, Some((view.frame_words(), W as usize)));
+        if app.frames % 20 == 1 {
+            shared.set_lxi(app.lxi_identification());
         }
         let (rects, frame) = view.frame(&app);
         shared.drawn(&rects, frame, W as usize);
@@ -738,6 +753,15 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                     respond(&mut s, "200 OK", "text/plain", msg.as_bytes())
                 } else {
                     respond(&mut s, "400 Bad Request", "text/plain", answer.as_bytes())
+                }
+            }
+            // the meter's identity for LXI discovery tools: maker, model, serial, firmware, its addresses
+            ("GET", "/lxi/identification") => {
+                let xml = shared.lxi.lock().unwrap().clone();
+                if xml.is_empty() {
+                    respond(&mut s, "503 Service Unavailable", "text/plain", b"not ready")
+                } else {
+                    respond(&mut s, "200 OK", "text/xml; charset=utf-8", xml.as_bytes())
                 }
             }
             ("GET", "/trend.csv") => {

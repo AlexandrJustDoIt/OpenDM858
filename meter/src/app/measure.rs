@@ -55,6 +55,8 @@ impl App {
     pub fn measure(&mut self) {
         self.frames += 1;
         self.clock.tick();
+        // what a program changed, once its burst of changes is over
+        self.save_remote_changes(false);
         self.watch_die();
         // what the update threads finished, and the popup once the screen is free
         self.poll_ota();

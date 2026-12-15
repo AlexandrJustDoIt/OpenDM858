@@ -28,6 +28,10 @@ const FUNCS = {
   hz: { short: 'FREQ', long: 'Frequency', typ: 999.7, ranges: [[1000, 'Hz', 1, 0.01, 0.003]], open: 'ol' },
   temp: { short: 'SENSOR', long: 'Temperature', typ: 23.52, ranges: [[100, '°C', 1, null, null]], open: 'hold' },
 };
+// the temperature's units: the sensor reads in °C and the screen shows the unit the settings choose - [scale, offset,
+// full scale]; a value is converted, a difference (a deviation, a span) only scaled
+const TUNITS = { '°C': [1, 0, 100], '°F': [1.8, 32, 212], 'K': [1, 273.15, 373.15] };
+const tempIn = (c, u) => c * TUNITS[u][0] + TUNITS[u][1];
 const RATES = [{ key: 'slow', label: 'Slow', per: 5, extra: 1 }, { key: 'medium', label: 'Medium', per: 20, extra: 0 }, { key: 'fast', label: 'Fast', per: 50, extra: 0 }];
 const SCENARIOS = { sine: 'Sine', probe: 'Probing', steady: 'Steady', drift: 'Drift', ripple: 'Ripple', overload: 'Overload' };
 
@@ -36,7 +40,7 @@ function fmtNum(x) { return Number.isInteger(x) ? String(x) : String(+x.toPrecis
 
 const HN = 40000;
 const sim = {
-  fn: 'dcv', rangeIdx: 0, auto: true, rate: 1, run: 'run', rel: false, relOffset: 0,
+  fn: 'dcv', rangeIdx: 0, auto: true, rate: 1, run: 'run', rel: false, relOffset: 0, tunit: '°C',
   scenario: 'sine', pin: null, t0: performance.now() / 1000, now: 0, nextAt: 0,
   last: null, lastAt: 0, shown: null, shownAt: 0, digitsHz: 4,
   hist: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
@@ -52,7 +56,7 @@ const sim = {
   // mt, m2t, ct: the readings' mean time, its second moment and the time-value co-moment, for the drift (a least-squares slope)
   clearStats() { this.stats = { n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity, since: this.now, ol: 0, low: 0, high: 0, mt: 0, m2t: 0, ct: 0 }; this.touch(); },
   // the limits: absolute values (40 mV to 80 mV on DC volts), so they stay put when autorange changes the scale
-  limits() { const t = this.f().typ, nice = x => +x.toPrecision(2); return { lo: nice(t * 0.5715), hi: nice(t * 1.143) }; },
+  limits() { const t = this.f().typ, nice = x => +x.toPrecision(2), u = x => this.fn === 'temp' ? nice(tempIn(x, this.tunit)) : nice(x); return { lo: u(t * 0.5715), hi: u(t * 1.143) }; },
 
   signal(t) {
     const typ = this.f().typ;
@@ -85,6 +89,7 @@ const sim = {
       if (f.open === 'zero') x = 0;
       else x = f.typ;
     }
+    if (this.fn === 'temp') x = tempIn(x, this.tunit);
     let r = f.ranges[this.rangeIdx];
     const noise = (this.fn === 'acv' || this.fn === 'aci' ? 4e-4 : 1.6e-4) * r[0];
     x += gauss() * noise;
@@ -148,6 +153,20 @@ const sim = {
     if (this.rel) { this.rel = false; this.relOffset = 0; }
     else if (this.last !== null && !isNaN(this.last)) { this.rel = true; this.relOffset = this.last; }
     this.clearStats(); this.touch();
+  },
+  // the unit of the temperature: what the trend holds is converted with it, the statistics start again
+  setTempUnit(u) {
+    if (!TUNITS[u] || u === this.tunit) return;
+    const [a0, b0] = TUNITS[this.tunit], conv = v => tempIn((v - b0) / a0, u);
+    FUNCS.temp.ranges = [[TUNITS[u][2], u, 1, null, null]];
+    if (this.fn === 'temp') {
+      for (let i = 0; i < HN; i++) this.hist.v[i] = conv(this.hist.v[i]);
+      if (this.last !== null) this.last = conv(this.last);
+      if (this.shown !== null) this.shown = conv(this.shown);
+      this.relOffset *= TUNITS[u][0] / a0;
+      this.clearStats();
+    }
+    this.tunit = u; this.touch();
   },
   goLive() { this.view.live = true; this.view.end = this.now; this.touch(); },
 

@@ -29,7 +29,7 @@ use super::reading::{Reading, Status};
 use super::sensor::SensorParams;
 use super::stats::Stats;
 use super::trigger::{self, Source, TriggerModel};
-use crate::settings::{Function, Range, Rate};
+use crate::settings::{Function, Range, Rate, TempUnit};
 
 /// What the instrument can be told.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +38,9 @@ pub enum Command {
     Function(Function),
     Sensor(SensorType),
     SensorParams(SensorParams),
+    /// The unit temperatures are read in. The Sensor function's readings start again in it; REL's reference, a
+    /// temperature, follows.
+    TempUnit(TempUnit),
     /// The 1N4148 is at this temperature (degrees C) now: its line goes through the forward voltage it reads now.
     DiodeCalibrate(f64),
     Range(Range),
@@ -292,6 +295,19 @@ impl<C: Converter> Instrument<C> {
                 s.sensor = t;
                 self.acq.set(s, now)?;
                 if measuring {
+                    self.new_segment();
+                }
+            }
+            Command::TempUnit(u) if u == s.temp_unit => {}
+            Command::TempUnit(u) => {
+                let measuring = s.function == Function::Sensor;
+                if measuring {
+                    self.reference = self.reference.map(|r| u.from(s.temp_unit, r));
+                }
+                s.temp_unit = u;
+                self.apply_math(s, now)?;
+                if measuring {
+                    self.bar.clear();
                     self.new_segment();
                 }
             }
@@ -849,6 +865,36 @@ mod tests {
         assert!(!s.advance(S).unwrap().iter().any(settling));
         s.apply(Command::Range(Range::Index(1))).unwrap();
         assert!(!s.advance(S).unwrap().iter().any(settling), "back on 1 V: none");
+    }
+
+    /// The temperature unit: the readings come in it, labelled with it; a change starts the readings again and takes
+    /// REL's reference along, so the relative value is the same difference in the new unit.
+    #[test]
+    fn temperatures_are_read_in_the_unit_chosen() {
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Function(Function::Sensor)).unwrap();
+        s.apply(Command::Sensor(SensorType::Thermistor)).unwrap();
+        input(&mut s, Function::Ohm2, 10_000.0);
+        s.advance(3 * S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 25.0).abs() < 1e-3);
+        s.apply(Command::Reference(Some(20.0))).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        s.apply(Command::TempUnit(TempUnit::F)).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.stats.n(), 0, "the readings start again");
+        assert!((snap.reference.unwrap() - 68.0).abs() < 1e-9, "20 C is 68 F: {:?}", snap.reference);
+        s.advance(3 * S).unwrap();
+        let snap = s.snapshot();
+        assert!((snap.last.unwrap().value - 77.0).abs() < 1e-3, "25 C is 77 F: {:?}", snap.last);
+        assert_eq!(snap.config.unwrap().unit(), crate::reading::Unit::DegreeFahrenheit);
+        assert!((snap.shown - 9.0).abs() < 1e-3, "5 K above the reference is 9 F: {}", snap.shown);
+        // another function keeps its own unit; the same unit again changes nothing
+        s.apply(Command::TempUnit(TempUnit::F)).unwrap();
+        assert!(s.snapshot().stats.n() > 0);
+        s.apply(Command::Function(Function::Dcv)).unwrap();
+        s.apply(Command::TempUnit(TempUnit::K)).unwrap();
+        s.advance(S).unwrap();
+        assert_eq!(s.snapshot().config.unwrap().unit(), crate::reading::Unit::Volt);
     }
 
     /// The Sensor function measures a thermistor in 2-wire ohms and a diode in the diode function, as the stock does:

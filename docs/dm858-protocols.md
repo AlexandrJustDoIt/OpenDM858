@@ -186,14 +186,11 @@ The stock app has a setting for the SCPI language (`ScpiCmdEnum`):
 | Agilent 34401A | 1 |
 | Fluke 45 | 2 |
 
-`dmm/src/scpi.rs` parses a useful subset of all three: `*IDN?`, `*RST`, `*CLS`, `*OPC?`, `*TRG`, function and range
-selection (`FUNC`, `:FUNC`, `MEAS...?`, `CONF...`, `RANG`, `VOLT:DC:RANG`, Fluke `VDC`…), autorange, rate, digits,
-trigger source/count, sample count, `READ?`, `FETCh?`, calculations, REL and its reference, the DM858's statistics
-(`CALC:AVER`) and dB and dBm references (`CALC:SCAL:DB:REF`, `CALC:SCAL:DBM:REF`), display and beeper.
+The stock app only stores the language choice; the text commands travel over its protobuf service, so its command
+tables were not extracted. Its programming guide follows Keysight's Truevolt commands.
 
-**Open:** the exact command tables of the DM858 firmware were not extracted from the app (the app only stores the
-language choice; the text commands travel over the protobuf service). The parser's aliases are therefore based on the
-three standard languages and must be checked against the DM858 programming manual and the real instrument.
+OpenDM858 does not copy the stock's: it speaks Keysight's Truevolt language (the default) and the HP 34401A's, over
+VXI-11 and the raw socket on port 5025, with the IEEE 488.2 status model - see [scpi.md](scpi.md).
 
 ## 5. What is still missing for real hardware
 

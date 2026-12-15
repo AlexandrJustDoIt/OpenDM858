@@ -20,8 +20,10 @@ export component RailBtn inherits Rectangle {
     in property <bool> enabled: true;
     // a list opens under it
     in property <bool> caret;
-    // a state of its own colour (RUN green, HOLD orange): a dot, the outline, and the fill lightly tinted
+    // a state of its own colour (RUN green, HOLD orange): a dot, the outline, and the fill lightly tinted; LOCAL
+    // takes the colour without the dot
     in property <bool> tinted;
+    in property <bool> dot: root.tinted;
     in property <color> tint;
     out property <bool> pressed: touch.pressed;
     callback clicked();
@@ -45,7 +47,7 @@ export component RailBtn inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
-            if root.tinted: VerticalLayout {
+            if root.dot: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     width: 10px;
@@ -133,16 +135,28 @@ export component Rail inherits Rectangle {
     out property <length> list-width: 2 * Grid.rail-w + Grid.gap;
     height: 44px;
 
+    // RUN/HOLD; LOCAL while a program has the meter (the program owns the trigger then), in the warning colour of its
+    // message - dim under a lockout, when LOCAL is the program's too
     RailBtn {
         x: Grid.rail-x(0);
-        text: Meter.holding ? "HOLD" : "RUN";
+        text: Meter.remote ? "LOCAL" : Meter.holding ? "HOLD" : "RUN";
         tinted: true;
-        tint: Meter.holding ? Theme.hold : Theme.ok;
-        clicked => { Meter.run-hold(); }
+        dot: !Meter.remote;
+        tint: Meter.remote ? Theme.warn : Meter.holding ? Theme.hold : Theme.ok;
+        enabled: !Meter.lockout;
+        clicked => {
+            if Meter.remote {
+                Meter.local();
+            } else {
+                Meter.run-hold();
+            }
+        }
     }
+    // (the measurement's buttons are dim while a program has the meter; a touch says why)
     RailBtn {
         x: Grid.rail-x(1);
         text: "SINGLE";
+        enabled: !Meter.remote;
         clicked => { Meter.single(); }
     }
     // the range: AUTO or the range itself; the threshold in CONT, the sensor type in SENSOR
@@ -151,13 +165,14 @@ export component Rail inherits Rectangle {
         text: Meter.range-label;
         on: true;
         caret: true;
+        enabled: !Meter.remote;
         clicked => { Meter.range-button(); }
     }
     RailBtn {
         x: Grid.rail-x(3);
         text: Meter.rate-label;
         active: Meter.rate-open;
-        enabled: !Meter.rate-fixed;
+        enabled: !Meter.rate-fixed && !Meter.remote;
         caret: true;
         clicked => { Meter.rate-button(); }
     }
@@ -165,6 +180,7 @@ export component Rail inherits Rectangle {
         x: Grid.rail-x(4);
         text: "REL";
         on: Meter.rel-on;
+        enabled: !Meter.remote;
         clicked => { Meter.rel(); }
     }
     RailBtn {
@@ -174,6 +190,7 @@ export component Rail inherits Rectangle {
         on: Meter.math-on;
         active: Meter.math-open;
         caret: true;
+        enabled: !Meter.remote;
         clicked => { Meter.math(); }
     }
     // the limit test: LIMITS, or its verdict in its colour while it is on
@@ -184,7 +201,14 @@ export component Rail inherits Rectangle {
         tinted: Meter.limit-state == 1 || Meter.limit-state == 2;
         tint: Meter.limit-state == 1 ? Theme.pass : Theme.fail;
         active: Meter.limit-state == 3;
-        clicked => { Meter.limits(); }
+        enabled: !Meter.remote;
+        clicked => {
+            if Meter.remote {
+                Meter.locked-note();
+            } else {
+                Meter.limits();
+            }
+        }
     }
     RailBtn {
         x: Grid.rail-x(7);
@@ -206,8 +230,9 @@ export component Rail inherits Rectangle {
         width: Math.round((Grid.rail-x(4) - Grid.gap) / 1px) * 1px - self.x;
         height: Grid.edge + Grid.rail-h;
     }
-    // the glyphs, two places each side of the screen's centre line, each kept whether its glyph shows or not: the
-    // wired network and Wi-Fi with its signal at the left; a USB stick and remote control at the right
+    // the glyphs, in places each side of the screen's centre line, each kept whether its glyph shows or not: the wired
+    // network and Wi-Fi with its signal at the left; a USB stick, a browser in control and a program in control at the
+    // right
     property <length> mid-y: Grid.edge + Grid.rail-h / 2 - 8px;
     if Meter.usb-in: Glyph {
         x: 512px + 24px;
@@ -269,5 +294,12 @@ export component Rail inherits Rectangle {
             border-radius: 0.8px;
             background: Theme.label;
         }
+    }
+    // a program has the meter (REMOTE): a prompt; it blinks while the program asks where the meter is (LXI identify)
+    if Meter.program-glyph: Glyph {
+        x: 512px + 24px + 40px;
+        y: root.mid-y;
+        sheet-col: 4;
+        sheet-row: 4;
     }
 }

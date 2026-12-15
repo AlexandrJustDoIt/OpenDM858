@@ -147,6 +147,23 @@ impl App {
                     "remote" => {
                         self.remote_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    "scpi" => {
+                        self.scpi_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "scpi_language" => {
+                        if let Some(l) = opendm858_dmm::scpi::Language::parse(v) {
+                            self.scpi_language = l;
+                        }
+                    }
+                    // (straight to the meter: the limits beside it were saved in it already)
+                    "temp_unit" => {
+                        let u = opendm858_dmm::settings::TempUnit::ALL.into_iter().find(|u| u.letter() == v.trim());
+                        self.meter.set_temp_unit(u.unwrap_or_default());
+                    }
+                    "mdns" => {
+                        self.mdns_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "mdns_name" => self.mdns_name = v.trim().chars().take(63).collect(),
                     "chop" => {
                         let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
                         self.meter.set_chop(chop);
@@ -236,6 +253,14 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!("beeper_hz={}\n", self.beeper_hz));
+        content.push_str(&format!(
+            "scpi={}\nscpi_language={}\ntemp_unit={}\nmdns={}\nmdns_name={}\n",
+            if self.scpi_on { "on" } else { "off" },
+            self.scpi_language.word(),
+            self.meter.settings().temp_unit.letter(),
+            if self.mdns_on { "on" } else { "off" },
+            self.mdns_name
+        ));
         let sensors = self.meter.sensor_params();
         content.push_str(&format!(
             "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
@@ -294,6 +319,11 @@ impl App {
         }
         self.value_face = super::DEFAULT_VALUE_FACE.to_string();
         self.remote_on = false;
+        self.scpi_on = true;
+        self.scpi_language = opendm858_dmm::scpi::Language::Truevolt;
+        self.meter.set_temp_unit(opendm858_dmm::settings::TempUnit::C);
+        self.mdns_on = true;
+        self.mdns_name.clear();
         (self.limit_on, self.limit_lo, self.limit_hi, self.limit_pass) = (false, 0.0, 1.0, None);
         self.ota.channel = crate::ota::Channel::default();
         self.ota.at_start = true;

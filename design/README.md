@@ -17,7 +17,9 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 - Tap the screen like the meter. Pull the handle in the middle of the rail down for the curtain.
 - On the trend: drag to look back, scroll or pinch to change the span, double-tap for now.
 - *Palette* shows the screen in each of the firmware's themes; *Signal* changes what the simulated meter reads; *Hard
-  cases* pins the states that are hard to lay out (the widest values, a remote user in control, many messages).
+  cases* pins the states that are hard to lay out (the widest values, a remote user in control, many messages); *A
+  program* plays one connected over SCPI (REMOTE, a lockout, the display off, asking where the meter is), and *SHIFT
+  key* is the panel's LOCAL then.
 - `#pal=light&sig=steady` in the address opens it in a palette and a signal; `#set=cal` opens a settings section, and
   `#set=cal:cal-dcv-0` a page in it (the calibration of DC volts' 100 mV range).
 

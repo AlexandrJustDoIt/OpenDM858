@@ -210,6 +210,11 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
     let menu_open = app.settings_page().is_some();
     let range_open = app.list_open(app::ListKind::Range);
 
+    // a program has the meter: SHIFT is LOCAL, as on Keysight's meters; every other key is locked and says so
+    if app.program_has_meter() {
+        *shift = false;
+        return Some(if f.code == key::SHIFT { app::Action::Local } else { app::Action::Locked });
+    }
     if f.code == key::SHIFT {
         *shift = !*shift;
         return None;

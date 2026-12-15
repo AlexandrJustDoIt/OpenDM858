@@ -62,13 +62,18 @@ mod tests {
             assert!(inside > 8 && !edge, "icon {col}: {inside} px of ink, on the edge: {edge}");
         }
         assert_eq!(cell(10, 1).0, 0, "and nothing in a cell without one");
-        // the curtain's: twelve tiles' in row 2, seven more in row 3; the settings' five after them, and the lock and
-        // Calibration's dial in row 4
-        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..12).map(|c| (c, 3))).chain([(0, 4), (1, 4)]) {
+        // the curtain's: twelve tiles' in row 2, seven more in row 3; the settings' five after them, and the lock,
+        // Calibration's dial and the rail's prompt of a program in row 4
+        for (col, row) in (0..12).map(|c| (c, 2)).chain((0..12).map(|c| (c, 3))).chain([(0, 4), (1, 4), (4, 4)]) {
             let (inside, edge) = cell(col, row);
             assert!(inside > 8 && !edge, "icon {col} of row {row}: {inside} px of ink, on the edge: {edge}");
         }
-        assert_eq!(cell(2, 4).0, 0);
+        // the SENSOR key's symbol in Fahrenheit and in kelvin, in row 4 as the keys' are in row 0
+        for col in [2, 3] {
+            let (inside, edge) = cell(col, 4);
+            assert!(inside > 40 && !edge, "the SENSOR symbol {col} of row 4: {inside} px of ink, on the edge: {edge}");
+        }
+        assert_eq!(cell(5, 4).0, 0);
         // the power menu's two, 48 x 48 in the last row (from y 160)
         let big = |col: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((160 + y) * 576 + col * 48 + x) as usize].a;

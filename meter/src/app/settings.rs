@@ -234,6 +234,8 @@ pub struct Row {
     pub kind: Kind,
     /// It can do nothing now: dimmed, and its control takes no tap (the limits while the test is off).
     pub off: bool,
+    /// A program has the meter: dimmed like `off`, and a tap anywhere on it says why (`Action::Locked`).
+    pub locked: bool,
     /// What a script presses its control by: its name, unless two rows of a page share one. A choice's buttons go
     /// by `label: option`.
     pub label: String,
@@ -241,7 +243,7 @@ pub struct Row {
 
 impl Row {
     fn new(name: &str, kind: Kind) -> Self {
-        Self { name: name.into(), note: String::new(), kind, off: false, label: name.into() }
+        Self { name: name.into(), note: String::new(), kind, off: false, locked: false, label: name.into() }
     }
 
     fn note(mut self, note: impl Into<String>) -> Self {
@@ -323,6 +325,10 @@ fn temperature_rows(app: &App) -> Vec<Row> {
     let s = app.meter.settings();
     let p = app.meter.sensor_params();
     let mut rows = vec![drop("Sensor type", s.sensor_type.name(), Action::SensorTypeDropdown, ListKind::Sensor)];
+    // the unit temperatures are read in: the read-out, the trend, the limits, the logs and SCPI
+    let units = opendm858_dmm::settings::TempUnit::ALL;
+    let at = units.iter().position(|u| *u == s.temp_unit);
+    rows.push(choice("Unit", units.iter().map(|u| (u.unit().symbol().to_string(), Action::TempUnitSet(*u))).collect(), at));
     // what the sensor reads now, in the Sensor function
     let now = |unit: &str, digits: usize| {
         app.meter.sensor_raw().filter(|_| s.function == opendm858_dmm::Function::Sensor).map(|v| match unit {
@@ -361,8 +367,27 @@ fn or_none(s: &str) -> String {
     if s.is_empty() { NONE.into() } else { s.into() }
 }
 
-/// The groups of `page`, as `app` stands.
+/// The groups of `page`, as `app` stands. While a program has the meter the settings are read, not changed - but how
+/// the screen looks, the stick's files and what the meter is: every row that changes something is locked, under a
+/// report that says why. (A row that only leads to a page of its own stays: the page's rows are locked in turn.)
 pub fn groups(app: &App, page: Page) -> Vec<Group> {
+    let mut out = groups_as_set(app, page);
+    let free = matches!(page.section, SettingsSection::Display | SettingsSection::Usb | SettingsSection::About);
+    if app.program_has_meter() && !free {
+        for row in out.iter_mut().flat_map(|g| g.rows.iter_mut()) {
+            let leads = matches!(row.kind, Kind::Page { .. }) || matches!(row.kind.action(), Some(Action::SettingsOpen(_)));
+            if !matches!(row.kind, Kind::Fact { .. } | Kind::Slider) && !leads {
+                row.off = true;
+                row.locked = true;
+            }
+        }
+        let why = "A program controls the meter: these settings can be read, not changed. LOCAL gives it back.";
+        out.insert(0, Group::report(Severity::Info, why));
+    }
+    out
+}
+
+fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
     match page.sub {
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Hardware) => hardware_page(app),
@@ -385,7 +410,7 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
 
 /// The units a limit of the function on show is typed and shown in.
 pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
-    crate::keyboard::units_of(app.meter.settings().function.unit())
+    crate::keyboard::units_of(app.meter.settings().unit())
 }
 
 fn measurement(app: &App) -> Vec<Group> {
@@ -587,7 +612,24 @@ fn network(app: &App) -> Vec<Group> {
         fact("Viewers", viewers),
         fact("Name on the network", or_none(&app.host_name)),
     ];
-    vec![report, Group::titled("Wired", wired), Group::titled("Wi-Fi", wifi), Group::titled("Remote access", remote)]
+    // programs over SCPI: VISA tools find the meter (by name too) and open it at its address
+    let ip = lan_ip.clone().or_else(|| wlan.map(|w| w.ip.clone())).filter(|_| app.scpi_on);
+    let programs = vec![
+        switch("Remote programs", app.scpi_on, Action::ScpiToggle).note("VISA tools may control the meter: SCPI over VXI-11 and port 5025"),
+        drop("Commands", app.scpi_language.name(), Action::ScpiLanguageDropdown, ListKind::ScpiLanguage).off(!app.scpi_on),
+        fact("VISA address", ip.as_ref().map_or(NONE.to_string(), |ip| format!("TCPIP::{ip}::INSTR"))),
+        fact("Socket", ip.as_ref().map_or(NONE.to_string(), |ip| format!("TCPIP::{ip}::5025::SOCKET"))),
+        fact("Connected", if app.scpi_on { app.programs_text() } else { NONE.to_string() }),
+        switch("Announce by name", app.mdns_on, Action::MdnsToggle)
+            .note(format!("VISA tools and browsers find it as \u{201c}{}\u{201d} (mDNS)", app.service_name())),
+    ];
+    vec![
+        report,
+        Group::titled("Wired", wired),
+        Group::titled("Wi-Fi", wifi),
+        Group::titled("Remote access", remote),
+        Group::titled("Programs", programs),
+    ]
 }
 
 /// The Wi-Fi networks in range: a scan again, a button each (the lock of one that asks for a password, its signal),

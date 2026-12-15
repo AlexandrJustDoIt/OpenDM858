@@ -318,7 +318,8 @@ pub fn curtain_tiles(app: &App) -> Vec<Tile> {
         (None, _) => running.to_string(),
     };
     vec![
-        Tile { on: app.beeper, ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
+        // (a program sets the beeper too: while it has the meter the switch is locked)
+        Tile { on: app.beeper, off: app.program_has_meter(), ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
         // (locked, the panel's fingers do not reach it: the remote page's do, and unlock)
         Tile {
             on: app.touch_lock,
@@ -402,6 +403,8 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                         _ => app.remote_viewers.to_string(),
                     };
                     v.facts.push(fact("Viewers", watching));
+                    v.facts.push(fact("VISA address", if app.scpi_on { format!("TCPIP::{ip}::INSTR") } else { "programs are blocked".into() }));
+                    v.facts.push(fact("Programs", app.programs_text()));
                     v.qr = Some(format!("http://{ip}"));
                 }
                 None => v.note = "No network. Plug in a cable, or join a Wi-Fi network.".into(),
@@ -709,6 +712,14 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             }
             out
         }
+        ListKind::ScpiLanguage => {
+            let notes = ["the 34460A, 34461A, 34465A and 34470A", "the classic meter"];
+            opendm858_dmm::scpi::Language::ALL
+                .iter()
+                .zip(notes)
+                .map(|(l, note)| pick(l.name(), note, *l == app.scpi_language, Action::ScpiLanguageSet(*l)))
+                .collect()
+        }
         ListKind::Filter => {
             let on = crate::app::filter_name(&app.meter.filter());
             let notes = ["by the reading rate", "every reading as measured", "the mean of the last 10", "the mean of the last 50", "one reading from every 10"];
@@ -780,7 +791,8 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
     let view = settings_view(app, page);
     let button = view.rows.iter().find(|r| matches!(&r.row.kind, Kind::Drop { list, .. } if *list == kind))?.control()?;
     let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
-    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset) { W3 } else { W2 }.round() as i32;
+    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage) { W3 } else { W2 }
+        .round() as i32;
     let picks = picks(app, kind);
     let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };
     let full = (picks.len() as i32 * (pick_h + GAP) - GAP).max(0);

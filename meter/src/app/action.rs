@@ -202,6 +202,21 @@ pub enum Action {
     NtcPresetDropdown,
     NtcPresetSet(u8),
     FilterSet(u8),
+    /// Measurement > Temperature > Unit: the unit temperatures are read and shown in.
+    TempUnitSet(opendm858_dmm::settings::TempUnit),
+    /// LOCAL: a program has the meter, and the panel takes it back (the rail's LOCAL, the panel's SHIFT, the message's
+    /// LOCAL).
+    Local,
+    /// A control a program's REMOTE locks was touched: the note says why it did nothing.
+    Locked,
+    /// STOP of the message that a program asks where the meter is (LXI identify).
+    IdentifyOff,
+    /// Network > Programs: SCPI's servers on or off; the commands they speak (a list under the button); announcing
+    /// the meter by name (mDNS).
+    ScpiToggle,
+    ScpiLanguageDropdown,
+    ScpiLanguageSet(opendm858_dmm::scpi::Language),
+    MdnsToggle,
     /// Network > Addressing: DHCP or Static (applied with APPLY).
     NetModeSet(NetMode),
     /// Toggle SSH server enable/disable.
@@ -259,6 +274,75 @@ pub const CURTAIN_IDLE: std::time::Duration = std::time::Duration::from_secs(60)
 /// What a locked touch screen says to a finger, and when it locks.
 pub const LOCKED: &str = "Touch is locked: hold the handle for 2 s to unlock";
 pub const UNLOCK_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Action {
+    /// What stays free while a program has the meter (REMOTE): looking - the curtain, the views, the settings' pages -,
+    /// how the screen looks, screenshots and logs, the stick, the power, and LOCAL. Everything else changes what the
+    /// program set or what it reads, and is refused with a note.
+    pub fn free_while_remote(&self) -> bool {
+        matches!(
+            self,
+            Action::Local
+                | Action::Locked
+                | Action::IdentifyOff
+                | Action::CurtainToggle
+                | Action::CurtainPullStart(_)
+                | Action::CurtainPull(_)
+                | Action::CurtainPullEnd(_)
+                | Action::CurtainPane(_)
+                | Action::CurtainPaneClose
+                | Action::MessagesClear
+                | Action::TouchLock
+                | Action::TouchUnlock
+                | Action::Screenshot
+                | Action::LogToggle
+                | Action::UsbEject
+                | Action::RemoteToggle
+                | Action::RemoteTakeBack
+                | Action::PowerRestart
+                | Action::PowerDown
+                | Action::PowerKey
+                | Action::PowerMenuDown
+                | Action::PowerMenuRestart
+                | Action::PowerMenuCancel
+                | Action::Nop
+                | Action::Dismiss
+                | Action::Unsupported(_)
+                | Action::Theme(_)
+                | Action::ThemeDropdown
+                | Action::BrightnessSet(_)
+                | Action::BrightnessPreview(_)
+                | Action::DimAfter(_)
+                | Action::ValueFaceDropdown
+                | Action::ValueFaceSet(_)
+                | Action::TrendSpanDropdown
+                | Action::TrendSpanSet(_)
+                | Action::TrendScaleSet(_)
+                | Action::Section(_)
+                | Action::TrendTap { .. }
+                | Action::TrendPan { .. }
+                | Action::TrendLive
+                | Action::TrendZoom { .. }
+                | Action::TrendValueZoom { .. }
+                | Action::UpdateLater
+                | Action::UpdateNotes
+                | Action::NotesBack
+                | Action::KbInput(_)
+                | Action::KbDel
+                | Action::KbPoint
+                | Action::KbSign
+                | Action::KbUnit(_)
+                | Action::KbShift
+                | Action::KbPage(_)
+                | Action::KbCancel
+                | Action::SettingsToggle
+                | Action::SettingsOpen(_)
+                | Action::SettingsBack
+                | Action::Screen(_)
+                | Action::Back
+        )
+    }
+}
 
 impl App {
     /// Restarts the meter through `/sbin/reboot`: the shutdown stops this app, puts everything on the eMMC and asks the
@@ -768,6 +852,28 @@ impl App {
                 self.close_list(ListKind::TrendSpan);
                 self.save_state();
                 self.toast = format!("Trend span: {}", span.label());
+            }
+            Action::TempUnitSet(u) => {
+                self.set_temp_unit(u);
+                self.save_state();
+            }
+            Action::Local => self.ask_local(),
+            Action::Locked => self.toast = super::PROGRAM_LOCKED.into(),
+            Action::IdentifyOff => self.identify = false,
+            Action::ScpiToggle => {
+                self.scpi_on = !self.scpi_on;
+                self.save_state();
+            }
+            Action::ScpiLanguageDropdown => self.toggle_list(ListKind::ScpiLanguage),
+            Action::ScpiLanguageSet(l) => {
+                self.scpi_language = l;
+                self.close_list(ListKind::ScpiLanguage);
+                self.save_state();
+                self.toast = format!("Commands: {}", l.name());
+            }
+            Action::MdnsToggle => {
+                self.mdns_on = !self.mdns_on;
+                self.save_state();
             }
             // the network's settings wait for APPLY (the settings' pending bar): nothing is kept before it
             Action::NetModeSet(mode) => self.net.mode = mode,

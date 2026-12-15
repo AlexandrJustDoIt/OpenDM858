@@ -234,7 +234,7 @@ where
                 *core.snap.lock().unwrap_or_else(|e| e.into_inner()) = inst.snapshot();
                 core.cv.notify_all();
             };
-            // the snapshot is published before the reply: a caller sees what its command did (dmmd's READ? arms
+            // the snapshot is published before the reply: a caller sees what its command did (SCPI's READ? arms
             // the model and looks at once - the snapshot from before had it idle with nothing taken)
             let handle = |inst: &mut Instrument<C>, msg: Msg| match msg {
                 Msg::Cmd(cmd, reply) => {
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_command_returns_once_the_snapshot_shows_it() {
-        // dmmd's READ? arms the model and looks at the snapshot straight after: it must not see the one before
+        // SCPI's READ? arms the model and looks at the snapshot straight after: it must not see the one before
         let core = spawn(SimConverter::new(Profile::Ideal, 1), Setup::default(), || {}, None).unwrap();
         for i in 0..600 {
             let rate = [Rate::Fast, Rate::Medium, Rate::Slow][i % 3];

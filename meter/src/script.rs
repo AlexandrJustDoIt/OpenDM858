@@ -161,6 +161,8 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.run(Action::Theme(id));
         }
         "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
+        // LOCAL: the panel takes the meter back from a program
+        "local" => app.ask_local(),
         // REL on or off: the rail's button, pressed if it is not so
         "rel" => {
             let on = match arg(1)?.to_ascii_lowercase().as_str() {
@@ -570,6 +572,16 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "rel" => ((if app.meter.rel() { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
+        // who controls the meter: the panel (local), or a program (remote, lockout)
+        "control" => (
+            match app.remote_mode {
+                opendm858_dmm::scpi::RemoteMode::Local => "local",
+                opendm858_dmm::scpi::RemoteMode::Remote => "remote",
+                opendm858_dmm::scpi::RemoteMode::Lockout => "lockout",
+            }
+            .to_string(),
+            rest.to_ascii_lowercase(),
+        ),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
         "settings" => (app.settings_page().map_or("none".to_string(), |p| p.word()), rest.to_ascii_lowercase()),
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),

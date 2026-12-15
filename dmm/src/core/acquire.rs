@@ -35,7 +35,7 @@ use super::reading::{Reading, Status};
 use super::sensor::{self, SensorParams};
 use super::timing;
 use super::trigger::{Trigger, TriggerModel};
-use crate::settings::{Function, InputZ, Range, Rate};
+use crate::settings::{Function, InputZ, Range, Rate, TempUnit};
 
 /// What the acquisition measures, as the user set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +53,8 @@ pub struct Setup {
     /// REL's reference, for the limit verdict on the value as shown (`None`: REL off).
     pub rel: Option<f64>,
     pub sensor_params: SensorParams,
+    /// The unit the Sensor function reads temperatures in.
+    pub temp_unit: TempUnit,
     /// The continuity threshold, ohms: a conversion at or under it beeps.
     pub continuity: f64,
 }
@@ -71,6 +73,7 @@ impl Default for Setup {
             limits: Limits::default(),
             rel: None,
             sensor_params: SensorParams::default(),
+            temp_unit: TempUnit::C,
             continuity: beeper::CONT_OHM,
         }
     }
@@ -471,6 +474,7 @@ impl<C: Converter> Acquisition<C> {
         self.key = self.configs.key(MeasConfig {
             function: s.function,
             sensor: (s.function == Function::Sensor).then_some(s.sensor),
+            temp_unit: s.temp_unit,
             range: self.range,
             auto: s.range == Range::Auto,
             period_ns: self.timing.period_ns,
@@ -704,7 +708,7 @@ impl<C: Converter> Acquisition<C> {
             let clean = !status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
             self.sensor_raw = (clean && combined.is_finite()).then_some(combined);
             match sensor::temperature(s.sensor, combined, aux, &s.sensor_params) {
-                Some(t) => measured = t,
+                Some(t) => measured = s.temp_unit.from_celsius(t),
                 None => {
                     status.insert(Status::OVERLOAD);
                     measured = f64::INFINITY.copysign(combined);

@@ -12,6 +12,11 @@
 button.b{cursor:pointer}
 button.b:active{filter:brightness(1.35)}
 .b.on{background:var(--on);border-color:var(--onl);color:var(--onfg)}
+/* locked while a program has the meter: the ink dim, as a button that cannot act now (the firmware's disabled) */
+.b.locked,.b.on.locked{color:var(--dim)}
+/* the program's glyph while it asks where the meter is (LXI identify): on and off each half second, no fade */
+.idblink{animation:idblink 1s steps(1) infinite}
+@keyframes idblink{50%{visibility:hidden}}
 .b.act{background:var(--act);border-color:var(--actl)}
 .seg7{font-family:DSEG7,monospace;font-style:italic;font-weight:700;color:var(--value);line-height:1;white-space:nowrap}
 .dim{color:var(--dim)}

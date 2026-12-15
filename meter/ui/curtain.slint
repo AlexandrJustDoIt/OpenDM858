@@ -55,7 +55,8 @@ component Command inherits Rectangle {
 component Tile inherits Rectangle {
     in property <CurtainTile> tile;
     callback clicked();
-    property <color> ink: root.tile.on ? Theme.btn-on-fg : root.tile.off ? Theme.dim : Theme.text;
+    // (one that can do nothing now is dim when it is on too: the Beeper while a program has the meter)
+    property <color> ink: root.tile.off ? Theme.dim : root.tile.on ? Theme.btn-on-fg : Theme.text;
     property <color> quiet: root.tile.warn ? Theme.warn : root.tile.on ? Theme.btn-on-fg.mix(Theme.btn-on, 0.85) : Theme.dim;
     // its content's distance from its edge: the outline and 12 px
     property <length> inset: 14px;

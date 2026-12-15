@@ -94,7 +94,7 @@ impl Function {
         }
     }
 
-    /// Unit of the reading.
+    /// Unit of the reading (the Sensor function's in Celsius: [`Settings::unit`] has the unit it reads in).
     pub const fn unit(self) -> crate::reading::Unit {
         use crate::reading::Unit;
         match self {
@@ -291,6 +291,8 @@ impl Rate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub function: Function,
+    /// The unit the Sensor function's temperatures are read in.
+    pub temp_unit: TempUnit,
     pub range: Range,
     pub rate: Rate,
     /// Display digits, 4..=7; the DM858 is a 6.5-digit meter.
@@ -306,10 +308,78 @@ pub struct Settings {
     pub input_z: InputZ,
 }
 
+impl Settings {
+    /// The unit readings are in: the function's, a temperature's in the unit chosen.
+    pub fn unit(&self) -> crate::reading::Unit {
+        if self.function == Function::Sensor {
+            self.temp_unit.unit()
+        } else {
+            self.function.unit()
+        }
+    }
+}
+
+/// The unit temperatures are read, shown and answered in (the Sensor function's; SCPI's `UNIT:TEMPerature`). The
+/// sensors read in degrees Celsius; the core turns that into this unit, so everything after it - the read-out, the
+/// trend, the statistics, the limits, the logs, SCPI - is in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TempUnit {
+    #[default]
+    C,
+    F,
+    K,
+}
+
+impl TempUnit {
+    pub const ALL: [TempUnit; 3] = [Self::C, Self::F, Self::K];
+
+    /// Its SCPI letter (`UNIT:TEMP?`, a saved setting).
+    pub const fn letter(self) -> &'static str {
+        match self {
+            Self::C => "C",
+            Self::F => "F",
+            Self::K => "K",
+        }
+    }
+
+    pub const fn unit(self) -> crate::reading::Unit {
+        use crate::reading::Unit;
+        match self {
+            Self::C => Unit::DegreeCelsius,
+            Self::F => Unit::DegreeFahrenheit,
+            Self::K => Unit::Kelvin,
+        }
+    }
+
+    /// A temperature in degrees Celsius, in this unit.
+    pub fn from_celsius(self, c: f64) -> f64 {
+        match self {
+            Self::C => c,
+            Self::F => c * 9.0 / 5.0 + 32.0,
+            Self::K => c + 273.15,
+        }
+    }
+
+    /// A temperature in this unit, in degrees Celsius.
+    pub fn to_celsius(self, v: f64) -> f64 {
+        match self {
+            Self::C => v,
+            Self::F => (v - 32.0) * 5.0 / 9.0,
+            Self::K => v - 273.15,
+        }
+    }
+
+    /// A temperature in unit `from`, in this unit.
+    pub fn from(self, from: TempUnit, v: f64) -> f64 {
+        self.from_celsius(from.to_celsius(v))
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             function: Function::Dcv,
+            temp_unit: TempUnit::C,
             range: Range::Auto,
             rate: Rate::Medium,
             digits: 6,
