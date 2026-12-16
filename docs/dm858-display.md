@@ -41,7 +41,7 @@ without writing anything.
   next vblank, with a frame held for its slot if there is one, and never while a flip is on its way; the bar's own
   flips leave the count be.
 - **The screen over the network** is the app's Remote UI (`http://<meter>/`, port 80, `meter/src/serve.rs`; anyone may
-  watch, and *System -> Remote control* lets the browser use the meter): while a browser watches, the loop copies the
+  watch, and *Remote control* - the curtain's tile, or *Network* in the settings - lets the browser use the meter): while a browser watches, the loop copies the
   rectangles each drawn frame changed from the app's own frame in RAM, and an encoder thread run-length encodes them
   and keeps them for a moment; the browser asks for everything after the frame it has and gets it as soon as a newer
   one is encoded. It gets the whole screen when it is new, or when what it missed is no longer kept or would be larger

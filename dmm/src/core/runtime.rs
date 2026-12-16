@@ -357,7 +357,17 @@ mod tests {
         let snap = core.snapshot();
         assert!(started.load(Ordering::Relaxed), "the hook ran on the core's thread");
         assert!(snap.counters.readings >= 20, "{:?}", snap.counters);
-        assert_eq!(snap.counters.lost, lost.load(Ordering::Relaxed), "every conversion missed is counted");
+        // every conversion missed is counted. The converter's count runs ahead of the snapshot by up to one of the
+        // core's turns (a conversion missed between the two reads), so they must agree at some moment, not at any:
+        // a core that undercounts never does
+        let agree = (0..200).any(|_| {
+            let same = core.snapshot().counters.lost == lost.load(Ordering::Relaxed);
+            if !same {
+                thread::sleep(Duration::from_millis(5));
+            }
+            same
+        });
+        assert!(agree, "every conversion missed is counted: {:?}, the converter {}", core.snapshot().counters, lost.load(Ordering::Relaxed));
         assert!((snap.last.unwrap().value - 1.25).abs() < 1e-3);
         // commands go through; the memory is shared
         core.call(Command::Rate(Rate::Medium)).unwrap();

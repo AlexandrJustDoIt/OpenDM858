@@ -35,6 +35,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         app.usb = app::Usb::watch();
         // and so is the network: the wire follows the cable between the meter's socket and a USB adapter's
         app.watch_wire();
+        app.watch_wifi();
     }
     // the curtain's sheet moves on the running meter (a script has it open or shut in one step)
     app.animate = true;

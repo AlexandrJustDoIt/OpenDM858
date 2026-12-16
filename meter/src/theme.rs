@@ -23,10 +23,11 @@ pub enum ThemeId {
     Graphite,
     TrueBlack,
     Teal,
+    Night,
 }
 
 impl ThemeId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Dark,
         Self::CandyClub,
         Self::Light,
@@ -41,6 +42,7 @@ impl ThemeId {
         Self::Graphite,
         Self::TrueBlack,
         Self::Teal,
+        Self::Night,
     ];
 
     /// Its name in the theme list.
@@ -60,6 +62,7 @@ impl ThemeId {
             Self::Graphite => "Graphite",
             Self::TrueBlack => "True black",
             Self::Teal => "Teal",
+            Self::Night => "Night",
         }
     }
 
@@ -80,6 +83,7 @@ impl ThemeId {
             Self::Graphite => "graphite",
             Self::TrueBlack => "true_black",
             Self::Teal => "teal",
+            Self::Night => "night",
         }
     }
 
@@ -100,6 +104,8 @@ impl ThemeId {
             ("true black", Self::TrueBlack),
             ("oled", Self::TrueBlack),
             ("fresh", Self::Teal),
+            ("red", Self::Night),
+            ("night (red)", Self::Night),
         ];
         Self::ALL
             .into_iter()
@@ -242,6 +248,16 @@ impl ThemeId {
                 value: 0xf4f7f9, acc: 0x2dd4bf, plot: 0x2dd4bf, fill: 0x2dd4bf, unlit: 0x2c3237,
                 ok: 0x5dd39e, warn: 0xf5b94a, danger: 0xff6b61,
                 pass: 0xa3e635, fail: 0xff6b61, limit: 0xd6ffa7, value_fg: 0x2dd4bf,
+            },
+            // For a dark room: reds and oranges on black, nothing green or blue. FAIL and an overload are the one pale
+            // colour, so they stand out; PASS is orange, the bar's fill a deep red.
+            Self::Night => Palette {
+                bg: 0x000000, bar: 0x070101, panel: 0x120303, line: 0x3a0d0a,
+                btn: 0x1a0504, bl: 0x6a1d16, on: 0xa8190f, onl: 0xff4a3a, onfg: 0xffd6cc, act: 0x2a0706, actl: 0xff5a48,
+                text: 0xff9686, label: 0xff7a68, dim: 0xf0533f,
+                value: 0xff3d2e, acc: 0xff5a48, plot: 0xff3d2e, fill: 0xb3261b, unlit: 0x2a0907,
+                ok: 0xff8a3d, warn: 0xffad5c, danger: 0xffd9cf,
+                pass: 0xff9a4a, fail: 0xffd9cf, limit: 0xffc0a8, value_fg: 0xff3d2e,
             },
         }
     }

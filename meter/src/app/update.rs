@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Installing an update from the USB stick, the file browser, and the default-boot flag.
+//! Installing an update - a file on the USB stick picked in Files, an upload, a script's - and the default-boot flag.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -138,9 +138,8 @@ pub(super) fn blkdev(part: &str) -> String {
 }
 
 impl App {
-    /// An install request with a full path - over the network (Remote UI's upload, the command FIFO) or from a
-    /// script's `install` command. The same "Install this update?" question as the file browser, and the same
-    /// refusals; the file lives outside the browser, so the path is kept until the question is answered.
+    /// An install request with a full path - a file picked in Files, the Remote UI's upload, the command FIFO, a
+    /// script's `install` command: the "Install this update?" question, its path kept until it is answered.
     pub fn install_from(&mut self, path: &str) -> Result<(), String> {
         let p = std::path::Path::new(path);
         let name = p
