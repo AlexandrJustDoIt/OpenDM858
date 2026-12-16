@@ -21,7 +21,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `meter.slint` | the `Meter` global: every property the screens show and every callback a touch fires |
   | `theme.slint` | the colours (set from `src/theme.rs`, where each theme is a row of one palette table) and the faces |
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
-  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - LIMITS - PASS or FAIL in its colour while the limit test is on - and the settings) and the function keys along the bottom |
+  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - LIMITS - PASS or FAIL in its colour while the limit test is on, and a panel under it - and the settings) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
   | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
@@ -72,7 +72,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). While dB is on, SET 0 dB
   stands at the foot: it makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference
   follows), and the one line over it is the warning, else the input impedance. The
-  limit test is the rail's LIMITS button, PASS or FAIL in its colour, and opens the limits; the rail has no TRIGGER
+  limit test is the rail's LIMITS button, PASS or FAIL in its colour; the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
   the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
   the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
@@ -104,6 +104,26 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     the range's uncertainty), the readings a second, and how many readings the limit test failed.
   - *2nd:* a second function on the same input: its function (a button that opens the functions to pick from),
     SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
+
+### The limit test
+
+LIMITS opens a panel under it (`LimitsPanel` in `settings.slint`, `layout::limits_view`), 8 px under the rail from the
+seventh key column to the rail's right end, as a list of the rail opens under its button; a touch outside shuts it,
+and the keyboard opens over it and goes back to it. It holds the limit test's rows as Settings > Measurement has them
+(`settings::limit_rows`), without their lines of explanation: the test and its limits, then its sound under a title -
+On PASS (Off, Chime), On FAIL (Off, Once, Repeat), Steady for (0.5 s, 1 s, 2 s, or one typed on the fourth button,
+which then shows it) and Length (Short, Medium, Long). The rows are the settings' own components, and their taps go
+through the same tables: the panel and the settings are never open together. With the beeper off the title says so,
+and the sound's rows can do nothing; the steady time and the length neither while nothing sounds.
+
+The sound (`app/limit_sound.rs`) plays once a verdict has held for the steady time, never for as long as a reading
+fails: the chime - the beeper's tone, a quarter note's rest, a fifth over it half as long again - when PASS has held,
+armed by any reading that is not PASS (a FAIL, an overload, the probes off), so every new part chimes and a part
+that stays chimes once; FAIL's note - an octave under the tone, twice a note long - when FAIL has held, once (armed by
+any reading that is not FAIL) or again every 2 s while it holds. An overload and no reading are no verdict. The app
+looks at the newest reading of the function on show each frame (`measure`); the buzzer's thread plays a tune's notes
+at their own pitches over whatever sounds, then does what the core's beeper last asked again (`beep.rs`). A choice is
+heard as it is picked, as a Tone is. Scripts check `expect tune` (chime, fail, none) and `expect tunes` (how many).
 
 ## The curtain
 
@@ -377,9 +397,10 @@ in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
 Each kind of value has its own (`keyboard.rs`): it says what it types into and what that takes, shows what is typed,
 and ends with CANCEL and OK. What stood there is shown dim and is taken as it is until the first key replaces it.
 OK refuses a value the field cannot hold, says why in the warning colour, and stays open; a tap beside the keyboard
-lets it go.
+lets it go. The pads - every keyboard but the letters - stand on the screen's centre, wherever they open from (the
+settings, the LIMITS panel), their keys 100 x 72 px with 28 px digits, the box that shows what is typed 64 px.
 
-- **A number with a unit** (the continuity threshold, the limits) on a pad in the middle of the pane: the digits, a
+- **A number with a unit** (the continuity threshold, the limits) on a pad: the digits, a
   point, a sign where the value may be below zero, and beside them the units the quantity is typed in, largest
   first. A unit's key keeps the number and picks the unit: 10 then mV is 10 mV. The range comes from the function:
   a fifth past its top range's full scale.

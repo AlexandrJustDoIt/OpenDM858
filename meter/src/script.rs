@@ -55,7 +55,8 @@
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
 //!                       overlays (what is open, bottom first: list:range|rate|math|sensor|face|theme|span|filter|calpoint,
-//!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none), settings (what they
+//!                       limits (the LIMITS panel), settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or
+//!                       none), settings (what they
 //!                       show: measurement, calibration, display, sound, network, time, usb, updates, system, about,
 //!                       network/wifi, about/hardware, calibration/dcv-0 (a range's points), calibration/dcv-0/step
 //!                       (the step measuring a point of it); or none), brightness (percent), section (the view under the
@@ -70,7 +71,8 @@
 //!                       network, usb, software, power), messages (how many the curtain lists), message (one
 //!                       contains), lock (on|off), logging (on|off), remote (on|off), stick (its name, or none),
 //!                       clock (2026-01-15 09:30, or lost), offset (+02:00), cal_mine RANGE N (the user's
-//!                       calibration points of a range, dcv-0), cal_step (none|set|measuring|done), cal_use (on|off)
+//!                       calibration points of a range, dcv-0), cal_step (none|set|measuring|done), cal_use (on|off),
+//!                       tune (the limit test's last tune: chime, fail or none), tunes (how many it has played)
 //!   echo TEXT           print a line
 //!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
@@ -650,6 +652,9 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         // Display > Bar graph, and whether the reading card has its band under the digits
         "bar" => (if app.bar_on { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
         "card_band" => (if app.card_band() { "yes" } else { "no" }.to_string(), rest.to_ascii_lowercase()),
+        // the limit test's sound: the last tune played (`chime`, `fail`, `none`), and how many have played
+        "tune" => (app.last_tune.map_or("none", |t| t.word()).to_string(), rest.to_ascii_lowercase()),
+        "tunes" => (app.tunes_played.to_string(), rest.to_string()),
         "curtain" => {
             let got = match app.curtain() {
                 None => "shut",

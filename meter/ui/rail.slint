@@ -202,7 +202,7 @@ export component Rail inherits Rectangle {
         name: "Limits";
         tinted: Meter.limit-state == 1 || Meter.limit-state == 2;
         tint: Meter.limit-state == 1 ? Theme.pass : Theme.fail;
-        active: Meter.limit-state == 3;
+        active: Meter.limit-state == 3 || Meter.limits-shown;
         enabled: !Meter.remote;
         clicked => {
             if Meter.remote {

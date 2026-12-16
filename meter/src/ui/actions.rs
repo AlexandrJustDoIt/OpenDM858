@@ -63,7 +63,7 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_run_hold(fixed(Action::RunHold));
     g.on_local(fixed(Action::Local));
     g.on_locked_note(fixed(Action::Locked));
-    g.on_limits(fixed(Action::SettingsOpen(crate::app::Page::section(crate::app::SettingsSection::Measurement))));
+    g.on_limits(fixed(Action::LimitsPanel));
     g.on_single(fixed(Action::Single));
     g.on_rate_button(fixed(Action::RateDropdown));
     g.on_rel(fixed(Action::Rel));

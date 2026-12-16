@@ -20,6 +20,9 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
   cases* pins the states that are hard to lay out (the widest values, a remote user in control, many messages); *A
   program* plays one connected over SCPI (REMOTE, a lockout, the display off, asking where the meter is), and *SHIFT
   key* is the panel's LOCAL then.
+- The limit test's sounds (LIMITS opens its panel) play in the browser as the meter plays them on its buzzer, once
+  the page has had a first click; the side panel lists what was heard. *Signal: Probing* moves the reading in and out
+  of the limits as probes on parts do.
 - `#pal=light&sig=steady` in the address opens it in a palette and a signal; `#set=cal` opens a settings section, and
   `#set=cal:cal-dcv-0` a page in it (the calibration of DC volts' 100 mV range).
 

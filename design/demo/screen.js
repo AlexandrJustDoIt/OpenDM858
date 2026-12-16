@@ -87,8 +87,10 @@ const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: t
   // the settings: the open section and the page under it (null: shut); what they hold beyond the above; the network
   // settings as they were last applied (a change waits for APPLY); the Wi-Fi networks in range
   set: null, kb: null,
-  cfg: { filter: 'Auto', chop: true, cont: { v: 10, u: '\u03a9' }, lims: {}, limFail: false, sensor: 'Thermocouple K', font: 'DSEG7 Classic', span: '1 min', scale: 'Auto', dim: '5 min', opens: 'Trend',
-    beepCont: true, beepDiode: true, beepLim: false, click: false, mode: 'DHCP', ip: '192.0.2.10', mask: '255.255.255.0', gw: '192.0.2.1', dns: '192.0.2.1', ssh: true,
+  cfg: { filter: 'Auto', chop: true, cont: { v: 10, u: '\u03a9' }, lims: {}, sensor: 'Thermocouple K', font: 'DSEG7 Classic', span: '1 min', scale: 'Auto', dim: '5 min', opens: 'Trend',
+    // the limit test's sound: on PASS, on FAIL, how long a verdict holds before it sounds (s), the notes' length
+    limPass: 'Chime', limFail: 'Off', limSteady: 1, limLen: 'Medium',
+    beepCont: true, beepDiode: true, click: false, mode: 'DHCP', ip: '192.0.2.10', mask: '255.255.255.0', gw: '192.0.2.1', dns: '192.0.2.1', ssh: true,
     wifiOn: true, ssid: 'lab-net', psk: 'correct-horse', skew: 0, utc: '+02:00', ntp: 'pool.ntp.org', decimal: 'Point', columns: 'Comma', channel: 'Stable', atStart: true, boot: 'OpenDM858',
     scpi: true, lang: 'Keysight Truevolt', mdns: true, tunit: '\u00b0C', bar: true },
   // the Files page: the folder open (its names from the stick's root down) and the file whose page is open
@@ -147,6 +149,7 @@ const CARET = '<span class="caret" style="border-left-width:4px;border-right-wid
 // the current choice lit; a tap outside closes
 function ddList(s) {
   if (!ui.dd) return '';
+  if (ui.dd === 'limits') return limitsPanel();
   // 'theme': the curtain's Theme tile - every palette, over the messages' place from its left edge and its top, its
   // panel ending with the tiles; more rows than fit scroll
   if (ui.dd === 'theme') {
@@ -194,7 +197,7 @@ function rail(s) {
   const items = [first, L(['single', 'SINGLE', '']),
     // range and rate open a list under them (a caret says so); a function with one range keeps the plain button
     L(s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on']),
-    L(['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : '']), L(['rel', 'REL', s.rel ? 'on' : '']), L(['math', 'MATH', '']), L(['limits', 'LIMITS', '']), ['menu', menu, '']];
+    L(['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : '']), L(['rel', 'REL', s.rel ? 'on' : '']), L(['math', 'MATH', '']), L(['limits', 'LIMITS', ui.dd === 'limits' ? 'act' : '']), ['menu', menu, '']];
   // RUN's outline in its state's own colour, the same as its dot, and its fill lightly tinted the same (12 %): green
   // while running, orange while held (--hold: the palette's warning colour 40 % of the way to its red, a true orange
   // where the warning colour is amber)
@@ -512,6 +515,10 @@ function kbSpec(key) {
       const cur = (c.lims[sim.fn] || {})[w] || { v: sim.limits()[w], u: siUnit(sim.limits()[w], units) };
       return { kind: 'si', name: `${w === 'lo' ? 'Low' : 'High'} limit, ${sim.f().long}`, units, min: neg ? -top : 0, max: top, neg, hint: `${siAuto(neg ? -top : 0, units)} to ${siAuto(top, units)}`, cur,
         set: q => { (c.lims[sim.fn] = c.lims[sim.fn] || {})[w] = q; } }; }
+    // how long a verdict holds before the limit test sounds: a preset, or this
+    case 'limsteady': { const units = ['s', 'ms'];
+      return { kind: 'si', name: 'Steady for', units, min: 0.1, max: 10, hint: `${siAuto(0.1, units)} to ${siAuto(10, units)}`, cur: { v: c.limSteady, u: siUnit(c.limSteady, units) },
+        set: q => { c.limSteady = +q.v.toPrecision(3); } }; }
     case 'ip': case 'mask': case 'gw': case 'dns': return { kind: 'num', name: { ip: 'Address', mask: 'Subnet mask', gw: 'Gateway', dns: 'DNS server' }[key], hint: 'four numbers from 0 to 255', cur: c[key],
       ok: t => /^\d{1,3}(\.\d{1,3}){3}$/.test(t) && t.split('.').every(n => +n <= 255), set: t => { c[key] = t; } };
     case 'date': { const d = nowD(), p2 = n => String(n).padStart(2, '0');
@@ -628,9 +635,7 @@ function setRowsAll(sec, page) {
       { g: 'Continuity' },
       typed('Beeps below', 'cont', siText(c.cont)),
       { g: 'Limit test' },
-      sw('Limit test', '', { on: !ui.limitsoff, act: 'set:tog:limits', note: 'PASS or FAIL beside the reading and on the bar graph' }),
-      typed('Low limit', 'limlo', lim('limlo'), { off: ui.limitsoff }), typed('High limit', 'limhi', lim('limhi'), { off: ui.limitsoff }),
-      sw('Beep on FAIL', 'limFail', { later: 1, off: ui.limitsoff }),
+      ...limitRows(true),
       { g: 'Temperature' },
       menu('Sensor type', 'sensor', c.sensor),
       seg('Unit', 'tunit', ['\u00b0C', '\u00b0F', 'K']),
@@ -650,7 +655,7 @@ function setRowsAll(sec, page) {
     case 'sound': return [{ g: 'Beeper' },
       sw('Beeper', '', { on: ui.beeper, act: 'set:tog:beeper', note: ui.beeper ? '' : 'Off: nothing below sounds' }),
       { g: 'Beeps on' },
-      sw('Continuity', 'beepCont', { later: 1, off: !ui.beeper }), sw('Diode', 'beepDiode', { later: 1, off: !ui.beeper }), sw('Limit test', 'beepLim', { later: 1, off: !ui.beeper }),
+      sw('Continuity', 'beepCont', { later: 1, off: !ui.beeper }), sw('Diode', 'beepDiode', { later: 1, off: !ui.beeper }),
       { g: 'Touch' },
       sw('Touch click', 'click', { later: 1, off: !ui.beeper })];
     case 'network': return [ip ? { t: 'note', sev: 'info', text: `${ip} ${ui.lan ? 'on the meter\u2019s socket' : 'over Wi-Fi'}` } : { t: 'note', sev: 'warn', text: 'Not connected: plug in a cable, or join a Wi-Fi network' },
@@ -733,12 +738,76 @@ function setPick(r) {
     + (r.value ? `<span style="flex:none;font-weight:400;opacity:.85">${r.value}</span>` : '') + (r.lock ? `<span style="flex:none;opacity:.75">${maskIcon('tile-lock', 16)}</span>` : '') + sig
     + (r.go ? '<i class="chev go" style="margin-right:6px"></i>' : '') + '</button>';
 }
+// ---------------------------------------------------------------- the limit test
+// Its rows, in its panel under LIMITS and in Settings > Measurement (there with a line of explanation each): the test
+// and its limits, then its sound. A sound plays once, when a verdict has held for the steady time - the chime when PASS
+// has held (armed by any reading that was not PASS: a FAIL, an overload, the leads off), a low note when FAIL has held
+// (Once: armed by any reading that was not FAIL; Repeat: again every 2 s while it holds). The steady time: three
+// presets, or one typed (the fourth button shows it). Nothing to choose while the beeper is off, or the test is.
+const LIM_STEADY = [0.5, 1, 2];
+function limitRows(notes) {
+  const c = ui.cfg, off = ui.limitsoff, lim = w => siText(kbSpec(w).cur), n = t => notes ? t : '';
+  const mute = off || !ui.beeper, silent = mute || (c.limPass === 'Off' && c.limFail === 'Off'), custom = !LIM_STEADY.includes(c.limSteady);
+  return [{ t: 'sw', name: 'Limit test', on: !off, act: 'set:tog:limits', note: n('PASS or FAIL beside the reading and on the bar graph') },
+    { t: 'val', kind: 'kb', name: 'Low limit', key: 'limlo', value: lim('limlo'), act: 'set:kb:limlo', off },
+    { t: 'val', kind: 'kb', name: 'High limit', key: 'limhi', value: lim('limhi'), act: 'set:kb:limhi', off },
+    { g: notes ? 'Limit test sound' : 'Sound' },
+    { t: 'seg', name: 'On PASS', key: 'limPass', opts: ['Off', 'Chime'], at: c.limPass, off: mute, note: n(ui.beeper ? 'Two rising notes once PASS has held' : 'The beeper is off (Sound)') },
+    { t: 'seg', name: 'On FAIL', key: 'limFail', opts: ['Off', 'Once', 'Repeat'], at: c.limFail, off: mute, note: n('A low note once FAIL has held; Repeat: every 2 s') },
+    { t: 'seg', name: 'Steady for', off: silent, note: n('How long a verdict holds before it sounds'),
+      opts: [...LIM_STEADY.map(x => ({ label: `${x} s`, act: `set:pick:limSteady:${x}`, on: c.limSteady === x })), { label: custom ? `${siNum(c.limSteady)} s` : 'Custom', act: 'set:kb:limsteady', on: custom }] },
+    { t: 'seg', name: 'Length', key: 'limLen', opts: ['Short', 'Medium', 'Long'], at: c.limLen, off: silent }];
+}
+// The panel: under LIMITS (PASS/FAIL on the card opens it too), from the sixth key column to the rail's right end; a tap
+// outside shuts it. While the beeper is off its sound's title says so.
+function limitsPanel() {
+  const x = GT.keyL(6), y = GT.M + GT.RH + GT.GAP, w = GT.R - x;
+  const rows = limitRows(false).map(r => r.g === undefined ? rowHtml(r)
+    : `<div class="sgt" style="padding-left:0;padding-right:0">${ui.beeper ? r.g : 'Sound: the beeper is off'}</div>`);
+  return `<div class="a" data-act="ui:dd:0" style="left:0;top:0;width:1024px;height:600px;z-index:34"></div>`
+    + `<div class="a" data-limits style="left:${x}px;top:${y}px;width:${w}px;padding:0 16px 8px;z-index:35;background:var(--panel);border:1px solid var(--bl);border-radius:8px;--ground:${PAL[app.pal].bg}">${rows.join('')}</div>`;
+}
+
+// the settings' sizes: controls two, three or four keys wide and 40 px tall (Android's), a command's button
+const W2 = 2 * GT.KW + GT.GAP, W3 = 3 * GT.KW + 2 * GT.GAP, W4 = 4 * GT.KW + 3 * GT.GAP, CTL_H = 40;
+const BTN_STYLE = `flex:none;width:${GT.RW}px;height:${CTL_H}px;padding:0;font-size:14px;letter-spacing:.04em`;
+// a row: its name at the left (a dim line of explanation under it), what it holds at the right edge. A choice's
+// options are names (picked into ui.cfg[key]) or { label, act, on } of their own
+function rowHtml(r) {
+  const menu = ui.set && ui.set.menu;
+  const later = r.later && app.markLater ? '<span class="slater">later</span>' : '';
+  const name = `<span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span>${later}`;
+  const hook = r.hook ? ` data-v="${r.hook}"` : '';
+  const command = () => r.off ? `<span class="b" style="${BTN_STYLE}">${r.label}</span>` : B(r.act, (r.armed ? 'armed ' : '') + 'hit44c', BTN_STYLE + ';position:relative', r.label);
+  const segs = () => { const st = `flex:none;min-width:${GT.KW}px;height:${CTL_H}px;padding:0 12px;font-size:14px;position:relative`;
+    const opts = r.opts.map(o => typeof o === 'string' ? { label: o, act: `set:pick:${r.key}:${o}`, on: o === r.at } : o);
+    return `<span class="sseg">${opts.map(o => r.off ? `<span class="b${o.on ? ' on' : ''}" style="${st}">${o.label}</span>` : B(o.act, (o.on ? 'on ' : '') + 'hit44c', st, o.label)).join('')}</span>`; };
+  const held = a => r.kind === 'menu' ? `<button class="b sdrop${menu === r.key ? ' act' : ''}"${a} data-anchor="${r.key}" style="width:${W2}px"><span class="sdt">${r.value}</span>${CARET}</button>`
+    : r.kind === 'kb' ? `<button class="sinput"${a}${hook} style="width:${r.wide ? W3 : W2}px">${r.value || (r.hook ? '' : `<span class="dim">${r.hint || ''}</span>`)}</button>`
+    : `<button class="b sfield"${a} style="width:${W3}px"><span class="sft">${r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`}<span>${r.value}</span></span><i class="chev go"></i></button>`;
+  // brightness: the curtain's slider, four keys wide; the track from x0 to x1, the figure at the right
+  const slide = (x0, x1) => { const pct = (app.bright - 30) / 70;
+    return `<span data-slider data-x0="${x0}" data-x1="${x1}" style="flex:none;position:relative;width:${W4}px;height:44px;touch-action:none;cursor:pointer">`
+      + `<span style="position:absolute;left:${x0}px;width:${x1 - x0}px;top:20px;height:4px;border-radius:2px;background:var(--unlit)"></span>`
+      + `<span data-fill style="position:absolute;left:${x0}px;width:${(pct * (x1 - x0)).toFixed(1)}px;top:20px;height:4px;border-radius:2px;background:var(--text)"></span>`
+      + `<span data-thumb style="position:absolute;left:${(x0 + pct * (x1 - x0) - 10).toFixed(1)}px;top:12px;width:20px;height:20px;border-radius:10px;background:var(--text)"></span>`
+      + `<span data-pct style="position:absolute;right:0;top:0;height:44px;display:flex;align-items:center;font-size:16px;font-weight:400;color:var(--label);font-variant-numeric:tabular-nums">${app.bright} %</span></span>`; };
+  const off = r.off ? ' off' : '', a = r.act && !r.off ? ` data-act="${r.act}"` : '', lk = r.locked ? ' data-act="locked"' : '';
+  switch (r.t) {
+    case 'sw': return `<div class="srow${off}"${lk}>${name}<span class="sw${r.on ? ' on' : ''}" role="switch" aria-checked="${!!r.on}"${a}></span></div>`;
+    case 'seg': return `<div class="srow${off}"${lk}>${name}${segs()}</div>`;
+    case 'val': return `<div class="srow${off}"${lk}>${name}${held(a)}</div>`;
+    case 'fact': return `<div class="srow">${name}<span class="sfact"${hook}${r.warn ? ' style="color:var(--warn)"' : ''}>${r.value}</span></div>`;
+    case 'cmd': case 'door': return `<div class="srow${off}"${lk}>${name}${command()}</div>`;
+    case 'slider': return `<div class="srow">${name}${slide(10, W4 - 62)}</div>`;
+    case 'pick': return setPick(r);
+  } return '';
+}
 function settingsHtml(s) {
   if (!ui.set) return '';
   const P = PAL[app.pal], { sec, page, menu } = ui.set, top = GT.M + GT.RH + GT.GAP, navW = 3 * GT.KW + 2 * GT.GAP, cx = GT.keyL(3), cw = GT.R - cx, ch = 600 - GT.M - top, R = 8;
-  const W2 = 2 * GT.KW + GT.GAP, W3 = 3 * GT.KW + 2 * GT.GAP, W4 = 4 * GT.KW + 3 * GT.GAP;
-  // Android's list sizes: a section in the column 56 px (60 apart), a row's controls 40 px, the pending bar 56 px
-  const NAV_H = 56, NAV_P = 60, CTL_H = 40, BAR_H = 56;
+  // Android's list sizes: a section in the column 56 px (60 apart), the pending bar 56 px
+  const NAV_H = 56, NAV_P = 60, BAR_H = 56;
   const si = Math.max(0, SET_SECS.findIndex(e => e[0] === sec)), secName = SET_SECS[si][1], out = [];
   // the rail's row: the name (the section and the page, on a page under one), BACK and CLOSE in the rail's last two places
   const railBtn = (i, act, label) => B(act, 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
@@ -755,34 +824,6 @@ function settingsHtml(s) {
     + SET_SECS.map(([k, name, ic], i) => `<button class="snav${i === si ? ' on' : ''}" data-act="set:sec:${k}" style="left:${GT.M}px;top:${ny(i)}px;width:${navW}px;height:${NAV_H}px">`
       + `${maskIcon(ic, 18)}<span>${name}</span>${dots[k] ? `<span class="sdot" style="background:${dots[k]}"></span>` : ''}</button>`).join('')
     + `<div style="position:absolute;left:0;top:${ny(SET_SECS.length - 1) + NAV_H}px;width:1px;height:1px"></div></div>`);
-  // a row: its name at the left, what it holds at the right edge
-  const later = r => r.later && app.markLater ? '<span class="slater">later</span>' : '';
-  const name = r => `<span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span>${later(r)}`;
-  const hook = r => r.hook ? ` data-v="${r.hook}"` : '';
-  const btnStyle = `flex:none;width:${GT.RW}px;height:${CTL_H}px;padding:0;font-size:14px;letter-spacing:.04em`;
-  const command = r => r.off ? `<span class="b" style="${btnStyle}">${r.label}</span>` : B(r.act, (r.armed ? 'armed ' : '') + 'hit44c', btnStyle + ';position:relative', r.label);
-  const segs = r => { const st = `flex:none;min-width:${GT.KW}px;height:${CTL_H}px;padding:0 12px;font-size:14px;position:relative`;
-    return `<span class="sseg">${r.opts.map(o => r.off ? `<span class="b${o === r.at ? ' on' : ''}" style="${st}">${o}</span>` : B(`set:pick:${r.key}:${o}`, (o === r.at ? 'on ' : '') + 'hit44c', st, o)).join('')}</span>`; };
-  const held = (r, a) => r.kind === 'menu' ? `<button class="b sdrop${menu === r.key ? ' act' : ''}"${a} data-anchor="${r.key}" style="width:${W2}px"><span class="sdt">${r.value}</span>${CARET}</button>`
-    : r.kind === 'kb' ? `<button class="sinput"${a}${hook(r)} style="width:${r.wide ? W3 : W2}px">${r.value || (r.hook ? '' : `<span class="dim">${r.hint || ''}</span>`)}</button>`
-    : `<button class="b sfield"${a} style="width:${W3}px"><span class="sft">${r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`}<span>${r.value}</span></span><i class="chev go"></i></button>`;
-  // brightness: the curtain's slider, four keys wide; the track from x0 to x1, the figure at the right
-  const slide = (x0, x1) => { const pct = (app.bright - 30) / 70;
-    return `<span data-slider data-x0="${x0}" data-x1="${x1}" style="flex:none;position:relative;width:${W4}px;height:44px;touch-action:none;cursor:pointer">`
-      + `<span style="position:absolute;left:${x0}px;width:${x1 - x0}px;top:20px;height:4px;border-radius:2px;background:var(--unlit)"></span>`
-      + `<span data-fill style="position:absolute;left:${x0}px;width:${(pct * (x1 - x0)).toFixed(1)}px;top:20px;height:4px;border-radius:2px;background:var(--text)"></span>`
-      + `<span data-thumb style="position:absolute;left:${(x0 + pct * (x1 - x0) - 10).toFixed(1)}px;top:12px;width:20px;height:20px;border-radius:10px;background:var(--text)"></span>`
-      + `<span data-pct style="position:absolute;right:0;top:0;height:44px;display:flex;align-items:center;font-size:16px;font-weight:400;color:var(--label);font-variant-numeric:tabular-nums">${app.bright} %</span></span>`; };
-  const row = r => { const off = r.off ? ' off' : '', a = r.act && !r.off ? ` data-act="${r.act}"` : '', lk = r.locked ? ' data-act="locked"' : '';
-    switch (r.t) {
-      case 'sw': return `<div class="srow${off}"${lk}>${name(r)}<span class="sw${r.on ? ' on' : ''}" role="switch" aria-checked="${!!r.on}"${a}></span></div>`;
-      case 'seg': return `<div class="srow${off}"${lk}>${name(r)}${segs(r)}</div>`;
-      case 'val': return `<div class="srow${off}"${lk}>${name(r)}${held(r, a)}</div>`;
-      case 'fact': return `<div class="srow">${name(r)}<span class="sfact"${hook(r)}${r.warn ? ' style="color:var(--warn)"' : ''}>${r.value}</span></div>`;
-      case 'cmd': case 'door': return `<div class="srow${off}"${lk}>${name(r)}${command(r)}</div>`;
-      case 'slider': return `<div class="srow">${name(r)}${slide(10, W4 - 62)}</div>`;
-      case 'pick': return setPick(r);
-    } return ''; };
   // the groups: a title, then a card with the group's rows; a report is a card of its own
   const groups = [];
   for (const r of setRows(sec, page)) {
@@ -792,14 +833,14 @@ function settingsHtml(s) {
     else { if (!last || last.note) groups.push({ rows: [] }); groups[groups.length - 1].rows.push(r); }
   }
   const group = g => g.note ? `<div class="scard snote">${maskIcon('msg-' + g.note.sev, 16, g.note.sev === 'warn' ? 'var(--warn)' : 'var(--dim)')}<span>${g.note.text}</span></div>`
-    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}">${g.rows.map(row).join('')}</div>`;
+    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}">${g.rows.map(rowHtml).join('')}</div>`;
   const pend = ui.applied !== netNow() && sec === 'network', listH = ch - (pend ? BAR_H + GT.GAP : 0);
   out.push(`<div class="a slist" data-slist="${sec}/${page || ''}" style="left:${cx}px;top:${top}px;width:${cw}px;height:${listH}px">${groups.map(group).join('')}</div>`
     // where the list is, when it is longer than the pane: a mark at the screen's edge (placed by live.js)
     + `<i class="a" data-smark style="left:${GT.R + 0.5}px;top:${top}px;width:3px;height:0;border-radius:2px;background:var(--dim);opacity:.7"></i>`);
   // changes to the network wait here: nothing is cut off by a slip of the finger
   if (pend) out.push(`<div class="a" style="left:${cx}px;top:${top + ch - BAR_H}px;width:${cw}px;height:${BAR_H}px;box-sizing:border-box;padding:0 16px;border-radius:${R}px;background:var(--bg);display:flex;align-items:center;gap:10px;font-size:16px">`
-    + `${maskIcon('msg-warn', 16, 'var(--warn)')}<span style="flex:1">Changes not applied</span>${B('set:cmd:discard', 'hit44c', btnStyle + ';position:relative', 'DISCARD')}${B('set:cmd:apply', 'on hit44c', btnStyle + ';position:relative', 'APPLY')}</div>`);
+    + `${maskIcon('msg-warn', 16, 'var(--warn)')}<span style="flex:1">Changes not applied</span>${B('set:cmd:discard', 'hit44c', BTN_STYLE + ';position:relative', 'DISCARD')}${B('set:cmd:apply', 'on hit44c', BTN_STYLE + ';position:relative', 'APPLY')}</div>`);
   // the list under a row's button: rows like the lists under the rail, the panel 8 px around them; live.js puts it
   // under its button (over it, where there is no room), and a touch anywhere else shuts it
   if (menu) { const items = menu === 'theme' ? Object.entries(PAL).map(([k, p]) => ({ name: p.name, on: app.pal === k, act: 'set:theme:' + k, swatch: [p.bg, p.value, p.on, p.text] }))
@@ -816,14 +857,15 @@ function settingsHtml(s) {
 // 'si': a number with a unit - the digits, a point, a sign where the value can be negative, and the units the
 //   quantity is typed in, largest first; a unit's key picks the unit, OK takes the number in it.
 // 'num': digits and a point (an address). 'mask': digits that fill a pattern (a date, a time). These three are a pad
-//   in the middle of the pane. 'text': the letters, a sheet across the screen's foot.
+//   on the screen's centre, wherever it opens from, its keys 100 x 72 px. 'text': the letters, a sheet across the
+//   screen's foot.
 function keyboardHtml(P) {
-  const k = ui.kb, sp = kbSpec(k.key), KW = GT.KW, KH = 52, G = GT.GAP, cx = GT.keyL(3), cw = GT.R - cx;
+  const k = ui.kb, sp = kbSpec(k.key), KW = 100, KH = 72, G = GT.GAP;
   const scrim = `<div class="a" data-act="set:key:cancel" style="left:0;top:0;width:1024px;height:600px;z-index:5;background:rgba(0,0,0,.55)"></div>`;
-  const key = (act, label, cls = '', style = '') => B('set:key:' + act, cls, `flex:none;width:${KW}px;height:${KH}px;padding:0;font-size:20px;${style}`, label);
+  const key = (act, label, cls = '', style = '') => B('set:key:' + act, cls, `flex:none;width:${KW}px;height:${KH}px;padding:0;font-size:28px;${style}`, label);
   const del = `<button class="b" data-act="set:key:del" aria-label="Delete" style="flex:none;width:44px;height:40px;padding:0;border-color:transparent;background:transparent">`
     + `<svg width="24" height="16" viewBox="0 0 24 16" aria-hidden="true"><path d="M8 1 H22 A1 1 0 0 1 23 2 V14 A1 1 0 0 1 22 15 H8 L1.5 8 Z M11.5 5 L17.5 11 M17.5 5 L11.5 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></button>`;
-  const caret = '<i style="flex:none;width:2px;height:28px;background:var(--text)"></i>';
+  const caret = '<i style="flex:none;width:2px;height:28px;background:var(--text)"></i>', bigCaret = '<i style="flex:none;width:2px;height:36px;background:var(--text)"></i>';
   const actions = w => `<div style="display:flex;gap:${G}px;margin-top:12px">${B('set:key:cancel', '', `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CANCEL')}${B('set:key:ok', 'on', `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'OK')}</div>`;
   const hint = `<span style="flex:none;font-size:12px;font-weight:400;color:${k.err ? 'var(--warn)' : 'var(--dim)'}">${k.err || sp.hint || ''}</span>`;
   if (sp.kind === 'text') {
@@ -837,24 +879,29 @@ function keyboardHtml(P) {
       + rows.map(r => `<div style="display:flex;gap:${G}px;margin-top:${G}px">${[...r].map(ch).join('')}</div>`).join('')
       + `<div style="display:flex;gap:${G}px;margin-top:${G}px">${wide('shift', 'SHIFT', k.shift ? 'on' : '')}${B('set:key:ch:32', '', `flex:4;height:${GT.TH}px;padding:0;font-size:14px`, 'space')}${wide('cancel', 'CANCEL')}${wide('ok', 'OK', 'on')}</div></div>`;
   }
-  // the pad: three columns of digits, and beside them the units a number is typed in
-  const units = sp.units || [], w = 3 * KW + 2 * G + (units.length ? G + 8 + KW : 0), pw = w + 32;
-  const h = 16 + 20 + 8 + 52 + 12 + 4 * KH + 3 * G + 12 + GT.TH + 16, x = Math.round(cx + (cw - pw) / 2), y = Math.round(GT.M + GT.RH + GT.GAP + (600 - GT.M - (GT.M + GT.RH + GT.GAP) - h) / 2);
+  // the pad: three columns of digits, and beside them the units a number is typed in; on the screen's centre. Its head
+  // 24 px, the box with what is typed 64 px, CANCEL and OK 52 px
+  const units = sp.units || [], w = 3 * KW + 2 * G + (units.length ? G + 8 + KW : 0), pw = w + 32, DH = 64, AH = 52;
+  const h = 16 + 24 + 8 + DH + 12 + 4 * KH + 3 * G + 12 + AH + 16, x = Math.round((1024 - pw) / 2), y = Math.round((600 - h) / 2);
+  const padHint = `<span style="flex:none;font-size:14px;font-weight:400;color:${k.err ? 'var(--warn)' : 'var(--dim)'}">${k.err || sp.hint || ''}</span>`;
+  const padDel = `<button class="b" data-act="set:key:del" aria-label="Delete" style="flex:none;width:56px;height:52px;padding:0;border-color:transparent;background:transparent">`
+    + `<svg width="30" height="20" viewBox="0 0 24 16" aria-hidden="true"><path d="M8 1 H22 A1 1 0 0 1 23 2 V14 A1 1 0 0 1 22 15 H8 L1.5 8 Z M11.5 5 L17.5 11 M17.5 5 L11.5 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></button>`;
+  const padActions = `<div style="display:flex;gap:${G}px;margin-top:12px">${B('set:key:cancel', '', `flex:1;height:${AH}px;padding:0;font-size:16px;letter-spacing:.04em`, 'CANCEL')}${B('set:key:ok', 'on', `flex:1;height:${AH}px;padding:0;font-size:16px;letter-spacing:.04em`, 'OK')}</div>`;
   // what is shown: the number (a minus before it), or the pattern with what was typed in it
   const typedText = k.fresh ? (sp.kind === 'si' ? siNum(Math.abs(sp.cur.v) / siScale(sp.cur.u)) : sp.cur) : k.text;
   const filled = () => { let i = 0; return [...sp.mask].map(c => c === '_' ? (i < typedText.length ? `<span${k.fresh ? ' style="opacity:.5"' : ''}>${typedText[i++]}</span>` : '<span style="opacity:.35">_</span>') : `<span style="opacity:${i < typedText.length || (i === typedText.length && i > 0) ? (k.fresh ? .5 : 1) : .35}">${c}</span>`).join(''); };
   const sign = k.neg ? '\u2212' : sp.sign ? '+' : '';
   const shown = sp.kind === 'mask' ? `<span style="display:flex">${sign ? `<span>${sign}</span>` : ''}${filled()}</span>`
-    : `<span style="display:flex;align-items:center;gap:2px"><span style="${k.fresh ? 'opacity:.5' : ''}">${sign}${typedText || (sp.kind === 'si' ? '0' : '')}</span>${k.fresh ? '' : caret}</span>` + (sp.kind === 'si' ? `<span style="flex:none;color:var(--label)">${k.unit}</span>` : '');
+    : `<span style="display:flex;align-items:center;gap:2px"><span style="${k.fresh ? 'opacity:.5' : ''}">${sign}${typedText || (sp.kind === 'si' ? '0' : '')}</span>${k.fresh ? '' : bigCaret}</span>` + (sp.kind === 'si' ? `<span style="flex:none;color:var(--label)">${k.unit}</span>` : '');
   const left = sp.neg || sp.sign ? key('sign', '\u00b1') : `<span style="flex:none;width:${KW}px"></span>`;
   const right = sp.kind === 'mask' ? `<span style="flex:none;width:${KW}px"></span>` : key('dot', '.');
   const digits = [[1, 2, 3], [4, 5, 6], [7, 8, 9]].map(r => `<div style="display:flex;gap:${G}px">${r.map(d => key(d, d)).join('')}</div>`).join('') + `<div style="display:flex;gap:${G}px">${left}${key(0, 0)}${right}</div>`;
   return scrim + `<div class="a kpanel" style="left:${x}px;top:${y}px;width:${pw}px;height:${h}px;z-index:6">`
-    + `<div style="height:20px;display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap"><span style="font-size:16px;overflow:hidden;text-overflow:ellipsis">${sp.name}</span>${hint}</div>`
-    + `<div class="kdisp" style="margin-top:8px${k.err ? ';border-color:var(--warn)' : ''}">${shown}${del}</div>`
+    + `<div style="height:24px;display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap"><span style="font-size:18px;overflow:hidden;text-overflow:ellipsis">${sp.name}</span>${padHint}</div>`
+    + `<div class="kdisp" style="margin-top:8px;height:${DH}px;font-size:36px${k.err ? ';border-color:var(--warn)' : ''}">${shown}${padDel}</div>`
     + `<div style="display:flex;gap:${G + 8}px;margin-top:12px"><div style="display:flex;flex-direction:column;gap:${G}px">${digits}</div>`
-    + (units.length ? `<div style="display:flex;flex-direction:column;gap:${G}px">${units.map(u => key('unit:' + u, u, u === k.unit ? 'on' : '', 'font-size:16px')).join('')}</div>` : '') + '</div>'
-    + actions(w) + '</div>';
+    + (units.length ? `<div style="display:flex;flex-direction:column;gap:${G}px">${units.map(u => key('unit:' + u, u, u === k.unit ? 'on' : '', 'font-size:20px')).join('')}</div>` : '') + '</div>'
+    + padActions + '</div>';
 }
 
 // ---------------------------------------------------------------- the power menu
@@ -932,5 +979,7 @@ function screen(s) {
     + reading(s, R, inkTop, F)
     + (bars ? bar(s, L, barY, R, barH) : '')
     + section(s, { x0: GT.M, x1: GT.R, y0: c2Top, y1: c2Bot, pad: CP, ground: P.bg })
-    + keys(s) + ddList(s) + curtainHtml(s) + settingsHtml(s) + dispOffHtml() + powerMenuHtml() + '</div>';
+    + keys(s) + ddList(s)
+    + (ui.kb && !ui.set ? `<div class="a" style="left:0;top:0;width:1024px;height:600px;z-index:50;--ground:${P.bg}">${keyboardHtml(P)}</div>` : '')
+    + curtainHtml(s) + settingsHtml(s) + dispOffHtml() + powerMenuHtml() + '</div>';
 }

@@ -113,6 +113,12 @@ impl App {
         }
         self.newest = self.meter.reading();
         self.limit_pass = snap.verdict.filter(|_| self.limit_on).map(|v| v == Verdict::Pass);
+        // the limit test's sound: the newest reading of this function and its verdict, and a tune once one has held
+        let fresh = snap.last.filter(|r| self.meter.is_fresh(r));
+        self.limit_sounds.look(fresh.map(|r| r.seq), fresh.and(self.limit_pass), now);
+        if let Some(tune) = self.limit_sounds.tick(&self.limit_sound, now) {
+            self.play_tune(tune);
+        }
         if let Some(s) = self.second.as_mut() {
             s.meter.advance(FRAME);
             s.meter.refresh();

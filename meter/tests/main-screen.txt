@@ -84,11 +84,13 @@ shot target/test-shots/main-screen-rel.png
 press REL
 expect calc NONE
 
-# the limit test: its verdict on the button beside the reading, its limits on the bar and in the trend
+# the limit test: its verdict on the button beside the reading, its limits on the bar and in the trend. LIMITS opens
+# its panel; LIMITS again shuts it
 press Limits
-expect settings measurement
+expect overlays limits
 press Limit test
-press Close
+press Limits
+expect overlays none
 frames 10
 shot target/test-shots/main-screen-limits-pass.png
 input -0.02
@@ -97,7 +99,8 @@ shot target/test-shots/main-screen-limits-fail.png
 input 0.0423456
 press Limits
 press Limit test
-press Close
+press Limits
+expect overlays none
 
 # the section's views: each tab, then the trend again
 press Histogram
