@@ -6,8 +6,9 @@
 //!
 //! The top of the stack takes the taps and the Back key; what is below it waits. The screen draws the stack bottom to
 //! top, so what is drawn on top is always what a tap reaches. Every rule about opening and closing lives here:
-//! - a list from the rail replaces whatever is open; a list of the settings opens over them and replaces a sibling
-//!   list, and so does one opened from the curtain (its Theme tile);
+//! - a list from the rail replaces whatever is open, and so does the LIMITS panel (the keyboard opens over it); a
+//!   list of the settings opens over them and replaces a sibling list, and so does one opened from the curtain (its
+//!   Theme tile);
 //! - the settings are one entry, with the section or the page they show; they open over the bare screen, the
 //!   curtain's place included;
 //! - the curtain is one entry, with the pane it shows in the messages' place; it opens over the bare screen;
@@ -85,6 +86,8 @@ impl ListKind {
 #[derive(Clone, Debug)]
 pub enum Overlay {
     List(ListKind),
+    /// The limit test's panel under the rail's LIMITS: the test, its limits and its sound.
+    Limits,
     /// The settings, on a section or a page under one.
     Settings(Page),
     Keyboard(Keyboard),
@@ -103,6 +106,7 @@ impl Overlay {
     pub fn word(&self) -> String {
         match self {
             Overlay::List(k) => format!("list:{}", k.word()),
+            Overlay::Limits => "limits".into(),
             Overlay::Settings(p) => format!("settings:{}", p.word()),
             Overlay::Keyboard(_) => "keyboard".into(),
             Overlay::InstallConfirm(_) => "confirm".into(),
@@ -134,6 +138,23 @@ impl App {
             Overlay::Settings(p) => Some(*p),
             _ => None,
         })
+    }
+
+    /// The LIMITS panel is open (a keyboard may be over it).
+    pub fn limits_open(&self) -> bool {
+        self.overlays.iter().any(|o| matches!(o, Overlay::Limits))
+    }
+
+    /// The LIMITS panel: opened over the bare screen, as a list of the rail is; open, it shuts with whatever is over
+    /// it.
+    pub(super) fn toggle_limits(&mut self) {
+        match self.overlays.iter().position(|o| matches!(o, Overlay::Limits)) {
+            Some(i) => self.overlays.truncate(i),
+            None => {
+                self.overlays.clear();
+                self.overlays.push(Overlay::Limits);
+            }
+        }
     }
 
     pub fn list_open(&self, kind: ListKind) -> bool {

@@ -1,7 +1,8 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The beeper: continuity, a diode's short and its forward drop, and a reading outside the limits.
+//! The beeper: continuity, a diode's short and its forward drop. (The limit test's sounds are the app's: one after a
+//! verdict has held, not a tone while a reading fails.)
 //!
 //! It hears every conversion the acquisition takes, not the readings made of them: the sound follows the probes
 //! within a conversion (6.25 ms in continuity), whatever the rate and however slowly the screen draws. Its times are
@@ -15,7 +16,6 @@
 //! - **Diode:** within 30 mV of zero (until it leaves 40 mV) the same continuous beep; 30 mV to 2 V (until it leaves
 //!   25 mV to 2.05 V) one chirp of [`CHIRP_NS`] once two conversions in a row say so, so a conversion caught while
 //!   the probes land on a short or leave it does not chirp.
-//! - **Limits:** sounds while the newest reading is outside them.
 
 use crate::settings::Function;
 
@@ -68,8 +68,6 @@ pub struct Beeper {
     good: u8,
     /// the diode chirped; again only once it left the good band
     chirped: bool,
-    /// the newest reading is outside the limits
-    limit: bool,
 }
 
 impl Beeper {
@@ -110,12 +108,6 @@ impl Beeper {
         self.update(now)
     }
 
-    /// A reading outside the limits (`true`) or not; the buzzer's change.
-    pub fn limit(&mut self, outside: bool, now: u64) -> Option<bool> {
-        self.limit = outside;
-        self.update(now)
-    }
-
     /// The time is `now`: a beep whose time is over ends; the buzzer's change.
     pub fn tick(&mut self, now: u64) -> Option<bool> {
         self.update(now)
@@ -123,7 +115,7 @@ impl Beeper {
 
     /// When the buzzer goes off by itself, if it is on.
     pub fn due(&self) -> Option<u64> {
-        (self.on && !self.limit).then(|| self.hold_until.max(self.chirp_until))
+        self.on.then(|| self.hold_until.max(self.chirp_until))
     }
 
     /// Everything forgotten and the buzzer off: another function, a new configuration; the buzzer's change.
@@ -140,7 +132,7 @@ impl Beeper {
     }
 
     fn update(&mut self, now: u64) -> Option<bool> {
-        let want = self.limit || now < self.hold_until || now < self.chirp_until;
+        let want = now < self.hold_until || now < self.chirp_until;
         (want != self.on).then(|| {
             self.on = want;
             want
@@ -334,29 +326,9 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_outside_the_limits_sounds_until_one_is_inside() {
-        let mut b = Beeper::default();
-        assert_eq!(b.limit(true, 0), Some(true));
-        assert_eq!(b.due(), None);
-        assert_eq!(b.tick(10 * CHIRP_NS), None);
-        assert_eq!(b.limit(true, 100 * MS), None);
-        assert_eq!(b.limit(false, 200 * MS), Some(false));
-    }
-
-    #[test]
-    fn the_limits_and_a_contact_share_the_buzzer() {
-        let mut b = Beeper::default();
-        assert_eq!(b.limit(true, 0), Some(true));
-        assert_eq!(b.conversion(cont(Some(1.0)), CONT_OHM, P), None);
-        assert_eq!(b.limit(false, 2 * P), None);
-        assert_eq!(b.tick(P + MIN_ON_NS), Some(false));
-    }
-
-    #[test]
     fn silence_forgets_everything() {
         let mut b = Beeper::default();
         b.conversion(cont(Some(1.0)), CONT_OHM, 0);
-        b.limit(true, 0);
         assert_eq!(b.silence(), Some(false));
         assert_eq!(b, Beeper::default());
         assert_eq!(b.silence(), None);

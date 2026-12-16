@@ -1,0 +1,111 @@
+# The LIMITS panel and the limit test's sound. LIMITS opens a panel under it - the test, its limits, its sound - in
+# place of the settings; the keyboard opens over it and goes back to it. A sound plays once a verdict has held for
+# the steady time: the chime when PASS has held (any reading not PASS arms it), FAIL's note when FAIL has held.
+input 0.5
+frames 10
+press Limits
+expect overlays limits
+shot target/test-shots/limits-panel-off.png
+
+# the test on, its limits typed: the keyboard over the panel, and back to it
+press Limit test
+press Low limit
+expect overlays limits keyboard
+shot target/test-shots/limits-keyboard.png
+press 0
+press Point
+press 4
+press OK
+press High limit
+press 0
+press Point
+press 6
+press OK
+expect overlays limits
+expect visible High limit
+shot target/test-shots/limits-panel.png
+
+# switched on over a PASS (its limits then 0 V to 1 V): the chime once that PASS had held, while the limits were typed
+expect tune chime
+expect tunes 1
+# FAIL, its sound off: silent. Back in PASS the chime once PASS has held a second again, and only once
+input 0.7
+frames 12
+expect tunes 1
+input 0.5
+frames 5
+expect tunes 1
+frames 10
+expect tune chime
+expect tunes 2
+frames 30
+expect tunes 2
+
+# a choice is heard as it is picked; FAIL's note once FAIL has held, once
+press On FAIL: Once
+expect tune fail
+expect tunes 3
+input 0.7
+frames 5
+expect tunes 3
+frames 10
+expect tune fail
+expect tunes 4
+frames 30
+expect tunes 4
+# back in PASS: the chime again, armed by the FAIL
+input 0.5
+frames 15
+expect tune chime
+expect tunes 5
+
+# Repeat: the note again every 2 s while FAIL holds
+press On FAIL: Repeat
+expect tunes 6
+input 0.7
+frames 15
+expect tunes 7
+frames 20
+expect tunes 8
+frames 20
+expect tunes 9
+press On FAIL: Off
+input 0.5
+
+# a steady time of one's own: the fourth button types it, and shows it lit
+press Steady for: Custom
+expect overlays limits keyboard
+press 1
+press Point
+press 5
+press OK
+expect overlays limits
+expect visible Steady for: 1.5 s
+shot target/test-shots/limits-panel-custom.png
+press Steady for: 1 s
+
+# a touch beside the panel shuts it; the same rows are in Settings > Measurement, with their lines
+tap 200 400
+expect overlays none
+key utility
+press Measurement
+expect settings measurement
+press On FAIL: Once
+expect tune fail
+press On FAIL: Off
+press Close
+
+# the beeper off: the sound's rows can do nothing, and the title says why
+key utility
+press Sound
+press Beeper
+press Close
+press Limits
+expect overlays limits
+shot target/test-shots/limits-panel-beeper-off.png
+tap 200 400
+key utility
+press Sound
+press Beeper
+press Close
+expect beeper on

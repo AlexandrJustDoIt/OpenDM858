@@ -188,7 +188,8 @@ impl CoreMeter {
         Ok(Self { mute, ..Self::spawn(Native::new(hw), realtime, buzzer)? })
     }
 
-    /// The beeper on or off: off, nothing sounds (the core judges continuity, a diode and the limits all the same).
+    /// The beeper on or off: off, nothing sounds - neither the core's beeps nor the limit test's tunes (the core
+    /// judges continuity, a diode and the limits all the same).
     pub fn set_beeper(&self, on: bool) {
         self.mute.set(on);
     }
@@ -196,6 +197,11 @@ impl CoreMeter {
     /// One short beep (nothing while the beeper is off).
     pub fn beep_once(&self) {
         self.mute.chirp();
+    }
+
+    /// Plays `notes` once on the buzzer, a limit test's tune (nothing while the beeper is off, or without a buzzer).
+    pub fn play(&self, notes: &[super::limit_sound::Note]) {
+        self.mute.play(notes);
     }
 
     /// The beeper's tone from its next beep, in Hz (0: the stock's 2 kHz), and a short beep in it to hear it.

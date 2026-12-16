@@ -523,9 +523,46 @@ pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
     crate::keyboard::units_of(app.meter.settings().unit())
 }
 
+/// The limit test's rows, in Settings > Measurement (with a line of explanation each: `notes`) and in the LIMITS panel:
+/// the test and its limits, then its sound - on PASS, on FAIL, the steady time (three presets, or one typed: the
+/// fourth button shows it), the notes' length. Nothing to choose while the test is off or the beeper is; the steady
+/// time and the length neither while nothing sounds.
+pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
+    use super::limit_sound::{FailSound, NoteLength, PassSound, STEADY_MS};
+    let units = limit_units(app);
+    let note = |r: Row, t: &str| if notes { r.note(t) } else { r };
+    let (off, ls) = (!app.limit_on, &app.limit_sound);
+    let mute = off || !app.beeper;
+    let silent = mute || ls.silent();
+    let test = vec![
+        note(switch("Limit test", app.limit_on, Action::LimitToggle), "PASS or FAIL beside the reading and on the bar graph"),
+        typed("Low limit", crate::keyboard::si_text(app.limit_lo, units), KbTarget::LimitLo).off(off),
+        typed("High limit", crate::keyboard::si_text(app.limit_hi, units), KbTarget::LimitHi).off(off),
+    ];
+    let pass = PassSound::ALL.iter().map(|p| (p.name().to_string(), Action::LimitPass(*p))).collect();
+    let fail = FailSound::ALL.iter().map(|f| (f.name().to_string(), Action::LimitFail(*f))).collect();
+    let length = NoteLength::ALL.iter().map(|l| (l.name().to_string(), Action::LimitLength(*l))).collect();
+    // (the steady time: a preset lit, or the typed one on the fourth button)
+    let preset = STEADY_MS.iter().position(|ms| *ms == ls.steady_ms);
+    let mut steady: Vec<(String, Action)> =
+        STEADY_MS.iter().map(|ms| (format!("{} s", crate::keyboard::si_number(f64::from(*ms) / 1000.0)), Action::LimitSteady(*ms))).collect();
+    let typed_one = if preset.is_some() { "Custom".to_string() } else { format!("{} s", crate::keyboard::si_number(f64::from(ls.steady_ms) / 1000.0)) };
+    steady.push((typed_one, Action::KbOpen(KbTarget::LimitSteady)));
+    let sound = vec![
+        note(
+            choice("On PASS", pass, PassSound::ALL.iter().position(|p| *p == ls.pass)).off(mute),
+            if app.beeper { "Two rising notes once PASS has held" } else { "The beeper is off (Sound)" },
+        ),
+        note(choice("On FAIL", fail, FailSound::ALL.iter().position(|f| *f == ls.fail)).off(mute), "A low note once FAIL has held; Repeat: every 2 s"),
+        note(choice("Steady for", steady, Some(preset.unwrap_or(STEADY_MS.len()))).off(silent), "How long a verdict holds before it sounds"),
+        choice("Length", length, NoteLength::ALL.iter().position(|l| *l == ls.length)).off(silent),
+    ];
+    (test, sound)
+}
+
 fn measurement(app: &App) -> Vec<Group> {
     let s = app.meter.settings();
-    let units = limit_units(app);
+    let (limit_test, limit_sound) = limit_rows(app, true);
     let mut out = vec![
         Group::titled(
             "Reading",
@@ -539,14 +576,8 @@ fn measurement(app: &App) -> Vec<Group> {
             "Continuity",
             vec![typed("Beeps below", crate::keyboard::si_text(app.cont_threshold, crate::keyboard::THRESHOLD_UNITS), KbTarget::ContThreshold)],
         ),
-        Group::titled(
-            "Limit test",
-            vec![
-                switch("Limit test", app.limit_on, Action::LimitToggle).note("PASS or FAIL beside the reading and on the bar graph"),
-                typed("Low limit", crate::keyboard::si_text(app.limit_lo, units), KbTarget::LimitLo).off(!app.limit_on),
-                typed("High limit", crate::keyboard::si_text(app.limit_hi, units), KbTarget::LimitHi).off(!app.limit_on),
-            ],
-        ),
+        Group::titled("Limit test", limit_test),
+        Group::titled("Limit test sound", limit_sound),
         Group::titled(
             "dB and dBm",
             vec![

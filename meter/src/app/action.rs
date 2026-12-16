@@ -43,6 +43,14 @@ pub enum Action {
     ValueFaceSet(usize),
     /// Toggle pass/fail limit testing.
     LimitToggle,
+    /// The LIMITS panel under the rail's button (it reads PASS or FAIL while the test is on): open, or shut.
+    LimitsPanel,
+    /// The limit test's sound: on PASS, on FAIL, the steady time (ms), the notes' length. Each is heard as it is
+    /// picked, as a Tone is.
+    LimitPass(super::limit_sound::PassSound),
+    LimitFail(super::limit_sound::FailSound),
+    LimitSteady(u32),
+    LimitLength(super::limit_sound::NoteLength),
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
@@ -140,7 +148,7 @@ pub enum Action {
     InputZSet(opendm858_dmm::InputZ),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
-    /// Close the top list: a tap outside it.
+    /// Close the top list, or the LIMITS panel: a tap outside it.
     Dismiss,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
     ReadAd,
@@ -519,6 +527,31 @@ impl App {
                 self.save_state();
                 self.toast = format!("Limit: {}", if self.limit_on { "on" } else { "off" });
             }
+            Action::LimitsPanel => self.toggle_limits(),
+            Action::LimitPass(p) => {
+                self.limit_sound.pass = p;
+                self.save_state();
+                if p == super::limit_sound::PassSound::Chime {
+                    self.play_tune(super::limit_sound::Tune::Chime);
+                }
+            }
+            Action::LimitFail(f) => {
+                self.limit_sound.fail = f;
+                self.save_state();
+                if f != super::limit_sound::FailSound::Off {
+                    self.play_tune(super::limit_sound::Tune::Fail);
+                }
+            }
+            Action::LimitSteady(ms) => {
+                let (lo, hi) = super::limit_sound::STEADY_RANGE_MS;
+                self.limit_sound.steady_ms = ms.clamp(lo, hi);
+                self.save_state();
+            }
+            Action::LimitLength(l) => {
+                self.limit_sound.length = l;
+                self.save_state();
+                self.play_tune(self.limit_sound.heard_in_use());
+            }
             Action::ZeroDb => {
                 // the level on show reads 0 dB: its power is the dB reference, the setting's too
                 self.meter.zero_db().map_err(String::from)?;
@@ -633,7 +666,7 @@ impl App {
             }
             Action::Nop => {}
             Action::Dismiss => {
-                if matches!(self.overlays().last(), Some(Overlay::List(_))) {
+                if matches!(self.overlays().last(), Some(Overlay::List(_) | Overlay::Limits)) {
                     self.pop_overlay();
                 }
             }
@@ -1052,6 +1085,11 @@ impl App {
             }
             KbTarget::LimitHi => {
                 self.limit_hi = number;
+                self.save_state();
+            }
+            KbTarget::LimitSteady => {
+                let (lo, hi) = super::limit_sound::STEADY_RANGE_MS;
+                self.limit_sound.steady_ms = ((number * 1000.0).round() as u32).clamp(lo, hi);
                 self.save_state();
             }
             KbTarget::WifiSsid => {

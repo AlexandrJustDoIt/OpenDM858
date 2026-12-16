@@ -229,10 +229,10 @@ pub fn update_popup_items(app: &App) -> Vec<Button> {
     grid(items, n, 1, area)
 }
 
-/// The keyboard on the screen (ui/pages.slint `KeyboardSheet`): a pad in the middle of the settings' pane, or the
-/// letters' sheet across the screen's foot (`Keyboard::layout`).
+/// The keyboard on the screen (ui/pages.slint `KeyboardSheet`): a pad on the screen's centre, or the letters' sheet
+/// across the screen's foot (`Keyboard::layout`).
 pub(crate) fn keyboard(app: &App) -> Option<crate::keyboard::KbLayout> {
-    app.keyboard().map(|kb| kb.layout(PANE))
+    app.keyboard().map(|kb| kb.layout())
 }
 
 /// How wide a list is that opens from neither the rail nor the settings: the curtain's theme list.
@@ -640,6 +640,40 @@ pub fn settings_view(app: &App, page: Page) -> SettingsView {
     }
     view.content = (y - GAP).max(0);
     view
+}
+
+/// The LIMITS panel (`LimitsPanel` in ui/settings.slint): 8 px under the rail, from the seventh key column's left to
+/// the rail's right end, under LIMITS. The limit test's rows as Settings > Measurement has them, without their lines
+/// of explanation: the test and its limits, then the sound under a title placed as a group's; a card's padding above
+/// the first row and under the last.
+pub const LIMITS_X: i32 = 516;
+
+/// The LIMITS panel on the screen, its rows (their tops from the panel's top), and its sound's title: its text's top
+/// and what it says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LimitsView {
+    pub panel: Rect,
+    pub rows: Vec<RowView>,
+    pub title: (i32, String),
+}
+
+pub fn limits_view(app: &App) -> LimitsView {
+    let (test, sound) = settings::limit_rows(app, false);
+    let (mut rows, mut y) = (Vec::new(), CARD_PAD);
+    let mut place = |list: Vec<Row>, y: &mut i32| {
+        for row in list {
+            let h = row_h(&row);
+            rows.push(RowView { row, y: *y, h });
+            *y += h;
+        }
+    };
+    place(test, &mut y);
+    // (the title 16 px under the rows before, as under a card: the rows' 8 px of padding and a gap)
+    let title_y = y + GAP;
+    y = title_y + TITLE_H + TITLE_BELOW;
+    place(sound, &mut y);
+    let title = if app.beeper { "Sound" } else { "Sound: the beeper is off" };
+    LimitsView { panel: Rect::new(LIMITS_X, TOP.h + GAP, W - 4 - LIMITS_X, y + CARD_PAD), rows, title: (title_y, title.into()) }
 }
 
 /// A choice of a list of the settings: its name, a dim line under it, a value face's family to draw its sample in, a

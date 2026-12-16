@@ -94,6 +94,8 @@ pub(super) struct Binding {
     set_cards: Rc<VecModel<SettingsCard>>,
     set_titles: Rc<VecModel<SettingsTitle>>,
     set_rows: Rc<VecModel<SettingsRow>>,
+    /// The LIMITS panel's rows.
+    limits_rows: Rc<VecModel<SettingsRow>>,
     set_picks: Rc<VecModel<SettingsPick>>,
     set_marks: RefCell<Vec<(String, i32, i32)>>,
     /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
@@ -420,6 +422,7 @@ impl Binding {
             set_cards: Rc::new(VecModel::default()),
             set_titles: Rc::new(VecModel::default()),
             set_rows: Rc::new(VecModel::default()),
+            limits_rows: Rc::new(VecModel::default()),
             set_picks: Rc::new(VecModel::default()),
             set_marks: RefCell::default(),
             update: Rc::new(VecModel::default()),
@@ -432,6 +435,7 @@ impl Binding {
         g.set_settings_cards(ModelRc::from(b.set_cards.clone()));
         g.set_settings_titles(ModelRc::from(b.set_titles.clone()));
         g.set_settings_rows(ModelRc::from(b.set_rows.clone()));
+        g.set_limits_rows(ModelRc::from(b.limits_rows.clone()));
         g.set_settings_list(ModelRc::from(b.set_picks.clone()));
         g.set_page_items(ModelRc::from(b.page.clone()));
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
@@ -453,6 +457,33 @@ impl Binding {
         g.set_curtain_facts(ModelRc::from(b.facts.clone()));
         g.set_curtain_commands(ModelRc::from(b.commands.clone()));
         b
+    }
+
+    /// The LIMITS panel, while it is open: its height, its sound's title and its rows (`layout::limits_view`). They are
+    /// drawn by the settings' row components and their taps found in the same tables - the panel and the settings are
+    /// never open together, and the settings left the tables empty.
+    fn push_limits(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
+        let g = ui.global::<UiMeter>();
+        if !app.limits_open() || app.settings_page().is_some() {
+            g.set_limits_shown(false);
+            sync_rows(&self.limits_rows, []);
+            return;
+        }
+        let view = layout::limits_view(app);
+        g.set_limits_shown(true);
+        g.set_limits_height(view.panel.h as f32);
+        g.set_limits_title(view.title.1.as_str().into());
+        g.set_limits_title_y(view.title.0 as f32);
+        sync_rows(&self.limits_rows, view.rows.iter().map(|r| settings_row(&r.row, r.y, r.h, None)));
+        tables.settings_rows = view.rows.iter().map(|r| if r.row.off { None } else { r.row.kind.action() }).collect();
+        tables.settings_options = view
+            .rows
+            .iter()
+            .map(|r| match &r.row.kind {
+                Kind::Choice { options, .. } if !r.row.off => options.iter().map(|o| o.1).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
     }
 
     /// The settings, while they are open: the title, the column of sections with their dots, the pane's cards, titles
@@ -851,8 +882,9 @@ impl Binding {
                 self.keep_scroll(ui, List::Drop, String::new(), 0, 0);
             }
         }
-        // the settings, under a list or the keyboard opened from them
+        // the settings, under a list or the keyboard opened from them; the LIMITS panel, under the keyboard
         self.push_settings(ui, app, &mut tables);
+        self.push_limits(ui, app, &mut tables);
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 

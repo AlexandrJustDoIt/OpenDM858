@@ -27,6 +27,7 @@ mod boot;
 pub mod calibration;
 mod clock;
 mod files;
+pub mod limit_sound;
 mod logger;
 mod measure;
 mod messages;
@@ -323,12 +324,18 @@ pub struct App {
     timebase_at: std::time::Instant,
     /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
     overlays: Vec<Overlay>,
-    /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
+    /// The limit test: on, and its limits in the function's unit (PASS or FAIL on the rail and the bar graph).
     pub limit_on: bool,
     pub limit_lo: f64,
     pub limit_hi: f64,
     /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
     pub limit_pass: Option<bool>,
+    /// The limit test's sound as the settings set it (`limit_sound.rs`), and where it stands.
+    pub limit_sound: limit_sound::LimitSound,
+    limit_sounds: limit_sound::LimitSounds,
+    /// The last tune the limit test played, and how many it has played: what the scripts check.
+    pub last_tune: Option<limit_sound::Tune>,
+    pub tunes_played: u32,
     /// How often the read-out's digits change (smooth.rs): at most every refresh period.
     display: smooth::Throttle,
     /// The face the big value is drawn in: one of `value_faces`.
@@ -530,6 +537,10 @@ impl App {
             limit_lo: 0.0,
             limit_hi: 1.0,
             limit_pass: None,
+            limit_sound: limit_sound::LimitSound::default(),
+            limit_sounds: limit_sound::LimitSounds::default(),
+            last_tune: None,
+            tunes_played: 0,
             brightness: 100,
             net: NetConfig::default(),
             net_applied: NetConfig::default(),
@@ -861,6 +872,7 @@ impl App {
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
             KbTarget::FileName => return None,
             KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::LimitSteady => return None,
             KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
             KbTarget::CalUncertainty | KbTarget::CalTruth | KbTarget::CalRef(_) | KbTarget::CalCount(_) => return None,

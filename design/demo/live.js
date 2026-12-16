@@ -45,7 +45,6 @@ function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); const m = Math.floor
 function fastValues() {
   const st = sim.stats, sc = sim.r()[2], dec = sim.decimals();
   const f = x => isFinite(x) ? (x * sc).toFixed(dec) : '\u2014';
-  const last = sim.last, ol = last !== null && isNaN(last);
   const sd = st.n > 1 ? Math.sqrt(st.m2 / (st.n - 1)) : NaN;
   const vals = {
     max: st.n ? f(st.max) : '\u2014', min: st.n ? f(st.min) : '\u2014', avg: st.n ? f(st.mean) : '\u2014', sdev: isFinite(sd) ? (sd * sc).toFixed(dec) : '\u2014',
@@ -89,11 +88,10 @@ function fastValues() {
   const own = cal.inUse(sim.fn, sim.rangeIdx);
   vals.uncSpecB = (extra.length && sp ? extra.join(', ') + ' \u00b7 ' : '') + (ui.warming ? 'warming up' : own ? `My calibration${mine ? ` + ${+cal.unc.toPrecision(3)} %` : ''}` : '1 year');
   vals.valueU = sim.shown;
-  const lim = sim.limits();
   // the curtain: the log's count and time; how long the meter has been on (18 min while it warms up in the demo)
   vals.logState = ui.logging ? `${String(logCount()).replace(/\B(?=(\d{3})+$)/g, '\u2009')} readings, ${fmtTime(sim.now - (app.logT0 ?? sim.now))}` : 'Off';
   { const m = (ui.warming ? 18 : 192) + Math.floor(sim.now / 60); vals.uptime2 = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; vals.uptime = 'On for ' + vals.uptime2; }
-  vals.limit2 = ui.limitsoff || last === null ? '' : (!ol && last >= lim.lo && last <= lim.hi) ? 'PASS' : 'FAIL';
+  vals.limit2 = { pass: 'PASS', fail: 'FAIL' }[limVerdict()] || '';
   return vals;
 }
 function setText(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
@@ -249,7 +247,7 @@ function setAct(k) {
   // the list under a row's button: its button again, or a touch beside it, shuts it
   else if (verb === 'menu') ui.set.menu = a && ui.set.menu !== a ? a : null;
   // a choice: of a few in the row, from the list under a button, or of a network on its page (which then goes back)
-  else if (verb === 'pick') { c[a] = b; ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } if (a === 'tunit') sim.setTempUnit(b); }
+  else if (verb === 'pick') { c[a] = a === 'limSteady' ? +b : b; if (ui.set) ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } if (a === 'tunit') sim.setTempUnit(b); limPreview(a, b); }
   else if (verb === 'theme') { app.pal = a; ui.set.menu = null; render(); }
   else if (verb === 'goto') { ui.set = null; ui.ttab = a; }
   else if (verb === 'kb') { const sp = kbSpec(a); ui.kb = { key: a, text: '', fresh: !!(sp.kind === 'si' || sp.cur), unit: sp.kind === 'si' ? sp.cur.u : '', neg: sp.kind === 'si' ? sp.cur.v < 0 : !!sp.neg, signed: false, shift: false, err: '' }; }
@@ -296,7 +294,7 @@ function kbKey(a, b) {
       if (!isFinite(v)) k.err = 'type a number';
       else if (v < sp.min - 1e-12) k.err = `at least ${siAuto(sp.min, sp.units)}`;
       else if (v > sp.max + 1e-12) k.err = `at most ${siAuto(sp.max, sp.units)}`;
-      else { sp.set({ v, u: siUnit(v, sp.units) }); ui.kb = null; sim.clearStats(); } }
+      else { sp.set({ v, u: siUnit(v, sp.units) }); ui.kb = null; if (k.key !== 'limsteady') sim.clearStats(); } }
     else if (sp.kind === 'mask' && t.length < max) k.err = sp.hint;
     else if (sp.ok && !sp.ok(t)) k.err = sp.kind === 'mask' ? 'no such ' + (k.key === 'utc' ? 'offset' : sp.name.toLowerCase()) : sp.hint;
     else { sp.set(t, k.neg); ui.kb = null; if (k.key === 'ssid') setAct('back'); }
@@ -658,7 +656,7 @@ function act(a) {
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
   // the curtain's theme list: a pick leaves the curtain open
   else if (a.startsWith('pal:')) { app.pal = a.slice(4); ui.dd = 0; render(); }
-  else if (a === 'limits') setAct('open:measure');
+  else if (a === 'limits') ui.dd = ui.dd === 'limits' ? 0 : 'limits';
   else switch (a) {
     case 'run': sim.toggleRun(); break;
     case 'single': sim.single(); break;
@@ -670,6 +668,58 @@ function act(a) {
     default: toast(a); break;
   }
   sim.touch();
+}
+
+// ---------------------------------------------------------------- the limit test's sounds
+// As the firmware does: a verdict from each reading (none while the test is off, or for an overload), since when it
+// holds, and one sound when it has held for the steady time (the rules at limitRows). The meter's buzzer is a square
+// wave from a PWM, and so is this: the chime the beeper's 2 kHz and a fifth over it, the FAIL note an octave under it.
+// Nothing while the beeper is off. A browser plays sound only after a first touch on its page.
+const LIM_LEN = { Short: 0.06, Medium: 0.12, Long: 0.24 }, LIM_REMIND = 2, TONE = 2000;
+const limSnd = { verdict: null, since: 0, passArmed: true, failArmed: true, remindAt: 0, seen: -1, heard: [] };
+let audio = null;
+function audioOn() { if (!audio) { const A = window.AudioContext || window.webkitAudioContext; if (A) audio = new A(); } if (audio && audio.state === 'suspended') audio.resume(); }
+document.addEventListener('pointerdown', audioOn, true);
+document.addEventListener('keydown', audioOn, true);
+function limVerdict() {
+  const x = sim.last; if (ui.limitsoff || x === null || isNaN(x)) return null;
+  const l = sim.limits(); return x >= Math.min(l.lo, l.hi) && x <= Math.max(l.lo, l.hi) ? 'pass' : 'fail';
+}
+// the chime: two rising notes, the second half as long again; the FAIL note: one, twice the length
+function limPlay(kind, len = ui.cfg.limLen) {
+  if (!ui.beeper) return;
+  limSnd.heard = [`${new Date().toTimeString().slice(0, 8)}  ${kind === 'chime' ? 'PASS chime' : 'FAIL note'}, ${len.toLowerCase()}`, ...limSnd.heard].slice(0, 5);
+  const el = $('heard'); if (el) el.textContent = limSnd.heard.join('\n');
+  if (!audio) return;
+  const L = LIM_LEN[len], t0 = audio.currentTime + 0.02;
+  const notes = kind === 'chime' ? [[TONE, 0, L], [TONE * 1.5, 1.25 * L, 1.5 * L]] : [[TONE / 2, 0, 2 * L]];
+  for (const [hz, at, d] of notes) {
+    const o = audio.createOscillator(), g = audio.createGain(), a = t0 + at;
+    o.type = 'square'; o.frequency.value = hz;
+    g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(0.05, a + 0.002); g.gain.setValueAtTime(0.05, a + d - 0.002); g.gain.linearRampToValueAtTime(0, a + d);
+    o.connect(g).connect(audio.destination); o.start(a); o.stop(a + d + 0.01);
+  }
+}
+function limSoundTick() {
+  const c = ui.cfg;
+  if (sim.lastAt !== limSnd.seen) {   // a new reading: its verdict, and since when the verdict holds
+    limSnd.seen = sim.lastAt; const v = limVerdict();
+    if (v !== limSnd.verdict) { limSnd.verdict = v; limSnd.since = sim.lastAt; }
+    if (v !== 'pass') limSnd.passArmed = true;
+    if (v !== 'fail') limSnd.failArmed = true;
+  }
+  const v = limSnd.verdict, now = sim.now;
+  if (!v || now - limSnd.since < c.limSteady) return;
+  if (v === 'pass' && limSnd.passArmed) { limSnd.passArmed = false; if (c.limPass === 'Chime') limPlay('chime'); }
+  else if (v === 'fail' && limSnd.failArmed) { limSnd.failArmed = false; limSnd.remindAt = now + LIM_REMIND; if (c.limFail !== 'Off') limPlay('fail'); }
+  else if (v === 'fail' && c.limFail === 'Repeat' && now >= limSnd.remindAt) { limSnd.remindAt = now + LIM_REMIND; limPlay('fail'); }
+}
+// a choice of the limit test's sound plays it, as the firmware's Tone does; a length plays the sound in use
+function limPreview(key, val) {
+  const c = ui.cfg;
+  if (key === 'limPass' && val === 'Chime') limPlay('chime');
+  else if (key === 'limFail' && val !== 'Off') limPlay('fail');
+  else if (key === 'limLen') limPlay(c.limPass === 'Chime' || c.limFail === 'Off' ? 'chime' : 'fail', val);
 }
 
 // ---------------------------------------------------------------- the page: its controls, keys, the URL
@@ -763,6 +813,7 @@ function fit() {
 
 function frame(ts) {
   sim.tick();
+  limSoundTick();
   // the guided calibration step takes its readings at 10 a second
   if (cal.step && cal.step.phase === 'run' && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.tick(); }
   if (!app.drag && keyNow() !== app.key) render();

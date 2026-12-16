@@ -48,9 +48,10 @@ real and verified against a calibrated Fluke.
   diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor, a 1N4148 diode), frequency and period - with
   autorange, the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
-  it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
-  statistics of the readings on tabs; fifteen themes (dark, light, high contrast, amber, a red night, ...) and
-  selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
+  it, a limit test with PASS/FAIL and a chime once a part passes (its panel under LIMITS), a continuous bar graph,
+  and under them the trend, the histogram and the statistics of the readings on tabs; fifteen themes (dark, light,
+  high contrast, amber, a red night, ...) and selectable value fonts - including the stock meter's own seven-segment
+  face and the fonts you add yourself.
   Multi-touch: two fingers zoom the trend's time span and magnify its fitted values - across, up and down or both,
   in one gesture - and pan its time; a double tap resets the view; long lists and the settings scroll.
 - **The curtain**: pulled down from the middle of the top bar, or opened at a tap - the switches one reaches for

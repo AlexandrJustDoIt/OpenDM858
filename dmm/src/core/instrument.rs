@@ -357,10 +357,6 @@ impl<C: Converter> Instrument<C> {
             Command::Limits(l) => {
                 s.limits = l;
                 self.acq.set(s, now)?;
-                if !l.on {
-                    let quiet = self.beeper.limit(false, now);
-                    self.sound(quiet);
-                }
             }
             Command::Continuity(ohm) => {
                 if ohm.is_finite() {
@@ -475,9 +471,6 @@ impl<C: Converter> Instrument<C> {
             self.bar.offer(Bar { function: s.function, range: self.acq.range(), value: c.value, overload: open });
         }
         if let Ok(Step::Reading(r)) = step {
-            let outside = r.status.intersects(Status::LIMIT_LO | Status::LIMIT_HI);
-            let change = self.beeper.limit(outside, now);
-            self.sound(change);
             self.memory.sync_configs(self.acq.configs());
             self.memory.push(&r);
             self.stats.add(&r);
@@ -1182,13 +1175,15 @@ mod tests {
         assert!(b.inst.bar().take().is_some_and(|s| !s.overload), "the swing gone: the value again");
     }
 
+    /// The limit test's sounds are the app's - one once a verdict has held - so the core judges each reading by the
+    /// limits and never sounds the buzzer for them.
     #[test]
-    fn a_reading_outside_the_limits_beeps_until_the_limits_go_off() {
+    fn a_reading_outside_the_limits_is_judged_in_silence() {
         let mut b = Bench::new(Function::Dcv, 1.5, 8);
         b.apply(Command::Limits(Limits { on: true, lo: 0.0, hi: 1.0 }));
+        b.readings.clear();
         b.run(S);
-        assert!(b.words.len() == 1 && b.words[0].1, "{:?}", b.words);
-        b.apply(Command::Limits(Limits { on: false, lo: 0.0, hi: 1.0 }));
-        assert_eq!(b.words[1], (b.now, false), "at once");
+        assert!(b.words.is_empty(), "{:?}", b.words);
+        assert!(!b.readings.is_empty() && b.readings.iter().all(|r| r.status.contains(Status::LIMIT_HI)));
     }
 }

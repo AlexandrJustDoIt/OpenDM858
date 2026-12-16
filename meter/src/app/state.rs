@@ -192,6 +192,31 @@ impl App {
                     }
                     "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
+                    // the limit test's sound: words as the settings name them, the steady time in ms within its range
+                    "limit_pass" => {
+                        use super::limit_sound::{parse, PassSound};
+                        if let Some(p) = parse(&PassSound::ALL, PassSound::name, v) {
+                            self.limit_sound.pass = p;
+                        }
+                    }
+                    "limit_fail" => {
+                        use super::limit_sound::{parse, FailSound};
+                        if let Some(f) = parse(&FailSound::ALL, FailSound::name, v) {
+                            self.limit_sound.fail = f;
+                        }
+                    }
+                    "limit_steady_ms" => {
+                        let (lo, hi) = super::limit_sound::STEADY_RANGE_MS;
+                        if let Ok(ms) = v.trim().parse::<u32>() {
+                            self.limit_sound.steady_ms = ms.clamp(lo, hi);
+                        }
+                    }
+                    "limit_length" => {
+                        use super::limit_sound::{parse, NoteLength};
+                        if let Some(l) = parse(&NoteLength::ALL, NoteLength::name, v) {
+                            self.limit_sound.length = l;
+                        }
+                    }
                     "update_channel" => {
                         if let Some(c) = crate::ota::Channel::parse(v) {
                             self.ota.channel = c;
@@ -254,6 +279,14 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!("beeper_hz={}\n", self.beeper_hz));
+        let ls = &self.limit_sound;
+        content.push_str(&format!(
+            "limit_pass={}\nlimit_fail={}\nlimit_steady_ms={}\nlimit_length={}\n",
+            ls.pass.name().to_ascii_lowercase(),
+            ls.fail.name().to_ascii_lowercase(),
+            ls.steady_ms,
+            ls.length.name().to_ascii_lowercase()
+        ));
         content.push_str(&format!("bar={}\n", if self.bar_on { "on" } else { "off" }));
         content.push_str(&format!(
             "scpi={}\nscpi_language={}\ntemp_unit={}\nmdns={}\nmdns_name={}\n",
@@ -328,6 +361,7 @@ impl App {
         self.mdns_on = true;
         self.mdns_name.clear();
         (self.limit_on, self.limit_lo, self.limit_hi, self.limit_pass) = (false, 0.0, 1.0, None);
+        self.limit_sound = super::limit_sound::LimitSound::default();
         self.ota.channel = crate::ota::Channel::default();
         self.ota.at_start = true;
         self.utc_offset_min = 0;
