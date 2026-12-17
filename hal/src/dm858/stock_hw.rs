@@ -176,20 +176,22 @@ fn interp_cal(count: f64, pts: &[CalPoint]) -> Option<f64> {
 ///
 /// Returns `(value_in_display_units, overload)` when a preliminary decode is available.
 /// This is intentionally conservative: unknown modes/ranges return `None`.
+/// The fast converters' data register, AD2<23:0> at R03-R05 (signed, little-endian): AD2's conversion, or AD3's with
+/// SDO23 set (R34).
 fn decode_ad2_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
-    let s = ad.as_slice();
-    if s.len() < 7 { return None; }
-    // AD2 = bytes 4-6 (24-bit LE) - gave plausible ACV reading before; R03-R05 mapping TBD
-    let raw = (s[4] as u32) | ((s[5] as u32) << 8) | ((s[6] as u32) << 16);
-    Some(raw as i32)
+    ad.ad2().try_into().ok().map(s24)
 }
 
-fn decode_ad3_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
-    let s = ad.as_slice();
-    if s.len() < 11 { return None; }
-    // AD3/LPF area starts at R06; keep for debug
-    let raw = (s[8] as u32) | ((s[9] as u32) << 8) | ((s[10] as u32) << 16);
-    Some(raw as i32)
+/// The low-pass filter's output, LPF<23:0> at R06-R08 (signed, little-endian): the average of AD2's conversions, or
+/// AD3's with SDO23.
+fn decode_lpf_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
+    ad.lpf().try_into().ok().map(s24)
+}
+
+/// A signed 24-bit little-endian word.
+fn s24(b: [u8; 3]) -> i32 {
+    let raw = u32::from(b[0]) | u32::from(b[1]) << 8 | u32::from(b[2]) << 16;
+    ((raw << 8) as i32) >> 8
 }
 
 fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
@@ -204,10 +206,21 @@ fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
     Some((rms as f64).sqrt())
 }
 
+/// A row's `{reg, val}` pairs with the patches over them: a patched register keeps its place with the patch's value,
+/// one the row lacks follows it.
+fn overlay(pairs: &mut Vec<(u8, u8)>, patches: &[(u8, u8)]) {
+    for &(reg, val) in patches {
+        match pairs.iter_mut().find(|p| p.0 == reg) {
+            Some(p) => p.1 = val,
+            None => pairs.push((reg, val)),
+        }
+    }
+}
+
 fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String) -> Option<(f64, bool)> {
     let raw1 = decode_ad1_count_raw(ad)?;
     let raw2 = decode_ad2_count_raw(ad).unwrap_or(0);
-    let _raw3 = decode_ad3_count_raw(ad).unwrap_or(0);
+    let lpf = decode_lpf_count_raw(ad).unwrap_or(0);
     let rms = decode_rms_count(ad).unwrap_or(0.0);
     let raw = match config.function {
         // Temporary stopgap: ACV AD2 causes autorange runaway due to range config issue.
@@ -224,13 +237,13 @@ fn decode_reading(config: Config, ad: &super::frontend::AdRaw, dbg: &mut String)
         return Some((f64::INFINITY.copysign(f64::from(raw)), true));
     }
     let count = match config.function {
-        // CONT/DIODE/DCV/DCI cali use raw AD1 count; ACV: AD2 bytes 4-6 gave plausible reading before.
+        // CONT/DIODE/DCV/DCI cali use raw AD1 count.
         WireFunction::Acv => raw,
         WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv | WireFunction::Dci => raw,
         _ => raw,
     };
     if config.function == WireFunction::Acv {
-        dbg.push_str(&format!("ad1={raw1} ad2={raw2} rms={rms:.0} "));
+        dbg.push_str(&format!("ad1={raw1} ad2={raw2} lpf={lpf} rms={rms:.0} "));
     }
 
     match config.function {
@@ -601,6 +614,13 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     m595_mode: Option<u8>,
     /// Last computed stock config (for diagnostics), even if not actuated.
     pub last_stock: Option<StockConfig>,
+    /// Debug: registers that stay as set over every row this front end writes - a configure, the die probe's
+    /// return, `rawcfg` - until cleared; and a relay byte that does the same (`patch` script command).
+    patches: Vec<(u8, u8)>,
+    patch_595: Option<u8>,
+    /// Each patched register's value before its first patch: `patch_clear` writes them back, as a register no row
+    /// holds (R34's AD3 switch, R35) would keep its patch otherwise.
+    patched_from: Vec<(u8, u8)>,
     /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
     last_r22: Option<u8>,
     /// The row's counter-input mux (R25): it goes out again between the counter's ENCTR off and
@@ -716,6 +736,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             },
             m595_mode: None,
             last_stock: None,
+            patches: Vec::new(),
+            patch_595: None,
+            patched_from: Vec::new(),
             last_r22: None,
             last_r25: None,
             cmp_armed: None,
@@ -785,6 +808,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     }
                 }
             }
+            overlay(&mut pairs, &self.patches);
             let r26 = pairs.iter().find(|(r, _)| *r == 0x26).map(|(_, v)| *v);
             let r34 = pairs.iter().find(|(r, _)| *r == 0x34).map(|(_, v)| *v);
             // A row at the R22 the chip already runs does not restart AD1, and its
@@ -825,15 +849,16 @@ impl<R: Shift595> StockFrontEnd<R> {
             self.last_r25 = r25;
             self.last_r20 = r20;
         }
-        let need_595 = self.m595_mode != Some(stock.m595);
+        let m595 = self.patch_595.unwrap_or(stock.m595);
+        let need_595 = self.m595_mode != Some(m595);
         if need_595 {
             if self.policy.shift595 {
-                self.shift.write_byte(stock.m595)?;
+                self.shift.write_byte(m595)?;
             }
             // Track stock m_595Mode cache semantics when the write would occur (or logically occurs).
             // Even if 595 actuation is disabled, we still track the intended mode so we don't
             // spuriously "intend" to rewrite; callers can inspect last_stock.
-            self.m595_mode = Some(stock.m595);
+            self.m595_mode = Some(m595);
         }
         // No sleep here for the relays and the converter to settle: the core waits the timing table's settle after a
         // configure and discards the conversions before it (`timing::settle`); a sleep would only stall its thread at
@@ -1731,6 +1756,37 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         Ok(())
     }
 
+    fn patch(&mut self, reg: u8, val: u8) -> Result<(), FrontEndError> {
+        if !self.patched_from.iter().any(|p| p.0 == reg) {
+            let before = self.read_reg(reg)?;
+            self.patched_from.push((reg, before));
+        }
+        self.patches.retain(|p| p.0 != reg);
+        self.patches.push((reg, val));
+        self.write_reg(reg, val)
+    }
+
+    fn patch_relays(&mut self, byte: u8) -> Result<(), FrontEndError> {
+        self.patch_595 = Some(byte);
+        if self.policy.shift595 {
+            self.shift.write_byte(byte)?;
+        }
+        self.m595_mode = Some(byte);
+        Ok(())
+    }
+
+    fn patch_clear(&mut self) -> Result<(), FrontEndError> {
+        self.patches.clear();
+        self.patch_595 = None;
+        for (reg, val) in std::mem::take(&mut self.patched_from) {
+            self.write_reg(reg, val)?;
+        }
+        match self.last_stock.clone() {
+            Some(stock) => self.apply(&stock),
+            None => Ok(()),
+        }
+    }
+
     fn write_reg(&mut self, reg: u8, val: u8) -> Result<(), FrontEndError> {
         self.spi.write(&[reg << 1, val])?;
         match reg {
@@ -1788,6 +1844,35 @@ mod tests {
     fn cal_fixture(func: u8, range: u8) -> Vec<CalPoint> {
         let path = format!("{}/../kernel/sunxi/caldata/cali_{func}_{range}.cal", env!("CARGO_MANIFEST_DIR"));
         parse_cal_points(&std::fs::read(path).unwrap(), func, range).unwrap()
+    }
+
+    /// The acquisition block as the datasheet lays it out: AD1 at R00-R02, the fast converters' register at R03-R05,
+    /// the low-pass filter at R06-R08, each a signed 24-bit little-endian word.
+    #[test]
+    fn the_block_is_read_at_the_datasheets_places() {
+        let mut bytes = [0u8; 16];
+        bytes[..9].copy_from_slice(&[0x24, 0xa6, 0x08, 0x05, 0x00, 0xd2, 0xe0, 0x01, 0x00]);
+        let ad = super::super::frontend::AdRaw { bytes, len: 16 };
+        assert_eq!((ad.ad1(), ad.ad2(), ad.lpf()), (&[0x24, 0xa6, 0x08][..], &[0x05, 0x00, 0xd2][..], &[0xe0, 0x01, 0x00][..]));
+        assert_eq!(decode_ad1_count_raw(&ad), Some(0x08a624));
+        // a negative word keeps its sign; a positive one is as it reads
+        assert_eq!(decode_ad2_count_raw(&ad), Some(0xd20005 - (1 << 24)));
+        assert_eq!(decode_lpf_count_raw(&ad), Some(0x01e0));
+        // a short block has no word to give
+        let short = super::super::frontend::AdRaw { bytes, len: 5 };
+        assert_eq!((decode_ad2_count_raw(&short), short.lpf()), (None, &[][..]));
+    }
+
+    /// The patches go over the row: a register the row has keeps its place with the patch's value, one it lacks
+    /// follows it, and the newest patch of a register wins (`patch` keeps one per register).
+    #[test]
+    fn patches_go_over_the_row() {
+        let mut pairs = vec![(0x26, 0x80), (0x32, 0x3d), (0x33, 0x28)];
+        overlay(&mut pairs, &[(0x32, 0x8d), (0x35, 0x54), (0x34, 0x80)]);
+        assert_eq!(pairs, [(0x26, 0x80), (0x32, 0x8d), (0x33, 0x28), (0x35, 0x54), (0x34, 0x80)]);
+        let mut pairs = vec![(0x34, 0x80)];
+        overlay(&mut pairs, &[]);
+        assert_eq!(pairs, [(0x34, 0x80)]);
     }
 
     #[test]

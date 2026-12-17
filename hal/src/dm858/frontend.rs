@@ -153,16 +153,25 @@ impl AdRaw {
         &self.bytes[..self.len.min(self.bytes.len())]
     }
 
-    /// Best-effort AD1 slice (first 4 unpacked bytes), for debug display.
+    /// AD1<23:0>, R00-R02 (little-endian).
     pub fn ad1(&self) -> &[u8] {
-        let s = self.as_slice();
-        &s[..s.len().min(4)]
+        self.field(0)
     }
 
-    /// Best-effort AD2 slice (next 4 unpacked bytes), for debug display.
+    /// The fast converters' data register, AD2<23:0> at R03-R05: AD2's conversion, or AD3's with SDO23 (R34).
     pub fn ad2(&self) -> &[u8] {
+        self.field(3)
+    }
+
+    /// The low-pass filter's output, LPF<23:0> at R06-R08.
+    pub fn lpf(&self) -> &[u8] {
+        self.field(6)
+    }
+
+    /// Three bytes from `at`, or what the block holds of them.
+    fn field(&self, at: usize) -> &[u8] {
         let s = self.as_slice();
-        if s.len() <= 4 { &[] } else { &s[4..s.len().min(8)] }
+        &s[at.min(s.len())..(at + 3).min(s.len())]
     }
 }
 
@@ -212,6 +221,23 @@ pub trait FrontEnd {
     /// Debug: writes one HY3131 register (`reg` script command - live counter-start experiments
     /// on the FREQ gate without a reflash). Default: not implemented.
     fn write_reg(&mut self, _reg: u8, _val: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: a register that stays as set over every row the front end writes (a configure, the die probe's return,
+    /// `rawcfg`) until `patch_clear`. Default: not implemented.
+    fn patch(&mut self, _reg: u8, _val: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: a relay (595) byte that stays the same way. Default: not implemented.
+    fn patch_relays(&mut self, _byte: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: the patches gone - each patched register as it was before its first patch, then the row as computed
+    /// written again. Default: not implemented.
+    fn patch_clear(&mut self) -> Result<(), FrontEndError> {
         Err(FrontEndError::NotImplemented)
     }
 
@@ -410,6 +436,10 @@ pub enum Debug {
     ApplyRaw([u8; 52], u8),
     WriteReg(u8, u8),
     ReadReg(u8),
+    /// A register patched over every row the front end writes, a relay byte the same way, and both cleared.
+    Patch(u8, u8),
+    PatchRelays(u8),
+    PatchClear,
     /// The last error the front end met.
     LastError,
     /// The trace of its last decode.

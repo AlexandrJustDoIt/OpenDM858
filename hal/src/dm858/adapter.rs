@@ -203,6 +203,18 @@ impl<F: FrontEnd> Converter for Legacy<F> {
                 DebugReply::Done
             }
             Debug::ReadReg(r) => DebugReply::Reg(self.fe.read_reg(r)?),
+            Debug::Patch(r, v) => {
+                self.fe.patch(r, v)?;
+                DebugReply::Done
+            }
+            Debug::PatchRelays(b) => {
+                self.fe.patch_relays(b)?;
+                DebugReply::Done
+            }
+            Debug::PatchClear => {
+                self.fe.patch_clear()?;
+                DebugReply::Done
+            }
             Debug::LastError => DebugReply::Text(self.fe.last_error()),
             Debug::LastDebug => DebugReply::Text(self.fe.last_debug()),
             // the old front end reads by a fixed cadence: it times nothing
