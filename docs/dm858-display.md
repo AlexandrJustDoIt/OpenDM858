@@ -65,16 +65,24 @@ order plus one of ours - colour enhancement off, page 3 `R01h` = `00h` ([compone
 sleep-out, and display-on 200 ms later once the video runs. The page 1 power, VCOM and gamma values of the sequence
 never reach the panel: it reloads its factory OTP over them at sleep-out.
 
-**The watch.** A discharge of static from a finger on the glass can reset the panel's controller: it comes back
-asleep and blank while the backlight stays lit, and nothing on the SoC side notices - the app draws, the video runs,
-the TCON and its gamma are as before. So while the panel shows the video, its driver asks it every 2 s whether it is
+**The watch.** While the panel shows the video, its driver can ask it every `watch_ms` milliseconds whether it is
 awake: over this link the JD9365 answers few reads, and none by the page selected (its ID and power mode read `00h`),
 but the read of `11h` answers `01h` awake and `00h` asleep. The first answer after display-on is the reference;
 another one, or no answer three times running, gets the setup and display-on again, a few seconds with one command a
 frame. A panel that never answers is not watched. The DSI host sends these commands in the video's vertical blanking
-(`0021`): one read is one frame about a millisecond longer, which does not show. To try it, put the panel to sleep
-with `echo 1 > /sys/module/panel_rigol_jd9365/parameters/test_sleep`: the screen goes dark and comes back, and the
-kernel log says so.
+(`0021`): one read is one frame about a millisecond longer, which does not show. The watch is off by default
+(`watch_ms` 0): each look stops the video stream mid-transfer, and the panel reports every such stop as a malformed
+packet (error report `1800h`: data type not recognised, virtual channel invalid). It is switched at run time -
+`echo 2000 > /sys/module/panel_rigol_jd9365/parameters/watch_ms` on, `0` off. To try it, put the panel to sleep
+with `echo 1 > /sys/module/panel_rigol_jd9365/parameters/test_sleep` while the watch is on: the screen goes dark and
+comes back, and the kernel log says so.
+
+**Black screens.** The picture sometimes goes black while the backlight stays on. Everything before the glass keeps
+working: the app draws, the video runs (the TCON's underflow flag stays clear, and the panel's error reports show no
+damaged packet), and the panel is awake and answers reads. A display-on (DCS `29h`) alone brings the picture back.
+No read shows the state: the status addresses answer the same with the display on and off, to DCS and generic reads
+alike. The cause is not known. The watch's stops are the one departure from the stock's video; the next difference
+is the TCON's line gap (`TRI0` block space 951, the stock's 952).
 
 The sequence matters beyond waking the panel: another unit's JD9365 sequence (the DHO900's) also lights it, but the
 picture flickers and looks washed out - with its own gate-in-panel map (page 2) and page 4 settings; its VCOM and gamma
@@ -98,7 +106,7 @@ The R40 shares this display IP with the A64, but mainline only has its TV TCONs.
 | Patch | What | Why |
 |---|---|---|
 | `0001-r40-dsi` | R40 TCON-LCD and DSI compatibles | reuses the A83T/A64 quirks |
-| `0002-panel-jd9365` | the panel driver | the stock loader's setup sequence plus colour enhancement off, the stock timings, two tuning parameters ([components/LCD.md](components/LCD.md)); the watch that sends the setup again when the panel lost it |
+| `0002-panel-jd9365` | the panel driver | the stock loader's setup sequence plus colour enhancement off, the stock timings, two tuning parameters ([components/LCD.md](components/LCD.md)); the watch (off by default) that sends the setup again when the panel reads asleep |
 | `0004-r40-dsi-video` | TCON trigger interface for DSI on the R40 | the TRI FIFO flush stays set until cleared (stock CPU_IF `0x10000005`); the start delay with the 297 MHz DE clock (stock TRI2 `0x4a85000a`); the frames are counted on the DSI's video vblank interrupt, as the TCON raises none in DSI mode; the DSI is enabled after its setup; the 4-lane `vblk` padding (stock 2) |
 | `0005-tcon-top-clocks` | TCON-TOP gates registered at probe | the DSI's clock is one of them and is needed before the DRM device binds |
 | `0006-r40-dphy-clock` | D-PHY at 148.5 MHz | the stock rate (pll-video / 2) |
