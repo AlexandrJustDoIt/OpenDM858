@@ -1675,9 +1675,12 @@ fn push_trend(
         reach: ui.get_trend_reach().max(0) as u32,
         arrows: Vec::new(),
         cols: vec![ColPx::default(); n],
+        join: (TRACE_JOIN_S / dt).ceil().clamp(1.0, n as f64) as u32,
     };
     let mut ylabels = Vec::new();
     let mut unit = String::new();
+    // the prefix factor and the step the labels are written by, for the marks and the cursor too
+    let mut written: Option<(f64, f64)> = None;
     if extent.is_some() {
         plot.marks = marks.iter().filter(|m| inside(m.0)).map(|&(v, colour, dashed)| Mark { row: row(v), colour, dashed }).collect();
         // beyond the scale by more than half a row, as the arrows have it
@@ -1711,13 +1714,21 @@ fn push_trend(
             }
         }
         unit = format!("{prefix}{symbol}");
+        written = Some((factor, step));
     } else if let Some(a) = axis {
         // a line and a label on each division inside the chart
         plot.hlines = (1..a.n).map(|i| row(a.value(i))).collect();
         let (factor, prefix, symbol) = label_units(app, &a);
         ylabels = value_labels(&a, factor, rows);
         unit = format!("{prefix}{symbol}");
+        written = Some((factor, a.step));
     }
+    // the marks and the cursor in the labels' prefix, all with one set of decimals (scale::mark_decimals)
+    let count = app.places().map(|p| 10f64.powi(-(p.dec as i32)) * p.factor);
+    let mark = |v: f64| match written {
+        Some((factor, step)) => scale::mark_text(v, factor, scale::mark_decimals(count, step, factor)),
+        None => wr.text(v),
+    };
     // the marks in the strip: the highest, the average and the lowest reading, each an arrow on the plot's own scale
     // (hollow at the edge when the value lies beyond it) with its value beside it, and the standard deviation level
     // with its band's top. The average's arrow first: where two meet, the highest's or the lowest's shows
@@ -1734,11 +1745,11 @@ fn push_trend(
             }
             strip.push(StripMark { kind, at: row as f32, text });
         };
-        add(1, stats.mean(), wr.finer(stats.mean()));
-        add(0, stats.max(), wr.text(stats.max()));
-        add(0, stats.min(), wr.text(stats.min()));
+        add(1, stats.mean(), mark(stats.mean()));
+        add(0, stats.max(), mark(stats.max()));
+        add(0, stats.min(), mark(stats.min()));
         if sd.is_finite() {
-            add(2, stats.mean() + sd, wr.finer(sd));
+            add(2, stats.mean() + sd, mark(sd));
         }
         // each value about its row; equal rows keep the order highest, average, lowest
         let rows_at: Vec<f32> = [1, 0, 2, 3].iter().filter_map(|&i| strip.get(i).map(|m: &StripMark| m.at)).collect();
@@ -1781,7 +1792,8 @@ fn push_trend(
         [Some(c), None] => {
             let x = column(c);
             let col = usize::try_from(x).ok().and_then(|x| chart.cols.cols.get(x));
-            let v = col.and_then(|c| c.mean()).map_or("---".to_string(), |m| format!("{} {}", wr.text(m - off), wr.unit));
+            let shown = if written.is_some() { &unit } else { &wr.unit };
+            let v = col.and_then(|c| c.mean()).map_or("---".to_string(), |m| format!("{} {shown}", mark(m - off)));
             let ago = now_ns.saturating_sub(c) as f64 * 1e-9;
             format!("{}   {v}", scale::time_label(ago, ago))
         }
@@ -1999,6 +2011,8 @@ fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
         trace: rgb(theme.get_text()),
         ol: rgb(theme.get_danger()),
         cols: vec![ColPx::default(); n],
+        // its readings come between the main ones': the trace held across any stretch
+        join: n as u32,
         ..Default::default()
     };
     let (mut ylabels, mut xlabels) = (Vec::new(), Vec::new());
@@ -2083,6 +2097,11 @@ fn range_extent(app: &App) -> Option<(f64, f64)> {
     Some(if matches!(cfg.function, Function::Dcv | Function::Dci | Function::DcPower) { (-fs, fs) } else { (0.0, fs) })
 }
 
+/// The longest stretch without a reading the trend's trace is held across: autorange's steps and a die probe pause the
+/// readings well under a second (a probe 0.37 s on DC volts at Medium, 0.63 s on AC volts); a hold or a trigger wait
+/// is a break.
+const TRACE_JOIN_S: f64 = 2.0;
+
 /// A column's pixels: its readings at the rows `row` gives them (the edge's for one beyond the scale), and where
 /// `beyond` says its average lies: -1 over the scale's top, 1 under its bottom, 0 on it.
 fn col_px(c: &opendm858_dmm::core::columns::Column, row: impl Fn(f64) -> u32, beyond: impl Fn(f64) -> i8) -> ColPx {
@@ -2099,14 +2118,14 @@ fn col_px(c: &opendm858_dmm::core::columns::Column, row: impl Fn(f64) -> u32, be
     }
 }
 
-/// The prefix factor, the prefix and the unit symbol a value axis's labels are written in: the read-out's prefix, so
-/// the labels, the statistics and the digits read alike (dB and dBm as they are; the axis's own without a reading).
+/// The prefix factor, the prefix and the unit symbol a value axis's labels are written in: the read-out's prefix while
+/// the axis's values fit its integer places, so the labels, the marks and the digits read alike; the axis's own once
+/// they do not (readings of a larger range still on show), and without a reading (dB and dBm as they are).
 fn label_units(app: &App, axis: &scale::Axis) -> (f64, &'static str, &'static str) {
     let db = app.meter.calculation();
     let (factor, prefix) = match app.places() {
         _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
-        Some(p) => (p.factor, p.prefix),
-        None => scale::axis_prefix(axis),
+        p => scale::trend_prefix(axis, p.map(|p| (p.factor, p.prefix, p.int))),
     };
     let symbol = match db {
         Calculation::Db => "dB",

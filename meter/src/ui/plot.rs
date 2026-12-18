@@ -13,8 +13,9 @@
 //! Each column of time draws its readings twice. A faint band from the lowest to the highest, joined to the last
 //! reading of the column before: together the bands are the envelope of every reading (the M4 reduction - first,
 //! last, lowest, highest - draws a pixel-exact line of all of them). And their average as the bold line on top, held
-//! flat across columns without a reading. An overload is a red tick at the top; the trace breaks where the history
-//! says so (a settle, a hold, an overload).
+//! flat across columns without a reading. An overload is a red tick at the top; the trace breaks at an overload, a
+//! range set by hand, a counter without a signal, and where no reading came for longer than [`Plot::join`] columns
+//! (a hold, a trigger wait) - not at the short pauses of autorange's steps or a die probe.
 
 use super::under::word;
 
@@ -264,6 +265,8 @@ pub(super) struct Plot {
     pub arrows: Vec<Arrow>,
     /// one a pixel column, left to right
     pub cols: Vec<ColPx>,
+    /// the most columns without a reading the trace is held across; past them it breaks
+    pub join: u32,
 }
 
 impl Plot {
@@ -304,9 +307,10 @@ impl Plot {
             }
         }
         // the bands: each from its lowest to its highest reading, reaching to the last reading before it
+        let join = self.join as usize;
         let mut prev: Option<(usize, u32)> = None;
         for (x, c) in self.cols.iter().enumerate() {
-            if c.gap {
+            if c.gap || prev.is_some_and(|(px0, _)| x - px0 - 1 > join) {
                 prev = None;
             }
             if c.data {
@@ -329,7 +333,7 @@ impl Plot {
         // that scatter wider than the scale (those of a range set too high, under one set since) are their band
         let mut prev: Option<(usize, u32, bool)> = None;
         for (x, c) in self.cols.iter().enumerate() {
-            if c.gap {
+            if c.gap || prev.is_some_and(|(px0, _, _)| x - px0 - 1 > join) {
                 prev = None;
             }
             if c.data {
@@ -524,6 +528,11 @@ mod tests {
     }
 
     fn plot(cols: Vec<ColPx>) -> Vec<u32> {
+        plot_joined(cols, 16)
+    }
+
+    /// The test chart, its trace held across at most `join` columns without a reading.
+    fn plot_joined(cols: Vec<ColPx>, join: u32) -> Vec<u32> {
         let p = Plot {
             w: 16,
             h: 16,
@@ -534,6 +543,7 @@ mod tests {
             hlines: vec![8],
             vlines: vec![4],
             cols,
+            join,
             ..Default::default()
         };
         drawn(&p)
@@ -651,6 +661,20 @@ mod tests {
         assert_eq!(at(&px, 5, 5), word(LINE), "held flat from the reading before");
         assert_eq!(at(&px, 8, 7), word(LINE), "then the step to the next");
         assert_eq!(at(&px, 11, 6), word(GROUND), "no join into the column after a gap");
+    }
+
+    /// The trace is held across a short stretch without readings (autorange's steps, a die probe) and breaks after a
+    /// long one (a hold).
+    #[test]
+    fn a_long_stretch_without_readings_breaks_the_trace() {
+        let mut cols = vec![ColPx::default(); 16];
+        cols[2] = reading(5);
+        cols[5] = reading(5);
+        cols[12] = reading(5);
+        let px = plot_joined(cols, 3);
+        assert_eq!(at(&px, 4, 5), word(LINE), "two columns without a reading: held");
+        assert!((7..11).all(|x| at(&px, x, 5) == word(GROUND)), "six of them: a break");
+        assert_eq!(at(&px, 12, 5), word(LINE), "the trace starts again");
     }
 
     #[test]
