@@ -9,7 +9,13 @@
 //!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
 //!   second NAME|off     the 2ND measurement: a function name, or off
 //!   zero                REL/dB reference from the current reading
-//!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
+//!   readad              read raw HY3131 acquisition data and print it (diagnostics): AD1 (R00-R02), the fast
+//!                       converters' register AD2 (R03-R05: AD2, or AD3 with SDO23), the low-pass filter (R06-R08)
+//!   patch RR VV | patch relays XX | patch clear
+//!                       registers, or the relay byte, that stay as set over every row the front end writes - a
+//!                       configure, the die probe's return, rawcfg - until `patch clear` puts each back as it was
+//!                       (diagnostics; `reg` writes are undone by the next row, or kept where no row holds the
+//!                       register)
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   settings PAGE       the settings on a section (measurement, display, sound, network, time, usb, updates,
 //!                       system, about) or a page under one (network/wifi, about/hardware)
@@ -180,7 +186,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.run(Action::ReadAd);
             if let Some(ad) = app.ad.as_ref() {
                 let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ");
-                println!("AD1: {}  AD2: {}  RAW: {}", hex(ad.ad1()), hex(ad.ad2()), hex(ad.as_slice()));
+                println!("AD1: {}  AD2: {}  LPF: {}  RAW: {}", hex(ad.ad1()), hex(ad.ad2()), hex(ad.lpf()), hex(ad.as_slice()));
             } else if !app.toast.is_empty() {
                 println!("{}", app.toast);
             }
@@ -223,6 +229,18 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     other => println!("reg {r:02x}: {other:?}"),
                 }
             }
+        }
+        "patch" => {
+            // Debug: `patch 32 8d` holds a register, `patch relays 2e` the relay byte, over every row the front end
+            // writes until `patch clear` (hex)
+            let hex = |s: &str| u8::from_str_radix(s, 16).map_err(|_| format!("patch: {s} is not hex"));
+            let req = match arg(1)? {
+                "clear" => Debug::PatchClear,
+                "relays" => Debug::PatchRelays(hex(arg(2)?)?),
+                r => Debug::Patch(hex(r)?, hex(arg(2)?)?),
+            };
+            app.meter.debug(req).map_err(|e| format!("patch: {e}"))?;
+            println!("{}", line.trim());
         }
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
