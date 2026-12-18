@@ -78,18 +78,24 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
 - **Sensor:** four integer places and two decimals, to a hundredth of a degree (a thermocouple reaches 1372 degrees).
 - **dB and dBm:** three integer places and three decimals.
 - `OL` is an overload, `---` no reading. Scripts compare the read-out without its blank places (`-12.34 mV`).
-- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak (the Statistics view and the
-  trend's marks) and the trend cursor's value are written in the read-out's prefix and its range's
-  resolution, without blank places: a statistic of one reading is the reading as shown. The trend's axis labels take
-  the same prefix, their decimals following the axis step. An overload on show keeps its range's places.
+- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak in the Statistics view are
+  written in the read-out's prefix and its range's resolution, without blank places: a statistic of one reading is
+  the reading as shown. An overload on show keeps its range's places.
 - **The average and the standard deviation take one place more** (`Places::finer`): the average of many readings
   resolves more than one of them (see below), and a deviation below a count would otherwise read zero.
+- **The trend writes its axis, its marks and its cursor alike:** in the read-out's prefix while the values on the
+  axis fit its integer places, in the axis's own once they do not (volts read on an earlier range still on show while
+  the read-out is on millivolts: the chart reads in volts, not in thousands of millivolts). The axis labels' decimals
+  follow its step; the marks - the highest, the average, the lowest, the standard deviation - and the cursor share
+  one set: a place past the read-out's count, but no more than three past the labels' (`scale::mark_decimals`).
 - **SCPI writes every number with nine significant digits** in scientific notation (`-6.25665493E-06`), whatever
   the range, as Keysight's meters do: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?`
   gives the range in use and the resolution the read-out shows there (`"VOLT +1.00000000E+01,+1.00000000E-04"`).
 
 These cases are pinned by `every_range_reads_to_its_resolution`, `the_sign_and_the_point_keep_their_places_on_a_range`
-and `the_statistics_read_as_the_read_out_does` (`meter/src/app/tests.rs`).
+and `the_statistics_read_as_the_read_out_does` (`meter/src/app/tests.rs`), and the trend's by
+`the_trend_reads_in_the_read_out_s_prefix_while_its_values_fit` and `the_marks_share_one_set_of_decimals`
+(`meter/src/ui/scale.rs`).
 
 ## Every range at its rating
 
