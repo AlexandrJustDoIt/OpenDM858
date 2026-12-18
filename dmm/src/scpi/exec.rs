@@ -805,6 +805,8 @@ fn overload_bit(f: Function) -> u16 {
         Function::Cap => ques::CAPACITANCE_OVERLOAD,
         Function::Freq | Function::Period => ques::FREQUENCY_OVERLOAD,
         Function::Sensor => ques::TEMPERATURE_OVERLOAD,
+        // the range is the amps'
+        Function::DcPower | Function::AcPower => ques::CURRENT_OVERLOAD,
     }
 }
 

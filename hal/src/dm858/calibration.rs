@@ -233,7 +233,8 @@ pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
 /// 10 A one (the coarse row).
 pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
     match function {
-        WireFunction::Freq | WireFunction::Period | WireFunction::Sensor => None,
+        // power reads AC current's file for its amps and the user's power points (power_cal) for the rest
+        WireFunction::Freq | WireFunction::Period | WireFunction::Sensor | WireFunction::DcPower | WireFunction::AcPower => None,
         WireFunction::Cont | WireFunction::Diode => Some((function as u8, 0)),
         f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => Some((f as u8, 5)),
         f => Some((f as u8, range.max(0) as u8)),
@@ -291,6 +292,44 @@ pub fn factory_reads(function: WireFunction, range: i8, count: f64, m: Model) ->
     let (pts, _) = factory(f, r)?;
     let full = pts.iter().map(|p| p.reference.abs()).fold(0.0, f64::max);
     Some(reference_at(&pts, count)? * file_full_scale(function, range, m) / full)
+}
+
+/// Power's points in the user's calibration, under a function number no stock file has: per amps range the true zero
+/// against the converter's own (a point at reference 0, the count the amplifier on AGND reads less than its input
+/// open), and on two places of their own the same for the volts and the volts' scale (a count and the volts it is).
+pub const POWER_FILE: u8 = 12;
+pub const POWER_VOLTS_SCALE: u8 = 14;
+pub const POWER_VOLTS_ZERO: u8 = 15;
+
+/// Power's scales and zeros for an amps range as the calibrations give them: the amps a count by AC current's file
+/// for the range (its points' slope through the origin; that file's counts are the RMS converter's root times 100),
+/// the user's power points. `None` without AC current's file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerCal {
+    pub amps_per_count: f64,
+    /// counts: the true zero less the AGND zero
+    pub amps_offset: Option<f64>,
+    pub volts_offset: Option<f64>,
+    /// a count (from the volts' true zero) and the volts it read
+    pub volts_scale: Option<(f64, f64)>,
+}
+
+pub fn power_cal(range: i8, m: Model, cal: &UserCal) -> Option<PowerCal> {
+    let (f, r) = file_of(WireFunction::Aci, range)?;
+    let u = in_use_by(f, r, cal)?;
+    let (cr, rr) = u.points.iter().filter(|p| p.reference > 0.0).fold((0.0, 0.0), |(a, b), p| (a + p.count * p.reference, b + p.reference * p.reference));
+    if cr <= 0.0 || rr <= 0.0 || u.full <= 0.0 {
+        return None;
+    }
+    let slope = cr / rr;
+    let amps_per_count = 100.0 * file_full_scale(WireFunction::Aci, range, m) / (u.full * slope);
+    let mine = |r: u8| if cal.on { cal.of(POWER_FILE, r).last().map(|p| p.point) } else { None };
+    Some(PowerCal {
+        amps_per_count,
+        amps_offset: mine(range.max(0) as u8).map(|p| p.count),
+        volts_offset: mine(POWER_VOLTS_ZERO).map(|p| p.count),
+        volts_scale: mine(POWER_VOLTS_SCALE).filter(|p| p.count != 0.0 && p.reference.is_finite()).map(|p| (p.count, p.reference)),
+    })
 }
 
 /// The user's calibration file beside the app's settings (`state.txt` -> `calibration.txt`).

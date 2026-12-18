@@ -225,7 +225,8 @@ pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
         // continuity's 1 kOhm and the diode's 2 V, as the front end decodes them
         Function::Cont => 1000.0,
         Function::Diode => 2.0,
-        f => range::full_scale(f.wire(), index),
+        // a power range is the amps', its readings watts
+        f => range::reading_full_scale(f.wire(), index),
     };
     match r.function {
         Function::Sensor => Some(Places { factor: 1.0, prefix: "", int: 4, dec: 2 }),
@@ -357,6 +358,8 @@ pub fn full_scale_label(f: Function, index: u8) -> String {
     // there; hertz and seconds are what the counter reads, not what a range measures.
     let unit = match f {
         Function::Freq | Function::Period => Unit::Volt,
+        // power's range is the amps'
+        Function::DcPower | Function::AcPower => Unit::Amp,
         _ => f.unit(),
     };
     let (factor, prefix) = range_prefix(f, fs);

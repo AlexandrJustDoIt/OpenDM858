@@ -25,7 +25,7 @@ use crate::reading::{scpi_number, Unit};
 /// The first line.
 pub const HEADER: &str = "seq,time_s,timestamp,value,unit,function,range,status\n";
 
-const FLAGS: [(Status, &str); 14] = [
+const FLAGS: [(Status, &str); 15] = [
     (Status::OVERLOAD, "OVERLOAD"),
     (Status::SATURATED, "SATURATED"),
     (Status::NO_SIGNAL, "NO_SIGNAL"),
@@ -40,6 +40,7 @@ const FLAGS: [(Status, &str); 14] = [
     (Status::RANGE_SET, "RANGE_SET"),
     (Status::PEAKS_OVER, "PEAKS_OVER"),
     (Status::SETTLING, "SETTLING"),
+    (Status::UNSTEADY, "UNSTEADY"),
 ];
 
 /// How the readings' times become stamps: the system clock's time of the core's time zero, in Unix nanoseconds, and
@@ -108,6 +109,7 @@ fn unit_name(u: Unit) -> &'static str {
         Unit::DegreeCelsius => "degC",
         Unit::DegreeFahrenheit => "degF",
         Unit::Kelvin => "K",
+        Unit::Watt => "W",
         Unit::None => "",
     }
 }
@@ -168,7 +170,7 @@ mod tests {
     }
 
     fn reading(seq: u64, t_ns: u64, cfg: u16, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns, aperture_ns: 100_000_000, n: 16, cfg: ConfigKey(cfg), value, status, aux: None }
+        Reading { seq, t_ns, aperture_ns: 100_000_000, n: 16, cfg: ConfigKey(cfg), value, status, aux: None, power: None }
     }
 
     #[test]

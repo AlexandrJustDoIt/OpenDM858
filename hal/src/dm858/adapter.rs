@@ -165,6 +165,7 @@ impl<F: FrontEnd> Converter for Legacy<F> {
             code: 0,
             flags,
             aux,
+            power: None,
             truth: None,
         };
         self.index += 1;
@@ -219,6 +220,7 @@ impl<F: FrontEnd> Converter for Legacy<F> {
             Debug::LastDebug => DebugReply::Text(self.fe.last_debug()),
             // the old front end reads by a fixed cadence: it times nothing
             Debug::Timebase => DebugReply::Timebase(None),
+            Debug::PowerCounts => DebugReply::PowerCounts(None),
         })
     }
 }

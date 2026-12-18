@@ -172,6 +172,8 @@ pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32,
         opendm858_dmm::Function::Freq => want |= bit(led::FREQ),
         opendm858_dmm::Function::Period => want |= bit(led::PERIOD),
         opendm858_dmm::Function::Sensor => want |= bit(led::SENSOR),
+        // the stock has no power: no LED of its own
+        opendm858_dmm::Function::DcPower | opendm858_dmm::Function::AcPower => {}
     }
     // RUN LED inverted: on when running, off when hold.
     if !app.meter.is_holding() {

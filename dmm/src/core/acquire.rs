@@ -22,7 +22,7 @@
 //!   weighted by aperture); the Sensor function's temperature follows from the combined value; overload is the range
 //!   table's verdict or the front end's; then the user filter, the stored quantity (dB, dBm) and the limit verdict.
 
-use opendm858_hal::dm858::frontend::{Combine, Config, ConvFlags, Conversion, Converter, FrontEndError, Poll, Timing};
+use opendm858_hal::dm858::frontend::{Combine, Config, ConvFlags, Conversion, Converter, FrontEndError, Poll, PowerParts, Timing};
 use opendm858_hal::dm858::sensor::SensorType;
 
 use super::beeper;
@@ -194,6 +194,16 @@ const FLOOR_READINGS: u32 = 5;
 /// times.
 const RETRY_WITHIN: u32 = 10;
 const MAX_RETRIES: u8 = 4;
+
+/// What autorange and the range's overload judge of a conversion: its value; a power conversion's amps - the RMS where
+/// the conversion has it (AC power), else the mean's size.
+fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
+    match power {
+        Some(p) if p.amps_rms.is_finite() => f64::from(p.amps_rms),
+        Some(p) => f64::from(p.amps).abs(),
+        None => value,
+    }
+}
 
 /// The peaks of an input whose conversions ran from `lo` to `hi` (see PEAK_MARGIN).
 fn peaks(lo: f64, hi: f64) -> f64 {
@@ -408,8 +418,9 @@ impl<C: Converter> Acquisition<C> {
         ranges::count(self.hw())
     }
 
+    /// The highest range autorange takes (ranges::auto_top).
     fn top(&self) -> u8 {
-        self.count().saturating_sub(1)
+        ranges::auto_top(self.hw())
     }
 
     /// Autorange runs: a ranged function set to Auto (the counters keep their input range).
@@ -428,8 +439,8 @@ impl<C: Converter> Acquisition<C> {
         match self.setup.range {
             Range::Index(i) => i.min(n - 1),
             Range::Auto if matches!(hw, Function::Freq | Function::Period) => 0,
-            Range::Auto if previous == Some(hw) => self.range.min(n - 1),
-            Range::Auto => n - 1,
+            Range::Auto if previous == Some(hw) => self.range.min(ranges::auto_top(hw)),
+            Range::Auto => ranges::auto_top(hw),
         }
     }
 
@@ -605,9 +616,10 @@ impl<C: Converter> Acquisition<C> {
         }
         let f = self.hw();
         let saturated = c.flags.contains(ConvFlags::SATURATED);
+        let judged = judged_of(c.value, c.power);
         if self.phase == Phase::Search {
             // the search decides on one conversion: never under the floor peaks over a range set
-            let t = ranges::autorange(f, self.range, c.value, saturated).max(self.peaks_floor.unwrap_or(0));
+            let t = ranges::autorange(f, self.range, judged, saturated).max(self.peaks_floor.unwrap_or(0));
             if t != self.range {
                 self.counters.discarded += 1;
                 self.configure(t, now)?;
@@ -626,11 +638,11 @@ impl<C: Converter> Acquisition<C> {
             self.configure(self.range + 1, now)?;
             return Ok(Step::Busy);
         }
-        if self.auto() && self.range < self.top() && (saturated || ranges::overloads(f, self.range, c.value)) {
+        if self.auto() && self.range < self.top() && (saturated || ranges::overloads(f, self.range, judged)) {
             // autorange: an overload below the top range searches again at once; the block is cut short
             self.counters.discarded += 1;
             self.drop_block();
-            let t = ranges::autorange(f, self.range, c.value, saturated);
+            let t = ranges::autorange(f, self.range, judged, saturated);
             self.configure(t, now)?;
             return Ok(Step::Busy);
         }
@@ -672,6 +684,10 @@ impl<C: Converter> Acquisition<C> {
             if c.flags.contains(ConvFlags::EXTRAPOLATED) {
                 status.insert(Status::EXTRAPOLATED);
             }
+            if c.flags.contains(ConvFlags::UNSTEADY) {
+                // power: a load whose changes the converters' filters hide - no number for it, and why
+                status.insert(Status::UNSTEADY | Status::OVERLOAD);
+            }
             if c.flags.contains(ConvFlags::PEAKS_OVER) {
                 // (a range set by hand) peaks where the range's amplifier clips: the value cannot be trusted - an
                 // overload, and why; no conversion of the block is clean to keep, the converter's filter spans
@@ -699,8 +715,9 @@ impl<C: Converter> Acquisition<C> {
         }
         let combined = combine(self.timing.combine, &convs);
         let aux = last.aux;
+        let power = PowerParts::combine(convs.iter().filter_map(|c| c.power));
         let mut measured = combined;
-        let mut judged = combined;
+        let mut judged = judged_of(combined, power);
         let hw = self.hw();
         if s.function == Function::Sensor {
             // what the sensor itself read - a thermistor's or an RTD's ohms, a diode's or a thermocouple's volts -
@@ -716,7 +733,7 @@ impl<C: Converter> Acquisition<C> {
             }
         } else if !status.contains(Status::NO_SIGNAL) {
             // a range set by hand shows what its converter carries past its overload point (ranges::shown_to)
-            let over = if self.auto() { ranges::overloads(hw, self.range, combined) } else { ranges::overloads_shown(hw, self.range, combined) };
+            let over = if self.auto() { ranges::overloads(hw, self.range, judged) } else { ranges::overloads_shown(hw, self.range, judged) };
             if over {
                 status.insert(Status::OVERLOAD);
             }
@@ -728,7 +745,8 @@ impl<C: Converter> Acquisition<C> {
         let item = filter::Item { value: measured, t0: first.t_start_ns(), t1: last.t_end_ns, n: convs.len() as u32 };
         self.last_block = convs;
         let out = if status.is_measurement() {
-            let fs = ranges::full_scale(hw, self.range);
+            // the window as a share of the range's full scale; power's range is the amps', its window the reading's
+            let fs = if hw.is_power() { 0.0 } else { ranges::full_scale(hw, self.range) };
             self.filter.push(item, fs)
         } else {
             self.filter.reset();
@@ -752,6 +770,7 @@ impl<C: Converter> Acquisition<C> {
             value: s.quantity.value(out.item.value),
             status,
             aux,
+            power,
         };
         match s.limits.judge(&r, r.value - s.rel.unwrap_or(0.0)) {
             Some(Verdict::Low) => r.status.insert(Status::LIMIT_LO),

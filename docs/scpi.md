@@ -119,7 +119,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 
 ### Keysight Truevolt (the default)
 
-323 commands.
+339 commands.
 
 #### IEEE 488.2 common commands
 
@@ -225,6 +225,8 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `CONFigure:FREQuency` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:FRESistance` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:PERiod` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
+| `CONFigure:POWer:AC` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
+| `CONFigure:POWer[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:RESistance` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:TEMPerature` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:VOLTage[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
@@ -315,6 +317,8 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `MEASure:FREQuency?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:FRESistance?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:PERiod?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
+| `MEASure:POWer:AC?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
+| `MEASure:POWer[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:RESistance?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:TEMPerature?` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | CONFigure, then READ? |
 | `MEASure:VOLTage[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
@@ -449,6 +453,18 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `[SENSe:]PERiod:TIMeout:AUTO`, `[SENSe:]PERiod:TIMeout:AUTO?` | `{OFF\|ON}` | Automatic timeout of a measurement without signal (kept) |
 | `[SENSe:]PERiod:VOLTage:RANGe:AUTO`, `[SENSe:]PERiod:VOLTage:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
 | `[SENSe:]PERiod:VOLTage:RANGe[:UPPer]`, `[SENSe:]PERiod:VOLTage:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |
+| `[SENSe:]POWer:AC:NULL:VALue`, `[SENSe:]POWer:AC:NULL:VALue?` | `{<value>\|MIN\|MAX\|DEF}` | The null value (null value auto off) |
+| `[SENSe:]POWer:AC:NULL:VALue:AUTO`, `[SENSe:]POWer:AC:NULL:VALue:AUTO?` | `{OFF\|ON}` | The null value taken from the reading on show when the null goes on |
+| `[SENSe:]POWer:AC:NULL[:STATe]`, `[SENSe:]POWer:AC:NULL[:STATe]?` | `{OFF\|ON}` | The function's null (REL): its value taken off every reading |
+| `[SENSe:]POWer:AC:RANGe:AUTO`, `[SENSe:]POWer:AC:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
+| `[SENSe:]POWer:AC:RANGe[:UPPer]`, `[SENSe:]POWer:AC:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |
+| `[SENSe:]POWer:AC:SECondary`, `[SENSe:]POWer:AC:SECondary?` | `{"OFF"\|"CALCulate:DATA"}` | The secondary value DATA2? gives: the reading before the math, or the sensor's own value |
+| `[SENSe:]POWer[:DC]:NULL:VALue`, `[SENSe:]POWer[:DC]:NULL:VALue?` | `{<value>\|MIN\|MAX\|DEF}` | The null value (null value auto off) |
+| `[SENSe:]POWer[:DC]:NULL:VALue:AUTO`, `[SENSe:]POWer[:DC]:NULL:VALue:AUTO?` | `{OFF\|ON}` | The null value taken from the reading on show when the null goes on |
+| `[SENSe:]POWer[:DC]:NULL[:STATe]`, `[SENSe:]POWer[:DC]:NULL[:STATe]?` | `{OFF\|ON}` | The function's null (REL): its value taken off every reading |
+| `[SENSe:]POWer[:DC]:RANGe:AUTO`, `[SENSe:]POWer[:DC]:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
+| `[SENSe:]POWer[:DC]:RANGe[:UPPer]`, `[SENSe:]POWer[:DC]:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |
+| `[SENSe:]POWer[:DC]:SECondary`, `[SENSe:]POWer[:DC]:SECondary?` | `{"OFF"\|"CALCulate:DATA"}` | The secondary value DATA2? gives: the reading before the math, or the sensor's own value |
 | `[SENSe:]RESistance:APERture`, `[SENSe:]RESistance:APERture?` |  | Not available: Integration time in seconds (34465A/70A) (-203) |
 | `[SENSe:]RESistance:APERture:ENABled`, `[SENSe:]RESistance:APERture:ENABled?` |  | Not available: Integration time in seconds (34465A/70A) (-203) |
 | `[SENSe:]RESistance:NPLCycles`, `[SENSe:]RESistance:NPLCycles?` | `{<PLCs>\|MIN\|MAX\|DEF}` | Integration time in power-line cycles: 0.4, 5 or 20 (a value between rounds up) |
@@ -596,7 +612,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 
 ### HP 34401A
 
-118 commands.
+126 commands.
 
 #### IEEE 488.2 common commands
 
@@ -662,6 +678,8 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `CONFigure:FREQuency` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:FRESistance` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:PERiod` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
+| `CONFigure:POWer:AC` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
+| `CONFigure:POWer[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:RESistance` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:TEMPerature` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:VOLTage[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
@@ -724,6 +742,8 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `MEASure:FREQuency?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:FRESistance?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:PERiod?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
+| `MEASure:POWer:AC?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
+| `MEASure:POWer[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:RESistance?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:TEMPerature?` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | CONFigure, then READ? |
 | `MEASure:VOLTage[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
@@ -778,6 +798,10 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `[SENSe:]PERiod:APERture`, `[SENSe:]PERiod:APERture?` | `{<seconds>\|MIN\|MAX\|DEF}` | The counter's gate time: 25 ms, 100 ms or 400 ms (a value between rounds up) |
 | `[SENSe:]PERiod:VOLTage:RANGe:AUTO`, `[SENSe:]PERiod:VOLTage:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
 | `[SENSe:]PERiod:VOLTage:RANGe[:UPPer]`, `[SENSe:]PERiod:VOLTage:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |
+| `[SENSe:]POWer:AC:RANGe:AUTO`, `[SENSe:]POWer:AC:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
+| `[SENSe:]POWer:AC:RANGe[:UPPer]`, `[SENSe:]POWer:AC:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |
+| `[SENSe:]POWer[:DC]:RANGe:AUTO`, `[SENSe:]POWer[:DC]:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
+| `[SENSe:]POWer[:DC]:RANGe[:UPPer]`, `[SENSe:]POWer[:DC]:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |
 | `[SENSe:]RESistance:NPLCycles`, `[SENSe:]RESistance:NPLCycles?` | `{<PLCs>\|MIN\|MAX\|DEF}` | Integration time in power-line cycles: 0.4, 5 or 20 (a value between rounds up) |
 | `[SENSe:]RESistance:RANGe:AUTO`, `[SENSe:]RESistance:RANGe:AUTO?` | `{OFF\|ON\|ONCE}` | Autorange: on, off (the range it is on stays), or once |
 | `[SENSe:]RESistance:RANGe[:UPPer]`, `[SENSe:]RESistance:RANGe[:UPPer]?` | `{<range>\|MIN\|MAX\|DEF}` | Fixed range (autorange off): the smallest range that holds the value |

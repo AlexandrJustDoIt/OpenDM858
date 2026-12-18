@@ -90,7 +90,7 @@ fn ad1_r22(cfg: &Config) -> Option<u8> {
         F::Diode => 0x14,
         // the stock row's: AD1 over 256, the chip's fastest, a result every 1.5625 ms - the beeper judges each one
         F::Cont => 0x00,
-        F::Acv | F::Aci | F::Freq | F::Period | F::Cap => return None,
+        F::Acv | F::Aci | F::DcPower | F::AcPower | F::Freq | F::Period | F::Cap => return None,
     })
 }
 
@@ -103,7 +103,8 @@ pub fn period_ticks(cfg: &Config) -> u64 {
     }
     match cfg.function {
         F::Acv => rms_ticks(0xb0, 0xe0),
-        F::Aci => rms_ticks(0x80, 0xf0),
+        // power runs on AC current's row
+        F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
         _ => gate_ticks(cfg.rate),
     }
 }
@@ -154,6 +155,9 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
         F::Cont => (10 * MS, 2),
         // the input's coupling capacitor and the RMS converter's filter
         F::Acv | F::Aci => (500 * MS, 1),
+        // the converters' start, their zero on AGND and the inputs' settling run in the front end (native::PowerWatch)
+        // before its first conversion
+        F::DcPower | F::AcPower => (0, 1),
         F::Freq | F::Period => (200 * MS, 1),
         F::Cap => (0, 1),
     }
@@ -255,7 +259,7 @@ mod tests {
         for cfg in configs() {
             let row = stock_config::row_for(&cfg).unwrap_or_else(|e| panic!("{cfg:?}: {e:?}")).hy3131;
             let from_row = match cfg.function {
-                WireFunction::Acv | WireFunction::Aci => {
+                WireFunction::Acv | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => {
                     assert!(reg(&row, 0x29) & 0x80 != 0, "{cfg:?}: the row runs no RMS converter");
                     rms_ticks(reg(&row, 0x26), reg(&row, 0x29))
                 }

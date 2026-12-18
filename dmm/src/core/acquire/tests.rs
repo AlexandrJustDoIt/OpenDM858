@@ -190,7 +190,7 @@ fn check(rig: &Rig) {
         let n = ranges::count(label.function);
         let autoranged = label.auto && n > 1 && !matches!(label.function, Function::Freq | Function::Period);
         if autoranged && r.status.contains(Status::OVERLOAD) {
-            assert_eq!(label.range, n - 1, "{r:?}: an overload below the top range in autorange");
+            assert_eq!(label.range, ranges::auto_top(label.function), "{r:?}: an overload below autorange's top range");
         }
         prev = Some(r);
     }
@@ -819,6 +819,7 @@ fn the_combinations_weigh_by_aperture() {
         code: 0,
         flags: ConvFlags::NONE,
         aux: None,
+        power: None,
         truth: None,
     };
     assert_eq!(combine(Combine::Mean, &[c(1.0, 1), c(3.0, 3)]), 2.5);
@@ -899,4 +900,49 @@ fn a_probe_asked_once_runs_once() {
     rig.run(5 * S, 0, 0);
     assert_eq!(rig.acq.counters().probes, 1, "once");
     check(&rig);
+}
+
+/// Power: watts from the volts and the amps at once, with them as its parts; autorange judges the amps, and amps past
+/// a range set by hand are an overload whatever the watts.
+#[test]
+fn power_reads_watts_and_ranges_on_the_amps() {
+    let setup = Setup { function: Function::DcPower, range: Range::Auto, rate: Rate::Medium, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 1, setup);
+    rig.input(Function::Dcv, 5.0);
+    rig.input(Function::Dci, 0.008);
+    rig.run(4 * S, 0, 0);
+    check(&rig);
+    let r = *rig.readings().last().unwrap();
+    assert!((r.value - 0.04).abs() < 1e-6 && r.is_measurement(), "{r:?}");
+    let p = r.power.unwrap();
+    assert!((p.volts - 5.0).abs() < 1e-4 && (p.amps - 0.008).abs() < 1e-7, "{p:?}");
+    assert_eq!(rig.label(&r).range, 2, "8 mA: the 10 mA range");
+    rig.set(Setup { range: Range::Index(3), ..setup });
+    rig.input(Function::Dci, 0.15);
+    let until = rig.now + 2 * S;
+    rig.run(until, 0, 0);
+    let r = *rig.readings().last().unwrap();
+    assert!(r.status.contains(Status::OVERLOAD), "150 mA on 100 mA: {r:?}");
+    // AC power: the RMS
+    rig.set(Setup { function: Function::AcPower, range: Range::Auto, ..setup });
+    rig.input(Function::Acv, 2.0);
+    rig.input(Function::Aci, 0.05);
+    let until = rig.now + 4 * S;
+    rig.run(until, 0, 0);
+    check(&rig);
+    let r = *rig.readings().last().unwrap();
+    let p = r.power.unwrap();
+    assert!((r.value - 0.1).abs() < 1e-6 && (p.volts_rms - 2.0).abs() < 1e-4 && (p.amps_rms - 0.05).abs() < 1e-6, "{r:?}");
+    assert_eq!(rig.label(&r).range, 3, "50 mA: the 100 mA range");
+    // autorange stays on the mA jack's ranges: 0.5 A is an overload there; the 1 A range set by hand reads it
+    rig.input(Function::Aci, 0.5);
+    let until = rig.now + 3 * S;
+    rig.run(until, 0, 0);
+    let r = *rig.readings().last().unwrap();
+    assert!(r.status.contains(Status::OVERLOAD) && rig.label(&r).range == 3, "{r:?}");
+    rig.set(Setup { function: Function::AcPower, range: Range::Index(4), ..setup });
+    let until = rig.now + 3 * S;
+    rig.run(until, 0, 0);
+    let r = *rig.readings().last().unwrap();
+    assert!((r.value - 1.0).abs() < 1e-5 && r.is_measurement(), "{r:?}");
 }

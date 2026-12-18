@@ -1,96 +1,95 @@
-# DC power: volts and amps at once
+# Power: volts and amps at once
 
-The HY3131 can measure power and the stock DM858 does not offer it. This page is what the chip has for it, what the
-board does with the chip, what was measured on a meter, and how a DC power reading (volts times amps) can be built
-on that. The power reading itself is not in the firmware yet.
+The HY3131 measures power itself: two fast converters that sample together, and a block that averages their
+product. The stock DM858 does not use it. This page is what the chip has for power (from the datasheet and its block
+diagram), what the board lets it see, everything that was measured on one meter, the model of the chip's AC/DC split
+that the measurements established, and the firmware built on it: the DC power and AC power functions of the front end
+and the core ([The firmware](#the-firmware); the screen's keys for them are still to come).
+
+## The answer
+
+Power is the mean of the product of volts and amps, not the product of their means. A meter that reads volts, then
+amps, misses whatever moves between the two and within them: on a 100 Hz ripple through a resistor the product of
+the two readings is 22 % low, however accurate each one is. The chip's two fast converters, AD2 (amps) and AD3
+(volts), sample together, and the chip averages their product: that is the basis. What it takes, all measured:
+
+1. **AD2 and AD3 started on one clock edge.** Started by two register writes, as a row write does, they pair their
+   samples differently every time: the product at 1 kHz came out anywhere from 29 % low to 4 % high. With the chip's
+   crystal stopped while both are switched on, they start on its first edge, and the product repeats.
+2. **The phase trimmed** with `SPHACAL` (R36), as the datasheet means it to be.
+3. **The volts on the 10 kOhm tap**: the 100 kOhm tap the DC volts row uses is 22 % low at 5 kHz.
+4. **Every 53 ms update read, and the AC/DC split rebuilt.** The chip's split into a DC part (window means) and an AC
+   part (a high-passed product) is exact above 15 Hz, but a load that changes at 0.3 to 12 Hz is counted up to 3.7
+   times - a load switched on and off twice a second read 85 % high. The split is now known exactly (below); from
+   consecutive updates the true mean product follows, within about 3 % for sines and steps at 0.2 to 6 Hz. 7 to
+   11 Hz, around half the update rate, cannot be recovered, and has to be flagged.
+5. **Zeros and scales set against a precise reference**: AD1 with the fast converters stopped meanwhile, or - as the
+   firmware does now - the converters' zero on AGND at each start and the user's calibration against DC volts.
+6. **The app's own row writes** (a range change, the die probe) restart AD2 the plain way: the start of point 1 has
+   to follow each.
+
+What it gives, against an independent truth (the meter's own DC volts, AC volts and DC current, read on their own
+rows): DC power within 0.08 %; steady AC from 50 Hz to 5 kHz within 0.1 to 0.4 %, about the truth's own uncertainty;
+a bandwidth of about 15 kHz. Not checked yet: the 1 A and 10 A ranges with real currents, the high-voltage taps with
+real voltages, and reactive loads.
 
 ## What the chip has
 
-From the [datasheet](../datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf):
+From the [datasheet](../datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf), section 13.2 and its block diagram (page 32),
+sections 6, 8 to 11:
 
-- Three converters. AD1 is the precise one (24 bits, slow). AD2 and AD3 are fast ones (19 bits), each with an input
-  selector of its own: the + input is one of OP1O, OP2O, PB4, PB7, the - input one of RLU, AGND, PB3, PB5.
-- Two op-amps, OP1 and OP2, whose + input is one of SENSE, FB, RLU, AGND and four PB pins.
-- A block after the fast converters that gives the mean of the square of one of them, or - with `SVXI` - the mean
-  of AD2 times AD3: real power. `SPHACAL` (R36) trims the phase between the two.
+- **Clocks.** One crystal, 4.9152 MHz (`ENOSC`, R33 bit 5). AD1 samples at that over 30; AD2 and AD3 share one
+  clock, the crystal over 2 or over 4 (`SAD2CLK`, R26 bit 3), and one oversampling ratio (`AD2OSR`, R26 bits 2-0,
+  32 to 1024). With over 2 and 32, a sample every 13 us (76.8 kHz).
+- **Inputs.** AD2's and AD3's + inputs are each one of OP1O, OP2O, PB4, PB7; the - inputs one of RLU, AGND, PB3, PB5
+  (R27, R35); one reference for both (`SAD2RH`, `SAD2RL`, R27). Input gains 0.5, 1, 1.5, 2 (`AD2IG` R25 bits 7-6,
+  `AD3IG` R35 bits 3-2); reference gains 1 or 1/3 (`AD2RG` R26 bit 4, `AD3RG` R34 bit 4); choppers (`ENCHOPAD2`
+  R26 bit 5, `ENCHOPAD3` R34 bit 5) that halve the rate. "When AD2 and AD3 is used at the same time, it is
+  suggested to connect AD2IN and AD3IN to AGND or to different PB<x> input."
+- **The filters (the block diagram).** Each converter goes through a comb filter (sinc^3) to its 19-bit data, then
+  into a low-pass filter of its own and a high-pass filter of its own: two low-pass filters, not one. Two product
+  chains, each averaged: the upper one multiplies X (AD2, high-passed) by X, or by Y with `SVXI` (R34 bit 3); the
+  lower one squares Y (AD3, high-passed). `SDO23` (R34 bit 2) only chooses what the registers show: AD2's or AD3's
+  data word (R03-R05), low-pass mean (R06-R08) and chain (R09-R0D). So with `SVXI` on, the product and AD3's sum of
+  squares run at once, and so do both means. The diagram names the upper chain RMS_V and the lower RMS_I: the
+  designers meant AD2 for the volts, AD3 for the amps.
 
-## What the stock firmware uses
+  | `SDO23` | `SVXI` | R09-R0D | R06-R08 |
+  |---|---|---|---|
+  | 0 | 0 | mean of X^2 | X's low-pass mean |
+  | 0 | 1 | mean of X*Y | X's low-pass mean |
+  | 1 | either | mean of Y^2 | Y's low-pass mean |
 
-All hundred register rows of the stock (`hal/src/dm858/stock_config.rs`) were read for this:
+- **Formats.** Data words and low-pass means: 19 bits, sign-extended to 24. The chain: 38 bits sign-extended to 40,
+  signed (a product can be negative).
+- **The window.** `LPFBW` (R29 bits 5-3) sets how many samples a low-pass mean and a chain's mean take. The register
+  table says the output rate is the input rate over that number; measured, the outputs come twice as often (below).
+- **`SPHACAL` (R36).** "To measure Power, set AD2 and AD3 output in the same phase": bit 7 chooses whether AD2 lags
+  (0) or leads (1) AD3, bits 6-0 by how many AD2 clock periods (0.41 us each with the clock over 2). "SPHACAL must be
+  set first, then set ENAD2 and ENAD3 as 1."
+- **AD1 and the fast ones.** "When AD1 and AD2/AD3 is on, users must not turn on/off AD to avoid different AD1
+  Offset problem" (footnote 7).
+- **Flags.** INTF (R1E): `RMSF`, `LPFF`, `AD1F`, `AD2F`, cleared when the register is read - the app's own loop reads
+  it, so a tool must not.
+- **Specifications.** AD2 and AD3's gain drifts 10 ppm/C (30 at most), AD1's 2.5. The op-amps' offset is up to
+  2 mV without a chopper and 20 uV with one; only OP1 has a chopper (`OP1CHOP`, R33 bits 7-6, 1 or 2 kHz). AD2 and
+  AD3 together draw about 3.1 mA.
 
-- No row switches AD3 on (R34 bit 7) and none switches OP2 on (R32 bit 7).
-- AC volts: OP1 on SENSE, then parts outside the chip, then PB4 into AD2.
-- AC current: the shunt at PB1 into OP1, its output into AD2. DC current: the same into AD1, or PB1 straight into
-  AD1 on the rows without gain.
-- So both AC paths need the one op-amp the stock uses, and the stock's table of main and second measurements has
-  no pair of a voltage and a current.
+What the stock firmware uses: none of its hundred rows (`hal/src/dm858/stock_config.rs`) switches AD3 or OP2 on.
+AC volts goes from SENSE through OP1 and parts outside the chip to PB4 into AD2; AC current from the shunt at PB1
+through OP1 into AD2. R36 reads `0C` on the unit measured; no row of ours writes it.
 
-## The relay outputs
+## The V jack's coupling (Q1)
 
 The relays hang on a shift register's outputs, Q0 to Q6; what each one switches is in [FrontEnd.md](FrontEnd.md),
-traced on a board, and the bytes for each function and range are in [dm858-595-map.md](../dm858-595-map.md). The
-one that matters here is Q1, the V jack's coupling: **with Q1 at 1 the jack is connected straight through and a DC
-voltage on it reaches the front end; with Q1 at 0 it sits behind a 100 nF capacitor.** The stock has Q1 at 0 only
-in AC volts, frequency and period, where a 5 V DC source reads 1 mV.
+traced on a board, and the bytes for each function and range are in [dm858-595-map.md](../dm858-595-map.md). The one
+that matters here is Q1: **with Q1 at 1 the V jack is connected straight through and a DC voltage on it reaches the
+front end; with Q1 at 0 it sits behind a 100 nF capacitor.** The stock has Q1 at 0 only in AC volts, frequency and
+period. Power needs Q1 at 1, which the stock's AC current bytes have.
 
-## What was measured
-
-On one DM858, with register writes over the command FIFO (`reg RR VV`, `readad`) and the relays left as each
-function sets them. Every change was undone by choosing the function again.
-
-**The second op-amp works.** AC volts, 1 V range, a function generator at 1 kHz on the V jack. OP2 on with its
-+ input on SENSE (`reg 32 88`), AD3 on with its data in the read-out (`reg 34 85`; R35 is `50`, OP2O - AGND, in
-the stock's row already). The mean-square register:
-
-| Input | The stock's path (AD2) | OP2 and AD3 |
-|---|---|---|
-| 0.6 Vpp | 7.07e8 | 4.84e6 |
-| 0.3 Vpp | 1.76e8 | 1.21e6 |
-| OP2's + input on AGND | | about 4500 |
-| OP2 off | | about 1.2e5 |
-| AD3's gain 1 for 0.5 | | 1.92e7 |
-
-Half the input gives a quarter on both paths, the signal goes with OP2's input and with OP2 itself, and the gain
-step gives 3.96 times. So OP2's feedback is wired on the board and OP2 carries what is on SENSE to a fast converter,
-at about a third of the stock path's gain.
-
-**Volts and amps at once.** A 5 V DC supply: its positive side on the V jack and through a load into the current
-jack, its return on COM (the wiring below). 10.3 mA flowed.
-
-| What | Result |
-|---|---|
-| DC current, 100 mA range, 5 V on the V jack | 10.32 mA |
-| DC current, 10 mA range, 5 V on the V jack | 10.251 mA |
-| DC current, 1 A range | 18.7 mA |
-| DC current, top range, and auto range | overload: AD1 at 3.69e6 counts |
-| AC volts | 1.09 mV: the AC path blocks DC |
-| DC volts, 10 V range (byte `07`): OP2 on SENSE into AD2 (`reg 26 b0`, `reg 29 60`; R27 is `55` already) | 4680 counts for 4.997 V, 37 with OP2 on AGND |
-| the same, DC volts' main reading meanwhile | 5.02 V for 4.997 V |
-| DC current, 1 A range (byte `06`), the divider written in (`2a 22`, `2d 90`, `2e 28`, `2f a0`), OP2 on SENSE into AD2 | **4900 counts**: the volts, while AD1 measures the amps |
-| the same without the divider | saturated |
-
-So in one relay state, by registers alone, the amps go the stock's way into AD1 and the volts go through the
-divider, SENSE and OP2 into a fast converter.
-
-**The voltage got into two current ranges, and Q1 is why.** In the table above the 1 A range reads 8 mA too much
-and the top range an overload - and auto range starts on the top range, so DC current on auto showed "OL" and
-stayed there. With the lead pulled from the V jack, auto range settled on 9.41 mA. Then the two ranges' rows were
-written again with other relay bytes (`rawcfg`), the 5 V back on the V jack and 9 mA flowing:
-
-| Range | The stock's byte | Reading | Q1 off | Reading |
-|---|---|---|---|---|
-| top (10 A) | `02` | 3.7e6 counts, overload | `00` | 1988 counts, 9 mA |
-| top, Q0 on as well | `03` | 7350 counts, 39 mA | `01` | 1814 counts, 9 mA |
-| 1 A | `06` | 17.7 mA | `04` | 8.9 mA |
-| 100 mA | `2e` | 9.00 mA | `2c` | 9.02 mA |
-| 10 mA | `2e` | 8.94 mA | `2c` | 8.98 mA |
-
-Without a voltage the top range read the same with `00` as with `02` (1820 and 1864 to 1972 counts).
-
-Then against a reference: a Keysight 34461A in series with the current jack, the meter on Slow, the 5 V on the V
-jack. The supply's current wandered by a percent meanwhile, so on the two ranges where the answer was not plain the
-two bytes took turns twelve times and every reading was divided by the reference's readings just before and after
-it (24 pairs each):
+A 5 V DC supply, its positive side on the V jack and through a load into the current jack (the wiring below), 9 mA:
+with Q1 at 1 and no divider, the undivided voltage got into two current ranges (1 A read 17.7 mA, the top range
+overloaded). Against a Keysight 34461A in series, the meter on Slow, 24 pairs each:
 
 | Range | Q1 on, the stock's byte | Q1 off |
 |---|---|---|
@@ -99,86 +98,410 @@ it (24 pairs each):
 | 100 mA | **+0.48 %** +- 0.08 | +0.02 % +- 0.07 |
 | 10 mA | +0.01 % +- 0.09 | -0.09 % +- 0.11 |
 
-So the firmware writes every DC current range without Q1 (`1c`, `1c`, `2c`, `2c`, `04`, `00`, `00`:
-`dc_current_byte` in `hal/src/dm858/stock_config.rs`). With that, DC current on auto settles on the current with
-the 5 V on the V jack, and the ranges from 10 mA up read it. The 100 uA and 1 mA ranges were changed without a
-measurement of their own (they need a smaller current than the 9 mA at hand): with the V jack open, as in
-calibration, Q1 has nothing to let in, and the top range reads the same either way then. Still to do: those two
-ranges against a reference, with and without a voltage on the V jack; a large current on the top ranges. AC current
-keeps the stock's bytes on every range: not measured.
+So the firmware writes every DC current range without Q1 (`dc_current_byte` in `hal/src/dm858/stock_config.rs`).
+With the 10 V divider written into the row, Q1 on does not move the current: 100 mA -0.21 % against -0.19 % on its
+own row, 1 A -1.50 % against -0.97 % (the 34461A); and in the AD1 tests below the 1 A range read its own row's value
+within 0.02 mA at Slow and at Fast.
 
-**Q1 on is harmless once the divider is in, and the main converter can take both readings.** Power needs Q1 on:
-it is what lets the V jack's DC in. Same wiring, 5 V and 9 mA, the 34461A in series, the meter on Slow, each state
-in turn four times:
+## Why not AD1
 
-| State | 100 mA range against the reference | 1 A range |
+### Volts and amps in turn
+
+In one relay state (the current range's, Q1 on) AD1 can read the amps with the range's row and the volts with the
+DC volts row: the counts for 4.997 V agreed to a ten-thousandth with DC volts' own (2860992 against 2860592 to
+2860880), and no relay moves. Each switch of rows needs 0.6 to 1 s for AD1 to settle fully (the 10 V divider's
+35 ms, then a 0.3 s tail: -390 ppm at 300-400 ms, -50 ppm at 1 s).
+
+But two readings in turn are not power. 4 V plus a 100 Hz sine of 6 Vpp through 471.6 Ohm:
+
+| | Power |
+|---|---|
+| truth, (Vdc^2 + Vac^2)/R from the meter's own DC and AC volts | 34.755 mW |
+| volts times amps, each read on its own | 27.074 mW, **-22.1 %** |
+| AD2 + AD3, the means' product plus the chip's mean product | 34.661 mW, -0.27 % |
+
+On plain DC both are right. Anything that moves - ripple, a pulsed load, a load on a source with resistance - is
+lost to the readings in turn.
+
+### AD1 with a fast converter beside it
+
+AD1 for the amps and AD2 for the volts at the same time fails on the datasheet's footnote 7. Each time AD2 is
+switched on, or AD1 restarted while AD2 runs, AD1's offset lands on one of two levels, about half the time each,
+steady to 1 uA - the same at 0 V, so an offset, not a gain:
+
+| AD2's setting (R26) | 100 mA range | 1 A range |
 |---|---|---|
-| the range's own row, Q1 off | -0.19 % +- 0.10 | -0.97 % +- 0.09 (one digit of that range is 1 %) |
-| the 10 V divider written into the row, Q1 on | -0.21 % +- 0.08 | -1.50 % +- 0.09 |
-| the same with OP2 and AD2 on, reading the volts (4903 counts, steady) | +1.49 % +- 0.31 | +73 % +- 12 |
+| `B0` (chopper on, clock over 2) | +71 or +277 uA | +2.5 or +10 mA |
+| `90` (chopper off), `A0` (`AD2RG` off) | +71 or +279 uA | |
+| `B8`, `98` (clock over 4) | +3 or +158 uA | |
+| started on one clock edge (below), `B0` | **+276 uA, 13 starts of 13** | +10.0 mA, 5 of 5 |
+| started on one clock edge, `B8` | **+156 uA, 6 of 6** | +5.58 mA, 5 of 5 |
 
-So what got into the current was the undivided voltage: with the divider in, Q1 on does not move the 100 mA
-range. A fast converter running beside AD1 does, and badly where the shunt's signal is small.
+AD1 samples at the crystal over 30, AD2 at over 2 or over 4: which of two parities they start on decides the level.
+Started together, the level repeats, and creeps 1 to 3 uA in 90 s; but AD2 sampling the volts also leaks about
+2.3 uA per volt into AD1. Against AD1's own rows, -15 to +15 mA, 100 mA range, Medium:
 
-Then the volts on the main converter, in the current's relay state: DC volts' 10 V row written in while the meter
-stood on DC current's 100 mA range.
+| | AD1 amps + AD2 volts | AD2 amps + AD3 volts |
+|---|---|---|
+| volts, after a straight-line fit to AD1 | +-1.4 mV over +-7.2 V | +-1.4 mV |
+| amps | -27 to +6 uA after the meter's own offset; +-6 uA with the leak taken out too | +-6 uA after a gain and offset fit (+11 at zero) |
 
-| State | AD1 counts for 4.997 V |
-|---|---|
-| DC volts, 10 V range, as the firmware sets it (byte `07`) | 2860992, 2860688 |
-| that row in the current range's relay state, Q1 on (byte `2e`) | 2860592, 2860880, 2860560, 2860672 |
-| the same with Q1 off (byte `2c`) | 15536, 12160 |
+So AD1 beside a fast converter gains nothing over the two fast converters, and costs a start sequence, an offset to
+measure again and again, and a leak to correct.
 
-The same counts to a ten-thousandth: in one relay state AD1 reads the volts with one row and the amps with another.
+## AD2 and AD3
 
-## A DC power reading
+### The set-up
 
-What the measurements allow, best first:
+The core on an AC current range: its row has AD1 off and AD2 on the amps (OP1 on the shunt at PB1, AD2 on OP1O against
+PB3, the input common), and its relay byte has Q1 at 1. Registers written over the row:
 
-1. **AD1 for both, in turn.** The relays stay as the current range has them, with Q1 on. Two register rows take
-   turns: the current range's row with the divider written in, and the volts row. No relay moves, both readings
-   keep AD1's resolution and DC volts' calibration may carry over (the counts above agree). Power is the product
-   of two readings taken one after the other; energy is its sum over time.
-2. **Both at once**, the volts on a fast converter through OP2 beside the amps on AD1. It works, but the fast
-   converter shifts AD1 (the table above) and gives the volts 19 bits only. It is the way for real AC power, not
-   for DC.
+| Register | Value | What |
+|---|---|---|
+| 2A, 2D, 2E, 2F | `22`, `0D`, `28`, `A0` | the 10 V volts through the 10 kOhm tap onto SENSE (AC volts 10 V's divider) |
+| R32 | `8D` | OP2 on, its + input on SENSE; OP1 on, on PB1 (as the row); `BB` both on AGND, for the zero |
+| R35 | `5C` | AD3 on OP2O against AGND, input gain 2 (the firmware: `54`, gain 1 - [Starting the converters](#starting-the-converters)) |
+| R34 | `98` | AD3 on, reference gain 1/3, `SVXI` (the product); the firmware keeps `SDO23` on between its reads (`9C`) |
+| R36 | `06` | `SPHACAL`: AD2 0.41 x 6 = 2.4 us behind AD3 |
+| R25 | OPS<2> cleared | OP2's negative input as on 100 mA's row: the 10 mA and 1 A rows switch it, and the volts read at AD3's rail there |
 
-What it needs before it is a feature:
+X is AD2 (amps), Y is AD3 (volts). The 1 A and 10 A rows set AD2's reference gain and input gain 2 (R26 `90`, R25
+`D3`/`D0`) where the smaller ranges have `80` and gain 1.5. The measurements below were taken at AD3's input gain 2;
+the firmware's own are in [The firmware](#the-firmware).
 
-- **The time to change rows**: how long AD1 takes to settle after its input and the divider change, which sets
-  how fast power can be read.
-- **Which ranges pair, and a check of each pair** against a reference: tried so far are the 100 mA range with the
-  10 V divider (both readings right) and the 1 A range with it (the current within its last digit).
-- **Plain DC current keeps Q1 off**, so a voltage on the V jack disturbs nothing outside the power function.
-- **The burden.** The voltage is taken before the shunt, so it includes the shunt's drop.
+### Starting the converters
 
-## AC power
+The core's row write enables AD2, the register write after it AD3: two writes some microseconds apart, a random
+phase of the shared clock between them. Pure sines of 6 Vpp, the product against the root of the two sums of
+squares (1 for in-phase signals with no noise):
 
-Not tried as a whole; the board allows it ([FrontEnd.md](FrontEnd.md)), and each half has been seen working.
+| Started | 100 Hz | 1 kHz |
+|---|---|---|
+| by two writes, six times | 0.9997 x5, 0.9729 | 0.715, 0.996, 0.715, 1.045, 0.992, 1.013 |
+| on one clock edge, three times | 0.9997, 0.9997, 0.9997 | 0.9917, 0.9919, 0.9917 |
 
-| What real AC power needs | On the board |
-|---|---|
-| The voltage at the chip while a current range is set | RL4 keeps the V jack on the divider's 10 MOhm in every relay state |
-| The current on a fast converter | the stock's AC current path: the shunt at PB1, OP1, AD2 |
-| The voltage on the other fast converter | OP2 on SENSE into AD3: unused by the stock, measured working at 1 kHz (above) |
-| One reference for both | the shunts return to COM, which is PB3; the voltage is taken against the same ground |
-| The product | in the chip: with `SVXI` the mean of AD2 times AD3, and `SPHACAL` (R36) to trim the phase |
+Values above 1 mean the samples are not just shifted in time but paired wrongly. The start that repeats: both
+converters off (R26 and R34 cleared), `SPHACAL` written, the crystal stopped (R33 bit 5 cleared), both on, the crystal
+on (R33 as before): both count from its first edge. Every row the app writes afterwards - a range change, the die
+probe's return, which in AC rows also stops AD2 - starts AD2 the plain way again; the start has to follow, and the
+updates until the filters refill (three) do not count.
 
-So no relay state of its own: an AC current range as it is, with OP2, AD3 and the product switched on by
-registers. What is not known:
+**AD3 after its start.** Every time AD3 is switched on, its output runs high and fades: with the amplifiers on AGND,
+at input gain 2, some 430 counts above where it settles, about 100 ms after the start, then down with a time constant
+of about a second (35 mV of the volts). Toggled four times each with the power state running: AD3 alone off and on
+rose every time it rose at all (3 of 4), AD2 alone or the crystal alone never, the full start and the start without
+the `SPHACAL`/R35 writes alike; AD3's reference gain at 1 rose just as much in counts, its chopper on over the toggle
+did not help. At input gain 1 the rise was 0 to 54 counts, gone within about a second (time constant 0.3 to 0.5 s).
+The firmware runs AD3 at gain 1 - the volts then reach 42 V before its rail - and takes the zero after 16 updates.
 
-- Both converters and the product running at once: never run.
-- The voltage through OP2 skips the stock's AC stage: about a third of its level, its frequency response and
-  accuracy unmeasured.
-- The phase between the two paths, and whether one trim value holds over frequency.
-- Whether the two fast converters disturb each other. One of them running shifts AD1 badly (above); AC power does
-  not use AD1.
-- A calibration for each pair of a voltage and a current range.
+### Reading
 
-A first test: a function generator into a 100 Ohm metal film resistor (about 3.3 V and 33 mA from a 50 Ohm source
-set to 5 Vrms), wired as below, the 100 mA range. Compare the chip's product with volts times amps taken one after
-the other. Then a film capacitor of 1.5 uF in series: at 1 kHz that is 45 degrees, and the real power should fall
-to about half of volts times amps.
+Several commands in one write to the FIFO run in one frame, about a millisecond apart: a read of the block with
+`SDO23` at 0 (X's mean and the product), `SDO23` set, a read (Y's mean and Y's sum of squares), `SDO23` cleared. Both
+low-pass filters run all the time, so the second read needs no settling: the means read 10269 and 93471 counts with
+`SVXI` on, 10271 and 93473 with it off. Of 40 read-flip-read sequences, 39 saw one window in both reads; a read that
+straddles an update shows itself (it matches neither neighbour) and is dropped. After `SVXI` changes, the next three
+updates still hold some of the old chain: written right after a read, the change lands late in its update (the
+firmware's log: 4 %, 48 % and 95 % the new chain, then all of it; the means move the same way when the amplifiers
+switch).
+
+The outputs come **18.73 times a second** (measured over 25 captures: 18.57 to 18.85), every 53.3 ms, twice what the
+register table gives for `LPFBW` 110 (8192 samples at 76.8 kHz, 106.7 ms). The low-pass means are a boxcar of
+106.7 ms (their response matches sinc^2 of that length: 0.857 at 2 Hz against 0.858, 0.701 at 3 Hz against 0.705):
+each output covers the last two 53.3 ms halves.
+
+### The volts path
+
+The 10 V divider the DC volts row uses (2D `90`) puts SENSE on the 100 kOhm tap; the AC volts row's (2D `0D`) on the
+10 kOhm tap, which is also the DC volts 100 V divider (2D `09`). Sines of 6 Vpp, AD3 at gain 1, against 100 Hz:
+
+| Volts path | Counts per volt | 1 kHz | 5 kHz | 10 kHz | 20 kHz |
+|---|---|---|---|---|---|
+| 100 kOhm tap (2D `90`) | 20623 | 0.988 | 0.775 | 0.516 | 0.212 |
+| 10 kOhm tap (2D `0D`) | 2061 | 1.001 | 0.996 | 0.967 | 0.667 |
+| 10 kOhm tap (2D `09`) | 2062 | 1.001 | 0.997 | 0.973 | 0.682 |
+| the amps (OP1, AD2) | | 1.001 | 1.001 | 0.991 | 0.730 |
+
+The 100 kOhm tap is a single pole at about 6.1 kHz. The capacitor array (`ACC`, R30 bits 6-0, 0.2 to 25.4 pF) is no
+help: the 5 kHz figure stayed 0.7748 from 0 to 127. Every path falls to about 0.7 at 20 kHz: that is the converters'
+comb filter at this rate, the bandwidth of the whole measurement. The 10 kOhm tap gives a tenth of the signal; AD3's
+gains win the counts back, not the noise, which is analog:
+
+| AD3 on the 10 kOhm tap | Counts per volt | Low-pass mean's noise | Zero |
+|---|---|---|---|
+| gain 1, reference 1 (R35 `54`, R34 `88`) | 2062 | 0.24-0.40 mV | 287 counts |
+| gain 2, reference 1 (`5C`, `88`) | 4108 | 0.30-0.34 mV | 570 |
+| gain 2, reference 1/3 (`5C`, `98`) | 12446 | 0.22-0.33 mV | 2197 |
+
+The zero is AD3's and OP2's (287 counts on both taps), about 0.14 V referred to the input on this tap: it has to be
+measured, which OP2's input on AGND does without touching the converters. The 100 kOhm tap's mean is quieter
+(0.02-0.1 mV). The 1000 V tap (2C `90`) gave 1245 counts per volt at gain 2, reference 1/3, noise 2.3 mV.
+
+### The amps path
+
+AC current's rows, against AD1's DC current on the same range, three levels each:
+
+| Range | Counts per mA | Zero | The middle point off the line through the ends | Noise |
+|---|---|---|---|---|
+| 1 mA | 101720 | -4.1 uA | -0.006 % of the span | 0.02 uA |
+| 10 mA | 10069 | -72 uA | -0.022 % | 0.23 uA |
+| 100 mA | 1027.0 | -420 uA | -0.001 % | 1.2 uA |
+| 1 A | 77.7 | -41 mA | -5.5 % | 65 uA |
+
+The zeros are 0.4 to 0.7 % of the range and have to be measured; the choppers (OP1's at 1 kHz, AD2's, AD3's) left
+them as they were. The 1 A figures come from 2 % of that range at most - the generator gives 19 mA - and mean only
+that the 1 A and 10 A ranges need real currents to be judged.
+
+### Phase
+
+Pure sines at 1 kHz and 5 kHz, started on one edge for each value, the product against the root of the two sums of
+squares:
+
+| `SPHACAL` | 0x00 | 0x30 | 0x38 | 0x40 | 0x50 |
+|---|---|---|---|---|---|
+| 100 kOhm tap, 1 kHz | 0.98794 | 0.99931 | **0.99987** | 0.99990 | 0.99882 |
+| 100 kOhm tap, 5 kHz | 0.79678 | 0.99849 | **0.99806** | 0.98727 | 0.93488 |
+
+| `SPHACAL` | 0x00 | 0x04 | 0x06 | 0x08 | 0x0C | 0x84 |
+|---|---|---|---|---|---|---|
+| 10 kOhm tap, 5 kHz | 0.99737 | 0.99914 | **0.99964** | 0.99948 | 0.99718 | 0.99376 |
+
+The 100 kOhm tap's pole is a 23 us delay at these frequencies (0x38); the 10 kOhm tap needs 2.4 us (0x06). A delay
+cannot undo the 100 kOhm tap's loss of amplitude, so the 10 kOhm tap it is.
+
+### The AC/DC split
+
+The chip's product is of high-passed samples, so the full power is the means' product plus the chain:
+P = (X - X0)(Y - Y0) + XY, with X0 and Y0 the zeros. Pure sines of 6 Vpp (no DC: the truth is the 100 Hz product),
+what the chain keeps and what the window means take:
+
+| f (Hz) | 0.2 | 0.5 | 1 | 2 | 3 | 5 | 7 | 10 | 15 | 20 | 50 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| the chain keeps | 0.03 | 0.17 | 0.65 | 2.05 | 3.01 | 1.92 | 0.60 | 1.08 | 0.993 | 0.995 | 0.996 |
+| the means take | 0.97 | 0.98 | 0.95 | 0.87 | 0.72 | 0.43 | 0.15 | 0.02 | 0 | 0 | 0 |
+| sum | 1.00 | 1.15 | 1.60 | 2.92 | 3.74 | 2.35 | 0.75 | 1.10 | 0.993 | 0.995 | 0.996 |
+
+A high-pass filter cannot give three times its input. What fits: **the high-pass subtracts the low-pass output made
+two updates earlier** - a window whose middle is about 133 ms behind the sample. Simulated (samples at 76.8 kHz, the
+106.7 ms window every 53.3 ms) against the measurement:
+
+| f (Hz) | 0.2 | 0.5 | 1 | 1.5 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|---|---|
+| subtracting the output one update back | 0.011 | 0.065 | 0.251 | 0.538 | 0.883 | 1.60 | 2.10 | 2.20 | 1.95 |
+| **two updates back** | **0.028** | **0.174** | **0.654** | **1.332** | **2.053** | **3.006** | **2.845** | **1.879** | **0.969** |
+| measured | 0.028 | 0.175 | 0.654 | 1.319 | 2.035 | 2.997 | 2.866 | 1.922 | 0.984 |
+
+So the split is exact for anything above about 15 Hz (the window means stand still, the chain sees the whole of it)
+and for plain DC. A load that changes at 0.3 to 12 Hz is counted wrongly, up to 3.7 times.
+
+**The rebuild.** With the model, a window's mean of x*y follows from consecutive outputs. An output is the mean of two
+halves: X(u) = (h(u-1) + h(u))/2, so the halves follow by h(u) = 2 X(u) - h(u-1), the same for Y (g) and the chain
+(s). Within half j the high-pass subtracted a = X(j-2) and b = Y(j-2), so the half's mean product is
+q(j) = s(j) + b h(j) + a g(j) - a b, and the power is the mean of q with the zeros taken out. The start of each
+recursion is unknown; it shows as an alternation at half the update rate, 9.4 Hz, and is taken out as such. From
+every update of eight to twelve seconds, against the truth:
+
+| Sine | 0.2 Hz | 0.5 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 10 | 12 | 15 | 100 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| naive (means' product + chain) | 1.020 | 1.142 | 1.605 | 2.892 | 3.698 | 3.410 | 2.304 | 1.229 | 0.739 | 0.778 | 1.092 | 1.027 | 0.993 | 1.001 |
+| **rebuilt** | 0.992 | 0.969 | 0.998 | 0.984 | 0.995 | 0.981 | 1.006 | 1.022 | 1.130 | 1.243 | 1.200 | 1.031 | 0.993 | 1.000 |
+
+On a 3 V offset: 2 Hz 1.639 naive, 0.969 rebuilt; 1 Hz 1.194 and 0.968; 5 Hz 1.437 and 0.981. The rest of the error
+at 0.2 to 0.5 Hz is the few periods in a capture. 7 to 11 Hz cannot be rebuilt: two overlapping halves do not tell
+apart a real alternation at 9.4 Hz from the unknown start. The rebuild needs every update, without a gap.
+
+**Slow load steps** - a load switched on and off, the commonest slow load: squares of 6 Vpp on 4 V, the truth from
+the square's two plateaus (AD1 at Fast on a 0.1 Hz square: 6.25925 and 0.88981 V), d Vh^2/R + (1-d) Vl^2/R, the
+scales from the plateaus too:
+
+| Square | 0.2 Hz | 0.5 | 1 | 2 | 3 | 5 |
+|---|---|---|---|---|---|---|
+| 50 %, naive | -3.0 % | +17.9 % | +25.4 % | +56.3 % | +79.9 % | +38.5 % |
+| 50 %, rebuilt | -7.4 % | +3.3 % | -3.6 % | -0.2 % | -0.05 % | -1.3 % |
+| 20 %, naive | +14.2 % | +28.3 % | +69.8 % | +84.6 % | +69.0 % | +32.2 % |
+| 20 %, rebuilt | -3.2 % | -3.3 % | -1.9 % | +1.0 % | +0.1 % | +2.5 % |
+
+A capture holds 3 to 50 periods: the part-period at its ends is a few percent at the slow end. The rebuild was run over
+each whole capture (10 to 16 s), the alternation taken out over all of it. Run in 2 s pieces instead, with the
+alternation taken out piece by piece, it was off by up to 24 %: a step in a short piece spoils the estimate. A
+firmware runs one recursion for as long as the updates come without a gap and refines the estimate all along.
+
+### Accuracy
+
+Steady waveforms (DC, and AC from 50 Hz up, where the split is exact) through 471.7 Ohm, against each waveform's own
+DC level (AD1, DC volts) and true RMS (the meter's AC volts), P = (Vdc^2 + Vac^2) / R, R from plain DC; zeros and
+scales set against AD1 in the same run:
+
+| Waveform | Truth (mW) | AD2 + AD3 (mW) | Error |
+|---|---|---|---|
+| DC 2 V | 6.9011 | 6.8958 | -0.077 % |
+| DC 4 V | 27.6361 | 27.6397 | +0.013 % |
+| DC 7 V | 84.6646 | 84.6589 | -0.007 % |
+| sine 50 Hz on 4 V | 34.8635 | 34.7273 | -0.391 % |
+| sine 100 Hz on 4 V | 34.7705 | 34.7482 | -0.064 % |
+| sine 1 kHz on 4 V | 34.8133 | 34.7566 | -0.163 % |
+| sine 5 kHz on 4 V | 34.7244 | 34.7000 | -0.070 % |
+| sine 100 Hz, no offset | 7.7049 | 7.7157 | +0.140 % |
+| sine 1 kHz, no offset | 7.7284 | 7.7335 | +0.066 % |
+| square 50 Hz, 50 % | 42.5538 | 42.3323 | -0.520 % |
+| square 500 Hz, 50 % | 42.3380 | 42.2467 | -0.215 % |
+| square 50 Hz, 20 % | 18.1024 | 17.9340 | -0.930 % |
+| square 500 Hz, 20 % | 17.8569 | 17.8202 | -0.206 % |
+| triangle 100 Hz on 4 V | 32.2142 | 32.1394 | -0.232 % |
+
+AD2 + AD3 agree with themselves better than the truth does: the DC part is 27.00 to 27.05 mW for every symmetric
+waveform on the 4 V offset, the sines' AC part 7.67 to 7.72 mW from 50 Hz to 5 kHz. The truth moves more: 0.27 %
+higher at 50 Hz than at 100 Hz, and at 20 Hz the meter's AC volts gave nearly twice the AC power, where AD2 + AD3 read
+what they read at every other frequency - the AC volts reading is no truth there. The 500 Hz square's AC part is
+0.6 % under the 50 Hz one: its harmonics above the 15 kHz bandwidth.
+
+The noise: one update's power varies by 0.02 % (DC, 2.7 V and 5.7 mA), 0.012 % (a 100 Hz sine) and 0.03 % (the
+sine on 3 V) of the reading, as a standard deviation; half a second's ten updates by 0.004 to 0.009 %.
+
+### Drift and restarts
+
+Eighteen minutes, every 90 s: the converters started again on one edge; the true zeros (the generator at 0 V, nothing
+flowing); the zeros with both op-amps' inputs on AGND (R32 `BB`), at 0 V and with 5 V and 9.6 mA on the jacks; the
+5 V point. The 100 mA range, the volts on the 10 kOhm tap at gain 2, reference 1/3:
+
+| | Over 18 minutes | Standard deviation |
+|---|---|---|
+| amps' true zero | 423 to 448 counts (24 uA): rising for the first 9 minutes, then flat | 6.6 counts |
+| volts' true zero | 2132 to 2150 counts (1.4 mV) | 5.0 |
+| amps' 5 V point less its zero | 9828 to 9834 counts (550 ppm) | |
+| volts' 5 V point less its zero | 56228 to 56240 counts (220 ppm) | |
+| amps' true zero less its AGND zero | 143 to 150 counts | about 2 |
+| volts' true zero less its AGND zero | 489 to 502 counts | about 4 |
+| AGND zero with 5 V on, less at 0 V | amps -0.7, volts -2.9 counts | |
+
+- The amps' zero settles over the minutes after the converters start - their 3.1 mA warms the die - by 24 uA on the
+  100 mA range; it has to be followed.
+- The AGND zeros move with the true ones, and read the same with a load on: a true zero taken once with nothing on
+  the jacks, then the AGND zero measured while the load runs (switching R32 touches no converter), follows the drift
+  to about 2 uA and 0.3 mV.
+- The starts on one edge repeated: no step between one cycle and the next.
+- AD1's readings after the run were not usable (0.48 V read for 4.51 V) and are left out; the source's steadiness
+  shows in the spans above.
+
+## The firmware
+
+Two functions, DC power and AC power (`hal::dm858::power`, the native converter's power watch, the stock front end's
+`power_*`): the range is the amps', the reading watts, and each reading carries the volts and the amps it came from.
+
+**Starting.** A configure writes AC current's row for the amps range with the volts path over it and the amplifiers on
+AGND. The watch then starts AD2 and AD3 on one edge, drops 16 updates (AD3's rise), takes the converters' zero over 12
+- a zero whose volts still move more than 1.2 counts an update starts again, three times at most - moves the
+amplifiers to the inputs and drops 5 more: the first conversion comes 37 updates (2 s) after the configure. A row of
+any other function switches AD3 off and clears R34 to R36, which no stock row but capacitance's writes: with `SDO23`
+left on, AC volts would read AD3's side. Die probes are skipped while power runs: a probe stops both converters and
+would cost a start.
+
+**Every update** is read in the gap between two, timed by the RMS converter's flag: AD3's side with `SDO23` on (Y's
+mean and its sum of squares), AD2's with it off (X's mean and the upper chain), and the peak hold - which follows AD2's
+words whatever `SDO23` says. A missed update starts the rebuild again.
+
+**The rebuild from the means alone.** A window's mean product is the chain's output and the mean over its two halves
+of `b h + a g - a b`: only the halves of X and Y take part, not the chain's. So the upper chain switches between X times
+Y and X squared without a break, and a window needs nothing of the chain but its output. The start's alternation is
+followed by a running mean of the signed differences - of all of them for the first 256 halves, then exponential over
+256 - which also follows the slow walk the outputs' rounding drives into it. In a model of the chip (unit tests with
+noise and the rounding, 18 minutes): within 0.3 % from 0.2 to 13 Hz, and exact at mains frequencies, where the chip's
+own split is a percent off at 60 Hz.
+
+**Zeros and scales.** Each start's zero is the converters' own, on AGND. Over it, the true zero's offset - 147 counts
+of the amps on 100 mA and some 240 of the volts on this meter - and the volts' scale are the user's power calibration
+(`calibration::power_cal`, in the user's calibration file under a function number of its own). Until it has a page,
+two script commands make it: `power zero` with the inputs open takes the offsets of the volts and of the amps range
+on; `power volts V` with V volts on the V jack (as DC volts reads them) the volts' scale. The amps' scale is AC
+current's calibration of the range (its points' slope); DC and AC agreed within 0.03 to 0.09 % on 1 mA to 100 mA.
+Without the power calibration the readings say UNCAL and read on the nominal scale (6223 counts a volt).
+
+**What the display can trust.** A conversion is SATURATED with AD2's peak hold or either mean at the rail, OVERLOAD
+with the volts past 40 V (AD3 clips at 42 V), UNSTEADY when content near half the update rate could put it off: the
+rebuilt halves' signed second differences, a mean over 4 of them, their spread over 64 halves (3.4 s), the product of
+x's and y's against the power of the last 256 conversions - over 0.055, both over 40 counts of noise. The core shows
+an UNSTEADY reading as an overload with its reason. The spread, not the RMS: an alternation that stays - the start's,
+and the jumps model errors give the recursion while content near 9.4 Hz lasts - kept the flag up for 27 s after a
+10 Hz load stopped; as a spread it went in 3 s. Content within about 0.3 Hz of 9.4 Hz looks like a start and is not
+seen.
+
+**Autorange** judges the amps - AC power's RMS - and stays on the mA jack's ranges, 100 uA to 100 mA: on 3 A and 10 A
+the amplifier reads the mA jack's input at its rail (26 A for 9.6 mA), so a search from the top never came down. The
+ranges from 1 A are set by hand.
+
+**Measured** on one meter, a DG922 through 471.7 Ohm, the 10 mA range power-calibrated; the truth the meter's own DC
+volts and DC current (the same current range), AC volts and AC current:
+
+| Load | Power | Volts | Amps |
+|---|---|---|---|
+| DC, 4.5 V and 9.6 mA | -0.02 to +0.00 % | -0.01 to +0.01 % | -0.01 % |
+| DC, 1.8 V and 3.8 mA | +0.04 to +0.11 % | +0.05 to +0.11 % | -0.01 to +0.01 % |
+| DC, -2.7 V and -5.7 mA | -0.06 to -0.09 % | -0.04 to -0.06 % | -0.02 to -0.03 % |
+| DC, 0.45 V and 0.96 mA | +0.05 to +0.27 % | +0.03 to +0.21 % | +0.03 to +0.08 % |
+| AC power, sine 400 Hz, 1.27 V RMS | -0.003 % | -0.006 % | +0.005 % |
+| AC power, sine 1 kHz | -0.03 % | -0.03 % | +0.01 % |
+
+At 50 Hz the meter's AC volts reads high itself; against AC current there (within 0.01 %) and the resistor, AC power
+was 0.1 % low and DC power's watts within 0.01 %. The power factor of the resistor came out 0.9998 to 1.0001.
+
+Squares of 6 Vpp on 4 V on 100 mA, every conversion over 20 s, against d P_hi + (1 - d) P_lo from the plateaus of a
+0.05 Hz square: 2 Hz +0.23 % at 50 % and -0.12 % at 20 %, 1 Hz -0.28 %, 0.5 Hz at 20 % -0.21 %, 5 Hz -0.93 %; 3 Hz at
+20 % +2.5 %, flagged. Sines of 6 Vpp on 4 V (the AC part 22 % of the power): 1, 2, 4, 6 and 12 Hz within 0.5 % and not
+flagged; 7 Hz +2.5 % and 8 Hz +4.7 %, flagged; 11 Hz +1.8 %, not flagged - it shows far less in the band on the chip
+than in the model.
+
+**Rates.** 76.8 kHz samples, a 106.7 ms window every 53.3 ms. A longer window (`LPFBW` 111) halves the update rate and
+moves the blind band down to about 4 Hz; a shorter one moves it up into the mains' band. AD1 is free meanwhile.
+
+### AC power
+
+The same set-up gives real power for AC loads, and with it the volts' true RMS (the lower chain) and, in windows with
+`SVXI` off, the amps': apparent power and the power factor - the firmware's AC power, above. Mains frequencies are far
+above the blind band. What mains needs besides: the 1000 V tap's frequency response and `SPHACAL` for it, ranges that
+keep the converters off their rails (the 1000 V tap at gain 1, reference 1/3 reaches the 19-bit limit at about
+420 V), and a test with a reactive load - a film capacitor of 1.5 uF in series with 100 Ohm is 45 degrees at 1 kHz,
+where the real power should fall to about half of volts times amps; there a phase error matters as tan(45 degrees)
+times the error.
+
+### Other set-ups, and why not
+
+- **AD2 for the volts, AD3 for the amps**, as the diagram names them: the same measurement; with `SVXI` on the lower
+  chain would give the amps' RMS instead of the volts'. The AC current row already has AD2 on the amps.
+- **The AC volts stage for the volts** (SENSE, OP1, parts outside the chip, PB4): AC-coupled, so no DC; and it needs
+  OP1, which the amps use.
+- **All three converters on, started on one edge**: AD1's offset would then be one known level, and AD1 could give
+  the DC volts beside the power. Not tried; whether AD1 running disturbs AD2 and AD3 is not known.
+- **Both enables in one SPI write** (R26 and R34 are not neighbours; a write runs through the registers from its
+  first address): the oscillator stop does the same without depending on the bus's timing.
+- **Another window.** `LPFBW` 111 (16384 samples): updates 9.4 a second, the blind band about 4 to 5.5 Hz. A larger
+  `AD2OSR` slows the samples and narrows the bandwidth with it. Neither removes the blind band; it moves with the
+  window.
+- **The 100 kOhm tap with `SPHACAL` 0x38**: the phase is right to 5 kHz, the amplitude 1.2 % low at 1 kHz and 22 % at
+  5 kHz; quieter (0.02-0.1 mV) - a choice for slow DC loads only.
+
+## Still open
+
+- The 1 A, 3 A and 10 A ranges with real currents in the A jack (0.1 to 5 A): their zero, linearity and noise.
+- Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.
+- A reactive load (above).
+- The screen: the keys, the volts, amps and power factor beside the watts, the power calibration's page (the script
+  commands until then), energy (watt-hours and amp-hours).
+- The scales against AD1 without the user (the fast converters stopped, AD1 on the same relay state), and the zero
+  followed while a load runs (windows on AGND): the firmware takes the AGND zero at each start only.
+- Why AD3 rises after its start; a range change that leaves AD3 running would save the 2 s start.
+- The flag: 11 Hz showed far less in the band on the chip than in the model (+1.8 % unflagged), and content within
+  0.3 Hz of 9.4 Hz is not seen.
+- Whether a chopper on OP1 (1 or 2 kHz) belongs in the amps path: its ripple averages out of the means and the
+  product, not out of the amps' sum of squares.
+
+## How it was measured
+
+On one DM858 in the RAM test image, over the app's command FIFO: `rawcfg`, `reg` and `patch` for registers (a patch
+holds over the row writes of the app), `readad` for the block R00-R0F; several commands in one write for one window.
+A Rigol DG922 Pro as the source (DC, sines, squares, ramps; its output's 50 Ohm in series), a 470 Ohm resistor from
+the V jack's node to the current jack, the 100 mA range unless said. The truth always came from the meter's own
+calibrated readings on their own rows (DC volts, DC current, AC volts), never from the generator's settings: its
+offset in sine mode is about 1 % off its DC level.
 
 ## The wiring
 
@@ -190,4 +513,5 @@ supply - ---------------- COM jack
 ```
 
 The current goes through the load into the current jack and out at COM. The V jack takes the supply's positive
-side, before the load. Low voltage from an isolated supply only, while this is an experiment.
+side, before the load, so the voltage includes the shunt's drop. Low voltage from an isolated supply only, while
+this is an experiment.

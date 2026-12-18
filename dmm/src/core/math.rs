@@ -129,7 +129,7 @@ mod tests {
     use crate::core::reading::Status;
 
     fn reading(value: f64, status: Status) -> Reading {
-        Reading { seq: 0, t_ns: 0, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+        Reading { seq: 0, t_ns: 0, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
     }
 
     /// dBm and dB as the DM858 Programming Guide gives them: 10 log10(v^2 / R / 1 mW), and that less the dB reference in

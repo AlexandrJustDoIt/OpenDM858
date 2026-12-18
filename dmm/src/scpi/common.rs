@@ -51,7 +51,7 @@ pub fn add_unavailable(t: &mut Table<Handler>, pattern: &str, what: &'static str
 }
 
 /// Each function's own SCPI path, for its settings.
-pub const SENSE: [(Function, &str); 10] = [
+pub const SENSE: [(Function, &str); 12] = [
     (Function::Dcv, "[SENSe:]VOLTage[:DC]"),
     (Function::Acv, "[SENSe:]VOLTage:AC"),
     (Function::Dci, "[SENSe:]CURRent[:DC]"),
@@ -62,10 +62,12 @@ pub const SENSE: [(Function, &str); 10] = [
     (Function::Freq, "[SENSe:]FREQuency"),
     (Function::Period, "[SENSe:]PERiod"),
     (Function::Sensor, "[SENSe:]TEMPerature"),
+    (Function::DcPower, "[SENSe:]POWer[:DC]"),
+    (Function::AcPower, "[SENSe:]POWer:AC"),
 ];
 
 /// The CONFigure and MEASure? forms of each function, after `CONFigure:` or `MEASure:`.
-pub const CONF: [(Function, &str); 13] = [
+pub const CONF: [(Function, &str); 15] = [
     (Function::Dcv, "VOLTage[:DC]"),
     (Function::Dcv, "DC"),
     (Function::Acv, "[VOLTage]:AC"),
@@ -79,6 +81,8 @@ pub const CONF: [(Function, &str); 13] = [
     (Function::Freq, "FREQuency"),
     (Function::Period, "PERiod"),
     (Function::Sensor, "TEMPerature"),
+    (Function::DcPower, "POWer[:DC]"),
+    (Function::AcPower, "POWer:AC"),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -98,6 +102,8 @@ fn range_group(f: Function) -> &'static [Function] {
         Function::Cont => &[Function::Cont],
         Function::Diode => &[Function::Diode],
         Function::Sensor => &[Function::Sensor],
+        Function::DcPower => &[Function::DcPower],
+        Function::AcPower => &[Function::AcPower],
     }
 }
 

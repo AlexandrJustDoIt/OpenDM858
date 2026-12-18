@@ -138,6 +138,7 @@ impl Memory {
             value: f64::from_bits(value),
             status: Status::from_bits(packed as u16),
             aux: None,
+            power: None,
         })
     }
 
@@ -201,6 +202,7 @@ mod tests {
             value: seq as f64 * 0.5,
             status: if seq.is_multiple_of(5) { Status::GAP } else { Status::NONE },
             aux: Some(1.0),
+            power: None,
         }
     }
 

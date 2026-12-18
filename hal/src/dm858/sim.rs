@@ -26,8 +26,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use super::frontend::{
-    AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, Timing, Truth,
-    WireFunction, WireRate,
+    AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, PowerParts, Timing,
+    Truth, WireFunction, WireRate,
 };
 use super::range;
 use super::sensor::{tc_emf, SensorType};
@@ -239,7 +239,7 @@ pub struct SimConverter {
     gate: Option<Gate>,
     /// the next conversion's index in the epoch
     index: u64,
-    inputs: [f64; 12],
+    inputs: [f64; 14],
     cold_junction: f64,
     duty: f64,
     hum: Option<Hum>,
@@ -284,7 +284,7 @@ impl SimConverter {
             grid: Grid { t0: 0, ticks: timing::period_ticks(&cfg), next: 0 },
             gate: None,
             index: 0,
-            inputs: [0.0; 12],
+            inputs: [0.0; 14],
             cold_junction: 25.0,
             duty: 50.0,
             hum: None,
@@ -323,9 +323,30 @@ impl SimConverter {
     pub fn set_input(&mut self, function: WireFunction, value: f64, now_ns: u64) {
         self.advance(now_ns);
         self.inputs[function as usize] = value;
-        if function == self.cfg.function {
+        if self.feeds(function) {
             self.retarget();
         }
+    }
+
+    /// The power functions' volts and amps: DC power the DC volts' and current's inputs, AC power the AC ones' (their
+    /// RMS, in phase).
+    fn power_inputs(&self) -> Option<(f64, f64)> {
+        let (v, i) = match self.cfg.function {
+            WireFunction::DcPower => (WireFunction::Dcv, WireFunction::Dci),
+            WireFunction::AcPower => (WireFunction::Acv, WireFunction::Aci),
+            _ => return None,
+        };
+        Some((self.inputs[v as usize], self.inputs[i as usize]))
+    }
+
+    /// An input the configured function reads: its own, or a power function's volts or amps.
+    fn feeds(&self, f: WireFunction) -> bool {
+        f == self.cfg.function
+            || match self.cfg.function {
+                WireFunction::DcPower => matches!(f, WireFunction::Dcv | WireFunction::Dci),
+                WireFunction::AcPower => matches!(f, WireFunction::Acv | WireFunction::Aci),
+                _ => false,
+            }
     }
 
     pub fn input(&self, function: WireFunction) -> f64 {
@@ -391,6 +412,9 @@ impl SimConverter {
 
     /// What the converter is to read of the input: a thermocouple's EMF in volts, else the input.
     fn target(&self) -> f64 {
+        if let Some((v, i)) = self.power_inputs() {
+            return v * i;
+        }
         let u = self.inputs[self.cfg.function as usize];
         if self.is_tc() {
             match (tc_emf(self.cfg.sensor, u), tc_emf(self.cfg.sensor, self.cold_junction)) {
@@ -491,7 +515,22 @@ impl SimConverter {
             flags.insert(ConvFlags::PEAKS_OVER);
         }
         let rail = self.rail();
-        if self.profile == Profile::Dm858 && v.abs() > rail {
+        let power = self.power_inputs().map(|(volts, amps)| {
+            // the watts with their noise, the amps carrying it
+            let amps = if volts != 0.0 { v / volts } else { amps };
+            if self.cfg.function == WireFunction::AcPower {
+                PowerParts { volts: 0.0, amps: 0.0, volts_rms: volts as f32, amps_rms: amps as f32 }
+            } else {
+                PowerParts { volts: volts as f32, amps: amps as f32, volts_rms: volts.abs() as f32, amps_rms: f32::NAN }
+            }
+        });
+        if let Some(p) = power {
+            // the amps' converter runs out, not the watts'
+            let amps = if p.amps_rms.is_finite() { p.amps_rms } else { p.amps };
+            if self.profile == Profile::Dm858 && f64::from(amps).abs() > rail {
+                flags.insert(ConvFlags::SATURATED);
+            }
+        } else if self.profile == Profile::Dm858 && v.abs() > rail {
             v = rail.copysign(v);
             flags.insert(ConvFlags::SATURATED);
         }
@@ -511,6 +550,7 @@ impl SimConverter {
             code,
             flags,
             aux,
+            power,
             truth: Some(truth),
         }
     }
@@ -564,7 +604,7 @@ impl SimConverter {
             match c {
                 Change::Input(f, v) => {
                     self.inputs[f as usize] = v;
-                    if f == self.cfg.function {
+                    if self.feeds(f) {
                         self.retarget();
                     }
                 }
@@ -595,6 +635,7 @@ impl SimConverter {
                     flags: g.flags,
                     aux: (self.cfg.function != WireFunction::Cap && !g.flags.contains(ConvFlags::NO_SIGNAL))
                         .then_some(self.duty as f32),
+                    power: None,
                     truth: Some(Truth {
                         value: g.truth,
                         settled: g.end.saturating_sub(g.aperture) >= self.t_settled,

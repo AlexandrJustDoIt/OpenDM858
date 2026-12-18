@@ -1178,7 +1178,7 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     let fs = |range: u8| match func {
         Function::Cont => 1000.0,
         Function::Diode => 2.0,
-        f => ranges::full_scale(f, range),
+        f => ranges::reading_full_scale(f, range),
     };
     // (none while Display > Bar graph is off)
     let Some((value, overload, range)) =
@@ -2076,11 +2076,11 @@ fn range_extent(app: &App) -> Option<(f64, f64)> {
     if !matches!(cfg.quantity, opendm858_dmm::core::math::Quantity::Measured) {
         return None;
     }
-    let fs = opendm858_hal::dm858::range::full_scale(cfg.function.wire(), cfg.range as i8);
+    let fs = opendm858_hal::dm858::range::reading_full_scale(cfg.function.wire(), cfg.range as i8);
     if fs <= 0.0 {
         return None;
     }
-    Some(if matches!(cfg.function, Function::Dcv | Function::Dci) { (-fs, fs) } else { (0.0, fs) })
+    Some(if matches!(cfg.function, Function::Dcv | Function::Dci | Function::DcPower) { (-fs, fs) } else { (0.0, fs) })
 }
 
 /// A column's pixels: its readings at the rows `row` gives them (the edge's for one beyond the scale), and where
@@ -2138,7 +2138,7 @@ fn min_span(calculation: Calculation, function: Function, rate: Rate, last: Opti
         Some(Range::Index(i)) => i,
         _ => 0,
     };
-    let fs = opendm858_hal::dm858::range::full_scale(function.wire(), index as i8);
+    let fs = opendm858_hal::dm858::range::reading_full_scale(function.wire(), index as i8);
     let counts = if rate == Rate::Slow { 100_000.0 } else { 10_000.0 };
     if fs > 0.0 { fs / counts } else { 0.0 }
 }

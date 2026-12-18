@@ -152,7 +152,7 @@ mod tests {
     use opendm858_dmm::core::reading::{Reading, Status};
 
     fn reading(seq: u64, value: f64) -> Reading {
-        Reading { seq, t_ns: seq * 100_000_000, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status: Status::NONE, aux: None }
+        Reading { seq, t_ns: seq * 100_000_000, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status: Status::NONE, aux: None, power: None }
     }
 
     fn wait(log: &Logger, rows: u64) {

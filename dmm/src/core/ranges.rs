@@ -21,6 +21,11 @@ pub fn full_scale(f: Function, r: u8) -> f64 {
     range::full_scale(f.wire(), r as i8)
 }
 
+/// The full scale of a reading of `f` on range `r`: a power range's watts (hal::dm858::range::reading_full_scale).
+pub fn reading_full_scale(f: Function, r: u8) -> f64 {
+    range::reading_full_scale(f.wire(), r as i8)
+}
+
 /// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the rate's digits, so a
 /// range that is not a power of ten takes the decade above it (docs/resolution.md). Continuity and the diode read
 /// their fixed 1 kOhm and 2 V; not a number where a function has no range to count on (the counters, a sensor).
@@ -29,7 +34,7 @@ pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
         Function::Cont => 1000.0,
         Function::Diode => 2.0,
         Function::Freq | Function::Period | Function::Sensor => return f64::NAN,
-        _ => full_scale(f, r),
+        _ => reading_full_scale(f, r),
     };
     if fs <= 0.0 {
         return f64::NAN;
@@ -75,6 +80,17 @@ pub fn overloads_shown(f: Function, r: u8, v: f64) -> bool {
     v.is_nan() || v.abs() > shown_to(f, r)
 }
 
+/// The highest range autorange takes: a function's top, but power's the mA jack's (100 mA) - its ranges from 1 A take
+/// the A jack and are set by hand: there its amplifier reads the mA jack's input, at its rail (measured: 26 A for
+/// 9.6 mA on 3 A and 10 A), so a search from the top would never come down.
+pub fn auto_top(f: Function) -> u8 {
+    let top = count(f).saturating_sub(1);
+    if f.is_power() { top.min(POWER_AUTO_TOP) } else { top }
+}
+
+/// Power's highest autorange range: 100 mA, the mA jack's top.
+const POWER_AUTO_TOP: u8 = 3;
+
 /// The range autorange moves to from `r` after a reading of `v` there (`saturated`: the converter's code was at its
 /// rail, so the value says only "too much"). Frequency and period stay on their first range: theirs is the input
 /// amplitude, not the reading.
@@ -83,7 +99,7 @@ pub fn autorange(f: Function, r: u8, v: f64, saturated: bool) -> u8 {
     if n <= 1 || matches!(f, Function::Freq | Function::Period) {
         return 0;
     }
-    let top = n - 1;
+    let top = auto_top(f);
     let r = r.min(top);
     let a = v.abs();
     if saturated || !a.is_finite() {
