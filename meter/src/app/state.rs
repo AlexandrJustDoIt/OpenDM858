@@ -49,6 +49,16 @@ impl App {
                             if self.meter.settings().function != f {
                                 self.meter.set_function(f);
                             }
+                            self.remember_key(f);
+                        }
+                    }
+                    // the resistance and counter keys' variant while another function measures
+                    "ohm_key" | "counter_key" => {
+                        let f = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(v.trim()));
+                        match (k.trim(), f) {
+                            ("ohm_key", Some(f @ (Function::Ohm2 | Function::Ohm4))) => self.ohm_key = f,
+                            ("counter_key", Some(f @ (Function::Freq | Function::Period))) => self.counter_key = f,
+                            _ => {}
                         }
                     }
                     "theme" => {
@@ -113,7 +123,8 @@ impl App {
                             self.trend.span = span;
                         }
                     }
-                    // the 2ND's view only where there is a 2ND measurement to show
+                    // the 2ND's view only where there is a 2ND measurement to show; the energy's waits for a power
+                    // function (`section_shown`)
                     "section" => {
                         if let Some(section) = super::Section::parse(v) {
                             if section != super::Section::Second || self.meter.is_sim() {
@@ -247,6 +258,7 @@ impl App {
                     if self.meter.settings().function != f {
                         self.meter.set_function(f);
                     }
+                    self.remember_key(f);
                 }
             }
         }
@@ -279,6 +291,7 @@ impl App {
             self.limit_hi
         );
         content.push_str(&format!("beeper_hz={}\n", self.beeper_hz));
+        content.push_str(&format!("ohm_key={}\ncounter_key={}\n", self.ohm_key.name(), self.counter_key.name()));
         let ls = &self.limit_sound;
         content.push_str(&format!(
             "limit_pass={}\nlimit_fail={}\nlimit_steady_ms={}\nlimit_length={}\n",

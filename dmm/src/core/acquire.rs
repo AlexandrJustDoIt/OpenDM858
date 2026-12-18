@@ -207,7 +207,7 @@ const MAX_RETRIES: u8 = 4;
 
 /// What autorange and the range's overload judge of a conversion: its value; a power conversion's amps - the RMS where
 /// the conversion has it (AC power), else the mean's size.
-fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
+pub(super) fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
     match power {
         Some(p) if p.amps_rms.is_finite() => f64::from(p.amps_rms),
         Some(p) => f64::from(p.amps).abs(),

@@ -76,6 +76,25 @@ impl Welford {
     }
 }
 
+/// A sum that stays exact over a long run: Neumaier's compensation keeps what each addition rounds away.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sum {
+    s: f64,
+    c: f64,
+}
+
+impl Sum {
+    pub fn add(&mut self, v: f64) {
+        let t = self.s + v;
+        self.c += if self.s.abs() >= v.abs() { (self.s - t) + v } else { (v - t) + self.s };
+        self.s = t;
+    }
+
+    pub fn get(&self) -> f64 {
+        self.s + self.c
+    }
+}
+
 /// The statistics of the readings since the last clear.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
@@ -83,9 +102,8 @@ pub struct Stats {
     /// the readings the lowest and the highest value came from
     pub min_seq: u64,
     pub max_seq: u64,
-    /// the total, summed with Neumaier's compensation so it stays exact over a long run
-    sum: f64,
-    comp: f64,
+    /// the total, exact over a long run
+    sum: Sum,
     /// readings that did not count: overloads (and saturated codes), and counters without a signal
     pub overloads: u64,
     pub no_signal: u64,
@@ -121,9 +139,7 @@ impl Stats {
             self.max_seq = r.seq;
         }
         self.w.add(v);
-        let t = self.sum + v;
-        self.comp += if self.sum.abs() >= v.abs() { (self.sum - t) + v } else { (v - t) + self.sum };
-        self.sum = t;
+        self.sum.add(v);
         let first = *self.first_t_ns.get_or_insert(r.t_ns);
         self.last_t_ns = Some(r.t_ns);
         if r.status.contains(Status::LIMIT_LO) {
@@ -169,7 +185,7 @@ impl Stats {
 
     /// The sum of the readings.
     pub fn total(&self) -> f64 {
-        self.sum + self.comp
+        self.sum.get()
     }
 
     /// The drift: the slope of the least-squares line through the readings, in their unit per second; not a number
@@ -208,7 +224,7 @@ impl Stats {
             s.w.min -= off;
             s.w.max -= off;
         }
-        s.sum -= off * s.w.n as f64;
+        s.sum.add(-off * s.w.n as f64);
         s
     }
 }

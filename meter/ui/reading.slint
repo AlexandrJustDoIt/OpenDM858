@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // The reading card: the value in seven segments at one size, with its unit; beside it the uncertainty the data sheet
-// gives it (docs/accuracy.md) and the limit test as a button; under them the bar graph, continuous, from zero to the
-// reading on a scale that ends where the range overloads, with the limits as lines.
+// gives it (docs/accuracy.md) - the power functions' volts and amps in its place - and at the column's foot what the
+// function has there (SET 0 dB, resistance's 4W, the counter's other value); under them the bar graph, continuous,
+// from zero to the reading on a scale that ends where the range overloads, with the limits as lines.
 
 import { Theme, Faces } from "theme.slint";
 import { Grid } from "grid.slint";
@@ -147,7 +148,7 @@ export component ReadingCard inherits Rectangle {
     }
 
     // the uncertainty: its figure's ink on the digits' top line (READ AD's bytes take the whole block while they show)
-    if Meter.trust-why == "" && Meter.trust-figure != "" && Meter.ad-text == "": Rectangle {
+    if !Meter.power-column && Meter.trust-why == "" && Meter.trust-figure != "" && Meter.ad-text == "": Rectangle {
         pm := BaseText {
             x: Grid.pad;
             base: root.ink-top + 19.3px;
@@ -179,7 +180,7 @@ export component ReadingCard inherits Rectangle {
             font-weight: 500;
         }
     }
-    if Meter.trust-why != "" && Meter.ad-text == "": BaseText {
+    if !Meter.power-column && Meter.trust-why != "" && Meter.ad-text == "": BaseText {
         x: Grid.pad;
         base: root.ink-top + 19.3px;
         text: Meter.trust-why;
@@ -188,7 +189,7 @@ export component ReadingCard inherits Rectangle {
         font-weight: 500;
     }
     // what the figure is made of and what it holds for; READ AD's bytes in their place
-    if Meter.ad-text == "": Rectangle {
+    if !Meter.power-column && Meter.ad-text == "": Rectangle {
         for line[i] in Meter.trust-lines: BaseText {
             x: Grid.pad;
             base: root.ink-top + 40.2px + i * 16.1px;
@@ -209,6 +210,72 @@ export component ReadingCard inherits Rectangle {
         font-weight: 500;
         wrap: word-wrap;
         vertical-alignment: top;
+    }
+
+    // the power functions: the volts and the amps in the uncertainty's place and size, the first on its line, the
+    // second 30 px under it, each number right-aligned in the room of the widest either can show and its unit after
+    // it; then AC power's power factor, its apparent power at the column's right - or, in their place, why the
+    // reading has no number: the word in the warning colour, what it means under it
+    if Meter.power-column && Meter.ad-text == "": Rectangle {
+        parts-room := Text {
+            visible: false;
+            text: Meter.power-shape;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        for part[i] in [
+            { number: Meter.power-volts, unit: Meter.power-volts-unit },
+            { number: Meter.power-amps, unit: Meter.power-amps-unit },
+        ]: Rectangle {
+            BaseText {
+                x: Grid.pad + parts-room.preferred-width - self.preferred-width;
+                base: root.ink-top + 19.3px + i * 30px;
+                text: part.number;
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 500;
+            }
+            BaseText {
+                x: Grid.pad + parts-room.preferred-width + 7px;
+                base: root.ink-top + 19.3px + i * 30px;
+                text: part.unit;
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 500;
+            }
+        }
+        if Meter.power-why == "": BaseText {
+            x: Grid.pad;
+            base: root.ink-top + 70.2px;
+            text: Meter.power-pf;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        if Meter.power-why == "": BaseText {
+            x: Grid.pad + root.col-w - 16px - self.preferred-width;
+            base: root.ink-top + 70.2px;
+            text: Meter.power-va;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        if Meter.power-why != "": BaseText {
+            x: Grid.pad;
+            base: root.ink-top + 70.2px;
+            text: Meter.power-why;
+            color: Theme.warn;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        for line[i] in Meter.power-means: BaseText {
+            x: Grid.pad;
+            base: root.ink-top + 86.3px + i * 16.1px;
+            text: line;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
     }
 
     // DC volts: the input impedance in effect on the digits' bottom line, a warning over it when there is one. In dB,
@@ -238,6 +305,39 @@ export component ReadingCard inherits Rectangle {
         text: "SET 0 dB";
         enabled: !Meter.remote;
         clicked => { Meter.db-zero(); }
+    }
+    // resistance at the same foot: 4W, lit while it reads 4-wire (dB is the volts', the two never meet)
+    if Meter.four-wire-shown && Meter.ad-text == "": Btn {
+        x: Grid.pad;
+        y: root.ink-top + root.digit-h - Grid.btn-h;
+        width: Grid.rail-w;
+        height: Grid.btn-h;
+        text: "4W";
+        on: Meter.four-wire-on;
+        enabled: !Meter.remote;
+        clicked => { Meter.four-wire(); }
+    }
+    // frequency and period, one measurement: at the same foot the one that is not the reading, at the uncertainty's
+    // size, its ink on the band's middle - a value, not a button; a tap makes it the reading
+    if Meter.counter-other-shown && Meter.ad-text == "": Rectangle {
+        x: Grid.pad;
+        y: root.ink-top + root.digit-h - Grid.btn-h;
+        width: root.col-w;
+        height: Grid.btn-h;
+        accessible-role: button;
+        accessible-label: Meter.counter-other-name;
+        accessible-action-default => { Meter.counter-swap(); }
+        BaseText {
+            x: 0px;
+            base: Grid.btn-h - 13px;
+            text: Meter.counter-other;
+            color: other-touch.pressed ? Theme.label : Meter.remote ? Theme.dim : Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        other-touch := TouchArea {
+            clicked => { Meter.counter-swap(); }
+        }
     }
 
     // the unit, in the value's colour, its middle on the digits'; the value to its left, the digits in their cells
@@ -274,7 +374,6 @@ export component ReadingCard inherits Rectangle {
         for it[i] in [
             { name: "Duty cycle", value: Meter.duty-value },
             { name: "Pulse width", value: Meter.width-value },
-            { name: Meter.reciprocal-name, value: Meter.reciprocal-value },
         ]: Rectangle {
             visible: it.value != "";
             x: Grid.pad + i * 320px;

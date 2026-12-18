@@ -76,12 +76,11 @@ from every update, and the accuracy are in [components/DCPower.md](components/DC
 
 - **Built:** DC power and AC power in the HAL and the core
   ([components/DCPower.md](components/DCPower.md#the-firmware)), measured on the meter; the power calibration by two
-  script commands (`power zero`, `power volts`).
-- **To do:** its place in the UI - one Resistance key for 2-wire and 4-wire and one Frequency key for frequency and
-  period make room for DC power and AC power; the volts, amps and power factor beside the watts; the power
-  calibration's page; energy as its sum over time.
-- **To check, with real loads:** the 1 A and 10 A ranges in the A jack (0.1 to 5 A), volts past 40 V (the 100 V and
-  1000 V taps).
+  script commands (`power zero`, `power zero amps` or `volts`, `power volts`). On the screen
+  ([ui.md](ui.md#the-main-screen)): their keys after the amps (one key each for resistance and the counter), the volts,
+  amps and power factor beside the watts, the reasons a reading has no number, the Energy view.
+- **To do:** the power calibration's page.
+- **To check:** volts past 40 V (the 100 V and 1000 V taps), 10 A past 5 A, AC power on 1 A to 10 A.
 - **To check again:** the findings that rest on writes whose last bit the HY3131 lost before MOSI drove at 10 mA -
   the list in [components/SPI.md](components/SPI.md#earlier-findings-to-check-again).
 - **Wiring:** the supply's positive side on the V jack and through the load into the current jack, its return on

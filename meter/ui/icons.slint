@@ -56,14 +56,17 @@ component FnSymbol inherits Rectangle {
     in property <int> kind;
     in property <color> fg;
     height: 18px;
-    // V and A with the DC mark (a line over a dashed one) or the AC mark (one period of a sine): the letter and its
-    // mark 4 px apart, the two centred, the mark on whole pixels (its ends are cut sharp)
-    if root.kind <= 3: Rectangle {
+    // V, A and W with the DC mark (a line over a dashed one) or the AC mark (one period of a sine): the letter and its
+    // mark 4 px apart (W's 2 px: its open sides keep their distance, and W with the AC mark fills the cell), the two
+    // centred, the mark on whole pixels (its ends are cut sharp)
+    if root.kind <= 5: Rectangle {
         property <length> mark-w: Math.mod(root.kind, 2) == 0 ? 16px : 18px;
-        property <length> mark-x: Math.round(((parent.width - letter.preferred-width - 4px - self.mark-w) / 2 + letter.preferred-width + 4px) / 1px) * 1px;
+        property <length> gap: root.kind >= 4 ? 2px : 4px;
+        property <length> mark-x: Math.round(((parent.width - letter.preferred-width - self.gap - self.mark-w) / 2
+            + letter.preferred-width + self.gap) / 1px) * 1px;
         letter := Letter {
-            x: parent.mark-x - 4px - self.preferred-width;
-            text: root.kind <= 1 ? "V" : "A";
+            x: parent.mark-x - parent.gap - self.preferred-width;
+            text: root.kind <= 1 ? "V" : root.kind <= 3 ? "A" : "W";
             color: root.fg;
         }
         if Math.mod(root.kind, 2) == 0: Stroke {
@@ -87,15 +90,15 @@ component FnSymbol inherits Rectangle {
             fg: root.fg;
         }
     }
-    // the ohm sign with its wire count; hertz
-    if root.kind == 4 || root.kind == 5 || root.kind == 10: Letter {
+    // the ohm sign: resistance, 2-wire and 4-wire
+    if root.kind == 6: Letter {
         width: parent.width;
-        text: root.kind == 4 ? "2\u{3a9}" : root.kind == 5 ? "4\u{3a9}" : "Hz";
+        text: "\u{3a9}";
         color: root.fg;
         horizontal-alignment: center;
     }
     // the capacitor: two plates with their leads
-    if root.kind == 6: Rectangle {
+    if root.kind == 7: Rectangle {
         x: (parent.width - 28px) / 2;
         width: 28px;
         Stroke {
@@ -113,7 +116,7 @@ component FnSymbol inherits Rectangle {
         }
     }
     // continuity: a source and three waves, the outer one touching the top and the bottom
-    if root.kind == 7: Rectangle {
+    if root.kind == 8: Rectangle {
         x: (parent.width - 18px) / 2;
         width: 18px;
         Rectangle { x: 0px; y: 6.2px; width: 5.6px; height: 5.6px; border-radius: 2.8px; background: root.fg; }
@@ -125,7 +128,7 @@ component FnSymbol inherits Rectangle {
         }
     }
     // the diode: a triangle into a bar, with its leads
-    if root.kind == 8: Rectangle {
+    if root.kind == 9: Rectangle {
         x: (parent.width - 32px) / 2;
         width: 32px;
         Stroke {
@@ -142,8 +145,8 @@ component FnSymbol inherits Rectangle {
         }
         Rectangle { x: 20.4px; width: 2.8px; background: root.fg; }
     }
-    // the period: a square wave, one period marked under it
-    if root.kind == 9: Rectangle {
+    // the counter, frequency and period: a square wave, one period marked under it
+    if root.kind == 10: Rectangle {
         x: (parent.width - 30px) / 2;
         width: 30px;
         Stroke {

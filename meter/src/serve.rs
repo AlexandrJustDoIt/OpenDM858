@@ -993,7 +993,7 @@ Network) to use the mouse as its touch screen.</p>
   <button data-cmd="input 1.2">input 1.2</button>
   <button data-cmd="input 0.05">input 0.05</button>
   <button data-cmd="input 0">input 0</button>
-  <button data-cmd="press FREQ">FREQ</button>
+  <button data-cmd="key freq">FREQ</button>
   <button data-cmd="press SENSOR">SENSOR</button>
   <button data-cmd="theme candy">theme</button>
 </div>
@@ -1017,8 +1017,8 @@ let img = null, seq = 0, control = false;
 const sub = document.getElementById('sub');
 const VIEW = sub.innerHTML;
 const CONTROL = 'Click or tap the screen: the mouse is the touch screen, and on a touch screen two fingers pinch ' +
-  'and pan the trend as on the meter. The command box runs script lines, e.g. ' +
-  '<code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, <code>expect function DCV</code>.';
+  'and pan the trend as on the meter. The command box runs script lines, e.g. <code>input 1.2</code>, ' +
+  '<code>press DCV</code>, <code>key freq</code>, <code>theme candy</code>, <code>expect function DCV</code>.';
 // the meter says with every frame whether it takes control from the browser (its Remote control switch)
 function setControl(on) {
   if (on === control) return;

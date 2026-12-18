@@ -52,6 +52,8 @@ pub(super) struct Binding {
     main_cells: Rc<VecModel<SharedString>>,
     second_cells: Rc<VecModel<SharedString>>,
     trust_lines: Rc<VecModel<SharedString>>,
+    /// the power functions' reason lines, in the uncertainty's place
+    power_means: Rc<VecModel<SharedString>>,
     bar_scale: Rc<VecModel<BarLabel>>,
     /// the trend's columns, its axis and what its chart shows now; the 2ND's own
     chart: RefCell<TrendChart>,
@@ -75,6 +77,8 @@ pub(super) struct Binding {
     ylabels: Rc<VecModel<AxisLabel>>,
     xlabels: Rc<VecModel<BarLabel>>,
     stat_cells: Rc<VecModel<StatCell>>,
+    /// the energy's, in the statistics' grid
+    energy_cells: Rc<VecModel<StatCell>>,
     ylabels2: Rc<VecModel<AxisLabel>>,
     xlabels2: Rc<VecModel<BarLabel>>,
     /// the curtain: its tiles, its messages, the open pane's facts and commands, and the text its code to scan holds
@@ -390,6 +394,7 @@ impl Binding {
             main_cells: Rc::new(VecModel::default()),
             second_cells: Rc::new(VecModel::default()),
             trust_lines: Rc::new(VecModel::default()),
+            power_means: Rc::new(VecModel::default()),
             bar_scale: Rc::new(VecModel::default()),
             chart: RefCell::new(TrendChart::default()),
             chart2: RefCell::new(SecondChart::default()),
@@ -409,6 +414,7 @@ impl Binding {
             ylabels: Rc::new(VecModel::default()),
             xlabels: Rc::new(VecModel::default()),
             stat_cells: Rc::new(VecModel::default()),
+            energy_cells: Rc::new(VecModel::default()),
             ylabels2: Rc::new(VecModel::default()),
             xlabels2: Rc::new(VecModel::default()),
             tiles: Rc::new(VecModel::default()),
@@ -446,10 +452,12 @@ impl Binding {
         g.set_main_cells(ModelRc::from(b.main_cells.clone()));
         g.set_second_cells(ModelRc::from(b.second_cells.clone()));
         g.set_trust_lines(ModelRc::from(b.trust_lines.clone()));
+        g.set_power_means(ModelRc::from(b.power_means.clone()));
         g.set_bar_scale(ModelRc::from(b.bar_scale.clone()));
         g.set_trend_ylabels(ModelRc::from(b.ylabels.clone()));
         g.set_trend_xlabels(ModelRc::from(b.xlabels.clone()));
         g.set_stat_cells(ModelRc::from(b.stat_cells.clone()));
+        g.set_energy_cells(ModelRc::from(b.energy_cells.clone()));
         g.set_second_ylabels(ModelRc::from(b.ylabels2.clone()));
         g.set_second_xlabels(ModelRc::from(b.xlabels2.clone()));
         g.set_curtain_tiles(ModelRc::from(b.tiles.clone()));
@@ -786,9 +794,13 @@ impl Binding {
                 set_theme(ui, &app.theme);
                 push_rail(ui, app, &mut self.tables.borrow_mut());
                 push_reading(ui, app, self);
+                // the key of the function measured; the shared keys' names, the variant they stand for now
                 let function = app.meter.settings().function;
-                let index = layout::FN_ROW.iter().position(|&f| f == function).map_or(-1, |i| i as i32);
-                ui.global::<UiMeter>().set_function_index(index);
+                let index = layout::FN_ROW.iter().position(|&f| f == App::key_of(function)).map_or(-1, |i| i as i32);
+                let g = ui.global::<UiMeter>();
+                g.set_function_index(index);
+                g.set_ohm_key(app.key_function(Function::Ohm2).name().into());
+                g.set_counter_key(app.key_function(Function::Freq).name().into());
             }
             Part::Bar => self.push_bar(ui, app),
             Part::Rest => {
@@ -1087,8 +1099,24 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     let (input, input_warn) = app.input_line().unwrap_or_default();
     g.set_input_text(input.into());
     g.set_input_warn(input_warn.unwrap_or_default().into());
-    // dB: SET 0 dB at the card's foot
+    // dB: SET 0 dB at the card's foot; resistance: 4W there
     g.set_db_zero_shown(app.meter.calculation() == Calculation::Db);
+    let function = app.meter.settings().function;
+    g.set_four_wire_shown(matches!(function, Function::Ohm2 | Function::Ohm4));
+    g.set_four_wire_on(function == Function::Ohm4);
+    // the power functions: the volts and the amps in the uncertainty's place
+    let power = app.power_text();
+    g.set_power_column(power.is_some());
+    let p = power.unwrap_or_default();
+    g.set_power_volts(p.volts.0.into());
+    g.set_power_volts_unit(p.volts.1.into());
+    g.set_power_amps(p.amps.0.into());
+    g.set_power_amps_unit(p.amps.1.into());
+    g.set_power_shape(p.shape.into());
+    g.set_power_pf(p.pf.into());
+    g.set_power_va(p.va.into());
+    g.set_power_why(p.why.into());
+    sync_rows(&b.power_means, p.means.iter().map(SharedString::from));
     g.set_limit_state(match (app.limit_on, app.limit_pass) {
         (false, _) => 0,
         (true, Some(true)) => 1,
@@ -1132,38 +1160,24 @@ fn cells(value: &str) -> Vec<SharedString> {
     cells.into_iter().map(SharedString::from).collect()
 }
 
-/// FREQ and PERIOD: the counter's duty cycle, the pulse width, and the reciprocal of the reading, in the bar's place.
+/// FREQ and PERIOD, one measurement (`App::counter_text`): in the bar's place the duty cycle and the pulse width, once
+/// there are any; at the card's foot the other of the two, which a tap makes the reading.
 fn push_counter(ui: &MainWindow, app: &App) {
     let g = ui.global::<UiMeter>();
-    let func = app.meter.settings().function;
-    g.set_reciprocal_name(if func == Function::Freq { "Period" } else { "Frequency" }.into());
-    let last = app.last.as_ref().filter(|_| matches!(func, Function::Freq | Function::Period));
-    let Some((last, duty)) = last.and_then(|l| l.duty_pct.map(|d| (l, d))) else {
-        g.set_duty_value("".into());
-        g.set_width_value("".into());
-        g.set_reciprocal_value("".into());
-        return;
-    };
-    let period = if last.raw > 0.0 { if func == Function::Freq { 1.0 / last.raw } else { last.raw } } else { 0.0 };
-    g.set_duty_value(format!("{duty:.1} %").into());
-    g.set_width_value(if period > 0.0 { layout::fmt_seconds(period * duty / 100.0) } else { "---".into() }.into());
-    let other = if period <= 0.0 {
-        "---".to_string()
-    } else if func == Function::Freq {
-        layout::fmt_seconds(period)
-    } else {
-        let hz = 1.0 / period;
-        let (scaled, prefix) = if hz >= 1e6 { (hz / 1e6, "M") } else if hz >= 1e3 { (hz / 1e3, "k") } else { (hz, "") };
-        let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
-        format!("{scaled:.digits$} {prefix}Hz")
-    };
-    g.set_reciprocal_value(other.into());
+    let t = app.counter_text();
+    g.set_counter_other_shown(t.is_some());
+    let t = t.unwrap_or_default();
+    g.set_counter_other_name(t.other_name.into());
+    g.set_counter_other(t.other.into());
+    g.set_duty_value(t.duty.unwrap_or_default().into());
+    g.set_width_value(t.width.unwrap_or_default().into());
 }
 
 /// The bar graph: continuous, from zero to the newest conversion on its range's own scale, which ends where the range
 /// shows (ranges::shown_to: the DC volt 100 mV and 1 V ranges to 140 %, where their converter is measured linear; elsewhere the
 /// overload point, 20 % past full scale on most, full scale on the top ranges, where the RMS converter rails on AC
-/// volts); from the centre for the functions that read both ways (DC volts and current), from the left for the rest.
+/// volts); from the centre for the functions that read both ways (DC volts, current and power), from the left for the
+/// rest. The power functions' scale is in watts, to where their amps overload at the volts' 40 V.
 /// The limits are lines on it. A frequency, a period and a temperature have no range to fill: no bar.
 ///
 /// The scale and the limits' values go to the screen; the track comes back as it is to be drawn (bar.rs), `rows`
@@ -1195,11 +1209,12 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
         return None;
     };
     let fs = fs(range);
-    let top = ranges::overload_at(func, range);
+    // the power functions' range is the amps': their scale, in watts, ends where the amps overload, at the volts' 40 V
+    let top = ranges::reading_overload_at(func, range);
+    let end = if func.is_power() { top } else { ranges::shown_to(func, range) };
     let spec = if top.is_finite() { top / fs } else { 1.2 };
-    let end = ranges::shown_to(func, range);
     let over = if end.is_finite() { end / fs } else { spec };
-    let bipolar = matches!(func, Function::Dcv | Function::Dci);
+    let bipolar = matches!(func, Function::Dcv | Function::Dci | Function::DcPower);
     // a value's place on the bar, as a share of its width
     let at = |v: f64| {
         let f = v / (over * fs);
@@ -1342,11 +1357,12 @@ impl Writer {
 /// The section under the reading: its tabs, what CLEAR resets in words, the REL reference, and the view on show.
 fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
     let g = ui.global::<UiMeter>();
-    // the 2ND's view only where there is a 2ND measurement to show
+    // the 2ND's view only where there is a 2ND measurement to show, the energy's on a power function
     let has_second = app.meter.is_sim();
-    let section = if app.section == Section::Second && !has_second { Section::Trend } else { app.section };
+    let section = app.section_shown();
     g.set_section(Section::ALL.iter().position(|s| *s == section).unwrap_or(0) as i32);
     g.set_second_tab(has_second);
+    g.set_energy_tab(app.meter.settings().function.is_power());
     g.set_second_on(app.second.is_some());
 
     let mut chart = b.chart.borrow_mut();
@@ -1376,11 +1392,7 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         Some((d, _)) => d,
         None => app.meter.statistics().first_t_ns.map_or(0, |first| now_ns.saturating_sub(first)),
     } / 1_000_000_000;
-    let time = if since >= 3600 {
-        format!("{}:{:02}:{:02}", since / 3600, since / 60 % 60, since % 60)
-    } else {
-        format!("{}:{:02}", since / 60, since % 60)
-    };
+    let time = crate::app::duration_text(since);
     g.set_section_count(
         match stats.n() {
             0 => "No readings".to_string(),
@@ -1404,6 +1416,10 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
             push_stats(app, b, &stats, &wr)
         }
         Section::Second => push_second(ui, app, b),
+        Section::Energy => {
+            b.clear_chart(ui);
+            push_energy(app, b);
+        }
     }
     // the trend and the histogram share one place: each draws again when it is back
     if section != Section::Trend {
@@ -1999,6 +2015,33 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
         ("Outside limits", outside, ""),
     ];
     sync_rows(&b.stat_cells, cells.into_iter().map(|(name, value, unit)| StatCell { name: name.into(), value: value.into(), unit: unit.into() }));
+}
+
+/// The power functions' energy since its reset (`App::energy_text`), in the statistics' grid: the energy, the charge
+/// and the time measured; their means over that time and when the count began; the time without a number in the
+/// third column's last place, while there was any (RESET stands in its first).
+fn push_energy(app: &App, b: &Binding) {
+    let t = app.energy_text();
+    let without = t.without.is_some();
+    let cells = [
+        ("Energy", t.energy.0, t.energy.1),
+        ("Charge", t.charge.0, t.charge.1),
+        ("Time", t.time, String::new()),
+        ("Average power", t.power.0, t.power.1),
+        ("Average current", t.current.0, t.current.1),
+        ("Since", t.since, String::new()),
+        ("", String::new(), String::new()),
+        ("", String::new(), String::new()),
+        (if without { "Without a reading" } else { "" }, t.without.unwrap_or_default(), String::new()),
+    ];
+    sync_rows(
+        &b.energy_cells,
+        cells.into_iter().map(|(name, value, unit)| StatCell {
+            name: name.into(),
+            value: value.into(),
+            unit: unit.into(),
+        }),
+    );
 }
 
 /// The 2ND measurement's view: its function on the button, its value in its cells, and its own trend - live, over the

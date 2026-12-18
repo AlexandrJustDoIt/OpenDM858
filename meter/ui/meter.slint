@@ -286,14 +286,33 @@ export global Meter {
     in property <string> input-warn;
     // dB on: SET 0 dB at the reading card's foot, the level on show made the dB reference
     in property <bool> db-zero-shown;
+    // resistance: 4W at the reading card's foot, lit while it reads 4-wire (`four-wire-on`)
+    in property <bool> four-wire-shown;
+    in property <bool> four-wire-on;
+    // frequency and period, one measurement: the one that is not the reading, at the card's foot (its name, what a
+    // script presses it by; its value and unit, "---" without one); a tap makes it the reading
+    in property <bool> counter-other-shown;
+    in property <string> counter-other-name;
+    in property <string> counter-other;
+    // the power functions: what the watts came from, in the uncertainty's place - the volts and the amps (DC their
+    // means, AC their RMS), each a number right-aligned in the room of `power-shape` with its unit after it; AC
+    // power's power factor and apparent power under them; a reading without a number says why in their place (the
+    // word in the warning colour, what it means under it, a line each)
+    in property <bool> power-column;
+    in property <string> power-volts;
+    in property <string> power-volts-unit;
+    in property <string> power-amps;
+    in property <string> power-amps-unit;
+    in property <string> power-shape;
+    in property <string> power-pf;
+    in property <string> power-va;
+    in property <string> power-why;
+    in property <[string]> power-means;
     // the limit test: 0 off, 1 PASS, 2 FAIL, 3 on with no verdict (an overload, no reading)
     in property <int> limit-state;
-    // FREQ and PERIOD have no bar: in its place the duty cycle, the pulse width and the reciprocal (a name and a value
-    // each; no value: not shown)
+    // FREQ and PERIOD have no bar: in its place the duty cycle and the pulse width (no value: not shown)
     in property <string> duty-value;
     in property <string> width-value;
-    in property <string> reciprocal-name;
-    in property <string> reciprocal-value;
     // READ AD: the raw acquisition bytes, three lines; empty otherwise
     in property <string> ad-text;
 
@@ -323,10 +342,12 @@ export global Meter {
     in property <length> bar-drawn-height;
 
     // the section under the reading: the view on show (0 the trend, 1 the histogram, 2 the statistics, 3 the 2ND
-    // measurement), whether there is a 2ND to show (its tab), what CLEAR resets in words ("65322 readings in
-    // 54:26"), and the REL reference while REL is on ("REL 1.2345 mV"; empty otherwise)
+    // measurement, 4 the energy), whether there is a 2ND to show (its tab) and an energy (the power functions: its
+    // tab, before the 2nd's), what CLEAR resets in words ("65322 readings in 54:26"), and the REL reference while REL
+    // is on ("REL 1.2345 mV"; empty otherwise)
     in property <int> section;
     in property <bool> second-tab;
+    in property <bool> energy-tab;
     in property <string> section-count;
     in property <string> section-rel;
 
@@ -352,6 +373,8 @@ export global Meter {
 
     // the statistics since the last clear, three to a column
     in property <[StatCell]> stat-cells;
+    // the energy since its reset, as the statistics: three to a column, the third column's first place RESET's
+    in property <[StatCell]> energy-cells;
 
     // the 2ND measurement: on or off, its function's name ("Off" while it is off), its value as `main-cells` with its
     // unit and colour, and its own trend as the chart above
@@ -364,8 +387,11 @@ export global Meter {
     in property <[AxisLabel]> second-ylabels;
     in property <[BarLabel]> second-xlabels;
 
-    // the bottom row: the function of the main read-out, an index of the row's twelve
+    // the bottom row: the function of the main read-out, an index of the row's twelve; the names of the two keys
+    // that have two functions each, the one they stand for now (resistance 2WR or 4WR, the counter FREQ or PERIOD)
     in property <int> function-index;
+    in property <string> ohm-key: "2WR";
+    in property <string> counter-key: "FREQ";
 
     // the list on top (range, rate, sensor, ...): its items, each at its place, and the box around them
     in property <bool> list-open;
@@ -467,6 +493,10 @@ export global Meter {
     callback rel();
     callback math();
     callback db-zero();
+    // the reading card's 4W; the counter's other value; the energy's RESET
+    callback four-wire();
+    callback counter-swap();
+    callback energy-reset();
     // the rail's last button: the settings
     callback menu-button();
     callback function(int);

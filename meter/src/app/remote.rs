@@ -183,6 +183,7 @@ impl Instrument for Remote<'_> {
         let mut saved = true;
         match change {
             Change::Function(f) => {
+                app.remember_key(f);
                 if f != app.meter.settings().function {
                     app.meter.set_function(f);
                     // a reading carries its function's unit: the one on show goes, as for the panel's key

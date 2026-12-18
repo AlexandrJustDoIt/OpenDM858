@@ -92,7 +92,57 @@ function fastValues() {
   vals.logState = ui.logging ? `${String(logCount()).replace(/\B(?=(\d{3})+$)/g, '\u2009')} readings, ${fmtTime(sim.now - (app.logT0 ?? sim.now))}` : 'Off';
   { const m = (ui.warming ? 18 : 192) + Math.floor(sim.now / 60); vals.uptime2 = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; vals.uptime = 'On for ' + vals.uptime2; }
   vals.limit2 = { pass: 'PASS', fail: 'FAIL' }[limVerdict()] || '';
+  if (sim.f().power) powerValues(vals);
+  if (sim.fn === 'hz' || sim.fn === 'per') {
+    // frequency and period are one measurement: the other one from the reading on show (before REL), in its own unit
+    // and places; no reading, no number
+    const r = FUNCS[sim.fn === 'hz' ? 'per' : 'hz'].ranges[0], raw = typeof sim.shown === 'number' && isFinite(sim.shown) ? sim.shown + (sim.rel ? sim.relOffset : 0) : NaN;
+    const dec = Math.max(0, 5 - String(Math.floor(r[0] * r[2] + 1e-9)).length + RATES[sim.rate].extra);
+    vals.fpOther = raw > 0 ? `${(r[2] / raw).toFixed(dec)} ${r[1]}` : `\u2014 ${r[1]}`;
+  }
   return vals;
+}
+// A power function's parts and its energy. The volts and the amps in one field width - the amps' range's full scale
+// at the rate's digits, the volts in those of the path's 40 V (10 mV, 1 mV on Slow) - right-aligned, so their units
+// line up;
+// DC's means with their signs, AC's RMS. AC power's power factor and apparent power (in the reading's places).
+// A reading without a number has its reason under them, and nothing derived from it: the amps or the volts past their
+// limit read OL; a load the rebuild cannot follow leaves DC's means (the converters measure them whatever the load
+// does) and takes AC's RMS, which come from the same rebuild. The energy since its reset with the prefix that fits it,
+// five digits; its averages over the time measured; the time without a number, when there was any.
+function powerValues(vals) {
+  const p = sim.parts, r = sim.r(), ac = sim.f().power === 'ac', fig = '\u2007', extra = RATES[sim.rate].extra;
+  const [as, au] = ampsOf(r[6]), adec = Math.max(0, 5 - String(Math.floor(r[6] * as + 1e-9)).length + extra);
+  const w = (r[6] * as).toFixed(adec).length, vdec = 2 + extra;
+  const field = (x, dec) => ((x < 0 ? '\u2212' : '') + Math.abs(x).toFixed(dec)).padStart(w, fig);
+  const dash = '\u2014'.padStart(w, fig), lost = p && ac && p.unsteady;
+  vals.pV = !p ? '' : `${p.over === 'volts' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.v, vdec)} V`;
+  vals.pA = !p ? '' : `${p.over === 'amps' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.a * as, adec)} ${au}`;
+  const ok = p && ac && !p.over && !p.unsteady;
+  vals.pPF = ok ? `PF ${p.pf.toFixed(3)}` : '';
+  vals.pVA = ok ? `${sim.fmt(p.s)} ${r[1].replace('W', 'VA')}` : '';
+  // the reason: a word, then what it means (as the uncertainty's block says why it has no figure); the amps' limit as
+  // the range writes it, and on autorange's top the way on
+  const top = sim.auto && sim.rangeIdx === POWER_AUTO_TOP, limit = ampsOver(r[6]) * r[6] * as;
+  [vals.pWhy, vals.pMeans] = !p ? ['', ''] : p.unsteady ? ['Unsteady load', 'it changes at 7 to 12 Hz']
+    : p.over === 'amps' ? ['Overload', `amps over ${+limit.toPrecision(4)} ${au}` + (top ? '\nuse the A jack' : '')]
+    : p.over === 'volts' ? ['Overload', `volts over ${POWER_VOLTS} V`] : ['', ''];
+  // five digits, the prefix picked once rounded: 999.996 uWh is 1.0000 mWh
+  const e = sim.energy, sip = (x, u) => {
+    const y = +x.toPrecision(5), pre = [['k', 1e3], ['', 1], ['m', 1e-3], ['\u00b5', 1e-6]];
+    const [px, k] = pre.find(([, k]) => Math.abs(y) >= k) || pre[pre.length - 1];
+    return [(y / k).toPrecision(5).replace('-', '\u2212'), px + u]; };
+  [vals.eE, vals.eEU] = e.secs > 0 ? sip(e.wh, 'Wh') : ['\u2014', 'Wh'];
+  [vals.eQ, vals.eQU] = e.secs > 0 ? sip(e.ah, 'Ah') : ['\u2014', 'Ah'];
+  [vals.eP, vals.ePU] = e.secs > 0 ? sip(e.wh * 3600 / e.secs, 'W') : ['\u2014', 'W'];
+  [vals.eI, vals.eIU] = e.secs > 0 ? sip(e.ah * 3600 / e.secs, 'A') : ['\u2014', 'A'];
+  vals.eT = fmtTime(e.secs);
+  // the start's time, its date before it from another day on
+  const since = new Date(e.since), today = new Date().toDateString() === since.toDateString();
+  vals.eS = today ? since.toTimeString().slice(0, 8)
+    : `${since.getDate()} ${since.toLocaleString('en', { month: 'short' })} ${since.toTimeString().slice(0, 5)}`;
+  vals.eGap = e.gap >= 1 ? fmtTime(e.gap) : '';
+  vals.eGapL = e.gap >= 1 ? 'Without a reading' : '';
 }
 function setText(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
 function updateHooks(vals) {
@@ -641,7 +691,18 @@ function panelKey(k) {
 function act(a) {
   if (a === 'local' || a === 'lockedout') local();
   else if (a === 'locked') toast(LOCKED);
-  else if (a.startsWith('fn:')) sim.setFn(a.slice(3));
+  else if (a.startsWith('fn:')) {
+    const k = a.slice(3);
+    // a shared key remembers the variant last measured
+    if (k === '2w' || k === '4w') ui.fourWire = k === '4w';
+    if (k === 'hz' || k === 'per') ui.period = k === 'per';
+    sim.setFn(k);
+  }
+  // the reading card's 4W: the other variant of resistance's key, which the key keeps
+  else if (a === 'variant' && (sim.fn === '2w' || sim.fn === '4w')) { ui.fourWire = sim.fn === '2w'; sim.setFn(ui.fourWire ? '4w' : '2w'); }
+  // a tap on the period beside a frequency (or the frequency beside a period) makes it the reading; the key keeps it
+  else if (a === 'swapfp' && (sim.fn === 'hz' || sim.fn === 'per')) { ui.period = sim.fn === 'hz'; sim.setFn(ui.period ? 'per' : 'hz'); }
+  else if (a === 'energy:reset') sim.resetEnergy();
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
   else if (a.startsWith('set:')) setAct(a.slice(4));

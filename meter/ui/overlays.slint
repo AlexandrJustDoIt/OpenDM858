@@ -42,6 +42,7 @@ export component DropList inherits Rectangle {
             content-width: self.width;
             content-height: Meter.list-content-height;
             content-y <=> Meter.list-scroll;
+            // a row with a note has its name at the left, the note at the right in the dim colour
             for it[i] in Meter.list-items: Btn {
                 x: it.x - Meter.list-x + 8px;
                 y: it.y - Meter.list-y;
@@ -49,6 +50,10 @@ export component DropList inherits Rectangle {
                 height: it.h;
                 text: it.text;
                 name: it.label;
+                value: it.value;
+                value-color: Theme.dim;
+                value-size: 14px;
+                align: it.value != "" ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
                 active: it.active;
                 font-size: Meter.list-font;
                 clicked => { Meter.list-pick(i); }

@@ -44,6 +44,16 @@ pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
     10f64.powi(decade - counts)
 }
 
+/// Where range `r`'s readings overload, in their own unit: the overload point; the power functions' in watts, where
+/// their amps overload at the volts' 40 V (their range is the amps').
+pub fn reading_overload_at(f: Function, r: u8) -> f64 {
+    if f.is_power() {
+        reading_full_scale(f, r) * range::overrange(f.wire(), r as i8)
+    } else {
+        overload_at(f, r)
+    }
+}
+
 /// The reading above which range `r` overloads. Continuity, diode and sensor have no range table and the counters'
 /// range is the input amplitude, not the reading: none of them has an overload point on the reading, the front end
 /// flags theirs.
@@ -80,16 +90,11 @@ pub fn overloads_shown(f: Function, r: u8, v: f64) -> bool {
     v.is_nan() || v.abs() > shown_to(f, r)
 }
 
-/// The highest range autorange takes: a function's top, but power's the mA jack's (100 mA) - its ranges from 1 A take
-/// the A jack and are set by hand: there its amplifier reads the mA jack's input, at its rail (measured: 26 A for
-/// 9.6 mA on 3 A and 10 A), so a search from the top would never come down.
+/// The highest range autorange takes: a function's top - for the current functions and power the range a search starts
+/// on, so a large current never meets the small shunts.
 pub fn auto_top(f: Function) -> u8 {
-    let top = count(f).saturating_sub(1);
-    if f.is_power() { top.min(POWER_AUTO_TOP) } else { top }
+    count(f).saturating_sub(1)
 }
-
-/// Power's highest autorange range: 100 mA, the mA jack's top.
-const POWER_AUTO_TOP: u8 = 3;
 
 /// The range autorange moves to from `r` after a reading of `v` there (`saturated`: the converter's code was at its
 /// rail, so the value says only "too much"). Frequency and period stay on their first range: theirs is the input
@@ -125,6 +130,15 @@ mod tests {
         Function::Cap,
         Function::Freq,
     ];
+
+    /// A reading's overload point is in its own unit: watts for power, whose range is the amps'.
+    #[test]
+    fn a_power_reading_overloads_in_watts() {
+        assert!((reading_overload_at(Function::DcPower, 3) - 4.8).abs() < 1e-12, "120 mA at 40 V");
+        assert!((reading_overload_at(Function::AcPower, 6) - 400.0).abs() < 1e-9, "10 A at 40 V, no overrange");
+        assert!((overload_at(Function::DcPower, 3) - 0.12).abs() < 1e-12, "the range's own: the amps'");
+        assert_eq!(reading_overload_at(Function::Dcv, 1), overload_at(Function::Dcv, 1));
+    }
 
     /// Readings from a millionth of the smallest full scale to twice the largest, in fine steps.
     fn grid(f: Function) -> Vec<f64> {

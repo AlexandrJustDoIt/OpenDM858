@@ -161,7 +161,6 @@ impl Civil {
     }
 
     /// `09:30:05`
-    #[cfg(test)]
     pub fn time(&self) -> String {
         format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
     }

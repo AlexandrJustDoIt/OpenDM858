@@ -73,10 +73,10 @@ pub fn bench(mut app: App) {
             px / u64::from(rounds)
         );
     }
-    // the section alone, in each of its views
+    // the section alone, in each of its views it can show (the energy's on a power function, the 2ND's with one)
     for section in crate::app::Section::ALL {
         app.run(crate::app::Action::Section(section));
-        if app.section != section {
+        if app.section_shown() != section {
             continue;
         }
         view.render(&app);

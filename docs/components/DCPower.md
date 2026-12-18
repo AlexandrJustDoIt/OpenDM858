@@ -413,8 +413,12 @@ own split is a percent off at 60 Hz.
 **Zeros and scales.** Each start's zero is the converters' own, on AGND. Over it, the true zero's offset - 147 counts
 of the amps on 100 mA and some 240 of the volts on this meter - and the volts' scale are the user's power calibration
 (`calibration::power_cal`, in the user's calibration file under a function number of its own). Until it has a page,
-two script commands make it: `power zero` with the inputs open takes the offsets of the volts and of the amps range
-on; `power volts V` with V volts on the V jack (as DC volts reads them) the volts' scale. The amps' scale is AC
+script commands make it: `power zero` with the inputs open takes the offsets of the volts and of the amps range on -
+`power zero amps` the amps' alone, a supply on the V jack and nothing in the current jack (a load switched off still
+draws its sense current - the DL3031A 39 uA at 10 V - and the zero takes it for its own), `power zero volts` the
+volts' alone, the V jack open; `power volts V` with V volts on the V jack (as DC volts reads them) the volts' scale.
+From 1 A the amps' offsets are large - some 6700, 590 and 510 counts on 1 A, 3 A and 10 A on this meter, 69, 59 and
+50 mA - and the readings carry them until the zero is taken. The amps' scale is AC
 current's calibration of the range (its points' slope); DC and AC agreed within 0.03 to 0.09 % on 1 mA to 100 mA.
 Without the power calibration the readings say UNCAL and read on the nominal scale (6223 counts a volt).
 
@@ -427,9 +431,14 @@ and the jumps model errors give the recursion while content near 9.4 Hz lasts - 
 10 Hz load stopped; as a spread it went in 3 s. Content within about 0.3 Hz of 9.4 Hz looks like a start and is not
 seen.
 
-**Autorange** judges the amps - AC power's RMS - and stays on the mA jack's ranges, 100 uA to 100 mA: on 3 A and 10 A
-the amplifier reads the mA jack's input at its rail (26 A for 9.6 mA), so a search from the top never came down. The
-ranges from 1 A are set by hand.
+**One current jack, two shunt paths.** The meter has one current jack: 100 uA to 100 mA take the small shunts behind
+the power relay, 1 A to 10 A the 9 mOhm shunt (R21) straight across the input ([FrontEnd.md](FrontEnd.md)). AC
+current's rows for 3 A and 10 A pull RL3 in, which joins the input to the PTC and RLU: harmless in AC current, but in
+power the V jack carries the supply, and it reached the amplifiers - 14.4 V read for 10 V, the amps at their rail.
+Power keeps RL3 released there, as on 1 A's row: the same shunt, read alike.
+
+**Autorange** judges the amps - AC power's RMS - over every range, and starts at the top, 10 A, as DC current's does:
+a large current never meets the small shunts.
 
 **Measured** on one meter, a DG922 through 471.7 Ohm, the 10 mA range power-calibrated; the truth the meter's own DC
 volts and DC current (the same current range), AC volts and AC current:
@@ -443,6 +452,24 @@ volts and DC current (the same current range), AC volts and AC current:
 | AC power, sine 400 Hz, 1.27 V RMS | -0.003 % | -0.006 % | +0.005 % |
 | AC power, sine 1 kHz | -0.03 % | -0.03 % | +0.01 % |
 
+**With real currents** (2026-12-20): a 10 V supply through a DL3031A load in constant current, every range's amps
+zero taken with the load off (`power zero amps`; the readings 39 uA low by the load's sense current) and the volts'
+scale against DC volts; the truth DC volts and DC current read at the same current, autorange from the top:
+
+| Current | Range | Amps | Volts |
+|---|---|---|---|
+| 50 mA | 100 mA | -0.04 % | -0.06 % |
+| 0.5 A | 1 A | +0.16 % | -0.04 % |
+| 1 A | 1 A | +0.19 % | -0.07 % |
+| 2 A | 3 A | +0.20 % | +0.05 % |
+| 3 A | 10 A | -0.07 % | -0.03 % |
+| 5 A | 10 A | -0.02 % | +0.04 % |
+
+Before the zeros, 1 A to 5 A on the 10 A range read 51 +- 1 mA high: an offset alone, linear to 0.002 %. The 1 A
+range reads to 1.182 A and is OL from 1.2 A. Below 50 mA the load's current wanders by up to 0.2 mA a minute; DC power
+and DC current on the same range, one read between two of the other, agree within it - on 10 mA 0.008 mA at 9.7 mA,
+on 100 mA 0.07 mA from 11 to 91 mA.
+
 At 50 Hz the meter's AC volts reads high itself; against AC current there (within 0.01 %) and the resistor, AC power
 was 0.1 % low and DC power's watts within 0.01 %. The power factor of the resistor came out 0.9998 to 1.0001.
 
@@ -454,6 +481,13 @@ than in the model.
 
 **Rates.** 76.8 kHz samples, a 106.7 ms window every 53.3 ms. A longer window (`LPFBW` 111) halves the update rate and
 moves the blind band down to about 4 Hz; a shorter one moves it up into the mains' band. AD1 is free meanwhile.
+
+**On the screen** ([ui.md](../ui.md#the-main-screen)): the volts and the amps beside the watts - AC power with the power
+factor and the apparent power - the reason a reading has no number, and the energy on a tab of its own. The energy is
+the core's (`core::energy`): each reading's watts and amps over the time it covers - its aperture less what the readings
+before it covered, as the windows overlap - while the readings run free. An overload's time, and time no reading
+covered (a range change, a start), count apart as time without a reading: on the meter a minute of DC power on one
+range lost none.
 
 ### AC power
 
@@ -526,11 +560,10 @@ What the firmware does about it:
 
 ## Still open
 
-- The 1 A, 3 A and 10 A ranges with real currents in the A jack (0.1 to 5 A): their zero, linearity and noise.
+- 10 A past 5 A (the supply gave 5 A), and AC power on 1 A to 10 A: a source of AC amperes.
 - Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.
 - A reactive load (above).
-- The screen: the keys, the volts, amps and power factor beside the watts, the power calibration's page (the script
-  commands until then), energy (watt-hours and amp-hours).
+- The power calibration's page (the script commands until then).
 - The scales against AD1 without the user (the fast converters stopped, AD1 on the same relay state), and the zero
   followed while a load runs (windows on AGND): the firmware takes the AGND zero at each start only.
 - Why AD3 rises after its start; a range change that leaves AD3 running would save the 2 s start.

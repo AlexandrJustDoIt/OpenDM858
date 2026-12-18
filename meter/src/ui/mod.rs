@@ -372,9 +372,9 @@ impl SlintView {
     }
 
     /// Where the trend's grid takes two-finger gestures now: on the main screen, with nothing open over it and the
-    /// trend on show (not another view of its section).
+    /// trend on show (not another view of its section; the trend that stands for a view the function has not).
     fn chart_area(&self, app: &App) -> Option<Area> {
-        let trend = app.section == crate::app::Section::Trend;
+        let trend = app.section_shown() == crate::app::Section::Trend;
         (app.screen == Screen::Main && app.overlays().is_empty() && trend).then(|| Area {
             x: self.ui.get_trend_grid_x().round() as i32,
             y: self.ui.get_trend_grid_y().round() as i32,
@@ -929,6 +929,12 @@ mod tests {
             app.run(Action::Section(section));
             assert_eq!(v.chart_area(&app), None, "{section:?}");
         }
+        // the energy's view, picked: the trend stands for it outside the power functions, and takes the gestures
+        app.run(Action::Section(crate::app::Section::Energy));
+        assert!(v.chart_area(&app).is_some(), "DC volts: the trend in the energy's place");
+        app.run(Action::Key(opendm858_dmm::Function::DcPower));
+        assert_eq!(v.chart_area(&app), None, "DC power: the energy");
+        app.run(Action::Key(opendm858_dmm::Function::Dcv));
         app.run(Action::Section(crate::app::Section::Trend));
         assert!(v.chart_area(&app).is_some());
     }

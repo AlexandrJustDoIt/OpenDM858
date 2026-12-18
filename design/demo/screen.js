@@ -31,7 +31,15 @@ function hangNum(text) {
 }
 const canvas = (kind, x, y, w, h, o = {}) => `<canvas data-chart="${kind}" data-o='${JSON.stringify(o)}' style="position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px"></canvas>`;
 // the functions: their keys and the names on them
-const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['2w', '2WR'], ['4w', '4WR'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['per', 'PERIOD'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
+// Resistance is one key: the reading card's 4W button picks the variant, which the key's name says. Frequency and
+// period are one key too - one measurement, the counter's: the card shows both, and the key's name says which is the
+// reading. DC power and AC power follow the volts and the amps they combine.
+const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['dcw', 'DCW'], ['acw', 'ACW'], ['res', '2WR'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
+// the function a shared key stands for: the variant measuring, else the one last used (a tap goes back to it)
+const keyFn = k => k === 'res' ? (['2w', '4w'].includes(sim.fn) ? sim.fn : ui.fourWire ? '4w' : '2w')
+  : k === 'hz' ? (['hz', 'per'].includes(sim.fn) ? sim.fn : ui.period ? 'per' : 'hz') : k;
+const keyName = (k, lab) => ({ '2w': '2WR', '4w': '4WR', hz: 'FREQ', per: 'PERIOD' })[keyFn(k)] || lab;
+const isPower = fn => fn === 'dcw' || fn === 'acw';
 // the keys' symbols, one system: every symbol's ink is IH px tall, strokes 2.8 px; unit letters set so their capitals are IH tall
 const IH = 18, IS = 2.8;   // the stroke matches the capitals' stems at this size
 function keyIcon(k) {
@@ -46,7 +54,8 @@ function keyIcon(k) {
   const pair = (a, b) => `<span style="display:flex;align-items:center;gap:4px">${letters(a)}${b}</span>`;
   switch (k) {
     case 'dcv': return pair('V', dc); case 'acv': return pair('V', ac); case 'dci': return pair('A', dc); case 'aci': return pair('A', ac);
-    case '2w': return letters('2&#937;'); case '4w': return letters('4&#937;'); case 'hz': return letters('Hz');
+    case 'dcw': return pair('W', dc); case 'acw': return pair('W', ac);
+    case 'res': return letters('&#937;');
     // the C centred on its own, the degree sign hung to its left: centring "°C" as a block pushes the C off the middle
     // (the unit the settings choose: K has no degree sign)
     case 'temp': return ui.cfg.tunit === 'K' ? letters('K') : letters(`<span style="position:relative;display:inline-block">${ui.cfg.tunit === '\u00b0F' ? 'F' : 'C'}<span style="position:absolute;right:100%;margin-right:-2px">&#176;</span></span>`);
@@ -56,7 +65,8 @@ function keyIcon(k) {
       const a = 35 * Math.PI / 180, rmax = (9 - IS / 2) / Math.sin(a), arc = r => { const x = 2.8 + r * Math.cos(a), y = r * Math.sin(a); return `M${x.toFixed(2)} ${(9 - y).toFixed(2)} A${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x.toFixed(2)} ${(9 + y).toFixed(2)}`; };
       return svg(Math.ceil(2.8 + rmax + IS / 2), `<circle cx="2.8" cy="9" r="2.8" fill="currentColor"/>` + st([rmax * 0.38, rmax * 0.69, rmax].map(arc).join(' ')));
     }
-    case 'per': return svg(30, st('M0 10.6 H3.5 V1.4 H15 V10.6 H26.5 V1.4 H30') + st('M3.5 13 V18 M26.5 13 V18 M3.5 15.5 H26.5', 2));   // a square wave, one period marked under it
+    // frequency and period's key: a square wave, one period marked under it
+    case 'hz': return svg(30, st('M0 10.6 H3.5 V1.4 H15 V10.6 H26.5 V1.4 H30') + st('M3.5 13 V18 M26.5 13 V18 M3.5 15.5 H26.5', 2));
   }
   return '';
 }
@@ -137,9 +147,9 @@ const FREE_SECS = ['display', 'usb', 'about'];
 // every symbol centred on one line, every name on one line under it, the same in every key
 function keys(s) {
   const inner = GT.KH - 4, iy = (inner - (IH + 8 + 13)) / 2, ly = iy + IH + 8;
-  const cells = FNS.map(([k, lab]) => B(lockedAct('fn:' + k), lockedCls(s.fn === k ? 'on' : ''), `height:${GT.KH}px;padding:0;position:relative`,
+  const cells = FNS.map(([k, lab]) => B(lockedAct('fn:' + keyFn(k)), lockedCls(s.fn === keyFn(k) ? 'on' : ''), `height:${GT.KH}px;padding:0;position:relative`,
       `<span style="position:absolute;left:0;right:0;top:${iy}px;height:${IH}px;display:flex;align-items:center;justify-content:center">${keyIcon(k)}</span>`
-      + `<span style="position:absolute;left:0;right:0;top:${ly}px;height:13px;line-height:13px;text-align:center;font-size:12px;font-weight:500;opacity:.85">${lab}</span>`, lab)).join('');
+      + `<span style="position:absolute;left:0;right:0;top:${ly}px;height:13px;line-height:13px;text-align:center;font-size:12px;font-weight:500;opacity:.85">${keyName(k, lab)}</span>`, keyName(k, lab))).join('');
   return `<div class="bb" style="height:${GT.KH + GT.M}px;grid-template-columns:repeat(12,minmax(0,1fr));background:transparent;border-top:0;padding:0 ${GT.M}px ${GT.M}px">${cells}</div>`;
 }
 
@@ -162,7 +172,9 @@ function ddList(s) {
   const range = ui.dd === 'range', second = ui.dd === 'second';
   const x = second ? DD2.x : GT.railX(range ? 2 : 3), y = second ? DD2.y : GT.M + GT.RH + GT.GAP, w = second ? DD2.w : 2 * GT.RW + GT.RG;
   const rows = second ? [['second:off', 'Off', '', !ui.second], ['second:acv', 'AC volts', '', ui.second === 'acv']] : range
-    ? [['setrange:auto', 'AUTO', 'picks the range', s.auto], ...sim.f().ranges.map((r, i) => ['setrange:' + i, `${fmtNum(r[0] * r[2])} ${r[1]}`, `to ${fmtNum(1.2 * r[0] * r[2])} ${r[1]}`, !s.auto && sim.rangeIdx === i])]
+    // power's ranges are the amps': autorange keeps to the mA jack's, the A jack's are set by hand
+    ? [['setrange:auto', 'AUTO', sim.f().power ? 'to 100 mA' : 'picks the range', s.auto], ...sim.f().ranges.map((r, i) => ['setrange:' + i,
+      r[5] || `${fmtNum(r[0] * r[2])} ${r[1]}`, r[5] ? (i > POWER_AUTO_TOP ? 'A jack' : 'mA jack') : `to ${fmtNum(1.2 * r[0] * r[2])} ${r[1]}`, !s.auto && sim.rangeIdx === i])]
     : RATES.map((r, i) => ['setrate:' + i, r.label.toUpperCase(), `${r.extra ? 5 : 4}&#189; digits &#183; ${r.per} /s`, sim.rate === i]);
   return `<div class="a" data-act="ui:dd:0" style="left:0;top:0;width:1024px;height:600px;z-index:34"></div>`
     // a panel behind the rows: the rows keep the button's left edge, the panel reaches 8 px around them
@@ -299,9 +311,11 @@ function chart(s, y0, y1, { x, right, view, empty = false }) {
 // resets, in words, then CLEAR, a rail button under the menu button. The rail's height to see, 44 px to touch.
 // Every view keeps one frame inside the panel: top line y0, bottom line y1, its labels in the 20 px below.
 // G: the section's box (x0, x1, y0, y1), the panel's padding, the ground colour.
-const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['second', '2nd']];
+const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['energy', 'Energy'], ['second', '2nd']];
 function section(s, G) {
-  const view = ui.ttab || 'trend', ai = Math.max(0, TABS.findIndex(t => t[0] === view)), H = GT.RH, R = 8;
+  // Energy only on the power functions: elsewhere its tab is gone and its view is the trend's
+  const tabs = TABS.filter(([k]) => k !== 'energy' || isPower(s.fn));
+  const view = tabs.some(t => t[0] === ui.ttab) ? ui.ttab : 'trend', ai = Math.max(0, tabs.findIndex(t => t[0] === view)), H = GT.RH, R = 8;
   const tabX = i => GT.keyL(0) + i * (GT.RW + GT.RG), ax = tabX(ai), py = G.y0 + H, out = [];
   // the panel (its top-left corner square under the first tab: the edge runs straight up into it), then the open tab
   out.push(`<div class="a" style="left:${G.x0}px;top:${py}px;width:${G.x1 - G.x0}px;height:${G.y1 - py}px;border-radius:${ai ? R : 0}px ${R}px ${R}px ${R}px;background:var(--bg)"></div>`
@@ -313,7 +327,7 @@ function section(s, G) {
   out.push((ai ? fillet(true) : '') + fillet(false));
   // the 2nd's dot hangs after its word (the word stays centred): RUN's colours, green while measuring, orange on hold
   const dot = `<span style="position:absolute;left:100%;top:50%;width:8px;height:8px;margin:-4px 0 0 6px;border-radius:4px;background:${s.run === 'run' ? 'var(--ok)' : 'var(--hold)'}"></span>`;
-  out.push(TABS.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${k === 'second' && ui.second ? dot : ''}</span></button>`).join(''));
+  out.push(tabs.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${k === 'second' && ui.second ? dot : ''}</span></button>`).join(''));
   const cx = GT.railX(7);
   // CLEAR's face 8 px short of the row: as clear of the panel below as of the card above; the count on its middle
   const FH = H - GT.GAP;
@@ -322,6 +336,7 @@ function section(s, G) {
   const A = { x0: G.x0 + G.pad, x1: G.x1 - G.pad }, y0 = py + G.pad + 7, y1 = G.y1 - G.pad - 20;
   if (view === 'trend' || view === 'hist') out.push(chart(s, y0, y1, { x: A.x0, right: A.x1, view }));
   else if (view === 'stats') out.push(statsGrid(s, A, y0, y1));
+  else if (view === 'energy') out.push(energyView(s, A, y0, y1));
   else out.push(secondView(s, A, y0, y1));
   return out.join('');
 }
@@ -343,6 +358,27 @@ function statsGrid(s, A, y0, y1) {
       + `<span class="a dim" ${uhook ? `data-v="${uhook}" ` : ''}style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap">${u}</span>`;
   }).join('')).join('');
 }
+// The energy a power function has measured since its own reset: the Statistics view's grid - the energy, the charge
+// and the time measured in column 1; the average power and current over that time and when it started in column 2;
+// RESET in column 3, on the first row's line. The tab row's CLEAR is the readings' and leaves the energy alone.
+// The time without a number (OL readings, which the sums leave out) in column 3's last row, while there was any.
+function energyView(s, A, y0, y1) {
+  const cols = [[['Energy', 'eE', 'eEU'], ['Charge', 'eQ', 'eQU'], ['Time', 'eT', '']],
+    [['Average power', 'eP', 'ePU'], ['Average current', 'eI', 'eIU'], ['Since', 'eS', '']],
+    [null, null, [null, 'eGap', '', 'eGapL']]];
+  const pitch = 320, valR = 216, F = 26, b0 = y0 + CAPH * F, step = (y1 - b0) / 2;
+  const grid = cols.map((rows, c) => rows.map((cell, i) => {
+    if (!cell) return '';
+    const [name, hook, uhook, nhook] = cell, x = A.x0 + c * pitch, base = b0 + i * step;
+    return `<div class="a dim" ${nhook ? `data-v="${nhook}" ` : ''}style="left:${x}px;top:${(base - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap">${name || ''}</div>`
+      + `<span class="a" data-v="${hook}" style="right:${1024 - x - valR}px;top:${(base - blo(F, F)).toFixed(1)}px;font-size:${F}px;line-height:${F}px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap"></span>`
+      + (uhook ? `<span class="a dim" data-v="${uhook}" style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap"></span>` : '');
+  }).join('')).join('');
+  // RESET in column 3's first row, centred on the row's digits
+  const rx = A.x0 + 2 * pitch, ry = b0 - CAPH * F / 2 - GT.TH / 2;
+  return grid + B(lockedAct('energy:reset'), lockedCls('hit44c'), `position:absolute;left:${rx}px;top:${ry.toFixed(1)}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'RESET');
+}
+
 // the second measurement: a second function on the same input, with its own trend. At the left, on the frame's top line, its
 // function (a list, with Off) and SWAP (it trades places with the main measurement); its value stands on the frame's bottom
 // line in the reading's own 7-segment face, in the text colour: yellow stays the main reading's. At the right its trend, the
@@ -948,6 +984,31 @@ function dispOffHtml() {
     + '</div>';
 }
 
+// ---------------------------------------------------------------- power's parts and the functions' variants
+// Power's left column: what the watts came from, in the place of the uncertainty (the data sheet has none for power):
+// the volts and the amps at the uncertainty's size - DC their means, AC their true RMS - and under them AC power's
+// power factor and apparent power, on one line; a reading the meter cannot stand behind says why there instead.
+function powerColumn(s, L, inkTop, colW) {
+  const ac = s.fn === 'acw';
+  return `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
+    + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">${v('pV')}</div>`
+    + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">${v('pA')}</div>`
+    + `<div style="font-size:14px;line-height:16px;height:${ac ? 16 : 0}px;margin-top:2px;display:flex;justify-content:space-between;white-space:pre;font-variant-numeric:tabular-nums" class="dim">`
+    + (ac ? `${v('pPF')}${v('pVA')}` : '') + '</div>'
+    // the reason, in AC's line's place (it is empty then): its word in the warning colour, what it means under it
+    + `<div style="font-size:14px;line-height:16px;color:var(--warn);margin-top:${ac ? -16 : 0}px">${v('pWhy')}</div><div class="dim" style="font-size:14px;line-height:16px;white-space:pre-line">${v('pMeans')}</div></div>`;
+}
+// Resistance's key has two variants; the card has the switch to the other: 4W, lit while it reads 4-wire.
+// Frequency and period are one measurement: the one that is not the reading stands in the same place as a value, in
+// the text's colour at the uncertainty's size; a tap on it makes it the reading.
+function variantButton(s, x, y) {
+  if (s.fn === 'hz' || s.fn === 'per') {
+    return `<div class="a press${progRemote() ? ' locked' : ''}" data-act="${lockedAct('swapfp')}" role="button" style="left:${x}px;top:${y}px;width:${2 * GT.RW + GT.RG}px;height:${GT.TH}px;display:flex;align-items:center;font-size:26px;white-space:pre;font-variant-numeric:tabular-nums;cursor:pointer">${v('fpOther')}</div>`;
+  }
+  if (s.fn !== '2w' && s.fn !== '4w') return '';
+  return B(lockedAct('variant'), lockedCls((s.fn === '4w' ? 'on ' : '') + 'hit44c'), `position:absolute;left:${x}px;top:${y}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, '4W');
+}
+
 // ---------------------------------------------------------------- the whole screen
 // On the ground the rail and the function keys; between them two cards 8 px from the rail, each other and the keys, 16 px
 // of padding inside: the reading with its bar graph, and the section, whose tab row stands on the ground. Everything
@@ -975,11 +1036,13 @@ function screen(s) {
     + shield + rail(s)
     // the left column, as wide as PASS/FAIL under it: the uncertainty, and its spec, which wraps rather than runs into
     // the reading. Its first line's ink (the ± and the digits' tops) on the reading's ink top: the text box sits 4.5 px higher
-    + `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
+    + (isPower(s.fn) ? powerColumn(s, L, inkTop, colW) : `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
     + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">&#177; ${v('uncF')}</div><div class="dim" style="font-size:14px;margin-top:2px">${v('uncSpecA')}</div>`
     // the second line: the conditions and the period; while warming up it says so, in the palette's warning colour
     // (on the user's calibration the line is theirs, in the text's colour: the range reads by a point of the user's)
-    + `<div class="${ui.warming || cal.inUse(sim.fn, sim.rangeIdx) ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`
+    + `<div class="${ui.warming || cal.inUse(sim.fn, sim.rangeIdx) ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`)
+    // resistance's 4W, frequency's period (period's frequency): beside PASS/FAIL's place
+    + variantButton(s, L + colW + GT.GAP, inkBottom - GT.TH)
     // PASS/FAIL is a control: it opens the limits
     + `<div class="a press" data-act="limits" role="button" style="left:${L}px;top:${inkBottom - GT.TH}px;width:${colW}px;height:${GT.TH}px;cursor:pointer"><span class="ltag bt" data-v="limit2"></span></div>`
     + reading(s, R, inkTop, F)

@@ -35,6 +35,7 @@
 //!   update check|download|later   System > Updates' Check now, the popup's Download and Later (the FIFO on the
 //!                       meter goes to GitHub)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
+//!   input VOLTS AMPS    the power functions' input: volts on the V jack, amps through the current jack
 //!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
 //!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
@@ -57,7 +58,10 @@
 //!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
 //!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), uncertainty (the block
-//!                       beside it, its lines joined by " | "), second (name or off),
+//!                       beside it, its lines joined by " | "), power_column (the power functions' volts and amps in
+//!                       its place, the same way; none elsewhere), energy (the Energy view, its cells joined so),
+//!                       counter (a frequency's or a period's other value, duty cycle and pulse width; or none),
+//!                       second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
 //!                       overlays (what is open, bottom first: list:range|rate|math|sensor|face|theme|span|filter|calpoint,
@@ -66,7 +70,7 @@
 //!                       show: measurement, calibration, display, sound, network, time, usb, updates, system, about,
 //!                       network/wifi, about/hardware, calibration/dcv-0 (a range's points), calibration/dcv-0/step
 //!                       (the step measuring a point of it); or none), brightness (percent), section (the view under the
-//!                       reading: trend|histogram|statistics|second), trend_span (the span's name: 1 min, 37 s),
+//!                       reading: trend|histogram|statistics|second|energy), trend_span (the span's name: 1 min, 37 s),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
 //!                       (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL] (the values' magnification
 //!                       over their fitted scale, within TOL, 1e-9 by default), update (not checked, checking, up to date,
@@ -248,6 +252,8 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         "power" => {
             // Debug, the power calibration until it has a page: `power zero` with the inputs open takes the true
             // zeros of the volts and of the amps' range on (their offsets over the converters' zero on AGND);
+            // `power zero amps` the amps' alone, for a supply on the V jack and nothing in the current jack (a load
+            // switched off still draws its sense current), and `power zero volts` the volts' alone, the V jack open;
             // `power volts 4.51234` with that many volts on the V jack, the volts' scale. The next start of the
             // function reads by them.
             use opendm858_hal::dm858::calibration::{self as cal, Point};
@@ -258,8 +264,13 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             let now = (app.clock.unix_ns() / 1_000_000_000).max(0) as u64;
             match arg(1)? {
                 "zero" => {
-                    app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
-                    app.cal.set_power(cal::POWER_VOLTS_ZERO, Point { count: counts.volts, reference: 0.0 }, now);
+                    let which = w.get(2).copied();
+                    if which != Some("volts") {
+                        app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
+                    }
+                    if which != Some("amps") {
+                        app.cal.set_power(cal::POWER_VOLTS_ZERO, Point { count: counts.volts, reference: 0.0 }, now);
+                    }
                 }
                 "volts" => {
                     let v: f64 = arg(2)?.parse().map_err(|_| "power volts: V is not a number")?;
@@ -381,7 +392,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "input" => {
             let v: f64 = arg(1)?.parse().map_err(|_| "input is not a number")?;
-            app.set_input(v);
+            match w.get(2) {
+                // the power functions' volts and amps
+                Some(a) => app.set_power_input(v, a.parse().map_err(|_| "input: the amps are not a number")?),
+                None => app.set_input(v),
+            }
             app.measure();
         }
         "noise" => {
@@ -704,6 +719,15 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             rest.clone(),
         ),
         "uncertainty" => (app.uncertainty().text(), rest.clone()),
+        // the power functions' column beside the reading, its lines joined by " | " (`5.02 V | 84.60 mA`, AC power's
+        // `PF 0.870 | 0.540 VA` after them, a reading without a number's reason); `none` in the other functions
+        "power_column" => (app.power_text().map_or("none".to_string(), |t| t.text()), rest.clone()),
+        // the Energy view as one line: `Energy 208.45 uWh | Charge 46.199 uAh | Time 0:17 | Average power ... | Since
+        // 16:44:11`, `| Without a reading 0:04` after it while there was any
+        "energy" => (app.energy_text().text(), rest.clone()),
+        // a frequency's or a period's other value and what came with the count: `Period 1.0003 ms | Duty cycle 50.0 %
+        // | Pulse width 500.15 us`; `none` in the other functions
+        "counter" => (app.counter_text().map_or("none".to_string(), |t| t.text()), rest.clone()),
         // the input line and its warning: DC volts `Input 10 MOhm`, `Input 10 MOhm | Peaks over range`; AC volts
         // ` | Peaks over range`; `none` elsewhere
         "input" => (

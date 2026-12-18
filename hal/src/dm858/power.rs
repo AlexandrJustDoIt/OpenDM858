@@ -524,8 +524,11 @@ impl PowerWatch {
         let s = &self.scales;
         let volts = (y - y0) * s.volts_per_count;
         let mut flags = ConvFlags::NONE;
+        // a sample at the rail is clipping; a mean never gets there - the low-pass filter's stop short of it - so the
+        // means count from MEAN_RAIL
         let at_rail = |v: i32| f64::from(v).abs() >= s.rail - RAIL_MARGIN;
-        if at_rail(b.peak.0) || at_rail(b.peak.1) || at_rail(b.x) || at_rail(b.y) {
+        let mean_at_rail = |v: i32| f64::from(v).abs() >= MEAN_RAIL;
+        if at_rail(b.peak.0) || at_rail(b.peak.1) || mean_at_rail(b.x) || mean_at_rail(b.y) {
             flags.insert(ConvFlags::SATURATED);
         }
         if volts.abs() > s.volts_limit {
@@ -1064,6 +1067,10 @@ mod tests {
         let o = *bench.run(&mut w, 2 * FIRST + 3).last().unwrap();
         assert!(o.flags.contains(ConvFlags::SATURATED));
         assert_eq!(bench.restarts, 1);
+        // the amps driven past their range: the mean stops short of the data word's rail, as the meter's do
+        let mut w = PowerWatch::new(false, s);
+        let o = *Bench::new(|_| 261_500.0, |_| 50_000.0).run(&mut w, 2 * FIRST + 3).last().unwrap();
+        assert!(o.flags.contains(ConvFlags::SATURATED), "a mean at 261 500: {o:?}");
         let mut w = PowerWatch::new(false, PowerScales { calibrated: false, ..s });
         let o = *Bench::new(|_| 10_000.0, |_| 50_000.0).run(&mut w, 40).last().unwrap();
         assert_eq!(o.flags, ConvFlags::UNCAL);
