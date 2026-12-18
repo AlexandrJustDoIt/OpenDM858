@@ -60,25 +60,27 @@ reading.
 
 ### DC power: volts times amps
 
-Measured to be possible with the relays in one state: the main converter reads the current with one register row
-and the voltage with another, in turn. Nothing clicks, both readings keep their full resolution, and DC volts'
-calibration looks as if it carries over ([components/DCPower.md](components/DCPower.md)).
+Measured: the chip's two fast converters sample the amps and the volts together and average their product; volts
+and amps read in turn by the main converter are not power (a 100 Hz ripple came out 22 % low). The set-up, the
+start of both converters on one clock edge, the phase trim, the volts' tap, the rebuild of the chip's AC/DC split
+from every update, and the accuracy are in [components/DCPower.md](components/DCPower.md).
 
-- **To do first:** how long the converter needs to settle after each change of row, which sets how fast power can
-  be shown; then each pair of a voltage and a current range against a reference.
-- **Then:** a power function in the core (a reading made of two), its place in the UI, energy as its sum over
-  time.
+- **Built:** DC power and AC power in the HAL and the core
+  ([components/DCPower.md](components/DCPower.md#the-firmware)), measured on the meter; the power calibration by two
+  script commands (`power zero`, `power volts`).
+- **To do:** its place in the UI - one Resistance key for 2-wire and 4-wire and one Frequency key for frequency and
+  period make room for DC power and AC power; the volts, amps and power factor beside the watts; the power
+  calibration's page; energy as its sum over time.
+- **To check, with real loads:** the 1 A and 10 A ranges in the A jack (0.1 to 5 A), volts past 40 V (the 100 V and
+  1000 V taps).
 - **Wiring:** the supply's positive side on the V jack and through the load into the current jack, its return on
   COM. The voltage is taken before the shunt, so it includes the shunt's drop.
 
 ### AC power
 
-The board allows it and each half was seen working, the whole was never run: the current on one fast converter,
-the voltage on the other, and the chip's own product of the two. The open questions - the phase between the two
-paths, the voltage path's accuracy, a calibration - and a first test with a generator and a 100 Ohm resistor are
-in [components/DCPower.md](components/DCPower.md#ac-power).
-
-- **Order:** after DC power, on the same wiring.
+The same set-up measures it: the chip's product is real power, and the volts' and amps' true RMS come with it - the
+firmware's AC power takes the amps' in windows of their own. Open: a reactive load, the high-voltage taps' phase,
+ranges for mains voltages ([components/DCPower.md](components/DCPower.md#ac-power)).
 
 ### A peaks watch for the DC volt 1 V range
 

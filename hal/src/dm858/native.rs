@@ -25,8 +25,9 @@ use std::time::Instant;
 use super::adapter::{convert, Legacy};
 use super::frontend::{
     AdRaw, Config, Configured, Conversion, Converter, Debug, DebugReply, EndBracket, FrontEnd, FrontEndError, Poll,
-    TimebaseSample, Timing, WireFunction,
+    PowerBlock, PowerCounts, TimebaseSample, Timing, WireFunction,
 };
+use super::power::{Act, PowerWatch};
 use super::timing;
 
 /// The HY3131's event register: a bit per conversion source, set when its result lands and cleared, all of them, by
@@ -76,8 +77,33 @@ fn source(f: WireFunction) -> Option<(u8, u8, usize)> {
         | WireFunction::Cont
         | WireFunction::Diode => Some((AD1F, 0x00, 3)),
         WireFunction::Acv | WireFunction::Aci => Some((RMSF, 0x09, 5)),
+        // power reads both converters' sides of the low-pass and RMS registers (FrontEnd::read_power)
+        WireFunction::DcPower | WireFunction::AcPower => Some((RMSF, 0x06, 0)),
         _ => None,
     }
+}
+
+/// A power update as five bytes, for telling it from the last (`Sample::fresh`): a fold of all of it.
+fn digest(b: &PowerBlock) -> [u8; 5] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in [i64::from(b.x), b.upper, i64::from(b.y), b.yy] {
+        h = (h ^ v as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    let b = h.to_le_bytes();
+    [b[0], b[1], b[2], b[3], b[4]]
+}
+
+/// Every power update in the log (`OPEN_DM_POWER_DEBUG=1`).
+fn power_debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("OPEN_DM_POWER_DEBUG").is_some())
+}
+
+/// A power look's data: the update, and its digest as the data.
+fn take_power<F: FrontEnd>(fe: &mut F, data: &mut [u8; 5], block: &mut PowerBlock) -> Result<(), FrontEndError> {
+    *block = fe.read_power()?;
+    *data = digest(block);
+    Ok(())
 }
 
 /// The conversion a look's data is: its index in the epoch, and when it ended (at the latest).
@@ -431,6 +457,8 @@ struct Watch {
     last: Option<[u8; 5]>,
     /// the diagnostics line's last time and counts
     shown: (u64, [u64; 12]),
+    /// the power functions' reading of every update
+    power: Option<PowerWatch>,
 }
 
 impl Watch {
@@ -457,6 +485,7 @@ impl Watch {
             code: code_of(self.flag, data),
             flags,
             aux,
+            power: None,
             truth: None,
         })
     }
@@ -509,11 +538,19 @@ impl<F: FrontEnd> Native<F> {
     fn start_watch(&mut self, cfg: Config, epoch: u32, now_ns: u64) -> Result<bool, FrontEndError> {
         let Some((flag, addr, len)) = source(cfg.function) else { return Ok(false) };
         let mut intf = [0u8; 1];
-        match self.legacy.inner_mut().read_regs(INTF, &mut intf) {
+        let fe = self.legacy.inner_mut();
+        match fe.read_regs(INTF, &mut intf) {
             Ok(()) => {}
             Err(FrontEndError::NotImplemented) => return Ok(false),
             Err(e) => return Err(e),
         }
+        let power = if cfg.function.is_power() {
+            let scales = fe.power_scales().ok_or(FrontEndError::NotImplemented)?;
+            fe.power_start(true)?;
+            Some(PowerWatch::new(cfg.function == WireFunction::AcPower, scales))
+        } else {
+            None
+        };
         let period = timing::running_period_ns(&cfg);
         self.watch = Some(Watch {
             cfg,
@@ -525,6 +562,7 @@ impl<F: FrontEnd> Native<F> {
             pacer: Pacer::new(period, now_ns),
             last: None,
             shown: (now_ns, [0; 12]),
+            power,
         });
         Ok(true)
     }
@@ -565,6 +603,10 @@ impl<F: FrontEnd> Converter for Native<F> {
     /// configure.
     fn probe_die(&mut self, now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
         let Some((cfg, flag)) = self.watch.as_ref().map(|w| (w.cfg, w.flag)) else { return self.legacy.probe_die(now_ns) };
+        if cfg.function.is_power() {
+            // a probe stops both fast converters, and power's start after it takes some 2 s: none while power runs
+            return Ok(None);
+        }
         let Some(c) = self.legacy.probe_die(now_ns)? else { return Ok(None) };
         self.watch = None;
         self.resume = Some((cfg, c.epoch));
@@ -607,8 +649,14 @@ impl<F: FrontEnd> Converter for Native<F> {
         let (mut intf, mut data) = ([0u8; 1], [0u8; 5]);
         let (mut t_intf, mut t_data) = (now_ns, now_ns);
         let mut read = false;
+        let mut block = PowerBlock::default();
+        let power = w.power.is_some();
         if kind == Kind::Take {
-            fe.read_regs(w.addr, &mut data[..w.len])?;
+            if power {
+                take_power(fe, &mut data, &mut block)?;
+            } else {
+                fe.read_regs(w.addr, &mut data[..w.len])?;
+            }
             t_data = since(began);
             read = true;
         }
@@ -616,7 +664,11 @@ impl<F: FrontEnd> Converter for Native<F> {
         t_intf = t_intf.max(since(began));
         let set = intf[0] & w.flag != 0;
         if kind == Kind::Scan && set {
-            fe.read_regs(w.addr, &mut data[..w.len])?;
+            if power {
+                take_power(fe, &mut data, &mut block)?;
+            } else {
+                fe.read_regs(w.addr, &mut data[..w.len])?;
+            }
             t_data = since(began);
             read = true;
         }
@@ -624,7 +676,32 @@ impl<F: FrontEnd> Converter for Native<F> {
         match w.pacer.look(Sample { kind, t0: now_ns, t_intf, t_data, set, data: read, fresh }) {
             Some(seen) => {
                 w.last = Some(data);
-                Ok(Poll::New(w.conversion(fe, &data, seen)?))
+                let Some(pw) = w.power.as_mut() else { return Ok(Poll::New(w.conversion(fe, &data, seen)?)) };
+                let (out, act) = pw.update(seen.index, &block);
+                if power_debug() {
+                    eprintln!("opendm858: power {} {block:?} -> {:?} {act:?} {out:?}", seen.index, pw.phase());
+                }
+                match act {
+                    Act::None => {}
+                    Act::Start => fe.power_start(true)?,
+                    Act::Inputs(agnd) => fe.power_inputs(agnd)?,
+                    Act::Chain(xy) => fe.power_chain(xy)?,
+                }
+                Ok(match out {
+                    Some(o) => Poll::New(Conversion {
+                        epoch: w.epoch,
+                        index: seen.index,
+                        t_end_ns: seen.t_end,
+                        aperture_ns: w.period,
+                        value: o.watts,
+                        code: i64::from(block.x),
+                        flags: o.flags,
+                        aux: None,
+                        power: Some(o.parts),
+                        truth: None,
+                    }),
+                    None => Poll::Pending { due_ns: w.pacer.due() },
+                })
             }
             None => Ok(Poll::Pending { due_ns: w.pacer.due() }),
         }
@@ -633,6 +710,10 @@ impl<F: FrontEnd> Converter for Native<F> {
     fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
         match req {
             Debug::Timebase => Ok(DebugReply::Timebase(self.watch.as_ref().and_then(Watch::timebase))),
+            Debug::PowerCounts => Ok(DebugReply::PowerCounts(self.watch.as_ref().and_then(|w| {
+                let (amps, volts, n) = w.power.as_ref()?.counts()?;
+                Some(PowerCounts { amps, volts, n: n as u32, range: w.cfg.range })
+            }))),
             other => self.legacy.debug(other),
         }
     }

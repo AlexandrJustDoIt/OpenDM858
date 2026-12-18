@@ -383,7 +383,7 @@ mod tests {
     const S: f64 = 1e9;
 
     fn reading(seq: u64, t: f64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+        Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
     }
 
     /// The same readings: every field alike, the sum but for its rounding (blocks add up in another order).

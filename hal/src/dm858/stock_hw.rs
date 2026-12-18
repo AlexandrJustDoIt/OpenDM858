@@ -21,7 +21,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::timing;
-use super::frontend::{spidev, Config, FrontEnd, FrontEndError, RawReading, WireFunction, WireRate};
+use super::frontend::{spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, WireFunction, WireRate};
 use super::model;
 use super::range;
 use super::stock_config::{self, StockConfig};
@@ -193,6 +193,17 @@ fn s24(b: [u8; 3]) -> i32 {
     let raw = u32::from(b[0]) | u32::from(b[1]) << 8 | u32::from(b[2]) << 16;
     ((raw << 8) as i32) >> 8
 }
+
+/// The RMS converter's 38 bits, sign-extended to 40 at R09-R0D (low byte first): signed - the upper chain on X times
+/// Y goes negative.
+fn s40(b: &[u8]) -> i64 {
+    let raw = (0..5).fold(0u64, |acc, i| acc | u64::from(b[i]) << (8 * i));
+    ((raw << 24) as i64) >> 24
+}
+
+/// Power's volts on the 10 kOhm tap: counts a volt, nominal (measured on one meter against AD1: 12446 at AD3's input
+/// gain 2, so half that at its 1), until the unit's own is calibrated.
+const POWER_VOLTS_COUNTS: f64 = 6_223.0;
 
 fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
     let s = ad.as_slice();
@@ -621,6 +632,10 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// Each patched register's value before its first patch: `patch_clear` writes them back, as a register no row
     /// holds (R34's AD3 switch, R35) would keep its patch otherwise.
     patched_from: Vec<(u8, u8)>,
+    /// Power: AD3 runs (a power start) - a row of any other function stops it and clears its registers, which no stock
+    /// row but capacitance's writes; and the upper chain on X times Y.
+    ad3_on: bool,
+    power_xy: bool,
     /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
     last_r22: Option<u8>,
     /// The row's counter-input mux (R25): it goes out again between the counter's ENCTR off and
@@ -739,6 +754,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             patches: Vec::new(),
             patch_595: None,
             patched_from: Vec::new(),
+            ad3_on: false,
+            power_xy: true,
             last_r22: None,
             last_r25: None,
             cmp_armed: None,
@@ -807,6 +824,16 @@ impl<R: Shift595> StockFrontEnd<R> {
                         pairs.push((r, v));
                     }
                 }
+            }
+            if self.ad3_on && !self.config.function.is_power() {
+                // AD3 off again and its registers as the stock leaves them: with SDO23 on, the AC functions would read
+                // AD3's side of the low-pass and RMS registers
+                for r in [0x34, 0x35, 0x36] {
+                    if !pairs.iter().any(|p| p.0 == r) {
+                        pairs.push((r, 0x00));
+                    }
+                }
+                self.ad3_on = false;
             }
             overlay(&mut pairs, &self.patches);
             let r26 = pairs.iter().find(|(r, _)| *r == 0x26).map(|(_, v)| *v);
@@ -1659,6 +1686,10 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             let Some((bytes, at)) = self.new_conversion()? else { return Ok(None) };
             return self.read_acv_rms(bytes, at).map(Some);
         }
+        if self.config.function.is_power() {
+            // power reads every update through the native watch (read_power)
+            return Err(FrontEndError::NotImplemented);
+        }
         if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
             return self.read_counter(self.config.function == WireFunction::Period).map(Some);
         }
@@ -1704,6 +1735,10 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     start.push((r, v & !0x80));
                 }
             }
+            if self.config.function.is_power() {
+                // power's AD3 is not in its row; the watch starts both converters again after the probe
+                start.push((0x34, 0x00));
+            }
         }
         // AD1 off, the Sensor row's setup on the first output, AD1 on: a restart with an empty filter
         start.extend([(0x23, PROBE_R23 & !0x80), (0x22, PROBE_R22), (0x25, r25 & !0x30), (0x28, PROBE_R28), (0x33, (r33 & !0x03) | 0x02), (0x23, PROBE_R23)]);
@@ -1729,6 +1764,89 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             return Err(FrontEndError::NotImplemented);
         }
         self.spi.read_data(addr, out)
+    }
+
+    fn power_start(&mut self, agnd: bool) -> Result<(), FrontEndError> {
+        if !self.policy.hy3131 || !self.config.function.is_power() {
+            return Err(FrontEndError::NotImplemented);
+        }
+        let Some(stock) = self.last_stock.as_ref() else { return Err(FrontEndError::Invalid) };
+        let reg = |r: u8| stock.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == r).map(|p| p[1]);
+        let (Some(r26), Some(r33)) = (reg(0x26), reg(0x33)) else { return Err(FrontEndError::Invalid) };
+        for (r, v) in stock_config::power_start_writes(r26, r33, agnd, true) {
+            self.spi.write(&[r << 1, v])?;
+        }
+        self.ad3_on = true;
+        self.power_xy = true;
+        Ok(())
+    }
+
+    fn power_inputs(&mut self, agnd: bool) -> Result<(), FrontEndError> {
+        if !self.ad3_on {
+            return Err(FrontEndError::Invalid);
+        }
+        let r32 = if agnd { stock_config::POWER_R32_AGND } else { stock_config::POWER_R32_INPUTS };
+        self.spi.write(&[0x32 << 1, r32])
+    }
+
+    fn power_chain(&mut self, xy: bool) -> Result<(), FrontEndError> {
+        if !self.ad3_on {
+            return Err(FrontEndError::Invalid);
+        }
+        self.spi.write(&[0x34 << 1, stock_config::power_r34(xy)])?;
+        self.power_xy = xy;
+        Ok(())
+    }
+
+    /// AD3's side first (SDO23 stays on between reads), then AD2's with SDO23 off for the read; the peak hold - AD2's
+    /// samples, whatever SDO23 says (measured) - read and started again.
+    fn read_power(&mut self) -> Result<PowerBlock, FrontEndError> {
+        if !self.ad3_on {
+            return Err(FrontEndError::Invalid);
+        }
+        let r34 = stock_config::power_r34(self.power_xy);
+        let (mut y, mut x, mut pk) = ([0u8; 8], [0u8; 8], [0u8; 6]);
+        self.spi.read_data(0x06, &mut y)?;
+        self.spi.write(&[0x34 << 1, r34 & !stock_config::SDO23])?;
+        let xr = self.spi.read_data(0x06, &mut x);
+        self.spi.write(&[0x34 << 1, r34])?;
+        xr?;
+        self.spi.read_data(PKHMIN, &mut pk)?;
+        let r29 = self.last_stock.as_ref().and_then(|s| s.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == 0x29).map(|p| p[1]));
+        if let Some(r29) = r29 {
+            self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
+            self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
+        }
+        let w19 = |b: &[u8]| s24([b[0], b[1], b[2]]);
+        Ok(PowerBlock {
+            x: w19(&x[0..3]),
+            upper: s40(&x[3..8]),
+            y: w19(&y[0..3]),
+            yy: s40(&y[3..8]),
+            xy: self.power_xy,
+            peak: (w19(&pk[0..3]), w19(&pk[3..6])),
+        })
+    }
+
+    fn power_scales(&self) -> Option<PowerScales> {
+        if !self.config.function.is_power() {
+            return None;
+        }
+        let m = model::model();
+        let range = self.config.range.max(0);
+        let cal = super::calibration::power_cal(range, m, &super::calibration::user());
+        // without AC current's file: its nominal 100 000 counts at full scale
+        let amps_per_count = cal.map_or(range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count);
+        let volts_per_count = cal.and_then(|c| c.volts_scale).map_or(1.0 / POWER_VOLTS_COUNTS, |(count, v)| v / count);
+        Some(PowerScales {
+            amps_per_count,
+            volts_per_count,
+            amps_offset: cal.and_then(|c| c.amps_offset).unwrap_or(0.0),
+            volts_offset: cal.and_then(|c| c.volts_offset).unwrap_or(0.0),
+            rail: f64::from(AD2_TOP),
+            volts_limit: range::POWER_VOLTS,
+            calibrated: cal.is_some_and(|c| c.amps_offset.is_some() && c.volts_offset.is_some() && c.volts_scale.is_some()),
+        })
     }
 
     fn decode_block(&mut self, block: &super::frontend::AdRaw, at_ns: u64) -> Result<Option<RawReading>, FrontEndError> {

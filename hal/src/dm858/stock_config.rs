@@ -485,6 +485,9 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     if cfg.range < 0 {
         return Err(StockError::AutoRangeUnresolved);
     }
+    if cfg.function.is_power() {
+        return power_row(cfg);
+    }
     let ui = UiConfig {
         func: cfg.function as u8,
         range: cfg.range as u8,
@@ -527,6 +530,72 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
         set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
     }
     Ok(stock)
+}
+
+/// Power's row (docs/components/DCPower.md, The set-up): AC current's for the amps' range - the amps on AD2 through
+/// OP1 - and over it the volts' path: the input divider's 10 kOhm tap with the filter that keeps it flat to 5 kHz
+/// (2Ah-2Fh), the amplifiers on AGND (R32) until the front end has the converters' zero, the peak hold on AD2's
+/// samples (R29). AD3 (R34-R36) is not in the row: the front end starts it with AD2 on one clock edge
+/// (`power_start_writes`).
+fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
+    let aci = super::frontend::Config { function: super::frontend::WireFunction::Aci, ..*cfg };
+    let mut stock = row_for(&aci)?;
+    for (reg, val) in POWER_TAP {
+        set_reg_bits(&mut stock.hy3131, reg, 0xff, val);
+    }
+    set_reg_bits(&mut stock.hy3131, 0x32, 0xff, POWER_R32_AGND);
+    // OP2's negative input as on 100 mA's row, where the volts' path was measured: the 10 mA and 1 A rows switch it
+    // (OPS<2>), and the volts read at AD3's rail there
+    set_reg_bits(&mut stock.hy3131, 0x25, OPS2, 0);
+    set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
+    Ok(stock)
+}
+
+/// R25's OPS<2>: OP2's negative input (the pin OP2N or OP2's output).
+const OPS2: u8 = 0x02;
+
+/// Power's volts path: the divider's 10 kOhm tap and its filter (measured flat: 1.001 at 1 kHz, 0.996 at 5 kHz).
+pub const POWER_TAP: [(u8, u8); 4] = [(0x2a, 0x22), (0x2d, 0x0d), (0x2e, 0x28), (0x2f, 0xa0)];
+/// R32: OP2 on SENSE and OP1 on PB1 - the volts and the amps; both on AGND, for the converters' zero.
+pub const POWER_R32_INPUTS: u8 = 0x8d;
+pub const POWER_R32_AGND: u8 = 0xbb;
+/// R34: AD3 on, its reference at 1/3; SVXI (the upper chain on X times Y), SDO23 (the data, low-pass and RMS registers
+/// show AD3's side).
+pub const ENAD3: u8 = 0x80;
+pub const AD3RG: u8 = 0x10;
+pub const SVXI: u8 = 0x08;
+pub const SDO23: u8 = 0x04;
+/// R35: AD3 on OP2's output against AGND, input gain 1. At gain 2 (5Ch, where the path was first measured) every start
+/// of AD3 left it some 430 counts high, fading over seconds (measured on the meter: every toggle of ENAD3, whatever the
+/// reference gain or the chopper); at gain 1 the most was 54 counts, gone within about a second. Gain 1 takes the volts
+/// to 42 V before AD3's rail.
+pub const POWER_R35: u8 = 0x54;
+/// R36 (SPHACAL): AD2 six AD2 clocks (2.4 us) behind AD3 - the two paths' phase matched at 1 kHz.
+pub const POWER_R36: u8 = 0x06;
+/// R33's ENOSC: the crystal oscillator.
+pub const ENOSC: u8 = 0x20;
+
+/// Power's R34 for the upper chain on X times Y (`xy`) or X squared.
+pub const fn power_r34(xy: bool) -> u8 {
+    ENAD3 | AD3RG | SDO23 | if xy { SVXI } else { 0 }
+}
+
+/// The writes that start AD2 and AD3 on one clock edge (docs/components/DCPower.md, Starting the converters): both
+/// off, SPHACAL and AD3's input set, the crystal stopped, both enabled, the crystal started - the first edge clocks
+/// both. Without it the two start at random against each other and pair the samples of different instants. `r26` and
+/// `r33` are the row's; `agnd`, the amplifiers on AGND.
+pub fn power_start_writes(r26: u8, r33: u8, agnd: bool, xy: bool) -> [(u8, u8); 9] {
+    [
+        (0x32, if agnd { POWER_R32_AGND } else { POWER_R32_INPUTS }),
+        (0x26, 0x00),
+        (0x34, 0x00),
+        (0x36, POWER_R36),
+        (0x35, POWER_R35),
+        (0x33, r33 & !ENOSC),
+        (0x26, r26),
+        (0x34, power_r34(xy)),
+        (0x33, r33 | ENOSC),
+    ]
 }
 
 /// R29: the peak hold on (ENPKH), and its input (PKHSEL: 00 is AD2's samples).

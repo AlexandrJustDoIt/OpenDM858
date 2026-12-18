@@ -209,7 +209,7 @@ pub struct Model {
     /// The temperature unit the Sensor function's null value is in.
     pub temp_unit: TempUnit,
     pub language: Language,
-    pub per_fn: [FnSettings; 12],
+    pub per_fn: [FnSettings; 14],
     pub trigger: TriggerSettings,
     pub acq: Option<Acquisition>,
     /// The first reading R? and DATA:REMove? have not taken.
@@ -341,11 +341,14 @@ pub const fn function_name(f: Function) -> &'static str {
         Function::Period => "PER",
         Function::Freq => "FREQ",
         Function::Sensor => "TEMP",
+        // SCPI-99's power (no Truevolt has one)
+        Function::DcPower => "POW",
+        Function::AcPower => "POW:AC",
     }
 }
 
 /// The function a `FUNCtion` string names: its nodes as a header would have them (`"VOLTage:AC"`).
-pub const FUNCTION_PATTERNS: [(&str, Function); 12] = [
+pub const FUNCTION_PATTERNS: [(&str, Function); 14] = [
     ("VOLTage[:DC]", Function::Dcv),
     ("VOLTage:AC", Function::Acv),
     ("CURRent[:DC]", Function::Dci),
@@ -358,6 +361,8 @@ pub const FUNCTION_PATTERNS: [(&str, Function); 12] = [
     ("PERiod", Function::Period),
     ("FREQuency", Function::Freq),
     ("TEMPerature", Function::Sensor),
+    ("POWer[:DC]", Function::DcPower),
+    ("POWer:AC", Function::AcPower),
 ];
 
 /// The unit word `DATA:LAST?` writes after a value.
@@ -375,6 +380,7 @@ pub fn unit_word(f: Function, calc_db: Option<&'static str>, t: TempUnit) -> &'s
         Function::Period => "SEC",
         Function::Freq => "HZ",
         Function::Sensor => t.letter(),
+        Function::DcPower | Function::AcPower => "W",
     }
 }
 
@@ -388,6 +394,7 @@ pub const fn unit_of(f: Function) -> &'static str {
         Function::Period => "S",
         Function::Freq => "HZ",
         Function::Sensor => "",
+        Function::DcPower | Function::AcPower => "W",
     }
 }
 

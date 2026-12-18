@@ -32,7 +32,8 @@ pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
     match function {
         WireFunction::Dcv => Some(&DCV_VOLTAGE),
         WireFunction::Acv => Some(&ACV_VOLTAGE),
-        WireFunction::Dci | WireFunction::Aci => Some(&CURRENT),
+        // the power functions range the amps
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => Some(&CURRENT),
         WireFunction::Ohm2 | WireFunction::Ohm4 => Some(&RESISTANCE),
         WireFunction::Cap => Some(&CAPACITANCE),
         WireFunction::Period | WireFunction::Freq => Some(&FREQ_VOLTAGE),
@@ -45,7 +46,9 @@ pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
 pub fn range_count(function: WireFunction) -> usize {
     let Some(t) = table(function) else { return 0 };
     match function {
-        WireFunction::Dci | WireFunction::Aci => t.len().min(super::model::model().top_current() as usize + 1),
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => {
+            t.len().min(super::model::model().top_current() as usize + 1)
+        }
         _ => t.len(),
     }
 }
@@ -56,6 +59,16 @@ pub fn full_scale(function: WireFunction, range: i8) -> f64 {
         return 0.0;
     }
     table(function).and_then(|t| t.get(range as usize)).copied().unwrap_or(0.0)
+}
+
+/// The most volts the power functions' path takes (the input divider's 10 kOhm tap: AD3 clips at 42 V).
+pub const POWER_VOLTS: f64 = 40.0;
+
+/// The full scale of a reading of `function` on `range`: the range's, but a power range is the amps' and its readings
+/// are watts - its amps times [`POWER_VOLTS`].
+pub fn reading_full_scale(function: WireFunction, range: i8) -> f64 {
+    let fs = full_scale(function, range);
+    if function.is_power() { fs * POWER_VOLTS } else { fs }
 }
 
 /// True when `range` is a valid index for this function (autorange included).
@@ -69,7 +82,7 @@ pub fn is_valid(function: WireFunction, range: i8) -> bool {
 pub fn overrange(function: WireFunction, range: i8) -> f64 {
     let none = match function {
         WireFunction::Dcv | WireFunction::Acv => range == 4,
-        WireFunction::Dci | WireFunction::Aci => range == 5 || range == 6,
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => range == 5 || range == 6,
         _ => false,
     };
     if none {

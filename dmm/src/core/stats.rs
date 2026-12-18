@@ -219,7 +219,7 @@ mod tests {
     use crate::core::config::ConfigKey;
 
     fn reading(seq: u64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: seq * 100, aperture_ns: 100, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+        Reading { seq, t_ns: seq * 100, aperture_ns: 100, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
     }
 
     /// A noisy, offset series that tests the arithmetic: a large mean and a small spread.

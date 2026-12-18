@@ -19,6 +19,7 @@ pub mod frontend;
 pub mod model;
 pub mod native;
 pub mod panel;
+pub mod power;
 pub mod range;
 pub mod sensor;
 pub mod sim;

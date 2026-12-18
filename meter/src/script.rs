@@ -230,6 +230,31 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 }
             }
         }
+        "power" => {
+            // Debug, the power calibration until it has a page: `power zero` with the inputs open takes the true
+            // zeros of the volts and of the amps' range on (their offsets over the converters' zero on AGND);
+            // `power volts 4.51234` with that many volts on the V jack, the volts' scale. The next start of the
+            // function reads by them.
+            use opendm858_hal::dm858::calibration::{self as cal, Point};
+            let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
+                DebugReply::PowerCounts(Some(c)) => c,
+                _ => return Err("power: nothing measured (DC or AC power, past its start)".into()),
+            };
+            let now = (app.clock.unix_ns() / 1_000_000_000).max(0) as u64;
+            match arg(1)? {
+                "zero" => {
+                    app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
+                    app.cal.set_power(cal::POWER_VOLTS_ZERO, Point { count: counts.volts, reference: 0.0 }, now);
+                }
+                "volts" => {
+                    let v: f64 = arg(2)?.parse().map_err(|_| "power volts: V is not a number")?;
+                    let zero = app.cal.user.of(cal::POWER_FILE, cal::POWER_VOLTS_ZERO).last().map_or(0.0, |p| p.point.count);
+                    app.cal.set_power(cal::POWER_VOLTS_SCALE, Point { count: counts.volts - zero, reference: v }, now);
+                }
+                other => return Err(format!("power: zero or volts, not {other}")),
+            }
+            println!("{} -> {counts:?}", line.trim());
+        }
         "patch" => {
             // Debug: `patch 32 8d` holds a register, `patch relays 2e` the relay byte, over every row the front end
             // writes until `patch clear` (hex)
@@ -523,6 +548,8 @@ fn key(name: &str) -> Option<Action> {
         "freq" => Action::Function(Function::Freq),
         "period" => Action::Function(Function::Period),
         "sensor" => Action::Function(Function::Sensor),
+        "dcw" => Action::Function(Function::DcPower),
+        "acw" => Action::Function(Function::AcPower),
         "auto" => Action::Auto,
         "up" => Action::RangeUp,
         "down" => Action::RangeDown,
@@ -654,6 +681,13 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         ),
         "cal_use" => ((if app.cal.user.on { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
         "display" => (app.main_text(), rest.clone()),
+        // the power functions' newest reading: watts, its volts and amps, their RMS, the status bits
+        "power" => (
+            app.newest.as_ref().and_then(|r| r.power.map(|p| (r, p))).map_or("none".to_string(), |(r, p)| {
+                format!("{:e} {:e} {:e} {:e} {:e} {:#x}", r.raw, p.volts, p.amps, p.volts_rms, p.amps_rms, r.status.bits())
+            }),
+            rest.clone(),
+        ),
         "uncertainty" => (app.uncertainty().text(), rest.clone()),
         // the input line and its warning: DC volts `Input 10 MOhm`, `Input 10 MOhm | Peaks over range`; AC volts
         // ` | Peaks over range`; `none` elsewhere

@@ -200,7 +200,8 @@ pub fn body(app: &App) -> Vec<Button> {
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
-            items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
+            // power takes both converters and its own start: not a second measurement
+            items.extend(Function::ALL.iter().filter(|f| !f.is_power()).map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, page_area(TITLE))
         }

@@ -652,6 +652,7 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
         Unit::DegreeCelsius => &[("\u{b0}C", 1.0)],
         Unit::DegreeFahrenheit => &[("\u{b0}F", 1.0)],
         Unit::Kelvin => &[("K", 1.0)],
+        Unit::Watt => &[("W", 1.0), ("mW", 1e-3), ("\u{b5}W", 1e-6)],
         Unit::None => &[("", 1.0)],
     }
 }

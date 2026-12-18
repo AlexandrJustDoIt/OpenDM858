@@ -39,6 +39,8 @@ pub const fn function_name(f: Function) -> &'static str {
         Function::Period => "Period",
         Function::Freq => "Frequency",
         Function::Sensor => "Temperature",
+        Function::DcPower => "DC power",
+        Function::AcPower => "AC power",
     }
 }
 
@@ -225,6 +227,14 @@ impl Calibration {
         let user = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(UserCal::default, |t| UserCal::parse(&t));
         hal::set_user(user.clone());
         Self { user, file, step: None, exported: None }
+    }
+
+    /// Power's point of the user's (hal::POWER_FILE): an amps range's zero, the volts' zero or their scale - in the
+    /// place of the one before it.
+    pub fn set_power(&mut self, range: u8, point: Point, now: u64) {
+        self.user.points.retain(|p| !(p.function == hal::POWER_FILE && p.range == range));
+        self.user.points.push(UserPoint { function: hal::POWER_FILE, range, over: None, point, how: How::Measured, when: now });
+        self.store();
     }
 
     /// Hands the user's calibration to the decode and writes its file (where there is one).

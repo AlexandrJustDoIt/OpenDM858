@@ -35,10 +35,15 @@ pub enum WireFunction {
     Period = 9,
     Freq = 10,
     Sensor = 11,
+    /// Power from both fast converters at once, the amps on AD2 and the volts on AD3 (docs/components/DCPower.md):
+    /// the mean of volts times amps, the means, the volts' RMS.
+    DcPower = 12,
+    /// The same, AC: real power, and both RMS (the amps' in windows of their own).
+    AcPower = 13,
 }
 
 impl WireFunction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Dcv,
         Self::Acv,
         Self::Dci,
@@ -51,7 +56,14 @@ impl WireFunction {
         Self::Period,
         Self::Freq,
         Self::Sensor,
+        Self::DcPower,
+        Self::AcPower,
     ];
+
+    /// The power functions: their range is the amps'.
+    pub const fn is_power(self) -> bool {
+        matches!(self, Self::DcPower | Self::AcPower)
+    }
 
     pub const fn from_u8(v: u8) -> Option<Self> {
         Some(match v {
@@ -67,6 +79,8 @@ impl WireFunction {
             9 => Self::Period,
             10 => Self::Freq,
             11 => Self::Sensor,
+            12 => Self::DcPower,
+            13 => Self::AcPower,
             _ => return None,
         })
     }
@@ -292,6 +306,34 @@ pub trait FrontEnd {
     fn take_die(&mut self) -> Option<f64> {
         None
     }
+
+    /// Power: both fast converters started on one clock edge, with the amplifiers on AGND (`agnd`, for their zero) or
+    /// on the inputs. Default: not implemented.
+    fn power_start(&mut self, _agnd: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: the amplifiers moved to AGND or back to the inputs while the converters run on. Default: not
+    /// implemented.
+    fn power_inputs(&mut self, _agnd: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: the upper chain on X times Y (`true`) or X squared. Default: not implemented.
+    fn power_chain(&mut self, _xy: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: one update of both converters, read in the gap between two (the RMS converter's flag). Default: not
+    /// implemented.
+    fn read_power(&mut self) -> Result<PowerBlock, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: the configured range's scales and zeros. Default: none.
+    fn power_scales(&self) -> Option<PowerScales> {
+        None
+    }
 }
 
 // The front end as the measurement core drives it (contract v2): configure it, then poll it for conversions. It never
@@ -360,6 +402,9 @@ impl ConvFlags {
     /// DC volts on 100 mV: since the conversion before, the input's peaks reached where the range's x10 amplifier
     /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong.
     pub const PEAKS_OVER: ConvFlags = ConvFlags(1 << 6);
+    /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz for DC power, its DC level
+    /// moving for AC power - so the value may be more than about 1 % off.
+    pub const UNSTEADY: ConvFlags = ConvFlags(1 << 7);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0
@@ -407,8 +452,80 @@ pub struct Conversion {
     pub flags: ConvFlags,
     /// A second value: a thermocouple's cold-junction temperature (degrees C), a counter's duty cycle (%).
     pub aux: Option<f32>,
+    /// The power functions' parts: the volts and the amps the watts came from.
+    pub power: Option<PowerParts>,
     /// From a simulator only.
     pub truth: Option<Truth>,
+}
+
+/// What a power reading's watts came from: the volts and the amps over the same window.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PowerParts {
+    /// The means: DC volts and amps.
+    pub volts: f32,
+    pub amps: f32,
+    /// The true RMS, AC and DC together; NaN where the conversion did not measure it (the amps' on DC power).
+    pub volts_rms: f32,
+    pub amps_rms: f32,
+}
+
+impl PowerParts {
+    /// Parts combined over a block: the means' mean, the RMS's RMS (each over the parts that have it).
+    pub fn combine(parts: impl IntoIterator<Item = PowerParts>) -> Option<PowerParts> {
+        let (mut n, mut v, mut a) = (0usize, 0.0f64, 0.0f64);
+        let (mut nv, mut vv, mut na, mut aa) = (0usize, 0.0f64, 0usize, 0.0f64);
+        for p in parts {
+            n += 1;
+            v += f64::from(p.volts);
+            a += f64::from(p.amps);
+            if p.volts_rms.is_finite() {
+                nv += 1;
+                vv += f64::from(p.volts_rms).powi(2);
+            }
+            if p.amps_rms.is_finite() {
+                na += 1;
+                aa += f64::from(p.amps_rms).powi(2);
+            }
+        }
+        let rms = |sum: f64, k: usize| if k == 0 { f32::NAN } else { (sum / k as f64).sqrt() as f32 };
+        (n > 0).then(|| PowerParts {
+            volts: (v / n as f64) as f32,
+            amps: (a / n as f64) as f32,
+            volts_rms: rms(vv, nv),
+            amps_rms: rms(aa, na),
+        })
+    }
+}
+
+/// Power: one update of both fast converters, raw - each one's low-pass mean (19-bit counts) and the RMS converter's
+/// two chains (38-bit: X times Y or X squared above, Y squared below) - and the peak hold since the last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerBlock {
+    pub x: i32,
+    pub upper: i64,
+    pub y: i32,
+    pub yy: i64,
+    /// The upper chain held X times Y (`SVXI`), not X squared.
+    pub xy: bool,
+    /// The peak hold's lowest and highest sample of AD2 (the amps) since the last block.
+    pub peak: (i32, i32),
+}
+
+/// Power: how the configured range's counts read - amps and volts a count, each one's zero against its converter's
+/// own (the amplifiers on AGND), and its rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerScales {
+    pub amps_per_count: f64,
+    pub volts_per_count: f64,
+    /// The true zero less the AGND zero, counts.
+    pub amps_offset: f64,
+    pub volts_offset: f64,
+    /// Where a converter's data word clips, counts.
+    pub rail: f64,
+    /// The largest volts the path takes.
+    pub volts_limit: f64,
+    /// Both zeros and the volts' scale are the unit's own (the power calibration); otherwise nominal.
+    pub calibrated: bool,
 }
 
 impl Conversion {
@@ -446,6 +563,9 @@ pub enum Debug {
     LastDebug,
     /// How the chip's crystal times against the caller's clock ([`TimebaseSample`]).
     Timebase,
+    /// Power: the means of the recent updates, counts from the converters' zero on AGND - with the inputs open, the
+    /// true zero's offset over it (the power calibration's zero); with a known voltage on, the volts' scale.
+    PowerCounts,
 }
 
 /// A conversion's end bracketed by two looks on the caller's clock: conversion `index` ended between `lo_ns` and
@@ -469,7 +589,7 @@ pub struct TimebaseSample {
 }
 
 /// The answer to a [`Debug`] request.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DebugReply {
     Done,
     Ad(AdRaw),
@@ -477,6 +597,18 @@ pub enum DebugReply {
     Text(Option<String>),
     /// `None`: no row timing the crystal is running, or its span is not measured yet.
     Timebase(Option<TimebaseSample>),
+    /// The amps' and the volts' counts over the AGND zero, the updates they are the mean of, and the range; `None`
+    /// outside power or before its first updates.
+    PowerCounts(Option<PowerCounts>),
+}
+
+/// See [`Debug::PowerCounts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerCounts {
+    pub amps: f64,
+    pub volts: f64,
+    pub n: u32,
+    pub range: i8,
 }
 
 /// A front end as the measurement core drives it.

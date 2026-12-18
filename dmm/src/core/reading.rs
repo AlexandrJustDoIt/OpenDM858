@@ -4,6 +4,7 @@
 //! The reading record: what was measured, when, in which configuration, and how it came out.
 
 use super::config::ConfigKey;
+use opendm858_hal::dm858::frontend::PowerParts;
 
 /// What a reading's status says, as bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -47,6 +48,9 @@ impl Status {
     /// dielectric absorption may still hold a few counts of the input it had before. The reading is right to within
     /// them, not yet to the specification.
     pub const SETTLING: Status = Status(1 << 13);
+    /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz - so the value may be more than
+    /// about 1 % off (hal::dm858::power). The reading is an OVERLOAD too; this says why.
+    pub const UNSTEADY: Status = Status(1 << 14);
 
     pub const fn bits(self) -> u16 {
         self.0
@@ -115,6 +119,8 @@ pub struct Reading {
     pub status: Status,
     /// A second value the reading came with: the cold-junction temperature of a thermocouple, a counter's duty cycle.
     pub aux: Option<f32>,
+    /// The power functions' volts and amps over the block (their means' mean, their RMS's RMS).
+    pub power: Option<PowerParts>,
 }
 
 impl Reading {

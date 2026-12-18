@@ -24,10 +24,14 @@ pub enum Function {
     Period,
     Freq,
     Sensor,
+    /// Power, volts and amps at once (docs/components/DCPower.md): the mean of their product, and their means.
+    DcPower,
+    /// Power of an AC load: real power, and the volts' and the amps' RMS.
+    AcPower,
 }
 
 impl Function {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Dcv,
         Self::Acv,
         Self::Dci,
@@ -40,7 +44,14 @@ impl Function {
         Self::Period,
         Self::Freq,
         Self::Sensor,
+        Self::DcPower,
+        Self::AcPower,
     ];
+
+    /// The power functions: their range is the amps', autorange judges the amps.
+    pub const fn is_power(self) -> bool {
+        matches!(self, Self::DcPower | Self::AcPower)
+    }
 
     /// The stock protocol's function number.
     pub const fn wire(self) -> WireFunction {
@@ -57,6 +68,8 @@ impl Function {
             Self::Period => WireFunction::Period,
             Self::Freq => WireFunction::Freq,
             Self::Sensor => WireFunction::Sensor,
+            Self::DcPower => WireFunction::DcPower,
+            Self::AcPower => WireFunction::AcPower,
         }
     }
 
@@ -74,6 +87,8 @@ impl Function {
             WireFunction::Period => Self::Period,
             WireFunction::Freq => Self::Freq,
             WireFunction::Sensor => Self::Sensor,
+            WireFunction::DcPower => Self::DcPower,
+            WireFunction::AcPower => Self::AcPower,
         }
     }
 
@@ -89,8 +104,9 @@ impl Function {
             Self::Cap => key::CAP,
             Self::Freq => key::FREQ,
             Self::Cont => key::CONT,
-            // Four-wire, diode, period and sensor are shifted keys; the caller has to send SHIFT first.
-            Self::Ohm4 | Self::Diode | Self::Period | Self::Sensor => key::SECOND,
+            // Four-wire, diode, period and sensor are shifted keys; the caller has to send SHIFT first. The stock has
+            // no power: no key of its own either.
+            Self::Ohm4 | Self::Diode | Self::Period | Self::Sensor | Self::DcPower | Self::AcPower => key::SECOND,
         }
     }
 
@@ -105,6 +121,7 @@ impl Function {
             Self::Period => Unit::Second,
             Self::Freq => Unit::Hertz,
             Self::Sensor => Unit::DegreeCelsius,
+            Self::DcPower | Self::AcPower => Unit::Watt,
         }
     }
 
@@ -123,12 +140,14 @@ impl Function {
             Self::Period => "PERIOD",
             Self::Freq => "FREQ",
             Self::Sensor => "SENSOR",
+            Self::DcPower => "DCW",
+            Self::AcPower => "ACW",
         }
     }
 
-    /// True for the functions whose ranges were recovered from the app.
+    /// True for the functions whose ranges were recovered from the app, and power's (the current ranges).
     pub const fn has_ranges(self) -> bool {
-        matches!(self, Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4)
+        matches!(self, Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4 | Self::DcPower | Self::AcPower)
     }
 }
 

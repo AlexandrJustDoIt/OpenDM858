@@ -79,7 +79,8 @@ pub fn spec(model: Model, f: Function, range: u8) -> Option<Spec> {
         Function::Cap => CAP.get(i).copied(),
         Function::Diode => Some(DIODE),
         Function::Cont => Some(CONT),
-        Function::Freq | Function::Period | Function::Sensor => None,
+        // power: the data sheet has none (the stock has no power function)
+        Function::Freq | Function::Period | Function::Sensor | Function::DcPower | Function::AcPower => None,
     }
 }
 
