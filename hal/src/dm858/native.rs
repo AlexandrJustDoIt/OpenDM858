@@ -27,7 +27,7 @@ use super::frontend::{
     AdRaw, Config, Configured, Conversion, Converter, Debug, DebugReply, EndBracket, FrontEnd, FrontEndError, Poll,
     PowerBlock, PowerCounts, TimebaseSample, Timing, WireFunction,
 };
-use super::power::{Act, PowerWatch};
+use super::power::{Act, PowerWatch, Suspect};
 use super::timing;
 
 /// The HY3131's event register: a bit per conversion source, set when its result lands and cleared, all of them, by
@@ -572,6 +572,24 @@ impl<F: FrontEnd> Native<F> {
     }
 }
 
+/// The log's line for a first power conversion that looked wrong (docs/components/DCPower.md, A start that reads
+/// wrong), with the chip's configuration registers as they read then (R20-R36: R37 on is the datasheet's test mode).
+fn log_suspect<F: FrontEnd>(fe: &mut F, s: &Suspect) {
+    let mut regs = [0u8; 0x17];
+    let regs = match fe.read_regs(0x20, &mut regs) {
+        Ok(()) => regs.iter().map(|r| format!("{r:02x}")).collect::<Vec<_>>().join(" "),
+        Err(e) => format!("unread ({e:?})"),
+    };
+    eprintln!(
+        "opendm858: power: the first conversion after a start read the volts' mean {} counts, their noise {} against \
+         the zero's {:.0}: {}; R20-36 {regs}",
+        s.y,
+        s.noise,
+        s.zero_noise,
+        if s.again { "started again" } else { "the same after a new start, taken as the input's" }
+    );
+}
+
 /// The raw code of a watched source's data, for debugging: AD1's 24 bits signed, the RMS converter's 37 bits.
 fn code_of(flag: u8, d: &[u8]) -> i64 {
     if flag == RMSF {
@@ -681,9 +699,17 @@ impl<F: FrontEnd> Converter for Native<F> {
                 if power_debug() {
                     eprintln!("opendm858: power {} {block:?} -> {:?} {act:?} {out:?}", seen.index, pw.phase());
                 }
+                if let Some(s) = pw.take_suspect() {
+                    log_suspect(fe, &s);
+                }
                 match act {
                     Act::None => {}
                     Act::Start => fe.power_start(true)?,
+                    Act::Restart => {
+                        // the row whole, as the configure that started it
+                        fe.configure(w.cfg)?;
+                        fe.power_start(true)?
+                    }
                     Act::Inputs(agnd) => fe.power_inputs(agnd)?,
                     Act::Chain(xy) => fe.power_chain(xy)?,
                 }

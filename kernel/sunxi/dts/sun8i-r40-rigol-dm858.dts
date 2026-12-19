@@ -513,11 +513,21 @@
 	/*
 	 * SPI3 (PA5..PA8): HY3131 ADC on the DM858 front end. Stock uses /dev/spidev3.0
 	 * (mode 0, 8-bit, 1 MHz); pin mapping matches sun8iw11 BSP spi3_pins_a/b.
-	 * CS1 (PA9) is not used.
+	 * CS1 (PA9) is not used. The clock (PA6) and MISO (PA8) at the pins' 20 mA.
 	 */
 	spi3_pins: spi3-pins {
-		pins = "PA6", "PA7", "PA8";
+		pins = "PA6", "PA8";
 		function = "spi3";
+	};
+
+	/*
+	 * SPI3's MOSI at 10 mA: at 20 mA the HY3131 now and then takes a write's last bit as 0 (57 to 76 in
+	 * 40 000 writes ending in a 1); at 10 mA none or one (docs/components/SPI.md).
+	 */
+	spi3_mosi_pin: spi3-mosi-pin {
+		pins = "PA7";
+		function = "spi3";
+		drive-strength = <10>;
 	};
 
 	spi3_cs0_pin: spi3-cs0-pin {
@@ -557,7 +567,7 @@
 /* SPI3: HY3131 ADC front end (stock: /dev/spidev3.0, mode 0, 8-bit, 1 MHz). */
 &spi3 {
 	pinctrl-names = "default";
-	pinctrl-0 = <&spi3_pins &spi3_cs0_pin>;
+	pinctrl-0 = <&spi3_pins &spi3_mosi_pin &spi3_cs0_pin>;
 	status = "okay";
 
 	spidev@0 {

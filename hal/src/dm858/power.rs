@@ -242,6 +242,15 @@ pub const AC_XX_TAKE: usize = 3;
 pub const CHAIN_DROP: u8 = 3;
 /// A data word this close to the converters' rail is clipping.
 pub const RAIL_MARGIN: f64 = 2.0;
+/// A converter's low-pass mean driven past its range stops at about 261 500 counts either way (measured: OP2's input
+/// on PB0 and on PB2), short of the data word's 262 143: a mean this far out is at the rail.
+pub const MEAN_RAIL: f64 = 261_000.0;
+/// DC power: the lower chain - the volts' high-passed square - at the first conversion after a start, over this many
+/// times the zero's, is volts that still move or ring (measured at that update: good starts 2 600 counts squared
+/// against the zero's 3 000; the start that read 1.5 to 3 times the volts, 16 million).
+pub const NOISE_OVER_ZERO: f64 = 100.0;
+/// The zero's noise is taken as at least this, counts squared, for the check above.
+const NOISE_FLOOR: f64 = 1000.0;
 
 /// What a [`PowerWatch`] needs done to the front end before the next update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +258,9 @@ pub enum Act {
     None,
     /// Both converters started again on one clock edge, the amplifiers on AGND.
     Start,
+    /// The row written whole, as a configure does, and both converters started again on AGND: the first conversion
+    /// after a start read wrong.
+    Restart,
     /// The amplifiers on AGND (`true`) or the inputs.
     Inputs(bool),
     /// The upper chain on X times Y (`true`) or X squared.
@@ -270,6 +282,17 @@ pub enum Phase {
     Squares { left: u8, seen: Vec<f64> },
     /// AC power: back on X times Y - updates dropped.
     Back { left: u8 },
+}
+
+/// The first conversion after a start, when it looked wrong (docs/components/DCPower.md, A start that reads wrong): the
+/// volts' mean, their noise (the lower chain, counts squared) and the zero's; `again`, a start was made again for it -
+/// the next start's is taken as it reads, the input's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Suspect {
+    pub y: i32,
+    pub noise: i64,
+    pub zero_noise: f64,
+    pub again: bool,
 }
 
 /// A power conversion's value (watts), parts and flags; the band's product as a share of the power, for the log.
@@ -302,6 +325,14 @@ pub struct PowerWatch {
     /// the power of the last POWER_HALVES conversions, counts squared: what the band is weighed against - a load
     /// switched off for a while has its band from the steps, not from a power near nothing
     powers: Vec<f64>,
+    /// the lower chain over the zero's updates, and its mean once taken: AD3's own noise
+    zero_noises: Vec<f64>,
+    zero_noise: f64,
+    /// the first conversion after this start was checked; a start was made again for one that read wrong
+    checked: bool,
+    redone: bool,
+    /// the last check's finding, for the log
+    suspect: Option<Suspect>,
 }
 
 /// Updates the counts over the AGND zero are the mean of (1.7 s).
@@ -324,7 +355,17 @@ impl PowerWatch {
             xx: None,
             recent: Vec::new(),
             powers: Vec::new(),
+            zero_noises: Vec::new(),
+            zero_noise: 0.0,
+            checked: false,
+            redone: false,
+            suspect: None,
         }
+    }
+
+    /// The first conversion after a start that looked wrong, once.
+    pub fn take_suspect(&mut self) -> Option<Suspect> {
+        self.suspect.take()
     }
 
     pub fn phase(&self) -> &Phase {
@@ -377,11 +418,15 @@ impl PowerWatch {
         match phase {
             Phase::Starting { left } => {
                 let left = left.saturating_sub(1);
-                let next = if left == 0 { Phase::Zero { seen: Vec::new() } } else { Phase::Starting { left } };
-                (next, None, Act::None)
+                if left > 0 {
+                    return (Phase::Starting { left }, None, Act::None);
+                }
+                self.zero_noises.clear();
+                (Phase::Zero { seen: Vec::new() }, None, Act::None)
             }
             Phase::Zero { mut seen } => {
                 seen.push((x, y));
+                self.zero_noises.push(b.yy as f64);
                 if seen.len() < ZERO_TAKE {
                     return (Phase::Zero { seen }, None, Act::None);
                 }
@@ -394,6 +439,7 @@ impl PowerWatch {
                     return (Phase::Starting { left: START_DROP }, None, Act::Start);
                 }
                 self.agnd = (seen.iter().map(|p| p.0).sum::<f64>() / n, seen.iter().map(|p| p.1).sum::<f64>() / n);
+                self.zero_noise = self.zero_noises.iter().sum::<f64>() / self.zero_noises.len() as f64;
                 (Phase::Settling { left: SWITCH_DROP }, None, Act::Inputs(false))
             }
             Phase::Settling { left } => {
@@ -413,6 +459,21 @@ impl PowerWatch {
                 if !b.xy {
                     // the upper chain is not on X times Y: put it back
                     return (Phase::Back { left: CHAIN_DROP }, None, Act::Chain(true));
+                }
+                if !self.checked && self.rebuild.ready() {
+                    // the first conversion: one that looks wrong takes a start made again, once
+                    self.checked = true;
+                    if let Some(s) = self.suspect_of(b) {
+                        self.suspect = Some(Suspect { again: !self.redone, ..s });
+                        if !self.redone {
+                            self.redone = true;
+                            self.checked = false;
+                            self.starts = 1;
+                            // the counts the calibration takes: the next start's only
+                            self.recent.clear();
+                            return (Phase::Starting { left: START_DROP }, None, Act::Restart);
+                        }
+                    }
                 }
                 let out = self.conversion(b);
                 if self.ac && run + 1 >= AC_XY_RUN {
@@ -442,6 +503,14 @@ impl PowerWatch {
                 (if left == 0 { Phase::Measuring { run: 0 } } else { Phase::Back { left } }, None, Act::None)
             }
         }
+    }
+
+    /// The first conversion's update, when it looks wrong: AD3's mean at its rail, or - DC power, whose volts hold
+    /// still - their noise far over the zero's.
+    fn suspect_of(&self, b: &PowerBlock) -> Option<Suspect> {
+        let rail = f64::from(b.y).abs() >= MEAN_RAIL;
+        let noisy = !self.ac && b.yy as f64 > NOISE_OVER_ZERO * self.zero_noise.max(NOISE_FLOOR);
+        (rail || noisy).then_some(Suspect { y: b.y, noise: b.yy, zero_noise: self.zero_noise, again: false })
     }
 
     /// A conversion from an update on X times Y: the rebuilt mean products with the true zeros taken out.
@@ -824,6 +893,10 @@ mod tests {
         y: Box<dyn Fn(f64) -> f64>,
         /// the volts' AGND level a start leaves drifting by this much an update (a tail), for this many starts
         tail: (f64, u32),
+        /// the volts on the inputs for this many starts, in place of `y` (a start whose path came up wrong)
+        wrong: (u32, Box<dyn Fn(f64) -> f64>),
+        /// the starts made again (`Act::Restart`)
+        restarts: u32,
     }
 
     impl Bench {
@@ -837,7 +910,14 @@ mod tests {
                 x: Box::new(x),
                 y: Box::new(y),
                 tail: (0.0, 0),
+                wrong: (0, Box::new(|_| 0.0)),
+                restarts: 0,
             }
+        }
+
+        /// The first `starts` starts read the volts as `y`.
+        fn wrong(&mut self, starts: u32, y: impl Fn(f64) -> f64 + 'static) {
+            self.wrong = (starts, Box::new(y));
         }
 
         /// Runs `n` updates through `w`; the conversions.
@@ -847,10 +927,15 @@ mod tests {
                 let j = self.chip.sums.len() as f64;
                 let (agnd, level, tail) =
                     (self.agnd, self.level, if self.starts <= self.tail.1 { self.tail.0 } else { 0.0 });
-                let (fx, fy) = (&self.x, &self.y);
+                let wrong = self.starts <= self.wrong.0;
+                let (fx, fy, fw) = (&self.x, &self.y, &self.wrong.1);
                 let up = {
                     let xs = move |t: f64| if agnd { level.0 } else { fx(t) };
-                    let ys = move |t: f64| if agnd { level.1 + tail * j } else { fy(t) };
+                    let ys = move |t: f64| match (agnd, wrong) {
+                        (true, _) => level.1 + tail * j,
+                        (false, true) => fw(t),
+                        (false, false) => fy(t),
+                    };
                     self.chip.half(&xs, &ys)
                 };
                 let _ = up;
@@ -859,8 +944,9 @@ mod tests {
                 outs.extend(out);
                 match act {
                     Act::None => {}
-                    Act::Start => {
+                    Act::Start | Act::Restart => {
                         self.starts += 1;
+                        self.restarts += u32::from(act == Act::Restart);
                         self.agnd = true;
                         self.xy = true;
                     }
@@ -962,20 +1048,78 @@ mod tests {
         }
     }
 
+    /// The updates from a start to its first conversion.
+    const FIRST: usize = START_DROP as usize + ZERO_TAKE + SWITCH_DROP as usize + 4;
+
     #[test]
     fn the_volts_past_the_path_and_the_rail_are_flagged() {
         let s = scales();
+        // past AD3's rail: one start made again first (a_start_whose_volts_read_at_the_rail_is_made_again)
         let mut bench = Bench::new(|_| 10_000.0, move |_| 1700.0 + 486.0 + 21.0 * 12446.0);
         let mut w = PowerWatch::new(false, s);
-        let o = *bench.run(&mut w, 40).last().unwrap();
+        let o = *bench.run(&mut w, 2 * FIRST + 3).last().unwrap();
         assert!(o.flags.contains(ConvFlags::OVERLOAD), "21 V: {o:?}");
         let mut bench = Bench::new(|_| 10_000.0, |_| 262_143.0);
         let mut w = PowerWatch::new(false, s);
-        let o = *bench.run(&mut w, 40).last().unwrap();
+        let o = *bench.run(&mut w, 2 * FIRST + 3).last().unwrap();
         assert!(o.flags.contains(ConvFlags::SATURATED));
+        assert_eq!(bench.restarts, 1);
         let mut w = PowerWatch::new(false, PowerScales { calibrated: false, ..s });
         let o = *Bench::new(|_| 10_000.0, |_| 50_000.0).run(&mut w, 40).last().unwrap();
         assert_eq!(o.flags, ConvFlags::UNCAL);
+    }
+
+    /// A start whose first conversion reads the volts at AD3's rail - the path came up wrong
+    /// (docs/components/DCPower.md, A start that reads wrong) - is made again, its conversion dropped; the next start
+    /// reads right.
+    #[test]
+    fn a_start_whose_volts_read_at_the_rail_is_made_again() {
+        let s = scales();
+        let mut bench = Bench::new(|_| 10_000.0, |_| 1700.0 + 486.0 + 56007.0);
+        bench.wrong(1, |_| 261_500.0);
+        let mut w = PowerWatch::new(false, s);
+        assert!(bench.run(&mut w, FIRST).is_empty(), "the wrong start's first conversion dropped");
+        assert_eq!((bench.starts, bench.restarts), (2, 1));
+        let found = w.take_suspect().expect("the finding, for the log");
+        assert!(found.again && found.y == 261_500, "{found:?}");
+        let outs = bench.run(&mut w, FIRST + 4);
+        assert_eq!(outs.len(), 5, "then a conversion an update");
+        let volts = 56007.0 * s.volts_per_count;
+        assert!(outs.iter().all(|o| (f64::from(o.parts.volts) / volts - 1.0).abs() < 1e-6), "{:?}", outs[0]);
+        assert_eq!(bench.restarts, 1);
+        assert!(w.take_suspect().is_none());
+    }
+
+    /// The volts at the rail again after the new start are the input's: taken, as an overload.
+    #[test]
+    fn a_rail_that_stays_is_the_inputs() {
+        let mut bench = Bench::new(|_| 10_000.0, |_| 261_500.0);
+        let mut w = PowerWatch::new(false, scales());
+        bench.run(&mut w, FIRST);
+        assert!(w.take_suspect().is_some_and(|f| f.again));
+        let outs = bench.run(&mut w, FIRST + 4);
+        assert_eq!((outs.len(), bench.restarts), (5, 1), "one start made again, then the conversions");
+        assert!(outs.iter().all(|o| o.flags.contains(ConvFlags::OVERLOAD)));
+        assert!(w.take_suspect().is_some_and(|f| !f.again), "the second finding, logged as the input's");
+    }
+
+    /// DC power's volts that move or ring at the first conversion - their noise far over the zero's - take a start
+    /// made again; AC power's volts move by nature and do not.
+    #[test]
+    fn dc_volts_that_ring_after_the_switch_start_again() {
+        let mut bench = Bench::new(|_| 10_000.0, |_| 58_193.0);
+        bench.wrong(1, sine(300.0, 85_000.0, 20_000.0));
+        let mut w = PowerWatch::new(false, scales());
+        bench.run(&mut w, FIRST);
+        assert_eq!(bench.restarts, 1);
+        let found = w.take_suspect().unwrap();
+        assert!(found.again && found.noise > 100_000, "{found:?}");
+        assert_eq!(bench.run(&mut w, FIRST + 4).len(), 5);
+        assert_eq!(bench.restarts, 1);
+        let mut bench = Bench::new(|_| 10_000.0, sine(50.0, 2186.0, 70_000.0));
+        let mut w = PowerWatch::new(true, scales());
+        assert!(!bench.run(&mut w, 200).is_empty());
+        assert_eq!(bench.restarts, 0, "AC power's volts are its signal");
     }
 
     #[test]
