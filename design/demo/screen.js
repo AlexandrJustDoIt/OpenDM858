@@ -171,16 +171,20 @@ function ddList(s) {
       `<span>${t}</span><span style="font-size:12px;opacity:.75;letter-spacing:0;font-weight:400">${d}</span>`)).join('') + '</div>';
 }
 // status glyphs: the files in icons/ (16 px, 1.6 px strokes), drawn through a mask so they take the palette's label colour.
-// Fixed slots each side of the handle, so nothing shifts when one comes or goes: LAN and Wi-Fi at the left (both can be
-// connected); the USB stick, a browser in control and a program in control (REMOTE) at the right - the program's blinks
-// while it asks where the meter is (LXI identify). Warming up is shown at the uncertainty, which it affects.
+// LAN and Wi-Fi at the left of the handle (both can be connected); the USB stick, a browser in control and a program in
+// control (REMOTE) at the right - the program's blinks while it asks where the meter is (LXI identify). Those on show
+// spread evenly over their side's room, from the buttons to the handle's pill: as far from the buttons as from the pill
+// and from each other, on whole pixels. Warming up is shown at the uncertainty, which it affects.
 // an icon file as a mask, so it takes a colour (the text's own by default)
 const maskIcon = (file, px = 16, color = 'currentColor') => `<i style="display:block;flex:none;width:${px}px;height:${px}px;background:${color};-webkit-mask:url(icons/${file}.svg) center/${px}px ${px}px no-repeat;mask:url(icons/${file}.svg) center/${px}px ${px}px no-repeat"></i>`;
-function statusGlyphs(side) {
-  const g = (on, file, title, cls = '') => `<span role="img" aria-label="${title}"${cls ? ` class="${cls}"` : ''} style="display:block;width:16px;height:16px;flex:none;visibility:${on ? 'visible' : 'hidden'};background:var(--label);-webkit-mask:url(icons/${file}.svg) center/16px 16px no-repeat;mask:url(icons/${file}.svg) center/16px 16px no-repeat"></span>`;
-  if (side === 'left') return g(ui.lan, 'status-lan', 'LAN') + g(ui.wifi != null, `status-wifi-${ui.wifi ?? 0}`, `Wi-Fi, signal ${ui.wifi ?? 0} of 3`);
-  return g(ui.usb, 'status-usb-storage', 'USB stick') + g(ui.remote, 'status-remote', 'A browser in control')
-    + g(progRemote() || (!!ui.prog && ui.ident), 'status-program', 'A program in control', ui.ident ? 'idblink' : '');
+function statusGlyphs(side, room) {
+  const g = (x, file, title, cls = '') => `<span role="img" aria-label="${title}"${cls ? ` class="${cls}"` : ''} style="position:absolute;left:${x}px;top:0;width:16px;height:16px;background:var(--label);-webkit-mask:url(icons/${file}.svg) center/16px 16px no-repeat;mask:url(icons/${file}.svg) center/16px 16px no-repeat"></span>`;
+  const all = side === 'left'
+    ? [[ui.lan, 'status-lan', 'LAN'], [ui.wifi != null, `status-wifi-${ui.wifi ?? 0}`, `Wi-Fi, signal ${ui.wifi ?? 0} of 3`]]
+    : [[ui.usb, 'status-usb-storage', 'USB stick'], [ui.remote, 'status-remote', 'A browser in control'],
+      [progRemote() || (!!ui.prog && ui.ident), 'status-program', 'A program in control', ui.ident ? 'idblink' : '']];
+  const shown = all.filter(([on]) => on), gap = (room - 16 * shown.length) / (shown.length + 1);
+  return shown.map(([, file, title, cls], i) => g(Math.round(gap + i * (16 + gap)), file, title, cls)).join('');
 }
 // The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH, LIMITS and the menu at the
 // right, each 34 px tall and taking touches over 44 px (hit44: 4 px up to the screen's edge, 6 px down into the gap).
@@ -206,7 +210,8 @@ function rail(s) {
   const runEdge = act => { if (!['run', 'local', 'lockedout'].includes(act)) return ''; const c = act !== 'run' ? 'var(--warn)' : s.run === 'hold' ? 'var(--hold)' : 'var(--ok)'; return `;border-color:${c};background:color-mix(in srgb, ${c} 12%, var(--btn))`; };
   const btn = ([act, a, c], i) => B(act, (c ? c + ' ' : '') + 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;flex-direction:column;gap:0;font-size:14px;letter-spacing:.04em${runEdge(act)}`,
     `<span style="display:flex;align-items:center;gap:6px;line-height:1.05">${a}</span>`, act === 'menu' ? 'Menu' : '');
-  const hx = GT.railX(3) + GT.RW + GT.RG, hw = GT.railX(4) - GT.RG - hx;
+  // (on whole pixels, as the firmware's: the glyphs' room each side then is too)
+  const hx = Math.round(GT.railX(3) + GT.RW + GT.RG), hw = Math.round(GT.railX(4) - GT.RG) - hx, room = (hw - 32) / 2;
   return items.map(btn).join('')
     // the handle stays on the screen's centre line; the glyphs hang off its sides. Its pill takes the colour of what
     // waits in the messages; while touch is locked it is a padlock over the lock's shield, and a 2 s hold on it unlocks
@@ -214,8 +219,9 @@ function rail(s) {
     + `<div class="a" data-pull title="Pull down" style="left:${hx}px;top:0;width:${hw}px;height:${GT.M + GT.RH}px;cursor:grab;touch-action:none${ui.touchlock ? ';z-index:39' : ''}">`
     + (ui.touchlock ? `<span style="position:absolute;left:50%;top:50%;margin:-10px 0 0 -9px;color:var(--text)">${maskIcon('tile-lock', 18)}</span><span data-lockbar style="position:absolute;left:50%;bottom:4px;margin-left:-16px;width:0;height:2px;border-radius:1px;background:var(--text)"></span>`
       : `<span style="position:absolute;left:50%;top:50%;width:32px;height:5px;margin:-2.5px 0 0 -16px;border-radius:3px;background:${curPill()}"></span>`)
-    + `<span style="position:absolute;right:calc(50% + 24px);top:50%;margin-top:-8px;display:flex;gap:4px">${statusGlyphs('left')}</span>`
-    + `<span style="position:absolute;left:calc(50% + 24px);top:50%;margin-top:-8px;display:flex;gap:4px">${statusGlyphs('right')}</span></div>`;
+    // each side's room: from the buttons to the pill (32 px on the centre line)
+    + `<span style="position:absolute;left:0;top:50%;margin-top:-8px;width:${room}px;height:16px">${statusGlyphs('left', room)}</span>`
+    + `<span style="position:absolute;right:0;top:50%;margin-top:-8px;width:${room}px;height:16px">${statusGlyphs('right', room)}</span></div>`;
 }
 
 // ---------------------------------------------------------------- the reading card
