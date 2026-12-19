@@ -28,6 +28,8 @@ struct Rec {
     /// the peaks watch of the lowest range (the 100 mV range's comparator, AC volts' peak hold): its conversions marked
     /// PEAKS_OVER while this is on
     peaks: bool,
+    /// a range whose conversions say the input is under it (a capacitor too small for a charge ramp)
+    under: Option<i8>,
 }
 
 impl Converter for Rec {
@@ -52,6 +54,9 @@ impl Converter for Rec {
         if let Poll::New(c) = &mut r {
             if self.peaks && self.epochs.get(&c.epoch).is_some_and(|cfg| cfg.range == 0) {
                 c.flags.insert(ConvFlags::PEAKS_OVER);
+            }
+            if self.under.is_some_and(|u| self.epochs.get(&c.epoch).is_some_and(|cfg| cfg.range == u)) {
+                c.flags.insert(ConvFlags::UNDERRANGE);
             }
             self.last = Some(*c);
         }
@@ -93,7 +98,7 @@ impl Rig {
     fn with(profile: Profile, seed: u64, setup: Setup, stale: bool) -> Self {
         let mut sim = SimConverter::new(profile, seed);
         sim.set_noise(1e-6);
-        let rec = Rec { sim, epochs: HashMap::new(), stale, last: None, pending: None, peaks: false };
+        let rec = Rec { sim, epochs: HashMap::new(), stale, last: None, pending: None, peaks: false, under: None };
         let mut acq = Acquisition::new(rec, setup, 0).unwrap();
         acq.run(0);
         Self { acq, now: 0, rng: seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1, taken: Vec::new() }
@@ -530,6 +535,110 @@ fn autorange_goes_straight_to_the_range_that_fits() {
     check(&rig);
     assert_eq!(*rig.ranges().last().unwrap(), 2);
     assert_eq!(rig.acq.front_end().epochs.len(), 6, "1 V, then 10 V at once");
+}
+
+/// A capacitor too small for a charge ramp reads as nothing on that range - UNDERRANGE, no number - and autorange takes
+/// the range under it, the other way from an overload; from there the value decides.
+#[test]
+fn under_the_range_shows_no_number_and_autorange_steps_down() {
+    let cap = Setup { function: Function::Cap, range: Range::Index(7), ..Setup::default() };
+    let mut rig = Rig::new(Profile::Ideal, 19, cap);
+    rig.input(Function::Cap, 23e-6);
+    rig.acq.front_end_mut().under = Some(7);
+    rig.run(5 * S, 300_000, 0);
+    let r = rig.taken.last().expect("a reading").r;
+    assert!(r.status.contains(Status::UNDERRANGE | Status::OVERLOAD), "{:?}", r.status);
+    assert!(!r.is_measurement(), "no number");
+    let configured = |rig: &Rig| -> Vec<i8> {
+        let mut e: Vec<(&u32, &Config)> = rig.acq.front_end().epochs.iter().collect();
+        e.sort_by_key(|(k, _)| **k);
+        e.iter().map(|(_, c)| c.range).collect()
+    };
+    let before = configured(&rig).len();
+    rig.set(Setup { range: Range::Auto, ..cap });
+    let t = rig.now + 8 * S;
+    rig.run(t, 300_000, 0);
+    check(&rig);
+    assert_eq!(configured(&rig)[before..], [6, 5], "from 10 mF where it stood: the range under it, then 23 uF's");
+    assert_eq!(*rig.ranges().last().unwrap(), 5);
+}
+
+/// The reading on show stands for the input's path until the path moves: a new function, a range set by hand, each of
+/// autorange's steps marks when - the first move since the last reading - and the next reading clears it. A die probe
+/// or a new rate leaves the path, and the mark, alone.
+#[test]
+fn a_moved_path_is_marked_until_its_first_reading() {
+    let mut rig = Rig::new(Profile::Dm858, 17, Setup::default());
+    rig.input(Function::Dcv, 0.05);
+    rig.run(S, 300_000, 0);
+    assert_eq!(rig.acq.path_moved(), None, "read on 100 mV");
+    // 5 V saturates 100 mV: one range up at a time to 10 V, marked from the first step until 10 V reads
+    rig.input(Function::Dcv, 5.0);
+    let n = rig.taken.len();
+    let mut marks = Vec::new();
+    while rig.taken.len() == n {
+        let t = rig.now + MS;
+        rig.run(t, 0, 0);
+        marks.push(rig.acq.path_moved());
+    }
+    assert_eq!(*rig.ranges().last().unwrap(), 2, "the first reading after the step is on 10 V");
+    assert_eq!(rig.acq.path_moved(), None, "and clears the mark");
+    let from = marks.iter().position(Option::is_some).expect("marked during the search");
+    let held = &marks[from..marks.len() - 1];
+    assert!(held.iter().all(|&m| m == marks[from]), "the first step's time, held through the search: {held:?}");
+    // a die probe pauses the readings on the same path: no mark
+    rig.sim().set_die(Some(30.0));
+    rig.acq.probe_die_once();
+    let probes = rig.acq.counters().probes;
+    let end = rig.now + 2 * S;
+    while rig.now < end {
+        let t = rig.now + MS;
+        rig.run(t, 0, 0);
+        assert_eq!(rig.acq.path_moved(), None, "a die probe, at {}", rig.now);
+    }
+    assert_eq!(rig.acq.counters().probes, probes + 1, "the probe ran");
+    // another rate on the same path: no mark
+    rig.set(Setup { rate: Rate::Slow, ..*rig.acq.setup() });
+    assert_eq!(rig.acq.path_moved(), None, "a new rate");
+    // another function: marked at once, cleared by its first reading
+    rig.input(Function::Acv, 0.5);
+    let t0 = rig.now;
+    rig.set(Setup { function: Function::Acv, ..*rig.acq.setup() });
+    assert_eq!(rig.acq.path_moved(), Some(t0), "a new function");
+    let n = rig.taken.len();
+    let t = rig.now + 6 * S;
+    rig.run(t, 300_000, 0);
+    assert!(rig.taken.len() > n, "AC volts read");
+    assert_eq!(rig.acq.path_moved(), None, "AC volts' readings clear it");
+}
+
+/// Capacitance's autorange starts in its middle, 10 uF, not at the 10 mF top whose first reading waits seconds; back in
+/// capacitance after another function, on the range it left.
+#[test]
+fn capacitance_starts_in_its_middle_then_where_it_left() {
+    let mut rig = Rig::new(Profile::Ideal, 13, Setup::default());
+    rig.input(Function::Cap, 23e-6);
+    rig.set(Setup { function: Function::Cap, ..Setup::default() });
+    let t = rig.now + 5 * S;
+    rig.run(t, 300_000, 0);
+    check(&rig);
+    let cap_ranges = |rig: &Rig| -> Vec<i8> {
+        let mut e: Vec<(&u32, &Config)> = rig.acq.front_end().epochs.iter().collect();
+        e.sort_by_key(|(k, _)| **k);
+        e.iter().filter(|(_, c)| c.function == Function::Cap.wire()).map(|(_, c)| c.range).collect()
+    };
+    assert_eq!(cap_ranges(&rig).first(), Some(&(CAP_AUTO_START as i8)), "{:?}", cap_ranges(&rig));
+    assert_eq!(*rig.ranges().last().unwrap(), 5, "23 uF on 100 uF");
+    // away and back: on 100 uF at once
+    rig.set(Setup::default());
+    let t = rig.now + S;
+    rig.run(t, 300_000, 0);
+    let before = cap_ranges(&rig).len();
+    rig.set(Setup { function: Function::Cap, ..Setup::default() });
+    let t = rig.now + 5 * S;
+    rig.run(t, 300_000, 0);
+    check(&rig);
+    assert_eq!(cap_ranges(&rig)[before..], [5], "only 100 uF configured");
 }
 
 #[test]

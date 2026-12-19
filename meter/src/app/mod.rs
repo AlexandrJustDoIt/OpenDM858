@@ -59,7 +59,7 @@ pub use overlay::{ListKind, Overlay};
 pub use remote::Remote;
 pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
-pub use text::{full_scale_label, is_overload, places, range_prefix, Places};
+pub use text::{busy_glyph, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 use boot::{boots_opendm858, BootDisk};
 
@@ -250,6 +250,9 @@ pub struct App {
     /// it moves on the running meter.
     sheet: sheet::Sheet,
     pub animate: bool,
+    /// How long a step of the read-out's busy pattern stands (`busy_step`): 100 ms, or the live display's own
+    /// number of frames closest to it, so that every step stands as long as the others
+    pub busy_step_ns: u64,
     /// The command that waits for its second tap - the Power pane's or the settings' - and since when.
     pub armed: Option<(Armed, std::time::Instant)>,
     /// When the open curtain was last touched: left alone it closes.
@@ -520,6 +523,7 @@ impl App {
             curtain_was_open: false,
             sheet: sheet::Sheet::new(),
             animate: false,
+            busy_step_ns: text::BUSY_STEP.as_nanos() as u64,
             armed: None,
             curtain_touched: clock.now(),
             remote_viewers: 0,

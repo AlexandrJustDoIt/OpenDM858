@@ -47,8 +47,10 @@ export global Theme {
     out property <color> toast-bg: root.bar.mix(root.warn, 215 / 255);
 }
 
-// The faces: Roboto for the text, a seven-segment face for the readings.
+// The faces: Roboto for the text, a seven-segment face for the readings, and DSEG7's segments one pattern a character
+// (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16, f 32, g 64; meter/tools/segments-font.py).
 export global Faces {
     out property <string> text: "Roboto";
     out property <string> value: "DSEG7 Classic";
+    out property <string> segments: "OpenDM858 Segments";
 }

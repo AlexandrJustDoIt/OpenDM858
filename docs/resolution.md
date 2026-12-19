@@ -28,11 +28,12 @@ not change this page too fails the build, and so does the reverse.
 | Medium, Fast (the same functions) | 4.5 | 10,000 |
 | Sensor, Frequency, Period (fixed) | 5.5 | 100,000 |
 | Continuity, Diode (fixed) | 4.5 | 10,000 |
-| Capacitance (fixed) | 3.5 | 1,000 |
+| Capacitance (fixed) | 4.5 | 10,000 |
 
-The rate is selectable on DCV, DCI, ACV, ACI, 2WR and 4WR only; the other functions run at the rate the manual fixes
-for them (`Rate::fixed_for`). In the code the rating is `Rate::resolution_halves` in `dmm/src/settings.rs`, tested;
-the read-out, the table below and its test follow it.
+The rate is selectable on DCV, DCI, ACV, ACI, 2WR and 4WR only; the other functions run at the rate the manual fixes for
+them (`Rate::fixed_for`). Capacitance reads a place more than the manual's 3.5 digits: the count behind it resolves
+finer ([Capacitance's scatter](#capacitances-scatter) below has what that place is worth). In the code the rating is
+`Rate::resolution_halves` in `dmm/src/settings.rs`, tested; the read-out, the table below and its test follow it.
 
 ## Why the rate sets the digits
 
@@ -142,14 +143,14 @@ The full scale of each range as the read-out shows it (Ohm for the ohm sign, u f
 | 4WR | 1 MOhm | `1.00000 MOhm` | `1.0000 MOhm` |
 | 4WR | 10 MOhm | `10.0000 MOhm` | `10.000 MOhm` |
 | 4WR | 50 MOhm | `50.000 MOhm` | `50.00 MOhm` |
-| CAP | 1 nF | `1.000 nF` | `1.000 nF` |
-| CAP | 10 nF | `10.00 nF` | `10.00 nF` |
-| CAP | 100 nF | `100.0 nF` | `100.0 nF` |
-| CAP | 1 uF | `1.000 uF` | `1.000 uF` |
-| CAP | 10 uF | `10.00 uF` | `10.00 uF` |
-| CAP | 100 uF | `100.0 uF` | `100.0 uF` |
-| CAP | 1 mF | `1.000 mF` | `1.000 mF` |
-| CAP | 10 mF | `10.00 mF` | `10.00 mF` |
+| CAP | 1 nF | `1.0000 nF` | `1.0000 nF` |
+| CAP | 10 nF | `10.000 nF` | `10.000 nF` |
+| CAP | 100 nF | `100.00 nF` | `100.00 nF` |
+| CAP | 1 uF | `1.0000 uF` | `1.0000 uF` |
+| CAP | 10 uF | `10.000 uF` | `10.000 uF` |
+| CAP | 100 uF | `100.00 uF` | `100.00 uF` |
+| CAP | 1 mF | `1.0000 mF` | `1.0000 mF` |
+| CAP | 10 mF | `10.000 mF` | `10.000 mF` |
 | CONT | 1 kOhm | `1000.0 Ohm` | `1000.0 Ohm` |
 | DIODE | 2 V | `2.000 V` | `2.000 V` |
 
@@ -252,6 +253,22 @@ What it says:
   -63 uA there. 3 A and 10 A read -0.31 and -0.29 mA, the stock -0.24 mA on its 10 A range (a DM858's stock has no
   3 A). The AC offsets are the RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA,
   3 A and 10 A 0.6 mA).
+
+### Capacitance's scatter
+
+2026-12-20, a "22 uF" electrolytic (20.59 uF on a Keysight) on the 100 uF range: 120 readings over two minutes, one a
+gate of the counter (0.853 s and the cycle in progress, about 1 s apart - docs/dm858-hy3131.md, item 4).
+
+| Readings | Mean | Scatter (SD) | Reading to reading | Counts of 4.5 digits |
+|---|---|---|---|---|
+| 120 | 21.534 uF | 0.0115 uF (0.054 %) | 0.0097 uF (0.045 %) | 1.15 |
+
+- **The place beyond the manual's 3.5 digits scatters by about a count** on this capacitor: over the half count the
+  bar above asks. The 3.5-digit place holds.
+- **Longer gates scatter far less than a gate's length explains:** the chip's full 2^24-tick gate (3.4 s, 73 cycles)
+  scattered 0.0024 % gate to gate, a twentieth of the 0.853 s gate's for a quarter of its cycles. Something adds an
+  error a gate - the counter's restart on the oscillator's first cycle, or the electrolytic itself; a film capacitor
+  tells which ([Still open](#still-open)).
 
 ## The noise against the stock
 
@@ -382,6 +399,8 @@ and the stock's:
 
 ## Still open
 
+- **Capacitance's fourth digit:** its scatter on a film capacitor per range, and where the error a gate comes from
+  ([Capacitance's scatter](#capacitances-scatter)); until then the place moves by about a count on an electrolytic.
 - **The ohms against the stock** on a resistor mid-range (on a short the stock writes 0), and the noise near full scale
   (gain noise).
 - **The 4-wire ohms' own noise:** over the same averaging time the stock's 4WR scatters half as much as ours on 1 kOhm

@@ -270,6 +270,8 @@ export global Meter {
     // the reading card: the value's colour (the danger colour on an overload) and its unit
     in property <color> main-color: #f2f020;
     in property <string> main-unit: "mV";
+    // the main read-out awaits a reading of the input's new path: its cells hold a pattern of segments (Faces.segments)
+    in property <bool> main-busy;
     // the uncertainty block beside the value (docs/accuracy.md): the figure, right-aligned in the room of
     // `trust-shape` (the widest figure of the range) so it keeps its place, and its unit; or, in the figure's place, the
     // word why there is none; under it what the figure is made of and what it holds for, a line each

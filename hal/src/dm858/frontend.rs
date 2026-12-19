@@ -144,11 +144,25 @@ pub struct RawReading {
     pub peaks_over: bool,
     /// The count lies past the range's outermost calibration points: the value extends their outer segment.
     pub extrapolated: bool,
+    /// The input lies below what the range measures, the value says nothing (ConvFlags::UNDERRANGE): a capacitor too
+    /// small for a charge ramp, which runs past AD1's range before the ramp's end.
+    pub under: bool,
 }
 
 impl RawReading {
     pub const fn from_value(function: WireFunction, range: i8, value: f64, timestamp_ns: u64) -> Self {
-        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None, internal_temp_c: None, peaks_over: false, extrapolated: false }
+        Self {
+            function,
+            range,
+            value,
+            overload: false,
+            timestamp_ns,
+            duty_pct: None,
+            internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
+            under: false,
+        }
     }
 }
 
@@ -390,7 +404,7 @@ pub struct Configured {
 
 /// What a front end says about a conversion, as bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ConvFlags(pub u8);
+pub struct ConvFlags(pub u16);
 
 impl ConvFlags {
     pub const NONE: ConvFlags = ConvFlags(0);
@@ -412,6 +426,9 @@ impl ConvFlags {
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz for DC power, its DC level
     /// moving for AC power - so the value may be more than about 1 % off.
     pub const UNSTEADY: ConvFlags = ConvFlags(1 << 7);
+    /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value, and a smaller
+    /// range is the one to take.
+    pub const UNDERRANGE: ConvFlags = ConvFlags(1 << 8);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0
@@ -991,6 +1008,7 @@ impl FrontEnd for Sim {
             internal_temp_c: None,
             peaks_over: false,
             extrapolated: false,
+            under: false,
         }))
     }
 
