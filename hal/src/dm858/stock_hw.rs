@@ -98,6 +98,23 @@ const CMP_ENDS: u8 = 0x00;
 
 /// AD2's peak hold: PKHMIN (0Eh-10h) and PKHMAX (11h-13h), 19-bit samples sign-extended to 24 bits.
 const PKHMIN: u8 = 0x0e;
+/// The registers a power start and the switch to the inputs leave set, read back after the switch: the amplifiers'
+/// inputs and feedback (R32, R25), the volts' tap (2Ah-2Fh), AD2 and AD3 (R26, R34-R36), the oscillator (R33) - each
+/// with the bits the datasheet names. The others read as the chip sets them: R34's bit 0, a 0 in the datasheet, reads
+/// 1 while AD3 runs.
+const POWER_PATH: [(u8, u8); 11] = [
+    (0x25, 0xff),
+    (0x26, 0xbf),
+    (0x2a, 0xff),
+    (0x2d, 0xff),
+    (0x2e, 0xff),
+    (0x2f, 0xff),
+    (0x32, 0xff),
+    (0x33, 0xff),
+    (0x34, 0xbc),
+    (0x35, 0xfc),
+    (0x36, 0xff),
+];
 /// AD2's samples run from -2^18 to 2^18 - 1: one at either end is the input clipped there.
 const AD2_TOP: i32 = 0x3_ffff;
 
@@ -636,6 +653,9 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// row but capacitance's writes; and the upper chain on X times Y.
     ad3_on: bool,
     power_xy: bool,
+    /// Debug: a register written wrong at the next switch to the inputs, before the read-back or after it
+    /// (`power_fault`).
+    power_fault: Option<(u8, u8, bool)>,
     /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
     last_r22: Option<u8>,
     /// The row's counter-input mux (R25): it goes out again between the counter's ENCTR off and
@@ -756,6 +776,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             patched_from: Vec::new(),
             ad3_on: false,
             power_xy: true,
+            power_fault: None,
             last_r22: None,
             last_r25: None,
             cmp_armed: None,
@@ -919,6 +940,47 @@ impl<R: Shift595> StockFrontEnd<R> {
             let _ = self.spi.write(&[0x25 << 1, r25]);
         }
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
+    }
+
+    /// After power's switch to the inputs: each register of its path read back against the value last written to it,
+    /// and one that reads otherwise written again (docs/components/DCPower.md, A start that reads wrong) - the SPI
+    /// device already writes again a register whose last bit the chip lost; this is for anything else. The log says
+    /// which, and whether any still reads wrong after; the check of the first conversion catches what this cannot.
+    fn check_power_path(&mut self) -> Result<(), FrontEndError> {
+        let wrong = self.power_path_wrong()?;
+        if wrong.is_empty() {
+            return Ok(());
+        }
+        for &(r, written, _) in &wrong {
+            self.spi.write(&[r << 1, written])?;
+        }
+        let still = self.power_path_wrong()?;
+        let list = |w: &[(u8, u8, u8)]| {
+            w.iter()
+                .map(|(r, written, read)| format!("R{r:02X} {read:02x} for {written:02x}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        eprintln!(
+            "opendm858: power: the switch to the inputs read {}: written again{}",
+            list(&wrong),
+            if still.is_empty() { String::new() } else { format!(", and read {} after", list(&still)) }
+        );
+        Ok(())
+    }
+
+    /// The registers of power's path whose named bits read otherwise than last written: (register, written, read).
+    fn power_path_wrong(&mut self) -> Result<Vec<(u8, u8, u8)>, FrontEndError> {
+        let mut wrong = Vec::new();
+        for (r, named) in POWER_PATH {
+            let Some(written) = self.spi.written(r) else { continue };
+            let mut read = [0u8; 1];
+            self.spi.read_data(r, &mut read)?;
+            if (read[0] ^ written) & named != 0 {
+                wrong.push((r, written, read[0]));
+            }
+        }
+        Ok(wrong)
     }
 
     /// Frequency/period from the HY3131 counter: R15..R1D hold CTC, CTB
@@ -1786,7 +1848,28 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             return Err(FrontEndError::Invalid);
         }
         let r32 = if agnd { stock_config::POWER_R32_AGND } else { stock_config::POWER_R32_INPUTS };
-        self.spi.write(&[0x32 << 1, r32])
+        self.spi.write(&[0x32 << 1, r32])?;
+        if agnd {
+            return Ok(());
+        }
+        // the switch to the inputs: the path as written, read back (docs/components/DCPower.md, A start that reads
+        // wrong); a fault to test it with goes in behind the record of the writes, before the read-back or after it
+        let fault = self.power_fault.take();
+        let inject = |spi: &spidev::SpiDev, late: bool| match fault {
+            Some((r, v, l)) if l == late => spi.transfer(&[r << 1, v], &mut [0u8; 2]),
+            _ => Ok(()),
+        };
+        inject(&self.spi, false)?;
+        self.check_power_path()?;
+        inject(&self.spi, true)
+    }
+
+    fn power_fault(&mut self, reg: u8, val: u8, late: bool) -> Result<(), FrontEndError> {
+        if !self.policy.hy3131 {
+            return Err(FrontEndError::NotImplemented);
+        }
+        self.power_fault = Some((reg, val, late));
+        Ok(())
     }
 
     fn power_chain(&mut self, xy: bool) -> Result<(), FrontEndError> {

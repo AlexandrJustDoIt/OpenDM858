@@ -319,6 +319,13 @@ pub trait FrontEnd {
         Err(FrontEndError::NotImplemented)
     }
 
+    /// Debug: at the next switch of power's amplifiers to the inputs, `val` written to register `reg` behind the front
+    /// end's record of its writes - a write the chip took otherwise than sent: before the read-back that checks the
+    /// path, or after it (`late`), for the check of the first conversion. Default: not implemented.
+    fn power_fault(&mut self, _reg: u8, _val: u8, _late: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
     /// Power: the upper chain on X times Y (`true`) or X squared. Default: not implemented.
     fn power_chain(&mut self, _xy: bool) -> Result<(), FrontEndError> {
         Err(FrontEndError::NotImplemented)
@@ -566,6 +573,12 @@ pub enum Debug {
     /// Power: the means of the recent updates, counts from the converters' zero on AGND - with the inputs open, the
     /// true zero's offset over it (the power calibration's zero); with a known voltage on, the volts' scale.
     PowerCounts,
+    /// Power: a register written wrong at the next switch to the inputs ([`FrontEnd::power_fault`]).
+    PowerFault {
+        reg: u8,
+        val: u8,
+        late: bool,
+    },
 }
 
 /// A conversion's end bracketed by two looks on the caller's clock: conversion `index` ended between `lo_ns` and
@@ -711,8 +724,25 @@ pub mod spidev {
         pad: u8,
     }
 
+    /// Writes again for a lost last bit, at most.
+    const LAST_BIT_TRIES: usize = 3;
+    /// The log's line for writes that lost their last bit, at most this often.
+    const LAST_BIT_LOG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// Registers whose bit 0 is a setting (the datasheet's map): INTE, R21 to R33, R36. Elsewhere it is a status
+    /// (CTSTA, INTF), a counter's bit (15h-1Dh), a 0 (R20, R34, R35) or a test mode (37h on).
+    fn bit0_is_a_setting(reg: u8) -> bool {
+        reg == 0x1f || (0x21..=0x33).contains(&reg) || reg == 0x36
+    }
+
     pub struct SpiDev {
         file: File,
+        /// the value last written to each register through [`write`](Self::write), for the checks that read them
+        /// back
+        written: std::cell::RefCell<[Option<u8>; 64]>,
+        /// writes that lost their last bit and went again, by register, since the log's last line on them, and when
+        /// that was
+        lost: std::cell::RefCell<([u32; 64], Option<std::time::Instant>)>,
     }
 
     impl SpiDev {
@@ -737,7 +767,11 @@ pub mod spidev {
                     return Err(FrontEndError::Bus);
                 }
             }
-            Ok(Self { file })
+            Ok(Self {
+                file,
+                written: std::cell::RefCell::new([None; 64]),
+                lost: std::cell::RefCell::new(([0; 64], None)),
+            })
         }
 
         pub fn transfer(&self, tx: &[u8], rx: &mut [u8]) -> Result<(), FrontEndError> {
@@ -763,7 +797,61 @@ pub mod spidev {
                 return Err(FrontEndError::Bus);
             }
             let mut rx = vec![0u8; tx.len()];
-            self.transfer(tx, &mut rx)
+            self.transfer(tx, &mut rx)?;
+            if tx[0] & 1 != 0 || tx.len() < 2 {
+                return Ok(());
+            }
+            // a write runs through the registers from its first address
+            {
+                let mut written = self.written.borrow_mut();
+                for (i, &v) in tx[1..].iter().enumerate() {
+                    if let Some(slot) = written.get_mut(usize::from(tx[0] >> 1) + i) {
+                        *slot = Some(v);
+                    }
+                }
+            }
+            // The chip now and then takes a write's last bit as 0 (docs/components/SPI.md): a register written with
+            // its bit 0 set is read back, and written again until it holds it.
+            let (reg, v) = ((tx[0] >> 1).wrapping_add((tx.len() - 2) as u8), tx[tx.len() - 1]);
+            if v & 1 == 1 && bit0_is_a_setting(reg) {
+                for tries in 0..=LAST_BIT_TRIES {
+                    let mut read = [0u8; 1];
+                    self.read_data(reg, &mut read)?;
+                    if read[0] & 1 == 1 {
+                        break;
+                    }
+                    if tries == LAST_BIT_TRIES {
+                        eprintln!(
+                            "opendm858: spi: R{reg:02X} keeps its bit 0 at 0 after {} writes of {v:02x}",
+                            tries + 1
+                        );
+                        break;
+                    }
+                    self.lost_one(reg);
+                    self.transfer(&[reg << 1, v], &mut [0u8; 2])?;
+                }
+            }
+            Ok(())
+        }
+
+        /// One more write that lost its last bit; the log's line on them - the first at once, then at most one a
+        /// minute with those since.
+        fn lost_one(&self, reg: u8) {
+            let mut lost = self.lost.borrow_mut();
+            lost.0[usize::from(reg) & 0x3f] += 1;
+            let now = std::time::Instant::now();
+            if lost.1.is_some_and(|t| now.duration_since(t) < LAST_BIT_LOG) {
+                return;
+            }
+            let each: Vec<String> =
+                lost.0.iter().enumerate().filter(|(_, n)| **n > 0).map(|(r, n)| format!("R{r:02X} {n}")).collect();
+            eprintln!("opendm858: spi: writes that lost their last bit, written again: {}", each.join(", "));
+            *lost = ([0; 64], Some(now));
+        }
+
+        /// The value last written to register `reg` through [`write`](Self::write), if any.
+        pub fn written(&self, reg: u8) -> Option<u8> {
+            self.written.borrow().get(usize::from(reg)).copied().flatten()
         }
 
         /// HY3131 `RIGOL_ADC_ReadData`: read `len` unpacked bytes for `cmd`.

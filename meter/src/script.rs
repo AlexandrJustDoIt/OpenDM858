@@ -230,6 +230,21 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                 }
             }
         }
+        "power" if w.get(1) == Some(&"fault") => {
+            // Debug, the power start's guard tried: `power fault 32 cd` writes R32 cd at the next switch of the
+            // amplifiers to the inputs, behind the front end's record of its writes - before the read-back that checks
+            // the path; `power fault 25 93 late` after it, for the check of the first conversion
+            // (docs/components/DCPower.md, A start that reads wrong)
+            let hex = |n: usize| u8::from_str_radix(arg(n)?, 16).map_err(|_| "power fault: RR VV in hex".to_string());
+            let (reg, val) = (hex(2)?, hex(3)?);
+            let late = match w.get(4) {
+                None => false,
+                Some(&"late") => true,
+                Some(other) => return Err(format!("power fault: late or nothing after RR VV, not {other}")),
+            };
+            app.meter.debug(Debug::PowerFault { reg, val, late }).map_err(|e| format!("power fault: {e}"))?;
+            println!("{}", line.trim());
+        }
         "power" => {
             // Debug, the power calibration until it has a page: `power zero` with the inputs open takes the true
             // zeros of the volts and of the amps' range on (their offsets over the converters' zero on AGND);

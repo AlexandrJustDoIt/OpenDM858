@@ -391,7 +391,9 @@ Two functions, DC power and AC power (`hal::dm858::power`, the native converter'
 **Starting.** A configure writes AC current's row for the amps range with the volts path over it and the amplifiers on
 AGND. The watch then starts AD2 and AD3 on one edge, drops 16 updates (AD3's rise), takes the converters' zero over 12
 - a zero whose volts still move more than 1.2 counts an update starts again, three times at most - moves the
-amplifiers to the inputs and drops 5 more: the first conversion comes 37 updates (2 s) after the configure. A row of
+amplifiers to the inputs and drops 5 more: the first conversion comes 37 updates (2 s) after the configure - and a
+start whose path does not read back as written, or whose first conversion looks wrong, is put right or made again
+([A start that reads wrong](#a-start-that-reads-wrong)). A row of
 any other function switches AD3 off and clears R34 to R36, which no stock row but capacitance's writes: with `SDO23`
 left on, AC volts would read AD3's side. Die probes are skipped while power runs: a probe stops both converters and
 would cost a start.
@@ -463,6 +465,49 @@ keep the converters off their rails (the 1000 V tap at gain 1, reference 1/3 rea
 where the real power should fall to about half of volts times amps; there a phase error matters as tan(45 degrees)
 times the error.
 
+### A start that reads wrong
+
+Once in a while a start left the volts wrong until the next start. Five of 30 ranges set by hand between 10 mA and
+100 mA did, in one stretch of four minutes of a stress test of starts (function switches, ranges by hand, AUTO,
+autorange climbing). None of about 210 starts after it did: the same build, restarts of the app, hours in FREQ in
+between. The amps read right every time.
+
+- **On 10 mA** the volts sat at AD3's rail: a mean of 261 500 counts with nothing in the lower chain (106), 41.9 V
+  shown as an overload. Each of two single bits gives exactly that: R25's `OPS<2>` (OP2's negative input on the OP2N
+  pin, as the stock's 10 mA row has it), or R32 with OP2's input on PB0 in place of SENSE (`CD` for `8D`).
+- **On 100 mA** (once) the volts read 3 times the input, falling to 1.5 times over seconds, the lower chain 13 to 34
+  million against the zero's 3 000: OP2 ringing. No single register setting gives that, and the readings carried no
+  flag but UNCAL: a wrong number on the screen.
+- **Where it breaks.** Each fault's zero on AGND read as it should (835 to 849 counts); with `OPS<2>` set the zero
+  reads -4 720. So the path was right up to the switch to the inputs and wrong right after it.
+- **Not a latch.** OP2 driven to its rail (`OPS<2>` set by hand) and let go reads right at once, on both ranges; OP2
+  switched off reads the zero. R20 and R24, the other registers that differ between the two ranges, do not touch the
+  volts. So the fault is a set-up that stays wrong until the next start writes it again, as every next configure did.
+- **The cause: R2D's last bit.** The chip now and then took a write's last bit as 0, with the bus's MOSI driven at
+  20 mA ([SPI.md](SPI.md)). R2D's bit 0 is SS6, the switch of the 10 kOhm tap
+  onto SENSE: written `0D`, held as `0C`, the tap is left floating. R2D `0C` set by hand gives both kinds - on 10 mA
+  the volts at AD3's rail (the negative one there; floating, it goes either way), on 100 mA 1.3 to 1.6 times the volts,
+  noisy and wandering - and the zero on AGND does not see it. In 77 starts once each write ending in a 1 was read
+  back, two writes of R2D lost the bit and went again; none read wrong.
+
+What the firmware does about it:
+
+- **MOSI at 10 mA** in the device tree, and **every write ending in a 1 read back** by the SPI device and written
+  again until the chip holds it - in every function, not only here ([SPI.md](SPI.md)).
+- **The path read back.** The SPI device keeps the value it last wrote to each register. Right after the switch to
+  the inputs the front end reads back the power path - R25, R26, 2Ah, 2Dh to 2Fh, R32 to R36, the bits the datasheet
+  names (R34's bit 0, a 0 there, reads 1 while AD3 runs) - writes again any that reads otherwise, and says so in the
+  log (`power: the switch to the inputs read R32 cd for 8d: written again`).
+- **The first conversion checked.** At the first conversion, 9 updates after the switch (good starts are settled by
+  the 8th), the watch looks at AD3's mean and the lower chain. A mean at the rail (261 000 counts either way), or - DC
+  power - the lower chain over 100 times the zero's, and the start is made again: the row written whole, as a
+  configure writes it, both converters started, a new zero. Once only: when the next start reads the same, it is the
+  input's and is taken - an overload past 42 V, or a source whose volts ripple by more than about 90 mV RMS. AC
+  power's volts move by nature: only the rail counts there. Each finding goes to the log, with R20 to R36 as they
+  read then.
+- **Tried** with a fault written behind the SPI device's record at the next switch to the inputs: `power fault RR VV`
+  before the read-back, `power fault RR VV late` after it.
+
 ### Other set-ups, and why not
 
 - **AD2 for the volts, AD3 for the amps**, as the diagram names them: the same measurement; with `SVXI` on the lower
@@ -493,6 +538,8 @@ times the error.
   0.3 Hz of 9.4 Hz is not seen.
 - Whether a chopper on OP1 (1 or 2 kHz) belongs in the amps path: its ripple averages out of the means and the
   product, not out of the amps' sum of squares.
+- Why the lost bits came more often at times: five starts in 30 read wrong in one stretch, none in the 210 after it
+  ([A start that reads wrong](#a-start-that-reads-wrong), [SPI.md](SPI.md)).
 
 ## How it was measured
 

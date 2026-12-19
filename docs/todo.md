@@ -73,6 +73,8 @@ from every update, and the accuracy are in [components/DCPower.md](components/DC
   calibration's page; energy as its sum over time.
 - **To check, with real loads:** the 1 A and 10 A ranges in the A jack (0.1 to 5 A), volts past 40 V (the 100 V and
   1000 V taps).
+- **To check again:** the findings that rest on writes whose last bit the HY3131 lost before MOSI drove at 10 mA -
+  the list in [components/SPI.md](components/SPI.md#earlier-findings-to-check-again).
 - **Wiring:** the supply's positive side on the V jack and through the load into the current jack, its return on
   COM. The voltage is taken before the shunt, so it includes the shunt's drop.
 
