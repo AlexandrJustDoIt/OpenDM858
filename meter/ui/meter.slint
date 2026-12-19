@@ -254,6 +254,8 @@ export global Meter {
     in property <bool> remote;
     in property <bool> lockout;
     in property <bool> program-glyph;
+    // the program's glyph has its place on the rail while it blinks (the others keep theirs)
+    in property <bool> program-slot;
     in property <bool> display-off;
     // the unit temperatures are read in, for the SENSOR key's symbol: 0 Celsius, 1 Fahrenheit, 2 kelvin
     in property <int> temp-unit;

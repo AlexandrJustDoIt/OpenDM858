@@ -1039,6 +1039,7 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_lockout(app.remote_mode == RemoteMode::Lockout);
     let blink = app.identify && (app.meter.now_ns() / 500_000_000) % 2 == 1;
     g.set_program_glyph((app.program_has_meter() || app.identify) && !blink);
+    g.set_program_slot(app.program_has_meter() || app.identify);
     g.set_display_off(!app.display_on);
     g.set_temp_unit(match app.meter.settings().temp_unit {
         opendm858_dmm::settings::TempUnit::C => 0,
