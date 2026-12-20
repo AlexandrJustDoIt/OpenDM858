@@ -42,6 +42,7 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 | `caldata.js` | the factory calibration it shows: the points of the files in `kernel/sunxi/caldata` (made by the snippet below) |
 | `demo.css`, `index.html` | the styles and the page |
 | `icons/` | the status and curtain icons, 16 px, one colour |
+| `../help/binding-posts.svg` | the meter's binding posts - the sense pair over the current jack and the input - for help pages; each post an id to light |
 
 ## The design, in short
 

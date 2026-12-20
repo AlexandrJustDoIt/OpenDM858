@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+
+     The DM858's binding posts as its front panel has them: two rows of three places. The top row is the 4-wire sense
+     pair - its first place empty, then LO and HI - over the input's; the bottom row is the current jack (A), then the
+     input's LO and HI. Flat, as the screen is drawn: a post is its body in its colour (red for HI and A, black for LO,
+     with a grey rim to stand on the dark panel), its shroud a shade darker, and the hole. For help pages: each post is
+     a group with an id (sense-lo, sense-hi, a, lo, hi), so a page can light the ones it means; the panel too
+     (panel), so it can be left out on a dark ground. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="264" height="200" viewBox="0 0 264 200">
+  <rect id="panel" x="0" y="0" width="264" height="200" rx="8" fill="#1d1d21"/>
+
+  <!-- the sense pair's legend over its two posts -->
+  <g id="sense-legend">
+    <text x="174" y="20" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="12"
+      letter-spacing="1.5" fill="#a2a2a8">SENSE</text>
+    <path d="M 114.5 34 V 29.5 H 233.5 V 34" fill="none" stroke="#6b6b72" stroke-width="1"/>
+  </g>
+
+  <!-- top row: the sense pair -->
+  <g id="sense-lo">
+    <circle cx="132" cy="62" r="17" fill="#121214" stroke="#6b6b72" stroke-width="2"/>
+    <circle cx="132" cy="62" r="10" fill="#2a2a2e"/>
+    <circle cx="132" cy="62" r="5" fill="#050506"/>
+    <text x="132" y="98" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
+      fill="#f2f2f2">LO</text>
+  </g>
+  <g id="sense-hi">
+    <circle cx="216" cy="62" r="18" fill="#c8312b"/>
+    <circle cx="216" cy="62" r="10" fill="#8c1f1a"/>
+    <circle cx="216" cy="62" r="5" fill="#050506"/>
+    <text x="216" y="98" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
+      fill="#f2f2f2">HI</text>
+  </g>
+
+  <!-- bottom row: the current jack, the input's LO and HI -->
+  <g id="a">
+    <circle cx="48" cy="146" r="18" fill="#c8312b"/>
+    <circle cx="48" cy="146" r="10" fill="#8c1f1a"/>
+    <circle cx="48" cy="146" r="5" fill="#050506"/>
+    <text x="48" y="182" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
+      fill="#f2f2f2">A</text>
+  </g>
+  <g id="lo">
+    <circle cx="132" cy="146" r="17" fill="#121214" stroke="#6b6b72" stroke-width="2"/>
+    <circle cx="132" cy="146" r="10" fill="#2a2a2e"/>
+    <circle cx="132" cy="146" r="5" fill="#050506"/>
+    <text x="132" y="182" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
+      fill="#f2f2f2">LO</text>
+  </g>
+  <g id="hi">
+    <circle cx="216" cy="146" r="18" fill="#c8312b"/>
+    <circle cx="216" cy="146" r="10" fill="#8c1f1a"/>
+    <circle cx="216" cy="146" r="5" fill="#050506"/>
+    <text x="216" y="182" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
+      fill="#f2f2f2">HI</text>
+  </g>
+</svg>
