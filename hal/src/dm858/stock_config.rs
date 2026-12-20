@@ -554,11 +554,38 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     if cfg.range >= 5 {
         stock.m595 |= RL3_RELEASED;
     }
+    // AD2's reference at 1: AC current's rows from 1 A up set it at a third, and after a start AD2 then often read some
+    // 100 counts high, falling over seconds - under the zero taken on AGND in the first second, so each start's amps
+    // zero landed on one of two levels (docs/components/DCPower.md, AD2's reference). The amps read fewer counts there
+    // by the reference's ratio (`power_drops_ad2rg`).
+    set_reg_bits(&mut stock.hy3131, 0x26, AD2RG, 0);
     Ok(stock)
 }
 
+/// Power runs AD2's reference at 1 where AC current's row for the amps range sets it at a third (1 A and up): AD2 reads
+/// fewer counts by the reference's ratio than in that row, whose calibration is power's amps scale.
+pub fn power_drops_ad2rg(range: i8) -> bool {
+    use super::frontend::{Config, WireFunction, WireRate};
+    let aci = Config {
+        function: WireFunction::Aci,
+        range,
+        rate: WireRate::Medium,
+        sensor: super::sensor::SensorType::TcK,
+        chop: true,
+        dcv_input: DcvInput::default(),
+    };
+    row_for(&aci).ok().and_then(|row| reg_of(&row.hy3131, 0x26)).is_some_and(|v| v & AD2RG != 0)
+}
+
+/// AD2's reference ratio by the datasheet (reference gains 1 and 1/3); the unit's own comes from the power calibration
+/// (`calibration::POWER_AMPS_RATIO`) - 3.033 on the unit measured.
+pub const AD2_REF_RATIO: f64 = 3.0;
+
 /// The 595's Q2: RL3, which pulls in when its bit is 0 (docs/components/FrontEnd.md).
 const RL3_RELEASED: u8 = 0x04;
+
+/// R26's AD2RG: AD2's reference at a third of its own, three times the counts.
+const AD2RG: u8 = 0x10;
 
 /// R25's OPS<2>: OP2's negative input (the pin OP2N or OP2's output).
 const OPS2: u8 = 0x02;
@@ -635,6 +662,11 @@ const SFT1_MASK: u8 = 0b11 << 2;
 /// fall by half every 1.56 ms where they fell by a quarter), so a short is one within a few conversions; a held short
 /// reads the same, the AD1 inputs being buffered (R23).
 const CONT_SFT1: u8 = 0b01 << 2;
+
+/// Register `reg`'s value in a row.
+fn reg_of(hy3131: &[u8; 52], reg: u8) -> Option<u8> {
+    (0..26).find(|&i| hy3131[2 * i] == reg).map(|i| hy3131[2 * i + 1])
+}
 
 /// Sets the `mask` bits of register `reg`'s pair in a row to `bits`.
 fn set_reg_bits(hy3131: &mut [u8; 52], reg: u8, mask: u8, bits: u8) {
@@ -748,6 +780,32 @@ mod tests {
         }
         let one_amp = row_for(&cfg(WireFunction::Aci, 4)).unwrap().m595;
         assert_eq!(row_for(&cfg(WireFunction::DcPower, 6)).unwrap().m595, one_amp, "10 A's relays are 1 A's");
+    }
+
+    /// Power runs AD2's reference at 1 on every row; where AC current's row sets it at a third - 1 A and up - power's
+    /// counts are a third of AC current's.
+    #[test]
+    fn power_runs_ad2_at_its_full_reference() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let cfg = |function, range| Config {
+            function,
+            range,
+            rate: WireRate::Medium,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+        };
+        let r26 = |c: &Config| reg_of(&row_for(c).unwrap().hy3131, 0x26).unwrap();
+        for range in 0..=6 {
+            let aci = r26(&cfg(WireFunction::Aci, range));
+            for f in [WireFunction::DcPower, WireFunction::AcPower] {
+                assert_eq!(r26(&cfg(f, range)), aci & !AD2RG, "{f:?} range {range}");
+            }
+            assert_eq!(power_drops_ad2rg(range), aci & AD2RG != 0, "range {range}");
+        }
+        assert!(power_drops_ad2rg(4) && power_drops_ad2rg(6), "1 A and 10 A: AC current's rows set it");
+        assert!(!power_drops_ad2rg(3), "100 mA: it does not");
     }
 
     #[test]
