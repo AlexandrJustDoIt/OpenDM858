@@ -15,6 +15,9 @@ opendm858-render = { path = "../render" }
 # The UI toolkit (spike): its software renderer, path drawing for icons and the trend, and TrueType fonts
 # rendered at run time. No windowing backend: the meter drives Slint through its own platform (src/ui).
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-fontique-012"] }
+# Slint's own touch event (`platform::InternalEvent::Touch`), which carries a step's time: not public API, so pinned
+# with Slint - a newer Slint that changes it fails to build here rather than flick wrong
+i-slint-core = { version = "=1.19.1", default-features = false }
 # Finds the Slint UI's controls by their accessible label, for the scripts' `press`; part of Slint, same licence.
 i-slint-backend-testing = { version = "=1.19.1", default-features = false }
 # Slint's software renderer, for the one thing its stable API leaves out: a frame buffer that fills its own
