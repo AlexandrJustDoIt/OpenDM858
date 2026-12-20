@@ -4,14 +4,17 @@
 //! The settings: what each of their sections and pages holds, as the screen shows it. Ten sections in the column at
 //! the left (it scrolls); the open one's rows at the right, in groups - each group a card under a small title - and
 //! the pages that open from a row (the Wi-Fi networks, the hardware, a range's calibration and the step that measures
-//! a point of it). A row is a name, a dim line about it, and what it holds at the
+//! a point of it, power's calibration steps). A row is a name, a dim line about it, and what it holds at the
 //! card's right edge: a switch, a choice of a few, a value picked from a list that opens under its button, a value
 //! typed on a keyboard, a page of its own, a command, or a fact that is only read. `ui/layout.rs` places them and
 //! `ui/settings.slint` draws them; a row's control runs its [`Action`].
 //!
 //! Changes to the network wait for APPLY ([`App::settings_pending`]), so a slip of the finger cuts nothing off.
 
-use super::calibration::{function_name, CalRange, PointRef, Whose, FUNCTIONS, STEP_N};
+use super::calibration::{
+    function_name, power_range_label, power_ranges, CalRange, PointRef, PowerJob, PowerPhase, PowerResult, Whose,
+    FUNCTIONS, STEP_N,
+};
 use super::{Action, App, ListKind, Severity};
 use crate::keyboard::KbTarget;
 use crate::net::NetMode;
@@ -109,6 +112,8 @@ pub enum Sub {
     CalRange(CalRange),
     /// The guided step that measures a point of a range (Calibration, under the range's page).
     CalStep(CalRange),
+    /// One of power's calibration steps (Calibration).
+    Power(PowerJob),
     /// The USB stick's files: the folder open (USB stick), and a file's own page.
     Files,
     File,
@@ -121,19 +126,21 @@ impl Sub {
             Self::Hardware => "Hardware".into(),
             Self::CalRange(r) => r.title(),
             Self::CalStep(r) => format!("{}: a point", r.title()),
+            Self::Power(job) => job.title(),
             // (titled by the folder or the file: App::page_title)
             Self::Files => "Files".into(),
             Self::File => "File".into(),
         }
     }
 
-    /// The word scripts use: `wifi`, `dcv-0` (a range's calibration), `dcv-0/step`.
+    /// The word scripts use: `wifi`, `dcv-0` (a range's calibration), `dcv-0/step`, `power-zeros`.
     pub fn word(self) -> String {
         match self {
             Self::Wifi => "wifi".into(),
             Self::Hardware => "hardware".into(),
             Self::CalRange(r) => r.word(),
             Self::CalStep(r) => format!("{}/step", r.word()),
+            Self::Power(job) => job.word().into(),
             Self::Files => "files".into(),
             Self::File => "file".into(),
         }
@@ -144,7 +151,7 @@ impl Sub {
         match self {
             Self::Wifi => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
-            Self::CalRange(_) | Self::CalStep(_) => SettingsSection::Calibration,
+            Self::CalRange(_) | Self::CalStep(_) | Self::Power(_) => SettingsSection::Calibration,
             Self::Files | Self::File => SettingsSection::Usb,
         }
     }
@@ -187,8 +194,11 @@ impl Page {
         let section = SettingsSection::ALL.into_iter().find(|s| s.word().eq_ignore_ascii_case(section))?;
         match sub {
             None => Some(Self::section(section)),
-            // (a range's calibration page; its step opens from a point, not by its word)
-            Some(word) if section == SettingsSection::Calibration => CalRange::parse(word).filter(|r| r.file().is_some()).map(|r| Self::sub(Sub::CalRange(r))),
+            // (a range's calibration page - its step opens from a point, not by its word - or a power step's)
+            Some(word) if section == SettingsSection::Calibration => match PowerJob::parse(word) {
+                Some(job) => Some(Self::sub(Sub::Power(job))),
+                None => CalRange::parse(word).filter(|r| r.file().is_some()).map(|r| Self::sub(Sub::CalRange(r))),
+            },
             Some(word) => [Sub::Wifi, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
         }
     }
@@ -503,6 +513,7 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalRange(r)) => cal_range_page(app, r),
         Some(Sub::CalStep(r)) => cal_step_page(app, r),
+        Some(Sub::Power(job)) => power_page(app, job),
         None => match page.section {
             SettingsSection::Measurement => measurement(app),
             SettingsSection::Calibration => calibration(app),
@@ -889,13 +900,25 @@ fn uncertainty_text(app: &App) -> String {
 fn calibration(app: &App) -> Vec<Group> {
     let c = &app.cal;
     let ranges = CalRange::all();
-    let (n, k) = (c.user.points.len(), ranges.iter().filter(|r| c.mine_count(**r) > 0).count());
-    let note = if !c.user.on {
-        "Off: every range reads by the factory\u{2019}s points".to_string()
-    } else if n == 0 {
-        "No points of yours yet".to_string()
-    } else {
-        format!("{} of yours, in {}", plural(n, "point"), plural(k, "range"))
+    // (power's points apart: they are no range's)
+    let power = c.power_count() > 0;
+    let n = c.user.points.len() - c.power_count();
+    let k = ranges.iter().filter(|r| c.mine_count(**r) > 0).count();
+    let note = match (c.user.on, n, power) {
+        (false, _, false) => "Off: every range reads by the factory\u{2019}s points".to_string(),
+        (false, _, true) => {
+            "Off: every range reads by the factory\u{2019}s points, power on its nominal scales".to_string()
+        }
+        (true, 0, false) => "No points of yours yet".to_string(),
+        (true, 0, true) => "Yours for power, the factory\u{2019}s for every range".to_string(),
+        (true, n, power) => {
+            format!(
+                "{} of yours, in {}{}",
+                plural(n, "point"),
+                plural(k, "range"),
+                if power { ", and power\u{2019}s" } else { "" }
+            )
+        }
     };
     let mut out = vec![Group::titled(
         "Use",
@@ -919,6 +942,7 @@ fn calibration(app: &App) -> Vec<Group> {
             out.push(Group::titled(function_name(f), rows));
         }
     }
+    out.push(Group::titled("Power", power_rows(app)));
     let stick = app.stick();
     let note = match (&stick, &c.exported) {
         (None, _) => "No USB stick".to_string(),
@@ -1024,6 +1048,192 @@ fn cal_step_page(app: &App, at: CalRange) -> Vec<Group> {
     }
     out.push(Group::titled("Measurement", m));
     out
+}
+
+/// A value in a function's unit, signed, to a ten-thousandth of the unit it is written in: `+10.0012 V`, `-0.0386 mA`.
+pub(crate) fn signed_text(v: f64, function: opendm858_dmm::Function) -> String {
+    let (unit, factor) = crate::keyboard::si_unit(v, crate::keyboard::units_of(function.unit()));
+    format!("{:+.4} {unit}", v / factor)
+}
+
+/// The Calibration section's Power card: a row per step - what the user's calibration has of it - and RESET.
+fn power_rows(app: &App) -> Vec<Row> {
+    use opendm858_hal::dm858::calibration as hal;
+    let c = &app.cal;
+    let stored = |place: u8| c.user.of(hal::POWER_FILE, place).last().map(|p| p.point);
+    let n = power_ranges();
+    let zeros = (0..n).filter(|r| stored(*r).is_some()).count();
+    let zeros = match zeros {
+        0 => "Not taken".to_string(),
+        k if k == usize::from(n) => "Yours".to_string(),
+        k => format!("{k} of {n} ranges"),
+    };
+    let volts = if stored(hal::POWER_VOLTS_SCALE).is_some() { "Yours" } else { "Nominal" };
+    let ratio = stored(hal::POWER_AMPS_RATIO)
+        .filter(|p| p.count != 0.0)
+        .map_or("Nominal".to_string(), |p| format!("{:.4}", p.reference / p.count));
+    let page = |job: PowerJob, value: String, note: &str| {
+        Row::new(
+            job.name(),
+            Kind::Page { value, signal: None, action: Action::SettingsOpen(Page::sub(Sub::Power(job))) },
+        )
+        .label(&job.title())
+        .note(note)
+    };
+    let mine = c.power_count();
+    vec![
+        page(PowerJob::Zeros, zeros, "Of every current range and of the volts, every lead out"),
+        page(PowerJob::Volts, volts.into(), "Against DC volts, 1 V to 40 V on V and COM"),
+        page(PowerJob::Ratio, ratio, "1 A to 10 A, against DC current through the current jack"),
+        armed("Back to nominal", "RESET", Action::PowerCalReset, app.is_armed(super::Armed::PowerReset))
+            .label("Power back to nominal")
+            .off(mine == 0)
+            .note(if mine == 0 {
+                "Power reads on its nominal zeros and scales"
+            } else {
+                "Forgets power\u{2019}s zeros and scales"
+            }),
+    ]
+}
+
+/// Where a power step is, as its page says it while it measures.
+fn power_phase_text(s: &super::calibration::PowerStep) -> String {
+    match s.phase {
+        PowerPhase::Idle => String::new(),
+        PowerPhase::Dc { function, .. } if s.job == PowerJob::Zeros => {
+            format!("Looking at the {} jack", if function == opendm858_dmm::Function::Dcv { "V" } else { "current" })
+        }
+        PowerPhase::Dc { function, after } => {
+            format!(
+                "{}{}: {} of {}",
+                function_name(function),
+                if after { " again" } else { "" },
+                s.got.len(),
+                s.wants()
+            )
+        }
+        PowerPhase::Power { range, since } => {
+            format!(
+                "DC power on {}: {}",
+                power_range_label(range),
+                if since.is_some() { "counting" } else { "starting" }
+            )
+        }
+    }
+}
+
+/// A power step's page: what to put on the inputs, ZERO or MEASURE; while it measures, where it is; then what it found
+/// beside what power read by the calibration in use, with SAVE and AGAIN - or why it was refused.
+fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
+    use opendm858_dmm::Function;
+    use opendm858_hal::dm858::{calibration as hal, model};
+    let Some(s) = app.cal.power.as_ref().filter(|s| s.job == job) else {
+        return vec![Group::report(Severity::Info, "Nothing measured here: the Calibration section opens this page")];
+    };
+    let ask = match job {
+        PowerJob::Zeros => "Take every lead out of the jacks",
+        PowerJob::Volts => "Put a steady 1 V to 40 V on V and COM",
+        PowerJob::Ratio => "Run a steady 0.1 A to 10 A through the current jack, from a supply into a load",
+    };
+    let mut out = Vec::new();
+    if let Some(why) = &s.refused {
+        out.push(Group::report(Severity::Warn, why.clone()));
+    }
+    out.push(Group::report(Severity::Info, ask));
+    let user = &app.cal.user;
+    let mut m = Vec::new();
+    match &s.result {
+        _ if s.running() => m.push(fact("Measuring", power_phase_text(s))),
+        None => {
+            let (name, word, note) = match job {
+                PowerJob::Zeros => (
+                    "Take the zeros",
+                    "ZERO",
+                    "The inputs looked at, then DC power on each range, 10 A down: about a minute",
+                ),
+                PowerJob::Volts => {
+                    ("Measure the scale", "MEASURE", "DC volts, then DC power, then DC volts again: about 40 s")
+                }
+                PowerJob::Ratio => (
+                    "Measure the ratio",
+                    "MEASURE",
+                    "DC current, then DC power from 1 A up, then DC current again: about 40 s",
+                ),
+            };
+            // (AD2's ratio waits for fresh zeros, and says so)
+            let blocked = (job == PowerJob::Ratio).then(|| app.power_ratio_blocked()).flatten();
+            m.push(
+                command(name, word, Action::PowerCalRun)
+                    .off(blocked.is_some())
+                    .note(blocked.as_deref().unwrap_or(note)),
+            );
+        }
+        Some(PowerResult::Zeros { amps, volts, volts_spread }) => {
+            let model = model::model();
+            for &(range, count) in amps {
+                let per = hal::power_amps_per_count(range as i8, model, user);
+                let was = hal::power_point(user, range).map_or("None before".to_string(), |p| {
+                    format!("Was {}", signed_text(p.count * per, Function::Dci))
+                });
+                m.push(fact(&power_range_label(range), signed_text(count * per, Function::Dci)).note(was));
+            }
+            let per = hal::power_volts_per_count(0, model, user);
+            let was = hal::power_point(user, hal::POWER_VOLTS_ZERO)
+                .map_or("None before".to_string(), |p| format!("Was {}", signed_text(p.count * per, Function::Dcv)));
+            let spread = signed_text(volts_spread * per, Function::Dcv);
+            m.push(
+                fact("Volts", signed_text(volts * per, Function::Dcv))
+                    .note(format!("{was}; over the ranges within {}", spread.trim_start_matches('+'))),
+            );
+        }
+        Some(PowerResult::Volts { reference, count, read }) => {
+            m.push(fact("DC volts read", signed_text(*reference, Function::Dcv)));
+            m.push(fact("Power read it as", signed_text(*read, Function::Dcv)));
+            m.push(fact("Off by", off_text(*read, *reference, Function::Dcv)));
+            let zero = hal::power_point(user, hal::POWER_VOLTS_ZERO).map_or(0.0, |p| p.count);
+            m.push(fact("Counts a volt", format!("{:.1}", (count - zero) / reference)).note(format!(
+                "Nominal {}{}",
+                hal::POWER_VOLTS_COUNTS,
+                if hal::power_point(user, hal::POWER_VOLTS_ZERO).is_none() {
+                    "; no volts zero yet: take the zeros too"
+                } else {
+                    ""
+                }
+            )));
+        }
+        Some(r @ PowerResult::Ratio { reference, range, read, .. }) => {
+            m.push(fact("DC current read", signed_text(*reference, Function::Dci)));
+            m.push(
+                fact("Power read it as", signed_text(*read, Function::Dci))
+                    .note(format!("On {}", power_range_label(*range))),
+            );
+            m.push(fact("Off by", off_text(*read, *reference, Function::Dci)));
+            m.push(
+                fact("Reference ratio", format!("{:.4}", r.ratio().unwrap_or(f64::NAN)))
+                    .note("The datasheet\u{2019}s is 3"),
+            );
+        }
+    }
+    if s.result.is_some() && !s.running() {
+        let (save, again) = match job {
+            PowerJob::Zeros => ("Save the zeros", "Take them again"),
+            PowerJob::Volts => ("Save the scale", "Measure it again"),
+            PowerJob::Ratio => ("Save the ratio", "Measure it again"),
+        };
+        m.push(command(save, "SAVE", Action::PowerCalSave).note("Power reads by it from now on"));
+        m.push(command(again, "AGAIN", Action::PowerCalRun));
+    }
+    out.push(Group::titled("Measurement", m));
+    out
+}
+
+/// How far `read` is from `truth`: in the unit `truth` is written in and as a share of it.
+fn off_text(read: f64, truth: f64, function: opendm858_dmm::Function) -> String {
+    if !read.is_finite() || !truth.is_finite() || truth == 0.0 {
+        return NONE.into();
+    }
+    let (unit, factor) = crate::keyboard::si_unit(truth, crate::keyboard::units_of(function.unit()));
+    format!("{:+.4} {unit}, {:.4} %", (read - truth) / factor, ((read - truth) / truth * 100.0).abs())
 }
 
 fn usb(app: &App) -> Vec<Group> {
@@ -1275,6 +1485,7 @@ mod tests {
         pages.push(Page::sub(Sub::Hardware));
         pages.extend(CalRange::all().into_iter().map(|at| Page::sub(Sub::CalRange(at))));
         pages.push(Page::sub(Sub::CalStep(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0))));
+        pages.extend(PowerJob::ALL.map(|job| Page::sub(Sub::Power(job))));
         pages
     }
 

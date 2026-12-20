@@ -94,6 +94,7 @@ impl App {
         }
         self.watch_warmup();
         self.cal_step_tick();
+        self.power_cal_tick();
         self.poll_files();
         self.watch_curtain();
         self.watch_idle();

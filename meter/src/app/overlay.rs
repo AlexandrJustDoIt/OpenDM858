@@ -292,9 +292,13 @@ impl App {
             Some(i) => self.overlays.truncate(i),
             None => self.overlays.clear(),
         }
-        // (the calibration's step lets the meter go back to what it was, once its page is left)
+        // (the calibration's step lets the meter go back to what it was, once its page is left; power's opens with its)
         if self.cal.step.as_ref().is_some_and(|s| page.sub != Some(super::settings::Sub::CalStep(s.at))) {
             self.cal_step_close();
+        }
+        match page.sub {
+            Some(super::settings::Sub::Power(job)) => self.power_cal_open(job),
+            _ => self.power_cal_close(),
         }
         self.overlays.push(Overlay::Settings(page));
         self.settings_last = page.section;
@@ -319,6 +323,7 @@ impl App {
             self.armed = None;
         }
         self.cal_step_close();
+        self.power_cal_close();
     }
 
     /// Closes the install question; `false` when it was not open.

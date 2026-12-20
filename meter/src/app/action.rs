@@ -154,6 +154,10 @@ pub enum Action {
     /// The step's MEASURE and SAVE.
     CalRun,
     CalSave,
+    /// A power step's ZERO or MEASURE (and AGAIN), its SAVE; power's calibration back to nominal, armed by a first tap.
+    PowerCalRun,
+    PowerCalSave,
+    PowerCalReset,
     /// Measurement > Input impedance: DC volts' on the 100 mV and 1 V ranges.
     InputZSet(opendm858_dmm::InputZ),
     /// Do nothing (a tap on the background of a dialog).
@@ -766,6 +770,7 @@ impl App {
             Action::CalUseToggle => {
                 let on = !self.cal.user.on;
                 self.cal.set_on(on);
+                self.power_cal_reread();
             }
             Action::CalExport => self.cal_export(),
             Action::CalPointList(p) => self.toggle_list(ListKind::CalPoint(p)),
@@ -792,6 +797,15 @@ impl App {
             }
             Action::CalRun => self.cal_step_run(),
             Action::CalSave => self.cal_step_save(),
+            Action::PowerCalRun => self.power_cal_run(),
+            Action::PowerCalSave => self.power_cal_save(),
+            Action::PowerCalReset => {
+                if self.arm(Armed::PowerReset) {
+                    self.cal.power_reset();
+                    self.power_cal_reread();
+                    self.say("Power reads on its nominal zeros and scales again");
+                }
+            }
             Action::InputZSet(z) => {
                 self.meter.set_input_z(z);
                 self.save_state();

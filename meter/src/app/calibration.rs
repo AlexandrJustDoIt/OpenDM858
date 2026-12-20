@@ -5,14 +5,16 @@
 //! them ([`hal::calibration`]: the decode reads by both while the user's are on), kept in a file beside the settings
 //! and handed to the decode as they change; the guided step that measures a point - the meter on the range at Slow,
 //! the user's reference on the input, the mean of [`STEP_N`] readings turned back into a count along the lines in
-//! use; and the export to the USB stick.
+//! use; power's steps, each against the meter's own DC volts or DC current ([`PowerJob`]); and the export to the USB
+//! stick.
 
 use std::path::{Path, PathBuf};
 
 use opendm858_dmm::core::Status;
-use opendm858_dmm::{Function, Range, Rate};
+use opendm858_dmm::{Function, Range, Rate, Reading};
 use opendm858_hal::dm858::calibration::{self as hal, How, Point, UserCal, UserPoint};
-use opendm858_hal::dm858::{model, range};
+use opendm858_hal::dm858::frontend::{Debug, DebugReply, PowerCounts};
+use opendm858_hal::dm858::{model, range, stock_config};
 
 use super::App;
 
@@ -211,12 +213,199 @@ pub struct StepResult {
     pub factory_reads: Option<f64>,
 }
 
-/// The section's state: the user's calibration (as the decode has it), its file, the step, the last export's folder.
+/// Power's steps (the section's Power card): the zeros of every amps range and of the volts, every lead out; the volts'
+/// scale against DC volts; AD2's reference ratio from 1 A up against DC current. Each takes the counts power's watch
+/// gives ([`Debug::PowerCounts`]) - the reference read before them and again after, so a source that moves is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PowerJob {
+    Zeros,
+    Volts,
+    Ratio,
+}
+
+impl PowerJob {
+    pub const ALL: [PowerJob; 3] = [PowerJob::Zeros, PowerJob::Volts, PowerJob::Ratio];
+
+    /// Its row's name in the section.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Zeros => "Zeros",
+            Self::Volts => "Volts\u{2019} scale",
+            Self::Ratio => "Amps\u{2019} reference ratio",
+        }
+    }
+
+    /// Its page's title: `Power, zeros`.
+    pub fn title(self) -> String {
+        let n = self.name();
+        format!("Power, {}{}", n[..1].to_lowercase(), &n[1..])
+    }
+
+    /// The word scripts use: `power-zeros`.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Zeros => "power-zeros",
+            Self::Volts => "power-volts",
+            Self::Ratio => "power-ratio",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|j| j.word().eq_ignore_ascii_case(word.trim()))
+    }
+}
+
+/// Where a power step is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PowerPhase {
+    /// Nothing measuring.
+    Idle,
+    /// `function`'s readings: the zeros' look at the inputs (nothing on them), or the reference - `after` power's
+    /// counts the second time.
+    Dc { function: Function, after: bool },
+    /// DC power on an amps range, waiting for counts of its own: `since` when they first filled their window.
+    Power { range: u8, since: Option<u64> },
+}
+
+/// What a power step measured, for SAVE.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PowerResult {
+    /// Each range's amps zero and the volts' (their mean over the ranges): counts over the converters' zero on AGND;
+    /// the volts' spread over the ranges.
+    Zeros { amps: Vec<(u8, f64)>, volts: f64, volts_spread: f64 },
+    /// The reference (DC volts, the reading before power's count), power's count for it over the converters' zero,
+    /// and what power read it as by the calibration in use.
+    Volts { reference: f64, count: f64, read: f64 },
+    /// The reference (DC current's), the range power read it on, the point AD2's ratio comes from, and what power read
+    /// it as by the calibration in use.
+    Ratio { reference: f64, range: u8, point: Point, read: f64 },
+}
+
+impl PowerResult {
+    /// AD2's reference ratio the point makes.
+    pub fn ratio(&self) -> Option<f64> {
+        match self {
+            Self::Ratio { point, .. } => Some(point.reference / point.count),
+            _ => None,
+        }
+    }
+}
+
+/// Power's step while its page is open: what it measures, where it is, what it took and what came of it - a result to
+/// SAVE, or why it was refused - and, while it measures, the meter's function, range, rate and SENSE to go back to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PowerStep {
+    pub job: PowerJob,
+    pub phase: PowerPhase,
+    /// the phase's readings: the DC function's values, or power's volts (and `amps`) by the calibration in use
+    pub got: Vec<f64>,
+    amps: Vec<f64>,
+    overloads: usize,
+    seen: u64,
+    /// when the phase began, on the meter's clock
+    since: u64,
+    /// the reference before power's counts, and the DC range it was read on
+    before: Option<(f64, u8)>,
+    /// power's counts taken: range, amps and volts over the converters' zero
+    counts: Vec<(u8, f64, f64)>,
+    /// what power read meanwhile: volts, amps
+    read: Option<(f64, f64)>,
+    pub result: Option<PowerResult>,
+    pub refused: Option<String>,
+    was: Option<(Function, Range, Rate, bool)>,
+}
+
+impl PowerStep {
+    fn new(job: PowerJob) -> Self {
+        Self {
+            job,
+            phase: PowerPhase::Idle,
+            got: Vec::new(),
+            amps: Vec::new(),
+            overloads: 0,
+            seen: 0,
+            since: 0,
+            before: None,
+            counts: Vec::new(),
+            read: None,
+            result: None,
+            refused: None,
+            was: None,
+        }
+    }
+
+    /// It measures.
+    pub fn running(&self) -> bool {
+        self.phase != PowerPhase::Idle
+    }
+
+    /// The readings its DC phase takes.
+    pub fn wants(&self) -> usize {
+        if self.job == PowerJob::Zeros {
+            LOOK_N
+        } else {
+            STEP_N
+        }
+    }
+}
+
+/// The zeros' look at the inputs: this many readings of DC volts on 10 V and of DC current at Medium, and what is
+/// nothing on them.
+const LOOK_N: usize = 8;
+const NOTHING_VOLTS: f64 = 0.05;
+const NOTHING_AMPS: f64 = 1e-6;
+/// Power's counts: those of a window wholly after they first filled (theirs is 32 updates, 1.7 s).
+const COUNTS_N: u32 = 32;
+const COUNTS_AFTER_NS: u64 = 1_800_000_000;
+/// The volts power's scale is taken at; the least amps AD2's ratio is (a tenth of 1 A).
+const SCALE_VOLTS: (f64, f64) = (1.0, 40.0);
+const RATIO_AMPS: f64 = 0.1;
+/// How far the reference may move between before and after: 0.2 % of it, a source that jumped. The reference is the
+/// reading before: DC current right after DC power reads low for a while - 0.15 % at first and still 0.03 % after
+/// 13 s, 2 A on one meter - so the reading after only checks.
+const STEADY: f64 = 2e-3;
+/// AD2's ratio wants the zeros of its ranges taken this long ago at most: power's zero there moves as currents warm
+/// the meter - 10 counts, 3 mA on 3 A, over an afternoon on one meter - and the ratio takes a stale zero for gain.
+const RATIO_ZEROS_MOST_S: u64 = 15 * 60;
+/// A phase that has not finished in this long is given up: a start that never reads, a source taken away.
+const PHASE_MOST_NS: u64 = 60_000_000_000;
+
+/// Power's amps ranges, 100 uA up.
+pub fn power_ranges() -> u8 {
+    range::range_count(Function::DcPower.wire()) as u8
+}
+
+/// The first amps range power runs AD2 at its full reference on (1 A): the ratio's.
+fn ratio_range() -> u8 {
+    (0..power_ranges()).find(|r| stock_config::power_drops_ad2rg(*r as i8)).unwrap_or(0)
+}
+
+/// How long ago, in its largest whole unit: `40 s`, `12 min`, `3 h`, `2 days`.
+fn age_text(s: u64) -> String {
+    match s {
+        0..60 => format!("{s} s"),
+        60..3_600 => format!("{} min", s / 60),
+        3_600..172_800 => format!("{} h", s / 3_600),
+        _ => format!("{} days", s / 86_400),
+    }
+}
+
+/// An amps range's name: `100 \u{b5}A`.
+pub fn power_range_label(r: u8) -> String {
+    crate::keyboard::si_text(
+        range::full_scale(Function::Dci.wire(), r as i8),
+        crate::keyboard::units_of(Function::Dci.unit()),
+    )
+}
+
+/// The section's state: the user's calibration (as the decode has it), its file, the step, power's step, the last
+/// export's folder.
 #[derive(Clone, Debug, Default)]
 pub struct Calibration {
     pub user: UserCal,
     file: Option<PathBuf>,
     pub step: Option<Step>,
+    pub power: Option<PowerStep>,
     pub exported: Option<String>,
 }
 
@@ -226,7 +415,7 @@ impl Calibration {
         let file = state_file.map(hal::user_file_beside);
         let user = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(UserCal::default, |t| UserCal::parse(&t));
         hal::set_user(user.clone());
-        Self { user, file, step: None, exported: None }
+        Self { user, file, step: None, power: None, exported: None }
     }
 
     /// Power's point of the user's (hal::POWER_FILE): an amps range's zero, the volts' zero or their scale - in the
@@ -234,6 +423,17 @@ impl Calibration {
     pub fn set_power(&mut self, range: u8, point: Point, now: u64) {
         self.user.points.retain(|p| !(p.function == hal::POWER_FILE && p.range == range));
         self.user.points.push(UserPoint { function: hal::POWER_FILE, range, over: None, point, how: How::Measured, when: now });
+        self.store();
+    }
+
+    /// How many of power's points are the user's.
+    pub fn power_count(&self) -> usize {
+        self.user.points.iter().filter(|p| p.function == hal::POWER_FILE).count()
+    }
+
+    /// Power back to its nominal zeros and scales: the user's power points go.
+    pub fn power_reset(&mut self) {
+        self.user.points.retain(|p| p.function != hal::POWER_FILE);
         self.store();
     }
 
@@ -501,6 +701,365 @@ impl App {
     }
 }
 
+impl App {
+    /// Power's step page opened: its step, nothing measuring (one of another page's goes first).
+    pub(super) fn power_cal_open(&mut self, job: PowerJob) {
+        if self.cal.power.as_ref().is_some_and(|s| s.job == job) {
+            return;
+        }
+        self.power_cal_close();
+        self.cal.power = Some(PowerStep::new(job));
+    }
+
+    /// Leaves power's step: a measurement under way stops, and the meter goes back to what it was.
+    pub(super) fn power_cal_close(&mut self) {
+        self.power_cal_restore();
+        self.cal.power = None;
+    }
+
+    /// The meter on `function`, `range` and `rate`.
+    fn power_cal_go(&mut self, function: Function, range: Range, rate: Rate) {
+        if self.meter.settings().function != function {
+            self.meter.set_function(function);
+            self.last = None;
+            self.display.reset();
+        }
+        let _ = self.meter.set_range(range);
+        self.meter.set_rate(rate);
+    }
+
+    /// The meter back to the function, range, rate and SENSE it had before the step measured.
+    fn power_cal_restore(&mut self) {
+        let Some((function, range, rate, sense)) = self.cal.power.as_mut().and_then(|s| s.was.take()) else { return };
+        self.power_cal_go(function, range, rate);
+        if self.meter.settings().power_sense != sense {
+            self.meter.set_power_sense(sense);
+        }
+    }
+
+    /// Power reads its calibration as it starts: a power function on starts again.
+    pub(super) fn power_cal_reread(&mut self) {
+        if self.meter.settings().function.is_power() {
+            self.meter.reconfigure();
+        }
+    }
+
+    /// Why AD2's reference ratio cannot be measured now: a zero of a range from 1 A up not taken, or the oldest of them
+    /// taken more than [`RATIO_ZEROS_MOST_S`] ago (whether the user's calibration is on or not: the ratio is measured
+    /// against them).
+    pub(crate) fn power_ratio_blocked(&self) -> Option<String> {
+        let now = u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0);
+        let mut oldest = u64::MAX;
+        for r in ratio_range()..power_ranges() {
+            let Some(p) = self.cal.user.of(hal::POWER_FILE, r).last() else {
+                return Some(format!("Take the zeros first: {} has none", power_range_label(r)));
+            };
+            oldest = oldest.min(p.when);
+        }
+        let age = now.saturating_sub(oldest);
+        (age > RATIO_ZEROS_MOST_S).then(|| format!("Take the zeros again just before: yours are {} old", age_text(age)))
+    }
+
+    /// ZERO or MEASURE, and AGAIN: the step from its start - the zeros look at the inputs first, the scales read the
+    /// reference with the DC function; AD2's ratio only on fresh zeros. DC power runs without SENSE: Sense LO need not
+    /// be wired.
+    pub(super) fn power_cal_run(&mut self) {
+        let Some(job) = self.cal.power.as_ref().map(|s| s.job) else { return };
+        self.power_cal_restore();
+        if let Some(why) = (job == PowerJob::Ratio).then(|| self.power_ratio_blocked()).flatten() {
+            self.power_cal_refuse(why);
+            return;
+        }
+        let s = self.meter.settings();
+        let was = (s.function, s.range, s.rate, s.power_sense);
+        if was.3 {
+            self.meter.set_power_sense(false);
+        }
+        if let Some(p) = self.cal.power.as_mut() {
+            *p = PowerStep { was: Some(was), ..PowerStep::new(job) };
+        }
+        let function = if job == PowerJob::Ratio { Function::Dci } else { Function::Dcv };
+        self.power_cal_phase(PowerPhase::Dc { function, after: false });
+    }
+
+    /// The step on to `phase`, the meter set for it: the zeros' look on DC volts' 10 V range (its divider whatever the
+    /// input impedance) and DC current by autorange, at Medium; the reference by autorange at Slow, and again on the
+    /// range it was read on; DC power on an amps range.
+    fn power_cal_phase(&mut self, phase: PowerPhase) {
+        let Some((job, before)) = self.cal.power.as_ref().map(|s| (s.job, s.before)) else { return };
+        match phase {
+            PowerPhase::Idle => {}
+            PowerPhase::Dc { function, after } => {
+                let ten_volts = (0..range::range_count(Function::Dcv.wire()) as u8)
+                    .find(|r| range::full_scale(Function::Dcv.wire(), *r as i8) == 10.0)
+                    .map_or(Range::Auto, Range::Index);
+                let (range, rate) = match (job, function, after) {
+                    (PowerJob::Zeros, Function::Dcv, _) => (ten_volts, Rate::Medium),
+                    (PowerJob::Zeros, _, _) => (Range::Auto, Rate::Medium),
+                    (_, _, true) => (before.map_or(Range::Auto, |(_, r)| Range::Index(r)), Rate::Slow),
+                    _ => (Range::Auto, Rate::Slow),
+                };
+                self.power_cal_go(function, range, rate);
+            }
+            PowerPhase::Power { range, .. } => {
+                let rate = self.meter.settings().rate;
+                self.power_cal_go(Function::DcPower, Range::Index(range), rate);
+            }
+        }
+        let (now, seen) = (self.meter.now_ns(), self.meter.reading().map_or(0, |r| r.timestamp_ns));
+        if let Some(s) = self.cal.power.as_mut() {
+            s.phase = phase;
+            s.got.clear();
+            s.amps.clear();
+            s.overloads = 0;
+            s.since = now;
+            s.seen = seen;
+        }
+    }
+
+    /// A frame of power's step while it measures: each new reading of its phase once; a phase that has not finished in
+    /// a minute is given up.
+    pub(super) fn power_cal_tick(&mut self) {
+        let Some(s) = self.cal.power.as_ref().filter(|s| s.running()) else { return };
+        let (phase, seen, since) = (s.phase, s.seen, s.since);
+        if self.meter.now_ns().saturating_sub(since) > PHASE_MOST_NS {
+            self.power_cal_refuse("No steady readings for a minute: is the input as this page asks?".into());
+            return;
+        }
+        let Some(r) = self.meter.reading().filter(|r| r.timestamp_ns != seen) else { return };
+        if let Some(s) = self.cal.power.as_mut() {
+            s.seen = r.timestamp_ns;
+        }
+        match phase {
+            PowerPhase::Idle => {}
+            PowerPhase::Dc { function, after } => self.power_cal_dc(&r, function, after),
+            PowerPhase::Power { range, since } => self.power_cal_power(&r, range, since),
+        }
+    }
+
+    /// An overload in a phase: the count starts again, and the step is given up after a look's worth in a row - what
+    /// the zeros' look saw on an input, or an input the meter cannot read there.
+    fn power_cal_overload(&mut self, what: &str) -> bool {
+        let Some(s) = self.cal.power.as_mut() else { return false };
+        s.got.clear();
+        s.amps.clear();
+        s.overloads += 1;
+        if s.overloads < LOOK_N {
+            return false;
+        }
+        let why = if s.job == PowerJob::Zeros {
+            format!("{what} reads an overload: take every lead out")
+        } else {
+            format!("{what} reads an overload: a smaller reference")
+        };
+        self.power_cal_refuse(why);
+        true
+    }
+
+    /// A reading of a DC phase: once it has the readings it wants, their mean - the inputs looked at, or the reference
+    /// before or after power's counts. A reading still settling from the switch starts the count again.
+    fn power_cal_dc(&mut self, r: &Reading, function: Function, after: bool) {
+        if r.function != function || r.status.intersects(Status::GAP | Status::RANGE_SET | Status::SETTLING) {
+            if let Some(s) = self.cal.power.as_mut() {
+                s.got.clear();
+            }
+            return;
+        }
+        if r.overload {
+            self.power_cal_overload(function_name(function));
+            return;
+        }
+        let Some(s) = self.cal.power.as_mut() else { return };
+        s.overloads = 0;
+        if !r.raw.is_finite() {
+            s.got.clear();
+            return;
+        }
+        s.got.push(r.raw);
+        if s.got.len() < s.wants() {
+            return;
+        }
+        let mean = s.got.iter().sum::<f64>() / s.got.len() as f64;
+        let dc_range = match r.range {
+            Range::Index(i) => i,
+            Range::Auto => 0,
+        };
+        let (lo, hi) = s.got.iter().fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+        eprintln!(
+            "opendm858: power calibration: {}{} {mean:e} over {} readings ({lo:e} to {hi:e}) on range {dc_range}",
+            function_name(function),
+            if after { " again" } else { "" },
+            s.got.len()
+        );
+        let (job, before) = (s.job, s.before);
+        let top = power_ranges().saturating_sub(1);
+        let text = |v: f64| super::settings::signed_text(v, function);
+        match (job, function, after) {
+            (PowerJob::Zeros, Function::Dcv, _) if mean.abs() > NOTHING_VOLTS => {
+                self.power_cal_refuse(format!("DC volts reads {} on V: take every lead out", text(mean)));
+            }
+            (PowerJob::Zeros, Function::Dcv, _) => {
+                self.power_cal_phase(PowerPhase::Dc { function: Function::Dci, after: false });
+            }
+            (PowerJob::Zeros, _, _) if mean.abs() > NOTHING_AMPS => {
+                self.power_cal_refuse(format!("DC current reads {}: take every lead out", text(mean)));
+            }
+            (PowerJob::Zeros, _, _) => self.power_cal_phase(PowerPhase::Power { range: top, since: None }),
+            (PowerJob::Volts, _, false) if !(SCALE_VOLTS.0..=SCALE_VOLTS.1).contains(&mean.abs()) => {
+                self.power_cal_refuse(format!("DC volts reads {}: put a steady 1 V to 40 V on V and COM", text(mean)));
+            }
+            (PowerJob::Ratio, _, false) if mean.abs() < RATIO_AMPS => {
+                self.power_cal_refuse(format!(
+                    "DC current reads {}: run a steady 0.1 A or more through the current jack",
+                    text(mean)
+                ));
+            }
+            (PowerJob::Volts | PowerJob::Ratio, _, false) => {
+                let range = if job == PowerJob::Ratio { dc_range.max(ratio_range()).min(top) } else { top };
+                if let Some(s) = self.cal.power.as_mut() {
+                    s.before = Some((mean, dc_range));
+                }
+                self.power_cal_phase(PowerPhase::Power { range, since: None });
+            }
+            (_, _, true) => {
+                let Some((b, _)) = before else { return };
+                if (mean - b).abs() > STEADY * b.abs() {
+                    self.power_cal_refuse(format!(
+                        "The source moved {} between the readings before and after: a steadier one, then AGAIN",
+                        text(mean - b)
+                    ));
+                    return;
+                }
+                self.power_cal_result(b);
+            }
+        }
+    }
+
+    /// A reading of DC power on `range`: once power's counts are new - a window wholly after they first filled - they
+    /// are taken, with what power read meanwhile; the zeros go on to the next range down.
+    fn power_cal_power(&mut self, r: &Reading, range: u8, since: Option<u64>) {
+        if r.function != Function::DcPower
+            || r.range != Range::Index(range)
+            || r.status.intersects(Status::GAP | Status::RANGE_SET)
+        {
+            return;
+        }
+        if r.overload {
+            self.power_cal_overload(&format!("DC power on {}", power_range_label(range)));
+            return;
+        }
+        let counts = match self.meter.debug(Debug::PowerCounts) {
+            Ok(DebugReply::PowerCounts(Some(c))) if c.range == range as i8 && c.n >= COUNTS_N => c,
+            _ => return,
+        };
+        let Some(s) = self.cal.power.as_mut() else { return };
+        s.overloads = 0;
+        let Some(t0) = since else {
+            s.phase = PowerPhase::Power { range, since: Some(r.timestamp_ns) };
+            s.got.clear();
+            s.amps.clear();
+            return;
+        };
+        if let Some(p) = r.power {
+            s.got.push(f64::from(p.volts));
+            s.amps.push(f64::from(p.amps));
+        }
+        if r.timestamp_ns < t0 + COUNTS_AFTER_NS {
+            return;
+        }
+        let PowerCounts { amps, volts, .. } = counts;
+        s.counts.push((range, amps, volts));
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        s.read = Some((mean(&s.got), mean(&s.amps)));
+        let (v, a) = (mean(&s.got), mean(&s.amps));
+        eprintln!("opendm858: power calibration: DC power on range {range}: counts {amps:.1} A, {volts:.1} V");
+        eprintln!("opendm858: power calibration: power read {v:e} V, {a:e} A");
+        match s.job {
+            PowerJob::Zeros if range > 0 => self.power_cal_phase(PowerPhase::Power { range: range - 1, since: None }),
+            PowerJob::Zeros => self.power_cal_result(0.0),
+            PowerJob::Volts => self.power_cal_phase(PowerPhase::Dc { function: Function::Dcv, after: true }),
+            PowerJob::Ratio => self.power_cal_phase(PowerPhase::Dc { function: Function::Dci, after: true }),
+        }
+    }
+
+    /// What the step measured, from its counts and the reference: the meter goes back, the result waits for SAVE.
+    fn power_cal_result(&mut self, reference: f64) {
+        let Some(s) = self.cal.power.as_ref() else { return };
+        let (job, counts, read) = (s.job, s.counts.clone(), s.read.unwrap_or((f64::NAN, f64::NAN)));
+        let result = match job {
+            PowerJob::Zeros => {
+                let volts: Vec<f64> = counts.iter().map(|c| c.2).collect();
+                let (lo, hi) = volts.iter().fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+                PowerResult::Zeros {
+                    amps: counts.iter().map(|c| (c.0, c.1)).collect(),
+                    volts: volts.iter().sum::<f64>() / volts.len().max(1) as f64,
+                    volts_spread: hi - lo,
+                }
+            }
+            PowerJob::Volts => {
+                let Some(&(_, _, count)) = counts.last() else { return };
+                PowerResult::Volts { reference, count, read: read.0 }
+            }
+            PowerJob::Ratio => {
+                let Some(&(range, amps, _)) = counts.last() else { return };
+                let m = model::model();
+                let zero = self.cal.user.of(hal::POWER_FILE, range).last().map_or(0.0, |p| p.point.count);
+                let Some(per) = hal::power_cal(range as i8, m, &self.cal.user).map(|c| c.amps_per_count) else {
+                    self.power_cal_refuse(format!("No AC current calibration for {}", power_range_label(range)));
+                    return;
+                };
+                let full = range::full_scale(Function::Aci.wire(), range as i8);
+                match hal::power_amps_ratio_point(amps - zero, per, reference, full) {
+                    Ok(point) => PowerResult::Ratio { reference, range, point, read: read.1 },
+                    Err(why) => {
+                        self.power_cal_refuse(why);
+                        return;
+                    }
+                }
+            }
+        };
+        self.power_cal_restore();
+        if let Some(s) = self.cal.power.as_mut() {
+            s.result = Some(result);
+            s.phase = PowerPhase::Idle;
+        }
+    }
+
+    /// The step given up, and why: the meter goes back.
+    fn power_cal_refuse(&mut self, why: String) {
+        self.power_cal_restore();
+        if let Some(s) = self.cal.power.as_mut() {
+            s.phase = PowerPhase::Idle;
+            s.result = None;
+            s.refused = Some(why.clone());
+        }
+        self.say(&why);
+    }
+
+    /// SAVE: the result in the user's calibration - the zeros of every range and the volts', or the volts' scale, or
+    /// AD2's ratio - and power, if it runs, starts again to read by it; back to the section.
+    pub(super) fn power_cal_save(&mut self) {
+        let Some(result) = self.cal.power.as_ref().and_then(|s| s.result.clone()) else { return };
+        let now = u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0);
+        match result {
+            PowerResult::Zeros { amps, volts, .. } => {
+                for (range, count) in amps {
+                    self.cal.set_power(range, Point { count, reference: 0.0 }, now);
+                }
+                self.cal.set_power(hal::POWER_VOLTS_ZERO, Point { count: volts, reference: 0.0 }, now);
+            }
+            PowerResult::Volts { reference, count, .. } => {
+                self.cal.set_power(hal::POWER_VOLTS_SCALE, Point { count, reference }, now);
+            }
+            PowerResult::Ratio { point, .. } => self.cal.set_power(hal::POWER_AMPS_RATIO, point, now),
+        }
+        self.power_cal_close();
+        self.power_cal_reread();
+        self.open_settings(super::settings::Page::section(super::settings::SettingsSection::Calibration));
+        self.say("Saved: power reads by it now");
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -639,6 +1198,182 @@ pub(crate) mod tests {
         assert_eq!(back.user, c.user);
         assert_eq!(back.mine_count(at), 1);
         let _ = std::fs::remove_dir_all(dir);
+        hal::set_user(UserCal::default());
+    }
+
+    use opendm858_hal::dm858::sim::{SIM_POWER_RATIO, SIM_POWER_VOLTS_COUNTS, SIM_POWER_VOLTS_ZERO, SIM_POWER_ZEROS};
+
+    /// The meter's function, range, rate and SENSE.
+    fn meter_as(app: &App) -> (Function, Range, Rate, bool) {
+        let s = app.meter.settings();
+        (s.function, s.range, s.rate, s.power_sense)
+    }
+
+    /// A power step's page opened and its ZERO or MEASURE pressed, run until it is done or refused (simulated time).
+    fn power_step(app: &mut App, job: PowerJob) -> PowerStep {
+        use super::super::settings::{Page, Sub};
+        use super::super::Action;
+        app.run(Action::SettingsOpen(Page::sub(Sub::Power(job))));
+        app.run(Action::PowerCalRun);
+        let s = app.cal.power.as_ref().expect("the step is open");
+        assert!(s.running() || s.refused.is_some(), "{job:?} measures, or says why not");
+        for _ in 0..40_000 {
+            app.measure();
+            if !app.cal.power.as_ref().is_some_and(PowerStep::running) {
+                break;
+            }
+        }
+        app.cal.power.clone().expect("the step is open")
+    }
+
+    /// Power's zeros: the inputs looked at - a voltage on V, or a current, and it is refused - then DC power on each
+    /// range from 10 A down, each range's amps zero and the volts' as power's counts give them (the simulator's
+    /// modelled unit); SAVE keeps them and goes back to the section, the meter as it was all along, SENSE too.
+    #[test]
+    fn power_s_zeros_come_from_every_range_with_nothing_on_the_inputs() {
+        use super::super::settings::{Page, SettingsSection};
+        use super::super::Action;
+        with_files();
+        let mut app = App::new();
+        app.run(Action::Function(Function::DcPower));
+        app.run(Action::Sense);
+        let was = meter_as(&app);
+        assert!(was.3, "SENSE on");
+        for (volts, amps, why) in [(5.0, 0.0, "on V"), (0.0, 39e-6, "DC current reads +39.0000")] {
+            app.set_power_input(volts, amps);
+            let s = power_step(&mut app, PowerJob::Zeros);
+            assert!(s.result.is_none() && s.refused.as_deref().is_some_and(|r| r.contains(why)), "{:?}", s.refused);
+            assert_eq!(meter_as(&app), was, "the meter back");
+        }
+        app.set_power_input(0.0, 0.0);
+        let s = power_step(&mut app, PowerJob::Zeros);
+        let Some(PowerResult::Zeros { amps, volts, volts_spread }) = s.result.clone() else { panic!("{s:?}") };
+        let n = power_ranges();
+        assert_eq!(amps.iter().map(|a| a.0).collect::<Vec<_>>(), (0..n).rev().collect::<Vec<_>>(), "10 A down");
+        for (range, count) in &amps {
+            assert!((count - SIM_POWER_ZEROS[usize::from(*range)]).abs() < 1e-6, "range {range}: {count}");
+        }
+        assert!((volts - SIM_POWER_VOLTS_ZERO).abs() < 1e-6 && volts_spread.abs() < 1e-6, "{volts} {volts_spread}");
+        assert_eq!(meter_as(&app), was, "the meter back while the result waits");
+        app.run(Action::PowerCalSave);
+        for r in 0..n {
+            let p = hal::power_point(&app.cal.user, r).expect("a zero");
+            assert_eq!((p.count, p.reference), (SIM_POWER_ZEROS[usize::from(r)], 0.0));
+        }
+        assert_eq!(hal::power_point(&app.cal.user, hal::POWER_VOLTS_ZERO).map(|p| p.count), Some(SIM_POWER_VOLTS_ZERO));
+        assert_eq!(app.cal.power_count(), usize::from(n) + 1);
+        assert!(app.cal.power.is_none());
+        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Calibration)));
+        assert_eq!(meter_as(&app), was);
+        hal::set_user(UserCal::default());
+    }
+
+    /// The volts' scale against DC volts: the reference read before and after power's count - its mean the volts - the
+    /// count over the converters' zero, so the scale runs from the volts' zero whenever that is taken; a voltage out of
+    /// reach is refused.
+    #[test]
+    fn power_s_volts_scale_comes_from_dc_volts() {
+        use super::super::Action;
+        with_files();
+        let mut app = App::new();
+        app.set_power_input(0.5, 0.0);
+        let s = power_step(&mut app, PowerJob::Volts);
+        assert!(s.refused.as_deref().is_some_and(|r| r.contains("1 V to 40 V")), "{:?}", s.refused);
+        app.set_power_input(10.0, 0.0);
+        let s = power_step(&mut app, PowerJob::Volts);
+        let Some(PowerResult::Volts { reference, count, read }) = s.result.clone() else { panic!("{s:?}") };
+        assert!((reference - 10.0).abs() < 1e-9 && (read - 10.0).abs() < 1e-4, "{reference} {read}");
+        assert!((count - (10.0 * SIM_POWER_VOLTS_COUNTS + SIM_POWER_VOLTS_ZERO)).abs() < 1e-6, "{count}");
+        app.run(Action::PowerCalSave);
+        let m = model::model();
+        let per = |app: &App| hal::power_volts_per_count(0, m, &app.cal.user);
+        assert!((per(&app) - 10.0 / count).abs() < 1e-15, "no zero yet: the scale through the converters' zero");
+        app.cal.set_power(hal::POWER_VOLTS_ZERO, Point { count: SIM_POWER_VOLTS_ZERO, reference: 0.0 }, 1);
+        assert!((per(&app) - 1.0 / SIM_POWER_VOLTS_COUNTS).abs() < 1e-15, "the zero taken after: the unit's own");
+        hal::set_user(UserCal::default());
+    }
+
+    /// AD2's reference ratio against DC current: refused without the zeros from 1 A up or with stale ones, and for a
+    /// current under 0.1 A; with them the ratio the simulator's unit has, on the range DC current read it on; a current
+    /// that jumps between before and after is refused.
+    #[test]
+    fn power_s_reference_ratio_comes_from_dc_current() {
+        use super::super::Action;
+        with_files();
+        let mut app = App::new();
+        app.set_power_input(10.0, 2.0);
+        let s = power_step(&mut app, PowerJob::Ratio);
+        assert!(s.refused.as_deref().is_some_and(|r| r.contains("zeros first")), "{:?}", s.refused);
+        let now = u64::try_from(app.clock.unix_ns() / 1_000_000_000).unwrap();
+        let zeros = |app: &mut App, when: u64| {
+            for r in 0..power_ranges() {
+                app.cal.set_power(r, Point { count: SIM_POWER_ZEROS[usize::from(r)], reference: 0.0 }, when);
+            }
+        };
+        zeros(&mut app, now - 3_600);
+        let s = power_step(&mut app, PowerJob::Ratio);
+        assert!(
+            s.refused.as_deref().is_some_and(|r| r.contains("again just before: yours are 1 h old")),
+            "{:?}",
+            s.refused
+        );
+        zeros(&mut app, now);
+        app.set_power_input(10.0, 0.05);
+        let s = power_step(&mut app, PowerJob::Ratio);
+        assert!(s.refused.as_deref().is_some_and(|r| r.contains("0.1 A or more")), "{:?}", s.refused);
+        app.set_power_input(10.0, 2.0);
+        let s = power_step(&mut app, PowerJob::Ratio);
+        let Some(r @ PowerResult::Ratio { reference, range, .. }) = s.result.clone() else { panic!("{s:?}") };
+        assert_eq!(range, 5, "the 3 A range, as DC current read 2 A");
+        assert!((reference - 2.0).abs() < 1e-9, "{reference}");
+        assert!((r.ratio().unwrap() - SIM_POWER_RATIO).abs() < 1e-9, "{:?}", r.ratio());
+        app.run(Action::PowerCalSave);
+        assert!((hal::power_amps_ratio(&app.cal.user).unwrap() - SIM_POWER_RATIO).abs() < 1e-9);
+        // the current jumps by 0.5 % while power counts
+        app.set_power_input(10.0, 2.0);
+        app.run(Action::SettingsOpen(super::super::settings::Page::sub(super::super::settings::Sub::Power(
+            PowerJob::Ratio,
+        ))));
+        app.run(Action::PowerCalRun);
+        for _ in 0..40_000 {
+            app.measure();
+            let (phase, running) = app.cal.power.as_ref().map_or((PowerPhase::Idle, false), |s| (s.phase, s.running()));
+            if matches!(phase, PowerPhase::Power { .. }) {
+                app.set_power_input(10.0, 2.01);
+            }
+            if !running {
+                break;
+            }
+        }
+        let s = app.cal.power.as_ref().unwrap();
+        assert!(s.refused.as_deref().is_some_and(|r| r.contains("moved")), "{:?}", s.refused);
+        hal::set_user(UserCal::default());
+    }
+
+    /// Leaving a power step's page while it measures stops it and gives the meter back; RESET forgets power's points.
+    #[test]
+    fn leaving_a_power_step_gives_the_meter_back() {
+        use super::super::Action;
+        with_files();
+        let mut app = App::new();
+        let was = meter_as(&app);
+        app.set_power_input(10.0, 0.0);
+        app.run(Action::SettingsOpen(super::super::settings::Page::sub(super::super::settings::Sub::Power(
+            PowerJob::Volts,
+        ))));
+        app.run(Action::PowerCalRun);
+        for _ in 0..200 {
+            app.measure();
+        }
+        assert!(app.cal.power.as_ref().is_some_and(PowerStep::running));
+        app.run(Action::SettingsToggle);
+        assert!(app.cal.power.is_none());
+        assert_eq!(meter_as(&app), was);
+        app.cal.set_power(hal::POWER_VOLTS_ZERO, Point { count: 1.0, reference: 0.0 }, 1);
+        app.run(Action::PowerCalReset);
+        assert_eq!(app.cal.power_count(), 1, "armed by the first tap");
+        app.run(Action::PowerCalReset);
+        assert_eq!(app.cal.power_count(), 0);
         hal::set_user(UserCal::default());
     }
 }

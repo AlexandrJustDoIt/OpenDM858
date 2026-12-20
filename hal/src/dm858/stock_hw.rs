@@ -251,10 +251,6 @@ fn shunt_ohms(range: i8) -> f64 {
     }
 }
 
-/// Power's volts on the 10 kOhm tap: counts a volt, nominal (measured on one meter against AD1: 12446 at AD3's input
-/// gain 2, so half that at its 1), until the unit's own is calibrated.
-const POWER_VOLTS_COUNTS: f64 = 6_223.0;
-
 fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
     let s = ad.as_slice();
     if s.len() < 14 { return None; }
@@ -1827,15 +1823,11 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         let m = model::model();
         let range = self.config.range.max(0);
-        let cal = super::calibration::power_cal(range, m, &super::calibration::user());
-        // without AC current's file: its nominal 100 000 counts at full scale. Where power runs AD2's reference at 1
-        // and AC current's row a third, its counts are fewer by the reference's ratio: the unit's own, else the
-        // datasheet's
+        let user = super::calibration::user();
+        let cal = super::calibration::power_cal(range, m, &user);
         let drops = stock_config::power_drops_ad2rg(range);
-        let ratio = if drops { cal.and_then(|c| c.amps_ratio).unwrap_or(stock_config::AD2_REF_RATIO) } else { 1.0 };
-        let amps_per_count =
-            ratio * cal.map_or(range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count);
-        let volts_per_count = cal.and_then(|c| c.volts_scale).map_or(1.0 / POWER_VOLTS_COUNTS, |(count, v)| v / count);
+        let amps_per_count = super::calibration::power_amps_per_count(range, m, &user);
+        let volts_per_count = super::calibration::power_volts_per_count(range, m, &user);
         Some(PowerScales {
             amps_per_count,
             volts_per_count,

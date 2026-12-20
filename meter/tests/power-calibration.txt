@@ -1,0 +1,81 @@
+# The settings' Calibration section, power's steps: the Power card, and a page for each step - the zeros with nothing
+# on the inputs, the volts' scale against DC volts, AD2's reference ratio against DC current - with what each found
+# beside what power read, a step refused and why, SAVE, and power back to its nominal zeros and scales.
+input 0 0
+frames 10
+
+# the Power card, under the functions' cards: nothing of the user's yet
+key utility
+press Calibration
+expect settings calibration
+expect power_points 0
+shot target/test-shots/power-cal-section.png
+
+# AD2's ratio waits for the zeros, and says so on its MEASURE
+press Power, amps’ reference ratio
+expect settings calibration/power-ratio
+shot target/test-shots/power-cal-ratio-blocked.png
+settings calibration
+
+# the zeros: something on V and ZERO refuses, the meter back on DC volts
+press Power, zeros
+expect settings calibration/power-zeros
+expect power_cal set
+shot target/test-shots/power-cal-zeros.png
+input 5 0
+press Take the zeros
+expect power_cal measuring
+frames 1500
+expect power_cal refused
+expect function DCV
+shot target/test-shots/power-cal-zeros-refused.png
+
+# every lead out: the inputs looked at, then DC power on each range from 10 A down
+input 0 0
+press Take the zeros
+frames 1500
+expect power_cal done
+expect function DCV
+shot target/test-shots/power-cal-zeros-done.png
+press Save the zeros
+expect settings calibration
+expect power_cal none
+expect power_points 8
+
+# the volts' scale: a steady 10 V on V and COM, read by DC volts before and after power's count
+input 10 0
+press Power, volts’ scale
+expect settings calibration/power-volts
+press Measure the scale
+frames 1500
+expect power_cal done
+shot target/test-shots/power-cal-volts-done.png
+press Save the scale
+expect power_points 9
+
+# AD2's reference ratio: 2 A through the current jack, DC current before and after, power on the 3 A range
+input 10 2
+press Power, amps’ reference ratio
+expect settings calibration/power-ratio
+press Measure the ratio
+frames 1500
+expect power_cal done
+shot target/test-shots/power-cal-ratio-done.png
+press Save the ratio
+expect power_points 10
+drag 640 560 640 60
+drag 640 560 640 60
+drag 640 560 640 60
+drag 640 560 640 60
+drag 640 560 640 60
+drag 640 560 640 60
+drag 640 560 640 60
+drag 640 560 640 60
+frames 60
+shot target/test-shots/power-cal-section-mine.png
+
+# back to nominal: two taps
+press Power back to nominal
+expect power_points 10
+press Power back to nominal
+expect power_points 0

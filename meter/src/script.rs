@@ -250,15 +250,15 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             println!("{}", line.trim());
         }
         "power" => {
-            // Debug, the power calibration until it has a page: `power zero` with the inputs open takes the true
-            // zeros of the volts and of the amps' range on (their offsets over the converters' zero on AGND);
-            // `power zero amps` the amps' alone, for a supply on the V jack and nothing in the current jack (a load
-            // switched off still draws its sense current), and `power zero volts` the volts' alone, the V jack open;
-            // `power volts 4.51234` with that many volts on the V jack, the volts' scale; `power amps 2.0042` on a
-            // range from 1 A up, its zero taken, with that many amps flowing (as DC current reads them), AD2's
-            // reference ratio for all of them; `power counts` the counts alone, nothing kept. A zero of the amps in
-            // DC power with SENSE on, Sense LO on the load's minus, takes AD1's offset there too. The next start of
-            // the function reads by them.
+            // Debug, power's calibration by hand (Settings > Calibration > Power has its steps): `power zero` with
+            // the inputs open takes the true zeros of the volts and of the amps' range on (their offsets over the
+            // converters' zero on AGND); `power zero amps` the amps' alone, for a supply on the V jack and nothing in
+            // the current jack (a load switched off still draws its sense current), and `power zero volts` the
+            // volts' alone, the V jack open; `power volts 4.51234` with that many volts on the V jack, the volts'
+            // scale; `power amps 2.0042` on a range from 1 A up, its zero taken, with that many amps flowing (as DC
+            // current reads them), AD2's reference ratio for all of them; `power counts` the counts alone, nothing
+            // kept. A zero of the amps in DC power with SENSE on, Sense LO on the load's minus, takes AD1's offset
+            // there too. The next start of the function reads by them.
             use opendm858_hal::dm858::calibration::{self as cal, Point};
             let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
                 DebugReply::PowerCounts(Some(c)) => c,
@@ -291,14 +291,14 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     let per = cal::power_cal(r, model::model(), &app.cal.user).map(|c| c.amps_per_count);
                     let per = per.ok_or("power amps: no AC current calibration for the range")?;
                     let full = range::full_scale(WireFunction::Aci, r);
-                    let point = cal::power_amps_ratio_point(counts.amps - zero, per, a, full)?;
+                    let point = cal::power_amps_ratio_point(counts.amps - zero, per, a, full)
+                        .map_err(|e| format!("power amps: {e}"))?;
                     app.cal.set_power(cal::POWER_AMPS_RATIO, point, now);
                 }
                 "volts" => {
+                    // (the count over the converters' zero: the scale runs from the volts' zero, taken before or after)
                     let v: f64 = arg(2)?.parse().map_err(|_| "power volts: V is not a number")?;
-                    let zero =
-                        app.cal.user.of(cal::POWER_FILE, cal::POWER_VOLTS_ZERO).last().map_or(0.0, |p| p.point.count);
-                    app.cal.set_power(cal::POWER_VOLTS_SCALE, Point { count: counts.volts - zero, reference: v }, now);
+                    app.cal.set_power(cal::POWER_VOLTS_SCALE, Point { count: counts.volts, reference: v }, now);
                 }
                 // the counts alone, nothing kept
                 "counts" => {}
@@ -745,6 +745,21 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             rest.to_ascii_lowercase(),
         ),
         "cal_use" => ((if app.cal.user.on { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
+        // a power step: none (its page not open), set, measuring, done (a result to save) or refused
+        "power_cal" => (
+            app.cal.power.as_ref().map_or("none".to_string(), |s| {
+                let state = match (s.running(), &s.result, &s.refused) {
+                    (true, _, _) => "measuring",
+                    (false, Some(_), _) => "done",
+                    (false, None, Some(_)) => "refused",
+                    _ => "set",
+                };
+                state.to_string()
+            }),
+            rest.to_ascii_lowercase(),
+        ),
+        // how many of power's points are the user's
+        "power_points" => (app.cal.power_count().to_string(), rest.clone()),
         "display" => (app.main_text(), rest.clone()),
         // the power functions' newest reading: watts, its volts and amps, their RMS, the status bits
         "power" => (

@@ -140,6 +140,8 @@ pub enum Armed {
     Reset,
     /// Calibration: a range back to the factory's points.
     CalReset,
+    /// Calibration: power back to its nominal zeros and scales.
+    PowerReset,
 }
 
 /// How dim the screen goes when it is left alone (Display > Dim when idle), in percent of the backlight at most.
