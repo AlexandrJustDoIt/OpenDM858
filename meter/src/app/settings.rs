@@ -11,9 +11,11 @@
 //!
 //! Changes to the network wait for APPLY ([`App::settings_pending`]), so a slip of the finger cuts nothing off.
 
+use opendm858_dmm::Function;
+
 use super::calibration::{
-    function_name, power_range_label, power_ranges, CalRange, PointRef, PowerJob, PowerPhase, PowerResult, Whose,
-    FUNCTIONS, STEP_N,
+    category, category_functions, category_name, category_word, function_name, power_range_label, power_ranges,
+    CalRange, PointRef, PowerJob, PowerPhase, PowerResult, Whose, CATEGORIES, STEP_N,
 };
 use super::{Action, App, ListKind, Severity};
 use crate::keyboard::KbTarget;
@@ -108,11 +110,15 @@ pub enum Sub {
     Wifi,
     /// What the meter says about its processor, memory, storage and clocks (About).
     Hardware,
-    /// A range's calibration points (Calibration).
+    /// A category of the calibration (Calibration): a function's ranges - resistance's 2-wire and 4-wire together,
+    /// under `Ohm2` - or power's steps.
+    CalFunction(Function),
+    CalPower,
+    /// A range's calibration points (Calibration, under its category).
     CalRange(CalRange),
     /// The guided step that measures a point of a range (Calibration, under the range's page).
     CalStep(CalRange),
-    /// One of power's calibration steps (Calibration).
+    /// One of power's calibration steps (Calibration, under Power).
     Power(PowerJob),
     /// The USB stick's files: the folder open (USB stick), and a file's own page.
     Files,
@@ -124,6 +130,8 @@ impl Sub {
         match self {
             Self::Wifi => "Wi-Fi networks".into(),
             Self::Hardware => "Hardware".into(),
+            Self::CalFunction(f) => category_name(f).into(),
+            Self::CalPower => "Power".into(),
             Self::CalRange(r) => r.title(),
             Self::CalStep(r) => format!("{}: a point", r.title()),
             Self::Power(job) => job.title(),
@@ -133,11 +141,14 @@ impl Sub {
         }
     }
 
-    /// The word scripts use: `wifi`, `dcv-0` (a range's calibration), `dcv-0/step`, `power-zeros`.
+    /// The word scripts use: `wifi`, `dcv` (a category of the calibration), `dcv-0` (a range's), `dcv-0/step`,
+    /// `power`, `power-zeros`.
     pub fn word(self) -> String {
         match self {
             Self::Wifi => "wifi".into(),
             Self::Hardware => "hardware".into(),
+            Self::CalFunction(f) => category_word(f),
+            Self::CalPower => "power".into(),
             Self::CalRange(r) => r.word(),
             Self::CalStep(r) => format!("{}/step", r.word()),
             Self::Power(job) => job.word().into(),
@@ -151,15 +162,19 @@ impl Sub {
         match self {
             Self::Wifi => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
-            Self::CalRange(_) | Self::CalStep(_) | Self::Power(_) => SettingsSection::Calibration,
+            Self::CalFunction(_) | Self::CalPower | Self::CalRange(_) | Self::CalStep(_) | Self::Power(_) => {
+                SettingsSection::Calibration
+            }
             Self::Files | Self::File => SettingsSection::Usb,
         }
     }
 
-    /// The page BACK goes to: the step's range's page, or the section.
+    /// The page BACK goes to: a step's range's page, a range's category, a power step's Power; else the section.
     pub const fn back(self) -> Option<Sub> {
         match self {
             Self::CalStep(r) => Some(Self::CalRange(r)),
+            Self::CalRange(r) => Some(Self::CalFunction(category(r.function))),
+            Self::Power(_) => Some(Self::CalPower),
             _ => None,
         }
     }
@@ -194,11 +209,18 @@ impl Page {
         let section = SettingsSection::ALL.into_iter().find(|s| s.word().eq_ignore_ascii_case(section))?;
         match sub {
             None => Some(Self::section(section)),
-            // (a range's calibration page - its step opens from a point, not by its word - or a power step's)
-            Some(word) if section == SettingsSection::Calibration => match PowerJob::parse(word) {
-                Some(job) => Some(Self::sub(Sub::Power(job))),
-                None => CalRange::parse(word).filter(|r| r.file().is_some()).map(|r| Self::sub(Sub::CalRange(r))),
-            },
+            // (a category, Power, a power step's page, or a range's - its step opens from a point, not by its word)
+            Some(word) if section == SettingsSection::Calibration => {
+                let category = CATEGORIES.into_iter().find(|f| category_word(*f).eq_ignore_ascii_case(word));
+                match (category, PowerJob::parse(word)) {
+                    (Some(f), _) => Some(Self::sub(Sub::CalFunction(f))),
+                    _ if word.eq_ignore_ascii_case("power") => Some(Self::sub(Sub::CalPower)),
+                    (None, Some(job)) => Some(Self::sub(Sub::Power(job))),
+                    (None, None) => {
+                        CalRange::parse(word).filter(|r| r.file().is_some()).map(|r| Self::sub(Sub::CalRange(r)))
+                    }
+                }
+            }
             Some(word) => [Sub::Wifi, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
         }
     }
@@ -511,6 +533,8 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::File) => file_page(app),
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Hardware) => hardware_page(app),
+        Some(Sub::CalFunction(f)) => cal_category_page(app, f),
+        Some(Sub::CalPower) => vec![Group { title: None, report: None, rows: power_rows(app) }],
         Some(Sub::CalRange(r)) => cal_range_page(app, r),
         Some(Sub::CalStep(r)) => cal_step_page(app, r),
         Some(Sub::Power(job)) => power_page(app, job),
@@ -898,8 +922,9 @@ fn uncertainty_text(app: &App) -> String {
     app.cal.user.uncertainty.map_or(String::new(), |u| format!("{} %", crate::keyboard::si_number(u)))
 }
 
-/// Calibration: whether the meter reads by the user's points and the reference's uncertainty; a card per function with
-/// a row per range (its page); the export to the stick.
+/// Calibration: whether the meter reads by the user's points and the reference's uncertainty; the categories - a
+/// function each, resistance's two together, then power - each a row to its page with what of it is the user's; the
+/// export to the stick.
 fn calibration(app: &App) -> Vec<Group> {
     let c = &app.cal;
     let ranges = CalRange::all();
@@ -931,21 +956,30 @@ fn calibration(app: &App) -> Vec<Group> {
                 .note("Your reference\u{2019}s, added to the data sheet\u{2019}s terms on your points"),
         ],
     )];
-    for f in FUNCTIONS {
-        let rows: Vec<Row> = ranges
-            .iter()
-            .filter(|r| r.function == f)
-            .map(|&r| {
-                let mine = c.mine_count(r);
-                let value = if r.factory().is_none() { "No file".to_string() } else if mine > 0 { format!("{mine} of yours") } else { "Factory".to_string() };
-                Row::new(&r.label(), Kind::Page { value, signal: None, action: Action::SettingsOpen(Page::sub(Sub::CalRange(r))) }).label(&r.title())
-            })
-            .collect();
-        if !rows.is_empty() {
-            out.push(Group::titled(function_name(f), rows));
-        }
-    }
-    out.push(Group::titled("Power", power_rows(app)));
+    // a category's row: its ranges, the first to the last; the user's points in them, or the factory's, or no file
+    let mut rows: Vec<Row> = CATEGORIES
+        .into_iter()
+        .filter_map(|f| {
+            let of: Vec<CalRange> = ranges.iter().copied().filter(|r| category(r.function) == f).collect();
+            let (first, last) = (of.first()?, of.last()?);
+            let span = if of.len() == 1 { first.label() } else { format!("{} to {}", first.label(), last.label()) };
+            let mine: usize = of.iter().map(|r| c.mine_count(*r)).sum();
+            let value = match (mine, of.iter().any(|r| r.factory().is_some())) {
+                (0, false) => "No file".to_string(),
+                (0, true) => "Factory".to_string(),
+                (n, _) => format!("{n} of yours"),
+            };
+            let note = if f == Function::Ohm2 { format!("2-wire and 4-wire, {span}") } else { span };
+            let open = Action::SettingsOpen(Page::sub(Sub::CalFunction(f)));
+            Some(Row::new(category_name(f), Kind::Page { value, signal: None, action: open }).note(note))
+        })
+        .collect();
+    let mine = c.power_count();
+    let open = Action::SettingsOpen(Page::sub(Sub::CalPower));
+    let value = if mine == 0 { "Nominal".to_string() } else { format!("{mine} of yours") };
+    let note = "Zeros, volts\u{2019} scale, amps\u{2019} reference ratio";
+    rows.push(Row::new("Power", Kind::Page { value, signal: None, action: open }).note(note));
+    out.push(Group::titled("Functions", rows));
     let stick = app.stick();
     let note = match (&stick, &c.exported) {
         (None, _) => "No USB stick".to_string(),
@@ -954,6 +988,39 @@ fn calibration(app: &App) -> Vec<Group> {
     };
     out.push(Group::titled("Files", vec![command("Export to the USB stick", "EXPORT", Action::CalExport).off(stick.is_none()).note(note)]));
     out
+}
+
+/// A category's page: its ranges, a row each to the range's page with what of it is the user's - resistance's 2-wire
+/// and 4-wire each under its title.
+fn cal_category_page(app: &App, f: Function) -> Vec<Group> {
+    let c = &app.cal;
+    let functions = category_functions(f);
+    let ranges = CalRange::all();
+    functions
+        .iter()
+        .filter_map(|&g| {
+            let rows: Vec<Row> = ranges
+                .iter()
+                .filter(|r| r.function == g)
+                .map(|&r| {
+                    let mine = c.mine_count(r);
+                    let value = match (mine, r.factory().is_some()) {
+                        (0, false) => "No file".to_string(),
+                        (0, true) => "Factory".to_string(),
+                        (n, _) => format!("{n} of yours"),
+                    };
+                    let open = Action::SettingsOpen(Page::sub(Sub::CalRange(r)));
+                    Row::new(&r.label(), Kind::Page { value, signal: None, action: open }).label(&r.title())
+                })
+                .collect();
+            let title = match g {
+                Function::Ohm2 => Some("2-wire".to_string()),
+                Function::Ohm4 => Some("4-wire".to_string()),
+                _ => None,
+            };
+            (!rows.is_empty()).then_some(Group { title, report: None, rows })
+        })
+        .collect()
 }
 
 /// A range's page: its points, the largest first - the user's in the factory's places or beside them, the 130 % places
@@ -1059,7 +1126,7 @@ pub(crate) fn signed_text(v: f64, function: opendm858_dmm::Function) -> String {
     format!("{:+.4} {unit}", v / factor)
 }
 
-/// The Calibration section's Power card: a row per step - what the user's calibration has of it - and RESET.
+/// The Calibration section's Power page: a row per step - what the user's calibration has of it - and RESET.
 fn power_rows(app: &App) -> Vec<Row> {
     use opendm858_hal::dm858::calibration as hal;
     let c = &app.cal;
@@ -1486,6 +1553,8 @@ mod tests {
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
         pages.push(Page::sub(Sub::Wifi));
         pages.push(Page::sub(Sub::Hardware));
+        pages.extend(CATEGORIES.map(|f| Page::sub(Sub::CalFunction(f))));
+        pages.push(Page::sub(Sub::CalPower));
         pages.extend(CalRange::all().into_iter().map(|at| Page::sub(Sub::CalRange(at))));
         pages.push(Page::sub(Sub::CalStep(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0))));
         pages.extend(PowerJob::ALL.map(|job| Page::sub(Sub::Power(job))));
@@ -1688,6 +1757,33 @@ mod tests {
     }
 
     #[test]
+    fn the_calibration_goes_category_then_range() {
+        let app = App::new();
+        // the section: Use, the categories (resistance's two as one, power last), the files
+        let section = groups(&app, Page::section(SettingsSection::Calibration));
+        let titles: Vec<_> = section.iter().map(|g| g.title.clone().unwrap_or_default()).collect();
+        assert_eq!(titles, ["Use", "Functions", "Files"]);
+        let names: Vec<_> = section[1].rows.iter().map(|r| r.name.clone()).collect();
+        let want = ["DC volts", "AC volts", "DC current", "AC current", "Resistance", "Capacitance", "Continuity"];
+        assert_eq!(names, [&want[..], &["Diode", "Power"]].concat());
+        // a category's page: its ranges, each to its own page; resistance's under 2-wire and 4-wire
+        let dcv = groups(&app, Page::sub(Sub::CalFunction(Function::Dcv)));
+        assert_eq!(dcv.len(), 1);
+        assert!(dcv[0].rows.iter().all(|r| matches!(&r.kind, Kind::Page { action: Action::SettingsOpen(p), .. }
+            if matches!(p.sub, Some(Sub::CalRange(at)) if at.function == Function::Dcv))));
+        let res = groups(&app, Page::sub(Sub::CalFunction(Function::Ohm2)));
+        let titles: Vec<_> = res.iter().map(|g| g.title.clone().unwrap_or_default()).collect();
+        assert_eq!(titles, ["2-wire", "4-wire"]);
+        // BACK: a step to its range, a range to its category (4-wire's to resistance), a power step to Power
+        let at = CalRange::new(Function::Ohm4, 0);
+        assert_eq!(Sub::CalStep(at).back(), Some(Sub::CalRange(at)));
+        assert_eq!(Sub::CalRange(at).back(), Some(Sub::CalFunction(Function::Ohm2)));
+        assert_eq!(Sub::Power(PowerJob::Zeros).back(), Some(Sub::CalPower));
+        assert_eq!(Sub::CalFunction(Function::Ohm2).back(), None);
+        assert_eq!(Sub::CalPower.back(), None);
+    }
+
+    #[test]
     fn a_page_goes_by_its_word() {
         for page in all_pages() {
             // (but the guided step: it opens from a point, which its word does not name)
@@ -1696,6 +1792,8 @@ mod tests {
         }
         assert_eq!(Page::parse("calibration/dcv-0"), Some(Page::sub(Sub::CalRange(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0)))));
         assert_eq!(Page::parse("calibration/freq-0"), None, "no file: no page");
+        assert_eq!(Page::parse("calibration/res"), Some(Page::sub(Sub::CalFunction(Function::Ohm2))));
+        assert_eq!(Page::parse("calibration/power"), Some(Page::sub(Sub::CalPower)));
         assert_eq!(Page::parse("network/wifi"), Some(Page::sub(Sub::Wifi)));
         assert_eq!(Page::parse("about/wifi"), None, "a page under another section");
         assert_eq!(Page::parse("menu"), None);

@@ -444,9 +444,14 @@ in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
 
 - **The section:** Use my calibration, a switch - off, every range reads by the factory's points and the user's are
   kept for when it is on again; the reference's uncertainty, typed once, as it goes with every point of the user's;
-  a card per function with a row per range that has a file, saying Factory or how many points of the user's it has;
-  EXPORT, which puts the factory's files as they are, the user's file and every point in a table (`points.csv`) on
-  the USB stick, in `OpenDM858/calibration/` and a folder of the date and time.
+  the categories, a row each to a page of its own - DC and AC volts, DC and AC current, resistance (2-wire and 4-wire
+  together), capacitance, continuity, the diode, then power - each saying its ranges, first to last, and Factory or
+  how many points of the user's it has (power: Nominal or its points); EXPORT, which puts the factory's files as they
+  are, the user's file and every point in a table (`points.csv`) on the USB stick, in `OpenDM858/calibration/` and a
+  folder of the date and time.
+- **A category's page** has a row per range that has a file, saying Factory or how many points of the user's it has
+  (resistance's under 2-wire and 4-wire). BACK climbs a level at a time: a step to its range, a range to its
+  category, a category to the section.
 - **A range's page** lists its points, the largest reference first: the factory's, their count in a button whose list
   measures the point again, types its reference or its count, or gives it back to the factory's; the user's, in a
   factory point's place or beside them; and where a range shows to 140 % (DC and AC volts 100 mV and 1 V) the
@@ -461,7 +466,7 @@ in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
 - **A reading on a range with a point of the user's** carries the reference's uncertainty on top of the data sheet's
   figure, and the line that gave the period reads "My calibration + 0.002 %" in place of "1 year"
   ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
-- **Power** (a card after the functions'; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps'
+- **Power** (the last category; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps'
   scale is AC current's calibration, so its steps take what power adds - each a page with what to put on the inputs,
   ZERO or MEASURE, where it is while it measures, and what it found beside what power read, with SAVE and AGAIN:
   - **Zeros**, every lead out: DC volts and DC current look that nothing is on the inputs, then DC power runs on each
