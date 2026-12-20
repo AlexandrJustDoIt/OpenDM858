@@ -26,6 +26,58 @@ pub const STEP_N: usize = 32;
 pub const FUNCTIONS: [Function; 9] =
     [Function::Dcv, Function::Acv, Function::Dci, Function::Aci, Function::Ohm2, Function::Ohm4, Function::Cap, Function::Cont, Function::Diode];
 
+/// The section's categories, in its order: a function each, resistance's two under `Ohm2` (power is a page of its own
+/// after them).
+pub const CATEGORIES: [Function; 8] = [
+    Function::Dcv,
+    Function::Acv,
+    Function::Dci,
+    Function::Aci,
+    Function::Ohm2,
+    Function::Cap,
+    Function::Cont,
+    Function::Diode,
+];
+
+/// The category a function's ranges are under: resistance's 4-wire with its 2-wire.
+pub const fn category(f: Function) -> Function {
+    match f {
+        Function::Ohm4 => Function::Ohm2,
+        f => f,
+    }
+}
+
+/// The functions a category holds: its own, or resistance's two.
+pub fn category_functions(f: Function) -> &'static [Function] {
+    match category(f) {
+        Function::Ohm2 => &[Function::Ohm2, Function::Ohm4],
+        Function::Dcv => &[Function::Dcv],
+        Function::Acv => &[Function::Acv],
+        Function::Dci => &[Function::Dci],
+        Function::Aci => &[Function::Aci],
+        Function::Cap => &[Function::Cap],
+        Function::Cont => &[Function::Cont],
+        Function::Diode => &[Function::Diode],
+        _ => &[],
+    }
+}
+
+/// A category's name on its row and over its page.
+pub const fn category_name(f: Function) -> &'static str {
+    match category(f) {
+        Function::Ohm2 => "Resistance",
+        f => function_name(f),
+    }
+}
+
+/// The word scripts open a category's page by: `dcv`, `res`.
+pub fn category_word(f: Function) -> String {
+    match category(f) {
+        Function::Ohm2 => "res".into(),
+        f => f.name().to_ascii_lowercase(),
+    }
+}
+
 /// A function's name over its card.
 pub const fn function_name(f: Function) -> &'static str {
     match f {
@@ -1055,7 +1107,7 @@ impl App {
         }
         self.power_cal_close();
         self.power_cal_reread();
-        self.open_settings(super::settings::Page::section(super::settings::SettingsSection::Calibration));
+        self.open_settings(super::settings::Page::sub(super::settings::Sub::CalPower));
         self.say("Saved: power reads by it now");
     }
 }
@@ -1231,7 +1283,7 @@ pub(crate) mod tests {
     /// modelled unit); SAVE keeps them and goes back to the section, the meter as it was all along, SENSE too.
     #[test]
     fn power_s_zeros_come_from_every_range_with_nothing_on_the_inputs() {
-        use super::super::settings::{Page, SettingsSection};
+        use super::super::settings::{Page, Sub};
         use super::super::Action;
         with_files();
         let mut app = App::new();
@@ -1263,7 +1315,7 @@ pub(crate) mod tests {
         assert_eq!(hal::power_point(&app.cal.user, hal::POWER_VOLTS_ZERO).map(|p| p.count), Some(SIM_POWER_VOLTS_ZERO));
         assert_eq!(app.cal.power_count(), usize::from(n) + 1);
         assert!(app.cal.power.is_none());
-        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Calibration)));
+        assert_eq!(app.settings_page(), Some(Page::sub(Sub::CalPower)), "back on Power's page");
         assert_eq!(meter_as(&app), was);
         hal::set_user(UserCal::default());
     }

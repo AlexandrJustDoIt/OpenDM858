@@ -5,13 +5,24 @@
 input 0.05
 frames 10
 
-# the section, second in the column: whether the meter reads by the user's points and the reference's uncertainty, a
-# card per function with a row per range
+# the section, second in the column: whether the meter reads by the user's points and the reference's uncertainty,
+# then the categories - a function each, resistance's two together, power - each a row to its page
 key utility
 press Calibration
 expect settings calibration
 expect cal_use on
 shot target/test-shots/calibration-section.png
+
+# a category's page: DC volts' ranges, a row each; resistance's 2-wire and 4-wire under their titles
+press DC volts
+expect settings calibration/dcv
+shot target/test-shots/calibration-category.png
+press Back
+press Resistance
+expect settings calibration/res
+shot target/test-shots/calibration-category-res.png
+press Back
+press DC volts
 
 # a range's points, largest first: the place at +130 mV nobody has measured, the factory's seven, the place at -130 mV
 press DC volts, 100 mV
@@ -88,9 +99,16 @@ press Use my calibration
 expect cal_use on
 
 # a range back to the factory's: two taps
+press DC volts
 press DC volts, 100 mV
 press Back to the factory’s
 expect cal_mine dcv-0 1
 press Back to the factory’s
 expect cal_mine dcv-0 0
 shot target/test-shots/calibration-range-reset.png
+
+# BACK climbs a level at a time: the range's category, then the section
+press Back
+expect settings calibration/dcv
+press Back
+expect settings calibration

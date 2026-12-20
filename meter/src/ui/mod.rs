@@ -1008,13 +1008,14 @@ mod tests {
         -list.scroll(&v.ui)
     }
 
-    /// The settings glide after a flick as far as the finger was fast: 1000 px/s carries the Calibration section about
-    /// as far as Android's fling does (some 200 px past the 80 the finger drew), wherever the frame's batches fall.
-    /// Timed by their delivery the same steps read as 8000 px/s - what flung the list to its end on the meter.
+    /// The settings glide after a flick as far as the finger was fast: 1000 px/s carries the Measurement section
+    /// (a long one) about as far as Android's fling does (some 200 px past the 80 the finger drew), wherever the
+    /// frame's batches fall. Timed by their delivery the same steps read as 8000 px/s - what flung the list to its end
+    /// on the meter.
     #[test]
     fn a_flick_glides_as_far_as_the_finger_was_fast() {
         let (mut v, mut app) = (view(), App::new());
-        app.run(Action::SettingsOpen(Page::section(SettingsSection::Calibration)));
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
         let timed = flick(&mut v, &mut app, true);
         let delivered = flick(&mut v, &mut app, false);
         assert!((150.0..450.0).contains(&timed), "{timed} px");

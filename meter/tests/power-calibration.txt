@@ -1,13 +1,16 @@
-# The settings' Calibration section, power's steps: the Power card, and a page for each step - the zeros with nothing
-# on the inputs, the volts' scale against DC volts, AD2's reference ratio against DC current - with what each found
-# beside what power read, a step refused and why, SAVE, and power back to its nominal zeros and scales.
+# The settings' Calibration section, power's steps: the Power page under the section's categories, and a page for
+# each step - the zeros with nothing on the inputs, the volts' scale against DC volts, AD2's reference ratio against
+# DC current - with what each found beside what power read, a step refused and why, SAVE, and power back to its
+# nominal zeros and scales.
 input 0 0
 frames 10
 
-# the Power card, under the functions' cards: nothing of the user's yet
+# the Power page, after the functions on the section's list: nothing of the user's yet
 key utility
 press Calibration
 expect settings calibration
+press Power
+expect settings calibration/power
 expect power_points 0
 shot target/test-shots/power-cal-section.png
 
@@ -15,7 +18,8 @@ shot target/test-shots/power-cal-section.png
 press Power, amps’ reference ratio
 expect settings calibration/power-ratio
 shot target/test-shots/power-cal-ratio-blocked.png
-settings calibration
+press Back
+expect settings calibration/power
 
 # the zeros: something on V and ZERO refuses, the meter back on DC volts
 press Power, zeros
@@ -38,7 +42,7 @@ expect power_cal done
 expect function DCV
 shot target/test-shots/power-cal-zeros-done.png
 press Save the zeros
-expect settings calibration
+expect settings calibration/power
 expect power_cal none
 expect power_points 8
 
@@ -63,15 +67,8 @@ expect power_cal done
 shot target/test-shots/power-cal-ratio-done.png
 press Save the ratio
 expect power_points 10
-drag 640 560 640 60
-drag 640 560 640 60
-drag 640 560 640 60
-drag 640 560 640 60
-drag 640 560 640 60
-drag 640 560 640 60
-drag 640 560 640 60
-drag 640 560 640 60
-frames 60
+expect settings calibration/power
+frames 10
 shot target/test-shots/power-cal-section-mine.png
 
 # back to nominal: two taps
