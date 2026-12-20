@@ -7,7 +7,8 @@
 //!
 //! What clears what: a new function, sensor, chopper setting or stored quantity (dB or dBm on or off, a new dB
 //! reference) starts a new memory segment and new statistics; a new range, rate, filter, REL or statistics view keeps
-//! both (the readings mark the gap, and the first on a range set by hand says so); Clear clears both.
+//! both (the readings mark the gap, and the first on a range set by hand says so); Clear clears both. The power
+//! functions' energy starts over with a new function and with its own reset (`ClearEnergy`), not with Clear.
 //!
 //! The beeper hears each conversion the acquisition takes (continuity, a diode) and each reading (the limits), and
 //! tells the buzzer at once, from this thread ([`Instrument::set_sound`]).
@@ -21,6 +22,7 @@ use super::acquire::{Acquisition, Counters, Phase, Setup, Step};
 use super::bar::{Bar, BarSlot};
 use super::beeper::{Beeper, Heard, Sound};
 use super::config::{FilterSpec, MeasConfig};
+use super::energy::Energy;
 use super::limits::{Limits, Verdict};
 use super::math::{self, Calculation, Quantity, DBM_REFERENCE_OHM, DB_REFERENCE_DBM};
 use super::memory::{Memory, Span};
@@ -74,6 +76,8 @@ pub enum Command {
     ClearStats,
     /// The memory and the statistics.
     Clear,
+    /// The power functions' energy starts over.
+    ClearEnergy,
     /// Readings without end.
     Run,
     /// No readings until the next Run.
@@ -131,6 +135,8 @@ pub struct Snapshot {
     pub db_ref: f64,
     pub dbm_ohm: f64,
     pub stats: Stats,
+    /// the power functions' energy since its reset
+    pub energy: Energy,
     /// the range running, and where the acquisition is
     pub range: u8,
     pub phase: Phase,
@@ -157,6 +163,9 @@ pub struct Instrument<C> {
     acq: Acquisition<C>,
     memory: Arc<Memory>,
     stats: Stats,
+    energy: Energy,
+    /// the readings run free (Run): the energy counts their time
+    free_run: bool,
     calc: Calculation,
     /// REL on (`reference` its relative value, or `zero_pending`)
     rel: bool,
@@ -188,6 +197,8 @@ impl<C: Converter> Instrument<C> {
             acq,
             memory,
             stats: Stats::default(),
+            energy: Energy::new(now),
+            free_run: false,
             calc: Calculation::None,
             rel: false,
             reference: None,
@@ -233,6 +244,19 @@ impl<C: Converter> Instrument<C> {
 
     pub fn stats(&self) -> &Stats {
         &self.stats
+    }
+
+    pub fn energy(&self) -> &Energy {
+        &self.energy
+    }
+
+    /// The readings run free or stop doing so: the energy counts the free run's time only. (Run while they run changes
+    /// nothing: the time between two readings still counts.)
+    fn set_free_run(&mut self, on: bool) {
+        if on != self.free_run {
+            self.energy.pause();
+        }
+        self.free_run = on;
     }
 
     fn quantity(&self, calc: Calculation) -> Quantity {
@@ -291,6 +315,7 @@ impl<C: Converter> Instrument<C> {
                 self.bar.clear();
                 self.apply_math(s, now)?;
                 self.new_segment();
+                self.energy = Energy::new(now);
             }
             Command::Sensor(t) => {
                 let measuring = s.function == Function::Sensor && t != s.sensor;
@@ -422,11 +447,27 @@ impl<C: Converter> Instrument<C> {
             }
             Command::ClearStats => self.stats = Stats::default(),
             Command::Clear => self.new_segment(),
-            Command::Run => self.acq.run(now),
-            Command::Hold | Command::Abort => self.acq.hold(),
-            Command::Single(n) => self.acq.single(n.max(1), now),
-            Command::Trigger(m) => self.acq.set_trigger_model(m),
-            Command::Init => self.acq.init(now),
+            Command::ClearEnergy => self.energy = Energy::new(now),
+            Command::Run => {
+                self.acq.run(now);
+                self.set_free_run(true);
+            }
+            Command::Hold | Command::Abort => {
+                self.acq.hold();
+                self.set_free_run(false);
+            }
+            Command::Single(n) => {
+                self.acq.single(n.max(1), now);
+                self.set_free_run(false);
+            }
+            Command::Trigger(m) => {
+                self.acq.set_trigger_model(m);
+                self.set_free_run(false);
+            }
+            Command::Init => {
+                self.acq.init(now);
+                self.set_free_run(false);
+            }
             Command::BusTrigger => {
                 self.acq.signal(Source::Bus, now);
             }
@@ -458,11 +499,12 @@ impl<C: Converter> Instrument<C> {
                 self.peaks_held = Some((s.function, range, now.saturating_add(PEAKS_HOLD_NS)));
             }
             let held = self.peaks_held.is_some_and(|(f, r, until)| f == s.function && r == range && now < until);
+            // (a power conversion's range is its amps': they are what overloads it, as the readings judge it)
             let open = c.flags.contains(ConvFlags::SATURATED)
                 || c.flags.contains(ConvFlags::OVERLOAD)
                 || held
                 || !c.value.is_finite()
-                || past(s.function, range, c.value);
+                || past(s.function, range, super::acquire::judged_of(c.value, c.power));
             let heard = Heard {
                 function: s.function,
                 value: (!open).then_some(c.value),
@@ -476,6 +518,10 @@ impl<C: Converter> Instrument<C> {
             self.memory.sync_configs(self.acq.configs());
             self.memory.push(&r);
             self.stats.add(&r);
+            let s = *self.acq.setup();
+            if s.function.is_power() && self.free_run && s.quantity == Quantity::Measured {
+                self.energy.add(&r, s.function == Function::AcPower);
+            }
             if self.zero_pending && r.is_measurement() && r.value.is_finite() {
                 self.zero_pending = false;
                 self.reference = Some(r.value);
@@ -512,6 +558,7 @@ impl<C: Converter> Instrument<C> {
             db_ref: self.db_ref,
             dbm_ohm: self.dbm_ohm,
             stats: self.stats,
+            energy: self.energy,
             range: self.acq.range(),
             phase: self.acq.phase(),
             path_moved: self.acq.path_moved(),
@@ -649,6 +696,66 @@ mod tests {
         assert_eq!(again.sdev().to_bits(), inst.stats().sdev().to_bits());
         assert_eq!((again.overloads, again.no_signal), (inst.stats().overloads, inst.stats().no_signal));
         assert_eq!(span.total, made.len() as u64, "every reading went into the memory");
+    }
+
+    /// DC power's energy: the watts over the time the readings cover, the readings' Clear leaves it, a hold pauses it,
+    /// its own reset and a new function start it over.
+    #[test]
+    fn the_energy_counts_the_power_over_the_time_measured() {
+        let mut s = stepper(Profile::Ideal, 3);
+        s.apply(Command::Function(Function::DcPower)).unwrap();
+        input(&mut s, Function::Dcv, 5.0);
+        input(&mut s, Function::Dci, 0.008);
+        s.advance(10 * S).unwrap();
+        let e = s.snapshot().energy;
+        let t = e.measured_ns as f64 * 1e-9;
+        assert!(t > 6.0 && t < 10.0, "most of 10 s, after the converters' start: {e:?}");
+        assert!((e.mean_watts() - 0.04).abs() < 1e-6 && (e.mean_amps() - 0.008).abs() < 1e-7, "{e:?}");
+        assert!((e.wh() - 0.04 * t / 3600.0).abs() < 1e-12);
+        // the readings' Clear: the energy stays
+        s.apply(Command::Clear).unwrap();
+        assert_eq!(s.snapshot().energy, e);
+        // held: nothing counts, and the hold's time is not the time without a reading
+        s.apply(Command::Hold).unwrap();
+        s.advance(5 * S).unwrap();
+        s.apply(Command::Run).unwrap();
+        s.advance(2 * S).unwrap();
+        let after = s.snapshot().energy;
+        assert!(after.measured_ns > e.measured_ns && after.measured_ns < e.measured_ns + 2 * S, "{after:?}");
+        assert!(after.without_ns < S / 2, "{after:?}");
+        // Run while running: the count goes on - the block the restart drops is time without a reading, not a pause
+        let before = s.snapshot().energy;
+        s.apply(Command::Run).unwrap();
+        s.advance(2 * S).unwrap();
+        let e2 = s.snapshot().energy;
+        let (measured, without) = (e2.measured_ns - before.measured_ns, e2.without_ns - before.without_ns);
+        assert!(measured + without > 19 * S / 10 && without < S / 10, "{before:?} {e2:?}");
+        // its own reset
+        s.apply(Command::ClearEnergy).unwrap();
+        let e = s.snapshot().energy;
+        assert_eq!((e.measured_ns, e.without_ns, e.start_ns), (0, 0, s.now()));
+        s.advance(2 * S).unwrap();
+        assert!(s.snapshot().energy.measured_ns > 0);
+        // a new function: from nothing, and only the power functions count
+        s.apply(Command::Function(Function::Dcv)).unwrap();
+        s.advance(2 * S).unwrap();
+        assert_eq!(s.snapshot().energy.measured_ns, 0);
+    }
+
+    /// The bar graph's conversions in power: their range is the amps', so the amps are what overloads them - watts
+    /// larger than the amps' full scale are no overload.
+    #[test]
+    fn a_power_conversion_overloads_on_its_amps() {
+        let mut s = stepper(Profile::Ideal, 4);
+        s.apply(Command::Function(Function::DcPower)).unwrap();
+        input(&mut s, Function::Dcv, 4.5);
+        input(&mut s, Function::Dci, 0.0096);
+        s.advance(5 * S).unwrap();
+        let bar = s.instrument().bar().take().expect("a conversion");
+        assert!(!bar.overload && (bar.value - 0.0432).abs() < 1e-6, "43 mW on 10 mA: {bar:?}");
+        s.apply(Command::Range(Range::Index(1))).unwrap();
+        s.advance(5 * S).unwrap();
+        assert!(s.instrument().bar().take().is_some_and(|b| b.overload), "9.6 mA on the 1 mA range");
     }
 
     #[test]

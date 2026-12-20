@@ -117,9 +117,12 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     let q = queue.clone();
     g.on_function(move |i| {
         if let Some(&f) = usize::try_from(i).ok().and_then(|i| layout::FN_ROW.get(i)) {
-            q.borrow_mut().push(Action::Function(f));
+            q.borrow_mut().push(Action::Key(f));
         }
     });
+    g.on_four_wire(fixed(Action::FourWire));
+    g.on_counter_swap(fixed(Action::CounterSwap));
+    g.on_energy_reset(fixed(Action::EnergyReset));
     let (q, t) = (queue.clone(), tables.clone());
     g.on_list_pick(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().list.get(i).copied());

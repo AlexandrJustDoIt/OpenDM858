@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use opendm858_dmm::{Reading, Warmup};
+use opendm858_dmm::{Function, Reading, Warmup};
 use opendm858_hal::dm858::frontend::AdRaw;
 use opendm858_hal::dm858::sim::Profile;
 use opendm858_hal::dm858::thermal::SocThermal;
@@ -59,7 +59,7 @@ pub use overlay::{ListKind, Overlay};
 pub use remote::Remote;
 pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
-pub use text::{busy_glyph, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP};
+pub use text::{busy_glyph, duration_text, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 use boot::{boots_opendm858, BootDisk};
 
@@ -84,7 +84,7 @@ impl Screen {
     }
 }
 
-/// What the section under the reading shows: one of four views on one frame, picked by its tab.
+/// What the section under the reading shows: one of five views on one frame, picked by its tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
     /// The readings over time.
@@ -96,10 +96,14 @@ pub enum Section {
     Statistics,
     /// The 2ND measurement, where the front end has one.
     Second,
+    /// The power functions' energy since its reset.
+    Energy,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Trend, Section::Histogram, Section::Statistics, Section::Second];
+    /// In the order of the screen's views (ui/section.slint numbers them so).
+    pub const ALL: [Section; 5] =
+        [Section::Trend, Section::Histogram, Section::Statistics, Section::Second, Section::Energy];
 
     /// The word scripts and the settings file use.
     pub const fn word(self) -> &'static str {
@@ -108,6 +112,7 @@ impl Section {
             Self::Histogram => "histogram",
             Self::Statistics => "statistics",
             Self::Second => "second",
+            Self::Energy => "energy",
         }
     }
 
@@ -347,8 +352,12 @@ pub struct App {
     pub value_faces: Vec<String>,
     /// The span the main read-out's trend chart shows (trend.rs); its readings are the core's memory.
     pub trend: trend::Trend,
-    /// The view the section under the reading shows.
+    /// The view the section under the reading shows (`section_shown`: the one it can show).
     pub section: Section,
+    /// The resistance and counter keys' function while the meter measures another: the variant last measured (2-wire
+    /// or 4-wire, frequency or period), which a tap on the key measures again.
+    pub ohm_key: Function,
+    pub counter_key: Function,
     /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
     state_file: Option<PathBuf>,
     /// The settings' Calibration section: the user's points (in a file beside the settings), the guided step.
@@ -575,6 +584,8 @@ impl App {
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: trend::Trend::default(),
             section: Section::default(),
+            ohm_key: Function::Ohm2,
+            counter_key: Function::Freq,
             cal: calibration::Calibration::load(state_file.as_deref()),
             state_file,
             warmup: Warmup::new(),
@@ -667,6 +678,13 @@ impl App {
         }
         if let Some(s) = self.second.as_mut() {
             let _ = s.meter.set_input(v);
+        }
+    }
+
+    /// The simulated input of the power functions: volts on the V jack, amps through the current jack.
+    pub fn set_power_input(&mut self, volts: f64, amps: f64) {
+        if let Err(e) = self.meter.set_power_input(volts, amps) {
+            self.toast = e.into();
         }
     }
 
@@ -889,6 +907,61 @@ impl App {
         match self.clock {
             Clock::System => self.sys.uptime(),
             Clock::Sim { elapsed, .. } => crate::sysinfo::SysInfo { uptime_s: elapsed.as_secs(), ..Default::default() }.uptime(),
+        }
+    }
+
+    /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement (the simulated
+    /// front end's), the energy's a power function; else the trend.
+    pub fn section_shown(&self) -> Section {
+        match self.section {
+            Section::Second if !self.meter.is_sim() => Section::Trend,
+            Section::Energy if !self.meter.settings().function.is_power() => Section::Trend,
+            s => s,
+        }
+    }
+
+    /// The function a key of the bottom row measures: its own, or for the resistance and counter keys (2WR, FREQ in
+    /// `ui::layout::FN_ROW`) the variant measuring now, else the one last measured.
+    pub fn key_function(&self, key: Function) -> Function {
+        let now = self.meter.settings().function;
+        match key {
+            Function::Ohm2 | Function::Ohm4 if matches!(now, Function::Ohm2 | Function::Ohm4) => now,
+            Function::Ohm2 | Function::Ohm4 => self.ohm_key,
+            Function::Freq | Function::Period if matches!(now, Function::Freq | Function::Period) => now,
+            Function::Freq | Function::Period => self.counter_key,
+            f => f,
+        }
+    }
+
+    /// The function's key of the bottom row: the variants share theirs.
+    pub fn key_of(f: Function) -> Function {
+        match f {
+            Function::Ohm4 => Function::Ohm2,
+            Function::Period => Function::Freq,
+            f => f,
+        }
+    }
+
+    /// A shared key's variant measured now, by whatever chose it (the key, the card, a program, the settings file): the
+    /// one the key measures again from another function.
+    pub(super) fn remember_key(&mut self, f: Function) {
+        match f {
+            Function::Ohm2 | Function::Ohm4 => self.ohm_key = f,
+            Function::Freq | Function::Period => self.counter_key = f,
+            _ => {}
+        }
+    }
+
+    /// The function to measure, and the variant its key remembers.
+    pub(super) fn measure_function(&mut self, f: Function) {
+        self.remember_key(f);
+        if f != self.meter.settings().function {
+            self.meter.set_function(f);
+            // a reading carries the unit of the function it was taken in: drop it, or the
+            // new function shows the old value with the old unit (ohms on the Sensor screen)
+            self.last = None;
+            self.display.reset();
+            self.save_state();
         }
     }
 

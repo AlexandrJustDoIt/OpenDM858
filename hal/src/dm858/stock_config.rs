@@ -548,8 +548,17 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     // (OPS<2>), and the volts read at AD3's rail there
     set_reg_bits(&mut stock.hy3131, 0x25, OPS2, 0);
     set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
+    // 3 A and 10 A: AC current's rows pull RL3 in, which joins the input to the PTC and RLU - in power the V jack
+    // carries the supply there, and the volts read 14.4 V for 10 V with the amps at their rail. Released, as on 1 A's
+    // row: the same 9 mOhm shunt (R21), read alike (measured: linear to 0.002 % from 1 to 5 A)
+    if cfg.range >= 5 {
+        stock.m595 |= RL3_RELEASED;
+    }
     Ok(stock)
 }
+
+/// The 595's Q2: RL3, which pulls in when its bit is 0 (docs/components/FrontEnd.md).
+const RL3_RELEASED: u8 = 0x04;
 
 /// R25's OPS<2>: OP2's negative input (the pin OP2N or OP2's output).
 const OPS2: u8 = 0x02;
@@ -713,6 +722,32 @@ mod tests {
     /// The R22 value of a row (register 0x22's pair).
     fn r22(s: &StockConfig) -> u8 {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x22).unwrap().1
+    }
+
+    /// Power's rows keep AC current's relays but on 3 A and 10 A, where RL3 stays released as on 1 A: in power the V
+    /// jack is live, and RL3 would join it to the PTC.
+    #[test]
+    fn power_keeps_rl3_released_on_the_top_current_rows() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let cfg = |function, range| Config {
+            function,
+            range,
+            rate: WireRate::Medium,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+        };
+        for range in 0..=6 {
+            let aci = row_for(&cfg(WireFunction::Aci, range)).unwrap().m595;
+            for f in [WireFunction::DcPower, WireFunction::AcPower] {
+                let power = row_for(&cfg(f, range)).unwrap().m595;
+                let want = if range >= 5 { aci | RL3_RELEASED } else { aci };
+                assert_eq!(power, want, "{f:?} range {range}");
+            }
+        }
+        let one_amp = row_for(&cfg(WireFunction::Aci, 4)).unwrap().m595;
+        assert_eq!(row_for(&cfg(WireFunction::DcPower, 6)).unwrap().m595, one_amp, "10 A's relays are 1 A's");
     }
 
     #[test]

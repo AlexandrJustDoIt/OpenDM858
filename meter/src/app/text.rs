@@ -411,6 +411,249 @@ pub fn full_scale_label(f: Function, index: u8) -> String {
     format!("{n} {prefix}{}", unit.symbol())
 }
 
+/// The power functions' column beside the reading, in the uncertainty's place (the data sheet gives power none): what
+/// the watts came from. See [`App::power_text`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PowerText {
+    /// the volts and the amps, a number each without its blank places and its unit: DC power's means, AC power's RMS;
+    /// `OL` past their limit, `---` where the reading has no number for them
+    pub volts: (String, String),
+    pub amps: (String, String),
+    /// the widest number the two can show, for their common right edge
+    pub shape: String,
+    /// AC power's power factor and apparent power, while the reading has a number
+    pub pf: String,
+    pub va: String,
+    /// why the reading has no number, in a word, and what it means, a line each
+    pub why: &'static str,
+    pub means: Vec<String>,
+}
+
+impl PowerText {
+    /// The column as one line, for the scripts: `5.02 V | 84.60 mA | PF 0.870 | 0.540 VA`, the reason's lines after.
+    pub fn text(&self) -> String {
+        let join = |(n, u): &(String, String)| if n.is_empty() { String::new() } else { format!("{n} {u}") };
+        [join(&self.volts), join(&self.amps), self.pf.clone(), self.va.clone(), self.why.to_string()]
+            .into_iter()
+            .chain(self.means.iter().cloned())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+}
+
+/// The power functions' energy as the Energy view writes it (see [`App::energy_text`]): each sum a number and its
+/// unit, the times as durations.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EnergyText {
+    pub energy: (String, String),
+    pub charge: (String, String),
+    pub time: String,
+    pub power: (String, String),
+    pub current: (String, String),
+    pub since: String,
+    /// the time the readings had no number, while there was a second of it
+    pub without: Option<String>,
+}
+
+impl EnergyText {
+    /// The view as one line, for the scripts: `Energy 208.45 uWh | Charge ... | Since 16:44:11`.
+    pub fn text(&self) -> String {
+        let pair = |name: &str, (n, u): &(String, String)| format!("{name} {n} {u}");
+        let mut parts = vec![
+            pair("Energy", &self.energy),
+            pair("Charge", &self.charge),
+            format!("Time {}", self.time),
+            pair("Average power", &self.power),
+            pair("Average current", &self.current),
+            format!("Since {}", self.since),
+        ];
+        parts.extend(self.without.as_ref().map(|t| format!("Without a reading {t}")));
+        parts.join(" | ")
+    }
+}
+
+/// What came with a frequency's or a period's count (see [`App::counter_text`]): the other of the two - its name, what
+/// a script presses it by, and its value, `---` without a number - and the duty cycle and the pulse width, once there
+/// are any.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CounterText {
+    pub other_name: &'static str,
+    pub other: String,
+    pub duty: Option<String>,
+    pub width: Option<String>,
+}
+
+impl CounterText {
+    /// As one line, for the scripts: `Period 1.0003 ms | Duty cycle 50.0 % | Pulse width 500.15 us`.
+    pub fn text(&self) -> String {
+        let (duty, width) = (self.duty.as_deref().unwrap_or("---"), self.width.as_deref().unwrap_or("---"));
+        format!("{} {} | Duty cycle {duty} | Pulse width {width}", self.other_name, self.other)
+    }
+}
+
+/// `v` in five digits with the prefix that fits it, as the counters are written (999.996 uWh is 1.0000 mWh, 1.0003 ms,
+/// 999.70 Hz): the number and the prefixed unit; `---` and the bare unit without a number.
+fn five_digits(v: f64, unit: &str) -> (String, String) {
+    match counter_places(v, 9) {
+        Some(p) => (p.text(v), format!("{}{unit}", p.prefix)),
+        None => ("---".to_string(), unit.to_string()),
+    }
+}
+
+/// A duration as the screen writes it: `0:17`, `1:02:03`.
+pub fn duration_text(seconds: u64) -> String {
+    let s = seconds;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+impl App {
+    /// The power functions' energy since its reset, as the Energy view writes it: the sums in five digits with the
+    /// prefix that fits each (the counters' way: 999.996 uWh is 1.0000 mWh), `---` before any time measured; the
+    /// times as durations; when the count began in the meter's time - the date before it from another day on, `---`
+    /// while the clock is not set.
+    pub fn energy_text(&self) -> EnergyText {
+        let e = self.meter.energy();
+        let measured = e.measured_ns > 0;
+        let five = |v: f64, unit: &str| five_digits(if measured { v } else { f64::NAN }, unit);
+        let since = if self.clock_is_set() {
+            let back = (self.meter.now_ns().saturating_sub(e.start_ns) / 1_000_000_000) as i64;
+            let now = self.local();
+            let start = super::clock::Civil::local(now.unix_s(self.utc_offset_min) - back, self.utc_offset_min);
+            if start.date() == now.date() {
+                start.time()
+            } else {
+                format!("{} {} {}", start.day, start.month_short(), start.hour_minute())
+            }
+        } else {
+            "---".to_string()
+        };
+        EnergyText {
+            energy: five(e.wh(), "Wh"),
+            charge: five(e.ah(), "Ah"),
+            time: duration_text(e.measured_ns / 1_000_000_000),
+            power: five(e.mean_watts(), "W"),
+            current: five(e.mean_amps(), "A"),
+            since,
+            without: (e.without_ns >= 1_000_000_000).then(|| duration_text(e.without_ns / 1_000_000_000)),
+        }
+    }
+
+    /// What came with a frequency's or a period's count, from the reading on show as measured (before REL): the
+    /// period beside a frequency, the frequency beside a period (a tap on it makes it the reading), the duty cycle and
+    /// the pulse width. `None` in the other functions.
+    pub fn counter_text(&self) -> Option<CounterText> {
+        let f = self.meter.settings().function;
+        let other_name = match f {
+            Function::Freq => "Period",
+            Function::Period => "Frequency",
+            _ => return None,
+        };
+        let last = self.last.as_ref().filter(|l| l.function == f);
+        let period = last.filter(|l| !l.overload && l.raw.is_finite() && l.raw > 0.0).map(|l| {
+            if f == Function::Freq {
+                1.0 / l.raw
+            } else {
+                l.raw
+            }
+        });
+        let duty = period.and(last.and_then(|l| l.duty_pct));
+        let other = |p: f64| join(if f == Function::Freq { five_digits(p, "s") } else { five_digits(1.0 / p, "Hz") });
+        Some(CounterText {
+            other_name,
+            other: period.map_or("---".into(), other),
+            duty: duty.map(|d| format!("{d:.1} %")),
+            width: period.zip(duty).map(|(p, d)| join(five_digits(p * d / 100.0, "s"))),
+        })
+    }
+
+    /// The power functions' column: `None` in the other functions, empty before a reading.
+    pub fn power_text(&self) -> Option<PowerText> {
+        let s = self.meter.settings();
+        if !s.function.is_power() {
+            return None;
+        }
+        let r = self.last.as_ref().or(self.newest.as_ref()).filter(|r| r.function == s.function);
+        Some(r.map_or_else(PowerText::default, |r| power_text(r, s.rate)))
+    }
+}
+
+/// See [`App::power_text`]. The amps in their range's places, as DC current's read-out writes them; the volts in those
+/// of the path's 40 V. A reading the meter cannot stand behind shows no number derived from it: the part past its
+/// limit reads OL; a load the rebuild cannot follow leaves DC's means, which the converters measure whatever the load
+/// does, and takes AC's RMS, which come from the same rebuild.
+pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
+    let ac = r.function == Function::AcPower;
+    let index = match r.range {
+        Range::Index(i) => i,
+        Range::Auto => 0,
+    };
+    let wire = r.function.wire();
+    let halves = rate.resolution_halves(r.function);
+    let fs = range::full_scale(wire, index as i8);
+    let limit = fs * range::overrange(wire, index as i8);
+    let (factor, prefix) = range_prefix(Function::Dci, fs);
+    let amps_at =
+        Places { factor, prefix, int: integer_places(limit / factor), dec: range_decimals(fs, factor, halves) };
+    let volts = range::POWER_VOLTS;
+    let volts_at =
+        Places { factor: 1.0, prefix: "", int: integer_places(volts), dec: range_decimals(volts, 1.0, halves) };
+    // the widest number of each: its limit, with a sign where it can be negative (DC)
+    let widest = |p: &Places, x: f64| p.text(if ac { x } else { -x });
+    let (wv, wa) = (widest(&volts_at, volts), widest(&amps_at, limit));
+    let amps_unit = format!("{prefix}A");
+    let mut t = PowerText { shape: if wa.len() >= wv.len() { wa } else { wv }, ..PowerText::default() };
+    let Some(p) = r.power else {
+        t.volts = ("---".into(), "V".into());
+        t.amps = ("---".into(), amps_unit);
+        return t;
+    };
+    let (v, a) =
+        if ac { (f64::from(p.volts_rms), f64::from(p.amps_rms)) } else { (f64::from(p.volts), f64::from(p.amps)) };
+    let unsteady = r.status.contains(Status::UNSTEADY);
+    let volts_over = !v.is_finite() || v.abs() > volts;
+    let amps_over = !a.is_finite() || a.abs() > limit;
+    let lost = ac && unsteady;
+    let part = |over: bool, at: &Places, x: f64| {
+        if over {
+            OVERLOAD.to_string()
+        } else if lost {
+            "---".to_string()
+        } else {
+            at.text(x)
+        }
+    };
+    t.volts = (part(volts_over, &volts_at, v), "V".into());
+    t.amps = (part(amps_over, &amps_at, a), amps_unit);
+    let number = r.raw.is_finite() && !r.overload;
+    if ac && number && !unsteady {
+        let s = v * a;
+        if s.is_finite() && s > 0.0 {
+            t.pf = format!("PF {:.3}", r.raw / s);
+            if let Some(w) = places(r, rate) {
+                t.va = format!("{} {}VA", w.text(s), w.prefix);
+            }
+        }
+    }
+    let amount = |x: f64| format!("{} {prefix}A", (x / factor * 1e6).round() / 1e6);
+    (t.why, t.means) = if unsteady {
+        ("Unsteady load", vec!["it changes at 7 to 12 Hz".into()])
+    } else if amps_over {
+        ("Overload", vec![format!("amps over {}", amount(limit))])
+    } else if volts_over {
+        ("Overload", vec![format!("volts over {volts} V")])
+    } else if !number {
+        ("Overload", Vec::new())
+    } else {
+        ("", Vec::new())
+    };
+    t
+}
+
 /// What the block beside the reading says of its uncertainty. `figure` is the number and its unit while the
 /// specification holds (`shape` then is the widest number the range can show, so the block keeps its width);
 /// otherwise `why` says in a word why there is none. `lines` stand under it, three at most: the sheet's line, what is
@@ -557,4 +800,85 @@ fn uncertainty_number(m: &Measured, u: f64) -> (String, &'static str, String) {
         format!("{:.dec$}", (v / factor * scale - 1e-9).ceil() / scale)
     };
     (up(u), prefix, up(hi.max(u)))
+}
+
+#[cfg(test)]
+mod power_tests {
+    use super::*;
+    use opendm858_hal::dm858::frontend::PowerParts;
+
+    fn reading(function: Function, range: u8, watts: f64, parts: PowerParts, status: Status) -> Reading {
+        Reading {
+            raw: watts,
+            value: watts,
+            function,
+            range: Range::Index(range),
+            overload: status.intersects(Status::OVERLOAD | Status::SATURATED),
+            status,
+            unit: Unit::Watt,
+            calculation: None,
+            rel: None,
+            timestamp_ns: 0,
+            duty_pct: None,
+            internal_temp_c: None,
+            power: Some(parts),
+        }
+    }
+
+    const DC: PowerParts = PowerParts { volts: 5.02, amps: 0.0846, volts_rms: f32::NAN, amps_rms: f32::NAN };
+    const AC: PowerParts = PowerParts { volts: 0.0, amps: 0.0, volts_rms: 12.0, amps_rms: 0.045 };
+
+    #[test]
+    fn the_volts_and_the_amps_stand_in_their_places() {
+        let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::NONE), Rate::Medium);
+        assert_eq!((t.volts, t.amps), (("5.02".into(), "V".into()), ("84.60".into(), "mA".into())));
+        assert_eq!(t.shape, "-120.00", "the widest: 120 mA with its sign");
+        assert_eq!((t.pf.as_str(), t.va.as_str(), t.why), ("", "", ""), "DC power: no power factor");
+        // Slow: a digit more
+        let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::NONE), Rate::Slow);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str()), ("5.020", "84.600"));
+        // AC power: the RMS, its power factor and its apparent power, no sign
+        let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, Status::NONE), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.shape.as_str()), ("12.00", "45.00", "120.00"));
+        assert_eq!((t.pf.as_str(), t.va.as_str()), ("PF 0.870", "0.540 VA"));
+    }
+
+    #[test]
+    fn a_sum_keeps_five_digits_and_carries_into_the_next_prefix() {
+        let s = |v: f64| join(five_digits(v, "Wh"));
+        assert_eq!(s(208.4512e-6), "208.45 \u{b5}Wh");
+        assert_eq!(s(999.996e-6), "1.0000 mWh", "the rounding's carry: the next prefix");
+        assert_eq!(s(0.04), "40.000 mWh");
+        assert_eq!(s(-2.5), "-2.5000 Wh", "a battery charged: the sum below zero");
+        assert_eq!(s(1234.5), "1.2345 kWh");
+        assert_eq!(s(f64::NAN), "--- Wh");
+        // the counter's: a period, a frequency carried into kilohertz
+        assert_eq!(join(five_digits(1.00030009e-3, "s")), "1.0003 ms");
+        assert_eq!(join(five_digits(999.9996, "Hz")), "1.0000 kHz");
+        assert_eq!((duration_text(17), duration_text(3723)), ("0:17".to_string(), "1:02:03".to_string()));
+    }
+
+    #[test]
+    fn a_reading_without_a_number_says_why_and_shows_nothing_from_it() {
+        // a load the rebuild cannot follow: DC keeps its means, AC loses its RMS and the power factor
+        let flags = Status::OVERLOAD | Status::UNSTEADY;
+        let t = power_text(&reading(Function::DcPower, 3, 0.43, DC, flags), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "84.60", "Unsteady load"));
+        assert_eq!(t.means, ["it changes at 7 to 12 Hz"]);
+        let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, flags), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.pf.as_str(), t.va.as_str()), ("---", "---", "", ""));
+        // the amps past their range's limit
+        let over = PowerParts { amps: 0.15, ..DC };
+        let t = power_text(&reading(Function::DcPower, 3, f64::NAN, over, Status::OVERLOAD), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "OL", "Overload"));
+        assert_eq!(t.means, ["amps over 120 mA"]);
+        let t = power_text(&reading(Function::DcPower, 2, f64::NAN, over, Status::OVERLOAD), Rate::Medium);
+        assert_eq!(t.means, ["amps over 12 mA"]);
+        // the volts past the path's 40 V
+        let high = PowerParts { volts: 41.0, ..DC };
+        let flags = Status::OVERLOAD | Status::SATURATED;
+        let t = power_text(&reading(Function::DcPower, 3, f64::NAN, high, flags), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.why), ("OL", "Overload"));
+        assert_eq!(t.means, ["volts over 40 V"]);
+    }
 }

@@ -325,8 +325,15 @@ impl Fuzz {
             _ => 0.05 + (self.rng.below(2000) as f64 - 1000.0) * 1e-5,
         };
         let n = self.rng.below(30) + 1;
-        self.note(format!("{n} readings at {v}"));
-        self.app.set_input(v);
+        // now and then the power functions' volts and amps: the volts as the rest read them, amps of their own
+        if self.rng.chance(0.25) {
+            let amps = self.rng.pick(&[0.0, 1e-5, 0.0084, 0.15, 3.0, -0.02]);
+            self.note(format!("{n} readings at {v} V, {amps} A"));
+            self.app.set_power_input(v, amps);
+        } else {
+            self.note(format!("{n} readings at {v}"));
+            self.app.set_input(v);
+        }
         if self.rng.chance(0.2) {
             let noise = self.rng.pick(&[0.0, 1e-4, 0.01, 0.3]);
             let _ = self.app.set_noise(noise);
@@ -342,7 +349,7 @@ impl Fuzz {
 
     fn act(&mut self) {
         use opendm858_dmm::Function;
-        let a = match self.rng.below(16) {
+        let a = match self.rng.below(20) {
             0 => Action::TrendClear,
             1 => Action::TrendLive,
             2 => Action::TrendSpanSet(self.rng.pick(&TrendSpan::ALL)),
@@ -358,6 +365,12 @@ impl Fuzz {
             12 => Action::Section(self.rng.pick(&crate::app::Section::ALL)),
             13 => Action::LimitToggle,
             14 => Action::FilterSet(self.rng.below(crate::app::FILTERS.len() as u64) as u8),
+            // the keys as a finger presses them (the shared ones their variant), the reading card's switches, the
+            // energy's reset - refused where they do not belong, which is a move too
+            15 => Action::Key(self.rng.pick(&layout::FN_ROW)),
+            16 => Action::FourWire,
+            17 => Action::CounterSwap,
+            18 => Action::EnergyReset,
             _ => Action::Back,
         };
         self.note(format!("{a:?}"));

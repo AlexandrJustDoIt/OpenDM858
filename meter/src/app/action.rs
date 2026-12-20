@@ -19,6 +19,14 @@ use super::{App, Armed, ListKind, Overlay, Page, Screen, Second, Section, TrendS
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Function(Function),
+    /// A key of the bottom row: its function, or the variant a shared key stands for (`App::key_function`).
+    Key(Function),
+    /// The reading card's 4W: resistance 2-wire to 4-wire and back.
+    FourWire,
+    /// A tap on the counter's other value at the reading card's foot: the period the reading, or the frequency.
+    CounterSwap,
+    /// The Energy view's RESET: the power functions' energy starts over.
+    EnergyReset,
     /// `AUTO` range.
     Auto,
     /// Fixed range index for the current function.
@@ -430,16 +438,25 @@ impl App {
         match a {
             Action::Function(f) => {
                 // pressing the function the meter is in changes nothing: the trend and the read-out stay
-                if f != self.meter.settings().function {
-                    self.meter.set_function(f);
-                    // a reading carries the unit of the function it was taken in: drop it, or the
-                    // new function shows the old value with the old unit (ohms on the Sensor screen)
-                    self.last = None;
-                    self.display.reset();
-                    self.save_state();
-                }
+                self.measure_function(f);
                 self.screen = Screen::Main;
             }
+            Action::Key(k) => {
+                let f = self.key_function(k);
+                self.measure_function(f);
+                self.screen = Screen::Main;
+            }
+            Action::FourWire => match self.meter.settings().function {
+                Function::Ohm2 => self.measure_function(Function::Ohm4),
+                Function::Ohm4 => self.measure_function(Function::Ohm2),
+                _ => return Err("4W is resistance's".into()),
+            },
+            Action::CounterSwap => match self.meter.settings().function {
+                Function::Freq => self.measure_function(Function::Period),
+                Function::Period => self.measure_function(Function::Freq),
+                _ => return Err("Frequency and period swap only while one is measured".into()),
+            },
+            Action::EnergyReset => self.meter.clear_energy(),
             Action::Auto => {
                 // the calculations are off on AUTO; REL, a lens on the readings whatever their range, stays
                 if self.meter.calculation() != Calculation::None {

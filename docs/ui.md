@@ -24,7 +24,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - LIMITS - PASS or FAIL in its colour while the limit test is on, and a panel under it - and the settings) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
   | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
-  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
+  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
   | `pages.slint` | the screens in the body (Functions, 2ND), the install question, the keyboards |
@@ -64,24 +64,36 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
   colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
-  beyond the calibration points, overload, no specification.
+  beyond the calibration points, overload, no specification. The power functions have no specification: in its place
+  stand what the watts came from - the volts and the amps (DC power's means, AC power's RMS), right-aligned on one
+  edge, the amps in their range's places, the volts in those of the path's 40 V - and under them AC power's power
+  factor and apparent power. A reading without a number says why there instead, and shows nothing derived from it:
+  "Overload" with the part past its limit (OL in its line: the amps over their range, or the volts over 40 V), or
+  "Unsteady load" for a load that changes at 7 to 12 Hz, where the converters' rebuild cannot follow it: DC power
+  keeps its means, which the converters measure whatever the load does; AC power loses its RMS, which come from the
+  same rebuild.
   In DC volts, at its foot, the
   input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input
   impedance), 11.2 MOhm from 10 V up; over it, in the warning colour, "Peaks over range" when the reading is OL for
   its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts, alone,
   when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). While dB is on, SET 0 dB
   stands at the foot: it makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference
-  follows), and the one line over it is the warning, else the input impedance. The
+  follows), and the one line over it is the warning, else the input impedance. Resistance has 4W there, lit while it
+  reads 4-wire; a tap switches between 2-wire and 4-wire. Frequency and period are one measurement, the counter's:
+  the one that is not the reading stands there, at the uncertainty's size - the period beside a frequency, the
+  frequency beside a period - and a tap makes it the reading. The
   limit test is the rail's LIMITS button, PASS or FAIL in its colour; the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
   the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
   the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
   last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
   300 ms after a conversion with peaks over its range, so the conversions between a clipped swing's peaks, which
-  look sound and are not, never show. A frequency and a period
-  have no bar: the duty cycle, the pulse width and the reciprocal stand there.
-- **The section** under it shows one of four views on one frame, picked by its tabs (`App::section`, kept in the
-  settings): the trend, the histogram, the statistics, and the 2ND measurement where the front end has one. The tab
+  look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
+  volts' 40 V; DC power's from the centre. A frequency and a period
+  have no bar: the duty cycle and the pulse width stand there.
+- **The section** under it shows one of five views on one frame, picked by its tabs (`App::section`, kept in the
+  settings): the trend, the histogram, the statistics, the energy in the power functions, and the 2ND measurement
+  where the front end has one (`App::section_shown`: elsewhere the trend stands for the last two). The tab
   row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
   against. Cursors and a look back belong to the trend: another tab returns it to now.
   - *Trend:* the readings in columns of time; behind them the average since the last clear as a line and one
@@ -102,8 +114,19 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   - *Statistics:* the highest, the lowest and their distance in the reading's places, the average and the standard
     deviation with one place more, the drift a minute (the slope of the line through the readings, in the places of
     the range's uncertainty), the readings a second, and how many readings the limit test failed.
+  - *Energy* (DC and AC power): the power and the current summed over the time measured, since the energy's own
+    RESET or the function's start - CLEAR, the readings', leaves it - in the statistics' grid: the energy, the charge
+    (AC power's from the RMS current) and the time measured, the sums in five digits; the average power and current
+    over that time, and when the count began (its date too from the next day on); and, while there was any, the time
+    the readings had no number, which the sums leave out (`core::energy`). It counts while the readings run free, not
+    while held or triggered.
   - *2nd:* a second function on the same input: its function (a button that opens the functions to pick from),
     SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
+- **The function keys** along the bottom: DC and AC volts, current and power, then resistance, capacitance,
+  continuity, the diode, the counter and the sensor. Resistance and the counter are a key each for two functions -
+  2-wire and 4-wire, frequency and period - named for the one they stand for: the one measuring, else the one last
+  measured (`App::key_function`, kept in the settings); the reading card switches between the two. The power
+  functions' ranges are the amps', all of them on autorange.
 
 ### The limit test
 

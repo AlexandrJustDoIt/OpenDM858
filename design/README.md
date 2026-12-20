@@ -23,6 +23,8 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 - The limit test's sounds (LIMITS opens its panel) play in the browser as the meter plays them on its buzzer, once
   the page has had a first click; the side panel lists what was heard. *Signal: Probing* moves the reading in and out
   of the limits as probes on parts do.
+- *Signal: Flicker at 8 Hz* is a load whose power changes where the power functions cannot follow it: DC and AC power
+  read OL and say why.
 - `#pal=light&sig=steady` in the address opens it in a palette and a signal; `#set=cal` opens a settings section, and
   `#set=cal:cal-dcv-0` a page in it (the calibration of DC volts' 100 mV range).
 
@@ -31,7 +33,7 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 | File | What |
 |---|---|
 | `palettes.js` | the palettes: each a set of colours by what they are for |
-| `sim.js` | the simulated meter: functions, ranges, a signal, readings at the rate's pace, statistics, a 2ND measurement |
+| `sim.js` | the simulated meter: functions, ranges, a signal, readings at the rate's pace, statistics, a 2ND measurement, power's volts and amps and its energy |
 | `screen.js` | the screen's markup from the meter's state: the rail, the reading card, the section with its tabs, the function keys, the lists, the curtain |
 | `live.js` | the loop: fills the screen's hooks every frame, draws the charts, handles the buttons, the curtain and the gestures |
 | `qr.js` | the QR code of the curtain's Network pane |
@@ -64,7 +66,10 @@ is rounded, which places it has and what its uncertainty is come from the measur
   none;
 - looking back in the trend, the firmware's tab row offers LIVE and its plot shows what the cursors read; while REL is
   on the row names the reference;
-- the trend's value scale takes three to six round steps, and its times share one unit.
+- the trend's value scale takes three to six round steps, and its times share one unit;
+- a frequency and a period have no bar graph: their duty cycle and pulse width stand in its place; PASS and FAIL are
+  the rail's LIMITS button, so the card's foot - SET 0 dB, resistance's 4W, the counter's other value - starts at the
+  card's left edge.
 
 The curtain is designed here and not yet built in the firmware.
 

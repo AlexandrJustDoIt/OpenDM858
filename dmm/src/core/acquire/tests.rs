@@ -1041,14 +1041,17 @@ fn power_reads_watts_and_ranges_on_the_amps() {
     check(&rig);
     let r = *rig.readings().last().unwrap();
     let p = r.power.unwrap();
-    assert!((r.value - 0.1).abs() < 1e-6 && (p.volts_rms - 2.0).abs() < 1e-4 && (p.amps_rms - 0.05).abs() < 1e-6, "{r:?}");
+    assert!(
+        (r.value - 0.1).abs() < 1e-6 && (p.volts_rms - 2.0).abs() < 1e-4 && (p.amps_rms - 0.05).abs() < 1e-6,
+        "{r:?}"
+    );
     assert_eq!(rig.label(&r).range, 3, "50 mA: the 100 mA range");
-    // autorange stays on the mA jack's ranges: 0.5 A is an overload there; the 1 A range set by hand reads it
+    // autorange takes every range: 0.5 A goes to the 1 A range; set by hand, that range reads it as well
     rig.input(Function::Aci, 0.5);
-    let until = rig.now + 3 * S;
+    let until = rig.now + 6 * S;
     rig.run(until, 0, 0);
     let r = *rig.readings().last().unwrap();
-    assert!(r.status.contains(Status::OVERLOAD) && rig.label(&r).range == 3, "{r:?}");
+    assert!((r.value - 1.0).abs() < 1e-5 && r.is_measurement() && rig.label(&r).range == 4, "{r:?}");
     rig.set(Setup { function: Function::AcPower, range: Range::Index(4), ..setup });
     let until = rig.now + 3 * S;
     rig.run(until, 0, 0);

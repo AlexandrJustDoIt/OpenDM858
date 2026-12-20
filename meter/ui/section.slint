@@ -1,15 +1,16 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// The section under the reading: the trend, the histogram, the statistics and the 2ND measurement, one at a time,
-// picked by folder tabs. The tabs stand on the screen's ground over the panel, on the rail's grid (a tab as wide as a
-// rail button, the same gap apart); the open one rises out of the panel, joined to it by concave fillets. At the row's
-// right what CLEAR resets, in words, then CLEAR, under the rail's menu button. Every view keeps one frame inside the
-// panel: a top line and a bottom line 135 px apart, with a scale's labels in the 20 px below.
+// The section under the reading: the trend, the histogram, the statistics, the power functions' energy and the 2ND
+// measurement, one at a time, picked by folder tabs. The tabs stand on the screen's ground over the panel, on the
+// rail's grid (a tab as wide as a rail button, the same gap apart); the open one rises out of the panel, joined to it
+// by concave fillets. At the row's right what CLEAR resets, in words, then CLEAR, under the rail's menu button. Every
+// view keeps one frame inside the panel: a top line and a bottom line 135 px apart, with a scale's labels in the 20 px
+// below.
 
 import { Theme } from "theme.slint";
 import { Grid } from "grid.slint";
-import { Meter, AxisLabel, BarLabel } from "meter.slint";
+import { Meter, AxisLabel, BarLabel, StatCell } from "meter.slint";
 import { BaseText, Btn, MarkLabel } from "widgets.slint";
 import { Icon } from "icons.slint";
 import { RailBtn } from "rail.slint";
@@ -115,7 +116,8 @@ component TrendView inherits Chart {
 // value right-aligned on one edge (the points line up and nothing moves as it changes), the unit hung after it. The
 // first row's digits start on the frame's top line, the last row stands on its bottom line.
 component StatsView inherits Rectangle {
-    for cell[i] in Meter.stat-cells: Rectangle {
+    in property <[StatCell]> cells: Meter.stat-cells;
+    for cell[i] in root.cells: Rectangle {
         property <length> cx: Math.floor(i / 3) * 320px;
         property <length> base: Math.mod(i, 3) == 0 ? 19px : Math.mod(i, 3) == 1 ? 77px : root.height;
         BaseText {
@@ -142,6 +144,25 @@ component StatsView inherits Rectangle {
             font-size: 14px;
             font-weight: 500;
         }
+    }
+}
+
+// The power functions' energy since its reset, in the statistics' grid: the energy, the charge and the time measured;
+// the mean power and current over that time and when the count began; in the third column the time without a
+// number (overloads, which the sums leave out), while there was any - and RESET, centred on the first row's digits.
+// The tab row's CLEAR is the readings' and leaves the energy alone.
+component EnergyView inherits StatsView {
+    cells: Meter.energy-cells;
+    Btn {
+        x: 640px;
+        y: 19px - 9px - Grid.btn-h / 2;
+        width: Grid.rail-w;
+        height: Grid.btn-h;
+        text: "RESET";
+        font-size: 14px;
+        spacing: 0.56px;
+        enabled: !Meter.remote;
+        clicked => { Meter.energy-reset(); }
     }
 }
 
@@ -251,7 +272,7 @@ export component Section inherits Rectangle {
     // histogram's (40 px for its last label's unit), and the 2ND's own, from the 2nd tab's left edge
     out property <int> points: Math.floor((root.frame-w - 50px - (Meter.section == 1 ? 40px : 76px)) / 1px);
     out property <int> rows: Math.floor(root.frame-h / 1px);
-    out property <int> second-points: Math.floor((root.width - root.frame-x - root.tab-x(3) - 50px) / 1px);
+    out property <int> second-points: Math.floor((root.width - root.frame-x - root.tab-x(root.place(3)) - 50px) / 1px);
     // what the trend's drawing has beyond its plot for the marks' arrows: columns at its right (a gap, the arrow, a
     // gap before the values), and rows above and below (half an arrow)
     out property <int> arrow-room: 12;
@@ -260,7 +281,7 @@ export component Section inherits Rectangle {
     // 2ND's own
     out property <length> plot-x: root.frame-x + 50px;
     out property <length> plot-y: root.frame-y;
-    out property <length> second-plot-x: root.tab-x(3) + 50px;
+    out property <length> second-plot-x: root.tab-x(root.place(3)) + 50px;
     // the band the charts are drawn in: the panel's width, and the frame's rows with those over it, where the trend's
     // unit stands, and under it, where the time's labels do - the trend draws them with its chart
     out property <length> band-x: Grid.edge;
@@ -274,12 +295,21 @@ export component Section inherits Rectangle {
     pure function tab-end(i: int) -> length {
         return Math.round((Grid.key-x(0) + i * (Grid.rail-w + Grid.gap) + Grid.rail-w) / 1px) * 1px;
     }
-    pure function tab-name(i: int) -> string {
-        return i == 0 ? "Trend" : i == 1 ? "Histogram" : i == 2 ? "Statistics" : "2nd";
+    // the tabs: the trend, the histogram and the statistics; then the energy (the power functions) and the 2nd (where
+    // there is one). A view's tab's place, and the view of a place
+    property <int> tabs: 3 + (Meter.energy-tab ? 1 : 0) + (Meter.second-tab ? 1 : 0);
+    pure function place(view: int) -> int {
+        return view < 3 ? view : view == 4 ? 3 : Meter.energy-tab ? 4 : 3;
+    }
+    pure function view(i: int) -> int {
+        return i < 3 ? i : i == 3 && Meter.energy-tab ? 4 : 3;
+    }
+    pure function tab-name(view: int) -> string {
+        return view == 0 ? "Trend" : view == 1 ? "Histogram" : view == 2 ? "Statistics" : view == 4 ? "Energy" : "2nd";
     }
     property <length> r: Grid.card-radius;
-    property <length> open-x: root.tab-x(Meter.section);
-    property <length> open-end: root.tab-end(Meter.section);
+    property <length> open-x: root.tab-x(root.place(Meter.section));
+    property <length> open-end: root.tab-end(root.place(Meter.section));
 
     // the panel, in the two pieces above and below the band the charts are drawn in: there the pixels under the
     // screen's items are the panel's colour already, with the chart on show in them (src/ui/under.rs). Under the
@@ -361,25 +391,26 @@ export component Section inherits Rectangle {
     }
 
     // the tabs' names; the 2nd's dot hangs after its word while it measures: green running, the hold colour held
-    for i in (Meter.second-tab ? 4 : 3): Rectangle {
+    for i in root.tabs: Rectangle {
+        property <int> shows: root.view(i);
         x: root.tab-x(i);
         y: 0px;
         width: root.tab-end(i) - self.x;
         height: 44px;
         accessible-role: button;
-        accessible-label: root.tab-name(i);
-        accessible-action-default => { Meter.section-pick(i); }
+        accessible-label: root.tab-name(self.shows);
+        accessible-action-default => { Meter.section-pick(self.shows); }
         name := Text {
             x: (parent.width - self.preferred-width) / 2;
             y: root.row-y;
             height: Grid.rail-h;
-            text: root.tab-name(i);
-            color: i == Meter.section || tab-touch.pressed ? Theme.text : Theme.dim;
+            text: root.tab-name(parent.shows);
+            color: parent.shows == Meter.section || tab-touch.pressed ? Theme.text : Theme.dim;
             font-size: 14px;
             font-weight: 500;
             vertical-alignment: center;
         }
-        if i == 3 && Meter.second-on: Rectangle {
+        if root.view(i) == 3 && Meter.second-on: Rectangle {
             x: name.x + name.preferred-width + 6px;
             y: root.row-y + Grid.rail-h / 2 - 4px;
             width: 8px;
@@ -388,7 +419,7 @@ export component Section inherits Rectangle {
             background: Meter.holding ? Theme.hold : Theme.ok;
         }
         tab-touch := TouchArea {
-            clicked => { Meter.section-pick(i); }
+            clicked => { Meter.section-pick(parent.shows); }
         }
     }
 
@@ -463,6 +494,12 @@ export component Section inherits Rectangle {
         y: root.frame-y;
         width: root.frame-w;
         height: root.frame-h;
-        chart-x: root.tab-x(3) - root.frame-x;
+        chart-x: root.tab-x(root.place(3)) - root.frame-x;
+    }
+    if Meter.section == 4: EnergyView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
     }
 }

@@ -15,8 +15,8 @@
 //! the overload and no-data conventions), [`sensor`] (temperature from a sensor's EMF or resistance), [`filter`] (the
 //! user's averaging filter), [`trigger`] (the trigger model), [`acquire`] (the acquisition that owns the front end
 //! and emits the readings), [`memory`] (the ring of readings, read without locks), [`columns`] (a chart's view of
-//! it), [`instrument`] (commands, statistics, the calculation, snapshots, and a stepper on the caller's clock) and
-//! [`runtime`] (the instrument on its own thread).
+//! it), [`energy`] (the power functions' energy), [`instrument`] (commands, statistics, the calculation, snapshots,
+//! and a stepper on the caller's clock) and [`runtime`] (the instrument on its own thread).
 
 pub mod acquire;
 pub mod bar;
@@ -24,6 +24,7 @@ pub mod beeper;
 pub mod columns;
 pub mod config;
 pub mod csv;
+pub mod energy;
 pub mod filter;
 pub mod format;
 pub mod instrument;

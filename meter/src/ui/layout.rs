@@ -60,17 +60,18 @@ const LIST_TOP: i32 = TOP.h + 16;
 /// Where a list's rows end at the latest, so its panel ends with the body: a longer list scrolls.
 pub(crate) const LIST_END: i32 = BODY.y + BODY.h - GAP;
 
+/// The ranges under the range button (the power functions' are the amps').
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
     let (h, mut y) = (LIST_ROW, LIST_TOP);
     let mut out = Vec::new();
-    let mut push = |label: String, action: Action, active: bool| {
-        out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value: String::new(), action, active });
+    let mut push = |label: String, value: String, action: Action, active: bool| {
+        out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value, action, active });
         y += h + GAP;
     };
-    push("AUTO".into(), Action::Auto, s.range == Range::Auto);
+    push("AUTO".into(), String::new(), Action::Auto, s.range == Range::Auto);
     for i in 0..hw_range::range_count(s.function.wire()) as u8 {
-        push(full_scale_label(s.function, i), Action::Range(i), s.range == Range::Index(i));
+        push(full_scale_label(s.function, i), String::new(), Action::Range(i), s.range == Range::Index(i));
     }
     out
 }
@@ -142,19 +143,20 @@ pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     s
 }
 
-/// The bottom function row: one button per mode (mode glyphs, diode and continuity separate, as are
-/// frequency and the temperature sensor).
+/// The bottom function row: DC and AC volts, current and power, then the front panel's others. Resistance and the
+/// counter are a key each for two functions (2-wire and 4-wire, frequency and period): their key measures the variant
+/// `App::key_function` gives, and the reading card switches between the two.
 pub(crate) const FN_ROW: [Function; 12] = [
     Function::Dcv,
     Function::Acv,
     Function::Dci,
     Function::Aci,
+    Function::DcPower,
+    Function::AcPower,
     Function::Ohm2,
-    Function::Ohm4,
     Function::Cap,
     Function::Cont,
     Function::Diode,
-    Function::Period,
     Function::Freq,
     Function::Sensor,
 ];
@@ -496,17 +498,6 @@ pub(crate) fn unit_mul(unit: &str) -> f64 {
     else if unit.starts_with('n') { 1e-9 }
     else if unit.starts_with('p') { 1e-12 }
     else { 1.0 }
-}
-
-pub(crate) fn fmt_seconds(v: f64) -> String {
-    if !v.is_finite() || v <= 0.0 { return "---".to_string(); }
-    let (scaled, prefix) = if v >= 1.0 { (v, "") }
-        else if v >= 1e-3 { (v * 1e3, "m") }
-        else if v >= 1e-6 { (v * 1e6, "\u{b5}") }
-        else if v >= 1e-9 { (v * 1e9, "n") }
-        else { (v * 1e12, "p") };
-    let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
-    format!("{scaled:.digits$} {prefix}s")
 }
 
 /// Install and Cancel under the install question.

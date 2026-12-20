@@ -52,8 +52,10 @@ export component Btn inherits Rectangle {
     in property <string> text;
     // what a script presses it by, where its text is not it
     in property <string> name: root.text;
-    // a second text at the right edge, dimmed (a menu row's setting)
+    // a second text at the right edge, dimmed (a menu row's setting; a list row's note, smaller in the dim colour)
     in property <string> value;
+    in property <color> value-color: Theme.value-fg;
+    in property <length> value-size: 16px;
     in property <bool> active;
     in property <bool> on;
     in property <length> font-size: 16px;
@@ -95,8 +97,8 @@ export component Btn inherits Rectangle {
         text: root.value;
         // the setting or the reading at the right edge: the theme's value colour (green on the dark
         // themes), 16 px Medium so the strokes are more than a pixel of half-covered antialiasing
-        color: Theme.value-fg;
-        font-size: 16px;
+        color: root.value-color;
+        font-size: root.value-size;
         font-weight: 500;
         horizontal-alignment: right;
         vertical-alignment: center;

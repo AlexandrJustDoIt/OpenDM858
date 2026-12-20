@@ -15,6 +15,7 @@ use opendm858_dmm::core::acquire::Setup;
 use opendm858_dmm::core::bar::Bar;
 use opendm858_dmm::core::beeper::Sound;
 use opendm858_dmm::core::config::{FilterKind, FilterSpec};
+use opendm858_dmm::core::energy::Energy;
 use opendm858_dmm::core::instrument::{Command, CommandError, Snapshot, Stepper};
 use opendm858_dmm::core::limits::Limits;
 use opendm858_dmm::core::math::{Calculation, Quantity};
@@ -155,6 +156,18 @@ impl CoreMeter {
         let sim = self.sim.as_ref().ok_or("input is only supported with the simulated front end")?;
         sim.set_all(v);
         self.input = v;
+        Ok(())
+    }
+
+    /// The power functions' input: `volts` on the V jack, `amps` through the current jack - every function reads the
+    /// volts, the current functions (and power's amps) the amps.
+    pub fn set_power_input(&mut self, volts: f64, amps: f64) -> Result<(), &'static str> {
+        let sim = self.sim.as_ref().ok_or("input is only supported with the simulated front end")?;
+        sim.set_all(volts);
+        for f in [Function::Dci, Function::Aci] {
+            sim.set_input(f.wire(), amps);
+        }
+        self.input = volts;
         Ok(())
     }
 
@@ -308,6 +321,16 @@ impl CoreMeter {
     /// The statistics since the last clear.
     pub fn statistics(&self) -> Stats {
         self.snap.stats
+    }
+
+    /// The power functions' energy since its reset.
+    pub fn energy(&self) -> Energy {
+        self.snap.energy
+    }
+
+    /// The energy starts over (the readings and their statistics stay).
+    pub fn clear_energy(&mut self) {
+        let _ = self.call(Command::ClearEnergy);
     }
 
     fn call(&mut self, c: Command) -> Result<(), CommandError> {

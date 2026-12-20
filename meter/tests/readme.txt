@@ -43,11 +43,12 @@ press Display
 shot target/test-shots/readme-settings-display.png
 press Close
 
-# a 500 uF capacitor: REL taken with the leads open, as the data sheet asks, then the capacitor, and a clear so the
-# trend and the statistics are the capacitor's alone
+# a 500 uF capacitor: REL taken with the leads open, as the data sheet asks - once they have a reading (a capacitance
+# gate takes most of a second, autorange a few) - then the capacitor, and a clear so the trend and the statistics are
+# the capacitor's alone
 input 0
 press CAP
-frames 30
+frames 200
 press REL
 input 0.0005
 frames 20
@@ -69,3 +70,18 @@ press 750 V
 input 500
 frames 150
 shot target/test-shots/readme-freq-dark.png
+
+# DC power: a load on 5 V drawing 84.6 mA, its volts and amps beside the watts; then AC power's energy on its own tab,
+# in the light theme
+input 5.02 0.0846
+press DCW
+frames 150
+shot target/test-shots/readme-power-dark.png
+input 12 0.045
+press ACW
+press Energy
+frames 150
+theme light
+shot target/test-shots/readme-energy-light.png
+theme dark
+press Trend

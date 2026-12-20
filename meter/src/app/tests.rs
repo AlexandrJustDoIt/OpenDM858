@@ -1954,3 +1954,70 @@ fn under_the_range_reads_ul_and_says_why() {
         "Too small | below what this range measures"
     );
 }
+
+/// Resistance and the counter are a key each: it measures the variant measuring, else the one last measured; the
+/// card's 4W and the counter's other value switch between the two, and the key follows.
+#[test]
+fn the_shared_keys_remember_their_variant() {
+    let mut app = clocked();
+    press(&mut app, Action::Key(Function::Ohm2));
+    assert_eq!(app.meter.settings().function, Function::Ohm2);
+    press(&mut app, Action::FourWire);
+    assert_eq!(app.meter.settings().function, Function::Ohm4);
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!(app.key_function(Function::Ohm2), Function::Ohm4, "the key stands for 4-wire now");
+    press(&mut app, Action::Key(Function::Ohm2));
+    assert_eq!(app.meter.settings().function, Function::Ohm4);
+    press(&mut app, Action::FourWire);
+    assert_eq!(app.meter.settings().function, Function::Ohm2);
+    // the counter: frequency first, the period after a swap, and again from another function
+    press(&mut app, Action::Key(Function::Freq));
+    assert_eq!(app.meter.settings().function, Function::Freq);
+    press(&mut app, Action::CounterSwap);
+    assert_eq!(app.meter.settings().function, Function::Period);
+    press(&mut app, Action::Key(Function::Dcv));
+    press(&mut app, Action::Key(Function::Freq));
+    assert_eq!(app.meter.settings().function, Function::Period);
+    // a key's function as a script or a program sets it: the key follows that too
+    press(&mut app, Action::Function(Function::Freq));
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!(app.key_function(Function::Freq), Function::Freq);
+    {
+        use opendm858_dmm::scpi::{Change, Instrument};
+        let mut program = super::Remote { app: &mut app, frame: None };
+        program.apply(Change::Function(Function::Ohm4)).unwrap();
+        program.apply(Change::Function(Function::Dcv)).unwrap();
+    }
+    assert_eq!(app.key_function(Function::Ohm2), Function::Ohm4, "4-wire, as the program last measured");
+    // the switches only where they belong
+    assert!(app.apply(Action::FourWire).is_err() && app.apply(Action::CounterSwap).is_err());
+}
+
+/// The Energy view only on the power functions; elsewhere the section shows the trend, and the energy's tab waits.
+#[test]
+fn the_energy_view_is_the_power_functions() {
+    let mut app = clocked();
+    press(&mut app, Action::Key(Function::DcPower));
+    press(&mut app, Action::Section(Section::Energy));
+    assert_eq!(app.section_shown(), Section::Energy);
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!((app.section, app.section_shown()), (Section::Energy, Section::Trend));
+    press(&mut app, Action::Key(Function::AcPower));
+    assert_eq!(app.section_shown(), Section::Energy);
+}
+
+/// The energy counts while a power function measures; its RESET starts it over and leaves the readings' statistics.
+#[test]
+fn the_energy_resets_apart_from_the_statistics() {
+    let mut app = clocked();
+    app.set_power_input(5.0, 0.008);
+    press(&mut app, Action::Key(Function::DcPower));
+    (0..40).for_each(|_| app.measure());
+    let e = app.meter.energy();
+    assert!(e.measured_ns > 1_000_000_000 && (e.mean_watts() - 0.04).abs() < 1e-6, "{e:?}");
+    let n = app.meter.statistics().n();
+    app.run(Action::EnergyReset);
+    let after = app.meter.energy();
+    assert!(after.measured_ns < 500_000_000 && after.start_ns > e.start_ns, "from the reset on: {after:?}");
+    assert!(app.meter.statistics().n() >= n, "the readings' statistics stay");
+}

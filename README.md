@@ -7,8 +7,9 @@ small Rust application that runs the meter directly. It boots over USB (FEL) or 
 recovery slot of the meter's own eMMC - next to the stock system, which keeps booting untouched. Measurements are
 real and verified against a calibrated Fluke.
 
-> **Status: working on the unit.** DCV/ACV/DCI/ACI, 2WR/4WR, capacitance, frequency and period all measure; the
-> big ones are checked against a Fluke reference (see [docs/dm858-reference-measurements.md](docs/dm858-reference-measurements.md)).
+> **Status: working on the unit.** DCV/ACV/DCI/ACI, 2WR/4WR, capacitance, frequency and period all measure, and DC
+> and AC power; the big ones are checked against a Fluke reference (see
+> [docs/dm858-reference-measurements.md](docs/dm858-reference-measurements.md)).
 > It is an experiment, not a calibrated instrument - read the [disclaimer](#disclaimer).
 
 <table>
@@ -47,6 +48,9 @@ real and verified against a calibrated Fluke.
 - **The twelve functions of the meter**: DCV, ACV, DCI, ACI, 2WR and 4WR resistance, capacitance, continuity,
   diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor, a 1N4148 diode), frequency and period - with
   autorange, the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
+- **DC and AC power**, which the stock meter does not have: the volts and the amps measured at once, the watts with
+  them beside the reading (AC with the power factor and the apparent power), and the energy - watt-hours, amp-hours
+  and the time measured - on a tab of its own ([docs/components/DCPower.md](docs/components/DCPower.md)).
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
   it, a limit test with PASS/FAIL and a chime once a part passes (its panel under LIMITS), a continuous bar graph,
   and under them the trend, the histogram and the statistics of the readings on tabs; fifteen themes (dark, light,
@@ -108,6 +112,10 @@ the serial number in About comes from the same file.
 <td><img src="docs/images/curtain.png" alt="The curtain: its switches, the brightness, the status tiles, and the messages with a log that runs"></td>
 <td><img src="docs/images/curtain-network.png" alt="The curtain with the network's details: the addresses and a code to scan for the remote page"></td>
 <td><img src="docs/images/curtain-pulled.png" alt="The curtain pulled half way down, the trend going on under it"></td>
+</tr>
+<tr>
+<td><img src="docs/images/power-dark.png" alt="DC power: the watts, with the volts and the amps they came from beside them"></td>
+<td><img src="docs/images/energy-light.png" alt="AC power's energy: watt-hours, amp-hours, the time measured and the averages, in the light theme"></td>
 </tr>
 </table>
 
