@@ -1064,10 +1064,16 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     let g = ui.global::<UiMeter>();
     let t = &app.theme;
     let (value, unit) = app.main_parts();
-    // the value in its cells, in the value's colour; an overload in the danger colour
+    // the value in its cells, in the value's colour; an overload in the danger colour. While a reading of the input's
+    // new path is awaited, the busy pattern in a cell of its own, in the segments face and without a unit
     g.set_main_color(color_of(if crate::app::is_overload(&value) { t.danger } else { t.value }));
     g.set_main_unit(unit.as_str().into());
-    sync_rows(&b.main_cells, cells(&shown(&value)));
+    let busy = app.busy_step();
+    g.set_main_busy(busy.is_some());
+    match busy {
+        Some(step) => sync_rows(&b.main_cells, [SharedString::from(crate::app::busy_glyph(step).to_string())]),
+        None => sync_rows(&b.main_cells, cells(&shown(&value))),
+    }
     g.set_value_face(app.value_face.as_str().into());
     g.set_value_reach(value_reach(&app.value_face));
     // the uncertainty: the figure in its range's places, or why there is none; then its lines

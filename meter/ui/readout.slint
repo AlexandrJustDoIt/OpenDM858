@@ -15,20 +15,25 @@ export component Digits inherits Rectangle {
     in property <[string]> cells;
     in property <length> size;
     in property <color> fg;
-    // DSEG7 is bundled in bold italic only; a user's face is drawn as it comes
-    property <bool> bundled: Meter.value-face == Faces.value;
+    // the cells hold patterns of segments (Faces.segments): DSEG7's own, cut from its 8, in its metrics whatever the
+    // value's face
+    in property <bool> segments;
+    property <string> face: root.segments ? Faces.segments : Meter.value-face;
+    // DSEG7 is bundled in bold italic only (and its segments with it); a user's face is drawn as it comes
+    property <bool> bundled: root.segments || Meter.value-face == Faces.value;
     // a cell's text is drawn inside its box only, so the box reaches past the cell as far as the face's ink does
-    property <length> pad: Math.ceil(root.size * Meter.value-reach / 1px) * 1px;
+    // (DSEG7's segments as far as its 8: src/ui/bind.rs, value_reach)
+    property <length> pad: Math.ceil(root.size * (root.segments ? 0.05 : Meter.value-reach) / 1px) * 1px;
     // a line of text starts above its digits' tops: the bundled face by half its line gap, 0.041 of its size (its
     // digits are as tall as its ascent, measured on the screen); another face by its ascent less its capitals. Set
     // that far above a line, the digits' ink starts on the line
     out property <length> lift: root.bundled ? Math.round(0.041 * root.size / 1px) * 1px : eight.font-metrics.ascent - eight.font-metrics.cap-height;
-    // a cell's width: an 8's
+    // a cell's width: an 8's (all seven segments lit)
     out property <length> cell-w: eight.preferred-width;
     eight := Text {
         visible: false;
-        text: "8";
-        font-family: Meter.value-face;
+        text: root.segments ? "\u{E07F}" : "8";
+        font-family: root.face;
         font-size: root.size;
         font-weight: root.bundled ? 700 : 400;
         font-italic: root.bundled;
@@ -40,7 +45,7 @@ export component Digits inherits Rectangle {
             probe := Text {
                 visible: false;
                 text: cell;
-                font-family: Meter.value-face;
+                font-family: root.face;
                 font-size: root.size;
                 font-weight: root.bundled ? 700 : 400;
                 font-italic: root.bundled;
@@ -52,7 +57,7 @@ export component Digits inherits Rectangle {
                 width: parent.width + 2 * root.pad;
                 text: cell;
                 color: root.fg;
-                font-family: Meter.value-face;
+                font-family: root.face;
                 font-size: root.size;
                 font-weight: root.bundled ? 700 : 400;
                 font-italic: root.bundled;

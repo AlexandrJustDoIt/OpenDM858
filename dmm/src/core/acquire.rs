@@ -104,6 +104,11 @@ pub struct Die {
 
 /// How long a die probe's temperature may take to come before the acquisition stops waiting for it.
 const DIE_WAIT_NS: u64 = 2_000_000_000;
+/// Where capacitance's autorange starts when the function comes to it (the first time; after that its last range):
+/// 10 uF, the middle. A capacitor too big for a range shows there as an overload and steps up; a smaller one jumps
+/// down from the first reading. The top, 10 mF, waits 3 s for its first reading, and its estimate of a small capacitor
+/// lands a range off: 9 s to a first reading of 23 uF measured, against the middle's few.
+pub const CAP_AUTO_START: u8 = 4;
 
 /// Where the acquisition is with the running configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +152,11 @@ pub struct Acquisition<C> {
     mark: Status,
     /// the range that ran when one was set by hand: the next reading says so (RANGE_SET) if it is on another
     by_hand: Option<u8>,
+    /// capacitance's last range: autorange starts there when the function comes back to it (`start_range`)
+    cap_last: Option<u8>,
+    /// when the input's path moved (another function or range) with no reading taken on it since: the reading the
+    /// screen holds is of another path from then (`path_moved`)
+    moved_at: Option<u64>,
     filter: Filter,
     trigger: Trigger,
     counters: Counters,
@@ -238,6 +248,8 @@ impl<C: Converter> Acquisition<C> {
             seq: 0,
             mark: Status::NONE,
             by_hand: None,
+            cap_last: None,
+            moved_at: None,
             filter: filter_for(&setup, 0),
             trigger: Trigger::new(TriggerModel::RUN),
             counters: Counters::default(),
@@ -273,6 +285,13 @@ impl<C: Converter> Acquisition<C> {
 
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    /// When the input's path moved - another function, or a range set by hand or by autorange's steps - if no reading
+    /// was taken on it since: from then the last reading is of a path the input no longer runs on. The first move
+    /// since the last reading counts; a die probe, a rate or a filter leave the path as it was.
+    pub fn path_moved(&self) -> Option<u64> {
+        self.moved_at
     }
 
     pub fn epoch(&self) -> u32 {
@@ -429,7 +448,8 @@ impl<C: Converter> Acquisition<C> {
     }
 
     /// The range a setup starts on: a fixed one as set (the top if beyond); with autorange the running range when the
-    /// function the front end measures in stays (`previous`), else the top, whose first conversion is never saturated.
+    /// function the front end measures in stays (`previous`), else the top, whose first conversion is never saturated
+    /// - but capacitance's last range, or its middle ([`CAP_AUTO_START`]).
     fn start_range(&self, previous: Option<Function>) -> u8 {
         let n = self.count();
         if n == 0 {
@@ -440,6 +460,7 @@ impl<C: Converter> Acquisition<C> {
             Range::Index(i) => i.min(n - 1),
             Range::Auto if matches!(hw, Function::Freq | Function::Period) => 0,
             Range::Auto if previous == Some(hw) => self.range.min(ranges::auto_top(hw)),
+            Range::Auto if hw == Function::Cap => self.cap_last.unwrap_or(CAP_AUTO_START).min(ranges::auto_top(hw)),
             Range::Auto => ranges::auto_top(hw),
         }
     }
@@ -463,8 +484,12 @@ impl<C: Converter> Acquisition<C> {
             self.path = Some((hw, range));
             self.sensor_raw = None;
             self.tail_until = now.saturating_add(c.timing.tail_ns);
+            self.moved_at.get_or_insert(now);
         }
         self.range = range;
+        if hw == Function::Cap {
+            self.cap_last = Some(range);
+        }
         self.epoch = c.epoch;
         self.timing = c.timing;
         self.cal = c.cal;
@@ -617,6 +642,14 @@ impl<C: Converter> Acquisition<C> {
         let f = self.hw();
         let saturated = c.flags.contains(ConvFlags::SATURATED);
         let judged = judged_of(c.value, c.power);
+        if self.auto() && self.range > 0 && c.flags.contains(ConvFlags::UNDERRANGE) {
+            // below what this range measures, and nothing of how far: the range under it, whatever a search or the
+            // block was at
+            self.counters.discarded += 1;
+            self.drop_block();
+            self.configure(self.range - 1, now)?;
+            return Ok(Step::Busy);
+        }
         if self.phase == Phase::Search {
             // the search decides on one conversion: never under the floor peaks over a range set
             let t = ranges::autorange(f, self.range, judged, saturated).max(self.peaks_floor.unwrap_or(0));
@@ -652,6 +685,9 @@ impl<C: Converter> Acquisition<C> {
             return Ok(Step::Busy);
         }
         let (reading, judged) = self.finish();
+        if reading.is_some() {
+            self.moved_at = None;
+        }
         if self.auto() && judged.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
             let t = ranges::autorange(f, self.range, judged, false).max(self.peaks_floor.unwrap_or(0));
             if t < self.range {
@@ -683,6 +719,9 @@ impl<C: Converter> Acquisition<C> {
             }
             if c.flags.contains(ConvFlags::EXTRAPOLATED) {
                 status.insert(Status::EXTRAPOLATED);
+            }
+            if c.flags.contains(ConvFlags::UNDERRANGE) {
+                status.insert(Status::UNDERRANGE | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::UNSTEADY) {
                 // power: a load whose changes the converters' filters hide - no number for it, and why

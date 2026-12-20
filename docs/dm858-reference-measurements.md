@@ -23,25 +23,9 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
 - **The capacitors lie, the meters do not.** The "470 µF" electrolytic measures **500 µF** on the
   Fluke (the usual +20 % tolerance), the "100 µF" one 92.5 µF. Every earlier comparison against
   printed values was therefore off by the capacitor, not by the meter.
-- **The CAP scale is per-range.** OpenDM858 previously read 89.6 µF on the small cap (settled
-  against a DM40) and 372 µF on the big one. Against the Fluke those are two different
-  corrections: **×1.032** on the ~100 µF range (92.5/89.6) and **×1.345** on the 1 mF range
-  (500/372). The range scales (`cali_6_*` curves and the ×512 oscillator-row scaling) need both
-  points applied, then re-checked at these same two capacitors.
-  *2026-11-26 update:* the window estimator sums every read's ticks (zero-period deltas used to
-  be dropped whole, which read the oscillator period ~15 % low in a read-cadence-dependent way),
-  and the chip's counter-window CTA preset is handled explicitly: a delta across that preset
-  wraps its tick count (CTB is frozen there), so its ticks are recovered from elapsed time
-  (the CTA clock is a fixed ~4.93 MHz) instead of being dropped - dropping them left the window
-  ~3 % short. The ramp period is proportional to the capacitance: three Fluke points (214 µF,
-  500 µF, 2078 µF) sit on one line `C = 6.024e-3 × period` (an earlier two-point fit invented a
-  "dead time" that was really the RC wander between measurement moments) → `CAP_SCALE` 1.2422
-  (row 6) / 0.08435 (row 7). The autorange used to bounce 1 mF ↔ 10 mF on a 2200 µF capacitor
-  (the young window published half the true period right after each reconfigure and the range
-  walk reset it again) - fixed by the tick recovery. Residual accuracy is the RC warm-up wander
-  of the ramp chain, ±1.5 % (short/clean test leads tighten it - the contact resistance sits in
-  the ramp R). The oscillator rows (0..5) fit point is fast (many periods per read) and
-  unaffected. Re-check the 92.5 µF point on the ~100 µF range next.
+- **No CAP scale is fitted to a handheld.** OpenDM858 measures capacitance as the stock does - the same rows, gate
+  and arithmetic (docs/dm858-hy3131.md, item 4) - so the factory's `cali_6_*` points apply as they are; a handheld
+  meter is no calibration reference for them.
 - **DCV/DCI/2WR need no scale work** — the stock agrees with the Fluke to 0.02…0.2 %, so our
   calibration files (the same ones the stock uses) are good; the remaining check is OpenDM858's
   own readings at these same five points.
@@ -60,13 +44,11 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
 The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to the Fluke:
 
 - [x] **ACI — verified, matches the Fluke completely.** No scale work needed.
-- [x] **CAP, 500 µF ("470") on the 1 mF range — verified.** With the three-point Fluke fit
-  (214 / 500 / 2078 µF) the ramp rows read within the ±1.5 % RC wander: 497–500 µF warm against
-  the Fluke's 500, 487–492 cold. Stability ±0.2 % between publications, 0.3 s output cadence,
-  autorange walk ~1 s and no range bounce on slow capacitors (2200 µF settles on the 10 mF
-  range in ~2 s; 2041–2054 µF read against the Fluke's 2074).
-- [x] **CAP, 92.5 µF ("100") on the ~100 µF range — verified.** The oscillator rows' ×1.025
-  factor survived the estimator fix (their fit point).
+- [x] **CAP against a Keysight (2026-12-20).** A "22 uF" electrolytic the Keysight reads at 20.59 uF reads
+  21.55 uF on the 100 uF range (the oscillator's count, the factory's points) and 24.1 uF on the 1 mF range (the
+  charge ramp's) - 4.7 % and 17 % over, the 1 mF one within that range's 0.5 % of range. Electrolytics read apart by
+  method (the oscillator's 21 Hz, the ramp's 200 ms charge, dielectric absorption, leakage); a film capacitor on each
+  range is the check of the calibration still to make. The sense leads on or off change nothing.
 - [x] **FREQ / PERIOD — verified (1 kHz and 10 kHz generator).** 10 kHz → 9993–9999.7 Hz,
   1 kHz → 995.5–1000.5 Hz (±one count of window quantization), PERIOD 100.00 µs / 1.000–1.003 ms.
   The counter only sees the signal on the 100 mV range (595=0x00, the stock's freq-auto byte);

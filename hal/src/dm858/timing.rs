@@ -14,6 +14,7 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use super::cap;
 use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
 
 /// The HY3131's clock: the 4.9152 MHz crystal every rate and count derives from.
@@ -95,7 +96,8 @@ fn ad1_r22(cfg: &Config) -> Option<u8> {
 }
 
 /// A configuration's period in SYSCLK ticks: the R22 the DC and ohm rows run, the RMS converter of the AC rows, or a
-/// counter gate.
+/// counter gate - capacitance's own (`cap.rs`): the counter's 0.853 s on the oscillator ranges, a charge and the rest
+/// after it on the ramp ranges.
 pub fn period_ticks(cfg: &Config) -> u64 {
     use WireFunction as F;
     if let Some(r22) = ad1_r22(cfg) {
@@ -105,6 +107,8 @@ pub fn period_ticks(cfg: &Config) -> u64 {
         F::Acv => rms_ticks(0xb0, 0xe0),
         // power runs on AC current's row
         F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
+        F::Cap if cap::is_ramp(cfg.range) => SYSCLK_HZ * 2 * cap::ramp_window_ms(cfg.range) / 1000,
+        F::Cap => cap::GATE_TICKS,
         _ => gate_ticks(cfg.rate),
     }
 }
@@ -178,7 +182,8 @@ pub fn tail(cfg: &Config) -> u64 {
 pub const fn combine(f: WireFunction) -> Combine {
     match f {
         WireFunction::Acv | WireFunction::Aci => Combine::Rms,
-        WireFunction::Period | WireFunction::Cap => Combine::Harmonic,
+        // a period's average is the time over the cycles; capacitance's count is proportional to the capacitance
+        WireFunction::Period => Combine::Harmonic,
         _ => Combine::Mean,
     }
 }

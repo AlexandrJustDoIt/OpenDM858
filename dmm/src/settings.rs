@@ -280,13 +280,13 @@ impl Rate {
 
     /// The reading resolution the manual ties to this rate and function, in half digits doubled (5½ =
     /// 11). The rate decides for DCV/ACV/DCI/ACI/2WR/4WR (Slow = 5½, Medium and Fast = 4½); the other
-    /// functions keep a fixed resolution — Sensor 5½, Continuity/Diode 4½, Freq/Period 5½, Cap 3½
-    /// (DM858 Series User Manual 5.2).
+    /// functions keep a fixed resolution — Sensor 5½, Continuity/Diode 4½, Freq/Period 5½ (DM858 Series
+    /// User Manual 5.2) — and Cap 4½, a place more than the manual's 3½ (docs/resolution.md).
     pub fn resolution_halves(self, function: Function) -> u8 {
         match function {
             Function::Sensor | Function::Freq | Function::Period => 11,
             Function::Cont | Function::Diode => 9,
-            Function::Cap => 7,
+            Function::Cap => 9,
             _ => match self {
                 Self::Slow => 11,
                 Self::Medium | Self::Fast => 9,
@@ -475,6 +475,6 @@ mod tests {
         assert_eq!(Rate::fixed_for(Function::Sensor), Some(Rate::Slow));
         assert_eq!(Rate::fixed_for(Function::Cap), Some(Rate::Slow));
         assert_eq!(Rate::Fast.resolution_halves(Function::Diode), 9);
-        assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 7);
+        assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 9);
     }
 }

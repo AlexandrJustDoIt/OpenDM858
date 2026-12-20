@@ -56,6 +56,15 @@ reading.
   the other steps into the divider's ranges.
 - **Then:** settle times that cover it, or a settle that waits for two conversions in a row to agree.
 
+### Capacitance on a film capacitor
+
+Capacitance measures as the stock does, on the factory's points (docs/dm858-hy3131.md, item 4). An electrolytic a
+Keysight reads at 20.59 uF reads 4.7 % over on 100 uF - within what electrolytics do between methods, but not a test of
+the calibration.
+
+- **To check:** a film or C0G capacitor near the middle of each range against a reference meter (the calibration's own
+  error), and each range's scatter against the fourth digit's half count (docs/resolution.md).
+
 ## Features
 
 ### DC power: volts times amps
@@ -108,3 +117,11 @@ sheet's 120 %); AC volts 10 V has AD2's counts of 1 V but its front end is not m
 
 AC current reads through the same RMS converter as AC volts and likely clips a high crest the same way; its rows
 have no peak hold yet. To find out on a current source with pulses, then the same watch.
+
+### Frequency on whole cycles
+
+FREQ and PERIOD restart the counter every 55 ms and read it mid-cycle: a cycle of quantization in every window. The
+chip's own gate - CTA preset, `CTF` at its end, as capacitance runs it - holds whole cycles only, good to one SYSCLK
+tick. A gate with no input edge yet does not start: CTA stays at its preset.
+
+- **To do:** FREQ and PERIOD on the chip's gates, with a gate long enough for the slowest input and a timeout for none.

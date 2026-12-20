@@ -134,6 +134,8 @@ pub struct Snapshot {
     /// the range running, and where the acquisition is
     pub range: u8,
     pub phase: Phase,
+    /// when the input's path moved (a function, a range) with no reading on it since (`Acquisition::path_moved`)
+    pub path_moved: Option<u64>,
     pub timing: Timing,
     pub block: u16,
     pub trigger: trigger::State,
@@ -512,6 +514,7 @@ impl<C: Converter> Instrument<C> {
             stats: self.stats,
             range: self.acq.range(),
             phase: self.acq.phase(),
+            path_moved: self.acq.path_moved(),
             timing: self.acq.timing(),
             block: self.acq.block_len(),
             trigger: self.acq.trigger().state(),

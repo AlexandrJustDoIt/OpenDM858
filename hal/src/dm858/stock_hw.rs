@@ -20,11 +20,12 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use super::cap::{self, Gate};
 use super::timing;
 use super::frontend::{spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, WireFunction, WireRate};
 use super::model;
 use super::range;
-use super::stock_config::{self, StockConfig};
+use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
 
 /// 8-bit shift register (SN74AHC595) control: shift MSB-first (b7→b0), Qn=bn, latch after 8 bits.
 pub trait Shift595: Send {
@@ -624,6 +625,25 @@ pub fn die_celsius(lo: f64, hi: f64) -> f64 {
 
 /// The in-flight sensor mux sequence: R33 0xAE / 0xAC / 0xAF over 700/800 ms phases. The
 /// phases run across reads instead of sleeping, so the UI keeps drawing while it settles.
+/// The ramp ranges' charge cycle (`cap.rs`): resting on the discharge row since, or charging on the range's own row -
+/// since when, AD1's conversions seen since, the first one taken (its number and result), when INTF was last looked
+/// at, and whether a look came so late after the one before that a conversion may have gone unseen.
+#[derive(Clone, Copy, Debug)]
+enum CapRamp {
+    Resting(std::time::Instant),
+    Charging { t0: std::time::Instant, seen: u32, first: Option<(u32, i32)>, looked: std::time::Instant, late: bool },
+}
+
+/// Capacitance's oscillator ranges: no edge in this long is no oscillation - more capacitance than the range takes
+/// (their longest period, 100 uF at its overrange, is about 0.26 s).
+const CAP_NO_EDGE: Duration = Duration::from_millis(600);
+/// ... and a gate not ended in this long has a cycle too slow for the range: the stock's eight looks 200 ms apart.
+const CAP_GATE_LONGEST: Duration = Duration::from_millis(1600);
+/// The ramp ranges: AD1's result not come this long after the charge's window - the cycle starts over.
+const CAP_RAMP_LATE: Duration = Duration::from_millis(500);
+/// ... and looks at INTF further apart than this may miss one of AD1's 25 ms conversions: that charge is not counted.
+const CAP_RAMP_LOOK: Duration = Duration::from_millis(20);
+
 #[derive(Clone, Copy)]
 struct SensorSeq {
     phase: u8,
@@ -667,46 +687,11 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     cmp_armed: Option<bool>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
-    /// The oscillator period in gate ticks of the CAP counter: the average over every counted
-    /// period since the window start (a DM40-style whole-window average, not a per-sample ratio -
-    /// the ratio swings by one whole period and made the display crawl in steps).
-    cap_period: f64,
-    /// The window the average is taken over: the deltas of the last ~3 s (gate ticks and counted
-    /// periods per sample), oldest retires. A long-ago reconfigure cannot bias the reading and a
-    /// slow drift still shows.
-    cap_win: std::collections::VecDeque<(std::time::Instant, u32, u32)>,
-    /// The previous CAP counter sample (cta, ctb, ctc, when it was read): the periods between two
-    /// samples add to the sum, so a 24-bit counter wrap cannot corrupt it.
-    cap_prev: Option<(u32, u32, u32, std::time::Instant)>,
-    /// When the period counter last advanced. The gate ticks (cta) run free even without an
-    /// oscillation, so the "no periods at all" case is judged by ctb standing still: a capacitor
-    /// far above the range keeps the oscillator from ever completing a period (observed: 92 µF on
-    /// the 1 nF range froze ctb and the display held a stale stray reading forever).
-    cap_ctb_tick: Option<std::time::Instant>,
-    cap_progress_at: Option<std::time::Instant>,
-    /// The continuous counters: every valid delta accumulates here across counter restarts, so
-    /// the reading is one running average instead of a fresh short window every few seconds.
-    /// Reset only when the capacitance really changes (swap detector) or the range does.
-    cap_run_cta: u64,
-    cap_run_ctb: u64,
-    cap_run_start: Option<std::time::Instant>,
-    /// The output updates a few times a second and stands in between, like the DM40's.
-    cap_next_out: Option<std::time::Instant>,
-    /// When the counter was last restarted (its registers preset to 0). A range with no
-    /// oscillation at all shows cta=0 ctb=0 from the very first read - after a short grace for
-    /// the oscillator to start that is an overload, and saying it at once walks the autorange up
-    /// in a few seconds instead of waiting out the no-periods timer on every dead range.
-    cap_restart_at: Option<std::time::Instant>,
-    /// Publishes in a row whose newest second disagrees with the published period: a swapped
-    /// capacitor (220 µF <-> 500 µF on the bench) re-baselines the window instead of blending
-    /// the old value in for seconds.
-    cap_swap_streak: u32,
-    /// The CTA of the previous CAP read: unchanged means the comparator gate is not ticking
-    /// (no oscillation on this range) and the period would never accumulate.
-    cap_last_cta: u32,
-    /// When the CAP counter last advanced: the stall (and its restart) is judged by time, not by
-    /// two reads — restarting on every read would stop the counter from ever ticking.
-    cap_last_tick: Option<std::time::Instant>,
+    /// Capacitance (`cap.rs`): when the oscillator ranges' gate was started; where the ramp ranges' charge cycle is,
+    /// and the stock's guard on their counts.
+    cap_gate_at: Option<std::time::Instant>,
+    cap_ramp: CapRamp,
+    cap_history: cap::RampHistory,
     /// FREQ/PERIOD gate state: the 53.3 ms gate window (preset 0xFC0000) is harvested after it
     /// has finished and several windows accumulate before a publication (one window at 1 kHz
     /// holds 53 periods, i.e. ±2% of one count of noise).
@@ -781,19 +766,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             last_r25: None,
             cmp_armed: None,
             last_r20: None,
-            cap_period: 0.0,
-            cap_win: std::collections::VecDeque::new(),
-            cap_prev: None,
-            cap_ctb_tick: None,
-            cap_progress_at: None,
-            cap_run_cta: 0,
-            cap_run_ctb: 0,
-            cap_run_start: None,
-            cap_next_out: None,
-            cap_restart_at: None,
-            cap_swap_streak: 0,
-            cap_last_cta: 0,
-            cap_last_tick: None,
+            cap_gate_at: None,
+            cap_ramp: CapRamp::Resting(std::time::Instant::now()),
+            cap_history: cap::RampHistory::default(),
             freq_restart_at: None,
             sensor_seq: None,
             probe: None,
@@ -927,10 +902,9 @@ fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
 }
 
 impl<R: Shift595> StockFrontEnd<R> {
-    /// The CAP counter preset is 0 (not the freq gate's 0xfc0000) and
-    /// the window runs until CTA passes 8e6 (~1.6 s), accumulating period/tick sums.
+    /// The frequency counter's restart (FREQ and PERIOD read it and restart it every harvest, `read_counter`; a
+    /// configure of the other functions but CAP restarts it too): preset 0, the mux written between ENCTR's edges.
     fn cap_ctr_restart(&mut self) {
-        self.cap_restart_at = Some(std::time::Instant::now());
         let Some(r20) = self.last_r20 else { return };
         let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
         let _ = self.spi.write(&[0x1b << 1, 0x00]);
@@ -1055,279 +1029,176 @@ impl<R: Shift595> StockFrontEnd<R> {
             internal_temp_c: None,
             peaks_over: false,
             extrapolated: false,
+            under: false,
         })
     }
 
-    /// Capacitance from the comparator period of the cap rows (the rows run an
-    /// RC oscillator on the comparator; CTB counts its periods against CTA's 4.9 MHz gate ticks).
-    /// The window runs from the preset 0 until CTA passes 8e6 (~1.6 s) and is then restarted
-    /// (the freq gate's 0xfc0000 preset does not belong here).
-    /// Provisional: the period ratio is taken as the stock's count — the debug line shows cta, ctb,
-    /// the live CTA probe and the ratio to settle the scale on the unit.
-    fn read_cap(&mut self) -> Result<RawReading, FrontEndError> {
-        let mut b = [0u8; 9];
-        self.spi.read_data(0x15, &mut b)?;
-        let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
-        let (ctb, cta) = (u24(3), u24(6));
-        let ctc = u24(0);
-        let mut dbg = format!("cap cta={cta} ctb={ctb} ctc={ctc} ");
-        // DM40-style: one accumulation window per reading. The counter free-runs and every whole
-        // period counted between two samples adds to the window sums; the reading is the window's
-        // average, published a few times a second, and stands until the next one. A per-sample
-        // ratio swings by one whole period over a handful of counted ones - that was the display
-        // crawling 80-85-88-90 on a beat with the read cadence, and the autorange chasing it.
-        let now = std::time::Instant::now();
-        if let Some((p_cta, p_ctb, p_ctc, p_at)) = self.cap_prev {
-            if p_at.elapsed() < std::time::Duration::from_secs(2) {
-                let d_cta = cta.wrapping_sub(p_cta) & 0xff_ffff;
-                let d_ctb = ctb.wrapping_sub(p_ctb) & 0xff_ffff;
-                let d_ctc = ctc.wrapping_sub(p_ctc) & 0xff_ffff;
-                // d_ctb absurdly large = the counter window restarted between the samples (the
-                // registers jumped) - such a delta is garbage and would spike the reading.
-                if d_ctb < 0x80_0000 {
-                    // The two tick counters run off the same chip clock in a fixed proportion
-                    // (CTA ~ 2x CTC on the ramp rows, ~ 1.2x on the oscillator rows), so every
-                    // honest delta's ticks are backed by the gate counter. The one that is not
-                    // spans the chip's CTA preset at the counter-window end - CTA wraps to 0
-                    // while CTC/CTB stay, so it has no periods - and poisons the window: a young
-                    // one read 3 mF from it and walked the autorange 6->7->6 for ever. Deltas
-                    // with a completed period go in unconditionally (a freezing window's gate
-                    // counter lags and would false-trigger here); zero-period deltas go in too
-                    // (their ticks are the tail of the period still in flight) unless unbacked -
-                    // dropping them all broke the window's telescoping sum and the first
-                    // publication after a reconfigure came out at half the true period, which
-                    // kept the autorange bouncing between 1 mF and 10 mF on slow capacitors.
-                    let backed = d_cta as u64 <= d_ctc as u64 * 5 / 2 + 2000;
-                    if d_ctb == 0 && !backed {
-                        // The register wrap loses the gap's real ticks, but the CTA clock is
-                        // fixed (~4.93 MHz on this chip), so elapsed time restores them: without
-                        // this the window sum came out ~3% short of the register reality and the
-                        // same capacitor read 334k ticks where the raw counters said 345k.
-                        let ticks = (p_at.elapsed().as_secs_f64() * 4_930_000.0).clamp(0.0, 4_000_000.0) as u32;
-                        self.cap_win.push_back((now, ticks, 0));
-                        self.cap_run_cta += ticks as u64;
-                        dbg.push_str(&format!("wrap->{ticks} "));
-                    } else {
-                        if d_ctb > 0 {
-                            self.cap_ctb_tick = Some(now);
-                        }
-                        self.cap_win.push_back((now, d_cta, d_ctb));
-                        self.cap_run_cta += d_cta as u64;
-                        self.cap_run_ctb += d_ctb as u64;
-                        dbg.push_str(&format!("d {d_cta}/{d_ctb} "));
-                    }
-                }
+    /// Capacitance as the stock measures it (`cap.rs`), so that the factory's points (`cali_6_*`) apply as they are:
+    /// on the oscillator ranges a reading for every gate the counter ends, on the ramp ranges one for every charge.
+    /// `None` while one is being measured.
+    fn read_cap(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        if cap::is_ramp(self.config.range) {
+            return self.read_cap_ramp();
+        }
+        // CTSTA, CTC, CTB, CTA and INTF in one read (reading INTF clears it; nothing else reads it on these rows)
+        let mut b = [0u8; 11];
+        self.spi.read_data(CTSTA, &mut b)?;
+        let u24 = |i: usize| u32::from(b[i]) | (u32::from(b[i + 1]) << 8) | (u32::from(b[i + 2]) << 16);
+        let (ctsta, ctc, ctb, cta, intf) = (b[0], u24(1), u24(4), u24(7), b[10]);
+        let since = self.cap_gate_at.map_or(Duration::ZERO, |t| t.elapsed());
+        let dbg =
+            format!("cap ctc={ctc} ctb={ctb} cta={cta:06x} ctsta={ctsta:02x} intf={intf:02x} {}ms ", since.as_millis());
+        match cap::gate(ctsta, ctc, ctb, cta, intf) {
+            Gate::Done(count) => {
+                self.cap_gate_reset();
+                self.cap_decode(count, dbg)
             }
-        }
-        // The HY3131 counter window on the big (ramp) rows ends when CTC passes ~8e6 ticks
-        // (~1.7 s) and the chip then stops the whole counter until ENCTR is toggled - observed as
-        // cta/ctb/ctc all freezing (46979/199/8305318) with cta already restarted from its
-        // preset. The stock restarts its window there ("the window runs ... and is then
-        // restarted"); we do the same, dropping the one sample around the restart because a
-        // delta across the reset is garbage - it spiked the reading once (the 1.19 mF walk-away).
-        // Without the restart the frozen counter read as "no periods" three seconds later, i.e.
-        // an overload, and the autorange bounced 6->7->6 for ever.
-        // the counters stopped moving for half a second: the chip's window ended and the
-        // counter needs its ENCTR toggle. Judged on the last time anything advanced, not on
-        // cap_prev (which is refreshed every call and would never look stale).
-        let moved = self.cap_prev.is_none_or(|(pa, pb, pc, _)| cta != pa || ctb != pb || ctc != pc);
-        if moved {
-            self.cap_progress_at = Some(now);
-        }
-        let frozen = self.cap_progress_at.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(500));
-        let win_end = self.config.range >= 6 && ctc >= 8_000_000;
-        if win_end || frozen {
-            self.cap_ctr_restart();
-            self.cap_prev = None;
-            dbg.push_str("window restart ");
-        } else {
-            self.cap_prev = Some((cta, ctb, ctc, now));
-        }
-        // The window is the last ~5 s of deltas: their ratio is the ticks/periods average over
-        // everything inside (the interior phase terms cancel), so only the two window edges
-        // contribute error - one period out of the counted ones. 5 s at the ramp rows' ~65 Hz is
-        // ~300 periods (±0.3 %); old samples retire so a slow drift still shows. A slow
-        // oscillation keeps its deltas until 24 periods remain - time-based retirement alone left
-        // a 1 Hz range with too few periods and the window never matured.
-        // The window length is per range: the oscillator rows (nF..100 uF) tick fast and
-        // settle in ~1.5 s, the ramp rows are slow - 2.5 s at 1 mF, ~4 s at 10 mF - so the big
-        // values keep the long average while the small ones answer in a couple of seconds.
-        // The capacitor needs time to charge through the measurement resistor before the
-        // period is honest - a short window read the uncharged transient and the value came
-        // out low. Three seconds on the small and mid ranges, four at 10 mF.
-        // The averaging window must outlive the publish threshold, or the oldest sample is
-        // retired before the span reaches it and the value never leaves "window starting".
-        let win_age = if self.config.range <= 6 {
-            std::time::Duration::from_secs(5)
-        } else {
-            std::time::Duration::from_secs(6)
-        };
-        let mut win_ctb_total: u64 = self.cap_win.iter().map(|(_, _, db)| *db as u64).sum();
-        while let Some(&(t, _, db)) = self.cap_win.front() {
-            let old = t.elapsed() > win_age;
-            if old && win_ctb_total - db as u64 >= 24 {
-                win_ctb_total -= db as u64;
-                self.cap_win.pop_front();
-            } else {
-                break;
+            Gate::Void => {
+                self.cap_gate_reset();
+                self.last_debug = Some(format!("{dbg}void"));
+                Ok(None)
             }
-        }
-        self.cap_ctb_tick.get_or_insert(now);
-        // Nothing has ticked at all since the counter restart: no oscillation on this range - say
-        // so at once. Waiting out the no-periods timer on every dead range made walking a big
-        // capacitor up through the small ones crawl (500 µF reads nothing but zeros on the 1 nF
-        // to 10 µF ranges); the grace lets a live oscillator start ticking first. The no-periods
-        // timer stays as the fallback for a counter that ticks without completing a period.
-        let dead = cta == 0
-            && ctb == 0
-            && self
-                .cap_restart_at
-                .is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(300));
-        let no_periods = self.cap_ctb_tick.is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(3));
-        if dead || no_periods {
-            dbg.push_str("no periods: overload");
-            println!("opendm858: cap OL (cta={cta} ctb={ctb} since_period={:?})", self.cap_ctb_tick.map(|t| t.elapsed()));
-            self.cap_ctr_restart();
-            self.cap_prev = None;
-            self.cap_win.clear();
-            // open circuit / no signal: drop the accumulated sum so a stale capacitance
-            // does not leak back after the OL (the next real measurement starts fresh)
-            self.cap_run_cta = 0;
-            self.cap_run_ctb = 0;
-            self.cap_run_start = None;
-            self.cap_period = 0.0;
-            self.cap_next_out = None;
-            self.cap_ctb_tick = Some(now);
-            self.cap_last_tick = Some(now);
-            self.cap_progress_at = Some(now);
-            self.last_debug = Some(dbg);
-            self.last_error = None;
-            return Ok(RawReading {
-                function: self.config.function,
-                range: self.config.range,
-                value: f64::INFINITY,
-                overload: true,
-                timestamp_ns: 0,
-            duty_pct: None,
-            internal_temp_c: None,
-            peaks_over: false,
-            extrapolated: false,
-            });
-        }
-        // DM40 rhythm: the reading is the whole periods of the window, published a few times a
-        // second and held in between. The first publication waits for eight whole periods (phase
-        // noise averages out there) or three periods on the slow RC ranges.
-        // Young window noise was the OL/553/490 cycle: the spike read as overload, the autorange
-        // walked 6->7->6, each walk restarted the window, and the next young window spiked again.
-        // A swapped capacitor (220 µF <-> 500 µF on the bench) steps the period at once: the
-        // newest second of deltas disagrees with the published period while the 5 s window would
-        // blend old and new for seconds. Three disagreeing publishes in a row (a second of data)
-        // re-baselines instead. Judged at publish granularity: a per-delta test never fires on the
-        // big ranges (a delta holds 2-3 periods there) and misfires on young windows.
-        if self.cap_period > 0.0 {
-            let (sec_cta, sec_ctb) = self
-                .cap_win
-                .iter()
-                .filter(|(t, _, _)| t.elapsed() < std::time::Duration::from_secs(1))
-                .fold((0.0f64, 0u64), |(a, b), (_, da, db)| (a + *da as f64, b + *db as u64));
-            if sec_ctb >= 2 {
-                let sec_est = sec_cta / sec_ctb as f64;
-                if sec_est > 1.25 * self.cap_period || sec_est < 0.8 * self.cap_period {
-                    self.cap_swap_streak += 1;
-                    if self.cap_swap_streak >= 3 {
-                        self.cap_win.clear();
-                        self.cap_period = 0.0;
-                        self.cap_run_cta = 0;
-                        self.cap_run_ctb = 0;
-                        self.cap_run_start = Some(now);
-                        dbg.push_str("swapped: re-baselined ");
-                    }
-                } else {
-                    self.cap_swap_streak = 0;
-                }
-            }
-        }
-        let win_span = self
-            .cap_win
-            .front()
-            .map_or(std::time::Duration::ZERO, |(t, _, _)| t.elapsed());
-        // Eight periods is where the phase-noise average settles (each whole period absorbs its
-        // ends' jitter); anything longer only delays the first number after a range change. The
-        // small ranges tick fast and settle sooner - the span gates follow the window length.
-        // The reading is the running ratio of the continuous sum - it survives the counter
-        // restarts, so a fixed capacitor reads one steady number instead of a new one every
-        // window. Start the warm-up clock on the first counted period; publish once we have a
-        // few periods and the cap has had a moment to charge (the sum keeps averaging after).
-        if self.cap_run_start.is_none() && self.cap_run_ctb > 0 {
-            self.cap_run_start = Some(now);
-        }
-        let warm = if self.config.range <= 6 {
-            std::time::Duration::from_millis(1500)
-        } else {
-            std::time::Duration::from_secs(3)
-        };
-        let warm_ok = self.cap_run_start.is_some_and(|t| now.duration_since(t) >= warm);
-        let mature = self.cap_run_ctb >= 4 && warm_ok;
-        let due = self.cap_next_out.is_none_or(|t| now >= t);
-        if mature && due {
-            self.cap_period = self.cap_run_cta as f64 / self.cap_run_ctb as f64;
-            self.cap_next_out = Some(now + std::time::Duration::from_millis(300));
-            dbg.push_str(&format!("run {}p -> period={:.0} ", self.cap_run_ctb, self.cap_period));
-        } else {
-            dbg.push_str(&format!("measuring {}p {:.1}s ", self.cap_run_ctb, win_span.as_secs_f64()));
-        }
-        if self.cap_period <= 0.0 {
-            dbg.push_str("window starting");
-            self.last_debug = Some(dbg);
-            self.last_error = None;
-            return Err(FrontEndError::NotImplemented);
-        }
-        // Count scale: the cali_6_* curves live in the stock's count space and the measured
-        // oscillator period has to be mapped into it per range. Rows 0..5 (the T52744 block)
-        // share one factor: 512 was fitted on the unit and ×1.025 puts the 100 µF range on the
-        // Fluke (92.5 µF vs 90.3 read, 2026-11-26). The ramp rows (6/7, the T52710 base) run one
-        // shared oscillator but their two curves sit 14.7x apart in count space (cali_6_6:
-        // 206205 counts per mF, cali_6_7: 14001), so each needs its own factor - without it the
-        // 10 mF range read the same period as 1 mF and showed the 500 µF capacitor as 5 mF.
-        // The ramp rows' period is proportional to the capacitance - three Fluke points (214 µF,
-        // 500 µF, 2078 µF, 2026-11-26) sit on one line C = 6.024e-3 x period within the ±1% RC
-        // wander (an earlier two-point fit invented a 1029-tick dead time that was just that
-        // wander between measurement moments - it read the 2078 µF capacitor 2% low). The
-        // scales carry the line into the stock count space: 206.2 stock counts per µF over
-        // 166.1 period ticks per µF = 1.2422, and 0.08435 is it in row 7's 14.73x finer space.
-        // The oscillator rows (0..5) are a different converter.
-        const CAP_SCALE: [f64; 8] = [
-            524.6, 524.6, 524.6, 524.6, 524.6, 524.6, // 0..5 oscillator rows (512 × 1.025)
-            1.2422,  // 6: 1 mF ramp row
-            0.08435, // 7: 10 mF ramp row (14.73x finer count space)
-        ];
-        let scale = CAP_SCALE
-            .get(self.config.range.max(0) as usize)
-            .copied()
-            .unwrap_or(524.6);
-        let count = self.cap_period * scale;
-        dbg.push_str(&format!("count={count:.1} period={:.0} ", self.cap_period));
-        let out = decode_cal(self.config, count, &mut dbg);
-        self.last_debug = Some(dbg);
-        match out {
-            Some((value, overload)) => {
+            Gate::Waiting if since > CAP_NO_EDGE => self.cap_overload(dbg, "no edge"),
+            Gate::Running if since > CAP_GATE_LONGEST => self.cap_overload(dbg, "gate not ended"),
+            _ => {
+                self.last_debug = Some(dbg);
                 self.last_error = None;
-                Ok(RawReading {
-                    function: self.config.function,
-                    range: self.config.range,
-                    value,
-                    overload,
-                    timestamp_ns: 0,
+                Ok(None)
+            }
+        }
+    }
+
+    /// The ramp ranges' cycle: rest on the discharge row as long as a charge takes, charge on the range's own row, and
+    /// back. AD1's conversions are counted as they come (INTF looked at on every read, oftener than they come): the
+    /// first after 100 ms is the ramp's start, the one `cap::ramp_span` conversions later its end - the stock's 200 ms
+    /// or 300 ms, timed by the chip whenever the reads come. A charge with a look too late to have seen every
+    /// conversion is not counted.
+    fn read_cap_ramp(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        let range = self.config.range;
+        let window = Duration::from_millis(cap::ramp_window_ms(range));
+        let (t0, mut seen, mut first, looked, mut late) = match self.cap_ramp {
+            CapRamp::Resting(since) => {
+                if since.elapsed() >= window {
+                    let row = T52744_EXT.get(range as usize).ok_or(FrontEndError::Invalid)?;
+                    self.cap_row(row)?;
+                    let mut intf = [0u8; 1];
+                    self.spi.read_data(0x1e, &mut intf)?;
+                    let now = std::time::Instant::now();
+                    self.cap_ramp = CapRamp::Charging { t0: now, seen: 0, first: None, looked: now, late: false };
+                }
+                return Ok(None);
+            }
+            CapRamp::Charging { t0, seen, first, looked, late } => (t0, seen, first, looked, late),
+        };
+        let now = std::time::Instant::now();
+        late |= now.duration_since(looked) > CAP_RAMP_LOOK;
+        let mut intf = [0u8; 1];
+        self.spi.read_data(0x1e, &mut intf)?;
+        if intf[0] & 0x04 != 0 {
+            seen += 1;
+            let v = self.ad1_count()?;
+            match first {
+                None if t0.elapsed() >= Duration::from_millis(cap::RAMP_FIRST_MS) => first = Some((seen, v)),
+                Some((k1, v1)) if seen == k1 + cap::ramp_span(range) => {
+                    self.cap_row(&T52710[0])?;
+                    self.cap_ramp = CapRamp::Resting(std::time::Instant::now());
+                    if late {
+                        self.last_debug =
+                            Some("cap ramp: a look came late, a conversion may be unseen: not counted".into());
+                        return Ok(None);
+                    }
+                    let count = cap::ramp_count(v1, v);
+                    let shown = self.cap_history.push(count);
+                    let dbg = format!("cap ramp v1={v1} v2={v} count={count} ");
+                    if count == 0 {
+                        // past AD1's range before the ramp's end: smaller than the range measures
+                        self.last_debug = Some(format!("{dbg}under the range"));
+                        self.last_error = None;
+                        return Ok(Some(self.cap_reading(0.0, false, true)));
+                    }
+                    return self.cap_decode(shown, dbg);
+                }
+                _ => {}
+            }
+        }
+        if t0.elapsed() > window + CAP_RAMP_LATE {
+            // AD1 gave too little: the cycle starts over
+            self.cap_row(&T52710[0])?;
+            self.cap_ramp = CapRamp::Resting(std::time::Instant::now());
+            self.last_debug = Some(format!("cap ramp: {seen} AD1 results in {} ms", t0.elapsed().as_millis()));
+            return Ok(None);
+        }
+        self.cap_ramp = CapRamp::Charging { t0, seen, first, looked: now, late };
+        Ok(None)
+    }
+
+    /// Capacitance's measurement from its start, as at the stock's configure: the oscillator ranges' gate, or the ramp
+    /// ranges resting on the discharge row (the row the configure wrote) before their first charge.
+    fn cap_start(&mut self) {
+        self.cap_history.clear();
+        if cap::is_ramp(self.config.range) {
+            self.cap_gate_at = None;
+            self.cap_ramp = CapRamp::Resting(std::time::Instant::now());
+        } else {
+            self.cap_gate_reset();
+        }
+    }
+
+    /// A new gate as the stock's `RIGOL_ADC_CountReset` starts one: ENCTR off (which ends a gate still counting, and
+    /// flags it), CTA's preset in one write from 1Bh, ENCTR on; then INTF read, so that the flag is the new gate's. The
+    /// gate opens on the oscillator's next edge.
+    fn cap_gate_reset(&mut self) {
+        let Some(r20) = self.last_r20 else { return };
+        let p = cap::GATE_PRESET;
+        let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
+        thread::sleep(Duration::from_micros(10));
+        let _ = self.spi.write(&[0x1b << 1, 0x00, (p >> 8) as u8, (p >> 16) as u8]);
+        let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
+        let mut intf = [0u8; 1];
+        let _ = self.spi.read_data(0x1e, &mut intf);
+        self.cap_gate_at = Some(std::time::Instant::now());
+    }
+
+    /// One of the stock's CAP rows (26 register pairs), written as its `ADCInitial` writes it.
+    fn cap_row(&mut self, row: &[u8; 52]) -> Result<(), FrontEndError> {
+        let pairs: Vec<(u8, u8)> = row.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
+        self.spi.adc_initial(&pairs)
+    }
+
+    /// A count through the range's factory points.
+    fn cap_decode(&mut self, count: i64, mut dbg: String) -> Result<Option<RawReading>, FrontEndError> {
+        dbg.push_str(&format!("count={count} "));
+        let out = decode_cal(self.config, count as f64, &mut dbg);
+        self.last_debug = Some(dbg);
+        let Some((value, overload)) = out else {
+            self.last_error = Some("cap decode needs its cali_6_* curve".into());
+            return Err(FrontEndError::NotImplemented);
+        };
+        self.last_error = None;
+        Ok(Some(self.cap_reading(value, overload, false)))
+    }
+
+    /// More capacitance than the range takes: an overload, and a gate anew.
+    fn cap_overload(&mut self, dbg: String, why: &str) -> Result<Option<RawReading>, FrontEndError> {
+        println!("opendm858: cap OL ({why}, range {})", self.config.range);
+        self.cap_gate_reset();
+        self.last_debug = Some(format!("{dbg}{why}: overload"));
+        self.last_error = None;
+        Ok(Some(self.cap_reading(f64::INFINITY, true, false)))
+    }
+
+    fn cap_reading(&self, value: f64, overload: bool, under: bool) -> RawReading {
+        RawReading {
+            function: self.config.function,
+            range: self.config.range,
+            value,
+            overload,
+            timestamp_ns: 0,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
             extrapolated: false,
-                })
-            }
-            None => {
-                self.last_error = Some("cap decode needs its cali_6_* curve".into());
-                Err(FrontEndError::NotImplemented)
-            }
+            under,
         }
     }
 
@@ -1495,6 +1366,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             internal_temp_c: Some(seq.cj as f64),
             peaks_over: false,
             extrapolated: false,
+            under: false,
         }))
     }
 
@@ -1537,6 +1409,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     internal_temp_c: None,
                     peaks_over,
                     extrapolated,
+                    under: false,
                 })
             }
             None => {
@@ -1660,6 +1533,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             internal_temp_c: None,
             peaks_over,
             extrapolated: false,
+            under: false,
         })
     }
 }
@@ -1685,7 +1559,6 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             // the row goes out whole; the chip runs the probe's AD1 timing, so a row at that one restarts AD1 (apply)
             self.last_r22 = Some(PROBE_R22);
         }
-        let range_changed = self.config.range != config.range;
         self.config = config;
         self.cmp_armed = None;
         match self.compute_for(config) {
@@ -1693,23 +1566,11 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 self.last_stock = Some(stock.clone());
                 self.last_error = None;
                 self.apply(&stock)?;
-                // the window survives a same-range reconfigure (the counter restart only costs
-                // the phase of the samples around it), but a range change moves the oscillator's
-                // timing resistor - the period means a different capacitance there and must go
-                if range_changed {
-                    self.cap_period = 0.0;
-                    self.cap_next_out = None;
-                    self.cap_win.clear();
-                    self.cap_run_cta = 0;
-                    self.cap_run_ctb = 0;
-                    self.cap_run_start = None;
+                if config.function == WireFunction::Cap {
+                    self.cap_start();
+                } else {
+                    self.cap_ctr_restart();
                 }
-                self.cap_prev = None;
-                self.cap_swap_streak = 0;
-                self.cap_ctb_tick = Some(std::time::Instant::now());
-                self.cap_last_cta = 0;
-                self.cap_ctr_restart();
-                self.cap_last_tick = Some(std::time::Instant::now());
                 println!("opendm858: configure range={} rate={}", config.range, config.rate as u8);
                 self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
                 self.gate.reset();
@@ -1756,7 +1617,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             return self.read_counter(self.config.function == WireFunction::Period).map(Some);
         }
         if self.config.function == WireFunction::Cap {
-            return self.read_cap().map(Some);
+            return self.read_cap();
         }
         if self.config.function == WireFunction::Sensor {
             return self.read_sensor();
@@ -1771,12 +1632,15 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         Ok(super::frontend::AdRaw { bytes, len: 16 })
     }
 
-    /// The die probe on every function but Sensor, whose cold junction is the die's temperature already.
+    /// The die probe on every function but Sensor, whose cold junction is the die's temperature already, and the
+    /// capacitance ramp ranges, whose charge AD1 measures (a probe would take AD1 in the middle of one).
     fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
         if !self.policy.hy3131 {
             return Err(FrontEndError::NotImplemented);
         }
-        if self.config.function == WireFunction::Sensor {
+        if self.config.function == WireFunction::Sensor
+            || (self.config.function == WireFunction::Cap && cap::is_ramp(self.config.range))
+        {
             return Ok(false);
         }
         if self.probe.is_some() {

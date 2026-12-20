@@ -528,7 +528,8 @@ the risk is yours. Do not use it for anything that matters.
 [GPL-2.0-or-later](LICENSE).
 
 The meter program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3, so the
-`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds two fonts,
-both in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0) and DSEG7 Classic (SIL Open Font License
-1.1). No font of the stock firmware is in the repository or the binary; other faces for the value are loaded on
-the meter from `/data/opendm858/fonts`, from files the user owns (`meter/README.md`).
+`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds three fonts,
+all in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0), and DSEG7 Classic and OpenDM858 Segments,
+DSEG7's segments cut from its 8 (both SIL Open Font License 1.1). No font of the stock firmware is in the repository
+or the binary; other faces for the value are loaded on the meter from `/data/opendm858/fonts`, from files the user
+owns (`meter/README.md`).

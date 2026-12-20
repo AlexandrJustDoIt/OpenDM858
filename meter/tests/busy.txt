@@ -1,0 +1,15 @@
+# The read-out awaiting a reading of the input's new path: capacitance's window warms up for seconds before its first
+# reading, and from half a second on the read-out runs its busy pattern - two segments running round the last cell -
+# in place of the last reading, which is of another path. The reading ends it.
+
+sim profile dm858
+input 23e-6
+frames 40
+press CAP
+expect display measuring
+shot target/test-shots/busy-cap.png
+frames 1
+shot target/test-shots/busy-cap-step.png
+frames 40
+expect display 23.00 µF
+shot target/test-shots/busy-cap-read.png

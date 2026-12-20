@@ -1165,10 +1165,10 @@ fn every_range_reads_to_its_resolution() {
     // 4.5 (Medium, Fast): a place less
     assert_eq!(read(F::Dcv, 0, -0.012_34, Rate::Medium), p("- 12.34", "mV"));
     assert_eq!(read(F::Acv, 4, 750.0, Rate::Fast), p(" 750.0", "V"));
-    // the fixed ones: continuity and the diode 4.5, capacitance 3.5, the counters 5.5 in significant digits
+    // the fixed ones: continuity, the diode and capacitance 4.5, the counters 5.5 in significant digits
     assert_eq!(read(F::Cont, 0, 1.3, Rate::Medium), p("    1.3", "\u{3a9}"));
     assert_eq!(read(F::Diode, 0, 0.6123, Rate::Slow), p(" 0.612", "V"));
-    assert_eq!(read(F::Cap, 0, 4.7e-10, Rate::Medium), p(" 0.470", "nF"));
+    assert_eq!(read(F::Cap, 0, 4.7e-10, Rate::Medium), p(" 0.4700", "nF"));
     assert_eq!(read(F::Freq, 0, 1234.56, Rate::Medium), p(" 1.23456", "kHz"));
     assert_eq!(read(F::Freq, 0, 999_999.6, Rate::Medium), p(" 1.00000", "MHz"));
     assert_eq!(read(F::Freq, 0, 99.999_996, Rate::Medium), p(" 100.000", "Hz"));
@@ -1894,4 +1894,63 @@ fn the_lxi_identification_names_the_meter_and_its_addresses() {
     // a name with markup characters stays text
     app.host_name = "a<b&c".into();
     assert!(app.lxi_identification().contains("<Hostname>a&lt;b&amp;c</Hostname>"));
+}
+
+/// While the read-out awaits a reading of the input's new path it runs the busy pattern, from half a second after
+/// the move - capacitance's window takes seconds to its first reading - a step a frame here, two neighbouring segments
+/// of a ring running clockwise; the reading ends it. Held, the meter measures nothing and the pattern does not run.
+#[test]
+fn a_new_path_without_a_reading_runs_the_busy_pattern() {
+    let ring: Vec<u32> = (0..6).map(|s| busy_glyph(s) as u32 - 0xE000).collect();
+    assert_eq!(ring, [0x21, 0x03, 0x06, 0x0c, 0x18, 0x30], "f a, a b, b c, c d, d e, e f");
+    assert_eq!(busy_glyph(6), busy_glyph(0));
+    let mut app = App::with_meter(CoreMeter::stepped(Profile::Dm858, SIM_INPUT));
+    app.set_input(23e-6);
+    for _ in 0..30 {
+        app.measure();
+    }
+    assert_eq!(app.busy_step(), None, "DC volts read");
+    app.run(Action::Function(Function::Cap));
+    let mut steps = Vec::new();
+    for _ in 0..80 {
+        match app.busy_step() {
+            Some(s) => {
+                assert_eq!(app.main_text(), text::MEASURING);
+                steps.push(s);
+            }
+            None if app.last.is_some() => break,
+            None => {}
+        }
+        app.measure();
+    }
+    assert_eq!(app.main_text(), "23.00 µF", "capacitance's first reading ends it: {steps:?}");
+    assert!(steps.len() >= 10, "seconds without a reading: {steps:?}");
+    assert!(steps.windows(2).all(|w| w[1] == w[0] + 1), "a step a frame: {steps:?}");
+    // a range by hand starts another wait; held, nothing is measured and nothing runs
+    app.run(Action::Range(6));
+    for _ in 0..8 {
+        app.measure();
+    }
+    assert!(app.busy_step().is_some(), "the 1 mF range's window warms up");
+    app.run(Action::RunHold);
+    app.measure();
+    assert!(app.meter.is_holding());
+    assert_eq!(app.busy_step(), None, "held");
+}
+
+/// A capacitor too small for the range's charge ramp reads as UL - no number, the other way from OL - and the block
+/// beside it says why.
+#[test]
+fn under_the_range_reads_ul_and_says_why() {
+    use super::text::{read_parts, trust};
+    use opendm858_dmm::core::Status;
+    use opendm858_hal::dm858::model::Model::DM858;
+    let mut r = Reading::new(0.0, Function::Cap, Range::Index(7), true, 0);
+    r.status = Status::UNDERRANGE | Status::OVERLOAD;
+    assert_eq!(read_parts(Some(&r), Rate::Slow), (" UL".to_string(), "mF".to_string()));
+    assert!(!is_overload(" UL"), "not the overload's colour");
+    assert_eq!(
+        trust(&r, Rate::Slow, DM858, opendm858_dmm::WarmupState::Settled).text(),
+        "Too small | below what this range measures"
+    );
 }

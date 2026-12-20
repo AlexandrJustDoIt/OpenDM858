@@ -112,6 +112,14 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut held_bar_only = false; // what is held is the bar alone
     let mut flipped_bar_only = false; // so was the last flip
     let mut landed_at = 0u64;
+    // The read-out's busy pattern is not paced either: a step that comes is drawn at once, as what the user does is.
+    // A step stands a whole number of the display's frames, the number closest to the pattern's own step, so that
+    // every step stands as long as the others (100 ms: five of a 51 Hz panel's)
+    if display.is_some() {
+        let frames = (app::BUSY_STEP.as_micros() as f64 / period as f64).round().max(1.0) as u64;
+        app.busy_step_ns = frames * period * 1000;
+    }
+    let mut busy_drawn = None; // the busy pattern's step last drawn
     loop {
         app.measure();
         let mut user = false;
@@ -239,11 +247,21 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         if view.animating() && held.is_empty() && display.as_mut().is_none_or(|d| !d.flip_pending()) {
             user = true;
         }
-        if user || (held.is_empty() && drawn_for != slot && now >= grid + period) {
+        // a step of the read-out's busy pattern: its cell changed, nothing else - drawn at once without the section,
+        // which keeps its own pace
+        let busy = app.busy_step();
+        let busy_step = busy != busy_drawn && display.as_mut().is_none_or(|d| !d.flip_pending());
+        if busy_step {
+            busy_drawn = busy;
+        }
+        let paced = held.is_empty() && drawn_for != slot && now >= grid + period;
+        if user || busy_step || paced {
             let t = std::time::Instant::now();
             let c = thread_cpu();
-            since_section += 1;
-            let (rects, frame) = if user || since_section >= SECTION {
+            if user || paced {
+                since_section += 1;
+            }
+            let (rects, frame) = if user || (paced && since_section >= SECTION) {
                 since_section = 0;
                 view.frame(&app)
             } else {
@@ -261,9 +279,15 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             }
             held.extend_from_slice(&rects);
             held_bar_only = false;
-            if !user {
+            if !user && !busy_step {
                 drawn_for = slot;
                 held_at = slot - period + 1500;
+            } else if !user {
+                // a busy step is shown at once (with a frame held for its slot, if there is one)
+                if paced {
+                    drawn_for = slot;
+                }
+                held_at = 0;
             }
             // a screenshot was asked for: this frame is it (the curtain it was asked from has closed in it)
             if app.take_shot() {

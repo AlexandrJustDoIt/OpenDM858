@@ -30,7 +30,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `pages.slint` | the screens in the body (Functions, 2ND), the install question, the keyboards |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
-  | `fonts/` | Roboto (Apache 2.0) and DSEG7 Classic (SIL OFL), with their licences |
+  | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
 
 - **Between them** (`meter/src/ui/`):
   - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
@@ -433,6 +433,19 @@ The value is drawn in DSEG7 Classic, bundled in bold italic. Faces a user owns a
 the Value font list by family name. `App::set_value_faces` gets the list; a saved face that is gone gives way to
 DSEG7. A script or a shot loads only DSEG7, so it draws the same on every machine; `OPEN_DM_FONTS_DIR` names
 another folder for both.
+
+**The busy pattern.** When the input's path moves - another function, a range set by hand or by autorange - and half
+a second (`BUSY_AFTER` in `app/text.rs`) passes with no reading on it, the read-out shows no number: the last one is
+of another path. Its last cell runs two neighbouring segments round the ring instead, until the reading comes. The
+core says when the path moved (`Snapshot::path_moved`); a hold, a Single and a program keep the last reading on show,
+as they asked for it. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
+closest to it (five of the 51 Hz panel's): the live loop draws each step at once, as it draws a touch, so that every
+step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
+segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
+f 32, g 64), built by `meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
+pattern's segments are DSEG7's to the pixel (`ui/fonts.rs` tests it in the same rasterizer). The readout's `Digits`
+draw their cells in it with `segments` set. DSEG reserves its name under the SIL Open Font License: a modified
+version carries another.
 
 ## Drawing only what changed
 

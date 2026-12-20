@@ -70,14 +70,15 @@ impl<F: FrontEnd> Legacy<F> {
     }
 
     /// Whether a value the old front end gives now is a new conversion. The DC reads are new when the chip's bytes
-    /// changed; the AC reads change bytes all the time (the fast converter runs), and a counter's or the capacitance's
-    /// published value stands between publications - for those a value is new when it changed, or when it stood
-    /// longer than a conversion can (1.5 periods for AC, as the DC gate has it; 2 s for a counter).
+    /// changed, and capacitance gives a value only for a gate or a charge just measured; the AC reads change bytes all
+    /// the time (the fast converter runs), and a counter's published value stands between publications - for those a
+    /// value is new when it changed, or when it stood longer than a conversion can (1.5 periods for AC, as the DC gate
+    /// has it; 2 s for a counter).
     fn is_new(&self, f: WireFunction, value: f64, now_ns: u64) -> bool {
         let Some((bits, at)) = self.last else { return true };
         let repeat = match f {
             WireFunction::Acv | WireFunction::Aci => self.timing.period_ns.saturating_mul(3) / 2,
-            WireFunction::Freq | WireFunction::Period | WireFunction::Cap => COUNTER_REPEAT_NS,
+            WireFunction::Freq | WireFunction::Period => COUNTER_REPEAT_NS,
             _ => return true,
         };
         value.to_bits() != bits || now_ns.saturating_sub(at) >= repeat
@@ -111,6 +112,9 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
     }
     if raw.extrapolated {
         flags.insert(ConvFlags::EXTRAPOLATED);
+    }
+    if raw.under {
+        flags.insert(ConvFlags::UNDERRANGE);
     }
     if counter {
         if raw.value.is_nan() || raw.value <= 0.0 {

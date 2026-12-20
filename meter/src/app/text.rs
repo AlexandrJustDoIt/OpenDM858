@@ -10,9 +10,47 @@ use opendm858_hal::dm858::{model, range};
 
 use super::App;
 
+/// How long the input's new path - another function, a range set by hand or by autorange - may go without a reading
+/// before the read-out stops showing the last one, which is of another path, and runs its busy pattern instead.
+/// Autorange's quick steps in DC volts stay under it; capacitance's search, AC volts' settling and the slow ranges
+/// do not.
+pub const BUSY_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long a step of the busy pattern stands, where no display sets its own (`App::busy_step_ns`).
+pub const BUSY_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The busy pattern: two neighbouring segments of a digit's ring running round it clockwise - f and a, a and b, ...,
+/// e and f - each a character of the segments face (OpenDM858 Segments: U+E000 + the lit segments' bits, a 1, b 2,
+/// c 4, d 8, e 16, f 32).
+const BUSY: [u32; 6] = [0x21, 0x03, 0x06, 0x0c, 0x18, 0x30];
+
+/// What the main read-out shows while it runs the busy pattern, in words (the scripts' and the REPL's display).
+pub const MEASURING: &str = "measuring";
+
+/// The busy pattern's character at `step`.
+pub fn busy_glyph(step: u64) -> char {
+    char::from_u32(0xE000 + BUSY[(step % BUSY.len() as u64) as usize]).unwrap_or(' ')
+}
+
 impl App {
-    /// Number part and unit part of the main read-out in its fixed places, e.g. `("- 12.34", "mV")`.
+    /// The step of the busy pattern while the read-out awaits a reading of the path the input runs on now: the path
+    /// moved (`Snapshot::path_moved`) more than [`BUSY_AFTER`] ago with no reading on it since. Only while the meter
+    /// runs free: a hold, a Single and a program keep the last reading on show, as they asked for it.
+    pub fn busy_step(&self) -> Option<u64> {
+        if self.meter.is_holding() || self.meter.is_single_armed() || self.program_has_meter() {
+            return None;
+        }
+        let moved = self.meter.snapshot().path_moved?;
+        let waited = self.meter.now_ns().saturating_sub(moved).checked_sub(BUSY_AFTER.as_nanos() as u64)?;
+        Some(waited / self.busy_step_ns.max(1))
+    }
+
+    /// Number part and unit part of the main read-out in its fixed places, e.g. `("- 12.34", "mV")`; while it runs
+    /// the busy pattern ([`Self::busy_step`]) the word [`MEASURING`] and no unit.
     pub fn main_parts(&self) -> (String, String) {
+        if self.busy_step().is_some() {
+            return (MEASURING.into(), String::new());
+        }
         read_parts(self.last.as_ref(), self.meter.settings().rate)
     }
 
@@ -145,6 +183,9 @@ fn compact((n, u): (String, String)) -> (String, String) {
 
 /// An overload as the read-out writes it: `OL` after its sign cell.
 pub const OVERLOAD: &str = "OL";
+/// An input below what the range measures, as the read-out writes it (a capacitor too small for the range's charge
+/// ramp): no number, the other way from an overload.
+pub const UNDERLOAD: &str = "UL";
 
 /// The number part is an overload's (see [`read_parts`]).
 pub fn is_overload(number: &str) -> bool {
@@ -170,6 +211,9 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
             (_, Some(p)) => format!("{}{}", p.prefix, r.unit.symbol()),
             _ => String::new(),
         };
+        if r.status.contains(Status::UNDERRANGE) {
+            return (format!(" {UNDERLOAD}"), unit);
+        }
         return (format!("{}{OVERLOAD}", if r.raw < 0.0 { '-' } else { ' ' }), unit);
     }
     let Some(p) = places(r, rate).filter(|_| r.value.is_finite()) else {
@@ -402,6 +446,9 @@ pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) 
 /// set): its term adds to the data sheet's, and the line that gives the period says so in its place - the data sheet's
 /// year is the factory's calibration's.
 pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState, own: Option<f64>) -> Trust {
+    if r.status.contains(Status::UNDERRANGE) {
+        return Trust::not("Too small", "below what this range measures");
+    }
     if r.overload {
         return Trust::not("Overload", "");
     }

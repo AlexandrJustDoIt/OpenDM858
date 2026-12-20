@@ -2792,6 +2792,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha2",
+ "skrifa",
  "slint",
  "slint-build",
  "swash",

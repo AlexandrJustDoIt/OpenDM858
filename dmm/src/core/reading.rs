@@ -51,6 +51,9 @@ impl Status {
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz - so the value may be more than
     /// about 1 % off (hal::dm858::power). The reading is an OVERLOAD too; this says why.
     pub const UNSTEADY: Status = Status(1 << 14);
+    /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value. The reading
+    /// is an OVERLOAD too, in that it has no number; this says which way.
+    pub const UNDERRANGE: Status = Status(1 << 15);
 
     pub const fn bits(self) -> u16 {
         self.0

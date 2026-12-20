@@ -384,6 +384,7 @@ impl FrontEnd for Watched {
             internal_temp_c: None,
             peaks_over: false,
             extrapolated: false,
+            under: false,
         }))
     }
 
@@ -433,6 +434,7 @@ impl FrontEnd for Watched {
             internal_temp_c: None,
             peaks_over: false,
             extrapolated: false,
+            under: false,
         }))
     }
 }
