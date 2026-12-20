@@ -16,9 +16,9 @@ changed once made, and it carries:
   converter's period, the conversions per reading, the chopper, the filter, the stored quantity, the calibration);
 - `value`, in SI units (or dB/dBm), averaged over its conversions and the filter, never clamped or zeroed;
 - `status`: OVERLOAD, SATURATED (the converter at its rail), NO_SIGNAL (a counter without a whole input cycle),
-  UNCAL (no calibration: a nominal scale), EXTRAPOLATED (past the outermost calibration points: their outer segment
-  extended), FILTER_FILLING, FILTER_RESET, GAP (not contiguous with the
-  reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it), LIMIT_LO/HI,
+  UNCAL (no calibration: a nominal scale), EXTRAPOLATED (past the outermost calibration points and the overrange:
+  their outer segment extended where the data sheet no longer holds), FILTER_FILLING, FILTER_RESET, GAP (not contiguous
+  with the reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it), LIMIT_LO/HI,
   RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
   the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (DC
   volts on 100 mV, with OVERLOAD: the input's peaks within the reading reached where the range's amplifier comes

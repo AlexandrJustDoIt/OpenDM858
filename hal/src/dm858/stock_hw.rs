@@ -419,6 +419,18 @@ fn past_the_points(config: &Config, count: f64) -> bool {
     cal_file_of(config).and_then(|(f, r)| load_cal_points(f, r)).is_some_and(|(pts, _, _)| outside(count, &pts))
 }
 
+/// Beyond the calibration: past the outermost points and past the data sheet's overrange - the 100 mV and 1 V ranges'
+/// 120 to 140 % set by hand. Up to the overrange the data sheet's accuracy holds over the points' outer segment carried
+/// on, as the stock reads it (the 10 V range's top point is 10 V exactly, so a 10 V input sat on its edge).
+fn beyond_calibration(config: &Config, count: f64, value: f64) -> bool {
+    past_overrange(config, value) && past_the_points(config, count)
+}
+
+/// The value lies past the range's overrange.
+fn past_overrange(config: &Config, value: f64) -> bool {
+    value.abs() > range::full_scale(config.function, config.range) * range::overrange(config.function, config.range)
+}
+
 /// The count lies outside the points' counts.
 fn outside(count: f64, pts: &[CalPoint]) -> bool {
     let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.adc), hi.max(p.adc)));
@@ -1391,7 +1403,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 self.last_debug = Some(dbg);
                 let peaks_over = if self.watches_peaks() { self.peaks_seen(value >= 0.0)? } else { false };
                 let extrapolated = matches!(self.config.function, WireFunction::Dcv | WireFunction::Dci)
-                    && decode_ad1_count_raw(&ad).is_some_and(|c| past_the_points(&self.config, f64::from(c)));
+                    && decode_ad1_count_raw(&ad).is_some_and(|c| beyond_calibration(&self.config, f64::from(c), value));
                 Ok(RawReading {
                     function: self.config.function,
                     range: self.config.range,
@@ -2045,6 +2057,17 @@ mod tests {
         let pts = [p(10_898.0, 0.0), p(5_876_696.0, 100.0), p(-5_855_673.0, -100.0), p(1_770_408.0, 30.0)];
         assert!(!outside(5_876_696.0, &pts) && !outside(-5_855_673.0, &pts) && !outside(0.0, &pts));
         assert!(outside(5_876_697.0, &pts) && outside(-6_000_000.0, &pts), "110 mV and past");
+    }
+
+    /// Only past the overrange is a reading beyond the calibration: 10 V's top point at 10.0007 V and the 1 A range at
+    /// 1.103 A are within the data sheet's 120 %; the 1 V range set by hand at 1.3 V is not.
+    #[test]
+    fn only_past_the_overrange_is_beyond_the_calibration() {
+        assert!(!past_overrange(&cfg(WireFunction::Dcv, 2), 10.0007));
+        assert!(!past_overrange(&cfg(WireFunction::Dci, 4), 1.103));
+        assert!(!past_overrange(&cfg(WireFunction::Dcv, 1), -1.19));
+        assert!(past_overrange(&cfg(WireFunction::Dcv, 1), 1.3));
+        assert!(past_overrange(&cfg(WireFunction::Dcv, 0), -0.13), "100 mV past its 120 mV");
     }
 
     #[test]
