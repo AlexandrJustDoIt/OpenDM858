@@ -1,5 +1,5 @@
 # The power functions and the keys that share their place: DC and AC power after the amps, their volts and amps in
-# the uncertainty's place, the reason a reading has no number, the jacks in the range list, the Energy view with its
+# the uncertainty's place, the reason a reading has no number, the range list, the Energy view with its
 # RESET; resistance's 4W and the counter's other value at the reading card's foot.
 
 # DC power: the means, in their ranges' places

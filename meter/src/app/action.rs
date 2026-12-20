@@ -23,6 +23,8 @@ pub enum Action {
     Key(Function),
     /// The reading card's 4W: resistance 2-wire to 4-wire and back.
     FourWire,
+    /// The reading card's SENSE: DC power's volts at the load, through Sense LO, or at the jacks.
+    Sense,
     /// A tap on the counter's other value at the reading card's foot: the period the reading, or the frequency.
     CounterSwap,
     /// The Energy view's RESET: the power functions' energy starts over.
@@ -450,6 +452,14 @@ impl App {
                 Function::Ohm2 => self.measure_function(Function::Ohm4),
                 Function::Ohm4 => self.measure_function(Function::Ohm2),
                 _ => return Err("4W is resistance's".into()),
+            },
+            Action::Sense => match self.meter.settings().function {
+                Function::DcPower => {
+                    let on = !self.meter.settings().power_sense;
+                    self.meter.set_power_sense(on);
+                    self.save_state();
+                }
+                _ => return Err("SENSE is DC power's".into()),
             },
             Action::CounterSwap => match self.meter.settings().function {
                 Function::Freq => self.measure_function(Function::Period),

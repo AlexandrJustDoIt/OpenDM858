@@ -1,0 +1,36 @@
+# DC power's volts at the load: SENSE at the reading card's foot, in DC power only, lit while it is on and kept
+# when another function comes between; Sense LO open (the simulated lead off) leaves the volts and the watts without
+# a number, and says why. The simulated load has no current path to drop, so the volts read alike either way.
+
+input 5.02 0.0846
+press DCW
+expect function DCW
+expect visible SENSE
+expect sense off
+frames 30
+expect power_column 5.02 V | 84.60 mA
+
+press SENSE
+expect sense on
+frames 30
+expect power_column 5.02 V | 84.60 mA
+shot target/test-shots/power-sense.png
+
+sense_lo open
+frames 30
+expect power_column OL V | 84.60 mA | Sense LO open | wire it to the load's | minus, or SENSE off
+shot target/test-shots/power-sense-open.png
+sense_lo wired
+frames 30
+expect power_column 5.02 V | 84.60 mA
+
+# AC power has none and leaves it as it is; DC power takes it up again
+press ACW
+expect function ACW
+expect hidden SENSE
+expect sense on
+press DCW
+expect visible SENSE
+expect sense on
+press SENSE
+expect sense off

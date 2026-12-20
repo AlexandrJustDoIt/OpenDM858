@@ -317,6 +317,18 @@ export component ReadingCard inherits Rectangle {
         enabled: !Meter.remote;
         clicked => { Meter.four-wire(); }
     }
+    // DC power: SENSE, lit while the volts are read at the load through Sense LO - at the foot right of the column,
+    // whose reasons run down to it; the widest reading power shows starts right of it
+    if Meter.sense-shown && Meter.ad-text == "": Btn {
+        x: Grid.pad + root.col-w + Grid.gap;
+        y: root.ink-top + root.digit-h - Grid.btn-h;
+        width: Grid.rail-w;
+        height: Grid.btn-h;
+        text: "SENSE";
+        on: Meter.sense-on;
+        enabled: !Meter.remote;
+        clicked => { Meter.sense(); }
+    }
     // frequency and period, one measurement: at the same foot the one that is not the reading, at the uncertainty's
     // size, its ink on the band's middle - a value, not a button; a tap makes it the reading
     if Meter.counter-other-shown && Meter.ad-text == "": Rectangle {

@@ -233,7 +233,15 @@ mod tests {
     use crate::dm858::sensor::SensorType;
 
     fn cfg(function: WireFunction, range: i8) -> Config {
-        Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() }
+        Config {
+            function,
+            range,
+            rate: WireRate::Medium,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        }
     }
 
     #[test]

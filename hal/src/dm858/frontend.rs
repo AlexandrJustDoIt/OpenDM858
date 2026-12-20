@@ -118,6 +118,9 @@ pub struct Config {
     pub chop: bool,
     /// The DC volt input (ignored by the other functions).
     pub dcv_input: DcvInput,
+    /// DC power: the volts at the load - less the drop from Sense LO to COM, which AD1 reads beside the power
+    /// converters (ignored by the other functions).
+    pub power_sense: bool,
 }
 
 /// A raw reading.
@@ -429,6 +432,9 @@ impl ConvFlags {
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value, and a smaller
     /// range is the one to take.
     pub const UNDERRANGE: ConvFlags = ConvFlags(1 << 8);
+    /// DC power with its volts at the load: Sense LO reads more than the current path can drop - unwired, or on
+    /// another point - so the volts at the load are not known.
+    pub const SENSE_OPEN: ConvFlags = ConvFlags(1 << 9);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0
@@ -533,6 +539,8 @@ pub struct PowerBlock {
     pub xy: bool,
     /// The peak hold's lowest and highest sample of AD2 (the amps) since the last block.
     pub peak: (i32, i32),
+    /// DC power with its volts at the load: AD1's latest count on Sense LO against COM.
+    pub sense: Option<i32>,
 }
 
 /// Power: how the configured range's counts read - amps and volts a count, each one's zero against its converter's
@@ -550,6 +558,18 @@ pub struct PowerScales {
     pub volts_limit: f64,
     /// Both zeros and the volts' scale are the unit's own (the power calibration); otherwise nominal.
     pub calibrated: bool,
+    /// DC power with its volts at the load: how AD1 reads Sense LO.
+    pub sense: Option<SenseScale>,
+}
+
+/// DC power's drop from the load's minus to COM, as AD1 reads it on Sense LO set up as on DC volts' 1 V range: the
+/// count at 0 V and the volts a count by that range's calibration, and the most the current path drops an amp - the
+/// range's shunt, with room for the fuse, the current lead and their contacts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SenseScale {
+    pub zero: f64,
+    pub volts_per_count: f64,
+    pub ohms: f64,
 }
 
 impl Conversion {
@@ -639,6 +659,8 @@ pub struct PowerCounts {
     pub volts: f64,
     pub n: u32,
     pub range: i8,
+    /// DC power with its volts at the load: AD1's mean count on Sense LO over the recent updates.
+    pub sense: Option<f64>,
 }
 
 /// A front end as the measurement core drives it.
@@ -688,7 +710,18 @@ pub struct Hy3131<B: Bus> {
 
 impl<B: Bus> Hy3131<B> {
     pub fn new(bus: B) -> Self {
-        Self { bus, config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() } }
+        Self {
+            bus,
+            config: Config {
+                function: WireFunction::Dcv,
+                range: 2,
+                rate: WireRate::Medium,
+                sensor: crate::dm858::sensor::SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            },
+        }
     }
 }
 
@@ -945,7 +978,15 @@ impl Default for Sim {
 impl Sim {
     pub fn new() -> Self {
         Self {
-            config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() },
+            config: Config {
+                function: WireFunction::Dcv,
+                range: 2,
+                rate: WireRate::Medium,
+                sensor: crate::dm858::sensor::SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            },
             input: 1.234_567,
             n: 0,
             noise: 0.0,
@@ -1035,7 +1076,16 @@ mod tests {
     fn sim_is_deterministic_and_reports_overload() {
         let mut s = Sim::new();
         s.set_input(2.0);
-        s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() }).unwrap();
+        s.configure(Config {
+            function: WireFunction::Dcv,
+            range: 1,
+            rate: WireRate::Fast,
+            sensor: crate::dm858::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        })
+        .unwrap();
         assert_eq!(s.full_scale(), 1.0);
         let r = s.read().unwrap().unwrap();
         assert!(r.overload);
@@ -1069,7 +1119,15 @@ mod tests {
             }
         }
         let mut h = Hy3131::new(NullBus);
-        let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() };
+        let cfg = Config {
+            function: WireFunction::Dcv,
+            range: 2,
+            rate: WireRate::Medium,
+            sensor: crate::dm858::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         assert_eq!(h.configure(cfg), Err(FrontEndError::NotImplemented));
         assert!(matches!(h.read(), Err(FrontEndError::NotImplemented)));
     }

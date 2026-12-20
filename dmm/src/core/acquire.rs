@@ -47,6 +47,8 @@ pub struct Setup {
     pub chop: bool,
     /// The DC volt input impedance of the 100 mV and 1 V ranges.
     pub input_z: InputZ,
+    /// DC power: the volts at the load, less the drop to COM that AD1 reads on Sense LO.
+    pub power_sense: bool,
     pub filter: FilterSpec,
     pub quantity: Quantity,
     pub limits: Limits,
@@ -68,6 +70,7 @@ impl Default for Setup {
             rate: Rate::Medium,
             chop: true,
             input_z: InputZ::Divider,
+            power_sense: false,
             filter: FilterSpec::default(),
             quantity: Quantity::Measured,
             limits: Limits::default(),
@@ -476,6 +479,7 @@ impl<C: Converter> Acquisition<C> {
             sensor: s.sensor,
             chop: s.chop,
             dcv_input: s.input_z.dcv_input(),
+            power_sense: s.power_sense,
         };
         let c = self.fe.configure(cfg, now)?;
         // the input's path moved (another function or range): its readings are SETTLING for the tail's length (a rate
@@ -561,7 +565,8 @@ impl<C: Converter> Acquisition<C> {
             && old.sensor == setup.sensor
             && old.rate == setup.rate
             && old.chop == setup.chop
-            && old.input_z == setup.input_z;
+            && old.input_z == setup.input_z
+            && old.power_sense == setup.power_sense;
         let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor)));
         if !same || range != self.range {
             return self.configure(range, now);
@@ -726,6 +731,10 @@ impl<C: Converter> Acquisition<C> {
             if c.flags.contains(ConvFlags::UNSTEADY) {
                 // power: a load whose changes the converters' filters hide - no number for it, and why
                 status.insert(Status::UNSTEADY | Status::OVERLOAD);
+            }
+            if c.flags.contains(ConvFlags::SENSE_OPEN) {
+                // DC power with its volts at the load: Sense LO unwired - no number for it, and why
+                status.insert(Status::SENSE_OPEN | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::PEAKS_OVER) {
                 // (a range set by hand) peaks where the range's amplifier clips: the value cannot be trusted - an

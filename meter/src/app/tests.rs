@@ -380,6 +380,8 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::DcPower));
+    press(&mut app, Action::Sense);
     press(&mut app, Action::Function(Function::Acv));
     press(&mut app, Action::Theme(ThemeId::Light));
     press(&mut app, Action::Beeper);
@@ -393,6 +395,7 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
     assert_eq!(again.meter.settings().input_z, opendm858_dmm::InputZ::High);
+    assert!(again.meter.settings().power_sense, "DC power's volts at the load");
     assert_eq!(again.theme_id, ThemeId::Light);
     assert_eq!((again.beeper, again.utc_offset_min, again.warmup_checks), (false, -330, true));
     assert_eq!((again.db_ref, again.dbm_ohm), (-3.5, 50.0));

@@ -289,6 +289,9 @@ export global Meter {
     // resistance: 4W at the reading card's foot, lit while it reads 4-wire (`four-wire-on`)
     in property <bool> four-wire-shown;
     in property <bool> four-wire-on;
+    // DC power: SENSE at the reading card's foot, lit while the volts are read at the load through Sense LO
+    in property <bool> sense-shown;
+    in property <bool> sense-on;
     // frequency and period, one measurement: the one that is not the reading, at the card's foot (its name, what a
     // script presses it by; its value and unit, "---" without one); a tap makes it the reading
     in property <bool> counter-other-shown;
@@ -495,6 +498,7 @@ export global Meter {
     callback db-zero();
     // the reading card's 4W; the counter's other value; the energy's RESET
     callback four-wire();
+    callback sense();
     callback counter-swap();
     callback energy-reset();
     // the rail's last button: the settings

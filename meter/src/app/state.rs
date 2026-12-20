@@ -243,6 +243,7 @@ impl App {
                             self.meter.set_input_z(z);
                         }
                     }
+                    "power_sense" => self.meter.set_power_sense(v.trim() == "on"),
                     "cfg_ver" => {
                         // a version by hand, or "auto" for the meter's own
                         let v = v.trim().parse().ok().filter(|v| super::settings::CFG_VERS.contains(v));
@@ -311,7 +312,8 @@ impl App {
         ));
         let sensors = self.meter.sensor_params();
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\n\
+             power_sense={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
              ntc_r25={}\nntc_beta={}\ndiode_vf={}\ndiode_t_ref={}\ndiode_slope={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
@@ -319,6 +321,7 @@ impl App {
             self.dim_after,
             self.cfg_ver.map_or("auto".to_string(), |v| v.to_string()),
             self.meter.settings().input_z.word(),
+            if self.meter.settings().power_sense { "on" } else { "off" },
             if self.warmup_checks { "on" } else { "off" },
             self.db_ref,
             self.dbm_ohm,
@@ -350,6 +353,7 @@ impl App {
             self.set_cfg_ver(None);
         }
         self.meter.set_input_z(fresh.input_z);
+        self.meter.set_power_sense(fresh.power_sense);
         self.warmup_checks = false;
         self.db_ref = opendm858_dmm::core::math::DB_REFERENCE_DBM;
         self.meter.set_db_ref(self.db_ref);

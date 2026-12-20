@@ -116,16 +116,17 @@ function powerValues(vals) {
   const w = (r[6] * as).toFixed(adec).length, vdec = 2 + extra;
   const field = (x, dec) => ((x < 0 ? '\u2212' : '') + Math.abs(x).toFixed(dec)).padStart(w, fig);
   const dash = '\u2014'.padStart(w, fig), lost = p && ac && p.unsteady;
-  vals.pV = !p ? '' : `${p.over === 'volts' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.v, vdec)} V`;
+  vals.pV = !p ? '' : `${p.over === 'volts' || p.over === 'sense' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.v, vdec)} V`;
   vals.pA = !p ? '' : `${p.over === 'amps' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.a * as, adec)} ${au}`;
   const ok = p && ac && !p.over && !p.unsteady;
   vals.pPF = ok ? `PF ${p.pf.toFixed(3)}` : '';
   vals.pVA = ok ? `${sim.fmt(p.s)} ${r[1].replace('W', 'VA')}` : '';
   // the reason: a word, then what it means (as the uncertainty's block says why it has no figure); the amps' limit as
-  // the range writes it, and on autorange's top the way on
-  const top = sim.auto && sim.rangeIdx === POWER_AUTO_TOP, limit = ampsOver(r[6]) * r[6] * as;
+  // the range writes it
+  const limit = ampsOver(r[6]) * r[6] * as;
   [vals.pWhy, vals.pMeans] = !p ? ['', ''] : p.unsteady ? ['Unsteady load', 'it changes at 7 to 12 Hz']
-    : p.over === 'amps' ? ['Overload', `amps over ${+limit.toPrecision(4)} ${au}` + (top ? '\nuse the A jack' : '')]
+    : p.over === 'amps' ? ['Overload', `amps over ${+limit.toPrecision(4)} ${au}`]
+    : p.over === 'sense' ? ['Sense LO open', "wire it to the load's\nminus, or SENSE off"]
     : p.over === 'volts' ? ['Overload', `volts over ${POWER_VOLTS} V`] : ['', ''];
   // five digits, the prefix picked once rounded: 999.996 uWh is 1.0000 mWh
   const e = sim.energy, sip = (x, u) => {
@@ -702,6 +703,8 @@ function act(a) {
   else if (a === 'variant' && (sim.fn === '2w' || sim.fn === '4w')) { ui.fourWire = sim.fn === '2w'; sim.setFn(ui.fourWire ? '4w' : '2w'); }
   // a tap on the period beside a frequency (or the frequency beside a period) makes it the reading; the key keeps it
   else if (a === 'swapfp' && (sim.fn === 'hz' || sim.fn === 'per')) { ui.period = sim.fn === 'hz'; sim.setFn(ui.period ? 'per' : 'hz'); }
+  // DC power's SENSE: the volts at the load, through Sense LO, or at the jacks - kept for the next time
+  else if (a === 'sense' && sim.fn === 'dcw') { sim.sense = !sim.sense; sim.touch(); }
   else if (a === 'energy:reset') sim.resetEnergy();
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
@@ -810,7 +813,9 @@ function buildPanel() {
   const pinned = (fn, range, rate, pin) => { if (sim.rel) sim.toggleRel(); sim.setFn(fn); if (FUNCS[fn].ranges.length > 1) sim.setRange(range); sim.rate = rate;
     sim.scenario = 'pin'; sim.pin = pin; sim.hist.len = 0; sim.hist.head = 0; sim.clearStats(); };
   const STRESS = [
-    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null;  ui.set = null; ui.confirm = null; Object.assign(ui.cfg, { mode: 'DHCP', ip: '192.0.2.10', wifiOn: true, ssid: 'lab-net' }); ui.applied = netNow(); ui.nets = ui.nets.slice(0, 6);  ui.kb = null; ui.cfg.lims = {}; ui.cfg.skew = 0; }],
+    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.sense = false; sim.senseOpen = false; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null;  ui.set = null; ui.confirm = null; Object.assign(ui.cfg, { mode: 'DHCP', ip: '192.0.2.10', wifiOn: true, ssid: 'lab-net' }); ui.applied = netNow(); ui.nets = ui.nets.slice(0, 6);  ui.kb = null; ui.cfg.lims = {}; ui.cfg.skew = 0; }],
+    ['sense', 'DC power with SENSE on: the volts at the load', () => { sim.setFn('dcw'); sim.sense = true; sim.senseOpen = false; }],
+    ['senseopen', 'DC power with SENSE on and Sense LO open', () => { sim.setFn('dcw'); sim.sense = true; sim.senseOpen = true; }],
     ['status', 'Status: LAN and Wi-Fi, remote control on, warming up', () => { ui.lan = true; ui.wifi = 3; ui.remote = true; ui.warming = true; }],
     // the curtain in its states
     ['cur1', 'Curtain: a remote user in control, the clock not set, warming up', () => { ui.lan = true; ui.remoteCtl = true; ui.remote = true; ui.clockSet = false; ui.warming = true; ui.update = true; }],

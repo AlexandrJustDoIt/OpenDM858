@@ -79,9 +79,12 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). While dB is on, SET 0 dB
   stands at the foot: it makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference
   follows), and the one line over it is the warning, else the input impedance. Resistance has 4W there, lit while it
-  reads 4-wire; a tap switches between 2-wire and 4-wire. Frequency and period are one measurement, the counter's:
-  the one that is not the reading stands there, at the uncertainty's size - the period beside a frequency, the
-  frequency beside a period - and a tap makes it the reading. The
+  reads 4-wire; a tap switches between 2-wire and 4-wire. DC power has SENSE at the foot right of its column, lit while
+  the volts are read at the load through Sense LO
+  ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)); a tap switches, and the meter keeps it.
+  With Sense LO open the volts and the watts have no number: "Sense LO open", and under it what to do. Frequency and
+  period are one measurement, the counter's: the one that is not the reading stands there, at the uncertainty's size -
+  the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
   limit test is the rail's LIMITS button, PASS or FAIL in its colour; the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
   the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where

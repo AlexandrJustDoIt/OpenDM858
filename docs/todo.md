@@ -79,12 +79,16 @@ from every update, and the accuracy are in [components/DCPower.md](components/DC
   script commands (`power zero`, `power zero amps` or `volts`, `power volts`, `power amps`). On the screen
   ([ui.md](ui.md#the-main-screen)): their keys after the amps (one key each for resistance and the counter), the volts,
   amps and power factor beside the watts, the reasons a reading has no number, the Energy view.
-- **To do:** the power calibration's page.
+- **Built:** DC power's volts at the load, SENSE in the reading card: AD1 reads the drop from Sense LO, on the load's
+  minus, to COM ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)).
+- **To do:** the power calibration's page; a procedure that measures the current path's resistance (the leads, the
+  meter's own) so AC power can read its volts at the load too, taking the current squared times it off.
 - **To check:** volts past 40 V (the 100 V and 1000 V taps), 10 A past 5 A, AC power on 1 A to 10 A.
 - **To check again:** the findings that rest on writes whose last bit the HY3131 lost before MOSI drove at 10 mA -
   the list in [components/SPI.md](components/SPI.md#earlier-findings-to-check-again).
 - **Wiring:** the supply's positive side on the V jack and through the load into the current jack, its return on
-  COM. The voltage is taken before the shunt, so it includes the shunt's drop.
+  COM. The volts then include the current path's drop, from the load's minus to COM; with SENSE, the V jack on the
+  load's plus and Sense LO on its minus, they are the load's own.
 
 ### AC power
 

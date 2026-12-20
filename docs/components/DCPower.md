@@ -536,6 +536,47 @@ keep the converters off their rails (the 1000 V tap at gain 1, reference 1/3 rea
 where the real power should fall to about half of volts times amps; there a phase error matters as tan(45 degrees)
 times the error.
 
+### The volts at the load
+
+The volts are read between the V jack and COM, and the current comes back through COM: they include the drop in the
+current lead and in the meter's own current path - its shunt, fuses, wiring and contacts. On the bench here that was
+74 mOhm from the load's minus to COM, the watts 0.75 % over the load's own at 1 A and 4 % at 5 A; on 10 mA and 100 mA
+the shunts' 3.3 Ohm alone drop 0.33 V at 100 mA, 3 % of 10 V.
+
+DC power's SENSE, a switch in the reading card ([ui.md](../ui.md)), reads them at the load. The V lead carries no
+current, so on the load's plus it already reads the plus there; the low side is Sense LO, a 4-wire jack, on the
+load's minus. The stock's 4-wire rows take Sense HI on PB<2> and Sense LO on PB<5> straight to the chip, as their
+R24 (`SAD1FP`, `SAD1FN`) and R32 (`SOP1P`) tell against the 2-wire rows' - no relay and no divider: Sense HI with
+10 V on it puts AD1 at its rail. AD1, idle in power, reads Sense LO against COM (PB<3>) beside the power converters,
+set up as on DC volts' 1 V range - R22, R23, R28, R25's `AD1IG`, R33's `SFT1` and `SAD1I`, R24 `D5` with its `SDIO`
+kept - so that range's calibration gives the volts a count (`stock_config::power_row`). The watch takes the drop's
+mean over 8 updates off the volts, and the drop times the amps off the watts (`power::PowerWatch`).
+
+- **AD1 beside AD2 and AD3.** Running, AD1 moves AD2's zero by some 30 counts - 1 mA on 1 A, 8 mA on 3 A and 10 A -
+  and as the datasheet warns, AD1's phase against the others at a start put AD1's zero and AD2's each on one of two
+  levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every DC power start, SENSE on or off, and the
+  amps' zeros hold its share either way; the start switches it off and on with the other two, the crystal stopped
+  (`stock_config::power_start_writes`). Over eight starts the amps' zero then stayed within 6 counts and AD1 on one
+  level.
+- **Its zero.** AD1's count with no current, the converters running, is the drop's zero: `power zero amps` takes it
+  with SENSE on and Sense LO on the load's minus (`calibration::POWER_SENSE_ZERO`); without it DC volts' 1 V zero,
+  within 0.1 mV of it on this meter.
+- **Sense LO open.** Unplugged, Sense LO floats to AD1's negative rail: the reading is OL with "Sense LO open" and
+  what to do (`Status::SENSE_OPEN`), the amps still shown. A drop more than the current path can make - the range's
+  shunt times 1.2 and 0.5 Ohm, and 20 mV - or one against the current says the same: Sense LO on another point.
+- **AC power** reads the volts at the jacks: AD1 cannot follow an AC drop.
+
+With a 10 V supply through the DL3031A, the V lead on its plus and Sense LO on its minus, the volts at the load from
+the counts against the load's own terminal reading (which reads some 2.5 mV under the meter's DC volts on one point;
+the power volts' zero not taken):
+
+| Current | Drop taken off | At the load less the load's own | At the jacks over the load's own |
+|---|---|---|---|
+| 39 uA (the load off, 100 uA range) | 12.2 mV | -1.8 mV | |
+| 1 A | 67.9 mV | -3.0 mV | +0.69 % |
+| 3 A | 204.5 mV | -2.4 mV | +2.20 % |
+| 5 A | 345.5 mV | +0.6 mV | +3.91 % |
+
 ### A start that reads wrong
 
 Once in a while a start left the volts wrong until the next start. Five of 30 ranges set by hand between 10 mA and
@@ -600,9 +641,8 @@ What the firmware does about it:
 - 10 A past 5 A (the supply gave 5 A), and AC power on 1 A to 10 A: a source of AC amperes.
 - The amps' zero from 1 A up moves as the meter runs - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
   3 mA on 3 A and 10 A - and is taken by hand only; whether OP1's chopper holds it.
-- The volts at the load: they are read between the V jack and COM, where the current comes back, so they include the
-  drop in the current lead and in the meter's own current path - 74 mOhm on the bench here, the watts 4 % over the
-  load's own at 5 A (0.75 % at 1 A). The 4-wire sense jacks could read them at the load, if their path takes 40 V.
+- AC power's volts at the load: a procedure that measures the current path's resistance - the leads, the meter's own -
+  so AC power can take the current squared times it off (SENSE is DC power's; AD1 cannot follow an AC drop).
 - Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.
 - A reactive load (above).
 - The power calibration's page (the script commands until then).
@@ -634,6 +674,15 @@ supply + ---+--- load --- current jack
 supply - ---------------- COM jack
 ```
 
-The current goes through the load into the current jack and out at COM. The V jack takes the supply's positive
-side, before the load, so the voltage includes the shunt's drop. Low voltage from an isolated supply only, while
+The current goes through the load into the current jack and out at COM. The volts are read from the V jack to COM,
+so they include the drop of the current lead and the meter's own current path. With SENSE (DC power) the V jack and
+Sense LO go on the load's own terminals and read the load's volts ([The volts at the load](#the-volts-at-the-load)):
+
+```
+supply + ------- load + ==== load ==== load - ------- current jack
+                   |                     |
+                 V jack               Sense LO
+
+supply - --------------------------------------------- COM jack
+``` Low voltage from an isolated supply only, while
 this is an experiment.

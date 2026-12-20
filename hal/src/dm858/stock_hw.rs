@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use super::cap::{self, Gate};
 use super::timing;
-use super::frontend::{spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, WireFunction, WireRate};
+use super::frontend::{
+    spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, SenseScale, WireFunction, WireRate,
+};
 use super::model;
 use super::range;
 use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
@@ -218,6 +220,35 @@ fn s24(b: [u8; 3]) -> i32 {
 fn s40(b: &[u8]) -> i64 {
     let raw = (0..5).fold(0u64, |acc, i| acc | u64::from(b[i]) << (8 * i));
     ((raw << 24) as i64) >> 24
+}
+
+/// AD1 on Sense LO in DC power, set up as on DC volts' 1 V range: that range's calibration (the user's points over the
+/// factory's) gives the volts a count and the count at 0 V - the nominal 5 947 824 counts a volt of one unit's file
+/// without it; the power calibration's `zero`, taken with the power converters running, before either. And the most
+/// the current path drops an amp on `range`, its shunt with room for the fuses, the current lead and their contacts.
+fn sense_scale(range: i8, m: model::Model, zero: Option<f64>) -> SenseScale {
+    let user = super::calibration::user();
+    let at = |v: f64| super::calibration::count_for(WireFunction::Dcv, 1, v, m, &user);
+    let (dcv_zero, volts_per_count) = match (at(0.0), at(0.5)) {
+        (Some(c0), Some(c1)) if c1 != c0 => (c0, 0.5 / (c1 - c0)),
+        _ => (0.0, 1.0 / SENSE_COUNTS_NOMINAL),
+    };
+    SenseScale { zero: zero.unwrap_or(dcv_zero), volts_per_count, ohms: 1.2 * shunt_ohms(range) + SENSE_MARGIN_OHMS }
+}
+
+/// AD1's counts a volt on DC volts' 1 V range, one unit's factory file.
+const SENSE_COUNTS_NOMINAL: f64 = 5_947_824.0;
+/// What the current path may drop past its shunt: the fuses, the current lead and their contacts (74 mOhm measured
+/// on one bench from the load's minus to COM on 1 A to 10 A).
+const SENSE_MARGIN_OHMS: f64 = 0.5;
+
+/// An amps range's shunt (docs/components/FrontEnd.md): the 330 Ohm, the three 10 Ohm in parallel, R21 from 1 A up.
+fn shunt_ohms(range: i8) -> f64 {
+    match range {
+        ..=1 => 330.0,
+        2 | 3 => 10.0 / 3.0,
+        _ => 0.009,
+    }
 }
 
 /// Power's volts on the 10 kOhm tap: counts a volt, nominal (measured on one meter against AD1: 12446 at AD3's input
@@ -784,6 +815,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                 sensor: crate::dm858::sensor::SensorType::TcK,
                 chop: true,
                 dcv_input: Default::default(),
+                power_sense: false,
             },
             m595_mode: None,
             last_stock: None,
@@ -1701,8 +1733,10 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         let Some(stock) = self.last_stock.as_ref() else { return Err(FrontEndError::Invalid) };
         let reg = |r: u8| stock.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == r).map(|p| p[1]);
-        let (Some(r26), Some(r33)) = (reg(0x26), reg(0x33)) else { return Err(FrontEndError::Invalid) };
-        for (r, v) in stock_config::power_start_writes(r26, r33, agnd, true) {
+        let (Some(r23), Some(r26), Some(r33)) = (reg(0x23), reg(0x26), reg(0x33)) else {
+            return Err(FrontEndError::Invalid);
+        };
+        for (r, v) in stock_config::power_start_writes(r23, r26, r33, agnd, true) {
             self.spi.write(&[r << 1, v])?;
         }
         self.ad3_on = true;
@@ -1767,6 +1801,14 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
             self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
         }
+        // DC power with its volts at the load: AD1's latest count on Sense LO
+        let sense = if self.config.function == WireFunction::DcPower && self.config.power_sense {
+            let mut d = [0u8; 3];
+            self.spi.read_data(0x00, &mut d)?;
+            Some(s24(d))
+        } else {
+            None
+        };
         let w19 = |b: &[u8]| s24([b[0], b[1], b[2]]);
         Ok(PowerBlock {
             x: w19(&x[0..3]),
@@ -1775,6 +1817,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             yy: s40(&y[3..8]),
             xy: self.power_xy,
             peak: (w19(&pk[0..3]), w19(&pk[3..6])),
+            sense,
         })
     }
 
@@ -1800,6 +1843,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             volts_offset: cal.and_then(|c| c.volts_offset).unwrap_or(0.0),
             rail: f64::from(AD2_TOP),
             volts_limit: range::POWER_VOLTS,
+            sense: (self.config.function == WireFunction::DcPower && self.config.power_sense)
+                .then(|| sense_scale(range, m, cal.and_then(|c| c.sense_zero))),
             calibrated: cal.is_some_and(|c| {
                 c.amps_offset.is_some()
                     && c.volts_offset.is_some()
@@ -2025,7 +2070,15 @@ mod tests {
     }
 
     fn cfg(function: WireFunction, range: i8) -> Config {
-        Config { function, range, rate: WireRate::Medium, sensor: super::super::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() }
+        Config {
+            function,
+            range,
+            rate: WireRate::Medium,
+            sensor: super::super::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        }
     }
 
     #[test]
@@ -2107,7 +2160,15 @@ mod tests {
         let mut bytes = [0u8; 16];
         bytes[..3].copy_from_slice(&1000i32.to_le_bytes()[..3]);
         let ad = AdRaw { bytes, len: 16 };
-        let cfg = Config { function: WireFunction::Dci, range: 0, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() };
+        let cfg = Config {
+            function: WireFunction::Dci,
+            range: 0,
+            rate: WireRate::Medium,
+            sensor: crate::dm858::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         let (v, ov) = decode_reading(cfg, &ad, &mut String::new()).unwrap();
         assert!((v - 1000.0 * 100e-6 / 8_388_607.0).abs() < 1e-12);
         assert!(!ov);
@@ -2132,7 +2193,15 @@ mod tests {
     /// a negative overload must watch the negative peaks.
     #[test]
     fn a_count_at_the_rail_keeps_its_sign() {
-        let cfg = Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true, dcv_input: Default::default() };
+        let cfg = Config {
+            function: WireFunction::Dcv,
+            range: 1,
+            rate: WireRate::Medium,
+            sensor: crate::dm858::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         for (count, sign) in [(0x7f_fff0i32, 1.0), (-0x7f_fff0, -1.0)] {
             let mut bytes = [0u8; 16];
             bytes[..3].copy_from_slice(&count.to_le_bytes()[..3]);
