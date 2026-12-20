@@ -417,6 +417,20 @@ in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
 - **A reading on a range with a point of the user's** carries the reference's uncertainty on top of the data sheet's
   figure, and the line that gave the period reads "My calibration + 0.002 %" in place of "1 year"
   ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
+- **Power** (a card after the functions'; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps'
+  scale is AC current's calibration, so its steps take what power adds - each a page with what to put on the inputs,
+  ZERO or MEASURE, where it is while it measures, and what it found beside what power read, with SAVE and AGAIN:
+  - **Zeros**, every lead out: DC volts and DC current look that nothing is on the inputs, then DC power runs on each
+    range from 10 A down and takes the amps' zero there and the volts' (their mean over the ranges) - about a minute;
+  - **the volts' scale**, 1 V to 40 V on V and COM: DC volts reads the reference before DC power's count, and again
+    after it to refuse a source that jumped (0.2 %) - only a check: DC current right after DC power reads low for a
+    while;
+  - **AD2's reference ratio** from 1 A up, 0.1 A or more through the current jack: DC current likewise, power on the
+    range DC current read it on - on zeros taken within 15 minutes, as power's zero there moves while currents warm
+    the meter and the ratio would take a stale one for gain.
+
+  Each step runs DC power without SENSE and gives the meter back as it was; SAVE starts a power function on again to
+  read by it. RESET, two taps, forgets power's points: its nominal zeros and scales again.
 
 ### The keyboards
 

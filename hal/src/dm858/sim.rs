@@ -26,8 +26,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use super::frontend::{
-    AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, PowerParts, Timing,
-    Truth, WireFunction, WireRate,
+    AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, PowerCounts,
+    PowerParts, Timing, Truth, WireFunction, WireRate,
 };
 use super::range;
 use super::sensor::{tc_emf, SensorType};
@@ -38,6 +38,14 @@ const MS: u64 = 1_000_000;
 const RELAY_NS: u64 = 5 * MS;
 /// The input's RC time constants in a settle time: within 3e-7 of the final value.
 const SETTLE_TAUS: f64 = 15.0;
+/// The power functions' converters as a unit has them, for power's calibration to find (`Debug::PowerCounts`): AD2's
+/// reference ratio from 1 A up, the volts' counts a volt, and the true zeros' offsets over the converters' zero on
+/// AGND - the amps' per range, 100 uA to 10 A, and the volts'. Modelled on one meter's (docs/components/DCPower.md),
+/// the small ranges' amps and the volts' scale made up near it.
+pub const SIM_POWER_RATIO: f64 = 3.033;
+pub const SIM_POWER_VOLTS_COUNTS: f64 = 6_247.0;
+pub const SIM_POWER_ZEROS: [f64; 7] = [12.0, 25.0, 60.0, 147.0, 2_206.0, 174.0, 171.0];
+pub const SIM_POWER_VOLTS_ZERO: f64 = 240.0;
 /// A counter gate without a whole input cycle this long after its end reports no signal.
 const NO_SIGNAL_NS: u64 = 1_000 * MS;
 /// The calibration id the simulator reports: its values need none.
@@ -344,6 +352,25 @@ impl SimConverter {
             _ => return None,
         };
         Some((self.inputs[v as usize], self.inputs[i as usize]))
+    }
+
+    /// The power functions' counts as the stock front end's watch gives them (`Debug::PowerCounts`): the inputs over
+    /// the modelled unit's zeros, the amps on AC current's scale from its file (the user's points left out: they are
+    /// the meter's reading, not the chip) times [`SIM_POWER_RATIO`] from 1 A up, the volts on its own scale.
+    fn power_counts(&self) -> Option<PowerCounts> {
+        let (volts, amps) = self.power_inputs()?;
+        let range = self.cfg.range.max(0);
+        let chip = super::calibration::UserCal { on: false, ..Default::default() };
+        let aci = super::calibration::power_cal(range, super::model::model(), &chip)
+            .map_or(range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count);
+        let ratio = if super::stock_config::power_drops_ad2rg(range) { SIM_POWER_RATIO } else { 1.0 };
+        Some(PowerCounts {
+            amps: amps / (ratio * aci) + SIM_POWER_ZEROS.get(range as usize).copied().unwrap_or(0.0),
+            volts: volts * SIM_POWER_VOLTS_COUNTS + SIM_POWER_VOLTS_ZERO,
+            n: 32,
+            range,
+            sense: None,
+        })
     }
 
     /// An input the configured function reads: its own, or a power function's volts or amps.
@@ -784,6 +811,7 @@ impl Converter for SimConverter {
                 Ok(DebugReply::Ad(AdRaw { bytes, len: 16 }))
             }
             Debug::LastError | Debug::LastDebug => Ok(DebugReply::Text(None)),
+            Debug::PowerCounts => Ok(DebugReply::PowerCounts(self.power_counts())),
             _ => Err(FrontEndError::NotImplemented),
         }
     }
@@ -842,6 +870,30 @@ mod tests {
         s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 400 * MS).unwrap();
         assert_eq!(s.probe_die(410 * MS), Ok(None));
         assert_eq!(s.take_die(), Some(31.5));
+    }
+
+    /// Power's counts as the meter's watch gives them: the inputs over the modelled unit's zeros, the amps from 1 A up
+    /// on AC current's scale times its own reference ratio, the volts on its own scale; none outside power.
+    #[test]
+    fn power_s_counts_carry_the_modelled_unit_s_zeros_and_scales() {
+        let mut s = SimConverter::new(Profile::Ideal, 1);
+        s.set_input(WireFunction::Dcv, 10.0, 0);
+        s.set_input(WireFunction::Dci, 2.0, 0);
+        let counts = |s: &mut SimConverter| match s.debug(Debug::PowerCounts).unwrap() {
+            DebugReply::PowerCounts(c) => c,
+            r => panic!("{r:?}"),
+        };
+        s.configure(cfg(WireFunction::Dcv, 2, WireRate::Medium), 0).unwrap();
+        assert_eq!(counts(&mut s), None, "not power");
+        for (range, ratio) in [(5, SIM_POWER_RATIO), (3, 1.0)] {
+            s.configure(cfg(WireFunction::DcPower, range, WireRate::Medium), 0).unwrap();
+            let c = counts(&mut s).expect("power's counts");
+            let aci = range::full_scale(WireFunction::Aci, range) / 100_000.0;
+            assert_eq!((c.range, c.n, c.sense), (range, 32, None));
+            let amps = 2.0 / (ratio * aci) + SIM_POWER_ZEROS[range as usize];
+            assert!((c.amps - amps).abs() < 1e-6, "range {range}: {} for {amps}", c.amps);
+            assert!((c.volts - (10.0 * SIM_POWER_VOLTS_COUNTS + SIM_POWER_VOLTS_ZERO)).abs() < 1e-9);
+        }
     }
 
     #[test]

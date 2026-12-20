@@ -440,17 +440,33 @@ own split is a percent off at 60 Hz.
 
 **Zeros and scales.** Each start's zero is the converters' own, on AGND. Over it, the true zero's offset - 147 counts
 of the amps on 100 mA and some 240 of the volts on this meter - and the volts' scale are the user's power calibration
-(`calibration::power_cal`, in the user's calibration file under a function number of its own). Until it has a page,
-script commands make it: `power zero` with the inputs open takes the offsets of the volts and of the amps range on -
-`power zero amps` the amps' alone, a supply on the V jack and nothing in the current jack (a load switched off still
-draws its sense current - the DL3031A 39 uA at 10 V - and the zero takes it for its own), `power zero volts` the
-volts' alone, the V jack open; `power volts V` with V volts on the V jack (as DC volts reads them) the volts' scale;
-`power amps A` on a range from 1 A up, its zero taken, with A amps flowing (as DC current reads them) AD2's reference
-ratio there ([AD2's reference from 1 A up](#ad2s-reference-from-1-a-up)). From 1 A the amps' offsets are large -
+(`calibration::power_cal`, in the user's calibration file under a function number of its own). Settings >
+Calibration takes it in three steps against the meter's own DC volts and DC current ([ui.md](../ui.md#calibration)):
+the zeros of every range and of the volts with every lead out (DC volts and DC current look that nothing is on the
+inputs first - a load switched off still draws its sense current, the DL3031A 39 uA at 10 V, and a zero would take it
+for its own); the volts' scale; and AD2's reference ratio from 1 A up
+([AD2's reference from 1 A up](#ad2s-reference-from-1-a-up)). The scale's point is a count over the converters' zero,
+so a volts' zero taken after it moves it along. Script commands take the same by hand: `power zero` with the inputs
+open takes the offsets of the volts and of the amps range on - `power zero amps` the amps' alone, a supply on the V
+jack and nothing in the current jack, `power zero volts` the volts' alone, the V jack open; `power volts V` with V
+volts on the V jack (as DC volts reads them) the volts' scale; `power amps A` on a range from 1 A up, its zero taken,
+with A amps flowing (as DC current reads them) AD2's reference ratio there. From 1 A the amps' offsets are large -
 some 2200, 200 and 200 counts on 1 A, 3 A and 10 A on this meter, 69, 61 and 60 mA - and the readings carry them
 until the zero is taken. The amps' scale is AC current's calibration of the range (its points' slope), from 1 A up
 times AD2's reference ratio; DC and AC agreed within 0.03 to 0.09 % on 1 mA to 100 mA. Without the power calibration
 the readings say UNCAL and read on the nominal scales: 6223 counts a volt, and from 1 A up the datasheet's ratio of 3.
+
+**What the steps found on this meter** (2026-12-20, a 10 V supply and the DL3031A):
+
+- The reference is the DC function's reading before power's count. Right after DC power both DC functions read low
+  for a while: DC current 0.15 % at first and still 0.03 % 13 s on (2 A on 3 A, the load's own meter steady), DC
+  volts 1 mV at 10 V. The reading after only checks that the source stayed within 0.2 %.
+- The volts' counts at 10 V on the seven ranges agreed within 34 counts (0.05 %), so one scale serves them all. The
+  scale taken on 10 A read DC volts' 10.00109 V as 10.00043 V a while later. It had moved 0.13 % since a scale
+  taken by hand that morning, before AD1 ran beside the power converters.
+- AD2's reference ratio came out at 3.046 at 1 A, 3.040 at 2 A and 3.037 at 2.5 A on zeros taken hours before. That
+  is what a 3 mA offset makes of a gain: the 3 A range's zero had moved 10 counts since it was taken
+  ([Still open](#still-open)). So the ratio waits for zeros at most 15 minutes old.
 
 **What the display can trust.** A conversion is SATURATED with AD2's peak hold or either mean at the rail, OVERLOAD
 with the volts past 40 V (AD3 clips at 42 V), UNSTEADY when content near half the update rate could put it off: the
@@ -640,12 +656,13 @@ What the firmware does about it:
 
 - 10 A past 5 A (the supply gave 5 A), and AC power on 1 A to 10 A: a source of AC amperes.
 - The amps' zero from 1 A up moves as the meter runs - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
-  3 mA on 3 A and 10 A - and is taken by hand only; whether OP1's chopper holds it.
+  3 mA on 3 A and 10 A - and is taken only when the user takes the zeros; whether OP1's chopper holds it.
+- DC current right after DC power reads low for more than 13 s, and once read 0.97 A for 2 A (the ratio step refused
+  it): why, and whether DC current needs its own settle time after power.
 - AC power's volts at the load: a procedure that measures the current path's resistance - the leads, the meter's own -
   so AC power can take the current squared times it off (SENSE is DC power's; AD1 cannot follow an AC drop).
 - Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.
 - A reactive load (above).
-- The power calibration's page (the script commands until then).
 - The scales against AD1 without the user (the fast converters stopped, AD1 on the same relay state), and the zero
   followed while a load runs (windows on AGND): the firmware takes the AGND zero at each start only.
 - Why AD3 rises after its start; a range change that leaves AD3 running would save the 2 s start.
