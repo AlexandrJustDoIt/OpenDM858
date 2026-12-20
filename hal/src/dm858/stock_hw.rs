@@ -892,7 +892,7 @@ impl<R: Shift595> StockFrontEnd<R> {
 
 /// One HY3131 counter window -> kHz and duty %. The counter is preset to 0 and counts SYSCLK
 /// ticks in CTA and the input's completed periods in CTB, so f = CTB / CTA * SYSCLK - the crystal
-/// as measured, or the stock's 4.91528 MHz (`timing::counter_clock_hz`). (The datasheet's
+/// as the meter timed it, or as the factory calibrated it (`timing::counter_clock_hz`). (The datasheet's
 /// `CTA + 262144` is the same tick count taken from the alternative 0xFC0000 gate preset - that
 /// preset leaves the counter stuck at the preset value on this hardware.)
 fn counter_vals(ctc: u32, ctb: u32, cta: u32) -> (f64, f64) {
@@ -2056,12 +2056,12 @@ mod tests {
 
     #[test]
     fn counter_vals_follow_the_hy3131_formula() {
-        // counter preset 0: f = CTB / CTA * SYSCLK, the stock's 4915.28 kHz until the crystal is measured
+        // counter preset 0: f = CTB / CTA * SYSCLK, nominal in the tests (the app sets the meter's crystal)
         let (khz, duty) = counter_vals(0, 262_144, 262_144);
-        assert!((khz - 4915.28).abs() < 0.01);
+        assert!((khz - 4915.2).abs() < 0.01);
         assert_eq!(duty, 0.0);
         let (khz, duty) = counter_vals(131_072, 262_144, 524_288);
-        assert!((khz - 2457.64).abs() < 0.01);
+        assert!((khz - 2457.6).abs() < 0.01);
         assert!((duty - 25.0).abs() < 0.01);
     }
 
