@@ -76,7 +76,7 @@ from every update, and the accuracy are in [components/DCPower.md](components/DC
 
 - **Built:** DC power and AC power in the HAL and the core
   ([components/DCPower.md](components/DCPower.md#the-firmware)), measured on the meter; the power calibration by two
-  script commands (`power zero`, `power zero amps` or `volts`, `power volts`). On the screen
+  script commands (`power zero`, `power zero amps` or `volts`, `power volts`, `power amps`). On the screen
   ([ui.md](ui.md#the-main-screen)): their keys after the amps (one key each for resistance and the counter), the volts,
   amps and power factor beside the watts, the reasons a reading has no number, the Energy view.
 - **To do:** the power calibration's page.

@@ -334,8 +334,10 @@ pub fn factory_reads(function: WireFunction, range: i8, count: f64, m: Model) ->
 
 /// Power's points in the user's calibration, under a function number no stock file has: per amps range the true zero
 /// against the converter's own (a point at reference 0, the count the amplifier on AGND reads less than its input
-/// open), and on two places of their own the same for the volts and the volts' scale (a count and the volts it is).
+/// open), and on places of their own the same for the volts and the volts' scale (a count and the volts it is), and
+/// AD2's reference ratio where power runs that reference at 1 (`power_amps_ratio_point`).
 pub const POWER_FILE: u8 = 12;
+pub const POWER_AMPS_RATIO: u8 = 13;
 pub const POWER_VOLTS_SCALE: u8 = 14;
 pub const POWER_VOLTS_ZERO: u8 = 15;
 
@@ -350,6 +352,8 @@ pub struct PowerCal {
     pub volts_offset: Option<f64>,
     /// a count (from the volts' true zero) and the volts it read
     pub volts_scale: Option<(f64, f64)>,
+    /// AD2's reference ratio, the unit's own: its counts at a third of the reference for one at the full reference
+    pub amps_ratio: Option<f64>,
 }
 
 pub fn power_cal(range: i8, m: Model, cal: &UserCal) -> Option<PowerCal> {
@@ -366,8 +370,35 @@ pub fn power_cal(range: i8, m: Model, cal: &UserCal) -> Option<PowerCal> {
         amps_per_count,
         amps_offset: mine(range.max(0) as u8).map(|p| p.count),
         volts_offset: mine(POWER_VOLTS_ZERO).map(|p| p.count),
-        volts_scale: mine(POWER_VOLTS_SCALE).filter(|p| p.count != 0.0 && p.reference.is_finite()).map(|p| (p.count, p.reference)),
+        volts_scale: mine(POWER_VOLTS_SCALE)
+            .filter(|p| p.count != 0.0 && p.reference.is_finite())
+            .map(|p| (p.count, p.reference)),
+        amps_ratio: power_amps_ratio(cal),
     })
+}
+
+/// AD2's reference ratio by the user's point (`power_amps_ratio_point`): the amps over the amps by AC current's scale.
+pub fn power_amps_ratio(cal: &UserCal) -> Option<f64> {
+    let p = if cal.on { cal.of(POWER_FILE, POWER_AMPS_RATIO).last().map(|p| p.point) } else { None }?;
+    (p.count != 0.0 && p.reference.is_finite()).then(|| p.reference / p.count)
+}
+
+/// The point that gives AD2's reference ratio, taken where power runs that reference at 1 with `amps` flowing (as DC
+/// current reads them): `over`, the counts over the range's true zero, times `amps_per_count`, AC current's scale at
+/// a third of the reference, against `amps` - the ratio is the second over the first. Refused under a tenth of the
+/// range's `full_scale`, and for a ratio outside 2.7 to 3.3 (the datasheet's 3): a wrong value, or the zero not taken.
+pub fn power_amps_ratio_point(over: f64, amps_per_count: f64, amps: f64, full_scale: f64) -> Result<Point, String> {
+    if amps.is_nan() || amps.abs() < full_scale / 10.0 {
+        return Err(format!("power amps: put at least {} A through", full_scale / 10.0));
+    }
+    let nominal = over * amps_per_count;
+    let ratio = amps / nominal;
+    if !(2.7..=3.3).contains(&ratio) {
+        return Err(format!(
+            "power amps: that makes AD2's reference ratio {ratio:.4}, not near 3 - is the range's zero taken?"
+        ));
+    }
+    Ok(Point { count: nominal, reference: amps })
 }
 
 /// The user's calibration file beside the app's settings (`state.txt` -> `calibration.txt`).
@@ -378,6 +409,24 @@ pub fn user_file_beside(state: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AD2's reference ratio from 1 A up: a point of the amps by AC current's scale and the amps they are - the unit
+    /// measured, 2.0042 A on 3 A over 6778.8 counts less a zero of 202.0 at AC current's 0.1001 mA a count - read back
+    /// as their ratio; under a tenth of the range, or a ratio far from 3, it is refused.
+    #[test]
+    fn power_takes_ad2_s_reference_ratio_from_its_point() {
+        let (over, per) = (6778.8 - 202.0, 1.001e-4);
+        let p = power_amps_ratio_point(over, per, 2.0042, 3.0).unwrap();
+        let point = UserPoint { function: POWER_FILE, range: POWER_AMPS_RATIO, point: p, ..up(None, 0.0, 0.0) };
+        let mut cal = UserCal { points: vec![point], ..UserCal::default() };
+        let ratio = power_amps_ratio(&cal).unwrap();
+        assert!((ratio - 2.0042 / (over * per)).abs() < 1e-12 && (3.0..3.1).contains(&ratio), "{ratio}");
+        cal.on = false;
+        assert_eq!(power_amps_ratio(&cal), None, "the user's calibration off");
+        assert_eq!(power_amps_ratio(&UserCal::default()), None, "no point");
+        assert!(power_amps_ratio_point(1000.0, per, 0.29, 3.0).is_err(), "under a tenth of the range");
+        assert!(power_amps_ratio_point(over * 3.0, per, 2.0042, 3.0).is_err(), "near 1: the old scale's counts");
+    }
 
     fn up(over: Option<u8>, count: f64, reference: f64) -> UserPoint {
         UserPoint { function: 0, range: 0, over, point: Point { count, reference }, how: How::Measured, when: 1 }

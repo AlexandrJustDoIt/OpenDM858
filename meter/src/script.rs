@@ -254,8 +254,9 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             // zeros of the volts and of the amps' range on (their offsets over the converters' zero on AGND);
             // `power zero amps` the amps' alone, for a supply on the V jack and nothing in the current jack (a load
             // switched off still draws its sense current), and `power zero volts` the volts' alone, the V jack open;
-            // `power volts 4.51234` with that many volts on the V jack, the volts' scale. The next start of the
-            // function reads by them.
+            // `power volts 4.51234` with that many volts on the V jack, the volts' scale; `power amps 2.0042` on a
+            // range from 1 A up, its zero taken, with that many amps flowing (as DC current reads them), AD2's
+            // reference ratio for all of them. The next start of the function reads by them.
             use opendm858_hal::dm858::calibration::{self as cal, Point};
             let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
                 DebugReply::PowerCounts(Some(c)) => c,
@@ -272,12 +273,28 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                         app.cal.set_power(cal::POWER_VOLTS_ZERO, Point { count: counts.volts, reference: 0.0 }, now);
                     }
                 }
+                "amps" => {
+                    use opendm858_hal::dm858::{frontend::WireFunction, model, range, stock_config};
+                    let a: f64 = arg(2)?.parse().map_err(|_| "power amps: A is not a number")?;
+                    let r = counts.range;
+                    if !stock_config::power_drops_ad2rg(r) {
+                        return Err("power amps: on a range from 1 A up (AD2 at its full reference)".into());
+                    }
+                    let zero = app.cal.user.of(cal::POWER_FILE, r.max(0) as u8).last().map(|p| p.point.count);
+                    let zero = zero.ok_or("power amps: take the range's zero first (power zero amps)")?;
+                    let per = cal::power_cal(r, model::model(), &app.cal.user).map(|c| c.amps_per_count);
+                    let per = per.ok_or("power amps: no AC current calibration for the range")?;
+                    let full = range::full_scale(WireFunction::Aci, r);
+                    let point = cal::power_amps_ratio_point(counts.amps - zero, per, a, full)?;
+                    app.cal.set_power(cal::POWER_AMPS_RATIO, point, now);
+                }
                 "volts" => {
                     let v: f64 = arg(2)?.parse().map_err(|_| "power volts: V is not a number")?;
-                    let zero = app.cal.user.of(cal::POWER_FILE, cal::POWER_VOLTS_ZERO).last().map_or(0.0, |p| p.point.count);
+                    let zero =
+                        app.cal.user.of(cal::POWER_FILE, cal::POWER_VOLTS_ZERO).last().map_or(0.0, |p| p.point.count);
                     app.cal.set_power(cal::POWER_VOLTS_SCALE, Point { count: counts.volts - zero, reference: v }, now);
                 }
-                other => return Err(format!("power: zero or volts, not {other}")),
+                other => return Err(format!("power: zero, volts or amps, not {other}")),
             }
             println!("{} -> {counts:?}", line.trim());
         }
