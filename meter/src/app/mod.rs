@@ -837,7 +837,7 @@ impl App {
             }
             self.time_the_crystal();
             if let Some(tb) = &self.timebase {
-                self.sys.counter = tb.row();
+                (self.sys.counter, self.sys.factory) = (tb.row(), tb.factory_row());
             }
         }
     }

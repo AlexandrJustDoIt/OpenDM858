@@ -1154,6 +1154,7 @@ fn hardware_page(app: &App) -> Vec<Group> {
             fact("Running", app.running_text()),
             fact("Inside", inside),
             fact("Counter clock", s.counter_clock()),
+            fact("Clock at calibration", s.factory_clock()),
         ],
     }]
 }

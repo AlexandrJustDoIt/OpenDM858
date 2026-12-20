@@ -32,6 +32,8 @@ pub struct SysInfo {
     pub server: String,
     /// The HY3131's crystal as the counter takes it (`crate::timebase`), empty where nothing measures it.
     pub counter: String,
+    /// The crystal as the factory's frequency calibration found it (`crate::timebase`), empty without the file.
+    pub factory: String,
     /// The WiFi dongle's signal in dBm, where there is one.
     pub wifi_dbm: Option<i32>,
 }
@@ -123,6 +125,11 @@ impl SysInfo {
     /// The counter clock row: how far the HY3131's crystal runs from 4.9152 MHz, and where that figure came from.
     pub fn counter_clock(&self) -> String {
         dash_if_empty(&self.counter)
+    }
+
+    /// The clock at calibration row: how far the crystal ran from 4.9152 MHz when the factory calibrated frequency.
+    pub fn factory_clock(&self) -> String {
+        dash_if_empty(&self.factory)
     }
 
 }
@@ -299,6 +306,7 @@ mod tests {
             sync: String::new(),
             server: String::new(),
             counter: String::new(),
+            factory: "+37.1 ppm".into(),
             wifi_dbm: Some(-61),
         };
         assert_eq!(s.cpu(), "12 % busy at 1200 MHz");
@@ -306,6 +314,7 @@ mod tests {
         assert_eq!(s.mem(), "128 MB of 512 MB in use");
         assert_eq!(s.data(), "1.2 GB free");
         assert_eq!(s.uptime(), "3 h 12 min");
+        assert_eq!((s.counter_clock(), s.factory_clock()), ("\u{2014}".to_string(), "+37.1 ppm".to_string()));
         // nothing to report reads as a dash
         let e = SysInfo::default();
         assert_eq!(e.temp(), "\u{2014}");

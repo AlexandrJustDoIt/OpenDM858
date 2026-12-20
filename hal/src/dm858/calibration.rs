@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use super::frontend::WireFunction;
 use super::model::Model;
+use super::timing::SYSCLK_HZ;
 
 /// A point: the converter's count, and the reference it reads as - in the range's own unit (mV on 100 mV, kOhm on
 /// 1 kOhm), the factory file's largest at the range's full scale.
@@ -176,6 +177,42 @@ pub fn factory(function: u8, range: u8) -> Option<(Vec<Point>, String)> {
     loaded
 }
 
+/// The factory's file for frequency. The stock counts a frequency as the counter's whole cycles over its gate's ticks
+/// times [`FREQ_COUNT_SCALE`] (`CDataManage::DM_FreqData`: CTB x 9 000 000 000 / (CTA + 4 194 304), the gate from
+/// preset C00000h) and turns the count into hertz along these points, which the factory took against reference
+/// frequencies from 20 Hz to 100 kHz. The counter's cycles over ticks are the frequency over the crystal's, so the
+/// points hold the crystal as the factory measured it.
+pub const FREQ_FILE: (u8, u8) = (10, 0);
+
+/// The stock's frequency count over the counter's cycles a tick: a count is CTB / ticks x this, a frequency CTB / ticks
+/// x the crystal's.
+pub const FREQ_COUNT_SCALE: f64 = 9e9;
+
+/// Crystals are made to some tens of ppm: a figure this far from the nominal, ppb, is a file read wrong.
+const CRYSTAL_SANE_PPB: f64 = 99_000.0;
+
+/// How far the HY3131's crystal ran from its nominal 4.9152 MHz when the factory calibrated frequency, ppb (positive:
+/// fast); none for a meter without the file ([`FREQ_FILE`]).
+pub fn factory_crystal_ppb() -> Option<i64> {
+    crystal_ppb_of(&factory(FREQ_FILE.0, FREQ_FILE.1)?.0)
+}
+
+/// The crystal frequency points give, as ppb off the nominal: each point says [`FREQ_COUNT_SCALE`] x reference / count;
+/// their line through zero, least squares, weighs each by its count squared - the high frequencies, whose counts
+/// resolve to a hundredth of a ppm, against the 20 Hz point's 27 ppm a count. None without a point to go by, or for one
+/// no crystal reads as.
+fn crystal_ppb_of(points: &[Point]) -> Option<i64> {
+    let (rc, cc) = points
+        .iter()
+        .filter(|p| p.count > 0.0 && p.reference > 0.0)
+        .fold((0.0, 0.0), |(rc, cc), p| (rc + p.reference * p.count, cc + p.count * p.count));
+    if cc <= 0.0 {
+        return None;
+    }
+    let ppb = (FREQ_COUNT_SCALE * rc / cc / SYSCLK_HZ as f64 - 1.0) * 1e9;
+    (ppb.abs() < CRYSTAL_SANE_PPB).then(|| ppb.round() as i64)
+}
+
 /// The factory's files as the folder they come from holds them (`cali*`: the points and the stock's own records of
 /// its calibration), for the export to copy as they are; none where there is no such folder.
 pub fn factory_files() -> Vec<PathBuf> {
@@ -228,7 +265,8 @@ pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
 }
 
 /// The file a configuration reads by: none for those decoded without one (frequency and period are counts against the
-/// crystal; the sensor's constants are provisional). The two top current ranges, 3 A and 10 A, share the stock's top
+/// crystal - whose figure the factory's frequency file gives, [`factory_crystal_ppb`]; the sensor's constants are
+/// provisional). The two top current ranges, 3 A and 10 A, share the stock's top
 /// file, index 5 - neither model has a sixth: the DM858E's is its 3 A calibration (the fine row), the DM858's its
 /// 10 A one (the coarse row).
 pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
@@ -343,6 +381,24 @@ mod tests {
 
     fn up(over: Option<u8>, count: f64, reference: f64) -> UserPoint {
         UserPoint { function: 0, range: 0, over, point: Point { count, reference }, how: How::Measured, when: 1 }
+    }
+
+    /// The frequency file's points give the crystal they were counted with: points as the stock writes them (whole
+    /// counts) for a crystal 25 ppm fast read back as it to a hundredth of a ppm; the 20 Hz point's coarse count hardly
+    /// moves it; points no crystal reads as, or none, give none.
+    #[test]
+    fn the_frequency_points_give_the_crystal() {
+        let hz = SYSCLK_HZ as f64 * (1.0 + 25e-6);
+        let at = |f: f64| Point { count: (f * FREQ_COUNT_SCALE / hz).round(), reference: f };
+        let pts: Vec<Point> = [1_000.0, 100_000.0, 20.0, 20_000.0, 50_000.0].map(at).to_vec();
+        let ppb = crystal_ppb_of(&pts).unwrap();
+        assert!((ppb - 25_000).abs() <= 10, "{ppb}");
+        // the 20 Hz point alone is 27 ppm a count
+        let coarse = crystal_ppb_of(&[at(20.0)]).unwrap();
+        assert!((coarse - 25_000).abs() > 1_000, "{coarse}");
+        // a count a thousand times too small is no crystal; nothing to go by is none
+        assert_eq!(crystal_ppb_of(&[Point { count: 1_831.0, reference: 1_000.0 }]), None);
+        assert_eq!(crystal_ppb_of(&[Point { count: 0.0, reference: 0.0 }]), None);
     }
 
     /// The user's points go in the place of the factory's they are over, the others beside them.

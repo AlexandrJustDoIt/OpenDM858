@@ -99,8 +99,15 @@ without a date is taken for the first day on which that time is not before the b
 
 The counter's readings scale by the HY3131's crystal: a frequency is the input's periods (CTB) over the crystal's
 ticks (CTA) times the crystal's frequency, so a crystal some ppm off puts every frequency, period and pulse width as
-far off. The stock takes 4.91528 MHz for every meter (16.3 ppm over the nominal 4.9152 MHz); ours times its own
-crystal against NTP:
+far off. The stock reads a frequency through the factory's calibration of it: its count is the counter's whole cycles
+over the gate's ticks times 9 x 10^9 (`CDataManage::DM_FreqData`: CTB x 9 000 000 000 / (CTA + 4 194 304), the gate
+from preset C00000h), turned into hertz along `cali_10_0.cal`, points the factory took against reference frequencies
+from 20 Hz to 100 kHz - so the file holds each meter's crystal as the factory measured it. Ours starts from that figure
+and times its own crystal against NTP:
+
+- **The factory's figure** (`calibration::factory_crystal_ppb`). Each point gives the crystal as 9 x 10^9 x reference
+  / count; their line through zero, least squares, weighs the high frequencies, whose counts resolve to a hundredth of
+  a ppm, over the 20 Hz point's 27 ppm a count. A meter without the file counts on the nominal 4.9152 MHz.
 
 - **The measurement.** The converter brackets conversion ends on the core's clock (`CLOCK_MONOTONIC`, whose rate
   chronyd holds to NTP's). On a row the crystal alone times - an unchopped AD1 row, DCV's 1024 x 30 ticks a
@@ -114,12 +121,13 @@ crystal against NTP:
   again. A measurement its brackets bound to half a ppm is used when it differs from the one in use by 0.1 ppm (the
   newest bracket wobbles it by some 0.05) - the latest, as the crystal follows its temperature - and kept beside the
   settings (`/data/opendm858/timebase.txt`, written again only when it moved 0.3 ppm), so the next boot starts from it.
-  Until a meter has measured its crystal, the stock's figure stands.
+  Until a meter has measured its crystal, the factory's figure stands.
 - **What follows it.** The counter takes the value at once (`timing::counter_clock_hz`): frequency, period and pulse
   width. The duty cycle is a ratio, and the capacitance ranges are calibrated with the crystal in them (their cal
   files): neither changes.
-- **System > Hardware > Clock** shows it as *Counter clock*: the crystal's error in ppm, measured on this run,
-  `(kept)` from an earlier one, or `(stock)`.
+- **About > Hardware** shows it as *Counter clock*: the crystal's error in ppm, measured on this run, `(kept)` from an
+  earlier one, `(factory)` from the factory's calibration, or `(nominal)`; *Clock at calibration* beside it shows the
+  factory's figure.
 
 What else the clock can calibrate:
 
@@ -143,8 +151,8 @@ NTP server:
   within a few milliseconds and soon under one.
 - **The SoC's crystal** runs some 66-67 ppm fast (chronyd's frequency estimate); chronyd corrects the clock's rate.
 - **The HY3131's crystal** runs some 35 ppm fast: +35.2 and +34.9 ppm, two measurements on DCV ten minutes apart,
-  each within seven minutes of its start (chronyd's skew 0.1-0.3 ppm). The stock takes +16.3 ppm for every meter, so
-  its frequencies read some 19 ppm low on this one.
+  each within seven minutes of its start (chronyd's skew 0.1-0.3 ppm). Its frequency calibration puts it at
+  +37.1 ppm at the factory, so the stock's frequencies read some 2 ppm high on this meter.
 - **The static build resolves names:** `chronyd -Q 'pool pool.ntp.org iburst'` (measure, do not set) reached the
   pool from the meter; glibc keeps its dns and files lookups inside libc. The clock had been 1.43 s fast.
 

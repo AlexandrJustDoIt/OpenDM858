@@ -19,25 +19,23 @@ use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
 /// The HY3131's clock: the 4.9152 MHz crystal every rate and count derives from.
 pub const SYSCLK_HZ: u64 = 4_915_200;
 
-/// The stock firmware's figure for the crystal, 4.91528 MHz: 16.3 ppm over the nominal, in parts per billion. The
-/// counter takes it until the meter has measured its own crystal against NTP time (`set_crystal_ppb`,
-/// docs/components/RTC.md).
-pub const STOCK_CRYSTAL_PPB: i64 = 16_276;
-static CRYSTAL_PPB: AtomicI64 = AtomicI64::new(STOCK_CRYSTAL_PPB);
+/// The crystal's error the counter follows, ppb: nominal until the app sets one ([`set_crystal_ppb`]).
+static CRYSTAL_PPB: AtomicI64 = AtomicI64::new(0);
 
-/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion: the stock's figure, or the meter's own
-/// once measured. One crystal per meter, so one value for the process.
+/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion (positive: fast): as the meter timed it
+/// against NTP time, else as the factory's frequency calibration found it (`calibration::factory_crystal_ppb`), else
+/// nominal (docs/components/RTC.md). One crystal per meter, so one value for the process.
 pub fn crystal_ppb() -> i64 {
     CRYSTAL_PPB.load(Ordering::Relaxed)
 }
 
-/// Sets the crystal's error the counter's readings follow (the app, from its measurement against NTP time).
+/// Sets the crystal's error the counter's readings follow (the app: the factory's figure or its own measurement).
 pub fn set_crystal_ppb(ppb: i64) {
     CRYSTAL_PPB.store(ppb, Ordering::Relaxed);
 }
 
-/// The counter's clock, Hz: the crystal as measured (or the stock's figure). The counter counts its ticks over a gate
-/// (CTA), so a frequency is the input's periods (CTB) over CTA times this.
+/// The counter's clock, Hz: the crystal as [`crystal_ppb`] gives it. The counter counts its ticks over a gate (CTA), so
+/// a frequency is the input's periods (CTB) over CTA times this.
 pub fn counter_clock_hz() -> f64 {
     SYSCLK_HZ as f64 * (1.0 + crystal_ppb() as f64 * 1e-9)
 }
@@ -230,10 +228,10 @@ mod tests {
     }
 
     #[test]
-    fn the_counter_takes_the_stocks_crystal_until_one_is_measured() {
-        assert_eq!(STOCK_CRYSTAL_PPB, 16_276);
-        // the stock's 4.91528 MHz, to a thousandth of a hertz (the value no test changes)
-        assert!((counter_clock_hz() - 4_915_280.0).abs() < 1e-3, "{}", counter_clock_hz());
+    fn the_counter_takes_the_nominal_crystal_until_told() {
+        // 4.9152 MHz, to a thousandth of a hertz (the value no test changes)
+        assert_eq!(crystal_ppb(), 0);
+        assert!((counter_clock_hz() - 4_915_200.0).abs() < 1e-3, "{}", counter_clock_hz());
     }
 
     fn configs() -> Vec<Config> {
