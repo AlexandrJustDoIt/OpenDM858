@@ -1,17 +1,18 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// The section under the reading: the trend, the histogram, the statistics, the power functions' energy and the 2ND
-// measurement, one at a time, picked by folder tabs. The tabs stand on the screen's ground over the panel, on the
-// rail's grid (a tab as wide as a rail button, the same gap apart); the open one rises out of the panel, joined to it
-// by concave fillets. At the row's right what CLEAR resets, in words, then CLEAR, under the rail's menu button. Every
-// view keeps one frame inside the panel: a top line and a bottom line 135 px apart, with a scale's labels in the 20 px
-// below.
+// The section under the reading: the trend, the histogram, the statistics, the limit test, the power functions'
+// energy and the 2ND measurement, one at a time, picked by folder tabs. The tabs stand on the screen's ground over the
+// panel, on the rail's grid (a tab as wide as a rail button, the same gap apart); the open one rises out of the panel,
+// joined to it by concave fillets. At the row's right what CLEAR resets, in words, then CLEAR, under the rail's menu
+// button. Every view keeps one frame inside the panel: a top line and a bottom line 135 px apart, with a scale's labels
+// in the 20 px below.
 
 import { Theme } from "theme.slint";
 import { Grid } from "grid.slint";
 import { Meter, AxisLabel, BarLabel, StatCell } from "meter.slint";
 import { BaseText, Btn, MarkLabel } from "widgets.slint";
+import { SwitchRow, TypedRow } from "settings.slint";
 import { Icon } from "icons.slint";
 import { RailBtn } from "rail.slint";
 import { Digits } from "readout.slint";
@@ -166,6 +167,68 @@ component EnergyView inherits StatsView {
     }
 }
 
+// The limit test, in the statistics' grid: at the left its verdict in its colour - PASS, FAIL, Off, or a dash while it
+// is on with nothing to judge - its baseline on the middle row's, and why on the frame's bottom line (how far inside
+// the nearer limit, or past the one it failed); in the middle the readings it passed and failed since the last clear
+// and the passed share; at the right the test and its limits, the settings' own rows, each centred on its row of
+// digits (the test's sound is in Settings > Measurement).
+component LimitsView inherits Rectangle {
+    pure function base(i: int) -> length {
+        return i == 0 ? 19px : i == 1 ? 77px : root.height;
+    }
+    BaseText {
+        x: 0px;
+        base: root.base(1);
+        text: Meter.limit-word;
+        color: Meter.limit-state == 1 ? Theme.pass : Meter.limit-state == 2 ? Theme.fail : Theme.dim;
+        font-size: 52px;
+        font-weight: 600;
+    }
+    BaseText {
+        x: 0px;
+        base: root.base(2);
+        text: Meter.limit-why;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    for cell[i] in Meter.limit-cells: Rectangle {
+        BaseText {
+            x: 320px;
+            base: root.base(i);
+            text: cell.name;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: 320px + 216px - self.preferred-width;
+            base: root.base(i);
+            text: cell.value;
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: 320px + 222px;
+            base: root.base(i);
+            text: cell.unit;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+    // (a row's name stands at its padding: on the third column's edge)
+    for r[i] in Meter.limit-rows: Rectangle {
+        x: 640px - Grid.pad;
+        y: root.base(i) - 9px - r.h / 2;
+        width: root.width - self.x;
+        height: r.h;
+        if r.kind == 0: SwitchRow { line: r; index: i; right: parent.width; }
+        if r.kind == 3: TypedRow { line: r; index: i; right: parent.width; }
+    }
+}
+
 // The 2ND measurement: a second function on the same input. At the left, on the frame's top line, its function (a
 // button that opens the functions to pick from, Off among them) and SWAP, which trades it with the main measurement;
 // its value stands on the frame's bottom line in the reading's own face, in the text colour (the reading's colour
@@ -295,17 +358,18 @@ export component Section inherits Rectangle {
     pure function tab-end(i: int) -> length {
         return Math.round((Grid.key-x(0) + i * (Grid.rail-w + Grid.gap) + Grid.rail-w) / 1px) * 1px;
     }
-    // the tabs: the trend, the histogram and the statistics; then the energy (the power functions) and the 2nd (where
-    // there is one). A view's tab's place, and the view of a place
-    property <int> tabs: 3 + (Meter.energy-tab ? 1 : 0) + (Meter.second-tab ? 1 : 0);
+    // the tabs: the trend, the histogram, the statistics and the limit test; then the energy (the power functions) and
+    // the 2nd (where there is one). A view's tab's place, and the view of a place
+    property <int> tabs: 4 + (Meter.energy-tab ? 1 : 0) + (Meter.second-tab ? 1 : 0);
     pure function place(view: int) -> int {
-        return view < 3 ? view : view == 4 ? 3 : Meter.energy-tab ? 4 : 3;
+        return view < 3 ? view : view == 5 ? 3 : view == 4 ? 4 : Meter.energy-tab ? 5 : 4;
     }
     pure function view(i: int) -> int {
-        return i < 3 ? i : i == 3 && Meter.energy-tab ? 4 : 3;
+        return i < 3 ? i : i == 3 ? 5 : i == 4 && Meter.energy-tab ? 4 : 3;
     }
     pure function tab-name(view: int) -> string {
-        return view == 0 ? "Trend" : view == 1 ? "Histogram" : view == 2 ? "Statistics" : view == 4 ? "Energy" : "2nd";
+        return view == 0 ? "Trend" : view == 1 ? "Histogram" : view == 2 ? "Statistics" : view == 4 ? "Energy"
+            : view == 5 ? "Limits" : "2nd";
     }
     property <length> r: Grid.card-radius;
     property <length> open-x: root.tab-x(root.place(Meter.section));
@@ -390,7 +454,8 @@ export component Section inherits Rectangle {
         background: Theme.bg;
     }
 
-    // the tabs' names; the 2nd's dot hangs after its word while it measures: green running, the hold colour held
+    // the tabs' names; the 2nd's dot hangs after its word while it measures - green running, the hold colour held -
+    // and the limit test's while it judges, in its verdict's colour
     for i in root.tabs: Rectangle {
         property <int> shows: root.view(i);
         x: root.tab-x(i);
@@ -417,6 +482,14 @@ export component Section inherits Rectangle {
             height: 8px;
             border-radius: 4px;
             background: Meter.holding ? Theme.hold : Theme.ok;
+        }
+        if root.view(i) == 5 && (Meter.limit-state == 1 || Meter.limit-state == 2): Rectangle {
+            x: name.x + name.preferred-width + 6px;
+            y: root.row-y + Grid.rail-h / 2 - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Meter.limit-state == 1 ? Theme.pass : Theme.fail;
         }
         tab-touch := TouchArea {
             clicked => { Meter.section-pick(parent.shows); }
@@ -497,6 +570,12 @@ export component Section inherits Rectangle {
         chart-x: root.tab-x(root.place(3)) - root.frame-x;
     }
     if Meter.section == 4: EnergyView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+    }
+    if Meter.section == 5: LimitsView {
         x: root.frame-x;
         y: root.frame-y;
         width: root.frame-w;

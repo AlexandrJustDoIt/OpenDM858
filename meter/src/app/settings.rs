@@ -546,7 +546,10 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
     let mute = off || !app.beeper;
     let silent = mute || ls.silent();
     let test = vec![
-        note(switch("Limit test", app.limit_on, Action::LimitToggle), "PASS or FAIL beside the reading and on the bar graph"),
+        note(
+            switch("Limit test", app.limit_on, Action::LimitToggle),
+            "PASS or FAIL on the Limits tab and on the bar graph",
+        ),
         typed("Low limit", crate::keyboard::si_text(app.limit_lo, units), KbTarget::LimitLo).off(off),
         typed("High limit", crate::keyboard::si_text(app.limit_hi, units), KbTarget::LimitHi).off(off),
     ];

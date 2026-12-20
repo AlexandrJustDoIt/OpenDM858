@@ -98,12 +98,14 @@ pub enum Section {
     Second,
     /// The power functions' energy since its reset.
     Energy,
+    /// The limit test: its verdict, the readings it passed and failed since the last clear, the test and its limits.
+    Limits,
 }
 
 impl Section {
     /// In the order of the screen's views (ui/section.slint numbers them so).
-    pub const ALL: [Section; 5] =
-        [Section::Trend, Section::Histogram, Section::Statistics, Section::Second, Section::Energy];
+    pub const ALL: [Section; 6] =
+        [Section::Trend, Section::Histogram, Section::Statistics, Section::Second, Section::Energy, Section::Limits];
 
     /// The word scripts and the settings file use.
     pub const fn word(self) -> &'static str {
@@ -113,6 +115,7 @@ impl Section {
             Self::Statistics => "statistics",
             Self::Second => "second",
             Self::Energy => "energy",
+            Self::Limits => "limits",
         }
     }
 

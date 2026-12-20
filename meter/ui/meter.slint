@@ -434,13 +434,12 @@ export global Meter {
     in property <[SettingsCard]> settings-cards;
     in property <[SettingsTitle]> settings-titles;
     in property <[SettingsRow]> settings-rows;
-    // the LIMITS panel under the rail's button: shown, its height, its sound's title (its text's top) and its rows,
-    // their tops from the panel's top (drawn as the settings' rows, their taps through settings-row and settings-option)
-    in property <bool> limits-shown;
-    in property <length> limits-height;
-    in property <string> limits-title;
-    in property <length> limits-title-y;
-    in property <[SettingsRow]> limits-rows;
+    // the section's Limits view: the verdict in words and why, the readings it passed and failed since the last clear,
+    // and the test's rows - drawn as the settings' rows, their taps through settings-row while the settings are shut
+    in property <string> limit-word;
+    in property <string> limit-why;
+    in property <[StatCell]> limit-cells;
+    in property <[SettingsRow]> limit-rows;
     in property <length> settings-content-height;
     in property <bool> settings-pending;
 
@@ -488,8 +487,6 @@ export global Meter {
     // LOCAL: the panel takes the meter back from a program; a locked control's touch: the note that says why
     callback local();
     callback locked-note();
-    // the rail's LIMITS button, PASS or FAIL while the test is on: the LIMITS panel, opened or shut
-    callback limits();
     callback single();
     callback range-button();
     callback rate-button();

@@ -133,7 +133,7 @@ export component Rail inherits Rectangle {
     // where the range and the rate buttons are, and how wide the lists that open under them
     out property <length> range-x: Grid.rail-x(2);
     out property <length> rate-x: Grid.rail-x(3);
-    out property <length> math-x: Grid.rail-x(5);
+    out property <length> math-x: Grid.rail-x(6);
     out property <length> list-width: 2 * Grid.rail-w + Grid.gap;
     height: 44px;
 
@@ -178,15 +178,16 @@ export component Rail inherits Rectangle {
         caret: true;
         clicked => { Meter.rate-button(); }
     }
+    // (REL, MATH and the menu close up to the rail's right end: the slot beside the handle stays empty)
     RailBtn {
-        x: Grid.rail-x(4);
+        x: Grid.rail-x(5);
         text: "REL";
         on: Meter.rel-on;
         enabled: !Meter.remote;
         clicked => { Meter.rel(); }
     }
     RailBtn {
-        x: Grid.rail-x(5);
+        x: Grid.rail-x(6);
         text: "MATH";
         name: "Math";
         on: Meter.math-on;
@@ -194,23 +195,6 @@ export component Rail inherits Rectangle {
         caret: true;
         enabled: !Meter.remote;
         clicked => { Meter.math(); }
-    }
-    // the limit test: LIMITS, or its verdict in its colour while it is on
-    RailBtn {
-        x: Grid.rail-x(6);
-        text: Meter.limit-state == 1 ? "PASS" : Meter.limit-state == 2 ? "FAIL" : "LIMITS";
-        name: "Limits";
-        tinted: Meter.limit-state == 1 || Meter.limit-state == 2;
-        tint: Meter.limit-state == 1 ? Theme.pass : Theme.fail;
-        active: Meter.limit-state == 3 || Meter.limits-shown;
-        enabled: !Meter.remote;
-        clicked => {
-            if Meter.remote {
-                Meter.locked-note();
-            } else {
-                Meter.limits();
-            }
-        }
     }
     RailBtn {
         x: Grid.rail-x(7);

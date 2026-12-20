@@ -850,6 +850,51 @@ mod tests {
         v.render(app);
     }
 
+    /// The Limits tab: Off with no counts while the test is off; its switch and limits are the settings' rows, pressed
+    /// where they stand. On, PASS with how far the reading is inside the nearer limit, FAIL with how far past the one
+    /// it failed, the readings passed and failed since the last clear and the passed share - and the verdict's dot on
+    /// the tab's name from the trend.
+    #[test]
+    fn the_limits_tab_judges_counts_and_holds_the_test() {
+        use slint::Model;
+        let (mut v, mut app) = (view(), App::new());
+        let word = |v: &SlintView| {
+            let g = v.ui.global::<Meter>();
+            (g.get_limit_word().to_string(), g.get_limit_state())
+        };
+        let why = |v: &SlintView| v.ui.global::<Meter>().get_limit_why().to_string();
+        let cells = |v: &SlintView| {
+            v.ui.global::<Meter>().get_limit_cells().iter().map(|c| c.value.to_string()).collect::<Vec<_>>()
+        };
+        app.set_input(0.25);
+        app.run(Action::Section(crate::app::Section::Limits));
+        app.settle();
+        v.render(&app);
+        assert_eq!(word(&v), ("Off".to_string(), 0));
+        assert_eq!(cells(&v), ["---", "---", "---"]);
+        // the test on its own row: its limits 0 V to 1 V
+        v.press(&mut app, "Limit test").unwrap();
+        assert!(app.limit_on);
+        app.settle();
+        v.render(&app);
+        assert_eq!(word(&v), ("PASS".to_string(), 1));
+        assert_eq!(why(&v), "250 mV inside the low limit");
+        app.set_input(1.2);
+        app.settle();
+        v.render(&app);
+        assert_eq!(word(&v), ("FAIL".to_string(), 2));
+        assert_eq!(why(&v), "200 mV over the high limit");
+        let c = cells(&v);
+        let (passed, failed): (u64, u64) = (c[0].parse().unwrap(), c[1].parse().unwrap());
+        assert!(passed > 0 && failed > 0, "{c:?}");
+        assert_eq!(c[2], format!("{:.1}", passed as f64 * 100.0 / (passed + failed) as f64));
+        // the trend on show: the verdict stays in the state the tab's dot is drawn from
+        app.run(Action::Section(crate::app::Section::Trend));
+        v.render(&app);
+        assert_eq!(word(&v).1, 2);
+        assert!(v.visible(&app, "Limits"), "the tab, with its dot");
+    }
+
     /// A flick on the settings' Calibration section, 80 px up at 1000 px/s - a step every 8 ms, the lift 8 ms after
     /// the last - read as the panel's steps reach the meter: the press alone, then its moves in batches a 35 ms frame
     /// apart; `timed`, each step with its age, else at its delivery, a millisecond after the one before. How far the

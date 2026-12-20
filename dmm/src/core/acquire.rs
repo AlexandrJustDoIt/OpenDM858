@@ -823,7 +823,8 @@ impl<C: Converter> Acquisition<C> {
         match s.limits.judge(&r, r.value - s.rel.unwrap_or(0.0)) {
             Some(Verdict::Low) => r.status.insert(Status::LIMIT_LO),
             Some(Verdict::High) => r.status.insert(Status::LIMIT_HI),
-            _ => {}
+            Some(Verdict::Pass) => r.status.insert(Status::LIMIT_PASS),
+            None => {}
         }
         self.seq += 1;
         self.counters.readings += 1;

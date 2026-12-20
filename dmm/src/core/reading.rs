@@ -57,6 +57,9 @@ impl Status {
     /// DC power with its volts at the load: Sense LO reads a drop the current path cannot make - unwired, or on
     /// another point - so the volts at the load are not known. The reading is an OVERLOAD too; this says why.
     pub const SENSE_OPEN: Status = Status(1 << 16);
+    /// Within the limit test's limits: its PASS. Only while the test is on, so a reading the test never judged says
+    /// nothing either way.
+    pub const LIMIT_PASS: Status = Status(1 << 17);
 
     pub const fn bits(self) -> u32 {
         self.0

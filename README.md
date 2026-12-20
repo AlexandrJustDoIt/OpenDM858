@@ -53,10 +53,10 @@ real and verified against a calibrated Fluke.
   the 4-wire Sense LO jack (SENSE), and the energy - watt-hours, amp-hours and the time measured - on a tab of its
   own ([docs/components/DCPower.md](docs/components/DCPower.md)).
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
-  it, a limit test with PASS/FAIL and a chime once a part passes (its panel under LIMITS), a continuous bar graph,
-  and under them the trend, the histogram and the statistics of the readings on tabs; fifteen themes (dark, light,
-  high contrast, amber, a red night, ...) and selectable value fonts - including the stock meter's own seven-segment
-  face and the fonts you add yourself.
+  it, a limit test with PASS/FAIL and a chime once a part passes, a continuous bar graph, and under them on tabs
+  the trend, the histogram, the statistics and the limit test (its verdict, the parts passed and failed, the limits);
+  fifteen themes (dark, light, high contrast, amber, a red night, ...) and selectable value fonts - including the
+  stock meter's own seven-segment face and the fonts you add yourself.
   Multi-touch: two fingers zoom the trend's time span and magnify its fitted values - across, up and down or both,
   in one gesture - and pan its time; a double tap resets the view; long lists and the settings scroll.
 - **The curtain**: pulled down from the middle of the top bar, or opened at a tap - the switches one reaches for
