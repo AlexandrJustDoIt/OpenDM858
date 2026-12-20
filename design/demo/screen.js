@@ -34,11 +34,13 @@ const canvas = (kind, x, y, w, h, o = {}) => `<canvas data-chart="${kind}" data-
 // Resistance is one key: the reading card's 4W button picks the variant, which the key's name says. Frequency and
 // period are one key too - one measurement, the counter's: the card shows both, and the key's name says which is the
 // reading. DC power and AC power follow the volts and the amps they combine.
-const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['dcw', 'DCW'], ['acw', 'ACW'], ['res', '2WR'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
+const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['dcw', 'DCW'], ['acw', 'ACW'], ['res', 'RES'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
 // the function a shared key stands for: the variant measuring, else the one last used (a tap goes back to it)
 const keyFn = k => k === 'res' ? (['2w', '4w'].includes(sim.fn) ? sim.fn : ui.fourWire ? '4w' : '2w')
   : k === 'hz' ? (['hz', 'per'].includes(sim.fn) ? sim.fn : ui.period ? 'per' : 'hz') : k;
-const keyName = (k, lab) => ({ '2w': '2WR', '4w': '4WR', hz: 'FREQ', per: 'PERIOD' })[keyFn(k)] || lab;
+// (resistance's key reads RES whichever it measures - the card's 4W says which; the counter's is named for the one
+// it stands for)
+const keyName = (k, lab) => ({ hz: 'FREQ', per: 'PERIOD' })[keyFn(k)] || lab;
 const isPower = fn => fn === 'dcw' || fn === 'acw';
 // the keys' symbols, one system: every symbol's ink is IH px tall, strokes 2.8 px; unit letters set so their capitals are IH tall
 const IH = 18, IS = 2.8;   // the stroke matches the capitals' stems at this size
@@ -159,7 +161,6 @@ const CARET = '<span class="caret" style="border-left-width:4px;border-right-wid
 // the current choice lit; a tap outside closes
 function ddList(s) {
   if (!ui.dd) return '';
-  if (ui.dd === 'limits') return limitsPanel();
   // 'theme': the curtain's Theme tile - every palette, over the messages' place from its left edge and its top, its
   // panel ending with the tiles; more rows than fit scroll
   if (ui.dd === 'theme') {
@@ -198,8 +199,9 @@ function statusGlyphs(side, room) {
   const shown = all.filter(([on]) => on), gap = (room - 16 * shown.length) / (shown.length + 1);
   return shown.map(([, file, title, cls], i) => g(Math.round(gap + i * (16 + gap)), file, title, cls)).join('');
 }
-// The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH, LIMITS and the menu at the
-// right, each 34 px tall and taking touches over 44 px (hit44: 4 px up to the screen's edge, 6 px down into the gap).
+// The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH and the menu at the right
+// end (the slot beside the handle stays empty: the limit test is a tab of the section), each 34 px tall and taking
+// touches over 44 px (hit44: 4 px up to the screen's edge, 6 px down into the gap).
 // Between them the curtain's handle with what is connected either side of it. One line each, in capitals: the range is
 // AUTO or the range itself (the reading's unit and the bar's scale tell the range on AUTO), the rate by name (the digits
 // show its resolution); a unit keeps its case.
@@ -210,10 +212,11 @@ function rail(s) {
   // measurement are locked; the menu still opens the settings, to read them)
   const first = progRemote() ? [ui.ctl === 'lockout' ? 'lockedout' : 'local', 'LOCAL', ui.ctl === 'lockout' ? 'locked' : ''] : ['run', dot + s.runLabel.toUpperCase(), 'act'];
   const L = ([a, t, c]) => [lockedAct(a), t, lockedCls(c)];
-  const items = [first, L(['single', 'SINGLE', '']),
+  // each with its slot of the eight
+  const items = [[0, first], [1, L(['single', 'SINGLE', ''])],
     // range and rate open a list under them (a caret says so); a function with one range keeps the plain button
-    L(s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on']),
-    L(['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : '']), L(['rel', 'REL', s.rel ? 'on' : '']), L(['math', 'MATH', '']), L(['limits', 'LIMITS', ui.dd === 'limits' ? 'act' : '']), ['menu', menu, '']];
+    [2, L(s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on'])],
+    [3, L(['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : ''])], [5, L(['rel', 'REL', s.rel ? 'on' : ''])], [6, L(['math', 'MATH', ''])], [7, ['menu', menu, '']]];
   // RUN's outline in its state's own colour, the same as its dot, and its fill lightly tinted the same (12 %): green
   // while running, orange while held (--hold: the palette's warning colour 40 % of the way to its red, a true orange
   // where the warning colour is amber)
@@ -224,7 +227,7 @@ function rail(s) {
     `<span style="display:flex;align-items:center;gap:6px;line-height:1.05">${a}</span>`, act === 'menu' ? 'Menu' : '');
   // (on whole pixels, as the firmware's: the glyphs' room each side then is too)
   const hx = Math.round(GT.railX(3) + GT.RW + GT.RG), hw = Math.round(GT.railX(4) - GT.RG) - hx, room = (hw - 32) / 2;
-  return items.map(btn).join('')
+  return items.map(([i, it]) => btn(it, i)).join('')
     // the handle stays on the screen's centre line; the glyphs hang off its sides. Its pill takes the colour of what
     // waits in the messages; while touch is locked it is a padlock over the lock's shield, and a 2 s hold on it unlocks
     // (a bar under it fills meanwhile)
@@ -311,7 +314,7 @@ function chart(s, y0, y1, { x, right, view, empty = false }) {
 // resets, in words, then CLEAR, a rail button under the menu button. The rail's height to see, 44 px to touch.
 // Every view keeps one frame inside the panel: top line y0, bottom line y1, its labels in the 20 px below.
 // G: the section's box (x0, x1, y0, y1), the panel's padding, the ground colour.
-const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['energy', 'Energy'], ['second', '2nd']];
+const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['limits', 'Limits'], ['energy', 'Energy'], ['second', '2nd']];
 function section(s, G) {
   // Energy only on the power functions: elsewhere its tab is gone and its view is the trend's
   const tabs = TABS.filter(([k]) => k !== 'energy' || isPower(s.fn));
@@ -325,38 +328,86 @@ function section(s, G) {
     return `<div class="a" style="left:${left ? x : x - 1}px;top:${py - R}px;width:${R + 1}px;height:${R}px;background:var(--bg)"></div>`
       + `<div class="a" style="left:${left ? x - R : x}px;top:${py - 2 * R}px;width:${2 * R}px;height:${2 * R}px;border-radius:${R}px;background:${G.ground}"></div>`; };
   out.push((ai ? fillet(true) : '') + fillet(false));
-  // the 2nd's dot hangs after its word (the word stays centred): RUN's colours, green while measuring, orange on hold
-  const dot = `<span style="position:absolute;left:100%;top:50%;width:8px;height:8px;margin:-4px 0 0 6px;border-radius:4px;background:${s.run === 'run' ? 'var(--ok)' : 'var(--hold)'}"></span>`;
-  out.push(tabs.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${k === 'second' && ui.second ? dot : ''}</span></button>`).join(''));
+  // the 2nd's dot hangs after its word (the word stays centred): RUN's colours, green while measuring, orange on hold;
+  // the limit test's while it judges, in the verdict's colour (live.js: limdot)
+  const dotAt = 'position:absolute;left:100%;top:50%;width:8px;height:8px;margin:-4px 0 0 6px;border-radius:4px';
+  const dot = k => k === 'second' && ui.second ? `<span style="${dotAt};background:${s.run === 'run' ? 'var(--ok)' : 'var(--hold)'}"></span>`
+    : k === 'limits' ? `<span data-v="limdot" style="${dotAt};visibility:hidden"></span>` : '';
+  out.push(tabs.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${dot(k)}</span></button>`).join(''));
   const cx = GT.railX(7);
-  // CLEAR's face 8 px short of the row: as clear of the panel below as of the card above; the count on its middle
+  // CLEAR's face 8 px short of the row: as clear of the panel below as of the card above; the count on its middle. What
+  // CLEAR resets, in words: the readings, or on the Limits tab the parts it judged
   const FH = H - GT.GAP;
-  out.push(`<div class="a" style="right:${1024 - cx + 12}px;top:${G.y0}px;height:${FH}px;display:flex;align-items:center"><span class="dim" style="font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap"><span data-v="n"></span> readings in <span data-v="time"></span></span></div>`
+  out.push(`<div class="a" style="right:${1024 - cx + 12}px;top:${G.y0}px;height:${FH}px;display:flex;align-items:center"><span class="dim" data-v="${view === 'limits' ? 'partsText' : 'readText'}" style="font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap"></span></div>`
     + B(lockedAct('clear'), lockedCls('hit44c'), `position:absolute;left:${cx}px;top:${G.y0}px;width:${GT.RW}px;height:${FH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CLEAR'));
   const A = { x0: G.x0 + G.pad, x1: G.x1 - G.pad }, y0 = py + G.pad + 7, y1 = G.y1 - G.pad - 20;
   if (view === 'trend' || view === 'hist') out.push(chart(s, y0, y1, { x: A.x0, right: A.x1, view }));
   else if (view === 'stats') out.push(statsGrid(s, A, y0, y1));
+  else if (view === 'limits') out.push(limitsView(s, A, y0, y1));
   else if (view === 'energy') out.push(energyView(s, A, y0, y1));
   else out.push(secondView(s, A, y0, y1));
   return out.join('');
 }
 // Roboto's baseline in a line box: half the leading, then the ascent (hhea 1900/2048 up, 500/2048 down); its cap height 1456/2048
 const blo = (F, LH) => (LH - 1.1719 * F) / 2 + 0.9277 * F, CAPH = 0.7109;
-// the statistics since the last Clear: three columns of three rows on a 320 px pitch. A name at the column's left, its value
-// right-aligned on one edge (decimal points line up, nothing moves as it changes), the unit hung after it. Column 1 reads like
-// the trend's strip (max, average, min); column 2 is how much it moves; column 3 how it was sampled and judged.
-// The first row's digits start on the frame's top line, the last row stands on its bottom line.
+// A cell of the section's grid: its name at the column's left (x), its value right-aligned 216 px in (the points of a
+// column's values line up, nothing moves as they change), the unit hung after it; a hook for each that changes. `at`: a
+// small line under the name, 16 px under its baseline.
+function cell(x, base, { name = '', nameHook, hook, unit = '', unitHook, at }) {
+  const F = 26, valR = 216;
+  return `<div class="a dim" ${nameHook ? `data-v="${nameHook}" ` : ''}style="left:${x}px;top:${(base - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap">${name}</div>`
+    + (at ? `<div class="a dim" data-v="${at}" style="left:${x}px;top:${(base + 16 - blo(12, 14)).toFixed(1)}px;font-size:12px;line-height:14px;white-space:nowrap"></div>` : '')
+    + `<span class="a" data-v="${hook}" style="right:${1024 - x - valR}px;top:${(base - blo(F, F)).toFixed(1)}px;font-size:${F}px;line-height:${F}px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap"></span>`
+    + `<span class="a dim" ${unitHook ? `data-v="${unitHook}" ` : ''}style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap">${unit}</span>`;
+}
+// The rows of the section's grid: the first row's digits start on the frame's top line, the last row stands on its
+// bottom line, the middle one halfway - at every height the section has (the bar graph with or without its row of
+// the limits' values, or off)
+const gridRows = (y0, y1) => { const b0 = y0 + CAPH * 26; return [b0, (b0 + y1) / 2, y1]; };
+// The statistics since the last Clear: three columns of three rows on a 320 px pitch, by what they tell. Column 1 where
+// the readings are - max, average, min, top to bottom as on the trend's strip - with when the max and the min came
+// under their names (the time since Clear, as the count over the tabs says it); column 2 how far they spread - peak to
+// peak beside the max, the standard deviation beside the average it goes with; column 3 how they came - the drift a
+// minute, the readings a second, and the readings left out (overloads) while there are any. The average and the
+// deviation carry one place more than the readings; the readings' values are padded with a figure space for it, so
+// a column's points line up.
 function statsGrid(s, A, y0, y1) {
-  const cols = [[['Max', 'max', s.unit], ['Average', 'avg', s.unit], ['Min', 'min', s.unit]],
-    [['Peak to peak', 'pp', s.unit], ['Std deviation', 'sdev', s.unit], ['Drift', 'drift', '', 'driftU']],
-    [['Rate', 'rate', '/s'], ['Outside limits', 'failed', '']]];
-  const pitch = 320, valR = 216, F = 26, b0 = y0 + CAPH * F, step = (y1 - b0) / 2;
-  return cols.map((rows, c) => rows.map(([name, hook, u, uhook], i) => {
-    const x = A.x0 + c * pitch, base = b0 + i * step;
-    return `<div class="a dim" style="left:${x}px;top:${(base - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap">${name}</div>`
-      + `<span class="a" data-v="${hook}" style="right:${1024 - x - valR}px;top:${(base - blo(F, F)).toFixed(1)}px;font-size:${F}px;line-height:${F}px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap"></span>`
-      + `<span class="a dim" ${uhook ? `data-v="${uhook}" ` : ''}style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap">${u}</span>`;
-  }).join('')).join('');
+  const U = s.unit, b = gridRows(y0, y1), colX = c => A.x0 + c * 320;
+  const cells = [[0, 0, { name: 'Max', hook: 'max', unit: U, at: 'maxAt' }], [0, 1, { name: 'Average', hook: 'avg', unit: U }],
+    [0, 2, { name: 'Min', hook: 'min', unit: U, at: 'minAt' }], [1, 0, { name: 'Peak to peak', hook: 'pp', unit: U }],
+    [1, 1, { name: 'Std deviation', hook: 'sdev', unit: U }], [2, 0, { name: 'Drift', hook: 'drift', unitHook: 'driftU' }],
+    [2, 1, { name: 'Rate', hook: 'rate', unit: '/s' }], [2, 2, { nameHook: 'leftL', hook: 'left', unitHook: 'leftU' }]];
+  return cells.map(([c, i, o]) => cell(colX(c), b[i], o)).join('');
+}
+// The limit test, in the statistics' grid.
+// - At the left what it says and where. The verdict as a lamp, from the first row's digits' top to the second row's
+//   baseline: PASS filled green and FAIL filled red once the verdict has held for the steady time (a part judged and
+//   counted, the chime's moment), outlined in their colour while it settles; Off, or a dash while there is nothing to
+//   judge, in a plain outline. On the third row's digits the window ruler: the limits' window in the track's colour
+//   with a quarter of its width either side in the over-range's quieter grey, the limits as lines in their colour,
+//   the reading's needle in the bar's fill colour (an arrow at the end when it is past the ruler), and the lowest and
+//   highest parts judged since Clear as a line under the track. Between the two, why: how far inside the nearer
+//   limit the reading is, or past the one it failed.
+// - In the middle the parts it judged since Clear: passed with the passed share, failed low, failed high.
+// - At the right the test and its limits, the settings' own rows, each centred on its row of digits.
+// Its rows stand on the frame's foot while the bar graph is on, so the switch stays under the finger.
+function limitsView(s, A, y0, y1) {
+  // (its rows stand on the frame's foot, as far apart as on the shorter frame, while the bar graph is on: switching
+  // the test on adds the bar's row of the limits' values and moves the section's top, and the view stays put)
+  const pitch = ui.cfg.bar ? (135 - CAPH * 26) / 2 : (y1 - y0 - CAPH * 26) / 2;
+  const b = [y1 - 2 * pitch, y1 - pitch, y1], mid = i => b[i] - CAPH * 26 / 2, W = 296;
+  const lamp = `<div class="a lamp" data-v="lamp" style="left:${A.x0}px;top:${y0}px;width:${W}px;height:${(b[1] - y0).toFixed(1)}px"></div>`;
+  const ruler = `<div class="a" data-ruler style="left:${A.x0}px;top:${Math.round(mid(2) - 6)}px;width:${W}px;height:12px">`
+    + '<i class="rz"></i><i class="rz"></i><i class="rz"></i><i class="rmm"></i><i class="rlim"></i><i class="rlim"></i><i class="rneedle"></i>'
+    + '<svg class="rpin" width="8" height="12" viewBox="0 0 8 12"><path d="M0.75 0.75 L7.25 6 L0.75 11.25 Z"/></svg></div>';
+  // (its capitals centred between the lamp's foot and the needle's top)
+  const whyBase = (b[1] + Math.round(mid(2) - 6) - 6) / 2 + CAPH * 14 / 2;
+  const why = `<div class="a dim" data-v="limWhy" style="left:${A.x0}px;top:${(whyBase - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap"></div>`;
+  const x = A.x0 + 320, tally = [{ name: 'Passed', hook: 'pPass', unitHook: 'pShare' }, { name: 'Failed low', hook: 'pLow' }, { name: 'Failed high', hook: 'pHigh' }]
+    .map((o, i) => cell(x, b[i], o)).join('');
+  const rx = A.x0 + 640, rows = limitRows(false).slice(0, 3).map((r, i) =>
+    `<div class="a" style="left:${rx}px;top:${(mid(i) - 28).toFixed(1)}px;width:${A.x1 - rx}px;height:56px;--ground:${PAL[app.pal].bg}">${rowHtml(r)}</div>`).join('');
+  return lamp + ruler + why + tally + rows;
 }
 // The energy a power function has measured since its own reset: the Statistics view's grid - the energy, the charge
 // and the time measured in column 1; the average power and current over that time and when it started in column 2;
@@ -781,16 +832,17 @@ function setPick(r) {
     + (r.go ? '<i class="chev go" style="margin-right:6px"></i>' : '') + '</button>';
 }
 // ---------------------------------------------------------------- the limit test
-// Its rows, in its panel under LIMITS and in Settings > Measurement (there with a line of explanation each): the test
-// and its limits, then its sound. A sound plays once, when a verdict has held for the steady time - the chime when PASS
-// has held (armed by any reading that was not PASS: a FAIL, an overload, the leads off), a low note when FAIL has held
-// (Once: armed by any reading that was not FAIL; Repeat: again every 2 s while it holds). The steady time: three
-// presets, or one typed (the fourth button shows it). Nothing to choose while the beeper is off, or the test is.
+// Its rows, on the Limits tab (the test and its limits) and in Settings > Measurement (there with a line of explanation
+// each, and its sound under them). A sound plays once, when a verdict has held for the steady time - the chime when
+// PASS has held (armed by any reading that was not PASS: a FAIL, an overload, the leads off), a low note when FAIL has
+// held (Once: armed by any reading that was not FAIL; Repeat: again every 2 s while it holds). That moment is also a
+// part judged: the Limits tab counts it. The steady time: three presets, or one typed (the fourth button shows it).
+// Nothing to choose while the beeper is off, or the test is.
 const LIM_STEADY = [0.5, 1, 2];
 function limitRows(notes) {
   const c = ui.cfg, off = ui.limitsoff, lim = w => siText(kbSpec(w).cur), n = t => notes ? t : '';
   const mute = off || !ui.beeper, silent = mute || (c.limPass === 'Off' && c.limFail === 'Off'), custom = !LIM_STEADY.includes(c.limSteady);
-  return [{ t: 'sw', name: 'Limit test', on: !off, act: 'set:tog:limits', note: n('PASS or FAIL beside the reading and on the bar graph') },
+  return [{ t: 'sw', name: 'Limit test', on: !off, act: 'set:tog:limits', note: n('PASS or FAIL on the Limits tab and on the bar graph') },
     { t: 'val', kind: 'kb', name: 'Low limit', key: 'limlo', value: lim('limlo'), act: 'set:kb:limlo', off },
     { t: 'val', kind: 'kb', name: 'High limit', key: 'limhi', value: lim('limhi'), act: 'set:kb:limhi', off },
     { g: notes ? 'Limit test sound' : 'Sound' },
@@ -800,16 +852,6 @@ function limitRows(notes) {
       opts: [...LIM_STEADY.map(x => ({ label: `${x} s`, act: `set:pick:limSteady:${x}`, on: c.limSteady === x })), { label: custom ? `${siNum(c.limSteady)} s` : 'Custom', act: 'set:kb:limsteady', on: custom }] },
     { t: 'seg', name: 'Length', key: 'limLen', opts: ['Short', 'Medium', 'Long'], at: c.limLen, off: silent }];
 }
-// The panel: under LIMITS (PASS/FAIL on the card opens it too), from the sixth key column to the rail's right end; a tap
-// outside shuts it. While the beeper is off its sound's title says so.
-function limitsPanel() {
-  const x = GT.keyL(6), y = GT.M + GT.RH + GT.GAP, w = GT.R - x;
-  const rows = limitRows(false).map(r => r.g === undefined ? rowHtml(r)
-    : `<div class="sgt" style="padding-left:0;padding-right:0">${ui.beeper ? r.g : 'Sound: the beeper is off'}</div>`);
-  return `<div class="a" data-act="ui:dd:0" style="left:0;top:0;width:1024px;height:600px;z-index:34"></div>`
-    + `<div class="a" data-limits style="left:${x}px;top:${y}px;width:${w}px;padding:0 16px 8px;z-index:35;background:var(--panel);border:1px solid var(--bl);border-radius:8px;--ground:${PAL[app.pal].bg}">${rows.join('')}</div>`;
-}
-
 // the settings' sizes: controls two, three or four keys wide and 40 px tall (Android's), a command's button
 const W2 = 2 * GT.KW + GT.GAP, W3 = 3 * GT.KW + 2 * GT.GAP, W4 = 4 * GT.KW + 3 * GT.GAP, CTL_H = 40;
 const BTN_STYLE = `flex:none;width:${GT.RW}px;height:${CTL_H}px;padding:0;font-size:14px;letter-spacing:.04em`;
@@ -1004,7 +1046,7 @@ function powerColumn(s, L, inkTop, colW) {
 // are read at the load through Sense LO; AC power reads them at the jacks and has none.
 function variantButton(s, x, y) {
   if (s.fn === 'dcw') {
-    return B(lockedAct('sense'), lockedCls((sim.sense ? 'on ' : '') + 'hit44c'), `position:absolute;left:${x}px;top:${y}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'SENSE');
+    return B(lockedAct('sense'), lockedCls((sim.sense ? 'on ' : '') + 'hit44c'), `position:absolute;left:${x + 2 * GT.KW + GT.GAP}px;top:${y}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'SENSE');
   }
   if (s.fn === 'hz' || s.fn === 'per') {
     return `<div class="a press${progRemote() ? ' locked' : ''}" data-act="${lockedAct('swapfp')}" role="button" style="left:${x}px;top:${y}px;width:${2 * GT.RW + GT.RG}px;height:${GT.TH}px;display:flex;align-items:center;font-size:26px;white-space:pre;font-variant-numeric:tabular-nums;cursor:pointer">${v('fpOther')}</div>`;
@@ -1045,10 +1087,9 @@ function screen(s) {
     // the second line: the conditions and the period; while warming up it says so, in the palette's warning colour
     // (on the user's calibration the line is theirs, in the text's colour: the range reads by a point of the user's)
     + `<div class="${ui.warming || cal.inUse(sim.fn, sim.rangeIdx) ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`)
-    // resistance's 4W, frequency's period (period's frequency): beside PASS/FAIL's place
-    + variantButton(s, L + colW + GT.GAP, inkBottom - GT.TH)
-    // PASS/FAIL is a control: it opens the limits
-    + `<div class="a press" data-act="limits" role="button" style="left:${L}px;top:${inkBottom - GT.TH}px;width:${colW}px;height:${GT.TH}px;cursor:pointer"><span class="ltag bt" data-v="limit2"></span></div>`
+    // resistance's 4W, frequency's period (period's frequency): the card's foot, at its left edge on the digits'
+    // bottom line; DC power's SENSE right of its column
+    + variantButton(s, L, inkBottom - GT.TH)
     + reading(s, R, inkTop, F)
     + (bars ? bar(s, L, barY, R, barH) : '')
     + section(s, { x0: GT.M, x1: GT.R, y0: c2Top, y1: c2Bot, pad: CP, ground: P.bg })

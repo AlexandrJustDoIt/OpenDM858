@@ -115,12 +115,22 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     well under the step below. The average, the deviation's band and the limits as on the trend. Overloads and
     readings without a number stay out of the bars. A clear, a REL change or a new resolution counts again from the
     memory, and a signal spread over more than 4096 steps doubles the step.
-  - *Statistics:* the highest, the lowest and their distance in the reading's places, the average and the standard
-    deviation with one place more, the drift a minute (the slope of the line through the readings, in the places of
-    the range's uncertainty), and the readings a second.
-  - *Limits:* the limit test ([The limit test](#the-limit-test)): its verdict, how many readings it passed and
-    failed since the last clear, the test and its limits. While it is on, its tab carries a dot in the verdict's
-    colour on every view.
+  - *Statistics:* three columns by what they tell, a name at the left and its value right-aligned on one edge with
+    its unit hung after it:
+    - where the readings are: the highest, the average and the lowest, top to bottom as on the trend's strip, with
+      when the highest and the lowest came under their names (the time since the first reading counted);
+    - how far they spread: peak to peak beside the highest, the standard deviation beside the average;
+    - how they came: the drift a minute (the slope of the line through the readings, in the places of the range's
+      uncertainty), the readings a second, and the readings left out of the statistics (overloads, a counter without
+      a signal) while there are any.
+
+    The readings' values are in the reading's places, the average and the deviation one place finer; the others
+    carry a figure space for that place, so a column's points line up and nothing moves as they change. The rows
+    spread over the frame at every height the section has: the first row's digits on its top line, the last row on
+    its bottom line, the middle one halfway. The Energy view uses the same grid.
+  - *Limits:* the limit test ([The limit test](#the-limit-test)): its lamp, where the reading stands in the window,
+    the parts it judged since the last clear, the test and its limits. While it is on, its tab carries a dot in the
+    verdict's colour on every view.
   - *Energy* (DC and AC power): the power and the current summed over the time measured, since the energy's own
     RESET or the function's start - CLEAR, the readings', leaves it - in the statistics' grid: the energy, the charge
     (AC power's from the RMS current) and the time measured, the sums in five digits; the average power and current
@@ -131,22 +141,36 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
 - **The function keys** along the bottom: DC and AC volts, current and power, then resistance, capacitance,
   continuity, the diode, the counter and the sensor. Resistance and the counter are a key each for two functions -
-  2-wire and 4-wire, frequency and period - named for the one they stand for: the one measuring, else the one last
-  measured (`App::key_function`, kept in the settings); the reading card switches between the two. The power
-  functions' ranges are the amps', all of them on autorange.
+  2-wire and 4-wire, frequency and period - and measure the one measuring, else the one last measured
+  (`App::key_function`, kept in the settings); the reading card switches between the two. Resistance's key reads RES
+  whichever it measures (the card's 4W says which); the counter's is named for the one it stands for, FREQ or PERIOD.
+  The power functions' ranges are the amps', all of them on autorange.
 
 ### The limit test
 
 The section's Limits tab (`LimitsView` in `section.slint`, `bind::push_limits`), in the statistics' grid:
-- *The verdict* at the left, in its colour: PASS, FAIL, Off, or a dash while the test is on and has nothing to
-  judge (an overload, no reading). Under it why, in the limits' unit: how far the value it judged - the reading as
-  shown, less REL's reference - is inside the nearer limit, or past the one it failed.
-- *The counts* in the middle: the readings it passed and failed since the last clear (CLEAR on the tab row), and the
-  passed share. The core marks each reading it judges (`LIMIT_PASS`, `LIMIT_LO`, `LIMIT_HI`) and the statistics
-  count them, so a reading taken while the test was off is no pass.
+- *The lamp* at the left, from the first row's digits' top to the second row's baseline: PASS filled green and FAIL
+  filled red once the verdict has held for the steady time - a part judged, the chime's moment - and outlined in
+  their colour while it settles; Off, or a dash while the test is on and has nothing to judge (an overload, no
+  reading), in a button's outline.
+- *The window ruler* under it, on the third row's digits: the window between the limits in its middle two thirds (a
+  quarter of the window's width either side; limits alike get a window 2 % of their value wide), in the bar graph's
+  colours - the track's for the window, the over-range's quieter grey either side, the limits as lines in their
+  colour. The needle marks the value judged, an arrow at the ruler's end one past it; a line under the track spans the
+  lowest to the highest part judged. It reads the reading while the test is off too, against the limits it would
+  use. Between the lamp and the ruler why, in the reading's own unit and places: how far the value judged - the
+  reading as shown, less REL's reference - is inside the nearer limit, or past the one it failed.
+- *The parts* in the middle, judged since the readings started over (CLEAR on the tab row, a new segment): passed,
+  with the passed share after it, failed under the low limit and failed over the high one. A part is a verdict that
+  held for the steady time (`limit_sound::Parts`), counted once whatever sounds: so moving the probes from part to
+  part is no fail, and a part left on them counts once. The tab row says how many: "36 parts in 4:10".
 - *The test and its limits* at the right: the rows Settings > Measurement has (`settings::limit_rows`), without their
   lines of explanation, each centred on its row of digits. They are the settings' own components and their taps go
   through the same tables while the settings are shut; the keyboard opens over the screen and goes back to the tab.
+
+The view's rows stand on the frame's foot, 58 px apart, while the bar graph is on: switching the test on adds the bar
+graph's row of the limits' values and moves the section's top down, and the view stays where the finger is. Without
+the bar graph they spread over the frame like the statistics'.
 
 While the test is on, the tab's name carries a dot in the verdict's colour (as the 2nd's while it measures), so the
 verdict shows from every view; the bar graph's fill turns a quieter red on FAIL. The test's sound - On PASS (Off,

@@ -40,15 +40,15 @@ press DCV
 expect section energy
 expect power_column none
 
-# resistance: one key, 4W at the card's foot, the key named for the variant
+# resistance: one key, RES whichever it measures; 4W at the card's foot says which, and the key keeps it
 input 120
-press 2WR
+press RES
 expect function 2WR
 press 4W
 expect function 4WR
 shot target/test-shots/power-4w.png
 press DCV
-press 4WR
+press RES
 expect function 4WR
 press 4W
 expect function 2WR

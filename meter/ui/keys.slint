@@ -15,7 +15,7 @@ import { Icon } from "icons.slint";
 export component Keys inherits Rectangle {
     height: Grid.key-h;
     // the names the scripts press them by, in the order of the keys
-    property <[string]> names: ["DCV", "ACV", "DCI", "ACI", "DCW", "ACW", Meter.ohm-key, "CAP", "CONT", "DIODE",
+    property <[string]> names: ["DCV", "ACV", "DCI", "ACI", "DCW", "ACW", "RES", "CAP", "CONT", "DIODE",
         Meter.counter-key, "SENSOR"];
     for name[i] in root.names: Rectangle {
         property <bool> on: i == Meter.function-index;

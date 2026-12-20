@@ -98,7 +98,8 @@ pub enum Section {
     Second,
     /// The power functions' energy since its reset.
     Energy,
-    /// The limit test: its verdict, the readings it passed and failed since the last clear, the test and its limits.
+    /// The limit test: its verdict, where the reading stands in the window, the parts it judged since the last
+    /// clear, the test and its limits.
     Limits,
 }
 
@@ -346,6 +347,11 @@ pub struct App {
     /// The limit test's sound as the settings set it (`limit_sound.rs`), and where it stands.
     pub limit_sound: limit_sound::LimitSound,
     limit_sounds: limit_sound::LimitSounds,
+    /// The verdict on show has held for the steady time (the Limits tab's lamp fills); the parts judged since the
+    /// readings started over, and the memory generation they belong to.
+    pub limit_held: bool,
+    pub parts: limit_sound::Parts,
+    parts_gen: u64,
     /// The last tune the limit test played, and how many it has played: what the scripts check.
     pub last_tune: Option<limit_sound::Tune>,
     pub tunes_played: u32,
@@ -557,6 +563,9 @@ impl App {
             limit_pass: None,
             limit_sound: limit_sound::LimitSound::default(),
             limit_sounds: limit_sound::LimitSounds::default(),
+            limit_held: false,
+            parts: limit_sound::Parts::default(),
+            parts_gen: 0,
             last_tune: None,
             tunes_played: 0,
             brightness: 100,
@@ -925,8 +934,8 @@ impl App {
         }
     }
 
-    /// The function a key of the bottom row measures: its own, or for the resistance and counter keys (2WR, FREQ in
-    /// `ui::layout::FN_ROW`) the variant measuring now, else the one last measured.
+    /// The function a key of the bottom row measures: its own, or for the resistance and counter keys (`Ohm2` and
+    /// `Freq` in `ui::layout::FN_ROW`) the variant measuring now, else the one last measured.
     pub fn key_function(&self, key: Function) -> Function {
         let now = self.meter.settings().function;
         match key {

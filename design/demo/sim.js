@@ -72,8 +72,11 @@ const sim = {
   touch() { this.changed++; },
 
   push(h, t, v) { h.t[h.head] = t; h.v[h.head] = v; h.head = (h.head + 1) % HN; h.len = Math.min(h.len + 1, HN); },
-  // mt, m2t, ct: the readings' mean time, its second moment and the time-value co-moment, for the drift (a least-squares slope)
-  clearStats() { this.stats = { n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity, since: this.now, ol: 0, low: 0, high: 0, mt: 0, m2t: 0, ct: 0 }; this.touch(); },
+  // mt, m2t, ct: the readings' mean time, its second moment and the time-value co-moment, for the drift (a least-squares
+  // slope); tmin, tmax: when the min and the max came, since Clear; parts: what the limit test judged, and the lowest
+  // and highest of them (live.js counts a part when a verdict has held for the steady time)
+  clearStats() { this.stats = { n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity, tmin: 0, tmax: 0, since: this.now, ol: 0, low: 0, high: 0, mt: 0, m2t: 0, ct: 0,
+    parts: { pass: 0, low: 0, high: 0, min: Infinity, max: -Infinity } }; this.touch(); },
   // the limits: absolute values (40 mV to 80 mV on DC volts), so they stay put when autorange changes the scale
   limits() { const t = this.f().typ, nice = x => +x.toPrecision(2), u = x => this.fn === 'temp' ? nice(tempIn(x, this.tunit)) : nice(x); return { lo: u(t * 0.5715), hi: u(t * 1.143) }; },
 
@@ -188,7 +191,8 @@ const sim = {
       else {
         s.n++; const d = x - s.mean; s.mean += d / s.n; s.m2 += d * (x - s.mean);
         const tt = t - s.since, dt = tt - s.mt; s.mt += dt / s.n; s.ct += dt * (x - s.mean); s.m2t += dt * (tt - s.mt);
-        s.min = Math.min(s.min, x); s.max = Math.max(s.max, x);
+        if (x < s.min) { s.min = x; s.tmin = t - s.since; }
+        if (x > s.max) { s.max = x; s.tmax = t - s.since; }
       }
       // 2ND: AC volts riding on the same steps
       const y = this.signal(t);

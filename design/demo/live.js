@@ -44,14 +44,21 @@ function setupCanvas(cv) {
 function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec / 60), s = sec % 60; return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; }
 function fastValues() {
   const st = sim.stats, sc = sim.r()[2], dec = sim.decimals();
-  const f = x => isFinite(x) ? (x * sc).toFixed(dec) : '\u2014';
-  const sd = st.n > 1 ? Math.sqrt(st.m2 / (st.n - 1)) : NaN;
+  // the statistics: the readings' values in the reading's places and a figure space for the place more the average
+  // and the deviation carry, so a column's points line up
+  const f = x => isFinite(x) ? (x * sc).toFixed(dec) + '\u2007' : '\u2014', fine = x => isFinite(x) ? (x * sc).toFixed(dec + 1) : '\u2014';
+  const sd = st.n > 1 ? Math.sqrt(st.m2 / (st.n - 1)) : NaN, time = fmtTime(sim.now - st.since);
+  const counted = (n, one, many) => n === 0 ? `No ${many}` : `${n} ${n === 1 ? one : many} in ${time}`;
   const vals = {
-    max: st.n ? f(st.max) : '\u2014', min: st.n ? f(st.min) : '\u2014', avg: st.n ? f(st.mean) : '\u2014', sdev: isFinite(sd) ? (sd * sc).toFixed(dec) : '\u2014',
-    pp: st.n ? f(st.max - st.min) : '\u2014', n: String(st.n), time: fmtTime(sim.now - st.since),
-    // readings per second since Clear; the readings outside the limits; the second measurement's latest value
+    max: st.n ? f(st.max) : '\u2014', min: st.n ? f(st.min) : '\u2014', avg: st.n ? fine(st.mean) : '\u2014', sdev: fine(sd),
+    pp: st.n ? f(st.max - st.min) : '\u2014',
+    // when the max and the min came, since Clear; the readings left out, while there are any
+    maxAt: st.n ? 'at ' + fmtTime(st.tmax) : '', minAt: st.n ? 'at ' + fmtTime(st.tmin) : '',
+    leftL: st.ol ? 'Left out' : '', left: st.ol ? String(st.ol) : '', leftU: st.ol ? (st.ol === 1 ? 'overload' : 'overloads') : '',
+    // what CLEAR resets, over the tabs: the readings, or on the Limits tab the parts judged
+    readText: counted(st.n, 'reading', 'readings'), partsText: counted(st.parts.pass + st.parts.low + st.parts.high, 'part', 'parts'),
+    // readings per second since Clear; the second measurement's latest value
     rate: st.n > 1 && sim.now > st.since ? (r => r >= 100 ? r.toFixed(0) : r.toPrecision(3))(st.n / (sim.now - st.since)) : '\u2014',
-    failed: ui.limitsoff ? 'off' : String(st.low + st.high),
     sec2: sim.hist2.len ? sim.hist2.v[(sim.hist2.head - 1 + HN) % HN].toFixed(4) : '\u2014',
     clock: nowD().toTimeString().slice(0, 5),
   };
@@ -91,7 +98,7 @@ function fastValues() {
   // the curtain: the log's count and time; how long the meter has been on (18 min while it warms up in the demo)
   vals.logState = ui.logging ? `${String(logCount()).replace(/\B(?=(\d{3})+$)/g, '\u2009')} readings, ${fmtTime(sim.now - (app.logT0 ?? sim.now))}` : 'Off';
   { const m = (ui.warming ? 18 : 192) + Math.floor(sim.now / 60); vals.uptime2 = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; vals.uptime = 'On for ' + vals.uptime2; }
-  vals.limit2 = { pass: 'PASS', fail: 'FAIL' }[limVerdict()] || '';
+  limitValues(vals);
   if (sim.f().power) powerValues(vals);
   if (sim.fn === 'hz' || sim.fn === 'per') {
     // frequency and period are one measurement: the other one from the reading on show (before REL), in its own unit
@@ -145,6 +152,21 @@ function powerValues(vals) {
   vals.eGap = e.gap >= 1 ? fmtTime(e.gap) : '';
   vals.eGapL = e.gap >= 1 ? 'Without a reading' : '';
 }
+// The Limits tab: the lamp - its state and word; the tab's dot; why, in the reading's own unit and places (how far
+// inside the nearer limit the value judged is, or past the one it failed); the parts judged since Clear, and the
+// passed share
+function limitValues(vals) {
+  const l = sim.limits(), lo = Math.min(l.lo, l.hi), hi = Math.max(l.lo, l.hi), x = sim.last, v = limVerdict(), on = !ui.limitsoff;
+  const q = d => `${sim.fmt(d)} ${sim.r()[1]}`;
+  vals.lamp = !on ? ['', 'Off'] : !v ? ['', '\u2014'] : [v + (limHeld() ? ' held' : ''), v === 'pass' ? 'PASS' : 'FAIL'];
+  vals.limdot = on && v ? v : '';
+  vals.limWhy = !on ? 'The readings are not judged' : !v ? 'No reading to judge'
+    : v === 'pass' ? (x - lo <= hi - x ? `${q(x - lo)} inside the low limit` : `${q(hi - x)} inside the high limit`)
+    : x < lo ? `${q(lo - x)} under the low limit` : `${q(x - hi)} over the high limit`;
+  const p = sim.stats.parts, judged = p.pass + p.low + p.high, n = k => on || judged ? String(p[k]) : '\u2014';
+  vals.pPass = n('pass'); vals.pLow = n('low'); vals.pHigh = n('high');
+  vals.pShare = judged ? `${(100 * p.pass / judged).toFixed(1)} %` : '';
+}
 function setText(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
 function updateHooks(vals) {
   for (const el of app.hooks) {
@@ -156,10 +178,12 @@ function updateHooks(vals) {
       if (el._h !== h) { el._h = h; el.innerHTML = h; }
       el.style.color = t !== null && isNaN(t) ? 'var(--danger)' : ''; continue;
     }
-    if (k === 'limit2') {   // PASS and FAIL: a mark and the word; nothing while the limits are off
-      if (el._t2 !== t) { el._t2 = t; if (el._base === undefined) el._base = el.className.replace(/\b(pass|fail)\b/g, '').trim(); el.className = el._base + ' ' + (t === 'PASS' ? 'pass' : 'fail'); el.style.visibility = t ? '' : 'hidden';
-        el.innerHTML = (t === 'PASS' ? '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.6l3.1 3.1L13 4.8" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-          : '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>') + (t || ''); }
+    if (k === 'lamp') {   // the Limits tab's lamp: its state (pass, fail, held) and its word
+      const [c, w] = t; if (el._t !== c + w) { el._t = c + w; el.className = 'a lamp ' + c; el.textContent = w; }
+      continue;
+    }
+    if (k === 'limdot') {   // the Limits tab's dot: the verdict's colour while the test judges
+      if (el._t !== t) { el._t = t; el.style.visibility = t ? '' : 'hidden'; el.style.background = t === 'pass' ? 'var(--pass)' : 'var(--fail)'; }
       continue;
     }
     setText(el, t);
@@ -396,6 +420,29 @@ function updateBars() {
       for (const [d, v] of [[z.ll, lim.lo], [z.lh, lim.hi]]) { const show = on && Math.abs(v) < span; d.style.display = show ? 'block' : 'none'; if (show) { d.style.left = (X(v) - 1) + 'px'; d.classList.toggle('on', where === 'pass'); } }
     }
   }
+}
+
+// The Limits tab's window ruler, every frame: the window in the middle two thirds (a quarter of its width either side;
+// limits alike: a window 2 % of their value wide around them), on whole pixels; the needle on the newest reading, or
+// an arrow at the end it is past (none for an overload or no reading); the lowest and highest parts judged since Clear
+function updateRuler() {
+  const el = app.root.querySelector('[data-ruler]'); if (!el) return;
+  const z = el._z || (el._z = { zones: [...el.querySelectorAll('.rz')], lims: [...el.querySelectorAll('.rlim')], needle: el.querySelector('.rneedle'), mm: el.querySelector('.rmm'), pin: el.querySelector('.rpin') });
+  const l = sim.limits(), lo = Math.min(l.lo, l.hi), hi = Math.max(l.lo, l.hi), W = el.clientWidth, p = sim.stats.parts, x = sim.last;
+  const c = (lo + hi) / 2, h = hi > lo ? (hi - lo) / 2 : Math.abs(c) * 0.01 || sim.r()[0] * 0.01;
+  const X = v => (v - (c - 1.5 * h)) / (3 * h) * W, xl = Math.round(X(lo)), xh = Math.round(X(hi));
+  const put = (e, left, width, bg) => { e.style.display = 'block'; e.style.left = left + 'px'; if (width !== undefined) e.style.width = width + 'px'; if (bg) e.style.background = bg; };
+  const quiet = 'color-mix(in srgb, var(--unlit) 45%, var(--bg))';
+  put(z.zones[0], 0, xl, quiet); put(z.zones[1], xl, xh - xl, 'var(--unlit)'); put(z.zones[2], xh, W - xh, quiet);
+  put(z.lims[0], xl - 1); put(z.lims[1], xh - 1);
+  const has = x !== null && !isNaN(x), at = has ? X(x) : NaN;
+  z.needle.style.display = has && at >= 0 && at <= W ? 'block' : 'none';
+  if (z.needle.style.display === 'block') z.needle.style.left = (Math.round(at) - 1) + 'px';
+  z.pin.style.display = has && (at < 0 || at > W) ? 'block' : 'none';
+  if (has && at > W) { z.pin.style.left = (W - 8) + 'px'; z.pin.style.transform = ''; }
+  else if (has && at < 0) { z.pin.style.left = '0px'; z.pin.style.transform = 'scaleX(-1)'; }
+  if (p.pass + p.low + p.high) { const a = Math.round(clamp(X(p.min), 0, W)), b = Math.round(clamp(X(p.max), 0, W)); put(z.mm, a, Math.max(2, b - a)); }
+  else z.mm.style.display = 'none';
 }
 
 // ---------------------------------------------------------------- charts
@@ -720,7 +767,6 @@ function act(a) {
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
   // the curtain's theme list: a pick leaves the curtain open
   else if (a.startsWith('pal:')) { app.pal = a.slice(4); ui.dd = 0; render(); }
-  else if (a === 'limits') ui.dd = ui.dd === 'limits' ? 0 : 'limits';
   else switch (a) {
     case 'run': sim.toggleRun(); break;
     case 'single': sim.single(); break;
@@ -749,6 +795,8 @@ function limVerdict() {
   const x = sim.last; if (ui.limitsoff || x === null || isNaN(x)) return null;
   const l = sim.limits(); return x >= Math.min(l.lo, l.hi) && x <= Math.max(l.lo, l.hi) ? 'pass' : 'fail';
 }
+// the verdict has held for the steady time: the lamp fills
+const limHeld = () => !!limSnd.verdict && limSnd.verdict === limVerdict() && sim.now - limSnd.since >= ui.cfg.limSteady;
 // the chime: two rising notes, the second half as long again; the FAIL note: one, twice the length
 function limPlay(kind, len = ui.cfg.limLen) {
   if (!ui.beeper) return;
@@ -774,8 +822,15 @@ function limSoundTick() {
   }
   const v = limSnd.verdict, now = sim.now;
   if (!v || now - limSnd.since < c.limSteady) return;
-  if (v === 'pass' && limSnd.passArmed) { limSnd.passArmed = false; if (c.limPass === 'Chime') limPlay('chime'); }
-  else if (v === 'fail' && limSnd.failArmed) { limSnd.failArmed = false; limSnd.remindAt = now + LIM_REMIND; if (c.limFail !== 'Off') limPlay('fail'); }
+  // a verdict that has held is a part judged: counted, whatever sounds (FAIL by the side it failed on), and its value
+  // kept for the parts' spread
+  const parts = sim.stats.parts, l = sim.limits(), x = sim.last;
+  const judged = () => { parts.min = Math.min(parts.min, x); parts.max = Math.max(parts.max, x); };
+  if (v === 'pass' && limSnd.passArmed) { limSnd.passArmed = false; parts.pass++; judged(); if (c.limPass === 'Chime') limPlay('chime'); }
+  else if (v === 'fail' && limSnd.failArmed) {
+    limSnd.failArmed = false; parts[x < Math.min(l.lo, l.hi) ? 'low' : 'high']++; judged();
+    limSnd.remindAt = now + LIM_REMIND; if (c.limFail !== 'Off') limPlay('fail');
+  }
   else if (v === 'fail' && c.limFail === 'Repeat' && now >= limSnd.remindAt) { limSnd.remindAt = now + LIM_REMIND; limPlay('fail'); }
 }
 // a choice of the limit test's sound plays it, as the firmware's Tone does; a length plays the sound in use
@@ -834,6 +889,13 @@ function buildPanel() {
     ['slowi', 'Slow + negative current: -1.19000 mA', () => pinned('dci', 1, 0, -1.19e-3)],
     ['rel', 'REL on resistance: -119 Ω', () => { pinned('2w', 0, 1, 119); setTimeout(() => { sim.toggleRel(); sim.pin = 0; sim.clearStats(); }, 1200); }],
     ['lim', 'Limits outside the range: AC volts on 100 mV', () => pinned('acv', 0, 1, 0.05)],
+    // the section's Statistics and Limits in their hard states
+    ['stats1', 'Statistics: the widest values, readings left out', () => { pinned('dcv', 4, 0, [-1000.5, 1000.5, 5000]); ui.ttab = 'stats'; }],
+    ['stats2', 'Statistics: no readings yet (held)', () => { pinned('dcv', 0, 1, 0.05); sim.run = 'hold'; sim.clearStats(); ui.ttab = 'stats'; }],
+    ['lim1', 'Limits: the test off', () => { ui.limitsoff = true; ui.ttab = 'limits'; }],
+    ['lim2', 'Limits: the reading far past the high limit', () => { pinned('dcv', 0, 1, 0.115); ui.limitsoff = false; ui.ttab = 'limits'; }],
+    ['lim3', 'Limits: a 2 % window, the reading near its edges', () => { pinned('dcv', 0, 1, [0.0700, 0.07065, 0.06935]); ui.cfg.lims.dcv = { lo: { v: 0.0693, u: 'mV' }, hi: { v: 0.0707, u: 'mV' } }; ui.limitsoff = false; ui.ttab = 'limits'; }],
+    ['lim4', 'Limits: 1234 parts judged', () => { ui.limitsoff = false; ui.ttab = 'limits'; sim.stats.parts = { pass: 1187, low: 21, high: 26, min: 0.0372, max: 0.0841 }; }],
   ];
   // a program over SCPI and what it does to the screen
   const PROGRAM = [['', 'None connected'], ['remote', 'Has the meter, over VXI-11 (REMOTE)'], ['lockout', 'Has it, LOCAL locked out (SYST:RWLock)'],
@@ -885,7 +947,7 @@ function frame(ts) {
   if (!app.drag && keyNow() !== app.key) render();
   if (ts - app.last >= 1000 / app.fps - 2) {
     app.last = ts;
-    updateHooks(fastValues()); updateBars(); drawCharts();
+    updateHooks(fastValues()); updateBars(); updateRuler(); drawCharts();
     // the curtain: opening and closing it marks the messages seen; closed, it forgets the open pane; left alone for
     // 60 s it closes itself
     { const open = curtain.target > 0;
