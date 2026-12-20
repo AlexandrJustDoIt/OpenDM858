@@ -256,7 +256,9 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             // switched off still draws its sense current), and `power zero volts` the volts' alone, the V jack open;
             // `power volts 4.51234` with that many volts on the V jack, the volts' scale; `power amps 2.0042` on a
             // range from 1 A up, its zero taken, with that many amps flowing (as DC current reads them), AD2's
-            // reference ratio for all of them. The next start of the function reads by them.
+            // reference ratio for all of them; `power counts` the counts alone, nothing kept. A zero of the amps in
+            // DC power with SENSE on, Sense LO on the load's minus, takes AD1's offset there too. The next start of
+            // the function reads by them.
             use opendm858_hal::dm858::calibration::{self as cal, Point};
             let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
                 DebugReply::PowerCounts(Some(c)) => c,
@@ -268,6 +270,10 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     let which = w.get(2).copied();
                     if which != Some("volts") {
                         app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
+                        // with the volts at the load: AD1's offset on Sense LO with no current, the converters running
+                        if let Some(c) = counts.sense {
+                            app.cal.set_power(cal::POWER_SENSE_ZERO, Point { count: c, reference: 0.0 }, now);
+                        }
                     }
                     if which != Some("amps") {
                         app.cal.set_power(cal::POWER_VOLTS_ZERO, Point { count: counts.volts, reference: 0.0 }, now);
@@ -294,7 +300,9 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                         app.cal.user.of(cal::POWER_FILE, cal::POWER_VOLTS_ZERO).last().map_or(0.0, |p| p.point.count);
                     app.cal.set_power(cal::POWER_VOLTS_SCALE, Point { count: counts.volts - zero, reference: v }, now);
                 }
-                other => return Err(format!("power: zero, volts or amps, not {other}")),
+                // the counts alone, nothing kept
+                "counts" => {}
+                other => return Err(format!("power: zero, volts, amps or counts, not {other}")),
             }
             println!("{} -> {counts:?}", line.trim());
         }
@@ -574,6 +582,12 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             other => return Err(format!("update fixture PATH, check, download or later - not {other}")),
         },
         "echo" => println!("{}", w[1..].join(" ")),
+        // the simulated Sense LO: `sense_lo open` unwired, `sense_lo wired` on the load's minus
+        "sense_lo" => match arg(1)? {
+            "open" => app.meter.set_sense_open(true)?,
+            "wired" => app.meter.set_sense_open(false)?,
+            other => return Err(format!("sense_lo: open or wired, not {other}")),
+        },
         // a message on the screen until the next key: `toast STEP 2 OF 5 - GAMMA 1.4`
         "toast" => app.toast = w[1..].join(" "),
         other => return Err(format!("unknown command {other}")),
@@ -597,6 +611,7 @@ fn key(name: &str) -> Option<Action> {
         "sensor" => Action::Function(Function::Sensor),
         "dcw" => Action::Function(Function::DcPower),
         "acw" => Action::Function(Function::AcPower),
+        "sense" => Action::Sense,
         "auto" => Action::Auto,
         "up" => Action::RangeUp,
         "down" => Action::RangeDown,
@@ -666,6 +681,9 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
         "rel" => ((if app.meter.rel() { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
+        "sense" => {
+            ((if app.meter.settings().power_sense { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase())
+        }
         // who controls the meter: the panel (local), or a program (remote, lockout)
         "control" => (
             match app.remote_mode {

@@ -1104,6 +1104,9 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     let function = app.meter.settings().function;
     g.set_four_wire_shown(matches!(function, Function::Ohm2 | Function::Ohm4));
     g.set_four_wire_on(function == Function::Ohm4);
+    // DC power: SENSE there, lit while the volts are read at the load
+    g.set_sense_shown(function == Function::DcPower);
+    g.set_sense_on(app.meter.settings().power_sense);
     // the power functions: the volts and the amps in the uncertainty's place
     let power = app.power_text();
     g.set_power_column(power.is_some());

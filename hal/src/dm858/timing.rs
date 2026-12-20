@@ -204,7 +204,15 @@ mod tests {
 
     #[test]
     fn only_the_unchopped_ad1_rows_time_the_crystal_exactly() {
-        let cfg = |function, chop| Config { function, range: 2, rate: WireRate::Medium, sensor: SensorType::TcK, chop, dcv_input: Default::default() };
+        let cfg = |function, chop| Config {
+            function,
+            range: 2,
+            rate: WireRate::Medium,
+            sensor: SensorType::TcK,
+            chop,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         // DCV: AD1 over 1024, 30 ticks a sample, nothing measured in it
         assert_eq!(exact_period_ticks(&cfg(WireFunction::Dcv, true)), Some(30_720));
         assert_eq!(ticks_ns(30_720), 6_250_000);
@@ -220,7 +228,15 @@ mod tests {
     /// ranges straight to the converter the 50 ms of the other rows - whatever the rate.
     #[test]
     fn dc_volts_settles_by_the_divider_tap() {
-        let dcv = |range, rate| Config { function: WireFunction::Dcv, range, rate, sensor: SensorType::TcK, chop: false, dcv_input: Default::default() };
+        let dcv = |range, rate| Config {
+            function: WireFunction::Dcv,
+            range,
+            rate,
+            sensor: SensorType::TcK,
+            chop: false,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         for rate in [WireRate::Slow, WireRate::Medium, WireRate::Fast] {
             let at = |r| settle(&dcv(r, rate));
             assert_eq!([at(0), at(1), at(2), at(3), at(4)], [(50 * MS, 2), (50 * MS, 2), (400 * MS, 2), (150 * MS, 2), (150 * MS, 2)]);
@@ -245,7 +261,15 @@ mod tests {
             for r in 0..range::range_count(f).max(1) {
                 for rate in RATES {
                     for chop in [true, false] {
-                        v.push(Config { function: f, range: r as i8, rate, sensor: SensorType::TcK, chop, dcv_input: Default::default() });
+                        v.push(Config {
+                            function: f,
+                            range: r as i8,
+                            rate,
+                            sensor: SensorType::TcK,
+                            chop,
+                            dcv_input: Default::default(),
+                            power_sense: false,
+                        });
                     }
                 }
             }
@@ -275,7 +299,15 @@ mod tests {
 
     #[test]
     fn the_periods_are_the_datasheet_s() {
-        let cfg = |function, rate| Config { function, range: 1, rate, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() };
+        let cfg = |function, rate| Config {
+            function,
+            range: 1,
+            rate,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         let ms = |c: Config| timing(&c).period_ns as f64 / 1e6;
         assert_eq!(ms(cfg(WireFunction::Dcv, WireRate::Medium)), 6.25);
         assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Slow)), 200.0);

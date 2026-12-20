@@ -615,7 +615,9 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     let (v, a) =
         if ac { (f64::from(p.volts_rms), f64::from(p.amps_rms)) } else { (f64::from(p.volts), f64::from(p.amps)) };
     let unsteady = r.status.contains(Status::UNSTEADY);
-    let volts_over = !v.is_finite() || v.abs() > volts;
+    // DC power with its volts at the load and Sense LO unwired: the volts not known
+    let sense_open = r.status.contains(Status::SENSE_OPEN);
+    let volts_over = !v.is_finite() || v.abs() > volts || sense_open;
     let amps_over = !a.is_finite() || a.abs() > limit;
     let lost = ac && unsteady;
     let part = |over: bool, at: &Places, x: f64| {
@@ -642,6 +644,8 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     let amount = |x: f64| format!("{} {prefix}A", (x / factor * 1e6).round() / 1e6);
     (t.why, t.means) = if unsteady {
         ("Unsteady load", vec!["it changes at 7 to 12 Hz".into()])
+    } else if sense_open {
+        ("Sense LO open", vec!["wire it to the load's".into(), "minus, or SENSE off".into()])
     } else if amps_over {
         ("Overload", vec![format!("amps over {}", amount(limit))])
     } else if volts_over {

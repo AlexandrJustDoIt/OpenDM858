@@ -23,10 +23,12 @@ const RANGES = {
 const ampsOf = fs => fs < 1e-3 ? [1e6, 'µA'] : fs < 1 ? [1e3, 'mA'] : [1, 'A'];
 // how far past its full scale an amps range reads: 20 %, none on the 3 A and 10 A ranges
 const ampsOver = fs => fs >= 3 ? 1.0 : 1.2;
-// power's autorange stays on the mA jack's ranges (100 µA to 100 mA): from 1 A on the A jack, set by hand
-const POWER_AUTO_TOP = 3;
-// the load the power functions measure: its supply's volts, the current a pattern moves, the power factor of an AC load
-const LOAD = { dcV: 5.02, dcA: 0.0846, acV: 12.0, acA: 0.045, pf: 0.87, sourceR: 0.4 };
+// the load the power functions measure: its supply's volts, the current a pattern moves, the power factor of an AC
+// load; leadR, the current lead's and the meter's fuse and wiring - with the range's shunt (SHUNT_R) the drop from the
+// load's minus to COM, which the volts at the jacks include
+const LOAD = { dcV: 5.02, dcA: 0.0846, acV: 12.0, acA: 0.045, pf: 0.87, sourceR: 0.4, leadR: 0.07 };
+// each amps range's shunt: the 330 Ohm, the three 10 Ohm in parallel, R21 (9 mOhm) from 1 A up
+const SHUNT_R = [330, 330, 3.33, 3.33, 0.009, 0.009, 0.009];
 // the volts' path's limit in power (AD3 at gain 1)
 const POWER_VOLTS = 40;
 const FUNCS = {
@@ -58,7 +60,7 @@ function fmtNum(x) { return Number.isInteger(x) ? String(x) : String(+x.toPrecis
 const HN = 40000;
 const sim = {
   fn: 'dcv', rangeIdx: 0, auto: true, rate: 1, run: 'run', rel: false, relOffset: 0, tunit: '°C',
-  scenario: 'sine', pin: null, t0: performance.now() / 1000, now: 0, nextAt: 0,
+  scenario: 'sine', pin: null, sense: false, senseOpen: false, t0: performance.now() / 1000, now: 0, nextAt: 0,
   last: null, lastAt: 0, shown: null, shownAt: 0, digitsHz: 4,
   hist: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
   hist2: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
@@ -100,26 +102,31 @@ const sim = {
   },
 
   // one conversion of a power function: the load's current from the signal's pattern, its supply's volts dropping a little
-  // with it; autorange on the amps (the mA jack's ranges); OL past the range's amps or the path's 40 V; the parts kept
+  // with it; autorange on the amps, every range; OL past the range's amps or the path's 40 V; the parts kept. The volts
+  // at the jacks include the drop from the load's minus to COM; DC power with SENSE reads them at the load, through
+  // Sense LO - OL with Sense LO open
   convertPower(t) {
     // (a load flickering at 8 Hz: the converters' means hide it - they read its mean, steady)
     const f = this.f(), ac = f.power === 'ac', pattern = this.scenario === 'flicker' ? 1 : (this.signal(t) ?? 0) / f.typ;
-    let a = (ac ? LOAD.acA : LOAD.dcA) * pattern, v = (ac ? LOAD.acV : LOAD.dcV) - LOAD.sourceR * a;
+    let a = (ac ? LOAD.acA : LOAD.dcA) * pattern;
+    const load = (ac ? LOAD.acV : LOAD.dcV) - LOAD.sourceR * a;
     let r = f.ranges[this.rangeIdx];
     a += gauss() * 1.6e-4 * r[6];
-    v += gauss() * 2e-4;
     if (this.auto) {
-      const top = Math.min(POWER_AUTO_TOP, f.ranges.length - 1), x = Math.abs(a), lower = this.rangeIdx > 0 ? f.ranges[this.rangeIdx - 1][6] : 0;
+      const top = f.ranges.length - 1, x = Math.abs(a), lower = this.rangeIdx > 0 ? f.ranges[this.rangeIdx - 1][6] : 0;
       if (x > 1.15 * r[6] || (lower && x < 0.9 * lower)) {
         let k = f.ranges.findIndex(rr => x <= 1.1 * rr[6]);
         k = k < 0 ? top : Math.min(k, top);
         if (k !== this.rangeIdx) { this.rangeIdx = k; r = f.ranges[k]; this.touch(); }
       }
     }
+    const atLoad = this.sense && !ac;
+    const v = (atLoad ? load : load + (SHUNT_R[this.rangeIdx] + LOAD.leadR) * a) + gauss() * 2e-4;
     const pf = ac ? LOAD.pf + 0.004 * Math.sin(t / 3) : 1;
-    // what spoils a reading, first the converters' limits: the amps past the range's (on autorange's top: the mA
-    // jack's), the volts past the path's 40 V; then a load the rebuild cannot follow
-    const over = Math.abs(a) > ampsOver(r[6]) * r[6] ? 'amps' : Math.abs(v) > POWER_VOLTS ? 'volts' : null;
+    // what spoils a reading, first the converters' limits: the amps past the range's, Sense LO open while SENSE reads
+    // the volts there, the volts past the path's 40 V; then a load the rebuild cannot follow
+    const over = Math.abs(a) > ampsOver(r[6]) * r[6] ? 'amps' : atLoad && this.senseOpen ? 'sense'
+      : Math.abs(v) > POWER_VOLTS ? 'volts' : null;
     this.parts = { v, a, pf, s: Math.abs(v * a), over, unsteady: !over && this.scenario === 'flicker' };
     if (over || this.parts.unsteady) return NaN;
     return v * a * pf;

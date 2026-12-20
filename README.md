@@ -49,8 +49,9 @@ real and verified against a calibrated Fluke.
   diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor, a 1N4148 diode), frequency and period - with
   autorange, the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
 - **DC and AC power**, which the stock meter does not have: the volts and the amps measured at once, the watts with
-  them beside the reading (AC with the power factor and the apparent power), and the energy - watt-hours, amp-hours
-  and the time measured - on a tab of its own ([docs/components/DCPower.md](docs/components/DCPower.md)).
+  them beside the reading (AC with the power factor and the apparent power), DC power's volts at the load through
+  the 4-wire Sense LO jack (SENSE), and the energy - watt-hours, amp-hours and the time measured - on a tab of its
+  own ([docs/components/DCPower.md](docs/components/DCPower.md)).
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
   it, a limit test with PASS/FAIL and a chime once a part passes (its panel under LIMITS), a continuous bar graph,
   and under them the trend, the histogram and the statistics of the readings on tabs; fifteen themes (dark, light,

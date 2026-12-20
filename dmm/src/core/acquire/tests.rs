@@ -332,6 +332,24 @@ fn ideal_readings_are_the_input() {
     assert!(r[0].status.contains(Status::GAP) && r[1..].iter().all(|x| x.status == Status::NONE));
 }
 
+/// DC power's volts at the load reach the front end: switching it configures it again, with Sense LO read; the same
+/// again does not.
+#[test]
+fn dc_power_s_volts_at_the_load_configure_the_front_end() {
+    let setup = Setup { function: Function::DcPower, range: Range::Index(3), ..Setup::default() };
+    let mut rig = Rig::new(Profile::Ideal, 1, setup);
+    let last = |rig: &mut Rig| {
+        let fe = rig.acq.front_end_mut();
+        let newest = *fe.epochs.keys().max().unwrap();
+        (fe.epochs.len(), fe.epochs[&newest].power_sense)
+    };
+    assert_eq!(last(&mut rig), (1, false));
+    rig.set(Setup { power_sense: true, ..setup });
+    assert_eq!(last(&mut rig), (2, true));
+    rig.set(Setup { power_sense: true, ..setup });
+    assert_eq!(last(&mut rig).0, 2, "nothing new: no configure");
+}
+
 /// The DC volt input reaches the front end: a new impedance configures it again, with the input it makes; the same
 /// one again does not.
 #[test]

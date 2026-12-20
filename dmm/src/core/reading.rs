@@ -8,7 +8,7 @@ use opendm858_hal::dm858::frontend::PowerParts;
 
 /// What a reading's status says, as bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Status(u16);
+pub struct Status(u32);
 
 impl Status {
     /// Nothing to say: a measurement.
@@ -54,12 +54,15 @@ impl Status {
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value. The reading
     /// is an OVERLOAD too, in that it has no number; this says which way.
     pub const UNDERRANGE: Status = Status(1 << 15);
+    /// DC power with its volts at the load: Sense LO reads a drop the current path cannot make - unwired, or on
+    /// another point - so the volts at the load are not known. The reading is an OVERLOAD too; this says why.
+    pub const SENSE_OPEN: Status = Status(1 << 16);
 
-    pub const fn bits(self) -> u16 {
+    pub const fn bits(self) -> u32 {
         self.0
     }
 
-    pub const fn from_bits(bits: u16) -> Status {
+    pub const fn from_bits(bits: u32) -> Status {
         Status(bits)
     }
 

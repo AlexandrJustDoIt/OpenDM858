@@ -52,6 +52,7 @@ enum Change {
     ColdJunction(f64),
     Noise(f64),
     Die(Option<f64>),
+    SenseOpen(bool),
 }
 
 /// A handle on a simulator's inputs for another thread (the simulator itself runs in the core's): a change takes
@@ -82,6 +83,11 @@ impl SimRemote {
     /// The die temperature a probe reads (degrees C); `None`: the converter has no die sensor.
     pub fn set_die(&self, c: Option<f64>) {
         self.push(Change::Die(c));
+    }
+
+    /// Sense LO unwired: DC power with its volts at the load finds no drop it can trust.
+    pub fn set_sense_open(&self, open: bool) {
+        self.push(Change::SenseOpen(open));
     }
 
     fn push(&self, c: Change) {
@@ -247,6 +253,8 @@ pub struct SimConverter {
     /// is there
     die: Option<f64>,
     die_found: Option<(u64, f64)>,
+    /// Sense LO unwired (DC power with its volts at the load); the simulated load has no current path to drop
+    sense_open: bool,
     seen: Log,
     truth: Log,
     /// Ideal: every conversion not yet fetched; Dm858: the result register
@@ -266,6 +274,7 @@ impl SimConverter {
             sensor: SensorType::TcK,
             chop: true,
             dcv_input: Default::default(),
+            power_sense: false,
         };
         let mut s = Self {
             profile,
@@ -289,6 +298,7 @@ impl SimConverter {
             peaks_every: 0,
             die: None,
             die_found: None,
+            sense_open: false,
             seen: Log::new(0.0),
             truth: Log::new(0.0),
             queue: VecDeque::new(),
@@ -508,6 +518,9 @@ impl SimConverter {
                 PowerParts { volts: volts as f32, amps: amps as f32, volts_rms: volts.abs() as f32, amps_rms: f32::NAN }
             }
         });
+        if self.cfg.function == WireFunction::DcPower && self.cfg.power_sense && self.sense_open {
+            flags.insert(ConvFlags::SENSE_OPEN);
+        }
         if let Some(p) = power {
             // the amps' converter runs out, not the watts'
             let amps = if p.amps_rms.is_finite() { p.amps_rms } else { p.amps };
@@ -592,6 +605,7 @@ impl SimConverter {
                         self.retarget();
                     }
                 }
+                Change::SenseOpen(open) => self.sense_open = open,
                 Change::ColdJunction(c) => {
                     self.cold_junction = c;
                     if self.cfg.function == WireFunction::Sensor {
@@ -780,7 +794,15 @@ mod tests {
     use super::*;
 
     fn cfg(function: WireFunction, range: i8, rate: WireRate) -> Config {
-        Config { function, range, rate, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() }
+        Config {
+            function,
+            range,
+            rate,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        }
     }
 
     /// Polls every `step` from `from` to `to`, collecting every conversion.

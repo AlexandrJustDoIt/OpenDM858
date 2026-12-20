@@ -440,7 +440,15 @@ impl FrontEnd for Watched {
 }
 
 fn config(function: WireFunction) -> Config {
-    Config { function, range: 0, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true, dcv_input: Default::default() }
+    Config {
+        function,
+        range: 0,
+        rate: WireRate::Medium,
+        sensor: SensorType::TcK,
+        chop: true,
+        dcv_input: Default::default(),
+        power_sense: false,
+    }
 }
 
 fn watched(clock: &Rc<Cell<u64>>, period: u64) -> Native<Watched> {

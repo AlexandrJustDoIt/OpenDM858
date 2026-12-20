@@ -172,9 +172,9 @@ function ddList(s) {
   const range = ui.dd === 'range', second = ui.dd === 'second';
   const x = second ? DD2.x : GT.railX(range ? 2 : 3), y = second ? DD2.y : GT.M + GT.RH + GT.GAP, w = second ? DD2.w : 2 * GT.RW + GT.RG;
   const rows = second ? [['second:off', 'Off', '', !ui.second], ['second:acv', 'AC volts', '', ui.second === 'acv']] : range
-    // power's ranges are the amps': autorange keeps to the mA jack's, the A jack's are set by hand
-    ? [['setrange:auto', 'AUTO', sim.f().power ? 'to 100 mA' : 'picks the range', s.auto], ...sim.f().ranges.map((r, i) => ['setrange:' + i,
-      r[5] || `${fmtNum(r[0] * r[2])} ${r[1]}`, r[5] ? (i > POWER_AUTO_TOP ? 'A jack' : 'mA jack') : `to ${fmtNum(1.2 * r[0] * r[2])} ${r[1]}`, !s.auto && sim.rangeIdx === i])]
+    // power's ranges are the amps', all of them on autorange
+    ? [['setrange:auto', 'AUTO', sim.f().power ? '' : 'picks the range', s.auto], ...sim.f().ranges.map((r, i) => ['setrange:' + i,
+      r[5] || `${fmtNum(r[0] * r[2])} ${r[1]}`, r[5] ? '' : `to ${fmtNum(1.2 * r[0] * r[2])} ${r[1]}`, !s.auto && sim.rangeIdx === i])]
     : RATES.map((r, i) => ['setrate:' + i, r.label.toUpperCase(), `${r.extra ? 5 : 4}&#189; digits &#183; ${r.per} /s`, sim.rate === i]);
   return `<div class="a" data-act="ui:dd:0" style="left:0;top:0;width:1024px;height:600px;z-index:34"></div>`
     // a panel behind the rows: the rows keep the button's left edge, the panel reaches 8 px around them
@@ -1000,8 +1000,12 @@ function powerColumn(s, L, inkTop, colW) {
 }
 // Resistance's key has two variants; the card has the switch to the other: 4W, lit while it reads 4-wire.
 // Frequency and period are one measurement: the one that is not the reading stands in the same place as a value, in
-// the text's colour at the uncertainty's size; a tap on it makes it the reading.
+// the text's colour at the uncertainty's size; a tap on it makes it the reading. DC power's SENSE, lit while the volts
+// are read at the load through Sense LO; AC power reads them at the jacks and has none.
 function variantButton(s, x, y) {
+  if (s.fn === 'dcw') {
+    return B(lockedAct('sense'), lockedCls((sim.sense ? 'on ' : '') + 'hit44c'), `position:absolute;left:${x}px;top:${y}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'SENSE');
+  }
   if (s.fn === 'hz' || s.fn === 'per') {
     return `<div class="a press${progRemote() ? ' locked' : ''}" data-act="${lockedAct('swapfp')}" role="button" style="left:${x}px;top:${y}px;width:${2 * GT.RW + GT.RG}px;height:${GT.TH}px;display:flex;align-items:center;font-size:26px;white-space:pre;font-variant-numeric:tabular-nums;cursor:pointer">${v('fpOther')}</div>`;
   }

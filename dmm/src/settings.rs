@@ -325,6 +325,8 @@ pub struct Settings {
     pub chop: bool,
     /// The DC volt input impedance of the 100 mV and 1 V ranges.
     pub input_z: InputZ,
+    /// DC power: the volts at the load, through Sense LO.
+    pub power_sense: bool,
 }
 
 impl Settings {
@@ -406,6 +408,7 @@ impl Default for Settings {
             sensor_type: opendm858_hal::dm858::sensor::SensorType::TcK,
             chop: true,
             input_z: InputZ::Divider,
+            power_sense: false,
         }
     }
 }

@@ -738,7 +738,8 @@ impl<F: FrontEnd> Converter for Native<F> {
             Debug::Timebase => Ok(DebugReply::Timebase(self.watch.as_ref().and_then(Watch::timebase))),
             Debug::PowerCounts => Ok(DebugReply::PowerCounts(self.watch.as_ref().and_then(|w| {
                 let (amps, volts, n) = w.power.as_ref()?.counts()?;
-                Some(PowerCounts { amps, volts, n: n as u32, range: w.cfg.range })
+                let sense = w.power.as_ref()?.sense_count();
+                Some(PowerCounts { amps, volts, n: n as u32, range: w.cfg.range, sense })
             }))),
             other => self.legacy.debug(other),
         }

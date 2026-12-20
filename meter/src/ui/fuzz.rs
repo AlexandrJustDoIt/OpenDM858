@@ -349,7 +349,7 @@ impl Fuzz {
 
     fn act(&mut self) {
         use opendm858_dmm::Function;
-        let a = match self.rng.below(20) {
+        let a = match self.rng.below(21) {
             0 => Action::TrendClear,
             1 => Action::TrendLive,
             2 => Action::TrendSpanSet(self.rng.pick(&TrendSpan::ALL)),
@@ -371,6 +371,7 @@ impl Fuzz {
             16 => Action::FourWire,
             17 => Action::CounterSwap,
             18 => Action::EnergyReset,
+            19 => Action::Sense,
             _ => Action::Back,
         };
         self.note(format!("{a:?}"));
