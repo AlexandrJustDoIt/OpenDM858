@@ -134,8 +134,9 @@ The figure is shown only while the specification can hold. It gives way to a wor
   counts of the input before (`Status::SETTLING`,
   [dm858-measurement.md](dm858-measurement.md#settling-autorange-losses)): Settling, in place of warming up while both
   hold,
-- the reading has no calibration behind it, or lies beyond the calibration points (`Status::UNCAL`,
-  `Status::EXTRAPOLATED`),
+- the reading has no calibration behind it, or lies past the calibration points beyond the data sheet's overrange -
+  the 100 mV and 1 V ranges' 120 to 140 % set by hand (`Status::UNCAL`, `Status::EXTRAPOLATED`); up to the overrange
+  the data sheet holds over the points' outer segment carried on, as the stock reads it,
 - the input overloads the range, or there is no reading,
 - the specification has no figure for it (the list above).
 
