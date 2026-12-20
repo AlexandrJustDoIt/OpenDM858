@@ -4,17 +4,17 @@
 
      The DM858's binding posts as its front panel has them: two rows of three places. The top row is the 4-wire sense
      pair - its first place empty, then LO and HI - over the input's; the bottom row is the current jack (A), then the
-     input's LO and HI. Flat, as the screen is drawn: a post is its body in its colour (red for HI and A, black for LO,
-     with a grey rim to stand on the dark panel), its shroud a shade darker, and the hole. For help pages: each post is
-     a group with an id (sense-lo, sense-hi, a, lo, hi), so a page can light the ones it means; the panel too
-     (panel), so it can be left out on a dark ground. -->
+     input's LO and HI. The legends are outlines of Roboto Medium (the screen's face), so no font is needed. Flat, as
+     the screen is drawn: a post is its body in its colour (red for HI and A, black for LO, with a grey rim to stand on
+     the dark panel), its shroud a shade darker, and the hole. For help pages: each post is a group with an id
+     (sense-lo, sense-hi, a, lo, hi), so a page can light the ones it means; the panel too (panel), so it can be left
+     out on a dark ground. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="264" height="200" viewBox="0 0 264 200">
   <rect id="panel" x="0" y="0" width="264" height="200" rx="8" fill="#1d1d21"/>
 
   <!-- the sense pair's legend over its two posts -->
   <g id="sense-legend">
-    <text x="174" y="20" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="12"
-      letter-spacing="1.5" fill="#a2a2a8">SENSE</text>
+    <path aria-label="SENSE" d="M158.03 17.8Q158.03 17.28 157.68 16.97Q157.32 16.65 156.21 16.31Q154.99 15.95 154.2 15.35Q153.41 14.76 153.41 13.71Q153.41 12.68 154.24 12.02Q155.08 11.35 156.43 11.35Q157.88 11.35 158.69 12.12Q159.51 12.89 159.51 13.96L158.03 13.96Q158.03 13.33 157.64 12.93Q157.25 12.53 156.41 12.53Q155.63 12.53 155.26 12.87Q154.89 13.2 154.89 13.71Q154.89 14.19 155.34 14.5Q155.79 14.82 156.7 15.08Q158.14 15.51 158.82 16.14Q159.51 16.77 159.51 17.79Q159.51 18.86 158.69 19.49Q157.87 20.12 156.48 20.12Q155.66 20.12 154.89 19.82Q154.13 19.52 153.63 18.92Q153.14 18.32 153.14 17.42L154.62 17.42Q154.62 18.23 155.16 18.59Q155.69 18.95 156.48 18.95Q157.25 18.95 157.64 18.63Q158.03 18.31 158.03 17.8ZM162.33 20L162.33 11.47L167.86 11.47L167.86 12.66L163.8 12.66L163.8 15.02L167.31 15.02L167.31 16.19L163.8 16.19L163.8 18.82L167.9 18.82L167.9 20L162.33 20ZM177.38 11.47L177.38 20L175.9 20L172.09 13.95L172.09 20L170.61 20L170.61 11.47L172.09 11.47L175.91 17.54L175.91 11.47L177.38 11.47ZM185.09 17.8Q185.09 17.28 184.73 16.97Q184.38 16.65 183.27 16.31Q182.05 15.95 181.26 15.35Q180.47 14.76 180.47 13.71Q180.47 12.68 181.3 12.02Q182.14 11.35 183.49 11.35Q184.94 11.35 185.75 12.12Q186.57 12.89 186.57 13.96L185.09 13.96Q185.09 13.33 184.7 12.93Q184.3 12.53 183.47 12.53Q182.69 12.53 182.32 12.87Q181.95 13.2 181.95 13.71Q181.95 14.19 182.4 14.5Q182.84 14.82 183.76 15.08Q185.19 15.51 185.88 16.14Q186.57 16.77 186.57 17.79Q186.57 18.86 185.75 19.49Q184.92 20.12 183.54 20.12Q182.72 20.12 181.95 19.82Q181.19 19.52 180.69 18.92Q180.2 18.32 180.2 17.42L181.68 17.42Q181.68 18.23 182.21 18.59Q182.75 18.95 183.54 18.95Q184.31 18.95 184.7 18.63Q185.09 18.31 185.09 17.8ZM189.38 20L189.38 11.47L194.92 11.47L194.92 12.66L190.86 12.66L190.86 15.02L194.36 15.02L194.36 16.19L190.86 16.19L190.86 18.82L194.96 18.82L194.96 20L189.38 20Z" fill="#a2a2a8"/>
     <path d="M 114.5 34 V 29.5 H 233.5 V 34" fill="none" stroke="#6b6b72" stroke-width="1"/>
   </g>
 
@@ -23,15 +23,13 @@
     <circle cx="132" cy="62" r="17" fill="#121214" stroke="#6b6b72" stroke-width="2"/>
     <circle cx="132" cy="62" r="10" fill="#2a2a2e"/>
     <circle cx="132" cy="62" r="5" fill="#050506"/>
-    <text x="132" y="98" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
-      fill="#f2f2f2">LO</text>
+    <path aria-label="LO" d="M130.64 96.62L130.64 98L124.4 98L124.4 88.05L126.12 88.05L126.12 96.62L130.64 96.62ZM139.92 92.78L139.92 93.28Q139.92 95.55 138.79 96.84Q137.66 98.14 135.8 98.14Q133.98 98.14 132.82 96.84Q131.65 95.55 131.65 93.28L131.65 92.78Q131.65 90.51 132.81 89.21Q133.97 87.91 135.78 87.91Q137.64 87.91 138.78 89.21Q139.92 90.51 139.92 92.78ZM138.19 93.28L138.19 92.76Q138.19 91.09 137.55 90.21Q136.92 89.34 135.78 89.34Q134.68 89.34 134.03 90.21Q133.38 91.09 133.38 92.76L133.38 93.28Q133.38 94.95 134.04 95.83Q134.69 96.71 135.8 96.71Q136.95 96.71 137.57 95.83Q138.19 94.95 138.19 93.28Z" fill="#f2f2f2"/>
   </g>
   <g id="sense-hi">
     <circle cx="216" cy="62" r="18" fill="#c8312b"/>
     <circle cx="216" cy="62" r="10" fill="#8c1f1a"/>
     <circle cx="216" cy="62" r="5" fill="#050506"/>
-    <text x="216" y="98" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
-      fill="#f2f2f2">HI</text>
+    <path aria-label="HI" d="M216.24 98L216.24 93.57L211.79 93.57L211.79 98L210.07 98L210.07 88.05L211.79 88.05L211.79 92.19L216.24 92.19L216.24 88.05L217.97 88.05L217.97 98L216.24 98ZM221.84 88.05L221.84 98L220.12 98L220.12 88.05L221.84 88.05Z" fill="#f2f2f2"/>
   </g>
 
   <!-- bottom row: the current jack, the input's LO and HI -->
@@ -39,21 +37,18 @@
     <circle cx="48" cy="146" r="18" fill="#c8312b"/>
     <circle cx="48" cy="146" r="10" fill="#8c1f1a"/>
     <circle cx="48" cy="146" r="5" fill="#050506"/>
-    <text x="48" y="182" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
-      fill="#f2f2f2">A</text>
+    <path aria-label="A" d="M43.46 182L47.22 172.05L48.78 172.05L52.55 182L50.74 182L49.93 179.68L46.08 179.68L45.27 182L43.46 182ZM46.56 178.29L49.45 178.29L48 174.15L46.56 178.29Z" fill="#f2f2f2"/>
   </g>
   <g id="lo">
     <circle cx="132" cy="146" r="17" fill="#121214" stroke="#6b6b72" stroke-width="2"/>
     <circle cx="132" cy="146" r="10" fill="#2a2a2e"/>
     <circle cx="132" cy="146" r="5" fill="#050506"/>
-    <text x="132" y="182" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
-      fill="#f2f2f2">LO</text>
+    <path aria-label="LO" d="M130.64 180.62L130.64 182L124.4 182L124.4 172.05L126.12 172.05L126.12 180.62L130.64 180.62ZM139.92 176.78L139.92 177.28Q139.92 179.55 138.79 180.84Q137.66 182.14 135.8 182.14Q133.98 182.14 132.82 180.84Q131.65 179.55 131.65 177.28L131.65 176.78Q131.65 174.51 132.81 173.21Q133.97 171.91 135.78 171.91Q137.64 171.91 138.78 173.21Q139.92 174.51 139.92 176.78ZM138.19 177.28L138.19 176.76Q138.19 175.09 137.55 174.21Q136.92 173.34 135.78 173.34Q134.68 173.34 134.03 174.21Q133.38 175.09 133.38 176.76L133.38 177.28Q133.38 178.95 134.04 179.83Q134.69 180.71 135.8 180.71Q136.95 180.71 137.57 179.83Q138.19 178.95 138.19 177.28Z" fill="#f2f2f2"/>
   </g>
   <g id="hi">
     <circle cx="216" cy="146" r="18" fill="#c8312b"/>
     <circle cx="216" cy="146" r="10" fill="#8c1f1a"/>
     <circle cx="216" cy="146" r="5" fill="#050506"/>
-    <text x="216" y="182" text-anchor="middle" font-family="Roboto, sans-serif" font-weight="500" font-size="14"
-      fill="#f2f2f2">HI</text>
+    <path aria-label="HI" d="M216.24 182L216.24 177.57L211.79 177.57L211.79 182L210.07 182L210.07 172.05L211.79 172.05L211.79 176.19L216.24 176.19L216.24 172.05L217.97 172.05L217.97 182L216.24 182ZM221.84 172.05L221.84 182L220.12 182L220.12 172.05L221.84 172.05Z" fill="#f2f2f2"/>
   </g>
 </svg>
