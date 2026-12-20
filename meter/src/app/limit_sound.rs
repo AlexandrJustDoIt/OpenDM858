@@ -202,29 +202,76 @@ impl LimitSounds {
         }
     }
 
-    /// The time is `now`: the tune to play, if one is due.
-    pub fn tick(&mut self, set: &LimitSound, now: Instant) -> Option<Tune> {
-        let (pass, since) = (self.verdict?, self.since?);
+    /// The time is `now`: the tune to play, if one is due, and whether a verdict has just held - a part judged, PASS
+    /// `Some(true)` or FAIL `Some(false)`, once for each, whatever sounds.
+    pub fn tick(&mut self, set: &LimitSound, now: Instant) -> Held {
+        let none = Held::default();
+        let (Some(pass), Some(since)) = (self.verdict, self.since) else { return none };
         if now.saturating_duration_since(since) < set.steady() {
-            return None;
+            return none;
         }
         if pass {
             if self.chimed {
-                return None;
+                return none;
             }
             self.chimed = true;
-            return (set.pass == PassSound::Chime).then_some(Tune::Chime);
+            return Held { judged: Some(true), tune: (set.pass == PassSound::Chime).then_some(Tune::Chime) };
         }
         if !self.noted {
             self.noted = true;
             self.remind_at = Some(now + REMIND);
-            return (set.fail != FailSound::Off).then_some(Tune::Fail);
+            return Held { judged: Some(false), tune: (set.fail != FailSound::Off).then_some(Tune::Fail) };
         }
         if set.fail == FailSound::Repeat && self.remind_at.is_some_and(|at| now >= at) {
             self.remind_at = Some(now + REMIND);
-            return Some(Tune::Fail);
+            return Held { judged: None, tune: Some(Tune::Fail) };
         }
-        None
+        none
+    }
+
+    /// The verdict on show has held for the steady time at `now`: the Limits tab's lamp fills.
+    pub fn held(&self, set: &LimitSound, now: Instant) -> bool {
+        self.verdict.is_some() && self.since.is_some_and(|s| now.saturating_duration_since(s) >= set.steady())
+    }
+}
+
+/// What a tick found: a part judged (a verdict that has just held), and the tune to play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub judged: Option<bool>,
+    pub tune: Option<Tune>,
+}
+
+/// The parts the limit test judged since the readings started over (CLEAR, a new segment): a verdict that held for
+/// the steady time is a part, counted once - passed, or failed under the low limit or over the high one - and its
+/// value as shown (less REL's reference) widens their spread.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Parts {
+    pub passed: u64,
+    pub low: u64,
+    pub high: u64,
+    /// the lowest and the highest value judged
+    pub spread: Option<(f64, f64)>,
+}
+
+impl Parts {
+    /// A part judged: PASS, or FAIL under the low limit (`low`) or over the high one, with its value.
+    pub fn judge(&mut self, pass: bool, low: bool, value: f64) {
+        match (pass, low) {
+            (true, _) => self.passed += 1,
+            (false, true) => self.low += 1,
+            (false, false) => self.high += 1,
+        }
+        self.spread = Some(self.spread.map_or((value, value), |(a, b)| (a.min(value), b.max(value))));
+    }
+
+    pub fn total(&self) -> u64 {
+        self.passed + self.low + self.high
+    }
+
+    /// The passed share in percent; none before the first part.
+    pub fn share(&self) -> Option<f64> {
+        (self.total() > 0).then(|| self.passed as f64 * 100.0 / self.total() as f64)
     }
 }
 
@@ -254,7 +301,7 @@ mod tests {
             let ms = 100 * i as u64;
             let now = t0 + Duration::from_millis(ms);
             s.look(Some(i as u64), *v, now);
-            if let Some(t) = s.tick(set, now) {
+            if let Some(t) = s.tick(set, now).tune {
                 out.push((ms, t));
             }
         }
@@ -320,14 +367,46 @@ mod tests {
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut s = LimitSounds::default();
         s.look(Some(7), FAIL, at(0));
-        assert_eq!(s.tick(&set, at(1000)), Some(Tune::Fail));
+        assert_eq!(s.tick(&set, at(1000)).tune, Some(Tune::Fail));
         // switched off while held: no more reminders
         s.look(Some(7), None, at(1500));
-        assert_eq!(s.tick(&set, at(3000)), None);
+        assert_eq!(s.tick(&set, at(3000)).tune, None);
         // limits moved over the held reading: PASS, and its chime once it has held
         s.look(Some(7), PASS, at(4000));
-        assert_eq!(s.tick(&set, at(4500)), None);
-        assert_eq!(s.tick(&set, at(5000)), Some(Tune::Chime));
+        assert_eq!(s.tick(&set, at(4500)).tune, None);
+        assert_eq!(s.tick(&set, at(5000)).tune, Some(Tune::Chime));
+    }
+
+    /// Each verdict that holds is one part, whatever sounds: the probes on three parts (two good, one bad), lifted
+    /// between them; a FAIL's reminders are no new parts. The lamp is held from the steady time on.
+    #[test]
+    fn a_verdict_that_holds_is_one_part() {
+        let (t0, silent) =
+            (Instant::now(), LimitSound { pass: PassSound::Off, fail: FailSound::Repeat, ..LimitSound::default() });
+        let mut s = LimitSounds::default();
+        let parts = [of(PASS, 15), of(None, 5), of(FAIL, 40), of(None, 5), of(PASS, 15)].concat();
+        let mut judged = Vec::new();
+        for (i, v) in parts.iter().enumerate() {
+            let now = t0 + Duration::from_millis(100 * i as u64);
+            s.look(Some(i as u64), *v, now);
+            let held = s.tick(&silent, now);
+            if let Some(p) = held.judged {
+                judged.push((100 * i, p));
+            }
+            // held from the steady time on: a second after the run of this verdict began
+            let start = parts[..=i].iter().rposition(|x| x != v).map_or(0, |k| k + 1);
+            assert_eq!(s.held(&silent, now), v.is_some() && 100 * (i - start) >= 1000, "at {} ms", 100 * i);
+        }
+        assert_eq!(judged, [(1000, true), (3000, false), (7500, true)]);
+        // the tally
+        let mut p = Parts::default();
+        p.judge(true, false, 0.5);
+        p.judge(false, true, 0.39);
+        p.judge(false, false, 0.62);
+        p.judge(true, false, 0.47);
+        assert_eq!((p.passed, p.low, p.high, p.total(), p.spread), (2, 1, 1, 4, Some((0.39, 0.62))));
+        assert_eq!(p.share(), Some(50.0));
+        assert_eq!(Parts::default().share(), None);
     }
 
     #[test]

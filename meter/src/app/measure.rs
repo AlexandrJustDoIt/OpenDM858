@@ -117,7 +117,20 @@ impl App {
         // the limit test's sound: the newest reading of this function and its verdict, and a tune once one has held
         let fresh = snap.last.filter(|r| self.meter.is_fresh(r));
         self.limit_sounds.look(fresh.map(|r| r.seq), fresh.and(self.limit_pass), now);
-        if let Some(tune) = self.limit_sounds.tick(&self.limit_sound, now) {
+        // the parts start over with the readings (CLEAR, a new segment); a verdict that has just held is one, counted
+        // with its value as shown and the side it failed on
+        let generation = self.meter.memory().generation();
+        if generation != self.parts_gen {
+            self.parts = super::limit_sound::Parts::default();
+            self.parts_gen = generation;
+        }
+        let held = self.limit_sounds.tick(&self.limit_sound, now);
+        let judged = self.newest.as_ref().map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
+        if let (Some(pass), Some(value)) = (held.judged, judged) {
+            self.parts.judge(pass, snap.verdict == Some(Verdict::Low), value);
+        }
+        self.limit_held = self.limit_sounds.held(&self.limit_sound, now);
+        if let Some(tune) = held.tune {
             self.play_tune(tune);
         }
         if let Some(s) = self.second.as_mut() {

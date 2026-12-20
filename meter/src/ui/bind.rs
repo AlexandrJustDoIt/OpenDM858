@@ -19,6 +19,7 @@ use super::scale::{self, AxisHold};
 use super::under::{self, Under};
 use opendm858_render::Rect;
 use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme};
+use super::LimitRuler;
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
 use crate::app::settings::{self, Kind};
@@ -784,12 +785,12 @@ impl Binding {
                 set_theme(ui, &app.theme);
                 push_rail(ui, app, &mut self.tables.borrow_mut());
                 push_reading(ui, app, self);
-                // the key of the function measured; the shared keys' names, the variant they stand for now
+                // the key of the function measured; the counter key's name, the variant it stands for now (the
+                // resistance key reads RES whichever it measures: the card's 4W says which)
                 let function = app.meter.settings().function;
                 let index = layout::FN_ROW.iter().position(|&f| f == App::key_of(function)).map_or(-1, |i| i as i32);
                 let g = ui.global::<UiMeter>();
                 g.set_function_index(index);
-                g.set_ohm_key(app.key_function(Function::Ohm2).name().into());
                 g.set_counter_key(app.key_function(Function::Freq).name().into());
             }
             Part::Bar => self.push_bar(ui, app),
@@ -1386,11 +1387,16 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         None => app.meter.statistics().first_t_ns.map_or(0, |first| now_ns.saturating_sub(first)),
     } / 1_000_000_000;
     let time = crate::app::duration_text(since);
+    // (on the Limits tab the parts it judged: what that view counts)
+    let (n, one, many) = match section {
+        Section::Limits => (app.parts.total(), "part", "parts"),
+        _ => (stats.n(), "reading", "readings"),
+    };
     g.set_section_count(
-        match stats.n() {
-            0 => "No readings".to_string(),
-            1 => format!("1 reading in {time}"),
-            n => format!("{n} readings in {time}"),
+        match n {
+            0 => format!("No {many}"),
+            1 => format!("1 {one} in {time}"),
+            n => format!("{n} {many} in {time}"),
         }
         .into(),
     );
@@ -1415,7 +1421,7 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         }
         Section::Limits => {
             b.clear_chart(ui);
-            push_limits(ui, app, b, &stats);
+            push_limits(ui, app, b, &wr);
         }
     }
     // the trend and the histogram share one place: each draws again when it is back
@@ -1998,26 +2004,62 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
         r if r >= 10.0 => format!("{r:.1}"),
         r => format!("{r:.2}"),
     };
+    // the readings' own values carry a figure space for the place more the average and the deviation have (a
+    // punctuation space before it where they have no point), so a column's points line up
+    let pad = |t: String| match (t.contains('.'), t.chars().any(|c| c.is_ascii_digit())) {
+        (true, _) => t + "\u{2007}",
+        (false, true) => t + "\u{2008}\u{2007}",
+        (false, false) => t,
+    };
+    // when the highest and the lowest came, since the first reading counted
+    let first = stats.first_t_ns.unwrap_or(0);
+    let at = |t: u64| match stats.n() {
+        0 => String::new(),
+        _ => format!("at {}", crate::app::duration_text(t.saturating_sub(first) / 1_000_000_000)),
+    };
+    // the readings left out of the statistics, while there are any: overloads, counters without a signal
+    let (left_name, left, left_unit) = match (stats.overloads, stats.no_signal) {
+        (0, 0) => ("", String::new(), ""),
+        (n, 0) => ("Left out", n.to_string(), if n == 1 { "overload" } else { "overloads" }),
+        (0, n) => ("Left out", n.to_string(), "without a signal"),
+        (a, b) => ("Left out", (a + b).to_string(), "readings"),
+    };
+    let none = String::new;
     let cells = [
-        ("Max", wr.text(stats.max()), unit),
-        ("Average", wr.finer(stats.mean()), unit),
-        ("Min", wr.text(stats.min()), unit),
-        ("Peak to peak", wr.text(stats.span()), unit),
-        ("Std deviation", wr.finer(stats.sdev()), unit),
-        ("Drift", drift, drift_unit.as_str()),
-        ("Rate", rate, "/s"),
+        ("Max", pad(wr.text(stats.max())), unit, at(stats.max_t_ns)),
+        ("Average", wr.finer(stats.mean()), unit, none()),
+        ("Min", pad(wr.text(stats.min())), unit, at(stats.min_t_ns)),
+        ("Peak to peak", pad(wr.text(stats.span())), unit, none()),
+        ("Std deviation", wr.finer(stats.sdev()), unit, none()),
+        ("", none(), "", none()),
+        ("Drift", drift, drift_unit.as_str(), none()),
+        ("Rate", rate, "/s", none()),
+        (left_name, left, left_unit, none()),
     ];
-    sync_rows(&b.stat_cells, cells.into_iter().map(|(name, value, unit)| StatCell { name: name.into(), value: value.into(), unit: unit.into() }));
+    sync_rows(
+        &b.stat_cells,
+        cells.into_iter().map(|(name, value, unit, note)| StatCell {
+            name: name.into(),
+            value: value.into(),
+            unit: unit.into(),
+            note: note.into(),
+        }),
+    );
 }
 
-/// The Limits view: the verdict in words - PASS, FAIL, Off, or a dash while the test is on with nothing to judge -
-/// and why, in the limits' unit: how far the value it judged (the reading as shown, less REL's reference) is inside
-/// the nearer limit, or past the one it failed; then the readings it passed and failed since the last clear, and the
-/// passed share (none while the test is off and has judged nothing).
-fn push_limits(ui: &MainWindow, app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats) {
+/// The Limits view.
+/// - The verdict in words and its lamp: PASS or FAIL, outlined while it settles and filled once it has held for the
+///   steady time (a part judged); Off, or a dash while the test is on with nothing to judge.
+/// - Why, in the reading's own unit and places: how far the value it judged (the reading as shown, less REL's
+///   reference) is inside the nearer limit, or past the one it failed.
+/// - The window ruler: the window in its middle two thirds, a quarter of its width either side (limits alike: a
+///   window 2 % of their value wide); the needle on that value, or an arrow at the end it is past; the lowest and
+///   the highest part judged. It reads the reading while the test is off too, against the limits it would use.
+/// - The parts judged since the readings started over: passed with the passed share, failed low, failed high
+///   ("---" while the test is off and has judged none).
+fn push_limits(ui: &MainWindow, app: &App, b: &Binding, wr: &Writer) {
     let g = ui.global::<UiMeter>();
-    let units = settings::limit_units(app);
-    let text = |v: f64| crate::keyboard::si_text(v, units);
+    let text = |d: f64| format!("{} {}", wr.text(d), wr.unit);
     let (lo, hi) = (app.limit_lo, app.limit_hi);
     let judged = app.newest.as_ref().map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
     let (word, why) = match (app.limit_on, app.limit_pass, judged) {
@@ -2029,24 +2071,61 @@ fn push_limits(ui: &MainWindow, app: &App, b: &Binding, stats: &opendm858_dmm::c
         (true, Some(false), Some(v)) => ("FAIL", format!("{} over the high limit", text(v - hi))),
         (true, Some(pass), None) => (if pass { "PASS" } else { "FAIL" }, String::new()),
     };
-    g.set_limit_word(word.into());
-    g.set_limit_why(why.into());
-    let (passed, failed) = (stats.passed, stats.outside());
-    let count = |n: u64| if app.limit_on || passed + failed > 0 { n.to_string() } else { "---".to_string() };
-    let share = if passed + failed == 0 {
-        "---".to_string()
-    } else {
-        format!("{:.1}", passed as f64 * 100.0 / (passed + failed) as f64)
+    let lamp = match (app.limit_on, app.limit_pass, app.limit_held) {
+        (true, Some(true), held) => if held { 3 } else { 1 },
+        (true, Some(false), held) => if held { 4 } else { 2 },
+        _ => 0,
     };
-    let cells = [("Passed", count(passed), ""), ("Failed", count(failed), ""), ("Yield", share, "%")];
+    g.set_limit_word(word.into());
+    g.set_limit_lamp(lamp);
+    g.set_limit_why(why.into());
+    let ruler = limit_ruler(lo, hi, judged, app.parts.spread);
+    if g.get_limit_ruler() != ruler {
+        g.set_limit_ruler(ruler);
+    }
+    let p = &app.parts;
+    let count = |n: u64| if app.limit_on || p.total() > 0 { n.to_string() } else { "---".to_string() };
+    let share = p.share().map(|s| format!("{s:.1} %")).unwrap_or_default();
+    let cells = [
+        ("Passed", count(p.passed), share),
+        ("Failed low", count(p.low), String::new()),
+        ("Failed high", count(p.high), String::new()),
+    ];
     sync_rows(
         &b.limit_cells,
         cells.into_iter().map(|(name, value, unit)| StatCell {
             name: name.into(),
             value: value.into(),
             unit: unit.into(),
+            note: SharedString::new(),
         }),
     );
+}
+
+/// The Limits view's window ruler as shares of its width: the window `lo` to `hi` in the middle two thirds, a quarter
+/// of its width either side (limits alike: a window 2 % of their value wide; at zero a nanounit); the needle on the
+/// value judged, or the end it is past; the parts' spread, held to the ruler.
+fn limit_ruler(lo: f64, hi: f64, judged: Option<f64>, spread: Option<(f64, f64)>) -> LimitRuler {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let c = (lo + hi) / 2.0;
+    let h = if hi > lo { (hi - lo) / 2.0 } else { (c.abs() * 0.01).max(1e-9) };
+    let share = |v: f64| ((v - (c - 1.5 * h)) / (3.0 * h)) as f32;
+    let needle = judged.map(share);
+    let (from, to) = spread.map_or((0.0, 0.0), |(a, b)| (share(a).clamp(0.0, 1.0), share(b).clamp(0.0, 1.0)));
+    LimitRuler {
+        lo: share(lo),
+        hi: share(hi),
+        needle_on: needle.is_some_and(|x| (0.0..=1.0).contains(&x)),
+        needle: needle.unwrap_or(0.0).clamp(0.0, 1.0),
+        pin: match needle {
+            Some(x) if x < 0.0 => -1,
+            Some(x) if x > 1.0 => 1,
+            _ => 0,
+        },
+        spread_on: spread.is_some(),
+        spread_from: from,
+        spread_to: to,
+    }
 }
 
 /// The power functions' energy since its reset (`App::energy_text`), in the statistics' grid: the energy, the charge
@@ -2072,6 +2151,7 @@ fn push_energy(app: &App, b: &Binding) {
             name: name.into(),
             value: value.into(),
             unit: unit.into(),
+            note: SharedString::new(),
         }),
     );
 }

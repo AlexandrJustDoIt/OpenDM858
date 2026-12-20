@@ -851,48 +851,122 @@ mod tests {
     }
 
     /// The Limits tab: Off with no counts while the test is off; its switch and limits are the settings' rows, pressed
-    /// where they stand. On, PASS with how far the reading is inside the nearer limit, FAIL with how far past the one
-    /// it failed, the readings passed and failed since the last clear and the passed share - and the verdict's dot on
-    /// the tab's name from the trend.
+    /// where they stand. On, the lamp outlined while a verdict settles and filled once it has held for the steady
+    /// time - a part judged, counted by the side it failed on, with the passed share; why in the reading's unit; the
+    /// window ruler's needle, or the end it is past, and the parts' spread; the parts on the tab row, which CLEAR
+    /// starts over; and the verdict's dot on the tab's name from the trend.
     #[test]
-    fn the_limits_tab_judges_counts_and_holds_the_test() {
+    fn the_limits_tab_judges_parts_and_holds_the_test() {
+        use crate::app::{Clock, CoreMeter, Section, SIM_INPUT};
         use slint::Model;
-        let (mut v, mut app) = (view(), App::new());
-        let word = |v: &SlintView| {
+        // the simulated clock: a frame's time a measurement, so a verdict holds in frames
+        let mut app = App::start(
+            CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, SIM_INPUT),
+            None,
+            Clock::sim(Duration::from_millis(100)),
+        );
+        let mut v = view();
+        let lamp = |v: &SlintView| {
             let g = v.ui.global::<Meter>();
-            (g.get_limit_word().to_string(), g.get_limit_state())
+            (g.get_limit_word().to_string(), g.get_limit_lamp(), g.get_limit_state())
         };
         let why = |v: &SlintView| v.ui.global::<Meter>().get_limit_why().to_string();
         let cells = |v: &SlintView| {
-            v.ui.global::<Meter>().get_limit_cells().iter().map(|c| c.value.to_string()).collect::<Vec<_>>()
+            let c = v.ui.global::<Meter>().get_limit_cells();
+            c.iter().map(|c| format!("{} {}", c.value, c.unit).trim().to_string()).collect::<Vec<_>>()
+        };
+        // a part on the probes for two seconds, past the steady second
+        let part = |app: &mut App, v: &mut SlintView, input: f64| {
+            app.set_input(input);
+            for _ in 0..20 {
+                app.measure();
+            }
+            v.render(app);
         };
         app.set_input(0.25);
-        app.run(Action::Section(crate::app::Section::Limits));
+        app.run(Action::Section(Section::Limits));
         app.settle();
         v.render(&app);
-        assert_eq!(word(&v), ("Off".to_string(), 0));
+        assert_eq!(lamp(&v), ("Off".to_string(), 0, 0));
         assert_eq!(cells(&v), ["---", "---", "---"]);
-        // the test on its own row: its limits 0 V to 1 V
+        // the test on its own row (its limits 0 V to 1 V): PASS outlined while it settles, then filled - one part
         v.press(&mut app, "Limit test").unwrap();
         assert!(app.limit_on);
         app.settle();
         v.render(&app);
-        assert_eq!(word(&v), ("PASS".to_string(), 1));
-        assert_eq!(why(&v), "250 mV inside the low limit");
-        app.set_input(1.2);
-        app.settle();
-        v.render(&app);
-        assert_eq!(word(&v), ("FAIL".to_string(), 2));
-        assert_eq!(why(&v), "200 mV over the high limit");
-        let c = cells(&v);
-        let (passed, failed): (u64, u64) = (c[0].parse().unwrap(), c[1].parse().unwrap());
-        assert!(passed > 0 && failed > 0, "{c:?}");
-        assert_eq!(c[2], format!("{:.1}", passed as f64 * 100.0 / (passed + failed) as f64));
+        assert_eq!(lamp(&v), ("PASS".to_string(), 1, 1));
+        assert!(why(&v).ends_with(" V inside the low limit") && why(&v).starts_with("0.25"), "{}", why(&v));
+        part(&mut app, &mut v, 0.25);
+        assert_eq!(lamp(&v), ("PASS".to_string(), 3, 1));
+        assert_eq!(cells(&v), ["1 100.0 %", "0", "0"]);
+        // one over the high limit, one good, one under the low limit: each its own part
+        part(&mut app, &mut v, 1.2);
+        assert_eq!(lamp(&v), ("FAIL".to_string(), 4, 2));
+        assert!(why(&v).ends_with(" V over the high limit"), "{}", why(&v));
+        // the ruler: the window in its middle two thirds, the reading (1.2 V) inside its right end
+        let r = v.ui.global::<Meter>().get_limit_ruler();
+        assert!((r.lo - 1.0 / 6.0).abs() < 1e-6 && (r.hi - 5.0 / 6.0).abs() < 1e-6, "{r:?}");
+        assert!(r.needle_on && (r.needle - 1.45 / 1.5).abs() < 1e-3 && r.pin == 0, "{r:?}");
+        part(&mut app, &mut v, 0.5);
+        part(&mut app, &mut v, -0.5);
+        assert_eq!(cells(&v), ["2 50.0 %", "1", "1"]);
+        // past the ruler's left end: no needle, the arrow; the spread from the lowest part (held to the ruler) on
+        let r = v.ui.global::<Meter>().get_limit_ruler();
+        assert_eq!((r.needle_on, r.pin), (false, -1));
+        assert!(r.spread_on && r.spread_from == 0.0 && (r.spread_to - 1.45 / 1.5).abs() < 1e-3, "{r:?}");
+        // the tab row counts the parts
+        assert!(v.ui.global::<Meter>().get_section_count().starts_with("4 parts in"));
         // the trend on show: the verdict stays in the state the tab's dot is drawn from
-        app.run(Action::Section(crate::app::Section::Trend));
+        app.run(Action::Section(Section::Trend));
         v.render(&app);
-        assert_eq!(word(&v).1, 2);
+        assert_eq!(lamp(&v).2, 2);
         assert!(v.visible(&app, "Limits"), "the tab, with its dot");
+        // CLEAR starts the parts over with the readings
+        app.run(Action::TrendClear);
+        app.measure();
+        assert_eq!(app.parts.total(), 0);
+    }
+
+    /// The statistics, grouped: where the readings are, how far they spread, how they came. The readings' own values
+    /// carry a figure space for the place more the average and the deviation have; under the highest and the lowest
+    /// when they came; the readings left out only while there are any.
+    #[test]
+    fn the_statistics_line_up_and_say_when() {
+        use crate::app::{Clock, CoreMeter, Section, SIM_INPUT};
+        use slint::Model;
+        let mut app = App::start(
+            CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, SIM_INPUT),
+            None,
+            Clock::sim(Duration::from_millis(100)),
+        );
+        let mut v = view();
+        app.run(Action::Section(Section::Statistics));
+        for input in [0.25, 0.75, 0.5] {
+            app.set_input(input);
+            for _ in 0..10 {
+                app.measure();
+            }
+        }
+        v.render(&app);
+        let cells: Vec<_> = v.ui.global::<Meter>().get_stat_cells().iter().collect();
+        let names: Vec<_> = cells.iter().map(|c| c.name.to_string()).collect();
+        assert_eq!(names, ["Max", "Average", "Min", "Peak to peak", "Std deviation", "", "Drift", "Rate", ""]);
+        let (max, avg) = (cells[0].value.to_string(), cells[1].value.to_string());
+        assert!(max.ends_with('\u{2007}'), "{max:?}");
+        // the points line up: as many characters after the point, the figure space for the place more
+        let after = |t: &str| t.split('.').nth(1).map(|f| f.chars().count());
+        assert_eq!(after(&max), after(&avg), "{max:?} {avg:?}");
+        assert!(cells[0].note.starts_with("at 0:0") && cells[2].note.starts_with("at 0:0"), "{:?}", cells[2].note);
+        assert_eq!(cells[1].note, "");
+        // an overload: left out, said so
+        app.set_input(2000.0);
+        for _ in 0..10 {
+            app.measure();
+        }
+        v.render(&app);
+        let left = v.ui.global::<Meter>().get_stat_cells().row_data(8).unwrap();
+        assert_eq!(left.name, "Left out");
+        assert!(left.unit == "overload" || left.unit == "overloads", "{left:?}");
     }
 
     /// A flick on the settings' Calibration section, 80 px up at 1000 px/s - a step every 8 ms, the lift 8 ms after

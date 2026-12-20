@@ -20,9 +20,10 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
   cases* pins the states that are hard to lay out (the widest values, a remote user in control, many messages); *A
   program* plays one connected over SCPI (REMOTE, a lockout, the display off, asking where the meter is), and *SHIFT
   key* is the panel's LOCAL then.
-- The limit test's sounds (LIMITS opens its panel) play in the browser as the meter plays them on its buzzer, once
-  the page has had a first click; the side panel lists what was heard. *Signal: Probing* moves the reading in and out
-  of the limits as probes on parts do.
+- The limit test is the section's Limits tab: its lamp fills once a verdict has held for the steady time, which counts
+  a part. Its sounds (Settings > Measurement) play in the browser as the meter plays them on its buzzer, once the page
+  has had a first click; the side panel lists what was heard. *Signal: Probing* moves the reading in and out of the
+  limits as probes on parts do.
 - *Signal: Flicker at 8 Hz* is a load whose power changes where the power functions cannot follow it: DC and AC power
   read OL and say why.
 - `#pal=light&sig=steady` in the address opens it in a palette and a signal; `#set=cal` opens a settings section, and
@@ -67,9 +68,7 @@ is rounded, which places it has and what its uncertainty is come from the measur
 - looking back in the trend, the firmware's tab row offers LIVE and its plot shows what the cursors read; while REL is
   on the row names the reference;
 - the trend's value scale takes three to six round steps, and its times share one unit;
-- a frequency and a period have no bar graph: their duty cycle and pulse width stand in its place; PASS and FAIL are
-  the rail's LIMITS button, so the card's foot - SET 0 dB, resistance's 4W, the counter's other value - starts at the
-  card's left edge.
+- a frequency and a period have no bar graph: their duty cycle and pulse width stand in its place.
 
 The curtain is designed here and not yet built in the firmware.
 

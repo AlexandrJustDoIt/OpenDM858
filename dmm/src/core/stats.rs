@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The statistics since the last clear: count, mean, sample standard deviation (n - 1, as GUM and NIST TN 1297
-//! define it), lowest and highest with the readings they came from, an exact running total, the drift (the slope of
-//! the least-squares line through the readings over time), the readings a limit test passed and failed, and the
-//! readings that
-//! did not count (overloads, no signal) counted apart. They count the readings the core emits, nothing else, so the
-//! screen, the Math page and `CALC:AVER` show the same numbers.
+//! define it), lowest and highest with the readings they came from and when, an exact running total, the drift (the
+//! slope of the least-squares line through the readings over time), the readings a limit test passed and failed, and
+//! the readings that did not count (overloads, no signal) counted apart. They count the readings the core emits,
+//! nothing else, so the screen, the Math page and `CALC:AVER` show the same numbers.
 
 use super::reading::{Reading, Status};
 
@@ -100,9 +99,11 @@ impl Sum {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
     w: Welford,
-    /// the readings the lowest and the highest value came from
+    /// the readings the lowest and the highest value came from, and when they began
     pub min_seq: u64,
     pub max_seq: u64,
+    pub min_t_ns: u64,
+    pub max_t_ns: u64,
     /// the total, exact over a long run
     sum: Sum,
     /// readings that did not count: overloads (and saturated codes), and counters without a signal
@@ -136,9 +137,11 @@ impl Stats {
         let v = r.value;
         if self.w.n == 0 || v < self.w.min {
             self.min_seq = r.seq;
+            self.min_t_ns = r.t_ns;
         }
         if self.w.n == 0 || v > self.w.max {
             self.max_seq = r.seq;
+            self.max_t_ns = r.t_ns;
         }
         self.w.add(v);
         self.sum.add(v);
@@ -270,6 +273,10 @@ mod tests {
         assert_eq!(s.min(), lo);
         assert_eq!(v[s.min_seq as usize], lo, "the lowest reading's number");
         assert_eq!(s.first_t_ns, Some(0));
+        // when the extremes came: the readings' own times (the first of equal ones)
+        let hi = v.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!((s.min_t_ns, s.max_t_ns), (s.min_seq * 100, s.max_seq * 100));
+        assert_eq!(v.iter().position(|x| *x == hi), Some(s.max_seq as usize), "the first of the highest");
     }
 
     #[test]

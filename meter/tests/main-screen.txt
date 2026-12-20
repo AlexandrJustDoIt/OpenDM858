@@ -16,7 +16,7 @@ shot target/test-shots/main-screen-main-dcv.png
 press ACV
 expect function ACV
 shot target/test-shots/main-screen-main-acv.png
-press 2WR
+press RES
 expect function 2WR
 press CONT
 expect function CONT

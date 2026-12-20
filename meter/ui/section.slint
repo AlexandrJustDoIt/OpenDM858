@@ -10,7 +10,7 @@
 
 import { Theme } from "theme.slint";
 import { Grid } from "grid.slint";
-import { Meter, AxisLabel, BarLabel, StatCell } from "meter.slint";
+import { Meter, AxisLabel, BarLabel, StatCell, LimitRuler } from "meter.slint";
 import { BaseText, Btn, MarkLabel } from "widgets.slint";
 import { SwitchRow, TypedRow } from "settings.slint";
 import { Icon } from "icons.slint";
@@ -113,20 +113,37 @@ component TrendView inherits Chart {
     }
 }
 
-// The statistics since the last clear: three columns of three on a 320 px pitch. A name at the column's left, its
-// value right-aligned on one edge (the points line up and nothing moves as it changes), the unit hung after it. The
-// first row's digits start on the frame's top line, the last row stands on its bottom line.
+// The statistics since the last clear: three columns of three on a 320 px pitch, by what they tell - where the
+// readings are (the highest, the average, the lowest: top to bottom as on the trend's strip), how far they spread
+// (peak to peak beside the highest, the standard deviation beside the average it goes with), how they came (the
+// drift a minute, the readings a second, and the readings left out while there are any). A name at the column's
+// left, its value right-aligned on one edge with the unit hung after it: the readings' values carry a figure space
+// for the place more the average and the deviation have, so a column's points line up and nothing moves as they
+// change. A small line under a name says when the highest and the lowest came. The rows spread over the frame: the
+// first row's digits start on its top line, the last row stands on its bottom line, the middle one halfway - at every
+// height the section has.
 component StatsView inherits Rectangle {
     in property <[StatCell]> cells: Meter.stat-cells;
+    pure function row-base(i: int) -> length {
+        return i == 0 ? 19px : i == 1 ? (19px + root.height) / 2 : root.height;
+    }
     for cell[i] in root.cells: Rectangle {
         property <length> cx: Math.floor(i / 3) * 320px;
-        property <length> base: Math.mod(i, 3) == 0 ? 19px : Math.mod(i, 3) == 1 ? 77px : root.height;
+        property <length> base: root.row-base(Math.mod(i, 3));
         BaseText {
             x: parent.cx;
             base: parent.base;
             text: cell.name;
             color: Theme.dim;
             font-size: 14px;
+            font-weight: 500;
+        }
+        if cell.note != "": BaseText {
+            x: parent.cx;
+            base: parent.base + 16px;
+            text: cell.note;
+            color: Theme.dim;
+            font-size: 12px;
             font-weight: 500;
         }
         BaseText {
@@ -167,30 +184,146 @@ component EnergyView inherits StatsView {
     }
 }
 
-// The limit test, in the statistics' grid: at the left its verdict in its colour - PASS, FAIL, Off, or a dash while it
-// is on with nothing to judge - its baseline on the middle row's, and why on the frame's bottom line (how far inside
-// the nearer limit, or past the one it failed); in the middle the readings it passed and failed since the last clear
-// and the passed share; at the right the test and its limits, the settings' own rows, each centred on its row of
-// digits (the test's sound is in Settings > Measurement).
+// The limit test, in the statistics' grid.
+// - At the left what it says and where. The verdict as a lamp, from the first row's digits' top to the second row's
+//   baseline: PASS filled green and FAIL filled red once the verdict has held for the steady time (a part judged and
+//   counted, the chime's moment), outlined in their colour while it settles; Off, or a dash while there is nothing to
+//   judge, in a button's outline. On the third row's digits the window ruler: the limits' window in the track's
+//   colour with a quarter of its width either side in the over-range's quieter grey (the bar graph's), the limits as
+//   lines in their colour and the reading's needle in the fill's, each in a cut of the panel's colour (an arrow at
+//   the end for a reading past it), and the lowest and the highest part judged as a line under the track. Between
+//   the two, why: how far inside the nearer limit the reading is, or past the one it failed.
+// - In the middle the parts it judged since the last clear: passed with the passed share, failed low, failed high.
+// - At the right the test and its limits, the settings' own rows, each centred on its row of digits (the test's sound
+//   is in Settings > Measurement).
+// Its rows stand on the frame's foot while the bar graph is on: switching the test on adds the bar graph's row of the
+// limits' values over the bar and moves the section's top down, and the view stays where the finger is.
 component LimitsView inherits Rectangle {
+    // the rows: while the bar graph is on, 58 px apart from the frame's foot, so nothing here moves when the test's
+    // switch adds the bar graph's row of the limits' values (the section's top moves down, its content stays); without
+    // the bar graph spread over the frame, the first row's digits on its top line
+    property <length> pitch: Meter.card-band ? 58px : (root.height - 19px) / 2;
     pure function base(i: int) -> length {
-        return i == 0 ? 19px : i == 1 ? 77px : root.height;
+        return root.height - (2 - i) * root.pitch;
+    }
+    property <length> w: 296px;
+    // the ruler's track, 12 px on the third row's digits' middle (half their capitals over the baseline)
+    property <length> track-y: Math.round((root.height - 9px - 6px) / 1px) * 1px;
+    property <LimitRuler> ruler: Meter.limit-ruler;
+    property <int> lamp: Meter.limit-lamp;
+    property <color> verdict: root.lamp == 1 || root.lamp == 3 ? Theme.pass
+        : root.lamp == 2 || root.lamp == 4 ? Theme.fail : Theme.btn-border;
+    pure function at(share: float) -> length {
+        return Math.round(share * root.w / 1px) * 1px;
+    }
+    Rectangle {
+        x: 0px;
+        y: root.base(0) - 19px;
+        width: root.w;
+        height: root.base(1) - self.y;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: root.verdict;
+        background: root.lamp >= 3 ? root.verdict : transparent;
+        BaseText {
+            x: (parent.width - self.preferred-width) / 2;
+            // the capitals (37 px) on the lamp's middle
+            base: (parent.height + 37px) / 2;
+            text: Meter.limit-word;
+            color: root.lamp == 3 ? Theme.pass-fg : root.lamp == 4 ? Theme.fail-fg
+                : root.lamp == 0 ? Theme.dim : root.verdict;
+            font-size: 52px;
+            font-weight: 500;
+            letter-spacing: 2px;
+        }
     }
     BaseText {
         x: 0px;
-        base: root.base(1);
-        text: Meter.limit-word;
-        color: Meter.limit-state == 1 ? Theme.pass : Meter.limit-state == 2 ? Theme.fail : Theme.dim;
-        font-size: 52px;
-        font-weight: 600;
-    }
-    BaseText {
-        x: 0px;
-        base: root.base(2);
+        // its capitals halfway between the lamp's foot and the needle's top
+        base: (root.base(1) + root.track-y - 6px) / 2 + 5px;
         text: Meter.limit-why;
         color: Theme.dim;
         font-size: 14px;
         font-weight: 500;
+    }
+    Rectangle {
+        x: 0px;
+        y: root.track-y;
+        width: root.w;
+        height: 12px;
+        property <length> lo: root.at(root.ruler.lo);
+        property <length> hi: root.at(root.ruler.hi);
+        property <color> quiet: Theme.unlit.mix(Theme.panel, 0.45);
+        Rectangle {
+            x: 0px;
+            width: parent.lo;
+            background: parent.quiet;
+        }
+        Rectangle {
+            x: parent.lo;
+            width: parent.hi - parent.lo;
+            background: Theme.unlit;
+        }
+        Rectangle {
+            x: parent.hi;
+            width: root.w - parent.hi;
+            background: parent.quiet;
+        }
+        if root.ruler.spread-on: Rectangle {
+            x: root.at(root.ruler.spread-from);
+            y: 17px;
+            width: Math.max(2px, root.at(root.ruler.spread-to) - self.x);
+            height: 2px;
+            background: Theme.dim;
+        }
+        // the limits' lines and the needle, each in its cut
+        Rectangle {
+            x: parent.lo - 2px;
+            y: -3px;
+            width: 4px;
+            height: 18px;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                width: 2px;
+                background: Theme.limit;
+            }
+        }
+        Rectangle {
+            x: parent.hi - 2px;
+            y: -3px;
+            width: 4px;
+            height: 18px;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                width: 2px;
+                background: Theme.limit;
+            }
+        }
+        if root.ruler.needle-on: Rectangle {
+            x: root.at(root.ruler.needle) - 2px;
+            y: -6px;
+            width: 4px;
+            height: 24px;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                width: 2px;
+                background: Theme.bar-fill;
+            }
+        }
+        if root.ruler.pin != 0: Path {
+            x: root.ruler.pin > 0 ? root.w - 8px : 0px;
+            width: 8px;
+            height: 12px;
+            viewbox-width: 8;
+            viewbox-height: 12;
+            commands: root.ruler.pin > 0 ? "M 0.75 0.75 L 7.25 6 L 0.75 11.25 Z"
+                : "M 7.25 0.75 L 0.75 6 L 7.25 11.25 Z";
+            stroke: Theme.bar-fill;
+            stroke-width: 1.5px;
+        }
     }
     for cell[i] in Meter.limit-cells: Rectangle {
         BaseText {
