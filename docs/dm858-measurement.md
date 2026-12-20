@@ -190,7 +190,7 @@ rail, 0 Hz no signal, a missing calibration flagged). With `OPEN_DM_NATIVE_STATS
 2 s: its looks, the results found and taken, probes, skips, phases lost, the latest look and the period it measures.
 The simulator (`sim.rs`) has two profiles: Ideal (exact, settled at once, nothing lost; the UI
 scripts run on it) and DM858 (the converter's timing, settling, noise, mains hum, one result register that loses
-what is not fetched in time, the rail, reciprocal counter gates, the thermocouple's cold-junction phases), with every
+what is not fetched in time, the rail, reciprocal counter gates), with every
 conversion tagged with the truth so the tests can check what the core made of it.
 
 ## SCPI

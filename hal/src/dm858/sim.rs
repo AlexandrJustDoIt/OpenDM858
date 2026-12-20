@@ -40,9 +40,6 @@ const RELAY_NS: u64 = 5 * MS;
 const SETTLE_TAUS: f64 = 15.0;
 /// A counter gate without a whole input cycle this long after its end reports no signal.
 const NO_SIGNAL_NS: u64 = 1_000 * MS;
-/// The thermocouple's cycle: the cold junction is converted first, then the EMF.
-const CJ_PHASE_NS: u64 = 800 * MS;
-const TC_PHASE_NS: u64 = 700 * MS;
 /// The calibration id the simulator reports: its values need none.
 const SIM_CAL: u32 = 0x5157;
 /// How long a die probe pauses the simulated converter.
@@ -486,19 +483,6 @@ impl SimConverter {
         h.volts / w * (h.phase.cos() - (w * x as f64 * 1e-9 + h.phase).cos())
     }
 
-    /// A thermocouple's EMF is converted only in its phase, the filter's memory included.
-    fn in_tc_phase(&self, a: u64, b: u64) -> bool {
-        if !self.is_tc() || self.profile != Profile::Dm858 {
-            return true;
-        }
-        if a < self.t_cfg {
-            return false;
-        }
-        let cycle = CJ_PHASE_NS + TC_PHASE_NS;
-        let (pa, pb) = (a - self.t_cfg, b - self.t_cfg);
-        pa / cycle == pb / cycle && pa % cycle >= CJ_PHASE_NS
-    }
-
     /// A conversion ending at `e`.
     fn convert(&mut self, e: u64) -> Conversion {
         let p = ticks_ns(self.grid.ticks);
@@ -663,10 +647,6 @@ impl SimConverter {
             if e <= self.t_cfg {
                 continue;
             }
-            let p = ticks_ns(self.grid.ticks);
-            if !self.in_tc_phase(e.saturating_sub(p * self.memory), e) {
-                continue;
-            }
             let c = self.convert(e);
             self.deliver(c);
         }
@@ -681,11 +661,10 @@ impl SimConverter {
         if Self::is_counter(self.cfg.function) {
             return self.gate.map_or(u64::MAX, |g| g.end);
         }
-        let p = ticks_ns(self.grid.ticks);
         let mut j = self.grid.next;
         loop {
             let e = self.grid.end(j);
-            if e > self.t_cfg && self.in_tc_phase(e.saturating_sub(p * self.memory), e) {
+            if e > self.t_cfg {
                 return e;
             }
             j += 1;
@@ -973,19 +952,17 @@ mod tests {
     }
 
     #[test]
-    fn a_thermocouple_converts_between_its_cold_junction_phases() {
+    fn a_thermocouple_converts_every_period_with_its_cold_junction() {
         let mut s = SimConverter::new(Profile::Dm858, 1);
         s.set_input(WireFunction::Sensor, 500.0, 0);
         s.set_cold_junction(25.0, 0);
         s.configure(cfg(WireFunction::Sensor, 0, WireRate::Medium), 0).unwrap();
-        let got = run(&mut s, 0, 4_000 * MS, MS);
-        assert!(!got.is_empty());
+        let got = run(&mut s, 0, 1_000 * MS, MS);
+        // the DC volt 100 mV row's conversions, one every 6.25 ms after the configure's settling
+        assert!(got.len() > 100, "{}", got.len());
         let emf = (tc_emf(SensorType::TcK, 500.0).unwrap() - tc_emf(SensorType::TcK, 25.0).unwrap()) * 1e-3;
-        let cycle = CJ_PHASE_NS + TC_PHASE_NS;
         for (k, c) in got.iter().enumerate() {
-            let p = c.t_start_ns() % cycle;
-            assert!(p >= CJ_PHASE_NS, "a conversion in the cold-junction phase: {c:?}");
-            assert_eq!(c.index, k as u64, "the phases lose nothing");
+            assert_eq!(c.index, k as u64, "every conversion delivered");
             assert_eq!(c.aux, Some(25.0));
             if c.truth.unwrap().settled {
                 assert!((c.value - emf).abs() < 1e-9, "{} V", c.value);

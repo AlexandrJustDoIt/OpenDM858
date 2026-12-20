@@ -64,7 +64,7 @@ real and verified against a calibrated Fluke.
   595-driven input relays and the RTC.
 - **A per-unit calibration**: the meter's own `cali_*.cal` files are copied from its stock partition at boot -
   each meter measures with its own factory calibration, nothing is baked into the image.
-- **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
+- **The usual bench meter behaviour**: a reading that stands between its updates,
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
 - **Network**: SSH without a password; remote control by programs - SCPI in Keysight's Truevolt language (or the
@@ -510,7 +510,8 @@ the risk is yours. Do not use it for anything that matters.
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
   package, the switch back to stock) and its README are the template this project follows - and its
   `rtw88`/`rtw89` WLAN drivers and stick-testing are what the meter's WiFi runs on.
-- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter, for
+- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for Alientek's DM40 (a multimeter,
+  oscilloscope and generator in one), for
   gathering HYCON's notes on the HY3131 - its SPI note explains the chip's lost last bit
   ([docs/datasheet](docs/datasheet)).
 - **[NovaOS](https://github.com/Bradyok/novaos-kernel-source)** by Olympian LED, Inc., for publishing the GPL
