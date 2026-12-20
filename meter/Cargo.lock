@@ -2782,6 +2782,7 @@ version = "0.0.7"
 dependencies = [
  "fontique",
  "i-slint-backend-testing",
+ "i-slint-core",
  "i-slint-renderer-software",
  "libc",
  "miniz_oxide 0.9.1",

@@ -32,10 +32,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use i_slint_core::input::{TouchHistory, TouchPhase};
+use i_slint_core::lengths::LogicalPoint;
+use i_slint_core::platform::InternalEvent;
 use opendm858_render::{Canvas, Rect};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
+use slint::platform::{Platform, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize, PlatformError};
 
 use crate::app::{Action, App, Screen};
 use crate::input::gesture::{Area, ChartGesture, Gestures, Out, Pointer};
@@ -75,6 +78,11 @@ pub struct SlintView {
     /// The lines of the frame an item was drawn on in the screen's last drawing (`under::Frame`).
     lines: Vec<bool>,
     fixed_time: Rc<Cell<Option<Duration>>>,
+    /// The platform's start, which Slint's time counts from.
+    start: Instant,
+    /// When the finger the pointer follows was where its step says, on Slint's time: the step's own time, so that a
+    /// flick's speed is the finger's however its steps were delivered (`touches`).
+    pointer_at: Cell<Option<Duration>>,
     cv: Canvas,
     /// The next frame is drawn whole.
     whole: Cell<bool>,
@@ -108,10 +116,11 @@ impl SlintView {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         let fixed_time = Rc::new(Cell::new(scripted.then_some(Duration::ZERO)));
         let aside = icons::Aside::default();
+        let start = Instant::now();
         slint::platform::set_platform(Box::new(MeterPlatform {
             window: window.clone(),
             aside: aside.clone(),
-            start: Instant::now(),
+            start,
             fixed_time: fixed_time.clone(),
         }))
         .map_err(|e| format!("slint platform: {e:?}"))?;
@@ -133,6 +142,8 @@ impl SlintView {
             frame: vec![Xrgb8888::default(); (W * H) as usize],
             lines: vec![false; H as usize],
             fixed_time,
+            start,
+            pointer_at: Cell::new(None),
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
             started: Cell::new(false),
@@ -335,29 +346,30 @@ impl SlintView {
         xrgb::as_words(&self.frame)
     }
 
+    /// The pointer's step, as Slint's touch: its press, move and release - with the step's own time where there is
+    /// one, from which a scrolling list takes a flick's speed - and a lift leaves no pointer behind to hover.
     fn pointer(&self, x: i32, y: i32, ev: Pointer) {
-        let position = LogicalPosition::new(x as f32, y as f32);
-        let button = PointerEventButton::Left;
         let w = self.window.window();
+        let touch = |phase, position| {
+            WindowEvent::internal(InternalEvent::Touch {
+                id: 0,
+                position,
+                phase,
+                event_time: self.pointer_at.get().map(Into::into),
+                history: TouchHistory::default(),
+            })
+        };
+        let position = LogicalPoint::new(x as f32, y as f32);
         match ev {
-            Pointer::Down => {
-                w.dispatch_event(WindowEvent::PointerMoved { position });
-                w.dispatch_event(WindowEvent::PointerPressed { position, button });
-            }
-            Pointer::Move => w.dispatch_event(WindowEvent::PointerMoved { position }),
-            Pointer::Up => {
-                w.dispatch_event(WindowEvent::PointerReleased { position, button });
-                // a finger leaves no pointer behind to hover
-                w.dispatch_event(WindowEvent::PointerExited);
-            }
+            Pointer::Down => w.dispatch_event(touch(TouchPhase::Started, position)),
+            Pointer::Move => w.dispatch_event(touch(TouchPhase::Moved, position)),
+            Pointer::Up => w.dispatch_event(touch(TouchPhase::Ended, position)),
             Pointer::Cancel => {
-                // the press goes without a click: Exit drops what holds it (a TouchArea cancels), and a release far off
-                // the window clears a press a scrolling list still holds back (Slint delivers it only with a release
-                // of the same button, and off the window it clicks nothing)
+                // the press goes without a click: Exit drops what holds it (a TouchArea cancels), and the finger ends
+                // far off the window, where its release clicks nothing and clears a press a scrolling list still
+                // holds back (Slint's cancel is a release where the finger is)
                 w.dispatch_event(WindowEvent::PointerExited);
-                let off = LogicalPosition::new(-1000.0, -1000.0);
-                w.dispatch_event(WindowEvent::PointerReleased { position: off, button });
-                w.dispatch_event(WindowEvent::PointerExited);
+                w.dispatch_event(touch(TouchPhase::Cancelled, LogicalPoint::new(-1000.0, -1000.0)));
             }
         }
     }
@@ -515,7 +527,12 @@ impl View for SlintView {
     /// tap that opened a list, then the next press); a gesture's own steps draw nothing in between.
     fn touches(&mut self, app: &mut App, batch: &[Touch]) {
         let mut stale = true;
+        // each step at its own time on Slint's: the batch's steps are its age before now - a burst a frame gathered
+        // keeps the time between them, where its delivery a millisecond apart read as a flick far faster than the
+        // finger
+        let now = self.fixed_time.get().unwrap_or_else(|| self.start.elapsed());
         for &t in batch {
+            self.pointer_at.set(t.age.map(|a| now.saturating_sub(a)));
             if self.waking(app, t) {
                 continue;
             }
@@ -547,6 +564,7 @@ impl View for SlintView {
                 stale = true;
             }
         }
+        self.pointer_at.set(None);
         // the gestures' moves in the batch, judged as one frame
         for out in self.gestures.flush() {
             if let Out::Chart(c) = out {
@@ -830,6 +848,58 @@ mod tests {
         v.touch(app, Touch::new(0, Phase::Up, x, y1));
         v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_secs(5)));
         v.render(app);
+    }
+
+    /// A flick on the settings' Calibration section, 80 px up at 1000 px/s - a step every 8 ms, the lift 8 ms after
+    /// the last - read as the panel's steps reach the meter: the press alone, then its moves in batches a 35 ms frame
+    /// apart; `timed`, each step with its age, else at its delivery, a millisecond after the one before. How far the
+    /// list went when it came to rest.
+    fn flick(v: &mut SlintView, app: &mut App, timed: bool) -> f32 {
+        let list = bind::List::Settings;
+        list.set_scroll(&v.ui, 0.0);
+        v.render(app);
+        let later =
+            |v: &SlintView, ms: u64| v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_millis(ms)));
+        v.touches(app, &[Touch { age: timed.then_some(Duration::ZERO), ..Touch::new(0, Phase::Down, 640, 450) }]);
+        let mut steps: Vec<(u64, Touch)> =
+            (1..=10).map(|k| (8 * k, Touch::new(0, Phase::Move, 640, 450 - 8 * k as i32))).collect();
+        steps.push((88, Touch::new(0, Phase::Up, 640, 370)));
+        // (a frame apart, the clock moving on from wherever it is: a scripted press steps it a second)
+        for at in [35u64, 70, 105] {
+            let batch: Vec<Touch> = steps
+                .iter()
+                .filter(|(ms, _)| *ms <= at && *ms + 35 > at)
+                .map(|&(ms, t)| Touch { age: timed.then(|| Duration::from_millis(at - ms)), ..t })
+                .collect();
+            later(v, 35);
+            if timed {
+                v.touches(app, &batch);
+            } else {
+                for t in batch {
+                    v.touch(app, t);
+                    later(v, 1);
+                }
+            }
+            v.render(app);
+        }
+        for _ in 0..300 {
+            later(v, 16);
+            v.render(app);
+        }
+        -list.scroll(&v.ui)
+    }
+
+    /// The settings glide after a flick as far as the finger was fast: 1000 px/s carries the Calibration section about
+    /// as far as Android's fling does (some 200 px past the 80 the finger drew), wherever the frame's batches fall.
+    /// Timed by their delivery the same steps read as 8000 px/s - what flung the list to its end on the meter.
+    #[test]
+    fn a_flick_glides_as_far_as_the_finger_was_fast() {
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Calibration)));
+        let timed = flick(&mut v, &mut app, true);
+        let delivered = flick(&mut v, &mut app, false);
+        assert!((150.0..450.0).contains(&timed), "{timed} px");
+        assert!(delivered > 3.0 * timed, "{delivered} px");
     }
 
     /// The USB stick's Files on a folder of `n` update files, the first the newest (on top).

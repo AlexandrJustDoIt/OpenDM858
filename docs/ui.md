@@ -268,9 +268,17 @@ leaves there is everything's.
   anywhere else. While the touch screen is locked a finger of the panel reaches nothing from the moment it comes
   down until it lifts, also once the screen has unlocked under it - so the finger that unlocked does not open the
   curtain as it lifts.
-- **The cancel** is three events Slint understands: `PointerExited`, a release far outside the window, and
-  `PointerExited` again. The first drops a `TouchArea`'s press without `clicked`; the release clears a press a
-  `Flickable` still holds back (its first 100 ms). The brightness slider keeps the value it shows on a cancel.
+- **The pointer is Slint's touch** (`platform::InternalEvent::Touch`, from `i-slint-core`, pinned with Slint): a
+  press, its moves and its release, each with the time the finger was there. The panel stamps its events, and the
+  touch reader gives each step its age when it was read (`input::touch`). A frame's drawing lets several steps
+  gather, and the loop hands them to Slint a millisecond apart: timed by that delivery, 8 px every 8 ms read as
+  8000 px/s and a small flick ran the settings to their end. Timed by their stamps, 1000 px/s glides on some 200 px
+  (Android's fling, Slint's on Linux) and 3000 px/s some 1300. Steps without a stamp - a script's, the remote
+  page's - are timed by their delivery.
+- **The cancel**: `PointerExited`, then the touch ended far outside the window. The first drops a `TouchArea`'s
+  press without `clicked`; the release that ends the touch clears a press a `Flickable` still holds back (its first
+  100 ms), and off the window it clicks nothing (Slint's own cancel is a release where the finger is). The
+  brightness slider keeps the value it shows on a cancel.
 - **The double tap** is the trend's own (`Trend::tap`): a tap within 400 ms and 20 px of the last one resets the view
   instead of setting a cursor, so no tap waits to see whether a second follows.
 - **Lists that scroll:** the settings' pane and the lists put their rows in a `Flickable`, its

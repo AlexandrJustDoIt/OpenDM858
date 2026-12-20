@@ -11,10 +11,15 @@
 //! every finger; one still down is ignored until it lifts. A device without slots gives one finger from `BTN_TOUCH` and
 //! `ABS_X/Y`. Fingers are numbered from `16 * device`; the remote page's are [`REMOTE`] + n.
 //!
+//! Each step carries its age when it was read: the device stamps its events (on the monotonic clock where it can), and
+//! the steps a poll finds - a frame's drawing lets several gather - keep the time between them. Slint takes a flick's
+//! speed from those times (`ui::SlintView::touches`); timed by their delivery, a burst read as a jump.
+//!
 //! `OPEN_DM_TOUCH_LOG=1` logs every step; `OPEN_DM_TOUCH_TRACE=path` appends them as `t_ms id phase x y` lines (a
 //! trace the gesture tests can replay).
 
 use std::io::Write;
+use std::time::Duration;
 
 const EV_SYN: u16 = 0x00;
 const EV_KEY: u16 = 0x01;
@@ -55,18 +60,19 @@ impl Phase {
     }
 }
 
-/// One step of one finger, at panel pixels.
+/// One step of one finger, at panel pixels; how long before it was read the finger was there, where the device says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Touch {
     pub id: u32,
     pub phase: Phase,
     pub x: i32,
     pub y: i32,
+    pub age: Option<Duration>,
 }
 
 impl Touch {
     pub(crate) fn new(id: u32, phase: Phase, x: i32, y: i32) -> Self {
-        Self { id, phase, x, y }
+        Self { id, phase, x, y, age: None }
     }
 }
 
@@ -99,12 +105,14 @@ struct Decoder {
     slots: [Slot; SLOTS],
     /// events dropped: ignore all until the next SYN_REPORT
     dropped: bool,
+    /// the age of the event it takes next, which a SYN_REPORT gives its frame's steps
+    age: Option<Duration>,
 }
 
 impl Decoder {
     fn new(mt: bool, base: u32, slot: i32) -> Self {
         let slot = usize::try_from(slot).ok().filter(|&s| s < SLOTS);
-        Self { mt, base, slot: Some(slot.unwrap_or(0)), slots: [Slot::default(); SLOTS], dropped: false }
+        Self { mt, base, slot: Some(slot.unwrap_or(0)), slots: [Slot::default(); SLOTS], dropped: false, age: None }
     }
 
     /// Takes one event; a SYN_REPORT appends the frame's steps to `out`.
@@ -124,7 +132,11 @@ impl Decoder {
             if self.dropped {
                 self.dropped = false;
             } else {
+                let from = out.len();
                 self.frame(out);
+                for t in &mut out[from..] {
+                    t.age = self.age;
+                }
             }
             return;
         }
@@ -191,6 +203,42 @@ const fn eviocg(nr: u32, size: u32) -> u32 {
     (2 << 30) | (size << 16) | ((b'E' as u32) << 8) | nr
 }
 
+/// `_IOW('E', 0xa0, int)`: the clock a device stamps its events with.
+const EVIOCSCLOCKID: u32 = (1 << 30) | (4 << 16) | ((b'E' as u32) << 8) | 0xa0;
+
+/// Has the device stamp its events on the monotonic clock, which does not jump as the wall clock does; the clock it
+/// stamps them on.
+fn stamp_on_monotonic(fd: i32) -> libc::clockid_t {
+    let clock: libc::c_int = libc::CLOCK_MONOTONIC;
+    let r = unsafe { libc::ioctl(fd, EVIOCSCLOCKID as _, &clock as *const libc::c_int) };
+    if r < 0 {
+        libc::CLOCK_REALTIME
+    } else {
+        libc::CLOCK_MONOTONIC
+    }
+}
+
+/// The time on `clock` now.
+fn clock_now(clock: libc::clockid_t) -> Duration {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(clock, &mut ts) };
+    Duration::new(ts.tv_sec.max(0) as u64, ts.tv_nsec.clamp(0, 999_999_999) as u32)
+}
+
+/// An event's stamp, from its first bytes: seconds and microseconds, a C `long` each (`struct input_event` on 32-bit
+/// and 64-bit Linux alike); none where the device leaves it empty.
+fn stamp(raw: &[u8]) -> Option<Duration> {
+    let long = std::mem::size_of::<libc::c_ulong>();
+    let at = |i: usize| -> u64 {
+        match raw[i * long..(i + 1) * long] {
+            [a, b, c, d] => u64::from(u32::from_ne_bytes([a, b, c, d])),
+            ref b => u64::from_ne_bytes(b.try_into().unwrap_or([0; 8])),
+        }
+    };
+    let (sec, usec) = (at(0), at(1).min(999_999));
+    (sec > 0 || usec > 0).then(|| Duration::new(sec, usec as u32 * 1000))
+}
+
 /// What an input device is to us: `Some(true)` multi-touch, `Some(false)` one contact, `None` not a touch screen.
 fn kind(fd: i32) -> Option<bool> {
     let mut abs = [0u8; 8];
@@ -227,6 +275,8 @@ fn name(fd: i32) -> String {
 
 pub(crate) struct TouchInput {
     fds: Vec<i32>,
+    /// the clock each device stamps its events on
+    clocks: Vec<libc::clockid_t>,
     bufs: Vec<Vec<u8>>,
     decoders: Vec<Decoder>,
     log: bool,
@@ -245,7 +295,7 @@ impl TouchInput {
             .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("event")))
             .collect();
         paths.sort();
-        let (mut fds, mut decoders) = (Vec::new(), Vec::new());
+        let (mut fds, mut clocks, mut decoders) = (Vec::new(), Vec::new(), Vec::new());
         for p in paths {
             let Ok(f) = std::fs::OpenOptions::new().read(true).open(&p) else { continue };
             use std::os::unix::io::IntoRawFd;
@@ -269,6 +319,7 @@ impl TouchInput {
                 if mt { "multi-touch" } else { "one contact" }
             );
             fds.push(fd);
+            clocks.push(stamp_on_monotonic(fd));
             decoders.push(Decoder::new(mt, base, slot));
         }
         let trace = std::env::var_os("OPEN_DM_TOUCH_TRACE")
@@ -276,6 +327,7 @@ impl TouchInput {
         Self {
             bufs: vec![Vec::new(); fds.len()],
             fds,
+            clocks,
             decoders,
             log: std::env::var_os("OPEN_DM_TOUCH_LOG").is_some(),
             trace,
@@ -287,7 +339,11 @@ impl TouchInput {
     pub(crate) fn poll_touches(&mut self) -> Vec<Touch> {
         let mut out = Vec::new();
         for i in 0..self.fds.len() {
-            for ev in self.read_events(i) {
+            let events = self.read_events(i);
+            // (after the read: every event it found is older than now)
+            let now = clock_now(self.clocks[i]);
+            for (ev, at) in events {
+                self.decoders[i].age = at.map(|at| now.saturating_sub(at));
                 self.decoders[i].event(ev.type_, ev.code, ev.value, &mut out);
             }
         }
@@ -306,8 +362,8 @@ impl TouchInput {
         out
     }
 
-    /// The whole evdev events waiting on device `i`.
-    fn read_events(&mut self, i: usize) -> Vec<libc::input_event> {
+    /// The whole evdev events waiting on device `i`, with their stamps.
+    fn read_events(&mut self, i: usize) -> Vec<(libc::input_event, Option<Duration>)> {
         let evsz = std::mem::size_of::<libc::input_event>();
         let mut tmp = [0u8; 256 * 24];
         loop {
@@ -319,7 +375,8 @@ impl TouchInput {
         }
         let mut out = Vec::new();
         while self.bufs[i].len() >= evsz {
-            out.push(unsafe { std::ptr::read_unaligned(self.bufs[i].as_ptr() as *const libc::input_event) });
+            let ev = unsafe { std::ptr::read_unaligned(self.bufs[i].as_ptr() as *const libc::input_event) };
+            out.push((ev, stamp(&self.bufs[i][..evsz])));
             self.bufs[i].drain(..evsz);
         }
         out
@@ -354,6 +411,23 @@ mod tests {
     }
     fn t(id: u32, phase: Phase, x: i32, y: i32) -> Touch {
         Touch::new(id, phase, x, y)
+    }
+
+    /// A frame's steps carry the age of its SYN_REPORT; the stamp comes out of an event's first bytes, two C longs.
+    #[test]
+    fn a_frame_s_steps_carry_its_age() {
+        let mut d = Decoder::new(true, 0, 0);
+        d.age = Some(Duration::from_millis(24));
+        let out = feed(&mut d, &[slot(0), id(7), x(100), y(200), SYN]);
+        assert_eq!(out, [Touch { age: Some(Duration::from_millis(24)), ..t(0, Phase::Down, 100, 200) }]);
+        let long = std::mem::size_of::<libc::c_ulong>();
+        let mut raw = vec![0u8; 2 * long + 8];
+        raw[..long].copy_from_slice(&12u64.to_ne_bytes()[..long]);
+        raw[long..2 * long].copy_from_slice(&345_678u64.to_ne_bytes()[..long]);
+        if cfg!(target_endian = "little") {
+            assert_eq!(stamp(&raw), Some(Duration::new(12, 345_678_000)));
+        }
+        assert_eq!(stamp(&[0; 24]), None, "no stamp");
     }
 
     #[test]
