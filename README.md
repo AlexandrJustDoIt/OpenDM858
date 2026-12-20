@@ -510,9 +510,9 @@ the risk is yours. Do not use it for anything that matters.
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
   package, the switch back to stock) and its README are the template this project follows - and its
   `rtw88`/`rtw89` WLAN drivers and stick-testing are what the meter's WiFi runs on.
-- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
-  measurement rhythm of the readings (the capacitance output stands and updates the way the DM40's does) and
-  the numbers everything here was checked against.
+- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter, for
+  gathering HYCON's notes on the HY3131 - its SPI note explains the chip's lost last bit
+  ([docs/datasheet](docs/datasheet)).
 - **[NovaOS](https://github.com/Bradyok/novaos-kernel-source)** by Olympian LED, Inc., for publishing the GPL
   source of its Linux port to closely related hardware.
 - **Linux** and **Allwinner/Rockchip** for the kernel support, **U-Boot** for the loader, **BusyBox** for the

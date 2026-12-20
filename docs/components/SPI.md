@@ -5,6 +5,11 @@ driven at the R40's default 20 mA: at 10 mA the loss is gone to within one write
 MOSI at 10 mA, and the firmware reads back every write that ends in a 1 and writes it again until the chip holds
 it.** The figures are from 2026-12-19, a DM858 booted from RAM over FEL, mainline Linux 6.12.
 
+HYCON's note on the HY313x's SPI ([APN-HY3131001](../datasheet/HYCON_HY313x_SPI_Application_Note_APN-HY3131001_EN.pdf),
+2017) gives the cause: MOSI may change while SCK is low, except after the last bit of each byte - the chip takes that
+bit on SCK's falling edge, and MOSI must hold for 100 ns past it. In mode 0 a master moves MOSI on that very edge;
+HYCON's cure is software SPI that keeps the hold.
+
 ## The bus
 
 | | |
@@ -40,9 +45,10 @@ A test program, with the app stopped, wrote R36 (`SPHACAL`, power's phase trim) 
 - Every wrong value was the one written with its bit 0 cleared: a 1 held as 0, never the other way. The three reads
   agreed, so the write went wrong, not a read.
 - Not the end of the transfer (a byte after it does not help), not the bus's speed, not chip select's timing.
-- MOSI's drive strength decides it, and the clock's works the other way. The likely reading: the chip takes a byte's
-  last bit late, near the clock edge where mode 0 moves MOSI on to the next bit (or to its idle 0). A fast MOSI edge
-  wins that race now and then; a slow clock edge loses it more often.
+- MOSI's drive strength decides it, and the clock's works the other way, as HYCON's note explains: the chip takes a
+  byte's last bit on the clock's falling edge, where mode 0 moves MOSI on to the next bit (or to its idle 0), and
+  needs MOSI held 100 ns past it. A fast MOSI edge breaks the hold now and then; a slow clock edge moves the chip's
+  sampling later and breaks it more often.
 - In the app before the fix, at 20 mA, R22, R27, R28 and R2D lost their bit six times in 91 configures - and at times
   far more often: five power starts in 30 read wrong in one stretch.
 
@@ -115,3 +121,5 @@ ohms, AD3's rise after a start at input gain 2, the counters counting on the 100
 
 - Why the rate of lost bits swings: five power starts in 30 in one stretch, then none for hours.
 - Whether the stock firmware loses them too: its pins' drive is not known (its device tree was not read).
+- Writes that keep HYCON's 100 ns hold (MOSI held past each byte's last falling edge, a bit-banged write) against the
+  10 mA drive and the read-back.
