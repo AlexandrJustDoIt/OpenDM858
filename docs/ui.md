@@ -21,7 +21,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `meter.slint` | the `Meter` global: every property the screens show and every callback a touch fires |
   | `theme.slint` | the colours (set from `src/theme.rs`, where each theme is a row of one palette table) and the faces |
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
-  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - LIMITS - PASS or FAIL in its colour while the limit test is on, and a panel under it - and the settings) and the function keys along the bottom |
+  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - and the settings: those three at the rail's right end, the slot beside the handle empty) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
   | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
@@ -85,7 +85,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   With Sense LO open the volts and the watts have no number: "Sense LO open", and under it what to do. Frequency and
   period are one measurement, the counter's: the one that is not the reading stands there, at the uncertainty's size -
   the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
-  limit test is the rail's LIMITS button, PASS or FAIL in its colour; the rail has no TRIGGER
+  limit test is a tab of the section (below); the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
   the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
   the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
@@ -94,9 +94,10 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
   volts' 40 V; DC power's from the centre. A frequency and a period
   have no bar: the duty cycle and the pulse width stand there.
-- **The section** under it shows one of five views on one frame, picked by its tabs (`App::section`, kept in the
-  settings): the trend, the histogram, the statistics, the energy in the power functions, and the 2ND measurement
-  where the front end has one (`App::section_shown`: elsewhere the trend stands for the last two). The tab
+- **The section** under it shows one of six views on one frame, picked by its tabs (`App::section`, kept in the
+  settings): the trend, the histogram, the statistics, the limit test, the energy in the power functions, and the
+  2ND measurement where the front end has one (`App::section_shown`: elsewhere the trend stands for the last
+  two). The tab
   row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
   against. Cursors and a look back belong to the trend: another tab returns it to now.
   - *Trend:* the readings in columns of time; behind them the average since the last clear as a line and one
@@ -116,7 +117,10 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     memory, and a signal spread over more than 4096 steps doubles the step.
   - *Statistics:* the highest, the lowest and their distance in the reading's places, the average and the standard
     deviation with one place more, the drift a minute (the slope of the line through the readings, in the places of
-    the range's uncertainty), the readings a second, and how many readings the limit test failed.
+    the range's uncertainty), and the readings a second.
+  - *Limits:* the limit test ([The limit test](#the-limit-test)): its verdict, how many readings it passed and
+    failed since the last clear, the test and its limits. While it is on, its tab carries a dot in the verdict's
+    colour on every view.
   - *Energy* (DC and AC power): the power and the current summed over the time measured, since the energy's own
     RESET or the function's start - CLEAR, the readings', leaves it - in the statistics' grid: the energy, the charge
     (AC power's from the RMS current) and the time measured, the sums in five digits; the average power and current
@@ -133,14 +137,22 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
 
 ### The limit test
 
-LIMITS opens a panel under it (`LimitsPanel` in `settings.slint`, `layout::limits_view`), 8 px under the rail from the
-seventh key column to the rail's right end, as a list of the rail opens under its button; a touch outside shuts it,
-and the keyboard opens over it and goes back to it. It holds the limit test's rows as Settings > Measurement has them
-(`settings::limit_rows`), without their lines of explanation: the test and its limits, then its sound under a title -
-On PASS (Off, Chime), On FAIL (Off, Once, Repeat), Steady for (0.5 s, 1 s, 2 s, or one typed on the fourth button,
-which then shows it) and Length (Short, Medium, Long). The rows are the settings' own components, and their taps go
-through the same tables: the panel and the settings are never open together. With the beeper off the title says so,
-and the sound's rows can do nothing; the steady time and the length neither while nothing sounds.
+The section's Limits tab (`LimitsView` in `section.slint`, `bind::push_limits`), in the statistics' grid:
+- *The verdict* at the left, in its colour: PASS, FAIL, Off, or a dash while the test is on and has nothing to
+  judge (an overload, no reading). Under it why, in the limits' unit: how far the value it judged - the reading as
+  shown, less REL's reference - is inside the nearer limit, or past the one it failed.
+- *The counts* in the middle: the readings it passed and failed since the last clear (CLEAR on the tab row), and the
+  passed share. The core marks each reading it judges (`LIMIT_PASS`, `LIMIT_LO`, `LIMIT_HI`) and the statistics
+  count them, so a reading taken while the test was off is no pass.
+- *The test and its limits* at the right: the rows Settings > Measurement has (`settings::limit_rows`), without their
+  lines of explanation, each centred on its row of digits. They are the settings' own components and their taps go
+  through the same tables while the settings are shut; the keyboard opens over the screen and goes back to the tab.
+
+While the test is on, the tab's name carries a dot in the verdict's colour (as the 2nd's while it measures), so the
+verdict shows from every view; the bar graph's fill turns a quieter red on FAIL. The test's sound - On PASS (Off,
+Chime), On FAIL (Off, Once, Repeat), Steady for (0.5 s, 1 s, 2 s, or one typed on the fourth button, which then shows
+it) and Length (Short, Medium, Long) - is in Settings > Measurement, under the test's rows. With the beeper off the
+sound's rows say so and can do nothing; the steady time and the length neither while nothing sounds.
 
 The sound (`app/limit_sound.rs`) plays once a verdict has held for the steady time, never for as long as a reading
 fails: the chime - the beeper's tone, a quarter note's rest, a fifth over it half as long again - when PASS has held,
@@ -446,7 +458,7 @@ Each kind of value has its own (`keyboard.rs`): it says what it types into and w
 and ends with CANCEL and OK. What stood there is shown dim and is taken as it is until the first key replaces it.
 OK refuses a value the field cannot hold, says why in the warning colour, and stays open; a tap beside the keyboard
 lets it go. The pads - every keyboard but the letters - stand on the screen's centre, wherever they open from (the
-settings, the LIMITS panel), their keys 100 x 72 px with 28 px digits, the box that shows what is typed 64 px.
+settings, the Limits tab), their keys 100 x 72 px with 28 px digits, the box that shows what is typed 64 px.
 
 - **A number with a unit** (the continuity threshold, the limits) on a pad: the digits, a
   point, a sign where the value may be below zero, and beside them the units the quantity is typed in, largest

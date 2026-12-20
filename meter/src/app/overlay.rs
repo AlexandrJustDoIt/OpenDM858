@@ -86,8 +86,6 @@ impl ListKind {
 #[derive(Clone, Debug)]
 pub enum Overlay {
     List(ListKind),
-    /// The limit test's panel under the rail's LIMITS: the test, its limits and its sound.
-    Limits,
     /// The settings, on a section or a page under one.
     Settings(Page),
     Keyboard(Keyboard),
@@ -106,7 +104,6 @@ impl Overlay {
     pub fn word(&self) -> String {
         match self {
             Overlay::List(k) => format!("list:{}", k.word()),
-            Overlay::Limits => "limits".into(),
             Overlay::Settings(p) => format!("settings:{}", p.word()),
             Overlay::Keyboard(_) => "keyboard".into(),
             Overlay::InstallConfirm(_) => "confirm".into(),
@@ -138,23 +135,6 @@ impl App {
             Overlay::Settings(p) => Some(*p),
             _ => None,
         })
-    }
-
-    /// The LIMITS panel is open (a keyboard may be over it).
-    pub fn limits_open(&self) -> bool {
-        self.overlays.iter().any(|o| matches!(o, Overlay::Limits))
-    }
-
-    /// The LIMITS panel: opened over the bare screen, as a list of the rail is; open, it shuts with whatever is over
-    /// it.
-    pub(super) fn toggle_limits(&mut self) {
-        match self.overlays.iter().position(|o| matches!(o, Overlay::Limits)) {
-            Some(i) => self.overlays.truncate(i),
-            None => {
-                self.overlays.clear();
-                self.overlays.push(Overlay::Limits);
-            }
-        }
     }
 
     pub fn list_open(&self, kind: ListKind) -> bool {

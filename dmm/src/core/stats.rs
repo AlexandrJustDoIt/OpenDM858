@@ -3,7 +3,8 @@
 
 //! The statistics since the last clear: count, mean, sample standard deviation (n - 1, as GUM and NIST TN 1297
 //! define it), lowest and highest with the readings they came from, an exact running total, the drift (the slope of
-//! the least-squares line through the readings over time), the readings a limit test failed, and the readings that
+//! the least-squares line through the readings over time), the readings a limit test passed and failed, and the
+//! readings that
 //! did not count (overloads, no signal) counted apart. They count the readings the core emits, nothing else, so the
 //! screen, the Math page and `CALC:AVER` show the same numbers.
 
@@ -110,9 +111,10 @@ pub struct Stats {
     /// when the first and the last counted reading began
     pub first_t_ns: Option<u64>,
     pub last_t_ns: Option<u64>,
-    /// the counted readings a limit test found below its lower and above its upper limit
+    /// the counted readings a limit test found below its lower and above its upper limit, and within them
     pub below: u64,
     pub above: u64,
+    pub passed: u64,
     /// for the drift: the readings' mean time (seconds from the first), the sum of the squared differences from it,
     /// and the sum of the products of the time's and the value's differences from their means
     mean_t: f64,
@@ -147,6 +149,9 @@ impl Stats {
         }
         if r.status.contains(Status::LIMIT_HI) {
             self.above += 1;
+        }
+        if r.status.contains(Status::LIMIT_PASS) {
+            self.passed += 1;
         }
         // the line through (time, value) in one pass, like the mean and the deviation: the value's mean is already
         // this reading's
@@ -330,12 +335,16 @@ mod tests {
     #[test]
     fn the_limit_failures_are_counted() {
         let mut s = Stats::default();
-        for (i, st) in [Status::NONE, Status::LIMIT_LO, Status::LIMIT_HI, Status::LIMIT_HI, Status::NONE].into_iter().enumerate() {
+        for (i, st) in [Status::NONE, Status::LIMIT_LO, Status::LIMIT_HI, Status::LIMIT_HI, Status::LIMIT_PASS]
+            .into_iter()
+            .enumerate()
+        {
             s.add(&reading(i as u64, 1.0, st));
         }
-        // an overload has no verdict: it is counted apart, never as a failure
+        // an overload has no verdict: it is counted apart, never as a failure; a reading the test did not judge
+        // (the first) is no pass either
         s.add(&reading(5, f64::INFINITY, Status::OVERLOAD | Status::LIMIT_HI));
-        assert_eq!((s.n(), s.below, s.above, s.outside(), s.overloads), (5, 1, 2, 3, 1));
+        assert_eq!((s.n(), s.below, s.above, s.outside(), s.passed, s.overloads), (5, 1, 2, 3, 1, 1));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 # The main screen: the reading of several functions with its uncertainty, the range and rate lists, an overload,
-# HOLD, REL, the limit test, the section's four views, READ AD, warming up and the themes. Controls are pressed by
+# HOLD, REL, the limit test, the section's views, READ AD, warming up and the themes. Controls are pressed by
 # their labels, so the script does not depend on where they sit.
 
 # a varying input draws a trace
@@ -84,22 +84,24 @@ shot target/test-shots/main-screen-rel.png
 press REL
 expect calc NONE
 
-# the limit test: its verdict on the button beside the reading, its limits on the bar and in the trend. LIMITS opens
-# its panel; LIMITS again shuts it
+# the limit test on its tab: the verdict, the readings it passed and failed, the test and its limits; from any view
+# the verdict's dot on the tab's name, the limits on the bar and in the trend
 press Limits
-expect overlays limits
+expect section limits
 press Limit test
-press Limits
-expect overlays none
 frames 10
 shot target/test-shots/main-screen-limits-pass.png
 input -0.02
 frames 10
 shot target/test-shots/main-screen-limits-fail.png
+press Trend
+frames 10
+shot target/test-shots/main-screen-limits-fail-trend.png
 input 0.0423456
 press Limits
 press Limit test
-press Limits
+press Trend
+expect section trend
 expect overlays none
 
 # the section's views: each tab, then the trend again

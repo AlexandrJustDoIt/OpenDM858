@@ -114,6 +114,9 @@ tap 266 288
 expect section statistics
 shot target/test-shots/tour-section-statistics.png
 tap 373 288
+expect section limits
+shot target/test-shots/tour-section-limits.png
+tap 480 288
 expect section second
 shot target/test-shots/tour-section-second-off.png
 tap 53 288

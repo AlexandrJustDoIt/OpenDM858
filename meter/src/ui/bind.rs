@@ -98,8 +98,9 @@ pub(super) struct Binding {
     set_cards: Rc<VecModel<SettingsCard>>,
     set_titles: Rc<VecModel<SettingsTitle>>,
     set_rows: Rc<VecModel<SettingsRow>>,
-    /// The LIMITS panel's rows.
-    limits_rows: Rc<VecModel<SettingsRow>>,
+    /// The Limits view's rows (the test and its limits), and its counts.
+    limit_rows: Rc<VecModel<SettingsRow>>,
+    limit_cells: Rc<VecModel<StatCell>>,
     set_picks: Rc<VecModel<SettingsPick>>,
     set_marks: RefCell<Vec<(String, i32, i32)>>,
     /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
@@ -428,7 +429,8 @@ impl Binding {
             set_cards: Rc::new(VecModel::default()),
             set_titles: Rc::new(VecModel::default()),
             set_rows: Rc::new(VecModel::default()),
-            limits_rows: Rc::new(VecModel::default()),
+            limit_rows: Rc::new(VecModel::default()),
+            limit_cells: Rc::new(VecModel::default()),
             set_picks: Rc::new(VecModel::default()),
             set_marks: RefCell::default(),
             update: Rc::new(VecModel::default()),
@@ -441,7 +443,8 @@ impl Binding {
         g.set_settings_cards(ModelRc::from(b.set_cards.clone()));
         g.set_settings_titles(ModelRc::from(b.set_titles.clone()));
         g.set_settings_rows(ModelRc::from(b.set_rows.clone()));
-        g.set_limits_rows(ModelRc::from(b.limits_rows.clone()));
+        g.set_limit_rows(ModelRc::from(b.limit_rows.clone()));
+        g.set_limit_cells(ModelRc::from(b.limit_cells.clone()));
         g.set_settings_list(ModelRc::from(b.set_picks.clone()));
         g.set_page_items(ModelRc::from(b.page.clone()));
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
@@ -467,31 +470,18 @@ impl Binding {
         b
     }
 
-    /// The LIMITS panel, while it is open: its height, its sound's title and its rows (`layout::limits_view`). They are
-    /// drawn by the settings' row components and their taps found in the same tables - the panel and the settings are
-    /// never open together, and the settings left the tables empty.
-    fn push_limits(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
-        let g = ui.global::<UiMeter>();
-        if !app.limits_open() || app.settings_page().is_some() {
-            g.set_limits_shown(false);
-            sync_rows(&self.limits_rows, []);
+    /// The Limits view's rows while it is on show and the settings are shut: the test and its limits as Settings >
+    /// Measurement has them, without their lines, drawn by the settings' row components (the view places them) and
+    /// their taps found in the same tables - which the settings, shut, left empty.
+    fn push_limit_rows(&self, app: &App, tables: &mut Tables) {
+        if app.section_shown() != Section::Limits || app.settings_page().is_some() {
+            sync_rows(&self.limit_rows, []);
             return;
         }
-        let view = layout::limits_view(app);
-        g.set_limits_shown(true);
-        g.set_limits_height(view.panel.h as f32);
-        g.set_limits_title(view.title.1.as_str().into());
-        g.set_limits_title_y(view.title.0 as f32);
-        sync_rows(&self.limits_rows, view.rows.iter().map(|r| settings_row(&r.row, r.y, r.h, None)));
-        tables.settings_rows = view.rows.iter().map(|r| if r.row.off { None } else { r.row.kind.action() }).collect();
-        tables.settings_options = view
-            .rows
-            .iter()
-            .map(|r| match &r.row.kind {
-                Kind::Choice { options, .. } if !r.row.off => options.iter().map(|o| o.1).collect(),
-                _ => Vec::new(),
-            })
-            .collect();
+        let (test, _) = settings::limit_rows(app, false);
+        sync_rows(&self.limit_rows, test.iter().map(|r| settings_row(r, 0, layout::row_h(r), None)));
+        tables.settings_rows = test.iter().map(|r| if r.off { None } else { r.kind.action() }).collect();
+        tables.settings_options = test.iter().map(|_| Vec::new()).collect();
     }
 
     /// The settings, while they are open: the title, the column of sections with their dots, the pane's cards, titles
@@ -894,9 +884,9 @@ impl Binding {
                 self.keep_scroll(ui, List::Drop, String::new(), 0, 0);
             }
         }
-        // the settings, under a list or the keyboard opened from them; the LIMITS panel, under the keyboard
+        // the settings, under a list or the keyboard opened from them; the Limits view's rows, while they are shut
         self.push_settings(ui, app, &mut tables);
-        self.push_limits(ui, app, &mut tables);
+        self.push_limit_rows(app, &mut tables);
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 
@@ -1186,8 +1176,8 @@ fn push_counter(ui: &MainWindow, app: &App) {
 /// The scale and the limits' values go to the screen; the track comes back as it is to be drawn (bar.rs), `rows`
 /// high with its left end at the screen's column `x0`: the data sheet's part of the range (to the overload point) in
 /// the track's colour, what the range shows past it in the track's darker shade; the fill - the bar colour, orange
-/// (the warning colour) past the overload point, a quieter red when a limit failed, so the FAIL button stays the loud
-/// one; red, the danger colour, over the whole track on an overload only - and the limits' lines.
+/// (the warning colour) past the overload point, a quieter red when a limit failed, so the Limits tab's FAIL stays the
+/// loud one; red, the danger colour, over the whole track on an overload only - and the limits' lines.
 fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, rows: i32) -> Option<Bar> {
     use opendm858_dmm::core::ranges;
     let g = ui.global::<UiMeter>();
@@ -1422,6 +1412,10 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         Section::Energy => {
             b.clear_chart(ui);
             push_energy(app, b);
+        }
+        Section::Limits => {
+            b.clear_chart(ui);
+            push_limits(ui, app, b, &stats);
         }
     }
     // the trend and the histogram share one place: each draws again when it is back
@@ -1984,8 +1978,7 @@ fn signed(v: f64, dec: usize) -> String {
 
 /// The statistics since the last clear, as a table of names, values and units (docs/resolution.md): the highest, the
 /// lowest and their distance in the read-out's places, the average and the standard deviation with one place more;
-/// the drift a minute in the places of the range's uncertainty; the readings a second; and how many readings the
-/// limit test failed.
+/// the drift a minute in the places of the range's uncertainty; and the readings a second.
 fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats, wr: &Writer) {
     let unit = wr.unit.as_str();
     // the drift: the slope of the line through the readings, a minute
@@ -2005,8 +1998,6 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
         r if r >= 10.0 => format!("{r:.1}"),
         r => format!("{r:.2}"),
     };
-    // a count only where the test ran: it is on, or it failed readings before it was switched off
-    let outside = if app.limit_on || stats.outside() > 0 { stats.outside().to_string() } else { "---".to_string() };
     let cells = [
         ("Max", wr.text(stats.max()), unit),
         ("Average", wr.finer(stats.mean()), unit),
@@ -2015,9 +2006,47 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
         ("Std deviation", wr.finer(stats.sdev()), unit),
         ("Drift", drift, drift_unit.as_str()),
         ("Rate", rate, "/s"),
-        ("Outside limits", outside, ""),
     ];
     sync_rows(&b.stat_cells, cells.into_iter().map(|(name, value, unit)| StatCell { name: name.into(), value: value.into(), unit: unit.into() }));
+}
+
+/// The Limits view: the verdict in words - PASS, FAIL, Off, or a dash while the test is on with nothing to judge -
+/// and why, in the limits' unit: how far the value it judged (the reading as shown, less REL's reference) is inside
+/// the nearer limit, or past the one it failed; then the readings it passed and failed since the last clear, and the
+/// passed share (none while the test is off and has judged nothing).
+fn push_limits(ui: &MainWindow, app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats) {
+    let g = ui.global::<UiMeter>();
+    let units = settings::limit_units(app);
+    let text = |v: f64| crate::keyboard::si_text(v, units);
+    let (lo, hi) = (app.limit_lo, app.limit_hi);
+    let judged = app.newest.as_ref().map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
+    let (word, why) = match (app.limit_on, app.limit_pass, judged) {
+        (false, ..) => ("Off", "The readings are not judged".to_string()),
+        (true, None, _) => ("\u{2014}", "No reading to judge".to_string()),
+        (true, Some(true), Some(v)) if v - lo <= hi - v => ("PASS", format!("{} inside the low limit", text(v - lo))),
+        (true, Some(true), Some(v)) => ("PASS", format!("{} inside the high limit", text(hi - v))),
+        (true, Some(false), Some(v)) if v < lo => ("FAIL", format!("{} under the low limit", text(lo - v))),
+        (true, Some(false), Some(v)) => ("FAIL", format!("{} over the high limit", text(v - hi))),
+        (true, Some(pass), None) => (if pass { "PASS" } else { "FAIL" }, String::new()),
+    };
+    g.set_limit_word(word.into());
+    g.set_limit_why(why.into());
+    let (passed, failed) = (stats.passed, stats.outside());
+    let count = |n: u64| if app.limit_on || passed + failed > 0 { n.to_string() } else { "---".to_string() };
+    let share = if passed + failed == 0 {
+        "---".to_string()
+    } else {
+        format!("{:.1}", passed as f64 * 100.0 / (passed + failed) as f64)
+    };
+    let cells = [("Passed", count(passed), ""), ("Failed", count(failed), ""), ("Yield", share, "%")];
+    sync_rows(
+        &b.limit_cells,
+        cells.into_iter().map(|(name, value, unit)| StatCell {
+            name: name.into(),
+            value: value.into(),
+            unit: unit.into(),
+        }),
+    );
 }
 
 /// The power functions' energy since its reset (`App::energy_text`), in the statistics' grid: the energy, the charge

@@ -150,7 +150,7 @@ component Signal inherits Rectangle {
 
 // The kinds of row: each a name at the left and its control ending on the card's right edge (`right`).
 
-component SwitchRow inherits Rectangle {
+export component SwitchRow inherits Rectangle {
     in property <SettingsRow> line;
     in property <int> index;
     in property <length> right;
@@ -292,7 +292,7 @@ component DropRow inherits Rectangle {
 
 // A value that is typed: a box in the ground's colour, its text at the right like a fact's (the hint, dim, while it
 // is empty); a three-key box for long text.
-component TypedRow inherits Rectangle {
+export component TypedRow inherits Rectangle {
     in property <SettingsRow> line;
     in property <int> index;
     in property <length> right;
@@ -874,47 +874,6 @@ export component Settings inherits Rectangle {
             on: true;
             spacing: 0.56px;
             clicked => { Meter.settings-apply(); }
-        }
-    }
-}
-
-// The LIMITS panel: under the rail's LIMITS (PASS or FAIL while the test is on), 8 px under the rail, from the seventh
-// key column to the rail's right end. The limit test's rows as Settings > Measurement has them, without their lines of
-// explanation - the test and its limits, then its sound under a title - drawn by the rows' own components; a card's
-// padding above and under them. A touch outside shuts it, as one outside a list of the rail does.
-export component LimitsPanel inherits Rectangle {
-    property <length> px: Grid.key-x(6);
-    property <length> pw: 1024px - Grid.edge - root.px;
-    TouchArea {
-        clicked => { Meter.dismiss(); }
-    }
-    Rectangle {
-        x: root.px;
-        y: Grid.edge + Grid.rail-h + Grid.gap;
-        width: root.pw;
-        height: Meter.limits-height;
-        background: Theme.panel;
-        border-width: 1px;
-        border-color: Theme.panel-border;
-        border-radius: Grid.card-radius;
-        // a touch between the rows stays in the panel
-        TouchArea {}
-        Text {
-            x: Grid.pad;
-            y: Meter.limits-title-y;
-            height: 18px;
-            text: Meter.limits-title;
-            color: Theme.dim;
-            font-size: 14px;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
-        for r[i] in Meter.limits-rows: Rectangle {
-            y: r.y;
-            height: r.h;
-            if r.kind == 0: SwitchRow { line: r; index: i; right: root.pw - Grid.pad; }
-            if r.kind == 1: ChoiceRow { line: r; index: i; right: root.pw - Grid.pad; }
-            if r.kind == 3: TypedRow { line: r; index: i; right: root.pw - Grid.pad; }
         }
     }
 }

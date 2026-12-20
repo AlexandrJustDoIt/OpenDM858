@@ -18,7 +18,8 @@ changed once made, and it carries:
 - `status`: OVERLOAD, SATURATED (the converter at its rail), NO_SIGNAL (a counter without a whole input cycle),
   UNCAL (no calibration: a nominal scale), EXTRAPOLATED (past the outermost calibration points and the overrange:
   their outer segment extended where the data sheet no longer holds), FILTER_FILLING, FILTER_RESET, GAP (not contiguous
-  with the reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it), LIMIT_LO/HI,
+  with the reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it),
+  LIMIT_LO/HI/PASS (the limit test's verdict, while it is on),
   RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
   the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (DC
   volts on 100 mV, with OVERLOAD: the input's peaks within the reading reached where the range's amplifier comes

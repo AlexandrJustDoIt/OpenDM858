@@ -53,8 +53,6 @@ pub enum Action {
     ValueFaceSet(usize),
     /// Toggle pass/fail limit testing.
     LimitToggle,
-    /// The LIMITS panel under the rail's button (it reads PASS or FAIL while the test is on): open, or shut.
-    LimitsPanel,
     /// The limit test's sound: on PASS, on FAIL, the steady time (ms), the notes' length. Each is heard as it is
     /// picked, as a Tone is.
     LimitPass(super::limit_sound::PassSound),
@@ -558,7 +556,6 @@ impl App {
                 self.save_state();
                 self.toast = format!("Limit: {}", if self.limit_on { "on" } else { "off" });
             }
-            Action::LimitsPanel => self.toggle_limits(),
             Action::LimitPass(p) => {
                 self.limit_sound.pass = p;
                 self.save_state();
@@ -697,7 +694,7 @@ impl App {
             }
             Action::Nop => {}
             Action::Dismiss => {
-                if matches!(self.overlays().last(), Some(Overlay::List(_) | Overlay::Limits)) {
+                if matches!(self.overlays().last(), Some(Overlay::List(_))) {
                     self.pop_overlay();
                 }
             }

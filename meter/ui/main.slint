@@ -23,7 +23,7 @@ import { Keys } from "keys.slint";
 import { IconSheet } from "icons.slint";
 import { Curtain } from "curtain.slint";
 import { DropList, PowerDialog, Toast, UpdateDialog } from "overlays.slint";
-import { Settings, SettingsList, LimitsPanel } from "settings.slint";
+import { Settings, SettingsList } from "settings.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
 export { Theme, Meter, ButtonData, PageLine, IconSheet }
@@ -115,8 +115,6 @@ export component MainWindow inherits Window {
         anchor-x: Meter.list-anchor == 2 ? top.rate-x : Meter.list-anchor == 3 ? top.math-x : top.range-x;
         anchor-width: top.list-width;
     }
-    // the LIMITS panel under its button; the keyboard opens over it
-    if Meter.limits-shown: LimitsPanel {}
     if Meter.kb-shown: KeyboardSheet {}
     // the install question: over the settings (an update's page of the USB stick's files) and the screen
     if Meter.browse-confirm != "": BrowseDialog {}

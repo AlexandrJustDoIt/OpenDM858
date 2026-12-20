@@ -915,11 +915,13 @@ fn rel_and_limits_judge_the_value_as_shown() {
     rig.run(S, 0, 0);
     let r = rig.readings();
     assert!(r.iter().all(|x| !x.status.intersects(Status::LIMIT_LO | Status::LIMIT_HI)), "2.005 - 2 passes");
+    assert!(r.iter().all(|x| x.status.contains(Status::LIMIT_PASS)), "and says so");
     assert!((r[0].value - 2.005).abs() < 1e-12, "the reading stays what was measured");
     rig.input(Function::Dcv, 2.05);
     let t = rig.now + S;
     rig.run(t, 0, 0);
-    assert!(rig.readings().last().unwrap().status.contains(Status::LIMIT_HI));
+    let last = rig.readings().last().unwrap().status;
+    assert!(last.contains(Status::LIMIT_HI) && !last.contains(Status::LIMIT_PASS));
 }
 
 #[test]
