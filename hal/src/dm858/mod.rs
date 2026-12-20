@@ -31,6 +31,7 @@ pub mod tc_forward;
 pub mod tc_tables;
 pub mod thermal;
 pub mod timing;
+pub mod tmp275;
 
 #[cfg(target_os = "linux")]
 pub mod stock_hw;

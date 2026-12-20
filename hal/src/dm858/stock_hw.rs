@@ -26,6 +26,7 @@ use super::frontend::{spidev, Config, FrontEnd, FrontEndError, PowerBlock, Power
 use super::model;
 use super::range;
 use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
+use super::tmp275::Tmp275;
 
 /// 8-bit shift register (SN74AHC595) control: shift MSB-first (b7→b0), Qn=bn, latch after 8 bits.
 pub trait Shift595: Send {
@@ -349,6 +350,16 @@ fn decode_resistance(config: Config, count: f64, dbg: &mut String) -> Option<(f6
     Some((ohms, overload))
 }
 
+/// The configuration a thermocouple's conversion decodes by: the Sensor row is DC volts' 100 mV row, so its count reads
+/// by that range's calibration; any other configuration as it is.
+fn sensor_as_dcv(config: Config) -> Config {
+    if config.function == WireFunction::Sensor {
+        Config { function: WireFunction::Dcv, range: 0, ..config }
+    } else {
+        config
+    }
+}
+
 /// DCV/ACV decode using stock calibration points when available.
 /// The cali interpolation shared by the decodes, without a fallback (for functions whose count is
 /// not an AD1 code, like capacitance's comparator period).
@@ -616,15 +627,29 @@ const PROBE_R28: u8 = 0x31;
 const PROBE_DROP: usize = 2;
 const PROBE_TAKE: usize = 8;
 
-/// The die sensor's codes (`lo` at SAD1I 10, `hi` at 11) as degrees C: the transfer the Sensor function's cold
-/// junction reads by, the DM40's and provisional - its absolute value is uncertain by some kelvin, its changes are the
-/// sensor's.
-pub fn die_celsius(lo: f64, hi: f64) -> f64 {
-    (hi - lo) / 640_000.0 * 314.15 - 289.15
+/// The die sensor's code by HYCON's temperature calculation (DS-HY3131 12.4): TCode = (TCode2 - TCode1) / 2 of its two
+/// outputs - `lo` at SAD1I 10, `hi` at 11 - which takes the sensor's offset out.
+pub fn die_tcode(lo: f64, hi: f64) -> f64 {
+    (hi - lo) / 2.0
 }
 
-/// The in-flight sensor mux sequence: R33 0xAE / 0xAC / 0xAF over 700/800 ms phases. The
-/// phases run across reads instead of sleeping, so the UI keeps drawing while it settles.
+/// The die sensor's own offset, kelvin: its code is proportional to the absolute temperature plus this (HYCON: about
+/// -3.15 K).
+pub const DIE_TOS_K: f64 = -3.15;
+
+/// The gain, codes a kelvin, that reads `tcode` as `celsius`: HYCON's single-point calibration.
+pub fn die_gain(tcode: f64, celsius: f64) -> f64 {
+    tcode / (celsius + 273.15 + DIE_TOS_K)
+}
+
+/// The die's temperature, degrees C, from its code at `gain`.
+pub fn die_celsius(tcode: f64, gain: f64) -> f64 {
+    tcode / gain - 273.15 - DIE_TOS_K
+}
+
+/// The TMP275 is read at most this often: a 12-bit conversion takes it up to 0.3 s, so oftener reads the same one.
+const CJ_EVERY: Duration = Duration::from_millis(250);
+
 /// The ramp ranges' charge cycle (`cap.rs`): resting on the discharge row since, or charging on the range's own row -
 /// since when, AD1's conversions seen since, the first one taken (its number and result), when INTF was last looked
 /// at, and whether a look came so late after the one before that a conversion may have gone unseen.
@@ -643,16 +668,6 @@ const CAP_GATE_LONGEST: Duration = Duration::from_millis(1600);
 const CAP_RAMP_LATE: Duration = Duration::from_millis(500);
 /// ... and looks at INTF further apart than this may miss one of AD1's 25 ms conversions: that charge is not counted.
 const CAP_RAMP_LOOK: Duration = Duration::from_millis(20);
-
-#[derive(Clone, Copy)]
-struct SensorSeq {
-    phase: u8,
-    deadline: std::time::Instant,
-    a: i32,
-    b: i32,
-    b1: i32,
-    cj: f32,
-}
 
 pub struct StockFrontEnd<R: Shift595 = Noop595> {
     spi: spidev::SpiDev,
@@ -696,7 +711,11 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// has finished and several windows accumulate before a publication (one window at 1 kHz
     /// holds 53 periods, i.e. ±2% of one count of noise).
     freq_restart_at: Option<std::time::Instant>,
-    sensor_seq: Option<SensorSeq>,
+    /// The TMP275 beside the jacks, the thermocouples' cold junction (none without TWI4), and its last reading.
+    cj_sensor: Option<Tmp275>,
+    cj_last: Option<(std::time::Instant, f64)>,
+    /// The die sensor's gain, codes a kelvin, set at the run's first probe (`die_gain`).
+    die_gain: Option<f64>,
     /// The die-temperature probe running in place of the measurement, if one is, and the temperature the last one
     /// found until it is taken.
     probe: Option<DieProbe>,
@@ -770,7 +789,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             cap_ramp: CapRamp::Resting(std::time::Instant::now()),
             cap_history: cap::RampHistory::default(),
             freq_restart_at: None,
-            sensor_seq: None,
+            cj_sensor: Tmp275::open(),
+            cj_last: None,
+            die_gain: None,
             probe: None,
             die: None,
             settle_until: None,
@@ -962,8 +983,7 @@ impl<R: Shift595> StockFrontEnd<R> {
     /// 0xFC0000 gate preset leaves the counter stuck at the preset on this hardware, CTA frozen
     /// at 0xFC0000) and restarted after each harvest, so a window covers the time since the
     /// previous one; several windows accumulate before a publication (one window at 1 kHz counts
-    /// 53 periods - ±2% of one count of noise) and the published value stands in between,
-    /// DM40-style.
+    /// 53 periods - ±2% of one count of noise) and the published value stands in between.
     fn read_counter(&mut self, period: bool) -> Result<RawReading, FrontEndError> {
         let now = std::time::Instant::now();
         let mut dbg = String::from("freq ");
@@ -1246,7 +1266,21 @@ impl<R: Shift595> StockFrontEnd<R> {
             return Ok(());
         }
         self.end_die_probe(&p.row);
-        let die = die_celsius(p.lo, mean);
+        let tcode = die_tcode(p.lo, mean);
+        let gain = match self.die_gain {
+            Some(g) => g,
+            None => {
+                // HYCON's single point: the TMP275's temperature at the run's first probe - the board the chip sits
+                // on, the die's own from a cold start (warmer since a start, the die reads low by what it is above the
+                // board); 25 C without the TMP275, as HYCON's example takes
+                let at = self.cold_junction().unwrap_or(25.0);
+                let g = die_gain(tcode, at);
+                eprintln!("opendm858: die sensor gain {g:.2} codes/K, read as {at:.2} C at its first probe");
+                self.die_gain = Some(g);
+                g
+            }
+        };
+        let die = die_celsius(tcode, gain);
         self.die = Some(die);
         eprintln!("opendm858: die {die:.3} C, {} ms (lo {:?} hi {:?})", p.started.elapsed().as_millis(), p.lo_codes, p.codes);
         Ok(())
@@ -1280,94 +1314,53 @@ impl<R: Shift595> StockFrontEnd<R> {
         self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_nanos(wait));
     }
 
-    /// Sensor input, the K thermocouple sequenced on the HY3131 (the
-    /// sensor mux in R33: 0xAE / 0xAC / 0xAF over 700/800 ms phases): one code of the internal
-    /// cold-junction sensor, its second (the CJ from their difference), then the thermocouple EMF.
-    /// The circuit constants (the CJ transfer, the mV scale, the -26 offset) are the DM40's and
-    /// stand provisionally until the DM858's own are measured (docs/dm858-hy3131.md, the queue).
+    /// A thermocouple, as the stock measures it: the Sensor row is DC volts' 100 mV row, so AD1's conversion is the EMF
+    /// through that range's calibration (`cali_0_0`, the user's points with it), and the cold junction is the TMP275
+    /// beside the jacks (`tmp275`). The value is the cold junction plus the EMF's temperature against 0 C, the junction
+    /// in `internal_temp_c`: the adapter takes the EMF back from them and the core compensates where it is exact, in
+    /// the EMF (`sensor::tc_compensated`). Without the TMP275 a reading has no junction and is no number.
     fn read_sensor(&mut self) -> Result<Option<RawReading>, FrontEndError> {
-        let now = std::time::Instant::now();
-        let seq = match self.sensor_seq {
-            None => {
-                // phase 0: mux to the first cold-junction sensor and let it settle - reading
-                // its code straight after the switch (as the first version did) returns a stale
-                // code and the cold junction computes to -123 C
-                self.spi.write(&[0x33 << 1, 0xaf])?;
-                self.sensor_seq = Some(SensorSeq {
-                    phase: 0,
-                    deadline: now + Duration::from_millis(700),
-                    a: 0,
-                    b: 0,
-                    b1: 0,
-                    cj: 0.0,
-                });
-                return Ok(None);
-            }
-            Some(seq) => seq,
-        };
-        if now < seq.deadline {
-            return Ok(None); // the mux is still settling; the UI keeps the last reading
-        }
-        if seq.phase == 0 {
-            // phase 1: the first CJ code, then mux 0xAE for its second
-            let a = self.ad1_count()?;
-            self.spi.write(&[0x33 << 1, 0xae])?;
-            self.sensor_seq = Some(SensorSeq {
-                phase: 1,
-                deadline: now + Duration::from_millis(700),
-                a,
-                b: 0,
-                b1: 0,
-                cj: 0.0,
-            });
-            return Ok(None);
-        }
-        if seq.phase == 1 {
-            // phase 2: second CJ code (their difference is the cold junction), mux 0xAC.
-            // The first acq after the settle is read twice for the trace: if the first code
-            // is stale the second one shows it.
-            let b1 = self.ad1_count()?;
-            let b = self.ad1_count()?;
-            let cj = die_celsius(b as f64, seq.a as f64) as f32;
-            // the cold junction is the die's temperature: a probe in this function takes it
-            self.die = Some(cj as f64);
-            self.spi.write(&[0x33 << 1, 0xac])?;
-            self.sensor_seq = Some(SensorSeq { phase: 2, deadline: now + Duration::from_millis(800), a: seq.a, b, b1, cj });
-            return Ok(None);
-        }
-        // phase 3: the thermocouple EMF, mux 0xAF back to the TC input
-        let c = self.ad1_count()?;
-        self.spi.write(&[0x33 << 1, 0xaf])?;
-        self.sensor_seq = None;
-        let vtc_mv = c as f64 * 1.25 / 0.9 * 100.0 / 8_388_606.0;
+        let Some((bytes, at)) = self.new_conversion()? else { return Ok(None) };
+        let ad = super::frontend::AdRaw { bytes, len: 16 };
+        let mut dbg = String::from("sensor ");
+        let emf = decode_reading(sensor_as_dcv(self.config), &ad, &mut dbg);
+        let cj = self.cold_junction();
         let ty = self.config.sensor;
-        // Raw and uncalibrated on purpose: the CJ transfer is still the DM40's provisional
-        // one, and the per-unit offset/scale belongs to the calibration function (to come),
-        // not to a constant baked in here. Until then the temperature reads with the CJ
-        // transfer's own error (about +24 C at room against a Fluke).
-        let t = match super::sensor::tc_temp(ty, vtc_mv) {
-            Some(t) => seq.cj as f64 + t,
-            None => f64::NAN,
+        let t = match (emf, cj) {
+            (Some((v, false)), Some(cj)) => super::sensor::tc_temp(ty, v * 1e3).map(|t| cj + t),
+            _ => None,
         };
-        let ol = !t.is_finite() || !(-40.0..=1000.0).contains(&t);
-        self.last_error = None;
+        self.last_error = cj.is_none().then(|| "no cold junction: the TMP275 on TWI4 does not answer".to_string());
         self.last_debug = Some(format!(
-            "sensor {ty:?} a={} b1={} b={} c={} cj={:.2} vtc={:.4}mV t={:.2} ol={ol}",
-            seq.a, seq.b1, seq.b, c, seq.cj, vtc_mv, t
+            "{dbg} {ty:?} emf={} cj={} t={}",
+            emf.map_or("-".into(), |(v, ov)| format!("{:.5}mV{}", v * 1e3, if ov { " ov" } else { "" })),
+            cj.map_or("-".into(), |c| format!("{c:.3}")),
+            t.map_or("-".into(), |t| format!("{t:.3}"))
         ));
         Ok(Some(RawReading {
             function: self.config.function,
             range: self.config.range,
-            value: t,
-            overload: ol,
-            timestamp_ns: 0,
+            value: t.unwrap_or(f64::NAN),
+            overload: t.is_none(),
+            timestamp_ns: at,
             duty_pct: None,
-            // the cold junction is this reading's own internal temperature - what the two CJ codes above measured
-            internal_temp_c: Some(seq.cj as f64),
+            internal_temp_c: cj,
             peaks_over: false,
             extrapolated: false,
             under: false,
         }))
+    }
+
+    /// The cold junction's temperature from the TMP275, degrees C: its last reading when younger than [`CJ_EVERY`];
+    /// none without the sensor or when it does not answer.
+    fn cold_junction(&mut self) -> Option<f64> {
+        let now = std::time::Instant::now();
+        if let Some((_, t)) = self.cj_last.filter(|(when, _)| now.duration_since(*when) < CJ_EVERY) {
+            return Some(t);
+        }
+        let t = self.cj_sensor.as_mut()?.celsius()?;
+        self.cj_last = Some((now, t));
+        Some(t)
     }
 
     /// ACV/ACI over the HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
@@ -1632,15 +1625,13 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         Ok(super::frontend::AdRaw { bytes, len: 16 })
     }
 
-    /// The die probe on every function but Sensor, whose cold junction is the die's temperature already, and the
-    /// capacitance ramp ranges, whose charge AD1 measures (a probe would take AD1 in the middle of one).
+    /// The die probe on every function but the capacitance ramp ranges, whose charge AD1 measures (a probe would take
+    /// AD1 in the middle of one).
     fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
         if !self.policy.hy3131 {
             return Err(FrontEndError::NotImplemented);
         }
-        if self.config.function == WireFunction::Sensor
-            || (self.config.function == WireFunction::Cap && cap::is_ramp(self.config.range))
-        {
+        if self.config.function == WireFunction::Cap && cap::is_ramp(self.config.range) {
             return Ok(false);
         }
         if self.probe.is_some() {
@@ -1873,10 +1864,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     }
 
     fn calibration_id(&self) -> u32 {
-        if self.config.function == WireFunction::Sensor {
-            return 0;
-        }
-        match cal_file_of(&self.config) {
+        match cal_file_of(&sensor_as_dcv(self.config)) {
             None => 1,
             Some((f, r)) => load_cal_points(f, r).map_or(0, |(pts, _, _)| cal_id(&pts)),
         }
@@ -1972,13 +1960,28 @@ mod tests {
 
     /// A point of the user's past full scale (130 mV on 100 mV) adds a segment and rescales nothing: the factory's
     /// largest reference stays the range's full scale.
-    /// The die sensor's codes as degrees C: the Sensor function's cold-junction transfer - the codes measured on the
-    /// unit warm (a-b about 670000) read 39.9 C on it, and a kelvin is some 2037 codes.
+    /// The die sensor by HYCON's calculation: the two outputs' half difference; one known temperature gives the gain,
+    /// and the code follows the absolute temperature less 3.15 K from there - codes measured on a meter (TCode 335 168)
+    /// taken as 25 C read 25 C, a kelvin more is the gain's codes more.
     #[test]
-    fn the_die_sensor_reads_by_the_cold_junction_transfer() {
-        assert!((die_celsius(-328_080.0, 342_256.0) - 39.890).abs() < 0.001);
-        let k = 640_000.0 / 314.15;
-        assert!((die_celsius(0.0, 670_000.0 + k) - die_celsius(0.0, 670_000.0) - 1.0).abs() < 1e-9);
+    fn the_die_sensor_reads_by_hycons_calculation() {
+        let tcode = die_tcode(-328_080.0, 342_256.0);
+        assert_eq!(tcode, 335_168.0);
+        let g = die_gain(tcode, 25.0);
+        assert!((g - 335_168.0 / 295.0).abs() < 1e-9, "{g}");
+        assert!((die_celsius(tcode, g) - 25.0).abs() < 1e-9);
+        assert!((die_celsius(tcode + g, g) - 26.0).abs() < 1e-9);
+        // proportional to the absolute temperature plus the offset: 25 C is 295 K of it, twice the code 590 K
+        assert!((die_celsius(2.0 * tcode, g) - (590.0 - 273.15 + 3.15)).abs() < 1e-9);
+    }
+
+    /// A thermocouple's conversion decodes as DC volts' 100 mV range; the other functions as they are.
+    #[test]
+    fn a_thermocouple_reads_by_the_100_mv_calibration() {
+        let tc = cfg(WireFunction::Sensor, 0);
+        assert_eq!((sensor_as_dcv(tc).function, sensor_as_dcv(tc).range), (WireFunction::Dcv, 0));
+        assert_eq!(cal_file_of(&sensor_as_dcv(tc)), Some((0, 0)));
+        assert_eq!(sensor_as_dcv(cfg(WireFunction::Ohm2, 3)), cfg(WireFunction::Ohm2, 3));
     }
 
     #[test]

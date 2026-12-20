@@ -29,9 +29,6 @@ const PROBE_POLL_NS: u64 = 2_000_000;
 /// How long a counter's published value may stand unchanged before it counts again: the old front end publishes at
 /// least this often.
 const COUNTER_REPEAT_NS: u64 = 2_000_000_000;
-/// The old front end's sensor cycle, one temperature: the cold junction's two codes and then the thermocouple's, each
-/// after its mux settles (700 + 700 + 800 ms).
-const SENSOR_CYCLE_NS: u64 = 2_200_000_000;
 
 pub struct Legacy<F> {
     fe: F,
@@ -144,10 +141,6 @@ impl<F: FrontEnd> Converter for Legacy<F> {
         self.index = 0;
         self.last = None;
         self.timing = Timing { settle_ns: 0, discard: 1, ..timing::timing(&cfg) };
-        if cfg.function == WireFunction::Sensor {
-            // one temperature a cycle: a reading of its own
-            self.timing.period_ns = SENSOR_CYCLE_NS;
-        }
         Ok(Configured { epoch: self.epoch, timing: self.timing, cal: self.fe.calibration_id() })
     }
 

@@ -114,8 +114,7 @@ its own test with the fix in place:
   against spikes on autorange's steps.
 - **Power on 3 A and 10 A**: "OP1 reads the mA jack at its rail"; R25 is `d3`/`d1` on those rows.
 
-Seen the same every time, so not lost bits: the thermocouple's cold junction 24 C high, continuity 5 % off two-wire
-ohms, AD3's rise after a start at input gain 2, the counters counting on the 100 mV range only.
+Seen the same every time, so not lost bits: continuity 5 % off two-wire ohms, AD3's rise after a start at input gain 2, the counters counting on the 100 mV range only.
 
 ## Still open
 
