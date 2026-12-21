@@ -23,6 +23,20 @@ out="$here/initramfs.cpio.gz"
 [ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
 [ -f "$busybox" ] || { echo "missing $busybox (ARM busybox binary)" >&2; exit 1; }
 
+# The app must be this tree's. One left from another commit would go out under this version: About names the
+# version and the build the app was made from, so a meter would show the old one and be offered the update it
+# already has, again and again. A build of this commit with changes on top (-dirty) is fine for a test image;
+# release.sh takes a clean one only. The About line is one string in the binary (meter/src/app/settings.rs).
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../meter/Cargo.toml" | head -1)
+commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
+if ! grep -a -q -F "OpenDM858 $version, build $commit" "$meter"; then
+	echo "$meter is not this tree's app (OpenDM858 $version, build $commit): it says" \
+		"\"$(grep -a -o -m1 'OpenDM858 [0-9][0-9A-Za-z.-]*, build [0-9a-f]*' "$meter" | head -1)\"" >&2
+	echo "build it again: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2
+	[ "${OPEN_DM_ANY_APP:-}" = 1 ] || exit 1
+	echo "OPEN_DM_ANY_APP=1: packing it anyway" >&2
+fi
+
 command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || {
 	echo "need arm-linux-gnueabihf-gcc (sudo kernel/sunxi/setup-host.sh)" >&2; exit 1; }
 if [ ! -x "$kdgraphics" ] || [ "$here/kdgraphics.c" -nt "$kdgraphics" ]; then
