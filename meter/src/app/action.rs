@@ -210,9 +210,10 @@ pub enum Action {
     UpdateDownload,
     /// The popup: away until the next start.
     UpdateLater,
-    /// The popup or System > Updates: the release's notes; and back from them.
+    /// The curtain's Software pane or System > Updates: the popup, on the release's notes.
     UpdateNotes,
-    NotesBack,
+    /// The popup: one of its tabs - the release, or what is new in it.
+    UpdateTab(super::UpdateTab),
     /// Display > Scale: the trend's value scale.
     TrendScaleSet(TrendScale),
     /// The filters, from the Display page; one of `FILTERS`.
@@ -369,7 +370,7 @@ impl Action {
                 | Action::TrendValueZoom { .. }
                 | Action::UpdateLater
                 | Action::UpdateNotes
-                | Action::NotesBack
+                | Action::UpdateTab(_)
                 | Action::KbInput(_)
                 | Action::KbDel
                 | Action::KbPoint
@@ -938,7 +939,7 @@ impl App {
             Action::UpdateDownload => self.update_download(),
             Action::UpdateLater => self.update_later(),
             Action::UpdateNotes => self.update_notes(),
-            Action::NotesBack => self.notes_back(),
+            Action::UpdateTab(t) => self.ota.tab = t,
             Action::TrendScaleSet(scale) => {
                 self.trend.set_scale(scale);
                 self.save_state();
@@ -1040,7 +1041,7 @@ impl App {
                     self.net.wifi_ssid = w.ssid.clone();
                     self.net.wifi_on = true;
                 }
-                self.open_settings(Page::section(super::SettingsSection::Network));
+                // (the page stays: the chosen network's password is on it)
             }
             Action::WarmupChecksToggle => {
                 self.warmup_checks = !self.warmup_checks;
@@ -1197,9 +1198,6 @@ impl App {
                 }
                 self.net.wifi_ssid = text;
                 self.net.wifi_on = true;
-                if self.settings_page().is_some() {
-                    self.open_settings(Page::section(super::SettingsSection::Network));
-                }
             }
             KbTarget::WifiPsk => self.net.wifi_psk = text,
             KbTarget::HostName => self.set_host_name(text),

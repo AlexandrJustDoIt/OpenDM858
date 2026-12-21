@@ -69,68 +69,210 @@ export component DropList inherits Rectangle {
     }
 }
 
-// A newer release on GitHub, over a dimmed screen: what it is, the download's progress or failure, and Later /
-// What's new / Download (src/ui/layout.rs `UPDATE_DIALOG`, `update_popup_items`). Only its buttons act.
-export component UpdateDialog inherits Rectangle {
+// A newer release on GitHub (src/app/ota.rs `UpdateWords`), as the measurement popup has it: one opaque box on the
+// screen's centre over the screen dimmed, its tab strip inside its outline - the release on the first tab (its facts,
+// a line each, and what DOWNLOAD does, or the download's progress or failure), its notes on the second (a heading per
+// part, its points a list with a bullet each and their next lines under the first's words, scrolling: src/ui/layout.rs
+// `note_layout`) - and LATER at its foot's left, DOWNLOAD lit at its right, dim while it downloads. Only its buttons
+// act.
+export component UpdatePopup inherits Rectangle {
+    // the box: 800 x 552 on the screen's centre; the tab strip 44 px; the body 24 px in, its title's row 32 px
+    property <length> box-w: 800px;
+    property <length> box-h: 552px;
+    property <length> strip: 44px;
+    property <length> pad: 24px;
+    property <length> row-h: 56px;
+    property <length> btn-w: 2 * Grid.key-w + Grid.gap;
+    property <length> rows-y: root.strip + 22px + 32px + 8px;
+    property <length> right: root.box-w - root.pad;
+    // the notes' room (src/ui/layout.rs `UPDATE_NOTES`): under the title, 12 px over the foot's buttons, 8 px left at
+    // its right for the scroll mark
+    property <length> notes-w: root.right - root.pad - 8px;
+    property <length> notes-h: root.box-h - root.pad - 52px - 12px - root.rows-y;
     background: #0000008c;
+    // (the screen under it takes no touch)
     TouchArea {}
-    dialog := Rectangle {
-        x: (parent.width - 600px) / 2;
-        y: 140px;
-        width: 600px;
-        height: 270px;
+    Rectangle {
+        x: (parent.width - root.box-w) / 2;
+        y: (parent.height - root.box-h) / 2;
+        width: root.box-w;
+        height: root.box-h;
         background: Theme.panel;
         border-width: 1px;
-        border-color: Theme.accent;
-        border-radius: 8px;
+        border-color: Theme.panel-border;
+        border-radius: Grid.card-radius;
+        clip: true;
+        // a touch between its controls stays in it
         TouchArea {}
-        Text {
-            x: 20px;
-            y: 22px;
-            width: parent.width - 40px;
-            height: 36px;
-            text: Meter.update-title;
-            color: Theme.text;
-            font-size: 22px;
-            font-weight: 500;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        // the tab strip on the ground, inside the outline
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: root.strip - 1px;
+            background: Theme.bg;
         }
-        Text {
-            x: 20px;
-            y: 66px;
-            width: parent.width - 40px;
-            height: 26px;
-            text: Meter.update-detail;
-            color: Theme.dim;
+        HorizontalLayout {
+            x: 8px;
+            y: 8px;
+            height: root.strip - 8px;
+            spacing: 4px;
+            alignment: start;
+            for t[k] in [{ word: "Update", name: "Update tab" }, { word: "What\u{2019}s new", name: "What's new tab" }]: Rectangle {
+                width: word.preferred-width + 32px;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                background: Meter.update-tab == k ? Theme.panel : transparent;
+                accessible-role: button;
+                accessible-label: t.name;
+                accessible-action-default => { Meter.update-tab-set(k); }
+                word := Text {
+                    x: 16px;
+                    height: parent.height;
+                    text: t.word;
+                    color: Meter.update-tab == k ? Theme.text : Theme.dim;
+                    font-size: 14px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    clicked => { Meter.update-tab-set(k); }
+                }
+            }
+        }
+        // the title: the version, large, and what the release is beside it
+        HorizontalLayout {
+            x: root.pad;
+            y: root.strip + 22px;
+            height: 32px;
+            spacing: 14px;
+            alignment: start;
+            Text {
+                text: Meter.update-title;
+                color: Theme.text;
+                font-size: 24px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            Text {
+                text: Meter.update-kind;
+                color: Theme.dim;
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+        }
+
+        // ---- the release: its facts, a name and its value each, and the note under them
+        if Meter.update-tab == 0: Rectangle {
+            for f[i] in Meter.update-facts: Rectangle {
+                x: 0px;
+                y: root.rows-y + i * root.row-h;
+                width: root.box-w;
+                height: root.row-h;
+                Text {
+                    x: root.pad;
+                    width: 300px;
+                    height: parent.height;
+                    text: f.name;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: root.right - self.width;
+                    width: 400px;
+                    height: parent.height;
+                    text: f.value;
+                    color: Theme.label;
+                    font-size: 16px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Text {
+                x: root.pad;
+                y: root.rows-y + Meter.update-facts.length * root.row-h + 12px;
+                width: root.right - root.pad;
+                text: Meter.update-note;
+                color: Meter.update-busy ? Theme.text : Theme.dim;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+        }
+
+        // ---- what is new in it: the notes, scrolling
+        if Meter.update-tab == 1: Rectangle {
+            notes := Flickable {
+                x: root.pad;
+                y: root.rows-y;
+                width: root.notes-w;
+                height: root.notes-h;
+                content-width: self.width;
+                content-height: Meter.update-notes-height;
+                content-y <=> Meter.update-notes-scroll;
+                for l in Meter.update-lines: Rectangle {
+                    x: 0px;
+                    y: l.y;
+                    width: root.notes-w;
+                    height: l.kind == 2 ? 22px : 20px;
+                    // an item's bullet, in the indent's room on its first line
+                    if l.kind == 1: Rectangle {
+                        x: 7px;
+                        y: (parent.height - self.height) / 2;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.label;
+                    }
+                    Text {
+                        x: l.kind == 1 || l.kind == 3 ? 20px : 0px;
+                        y: 0px;
+                        width: parent.width - self.x;
+                        height: parent.height;
+                        text: l.text;
+                        color: l.kind == 2 ? Theme.text : Theme.label;
+                        font-size: l.kind == 2 ? 16px : 14px;
+                        font-weight: l.kind == 2 ? 500 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+            ScrollMark {
+                x: root.right - self.width;
+                y: notes.y;
+                room: notes.height;
+                content: Meter.update-notes-height;
+                scrolled: Meter.update-notes-scroll;
+            }
+        }
+
+        // LATER; DOWNLOAD, lit, dim while it downloads
+        Btn {
+            x: root.pad;
+            y: root.box-h - root.pad - self.height;
+            width: root.btn-w;
+            height: 52px;
+            text: "LATER";
+            name: "Later";
             font-size: 14px;
-            font-weight: 500;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
+            spacing: 0.56px;
+            clicked => { Meter.update-later(); }
         }
-        Text {
-            x: 20px;
-            y: 104px;
-            width: parent.width - 40px;
-            height: 64px;
-            text: Meter.update-progress;
-            color: Theme.text;
+        Btn {
+            x: root.right - root.btn-w;
+            y: root.box-h - root.pad - self.height;
+            width: root.btn-w;
+            height: 52px;
+            text: "DOWNLOAD";
+            name: "Download";
             font-size: 14px;
-            font-weight: 500;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        for it[i] in Meter.update-items: Btn {
-            x: it.x - dialog.x;
-            y: it.y - dialog.y;
-            width: it.w;
-            height: it.h;
-            text: it.text;
-            name: it.label;
-            active: it.active;
-            clicked => { Meter.update-item(i); }
+            spacing: 0.56px;
+            on: true;
+            enabled: !Meter.update-busy;
+            clicked => { Meter.update-download(); }
         }
     }
 }

@@ -22,7 +22,7 @@ use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Met
 use super::{CalMark, LimitRuler};
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
-use super::{DialLabel, PickCell};
+use super::{DialLabel, NoteLine, PickCell};
 use crate::app::settings::{self, Kind};
 use crate::app::{full_scale_label, Action, App, ListKind, Overlay, Places, Screen, Section, SettingsSection, Severity, TrendScale, DEFAULT_VALUE_FACE};
 use super::layout::{self, Button};
@@ -105,9 +105,9 @@ pub(super) struct Binding {
     limit_cells: Rc<VecModel<StatCell>>,
     set_picks: Rc<VecModel<SettingsPick>>,
     set_marks: RefCell<Vec<(String, i32, i32)>>,
-    /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
-    update: Rc<VecModel<ButtonData>>,
-    notes: Rc<VecModel<PageLine>>,
+    /// the popup of a newer release: its facts; its notes as lines, and the release they are of
+    update_facts: Rc<VecModel<CurtainFact>>,
+    notes: Rc<VecModel<NoteLine>>,
     notes_of: RefCell<String>,
     /// the date picker's grid, the time picker's dial labels, and the hand drawn last (its place; NaN: none)
     pick_cells: Rc<VecModel<PickCell>>,
@@ -153,7 +153,7 @@ impl List {
         match self {
             List::Settings => "Settings::pane",
             List::Drop => "DropList::flick",
-            List::Notes => "NotesPage::flick",
+            List::Notes => "UpdatePopup::notes",
             List::Pick => "SettingsList::flick",
             List::Column => "Settings::column",
         }
@@ -165,7 +165,7 @@ impl List {
         match self {
             List::Settings => g.get_settings_scroll(),
             List::Drop | List::Pick => g.get_list_scroll(),
-            List::Notes => g.get_notes_scroll(),
+            List::Notes => g.get_update_notes_scroll(),
             List::Column => g.get_settings_nav_scroll(),
         }
     }
@@ -175,7 +175,7 @@ impl List {
         match self {
             List::Settings => g.set_settings_scroll(y),
             List::Drop | List::Pick => g.set_list_scroll(y),
-            List::Notes => g.set_notes_scroll(y),
+            List::Notes => g.set_update_notes_scroll(y),
             List::Column => g.set_settings_nav_scroll(y),
         }
     }
@@ -304,9 +304,9 @@ impl Binding {
         let pane = layout::pane_room(g.get_settings_pending());
         // each list that scrolls: where a button by that label is in it (its top on the screen, not scrolled, and its
         // height), its room's top and height, and the height of all of it
-        // (a list's choices: a row high, 56 px or 72, 8 px apart)
+        // (a list's choices: tiles, 48 px or 64, `LIST_GAP` apart)
         let pick_h = g.get_settings_list_pick_h();
-        let picks_at = |i: usize| g.get_list_y() + i as f32 * (pick_h + 8.0);
+        let picks_at = |i: usize| g.get_list_y() + i as f32 * (pick_h + layout::LIST_GAP as f32);
         let found = [
             (List::Settings, self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)), pane.y as f32, pane.h as f32, g.get_settings_content_height()),
             (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
@@ -329,37 +329,31 @@ impl Binding {
         false
     }
 
-    /// What's new: the notes of the release on offer as lines, made when the release changes; a new one starts at the
-    /// top.
-    fn push_notes(&self, ui: &MainWindow, app: &App) {
+    /// The popup of a newer release: its tab, its words, and its notes as lines - laid out when the release changes; a
+    /// new one's start at the top. (The power menu, when it is open, is the only popup on the screen.)
+    fn push_update(&self, ui: &MainWindow, app: &App) {
         let g = ui.global::<UiMeter>();
-        let release = app.ota.release().filter(|_| app.screen == Screen::Notes);
-        g.set_notes_shown(release.is_some());
-        let Some(r) = release else {
+        let words = app.update_words().filter(|_| app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound)) && !app.power_menu_open());
+        g.set_update_shown(words.is_some());
+        let Some(w) = words else {
             self.keep_scroll(ui, List::Notes, String::new(), 0, 0);
             return;
         };
-        const LINE: i32 = 22;
-        if *self.notes_of.borrow() != r.tag {
-            *self.notes_of.borrow_mut() = r.tag.clone();
-            g.set_notes_title(format!("What's new in {} ({})", r.version, r.date).into());
-            let notes = if r.notes.trim().is_empty() { "No notes with this release." } else { r.notes.as_str() };
-            let lines = crate::app::note_lines(notes, 118);
-            g.set_notes_content_height((lines.len() as i32 * LINE + 8) as f32);
-            sync_rows(
-                &self.notes,
-                lines.into_iter().enumerate().map(|(i, (heading, text))| PageLine {
-                    key: SharedString::new(),
-                    text: text.into(),
-                    kind: if heading { 2 } else { 0 },
-                    base: (16 + i as i32 * LINE) as f32,
-                }),
-            );
+        g.set_update_tab(i32::from(app.ota.tab == crate::app::UpdateTab::Notes));
+        g.set_update_title(w.title.as_str().into());
+        g.set_update_kind(w.kind.into());
+        sync_rows(&self.update_facts, w.facts.iter().map(|(name, value)| CurtainFact { name: (*name).into(), value: value.as_str().into(), warn: false }));
+        g.set_update_note(w.note.as_str().into());
+        g.set_update_busy(w.downloading);
+        if *self.notes_of.borrow() != w.tag {
+            *self.notes_of.borrow_mut() = w.tag.clone();
+            let notes = if w.notes.trim().is_empty() { "No notes came with this release." } else { w.notes.as_str() };
+            let (lines, height) = layout::note_layout(&crate::app::note_blocks(notes), layout::UPDATE_NOTES.w);
+            g.set_update_notes_height(height as f32);
+            sync_rows(&self.notes, lines.into_iter().map(|l| NoteLine { text: l.text.into(), y: l.y as f32, kind: l.kind }));
         }
-        // the notes' room (ui/pages.slint `NotesPage`): the body less the title's and the Back button's
-        let room = 478 - 44 - 44 - 2 * 16;
-        let content = g.get_notes_content_height() as i32;
-        self.keep_scroll(ui, List::Notes, r.tag.clone(), content, room);
+        let content = g.get_update_notes_height() as i32;
+        self.keep_scroll(ui, List::Notes, w.tag, content, layout::UPDATE_NOTES.h);
     }
 
     /// The trend's value axis on show (low, high), as drawn on the last frame.
@@ -439,7 +433,7 @@ impl Binding {
             limit_cells: Rc::new(VecModel::default()),
             set_picks: Rc::new(VecModel::default()),
             set_marks: RefCell::default(),
-            update: Rc::new(VecModel::default()),
+            update_facts: Rc::new(VecModel::default()),
             notes: Rc::new(VecModel::default()),
             notes_of: RefCell::default(),
             pick_cells: Rc::new(VecModel::default()),
@@ -460,8 +454,8 @@ impl Binding {
         g.set_page_items(ModelRc::from(b.page.clone()));
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
         g.set_browse_confirm_items(ModelRc::from(b.confirm.clone()));
-        g.set_update_items(ModelRc::from(b.update.clone()));
-        g.set_notes_lines(ModelRc::from(b.notes.clone()));
+        g.set_update_facts(ModelRc::from(b.update_facts.clone()));
+        g.set_update_lines(ModelRc::from(b.notes.clone()));
         g.set_kb_keys(ModelRc::from(b.keys.clone()));
         g.set_main_cells(ModelRc::from(b.main_cells.clone()));
         g.set_second_cells(ModelRc::from(b.second_cells.clone()));
@@ -824,7 +818,7 @@ impl Binding {
     /// down, nor under the settings. Else their bands are off, the section is not worked out at all (its chart is the
     /// most there is to set, a frame's worth of work for nothing), and the bar graph has no frames of its own.
     pub(super) fn body_in_sight(app: &App) -> bool {
-        matches!(app.screen, Screen::Main | Screen::Notes) && app.curtain_reveal() < crate::app::SHEET && app.settings_page().is_none()
+        app.screen == Screen::Main && app.curtain_reveal() < crate::app::SHEET && app.settings_page().is_none()
     }
 
     /// A colour that draws nothing, and another one each time: set on a rectangle of the screen, it has that place
@@ -886,7 +880,7 @@ impl Binding {
             g.set_settings_list_pick_h(l.pick_h as f32);
             if self.keep_scroll(ui, List::Drop, format!("settings {kind:?}"), l.content, l.at.h) {
                 // a list just opened shows its current choice: in the middle of its room, where it scrolls
-                let on = l.picks.iter().position(|p| p.on).unwrap_or(0) as i32 * (l.pick_h + 8);
+                let on = l.picks.iter().position(|p| p.on).unwrap_or(0) as i32 * (l.pick_h + layout::LIST_GAP);
                 List::Drop.set_scroll(ui, (l.at.h / 2 - l.pick_h / 2 - on).clamp(-(l.content - l.at.h).max(0), 0) as f32);
             }
             let rgb = |c: u32| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8);
@@ -951,7 +945,7 @@ impl Binding {
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 
-        let shown = !matches!(app.screen, Screen::Main | Screen::Notes);
+        let shown = app.screen != Screen::Main;
         g.set_page_shown(shown);
         let (title, lines) = if shown { page_text(app) } else { (String::new(), Vec::new()) };
         g.set_page_title(title.into());
@@ -990,18 +984,7 @@ impl Binding {
             }
             None => g.set_pop_shown(false),
         }
-        // the popup of a newer release, and its notes
-        // (the power menu, when it is open, is the only popup on the screen)
-        let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound)) && !app.power_menu_open();
-        g.set_update_shown(popup);
-        if popup {
-            let (title, detail, progress) = app.ota.popup_text();
-            g.set_update_title(title.into());
-            g.set_update_detail(detail.into());
-            g.set_update_progress(progress.into());
-        }
-        tables.update = sync(&self.update, &if popup { layout::update_popup_items(app) } else { Vec::new() });
-        self.push_notes(ui, app);
+        self.push_update(ui, app);
         // the install question draws over any screen: the settings' (an update file's menu on the USB stick), or the
         // main one after a network upload
         let confirm = app.install_confirm();
@@ -1086,7 +1069,7 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
             }
         }
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
-        Screen::Main | Screen::Notes => (String::new(), Vec::new()),
+        Screen::Main => (String::new(), Vec::new()),
     }
 }
 
@@ -2489,11 +2472,6 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
             r.value = value.as_str().into();
             r.hint = hint.as_str().into();
             r.wide = *wide;
-        }
-        Kind::Page { value, signal, .. } => {
-            r.kind = 4;
-            r.value = value.as_str().into();
-            r.signal = signal.unwrap_or(-1);
         }
         Kind::Command { word, armed, .. } => {
             r.kind = 5;

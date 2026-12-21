@@ -1,6 +1,6 @@
 # Updates over the network, without the network: GitHub's list of releases from a file (a script never asks GitHub).
-# A newer release pops up once nothing is open; What's new shows its notes; the Updates settings have the channel,
-# the look after each start, Check now and the USB stick's browser.
+# A newer release pops up once nothing is open, the release on the popup's first tab and its notes on the second; the
+# Updates settings have the channel, the look after each start, Check now and the USB stick's browser.
 expect update not checked
 expect overlays none
 
@@ -14,13 +14,11 @@ frames 1
 expect overlays update
 shot target/test-shots/update-popup.png
 
-# its notes, and back to the popup
-press What's new
-expect screen notes
-expect overlays none
+# its notes on the second tab, and back to the first
+press What's new tab
+expect overlays update
 shot target/test-shots/update-notes.png
-press Back
-expect screen main
+press Update tab
 expect overlays update
 
 # Later: the popup goes, and the same release does not come back this start
@@ -44,10 +42,10 @@ shot target/test-shots/update-page.png
 press Check now
 expect update 9.0.0 available
 
-# What's new from the page goes back to the page
+# What's new from the page: the popup over it, on its notes; Later goes back to the page
 press What's new
-expect screen notes
-press Back
+expect overlays settings:updates update
+press Later
 expect overlays settings:updates
 
 # the channels: Beta also takes the betas and the RCs; a new channel starts afresh

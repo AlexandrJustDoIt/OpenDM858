@@ -337,65 +337,6 @@ export component TypedRow inherits Rectangle {
     }
 }
 
-// A value with a page of its own (the Wi-Fi network): a three-key button, the signal and the value at its left, the
-// arrow that says it goes there at its right.
-component PageRow inherits Rectangle {
-    in property <SettingsRow> line;
-    in property <int> index;
-    in property <length> right;
-    Name {
-        x: Grid.pad;
-        width: root.right - Wide.w3 - 12px - Grid.pad;
-        height: parent.height;
-        line: root.line;
-    }
-    Rectangle {
-        x: root.right - self.width;
-        y: (parent.height - self.height) / 2;
-        width: Wide.w3;
-        height: Wide.h;
-        border-radius: Grid.btn-radius;
-        border-width: 2px;
-        border-color: Theme.btn-border;
-        background: touch.pressed ? Theme.btn-border : Theme.btn;
-        accessible-role: button;
-        accessible-label: root.line.label;
-        accessible-action-default => { Meter.settings-row(root.index); }
-        if root.line.signal >= 0: Signal {
-            x: 10px;
-            y: (parent.height - self.height) / 2;
-            bars: root.line.signal;
-            fg: root.line.off ? Theme.dim : Theme.text;
-        }
-        Text {
-            x: root.line.signal >= 0 ? 34px : 10px;
-            width: parent.width - self.x - 28px;
-            height: parent.height;
-            text: root.line.value;
-            color: root.line.off ? Theme.dim : Theme.text;
-            font-size: 14px;
-            font-weight: 500;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Icon {
-            x: parent.width - 10px - self.width;
-            y: (parent.height - self.height) / 2;
-            width: 7px;
-            height: 12px;
-            sheet-col: 6;
-            sheet-row: 3;
-            fg: Theme.dim;
-        }
-        touch := TouchArea {
-            y: -5px;
-            height: parent.height + 10px;
-            enabled: !root.line.off;
-            clicked => { Meter.settings-row(root.index); }
-        }
-    }
-}
-
 // A command: a rail button's size, its word in capitals.
 component CommandRow inherits Rectangle {
     in property <SettingsRow> line;
@@ -1050,28 +991,26 @@ component SliderRow inherits Rectangle {
     }
 }
 
-// A choice of a page of choices (a Wi-Fi network), and of a list under a row's button: a button across its room, its
-// name (a dim line under it), a word at its end, a lock where the network asks for a password, its signal; the
-// current one lit.
+// A list's choice - a Wi-Fi network, a Help topic: a tile like the calibration's, no outline, a tone over the card;
+// the chosen one tinted with the bar's fill. Its lock and its signal at the right (a network's), a word at its end
+// ("Joined"), the chevron where it leads on.
 component PickRow inherits Rectangle {
     in property <SettingsRow> line;
     in property <int> index;
     in property <length> right;
-    property <color> ink: root.line.on ? Theme.btn-on-fg : Theme.text;
+    property <color> ink: Theme.text;
     Rectangle {
-        x: Grid.pad;
-        width: root.right - Grid.pad;
+        x: Tile.inset;
+        width: root.right + Grid.pad - 2 * Tile.inset;
         height: parent.height;
-        border-radius: Grid.btn-radius;
-        border-width: 2px;
-        border-color: root.line.on ? Theme.btn-on-border : Theme.btn-border;
-        background: touch.pressed ? Theme.btn-border : root.line.on ? Theme.btn-on : Theme.btn;
+        border-radius: Tile.radius;
+        background: touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : root.line.on ? Tile.chosen : Tile.fill;
         accessible-role: button;
         accessible-label: root.line.label;
         accessible-action-default => { Meter.settings-row(root.index); }
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
+            padding-left: Tile.pad;
+            padding-right: Tile.pad;
             spacing: 12px;
             // a folder's or a file's glyph (the USB stick's files), 18 px, in the row's ink
             if root.line.glyph >= 0: VerticalLayout {
@@ -1098,7 +1037,7 @@ component PickRow inherits Rectangle {
                 }
                 if root.line.note != "": Text {
                     text: root.line.note;
-                    color: root.ink.mix(root.line.on ? Theme.btn-on : Theme.btn, 0.7);
+                    color: Theme.dim;
                     font-size: 14px;
                     font-weight: 400;
                     overflow: elide;
@@ -1106,7 +1045,7 @@ component PickRow inherits Rectangle {
             }
             if root.line.value != "": Text {
                 text: root.line.value;
-                color: root.ink;
+                color: Theme.label;
                 font-size: 16px;
                 font-weight: 400;
                 vertical-alignment: center;
@@ -1353,7 +1292,6 @@ export component Settings inherits Rectangle {
             if r.kind == 1: ChoiceRow { line: r; index: i; right: root.right; }
             if r.kind == 2: DropRow { line: r; index: i; right: root.right; }
             if r.kind == 3: TypedRow { line: r; index: i; right: root.right; }
-            if r.kind == 4: PageRow { line: r; index: i; right: root.right; }
             if r.kind == 5: CommandRow { line: r; index: i; right: root.right; }
             if r.kind == 6: FactRow { line: r; right: root.right; }
             if r.kind == 7: SliderRow { line: r; right: root.right; }
@@ -1434,17 +1372,15 @@ export component Settings inherits Rectangle {
 component Pick inherits Rectangle {
     in property <SettingsPick> pick;
     callback clicked();
-    property <color> ink: root.pick.on ? Theme.btn-on-fg : Theme.text;
-    border-radius: Grid.btn-radius;
-    border-width: 2px;
-    border-color: root.pick.on ? Theme.btn-on-border : Theme.btn-border;
-    background: touch.pressed ? Theme.btn-border : root.pick.on ? Theme.btn-on : Theme.btn;
+    property <color> ink: Theme.text;
+    border-radius: Tile.radius;
+    background: touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : root.pick.on ? Tile.chosen : Tile.fill;
     accessible-role: button;
     accessible-label: root.pick.name;
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: Tile.pad;
+        padding-right: Tile.pad;
         spacing: 12px;
         if root.pick.swatch: VerticalLayout {
             alignment: center;
@@ -1475,7 +1411,7 @@ component Pick inherits Rectangle {
             }
             if root.pick.note != "": Text {
                 text: root.pick.note;
-                color: root.pick.on ? root.ink : Theme.dim;
+                color: Theme.dim;
                 font-size: 14px;
                 font-weight: 400;
                 overflow: elide;
@@ -1487,18 +1423,18 @@ component Pick inherits Rectangle {
     }
 }
 
-// The list that opens under a row's button: its choices a row high (56 px, 72 with a line under their name), 8 px
-// apart, in a panel 8 px around them, under the button (over it where there is no room) with its rows' right edge on
-// the button's (src/ui/layout.rs `settings_list`); a longer list scrolls. A touch anywhere else shuts it.
+// The list that opens under a row's button: its choices tiles (48 px, 64 with a line under their name), 4 px apart, in
+// a panel 4 px around them, under the button (over it where there is no room) with its rows' right edge on the
+// button's (src/ui/layout.rs `settings_list`); a longer list scrolls. A touch anywhere else shuts it.
 export component SettingsList inherits Rectangle {
     TouchArea {
         clicked => { Meter.dismiss(); }
     }
     Rectangle {
-        x: Meter.list-x - 8px;
-        y: Meter.list-y - 8px;
-        width: Meter.list-width + 16px;
-        height: Meter.list-height + 16px;
+        x: Meter.list-x - Tile.inset;
+        y: Meter.list-y - Tile.inset;
+        width: Meter.list-width + 2 * Tile.inset;
+        height: Meter.list-height + 2 * Tile.inset;
         background: Theme.panel;
         border-width: 1px;
         border-color: Theme.panel-border;
@@ -1506,15 +1442,15 @@ export component SettingsList inherits Rectangle {
         // a tap between the choices stays in the list
         TouchArea {}
         flick := Flickable {
-            x: 8px;
-            y: 8px;
+            x: Tile.inset;
+            y: Tile.inset;
             width: Meter.list-width;
             height: Meter.list-height;
             content-width: self.width;
             content-height: Meter.list-content-height;
             content-y <=> Meter.list-scroll;
             for p[i] in Meter.settings-list: Pick {
-                y: i * (Meter.settings-list-pick-h + Grid.gap);
+                y: i * (Meter.settings-list-pick-h + Tile.inset);
                 width: parent.width;
                 height: Meter.settings-list-pick-h;
                 pick: p;

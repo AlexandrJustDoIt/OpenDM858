@@ -43,6 +43,14 @@ export struct PageLine {
     base: length,
 }
 
+// A line of a release's notes (src/ui/layout.rs `note_layout`): its text, its top in the notes' room, and its kind -
+// 0 a paragraph's, 1 an item's first (its bullet beside it), 2 a heading's, 3 an item's next ones.
+export struct NoteLine {
+    text: string,
+    y: length,
+    kind: int,
+}
+
 // A label of a chart's value scale: its text and the row of its line, from the chart's top.
 export struct AxisLabel {
     text: string,
@@ -177,7 +185,7 @@ export struct DialLabel {
 
 // A row of the settings (src/app/settings.rs), its top from the pane's content top. `kind`: 0 a switch, 1 a choice of
 // a few (opt0 to opt3, n-opts of them, `at` the chosen one or -1), 2 a value picked from a list (`open`: its list is),
-// 3 a value typed (`hint` while it is empty; `wide`: a three-key box), 4 a value with a page of its own, 5 a command
+// 3 a value typed (`hint` while it is empty; `wide`: a three-key box), 5 a command
 // (`value` its word; `armed` it waits for its second tap), 6 a fact (`warn` in the warning colour), 7 the brightness,
 // 8 a choice of a page of choices (a Wi-Fi network: `lock`, `signal` in arcs or -1), 10 a calibration range's scale,
 // 11 a wiring, 13 a link tile (`note` beside its name, `value` at its right), 14 a calibration value's header (`on`:
@@ -695,27 +703,28 @@ export global Meter {
     callback brightness-set(int);
     callback browse-confirm-item(int);
 
-    // a newer release on GitHub (src/app/ota.rs): the popup's lines and its buttons
     // the power key's menu (ui/overlays.slint `PowerDialog`): its three answers
     in property <bool> power-shown;
     callback power-down();
     callback power-restart();
     callback power-cancel();
+    // a newer release on GitHub (src/app/ota.rs `UpdateWords`): the popup, its open tab (0 the release, 1 what is new
+    // in it), its title and what the release is, its facts, its note (what DOWNLOAD does, or how far the download is,
+    // or why it failed) and whether it downloads; its notes as lines, how high they are together and how far they are
+    // scrolled (as the lists above)
     in property <bool> update-shown;
+    in property <int> update-tab;
     in property <string> update-title;
-    in property <string> update-detail;
-    in property <string> update-progress;
-    in property <[ButtonData]> update-items;
-    callback update-item(int);
-
-    // What's new: the release's notes as lines (kind 2 a heading), how high they are together and how far they are
-    // scrolled (as the lists above), and the way back
-    in property <bool> notes-shown;
-    in property <string> notes-title;
-    in property <[PageLine]> notes-lines;
-    in property <length> notes-content-height;
-    in-out property <length> notes-scroll;
-    callback notes-back();
+    in property <string> update-kind;
+    in property <[CurtainFact]> update-facts;
+    in property <string> update-note;
+    in property <bool> update-busy;
+    in property <[NoteLine]> update-lines;
+    in property <length> update-notes-height;
+    in-out property <length> update-notes-scroll;
+    callback update-tab-set(int);
+    callback update-later();
+    callback update-download();
     callback kb-key(int);
     // a touch beside the keyboard: it is let go
     callback kb-cancel();

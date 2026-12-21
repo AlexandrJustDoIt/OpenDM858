@@ -56,8 +56,8 @@ pub use clock::{offset_text, parse_date, parse_offset, parse_time, weekday_of, C
 pub(crate) use clock::{DAYS, MONTHS};
 pub use messages::{Mark, Pane, Severity};
 pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
-pub(crate) use ota::note_lines;
-pub use ota::Busy as OtaBusy;
+pub(crate) use ota::{note_blocks, NoteKind};
+pub use ota::UpdateTab;
 pub use overlay::{ListKind, Overlay};
 pub use remote::{auto_host_name, valid_host_name, Remote};
 pub use settings::{Page, SettingsSection};
@@ -72,8 +72,6 @@ pub enum Screen {
     Main,
     Functions,
     Second,
-    /// What's new in the release on offer (System > Updates, or the popup when one is found)
-    Notes,
 }
 
 impl Screen {
@@ -82,7 +80,6 @@ impl Screen {
             Self::Main => "main",
             Self::Functions => "functions",
             Self::Second => "second",
-            Self::Notes => "notes",
         }
     }
 }

@@ -268,14 +268,13 @@ fn a_network_of_the_page_is_the_one_to_join() {
     press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Wifi)));
     assert_eq!(app.overlay_words(), "settings:network/wifi");
     assert_eq!(app.wifi_networks, crate::net::fake_networks());
-    // another network: its own password is another one; Wi-Fi goes on; back to the Network section
+    // another network: its own password is another one; Wi-Fi goes on; the page stays, its password on it
     press(&mut app, Action::WifiSsidSet(3));
     assert_eq!((app.net.wifi_ssid.as_str(), app.net.wifi_psk.as_str(), app.net.wifi_on), ("Home", "", true));
-    assert_eq!(app.overlay_words(), "settings:network");
-    // typed by hand, from the page, the same way
-    press(&mut app, Action::SettingsOpen(Page::sub(crate::app::settings::Sub::Wifi)));
+    assert_eq!(app.overlay_words(), "settings:network/wifi");
+    // typed by hand the same way
     type_in(&mut app, crate::keyboard::KbTarget::WifiSsid, "hidden-net");
-    assert_eq!((app.net.wifi_ssid.as_str(), app.overlay_words().as_str()), ("hidden-net", "settings:network"));
+    assert_eq!((app.net.wifi_ssid.as_str(), app.overlay_words().as_str()), ("hidden-net", "settings:network/wifi"));
 }
 
 #[test]

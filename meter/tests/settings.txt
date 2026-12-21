@@ -75,10 +75,13 @@ shot target/test-shots/settings-sound.png
 press Beeper
 expect beeper on
 
-# Network: what the meter is connected by; a change waits for APPLY (or DISCARD) in a bar at the pane's foot
+# Network: a tile for each way the meter is reached, each to a page of its own; a change waits for APPLY (or DISCARD)
+# in a bar at the pane's foot, on the section and its pages
 press Network
 expect settings network
 shot target/test-shots/settings-network.png
+press Wired
+expect settings network/wired
 expect hidden Apply
 press Addressing: Static
 expect visible Apply
@@ -94,38 +97,40 @@ press 2
 press Point
 press 1
 press OK
-expect overlays settings:network
+expect overlays settings:network/wired
 shot target/test-shots/settings-network-pending.png
 press Discard
 expect hidden Apply
-# the Wi-Fi networks in range: a page of the section, with BACK; one of them is the one to join
-press Wi-Fi network
+press Back
+expect settings network
+# Wi-Fi: its page holds the networks in range, a tile each; one of them is the one to join, and its password is on the
+# same page
+press Wi-Fi
 expect settings network/wifi
 shot target/test-shots/settings-wifi.png
 press Lab-2G
-expect settings network
+expect settings network/wifi
 expect visible Apply
 # its password on the letters
 press Password
-expect overlays settings:network keyboard
+expect overlays settings:network/wifi keyboard
 press s
 press h
 press o
 press r
 press t
 press OK
-expect overlays settings:network keyboard
+expect overlays settings:network/wifi keyboard
 press Shift
 press S
 press 1
 press 2
 press 3
 press OK
-expect overlays settings:network
+expect overlays settings:network/wifi
 press Discard
 expect hidden Apply
 # another network's name on the letters, and the symbols' page
-press Wi-Fi network
 press Another network
 press l
 press a
@@ -136,8 +141,7 @@ shot target/test-shots/settings-keyboard-letters.png
 press Symbols
 shot target/test-shots/settings-keyboard-symbols.png
 press Cancel
-key back
-expect settings network
+expect settings network/wifi
 # FORGET waits for a second tap; another section lets it go
 press Forget this network
 shot target/test-shots/settings-forget-armed.png

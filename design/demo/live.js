@@ -349,7 +349,7 @@ function setAct(k) {
   // the list under a row's button: its button again, or a touch beside it, shuts it
   else if (verb === 'menu') ui.set.menu = a && ui.set.menu !== a ? a : null;
   // a choice: of a few in the row, from the list under a button, or of a network on its page (which then goes back)
-  else if (verb === 'pick') { c[a] = a === 'limSteady' ? +b : b; if (ui.set) ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } if (a === 'tunit') sim.setTempUnit(b); limPreview(a, b); }
+  else if (verb === 'pick') { c[a] = a === 'limSteady' ? +b : b; if (ui.set) ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; } if (a === 'tunit') sim.setTempUnit(b); limPreview(a, b); }
   else if (verb === 'theme') { app.pal = a; ui.set.menu = null; render(); }
   else if (verb === 'goto') { ui.set = null; ui.ttab = a; }
   else if (verb === 'kb') { const sp = kbSpec(a); ui.kb = { key: a, text: '', fresh: !!(sp.kind === 'si' || sp.cur), unit: sp.kind === 'si' ? sp.cur.u : '', neg: sp.kind === 'si' ? sp.cur.v < 0 : !!sp.neg, signed: false, shift: false, err: '' }; }

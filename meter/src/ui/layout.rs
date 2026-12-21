@@ -207,29 +207,80 @@ pub fn body(app: &App) -> Vec<Button> {
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, page_area(TITLE))
         }
-        // the notes page has its own Back (ui/pages.slint)
-        Screen::Notes => Vec::new(),
     }
 }
 
-/// The popup of a newer release (ui/overlays.slint `UpdateDialog`): a box in the middle of the screen.
-pub(crate) const UPDATE_DIALOG: Rect = Rect::new((W - 600) / 2, 140, 600, 270);
+/// The update popup's notes (ui/overlays.slint `UpdatePopup`, the measurement popup's box: 800 x 552 on the screen's
+/// centre, its tab strip 44 px, its body 24 px in): their room in the box, under the title and over the foot's
+/// buttons, 8 px left at its right for the scroll mark.
+pub(crate) const UPDATE_NOTES: Rect = Rect::new(24, 44 + 22 + 32 + 8, 800 - 2 * 24 - 8, 552 - 24 - 52 - 12 - (44 + 22 + 32 + 8));
 
-/// The popup's buttons along its bottom: Later, What's new, Download - Later alone while it downloads.
-pub fn update_popup_items(app: &App) -> Vec<Button> {
-    let d = UPDATE_DIALOG;
-    let area = Rect::new(d.x + 20, d.y + d.h - 20 - 54, d.w - 40, 54);
-    let items = if matches!(app.ota.busy, crate::app::OtaBusy::Downloading(..)) {
-        vec![item("Later", Action::UpdateLater, false)]
-    } else {
-        vec![
-            item("Later", Action::UpdateLater, false),
-            item("What's new", Action::UpdateNotes, false),
-            item("Download", Action::UpdateDownload, true),
-        ]
-    };
-    let n = items.len() as i32;
-    grid(items, n, 1, area)
+/// A line of the release's notes in their room: its text, its top, and its kind - 0 a paragraph's, 1 an item's first
+/// (its bullet beside it), 2 a heading's, 3 an item's next ones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteLine {
+    pub text: String,
+    pub y: i32,
+    pub kind: i32,
+}
+
+/// How a kind of block of the notes is set, as the design's: its size, line, weight, its margins above and under it
+/// (a gap is the larger of the two that meet; none over the first block), and how far in it is.
+struct NoteStyle {
+    size: f32,
+    line: i32,
+    medium: bool,
+    above: i32,
+    under: i32,
+    indent: i32,
+}
+
+const fn note_style(kind: crate::app::NoteKind) -> NoteStyle {
+    use crate::app::NoteKind;
+    match kind {
+        NoteKind::Heading => NoteStyle { size: 16.0, line: 22, medium: true, above: 14, under: 6, indent: 0 },
+        NoteKind::Item => NoteStyle { size: 14.0, line: 20, medium: false, above: 0, under: 4, indent: NOTE_INDENT },
+        NoteKind::Text => NoteStyle { size: 14.0, line: 20, medium: false, above: 0, under: 8, indent: 0 },
+    }
+}
+
+/// How far a list's items are in: their bullets in that room.
+pub(crate) const NOTE_INDENT: i32 = 20;
+
+/// The notes as lines `width` pixels wide at the most (a word longer than that on a line of its own), each placed
+/// under the last; and how high they are, all of them.
+pub fn note_layout(blocks: &[(crate::app::NoteKind, String)], width: i32) -> (Vec<NoteLine>, i32) {
+    use crate::app::NoteKind;
+    let (mut lines, mut y, mut under) = (Vec::new(), 0, 0);
+    for (i, (kind, text)) in blocks.iter().enumerate() {
+        let st = note_style(*kind);
+        if i > 0 {
+            y += under.max(st.above);
+        }
+        let room = (width - st.indent) as f32;
+        let mut wrapped: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            match wrapped.last_mut() {
+                Some(line) if super::glyphs::text_width(&format!("{line} {word}"), st.size, st.medium) <= room => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                _ => wrapped.push(word.to_string()),
+            }
+        }
+        for (n, text) in wrapped.into_iter().enumerate() {
+            let kind = match kind {
+                NoteKind::Heading => 2,
+                NoteKind::Item if n == 0 => 1,
+                NoteKind::Item => 3,
+                NoteKind::Text => 0,
+            };
+            lines.push(NoteLine { text, y, kind });
+            y += st.line;
+        }
+        under = st.under;
+    }
+    (lines, y)
 }
 
 /// The keyboard on the screen (ui/pages.slint `KeyboardSheet`): a pad on the screen's centre, or the letters' sheet
@@ -528,6 +579,9 @@ const CARD_PAD: i32 = 8;
 /// A card of tiles (the calibration's): a 4 px frame of the card round them, 4 px between them; a tile 48 px.
 const TILE_FRAME: i32 = 4;
 const TILE_H: i32 = 48;
+const TILE_TWO: i32 = 64;
+/// A dropdown list's choices: tiles this far apart, the panel's frame as wide.
+pub const LIST_GAP: i32 = TILE_FRAME;
 /// The stick's files: a folder's column heads, a line of its list.
 const FILE_HEAD_H: i32 = 40;
 const FILE_LINE_H: i32 = 52;
@@ -545,6 +599,9 @@ pub fn row_h(row: &Row) -> i32 {
         Kind::Scale { .. } => 104,
         Kind::Wiring(w) => super::wiring::row_h(w),
         Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } => TILE_H,
+        // a list's choice: a tile, 64 px with a line under its name
+        Kind::Pick { .. } if row.note.is_empty() => TILE_H,
+        Kind::Pick { .. } => TILE_TWO,
         // the stick's files: the column heads, a line of the list, a remark
         Kind::FileHead { .. } => FILE_HEAD_H,
         Kind::FileLine { .. } => FILE_LINE_H,
@@ -588,10 +645,9 @@ impl RowView {
             Kind::Switch { .. } => at(52.0, 32),
             Kind::Drop { .. } => at(W2, CONTROL_H),
             Kind::Typed { wide, .. } => at(if *wide { W3 } else { W2 }, CONTROL_H),
-            Kind::Page { .. } => at(W3, CONTROL_H),
             Kind::Command { .. } => at(RAIL_W, CONTROL_H),
             Kind::Slider => at(W4, self.h),
-            Kind::Pick { .. } => Some(Rect::new(PANE.x + INSET, PANE.y + self.y, PANE.w - 2 * INSET, self.h)),
+            Kind::Pick { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
             // a tile: all of it, 4 px in from the card's edges; a value's "+" and a line's menu: a 40 px round button
             Kind::Link { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
             Kind::CalHead { .. } => at(40.0, 40),
@@ -645,20 +701,16 @@ pub fn settings_view(app: &App, page: Page) -> SettingsView {
             continue;
         }
         let top = y;
-        // (a card of the calibration's tiles and headers: framed, its rows 4 px apart)
-        let tiles = !g.rows.is_empty() && g.rows.iter().all(|r| matches!(r.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. }));
+        // (a card of tiles - the calibration's, links, a list's choices - and of value headers: framed, its rows 4 px
+        // apart)
+        let tiles = !g.rows.is_empty()
+            && g.rows.iter().all(|r| matches!(r.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } | Kind::Pick { .. }));
         let pad = if tiles { TILE_FRAME } else { CARD_PAD };
         y += pad;
         let n = g.rows.len();
         for (i, row) in g.rows.into_iter().enumerate() {
             let h = row_h(&row);
-            let pitch = if matches!(row.kind, Kind::Pick { .. }) {
-                h + GAP
-            } else if tiles && i + 1 < n {
-                h + TILE_FRAME
-            } else {
-                h
-            };
+            let pitch = if tiles && i + 1 < n { h + TILE_FRAME } else { h };
             view.rows.push(RowView { row, y, h });
             y += pitch;
         }
@@ -778,10 +830,10 @@ pub struct SettingsList {
     pub pick_h: i32,
 }
 
-/// Where the rows of a list end at the latest, and start at the earliest: its panel, 8 px around them, stays off the
-/// rail's row and inside the screen's 4 px edge.
-const SETTINGS_LIST_TOP: i32 = TOP.h + GAP + GAP;
-const SETTINGS_LIST_END: i32 = H - 4 - GAP;
+/// Where the rows of a list end at the latest, and start at the earliest: its panel, `LIST_GAP` around them, stays off
+/// the rail's row and inside the screen's 4 px edge.
+const SETTINGS_LIST_TOP: i32 = TOP.h + GAP + LIST_GAP;
+const SETTINGS_LIST_END: i32 = H - 4 - LIST_GAP;
 
 /// The list `kind` of the settings on show, its pane scrolled `scroll` (its content's offset, 0 or less): under the
 /// button that opened it, its rows' right edge on the button's and their panel 8 px under it - two keys wide, three for
@@ -805,18 +857,20 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
     let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage | ListKind::CalMeas(_) | ListKind::FileMenu) { W3 } else { W2 }
         .round() as i32;
     let picks = picks(app, kind);
-    let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };
-    let full = (picks.len() as i32 * (pick_h + GAP) - GAP).max(0);
-    let below = SETTINGS_LIST_END - (bottom + 2 * GAP);
-    let above = top - 2 * GAP - SETTINGS_LIST_TOP;
+    let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { TILE_TWO } else { TILE_H };
+    let full = (picks.len() as i32 * (pick_h + LIST_GAP) - LIST_GAP).max(0);
+    // (the rows from the button: 8 px to the panel, its frame)
+    let off = GAP + LIST_GAP;
+    let below = SETTINGS_LIST_END - (bottom + off);
+    let above = top - off - SETTINGS_LIST_TOP;
     let (y, h) = if full <= below {
-        (bottom + 2 * GAP, full)
+        (bottom + off, full)
     } else if full <= above {
-        (top - 2 * GAP - full, full)
+        (top - off - full, full)
     } else if below >= above {
-        (bottom + 2 * GAP, below)
+        (bottom + off, below)
     } else {
-        (top - 2 * GAP - above, above)
+        (top - off - above, above)
     };
     Some(SettingsList { at: Rect::new(button.x + button.w - w, y, w, h), content: full, picks, pick_h })
 }
@@ -858,7 +912,7 @@ mod tests {
         app.wifi_networks = crate::net::fake_networks();
         app.net.wifi_on = true;
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
-        pages.extend([Page::sub(Sub::Wifi), Page::sub(Sub::Hardware)]);
+        pages.extend([Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware].map(Page::sub));
         for page in pages {
             app.run(Action::SettingsOpen(page));
             let v = settings_view(&app, page);
@@ -868,14 +922,27 @@ mod tests {
                 assert!(gap == GAP || gap == TITLE_ABOVE + TITLE_H + TITLE_BELOW, "{}: cards {gap} px apart", page.word());
             }
             for r in &v.rows {
-                // (the calibration's tiles and value headers: 48 px; a tile's touch is the tile, to its own edge)
-                let tile = matches!(r.row.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. });
-                let h = if tile { TILE_H } else if r.row.note.is_empty() { 56 } else { 72 };
+                // (tiles and value headers: 48 px, a list's choice with a line under its name 64; a tile's touch is
+                // the tile, to its own edge)
+                let tile = matches!(r.row.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } | Kind::Pick { .. });
+                let h = if matches!(r.row.kind, Kind::Pick { .. }) && !r.row.note.is_empty() {
+                    TILE_TWO
+                } else if tile {
+                    TILE_H
+                } else if r.row.note.is_empty() {
+                    56
+                } else {
+                    72
+                };
                 assert_eq!(r.h, h, "{}: {}", page.word(), r.row.name);
                 let card = v.cards.iter().find(|c| c.y <= r.y && r.y + r.h <= c.y + c.h).unwrap_or_else(|| panic!("{}: {} is in no card", page.word(), r.row.name));
                 assert!(card.report.is_none());
                 if let Some(c) = r.control() {
-                    let end = if matches!(r.row.kind, Kind::Link { .. } | Kind::CalItem { menu: None, .. }) { PANE.x + PANE.w - TILE_FRAME } else { 1004 };
+                    let end = if matches!(r.row.kind, Kind::Link { .. } | Kind::CalItem { menu: None, .. } | Kind::Pick { .. }) {
+                        PANE.x + PANE.w - TILE_FRAME
+                    } else {
+                        1004
+                    };
                     assert_eq!(c.x + c.w, end, "{}: {} ends at {}", page.word(), r.row.name, c.x + c.w);
                     assert!(c.y >= PANE.y + card.y && c.y + c.h <= PANE.y + card.y + card.h, "{}: {} out of its card", page.word(), r.row.name);
                     // centred in the row
@@ -888,26 +955,58 @@ mod tests {
         }
     }
 
+    /// The release's notes in the update popup: no line wider than its room (an item's less its indent), an item's
+    /// next lines under its first's words, the gaps the design has between blocks.
+    #[test]
+    fn the_notes_wrap_in_their_room() {
+        use crate::app::NoteKind;
+        let long = "a word or two that goes on ".repeat(12);
+        let blocks = vec![
+            (NoteKind::Heading, "Calibration".to_string()),
+            (NoteKind::Item, long.clone()),
+            (NoteKind::Item, "short".to_string()),
+            (NoteKind::Heading, "Fixes".to_string()),
+            (NoteKind::Text, long),
+        ];
+        let (lines, height) = note_layout(&blocks, UPDATE_NOTES.w);
+        for l in &lines {
+            let (size, medium, indent) = match l.kind {
+                2 => (16.0, true, 0),
+                1 | 3 => (14.0, false, NOTE_INDENT),
+                _ => (14.0, false, 0),
+            };
+            assert!(super::super::glyphs::text_width(&l.text, size, medium) <= (UPDATE_NOTES.w - indent) as f32, "{l:?}");
+        }
+        let kinds: Vec<i32> = lines.iter().map(|l| l.kind).collect();
+        assert_eq!(&kinds[..3], [2, 1, 3], "a heading, then an item that goes on to a second line");
+        // under a heading 6 px; between items 4; over a heading 14
+        assert_eq!(lines[1].y, 22 + 6);
+        let short = lines.iter().find(|l| l.text == "short").unwrap();
+        let fixes = lines.iter().find(|l| l.text == "Fixes").unwrap();
+        assert_eq!(fixes.y, short.y + 20 + 14);
+        assert_eq!(height, lines.last().unwrap().y + 20);
+    }
+
     #[test]
     fn a_list_of_the_settings_hangs_under_its_button_or_over_it_and_stays_on_the_screen() {
         use crate::app::SettingsSection;
         let mut app = App::new();
-        // the filter's five, two lines each, under its button: rows from 16 px under it, their right edge on the
-        // button's, 72 px high and 8 apart
+        // the filter's five, two lines each, under its button: rows from 12 px under it (the panel 8 px, its frame 4),
+        // their right edge on the button's, tiles 64 px high and 4 apart
         app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
         let measurement = settings_view(&app, Page::section(SettingsSection::Measurement));
         let b = measurement.rows.iter().find(|r| r.row.name == "Filter").and_then(RowView::control).unwrap();
         let filter = settings_list(&app, ListKind::Filter, 0).unwrap();
-        assert_eq!((filter.at.y, filter.at.x + filter.at.w), (b.y + b.h + 16, b.x + b.w));
-        assert_eq!((filter.pick_h, filter.content, filter.at.h), (72, 5 * 80 - 8, 5 * 80 - 8));
+        assert_eq!((filter.at.y, filter.at.x + filter.at.w), (b.y + b.h + 12, b.x + b.w));
+        assert_eq!((filter.pick_h, filter.content, filter.at.h), (64, 5 * 68 - 4, 5 * 68 - 4));
         app.run(Action::SettingsOpen(Page::section(SettingsSection::Display)));
         // one line each where they carry no note: the spans
-        assert_eq!(settings_list(&app, ListKind::TrendSpan, 0).unwrap().pick_h, 56);
+        assert_eq!(settings_list(&app, ListKind::TrendSpan, 0).unwrap().pick_h, 48);
         // the fourteen themes fit neither under nor over their button: on the side with more room, scrolling, and
         // never past the screen's foot or over the rail's row
         let themes = settings_list(&app, ListKind::Theme, 0).unwrap();
         assert!(themes.content > themes.at.h, "they scroll");
-        assert!(themes.at.y >= 54 && themes.at.y + themes.at.h <= 588, "{:?}", themes.at);
+        assert!(themes.at.y >= 54 && themes.at.y + themes.at.h <= 592, "{:?}", themes.at);
         assert_eq!(themes.at.w, W3.round() as i32);
         // a list follows the pane's scroll
         app.set_value_faces((0..3).map(|i| format!("Face {i}")).collect());
@@ -919,8 +1018,8 @@ mod tests {
             app.set_value_faces((0..n).map(|i| format!("Face {i}")).collect());
             let l = settings_list(&app, ListKind::ValueFace, 0).unwrap();
             assert_eq!(l.picks.len(), n);
-            assert!(l.at.y >= 54 && l.at.y + l.at.h <= 588, "{n} faces: {:?}", l.at);
-            assert_eq!(l.content, n as i32 * 80 - 8, "a face's sample over its name: two lines");
+            assert!(l.at.y >= 54 && l.at.y + l.at.h <= 592, "{n} faces: {:?}", l.at);
+            assert_eq!(l.content, n as i32 * 68 - 4, "a face's sample over its name: two lines");
         }
         // not open: no list
         app.run(Action::SettingsToggle);

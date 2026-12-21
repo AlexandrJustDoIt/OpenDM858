@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Updates over the network, the app's side (the releases and the downloads are `crate::ota`): one look after each
-//! start once the network and the clock are up, *Check now*, the popup when a newer release is found, its notes, and
-//! the download that ends in the usual "Install this update?" question.
+//! start once the network and the clock are up, *Check now*, the popup when a newer release is found - the release on
+//! one tab, its notes on the other - and the download that ends in the usual "Install this update?" question.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -11,13 +11,37 @@ use std::time::{Duration, Instant};
 
 use crate::ota::{self, Channel, Event, Release, Stage, Version};
 
-use super::{App, Overlay, Page, Screen, SettingsSection};
+use super::{App, Overlay, Screen};
 
 /// What Check now and Download say in an app without network (a script's).
 const OFFLINE: &str = "no network in a script";
 
 /// How long after the start the look waits for a network and a set clock before it gives up (until *Check now*).
 const START_WAIT: Duration = Duration::from_secs(600);
+
+/// The update popup's tabs: the release, and what is new in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpdateTab {
+    #[default]
+    Update,
+    Notes,
+}
+
+/// What the update popup says of the release on offer (ui/overlays.slint `UpdatePopup`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateWords {
+    /// "OpenDM858 9.0.0", and what it is: a release, a release candidate, a beta
+    pub title: String,
+    pub kind: &'static str,
+    /// its facts, a name and a value each
+    pub facts: Vec<(&'static str, String)>,
+    /// what DOWNLOAD does; while it runs, how far it is; after a failure, why
+    pub note: String,
+    pub downloading: bool,
+    /// its notes as GitHub has them (markdown), and the release they are of
+    pub notes: String,
+    pub tag: String,
+}
 
 /// What runs in the background.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,8 +75,8 @@ pub struct Ota {
     popup_due: bool,
     /// the version *Later* put off: not popped up again this start
     later: Option<Version>,
-    /// where the notes page goes back to
-    notes_from: NotesFrom,
+    /// the popup's open tab
+    pub tab: UpdateTab,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -73,7 +97,7 @@ impl Default for Ota {
             since: Instant::now(),
             popup_due: false,
             later: None,
-            notes_from: NotesFrom::Menu,
+            tab: UpdateTab::Update,
             tx,
             rx,
         }
@@ -98,23 +122,41 @@ impl Ota {
         }
     }
 
-    /// The popup's lines: the release, its kind, size and date and the version running, and the download's progress
-    /// or failure.
-    pub fn popup_text(&self) -> (String, String, String) {
-        let Some(r) = self.release() else { return Default::default() };
+}
+
+impl App {
+    /// What the update popup says of the release on offer: its title and kind, its facts - when it came out, how big
+    /// it is, the version this meter has, the channel it came on - and its note.
+    pub fn update_words(&self) -> Option<UpdateWords> {
+        let o = &self.ota;
+        let r = o.release()?;
         let kind = match r.version.stage {
-            Stage::Final => "Release",
-            Stage::Rc => "Release candidate",
-            Stage::Beta => "Beta",
+            Stage::Final => "A new release for this meter",
+            Stage::Rc => "A release candidate for this meter",
+            Stage::Beta => "A beta for this meter",
         };
         let mb = |b: u64| b as f64 / 1e6;
-        let detail = format!("{kind} - {:.1} MB - {} - this meter has {}", mb(r.gel.size), r.date, Version::running());
-        let progress = match (self.busy, &self.error) {
-            (Busy::Downloading(done, total), _) => format!("Downloading {:.1} of {:.1} MB", mb(done), mb(total)),
-            (_, Some(e)) => format!("Download failed: {e}"),
-            _ => String::new(),
+        let released = super::clock::parse_date(&r.date).map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, self.local().year));
+        let channel = if o.channel == Channel::Rc { "RC".to_string() } else { o.channel.name().to_string() };
+        let (note, downloading) = match (o.busy, &o.error) {
+            (Busy::Downloading(done, total), _) => (format!("Downloading {:.1} of {:.1} MB", mb(done), mb(total)), true),
+            (_, Some(e)) => (format!("Download failed: {e}"), false),
+            _ => ("DOWNLOAD fetches it and checks it; the meter asks before it installs.".into(), false),
         };
-        (format!("OpenDM858 {} is available", r.version), detail, progress)
+        Some(UpdateWords {
+            title: format!("OpenDM858 {}", r.version),
+            kind,
+            facts: vec![
+                ("Released", released),
+                ("Size", format!("{:.1} MB", mb(r.gel.size))),
+                ("This meter has", format!("OpenDM858 {}", Version::running())),
+                ("Channel", channel),
+            ],
+            note,
+            downloading,
+            notes: r.notes.clone(),
+            tag: r.tag.clone(),
+        })
     }
 }
 
@@ -172,6 +214,7 @@ impl App {
         // the popup waits until nothing is open over the read-outs: never over a menu, the keyboard or a page
         if self.ota.popup_due && self.screen == Screen::Main && self.overlays.is_empty() {
             self.ota.popup_due = false;
+            self.ota.tab = UpdateTab::Update;
             self.push_overlay(Overlay::UpdateFound);
         }
     }
@@ -267,94 +310,56 @@ impl App {
         self.ota.later = self.ota.release().map(|r| r.version);
     }
 
-    /// *What's new*: the release's notes, from the popup, the curtain's Software pane or the settings' Updates.
+    /// *What's new* (the curtain's Software pane, the settings' Updates): the popup on its notes, over them.
     pub(super) fn update_notes(&mut self) {
         if self.ota.release().is_none() {
             return;
         }
-        self.ota.notes_from = if self.overlays.iter().any(|o| matches!(o, Overlay::UpdateFound)) {
-            NotesFrom::Popup
-        } else if self.curtain().is_some() {
-            NotesFrom::Curtain
-        } else {
-            NotesFrom::Menu
-        };
-        self.close_overlays();
-        self.screen = Screen::Notes;
-    }
-
-    /// Back from the notes: to where they were asked for.
-    pub(super) fn notes_back(&mut self) {
-        self.screen = Screen::Main;
-        match self.ota.notes_from {
-            NotesFrom::Popup => self.push_overlay(Overlay::UpdateFound),
-            NotesFrom::Curtain => {
-                self.open_curtain();
-                self.set_curtain_pane(Some(super::Pane::Software));
-            }
-            NotesFrom::Menu => self.open_settings(Page::section(SettingsSection::Updates)),
+        self.ota.tab = UpdateTab::Notes;
+        if !self.overlays.iter().any(|o| matches!(o, Overlay::UpdateFound)) {
+            self.push_overlay(Overlay::UpdateFound);
         }
     }
 }
 
-/// Where the release's notes were asked for: the way back from them.
+/// A block of the release's notes: a heading, a list's item or a paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NotesFrom {
-    Popup,
-    Curtain,
-    Menu,
+pub enum NoteKind {
+    Heading,
+    Item,
+    Text,
 }
 
-/// The notes as the What's new page shows them: headings (`#` lines and lines that start bold), list items and
-/// paragraphs - a paragraph's or an item's next lines joined, as markdown reads them, so the text flows to the page's
-/// width - the markdown's marks taken out, wrapped at `width` characters (an item's next lines indented), one blank
-/// line between blocks. Each line: whether it is a heading, and its text.
-pub(crate) fn note_lines(md: &str, width: usize) -> Vec<(bool, String)> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Block {
-        Heading,
-        Item,
-        Text,
-        Gap,
-    }
-    let mut blocks: Vec<(Block, String)> = Vec::new();
+/// The notes as the popup's What's new tab shows them: headings (`#` lines and lines that start bold), list items and
+/// paragraphs - a paragraph's or an item's next lines joined, as markdown reads them - with the markdown's marks taken
+/// out. The screen wraps them to its width (src/ui/layout.rs `note_layout`).
+pub(crate) fn note_blocks(md: &str) -> Vec<(NoteKind, String)> {
+    let mut blocks: Vec<(NoteKind, String)> = Vec::new();
+    // (a blank line ends a paragraph or an item: the next line starts a block of its own)
+    let mut open = false;
     for raw in md.lines() {
         let t = raw.trim();
         let item = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "));
         if t.is_empty() {
-            if blocks.last().is_some_and(|b| b.0 != Block::Gap) {
-                blocks.push((Block::Gap, String::new()));
-            }
+            open = false;
         } else if t.starts_with('#') {
-            blocks.push((Block::Heading, t.trim_start_matches('#').trim().to_string()));
+            blocks.push((NoteKind::Heading, t.trim_start_matches('#').trim().to_string()));
+            open = false;
         } else if let Some(text) = item {
-            blocks.push((Block::Item, text.to_string()));
+            blocks.push((NoteKind::Item, text.to_string()));
+            open = true;
         } else if t.starts_with("**") {
-            blocks.push((Block::Heading, t.to_string()));
-        } else if let Some(last) = blocks.last_mut().filter(|b| matches!(b.0, Block::Item | Block::Text)) {
+            blocks.push((NoteKind::Heading, t.to_string()));
+            open = false;
+        } else if let Some(last) = blocks.last_mut().filter(|b| open && b.0 != NoteKind::Heading) {
             last.1.push(' ');
             last.1.push_str(t);
         } else {
-            blocks.push((Block::Text, t.to_string()));
+            blocks.push((NoteKind::Text, t.to_string()));
+            open = true;
         }
     }
-    let mut out: Vec<(bool, String)> = Vec::new();
-    for (kind, text) in blocks {
-        match kind {
-            Block::Gap => out.push((false, String::new())),
-            Block::Heading => out.extend(wrap(&plain(&text), width).into_iter().map(|l| (true, l))),
-            Block::Text => out.extend(wrap(&plain(&text), width).into_iter().map(|l| (false, l))),
-            Block::Item => {
-                let lines = wrap(&plain(&text), width.saturating_sub(2).max(10));
-                let mark = |i: usize| if i == 0 { "-" } else { " " };
-                out.extend(lines.into_iter().enumerate().map(|(i, l)| (false, format!("{} {l}", mark(i)))));
-            }
-        }
-    }
-    while out.last().is_some_and(|l| l.1.is_empty()) {
-        out.pop();
-    }
-    out
+    blocks.into_iter().map(|(k, t)| (k, plain(&t))).filter(|b| !b.1.trim().is_empty()).collect()
 }
 
 /// Markdown's marks out: bold, italics, code, and a link's address (its text stays). A list's `* ` is a `- ` by now.
@@ -380,27 +385,10 @@ fn plain(s: &str) -> String {
     out
 }
 
-/// Words into lines of at most `width` characters (a longer word on a line of its own).
-fn wrap(s: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in s.split_whitespace() {
-        let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
-            lines.push(word.to_string());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Action;
+    use crate::app::{Action, Page, SettingsSection};
     use sha2::Digest;
     use std::io::{Read, Write};
 
@@ -469,7 +457,8 @@ mod tests {
         app.run(Action::UpdateDownload);
         until(&mut app, |a| a.ota.busy == Busy::Idle);
         assert_eq!(app.install_confirm(), None);
-        assert!(app.ota.popup_text().2.contains("SHA-256"), "{:?}", app.ota.popup_text());
+        let words = app.update_words().unwrap();
+        assert!(words.note.contains("SHA-256") && !words.downloading, "{words:?}");
         assert!(!app.ota.dir.join(ota::GEL).exists());
         let _ = std::fs::remove_dir_all(&app.ota.dir);
     }
@@ -493,11 +482,39 @@ mod tests {
         app.ota_found(Some(release("https://example.com/x".into(), 1, [0; 32])), true);
         app.poll_ota();
         assert_eq!(app.overlay_words(), "update");
-        // What's new and back
+        // its tabs: the release, then what is new in it
+        assert_eq!(app.ota.tab, UpdateTab::Update);
+        app.run(Action::UpdateTab(UpdateTab::Notes));
+        assert_eq!((app.ota.tab, app.overlay_words().as_str()), (UpdateTab::Notes, "update"));
+        app.run(Action::UpdateLater);
+        // What's new from the settings' Updates: the popup over them, on its notes; LATER back to them
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Updates)));
+        app.run(Action::UpdateTab(UpdateTab::Update));
         app.run(Action::UpdateNotes);
-        assert_eq!((app.screen, app.overlay_words().as_str()), (Screen::Notes, "none"));
-        app.run(Action::NotesBack);
-        assert_eq!((app.screen, app.overlay_words().as_str()), (Screen::Main, "update"));
+        assert_eq!((app.ota.tab, app.overlay_words().as_str()), (UpdateTab::Notes, "settings:updates update"));
+        app.run(Action::UpdateLater);
+        assert_eq!(app.overlay_words(), "settings:updates");
+        // and from the curtain's Software pane, over the curtain
+        app.run(Action::SettingsToggle);
+        app.run(Action::CurtainToggle);
+        app.run(Action::UpdateNotes);
+        assert!(app.overlay_words().ends_with(" update"), "{}", app.overlay_words());
+        app.run(Action::UpdateLater);
+        assert!(app.curtain().is_some(), "the curtain stays");
+    }
+
+    #[test]
+    fn the_popup_says_what_the_release_is() {
+        let mut app = App::new();
+        assert_eq!(app.update_words(), None, "nothing on offer");
+        app.ota_found(Some(release("https://example.com/x".into(), 9_400_000, [0; 32])), false);
+        let w = app.update_words().unwrap();
+        assert_eq!((w.title.as_str(), w.kind), ("OpenDM858 9.0.0", "A new release for this meter"));
+        let names: Vec<_> = w.facts.iter().map(|f| f.0).collect();
+        assert_eq!(names, ["Released", "Size", "This meter has", "Channel"]);
+        assert_eq!(w.facts[1].1, "9.4 MB");
+        assert_eq!(w.facts[3].1, "Stable");
+        assert!(w.note.starts_with("DOWNLOAD fetches it"), "{}", w.note);
     }
 
     #[test]
@@ -519,20 +536,24 @@ mod tests {
     }
 
     #[test]
-    fn notes_lose_their_marks_and_wrap() {
+    fn notes_lose_their_marks_and_come_as_blocks() {
         let md = "# OpenDM858 0.0.6\n\nRelease **notes** with a *few*\n[link](https://example.com/x).\n\n\
                   ## What's new\n\n\
-                  **The display** (someone)\n- a long item that has to wrap\n  onto a second line here\n- short\n\n\n";
-        let lines = note_lines(md, 30);
-        assert_eq!(lines[0], (true, "OpenDM858 0.0.6".to_string()));
-        assert_eq!(lines[1], (false, String::new()));
-        assert_eq!(lines[2].1, "Release notes with a few link.", "a paragraph's lines joined");
-        assert_eq!(lines.last().unwrap().1, "- short", "an item ends at the next one");
-        assert!(lines.iter().any(|l| *l == (true, "What's new".to_string())));
-        assert!(lines.iter().any(|l| *l == (true, "The display (someone)".to_string())));
-        let item: Vec<_> = lines.iter().skip_while(|l| !l.1.starts_with("- a long")).take(2).collect();
-        assert!(item[0].1.chars().count() <= 30 && item[1].1.starts_with("  "), "{item:?}");
-        assert!(!lines.last().unwrap().1.is_empty(), "no blank line at the end");
+                  **The display** (someone)\n- a long item that goes on\n  onto a second line here\n- short\n\nA last word.\n\n\n";
+        let blocks = note_blocks(md);
+        let b = |k: NoteKind, t: &str| (k, t.to_string());
+        assert_eq!(
+            blocks,
+            [
+                b(NoteKind::Heading, "OpenDM858 0.0.6"),
+                b(NoteKind::Text, "Release notes with a few link."),
+                b(NoteKind::Heading, "What's new"),
+                b(NoteKind::Heading, "The display (someone)"),
+                b(NoteKind::Item, "a long item that goes on onto a second line here"),
+                b(NoteKind::Item, "short"),
+                b(NoteKind::Text, "A last word."),
+            ]
+        );
         assert_eq!(plain("[a](b) and [c] and [d](e"), "a and [c] and [d](e");
     }
 }
