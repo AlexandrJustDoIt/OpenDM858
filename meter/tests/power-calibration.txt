@@ -45,6 +45,12 @@ press Save the zeros
 expect settings calibration/power
 expect power_cal none
 expect power_points 8
+# the zeros' page again: what power reads by now - each range's zero and the volts', with when they were taken
+press Power, zeros
+expect settings calibration/power-zeros
+shot target/test-shots/power-cal-zeros-in-use.png
+press Back
+expect settings calibration/power
 
 # the volts' scale: a steady 10 V on V and COM, read by DC volts before and after power's count
 input 10 0

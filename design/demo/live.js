@@ -302,17 +302,36 @@ function setAct(k) {
   // (in the stick's files BACK goes up a folder, from a file's page to its folder)
   else if (verb === 'back' && ui.set.page === 'file') { ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
   else if (verb === 'back' && ui.set.page === 'files' && ui.files.path.length) { ui.files.path.pop(); ui.confirm = null; }
-  else if (verb === 'back') { const m = ui.set.page && /^calstep-(.+)$/.exec(ui.set.page); open(ui.set.sec, m ? 'cal-' + m[1] : null); }
-  // the calibration: the switch, a point measured (a 130 % place, again, one added), typed, back to the factory's,
+  // a crumb: the page it names (a folder of the stick: the path to it)
+  else if (verb === 'crumb') { const [pg, d] = (a || '').split('|');
+    if (pg === 'files') { ui.files.path = ui.files.path.slice(0, +d); ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
+    else open(ui.set.sec, pg || null); }
+  else if (verb === 'back') { const p = ui.set.page || '', st = /^calstep-(.+)$/.exec(p), rg = /^cal-([^-]+)-\d+$/.exec(p);
+    open(ui.set.sec, st ? 'cal-' + st[1] : rg ? 'calf-' + CAL_CAT_OF(rg[1]) : null); }
+  // the calibration: a point measured (a 130 % place, again, one added), typed, back to the factory's,
   // the guided step's MEASURE and SAVE, the export
   else if (verb === 'cal') { const [op, ...p] = a.split('|'); ui.set.menu = null;
-    if (op === 'use') cal.use = !cal.use;
+    if (op === 'xtalclear') { cal.xtal.yours = null; toast('The counter reads by the meter’s own figure'); }
+    else if (op === 'pstep') toast(`${p[0]}: its page - the wiring, then MEASURE (as on the meter)`);
     else if (op === 'export') { cal.export(); toast(`Saved on the stick in ${cal.exported} (demo)`); }
     else if (op === 'measure' || op === 'again') { const [fn, r, i, ref] = p; cal.open(fn, +r, +ref, i === '' ? null : +i); open(ui.set.sec, `calstep-${fn}-${r}`); }
     else if (op === 'add') { const [fn, r] = p; cal.open(fn, +r); open(ui.set.sec, `calstep-${fn}-${r}`); }
     else if (op === 'edit') setAct('kb:' + p.join('|'));
     else if (op === 'undo') { const [fn, r, i, ref] = p; cal.undo(fn, +r, { i: i === '' ? null : +i, ref: +ref }); toast(i === '' ? 'Point removed' : 'The factory\u2019s point again'); }
     else if (op === 'run') cal.measure();
+    // a range's values: MEASURE at one, LEAVE OUT / TAKE IN, USE a measurement, a value of the user's added
+    else if (op === 'mv') { const [fn, r, at] = p; calPopOpen(fn, +r, +at); }
+    // the measurement popup: its tabs, how it is made, MEASURE / AGAIN, SAVE, CANCEL; Edit from a measurement's menu
+    else if (op === 'pedit') { const [fn, r, at, id] = p; calPopOpen(fn, +r, +at, +id); }
+    else if (op === 'ptab') ui.cpop.tab = p[0];
+    else if (op === 'phow') { const c = ui.cpop; if (c.phase !== 'run' && c.how !== p[0]) { c.how = p[0]; if (c.how === 'measured') c.phase = c.read ? 'done' : 'set'; } }
+    else if (op === 'prun') Object.assign(ui.cpop, { phase: 'run', got: 0, counts: [] });
+    else if (op === 'pok') { if (calPopCanOk(ui.cpop)) calPopOk(); }
+    else if (op === 'pcancel') ui.cpop = null;
+    else if (op === 'outon') { const [fn, r, at] = p, h = cal.hist(calKey(fn, +r)); h.out[String(+at)] = true; toast(`${cal.refText(fn, +r, +at)} inactive: the range reads between its neighbours`); }
+    else if (op === 'usem') { const [fn, r, at, id] = p; cal.useAt(calKey(fn, +r), +at, id === 'f' ? 'f' : +id); toast(`${cal.refText(fn, +r, +at)} uses ${id === 'f' ? 'the factory\u2019s measurement' : 'that measurement'} now`); }
+    else if (op === 'addv') { const [fn, r] = p, { fs } = cal.unit(fn, +r), gs = cal.groups(fn, +r);
+      const at = [0.5, 0.15, 0.85, -0.5].map(x => x * fs).find(a => !gs.some(g => Math.abs(g.at - a) < 1e-9 * fs)) ?? 0.5 * fs; calPopOpen(fn, +r, at, null, true); }
     else if (op === 'save') { const { fn, r } = cal.step; cal.save(); open(ui.set.sec, `cal-${fn}-${r}`); toast('Point saved: this range reads by it now'); }
   }
   else if (verb === 'tog') {
@@ -333,7 +352,8 @@ function setAct(k) {
       // a file goes, or a folder with what is in it; the page goes back to the folder it was in
       else if (a === 'fdel') { if (ui.set.page === 'file') { const d = stickDir(); d.kids = d.kids.filter(k => k.name !== ui.files.file); toast(`Deleted: ${ui.files.file}`); ui.files.file = null; ui.set.page = 'files'; }
         else { const name = ui.files.path.pop(), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); toast(`Deleted: ${name}`); } }
-      else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.reset(m[1], +m[2]); toast('This range reads by the factory\u2019s points again'); }
+      else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.resetAll(m[1], +m[2]); toast('Every value uses the factory\u2019s measurement again; yours stay listed'); }
+      else if (a.startsWith('caldel|')) { const [, fn, r, at, id] = a.split('|'); cal.delAt(calKey(fn, +r), +id); ui.set.menu = null; toast(`${cal.refText(fn, +r, +at)}: the measurement is deleted`); }
       else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
     else { ui.confirm = a; clearTimeout(app.confirmT); app.confirmT = setTimeout(() => { ui.confirm = null; }, 3000); }
   }
@@ -910,6 +930,8 @@ function buildPanel() {
   $('stress').addEventListener('change', e => { STRESS.find(x => x[0] === e.target.value)[2](); render(); });
   $('smooth').addEventListener('change', e => { app.fps = e.target.checked ? 60 : 20; });
   $('later').addEventListener('change', e => { app.markLater = e.target.checked; render(); });
+  app.calOne = $('calone').checked;
+  $('calone').addEventListener('change', e => { app.calOne = e.target.checked; render(); });
   $('screen').addEventListener('pointerdown', () => { app.curTouch = performance.now(); }, true);   // the curtain's idle timer
   $('screen').addEventListener('click', e => {
     if (!app.root || !app.root.contains(e.target)) return;
@@ -944,6 +966,8 @@ function frame(ts) {
   limSoundTick();
   // the guided calibration step takes its readings at 10 a second
   if (cal.step && cal.step.phase === 'run' && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.tick(); }
+  if (calRun && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.runTick(); }
+  if (ui.cpop && ui.cpop.phase === 'run' && ts - (app.cpT || 0) >= 100) { app.cpT = ts; calPopTick(); }
   if (!app.drag && keyNow() !== app.key) render();
   if (ts - app.last >= 1000 / app.fps - 2) {
     app.last = ts;

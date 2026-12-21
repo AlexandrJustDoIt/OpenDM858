@@ -380,7 +380,7 @@ the rail's last button and the curtain's All settings open it on the section sho
 Display. In the rail's row the title - a section's name, a page's after it - with BACK on a page and CLOSE.
 
 - **The sections** in a column at the left, 56 px each: Measurement, Calibration, Display, Sound, Network, Date &
-  time, USB stick, Updates, System, About. The column scrolls: it holds more than the screen, and the last one it
+  time, USB stick, Updates, System, Help, About. The column scrolls: it holds more than the screen, and the last one it
   shows is cut at the screen's foot to say so; a section opened by a key or a script is scrolled into sight. The open
   one stands on a piece of the cards' colour; a dot beside one says it wants a look - the warning colour while the
   network has no link or changes wait for APPLY, or the clock is not set; the text's while a release is on offer
@@ -439,47 +439,62 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
 
 ### Calibration
 
-The user's own calibration points, on the stock's calibration files (`app/calibration.rs`; the files and the decode
-in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
+One calibration, which every function reads by (`hal::dm858::calibration`, `app/calibration.rs`): the stock's
+calibration files, read once and never written
+([dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)), with the user's measurements in them. There is
+no switch to another one: what a value reads by is chosen value by value, and the factory's point stays one of the
+choices.
 
-- **The section:** Use my calibration, a switch - off, every range reads by the factory's points and the user's are
-  kept for when it is on again; the reference's uncertainty, typed once, as it goes with every point of the user's;
-  the categories, a row each to a page of its own - DC and AC volts, DC and AC current, resistance (2-wire and 4-wire
-  together), capacitance, continuity, the diode, then power - each saying its ranges, first to last, and Factory or
-  how many points of the user's it has (power: Nominal or its points); EXPORT, which puts the factory's files as they
-  are, the user's file and every point in a table (`points.csv`) on the USB stick, in `OpenDM858/calibration/` and a
-  folder of the date and time.
-- **A category's page** has a row per range that has a file, saying Factory or how many points of the user's it has
-  (resistance's under 2-wire and 4-wire). BACK climbs a level at a time: a step to its range, a range to its
-  category, a category to the section.
-- **A range's page** lists its points, the largest reference first: the factory's, their count in a button whose list
-  measures the point again, types its reference or its count, or gives it back to the factory's; the user's, in a
-  factory point's place or beside them; and where a range shows to 140 % (DC and AC volts 100 mV and 1 V) the
-  places at 130 % - and -130 % on DC - that nobody has measured: a point there takes the calibrated span past the
-  factory's full scale. ADD measures a point at any reference of the range; RESET, two taps, forgets the user's
-  points of the range.
-- **The guided step** (MEASURE, or Measure it again): the meter goes to the range at Slow and asks for a steady
-  reference on the input. The true value is the point's and can be typed; MEASURE waits until the reference's
-  uncertainty is typed too. It takes 32 readings, turns their mean back into the converter's count along the lines in
-  use (`hal::calibration::count_for`), and shows that count with its spread, what the factory's points read it as
-  and how far that is off. SAVE makes the point, and the meter goes back to the function, range and rate it was on.
-- **A reading on a range with a point of the user's** carries the reference's uncertainty on top of the data sheet's
-  figure, and the line that gave the period reads "My calibration + 0.002 %" in place of "1 year"
+- **The section:** a line on what the meter reads by (the values on the user's measurements, the ranges they are in,
+  the newest of them, those left inactive - or the factory's everywhere); a tile per part of it - each function's
+  ranges (resistance's 2-wire and 4-wire together) with its span and how many of its ranges are the user's,
+  Frequency's crystal, Power's steps; and EXPORT, which puts the factory's files as they are, the user's file and
+  every value of every range in a table (`points.csv`) on the USB stick, in `OpenDM858/calibration/` and a folder of
+  the date and time.
+- **A function's page** has a tile per range that has a file, with how many of its values are the user's and the
+  newest measurement's day (resistance's under 2-wire and 4-wire). BACK climbs a level at a time.
+- **A range's page:** the range as a scale - its points where they stand: the factory's, the inactive, the user's,
+  and the places nobody has measured (where a range shows to 140 %, DC and AC volts 100 mV and 1 V, at 130 % - and
+  -130 % on DC: a point there takes the calibrated span past the factory's full scale). Then a card per value, the
+  largest first: its header (the value, its lines' columns, "+" for a new measurement) and its choice list - the
+  user's measurements, the newest first (when, the reference's exact value, its uncertainty, the count and the
+  readings' spread; a menu: Edit, Delete it - two taps), the factory's point (its file and count), and Inactive (the
+  range reads between the values around it). A tap makes one the value's; a value without a choice reads by its
+  newest measurement, else the factory's point. ADD measures a value of the user's own; RESET, two taps, gives the
+  whole range back to the factory's points (the measurements stay listed).
+- **The measurement popup** ("+", ADD, Edit): the value, how it is made - Measured (the meter reads the reference on
+  the input: the function's range at Slow, the filter and dB off, readings that have not settled skipped, the mean
+  of 32 as the converter's count) or Typed (the count, from a record) -, the reference's exact value (as its
+  certificate gives it; the value until changed), its uncertainty (% of the value plus a floor: needed for OK; a new
+  measurement starts with the newest one's on the range), the reading now and then the count with its spread.
+  MEASURE takes it, as often as wanted; OK keeps it; CANCEL leaves everything as it was. A zero is measured with HI
+  shorted to LO. The Help tab draws the wiring (the Connections widget) with its steps and says what each field means.
+- **Frequency:** the counter's crystal, its error against the nominal 4.9152 MHz - the figure in use and whose it
+  is; the meter's own, timed against NTP (this run's or one kept from an earlier one) and the factory's (from its
+  frequency file); and Yours, typed in ppm, which goes before the meter's own until BACK TO AUTOMATIC.
+- **A reading on a value of the user's** carries that measurement's reference uncertainty on top of the data sheet's
+  figure, and the line that gave the period reads "My calibration + 0.002 % + 3 µV" in place of "1 year"
   ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
-- **Power** (the last category; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps'
-  scale is AC current's calibration, so its steps take what power adds - each a page with what to put on the inputs,
-  ZERO or MEASURE, where it is while it measures, and what it found beside what power read, with SAVE and AGAIN:
+- **Power** (the last tile; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps' scale is AC
+  current's calibration, so its steps take what power adds - each a page with the wiring drawn, ZERO or MEASURE,
+  where it is while it measures, and what it found beside what power reads by the calibration in use, with SAVE and
+  AGAIN:
   - **Zeros**, every lead out: DC volts and DC current look that nothing is on the inputs, then DC power runs on each
     range from 10 A down and takes the amps' zero there and the volts' (their mean over the ranges) - about a minute;
-  - **the volts' scale**, 1 V to 40 V on V and COM: DC volts reads the reference before DC power's count, and again
+  - **the volts' scale**, 1 V to 40 V on HI and LO: DC volts reads the reference before DC power's count, and again
     after it to refuse a source that jumped (0.2 %) - only a check: DC current right after DC power reads low for a
     while;
-  - **AD2's reference ratio** from 1 A up, 0.1 A or more through the current jack: DC current likewise, power on the
+  - **AD2's reference ratio** from 1 A up, 0.1 A or more in through A and out of LO: DC current likewise, power on the
     range DC current read it on - on zeros taken within 15 minutes, as power's zero there moves while currents warm
     the meter and the ratio would take a stale one for gain.
 
-  Each step runs DC power without SENSE and gives the meter back as it was; SAVE starts a power function on again to
-  read by it. RESET, two taps, forgets power's points: its nominal zeros and scales again.
+### Help
+
+How to wire each function (`app::wiring`, the Connections widget `ui/connections.slint`): a tile per topic - DC and
+AC volts, frequency and period, DC and AC current, resistance 2-wire and 4-wire, continuity, capacitance, the diode,
+temperature by a thermocouple and by an RTD or a thermistor, DC power with and without SENSE, AC power - each a page
+with the binding posts drawn, the leads to the part or the instrument, and the steps numbered. The calibration's popup
+and Power's steps draw their wiring with the same widget.
 
 ### The keyboards
 

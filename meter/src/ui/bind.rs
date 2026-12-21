@@ -19,7 +19,7 @@ use super::scale::{self, AxisHold};
 use super::under::{self, Under};
 use opendm858_render::Rect;
 use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme};
-use super::LimitRuler;
+use super::{CalMark, LimitRuler};
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
 use crate::app::settings::{self, Kind};
@@ -524,12 +524,20 @@ impl Binding {
             let s = if top + s < 0.0 { -top } else if top + NAV_H as f32 + s > nav_room() as f32 { nav_room() as f32 - top - NAV_H as f32 } else { s };
             List::Column.set_scroll(ui, s.clamp(-((nav_content() - nav_room()).max(0) as f32), 0.0));
         }
-        let (title, sub) = match page.sub {
-            Some(sub) => (page.section.name().to_string(), app.page_title(sub)),
-            None => ("Settings".to_string(), String::new()),
-        };
-        g.set_settings_title(title.into());
-        g.set_settings_sub(sub.into());
+        // the breadcrumb: the section and every page down to the open one - the open one by its title where that is
+        // its own (a folder of the stick); nothing on a section, whose title is "Settings"
+        let crumbs = if page.sub.is_some() { page.crumbs() } else { Vec::new() };
+        let n = crumbs.len();
+        let words: Vec<SharedString> = crumbs
+            .iter()
+            .enumerate()
+            .map(|(i, (w, p))| match p.sub {
+                Some(sub @ (settings::Sub::Files | settings::Sub::File)) if i + 1 == n => app.page_title(sub).into(),
+                _ => w.as_str().into(),
+            })
+            .collect();
+        g.set_settings_crumbs(ModelRc::new(VecModel::from(words)));
+        tables.crumbs = crumbs.iter().map(|(_, p)| Action::SettingsOpen(*p)).collect();
         let view = layout::settings_view(app, page);
         let open = match app.overlays().last() {
             Some(Overlay::List(kind)) => Some(*kind),
@@ -553,9 +561,42 @@ impl Binding {
             .iter()
             .map(|r| match &r.row.kind {
                 Kind::Choice { options, .. } if !r.row.off => options.iter().map(|o| o.1).collect(),
+                // a measurement's menu, its one option
+                Kind::CalItem { menu: Some(m), .. } if !r.row.off => vec![*m],
                 _ => Vec::new(),
             })
             .collect();
+        // a range's page: its points on its scale
+        let marks: Vec<CalMark> = match page.sub {
+            Some(settings::Sub::CalRange(at)) => {
+                let fs = at.file_fs();
+                let share = |v: f64| if at.two_way() { (v + 1.3 * fs) / (2.6 * fs) } else { v / (1.3 * fs) };
+                use crate::app::calibration::ValueKey;
+                use opendm858_hal::dm858::calibration::Choice;
+                app.cal
+                    .values(at)
+                    .iter()
+                    .map(|v| CalMark {
+                        at: share(v.nominal).clamp(0.0, 1.0) as f32,
+                        kind: match (v.key, v.choice) {
+                            (ValueKey::Place(_), _) => 3,
+                            (_, Choice::Mine(_)) => 2,
+                            (_, Choice::Inactive) => 1,
+                            _ => 0,
+                        },
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        g.set_cal_marks(ModelRc::new(VecModel::from(marks)));
+        // the page's wiring, drawn
+        if let Some(w) = view.rows.iter().find_map(|r| match &r.row.kind {
+            Kind::Wiring(w) => Some(w),
+            _ => None,
+        }) {
+            g.set_wiring(super::wiring::scene(w));
+        }
         // what a script presses, and where it is
         *self.set_marks.borrow_mut() = view
             .rows
@@ -899,6 +940,36 @@ impl Binding {
         tables.page = sync(&self.page, &if shown { layout::body(app) } else { Vec::new() });
 
         g.set_power_shown(app.power_menu_open());
+        // the calibration's measurement popup
+        match app.pop_view() {
+            Some(v) => {
+                g.set_pop_shown(true);
+                g.set_pop_tab(i32::from(v.tab == crate::app::calibration::PopTab::Help));
+                g.set_pop_title(v.title.into());
+                g.set_pop_sub(v.sub.into());
+                g.set_pop_added(v.added);
+                g.set_pop_value(v.value.into());
+                g.set_pop_typed(v.typed);
+                g.set_pop_how_note(v.how_note.into());
+                g.set_pop_running(v.running);
+                g.set_pop_ref(v.reference.into());
+                g.set_pop_pct(v.pct.into());
+                g.set_pop_floor(v.floor.into());
+                g.set_pop_unc_note(v.unc_note.into());
+                g.set_pop_last_name(v.last_name.into());
+                g.set_pop_last_note(v.last_note.into());
+                g.set_pop_last_value(v.last_value.into());
+                g.set_pop_progress(v.progress);
+                g.set_pop_count(v.count.into());
+                g.set_pop_ok_on(v.ok);
+                let steps: Vec<SharedString> = v.wiring.steps.iter().map(|s| s.as_str().into()).collect();
+                g.set_pop_steps(ModelRc::new(VecModel::from(steps)));
+                let help: Vec<SharedString> = v.help.iter().map(|s| s.as_str().into()).collect();
+                g.set_pop_help(ModelRc::new(VecModel::from(help)));
+                g.set_pop_wiring(super::wiring::scene(&v.wiring));
+            }
+            None => g.set_pop_shown(false),
+        }
         // the popup of a newer release, and its notes
         let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound));
         g.set_update_shown(popup);
@@ -2426,6 +2497,33 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
                 settings::Glyph::File => 1,
             };
             r.leads = *leads;
+        }
+        Kind::Link { value, .. } => {
+            r.kind = 13;
+            r.value = value.as_str().into();
+        }
+        Kind::CalHead { columns, .. } => {
+            r.kind = 14;
+            r.on = *columns;
+        }
+        Kind::CalItem { sel, cols, wide, menu, menu_open, .. } => {
+            r.kind = 15;
+            r.on = *sel;
+            (r.opt0, r.opt1, r.opt2) = (cols[0].as_str().into(), cols[1].as_str().into(), cols[2].as_str().into());
+            r.wide = *wide;
+            r.n_opts = i32::from(menu.is_some());
+            r.open = *menu_open;
+        }
+        Kind::Scale { low, mid, high } => {
+            r.kind = 10;
+            (r.opt0, r.opt1, r.opt2) = (low.as_str().into(), mid.as_str().into(), high.as_str().into());
+        }
+        // (the drawing is the page's, Meter.wiring)
+        Kind::Wiring(w) => {
+            r.kind = 11;
+            let opt = |i: usize| w.steps.get(i).map_or(SharedString::new(), |o| o.as_str().into());
+            (r.opt0, r.opt1, r.opt2, r.opt3) = (opt(0), opt(1), opt(2), opt(3));
+            r.n_opts = w.steps.len().min(4) as i32;
         }
     }
     r

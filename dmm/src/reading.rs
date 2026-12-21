@@ -73,6 +73,9 @@ pub struct Reading {
     pub internal_temp_c: Option<f64>,
     /// The power functions' volts and amps the watts came from.
     pub power: Option<PowerParts>,
+    /// The count the reading's block decoded from, in the calibration files' count space, before the filter and dB:
+    /// what a calibration step averages. None where no calibration points decode the function.
+    pub count: Option<f64>,
 }
 
 impl Reading {
@@ -92,6 +95,7 @@ impl Reading {
             duty_pct: None,
             internal_temp_c: None,
             power: None,
+            count: None,
         }
     }
 

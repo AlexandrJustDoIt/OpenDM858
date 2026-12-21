@@ -159,6 +159,9 @@ pub struct Snapshot {
     /// the Sensor function's own value of the last reading: a thermistor's or an RTD's ohms, a diode's volts, a
     /// thermocouple's EMF in volts
     pub sensor_raw: Option<f64>,
+    /// the count the last reading's block decoded from, before the filter and the quantity
+    /// (`Acquisition::last_count`)
+    pub count: Option<f64>,
 }
 
 pub struct Instrument<C> {
@@ -578,6 +581,7 @@ impl<C: Converter> Instrument<C> {
             fault: self.fault,
             die: self.acq.die(),
             sensor_raw: self.acq.sensor_raw(),
+            count: self.acq.last_count(),
             beep: self.beeper.is_on(),
         }
     }

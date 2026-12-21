@@ -135,23 +135,28 @@ pub enum Action {
     /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
     CfgVer(Option<u32>),
     /// Calibration > Use my calibration.
-    CalUseToggle,
+    /// Calibration > Frequency: the user's crystal figure goes, the counter reads by the meter's own.
+    CalCrystalClear,
     /// Calibration > Export to the USB stick.
     CalExport,
-    /// A point's list (measure it again, type its reference or count, back to the factory's).
-    CalPointList(super::calibration::PointRef),
-    /// The guided step for a point again, or for a 130 % place (its true value set to the place).
-    CalAgain(super::calibration::PointRef),
-    CalMeasure(super::calibration::PointRef),
-    /// The guided step for a new point of a range.
-    CalAdd(super::calibration::CalRange),
-    /// A point back to the factory's (an added one goes).
-    CalUndo(super::calibration::PointRef),
+    /// A value's "+": the measurement popup for a new measurement at it.
+    CalNew(super::calibration::ValueRef),
+    /// A range's ADD: the popup for a new value of the user's own and its first measurement.
+    CalAddValue(super::calibration::CalRange),
+    /// A value made to read by a measurement of the user's, the factory's point, or nothing (inactive).
+    CalChoose(super::calibration::ValueRef, opendm858_hal::dm858::calibration::Choice),
+    /// A measurement's menu (edit it, delete it), its Edit, and its Delete: two taps.
+    CalMenu(super::calibration::MeasRef),
+    CalEdit(super::calibration::MeasRef),
+    CalDelete(super::calibration::MeasRef),
     /// A range back to the factory's points: armed by a first tap.
     CalReset(super::calibration::CalRange),
-    /// The step's MEASURE and SAVE.
-    CalRun,
-    CalSave,
+    /// The measurement popup: its tab, how it is made, MEASURE, OK, CANCEL.
+    PopTab(super::calibration::PopTab),
+    PopHow(opendm858_hal::dm858::calibration::How),
+    PopMeasure,
+    PopOk,
+    PopCancel,
     /// A power step's ZERO or MEASURE (and AGAIN), its SAVE; power's calibration back to nominal, armed by a first tap.
     PowerCalRun,
     PowerCalSave,
@@ -764,36 +769,57 @@ impl App {
                 self.set_cfg_ver(v);
                 self.save_state();
             }
-            Action::CalUseToggle => {
-                let on = !self.cal.user.on;
-                self.cal.set_on(on);
-                self.power_cal_reread();
+            Action::CalCrystalClear => {
+                self.cal.set_crystal(None, self.cal_now());
+                self.say("The counter reads by the meter\u{2019}s own crystal figure again");
             }
             Action::CalExport => self.cal_export(),
-            Action::CalPointList(p) => self.toggle_list(ListKind::CalPoint(p)),
-            Action::CalAgain(p) => {
-                self.close_list(ListKind::CalPoint(p));
-                let truth = self.cal.point(p).map(|v| v.reference);
-                self.cal_step_open(p.at, Some(p.point), truth);
+            Action::CalNew(v) => self.cal_pop_open(v, None, false),
+            Action::CalAddValue(at) => {
+                // (a value nobody has yet: half the range, else a few others)
+                let (fs, taken) = (at.file_fs(), self.cal.values(at));
+                let free = |x: &f64| !taken.iter().any(|v| (v.nominal - x).abs() < 0.02 * fs);
+                let nominal = [0.5, 0.15, 0.85, -0.5].map(|s| s * fs).into_iter().filter(|x| at.two_way() || *x >= 0.0).find(free).unwrap_or(0.5 * fs);
+                let value = super::calibration::ValueRef { at, value: self.cal.key_at(at, nominal) };
+                self.cal_pop_open(value, None, true);
             }
-            Action::CalMeasure(p) => {
-                let truth = self.cal.point(p).map(|v| v.reference);
-                self.cal_step_open(p.at, Some(p.point), truth);
+            Action::CalChoose(v, choice) => match self.cal.choose(v, choice) {
+                Ok(()) if choice == opendm858_hal::dm858::calibration::Choice::Inactive => {
+                    let name = super::settings::cal_ref_text(v.at, self.cal.nominal(v));
+                    self.say(&format!("{name} inactive: the range reads between its neighbours"));
+                }
+                Ok(()) => {}
+                Err(why) => self.say(why),
+            },
+            Action::CalMenu(m) => self.toggle_list(ListKind::CalMeas(m)),
+            Action::CalEdit(m) => {
+                self.close_list(ListKind::CalMeas(m));
+                if let Some((v, _)) = self.cal.meas(m) {
+                    self.cal_pop_open(v, Some(m.id), false);
+                }
             }
-            Action::CalAdd(at) => self.cal_step_open(at, None, None),
-            Action::CalUndo(p) => {
-                self.close_list(ListKind::CalPoint(p));
-                self.cal.undo(p);
-                self.say("The factory\u{2019}s point again");
+            Action::CalDelete(m) => {
+                if self.arm(Armed::CalDelete(m)) {
+                    self.close_list(ListKind::CalMeas(m));
+                    self.cal.delete(m);
+                    self.say("The measurement is deleted");
+                }
             }
+            Action::PopTab(t) => {
+                if let Some(p) = self.cal.pop.as_mut() {
+                    p.tab = t;
+                }
+            }
+            Action::PopHow(how) => self.cal_pop_how(how),
+            Action::PopMeasure => self.cal_pop_measure(),
+            Action::PopOk => self.cal_pop_ok(),
+            Action::PopCancel => self.cal_pop_close(),
             Action::CalReset(at) => {
                 if self.arm(Armed::CalReset) {
                     self.cal.reset(at);
                     self.say("This range reads by the factory\u{2019}s points again");
                 }
             }
-            Action::CalRun => self.cal_step_run(),
-            Action::CalSave => self.cal_step_save(),
             Action::PowerCalRun => self.power_cal_run(),
             Action::PowerCalSave => self.power_cal_save(),
             Action::PowerCalReset => {
@@ -992,10 +1018,6 @@ impl App {
             Action::NetApply => self.apply_net(),
             Action::NetDiscard => self.net = self.net_applied.clone(),
             Action::KbOpen(target) => {
-                // (a point's keypad, picked from its list: the list goes)
-                if let KbTarget::CalRef(p) | KbTarget::CalCount(p) = target {
-                    self.close_list(ListKind::CalPoint(p));
-                }
                 let kb = Keyboard::open(target, self);
                 self.push_overlay(Overlay::Keyboard(kb));
                 self.caret_since = self.clock.now();
@@ -1162,26 +1184,32 @@ impl App {
                 self.utc_offset_min = super::clock::parse_offset(&text).ok_or("no such offset")?;
                 self.save_state();
             }
-            KbTarget::CalUncertainty => self.cal.set_uncertainty(number),
-            KbTarget::CalTruth => {
-                if let Some(s) = self.cal.step.as_mut() {
-                    s.truth = Some(number);
-                    s.result = None;
+            KbTarget::CalCrystal => self.cal.set_crystal(Some((number * 1000.0).round() as i64), self.cal_now()),
+            // the popup's boxes: a new value's nominal (its exact value moves with it while it is the nominal), the
+            // reference's exact value, its uncertainty, a typed count
+            KbTarget::PopValue => {
+                if let Some(v) = self.cal.pop.as_ref().map(|p| p.value) {
+                    let (was, key) = (self.cal.nominal(v), self.cal.key_at(v.at, number));
+                    if let Some(p) = self.cal.pop.as_mut() {
+                        if p.reference == was {
+                            p.reference = number;
+                        }
+                        p.value.value = key;
+                    }
                 }
             }
-            // a point typed: its reference or its count, the other as it is (the factory's point becomes the user's)
-            KbTarget::CalRef(p) | KbTarget::CalCount(p) => {
-                let Some(v) = self.cal.point(p) else { return Err("no such point".into()) };
-                let (reference, count) = match target {
-                    KbTarget::CalRef(_) => (number, v.count.unwrap_or(f64::NAN)),
-                    _ => (v.reference, number.round()),
-                };
-                if !count.is_finite() {
-                    return Err("measure the point first".into());
+            KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => {
+                if let Some(p) = self.cal.pop.as_mut() {
+                    match target {
+                        KbTarget::PopRef => p.reference = number,
+                        KbTarget::PopPct => p.pct = Some(number),
+                        KbTarget::PopFloor => p.floor = Some(number),
+                        _ => {
+                            p.count = Some(number.round());
+                            p.read = false;
+                        }
+                    }
                 }
-                let point = if matches!(p.point, super::calibration::PointAt::Place(_)) { None } else { Some(p.point) };
-                let now = u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0);
-                self.cal.set(p.at, point, reference, count, opendm858_hal::dm858::calibration::How::Typed, now);
             }
             t => {
                 if let Some(field) = self.net_field_mut(t) {

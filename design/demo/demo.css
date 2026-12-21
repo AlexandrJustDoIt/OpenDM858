@@ -178,3 +178,119 @@ body.narrow #panel{display:none}
 /* the keyboards: a panel over the dimmed settings; what is typed stands in a box in the ground's colour */
 .kpanel{box-sizing:border-box;padding:16px;background:var(--panel);border:1px solid var(--bl);border-radius:8px}
 .kdisp{box-sizing:border-box;height:52px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 2px 0 14px;border:2px solid var(--bl);border-radius:5px;background:var(--ground);font-size:28px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* a range's calibration, value by value. The scale: what reads it and the key on one line, the track, its ends and middle.
+   A mark: yours filled in the bar's fill, the factory's a ring, a value left out dim, a place nobody measured faint */
+.cscale{padding:10px 0 4px}
+.csh{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;font-weight:400}
+.cskeys{display:flex;gap:20px;font-size:12px;color:var(--dim)}
+.csk{display:flex;align-items:center;gap:6px}
+.cstrack{position:relative;height:2px;margin:24px 7px 0;background:var(--unlit)}
+.csm{position:absolute;top:-6px;box-sizing:border-box;width:14px;height:14px;border-radius:7px;border:2px solid var(--label);background:var(--bg)}
+.csk .csm{width:10px;height:10px;border-width:2px}
+.csm.own{border-color:var(--fill);background:var(--fill)}
+.csm.out{border-color:var(--dim);opacity:.5}
+.csm.place{border:2px dashed var(--unlit)}
+.cslabels{position:relative;height:30px;margin:0 7px}
+.csl{position:absolute;top:12px;font-size:12px;font-weight:400;color:var(--dim);white-space:nowrap}
+/* a value's card: its header - the value, a dim line of its state, MEASURE - then its measurements as a choice list */
+.chead{box-sizing:border-box;height:48px;display:flex;align-items:center;gap:12px}
+.chead .cv{flex:none;font-size:20px;line-height:24px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chead .cvn{flex:1;min-width:0;font-size:13px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chead.idle .cv{color:var(--dim)}
+/* a choice: the whole item is the touch; its mark a radio - the chosen one (in use) filled with the bar's fill. Two
+   lines: when and how far it moves the reading (15 px), then what it was made against and its count (13 px, dim); the
+   chosen one in full colour */
+.citem{box-sizing:border-box;position:relative;height:64px;display:flex;align-items:center;gap:16px;padding:0 0 0 4px;cursor:pointer}
+.citem:active{filter:brightness(1.3)}
+.cradio{flex:none;display:block;width:20px;height:20px}
+.cradio svg{display:block}
+.cradio .crr{fill:none;stroke:var(--dim);stroke-width:2}
+.cradio .crd{fill:none}
+.citem.sel .cradio .crr{stroke:var(--fill)}
+.citem.sel .cradio .crd{fill:var(--fill)}
+.cib{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ci1{display:flex;align-items:baseline;gap:16px;font-size:15px;line-height:19px;font-weight:500;color:var(--label)}
+.citem.sel .ci1{color:var(--text)}
+.cit{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cic{flex:none;font-variant-numeric:tabular-nums}
+.ci2{font-size:13px;line-height:17px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* the item's menu: a small button with a body, its three dots; the slot keeps the corrections' column whether or not
+   an item has one */
+.cmslot{flex:none;width:40px;height:40px;display:flex;align-items:center;justify-content:center}
+.cmore{position:relative;width:40px;height:40px;padding:0;flex-direction:column;gap:3px}
+.cmore i{display:block;width:4px;height:4px;border-radius:2px;background:currentColor}
+.cmore::after{content:'';position:absolute;left:-8px;right:-8px;top:-12px;bottom:-12px}
+/* a value's "+": a new measurement there; the menu button's body and reach */
+.cadd{position:relative;width:40px;height:40px;padding:0}
+.cadd::after{content:'';position:absolute;left:-8px;right:-8px;top:-8px;bottom:-8px}
+.citem.one{height:48px}
+.ci2.inl{margin-left:12px}
+/* layers: the pane's ground, the value's card, its measurements as tiles a step lighter, the one in use tinted with the
+   bar's fill; "+" a round button a step above the card - a tone, no outline; the menus' dots bare. The steps are the
+   card's colour with some of the text's mixed in, so every palette gets its own */
+/* a value's card: a 4 px frame of the card round its header and tiles, 4 px between them, the header as high as a
+   tile; 12 px inside both, so the words start - and the buttons end - 16 px in from the card's edges, where every other
+   card's do; the tiles' corners round the card's (8 px less the frame) */
+.scard.scal{padding:4px}
+.chead{padding:0 12px}
+.citem{margin-top:4px;padding:0 12px;border-radius:4px;background:color-mix(in srgb, var(--text) 6%, var(--bg))}
+.citem.sel{background:color-mix(in srgb, var(--fill) 16%, var(--bg))}
+.cadd{border-color:transparent;border-radius:20px;background:color-mix(in srgb, var(--text) 12%, var(--bg))}
+/* the one-line variant: a tile is a row of columns - the mark, when, the reference's exact value, its uncertainty, the
+   count, the menu - the same in every tile and in the header, whose names stand over them on the value's and "+"'s
+   centre line; the factory's file and
+   "Left out"'s reason across the columns they stand for */
+.citem.line,.chead.line{display:grid;grid-template-columns:20px 156px 104px 120px 1fr 40px;column-gap:16px;align-items:center}
+.citem.line{height:48px}
+.chead.line .cv{grid-column:1 / span 2}
+.clh{font-size:12px;line-height:16px;font-weight:400;color:var(--dim)}
+.chead.line .cmslot{grid-column:6}
+.clw{font-size:15px;font-weight:500;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.citem.line.sel .clw{color:var(--text)}
+.cl{font-size:14px;font-weight:400;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.cl.wide2{grid-column:span 2;color:var(--dim)}
+.cl.wide3{grid-column:span 3;color:var(--dim)}
+/* a card of links: tiles in a 4 px frame, 4 px apart, as a value's card has them; a tile is the touch, one line - its
+   name, a dim note beside it, what it holds in the label's colour, a chevron - its words 16 px in from the card's edges */
+.scard.stiles{padding:4px}
+.slink{box-sizing:border-box;height:48px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:4px;background:color-mix(in srgb, var(--text) 6%, var(--bg));cursor:pointer}
+.slink + .slink{margin-top:4px}
+.slink:active{filter:brightness(1.3)}
+.slink .sn{flex:1;min-width:0;display:flex;flex-direction:row;align-items:baseline;gap:12px}
+.slink .sn1{flex:none}
+.slink .sn2{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slv{flex:none;font-size:14px;font-weight:400;color:var(--label);white-space:nowrap;font-variant-numeric:tabular-nums}
+.slink .chev{flex:none;color:var(--dim)}
+/* the menus' dots bare on their tile, open or not (their reach stays) */
+.b.cmore,.b.cmore.act{border-color:transparent;background:transparent}
+/* the measurement popup: one opaque box on the screen's centre over the dimmed page, outlined as the keypad is; inside
+   the outline, across its top, the tab strip on the ground - the closed tab its word, the open one a piece of the body
+   as the section's tabs are - then the body: the title (the value it belongs to), the fields as the settings' rows,
+   CANCEL at the foot's left, MEASURE and OK at its right */
+.cpscrim{left:0;top:0;width:1024px;height:600px;z-index:4;background:rgba(0,0,0,.55)}
+.cpop{left:112px;top:24px;width:800px;height:552px;z-index:4;box-sizing:border-box;border:1px solid var(--bl);border-radius:8px;overflow:hidden;background:var(--panel);display:flex;flex-direction:column}
+.cptabs{flex:none;box-sizing:border-box;display:flex;gap:4px;height:44px;padding:8px 8px 0;background:var(--ground)}
+.cptab{appearance:none;border:0;margin:0;height:36px;padding:0 16px;background:transparent;color:var(--dim);font:500 14px Roboto,sans-serif;border-radius:6px 6px 0 0;cursor:pointer}
+.cptab.on{background:var(--panel);color:var(--text)}
+.cpanel{flex:1;min-height:0;box-sizing:border-box;padding:22px 24px 24px;display:flex;flex-direction:column}
+.cptitle{display:flex;align-items:baseline;gap:14px;height:32px;flex:none}
+.cptitle .cv{font-size:24px;line-height:28px;font-weight:500;font-variant-numeric:tabular-nums}
+.cptitle .cs{font-size:14px;font-weight:400;color:var(--dim)}
+.cprows{margin-top:8px}
+.cpfoot{margin-top:auto;display:flex;gap:8px;align-items:center}
+.cpbig{font-size:20px;font-weight:500;color:var(--text)}
+.cpbar{flex:none;position:relative;width:240px;height:6px;border-radius:3px;background:var(--unlit);overflow:hidden}
+.cpbar i{position:absolute;left:0;top:0;bottom:0;background:var(--fill)}
+.cphelp{display:flex;gap:28px;margin-top:10px;min-height:0}
+.cphelp svg{flex:none}
+.cphtext{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:400;color:var(--label);overflow-y:auto}
+.cph{font-size:14px;font-weight:500;color:var(--dim);margin:2px 0 6px}
+.cpol{margin:0 0 14px;padding-left:22px;color:var(--text)}
+.cpol li{margin-bottom:4px}
+.cphtext p{margin:0 0 10px}
+.cphtext b{font-weight:500;color:var(--text)}
+/* the settings' breadcrumb: the open page's name in full colour; the pages above it dim words, each going back to its
+   page, their reach the header's height */
+.crumb{position:relative;appearance:none;border:0;margin:0;padding:0;background:transparent;font:inherit;color:var(--dim);cursor:pointer}
+.crumb::after{content:'';position:absolute;left:-8px;right:-8px;top:-14px;bottom:-14px}
+.crumb:active{color:var(--text)}

@@ -949,6 +949,7 @@ fn the_combinations_weigh_by_aperture() {
         flags: ConvFlags::NONE,
         aux: None,
         power: None,
+        count: None,
         truth: None,
     };
     assert_eq!(combine(Combine::Mean, &[c(1.0, 1), c(3.0, 3)]), 2.5);

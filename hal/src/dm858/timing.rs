@@ -12,27 +12,17 @@
 //! The settle times are provisional seeds, generous for the relays and the input's RC, to be measured on the meter and
 //! tightened per range.
 
-use std::sync::atomic::{AtomicI64, Ordering};
-
 use super::cap;
 use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
 
 /// The HY3131's clock: the 4.9152 MHz crystal every rate and count derives from.
 pub const SYSCLK_HZ: u64 = 4_915_200;
 
-/// The crystal's error the counter follows, ppb: nominal until the app sets one ([`set_crystal_ppb`]).
-static CRYSTAL_PPB: AtomicI64 = AtomicI64::new(0);
-
-/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion (positive: fast): as the meter timed it
-/// against NTP time, else as the factory's frequency calibration found it (`calibration::factory_crystal_ppb`), else
-/// nominal (docs/components/RTC.md). One crystal per meter, so one value for the process.
+/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion (positive: fast), as the calibration gives
+/// it ([`super::calibration::crystal`]: the user's figure, the meter's timing against NTP, the factory's, or nominal;
+/// docs/components/RTC.md). One crystal per meter, so one value for the process.
 pub fn crystal_ppb() -> i64 {
-    CRYSTAL_PPB.load(Ordering::Relaxed)
-}
-
-/// Sets the crystal's error the counter's readings follow (the app: the factory's figure or its own measurement).
-pub fn set_crystal_ppb(ppb: i64) {
-    CRYSTAL_PPB.store(ppb, Ordering::Relaxed);
+    super::calibration::crystal().0
 }
 
 /// The counter's clock, Hz: the crystal as [`crystal_ppb`] gives it. The counter counts its ticks over a gate (CTA), so

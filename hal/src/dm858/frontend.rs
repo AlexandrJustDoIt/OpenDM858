@@ -150,6 +150,9 @@ pub struct RawReading {
     /// The input lies below what the range measures, the value says nothing (ConvFlags::UNDERRANGE): a capacitor too
     /// small for a charge ramp, which runs past AD1's range before the ramp's end.
     pub under: bool,
+    /// The count the calibration's points decoded into the value, in the files' count space (AD1's code; AC's RMS
+    /// root x 100; capacitance's count): what a calibration step averages. None where no points decode the value.
+    pub count: Option<f64>,
 }
 
 impl RawReading {
@@ -165,6 +168,7 @@ impl RawReading {
             peaks_over: false,
             extrapolated: false,
             under: false,
+            count: None,
         }
     }
 }
@@ -484,6 +488,8 @@ pub struct Conversion {
     pub aux: Option<f32>,
     /// The power functions' parts: the volts and the amps the watts came from.
     pub power: Option<PowerParts>,
+    /// The count the calibration's points decoded into `value` ([`RawReading::count`]).
+    pub count: Option<f64>,
     /// From a simulator only.
     pub truth: Option<Truth>,
 }
@@ -1050,6 +1056,14 @@ impl FrontEnd for Sim {
             peaks_over: false,
             extrapolated: false,
             under: false,
+            // (what the factory's points count for the value: the simulator has no converter)
+            count: super::calibration::count_for(
+                self.config.function,
+                self.config.range,
+                value,
+                super::model::model(),
+                &super::calibration::UserCal::default(),
+            ),
         }))
     }
 

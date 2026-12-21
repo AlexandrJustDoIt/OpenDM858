@@ -104,14 +104,17 @@ impl App {
         trust_own(r, self.meter.settings().rate, model::model(), self.warmup.state(), self.cal_own(r))
     }
 
-    /// The uncertainty of the user's reference (% of its value, 0 not set) when the reading's range reads by points of
-    /// the user's; none on the factory's.
-    pub fn cal_own(&self, r: &Reading) -> Option<f64> {
+    /// The uncertainty of the user's references behind the reading (% of the value and a floor in the plain unit; 0 not
+    /// given): the decode reads it on the line between two points in use - where either is a measurement of the user's,
+    /// theirs (the HAL's `own_uncertainty`); none where both are the factory's, whose year holds there.
+    pub fn cal_own(&self, r: &Reading) -> Option<(f64, f64)> {
         let range = match r.range {
             Range::Index(i) => i,
             Range::Auto => 0,
         };
-        self.cal.in_use(super::calibration::CalRange::new(r.function, range)).then(|| self.cal.user.uncertainty.unwrap_or(0.0))
+        // the value the figure is for, as `trust_own` takes it: the measured one, before REL
+        let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value + r.rel.unwrap_or(0.0) };
+        opendm858_hal::dm858::calibration::own_uncertainty(r.function.wire(), range as i8, value, model::model(), &self.cal.user)
     }
 
     /// The places a quantity much smaller than a reading is written in on the range on show - a drift a minute: those
@@ -692,7 +695,7 @@ pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) 
 /// [`trust`] on the user's calibration when `own` is the uncertainty of the user's reference (% of its value, 0 not
 /// set): its term adds to the data sheet's, and the line that gives the period says so in its place - the data sheet's
 /// year is the factory's calibration's.
-pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState, own: Option<f64>) -> Trust {
+pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState, own: Option<(f64, f64)>) -> Trust {
     if r.status.contains(Status::UNDERRANGE) {
         return Trust::not("Too small", "below what this range measures");
     }
@@ -745,8 +748,16 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
         (Some(c), true) => Some(format!("+ {c} + 0.02 mV/V")),
     };
     let period = match own {
-        Some(pct) if pct > 0.0 => format!("My calibration + {} %", crate::keyboard::si_number(pct)),
-        Some(_) => "My calibration".to_string(),
+        Some((pct, floor)) => {
+            let floor = (floor > 0.0).then(|| {
+                format!(" + {}", crate::keyboard::si_text(floor, crate::keyboard::units_of(r.function.unit())))
+            });
+            match (pct > 0.0, floor) {
+                (true, f) => format!("My calibration + {} %{}", crate::keyboard::si_number(pct), f.unwrap_or_default()),
+                (false, Some(f)) => format!("My calibration{f}"),
+                (false, None) => "My calibration".to_string(),
+            }
+        }
         None => "1 year".to_string(),
     };
     let basis = if u.note == Note::Sine45To1k { format!("{period}, 45 Hz to 1 kHz") } else { period };
@@ -758,7 +769,7 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
     if warmup == WarmupState::Warming {
         return Trust { why: "Warming up", lines, ..Trust::default() };
     }
-    let total = u.value + own.map_or(0.0, |pct| value.abs() * pct / 100.0);
+    let total = u.value + own.map_or(0.0, |(pct, floor)| value.abs() * pct / 100.0 + floor);
     let (number, prefix, shape) = uncertainty_number(&m, total);
     Trust { figure: Some((number, format!("{prefix}{}", r.unit.symbol()))), shape, why: "", lines }
 }
@@ -826,6 +837,7 @@ mod power_tests {
             duty_pct: None,
             internal_temp_c: None,
             power: Some(parts),
+            count: None,
         }
     }
 

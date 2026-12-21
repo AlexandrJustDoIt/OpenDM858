@@ -486,6 +486,7 @@ impl Watch {
             flags,
             aux,
             power: None,
+            count: raw.count,
             truth: None,
         })
     }
@@ -724,6 +725,7 @@ impl<F: FrontEnd> Converter for Native<F> {
                         flags: o.flags,
                         aux: None,
                         power: Some(o.parts),
+                        count: None,
                         truth: None,
                     }),
                     None => Poll::Pending { due_ns: w.pacer.due() },
