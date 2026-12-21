@@ -1,0 +1,24 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] drm/sun4i: tcon: the DSI's block space as Allwinner's driver writes it
+
+The TCON hands the DSI a line at a time, a block space between them. Mainline
+writes the space less one, as it does the block size; Allwinner's driver (the
+stock firmware's) writes the space itself. Both compute 952 for this panel -
+1344 x 24 / (4 x 4) - (1024 + 40) - and the register read 0x03b703ff under
+mainline against the stock's 0x03b803ff, the one difference left between our
+video and the stock's (docs/dm858-display.md, Black screens). The DSI is the
+field's one user.
+
+---
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+@@ -184,7 +184,8 @@
+ #define SUN4I_TCON_CEU_RANGE_B_REG		0x148
+ 
+ #define SUN4I_TCON0_CPU_TRI0_REG		0x160
+-#define SUN4I_TCON0_CPU_TRI0_BLOCK_SPACE(space)		((((space) - 1) & 0xfff) << 16)
++/* the space itself, as Allwinner's driver writes it (the size is less one) */
++#define SUN4I_TCON0_CPU_TRI0_BLOCK_SPACE(space)		(((space) & 0xfff) << 16)
+ #define SUN4I_TCON0_CPU_TRI0_BLOCK_SIZE(size)		(((size) - 1) & 0xfff)
+ 
+ #define SUN4I_TCON0_CPU_TRI1_REG		0x164

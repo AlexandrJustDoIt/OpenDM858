@@ -79,10 +79,11 @@ comes back, and the kernel log says so.
 
 **Black screens.** The picture sometimes goes black while the backlight stays on. Everything before the glass keeps
 working: the app draws, the video runs (the TCON's underflow flag stays clear, and the panel's error reports show no
-damaged packet), and the panel is awake and answers reads. A display-on (DCS `29h`) alone brings the picture back.
-No read shows the state: the status addresses answer the same with the display on and off, to DCS and generic reads
-alike. The cause is not known. The watch's stops are the one departure from the stock's video; the next difference
-is the TCON's line gap (`TRI0` block space 951, the stock's 952).
+damaged packet), and the panel is awake and answers reads. A display-on (DCS `29h`) alone brings the picture back;
+one came back by itself after a few seconds. No read shows the state: the status addresses answer the same with the
+display on and off, to DCS and generic reads alike. The cause is not known. The watch's stops are not it: a black
+screen came with the watch off. The one difference left from the stock's video was the TCON's line gap - `TRI0`
+block space 951 against the stock's 952 - and `0022` writes the stock's.
 
 The sequence matters beyond waking the panel: another unit's JD9365 sequence (the DHO900's) also lights it, but the
 picture flickers and looks washed out - with its own gate-in-panel map (page 2) and page 4 settings; its VCOM and gamma
@@ -116,6 +117,7 @@ The R40 shares this display IP with the A64, but mainline only has its TV TCONs.
 | `0018-sunxi-ng-nkm-64bit-rate` | 64-bit rate arithmetic in the NKM clocks | `parent * n * k` overflows 32 bits: pll-mipi was set to 1018 MHz while reported as 404.7 MHz, and the panel ran at 200 Hz |
 | `0020-sun4i-tcon-gamma-table` | the TCON-LCD's gamma table from the device tree | the panel's correction to gamma 2.2 at its own white (D65 and 7500 K tables beside it), loaded at probe and on through blanking ([components/LCD.md](components/LCD.md)) |
 | `0021-sun6i-dsi-commands-in-blanking` | commands while the video runs | the video's instruction sequence never ends, so a command sent the usual way times out, aborts it and leaves the video stopped; the vblank interrupt, just after the last active line, stops it, sends the command (a short write or a one-byte read, after a read that takes the panel's report of the cut stream) in low power and starts a new frame |
+| `0022-sun4i-tcon-dsi-block-space` | the TCON's line gap as Allwinner's driver writes it | mainline writes the block space less one, as it does the block size: 951 (`TRI0` `0x03b703ff`) where the stock writes 952 (`0x03b803ff`) |
 
 One stock setting is left out on purpose: the stock sets bit 12 of the mixer's GLB_CTL (`rtwb_port`, the write-back
 port), which the display output does not need.
