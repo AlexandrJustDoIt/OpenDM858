@@ -1,9 +1,10 @@
-# Tests without hardware: the Rust crates (the kernel and U-Boot builds are documented in docs/dm858-build.md,
-# not run here — they need Docker and the ARM cross toolchains).
+# Tests without hardware, then the releases: a v* tag that passes them builds every file of its release here and
+# publishes it (the release job at the end; docs/dm858-build.md, Version and releases).
 name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -57,14 +58,54 @@ jobs:
         run: python3 kernel/sunxi/fuzz-installs.py --quick
       - name: The front end's record and its drawing (docs/components/frontend.json)
         run: python3 docs/components/frontend.py --check
-  # A release tag is the version the meter shows: `v0.0.3` for meter/Cargo.toml 0.0.3. A tag that is not that is
-  # refused, so the GitHub release and the About screen cannot drift apart.
-  release-tag:
-    if: startsWith(github.ref, 'refs/tags/v')
+  # A release: a v* tag that passes the tests builds every file of its release from the tagged commit
+  # (kernel/sunxi/release.sh: the app, the kernel and U-Boot in their pinned Docker images, the boot image, the GEL)
+  # and publishes it at once - the meters are offered it on their next look. Run by hand on a branch (Actions > CI >
+  # Run workflow) it builds the same files as a download of the run and publishes nothing.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: test
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: The tag is the version in meter/Cargo.toml
+      # The tag is the version the meter shows - `v0.0.3` for meter/Cargo.toml 0.0.3 - and the notes are that
+      # version's: the GitHub release, About and the meter's What's new cannot drift apart.
+      - name: The tag is the version in meter/Cargo.toml, and docs/ReleasePreview.md its notes
+        if: github.ref_type == 'tag'
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' meter/Cargo.toml | head -1)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match meter/Cargo.toml version $v"; exit 1; }
+          t=$(head -1 docs/ReleasePreview.md)
+          [ "$t" = "# OpenDM858 $v" ] || { echo "docs/ReleasePreview.md starts \"$t\", not \"# OpenDM858 $v\""; exit 1; }
+      - name: The ARM GCC (the app's C, the image's helpers; Docker is on the runner, rustup installs the pinned Rust)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross zstd
+      - name: Every file of the release
+        run: sh kernel/sunxi/release.sh
+      - name: The files, as a download of this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: kernel/sunxi/out/release/
+          if-no-files-found: error
+      # A release made by hand for the tag keeps its text and gets these files; otherwise the release is made here:
+      # titled by its version, the notes below the title of docs/ReleasePreview.md, a pre-release for a -RC or -beta.
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" kernel/sunxi/out/release/* --clobber
+          else
+            pre=
+            case "$tag" in *-*) pre=--prerelease ;; esac
+            tail -n +2 docs/ReleasePreview.md > "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" kernel/sunxi/out/release/* --verify-tag --title "OpenDM858 ${tag#v}" \
+              --notes-file "$RUNNER_TEMP/notes.md" $pre
+          fi

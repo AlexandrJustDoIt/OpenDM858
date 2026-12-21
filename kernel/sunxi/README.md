@@ -14,6 +14,7 @@ kernel from kernel.org instead:
 | `docker.sh` | the build images: tagged by the hash of their Dockerfile, the base image pinned by its digest |
 | `initramfs.sh` | packs busybox (`/init` is busybox init, running `/etc/init.d/rcS`), `opendm858` and the built modules into `initramfs.cpio.zst` (the install image and the FEL boot) and `initramfs.cpio.gz` |
 | `layout.env` | where each part goes in RAM: U-Boot's standard sunxi addresses; `check-layout.sh` holds the DTS, the loaders and the tools to it |
+| `release.sh` | every file of a GitHub release from a clean checkout, into `out/release/`: the app, `build.sh`, `uboot/build.sh`, `initramfs.sh`, `mkbootimg.py` and `build-gel.py`, then the files the installs and the stock restore take; it checks that the image's app is this commit's. CI runs it for a `v*` tag and publishes the result (docs/dm858-build.md) |
 | `mkbootimg.py` / `build-gel.py` | the boot image (`out/opendm858-boot.img`: the exact initramfs range in the appended DTB) and the update (`out/OpenDM858Update.GEL`: image + loader); `test_mkbootimg.py` |
 | `emmc-install.sh` / `gel/do_extract.sh` | the installs; `test-boot-choice.sh` runs them on files standing in for the eMMC |
 | `meter-power.sh` | `/sbin/meter-power`: init's shutdown stops the app, releases the network, unmounts (the USB sticks too), then restarts or switches off the whole meter through the front-panel MCU, so the panel restarts too; `test-meter-power.sh` checks its frames |
