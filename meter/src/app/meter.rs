@@ -15,12 +15,14 @@ use opendm858_dmm::core::acquire::Setup;
 use opendm858_dmm::core::bar::Bar;
 use opendm858_dmm::core::beeper::Sound;
 use opendm858_dmm::core::config::{FilterKind, FilterSpec};
+use opendm858_dmm::core::energy::Energy;
 use opendm858_dmm::core::instrument::{Command, CommandError, Snapshot, Stepper};
 use opendm858_dmm::core::limits::Limits;
 use opendm858_dmm::core::math::{Calculation, Quantity};
 use opendm858_dmm::core::memory::{Memory, CAPACITY};
 use opendm858_dmm::core::reading::Status;
 use opendm858_dmm::core::runtime::{self, Core, SteppedCore};
+use opendm858_dmm::core::sensor::SensorParams;
 use opendm858_dmm::core::stats::Stats;
 use opendm858_dmm::core::trigger;
 use opendm858_dmm::{Function, Range, Rate, Reading, Settings, Unit};
@@ -157,6 +159,18 @@ impl CoreMeter {
         Ok(())
     }
 
+    /// The power functions' input: `volts` on the V jack, `amps` through the current jack - every function reads the
+    /// volts, the current functions (and power's amps) the amps.
+    pub fn set_power_input(&mut self, volts: f64, amps: f64) -> Result<(), &'static str> {
+        let sim = self.sim.as_ref().ok_or("input is only supported with the simulated front end")?;
+        sim.set_all(volts);
+        for f in [Function::Dci, Function::Aci] {
+            sim.set_input(f.wire(), amps);
+        }
+        self.input = volts;
+        Ok(())
+    }
+
     /// A front end on a thread of its own; `on_start` runs on that thread first (real-time priority on the meter), and
     /// the beeper tells `sound` from it.
     pub fn spawn<C, F>(fe: C, on_start: F, sound: Option<Sound>) -> Result<Self, String>
@@ -187,9 +201,28 @@ impl CoreMeter {
         Ok(Self { mute, ..Self::spawn(Native::new(hw), realtime, buzzer)? })
     }
 
-    /// The beeper on or off: off, nothing sounds (the core judges continuity, a diode and the limits all the same).
+    /// The beeper on or off: off, nothing sounds - neither the core's beeps nor the limit test's tunes (the core
+    /// judges continuity, a diode and the limits all the same).
     pub fn set_beeper(&self, on: bool) {
         self.mute.set(on);
+    }
+
+    /// One short beep (nothing while the beeper is off).
+    pub fn beep_once(&self) {
+        self.mute.chirp();
+    }
+
+    /// Plays `notes` once on the buzzer, a limit test's tune (nothing while the beeper is off, or without a buzzer).
+    pub fn play(&self, notes: &[super::limit_sound::Note]) {
+        self.mute.play(notes);
+    }
+
+    /// The beeper's tone from its next beep, in Hz (0: the stock's 2 kHz), and a short beep in it to hear it.
+    pub fn set_beeper_tone(&self, hz: u32, chirp: bool) {
+        super::beep::set_tone(hz);
+        if chirp {
+            self.mute.chirp();
+        }
     }
 
     pub fn is_sim(&self) -> bool {
@@ -232,7 +265,10 @@ impl CoreMeter {
             range: s.range,
             rate: s.rate,
             sensor_type: s.sensor,
+            temp_unit: s.temp_unit,
             chop: s.chop,
+            input_z: s.input_z,
+            power_sense: s.power_sense,
             ..Settings::default()
         };
     }
@@ -253,6 +289,26 @@ impl CoreMeter {
         self.snap.reference
     }
 
+    /// REL on: a switch of its own beside the calculation (the rail's REL).
+    pub fn rel(&self) -> bool {
+        self.snap.rel
+    }
+
+    /// REL on, zeroed on the reading on show (dB and dBm go off), or off.
+    pub fn set_rel(&mut self, on: bool) -> Result<(), &'static str> {
+        self.call(Command::Rel(on)).map_err(|_| "REL was refused")
+    }
+
+    /// REL's value as given: at once while REL is on, else when it next goes on; `None`: the reading on show.
+    pub fn set_reference(&mut self, v: Option<f64>) {
+        let _ = self.call(Command::Reference(v));
+    }
+
+    /// The core itself, for SCPI: its snapshot, its reading memory and its trigger model.
+    pub fn core(&self) -> &dyn opendm858_dmm::core::runtime::Core {
+        &*self.core
+    }
+
     /// No trigger model runs: Hold, or a Single that took its reading.
     pub fn is_holding(&self) -> bool {
         self.snap.trigger == trigger::State::Idle
@@ -266,6 +322,16 @@ impl CoreMeter {
     /// The statistics since the last clear.
     pub fn statistics(&self) -> Stats {
         self.snap.stats
+    }
+
+    /// The power functions' energy since its reset.
+    pub fn energy(&self) -> Energy {
+        self.snap.energy
+    }
+
+    /// The energy starts over (the readings and their statistics stay).
+    pub fn clear_energy(&mut self) {
+        let _ = self.call(Command::ClearEnergy);
     }
 
     fn call(&mut self, c: Command) -> Result<(), CommandError> {
@@ -311,24 +377,86 @@ impl CoreMeter {
         }
     }
 
+    /// The sensors' constants as the core has them: the thermistor's R25 and B, the RTD's R0, the diode's line.
+    /// The unit temperatures are read in; the readings start again in it.
+    pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
+        if u != self.settings.temp_unit {
+            let _ = self.call(Command::TempUnit(u));
+            self.fresh();
+        }
+    }
+
+    pub fn sensor_params(&self) -> SensorParams {
+        self.snap.setup.sensor_params
+    }
+
+    pub fn set_sensor_params(&mut self, p: SensorParams) {
+        if p != self.sensor_params() {
+            let _ = self.call(Command::SensorParams(p));
+        }
+    }
+
+    /// What the sensor itself read for the last temperature: a thermistor's or an RTD's ohms, a diode's forward
+    /// voltage, a thermocouple's EMF.
+    pub fn sensor_raw(&self) -> Option<f64> {
+        self.snap.sensor_raw
+    }
+
+    /// The 1N4148 is at `t` degrees C now: its line goes through the forward voltage it reads.
+    pub fn calibrate_diode(&mut self, t: f64) -> Result<(), &'static str> {
+        self.call(Command::DiodeCalibrate(t)).map_err(|e| match e {
+            CommandError::NoReading => "no forward voltage read yet",
+            CommandError::NotApplicable => "the calibration is the 1N4148's, in the Sensor function",
+            _ => "the calibration was refused",
+        })
+    }
+
     pub fn set_chop(&mut self, on: bool) {
         let _ = self.call(Command::Chop(on));
     }
 
+    /// DC volts' input impedance of the 100 mV and 1 V ranges.
+    pub fn set_input_z(&mut self, z: opendm858_dmm::settings::InputZ) {
+        let _ = self.call(Command::InputZ(z));
+    }
+
+    /// DC power's volts at the load, through Sense LO, or at the jacks.
+    pub fn set_power_sense(&mut self, on: bool) {
+        let _ = self.call(Command::PowerSense(on));
+    }
+
+    /// The simulated Sense LO: unwired, or on the load's minus.
+    pub fn set_sense_open(&mut self, open: bool) -> Result<(), &'static str> {
+        let sim = self.sim.as_ref().ok_or("sense is only supported with the simulated front end")?;
+        sim.set_sense_open(open);
+        Ok(())
+    }
+
+    /// The front end configured again: its own setup changed (the board's configuration version).
+    pub fn reconfigure(&mut self) {
+        let _ = self.call(Command::Reconfigure);
+    }
+
     pub fn set_calculation(&mut self, c: Calculation) -> Result<(), &'static str> {
         if c == Calculation::Pf {
-            return Err("PF is not implemented for the DM858 yet");
+            return Err("PF is the limit test: LIMITS on the rail");
         }
         self.call(Command::Calc(c)).map_err(|_| "the calculation was refused")
     }
 
-    /// Takes the last reading as the REL and dB reference.
-    pub fn zero(&mut self) -> Result<(), &'static str> {
-        self.call(Command::Zero).map_err(|e| match e {
-            CommandError::NoReading => "no reading to use as reference",
+    /// SET 0 dB: the reading on show reads 0 dB, its power the dB reference.
+    pub fn zero_db(&mut self) -> Result<(), &'static str> {
+        self.call(Command::ZeroDb).map_err(|e| match e {
+            CommandError::NoReading => "no reading in dB yet",
             CommandError::NotAValue => "the reading is not a value: no reference taken",
+            CommandError::NotApplicable => "SET 0 dB is for dB",
             CommandError::FrontEnd(_) => "the front end refused the reference",
         })
+    }
+
+    /// dB's reference, dBm, as the core has it.
+    pub fn db_ref(&self) -> f64 {
+        self.snap.db_ref
     }
 
     pub fn hold(&mut self) {
@@ -367,13 +495,40 @@ impl CoreMeter {
         let _ = self.call(Command::Continuity(ohm));
     }
 
+    /// dB's reference, a power in dBm (-120 to 120).
+    pub fn set_db_ref(&mut self, dbm: f64) {
+        let _ = self.call(Command::DbRef(dbm));
+    }
+
+    /// The reference resistance of dBm and dB (2 to 8000 ohm).
+    pub fn set_dbm_ohm(&mut self, ohm: f64) {
+        let _ = self.call(Command::DbmOhm(ohm));
+    }
+
+    /// Die probes - the front end's own temperature read between two readings - every `every`; none: none.
+    pub fn set_die_every(&mut self, every: Option<Duration>) {
+        let _ = self.call(Command::DieEvery(every.map(|d| d.as_nanos() as u64)));
+    }
+
+    /// One die probe, between the next two readings.
+    pub fn probe_die_once(&mut self) {
+        let _ = self.call(Command::DieOnce);
+    }
+
+    /// The simulated front end's die temperature (degrees C); `None`: no die sensor, as the simulator starts.
+    #[cfg(test)]
+    pub fn set_sim_die(&self, c: Option<f64>) -> Result<(), &'static str> {
+        self.sim.as_ref().ok_or("the die temperature is only set on the simulated front end")?.set_die(c);
+        Ok(())
+    }
+
     /// Raw access to the front end, for hardware experiments.
     pub fn debug(&self, req: Debug) -> Result<DebugReply, FrontEndError> {
         self.core.debug(req)
     }
 
-    /// The newest reading as the read-outs format it: its value through the calculation (REL subtracted, the
-    /// statistics' MIN/MAX/AVERAGE/TOTAL), labelled with the configuration it was taken in.
+    /// The newest reading as the read-outs format it: its value through the calculation (the statistics'
+    /// MIN/MAX/AVERAGE) and REL, labelled with the configuration it was taken in.
     pub fn reading(&self) -> Option<Reading> {
         let r = self.snap.last.filter(|r| self.is_fresh(r))?;
         let cfg = self.snap.config?;
@@ -381,12 +536,11 @@ impl CoreMeter {
         let (unit, calculation) = match (self.snap.calc, cfg.quantity) {
             (_, Quantity::Db { .. }) => (Unit::None, Some("dB")),
             (_, Quantity::Dbm { .. }) => (Unit::None, Some("dBm")),
-            (Calculation::Rel, _) => (f.unit(), Some("REL")),
-            (Calculation::Min, _) => (f.unit(), Some("MIN")),
-            (Calculation::Max, _) => (f.unit(), Some("MAX")),
-            (Calculation::Average, _) => (f.unit(), Some("AVERAGE")),
-            (Calculation::Total, _) => (f.unit(), Some("TOTAL")),
-            _ => (f.unit(), None),
+            (Calculation::Min, _) => (cfg.unit(), Some("MIN")),
+            (Calculation::Max, _) => (cfg.unit(), Some("MAX")),
+            (Calculation::Average, _) => (cfg.unit(), Some("AVERAGE")),
+            _ if self.snap.rel => (cfg.unit(), Some("REL")),
+            _ => (cfg.unit(), None),
         };
         let counter = matches!(f, Function::Freq | Function::Period);
         Some(Reading {
@@ -398,9 +552,11 @@ impl CoreMeter {
             status: r.status,
             unit,
             calculation,
+            rel: self.snap.rel.then_some(self.snap.reference).flatten(),
             timestamp_ns: r.t_ns,
             duty_pct: r.aux.filter(|_| counter).map(f64::from),
             internal_temp_c: r.aux.filter(|_| f == Function::Sensor).map(f64::from),
+            power: r.power,
         })
     }
 }
@@ -443,13 +599,13 @@ mod tests {
         let r = m.reading().unwrap();
         assert_eq!((r.value, r.raw, r.function, r.range, r.overload), (1.5, 1.5, Function::Dcv, Range::Index(2), false));
         assert_eq!(m.set_range(Range::Index(9)), Err("range index out of range for this function"));
-        // REL: the reading stays, the read-out shows the difference
-        m.zero().unwrap();
-        m.set_calculation(Calculation::Rel).unwrap();
+        // REL: on zeroed on the reading; the reading stays, the read-out shows the difference
+        assert_eq!(m.zero_db(), Err("SET 0 dB is for dB"));
+        m.set_rel(true).unwrap();
         m.advance(FRAME);
         m.refresh();
         let r = m.reading().unwrap();
-        assert_eq!((r.raw, r.value, r.calculation), (1.5, 0.0, Some("REL")));
+        assert_eq!((r.raw, r.value, r.calculation, r.rel), (1.5, 0.0, Some("REL"), Some(1.5)));
     }
 
     #[test]

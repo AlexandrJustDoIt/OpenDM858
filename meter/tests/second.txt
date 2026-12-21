@@ -26,6 +26,8 @@ expect settings measurement
 # its row is at the section's foot: a finger scrolls the pane to it
 expect hidden 2nd measurement
 drag 640 520 640 120
+drag 640 520 640 120
+drag 640 520 640 120
 expect visible 2nd measurement
 shot target/test-shots/utility.png
 key back

@@ -49,12 +49,38 @@ impl App {
                             if self.meter.settings().function != f {
                                 self.meter.set_function(f);
                             }
+                            self.remember_key(f);
+                        }
+                    }
+                    // the resistance and counter keys' variant while another function measures
+                    "ohm_key" | "counter_key" => {
+                        let f = Function::ALL.into_iter().find(|f| f.name().eq_ignore_ascii_case(v.trim()));
+                        match (k.trim(), f) {
+                            ("ohm_key", Some(f @ (Function::Ohm2 | Function::Ohm4))) => self.ohm_key = f,
+                            ("counter_key", Some(f @ (Function::Freq | Function::Period))) => self.counter_key = f,
+                            _ => {}
                         }
                     }
                     "theme" => {
                         if let Some(id) = ThemeId::parse(v.trim()) {
                             self.theme_id = id;
                             self.theme = id.theme();
+                        }
+                    }
+                    "db_ref" => {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            if v.is_finite() {
+                                self.db_ref = v.clamp(opendm858_dmm::core::math::DB_REF_MIN, opendm858_dmm::core::math::DB_REF_MAX);
+                                self.meter.set_db_ref(self.db_ref);
+                            }
+                        }
+                    }
+                    "dbm_ohm" => {
+                        if let Ok(v) = v.trim().parse::<f64>() {
+                            if v.is_finite() {
+                                self.dbm_ohm = v.clamp(opendm858_dmm::core::math::DBM_OHM_MIN, opendm858_dmm::core::math::DBM_OHM_MAX);
+                                self.meter.set_dbm_ohm(self.dbm_ohm);
+                            }
                         }
                     }
                     "cont_threshold" => {
@@ -67,6 +93,14 @@ impl App {
                     "beeper" => {
                         self.beeper = v.trim() != "off";
                         self.meter.set_beeper(self.beeper);
+                    }
+                    "beeper_hz" => {
+                        if let Ok(hz) = v.trim().parse::<u32>() {
+                            if (50..=20_000).contains(&hz) {
+                                self.beeper_hz = hz;
+                                self.meter.set_beeper_tone(hz, false);
+                            }
+                        }
                     }
                     "brightness" => {
                         if let Ok(v) = v.trim().parse::<i32>() {
@@ -89,7 +123,8 @@ impl App {
                             self.trend.span = span;
                         }
                     }
-                    // the 2ND's view only where there is a 2ND measurement to show
+                    // the 2ND's view only where there is a 2ND measurement to show; the energy's waits for a power
+                    // function (`section_shown`)
                     "section" => {
                         if let Some(section) = super::Section::parse(v) {
                             if section != super::Section::Second || self.meter.is_sim() {
@@ -123,15 +158,76 @@ impl App {
                     "remote" => {
                         self.remote_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
+                    "bar" => self.bar_on = !matches!(v.trim(), "0" | "false" | "off" | "no"),
+                    "scpi" => {
+                        self.scpi_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "scpi_language" => {
+                        if let Some(l) = opendm858_dmm::scpi::Language::parse(v) {
+                            self.scpi_language = l;
+                        }
+                    }
+                    // (straight to the meter: the limits beside it were saved in it already)
+                    "temp_unit" => {
+                        let u = opendm858_dmm::settings::TempUnit::ALL.into_iter().find(|u| u.letter() == v.trim());
+                        self.meter.set_temp_unit(u.unwrap_or_default());
+                    }
+                    "mdns" => {
+                        self.mdns_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    "mdns_name" => self.mdns_name = v.trim().chars().take(63).collect(),
                     "chop" => {
                         let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
                         self.meter.set_chop(chop);
+                    }
+                    "warmup_checks" => {
+                        self.warmup_checks = matches!(v.trim(), "1" | "true" | "on" | "yes");
+                    }
+                    // the sensors' constants: a thermistor's R25 and B, the 1N4148's line
+                    "ntc_r25" | "ntc_beta" | "diode_vf" | "diode_t_ref" | "diode_slope" => {
+                        if let Ok(x) = v.trim().parse::<f64>() {
+                            let mut p = self.meter.sensor_params();
+                            match k.trim() {
+                                "ntc_r25" if x > 0.0 && x.is_finite() => p.ntc_r25 = x,
+                                "ntc_beta" if x > 0.0 && x.is_finite() => p.ntc_beta = x,
+                                "diode_vf" if x.is_finite() => p.diode.vf = x,
+                                "diode_t_ref" if x.is_finite() => p.diode.t_ref = x,
+                                "diode_slope" if x < 0.0 && x.is_finite() => p.diode.slope = x,
+                                _ => {}
+                            }
+                            self.meter.set_sensor_params(p);
+                        }
                     }
                     "limit_on" => {
                         self.limit_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
                     "limit_lo" => { if let Ok(v) = v.trim().parse() { self.limit_lo = v; } }
                     "limit_hi" => { if let Ok(v) = v.trim().parse() { self.limit_hi = v; } }
+                    // the limit test's sound: words as the settings name them, the steady time in ms within its range
+                    "limit_pass" => {
+                        use super::limit_sound::{parse, PassSound};
+                        if let Some(p) = parse(&PassSound::ALL, PassSound::name, v) {
+                            self.limit_sound.pass = p;
+                        }
+                    }
+                    "limit_fail" => {
+                        use super::limit_sound::{parse, FailSound};
+                        if let Some(f) = parse(&FailSound::ALL, FailSound::name, v) {
+                            self.limit_sound.fail = f;
+                        }
+                    }
+                    "limit_steady_ms" => {
+                        let (lo, hi) = super::limit_sound::STEADY_RANGE_MS;
+                        if let Ok(ms) = v.trim().parse::<u32>() {
+                            self.limit_sound.steady_ms = ms.clamp(lo, hi);
+                        }
+                    }
+                    "limit_length" => {
+                        use super::limit_sound::{parse, NoteLength};
+                        if let Some(l) = parse(&NoteLength::ALL, NoteLength::name, v) {
+                            self.limit_sound.length = l;
+                        }
+                    }
                     "update_channel" => {
                         if let Some(c) = crate::ota::Channel::parse(v) {
                             self.ota.channel = c;
@@ -141,6 +237,17 @@ impl App {
                     "dim_after" => {
                         // minutes, as Display > Dim when idle offers them
                         self.dim_after = v.trim().parse().ok().filter(|m| super::settings::DIM_AFTER.contains(m)).unwrap_or(0);
+                    }
+                    "input_z" => {
+                        if let Some(z) = opendm858_dmm::InputZ::ALL.into_iter().find(|z| z.word() == v.trim()) {
+                            self.meter.set_input_z(z);
+                        }
+                    }
+                    "power_sense" => self.meter.set_power_sense(v.trim() == "on"),
+                    "cfg_ver" => {
+                        // a version by hand, or "auto" for the meter's own
+                        let v = v.trim().parse().ok().filter(|v| super::settings::CFG_VERS.contains(v));
+                        self.set_cfg_ver(v);
                     }
                     _ => {
                         self.net.apply_kv(k.trim(), v);
@@ -152,6 +259,7 @@ impl App {
                     if self.meter.settings().function != f {
                         self.meter.set_function(f);
                     }
+                    self.remember_key(f);
                 }
             }
         }
@@ -183,12 +291,45 @@ impl App {
             self.limit_lo,
             self.limit_hi
         );
+        content.push_str(&format!("beeper_hz={}\n", self.beeper_hz));
+        content.push_str(&format!("ohm_key={}\ncounter_key={}\n", self.ohm_key.name(), self.counter_key.name()));
+        let ls = &self.limit_sound;
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\n",
+            "limit_pass={}\nlimit_fail={}\nlimit_steady_ms={}\nlimit_length={}\n",
+            ls.pass.name().to_ascii_lowercase(),
+            ls.fail.name().to_ascii_lowercase(),
+            ls.steady_ms,
+            ls.length.name().to_ascii_lowercase()
+        ));
+        content.push_str(&format!("bar={}\n", if self.bar_on { "on" } else { "off" }));
+        content.push_str(&format!(
+            "scpi={}\nscpi_language={}\ntemp_unit={}\nmdns={}\nmdns_name={}\n",
+            if self.scpi_on { "on" } else { "off" },
+            self.scpi_language.word(),
+            self.meter.settings().temp_unit.letter(),
+            if self.mdns_on { "on" } else { "off" },
+            self.mdns_name
+        ));
+        let sensors = self.meter.sensor_params();
+        content.push_str(&format!(
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\n\
+             power_sense={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
+             ntc_r25={}\nntc_beta={}\ndiode_vf={}\ndiode_t_ref={}\ndiode_slope={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
             super::clock::offset_text(self.utc_offset_min),
-            self.dim_after
+            self.dim_after,
+            self.cfg_ver.map_or("auto".to_string(), |v| v.to_string()),
+            self.meter.settings().input_z.word(),
+            if self.meter.settings().power_sense { "on" } else { "off" },
+            if self.warmup_checks { "on" } else { "off" },
+            self.db_ref,
+            self.dbm_ohm,
+            sensors.ntc_r25,
+            sensors.ntc_beta,
+            sensors.diode.vf,
+            sensors.diode.t_ref,
+            sensors.diode.slope
         ));
         // the network as it was last applied: changes that wait for APPLY are not kept
         content.push_str(&self.net_applied.save_lines());
@@ -203,8 +344,22 @@ impl App {
         self.cont_threshold = 10.0;
         self.beeper = true;
         self.meter.set_beeper(true);
+        self.beeper_hz = super::STOCK_TONE_HZ;
+        self.bar_on = true;
+        self.meter.set_beeper_tone(self.beeper_hz, false);
         self.brightness = 100;
         self.dim_after = 0;
+        if self.cfg_ver.is_some() {
+            self.set_cfg_ver(None);
+        }
+        self.meter.set_input_z(fresh.input_z);
+        self.meter.set_power_sense(fresh.power_sense);
+        self.warmup_checks = false;
+        self.db_ref = opendm858_dmm::core::math::DB_REFERENCE_DBM;
+        self.meter.set_db_ref(self.db_ref);
+        self.dbm_ohm = opendm858_dmm::core::math::DBM_REFERENCE_OHM;
+        self.meter.set_dbm_ohm(self.dbm_ohm);
+        self.meter.set_sensor_params(opendm858_dmm::core::sensor::SensorParams::default());
         self.dimmed = false;
         self.apply_brightness();
         self.trend = super::trend::Trend::default();
@@ -217,7 +372,13 @@ impl App {
         }
         self.value_face = super::DEFAULT_VALUE_FACE.to_string();
         self.remote_on = false;
+        self.scpi_on = true;
+        self.scpi_language = opendm858_dmm::scpi::Language::Truevolt;
+        self.meter.set_temp_unit(opendm858_dmm::settings::TempUnit::C);
+        self.mdns_on = true;
+        self.mdns_name.clear();
         (self.limit_on, self.limit_lo, self.limit_hi, self.limit_pass) = (false, 0.0, 1.0, None);
+        self.limit_sound = super::limit_sound::LimitSound::default();
         self.ota.channel = crate::ota::Channel::default();
         self.ota.at_start = true;
         self.utc_offset_min = 0;

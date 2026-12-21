@@ -18,10 +18,14 @@ export component RailBtn inherits Rectangle {
     in property <bool> on;
     in property <bool> active;
     in property <bool> enabled: true;
+    // its face's height (the section's CLEAR and LIVE are shorter: 8 px clear of the card and of the panel)
+    in property <length> face-h: Grid.rail-h;
     // a list opens under it
     in property <bool> caret;
-    // a state of its own colour (RUN green, HOLD orange): a dot, the outline, and the fill lightly tinted
+    // a state of its own colour (RUN green, HOLD orange): a dot, the outline, and the fill lightly tinted; LOCAL
+    // takes the colour without the dot
     in property <bool> tinted;
+    in property <bool> dot: root.tinted;
     in property <color> tint;
     out property <bool> pressed: touch.pressed;
     callback clicked();
@@ -35,7 +39,7 @@ export component RailBtn inherits Rectangle {
     property <color> ink: !root.enabled ? Theme.dim : root.on ? Theme.btn-on-fg : Theme.text;
     Rectangle {
         y: Grid.edge;
-        height: Grid.rail-h;
+        height: root.face-h;
         border-radius: Grid.btn-radius;
         border-width: 2px;
         border-color: root.tinted ? root.tint : root.on ? Theme.btn-on-border : root.active ? Theme.btn-active-border : Theme.btn-border;
@@ -45,7 +49,7 @@ export component RailBtn inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
-            if root.tinted: VerticalLayout {
+            if root.dot: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     width: 10px;
@@ -129,19 +133,32 @@ export component Rail inherits Rectangle {
     // where the range and the rate buttons are, and how wide the lists that open under them
     out property <length> range-x: Grid.rail-x(2);
     out property <length> rate-x: Grid.rail-x(3);
+    out property <length> math-x: Grid.rail-x(6);
     out property <length> list-width: 2 * Grid.rail-w + Grid.gap;
     height: 44px;
 
+    // RUN/HOLD; LOCAL while a program has the meter (the program owns the trigger then), in the warning colour of its
+    // message - dim under a lockout, when LOCAL is the program's too
     RailBtn {
         x: Grid.rail-x(0);
-        text: Meter.holding ? "HOLD" : "RUN";
+        text: Meter.remote ? "LOCAL" : Meter.holding ? "HOLD" : "RUN";
         tinted: true;
-        tint: Meter.holding ? Theme.hold : Theme.ok;
-        clicked => { Meter.run-hold(); }
+        dot: !Meter.remote;
+        tint: Meter.remote ? Theme.warn : Meter.holding ? Theme.hold : Theme.ok;
+        enabled: !Meter.lockout;
+        clicked => {
+            if Meter.remote {
+                Meter.local();
+            } else {
+                Meter.run-hold();
+            }
+        }
     }
+    // (the measurement's buttons are dim while a program has the meter; a touch says why)
     RailBtn {
         x: Grid.rail-x(1);
         text: "SINGLE";
+        enabled: !Meter.remote;
         clicked => { Meter.single(); }
     }
     // the range: AUTO or the range itself; the threshold in CONT, the sensor type in SENSOR
@@ -150,35 +167,34 @@ export component Rail inherits Rectangle {
         text: Meter.range-label;
         on: true;
         caret: true;
+        enabled: !Meter.remote;
         clicked => { Meter.range-button(); }
     }
     RailBtn {
         x: Grid.rail-x(3);
         text: Meter.rate-label;
         active: Meter.rate-open;
-        enabled: !Meter.rate-fixed;
+        enabled: !Meter.rate-fixed && !Meter.remote;
         caret: true;
         clicked => { Meter.rate-button(); }
     }
+    // (REL, MATH and the menu close up to the rail's right end: the slot beside the handle stays empty)
     RailBtn {
-        x: Grid.rail-x(4);
+        x: Grid.rail-x(5);
         text: "REL";
         on: Meter.rel-on;
+        enabled: !Meter.remote;
         clicked => { Meter.rel(); }
     }
     RailBtn {
-        x: Grid.rail-x(5);
+        x: Grid.rail-x(6);
         text: "MATH";
         name: "Math";
-        active: Meter.math-on;
+        on: Meter.math-on;
+        active: Meter.math-open;
+        caret: true;
+        enabled: !Meter.remote;
         clicked => { Meter.math(); }
-    }
-    RailBtn {
-        x: Grid.rail-x(6);
-        text: "TRIGGER";
-        name: "Trigger";
-        active: Meter.trigger-on;
-        clicked => { Meter.trigger(); }
     }
     RailBtn {
         x: Grid.rail-x(7);
@@ -194,28 +210,42 @@ export component Rail inherits Rectangle {
     }
 
     // the curtain's handle between the two groups of buttons
-    Handle {
+    handle := Handle {
         x: Math.round((Grid.rail-x(3) + Grid.rail-w + Grid.gap) / 1px) * 1px;
         y: 0px;
         width: Math.round((Grid.rail-x(4) - Grid.gap) / 1px) * 1px - self.x;
         height: Grid.edge + Grid.rail-h;
     }
-    // the glyphs, two places each side of the screen's centre line, each kept whether its glyph shows or not: the
-    // wired network and Wi-Fi with its signal at the left; a USB stick and remote control at the right
+    // the glyphs each side of the handle: the wired network and Wi-Fi with its signal at the left; a USB stick, a
+    // browser in control and a program in control at the right. Those on show spread evenly over their side's room,
+    // from the buttons to the handle's pill (32 px on the centre line): as far from the buttons as from the pill and
+    // from each other, on whole pixels
     property <length> mid-y: Grid.edge + Grid.rail-h / 2 - 8px;
+    property <length> room: (handle.width - 32px) / 2;
+    property <int> left-n: (Meter.lan-up ? 1 : 0) + (Meter.wlan-up ? 1 : 0);
+    property <int> right-n: (Meter.usb-in ? 1 : 0) + (Meter.remote-on ? 1 : 0) + (Meter.program-slot ? 1 : 0);
+    property <length> left-gap: (root.room - root.left-n * 16px) / (root.left-n + 1);
+    property <length> right-gap: (root.room - root.right-n * 16px) / (root.right-n + 1);
+    // the x of a side's glyph `i` (0 nearest the buttons at the left, nearest the pill at the right)
+    pure function left-at(i: int) -> length {
+        return Math.round((handle.x + root.left-gap + i * (16px + root.left-gap)) / 1px) * 1px;
+    }
+    pure function right-at(i: int) -> length {
+        return Math.round((handle.x + root.room + 32px + root.right-gap + i * (16px + root.right-gap)) / 1px) * 1px;
+    }
     if Meter.usb-in: Glyph {
-        x: 512px + 24px;
+        x: root.right-at(0);
         y: root.mid-y;
         sheet-col: 5;
         sheet-row: 3;
     }
     if Meter.lan-up: Glyph {
-        x: 512px - 24px - 36px;
+        x: root.left-at(0);
         y: root.mid-y;
         sheet-col: 1;
     }
     if Meter.wlan-up: Rectangle {
-        x: 512px - 24px - 16px;
+        x: root.left-at(Meter.lan-up ? 1 : 0);
         y: root.mid-y;
         width: 16px;
         height: 16px;
@@ -242,7 +272,7 @@ export component Rail inherits Rectangle {
         }
     }
     if Meter.remote-on: Rectangle {
-        x: 512px + 24px + 20px;
+        x: root.right-at(Meter.usb-in ? 1 : 0);
         y: root.mid-y;
         width: 16px;
         height: 16px;
@@ -263,5 +293,12 @@ export component Rail inherits Rectangle {
             border-radius: 0.8px;
             background: Theme.label;
         }
+    }
+    // a program has the meter (REMOTE): a prompt; it blinks while the program asks where the meter is (LXI identify)
+    if Meter.program-glyph: Glyph {
+        x: root.right-at((Meter.usb-in ? 1 : 0) + (Meter.remote-on ? 1 : 0));
+        y: root.mid-y;
+        sheet-col: 4;
+        sheet-row: 4;
     }
 }

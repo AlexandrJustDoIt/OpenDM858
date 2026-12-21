@@ -8,6 +8,7 @@
 //! (shown dim until then), and OK refuses a value the field cannot hold, saying why, and stays open. `ui/pages.slint`
 //! draws them; [`Keyboard::layout`] places them.
 
+use opendm858_dmm::core::math;
 use crate::app::{Action, App};
 use opendm858_render::Rect;
 
@@ -20,11 +21,25 @@ pub enum KbTarget {
     Dns,
     /// The continuity threshold, 0 to 1 kilohm.
     ContThreshold,
+    /// dB's reference, a power in dBm.
+    DbRef,
+    /// The thermistor's R25 and B.
+    NtcR25,
+    NtcBeta,
+    /// The 1N4148's temperature now, for its line's point; its slope.
+    DiodeCal,
+    DiodeSlope,
+    /// The reference resistance of dBm and dB.
+    DbmOhm,
     /// The limit test's low and high limit, in the function's unit.
     LimitLo,
     LimitHi,
+    /// How long a verdict of the limit test holds before it sounds, 0.1 to 10 s.
+    LimitSteady,
     /// A Wi-Fi network's name (typed when it is not in range), and its password (WPA-PSK passphrase).
     WifiSsid,
+    /// A new name for a file or a folder of the USB stick (Files: RENAME).
+    FileName,
     WifiPsk,
     /// The date, `2026-01-15`.
     Date,
@@ -32,6 +47,13 @@ pub enum KbTarget {
     Time,
     /// The meter's offset from UTC, `+02:00`.
     UtcOffset,
+    /// Calibration: the user's reference's uncertainty, % of its value.
+    CalUncertainty,
+    /// The guided step's reference: its true value.
+    CalTruth,
+    /// A calibration point's reference, typed (from a certificate), and its count.
+    CalRef(crate::app::calibration::PointRef),
+    CalCount(crate::app::calibration::PointRef),
 }
 
 impl KbTarget {
@@ -43,13 +65,25 @@ impl KbTarget {
             Self::Gw => "Gateway",
             Self::Dns => "DNS server",
             Self::ContThreshold => "Beeps below",
+            Self::DbRef => "dB reference",
+            Self::NtcR25 => "R25",
+            Self::NtcBeta => "B constant",
+            Self::DiodeCal => "Its temperature now",
+            Self::DiodeSlope => "Slope",
+            Self::DbmOhm => "Reference resistance",
             Self::LimitLo => "Low limit",
             Self::LimitHi => "High limit",
+            Self::LimitSteady => "Steady for",
             Self::WifiSsid => "Network name",
             Self::WifiPsk => "Wi-Fi password",
+            Self::FileName => "New name",
             Self::Date => "Date",
             Self::Time => "Time",
             Self::UtcOffset => "Offset from UTC",
+            Self::CalUncertainty => "Reference uncertainty",
+            Self::CalTruth => "True value of the reference",
+            Self::CalRef(_) => "The point's true value",
+            Self::CalCount(_) => "The point's count",
         }
     }
 }
@@ -64,7 +98,7 @@ pub enum KbKind {
     Number,
     /// Digits into `pattern` (`_` a digit); with a sign key before them where `sign`.
     Mask { pattern: &'static str, sign: bool },
-    /// The letters: a network's name (1 to 32 characters), or its password (none, or 8 to 63).
+    /// The letters: a network's name (1 to 32 characters), its password (none, or 8 to 63), a file's new name.
     Text { password: bool },
 }
 
@@ -124,8 +158,15 @@ pub enum KbValue {
 }
 
 /// The keys of the pads: a function key's width of the screen's grid, and a pad's key height.
-const KEY_W: f32 = (1024.0 - 2.0 * 4.0 - 11.0 * 8.0) / 12.0;
-const KEY_H: i32 = 52;
+/// A number pad's keys, 100 x 72 px, and its parts: the title row 24 px, the box that shows what is typed 64 px, CANCEL
+/// and OK 52 px. It stands on the screen's centre, wherever it opens from.
+const KEY_W: f32 = 100.0;
+const KEY_H: i32 = 72;
+const HEAD_H: i32 = 24;
+const DISPLAY_H: i32 = 64;
+const ACTION_H: i32 = 52;
+/// The screen the pad is centred on.
+const SCREEN: Rect = Rect::new(0, 0, 1024, 600);
 const GAP: i32 = 8;
 const PAD: i32 = 16;
 const ROW: i32 = 44;
@@ -138,13 +179,31 @@ impl Keyboard {
         let clock = |text: String| text.chars().filter(char::is_ascii_digit).collect::<String>();
         let was = match target {
             KbTarget::ContThreshold => return kb.with_number(app.cont_threshold),
+            KbTarget::DbRef => return kb.with_number(app.db_ref),
+            KbTarget::NtcR25 => return kb.with_number(app.meter.sensor_params().ntc_r25),
+            KbTarget::NtcBeta => return kb.with_number(app.meter.sensor_params().ntc_beta),
+            KbTarget::DiodeSlope => return kb.with_number(app.meter.sensor_params().diode.slope),
+            // the temperature it reads now, to set right
+            KbTarget::DiodeCal => {
+                let now = app.meter.reading().map(|r| r.value).filter(|v| v.is_finite());
+                return now.map_or(kb.clone(), |t| kb.with_number(t));
+            }
+            KbTarget::DbmOhm => return kb.with_number(app.dbm_ohm),
+            // (a value not set yet: an empty box)
+            KbTarget::CalUncertainty => return app.cal.user.uncertainty.map_or(kb.clone(), |u| kb.with_number(u)),
+            KbTarget::CalTruth => return app.cal.step.as_ref().and_then(|s| s.truth).map_or(kb.clone(), |t| kb.with_number(t)),
+            KbTarget::CalRef(p) => return app.cal.point(p).map_or(kb.clone(), |v| kb.with_number(v.reference)),
+            KbTarget::CalCount(p) => return app.cal.point(p).and_then(|v| v.count).map_or(kb.clone(), |c| kb.with_number(c)),
             KbTarget::LimitLo => return kb.with_number(app.limit_lo),
             KbTarget::LimitHi => return kb.with_number(app.limit_hi),
+            KbTarget::LimitSteady => return kb.with_number(f64::from(app.limit_sound.steady_ms) / 1000.0),
             KbTarget::Ip => app.net.ip.clone(),
             KbTarget::Mask => app.net.mask.clone(),
             KbTarget::Gw => app.net.gw.clone(),
             KbTarget::Dns => app.net.dns.clone(),
             KbTarget::WifiSsid => String::new(),
+            // (what it is called now, to change)
+            KbTarget::FileName => app.files_target().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default(),
             KbTarget::WifiPsk => app.net.wifi_psk.clone(),
             // a clock that lost its time offers no 1970: nothing then
             KbTarget::Date if app.clock_is_set() => clock(app.local().date()),
@@ -178,12 +237,39 @@ impl Keyboard {
         use opendm858_dmm::Function;
         match target {
             KbTarget::ContThreshold => KbKind::Si { units: THRESHOLD_UNITS, min: 0.0, max: 1000.0, negative: false },
+            KbTarget::LimitSteady => {
+                let (lo, hi) = crate::app::limit_sound::STEADY_RANGE_MS;
+                KbKind::Si { units: SECOND_UNITS, min: f64::from(lo) / 1000.0, max: f64::from(hi) / 1000.0, negative: false }
+            }
+            KbTarget::DbRef => KbKind::Si { units: DBM_UNITS, min: math::DB_REF_MIN, max: math::DB_REF_MAX, negative: true },
+            KbTarget::NtcR25 => KbKind::Si { units: OHM_UNITS, min: 100.0, max: 1e6, negative: false },
+            KbTarget::NtcBeta => KbKind::Si { units: KELVIN_UNITS, min: 1000.0, max: 10_000.0, negative: false },
+            KbTarget::DiodeCal => KbKind::Si { units: CELSIUS_UNITS, min: -55.0, max: 150.0, negative: true },
+            KbTarget::DiodeSlope => KbKind::Si { units: SLOPE_UNITS, min: -0.01, max: -0.0001, negative: true },
+            KbTarget::DbmOhm => KbKind::Si { units: OHM_UNITS, min: math::DBM_OHM_MIN, max: math::DBM_OHM_MAX, negative: false },
+            KbTarget::CalUncertainty => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
+            KbTarget::CalCount(_) => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
+            // a reference on its range: to half as much again past its full scale, below zero where the range reads both
+            // ways
+            KbTarget::CalTruth | KbTarget::CalRef(_) => {
+                let at = match target {
+                    KbTarget::CalRef(p) => Some(p.at),
+                    _ => app.cal.step.as_ref().map(|s| s.at),
+                };
+                let (f, fs, two) = at.map_or((Function::Dcv, 1.0, true), |a| (a.function, a.file_fs(), a.two_way()));
+                KbKind::Si { units: units_of(f.unit()), min: if two { -1.5 * fs } else { 0.0 }, max: 1.5 * fs, negative: two }
+            }
             KbTarget::LimitLo | KbTarget::LimitHi => {
                 let f = app.meter.settings().function;
+                let unit = app.meter.settings().temp_unit;
+                // a temperature: from absolute zero to a fifth past the hottest thermocouple's top, in the unit shown
+                if f == Function::Sensor {
+                    let (min, max) = (unit.from_celsius(-273.15), unit.from_celsius(1.2 * 1820.0));
+                    return KbKind::Si { units: units_of(unit.unit()), min, max, negative: min < 0.0 };
+                }
                 let top = match f {
                     Function::Freq => 1e6,
                     Function::Period => 1.0,
-                    Function::Sensor => 1820.0,
                     Function::Diode => 2.0,
                     Function::Cont => 1000.0,
                     f => {
@@ -192,14 +278,14 @@ impl Keyboard {
                     }
                 };
                 let max = 1.2 * top;
-                let negative = matches!(f, Function::Dcv | Function::Dci | Function::Sensor);
+                let negative = matches!(f, Function::Dcv | Function::Dci);
                 KbKind::Si { units: units_of(f.unit()), min: if negative { -max } else { 0.0 }, max, negative }
             }
             KbTarget::Ip | KbTarget::Mask | KbTarget::Gw | KbTarget::Dns => KbKind::Number,
             KbTarget::Date => KbKind::Mask { pattern: "____-__-__", sign: false },
             KbTarget::Time => KbKind::Mask { pattern: "__:__", sign: false },
             KbTarget::UtcOffset => KbKind::Mask { pattern: "__:__", sign: true },
-            KbTarget::WifiSsid => KbKind::Text { password: false },
+            KbTarget::WifiSsid | KbTarget::FileName => KbKind::Text { password: false },
             KbTarget::WifiPsk => KbKind::Text { password: true },
         }
     }
@@ -442,12 +528,12 @@ impl Keyboard {
         }
     }
 
-    /// The keyboard on the screen: a pad in the middle of `pane` (the settings' pane) for a number, an address, a
-    /// date, a time or an offset - a title row, the box that shows what is typed, three columns of digits (the last
-    /// row with the sign and the point where they are typed) and a column of units beside them, CANCEL and OK across
-    /// its foot; the letters a sheet across the screen's foot - the line typed into, four rows of ten, and SHIFT, the
-    /// symbols, the space, CANCEL and OK.
-    pub fn layout(&self, pane: Rect) -> KbLayout {
+    /// The keyboard on the screen: a pad on the screen's centre for a number, an address, a date, a time or an
+    /// offset - a title row, the box that shows what is typed, three columns of digits (the last row with the sign and
+    /// the point where they are typed) and a column of units beside them, CANCEL and OK across its foot; the letters a
+    /// sheet across the screen's foot - the line typed into, four rows of ten, and SHIFT, the symbols, the space,
+    /// CANCEL and OK.
+    pub fn layout(&self) -> KbLayout {
         if let KbKind::Text { .. } = self.kind {
             return self.sheet();
         }
@@ -458,11 +544,11 @@ impl Keyboard {
         let kw = KEY_W;
         let w = 3.0 * kw + 2.0 * GAP as f32 + if units.is_empty() { 0.0 } else { 2.0 * GAP as f32 + kw };
         let pw = (w + 2.0 * PAD as f32).round() as i32;
-        let ph = PAD + 20 + GAP + KEY_H + 12 + 4 * KEY_H + 3 * GAP + 12 + ROW + PAD;
-        let panel = Rect::new(pane.x + (pane.w - pw) / 2, pane.y + (pane.h - ph) / 2, pw, ph);
+        let ph = PAD + HEAD_H + GAP + DISPLAY_H + 12 + 4 * KEY_H + 3 * GAP + 12 + ACTION_H + PAD;
+        let panel = Rect::new(SCREEN.x + (SCREEN.w - pw) / 2, SCREEN.y + (SCREEN.h - ph) / 2, pw, ph);
         let ox = (panel.x + PAD) as f32;
-        let display = Rect::new(panel.x + PAD, panel.y + PAD + 20 + GAP, pw - 2 * PAD, KEY_H);
-        let oy = display.y + KEY_H + 12;
+        let display = Rect::new(panel.x + PAD, panel.y + PAD + HEAD_H + GAP, pw - 2 * PAD, DISPLAY_H);
+        let oy = display.y + DISPLAY_H + 12;
         let key = |c: usize, r: i32| {
             let x = (ox + c as f32 * (kw + GAP as f32)).round() as i32;
             let x1 = (ox + c as f32 * (kw + GAP as f32) + kw).round() as i32;
@@ -474,27 +560,27 @@ impl Keyboard {
         };
         for (r, row) in [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9']].iter().enumerate() {
             for (c, d) in row.iter().enumerate() {
-                push(key(c, r as i32), &d.to_string(), &d.to_string(), Action::KbInput(*d), false, 20.0);
+                push(key(c, r as i32), &d.to_string(), &d.to_string(), Action::KbInput(*d), false, 28.0);
             }
         }
         let signed = matches!(self.kind, KbKind::Si { negative: true, .. } | KbKind::Mask { sign: true, .. });
         if signed {
-            push(key(0, 3), "\u{b1}", "Sign", Action::KbSign, false, 20.0);
+            push(key(0, 3), "\u{b1}", "Sign", Action::KbSign, false, 28.0);
         }
-        push(key(1, 3), "0", "0", Action::KbInput('0'), false, 20.0);
+        push(key(1, 3), "0", "0", Action::KbInput('0'), false, 28.0);
         if matches!(self.kind, KbKind::Si { .. } | KbKind::Number) {
-            push(key(2, 3), ".", "Point", Action::KbPoint, false, 20.0);
+            push(key(2, 3), ".", "Point", Action::KbPoint, false, 28.0);
         }
         for (i, (unit, _)) in units.iter().enumerate() {
             let x = (ox + 3.0 * (kw + GAP as f32) + GAP as f32).round() as i32;
             let x1 = (ox + 3.0 * (kw + GAP as f32) + GAP as f32 + kw).round() as i32;
-            push(Rect::new(x, oy + i as i32 * (KEY_H + GAP), x1 - x, KEY_H), unit, unit, Action::KbUnit(i as u8), i == self.unit, 16.0);
+            push(Rect::new(x, oy + i as i32 * (KEY_H + GAP), x1 - x, KEY_H), unit, unit, Action::KbUnit(i as u8), i == self.unit, 20.0);
         }
         let foot = oy + 4 * KEY_H + 3 * GAP + 12;
         let half = (display.w - GAP) / 2;
-        push(Rect::new(display.x, foot, half, ROW), "CANCEL", "Cancel", Action::KbCancel, false, 14.0);
-        push(Rect::new(display.x + display.w - half, foot, half, ROW), "OK", "OK", Action::KbOk, true, 14.0);
-        push(Rect::new(display.x + display.w - 2 - 44, display.y + 6, 44, 40), "", "Delete", Action::KbDel, false, 14.0);
+        push(Rect::new(display.x, foot, half, ACTION_H), "CANCEL", "Cancel", Action::KbCancel, false, 16.0);
+        push(Rect::new(display.x + display.w - half, foot, half, ACTION_H), "OK", "OK", Action::KbOk, true, 16.0);
+        push(Rect::new(display.x + display.w - 2 - 56, display.y + 6, 56, DISPLAY_H - 12), "", "Delete", Action::KbDel, false, 16.0);
         KbLayout { panel, display, keys }
     }
 
@@ -564,12 +650,31 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
         Unit::Hertz => &[("MHz", 1e6), ("kHz", 1e3), ("Hz", 1.0)],
         Unit::Second => &[("s", 1.0), ("ms", 1e-3), ("\u{b5}s", 1e-6)],
         Unit::DegreeCelsius => &[("\u{b0}C", 1.0)],
+        Unit::DegreeFahrenheit => &[("\u{b0}F", 1.0)],
+        Unit::Kelvin => &[("K", 1.0)],
+        Unit::Watt => &[("W", 1.0), ("mW", 1e-3), ("\u{b5}W", 1e-6)],
         Unit::None => &[("", 1.0)],
     }
 }
 
 /// The continuity threshold's units: it is at most a kilohm.
 pub const THRESHOLD_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0), ("m\u{3a9}", 1e-3)];
+/// A reference's uncertainty, in % of its value.
+pub const PERCENT_UNITS: &[(&str, f64)] = &[("%", 1.0)];
+/// A power, as dB's reference.
+pub const DBM_UNITS: &[(&str, f64)] = &[("dBm", 1.0)];
+/// dBm's reference resistance, a thermistor's R25.
+pub const OHM_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0)];
+/// A thermistor's B constant.
+pub const KELVIN_UNITS: &[(&str, f64)] = &[("K", 1.0)];
+/// A temperature.
+pub const CELSIUS_UNITS: &[(&str, f64)] = &[("\u{b0}C", 1.0)];
+/// A diode's slope, typed in millivolts per kelvin.
+pub const SLOPE_UNITS: &[(&str, f64)] = &[("mV/K", 1e-3)];
+/// A converter's count, as a calibration file holds it.
+pub const COUNT_UNITS: &[(&str, f64)] = &[("counts", 1.0)];
+/// A time: the limit test's steady time.
+pub const SECOND_UNITS: &[(&str, f64)] = &[("s", 1.0), ("ms", 1e-3)];
 
 /// A number to six significant digits, without the zeros that end it (and without a point after it).
 pub fn si_number(x: f64) -> String {
@@ -618,22 +723,26 @@ mod tests {
 
     use crate::app::App;
 
-    /// The settings' pane, where the pads go.
-    const PANE: Rect = Rect::new(260, 46, 760, 550);
-
     fn overlap(a: Rect, b: Rect) -> bool {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     }
 
     /// Every keyboard's keys: inside its panel and on the screen, apart from one another, 8 px at least between two
-    /// side by side, and every key a finger's size.
+    /// side by side, and every key a finger's size; a number pad on the screen's centre, its digits 100 x 72 px.
     #[test]
     fn every_keyboard_has_its_keys_inside_it_and_apart() {
         let mut app = App::new();
         app.limit_on = true;
         let targets = [
             KbTarget::ContThreshold,
+            KbTarget::DbRef,
+            KbTarget::DbmOhm,
+            KbTarget::NtcR25,
+            KbTarget::NtcBeta,
+            KbTarget::DiodeCal,
+            KbTarget::DiodeSlope,
             KbTarget::LimitLo,
+            KbTarget::LimitSteady,
             KbTarget::Ip,
             KbTarget::Date,
             KbTarget::Time,
@@ -647,8 +756,14 @@ mod tests {
                 let mut kb = Keyboard::open(t, &app);
                 for page in [KbPage::Letters, KbPage::Symbols] {
                     kb.page = page;
-                    let l = kb.layout(PANE);
-                    assert!(l.panel.x >= 0 && l.panel.y >= 46 && l.panel.x + l.panel.w <= 1024 && l.panel.y + l.panel.h <= 600, "{t:?}: {:?}", l.panel);
+                    let l = kb.layout();
+                    assert!(l.panel.x >= 0 && l.panel.y >= 0 && l.panel.x + l.panel.w <= 1024 && l.panel.y + l.panel.h <= 600, "{t:?}: {:?}", l.panel);
+                    if !matches!(kb.kind, KbKind::Text { .. }) {
+                        let (cx, cy) = (l.panel.x + l.panel.w / 2, l.panel.y + l.panel.h / 2);
+                        assert!((cx - 512).abs() <= 1 && (cy - 300).abs() <= 1, "{t:?}: off the centre, {:?}", l.panel);
+                        let five = l.keys.iter().find(|k| k.label == "5").expect("a 5");
+                        assert_eq!((five.rect.w, five.rect.h), (100, 72), "{t:?}");
+                    }
                     for (i, a) in l.keys.iter().enumerate() {
                         let inside = a.rect.x >= l.panel.x && a.rect.y >= l.panel.y && a.rect.x + a.rect.w <= l.panel.x + l.panel.w && a.rect.y + a.rect.h <= l.panel.y + l.panel.h;
                         assert!(inside, "{t:?}: {} outside {:?}", a.label, l.panel);
@@ -671,7 +786,7 @@ mod tests {
             for shift in [false, true] {
                 kb.page = page;
                 kb.shift = shift;
-                keys.extend(kb.layout(PANE).keys.into_iter().map(|k| if k.label == "Space" { " ".to_string() } else { k.label }));
+                keys.extend(kb.layout().keys.into_iter().map(|k| if k.label == "Space" { " ".to_string() } else { k.label }));
             }
         }
         for c in "AaZz09!@#$%^&*()_-+=[]{}\\|:;\"'<> ,.?/`~".chars() {
@@ -798,7 +913,7 @@ mod tests {
         // a letter after SHIFT is a capital, and SHIFT lets go after it
         let mut kb = Keyboard::open(KbTarget::WifiSsid, &app);
         kb.shift = true;
-        let l = kb.layout(PANE);
+        let l = kb.layout();
         assert!(l.keys.iter().any(|k| k.label == "Q"));
         kb.input('Q');
         kb.input('x');

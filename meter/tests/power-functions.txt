@@ -1,0 +1,82 @@
+# The power functions and the keys that share their place: DC and AC power after the amps, their volts and amps in
+# the uncertainty's place, the reason a reading has no number, the range list, the Energy view with its
+# RESET; resistance's 4W and the counter's other value at the reading card's foot.
+
+# DC power: the means, in their ranges' places
+input 5.02 0.0846
+press DCW
+expect function DCW
+frames 30
+expect power_column 5.02 V | 84.60 mA
+shot target/test-shots/power-dcw.png
+
+# AC power: the RMS, the power factor and the apparent power
+input 12 0.045
+press ACW
+expect function ACW
+frames 30
+expect power_column 12.00 V | 45.00 mA | PF 1.000 | 0.540 VA
+
+# the energy: its own view, on the power functions only
+press Energy
+expect section energy
+frames 10
+shot target/test-shots/power-energy.png
+press RESET
+expect section energy
+
+# past 100 mA autorange goes on to the 1 A range (one current jack, the 9 mOhm shunt from 1 A); the range list
+input 5 0.15
+frames 30
+expect power_column 5.00 V | 0.1500 A | PF 1.000 | 0.75 VA
+press AUTO
+expect overlays list:range
+expect visible 1 A
+shot target/test-shots/power-ranges.png
+press AUTO
+
+# another function: the trend in the energy's place
+press DCV
+expect section energy
+expect power_column none
+
+# resistance: one key, RES whichever it measures; 4W at the card's foot says which, and the key keeps it
+input 120
+press RES
+expect function 2WR
+press 4W
+expect function 4WR
+shot target/test-shots/power-4w.png
+press DCV
+press RES
+expect function 4WR
+press 4W
+expect function 2WR
+
+# frequency and period: one key, the other value at the card's foot, a tap swaps them
+input 999.7
+press FREQ
+expect function FREQ
+frames 30
+expect counter Period 1.0003 ms | Duty cycle 50.0 % | Pulse width 500.15 µs
+shot target/test-shots/power-freq.png
+press Period
+expect function PERIOD
+expect counter Frequency --- | Duty cycle --- | Pulse width ---
+press DCV
+press PERIOD
+expect function PERIOD
+press Frequency
+expect function FREQ
+
+# the energy over midnight: its sums, the time measured, its means, and its start - with the date from the next day on
+clock 2026-01-15 23:59:50
+input 5 0.008
+press DCW
+press Energy
+frames 30
+expect energy Energy 36.741 µWh | Charge 7.3481 µAh | Time 0:03 | Average power 40.000 mW | Average current 8.0000 mA | Since 23:59:51
+frames 100
+expect energy Energy 148.15 µWh | Charge 29.630 µAh | Time 0:13 | Average power 40.000 mW | Average current 8.0000 mA | Since 15 Jan 23:59
+press RESET
+expect energy Energy 2.3704 µWh | Charge 474.07 nAh | Time 0:00 | Average power 40.000 mW | Average current 8.0000 mA | Since 00:00:04

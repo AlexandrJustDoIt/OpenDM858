@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     A program controls the meter over SCPI (REMOTE): a prompt. Drawn on a 16 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2.6 4 L6.6 8 L2.6 12"/>
+<path d="M8.6 12.4 H13.4"/>
+</g>
+</svg>

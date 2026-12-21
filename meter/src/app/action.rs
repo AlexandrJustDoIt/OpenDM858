@@ -19,6 +19,16 @@ use super::{App, Armed, ListKind, Overlay, Page, Screen, Second, Section, TrendS
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Function(Function),
+    /// A key of the bottom row: its function, or the variant a shared key stands for (`App::key_function`).
+    Key(Function),
+    /// The reading card's 4W: resistance 2-wire to 4-wire and back.
+    FourWire,
+    /// The reading card's SENSE: DC power's volts at the load, through Sense LO, or at the jacks.
+    Sense,
+    /// A tap on the counter's other value at the reading card's foot: the period the reading, or the frequency.
+    CounterSwap,
+    /// The Energy view's RESET: the power functions' energy starts over.
+    EnergyReset,
     /// `AUTO` range.
     Auto,
     /// Fixed range index for the current function.
@@ -29,6 +39,8 @@ pub enum Action {
     Rate,
     /// Toggle the HY3131 polling dropdown (Slow/Medium/Fast) of the rate button.
     RateDropdown,
+    /// The calculations' list under the rail's MATH button (and the panel's MATH key).
+    MathDropdown,
     /// Set the HY3131 polling rate from that dropdown.
     RateSet(Rate),
     /// Toggle the sensor-type dropdown (TC B..T, RTD, thermistor, user) in the Sensor function.
@@ -41,14 +53,20 @@ pub enum Action {
     ValueFaceSet(usize),
     /// Toggle pass/fail limit testing.
     LimitToggle,
+    /// The limit test's sound: on PASS, on FAIL, the steady time (ms), the notes' length. Each is heard as it is
+    /// picked, as a Tone is.
+    LimitPass(super::limit_sound::PassSound),
+    LimitFail(super::limit_sound::FailSound),
+    LimitSteady(u32),
+    LimitLength(super::limit_sound::NoteLength),
     /// Auto trigger key: toggles between running and holding.
     RunHold,
     /// Auto trigger: run again (the `Auto Trig` menu entry).
     Run,
     Single,
     Calc(Calculation),
-    /// Takes the current reading as the `REL`/`dB` reference.
-    Zero,
+    /// SET 0 dB (the reading card, while dB is on): the level on show becomes the dB reference.
+    ZeroDb,
     /// Toggle relative mode: capture current reading as zero reference and enable REL, or disable REL.
     Rel,
     /// 2ND measurement: `None` switches it off, `Some` sets its function (and switches it on).
@@ -57,23 +75,19 @@ pub enum Action {
     Swap,
     /// The beeper on or off (the curtain's switch, Utility > Beeper): off, nothing sounds.
     Beeper,
+    /// Sound > Tone: the beeper's tone in Hz, heard at once.
+    BeeperTone(u32),
     /// Boot OpenDM858 by default (`true`): sets the boot-recovery command in misc and breaks the magic of the stock
     /// boot image in p6 so the loader falls through to the recovery slot (ours); `false` restores "ANDROID!" and clears
     /// misc, so a normal boot gives the stock system (System > Starts with).
     BootDefaultSet(bool),
-    /// Let a browser on the network use the meter - touches, commands, uploads (System > Remote control); the
-    /// screen itself is served either way. The server runs in `live`; on the PC and in scripts this only keeps the
-    /// setting.
+    /// Let a browser on the network use the meter - touches, commands, uploads (Remote control: the curtain's tile,
+    /// Settings > Network); the screen itself is served either way. The server runs in `live`; on the PC and in
+    /// scripts this only keeps the setting.
     RemoteToggle,
-    /// Open the file browser (the USB stick) and pick an update package by hand.
-    UpdateBrowse,
-    /// Enter/choose a browser entry (index into the listing).
-    BrowseEntry(usize),
-    /// Go to the parent directory in the browser.
-    BrowseUp,
-    /// Install the chosen update file (after the confirmation).
+    /// Install the update file picked in Files (the question's YES).
     BrowseConfirm,
-    /// Close the confirmation or the browser.
+    /// Leave the install question unanswered.
     BrowseCancel,
     /// The curtain: opened or shut by its handle.
     CurtainToggle,
@@ -118,9 +132,35 @@ pub enum Action {
     SettingsReset,
     /// Display > Dim when idle: after this many minutes alone the screen dims (0: never).
     DimAfter(u16),
+    /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
+    CfgVer(Option<u32>),
+    /// Calibration > Use my calibration.
+    CalUseToggle,
+    /// Calibration > Export to the USB stick.
+    CalExport,
+    /// A point's list (measure it again, type its reference or count, back to the factory's).
+    CalPointList(super::calibration::PointRef),
+    /// The guided step for a point again, or for a 130 % place (its true value set to the place).
+    CalAgain(super::calibration::PointRef),
+    CalMeasure(super::calibration::PointRef),
+    /// The guided step for a new point of a range.
+    CalAdd(super::calibration::CalRange),
+    /// A point back to the factory's (an added one goes).
+    CalUndo(super::calibration::PointRef),
+    /// A range back to the factory's points: armed by a first tap.
+    CalReset(super::calibration::CalRange),
+    /// The step's MEASURE and SAVE.
+    CalRun,
+    CalSave,
+    /// A power step's ZERO or MEASURE (and AGAIN), its SAVE; power's calibration back to nominal, armed by a first tap.
+    PowerCalRun,
+    PowerCalSave,
+    PowerCalReset,
+    /// Measurement > Input impedance: DC volts' on the 100 mV and 1 V ranges.
+    InputZSet(opendm858_dmm::InputZ),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
-    /// Close the top list: a tap outside it.
+    /// Close the top list, or the LIMITS panel: a tap outside it.
     Dismiss,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
     ReadAd,
@@ -172,7 +212,34 @@ pub enum Action {
     TrendScaleSet(TrendScale),
     /// The filters, from the Display page; one of `FILTERS`.
     FilterDropdown,
+    /// Measurement > Thermistor: the parts' list; a part, its R25 and B.
+    NtcPresetDropdown,
+    NtcPresetSet(u8),
     FilterSet(u8),
+    /// Measurement > Temperature > Unit: the unit temperatures are read and shown in.
+    TempUnitSet(opendm858_dmm::settings::TempUnit),
+    /// Display > Bar graph: on or off.
+    BarToggle,
+    /// Settings > USB stick > Files: the stick's root (the section's Files, the curtain's FILES, the update section's
+    /// BROWSE); an entry of the folder open (a folder opens, a file's page does); INSTALL on an update's page; DELETE
+    /// of the file or the folder (it waits for its second tap).
+    FilesOpen,
+    FilesEnter(usize),
+    FilesInstall,
+    FilesDelete,
+    /// LOCAL: a program has the meter, and the panel takes it back (the rail's LOCAL, the panel's SHIFT, the message's
+    /// LOCAL).
+    Local,
+    /// A control a program's REMOTE locks was touched: the note says why it did nothing.
+    Locked,
+    /// STOP of the message that a program asks where the meter is (LXI identify).
+    IdentifyOff,
+    /// Network > Programs: SCPI's servers on or off; the commands they speak (a list under the button); announcing
+    /// the meter by name (mDNS).
+    ScpiToggle,
+    ScpiLanguageDropdown,
+    ScpiLanguageSet(opendm858_dmm::scpi::Language),
+    MdnsToggle,
     /// Network > Addressing: DHCP or Static (applied with APPLY).
     NetModeSet(NetMode),
     /// Toggle SSH server enable/disable.
@@ -185,6 +252,9 @@ pub enum Action {
     WifiSsidSet(usize),
     /// Toggle AD1 chopper (DC/ohm offset vs drift tradeoff).
     ChopToggle,
+    /// Measurement > Temperature checks after warm-up: the front end's temperature read every 5 minutes once settled,
+    /// or (off, as it starts) only after a function change.
+    WarmupChecksToggle,
     /// The settings' pending bar: the network's settings applied to the system and kept; or put back as they were
     /// last applied.
     NetApply,
@@ -227,6 +297,78 @@ pub const CURTAIN_IDLE: std::time::Duration = std::time::Duration::from_secs(60)
 /// What a locked touch screen says to a finger, and when it locks.
 pub const LOCKED: &str = "Touch is locked: hold the handle for 2 s to unlock";
 pub const UNLOCK_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Action {
+    /// What stays free while a program has the meter (REMOTE): looking - the curtain, the views, the settings' pages -,
+    /// how the screen looks, screenshots and logs, the stick, the power, and LOCAL. Everything else changes what the
+    /// program set or what it reads, and is refused with a note.
+    pub fn free_while_remote(&self) -> bool {
+        matches!(
+            self,
+            Action::Local
+                | Action::Locked
+                | Action::IdentifyOff
+                | Action::CurtainToggle
+                | Action::CurtainPullStart(_)
+                | Action::CurtainPull(_)
+                | Action::CurtainPullEnd(_)
+                | Action::CurtainPane(_)
+                | Action::CurtainPaneClose
+                | Action::MessagesClear
+                | Action::TouchLock
+                | Action::TouchUnlock
+                | Action::Screenshot
+                | Action::LogToggle
+                | Action::UsbEject
+                | Action::RemoteToggle
+                | Action::RemoteTakeBack
+                | Action::PowerRestart
+                | Action::PowerDown
+                | Action::PowerKey
+                | Action::PowerMenuDown
+                | Action::PowerMenuRestart
+                | Action::PowerMenuCancel
+                | Action::Nop
+                | Action::Dismiss
+                | Action::Unsupported(_)
+                | Action::Theme(_)
+                | Action::ThemeDropdown
+                | Action::BrightnessSet(_)
+                | Action::BrightnessPreview(_)
+                | Action::DimAfter(_)
+                | Action::BarToggle
+                | Action::FilesOpen
+                | Action::FilesEnter(_)
+                | Action::ValueFaceDropdown
+                | Action::ValueFaceSet(_)
+                | Action::TrendSpanDropdown
+                | Action::TrendSpanSet(_)
+                | Action::TrendScaleSet(_)
+                | Action::Section(_)
+                | Action::TrendTap { .. }
+                | Action::TrendPan { .. }
+                | Action::TrendLive
+                | Action::TrendZoom { .. }
+                | Action::TrendValueZoom { .. }
+                | Action::UpdateLater
+                | Action::UpdateNotes
+                | Action::NotesBack
+                | Action::KbInput(_)
+                | Action::KbDel
+                | Action::KbPoint
+                | Action::KbSign
+                | Action::KbUnit(_)
+                | Action::KbShift
+                | Action::KbPage(_)
+                | Action::KbCancel
+                | Action::SettingsToggle
+                | Action::SettingsOpen(_)
+                | Action::SettingsBack
+                | Action::Screen(_)
+                | Action::Back
+        )
+    }
+}
 
 impl App {
     /// Restarts the meter through `/sbin/reboot`: the shutdown stops this app, puts everything on the eMMC and asks the
@@ -300,18 +442,38 @@ impl App {
         match a {
             Action::Function(f) => {
                 // pressing the function the meter is in changes nothing: the trend and the read-out stay
-                if f != self.meter.settings().function {
-                    self.meter.set_function(f);
-                    // a reading carries the unit of the function it was taken in: drop it, or the
-                    // new function shows the old value with the old unit (ohms on the Sensor screen)
-                    self.last = None;
-                    self.display.reset();
-                    self.save_state();
-                }
+                self.measure_function(f);
                 self.screen = Screen::Main;
             }
+            Action::Key(k) => {
+                let f = self.key_function(k);
+                self.measure_function(f);
+                self.screen = Screen::Main;
+            }
+            Action::FourWire => match self.meter.settings().function {
+                Function::Ohm2 => self.measure_function(Function::Ohm4),
+                Function::Ohm4 => self.measure_function(Function::Ohm2),
+                _ => return Err("4W is resistance's".into()),
+            },
+            Action::Sense => match self.meter.settings().function {
+                Function::DcPower => {
+                    let on = !self.meter.settings().power_sense;
+                    self.meter.set_power_sense(on);
+                    self.save_state();
+                }
+                _ => return Err("SENSE is DC power's".into()),
+            },
+            Action::CounterSwap => match self.meter.settings().function {
+                Function::Freq => self.measure_function(Function::Period),
+                Function::Period => self.measure_function(Function::Freq),
+                _ => return Err("Frequency and period swap only while one is measured".into()),
+            },
+            Action::EnergyReset => self.meter.clear_energy(),
             Action::Auto => {
-                self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                // the calculations are off on AUTO; REL, a lens on the readings whatever their range, stays
+                if self.meter.calculation() != Calculation::None {
+                    self.meter.set_calculation(Calculation::None).map_err(String::from)?;
+                }
                 self.meter.set_range(Range::Auto).map_err(String::from)?;
                 self.close_list(ListKind::Range);
                 self.screen = Screen::Main;
@@ -380,22 +542,56 @@ impl App {
                     s.meter.single();
                 }
             }
-            Action::Calc(c) => self.set_calc(c)?,
+            Action::MathDropdown => {
+                self.toggle_list(ListKind::Math);
+                self.screen = Screen::Main;
+            }
+            Action::Calc(c) => {
+                self.close_list(ListKind::Math);
+                self.set_calc(c)?;
+            }
             Action::LimitToggle => {
                 self.limit_on = !self.limit_on;
                 if !self.limit_on { self.limit_pass = None; }
                 self.save_state();
                 self.toast = format!("Limit: {}", if self.limit_on { "on" } else { "off" });
             }
-            Action::Zero => self.meter.zero().map_err(String::from)?,
-            Action::Rel => {
-                if self.meter.calculation() == Calculation::Rel {
-                    self.meter.set_calculation(Calculation::None).map_err(String::from)?;
-                } else {
-                    // capture current reading as reference, then enable REL
-                    self.meter.zero().map_err(String::from)?;
-                    self.meter.set_calculation(Calculation::Rel).map_err(String::from)?;
+            Action::LimitPass(p) => {
+                self.limit_sound.pass = p;
+                self.save_state();
+                if p == super::limit_sound::PassSound::Chime {
+                    self.play_tune(super::limit_sound::Tune::Chime);
                 }
+            }
+            Action::LimitFail(f) => {
+                self.limit_sound.fail = f;
+                self.save_state();
+                if f != super::limit_sound::FailSound::Off {
+                    self.play_tune(super::limit_sound::Tune::Fail);
+                }
+            }
+            Action::LimitSteady(ms) => {
+                let (lo, hi) = super::limit_sound::STEADY_RANGE_MS;
+                self.limit_sound.steady_ms = ms.clamp(lo, hi);
+                self.save_state();
+            }
+            Action::LimitLength(l) => {
+                self.limit_sound.length = l;
+                self.save_state();
+                self.play_tune(self.limit_sound.heard_in_use());
+            }
+            Action::ZeroDb => {
+                // the level on show reads 0 dB: its power is the dB reference, the setting's too
+                self.meter.zero_db().map_err(String::from)?;
+                self.db_ref = self.meter.db_ref();
+                self.save_state();
+                self.toast = format!("0 dB = {} dBm", crate::keyboard::si_number(self.db_ref));
+            }
+            Action::Rel => {
+                // REL off, or on zeroed on the reading on show (the core takes it, in volts): beside MIN, MAX and
+                // AVERAGE, which then show the relative readings; dB and dBm go off
+                let on = !self.meter.rel();
+                self.meter.set_rel(on).map_err(String::from)?;
             }
             Action::Second(None) => {
                 self.second = None;
@@ -433,6 +629,12 @@ impl App {
                 self.meter.set_beeper(self.beeper);
                 self.save_state();
             }
+            Action::BeeperTone(hz) => {
+                self.beeper_hz = hz;
+                self.meter.set_beeper_tone(hz, true);
+                self.save_state();
+                self.toast = format!("Beeper tone: {} kHz", crate::keyboard::si_number(f64::from(hz) / 1000.0));
+            }
             Action::BootDefaultSet(want) => {
                 // it writes the eMMC's loader area: never on a PC (a card reader there is /dev/mmcblk0 too)
                 if self.meter.is_sim() {
@@ -464,21 +666,12 @@ impl App {
                     "Remote control: off - the screen stays viewable".to_string()
                 };
             }
-            Action::UpdateBrowse => {
-                // the settings dialog would sit on top of the browser and eat every tap
-                self.close_overlays();
-                self.browse_open();
-                self.screen = Screen::Browse;
-            }
-            Action::BrowseUp => self.browse_up(),
-            Action::BrowseEntry(i) => self.browse_pick(i),
             Action::BrowseConfirm => {
                 if let Some(name) = self.install_confirm().map(str::to_string) {
                     self.close_install_confirm();
-                    // a network (or script) install brings its own path; the browser's file is under its directory
-                    let path = match self.pending_install.take() {
-                        Some(p) => p,
-                        None => std::path::Path::new(&self.browse_dir).join(&name),
+                    // every install brings its own path: the Files page's file, a network upload's, a script's
+                    let Some(path) = self.pending_install.take() else {
+                        return Err(format!("{name}: no file to install"));
                     };
                     match install_package(&path) {
                         Ok(msg) => {
@@ -567,6 +760,54 @@ impl App {
                 self.dim_after = minutes;
                 self.save_state();
             }
+            Action::CfgVer(v) => {
+                self.set_cfg_ver(v);
+                self.save_state();
+            }
+            Action::CalUseToggle => {
+                let on = !self.cal.user.on;
+                self.cal.set_on(on);
+                self.power_cal_reread();
+            }
+            Action::CalExport => self.cal_export(),
+            Action::CalPointList(p) => self.toggle_list(ListKind::CalPoint(p)),
+            Action::CalAgain(p) => {
+                self.close_list(ListKind::CalPoint(p));
+                let truth = self.cal.point(p).map(|v| v.reference);
+                self.cal_step_open(p.at, Some(p.point), truth);
+            }
+            Action::CalMeasure(p) => {
+                let truth = self.cal.point(p).map(|v| v.reference);
+                self.cal_step_open(p.at, Some(p.point), truth);
+            }
+            Action::CalAdd(at) => self.cal_step_open(at, None, None),
+            Action::CalUndo(p) => {
+                self.close_list(ListKind::CalPoint(p));
+                self.cal.undo(p);
+                self.say("The factory\u{2019}s point again");
+            }
+            Action::CalReset(at) => {
+                if self.arm(Armed::CalReset) {
+                    self.cal.reset(at);
+                    self.say("This range reads by the factory\u{2019}s points again");
+                }
+            }
+            Action::CalRun => self.cal_step_run(),
+            Action::CalSave => self.cal_step_save(),
+            Action::PowerCalRun => self.power_cal_run(),
+            Action::PowerCalSave => self.power_cal_save(),
+            Action::PowerCalReset => {
+                if self.arm(Armed::PowerReset) {
+                    self.cal.power_reset();
+                    self.power_cal_reread();
+                    self.say("Power reads on its nominal zeros and scales again");
+                }
+            }
+            Action::InputZSet(z) => {
+                self.meter.set_input_z(z);
+                self.save_state();
+            }
+
             Action::ReadAd => match self.meter.debug(Debug::ReadAd) {
                 Ok(DebugReply::Ad(ad)) => {
                     self.ad = Some(ad);
@@ -602,7 +843,7 @@ impl App {
                 self.toast = format!("CONT threshold: {:.0} Ω", self.cont_threshold);
             }
             Action::TrendClear => {
-                // the trend and MIN/MAX/AVERAGE/TOTAL are one set of statistics to the user: the core's
+                // the trend and MIN/MAX/AVERAGE are one set of statistics to the user: the core's
                 self.meter.clear();
                 self.trend.live();
                 self.toast = "statistics cleared".to_string();
@@ -653,6 +894,17 @@ impl App {
                 self.save_state();
             }
             Action::FilterDropdown => self.toggle_list(ListKind::Filter),
+            Action::NtcPresetDropdown => self.toggle_list(ListKind::NtcPreset),
+            Action::NtcPresetSet(i) => {
+                if let Some(t) = opendm858_dmm::core::sensor::NTC_PRESETS.get(usize::from(i)) {
+                    let mut p = self.meter.sensor_params();
+                    (p.ntc_r25, p.ntc_beta) = (t.r25, t.beta);
+                    self.meter.set_sensor_params(p);
+                    self.save_state();
+                    self.toast = format!("Thermistor: {}", t.name);
+                }
+                self.close_list(ListKind::NtcPreset);
+            }
             Action::FilterSet(i) => {
                 let f = super::filter_spec(i as usize);
                 self.meter.set_filter(f);
@@ -668,6 +920,40 @@ impl App {
                 self.close_list(ListKind::TrendSpan);
                 self.save_state();
                 self.toast = format!("Trend span: {}", span.label());
+            }
+            Action::TempUnitSet(u) => {
+                self.set_temp_unit(u);
+                self.save_state();
+            }
+            Action::BarToggle => {
+                self.bar_on = !self.bar_on;
+                self.save_state();
+            }
+            Action::FilesOpen => self.files_open(),
+            Action::FilesEnter(i) => self.files_enter(i),
+            Action::FilesInstall => self.files_install()?,
+            Action::FilesDelete => {
+                if self.arm(Armed::FilesDelete) {
+                    self.files_delete()?;
+                }
+            }
+            Action::Local => self.ask_local(),
+            Action::Locked => self.toast = super::PROGRAM_LOCKED.into(),
+            Action::IdentifyOff => self.identify = false,
+            Action::ScpiToggle => {
+                self.scpi_on = !self.scpi_on;
+                self.save_state();
+            }
+            Action::ScpiLanguageDropdown => self.toggle_list(ListKind::ScpiLanguage),
+            Action::ScpiLanguageSet(l) => {
+                self.scpi_language = l;
+                self.close_list(ListKind::ScpiLanguage);
+                self.save_state();
+                self.toast = format!("Commands: {}", l.name());
+            }
+            Action::MdnsToggle => {
+                self.mdns_on = !self.mdns_on;
+                self.save_state();
             }
             // the network's settings wait for APPLY (the settings' pending bar): nothing is kept before it
             Action::NetModeSet(mode) => self.net.mode = mode,
@@ -691,6 +977,11 @@ impl App {
                 }
                 self.open_settings(Page::section(super::SettingsSection::Network));
             }
+            Action::WarmupChecksToggle => {
+                self.warmup_checks = !self.warmup_checks;
+                self.save_state();
+                self.toast = format!("Temperature checks after warm-up: {}", if self.warmup_checks { "on" } else { "off" });
+            }
             Action::ChopToggle => {
                 let on = !self.meter.settings().chop;
                 // the chopper moves the offset: the core starts a new segment of readings and statistics
@@ -701,6 +992,10 @@ impl App {
             Action::NetApply => self.apply_net(),
             Action::NetDiscard => self.net = self.net_applied.clone(),
             Action::KbOpen(target) => {
+                // (a point's keypad, picked from its list: the list goes)
+                if let KbTarget::CalRef(p) | KbTarget::CalCount(p) = target {
+                    self.close_list(ListKind::CalPoint(p));
+                }
                 let kb = Keyboard::open(target, self);
                 self.push_overlay(Overlay::Keyboard(kb));
                 self.caret_since = self.clock.now();
@@ -749,7 +1044,12 @@ impl App {
                 self.open_settings(page);
                 self.screen = Screen::Main;
             }
-            Action::SettingsBack => self.settings_back(),
+            Action::SettingsBack => {
+                let on_files = matches!(self.settings_page().and_then(|p| p.sub), Some(super::settings::Sub::Files | super::settings::Sub::File));
+                if !(on_files && self.files_back()) {
+                    self.settings_back();
+                }
+            }
             Action::Screen(s) => {
                 self.close_overlays();
                 self.screen = s;
@@ -791,12 +1091,43 @@ impl App {
                 self.cont_threshold = number;
                 self.save_state();
             }
+            KbTarget::DbRef => {
+                self.db_ref = number;
+                self.meter.set_db_ref(number);
+                self.save_state();
+            }
+            KbTarget::DbmOhm => {
+                self.dbm_ohm = number;
+                self.meter.set_dbm_ohm(number);
+                self.save_state();
+            }
             KbTarget::LimitLo => {
                 self.limit_lo = number;
                 self.save_state();
             }
+            KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeSlope => {
+                let mut p = self.meter.sensor_params();
+                match target {
+                    KbTarget::NtcR25 => p.ntc_r25 = number,
+                    KbTarget::NtcBeta => p.ntc_beta = number,
+                    _ => p.diode.slope = number,
+                }
+                self.meter.set_sensor_params(p);
+                self.save_state();
+            }
+            KbTarget::DiodeCal => {
+                self.meter.calibrate_diode(number).map_err(String::from)?;
+                self.save_state();
+                let d = self.meter.sensor_params().diode;
+                self.toast = format!("1N4148: {:.4} V at {} \u{b0}C", d.vf, crate::keyboard::si_number(d.t_ref));
+            }
             KbTarget::LimitHi => {
                 self.limit_hi = number;
+                self.save_state();
+            }
+            KbTarget::LimitSteady => {
+                let (lo, hi) = super::limit_sound::STEADY_RANGE_MS;
+                self.limit_sound.steady_ms = ((number * 1000.0).round() as u32).clamp(lo, hi);
                 self.save_state();
             }
             KbTarget::WifiSsid => {
@@ -810,6 +1141,7 @@ impl App {
                 }
             }
             KbTarget::WifiPsk => self.net.wifi_psk = text,
+            KbTarget::FileName => self.files_rename(&text)?,
             KbTarget::Date => {
                 let (year, month, day) = super::clock::parse_date(&text).ok_or("no such date")?;
                 self.set_clock(super::Civil { year, month, day, ..self.local() })?;
@@ -829,6 +1161,27 @@ impl App {
             KbTarget::UtcOffset => {
                 self.utc_offset_min = super::clock::parse_offset(&text).ok_or("no such offset")?;
                 self.save_state();
+            }
+            KbTarget::CalUncertainty => self.cal.set_uncertainty(number),
+            KbTarget::CalTruth => {
+                if let Some(s) = self.cal.step.as_mut() {
+                    s.truth = Some(number);
+                    s.result = None;
+                }
+            }
+            // a point typed: its reference or its count, the other as it is (the factory's point becomes the user's)
+            KbTarget::CalRef(p) | KbTarget::CalCount(p) => {
+                let Some(v) = self.cal.point(p) else { return Err("no such point".into()) };
+                let (reference, count) = match target {
+                    KbTarget::CalRef(_) => (number, v.count.unwrap_or(f64::NAN)),
+                    _ => (v.reference, number.round()),
+                };
+                if !count.is_finite() {
+                    return Err("measure the point first".into());
+                }
+                let point = if matches!(p.point, super::calibration::PointAt::Place(_)) { None } else { Some(p.point) };
+                let now = u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0);
+                self.cal.set(p.at, point, reference, count, opendm858_hal::dm858::calibration::How::Typed, now);
             }
             t => {
                 if let Some(field) = self.net_field_mut(t) {

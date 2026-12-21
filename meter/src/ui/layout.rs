@@ -60,22 +60,44 @@ const LIST_TOP: i32 = TOP.h + 16;
 /// Where a list's rows end at the latest, so its panel ends with the body: a longer list scrolls.
 pub(crate) const LIST_END: i32 = BODY.y + BODY.h - GAP;
 
+/// The ranges under the range button (the power functions' are the amps').
 fn range_dropdown_items(app: &App) -> Vec<Button> {
     let s = app.meter.settings();
     let (h, mut y) = (LIST_ROW, LIST_TOP);
     let mut out = Vec::new();
-    let mut push = |label: String, action: Action, active: bool| {
-        out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value: String::new(), action, active });
+    let mut push = |label: String, value: String, action: Action, active: bool| {
+        out.push(Button { rect: Rect::new(0, y, TOP_LIST_W, h), label, value, action, active });
         y += h + GAP;
     };
-    push("AUTO".into(), Action::Auto, s.range == Range::Auto);
+    push("AUTO".into(), String::new(), Action::Auto, s.range == Range::Auto);
     for i in 0..hw_range::range_count(s.function.wire()) as u8 {
-        push(full_scale_label(s.function, i), Action::Range(i), s.range == Range::Index(i));
+        push(full_scale_label(s.function, i), String::new(), Action::Range(i), s.range == Range::Index(i));
     }
     out
 }
 
 /// The reading rates, under the rate button.
+/// The calculations the read-out shows, under the MATH button - REL is the rail's, a switch of its own beside them: two
+/// columns of the rail's buttons' width, so the list stays over MATH and LIMITS inside the screen and ends above the
+/// function keys.
+fn math_dropdown_items(app: &App) -> Vec<Button> {
+    let cur = app.meter.calculation();
+    let col = (TOP_LIST_W - GAP) / 2;
+    let picks: Vec<(String, Action, bool)> =
+        Calculation::ALL.iter().filter(|&&c| c != Calculation::Pf).map(|&c| (c.name().to_string(), Action::Calc(c), c == cur)).collect();
+    picks
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, action, active))| Button {
+            rect: Rect::new((i % 2) as i32 * (col + GAP), LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP), col, LIST_ROW),
+            label,
+            value: String::new(),
+            action,
+            active,
+        })
+        .collect()
+}
+
 fn rate_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().rate;
     [Rate::Slow, Rate::Medium, Rate::Fast]
@@ -121,19 +143,20 @@ pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     s
 }
 
-/// The bottom function row: one button per mode (mode glyphs, diode and continuity separate, as are
-/// frequency and the temperature sensor).
+/// The bottom function row: DC and AC volts, current and power, then the front panel's others. Resistance and the
+/// counter are a key each for two functions (2-wire and 4-wire, frequency and period): their key measures the variant
+/// `App::key_function` gives, and the reading card switches between the two.
 pub(crate) const FN_ROW: [Function; 12] = [
     Function::Dcv,
     Function::Acv,
     Function::Dci,
     Function::Aci,
+    Function::DcPower,
+    Function::AcPower,
     Function::Ohm2,
-    Function::Ohm4,
     Function::Cap,
     Function::Cont,
     Function::Diode,
-    Function::Period,
     Function::Freq,
     Function::Sensor,
 ];
@@ -176,33 +199,16 @@ pub fn body(app: &App) -> Vec<Button> {
                 _ => grid(vec![item("Back", Action::Back, false)], 1, 1, PAGE_FOOT),
             }
         }
-        Screen::Math => {
-            let c = app.meter.calculation();
-            let mut items: Vec<Button> = Calculation::ALL.iter().filter(|&&x| x != Calculation::Pf).map(|&x| item(x.name(), Action::Calc(x), x == c)).collect();
-            items.push(item("Clear", Action::TrendClear, false));
-            items.push(item("ZERO", Action::Zero, false));
-            items.push(item("Back", Action::Back, false));
-            // the statistics take the top strip, the calculations sit below
-            grid(items, 4, 3, page_area(116))
-        }
-        Screen::Trigger => {
-            let holding = app.meter.is_holding();
-            grid(vec![
-                item("Auto Trig", Action::Run, !holding),
-                item("Single", Action::Single, false),
-                item("Hold", Action::RunHold, holding),
-                item("Back", Action::Back, false),
-            ], 2, 2, page_area(TITLE))
-        }
         Screen::Second => {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
-            items.extend(Function::ALL.iter().map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
+            // power takes both converters and its own start: not a second measurement
+            items.extend(Function::ALL.iter().filter(|f| !f.is_power()).map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, page_area(TITLE))
         }
         // the notes page has its own Back (ui/pages.slint)
-        Screen::Browse | Screen::Notes => Vec::new(),
+        Screen::Notes => Vec::new(),
     }
 }
 
@@ -226,10 +232,10 @@ pub fn update_popup_items(app: &App) -> Vec<Button> {
     grid(items, n, 1, area)
 }
 
-/// The keyboard on the screen (ui/pages.slint `KeyboardSheet`): a pad in the middle of the settings' pane, or the
-/// letters' sheet across the screen's foot (`Keyboard::layout`).
+/// The keyboard on the screen (ui/pages.slint `KeyboardSheet`): a pad on the screen's centre, or the letters' sheet
+/// across the screen's foot (`Keyboard::layout`).
 pub(crate) fn keyboard(app: &App) -> Option<crate::keyboard::KbLayout> {
-    app.keyboard().map(|kb| kb.layout(PANE))
+    app.keyboard().map(|kb| kb.layout())
 }
 
 /// How wide a list is that opens from neither the rail nor the settings: the curtain's theme list.
@@ -315,7 +321,8 @@ pub fn curtain_tiles(app: &App) -> Vec<Tile> {
         (None, _) => running.to_string(),
     };
     vec![
-        Tile { on: app.beeper, ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
+        // (a program sets the beeper too: while it has the meter the switch is locked)
+        Tile { on: app.beeper, off: app.program_has_meter(), ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
         // (locked, the panel's fingers do not reach it: the remote page's do, and unlock)
         Tile {
             on: app.touch_lock,
@@ -368,14 +375,8 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                 opendm858_hal::dm858::model::Model::DM858E => "DM858E",
             };
             v.facts.push(fact("Spec in use", format!("{model} data sheet, 1 year, 23 \u{b1} 5 \u{b0}C")));
-            let w = &app.warmup;
-            if let Some(c) = w.temperature() {
-                let drift = match w.drift_c_per_min() {
-                    Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
-                    Some(_) => ", steady".into(),
-                    None => String::new(),
-                };
-                v.facts.push(fact("Inside", format!("{c:.1} \u{b0}C{drift}")));
+            if let Some(t) = app.front_end_text() {
+                v.facts.push(fact("Front end", t));
             }
             v.facts.push(fact("Running", app.running_text()));
             let cal = app.meter.snapshot().config.map(|c| c.cal.0).filter(|id| *id != 0);
@@ -405,6 +406,8 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                         _ => app.remote_viewers.to_string(),
                     };
                     v.facts.push(fact("Viewers", watching));
+                    v.facts.push(fact("VISA address", if app.scpi_on { format!("TCPIP::{ip}::INSTR") } else { "programs are blocked".into() }));
+                    v.facts.push(fact("Programs", app.programs_text()));
                     v.qr = Some(format!("http://{ip}"));
                 }
                 None => v.note = "No network. Plug in a cable, or join a Wi-Fi network.".into(),
@@ -416,6 +419,7 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                 v.facts.push(fact("Name", if s.name.is_empty() { "none".into() } else { s.name.clone() }));
                 v.facts.push(fact("Free", s.room_text()));
                 v.facts.push(fact("Saved here", "screenshots and logs, in OpenDM858".into()));
+                v.commands.push(("FILES".into(), Action::FilesOpen, false));
                 v.commands.push(("EJECT".into(), Action::UsbEject, false));
             }
             None => v.note = "No USB stick. Screenshots and logs are saved to one: put a stick in to take them.".into(),
@@ -446,20 +450,11 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
     v
 }
 
-/// The update browser's dialog (ui/pages.slint `BrowseDialog`): the body's right end, as high as the body, its head a
-/// button high inside 8 px.
-const DIALOG_HEAD: i32 = GAP + ROW + GAP;
-
+/// The install question's dialog (ui/pages.slint `BrowseDialog`): the body's right end, as high as the body.
 fn dialog_rect() -> Rect {
     Rect::new(BODY.x + BODY.w - 430, BODY.y, 430, BODY.h)
 }
 
-/// The update browser's listing: where its entries are, as its Flickable (ui/pages.slint). A folder with more than
-/// it holds scrolls.
-pub(crate) fn browse_area() -> Rect {
-    let d = dialog_rect();
-    Rect::new(d.x + PAD, d.y + DIALOG_HEAD, d.w - 2 * PAD, d.h - DIALOG_HEAD - PAD)
-}
 
 /// The items of an open list that is not the settings' (public for the tests): under the rail's buttons, over the
 /// curtain's messages.
@@ -467,6 +462,7 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
     match kind {
         ListKind::Range => range_dropdown_items(app),
         ListKind::Rate => rate_dropdown_items(app),
+        ListKind::Math => math_dropdown_items(app),
         ListKind::Sensor => sensor_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
         other => side_list(app, picks(app, other).into_iter().map(|p| (p.name, p.action, p.on)).collect()),
@@ -504,43 +500,7 @@ pub(crate) fn unit_mul(unit: &str) -> f64 {
     else { 1.0 }
 }
 
-pub(crate) fn fmt_seconds(v: f64) -> String {
-    if !v.is_finite() || v <= 0.0 { return "---".to_string(); }
-    let (scaled, prefix) = if v >= 1.0 { (v, "") }
-        else if v >= 1e-3 { (v * 1e3, "m") }
-        else if v >= 1e-6 { (v * 1e6, "\u{b5}") }
-        else if v >= 1e-9 { (v * 1e9, "n") }
-        else { (v * 1e12, "p") };
-    let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
-    format!("{scaled:.digits$} {prefix}s")
-}
-
-/// The update file browser listing: the current directory of the USB stick. The first cell
-/// goes up, the last closes; tapping an update file asks for confirmation.
-pub fn browse_items(app: &App) -> Vec<Button> {
-    let area = browse_area();
-    // names are long (opendm858-p10-stock-recovery-19700101-003445.img): keep the head and
-    // the extension so the cells stay readable instead of overlapping
-    let fit = |name: &str| -> String {
-        const MAX: usize = 22;
-        if name.chars().count() <= MAX {
-            name.to_string()
-        } else {
-            let head: String = name.chars().take(MAX - 7).collect();
-            let tail: String = name.chars().skip(name.chars().count() - 6).collect();
-            format!("{head}\u{2026}{tail}")
-        }
-    };
-    let mut items = vec![item("..", Action::BrowseUp, false)];
-    for (i, (name, is_dir)) in app.browse_entries.iter().enumerate() {
-        let label = if *is_dir { format!("{}/", fit(name)) } else { fit(name) };
-        items.push(item(&label, Action::BrowseEntry(i), false));
-    }
-    items.push(item("Close", Action::BrowseCancel, false));
-    grid(items, 2, 8, area)
-}
-
-/// Install / cancel over the listing.
+/// Install and Cancel under the install question.
 pub fn browse_confirm_items() -> Vec<Button> {
     let d = dialog_rect();
     let area = Rect::new(d.x + 40, d.y + d.h / 2 + 10, d.w - 80, 52);
@@ -548,13 +508,6 @@ pub fn browse_confirm_items() -> Vec<Button> {
         item("Install", Action::BrowseConfirm, true),
         item("Cancel", Action::BrowseCancel, false),
     ], 2, 1, area)
-}
-
-/// The core's statistics since the last clear, as the read-out shows values (REL subtracted); `None` while there is no
-/// reading.
-pub(crate) fn trend_stats(app: &App) -> Option<opendm858_dmm::core::stats::Welford> {
-    let s = app.meter.statistics().shifted(app.trend_offset()).welford();
-    (s.n > 0).then_some(s)
 }
 
 /// The settings (ui/settings.slint): their pane on the screen - from the fourth key column's left to 4 px from the
@@ -698,6 +651,34 @@ pub struct PickView {
 pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
     let pick = |name: &str, note: &str, on: bool, action: Action| PickView { name: name.into(), note: note.into(), face: String::new(), swatch: None, on, action };
     match kind {
+        // a calibration point's: measure it again, type its reference or its count, back to the factory's (an added one
+        // goes)
+        ListKind::CalPoint(p) => {
+            use crate::app::calibration::Whose;
+            use crate::app::settings::{cal_ref_text, count_text};
+            let mut out = vec![
+                pick("Measure it again", "Reference on the input", false, Action::CalAgain(p)),
+                pick("Type the reference", "From a certificate", false, Action::KbOpen(crate::keyboard::KbTarget::CalRef(p))),
+                pick("Type the count", "The converter\u{2019}s count", false, Action::KbOpen(crate::keyboard::KbTarget::CalCount(p))),
+            ];
+            match app.cal.point(p).map(|v| v.whose) {
+                Some(Whose::Mine { factory: Some(f), .. }) => {
+                    let was = format!("{} at {}", cal_ref_text(p.at, p.at.to_plain(f.reference)), count_text(f.count));
+                    out.push(pick("Back to the factory\u{2019}s", &was, false, Action::CalUndo(p)));
+                }
+                Some(Whose::Mine { factory: None, .. }) => out.push(pick("Remove it", "An added point", false, Action::CalUndo(p))),
+                _ => {}
+            }
+            out
+        }
+        ListKind::ScpiLanguage => {
+            let notes = ["the 34460A, 34461A, 34465A and 34470A", "the classic meter"];
+            opendm858_dmm::scpi::Language::ALL
+                .iter()
+                .zip(notes)
+                .map(|(l, note)| pick(l.name(), note, *l == app.scpi_language, Action::ScpiLanguageSet(*l)))
+                .collect()
+        }
         ListKind::Filter => {
             let on = crate::app::filter_name(&app.meter.filter());
             let notes = ["by the reading rate", "every reading as measured", "the mean of the last 10", "the mean of the last 50", "one reading from every 10"];
@@ -728,7 +709,20 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             let cur = app.meter.settings().sensor_type;
             SensorType::ALL.iter().map(|&t| pick(t.name(), "", t == cur, Action::SensorTypeSet(t))).collect()
         }
-        ListKind::Range | ListKind::Rate => Vec::new(),
+        ListKind::NtcPreset => {
+            use opendm858_dmm::core::sensor::NTC_PRESETS;
+            let p = app.meter.sensor_params();
+            NTC_PRESETS
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let r25 = crate::keyboard::si_text(t.r25, crate::keyboard::OHM_UNITS);
+                    let note = format!("{}: {r25}, {} K", t.part, t.beta);
+                    pick(t.name, &note, t.r25 == p.ntc_r25 && t.beta == p.ntc_beta, Action::NtcPresetSet(i as u8))
+                })
+                .collect()
+        }
+        ListKind::Range | ListKind::Rate | ListKind::Math => Vec::new(),
     }
 }
 
@@ -756,7 +750,8 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
     let view = settings_view(app, page);
     let button = view.rows.iter().find(|r| matches!(&r.row.kind, Kind::Drop { list, .. } if *list == kind))?.control()?;
     let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
-    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter) { W3 } else { W2 }.round() as i32;
+    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage) { W3 } else { W2 }
+        .round() as i32;
     let picks = picks(app, kind);
     let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };
     let full = (picks.len() as i32 * (pick_h + GAP) - GAP).max(0);

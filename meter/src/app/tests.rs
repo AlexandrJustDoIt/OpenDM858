@@ -143,8 +143,11 @@ fn the_rate_dropdown_sets_the_hy3131_polling() {
 #[test]
 fn math_is_refused_in_auto_and_for_current_db() {
     let mut app = App::new();
-    press(&mut app, Action::Calc(Calculation::Rel));
+    press(&mut app, Action::Calc(Calculation::Max));
     assert_eq!(app.toast, "math is off in AUTO range");
+    // (but REL, a lens on the readings whatever their range)
+    press(&mut app, Action::Rel);
+    assert!(app.meter.rel());
     press(&mut app, Action::Function(Function::Dci));
     press(&mut app, Action::Auto);
     press(&mut app, Action::RangeDown);
@@ -347,7 +350,7 @@ fn a_network_install_asks_the_same_question_and_cancels_cleanly() {
     press(&mut app, Action::BrowseCancel);
     assert_eq!(app.install_confirm(), None);
     assert!(app.pending_install.is_none());
-    // backups are refused, exactly like in the file browser
+    // backups are refused, as Files refuses them
     let backup = dir.join("dm858-p10-stock-recovery.img");
     std::fs::write(&backup, b"x").unwrap();
     assert!(app.install_from(backup.to_str().unwrap()).is_err());
@@ -377,19 +380,74 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     let path = std::env::temp_dir().join(format!("opendm858-state-test-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::DcPower));
+    press(&mut app, Action::Sense);
     press(&mut app, Action::Function(Function::Acv));
     press(&mut app, Action::Theme(ThemeId::Light));
     press(&mut app, Action::Beeper);
     type_in(&mut app, crate::keyboard::KbTarget::UtcOffset, "-5:30");
+    press(&mut app, Action::InputZSet(opendm858_dmm::InputZ::High));
+    assert!(!app.warmup_checks, "off as it starts");
+    press(&mut app, Action::WarmupChecksToggle);
+    type_signed(&mut app, crate::keyboard::KbTarget::DbRef, "3.5");
+    type_in(&mut app, crate::keyboard::KbTarget::DbmOhm, "50");
     let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
     let _ = std::fs::remove_file(&path);
     assert_eq!(again.meter.settings().function, Function::Acv);
+    assert_eq!(again.meter.settings().input_z, opendm858_dmm::InputZ::High);
+    assert!(again.meter.settings().power_sense, "DC power's volts at the load");
     assert_eq!(again.theme_id, ThemeId::Light);
-    assert_eq!((again.beeper, again.utc_offset_min), (false, -330));
+    assert_eq!((again.beeper, again.utc_offset_min, again.warmup_checks), (false, -330, true));
+    assert_eq!((again.db_ref, again.dbm_ohm), (-3.5, 50.0));
     // without a state file nothing is read back
     let fresh = App::new();
     assert_eq!(fresh.meter.settings().function, Function::Dcv);
     assert_eq!(fresh.theme_id, ThemeId::default());
+    assert!(!fresh.warmup_checks);
+}
+
+/// DC volts shows the input impedance in effect on the range running: the divider's 10 MOhm on 100 mV and 1 V, more
+/// than 10 GOhm there with it off, 11.2 MOhm from 10 V up whatever the setting. Other functions show none.
+#[test]
+fn dc_volts_shows_the_input_impedance_in_effect() {
+    use opendm858_dmm::InputZ;
+    let mut app = App::new();
+    let shown = |app: &mut App, range: u8| {
+        press(app, Action::Range(range));
+        app.input_line().map(|(z, _)| z)
+    };
+    assert_eq!(shown(&mut app, 0).as_deref(), Some("Input 10 M\u{3a9}"));
+    assert_eq!(shown(&mut app, 1).as_deref(), Some("Input 10 M\u{3a9}"));
+    press(&mut app, Action::InputZSet(InputZ::High));
+    assert_eq!(shown(&mut app, 0).as_deref(), Some("Input >10 G\u{3a9}"));
+    assert_eq!(shown(&mut app, 1).as_deref(), Some("Input >10 G\u{3a9}"));
+    assert_eq!(shown(&mut app, 2).as_deref(), Some("Input 11.2 M\u{3a9}"), "the divider is the 10 V range's input");
+    press(&mut app, Action::Function(Function::Acv));
+    assert_eq!(app.input_line(), None);
+}
+
+/// DC volts says why a reading is OL when its peaks were, not its value: over the input impedance, when the input's
+/// peaks passed the range within it (the core's PEAKS_OVER, with OVERLOAD): mains hum on a high-impedance source, a
+/// ripple - where the range's amplifier clips.
+#[test]
+fn dc_volts_says_why_peaks_over_the_range_are_ol() {
+    use opendm858_dmm::core::Status;
+    let mut app = App::new();
+    app.last = Some(Reading::new(0.05, Function::Dcv, Range::Index(0), false, 0));
+    assert_eq!(app.input_line().and_then(|(_, w)| w), None);
+    let mut r = Reading::new(0.05, Function::Dcv, Range::Index(0), true, 0);
+    r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+    app.last = Some(r);
+    assert_eq!(app.input_line().and_then(|(_, w)| w), Some("Peaks over range"));
+    assert_eq!(app.uncertainty().text(), "Overload");
+    // AC volts: a crest AD2 clips - the warning alone, no impedance line
+    press(&mut app, Action::Function(Function::Acv));
+    app.last = Some(Reading::new(0.5, Function::Acv, Range::Index(1), false, 0));
+    assert_eq!(app.input_line(), None);
+    let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
+    r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+    app.last = Some(r);
+    assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
 }
 
 #[test]
@@ -495,7 +553,7 @@ fn pressing_the_current_function_again_keeps_the_trend() {
 
 #[test]
 fn clear_also_clears_the_engine_statistics() {
-    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE/TOTAL are one set of statistics to the user
+    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE are one set of statistics to the user
     let mut app = App::new();
     app.set_input(0.05);
     for _ in 0..5 {
@@ -1110,10 +1168,10 @@ fn every_range_reads_to_its_resolution() {
     // 4.5 (Medium, Fast): a place less
     assert_eq!(read(F::Dcv, 0, -0.012_34, Rate::Medium), p("- 12.34", "mV"));
     assert_eq!(read(F::Acv, 4, 750.0, Rate::Fast), p(" 750.0", "V"));
-    // the fixed ones: continuity and the diode 4.5, capacitance 3.5, the counters 5.5 in significant digits
+    // the fixed ones: continuity, the diode and capacitance 4.5, the counters 5.5 in significant digits
     assert_eq!(read(F::Cont, 0, 1.3, Rate::Medium), p("    1.3", "\u{3a9}"));
     assert_eq!(read(F::Diode, 0, 0.6123, Rate::Slow), p(" 0.612", "V"));
-    assert_eq!(read(F::Cap, 0, 4.7e-10, Rate::Medium), p(" 0.470", "nF"));
+    assert_eq!(read(F::Cap, 0, 4.7e-10, Rate::Medium), p(" 0.4700", "nF"));
     assert_eq!(read(F::Freq, 0, 1234.56, Rate::Medium), p(" 1.23456", "kHz"));
     assert_eq!(read(F::Freq, 0, 999_999.6, Rate::Medium), p(" 1.00000", "MHz"));
     assert_eq!(read(F::Freq, 0, 99.999_996, Rate::Medium), p(" 100.000", "Hz"));
@@ -1150,7 +1208,14 @@ fn the_uncertainty_is_the_data_sheets_and_says_when_it_does_not_hold() {
     r.status = Status::UNCAL;
     assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Uncalibrated");
     r.status = Status::EXTRAPOLATED;
-    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Extrapolated");
+    assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Beyond calibration");
+    // a range just switched to, still in its filter's tail: the word, the sheet's lines under it - over warming up
+    let mut s = at(F::Dcv, 2, 1.0);
+    s.status = Status::SETTLING;
+    for w in [W::Settled, W::Warming] {
+        let t = trust(&s, Rate::Slow, DM858, w);
+        assert!(t.why == "Settling" && t.figure.is_none() && !t.lines.is_empty(), "{}", t.text());
+    }
     assert_eq!(trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(), "Overload");
     // what the sheet leaves out
     assert_eq!(trust(&at(F::Sensor, 0, 23.5), Rate::Slow, DM858, W::Settled).text(), "No spec | set by the sensor");
@@ -1424,7 +1489,7 @@ fn the_sheet_goes_up_with_what_it_showed_whatever_closed_it() {
     assert!(app.curtain_moving());
     assert_eq!((settle(&mut app), app.curtain_shown()), (0, None));
     // closed by the Back key, by a key that goes to a page: up it goes
-    for close in [Action::Back, Action::Screen(Screen::Math)] {
+    for close in [Action::Back, Action::Screen(Screen::Functions)] {
         app.run(Action::CurtainToggle);
         settle(&mut app);
         app.run(close);
@@ -1451,4 +1516,511 @@ fn the_sheet_goes_up_with_what_it_showed_whatever_closed_it() {
     assert_eq!(app.curtain_reveal(), SHEET - 306);
     app.run(Action::CurtainPullEnd(true));
     assert_eq!((app.curtain(), app.curtain_reveal(), app.curtain_moving()), (None, 0, false));
+}
+
+/// MATH opens its list under the button: the calculations and ZERO, two columns, above the function keys, the one on
+/// show marked; a pick sets it and closes the list - refused in AUTO, as math always was.
+#[test]
+fn math_opens_the_calculations_under_its_button() {
+    let mut app = App::new();
+    press(&mut app, Action::MathDropdown);
+    assert!(app.list_open(ListKind::Math) && app.screen == Screen::Main, "a list over the main screen, not a page");
+    let items = crate::ui::layout::list_items(&app, ListKind::Math);
+    let names: Vec<&str> = items.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(names, ["NONE", "DB", "DBM", "MIN", "MAX", "AVERAGE"], "REL is the rail's");
+    assert!(items.iter().all(|b| b.rect.y + b.rect.h <= crate::ui::layout::LIST_END), "above the function keys");
+    assert_eq!(items.iter().map(|b| b.rect.x).collect::<std::collections::BTreeSet<_>>().len(), 2, "two columns");
+    assert_eq!(items.iter().filter(|b| b.active).map(|b| b.label.as_str()).collect::<Vec<_>>(), ["NONE"]);
+    press(&mut app, Action::Calc(Calculation::Max));
+    assert!(app.toast.contains("AUTO") && !app.list_open(ListKind::Math), "refused in AUTO: {}", app.toast);
+    assert_eq!(app.meter.calculation(), Calculation::None);
+    press(&mut app, Action::Range(1));
+    press(&mut app, Action::MathDropdown);
+    press(&mut app, Action::Calc(Calculation::Max));
+    assert_eq!(app.meter.calculation(), Calculation::Max);
+    assert!(!app.list_open(ListKind::Math));
+    press(&mut app, Action::MathDropdown);
+    let items = crate::ui::layout::list_items(&app, ListKind::Math);
+    assert_eq!(items.iter().filter(|b| b.active).map(|b| b.label.as_str()).collect::<Vec<_>>(), ["MAX"]);
+    // the button again closes it
+    press(&mut app, Action::MathDropdown);
+    assert!(!app.list_open(ListKind::Math));
+}
+
+/// What a reading reads as on the read-out, after a few frames.
+fn shown_after(app: &mut App) -> f64 {
+    for _ in 0..12 {
+        app.measure();
+    }
+    app.meter.reading().unwrap().value
+}
+
+/// REL from the list or the rail goes on zeroed on the reading on show, every time - also coming from dB, where the
+/// reading is a dB number (that took the number for volts: 1 V read 65.5 V) - and on AUTO, as the rail's REL did.
+/// A value below zero on its keypad: the sign key, then the digits.
+fn type_signed(app: &mut App, target: crate::keyboard::KbTarget, digits: &str) {
+    press(app, Action::KbOpen(target));
+    press(app, Action::KbSign);
+    for c in digits.chars() {
+        press(app, Action::KbInput(c));
+    }
+    press(app, Action::KbOk);
+}
+
+#[test]
+fn rel_goes_on_zeroed_on_the_reading_in_volts() {
+    let mut app = App::new();
+    app.set_input(0.000594);
+    press(&mut app, Action::Range(0));
+    press(&mut app, Action::Calc(Calculation::Db));
+    let db = shown_after(&mut app);
+    assert!((db - (10.0 * (0.000594f64.powi(2) / 600.0 / 1e-3).log10())).abs() < 1e-9, "dB at 600 ohm, 0 dBm: {db}");
+    press(&mut app, Action::Rel);
+    assert_eq!((app.meter.rel(), app.meter.calculation()), (true, Calculation::None), "dB goes off");
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    let rel = shown_after(&mut app);
+    assert!((rel - (1.0 - 0.000594)).abs() < 1e-9, "the 0.594 mV, not the dB number: {rel}");
+    // off and on again: zeroed on the reading on show, not the old reference
+    press(&mut app, Action::Rel);
+    assert!(!app.meter.rel());
+    app.set_input(2.0);
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    assert!(shown_after(&mut app).abs() < 1e-12);
+    // on AUTO too
+    press(&mut app, Action::Rel);
+    press(&mut app, Action::Auto);
+    app.set_input(3.0);
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    assert!(app.meter.rel(), "REL on AUTO");
+    assert!(shown_after(&mut app).abs() < 1e-12);
+    press(&mut app, Action::Calc(Calculation::Max));
+    assert!(app.toast.contains("AUTO"), "the calculations stay off on AUTO: {}", app.toast);
+    assert!(app.meter.rel(), "and REL stays");
+}
+
+/// REL stays on beside the MATH list's statistics, as the DM858's Relative: MAX of the relative readings, the
+/// read-out's REL light and MATH light both on; dB turns it off.
+#[test]
+fn rel_stays_on_beside_the_statistics() {
+    let mut app = App::new();
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    press(&mut app, Action::Calc(Calculation::Max));
+    press(&mut app, Action::TrendClear);
+    app.set_input(1.75);
+    shown_after(&mut app);
+    app.set_input(1.5);
+    let max = shown_after(&mut app);
+    assert!((max - 0.75).abs() < 1e-12, "MAX of the relative readings: {max}");
+    assert_eq!((app.meter.rel(), app.meter.calculation()), (true, Calculation::Max));
+    let r = app.meter.reading().unwrap();
+    assert_eq!((r.calculation, r.rel), (Some("MAX"), Some(1.0)));
+    press(&mut app, Action::Calc(Calculation::Db));
+    assert!(!app.meter.rel(), "dB turns REL off");
+}
+
+/// SET 0 dB, in the reading card while dB is on: the level on show becomes the dB reference - it reads 0 dB, twice the
+/// voltage +6.02 dB - and the setting follows, kept with the others.
+#[test]
+fn set_0_db_makes_the_level_on_show_the_reference() {
+    let mut app = App::new();
+    app.set_input(2.0);
+    press(&mut app, Action::Range(2));
+    shown_after(&mut app);
+    press(&mut app, Action::ZeroDb);
+    assert_eq!(app.toast, "SET 0 dB is for dB");
+    press(&mut app, Action::Calc(Calculation::Db));
+    shown_after(&mut app);
+    press(&mut app, Action::ZeroDb);
+    assert!((app.db_ref - 8.239_087_409_443_188).abs() < 1e-9, "the power of 2 V at 600 ohm: {}", app.db_ref);
+    assert_eq!(app.toast, "0 dB = 8.23909 dBm");
+    assert!(shown_after(&mut app).abs() < 1e-9, "0 dB");
+    app.set_input(4.0);
+    assert!((shown_after(&mut app) - 20.0 * 2f64.log10()).abs() < 1e-9, "twice the voltage: +6.02 dB");
+}
+
+/// The dB reference and the reference resistance: Measurement's rows, typed on their keypads, and dBm and dB take them.
+#[test]
+fn the_db_reference_and_the_resistance_are_settings() {
+    use crate::keyboard::KbTarget;
+    let mut app = App::new();
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    press(&mut app, Action::Calc(Calculation::Dbm));
+    assert!((shown_after(&mut app) - 2.218_487_496_163_564).abs() < 1e-9, "1 V at 600 ohm, as the DM858 starts");
+    type_in(&mut app, KbTarget::DbmOhm, "50");
+    assert_eq!(app.dbm_ohm, 50.0);
+    assert!((shown_after(&mut app) - 13.010_299_956_639_812).abs() < 1e-9);
+    press(&mut app, Action::Calc(Calculation::Db));
+    type_in(&mut app, KbTarget::DbRef, "10");
+    assert!((shown_after(&mut app) - 3.010_299_956_639_812).abs() < 1e-9, "dBm less 10");
+    type_signed(&mut app, KbTarget::DbRef, "200");
+    assert_eq!(app.db_ref, 10.0, "refused past -120 dBm");
+    assert!(app.keyboard().is_some(), "the keypad stays, saying why");
+}
+
+/// The Sensor function's thermistor and 1N4148 on the simulated input: a part from the list, its own B typed, the
+/// diode calibrated at a known temperature and its slope typed - kept with the settings, and back to the defaults by
+/// Reset, with the dB reference and resistance and the warm-up checks.
+#[test]
+fn the_thermistor_and_the_diode_sensors() {
+    use crate::keyboard::KbTarget;
+    use opendm858_dmm::core::sensor::SensorParams;
+    use opendm858_hal::dm858::sensor::SensorType;
+    let path = std::env::temp_dir().join(format!("opendm858-sensor-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeSet(SensorType::Thermistor));
+    app.set_input(10_000.0);
+    // the second part: Semitec's 103AT-2, 10k and B 3435
+    press(&mut app, Action::NtcPresetSet(1));
+    let p = app.meter.sensor_params();
+    assert_eq!((p.ntc_r25, p.ntc_beta), (10_000.0, 3435.0));
+    assert!((shown_after(&mut app) - 25.0).abs() < 1e-3, "25 C at its R25");
+    assert!((app.meter.sensor_raw().unwrap() - 10_000.0).abs() < 1e-6, "the ohms it read");
+    type_in(&mut app, KbTarget::NtcBeta, "3500");
+    assert_eq!(app.meter.sensor_params().ntc_beta, 3500.0);
+    // the diode: 0.618 V is 26 C on the default line (0.620 V at 25 C, -2 mV/K)
+    press(&mut app, Action::SensorTypeSet(SensorType::Diode));
+    app.set_input(0.618);
+    assert!((shown_after(&mut app) - 26.0).abs() < 1e-6);
+    type_in(&mut app, KbTarget::DiodeCal, "21.5");
+    assert_eq!(app.toast, "1N4148: 0.6180 V at 21.5 \u{b0}C");
+    assert!((shown_after(&mut app) - 21.5).abs() < 1e-6, "calibrated where it is");
+    type_in(&mut app, KbTarget::DiodeSlope, "-2.5");
+    assert!((app.meter.sensor_params().diode.slope + 0.0025).abs() < 1e-12);
+    let kept = app.meter.sensor_params();
+    // kept with the settings
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(again.meter.sensor_params(), kept);
+    // Reset: the defaults, the dB ones and the warm-up checks too
+    type_in(&mut app, KbTarget::DbmOhm, "50");
+    press(&mut app, Action::WarmupChecksToggle);
+    app.reset_settings();
+    assert_eq!(app.meter.sensor_params(), SensorParams::default());
+    assert_eq!((app.dbm_ohm, app.db_ref, app.warmup_checks), (600.0, 0.0, false));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Sound > Tone: the beeper's tones, the stock's 2 kHz as it starts; a pick is kept with the settings, and Reset
+/// brings back 2 kHz.
+#[test]
+fn the_beeper_tone_is_a_setting() {
+    let path = std::env::temp_dir().join(format!("opendm858-tone-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(app.beeper_hz, 2000);
+    press(&mut app, Action::BeeperTone(3000));
+    assert_eq!((app.beeper_hz, app.toast.as_str()), (3000, "Beeper tone: 3 kHz"));
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(again.beeper_hz, 3000, "kept");
+    app.reset_settings();
+    assert_eq!(app.beeper_hz, 2000);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A folder of the temp dir as the USB stick: OpenDM858/logs/a.csv and notes.txt in it.
+fn files_stick(tag: &str) -> (App, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("opendm858-app-stick-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("OpenDM858/logs")).unwrap();
+    std::fs::write(root.join("OpenDM858/logs/a.csv"), b"seq,t\n").unwrap();
+    std::fs::write(root.join("notes.txt"), b"hello").unwrap();
+    let mut app = clocked();
+    app.usb.put(Some(crate::app::Stick { root: root.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 })).unwrap();
+    app.run(Action::FilesOpen);
+    (app, root)
+}
+
+fn file_names(app: &App) -> Vec<String> {
+    app.files_view.list.iter().map(|e| e.name.clone()).collect()
+}
+
+/// The stick's Files: folders open, a file's page opens, RENAME takes a free name, DELETE takes two taps, and BACK
+/// walks up to the section.
+#[test]
+fn the_stick_files_open_rename_and_delete() {
+    use crate::app::settings::Sub;
+    let (mut app, root) = files_stick("walk");
+    let sub = |app: &App| app.settings_page().and_then(|p| p.sub);
+    assert_eq!(sub(&app), Some(Sub::Files));
+    assert_eq!(file_names(&app), ["OpenDM858", "notes.txt"], "a folder first");
+    app.run(Action::FilesEnter(0));
+    assert_eq!(app.page_title(Sub::Files), "OpenDM858");
+    app.run(Action::FilesEnter(0));
+    app.run(Action::FilesEnter(0));
+    assert_eq!((sub(&app), app.files_view.file.as_deref()), (Some(Sub::File), Some("a.csv")));
+    // a free name, then one the folder has already (FAT does not tell capitals apart)
+    app.files_rename("b.csv").unwrap();
+    assert!(root.join("OpenDM858/logs/b.csv").is_file() && !root.join("OpenDM858/logs/a.csv").exists());
+    std::fs::write(root.join("OpenDM858/logs/c.csv"), b"").unwrap();
+    assert!(app.files_rename("C.CSV").unwrap_err().contains("in this folder already"));
+    assert!(app.files_rename("x/y").is_err());
+    // DELETE: the first tap arms it, the second deletes on a worker, and the page goes back to the folder
+    app.run(Action::FilesDelete);
+    assert!(root.join("OpenDM858/logs/b.csv").exists(), "armed only");
+    app.run(Action::FilesDelete);
+    for _ in 0..50 {
+        if !root.join("OpenDM858/logs/b.csv").exists() && app.files_view.deleting.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        app.measure();
+    }
+    assert!(!root.join("OpenDM858/logs/b.csv").exists());
+    assert_eq!(sub(&app), Some(Sub::Files));
+    assert_eq!(file_names(&app), ["c.csv"]);
+    // BACK: logs, OpenDM858, the stick's root, then the section
+    app.run(Action::SettingsBack);
+    assert_eq!(app.page_title(Sub::Files), "OpenDM858");
+    app.run(Action::SettingsBack);
+    assert_eq!(app.page_title(Sub::Files), "Files");
+    app.run(Action::SettingsBack);
+    assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Usb)));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The folder the running log is written in is not deleted under it.
+#[test]
+fn the_running_log_is_not_deleted() {
+    let (mut app, root) = files_stick("log");
+    app.run(Action::LogToggle);
+    assert!(app.is_logging());
+    app.run(Action::FilesEnter(0));
+    app.run(Action::FilesEnter(0));
+    assert_eq!(app.page_title(crate::app::settings::Sub::Files), "logs");
+    app.run(Action::FilesDelete);
+    app.run(Action::FilesDelete);
+    assert!(app.toast.contains("stop it first"), "{}", app.toast);
+    assert!(root.join("OpenDM858/logs").is_dir());
+    app.run(Action::LogToggle);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A program has the meter (REMOTE): what changes the measurement is refused with a note, looking stays free, the
+/// settings are read and not changed, and LOCAL gives the meter back - unless the program locked it out too.
+#[test]
+fn a_program_with_the_meter_leaves_the_panel_for_looking() {
+    use crate::app::settings::{groups, Kind};
+    use opendm858_dmm::scpi::RemoteMode;
+    let mut app = clocked();
+    app.remote_mode = RemoteMode::Remote;
+    app.scpi_peers = vec![("10.0.0.9".into(), "VXI-11")];
+    app.run(Action::Function(Function::Acv));
+    assert_eq!(app.meter.settings().function, Function::Dcv, "the function stays the program's");
+    assert_eq!(app.toast, crate::app::PROGRAM_LOCKED);
+    app.run(Action::Rate);
+    assert_eq!(app.toast, crate::app::PROGRAM_LOCKED);
+    // the curtain and the settings open: to look
+    app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
+    assert!(app.settings_page().is_some());
+    let g = groups(&app, Page::section(SettingsSection::Measurement));
+    assert!(g[0].report.as_ref().is_some_and(|(_, t)| t.starts_with("A program controls the meter")));
+    let rows: Vec<_> = g.iter().flat_map(|g| g.rows.iter()).collect();
+    assert!(rows.iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).all(|r| r.locked && r.off), "every control locked");
+    // how the screen looks is the panel's still
+    let display = groups(&app, Page::section(SettingsSection::Display));
+    assert!(display.iter().flat_map(|g| g.rows.iter()).all(|r| !r.locked));
+    // what the curtain says, with LOCAL
+    let m = app.messages();
+    assert_eq!(m[0].text, "A program at 10.0.0.9 controls the meter");
+    assert_eq!(m[0].detail, "over VXI-11; the panel is locked");
+    assert_eq!(m[0].command.map(|c| c.1), Some(Action::Local));
+    // LOCAL: asked of the loop that runs SCPI
+    app.run(Action::Local);
+    assert!(app.take_local_ask());
+    // a lockout: LOCAL is the program's too
+    app.remote_mode = RemoteMode::Lockout;
+    app.run(Action::Local);
+    assert!(!app.take_local_ask());
+    assert!(app.toast.contains("locked LOCAL out"), "{}", app.toast);
+    assert_eq!(app.messages()[0].command, None);
+    // back with the panel: everything as before
+    app.remote_mode = RemoteMode::Local;
+    app.run(Action::Function(Function::Acv));
+    assert_eq!(app.meter.settings().function, Function::Acv);
+}
+
+/// The panel's keys while a program has the meter: SHIFT is LOCAL, every other key says it is locked.
+#[test]
+fn shift_is_local_while_a_program_has_the_meter() {
+    use opendm858_hal::dm858::panel::{get_group, key, Frame};
+    let mut app = clocked();
+    app.remote_mode = opendm858_dmm::scpi::RemoteMode::Remote;
+    let press = |code| Frame::new(get_group::KEYCODE, code, 0x0a);
+    let mut shift = false;
+    assert_eq!(crate::input::panel::panel_action(&app, press(key::SHIFT), &mut shift), Some(Action::Local));
+    assert_eq!(crate::input::panel::panel_action(&app, press(key::DCV), &mut shift), Some(Action::Locked));
+    assert!(!shift, "SHIFT no shift then");
+}
+
+/// The temperature unit: the read-out comes in it, and the limits set for temperatures keep their meaning.
+#[test]
+fn the_temperature_unit_takes_the_limits_along() {
+    use opendm858_dmm::settings::TempUnit;
+    let mut app = clocked();
+    app.run(Action::Function(Function::Sensor));
+    (app.limit_lo, app.limit_hi) = (20.0, 30.0);
+    app.run(Action::TempUnitSet(TempUnit::F));
+    assert_eq!(app.meter.settings().temp_unit, TempUnit::F);
+    assert!((app.limit_lo - 68.0).abs() < 1e-9 && (app.limit_hi - 86.0).abs() < 1e-9, "{} {}", app.limit_lo, app.limit_hi);
+    assert_eq!(app.meter.settings().unit(), opendm858_dmm::reading::Unit::DegreeFahrenheit);
+    // another function's limits are not temperatures
+    app.run(Action::Function(Function::Dcv));
+    (app.limit_lo, app.limit_hi) = (1.0, 2.0);
+    app.run(Action::TempUnitSet(TempUnit::K));
+    assert_eq!((app.limit_lo, app.limit_hi), (1.0, 2.0));
+}
+
+#[test]
+fn the_lxi_identification_names_the_meter_and_its_addresses() {
+    let mut app = clocked();
+    app.host_name = "meter-a".into();
+    app.lan_state = crate::net::LinkStatus { up: true, ip: "10.0.0.7".into() };
+    let x = app.lxi_identification();
+    assert!(x.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
+    assert!(x.contains("<Manufacturer>RIGOL TECHNOLOGIES</Manufacturer>"));
+    assert!(x.contains("<InstrumentAddressString>TCPIP::10.0.0.7::INSTR</InstrumentAddressString>"));
+    assert!(x.contains("<InstrumentAddressString>TCPIP::10.0.0.7::5025::SOCKET</InstrumentAddressString>"));
+    assert!(x.contains("<Hostname>meter-a</Hostname>"));
+    assert!(x.contains(&format!("<FirmwareRevision>OpenDM858 {}</FirmwareRevision>", env!("CARGO_PKG_VERSION"))));
+    // the elements in the schema's order, each once
+    let order = ["<Manufacturer>", "<Model>", "<SerialNumber>", "<FirmwareRevision>", "<ManufacturerDescription>", "<HomepageURL>", "<DriverURL>", "<UserDescription>", "<IdentificationURL>", "<Interface ", "<LXIVersion>"];
+    let at: Vec<usize> = order.iter().map(|t| x.find(t).unwrap_or_else(|| panic!("{t}"))).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
+    // a name with markup characters stays text
+    app.host_name = "a<b&c".into();
+    assert!(app.lxi_identification().contains("<Hostname>a&lt;b&amp;c</Hostname>"));
+}
+
+/// While the read-out awaits a reading of the input's new path it runs the busy pattern, from half a second after
+/// the move - capacitance's window takes seconds to its first reading - a step a frame here, two neighbouring segments
+/// of a ring running clockwise; the reading ends it. Held, the meter measures nothing and the pattern does not run.
+#[test]
+fn a_new_path_without_a_reading_runs_the_busy_pattern() {
+    let ring: Vec<u32> = (0..6).map(|s| busy_glyph(s) as u32 - 0xE000).collect();
+    assert_eq!(ring, [0x21, 0x03, 0x06, 0x0c, 0x18, 0x30], "f a, a b, b c, c d, d e, e f");
+    assert_eq!(busy_glyph(6), busy_glyph(0));
+    let mut app = App::with_meter(CoreMeter::stepped(Profile::Dm858, SIM_INPUT));
+    app.set_input(23e-6);
+    for _ in 0..30 {
+        app.measure();
+    }
+    assert_eq!(app.busy_step(), None, "DC volts read");
+    app.run(Action::Function(Function::Cap));
+    let mut steps = Vec::new();
+    for _ in 0..80 {
+        match app.busy_step() {
+            Some(s) => {
+                assert_eq!(app.main_text(), text::MEASURING);
+                steps.push(s);
+            }
+            None if app.last.is_some() => break,
+            None => {}
+        }
+        app.measure();
+    }
+    assert_eq!(app.main_text(), "23.00 µF", "capacitance's first reading ends it: {steps:?}");
+    assert!(steps.len() >= 10, "seconds without a reading: {steps:?}");
+    assert!(steps.windows(2).all(|w| w[1] == w[0] + 1), "a step a frame: {steps:?}");
+    // a range by hand starts another wait; held, nothing is measured and nothing runs
+    app.run(Action::Range(6));
+    for _ in 0..8 {
+        app.measure();
+    }
+    assert!(app.busy_step().is_some(), "the 1 mF range's window warms up");
+    app.run(Action::RunHold);
+    app.measure();
+    assert!(app.meter.is_holding());
+    assert_eq!(app.busy_step(), None, "held");
+}
+
+/// A capacitor too small for the range's charge ramp reads as UL - no number, the other way from OL - and the block
+/// beside it says why.
+#[test]
+fn under_the_range_reads_ul_and_says_why() {
+    use super::text::{read_parts, trust};
+    use opendm858_dmm::core::Status;
+    use opendm858_hal::dm858::model::Model::DM858;
+    let mut r = Reading::new(0.0, Function::Cap, Range::Index(7), true, 0);
+    r.status = Status::UNDERRANGE | Status::OVERLOAD;
+    assert_eq!(read_parts(Some(&r), Rate::Slow), (" UL".to_string(), "mF".to_string()));
+    assert!(!is_overload(" UL"), "not the overload's colour");
+    assert_eq!(
+        trust(&r, Rate::Slow, DM858, opendm858_dmm::WarmupState::Settled).text(),
+        "Too small | below what this range measures"
+    );
+}
+
+/// Resistance and the counter are a key each: it measures the variant measuring, else the one last measured; the
+/// card's 4W and the counter's other value switch between the two, and the key follows.
+#[test]
+fn the_shared_keys_remember_their_variant() {
+    let mut app = clocked();
+    press(&mut app, Action::Key(Function::Ohm2));
+    assert_eq!(app.meter.settings().function, Function::Ohm2);
+    press(&mut app, Action::FourWire);
+    assert_eq!(app.meter.settings().function, Function::Ohm4);
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!(app.key_function(Function::Ohm2), Function::Ohm4, "the key stands for 4-wire now");
+    press(&mut app, Action::Key(Function::Ohm2));
+    assert_eq!(app.meter.settings().function, Function::Ohm4);
+    press(&mut app, Action::FourWire);
+    assert_eq!(app.meter.settings().function, Function::Ohm2);
+    // the counter: frequency first, the period after a swap, and again from another function
+    press(&mut app, Action::Key(Function::Freq));
+    assert_eq!(app.meter.settings().function, Function::Freq);
+    press(&mut app, Action::CounterSwap);
+    assert_eq!(app.meter.settings().function, Function::Period);
+    press(&mut app, Action::Key(Function::Dcv));
+    press(&mut app, Action::Key(Function::Freq));
+    assert_eq!(app.meter.settings().function, Function::Period);
+    // a key's function as a script or a program sets it: the key follows that too
+    press(&mut app, Action::Function(Function::Freq));
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!(app.key_function(Function::Freq), Function::Freq);
+    {
+        use opendm858_dmm::scpi::{Change, Instrument};
+        let mut program = super::Remote { app: &mut app, frame: None };
+        program.apply(Change::Function(Function::Ohm4)).unwrap();
+        program.apply(Change::Function(Function::Dcv)).unwrap();
+    }
+    assert_eq!(app.key_function(Function::Ohm2), Function::Ohm4, "4-wire, as the program last measured");
+    // the switches only where they belong
+    assert!(app.apply(Action::FourWire).is_err() && app.apply(Action::CounterSwap).is_err());
+}
+
+/// The Energy view only on the power functions; elsewhere the section shows the trend, and the energy's tab waits.
+#[test]
+fn the_energy_view_is_the_power_functions() {
+    let mut app = clocked();
+    press(&mut app, Action::Key(Function::DcPower));
+    press(&mut app, Action::Section(Section::Energy));
+    assert_eq!(app.section_shown(), Section::Energy);
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!((app.section, app.section_shown()), (Section::Energy, Section::Trend));
+    press(&mut app, Action::Key(Function::AcPower));
+    assert_eq!(app.section_shown(), Section::Energy);
+}
+
+/// The energy counts while a power function measures; its RESET starts it over and leaves the readings' statistics.
+#[test]
+fn the_energy_resets_apart_from_the_statistics() {
+    let mut app = clocked();
+    app.set_power_input(5.0, 0.008);
+    press(&mut app, Action::Key(Function::DcPower));
+    (0..40).for_each(|_| app.measure());
+    let e = app.meter.energy();
+    assert!(e.measured_ns > 1_000_000_000 && (e.mean_watts() - 0.04).abs() < 1e-6, "{e:?}");
+    let n = app.meter.statistics().n();
+    app.run(Action::EnergyReset);
+    let after = app.meter.energy();
+    assert!(after.measured_ns < 500_000_000 && after.start_ns > e.start_ns, "from the reset on: {after:?}");
+    assert!(app.meter.statistics().n() >= n, "the readings' statistics stay");
 }

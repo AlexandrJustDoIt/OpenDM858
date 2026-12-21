@@ -105,8 +105,10 @@ impl Memory {
         let aperture_us = (r.aperture_ns.saturating_add(500) / 1000).min(u64::from(u32::MAX));
         s[1].store(r.t_ns, Ordering::Relaxed);
         s[2].store(r.value.to_bits(), Ordering::Relaxed);
-        s[3].store(u64::from(r.status.bits()) | u64::from(r.cfg.0) << 16 | aperture_us << 32, Ordering::Relaxed);
-        s[0].store(u64::from(v) | u64::from(r.n) << 32, Ordering::Release);
+        // the status' low half beside the configuration and the aperture, its high half over the count
+        let status = r.status.bits();
+        s[3].store(u64::from(status & 0xffff) | u64::from(r.cfg.0) << 16 | aperture_us << 32, Ordering::Relaxed);
+        s[0].store(u64::from(v) | u64::from(r.n) << 32 | u64::from(status >> 16) << 48, Ordering::Release);
         self.total.store(seq + 1, Ordering::Release);
     }
 
@@ -136,8 +138,9 @@ impl Memory {
             n: (a >> 32) as u16,
             cfg: ConfigKey((packed >> 16) as u16),
             value: f64::from_bits(value),
-            status: Status::from_bits(packed as u16),
+            status: Status::from_bits(u32::from(packed as u16) | ((a >> 48) as u32) << 16),
             aux: None,
+            power: None,
         })
     }
 
@@ -201,6 +204,7 @@ mod tests {
             value: seq as f64 * 0.5,
             status: if seq.is_multiple_of(5) { Status::GAP } else { Status::NONE },
             aux: Some(1.0),
+            power: None,
         }
     }
 
@@ -215,6 +219,16 @@ mod tests {
         }
         assert_eq!(m.get(10), None, "not written yet");
         assert_eq!(m.span(), Span { first: 0, total: 10, generation: 0 });
+    }
+
+    /// The status' high half (SENSE_OPEN, past the 16 bits beside the configuration) comes back, the count and the
+    /// configuration with it.
+    #[test]
+    fn a_status_past_sixteen_bits_comes_back() {
+        let m = Memory::new(16);
+        let r = Reading { status: Status::SENSE_OPEN | Status::OVERLOAD | Status::GAP, n: 65_535, ..reading(0) };
+        m.push(&r);
+        assert_eq!(m.get(0), Some(Reading { aux: None, ..r }));
     }
 
     #[test]

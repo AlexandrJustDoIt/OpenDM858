@@ -4,10 +4,11 @@
 //! The reading record: what was measured, when, in which configuration, and how it came out.
 
 use super::config::ConfigKey;
+use opendm858_hal::dm858::frontend::PowerParts;
 
 /// What a reading's status says, as bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Status(u16);
+pub struct Status(u32);
 
 impl Status {
     /// Nothing to say: a measurement.
@@ -38,12 +39,33 @@ impl Status {
     /// range) or by the search that followed (autorange switched on): the readings before it were taken on another.
     /// A range that autorange takes while it measures follows the signal, and marks nothing.
     pub const RANGE_SET: Status = Status(1 << 11);
+    /// DC volts, 100 mV range: the HY3131's comparator saw the input's peaks reach +-162 mV within the reading, near
+    /// where the range's x10 amplifier clips (from about 185 mV) - before the converter averages, so the value could
+    /// be silently wrong (mains hum on a high-impedance source, a ripple). The reading is an OVERLOAD too; this says
+    /// why. A smaller swing is averaged as any reading.
+    pub const PEAKS_OVER: Status = Status(1 << 12);
+    /// DC volts, a range from 10 V up within about 2 s of being switched to (`Timing::tail_ns`): the input filter's
+    /// dielectric absorption may still hold a few counts of the input it had before. The reading is right to within
+    /// them, not yet to the specification.
+    pub const SETTLING: Status = Status(1 << 13);
+    /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz - so the value may be more than
+    /// about 1 % off (hal::dm858::power). The reading is an OVERLOAD too; this says why.
+    pub const UNSTEADY: Status = Status(1 << 14);
+    /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value. The reading
+    /// is an OVERLOAD too, in that it has no number; this says which way.
+    pub const UNDERRANGE: Status = Status(1 << 15);
+    /// DC power with its volts at the load: Sense LO reads a drop the current path cannot make - unwired, or on
+    /// another point - so the volts at the load are not known. The reading is an OVERLOAD too; this says why.
+    pub const SENSE_OPEN: Status = Status(1 << 16);
+    /// Within the limit test's limits: its PASS. Only while the test is on, so a reading the test never judged says
+    /// nothing either way.
+    pub const LIMIT_PASS: Status = Status(1 << 17);
 
-    pub const fn bits(self) -> u16 {
+    pub const fn bits(self) -> u32 {
         self.0
     }
 
-    pub const fn from_bits(bits: u16) -> Status {
+    pub const fn from_bits(bits: u32) -> Status {
         Status(bits)
     }
 
@@ -106,6 +128,8 @@ pub struct Reading {
     pub status: Status,
     /// A second value the reading came with: the cold-junction temperature of a thermocouple, a counter's duty cycle.
     pub aux: Option<f32>,
+    /// The power functions' volts and amps over the block (their means' mean, their RMS's RMS).
+    pub power: Option<PowerParts>,
 }
 
 impl Reading {

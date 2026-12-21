@@ -32,7 +32,8 @@ pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
     match function {
         WireFunction::Dcv => Some(&DCV_VOLTAGE),
         WireFunction::Acv => Some(&ACV_VOLTAGE),
-        WireFunction::Dci | WireFunction::Aci => Some(&CURRENT),
+        // the power functions range the amps
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => Some(&CURRENT),
         WireFunction::Ohm2 | WireFunction::Ohm4 => Some(&RESISTANCE),
         WireFunction::Cap => Some(&CAPACITANCE),
         WireFunction::Period | WireFunction::Freq => Some(&FREQ_VOLTAGE),
@@ -45,7 +46,9 @@ pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
 pub fn range_count(function: WireFunction) -> usize {
     let Some(t) = table(function) else { return 0 };
     match function {
-        WireFunction::Dci | WireFunction::Aci => t.len().min(super::model::model().top_current() as usize + 1),
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => {
+            t.len().min(super::model::model().top_current() as usize + 1)
+        }
         _ => t.len(),
     }
 }
@@ -56,6 +59,16 @@ pub fn full_scale(function: WireFunction, range: i8) -> f64 {
         return 0.0;
     }
     table(function).and_then(|t| t.get(range as usize)).copied().unwrap_or(0.0)
+}
+
+/// The most volts the power functions' path takes (the input divider's 10 kOhm tap: AD3 clips at 42 V).
+pub const POWER_VOLTS: f64 = 40.0;
+
+/// The full scale of a reading of `function` on `range`: the range's, but a power range is the amps' and its readings
+/// are watts - its amps times [`POWER_VOLTS`].
+pub fn reading_full_scale(function: WireFunction, range: i8) -> f64 {
+    let fs = full_scale(function, range);
+    if function.is_power() { fs * POWER_VOLTS } else { fs }
 }
 
 /// True when `range` is a valid index for this function (autorange included).
@@ -69,7 +82,7 @@ pub fn is_valid(function: WireFunction, range: i8) -> bool {
 pub fn overrange(function: WireFunction, range: i8) -> f64 {
     let none = match function {
         WireFunction::Dcv | WireFunction::Acv => range == 4,
-        WireFunction::Dci | WireFunction::Aci => range == 5 || range == 6,
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => range == 5 || range == 6,
         _ => false,
     };
     if none {
@@ -80,19 +93,49 @@ pub fn overrange(function: WireFunction, range: i8) -> f64 {
 }
 
 /// Where the converter itself runs out, as a share of the range's full scale: a reading beyond it is not a number but
-/// "too much". The ACV ranges 100 mV to 10 V read through the RMS converter, whose output rails at about 105 % of full
-/// scale (`SQ_FS` in the decode), below their documented 20 % overrange; elsewhere the overrange is the limit.
-/// Provisional until the overload points are measured on the meter.
+/// "too much". The ACV ranges 100 mV to 10 V read through AD2, whose samples reach their rail (+-2^18) on a sine of
+/// about 147 % of full scale - measured on 100 mV and 1 V (the peak hold at 178k counts at full scale, the rail from
+/// about 147 %, the reading 0.1 % low at 150 % and 1.5 % at 160 %), 10 V at the same counts per percent of its range;
+/// elsewhere the overrange is the limit. A wave with more crest than a sine reaches the rail sooner (the AC peaks
+/// watch, stock_hw).
 pub fn ceiling(function: WireFunction, range: i8) -> f64 {
     match function {
-        WireFunction::Acv if (0..=2).contains(&range) => 1.05,
+        WireFunction::Acv if (0..=2).contains(&range) => 1.47,
         _ => f64::INFINITY,
+    }
+}
+
+/// What a range set by hand shows, as a share of its full scale: where its converter is measured linear past the
+/// overrange (docs/dm858-measurement.md), else the overrange or the converter's ceiling. The DC volt 100 mV and 1 V
+/// ranges are to 140 % - within 0.1 mV of a straight line there, their converter's counts ending just past it (at
+/// 143 mV; between 1.40 and 1.42 V) - and so are the AC volt 100 mV and 1 V ranges, within 0.02 % of a straight line
+/// for a sine (against the range over them). Autorange keeps to the overrange; between the two a reading is outside
+/// the data sheet.
+pub fn shown_to(function: WireFunction, range: i8) -> f64 {
+    match (function, range) {
+        (WireFunction::Dcv | WireFunction::Acv, 0 | 1) => 1.4,
+        _ => overrange(function, range).min(ceiling(function, range)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a range set by hand shows: 140 % where measured (DC volts 100 mV and 1 V), else the overrange - or the
+    /// converter's ceiling where that is lower, or full scale on a top range.
+    #[test]
+    fn a_range_set_by_hand_shows_to_its_measured_end() {
+        assert_eq!(shown_to(WireFunction::Dcv, 0), 1.4);
+        assert_eq!(shown_to(WireFunction::Dcv, 1), 1.4);
+        assert_eq!(shown_to(WireFunction::Dcv, 2), 1.2, "10 V: not measured past the generator's 10 V");
+        assert_eq!(shown_to(WireFunction::Dcv, 4), 1.0, "the top range has no overrange");
+        assert_eq!(shown_to(WireFunction::Acv, 0), 1.4, "AC volts 100 mV and 1 V: measured to 140 % on a sine");
+        assert_eq!(shown_to(WireFunction::Acv, 1), 1.4);
+        assert_eq!(shown_to(WireFunction::Acv, 2), 1.2, "10 V: the data sheet's 120 %, its front end not measured past 7 V");
+        assert_eq!(shown_to(WireFunction::Acv, 3), 1.2);
+        assert!(shown_to(WireFunction::Acv, 1) < ceiling(WireFunction::Acv, 1), "short of AD2's rail on a sine");
+    }
 
     #[test]
     fn documented_tables() {

@@ -28,11 +28,12 @@ not change this page too fails the build, and so does the reverse.
 | Medium, Fast (the same functions) | 4.5 | 10,000 |
 | Sensor, Frequency, Period (fixed) | 5.5 | 100,000 |
 | Continuity, Diode (fixed) | 4.5 | 10,000 |
-| Capacitance (fixed) | 3.5 | 1,000 |
+| Capacitance (fixed) | 4.5 | 10,000 |
 
-The rate is selectable on DCV, DCI, ACV, ACI, 2WR and 4WR only; the other functions run at the rate the manual fixes
-for them (`Rate::fixed_for`). In the code the rating is `Rate::resolution_halves` in `dmm/src/settings.rs`, tested;
-the read-out, the table below and its test follow it.
+The rate is selectable on DCV, DCI, ACV, ACI, 2WR and 4WR only; the other functions run at the rate the manual fixes for
+them (`Rate::fixed_for`). Capacitance reads a place more than the manual's 3.5 digits: the count behind it resolves
+finer ([Capacitance's scatter](#capacitances-scatter) below has what that place is worth). In the code the rating is
+`Rate::resolution_halves` in `dmm/src/settings.rs`, tested; the read-out, the table below and its test follow it.
 
 ## Why the rate sets the digits
 
@@ -72,25 +73,30 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   `0.0500 V`.
 - **Continuity** reads its 1 kOhm in ohms: `1000.0 Ohm` at 4.5 digits, so 0.1 Ohm. **Diode:** its 2 V full scale
   (2.4 V with the overrange) reads to the millivolt at 4.5 digits, `0.612 V`.
-- **No range of their own:** frequency and period (their ranges are input amplitudes), a TOTAL (it outgrows any
-  range): the value's magnitude picks the prefix and the point, to the digits of the rating - `1.23456 kHz`,
+- **No range of their own:** frequency and period (their ranges are input amplitudes): the value's magnitude picks the
+  prefix and the point, to the digits of the rating - `1.23456 kHz`,
   `12.3456 kHz`, `123.456 kHz`; 999.9996 kHz rounds to `1.00000 MHz`. The digits keep their cells, the point moves.
 - **Sensor:** four integer places and two decimals, to a hundredth of a degree (a thermocouple reaches 1372 degrees).
 - **dB and dBm:** three integer places and three decimals.
 - `OL` is an overload, `---` no reading. Scripts compare the read-out without its blank places (`-12.34 mV`).
-- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak (the Statistics view, the
-  trend's marks and the Math screen) and the trend cursor's value are written in the read-out's prefix and its range's
-  resolution, without blank places: a statistic of one reading is the reading as shown. The trend's axis labels take
-  the same prefix, their decimals following the axis step. An overload on show keeps its range's places.
+- **The statistics read as the read-out does:** the maximum, the minimum and peak to peak in the Statistics view are
+  written in the read-out's prefix and its range's resolution, without blank places: a statistic of one reading is
+  the reading as shown. An overload on show keeps its range's places.
 - **The average and the standard deviation take one place more** (`Places::finer`): the average of many readings
   resolves more than one of them (see below), and a deviation below a count would otherwise read zero.
-- **SCPI writes every number with eight decimals** in scientific notation (`-6.25665493E-06`), whatever the range,
-  as the stock firmware does: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?` gives
-  the range in use and the resolution the read-out shows there (`VOLT 1.00000000E+01,1.00000000E-04`); `DIG` sets 4
-  to 8 decimals.
+- **The trend writes its axis, its marks and its cursor alike:** in the read-out's prefix while the values on the
+  axis fit its integer places, in the axis's own once they do not (volts read on an earlier range still on show while
+  the read-out is on millivolts: the chart reads in volts, not in thousands of millivolts). The axis labels' decimals
+  follow its step; the marks - the highest, the average, the lowest, the standard deviation - and the cursor share
+  one set: a place past the read-out's count, but no more than three past the labels' (`scale::mark_decimals`).
+- **SCPI writes every number with nine significant digits** in scientific notation (`-6.25665493E-06`), whatever
+  the range, as Keysight's meters do: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?`
+  gives the range in use and the resolution the read-out shows there (`"VOLT +1.00000000E+01,+1.00000000E-04"`).
 
 These cases are pinned by `every_range_reads_to_its_resolution`, `the_sign_and_the_point_keep_their_places_on_a_range`
-and `the_statistics_read_as_the_read_out_does` (`meter/src/app/tests.rs`).
+and `the_statistics_read_as_the_read_out_does` (`meter/src/app/tests.rs`), and the trend's by
+`the_trend_reads_in_the_read_out_s_prefix_while_its_values_fit` and `the_marks_share_one_set_of_decimals`
+(`meter/src/ui/scale.rs`).
 
 ## Every range at its rating
 
@@ -137,14 +143,14 @@ The full scale of each range as the read-out shows it (Ohm for the ohm sign, u f
 | 4WR | 1 MOhm | `1.00000 MOhm` | `1.0000 MOhm` |
 | 4WR | 10 MOhm | `10.0000 MOhm` | `10.000 MOhm` |
 | 4WR | 50 MOhm | `50.000 MOhm` | `50.00 MOhm` |
-| CAP | 1 nF | `1.000 nF` | `1.000 nF` |
-| CAP | 10 nF | `10.00 nF` | `10.00 nF` |
-| CAP | 100 nF | `100.0 nF` | `100.0 nF` |
-| CAP | 1 uF | `1.000 uF` | `1.000 uF` |
-| CAP | 10 uF | `10.00 uF` | `10.00 uF` |
-| CAP | 100 uF | `100.0 uF` | `100.0 uF` |
-| CAP | 1 mF | `1.000 mF` | `1.000 mF` |
-| CAP | 10 mF | `10.00 mF` | `10.00 mF` |
+| CAP | 1 nF | `1.0000 nF` | `1.0000 nF` |
+| CAP | 10 nF | `10.000 nF` | `10.000 nF` |
+| CAP | 100 nF | `100.00 nF` | `100.00 nF` |
+| CAP | 1 uF | `1.0000 uF` | `1.0000 uF` |
+| CAP | 10 uF | `10.000 uF` | `10.000 uF` |
+| CAP | 100 uF | `100.00 uF` | `100.00 uF` |
+| CAP | 1 mF | `1.0000 mF` | `1.0000 mF` |
+| CAP | 10 mF | `10.000 mF` | `10.000 mF` |
 | CONT | 1 kOhm | `1000.0 Ohm` | `1000.0 Ohm` |
 | DIODE | 2 V | `2.000 V` | `2.000 V` |
 
@@ -177,7 +183,7 @@ a run of hours for the Allan deviation; the Fluke alongside for linearity.
 ## The noise measured
 
 2026-12-10, on a 4-wire (Kelvin) short at the input terminals, the current inputs open; the meter on for hours (the
-SoC at 52-54 degrees). Our firmware through SCPI (`dmmd`, `CONF`, `RATE`, `SAMP:COUN`, `READ?`), single readings
+SoC at 52-54 degrees). Our firmware through SCPI (`CONF`, `RATE`, `SAMP:COUN`, `READ?`), single readings
 (no filter): 200 readings a rate
 on DCV and 4WR, 100 (Slow 50) elsewhere, the first 5 of each set dropped. The table gives the readings' standard
 deviation in counts of the rating the read-out shows at that rate - 4.5 digits at Fast and Medium, 5.5 at Slow - and
@@ -247,6 +253,22 @@ What it says:
   -63 uA there. 3 A and 10 A read -0.31 and -0.29 mA, the stock -0.24 mA on its 10 A range (a DM858's stock has no
   3 A). The AC offsets are the RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA,
   3 A and 10 A 0.6 mA).
+
+### Capacitance's scatter
+
+2026-12-20, a "22 uF" electrolytic (20.59 uF on a Keysight) on the 100 uF range: 120 readings over two minutes, one a
+gate of the counter (0.853 s and the cycle in progress, about 1 s apart - docs/dm858-hy3131.md, item 4).
+
+| Readings | Mean | Scatter (SD) | Reading to reading | Counts of 4.5 digits |
+|---|---|---|---|---|
+| 120 | 21.534 uF | 0.0115 uF (0.054 %) | 0.0097 uF (0.045 %) | 1.15 |
+
+- **The place beyond the manual's 3.5 digits scatters by about a count** on this capacitor: over the half count the
+  bar above asks. The 3.5-digit place holds.
+- **Longer gates scatter far less than a gate's length explains:** the chip's full 2^24-tick gate (3.4 s, 73 cycles)
+  scattered 0.0024 % gate to gate, a twentieth of the 0.853 s gate's for a quarter of its cycles. Something adds an
+  error a gate - the counter's restart on the oscillator's first cycle, or the electrolytic itself; a film capacitor
+  tells which ([Still open](#still-open)).
 
 ## The noise against the stock
 
@@ -369,14 +391,16 @@ and the stock's:
 | The rating per rate and function | `Rate::resolution_halves`, `Rate::fixed_for` - `dmm/src/settings.rs` |
 | Full scales, overrange, the converter's ceiling | `hal/src/dm858/range.rs` |
 | Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `meter/src/app/text.rs` |
-| The statistics, the axis prefix, the cursor | `push_trend`, the Math screen - `meter/src/ui/bind.rs`, through `App::places` |
-| How SCPI writes a number, `CONF?` | `scpi_number` - `dmm/src/reading.rs`; `DECIMALS` - `dmm/src/core/format.rs`; `configuration` - `dmmd/src/session.rs` |
+| The statistics, the axis prefix, the cursor | `push_trend` - `meter/src/ui/bind.rs`, through `App::places` |
+| How SCPI writes a number, `CONF?` | `nr3`, `reading` - `dmm/src/scpi/format.rs`; `conf_text`, `resolution` - `dmm/src/scpi/model.rs` |
 | The cells and the value's size | `Digits`, `Value` - `meter/ui/readout.slint`; the shape in `meter/src/ui/bind.rs` |
 | Conversion periods | `hal/src/dm858/timing.rs` |
 | Rate windows | `dmm/src/core/timing.rs` |
 
 ## Still open
 
+- **Capacitance's fourth digit:** its scatter on a film capacitor per range, and where the error a gate comes from
+  ([Capacitance's scatter](#capacitances-scatter)); until then the place moves by about a count on an electrolytic.
 - **The ohms against the stock** on a resistor mid-range (on a short the stock writes 0), and the noise near full scale
   (gain noise).
 - **The 4-wire ohms' own noise:** over the same averaging time the stock's 4WR scatters half as much as ours on 1 kOhm

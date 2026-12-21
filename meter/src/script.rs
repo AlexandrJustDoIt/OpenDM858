@@ -9,7 +9,13 @@
 //!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
 //!   second NAME|off     the 2ND measurement: a function name, or off
 //!   zero                REL/dB reference from the current reading
-//!   readad              read raw HY3131 AD1/AD2 acquisition data and print it (diagnostics)
+//!   readad              read raw HY3131 acquisition data and print it (diagnostics): AD1 (R00-R02), the fast
+//!                       converters' register AD2 (R03-R05: AD2, or AD3 with SDO23), the low-pass filter (R06-R08)
+//!   patch RR VV | patch relays XX | patch clear
+//!                       registers, or the relay byte, that stay as set over every row the front end writes - a
+//!                       configure, the die probe's return, rawcfg - until `patch clear` puts each back as it was
+//!                       (diagnostics; `reg` writes are undone by the next row, or kept where no row holds the
+//!                       register)
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   settings PAGE       the settings on a section (measurement, display, sound, network, time, usb, updates,
 //!                       system, about) or a page under one (network/wifi, about/hardware)
@@ -29,6 +35,7 @@
 //!   update check|download|later   System > Updates' Check now, the popup's Download and Later (the FIFO on the
 //!                       meter goes to GitHub)
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
+//!   input VOLTS AMPS    the power functions' input: volts on the V jack, amps through the current jack
 //!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
 //!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
@@ -51,14 +58,19 @@
 //!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
 //!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F), calc, screen,
 //!                       hold (true|false), display (main read-out text, e.g. "100.00 mV"), uncertainty (the block
-//!                       beside it, its lines joined by " | "), second (name or off),
+//!                       beside it, its lines joined by " | "), power_column (the power functions' volts and amps in
+//!                       its place, the same way; none elsewhere), energy (the Energy view, its cells joined so),
+//!                       counter (a frequency's or a period's other value, duty cycle and pulse width; or none),
+//!                       second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first: list:range|rate|sensor|face|theme|span|filter,
-//!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none), settings (what they
-//!                       show: measurement, display, sound, network, time, usb, updates, system, about,
-//!                       network/wifi, about/hardware; or none), brightness (percent), section (the view under the
-//!                       reading: trend|histogram|statistics|second), trend_span (the span's name: 1 min, 37 s),
+//!                       overlays (what is open, bottom first: list:range|rate|math|sensor|face|theme|span|filter|calpoint,
+//!                       limits (the LIMITS panel), settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or
+//!                       none), settings (what they
+//!                       show: measurement, calibration, display, sound, network, time, usb, updates, system, about,
+//!                       network/wifi, about/hardware, calibration/dcv-0 (a range's points), calibration/dcv-0/step
+//!                       (the step measuring a point of it); or none), brightness (percent), section (the view under the
+//!                       reading: trend|histogram|statistics|second|energy), trend_span (the span's name: 1 min, 37 s),
 //!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
 //!                       (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL] (the values' magnification
 //!                       over their fitted scale, within TOL, 1e-9 by default), update (not checked, checking, up to date,
@@ -68,7 +80,9 @@
 //!                       (their mean within TOL, 1e-9 by default), curtain (shut | open | its pane: accuracy,
 //!                       network, usb, software, power), messages (how many the curtain lists), message (one
 //!                       contains), lock (on|off), logging (on|off), remote (on|off), stick (its name, or none),
-//!                       clock (2026-01-15 09:30, or lost), offset (+02:00)
+//!                       clock (2026-01-15 09:30, or lost), offset (+02:00), cal_mine RANGE N (the user's
+//!                       calibration points of a range, dcv-0), cal_step (none|set|measuring|done), cal_use (on|off),
+//!                       tune (the limit test's last tune: chime, fail or none), tunes (how many it has played)
 //!   echo TEXT           print a line
 //!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
@@ -119,7 +133,7 @@ pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), Stri
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
         shot_if_asked(app, view);
         // after a key or a new input the script waits for the display, as a person does
-        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "zero", "second", "input", "sim"];
+        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "rel", "second", "input", "sim"];
         if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
             app.settle();
         }
@@ -159,12 +173,24 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.run(Action::Theme(id));
         }
         "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
-        "zero" => app.run(Action::Zero),
+        // LOCAL: the panel takes the meter back from a program
+        "local" => app.ask_local(),
+        // REL on or off: the rail's button, pressed if it is not so
+        "rel" => {
+            let on = match arg(1)?.to_ascii_lowercase().as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("rel on or off, not {other}")),
+            };
+            if app.meter.rel() != on {
+                app.run(Action::Rel);
+            }
+        }
         "readad" | "ad" => {
             app.run(Action::ReadAd);
             if let Some(ad) = app.ad.as_ref() {
                 let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ");
-                println!("AD1: {}  AD2: {}  RAW: {}", hex(ad.ad1()), hex(ad.ad2()), hex(ad.as_slice()));
+                println!("AD1: {}  AD2: {}  LPF: {}  RAW: {}", hex(ad.ad1()), hex(ad.ad2()), hex(ad.lpf()), hex(ad.as_slice()));
             } else if !app.toast.is_empty() {
                 println!("{}", app.toast);
             }
@@ -207,6 +233,90 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     other => println!("reg {r:02x}: {other:?}"),
                 }
             }
+        }
+        "power" if w.get(1) == Some(&"fault") => {
+            // Debug, the power start's guard tried: `power fault 32 cd` writes R32 cd at the next switch of the
+            // amplifiers to the inputs, behind the front end's record of its writes - before the read-back that checks
+            // the path; `power fault 25 93 late` after it, for the check of the first conversion
+            // (docs/components/DCPower.md, A start that reads wrong)
+            let hex = |n: usize| u8::from_str_radix(arg(n)?, 16).map_err(|_| "power fault: RR VV in hex".to_string());
+            let (reg, val) = (hex(2)?, hex(3)?);
+            let late = match w.get(4) {
+                None => false,
+                Some(&"late") => true,
+                Some(other) => return Err(format!("power fault: late or nothing after RR VV, not {other}")),
+            };
+            app.meter.debug(Debug::PowerFault { reg, val, late }).map_err(|e| format!("power fault: {e}"))?;
+            println!("{}", line.trim());
+        }
+        "power" => {
+            // Debug, power's calibration by hand (Settings > Calibration > Power has its steps): `power zero` with
+            // the inputs open takes the true zeros of the volts and of the amps' range on (their offsets over the
+            // converters' zero on AGND); `power zero amps` the amps' alone, for a supply on the V jack and nothing in
+            // the current jack (a load switched off still draws its sense current), and `power zero volts` the
+            // volts' alone, the V jack open; `power volts 4.51234` with that many volts on the V jack, the volts'
+            // scale; `power amps 2.0042` on a range from 1 A up, its zero taken, with that many amps flowing (as DC
+            // current reads them), AD2's reference ratio for all of them; `power counts` the counts alone, nothing
+            // kept. A zero of the amps in DC power with SENSE on, Sense LO on the load's minus, takes AD1's offset
+            // there too. The next start of the function reads by them.
+            use opendm858_hal::dm858::calibration::{self as cal, Point};
+            let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
+                DebugReply::PowerCounts(Some(c)) => c,
+                _ => return Err("power: nothing measured (DC or AC power, past its start)".into()),
+            };
+            let now = (app.clock.unix_ns() / 1_000_000_000).max(0) as u64;
+            match arg(1)? {
+                "zero" => {
+                    let which = w.get(2).copied();
+                    if which != Some("volts") {
+                        app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
+                        // with the volts at the load: AD1's offset on Sense LO with no current, the converters running
+                        if let Some(c) = counts.sense {
+                            app.cal.set_power(cal::POWER_SENSE_ZERO, Point { count: c, reference: 0.0 }, now);
+                        }
+                    }
+                    if which != Some("amps") {
+                        app.cal.set_power(cal::POWER_VOLTS_ZERO, Point { count: counts.volts, reference: 0.0 }, now);
+                    }
+                }
+                "amps" => {
+                    use opendm858_hal::dm858::{frontend::WireFunction, model, range, stock_config};
+                    let a: f64 = arg(2)?.parse().map_err(|_| "power amps: A is not a number")?;
+                    let r = counts.range;
+                    if !stock_config::power_drops_ad2rg(r) {
+                        return Err("power amps: on a range from 1 A up (AD2 at its full reference)".into());
+                    }
+                    let zero = app.cal.user.of(cal::POWER_FILE, r.max(0) as u8).last().map(|p| p.point.count);
+                    let zero = zero.ok_or("power amps: take the range's zero first (power zero amps)")?;
+                    let per = cal::power_cal(r, model::model(), &app.cal.user).map(|c| c.amps_per_count);
+                    let per = per.ok_or("power amps: no AC current calibration for the range")?;
+                    let full = range::full_scale(WireFunction::Aci, r);
+                    let point = cal::power_amps_ratio_point(counts.amps - zero, per, a, full)
+                        .map_err(|e| format!("power amps: {e}"))?;
+                    app.cal.set_power(cal::POWER_AMPS_RATIO, point, now);
+                }
+                "volts" => {
+                    // (the count over the converters' zero: the scale runs from the volts' zero, taken before or after)
+                    let v: f64 = arg(2)?.parse().map_err(|_| "power volts: V is not a number")?;
+                    app.cal.set_power(cal::POWER_VOLTS_SCALE, Point { count: counts.volts, reference: v }, now);
+                }
+                // the counts alone, nothing kept
+                "counts" => {}
+                other => return Err(format!("power: zero, volts, amps or counts, not {other}")),
+            }
+            println!("{} -> {counts:?}", line.trim());
+        }
+        "patch" => {
+            // Debug: `patch 32 8d` holds a register, `patch relays 2e` the relay byte, over every row the front end
+            // writes until `patch clear` (hex)
+            let hex = |s: &str| u8::from_str_radix(s, 16).map_err(|_| format!("patch: {s} is not hex"));
+            let req = match arg(1)? {
+                "clear" => Debug::PatchClear,
+                "relays" => Debug::PatchRelays(hex(arg(2)?)?),
+                r => Debug::Patch(hex(r)?, hex(arg(2)?)?),
+            };
+            app.meter.debug(req).map_err(|e| format!("patch: {e}"))?;
+            println!("{}", line.trim());
         }
         "tap" => {
             let x: i32 = arg(1)?.parse().map_err(|_| "tap X is not a number")?;
@@ -307,7 +417,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "input" => {
             let v: f64 = arg(1)?.parse().map_err(|_| "input is not a number")?;
-            app.set_input(v);
+            match w.get(2) {
+                // the power functions' volts and amps
+                Some(a) => app.set_power_input(v, a.parse().map_err(|_| "input: the amps are not a number")?),
+                None => app.set_input(v),
+            }
             app.measure();
         }
         "noise" => {
@@ -468,6 +582,12 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             other => return Err(format!("update fixture PATH, check, download or later - not {other}")),
         },
         "echo" => println!("{}", w[1..].join(" ")),
+        // the simulated Sense LO: `sense_lo open` unwired, `sense_lo wired` on the load's minus
+        "sense_lo" => match arg(1)? {
+            "open" => app.meter.set_sense_open(true)?,
+            "wired" => app.meter.set_sense_open(false)?,
+            other => return Err(format!("sense_lo: open or wired, not {other}")),
+        },
         // a message on the screen until the next key: `toast STEP 2 OF 5 - GAMMA 1.4`
         "toast" => app.toast = w[1..].join(" "),
         other => return Err(format!("unknown command {other}")),
@@ -489,6 +609,9 @@ fn key(name: &str) -> Option<Action> {
         "freq" => Action::Function(Function::Freq),
         "period" => Action::Function(Function::Period),
         "sensor" => Action::Function(Function::Sensor),
+        "dcw" => Action::Function(Function::DcPower),
+        "acw" => Action::Function(Function::AcPower),
+        "sense" => Action::Sense,
         "auto" => Action::Auto,
         "up" => Action::RangeUp,
         "down" => Action::RangeDown,
@@ -496,8 +619,8 @@ fn key(name: &str) -> Option<Action> {
         "runhold" => Action::RunHold,
         "run" => Action::Run,
         "single" => Action::Single,
-        "math" => Action::Screen(Screen::Math),
-        "trig" => Action::Screen(Screen::Trigger),
+        "math" => Action::MathDropdown,
+        "trig" => Action::Single,
         "measure" => Action::Screen(Screen::Functions),
         "display" => Action::SettingsOpen(Page::section(SettingsSection::Display)),
         "beeper" => Action::Beeper,
@@ -521,13 +644,11 @@ fn function(name: &str) -> Option<Function> {
 fn calc(name: &str) -> Result<Calculation, String> {
     let c = match name.to_ascii_lowercase().as_str() {
         "none" => Calculation::None,
-        "rel" => Calculation::Rel,
         "db" => Calculation::Db,
         "dbm" => Calculation::Dbm,
         "min" => Calculation::Min,
         "max" => Calculation::Max,
         "average" | "avg" => Calculation::Average,
-        "total" => Calculation::Total,
         _ => return Err(format!("unknown calculation {name}")),
     };
     Ok(c)
@@ -559,6 +680,20 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             (c.to_string(), rest.to_ascii_uppercase())
         }
         "calc" => (app.meter.calculation().name().to_string(), rest.to_ascii_uppercase()),
+        "rel" => ((if app.meter.rel() { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
+        "sense" => {
+            ((if app.meter.settings().power_sense { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase())
+        }
+        // who controls the meter: the panel (local), or a program (remote, lockout)
+        "control" => (
+            match app.remote_mode {
+                opendm858_dmm::scpi::RemoteMode::Local => "local",
+                opendm858_dmm::scpi::RemoteMode::Remote => "remote",
+                opendm858_dmm::scpi::RemoteMode::Lockout => "lockout",
+            }
+            .to_string(),
+            rest.to_ascii_lowercase(),
+        ),
         "screen" => (app.screen.name().to_string(), rest.to_ascii_lowercase()),
         "settings" => (app.settings_page().map_or("none".to_string(), |p| p.word()), rest.to_ascii_lowercase()),
         "overlays" => (app.overlay_words(), rest.to_ascii_lowercase()),
@@ -596,14 +731,71 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             };
         }
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
+        // the calibration: the user's points of a range (`cal_mine dcv-0 2`), the guided step, the switch
+        "cal_mine" => {
+            let at = crate::app::calibration::CalRange::parse(w.get(1).ok_or("cal_mine RANGE N")?).ok_or("cal_mine: no such range")?;
+            let want = w.get(2).ok_or("cal_mine RANGE N")?;
+            let got = app.cal.mine_count(at).to_string();
+            return if got == *want { Ok(()) } else { Err(format!("cal_mine {} is {got}, expected {want}", at.word())) };
+        }
+        "cal_step" => (
+            app.cal.step.as_ref().map_or("none".to_string(), |s| {
+                if s.running { "measuring".into() } else if s.result.is_some() { "done".into() } else { "set".into() }
+            }),
+            rest.to_ascii_lowercase(),
+        ),
+        "cal_use" => ((if app.cal.user.on { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
+        // a power step: none (its page not open), set, measuring, done (a result to save) or refused
+        "power_cal" => (
+            app.cal.power.as_ref().map_or("none".to_string(), |s| {
+                let state = match (s.running(), &s.result, &s.refused) {
+                    (true, _, _) => "measuring",
+                    (false, Some(_), _) => "done",
+                    (false, None, Some(_)) => "refused",
+                    _ => "set",
+                };
+                state.to_string()
+            }),
+            rest.to_ascii_lowercase(),
+        ),
+        // how many of power's points are the user's
+        "power_points" => (app.cal.power_count().to_string(), rest.clone()),
         "display" => (app.main_text(), rest.clone()),
+        // the power functions' newest reading: watts, its volts and amps, their RMS, the status bits
+        "power" => (
+            app.newest.as_ref().and_then(|r| r.power.map(|p| (r, p))).map_or("none".to_string(), |(r, p)| {
+                format!("{:e} {:e} {:e} {:e} {:e} {:#x}", r.raw, p.volts, p.amps, p.volts_rms, p.amps_rms, r.status.bits())
+            }),
+            rest.clone(),
+        ),
         "uncertainty" => (app.uncertainty().text(), rest.clone()),
+        // the power functions' column beside the reading, its lines joined by " | " (`5.02 V | 84.60 mA`, AC power's
+        // `PF 0.870 | 0.540 VA` after them, a reading without a number's reason); `none` in the other functions
+        "power_column" => (app.power_text().map_or("none".to_string(), |t| t.text()), rest.clone()),
+        // the Energy view as one line: `Energy 208.45 uWh | Charge 46.199 uAh | Time 0:17 | Average power ... | Since
+        // 16:44:11`, `| Without a reading 0:04` after it while there was any
+        "energy" => (app.energy_text().text(), rest.clone()),
+        // a frequency's or a period's other value and what came with the count: `Period 1.0003 ms | Duty cycle 50.0 %
+        // | Pulse width 500.15 us`; `none` in the other functions
+        "counter" => (app.counter_text().map_or("none".to_string(), |t| t.text()), rest.clone()),
+        // the input line and its warning: DC volts `Input 10 MOhm`, `Input 10 MOhm | Peaks over range`; AC volts
+        // ` | Peaks over range`; `none` elsewhere
+        "input" => (
+            app.input_line().map_or("none".to_string(), |(z, w)| w.map_or(z.clone(), |w| format!("{z} | {w}"))),
+            rest.clone(),
+        ),
         "second_display" => (app.second_text(), rest.clone()),
         "second" => {
             let got = app.second.as_ref().map_or("OFF".to_string(), |s| s.meter.settings().function.name().to_string());
             (got, rest.to_ascii_uppercase())
         }
         "beeper" => (if app.beeper { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        // Display > Bar graph, and whether the reading card has its band under the digits
+        "bar" => (if app.bar_on { "on" } else { "off" }.to_string(), rest.to_ascii_lowercase()),
+        "card_band" => (if app.card_band() { "yes" } else { "no" }.to_string(), rest.to_ascii_lowercase()),
+        // the limit test's sound: the last tune played (`chime`, `fail`, `none`), and how many have played
+        "tune" => (app.last_tune.map_or("none", |t| t.word()).to_string(), rest.to_ascii_lowercase()),
+        "tunes" => (app.tunes_played.to_string(), rest.to_string()),
         "curtain" => {
             let got = match app.curtain() {
                 None => "shut",
@@ -670,11 +862,14 @@ expect range index 3
 expect range label 100 V
 expect display 10.00 V
 key math
-expect screen math
-calc rel
-expect calc REL
+expect overlays list:math
+calc max
+expect calc MAX
+rel on
+expect rel on
 key auto
 expect calc NONE
+expect rel on
 expect range auto
 ";
         run(&mut app, script).unwrap();
@@ -691,9 +886,9 @@ expect range auto
     #[test]
     fn taps_go_through_the_same_controls_as_the_keys() {
         let mut app = App::new();
-        run(&mut app, "press Trigger\nexpect screen trigger\n").unwrap();
-        let single = crate::ui::layout::body(&app).into_iter().find(|b| b.label == "Single").unwrap().rect;
-        run(&mut app, &format!("tap {} {}\nexpect hold true\n", single.x + 4, single.y + 4)).unwrap();
+        run(&mut app, "press Math\nexpect overlays list:math\npress Math\nexpect overlays none\nkey measure\nexpect screen functions\n").unwrap();
+        let back = crate::ui::layout::body(&app).into_iter().find(|b| b.label == "Back").unwrap().rect;
+        run(&mut app, &format!("tap {} {}\nexpect screen main\n", back.x + 4, back.y + 4)).unwrap();
     }
 
     #[test]
@@ -741,9 +936,10 @@ expect range auto
         run(
             &mut app,
             "expect warmup unknown\nexpect itemp none\n\
-             itemp 30 5\nitemp 35 5\nexpect warmup warming\nexpect itemp 35.0\n\
+             itemp 30 2\nitemp 35 2\nexpect warmup warming\nexpect itemp 35.0\n\
              itemp 38.24 10\nexpect warmup settled\nexpect itemp 38.2\n\
-             itemp 45 5\nexpect warmup warming\n",
+             itemp 39 1\nitemp 40 1\nitemp 41 1\nitemp 42 1\nitemp 43 1\nitemp 44 1\nitemp 45 1\nitemp 46 1\nitemp 47 1\nitemp 48 1\n\
+             expect warmup warming\n",
         )
         .unwrap();
         let err = run(&mut app, "itemp warm\n").unwrap_err();

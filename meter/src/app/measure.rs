@@ -55,7 +55,9 @@ impl App {
     pub fn measure(&mut self) {
         self.frames += 1;
         self.clock.tick();
-        self.sample_internal_temp();
+        // what a program changed, once its burst of changes is over
+        self.save_remote_changes(false);
+        self.watch_die();
         // what the update threads finished, and the popup once the screen is free
         self.poll_ota();
         // what the fingers made of the chart belongs to the readings it was made on. When those start over (another
@@ -91,6 +93,8 @@ impl App {
             self.note(super::Severity::Error, format!("Front end: {}", self.toast), None);
         }
         self.watch_warmup();
+        self.cal_step_tick();
+        self.power_cal_tick();
         self.poll_files();
         self.watch_curtain();
         self.watch_idle();
@@ -110,6 +114,25 @@ impl App {
         }
         self.newest = self.meter.reading();
         self.limit_pass = snap.verdict.filter(|_| self.limit_on).map(|v| v == Verdict::Pass);
+        // the limit test's sound: the newest reading of this function and its verdict, and a tune once one has held
+        let fresh = snap.last.filter(|r| self.meter.is_fresh(r));
+        self.limit_sounds.look(fresh.map(|r| r.seq), fresh.and(self.limit_pass), now);
+        // the parts start over with the readings (CLEAR, a new segment); a verdict that has just held is one, counted
+        // with its value as shown and the side it failed on
+        let generation = self.meter.memory().generation();
+        if generation != self.parts_gen {
+            self.parts = super::limit_sound::Parts::default();
+            self.parts_gen = generation;
+        }
+        let held = self.limit_sounds.tick(&self.limit_sound, now);
+        let judged = self.newest.as_ref().map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
+        if let (Some(pass), Some(value)) = (held.judged, judged) {
+            self.parts.judge(pass, snap.verdict == Some(Verdict::Low), value);
+        }
+        self.limit_held = self.limit_sounds.held(&self.limit_sound, now);
+        if let Some(tune) = held.tune {
+            self.play_tune(tune);
+        }
         if let Some(s) = self.second.as_mut() {
             s.meter.advance(FRAME);
             s.meter.refresh();

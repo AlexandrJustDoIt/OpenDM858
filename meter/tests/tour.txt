@@ -75,16 +75,13 @@ expect rate M
 
 # the screens
 key math
-expect screen math
-shot target/test-shots/tour-screen-math.png
-key back
+expect overlays list:math
+shot target/test-shots/tour-math.png
+key math
 key trig
-expect screen trigger
-shot target/test-shots/tour-screen-trigger.png
-tap 264 405
+expect screen main
 expect hold true
 key run
-key back
 key measure
 expect screen functions
 shot target/test-shots/tour-screen-functions-dcv.png
@@ -102,31 +99,34 @@ second acv
 expect screen main
 expect section second
 shot target/test-shots/tour-main-second.png
-tap 245 375
+press SWAP
 expect function ACV
 shot target/test-shots/tour-main-second-swapped.png
 second off
 key dcv
 expect second off
 
-# the section's tabs
-tap 160 313
+# the section's tabs (their row's middle at 288 while the limit test is off)
+tap 160 288
 expect section histogram
 shot target/test-shots/tour-section-histogram.png
-tap 266 313
+tap 266 288
 expect section statistics
 shot target/test-shots/tour-section-statistics.png
-tap 373 313
+tap 373 288
+expect section limits
+shot target/test-shots/tour-section-limits.png
+tap 480 288
 expect section second
 shot target/test-shots/tour-section-second-off.png
-tap 53 313
+tap 53 288
 expect section trend
 
 # the settings: the Utility key opens them on the section shown last; the column on the left picks a section
 key utility
 expect settings measurement
 shot target/test-shots/tour-settings-measurement.png
-tap 120 134
+tap 120 194
 expect settings display
 shot target/test-shots/tour-settings-display.png
 tap 920 292
@@ -139,10 +139,10 @@ tap 100 300
 press Span
 shot target/test-shots/tour-dropdown-trend-span.png
 tap 100 300
-tap 120 494
+tap 120 554
 expect settings system
 shot target/test-shots/tour-settings-system.png
-tap 120 254
+tap 120 314
 expect settings network
 shot target/test-shots/tour-settings-network.png
 
@@ -166,7 +166,7 @@ expect settings none
 
 # the Network settings: under Static the addresses are typed, on the number pad, and wait for APPLY
 key utility
-tap 120 254
+tap 120 314
 press Addressing: Static
 expect visible Apply
 press Address
@@ -180,7 +180,7 @@ expect screen main
 
 # About and its Hardware page, a scroll down the pane (press scrolls to what it presses)
 key utility
-tap 120 554
+press About
 expect settings about
 shot target/test-shots/tour-settings-about.png
 press Hardware

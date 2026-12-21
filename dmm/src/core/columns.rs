@@ -27,7 +27,9 @@ pub struct Column {
     pub sum: f64,
     /// an overload fell in the slot
     pub ol: bool,
-    /// the trace breaks in the slot: it is not joined to the column before
+    /// the trace breaks in the slot: it is not joined to the column before - a range set by hand (the readings before it
+    /// may scatter far wider), or a counter without a signal. Other gaps in the readings - autorange's steps, a die
+    /// probe, a hold - are breaks only as long as they are: the chart holds the trace across a short one
     pub gap: bool,
     /// a reading of the slot was the first on a range set by hand (RANGE_SET): those before it were taken on another
     pub range_set: bool,
@@ -42,7 +44,7 @@ impl Column {
     /// Takes one more reading of the slot, in time order. A reading without a value (an overload, no signal) is a mark,
     /// not a point: an overload is drawn as one, and the trace breaks around either.
     pub fn add(&mut self, r: &Reading) {
-        if r.status.intersects(Status::GAP | Status::NO_SIGNAL) {
+        if r.status.contains(Status::NO_SIGNAL) || r.status.contains(Status::GAP | Status::RANGE_SET) {
             self.gap = true;
         }
         if r.status.contains(Status::RANGE_SET) {
@@ -383,7 +385,7 @@ mod tests {
     const S: f64 = 1e9;
 
     fn reading(seq: u64, t: f64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+        Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
     }
 
     /// The same readings: every field alike, the sum but for its rounding (blocks add up in another order).
@@ -447,7 +449,8 @@ mod tests {
                     assert!((c.mean().unwrap() - mean).abs() < 1e-9);
                 }
                 assert_eq!(c.ol, inside.iter().any(|r| r.status.contains(Status::OVERLOAD)));
-                assert_eq!(c.gap, inside.iter().any(|r| r.status.contains(Status::GAP)));
+                let breaks = |r: &Reading| r.status.contains(Status::NO_SIGNAL) || r.status.contains(Status::GAP | Status::RANGE_SET);
+                assert_eq!(c.gap, inside.iter().any(|r| breaks(r)));
                 // since the last range set by hand in the slot: all of its readings where there was none
                 let set = inside.iter().rposition(|r| r.status.contains(Status::RANGE_SET));
                 let since: Vec<f64> = inside[set.unwrap_or(0)..].iter().filter(|r| r.is_measurement()).map(|r| r.value).collect();

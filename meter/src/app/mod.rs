@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use opendm858_dmm::{Reading, Warmup};
+use opendm858_dmm::{Function, Reading, Warmup};
 use opendm858_hal::dm858::frontend::AdRaw;
 use opendm858_hal::dm858::sim::Profile;
 use opendm858_hal::dm858::thermal::SocThermal;
@@ -24,18 +24,22 @@ use crate::net::NetConfig;
 mod action;
 mod beep;
 mod boot;
+pub mod calibration;
 mod clock;
 mod files;
+pub mod limit_sound;
 mod logger;
 mod measure;
 mod messages;
 mod meter;
 mod ota;
 mod overlay;
+mod remote;
 pub mod settings;
 mod sheet;
 mod smooth;
 mod state;
+pub mod stick_files;
 mod text;
 mod trend;
 mod update;
@@ -52,9 +56,10 @@ pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub(crate) use ota::note_lines;
 pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
+pub use remote::Remote;
 pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
-pub use text::{full_scale_label, is_overload, places, range_prefix, Places};
+pub use text::{busy_glyph, duration_text, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 use boot::{boots_opendm858, BootDisk};
 
@@ -62,10 +67,7 @@ use boot::{boots_opendm858, BootDisk};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
-    Browse,
     Functions,
-    Math,
-    Trigger,
     Second,
     /// What's new in the release on offer (System > Updates, or the popup when one is found)
     Notes,
@@ -75,17 +77,14 @@ impl Screen {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Main => "main",
-            Self::Browse => "browse",
             Self::Functions => "functions",
-            Self::Math => "math",
-            Self::Trigger => "trigger",
             Self::Second => "second",
             Self::Notes => "notes",
         }
     }
 }
 
-/// What the section under the reading shows: one of four views on one frame, picked by its tab.
+/// What the section under the reading shows: one of five views on one frame, picked by its tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
     /// The readings over time.
@@ -97,10 +96,17 @@ pub enum Section {
     Statistics,
     /// The 2ND measurement, where the front end has one.
     Second,
+    /// The power functions' energy since its reset.
+    Energy,
+    /// The limit test: its verdict, where the reading stands in the window, the parts it judged since the last
+    /// clear, the test and its limits.
+    Limits,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Trend, Section::Histogram, Section::Statistics, Section::Second];
+    /// In the order of the screen's views (ui/section.slint numbers them so).
+    pub const ALL: [Section; 6] =
+        [Section::Trend, Section::Histogram, Section::Statistics, Section::Second, Section::Energy, Section::Limits];
 
     /// The word scripts and the settings file use.
     pub const fn word(self) -> &'static str {
@@ -109,6 +115,8 @@ impl Section {
             Self::Histogram => "histogram",
             Self::Statistics => "statistics",
             Self::Second => "second",
+            Self::Energy => "energy",
+            Self::Limits => "limits",
         }
     }
 
@@ -128,10 +136,16 @@ pub const CONT_THRESHOLD_STEPS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 10
 /// the Wi-Fi network, the settings' reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Armed {
+    /// Settings > USB stick > Files: DELETE of a file or a folder.
+    FilesDelete,
     Restart,
     ShutDown,
     Forget,
     Reset,
+    /// Calibration: a range back to the factory's points.
+    CalReset,
+    /// Calibration: power back to its nominal zeros and scales.
+    PowerReset,
 }
 
 /// How dim the screen goes when it is left alone (Display > Dim when idle), in percent of the backlight at most.
@@ -160,6 +174,10 @@ impl Second {
     }
 }
 
+/// The beeper's tones to pick from (Sound > Tone), in Hz; the stock's is 2 kHz.
+pub const BEEPER_TONES: [u32; 4] = [1000, 2000, 3000, 4000];
+pub const STOCK_TONE_HZ: u32 = 2000;
+
 pub struct App {
     /// The measurement core, through the calls the screens use.
     pub meter: CoreMeter,
@@ -174,18 +192,46 @@ pub struct App {
     /// The beeper's switch (the curtain's, Utility > Beeper), kept in the settings: off, nothing sounds - continuity, a
     /// diode and the limits are judged all the same.
     pub beeper: bool,
+    /// Sound > Tone: the beeper's tone in Hz, the stock's 2 kHz as it starts ([`BEEPER_TONES`]).
+    pub beeper_hz: u32,
+    /// Display > Bar graph: the bar graph under the reading; off, the trend takes its room.
+    pub bar_on: bool,
+    /// Settings > USB stick > Files: the folder open, the file whose page is open, the folder's entries.
+    pub files_view: stick_files::FilesView,
     /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
     pub boot_default: bool,
-    /// A browser on the network may use the meter (System > Remote control); the screen is served either way, by `live`.
+    /// A browser on the network may use the meter (Remote control: the curtain's tile, Settings > Network); the
+    /// screen is served either way, by `live`.
     pub remote_on: bool,
+    /// Programs may drive the meter over the network (SCPI on the socket and VXI-11): the setting, and the language.
+    pub scpi_on: bool,
+    pub scpi_language: opendm858_dmm::scpi::Language,
+    /// Who controls the meter: the panel, or a program (remote.rs).
+    pub remote_mode: opendm858_dmm::scpi::RemoteMode,
+    /// The programs connected (their addresses), and what of the servers could not start.
+    /// The programs connected: each one's address and how it came (VXI-11, the socket).
+    pub scpi_peers: Vec<(String, &'static str)>,
+    pub scpi_errors: Vec<String>,
+    /// LOCAL was pressed: the loop hands the meter back.
+    pub(super) local_asked: bool,
+    /// A program blanked the read-out (DISPlay OFF), or asks the meter to show it is the one looked for (LXI identify).
+    pub display_on: bool,
+    pub identify: bool,
+    /// mDNS: the meter announces itself on the network; the service name asked for (empty: the meter's own).
+    pub mdns_on: bool,
+    pub mdns_name: String,
+    /// The service name mDNS announces the meter with: the one asked for, or another after a conflict.
+    pub mdns_resolved: String,
+    /// The remote control's changes come in bursts: they are saved once they stop (and on LOCAL).
+    pub(super) save_after: Option<std::time::Instant>,
     /// The wired interface as the top bar shows it; refreshed with `refresh_net_status`.
     pub lan_state: crate::net::LinkStatus,
     /// The WiFi dongle's interface; `None` when the meter has none (no second line in the top bar).
     pub wlan_state: Option<crate::net::LinkStatus>,
     /// What the last Wi-Fi scan saw, for the page of networks.
     pub wifi_networks: Vec<crate::net::WifiNet>,
-    /// A network (or script) install waiting for its "Install this update?" answer: the file lives outside the
-    /// browser, so its full path is kept here instead of the browser's directory.
+    /// An install waiting for its "Install this update?" answer - a file picked in Files, an upload, a script's: the
+    /// file's full path.
     pub(super) pending_install: Option<std::path::PathBuf>,
     /// One line of feedback: an refused action, or a note on an unsupported control. It goes by itself
     /// (`messages.rs`): `toast_seen` is the line on show and since when, `toast_error` that it says something failed.
@@ -215,6 +261,9 @@ pub struct App {
     /// it moves on the running meter.
     sheet: sheet::Sheet,
     pub animate: bool,
+    /// How long a step of the read-out's busy pattern stands (`busy_step`): 100 ms, or the live display's own
+    /// number of frames closest to it, so that every step stands as long as the others
+    pub busy_step_ns: u64,
     /// The command that waits for its second tap - the Power pane's or the settings' - and since when.
     pub armed: Option<(Armed, std::time::Instant)>,
     /// When the open curtain was last touched: left alone it closes.
@@ -236,6 +285,10 @@ pub struct App {
     /// Continuity threshold in ohms (CONT mode beeps when resistance <= threshold); the core judges each conversion
     /// by it.
     pub cont_threshold: f64,
+    /// Measurement > dB reference (dBm) and Reference resistance (ohm): dB is the reading in dBm less the reference,
+    /// both at the resistance - the DM858's, which start at 0 dBm and 600 ohm.
+    pub db_ref: f64,
+    pub dbm_ohm: f64,
     /// Display brightness in percent (1..100), stock-like scaling applied on set.
     pub brightness: u8,
     /// The network's settings as they are being set, and as they were last applied (what the settings file keeps): the
@@ -252,6 +305,9 @@ pub struct App {
     /// Display > Dim when idle: after this many minutes without a touch or a key the backlight goes down to
     /// [`DIM_LEVEL`] (0: never); since when nothing was touched; and whether it is down now.
     pub dim_after: u16,
+    /// Measurement > Board configuration: the configuration version set by hand (the stock's `CFGVER`, which rows the
+    /// DC volt 100 mV and 1 V ranges take), None for the meter's own.
+    pub cfg_ver: Option<u32>,
     idle_since: std::time::Instant,
     /// When the keyboard last had a key (or opened): its caret blinks from then ([`App::caret_on`]).
     caret_since: std::time::Instant,
@@ -282,37 +338,59 @@ pub struct App {
     timebase_at: std::time::Instant,
     /// What is open over the screen, bottom first: lists, menu pages, the keyboard, the install question.
     overlays: Vec<Overlay>,
-    /// Pass/fail limit testing (issue #8): color + beep on out-of-limit.
+    /// The limit test: on, and its limits in the function's unit (PASS or FAIL on the rail and the bar graph).
     pub limit_on: bool,
     pub limit_lo: f64,
     pub limit_hi: f64,
     /// Last limit verdict (true=PASS, false=FAIL, None=inactive/no reading).
     pub limit_pass: Option<bool>,
+    /// The limit test's sound as the settings set it (`limit_sound.rs`), and where it stands.
+    pub limit_sound: limit_sound::LimitSound,
+    limit_sounds: limit_sound::LimitSounds,
+    /// The verdict on show has held for the steady time (the Limits tab's lamp fills); the parts judged since the
+    /// readings started over, and the memory generation they belong to.
+    pub limit_held: bool,
+    pub parts: limit_sound::Parts,
+    parts_gen: u64,
+    /// The last tune the limit test played, and how many it has played: what the scripts check.
+    pub last_tune: Option<limit_sound::Tune>,
+    pub tunes_played: u32,
     /// How often the read-out's digits change (smooth.rs): at most every refresh period.
     display: smooth::Throttle,
-    /// Update file browser: the current directory and its entries (name, is_dir).
-    pub browse_dir: String,
-    pub browse_entries: Vec<(String, bool)>,
     /// The face the big value is drawn in: one of `value_faces`.
     pub value_face: String,
     /// The faces the value can be drawn in, by family name: the bundled one first, then those the UI found.
     pub value_faces: Vec<String>,
     /// The span the main read-out's trend chart shows (trend.rs); its readings are the core's memory.
     pub trend: trend::Trend,
-    /// The view the section under the reading shows.
+    /// The view the section under the reading shows (`section_shown`: the one it can show).
     pub section: Section,
+    /// The resistance and counter keys' function while the meter measures another: the variant last measured (2-wire
+    /// or 4-wire, frequency or period), which a tap on the key measures again.
+    pub ohm_key: Function,
+    pub counter_key: Function,
     /// The file the settings are read from at start and written to on a change; `None` keeps nothing.
     state_file: Option<PathBuf>,
+    /// The settings' Calibration section: the user's points (in a file beside the settings), the guided step.
+    pub cal: calibration::Calibration,
     /// The time the display smoothing and the trend run on.
     pub clock: Clock,
-    /// The internal temperature and its warm-up judgement: the SoC sensor on the meter, the `itemp` command in scripts.
+    /// The front end's temperature and its warm-up judgement: the converter chip's die sensor on the meter (the core
+    /// probes it), the `itemp` command in scripts.
     pub warmup: Warmup,
-    /// The SoC thermal zone; `None` with the simulated front end, so a PC's own sensor never reaches the screen.
+    /// The SoC thermal zone, for the system's page; `None` with the simulated front end, so a PC's own sensor never
+    /// reaches the screen.
     soc_thermal: Option<SocThermal>,
-    /// The start of the clock the SoC samples are timed on.
+    /// The start of the clock the die samples are timed on off the meter (on it: the time since it booted).
     warmup_t0: std::time::Instant,
-    /// When the next SoC sample is due; `None` until the first one.
-    warmup_next: Option<std::time::Instant>,
+    /// The last die sample taken in, and how often the core probes now (none: not, once settled), the function a
+    /// probe was last asked for.
+    die_seen: Option<u32>,
+    die_every: Option<std::time::Duration>,
+    die_fn: Option<opendm858_dmm::settings::Function>,
+    /// Measurement > Temperature checks after warm-up: once settled, the front end's temperature is read every 5
+    /// minutes; off (as it starts), only once after each function change.
+    pub warmup_checks: bool,
     /// The simulated clock of the `itemp` command, in seconds.
     itemp_clock_s: f64,
 }
@@ -320,6 +398,75 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl App {
+    /// The reading card's band under the digits is there: for the bar graph while it is on, and for what a counter
+    /// shows in its place (a duty cycle, a pulse width) whatever the setting. Without it the card ends under the
+    /// digits and the section takes the room.
+    pub fn card_band(&self) -> bool {
+        use opendm858_dmm::Function;
+        self.bar_on || matches!(self.meter.settings().function, Function::Freq | Function::Period)
+    }
+}
+
+/// What a control a program's REMOTE locks says when it is touched.
+pub const PROGRAM_LOCKED: &str = "A program controls the meter: LOCAL gives it back";
+
+impl App {
+    /// A program has the meter (REMOTE, or REMOTE with LOCAL locked out): the panel is for looking.
+    pub fn program_has_meter(&self) -> bool {
+        self.remote_mode != opendm858_dmm::scpi::RemoteMode::Local
+    }
+
+    /// Why `a` does nothing now, while a program has the meter; `None`: it may run.
+    fn remote_refuses(&self, a: Action) -> Option<&'static str> {
+        use opendm858_dmm::scpi::RemoteMode;
+        match self.remote_mode {
+            RemoteMode::Local => None,
+            RemoteMode::Lockout if a == Action::Local => Some("The program has locked LOCAL out: only it can give the meter back"),
+            _ if a.free_while_remote() => None,
+            _ => Some(PROGRAM_LOCKED),
+        }
+    }
+
+    /// Who has the meter, in words: a program's address and how it came, or how many are connected.
+    pub fn program_words(&self) -> (String, String) {
+        let lockout = self.remote_mode == opendm858_dmm::scpi::RemoteMode::Lockout;
+        let panel = if lockout { "it has locked LOCAL out too" } else { "the panel is locked" };
+        match self.scpi_peers.as_slice() {
+            [(at, via)] => (format!("A program at {at} controls the meter"), format!("over {via}; {panel}")),
+            [] => ("A program controls the meter".into(), panel.into()),
+            more => (format!("{} programs are connected", more.len()), format!("one controls the meter; {panel}")),
+        }
+    }
+
+    /// The programs connected, as the settings and the Network pane say it.
+    pub fn programs_text(&self) -> String {
+        match self.scpi_peers.as_slice() {
+            [] => "none".into(),
+            [(at, _)] if self.program_has_meter() => format!("1, {at}, in control"),
+            [(at, _)] => format!("1, {at}"),
+            more => format!("{}{}", more.len(), if self.program_has_meter() { ", one in control" } else { "" }),
+        }
+    }
+}
+
+impl App {
+    /// The unit temperatures are read and shown in (the settings' Unit, SCPI's UNIT:TEMP). The core reads in it from
+    /// now on and starts the readings again; the limits, temperatures while the Sensor function is on, keep their
+    /// meaning in it.
+    pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
+        let was = self.meter.settings().temp_unit;
+        if u == was {
+            return;
+        }
+        if self.meter.settings().function == opendm858_dmm::settings::Function::Sensor {
+            self.limit_lo = u.from(was, self.limit_lo);
+            self.limit_hi = u.from(was, self.limit_hi);
+        }
+        self.meter.set_temp_unit(u);
     }
 }
 
@@ -338,6 +485,10 @@ impl App {
     /// A meter on `meter` that reads its settings from `state_file` (if it exists), writes them back there on a
     /// change, and runs on `clock`.
     pub fn start(meter: CoreMeter, state_file: Option<PathBuf>, clock: Clock) -> Self {
+        // the tests read the repository's copy of a unit's calibration files: set before any test reads one, as the
+        // files are read once
+        #[cfg(test)]
+        calibration::tests::with_files();
         let soc_thermal = if meter.is_sim() {
             None
         } else {
@@ -357,8 +508,23 @@ impl App {
             bar: None,
             second: None,
             beeper: true,
+            beeper_hz: STOCK_TONE_HZ,
+            bar_on: true,
+            files_view: stick_files::FilesView::default(),
             boot_default: boots_opendm858(&BootDisk::meter()),
             remote_on: false,
+            scpi_on: true,
+            scpi_language: opendm858_dmm::scpi::Language::Truevolt,
+            remote_mode: opendm858_dmm::scpi::RemoteMode::Local,
+            scpi_peers: Vec::new(),
+            scpi_errors: Vec::new(),
+            local_asked: false,
+            display_on: true,
+            identify: false,
+            mdns_on: true,
+            mdns_name: String::new(),
+            mdns_resolved: String::new(),
+            save_after: None,
             lan_state: crate::net::LinkStatus::default(),
             wlan_state: None,
             wifi_networks: Vec::new(),
@@ -377,6 +543,7 @@ impl App {
             curtain_was_open: false,
             sheet: sheet::Sheet::new(),
             animate: false,
+            busy_step_ns: text::BUSY_STEP.as_nanos() as u64,
             armed: None,
             curtain_touched: clock.now(),
             remote_viewers: 0,
@@ -388,10 +555,19 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             cont_threshold: 10.0,
+            db_ref: opendm858_dmm::core::math::DB_REFERENCE_DBM,
+            dbm_ohm: opendm858_dmm::core::math::DBM_REFERENCE_OHM,
             limit_on: false,
             limit_lo: 0.0,
             limit_hi: 1.0,
             limit_pass: None,
+            limit_sound: limit_sound::LimitSound::default(),
+            limit_sounds: limit_sound::LimitSounds::default(),
+            limit_held: false,
+            parts: limit_sound::Parts::default(),
+            parts_gen: 0,
+            last_tune: None,
+            tunes_played: 0,
             brightness: 100,
             net: NetConfig::default(),
             net_applied: NetConfig::default(),
@@ -399,6 +575,7 @@ impl App {
             host_name: String::new(),
             settings_last: SettingsSection::default(),
             dim_after: 0,
+            cfg_ver: None,
             idle_since: clock.now(),
             caret_since: clock.now(),
             dimmed: false,
@@ -417,17 +594,21 @@ impl App {
             timebase_at: std::time::Instant::now(),
             overlays: Vec::new(),
             display: smooth::Throttle::default(),
-            browse_dir: String::new(),
-            browse_entries: Vec::new(),
             value_face: DEFAULT_VALUE_FACE.to_string(),
             value_faces: vec![DEFAULT_VALUE_FACE.to_string()],
             trend: trend::Trend::default(),
             section: Section::default(),
+            ohm_key: Function::Ohm2,
+            counter_key: Function::Freq,
+            cal: calibration::Calibration::load(state_file.as_deref()),
             state_file,
             warmup: Warmup::new(),
             soc_thermal,
             warmup_t0: clock.now(),
-            warmup_next: None,
+            die_seen: None,
+            die_every: None,
+            die_fn: None,
+            warmup_checks: false,
             itemp_clock_s: 0.0,
             clock,
         };
@@ -440,6 +621,8 @@ impl App {
         app.net_applied = app.net.clone();
         app.apply_brightness();
         app.refresh_net_status();
+        // a restart of the program on a meter that kept running: warm as it was
+        app.load_warmup();
         app.measure();
         app
     }
@@ -464,7 +647,7 @@ impl App {
     /// What the trend subtracts from its readings to show them: the REL reference while REL is on (the trend keeps the
     /// readings themselves, so REL on, off or zeroed keeps the history).
     pub(crate) fn trend_offset(&self) -> f64 {
-        if self.meter.calculation() == opendm858_dmm::Calculation::Rel {
+        if self.meter.rel() {
             self.meter.reference().unwrap_or(0.0)
         } else {
             0.0
@@ -512,6 +695,13 @@ impl App {
         }
     }
 
+    /// The simulated input of the power functions: volts on the V jack, amps through the current jack.
+    pub fn set_power_input(&mut self, volts: f64, amps: f64) {
+        if let Err(e) = self.meter.set_power_input(volts, amps) {
+            self.toast = e.into();
+        }
+    }
+
     /// Draws frames until each running read-out shows a reading that began after now, ten frames at most: what a
     /// person waits for after a key before reading the display. A holding read-out waits for nothing.
     pub fn settle(&mut self) {
@@ -546,7 +736,9 @@ impl App {
         self.toast.clear();
         self.toast_seen.0.clear();
         self.toast_error = false;
-        if let Err(e) = self.apply(a) {
+        if let Some(why) = self.remote_refuses(a) {
+            self.toast = why.into();
+        } else if let Err(e) = self.apply(a) {
             self.toast = e;
             self.toast_error = true;
         }
@@ -626,6 +818,12 @@ impl App {
         crate::net::watch_wire(&self.net, self.net_tx.clone());
     }
 
+    /// The Wi-Fi stick is watched from here on (the meter only): one that keeps dropping off USB - a hub without
+    /// power of its own - stops Wi-Fi, with a message, rather than loop (`poll_net`).
+    pub fn watch_wifi(&self) {
+        crate::net::watch_wifi(self.net_tx.clone());
+    }
+
     /// Picks up what the network worker threads finished (Apply and the scan run off the UI thread -
     /// they take seconds), and keeps the top-bar link lamps fresh while it is here.
     pub fn poll_net(&mut self) {
@@ -643,6 +841,10 @@ impl App {
                     self.refresh_net_status();
                     let text = if usb { "Network cable: on the USB adapter" } else { "Network cable: on the meter's socket" };
                     self.note(Severity::Info, text, Some(Pane::Network));
+                }
+                crate::net::NetEvent::WifiStopped => {
+                    self.refresh_net_status();
+                    self.note(Severity::Warn, "Wi-Fi stopped: its USB stick kept dropping off", Some(Pane::Network));
                 }
                 crate::net::NetEvent::Scanned(v) => {
                     self.wifi_networks = v;
@@ -671,7 +873,7 @@ impl App {
             }
             self.time_the_crystal();
             if let Some(tb) = &self.timebase {
-                self.sys.counter = tb.row();
+                (self.sys.counter, self.sys.factory) = (tb.row(), tb.factory_row());
             }
         }
     }
@@ -704,8 +906,12 @@ impl App {
             KbTarget::Dns => &mut self.net.dns,
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
-            KbTarget::ContThreshold | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::FileName => return None,
+            KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::LimitSteady => return None,
+            KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
+            KbTarget::CalUncertainty | KbTarget::CalTruth | KbTarget::CalRef(_) | KbTarget::CalCount(_) => return None,
         })
     }
 
@@ -715,6 +921,61 @@ impl App {
         match self.clock {
             Clock::System => self.sys.uptime(),
             Clock::Sim { elapsed, .. } => crate::sysinfo::SysInfo { uptime_s: elapsed.as_secs(), ..Default::default() }.uptime(),
+        }
+    }
+
+    /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement (the simulated
+    /// front end's), the energy's a power function; else the trend.
+    pub fn section_shown(&self) -> Section {
+        match self.section {
+            Section::Second if !self.meter.is_sim() => Section::Trend,
+            Section::Energy if !self.meter.settings().function.is_power() => Section::Trend,
+            s => s,
+        }
+    }
+
+    /// The function a key of the bottom row measures: its own, or for the resistance and counter keys (`Ohm2` and
+    /// `Freq` in `ui::layout::FN_ROW`) the variant measuring now, else the one last measured.
+    pub fn key_function(&self, key: Function) -> Function {
+        let now = self.meter.settings().function;
+        match key {
+            Function::Ohm2 | Function::Ohm4 if matches!(now, Function::Ohm2 | Function::Ohm4) => now,
+            Function::Ohm2 | Function::Ohm4 => self.ohm_key,
+            Function::Freq | Function::Period if matches!(now, Function::Freq | Function::Period) => now,
+            Function::Freq | Function::Period => self.counter_key,
+            f => f,
+        }
+    }
+
+    /// The function's key of the bottom row: the variants share theirs.
+    pub fn key_of(f: Function) -> Function {
+        match f {
+            Function::Ohm4 => Function::Ohm2,
+            Function::Period => Function::Freq,
+            f => f,
+        }
+    }
+
+    /// A shared key's variant measured now, by whatever chose it (the key, the card, a program, the settings file): the
+    /// one the key measures again from another function.
+    pub(super) fn remember_key(&mut self, f: Function) {
+        match f {
+            Function::Ohm2 | Function::Ohm4 => self.ohm_key = f,
+            Function::Freq | Function::Period => self.counter_key = f,
+            _ => {}
+        }
+    }
+
+    /// The function to measure, and the variant its key remembers.
+    pub(super) fn measure_function(&mut self, f: Function) {
+        self.remember_key(f);
+        if f != self.meter.settings().function {
+            self.meter.set_function(f);
+            // a reading carries the unit of the function it was taken in: drop it, or the
+            // new function shows the old value with the old unit (ohms on the Sensor screen)
+            self.last = None;
+            self.display.reset();
+            self.save_state();
         }
     }
 
@@ -736,7 +997,7 @@ impl App {
 
     /// Sets the wall clock to the local time `at`: the system's and its RTC on the meter, a script's simulated one.
     /// Not a PC's own clock, which is not the meter's to set.
-    fn set_clock(&mut self, at: clock::Civil) -> Result<(), String> {
+    pub(super) fn set_clock(&mut self, at: clock::Civil) -> Result<(), String> {
         let unix_s = at.unix_s(self.utc_offset_min);
         if !self.clock.set_sim_wall(i128::from(unix_s) * 1_000_000_000) {
             if self.meter.is_sim() {

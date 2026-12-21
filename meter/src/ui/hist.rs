@@ -124,7 +124,7 @@ mod tests {
     use opendm858_dmm::core::reading::Reading;
 
     fn reading(seq: u64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: seq * 1_000_000, aperture_ns: 1_000_000, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+        Reading { seq, t_ns: seq * 1_000_000, aperture_ns: 1_000_000, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
     }
 
     fn memory(values: &[f64]) -> Memory {

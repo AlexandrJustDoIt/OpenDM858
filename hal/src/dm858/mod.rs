@@ -8,15 +8,19 @@
 //! `/dev/ttyS3`. What the reverse engineering established is documented in `docs/dm858.md`.
 //!
 //! This module stays free of board policy: it only encodes frames, describes ranges and defines the [`frontend::FrontEnd`]
-//! interface. The measurement engine and SCPI live in `opendm858-dmm` (crate `dmm/`), the daemon in `opendm858-dmmd` (`dmmd/`).
+//! interface. The measurement engine and SCPI live in `opendm858-dmm` (crate `dmm/`), the network transports in
+//! `opendm858-remote` (`remote/`).
 
 pub mod adapter;
 pub mod brightness;
+pub mod calibration;
+pub mod cap;
 pub mod conversion;
 pub mod frontend;
 pub mod model;
 pub mod native;
 pub mod panel;
+pub mod power;
 pub mod range;
 pub mod sensor;
 pub mod sim;
@@ -27,6 +31,7 @@ pub mod tc_forward;
 pub mod tc_tables;
 pub mod thermal;
 pub mod timing;
+pub mod tmp275;
 
 #[cfg(target_os = "linux")]
 pub mod stock_hw;

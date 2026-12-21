@@ -19,6 +19,7 @@ use super::scale::{self, AxisHold};
 use super::under::{self, Under};
 use opendm858_render::Rect;
 use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Meter as UiMeter, PageLine, StatCell, Theme as UiTheme};
+use super::LimitRuler;
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
 use crate::app::settings::{self, Kind};
@@ -46,13 +47,14 @@ pub(super) struct Binding {
     list: Rc<VecModel<ButtonData>>,
     page: Rc<VecModel<ButtonData>>,
     page_lines: Rc<VecModel<PageLine>>,
-    browse: Rc<VecModel<ButtonData>>,
     confirm: Rc<VecModel<ButtonData>>,
     keys: Rc<VecModel<KeyData>>,
     /// the values, a character a cell; the lines under the uncertainty; the bar graph's scale
     main_cells: Rc<VecModel<SharedString>>,
     second_cells: Rc<VecModel<SharedString>>,
     trust_lines: Rc<VecModel<SharedString>>,
+    /// the power functions' reason lines, in the uncertainty's place
+    power_means: Rc<VecModel<SharedString>>,
     bar_scale: Rc<VecModel<BarLabel>>,
     /// the trend's columns, its axis and what its chart shows now; the 2ND's own
     chart: RefCell<TrendChart>,
@@ -66,7 +68,7 @@ pub(super) struct Binding {
     /// the like across the reading card, for the bar graph's track (bar.rs): the band, where the track's drawing is
     /// in it, the track there, and what of it was painted anew and is not in the frame yet ([`Binding::take_bar`])
     pub(super) bar_under: RefCell<Under>,
-    bar_at: Rect,
+    bar_at: Cell<Rect>,
     bar: Cell<Option<Bar>>,
     bar_changed: Cell<Option<Rect>>,
     /// counts the drawings into them: each tells the screen that the place is to be drawn again ([`Binding::drawn`])
@@ -76,6 +78,8 @@ pub(super) struct Binding {
     ylabels: Rc<VecModel<AxisLabel>>,
     xlabels: Rc<VecModel<BarLabel>>,
     stat_cells: Rc<VecModel<StatCell>>,
+    /// the energy's, in the statistics' grid
+    energy_cells: Rc<VecModel<StatCell>>,
     ylabels2: Rc<VecModel<AxisLabel>>,
     xlabels2: Rc<VecModel<BarLabel>>,
     /// the curtain: its tiles, its messages, the open pane's facts and commands, and the text its code to scan holds
@@ -86,6 +90,8 @@ pub(super) struct Binding {
     qr: RefCell<String>,
     /// what each list that scrolls shows ([`List`]), for [`Binding::keep_scroll`]
     scrolled: RefCell<[Scrolled; 5]>,
+    /// the section the column of the settings was last brought to: a new one is scrolled into sight
+    nav_at: Cell<Option<usize>>,
     /// the settings: the column of sections, the pane's cards, titles and rows, a list's choices over them; and where
     /// each control of the pane is, by what a script presses it by (its label, its top from the content's top and its
     /// height), for [`Binding::reveal`]
@@ -93,6 +99,9 @@ pub(super) struct Binding {
     set_cards: Rc<VecModel<SettingsCard>>,
     set_titles: Rc<VecModel<SettingsTitle>>,
     set_rows: Rc<VecModel<SettingsRow>>,
+    /// The Limits view's rows (the test and its limits), and its counts.
+    limit_rows: Rc<VecModel<SettingsRow>>,
+    limit_cells: Rc<VecModel<StatCell>>,
     set_picks: Rc<VecModel<SettingsPick>>,
     set_marks: RefCell<Vec<(String, i32, i32)>>,
     /// the popup of a newer release: its buttons; What's new: its lines, and the release they are of
@@ -101,28 +110,47 @@ pub(super) struct Binding {
     notes_of: RefCell<String>,
 }
 
+/// The settings' column of sections (ui/settings.slint): a section 56 px high, 60 apart, from the pane's top to 4 px
+/// over the screen's foot.
+const NAV_H: i32 = 56;
+const NAV_PITCH: i32 = 60;
+
+fn nav_room() -> i32 {
+    layout::H - 4 - layout::PANE.y
+}
+
+fn nav_content() -> i32 {
+    SettingsSection::ALL.len() as i32 * NAV_PITCH - (NAV_PITCH - NAV_H)
+}
+
+/// The section a script names by its label.
+fn nav_index(label: &str) -> Option<i32> {
+    SettingsSection::ALL.iter().position(|s| s.name() == label).map(|i| i as i32)
+}
+
 /// A list that scrolls: its Flickable's content-y is a property of the meter global. A list of the rail's and one of
 /// the settings' are never open together, and share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum List {
     Settings = 0,
     Drop = 1,
-    Browse = 2,
-    Notes = 3,
-    Pick = 4,
+    Notes = 2,
+    Pick = 3,
+    /// The settings' column of sections.
+    Column = 4,
 }
 
 impl List {
-    pub(super) const ALL: [List; 5] = [List::Settings, List::Drop, List::Browse, List::Notes, List::Pick];
+    pub(super) const ALL: [List; 5] = [List::Settings, List::Drop, List::Notes, List::Pick, List::Column];
 
     /// Its Flickable, as `ElementQuery::match_id` finds it.
     pub(super) fn element_id(self) -> &'static str {
         match self {
             List::Settings => "Settings::pane",
             List::Drop => "DropList::flick",
-            List::Browse => "BrowseDialog::flick",
             List::Notes => "NotesPage::flick",
             List::Pick => "SettingsList::flick",
+            List::Column => "Settings::column",
         }
     }
 
@@ -132,8 +160,8 @@ impl List {
         match self {
             List::Settings => g.get_settings_scroll(),
             List::Drop | List::Pick => g.get_list_scroll(),
-            List::Browse => g.get_browse_scroll(),
             List::Notes => g.get_notes_scroll(),
+            List::Column => g.get_settings_nav_scroll(),
         }
     }
 
@@ -142,8 +170,8 @@ impl List {
         match self {
             List::Settings => g.set_settings_scroll(y),
             List::Drop | List::Pick => g.set_list_scroll(y),
-            List::Browse => g.set_browse_scroll(y),
             List::Notes => g.set_notes_scroll(y),
+            List::Column => g.set_settings_nav_scroll(y),
         }
     }
 }
@@ -268,7 +296,6 @@ impl Binding {
     /// no element Slint's queries find); false when no list that scrolls has one.
     pub fn reveal(&self, ui: &MainWindow, label: &str) -> bool {
         let g = ui.global::<UiMeter>();
-        let browse = layout::browse_area();
         let pane = layout::pane_room(g.get_settings_pending());
         // each list that scrolls: where a button by that label is in it (its top on the screen, not scrolled, and its
         // height), its room's top and height, and the height of all of it
@@ -279,7 +306,7 @@ impl Binding {
             (List::Settings, self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)), pane.y as f32, pane.h as f32, g.get_settings_content_height()),
             (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
             (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), pick_h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
-            (List::Browse, self.browse.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), browse.y as f32, browse.h as f32, g.get_browse_content_height()),
+            (List::Column, nav_index(label).map(|i| ((layout::PANE.y + i * NAV_PITCH) as f32, NAV_H as f32)), layout::PANE.y as f32, nav_room() as f32, nav_content() as f32),
         ];
         for (list, at, top, room, content) in found {
             let Some((y, h)) = at else { continue };
@@ -364,12 +391,12 @@ impl Binding {
             list: Rc::new(VecModel::default()),
             page: Rc::new(VecModel::default()),
             page_lines: Rc::new(VecModel::default()),
-            browse: Rc::new(VecModel::default()),
             confirm: Rc::new(VecModel::default()),
             keys: Rc::new(VecModel::default()),
             main_cells: Rc::new(VecModel::default()),
             second_cells: Rc::new(VecModel::default()),
             trust_lines: Rc::new(VecModel::default()),
+            power_means: Rc::new(VecModel::default()),
             bar_scale: Rc::new(VecModel::default()),
             chart: RefCell::new(TrendChart::default()),
             chart2: RefCell::new(SecondChart::default()),
@@ -382,13 +409,14 @@ impl Binding {
             chart_changed: Cell::new(None),
             glyphs: super::glyphs::Glyphs::new(),
             bar_under: RefCell::new(Under::watched(bar_band)),
-            bar_at,
+            bar_at: Cell::new(bar_at),
             bar: Cell::new(None),
             bar_changed: Cell::new(None),
             drawings: Cell::new(0),
             ylabels: Rc::new(VecModel::default()),
             xlabels: Rc::new(VecModel::default()),
             stat_cells: Rc::new(VecModel::default()),
+            energy_cells: Rc::new(VecModel::default()),
             ylabels2: Rc::new(VecModel::default()),
             xlabels2: Rc::new(VecModel::default()),
             tiles: Rc::new(VecModel::default()),
@@ -397,10 +425,13 @@ impl Binding {
             commands: Rc::new(VecModel::default()),
             qr: RefCell::default(),
             scrolled: RefCell::default(),
+            nav_at: Cell::new(None),
             set_nav: Rc::new(VecModel::default()),
             set_cards: Rc::new(VecModel::default()),
             set_titles: Rc::new(VecModel::default()),
             set_rows: Rc::new(VecModel::default()),
+            limit_rows: Rc::new(VecModel::default()),
+            limit_cells: Rc::new(VecModel::default()),
             set_picks: Rc::new(VecModel::default()),
             set_marks: RefCell::default(),
             update: Rc::new(VecModel::default()),
@@ -413,10 +444,11 @@ impl Binding {
         g.set_settings_cards(ModelRc::from(b.set_cards.clone()));
         g.set_settings_titles(ModelRc::from(b.set_titles.clone()));
         g.set_settings_rows(ModelRc::from(b.set_rows.clone()));
+        g.set_limit_rows(ModelRc::from(b.limit_rows.clone()));
+        g.set_limit_cells(ModelRc::from(b.limit_cells.clone()));
         g.set_settings_list(ModelRc::from(b.set_picks.clone()));
         g.set_page_items(ModelRc::from(b.page.clone()));
         g.set_page_lines(ModelRc::from(b.page_lines.clone()));
-        g.set_browse_items(ModelRc::from(b.browse.clone()));
         g.set_browse_confirm_items(ModelRc::from(b.confirm.clone()));
         g.set_update_items(ModelRc::from(b.update.clone()));
         g.set_notes_lines(ModelRc::from(b.notes.clone()));
@@ -424,10 +456,12 @@ impl Binding {
         g.set_main_cells(ModelRc::from(b.main_cells.clone()));
         g.set_second_cells(ModelRc::from(b.second_cells.clone()));
         g.set_trust_lines(ModelRc::from(b.trust_lines.clone()));
+        g.set_power_means(ModelRc::from(b.power_means.clone()));
         g.set_bar_scale(ModelRc::from(b.bar_scale.clone()));
         g.set_trend_ylabels(ModelRc::from(b.ylabels.clone()));
         g.set_trend_xlabels(ModelRc::from(b.xlabels.clone()));
         g.set_stat_cells(ModelRc::from(b.stat_cells.clone()));
+        g.set_energy_cells(ModelRc::from(b.energy_cells.clone()));
         g.set_second_ylabels(ModelRc::from(b.ylabels2.clone()));
         g.set_second_xlabels(ModelRc::from(b.xlabels2.clone()));
         g.set_curtain_tiles(ModelRc::from(b.tiles.clone()));
@@ -437,11 +471,26 @@ impl Binding {
         b
     }
 
+    /// The Limits view's rows while it is on show and the settings are shut: the test and its limits as Settings >
+    /// Measurement has them, without their lines, drawn by the settings' row components (the view places them) and
+    /// their taps found in the same tables - which the settings, shut, left empty.
+    fn push_limit_rows(&self, app: &App, tables: &mut Tables) {
+        if app.section_shown() != Section::Limits || app.settings_page().is_some() {
+            sync_rows(&self.limit_rows, []);
+            return;
+        }
+        let (test, _) = settings::limit_rows(app, false);
+        sync_rows(&self.limit_rows, test.iter().map(|r| settings_row(r, 0, layout::row_h(r), None)));
+        tables.settings_rows = test.iter().map(|r| if r.off { None } else { r.kind.action() }).collect();
+        tables.settings_options = test.iter().map(|_| Vec::new()).collect();
+    }
+
     /// The settings, while they are open: the title, the column of sections with their dots, the pane's cards, titles
     /// and rows (`layout::settings_view`), and the bar of changes that wait for APPLY.
     fn push_settings(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
         let g = ui.global::<UiMeter>();
         let Some(page) = app.settings_page() else {
+            self.nav_at.set(None);
             g.set_settings_shown(false);
             sync_rows(&self.set_rows, []);
             sync_rows(&self.set_cards, []);
@@ -468,9 +517,16 @@ impl Binding {
             }),
         );
         g.set_settings_at(page.section.index() as i32);
+        let at = page.section.index();
+        if self.nav_at.get() != Some(at) {
+            self.nav_at.set(Some(at));
+            let (top, s) = ((at as i32 * NAV_PITCH) as f32, List::Column.scroll(ui));
+            let s = if top + s < 0.0 { -top } else if top + NAV_H as f32 + s > nav_room() as f32 { nav_room() as f32 - top - NAV_H as f32 } else { s };
+            List::Column.set_scroll(ui, s.clamp(-((nav_content() - nav_room()).max(0) as f32), 0.0));
+        }
         let (title, sub) = match page.sub {
-            Some(sub) => (page.section.name(), sub.name()),
-            None => ("Settings", ""),
+            Some(sub) => (page.section.name().to_string(), app.page_title(sub)),
+            None => ("Settings".to_string(), String::new()),
         };
         g.set_settings_title(title.into());
         g.set_settings_sub(sub.into());
@@ -597,14 +653,15 @@ impl Binding {
 
     /// The curtain's sheet, `reveal` lines of it down, lies over the whole of the bar graph's track.
     pub(super) fn bar_covered(&self, reveal: i32) -> bool {
-        reveal >= self.bar_at.y + self.bar_at.h
+        let at = self.bar_at.get();
+        reveal >= at.y + at.h
     }
 
     /// The bargraph alone: what a frame between the paced ones shows (live.rs). Its scale and the limits' values
     /// are the screen's; its track is painted into the band under the screen's items, where it is another than the
     /// one there, and what that changed is kept for the frame ([`Binding::take_bar`]).
     pub(super) fn push_bar(&self, ui: &MainWindow, app: &App) {
-        let at = self.bar_at;
+        let at = self.bar_at.get();
         let bar = push_bar(ui, app, &self.bar_scale, at.x + bar::SIDE, at.h - 2 * bar::REACH);
         let mut under = self.bar_under.borrow_mut();
         // the track that is there: none once the band was another colour
@@ -669,9 +726,34 @@ impl Binding {
         let on = Self::body_in_sight(app);
         let panel = app.theme.panel;
         let mut changed = false;
-        for under in [&self.under, &self.bar_under] {
+        // the reading card's band (the bar graph off: none, and the section takes the room): the section's band is
+        // then elsewhere, and is the band there - its chart drawn into it whole by the part that draws it
+        let card_band = app.card_band();
+        let g = ui.global::<UiMeter>();
+        if g.get_card_band() != card_band {
+            g.set_card_band(card_band);
+        }
+        // the limits' row over the bar while the limit test is on: without it the bar (and its band) moves up
+        if g.get_bar_labels() != app.limit_on {
+            g.set_bar_labels(app.limit_on);
+        }
+        let px = |v: f32| v.round() as i32;
+        let band = Rect::new(px(ui.get_band_x()), px(ui.get_band_y()), px(ui.get_band_width()), px(ui.get_band_height()));
+        if self.under.borrow().band() != band {
+            *self.under.borrow_mut() = Under::watched(band);
+            changed = true;
+        }
+        let bar_band = Rect::new(px(ui.get_bar_band_x()), px(ui.get_bar_band_y()), px(ui.get_bar_band_width()), px(ui.get_bar_band_height()));
+        if self.bar_under.borrow().band() != bar_band {
+            *self.bar_under.borrow_mut() = Under::watched(bar_band);
+            self.bar_at.set(Rect::new(px(ui.get_bar_x()) - bar::SIDE, bar_band.y, ui.get_bar_points() + 2 * bar::SIDE, bar_band.h));
+            // (the track is painted whole into the new band)
+            self.bar.set(None);
+            changed = true;
+        }
+        for (under, shown) in [(&self.under, on), (&self.bar_under, on && card_band)] {
             let mut under = under.borrow_mut();
-            changed |= under.show(on);
+            changed |= under.show(shown);
             changed |= under.ground([(panel >> 16) as u8, (panel >> 8) as u8, panel as u8]);
         }
         if changed {
@@ -703,9 +785,13 @@ impl Binding {
                 set_theme(ui, &app.theme);
                 push_rail(ui, app, &mut self.tables.borrow_mut());
                 push_reading(ui, app, self);
+                // the key of the function measured; the counter key's name, the variant it stands for now (the
+                // resistance key reads RES whichever it measures: the card's 4W says which)
                 let function = app.meter.settings().function;
-                let index = layout::FN_ROW.iter().position(|&f| f == function).map_or(-1, |i| i as i32);
-                ui.global::<UiMeter>().set_function_index(index);
+                let index = layout::FN_ROW.iter().position(|&f| f == App::key_of(function)).map_or(-1, |i| i as i32);
+                let g = ui.global::<UiMeter>();
+                g.set_function_index(index);
+                g.set_counter_key(app.key_function(Function::Freq).name().into());
             }
             Part::Bar => self.push_bar(ui, app),
             Part::Rest => {
@@ -782,11 +868,12 @@ impl Binding {
                 g.set_list_anchor(match kind {
                     ListKind::Range | ListKind::Sensor => 1,
                     ListKind::Rate => 2,
+                    ListKind::Math => 3,
                     _ => 0,
                 });
                 // network names are longer than "Mega" - the WiFi list's type is smaller
                 g.set_list_font(match kind {
-                    ListKind::Range | ListKind::Rate | ListKind::Sensor => 14.0,
+                    ListKind::Range | ListKind::Rate | ListKind::Math | ListKind::Sensor => 14.0,
                     _ => 18.0,
                 });
                 tables.list = sync(&self.list, &items);
@@ -798,28 +885,19 @@ impl Binding {
                 self.keep_scroll(ui, List::Drop, String::new(), 0, 0);
             }
         }
-        // the settings, under a list or the keyboard opened from them
+        // the settings, under a list or the keyboard opened from them; the Limits view's rows, while they are shut
         self.push_settings(ui, app, &mut tables);
+        self.push_limit_rows(app, &mut tables);
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 
-        let shown = !matches!(app.screen, Screen::Main | Screen::Browse | Screen::Notes);
+        let shown = !matches!(app.screen, Screen::Main | Screen::Notes);
         g.set_page_shown(shown);
         let (title, lines) = if shown { page_text(app) } else { (String::new(), Vec::new()) };
         g.set_page_title(title.into());
         sync_lines(&self.page_lines, lines);
         tables.page = sync(&self.page, &if shown { layout::body(app) } else { Vec::new() });
 
-        let browse = app.screen == Screen::Browse;
-        g.set_browse_shown(browse);
-        g.set_browse_path(app.browse_dir.as_str().into());
-        let entries = if browse { layout::browse_items(app) } else { Vec::new() };
-        let area = layout::browse_area();
-        let content = entries.iter().map(|b| b.rect.y + b.rect.h - area.y).max().unwrap_or(0);
-        g.set_browse_content_height(content as f32);
-        tables.browse = sync(&self.browse, &entries);
-        let folder = if browse { format!("folder {}", app.browse_dir) } else { String::new() };
-        self.keep_scroll(ui, List::Browse, folder, content, area.h);
         g.set_power_shown(app.power_menu_open());
         // the popup of a newer release, and its notes
         let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound));
@@ -832,7 +910,8 @@ impl Binding {
         }
         tables.update = sync(&self.update, &if popup { layout::update_popup_items(app) } else { Vec::new() });
         self.push_notes(ui, app);
-        // the install question draws over any screen: the browser's, or the main one after a network upload
+        // the install question draws over any screen: the settings' (a file's page of the USB stick), or the main one
+        // after a network upload
         let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
         tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
@@ -914,35 +993,8 @@ fn page_text(app: &App) -> (String, Vec<PageLine>) {
                 other => (other.name().into(), vec![line("", "No settings for this function".into(), 0, 58)]),
             }
         }
-        Screen::Math => {
-            // the statistics as the read-out writes them: its prefix and its range's resolution; the average and the
-            // deviation with one place more
-            let wr = Writer::of(app);
-            let u = if wr.unit.is_empty() { String::new() } else { format!(" {}", wr.unit) };
-            let (num, fine) = (|v: f64| wr.text(v), |v: f64| wr.finer(v));
-            let lines = match layout::trend_stats(app) {
-                Some(s) => vec![
-                    line("", format!("MAX {}{u}    MIN {}{u}", num(s.max), num(s.min)), 1, 64),
-                    line(
-                        "",
-                        format!(
-                            "AVG {}{u}    SDEV {}{u}    P-P {}{u}    n {}",
-                            fine(s.mean),
-                            fine(s.sdev()),
-                            num(s.span()),
-                            s.n
-                        ),
-                        2,
-                        94,
-                    ),
-                ],
-                None => vec![line("", "No statistics yet".into(), 0, 70)],
-            };
-            ("Math".into(), lines)
-        }
-        Screen::Trigger => ("Trigger".into(), Vec::new()),
         Screen::Second => ("2ND Measurement".into(), Vec::new()),
-        Screen::Main | Screen::Browse | Screen::Notes => (String::new(), Vec::new()),
+        Screen::Main | Screen::Notes => (String::new(), Vec::new()),
     }
 }
 
@@ -973,15 +1025,30 @@ fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
     g.set_rate_open(app.list_open(ListKind::Rate));
-    g.set_rel_on(app.meter.calculation() == Calculation::Rel);
-    g.set_math_on(app.screen == Screen::Math);
-    g.set_trigger_on(app.screen == Screen::Trigger);
+    g.set_rel_on(app.meter.rel());
+    // MATH: its list open; on while the read-out shows a calculation (REL is a switch of its own, beside them)
+    g.set_math_open(app.list_open(ListKind::Math));
+    g.set_math_on(app.meter.calculation() != Calculation::None);
     g.set_lan_up(app.lan_state.up);
     // Wi-Fi only while it is on, a dongle is in and it has joined a network
     let wlan = app.wifi_link();
     g.set_wlan_up(wlan.is_some());
     g.set_wlan_bars(if wlan.is_some() { app.wifi_bars() } else { 0 });
     g.set_remote_on(app.remote_on);
+    // a program has the meter: LOCAL, the locks, its glyph (blinking twice a second while it asks where the meter is),
+    // the display it switched off
+    use opendm858_dmm::scpi::RemoteMode;
+    g.set_remote(app.program_has_meter());
+    g.set_lockout(app.remote_mode == RemoteMode::Lockout);
+    let blink = app.identify && (app.meter.now_ns() / 500_000_000) % 2 == 1;
+    g.set_program_glyph((app.program_has_meter() || app.identify) && !blink);
+    g.set_program_slot(app.program_has_meter() || app.identify);
+    g.set_display_off(!app.display_on);
+    g.set_temp_unit(match app.meter.settings().temp_unit {
+        opendm858_dmm::settings::TempUnit::C => 0,
+        opendm858_dmm::settings::TempUnit::F => 1,
+        opendm858_dmm::settings::TempUnit::K => 2,
+    });
     g.set_usb_in(app.stick().is_some());
     g.set_handle_mark(match app.handle_mark() {
         crate::app::Mark::Quiet => 0,
@@ -1000,10 +1067,16 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     let g = ui.global::<UiMeter>();
     let t = &app.theme;
     let (value, unit) = app.main_parts();
-    // the value in its cells, in the value's colour; an overload in the danger colour
+    // the value in its cells, in the value's colour; an overload in the danger colour. While a reading of the input's
+    // new path is awaited, the busy pattern in a cell of its own, in the segments face and without a unit
     g.set_main_color(color_of(if crate::app::is_overload(&value) { t.danger } else { t.value }));
     g.set_main_unit(unit.as_str().into());
-    sync_rows(&b.main_cells, cells(&shown(&value)));
+    let busy = app.busy_step();
+    g.set_main_busy(busy.is_some());
+    match busy {
+        Some(step) => sync_rows(&b.main_cells, [SharedString::from(crate::app::busy_glyph(step).to_string())]),
+        None => sync_rows(&b.main_cells, cells(&shown(&value))),
+    }
     g.set_value_face(app.value_face.as_str().into());
     g.set_value_reach(value_reach(&app.value_face));
     // the uncertainty: the figure in its range's places, or why there is none; then its lines
@@ -1014,6 +1087,30 @@ fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     g.set_trust_shape(trust.shape.as_str().into());
     g.set_trust_why(trust.why.into());
     sync_rows(&b.trust_lines, trust.lines.iter().map(SharedString::from));
+    let (input, input_warn) = app.input_line().unwrap_or_default();
+    g.set_input_text(input.into());
+    g.set_input_warn(input_warn.unwrap_or_default().into());
+    // dB: SET 0 dB at the card's foot; resistance: 4W there
+    g.set_db_zero_shown(app.meter.calculation() == Calculation::Db);
+    let function = app.meter.settings().function;
+    g.set_four_wire_shown(matches!(function, Function::Ohm2 | Function::Ohm4));
+    g.set_four_wire_on(function == Function::Ohm4);
+    // DC power: SENSE there, lit while the volts are read at the load
+    g.set_sense_shown(function == Function::DcPower);
+    g.set_sense_on(app.meter.settings().power_sense);
+    // the power functions: the volts and the amps in the uncertainty's place
+    let power = app.power_text();
+    g.set_power_column(power.is_some());
+    let p = power.unwrap_or_default();
+    g.set_power_volts(p.volts.0.into());
+    g.set_power_volts_unit(p.volts.1.into());
+    g.set_power_amps(p.amps.0.into());
+    g.set_power_amps_unit(p.amps.1.into());
+    g.set_power_shape(p.shape.into());
+    g.set_power_pf(p.pf.into());
+    g.set_power_va(p.va.into());
+    g.set_power_why(p.why.into());
+    sync_rows(&b.power_means, p.means.iter().map(SharedString::from));
     g.set_limit_state(match (app.limit_on, app.limit_pass) {
         (false, _) => 0,
         (true, Some(true)) => 1,
@@ -1057,43 +1154,31 @@ fn cells(value: &str) -> Vec<SharedString> {
     cells.into_iter().map(SharedString::from).collect()
 }
 
-/// FREQ and PERIOD: the counter's duty cycle, the pulse width, and the reciprocal of the reading, in the bar's place.
+/// FREQ and PERIOD, one measurement (`App::counter_text`): in the bar's place the duty cycle and the pulse width, once
+/// there are any; at the card's foot the other of the two, which a tap makes the reading.
 fn push_counter(ui: &MainWindow, app: &App) {
     let g = ui.global::<UiMeter>();
-    let func = app.meter.settings().function;
-    g.set_reciprocal_name(if func == Function::Freq { "Period" } else { "Frequency" }.into());
-    let last = app.last.as_ref().filter(|_| matches!(func, Function::Freq | Function::Period));
-    let Some((last, duty)) = last.and_then(|l| l.duty_pct.map(|d| (l, d))) else {
-        g.set_duty_value("".into());
-        g.set_width_value("".into());
-        g.set_reciprocal_value("".into());
-        return;
-    };
-    let period = if last.raw > 0.0 { if func == Function::Freq { 1.0 / last.raw } else { last.raw } } else { 0.0 };
-    g.set_duty_value(format!("{duty:.1} %").into());
-    g.set_width_value(if period > 0.0 { layout::fmt_seconds(period * duty / 100.0) } else { "---".into() }.into());
-    let other = if period <= 0.0 {
-        "---".to_string()
-    } else if func == Function::Freq {
-        layout::fmt_seconds(period)
-    } else {
-        let hz = 1.0 / period;
-        let (scaled, prefix) = if hz >= 1e6 { (hz / 1e6, "M") } else if hz >= 1e3 { (hz / 1e3, "k") } else { (hz, "") };
-        let digits = if scaled >= 100.0 { 2 } else if scaled >= 10.0 { 3 } else { 4 };
-        format!("{scaled:.digits$} {prefix}Hz")
-    };
-    g.set_reciprocal_value(other.into());
+    let t = app.counter_text();
+    g.set_counter_other_shown(t.is_some());
+    let t = t.unwrap_or_default();
+    g.set_counter_other_name(t.other_name.into());
+    g.set_counter_other(t.other.into());
+    g.set_duty_value(t.duty.unwrap_or_default().into());
+    g.set_width_value(t.width.unwrap_or_default().into());
 }
 
 /// The bar graph: continuous, from zero to the newest conversion on its range's own scale, which ends where the range
-/// overloads (20 % past full scale on most, at full scale on the top ranges, where the RMS converter rails on AC
-/// volts); from the centre for the functions that read both ways (DC volts and current), from the left for the rest.
+/// shows (ranges::shown_to: the DC volt 100 mV and 1 V ranges to 140 %, where their converter is measured linear; elsewhere the
+/// overload point, 20 % past full scale on most, full scale on the top ranges, where the RMS converter rails on AC
+/// volts); from the centre for the functions that read both ways (DC volts, current and power), from the left for the
+/// rest. The power functions' scale is in watts, to where their amps overload at the volts' 40 V.
 /// The limits are lines on it. A frequency, a period and a temperature have no range to fill: no bar.
 ///
 /// The scale and the limits' values go to the screen; the track comes back as it is to be drawn (bar.rs), `rows`
-/// high with its left end at the screen's column `x0`: the range, the fill - the bar colour; a quieter red when a
-/// limit failed, so the FAIL button stays the loud one; the danger colour over the whole track on an overload -
-/// and the limits' lines.
+/// high with its left end at the screen's column `x0`: the data sheet's part of the range (to the overload point) in
+/// the track's colour, what the range shows past it in the track's darker shade; the fill - the bar colour, orange
+/// (the warning colour) past the overload point, a quieter red when a limit failed, so the Limits tab's FAIL stays the
+/// loud one; red, the danger colour, over the whole track on an overload only - and the limits' lines.
 fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, rows: i32) -> Option<Bar> {
     use opendm858_dmm::core::ranges;
     let g = ui.global::<UiMeter>();
@@ -1108,16 +1193,22 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     let fs = |range: u8| match func {
         Function::Cont => 1000.0,
         Function::Diode => 2.0,
-        f => ranges::full_scale(f, range),
+        f => ranges::reading_full_scale(f, range),
     };
-    let Some((value, overload, range)) = sample.filter(|s| !matches!(func, Function::Freq | Function::Period | Function::Sensor) && fs(s.2) > 0.0) else {
+    // (none while Display > Bar graph is off)
+    let Some((value, overload, range)) =
+        sample.filter(|s| app.bar_on && !matches!(func, Function::Freq | Function::Period | Function::Sensor) && fs(s.2) > 0.0)
+    else {
         g.set_bar_shown(false);
         return None;
     };
     let fs = fs(range);
-    let top = ranges::overload_at(func, range);
-    let over = if top.is_finite() { top / fs } else { 1.2 };
-    let bipolar = matches!(func, Function::Dcv | Function::Dci);
+    // the power functions' range is the amps': their scale, in watts, ends where the amps overload, at the volts' 40 V
+    let top = ranges::reading_overload_at(func, range);
+    let end = if func.is_power() { top } else { ranges::shown_to(func, range) };
+    let spec = if top.is_finite() { top / fs } else { 1.2 };
+    let over = if end.is_finite() { end / fs } else { spec };
+    let bipolar = matches!(func, Function::Dcv | Function::Dci | Function::DcPower);
     // a value's place on the bar, as a share of its width
     let at = |v: f64| {
         let f = v / (over * fs);
@@ -1139,7 +1230,14 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
         (false, false) => ((0, 0), theme.get_bar_fill()),
         (false, true) => {
             let fill = Bar::fill(px(at(value.min(0.0))), px(at(value.max(0.0))));
-            (fill, if failed { theme.get_fail().mix(&theme.get_unlit(), 0.72) } else { theme.get_bar_fill() })
+            let ink = if value.abs() > top {
+                theme.get_warn()
+            } else if failed {
+                theme.get_fail().mix(&theme.get_unlit(), 0.72)
+            } else {
+                theme.get_bar_fill()
+            };
+            (fill, ink)
         }
     };
     // the range on the track, and the limits' lines below, where the screen's renderer puts a rectangle that starts
@@ -1148,8 +1246,9 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     let edge = |x: f32| (x + 0.5).floor() as i32 - x0;
     let over_f = over as f32;
     let place = |f: f32| if bipolar { (f / over_f + 1.0) / 2.0 * points } else { f / over_f * points };
-    let left = place(if bipolar { -1.0 } else { 0.0 });
-    let range = (edge(x0 as f32 + left), edge(x0 as f32 + left + (place(1.0) - left)));
+    let spec_f = spec as f32;
+    let left = place(if bipolar { -spec_f } else { 0.0 });
+    let range = (edge(x0 as f32 + left), edge(x0 as f32 + left + (place(spec_f) - left)));
     // the scale's numbers in the range's prefix: both full scales, their halves and zero; zero carries no unit
     let (factor, prefix) = if func == Function::Cont { (1.0, "") } else { crate::app::range_prefix(func, fs) };
     let unit = format!("{prefix}{}", func.unit().symbol());
@@ -1163,10 +1262,7 @@ fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x0: i32, row
     sync_rows(scale, marks.iter().map(|m| label(m * fs)));
     // the limits where they fall on the scale; REL moves them with the reading they judge. One beyond the scale is
     // named at that end; both beyond one end, together
-    let off = match app.meter.calculation() {
-        Calculation::Rel => app.meter.reference().unwrap_or(0.0),
-        _ => 0.0,
-    };
+    let off = if app.meter.rel() { app.meter.reference().unwrap_or(0.0) } else { 0.0 };
     let (lo, hi) = (app.limit_lo.min(app.limit_hi), app.limit_lo.max(app.limit_hi));
     let name = |v: f64| format!("{} {unit}", layout::fmt_num(v / factor));
     let span = over * fs;
@@ -1226,7 +1322,7 @@ impl Writer {
         let symbol = match app.meter.calculation() {
             Calculation::Db => "dB",
             Calculation::Dbm => "dBm",
-            _ => app.meter.settings().function.unit().symbol(),
+            _ => app.meter.settings().unit().symbol(),
         };
         let unit = places.map_or_else(|| app.main_parts().1, |p| format!("{}{symbol}", p.prefix));
         let disp = if unit.is_empty() { 1.0 } else { 1.0 / layout::unit_mul(&unit) };
@@ -1255,11 +1351,12 @@ impl Writer {
 /// The section under the reading: its tabs, what CLEAR resets in words, the REL reference, and the view on show.
 fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
     let g = ui.global::<UiMeter>();
-    // the 2ND's view only where there is a 2ND measurement to show
+    // the 2ND's view only where there is a 2ND measurement to show, the energy's on a power function
     let has_second = app.meter.is_sim();
-    let section = if app.section == Section::Second && !has_second { Section::Trend } else { app.section };
+    let section = app.section_shown();
     g.set_section(Section::ALL.iter().position(|s| *s == section).unwrap_or(0) as i32);
     g.set_second_tab(has_second);
+    g.set_energy_tab(app.meter.settings().function.is_power());
     g.set_second_on(app.second.is_some());
 
     let mut chart = b.chart.borrow_mut();
@@ -1289,21 +1386,22 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
         Some((d, _)) => d,
         None => app.meter.statistics().first_t_ns.map_or(0, |first| now_ns.saturating_sub(first)),
     } / 1_000_000_000;
-    let time = if since >= 3600 {
-        format!("{}:{:02}:{:02}", since / 3600, since / 60 % 60, since % 60)
-    } else {
-        format!("{}:{:02}", since / 60, since % 60)
+    let time = crate::app::duration_text(since);
+    // (on the Limits tab the parts it judged: what that view counts)
+    let (n, one, many) = match section {
+        Section::Limits => (app.parts.total(), "part", "parts"),
+        _ => (stats.n(), "reading", "readings"),
     };
     g.set_section_count(
-        match stats.n() {
-            0 => "No readings".to_string(),
-            1 => format!("1 reading in {time}"),
-            n => format!("{n} readings in {time}"),
+        match n {
+            0 => format!("No {many}"),
+            1 => format!("1 {one} in {time}"),
+            n => format!("{n} {many} in {time}"),
         }
         .into(),
     );
-    g.set_section_rel(match (app.meter.calculation(), app.meter.reference()) {
-        (Calculation::Rel, Some(r)) => format!("REL {} {}", wr.text(r), wr.unit).into(),
+    g.set_section_rel(match (app.meter.rel(), app.meter.reference()) {
+        (true, Some(r)) => format!("REL {} {}", wr.text(r), wr.unit).into(),
         _ => SharedString::new(),
     });
     g.set_trend_paused(app.trend.is_paused());
@@ -1317,6 +1415,14 @@ fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
             push_stats(app, b, &stats, &wr)
         }
         Section::Second => push_second(ui, app, b),
+        Section::Energy => {
+            b.clear_chart(ui);
+            push_energy(app, b);
+        }
+        Section::Limits => {
+            b.clear_chart(ui);
+            push_limits(ui, app, b, &wr);
+        }
     }
     // the trend and the histogram share one place: each draws again when it is back
     if section != Section::Trend {
@@ -1511,7 +1617,7 @@ fn push_trend(
         marks.push((app.limit_lo, rgb(theme.get_limit()), false));
         marks.push((app.limit_hi, rgb(theme.get_limit()), false));
     }
-    if app.meter.calculation() == Calculation::Rel {
+    if app.meter.rel() {
         marks.push((0.0, rgb(theme.get_label()), true));
     }
     let min_span = trend_min_span(app);
@@ -1595,9 +1701,12 @@ fn push_trend(
         reach: ui.get_trend_reach().max(0) as u32,
         arrows: Vec::new(),
         cols: vec![ColPx::default(); n],
+        join: (TRACE_JOIN_S / dt).ceil().clamp(1.0, n as f64) as u32,
     };
     let mut ylabels = Vec::new();
     let mut unit = String::new();
+    // the prefix factor and the step the labels are written by, for the marks and the cursor too
+    let mut written: Option<(f64, f64)> = None;
     if extent.is_some() {
         plot.marks = marks.iter().filter(|m| inside(m.0)).map(|&(v, colour, dashed)| Mark { row: row(v), colour, dashed }).collect();
         // beyond the scale by more than half a row, as the arrows have it
@@ -1631,13 +1740,21 @@ fn push_trend(
             }
         }
         unit = format!("{prefix}{symbol}");
+        written = Some((factor, step));
     } else if let Some(a) = axis {
         // a line and a label on each division inside the chart
         plot.hlines = (1..a.n).map(|i| row(a.value(i))).collect();
         let (factor, prefix, symbol) = label_units(app, &a);
         ylabels = value_labels(&a, factor, rows);
         unit = format!("{prefix}{symbol}");
+        written = Some((factor, a.step));
     }
+    // the marks and the cursor in the labels' prefix, all with one set of decimals (scale::mark_decimals)
+    let count = app.places().map(|p| 10f64.powi(-(p.dec as i32)) * p.factor);
+    let mark = |v: f64| match written {
+        Some((factor, step)) => scale::mark_text(v, factor, scale::mark_decimals(count, step, factor)),
+        None => wr.text(v),
+    };
     // the marks in the strip: the highest, the average and the lowest reading, each an arrow on the plot's own scale
     // (hollow at the edge when the value lies beyond it) with its value beside it, and the standard deviation level
     // with its band's top. The average's arrow first: where two meet, the highest's or the lowest's shows
@@ -1654,11 +1771,11 @@ fn push_trend(
             }
             strip.push(StripMark { kind, at: row as f32, text });
         };
-        add(1, stats.mean(), wr.finer(stats.mean()));
-        add(0, stats.max(), wr.text(stats.max()));
-        add(0, stats.min(), wr.text(stats.min()));
+        add(1, stats.mean(), mark(stats.mean()));
+        add(0, stats.max(), mark(stats.max()));
+        add(0, stats.min(), mark(stats.min()));
         if sd.is_finite() {
-            add(2, stats.mean() + sd, wr.finer(sd));
+            add(2, stats.mean() + sd, mark(sd));
         }
         // each value about its row; equal rows keep the order highest, average, lowest
         let rows_at: Vec<f32> = [1, 0, 2, 3].iter().filter_map(|&i| strip.get(i).map(|m: &StripMark| m.at)).collect();
@@ -1701,7 +1818,8 @@ fn push_trend(
         [Some(c), None] => {
             let x = column(c);
             let col = usize::try_from(x).ok().and_then(|x| chart.cols.cols.get(x));
-            let v = col.and_then(|c| c.mean()).map_or("---".to_string(), |m| format!("{} {}", wr.text(m - off), wr.unit));
+            let shown = if written.is_some() { &unit } else { &wr.unit };
+            let v = col.and_then(|c| c.mean()).map_or("---".to_string(), |m| format!("{} {shown}", mark(m - off)));
             let ago = now_ns.saturating_sub(c) as f64 * 1e-9;
             format!("{}   {v}", scale::time_label(ago, ago))
         }
@@ -1820,7 +1938,7 @@ fn push_hist(
             let unit = format!("{prefix}{}", match app.meter.calculation() {
                 Calculation::Db => "dB",
                 Calculation::Dbm => "dBm",
-                _ => app.meter.settings().function.unit().symbol(),
+                _ => app.meter.settings().unit().symbol(),
             });
             for (i, text) in scale::axis_labels(&a, factor).iter().enumerate() {
                 let zero = text.bytes().all(|c| matches!(c, b'0' | b'.' | b'-'));
@@ -1866,8 +1984,7 @@ fn signed(v: f64, dec: usize) -> String {
 
 /// The statistics since the last clear, as a table of names, values and units (docs/resolution.md): the highest, the
 /// lowest and their distance in the read-out's places, the average and the standard deviation with one place more;
-/// the drift a minute in the places of the range's uncertainty; the readings a second; and how many readings the
-/// limit test failed.
+/// the drift a minute in the places of the range's uncertainty; and the readings a second.
 fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats, wr: &Writer) {
     let unit = wr.unit.as_str();
     // the drift: the slope of the line through the readings, a minute
@@ -1875,7 +1992,7 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
     let (drift, drift_unit) = match (app.fine_places(), wr.places) {
         (Some(fine), _) => {
             let (text, prefix) = drift_text(per_min, fine);
-            (text, format!("{prefix}{}/min", app.meter.settings().function.unit().symbol()))
+            (text, format!("{prefix}{}/min", app.meter.settings().unit().symbol()))
         }
         // no figure to take the places from: the read-out's, one finer
         (None, Some(p)) => (signed(per_min / p.factor, p.dec + 1), format!("{unit}/min")),
@@ -1887,19 +2004,156 @@ fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::stats::Stats,
         r if r >= 10.0 => format!("{r:.1}"),
         r => format!("{r:.2}"),
     };
-    // a count only where the test ran: it is on, or it failed readings before it was switched off
-    let outside = if app.limit_on || stats.outside() > 0 { stats.outside().to_string() } else { "---".to_string() };
+    // the readings' own values carry a figure space for the place more the average and the deviation have (a
+    // punctuation space before it where they have no point), so a column's points line up
+    let pad = |t: String| match (t.contains('.'), t.chars().any(|c| c.is_ascii_digit())) {
+        (true, _) => t + "\u{2007}",
+        (false, true) => t + "\u{2008}\u{2007}",
+        (false, false) => t,
+    };
+    // when the highest and the lowest came, since the first reading counted
+    let first = stats.first_t_ns.unwrap_or(0);
+    let at = |t: u64| match stats.n() {
+        0 => String::new(),
+        _ => format!("at {}", crate::app::duration_text(t.saturating_sub(first) / 1_000_000_000)),
+    };
+    // the readings left out of the statistics, while there are any: overloads, counters without a signal
+    let (left_name, left, left_unit) = match (stats.overloads, stats.no_signal) {
+        (0, 0) => ("", String::new(), ""),
+        (n, 0) => ("Left out", n.to_string(), if n == 1 { "overload" } else { "overloads" }),
+        (0, n) => ("Left out", n.to_string(), "without a signal"),
+        (a, b) => ("Left out", (a + b).to_string(), "readings"),
+    };
+    let none = String::new;
     let cells = [
-        ("Max", wr.text(stats.max()), unit),
-        ("Average", wr.finer(stats.mean()), unit),
-        ("Min", wr.text(stats.min()), unit),
-        ("Peak to peak", wr.text(stats.span()), unit),
-        ("Std deviation", wr.finer(stats.sdev()), unit),
-        ("Drift", drift, drift_unit.as_str()),
-        ("Rate", rate, "/s"),
-        ("Outside limits", outside, ""),
+        ("Max", pad(wr.text(stats.max())), unit, at(stats.max_t_ns)),
+        ("Average", wr.finer(stats.mean()), unit, none()),
+        ("Min", pad(wr.text(stats.min())), unit, at(stats.min_t_ns)),
+        ("Peak to peak", pad(wr.text(stats.span())), unit, none()),
+        ("Std deviation", wr.finer(stats.sdev()), unit, none()),
+        ("", none(), "", none()),
+        ("Drift", drift, drift_unit.as_str(), none()),
+        ("Rate", rate, "/s", none()),
+        (left_name, left, left_unit, none()),
     ];
-    sync_rows(&b.stat_cells, cells.into_iter().map(|(name, value, unit)| StatCell { name: name.into(), value: value.into(), unit: unit.into() }));
+    sync_rows(
+        &b.stat_cells,
+        cells.into_iter().map(|(name, value, unit, note)| StatCell {
+            name: name.into(),
+            value: value.into(),
+            unit: unit.into(),
+            note: note.into(),
+        }),
+    );
+}
+
+/// The Limits view.
+/// - The verdict in words and its lamp: PASS or FAIL, outlined while it settles and filled once it has held for the
+///   steady time (a part judged); Off, or a dash while the test is on with nothing to judge.
+/// - Why, in the reading's own unit and places: how far the value it judged (the reading as shown, less REL's
+///   reference) is inside the nearer limit, or past the one it failed.
+/// - The window ruler: the window in its middle two thirds, a quarter of its width either side (limits alike: a
+///   window 2 % of their value wide); the needle on that value, or an arrow at the end it is past; the lowest and
+///   the highest part judged. It reads the reading while the test is off too, against the limits it would use.
+/// - The parts judged since the readings started over: passed with the passed share, failed low, failed high
+///   ("---" while the test is off and has judged none).
+fn push_limits(ui: &MainWindow, app: &App, b: &Binding, wr: &Writer) {
+    let g = ui.global::<UiMeter>();
+    let text = |d: f64| format!("{} {}", wr.text(d), wr.unit);
+    let (lo, hi) = (app.limit_lo, app.limit_hi);
+    let judged = app.newest.as_ref().map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
+    let (word, why) = match (app.limit_on, app.limit_pass, judged) {
+        (false, ..) => ("Off", "The readings are not judged".to_string()),
+        (true, None, _) => ("\u{2014}", "No reading to judge".to_string()),
+        (true, Some(true), Some(v)) if v - lo <= hi - v => ("PASS", format!("{} inside the low limit", text(v - lo))),
+        (true, Some(true), Some(v)) => ("PASS", format!("{} inside the high limit", text(hi - v))),
+        (true, Some(false), Some(v)) if v < lo => ("FAIL", format!("{} under the low limit", text(lo - v))),
+        (true, Some(false), Some(v)) => ("FAIL", format!("{} over the high limit", text(v - hi))),
+        (true, Some(pass), None) => (if pass { "PASS" } else { "FAIL" }, String::new()),
+    };
+    let lamp = match (app.limit_on, app.limit_pass, app.limit_held) {
+        (true, Some(true), held) => if held { 3 } else { 1 },
+        (true, Some(false), held) => if held { 4 } else { 2 },
+        _ => 0,
+    };
+    g.set_limit_word(word.into());
+    g.set_limit_lamp(lamp);
+    g.set_limit_why(why.into());
+    let ruler = limit_ruler(lo, hi, judged, app.parts.spread);
+    if g.get_limit_ruler() != ruler {
+        g.set_limit_ruler(ruler);
+    }
+    let p = &app.parts;
+    let count = |n: u64| if app.limit_on || p.total() > 0 { n.to_string() } else { "---".to_string() };
+    let share = p.share().map(|s| format!("{s:.1} %")).unwrap_or_default();
+    let cells = [
+        ("Passed", count(p.passed), share),
+        ("Failed low", count(p.low), String::new()),
+        ("Failed high", count(p.high), String::new()),
+    ];
+    sync_rows(
+        &b.limit_cells,
+        cells.into_iter().map(|(name, value, unit)| StatCell {
+            name: name.into(),
+            value: value.into(),
+            unit: unit.into(),
+            note: SharedString::new(),
+        }),
+    );
+}
+
+/// The Limits view's window ruler as shares of its width: the window `lo` to `hi` in the middle two thirds, a quarter
+/// of its width either side (limits alike: a window 2 % of their value wide; at zero a nanounit); the needle on the
+/// value judged, or the end it is past; the parts' spread, held to the ruler.
+fn limit_ruler(lo: f64, hi: f64, judged: Option<f64>, spread: Option<(f64, f64)>) -> LimitRuler {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let c = (lo + hi) / 2.0;
+    let h = if hi > lo { (hi - lo) / 2.0 } else { (c.abs() * 0.01).max(1e-9) };
+    let share = |v: f64| ((v - (c - 1.5 * h)) / (3.0 * h)) as f32;
+    let needle = judged.map(share);
+    let (from, to) = spread.map_or((0.0, 0.0), |(a, b)| (share(a).clamp(0.0, 1.0), share(b).clamp(0.0, 1.0)));
+    LimitRuler {
+        lo: share(lo),
+        hi: share(hi),
+        needle_on: needle.is_some_and(|x| (0.0..=1.0).contains(&x)),
+        needle: needle.unwrap_or(0.0).clamp(0.0, 1.0),
+        pin: match needle {
+            Some(x) if x < 0.0 => -1,
+            Some(x) if x > 1.0 => 1,
+            _ => 0,
+        },
+        spread_on: spread.is_some(),
+        spread_from: from,
+        spread_to: to,
+    }
+}
+
+/// The power functions' energy since its reset (`App::energy_text`), in the statistics' grid: the energy, the charge
+/// and the time measured; their means over that time and when the count began; the time without a number in the
+/// third column's last place, while there was any (RESET stands in its first).
+fn push_energy(app: &App, b: &Binding) {
+    let t = app.energy_text();
+    let without = t.without.is_some();
+    let cells = [
+        ("Energy", t.energy.0, t.energy.1),
+        ("Charge", t.charge.0, t.charge.1),
+        ("Time", t.time, String::new()),
+        ("Average power", t.power.0, t.power.1),
+        ("Average current", t.current.0, t.current.1),
+        ("Since", t.since, String::new()),
+        ("", String::new(), String::new()),
+        ("", String::new(), String::new()),
+        (if without { "Without a reading" } else { "" }, t.without.unwrap_or_default(), String::new()),
+    ];
+    sync_rows(
+        &b.energy_cells,
+        cells.into_iter().map(|(name, value, unit)| StatCell {
+            name: name.into(),
+            value: value.into(),
+            unit: unit.into(),
+            note: SharedString::new(),
+        }),
+    );
 }
 
 /// The 2ND measurement's view: its function on the button, its value in its cells, and its own trend - live, over the
@@ -1919,6 +2173,8 @@ fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
         trace: rgb(theme.get_text()),
         ol: rgb(theme.get_danger()),
         cols: vec![ColPx::default(); n],
+        // its readings come between the main ones': the trace held across any stretch
+        join: n as u32,
         ..Default::default()
     };
     let (mut ylabels, mut xlabels) = (Vec::new(), Vec::new());
@@ -1977,7 +2233,7 @@ fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
                 let places = s.last.as_ref().and_then(|r| crate::app::places(r, settings.rate));
                 let (factor, prefix) = places.map_or_else(|| scale::axis_prefix(&a), |p| (p.factor, p.prefix));
                 ylabels = value_labels(&a, factor, rows);
-                unit = format!("{prefix}{}", settings.function.unit().symbol());
+                unit = format!("{prefix}{}", settings.unit().symbol());
             }
         }
     }
@@ -1996,12 +2252,17 @@ fn range_extent(app: &App) -> Option<(f64, f64)> {
     if !matches!(cfg.quantity, opendm858_dmm::core::math::Quantity::Measured) {
         return None;
     }
-    let fs = opendm858_hal::dm858::range::full_scale(cfg.function.wire(), cfg.range as i8);
+    let fs = opendm858_hal::dm858::range::reading_full_scale(cfg.function.wire(), cfg.range as i8);
     if fs <= 0.0 {
         return None;
     }
-    Some(if matches!(cfg.function, Function::Dcv | Function::Dci) { (-fs, fs) } else { (0.0, fs) })
+    Some(if matches!(cfg.function, Function::Dcv | Function::Dci | Function::DcPower) { (-fs, fs) } else { (0.0, fs) })
 }
+
+/// The longest stretch without a reading the trend's trace is held across: autorange's steps and a die probe pause the
+/// readings well under a second (a probe 0.37 s on DC volts at Medium, 0.63 s on AC volts); a hold or a trigger wait
+/// is a break.
+const TRACE_JOIN_S: f64 = 2.0;
 
 /// A column's pixels: its readings at the rows `row` gives them (the edge's for one beyond the scale), and where
 /// `beyond` says its average lies: -1 over the scale's top, 1 under its bottom, 0 on it.
@@ -2019,19 +2280,19 @@ fn col_px(c: &opendm858_dmm::core::columns::Column, row: impl Fn(f64) -> u32, be
     }
 }
 
-/// The prefix factor, the prefix and the unit symbol a value axis's labels are written in: the read-out's prefix, so
-/// the labels, the statistics and the digits read alike (dB and dBm as they are; the axis's own without a reading).
+/// The prefix factor, the prefix and the unit symbol a value axis's labels are written in: the read-out's prefix while
+/// the axis's values fit its integer places, so the labels, the marks and the digits read alike; the axis's own once
+/// they do not (readings of a larger range still on show), and without a reading (dB and dBm as they are).
 fn label_units(app: &App, axis: &scale::Axis) -> (f64, &'static str, &'static str) {
     let db = app.meter.calculation();
     let (factor, prefix) = match app.places() {
         _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
-        Some(p) => (p.factor, p.prefix),
-        None => scale::axis_prefix(axis),
+        p => scale::trend_prefix(axis, p.map(|p| (p.factor, p.prefix, p.int))),
     };
     let symbol = match db {
         Calculation::Db => "dB",
         Calculation::Dbm => "dBm",
-        _ => app.meter.settings().function.unit().symbol(),
+        _ => app.meter.settings().unit().symbol(),
     };
     (factor, prefix, symbol)
 }
@@ -2058,7 +2319,7 @@ fn min_span(calculation: Calculation, function: Function, rate: Rate, last: Opti
         Some(Range::Index(i)) => i,
         _ => 0,
     };
-    let fs = opendm858_hal::dm858::range::full_scale(function.wire(), index as i8);
+    let fs = opendm858_hal::dm858::range::reading_full_scale(function.wire(), index as i8);
     let counts = if rate == Rate::Slow { 100_000.0 } else { 10_000.0 };
     if fs > 0.0 { fs / counts } else { 0.0 }
 }
@@ -2109,6 +2370,7 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
         note: row.note.as_str().into(),
         label: row.label.as_str().into(),
         off: row.off,
+        locked: row.locked,
         signal: -1,
         at: -1,
         ..Default::default()
@@ -2152,12 +2414,18 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
             r.warn = *warn;
         }
         Kind::Slider => r.kind = 7,
-        Kind::Pick { on, lock, signal, value, .. } => {
+        Kind::Pick { on, lock, signal, value, glyph, leads, .. } => {
             r.kind = 8;
             r.on = *on;
             r.lock = *lock;
             r.signal = signal.unwrap_or(-1);
             r.value = value.as_str().into();
+            r.glyph = match glyph {
+                settings::Glyph::None => -1,
+                settings::Glyph::Folder => 0,
+                settings::Glyph::File => 1,
+            };
+            r.leads = *leads;
         }
     }
     r

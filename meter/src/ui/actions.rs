@@ -23,8 +23,6 @@ pub(super) struct Tables {
     pub(super) settings_options: Vec<Vec<Action>>,
     /// The buttons of the screen in the body.
     pub(super) page: Vec<Action>,
-    /// The update browser's entries, and its Install and Cancel while it asks.
-    pub(super) browse: Vec<Action>,
     pub(super) confirm: Vec<Action>,
     pub(super) update: Vec<Action>,
     /// The keyboard's keys.
@@ -44,7 +42,6 @@ impl Default for Tables {
             settings_rows: Vec::new(),
             settings_options: Vec::new(),
             page: Vec::new(),
-            browse: Vec::new(),
             confirm: Vec::new(),
             update: Vec::new(),
             keys: Vec::new(),
@@ -64,12 +61,13 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
         move || q.borrow_mut().push(a)
     };
     g.on_run_hold(fixed(Action::RunHold));
-    g.on_limits(fixed(Action::SettingsOpen(crate::app::Page::section(crate::app::SettingsSection::Measurement))));
+    g.on_local(fixed(Action::Local));
+    g.on_locked_note(fixed(Action::Locked));
     g.on_single(fixed(Action::Single));
     g.on_rate_button(fixed(Action::RateDropdown));
     g.on_rel(fixed(Action::Rel));
-    g.on_math(fixed(Action::Screen(Screen::Math)));
-    g.on_trigger(fixed(Action::Screen(Screen::Trigger)));
+    g.on_db_zero(fixed(Action::ZeroDb));
+    g.on_math(fixed(Action::MathDropdown));
     g.on_menu_button(fixed(Action::SettingsToggle));
     g.on_trend_clear(fixed(Action::TrendClear));
     g.on_trend_live(fixed(Action::TrendLive));
@@ -118,9 +116,13 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     let q = queue.clone();
     g.on_function(move |i| {
         if let Some(&f) = usize::try_from(i).ok().and_then(|i| layout::FN_ROW.get(i)) {
-            q.borrow_mut().push(Action::Function(f));
+            q.borrow_mut().push(Action::Key(f));
         }
     });
+    g.on_four_wire(fixed(Action::FourWire));
+    g.on_sense(fixed(Action::Sense));
+    g.on_counter_swap(fixed(Action::CounterSwap));
+    g.on_energy_reset(fixed(Action::EnergyReset));
     let (q, t) = (queue.clone(), tables.clone());
     g.on_list_pick(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().list.get(i).copied());
@@ -131,13 +133,6 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     let (q, t) = (queue.clone(), tables.clone());
     g.on_page_item(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().page.get(i).copied());
-        if let Some(a) = a {
-            q.borrow_mut().push(a);
-        }
-    });
-    let (q, t) = (queue.clone(), tables.clone());
-    g.on_browse_item(move |i| {
-        let a = usize::try_from(i).ok().and_then(|i| t.borrow().browse.get(i).copied());
         if let Some(a) = a {
             q.borrow_mut().push(a);
         }

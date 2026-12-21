@@ -203,6 +203,43 @@ pub fn ticks(lo: f64, hi: f64) -> (f64, Vec<f64>) {
     }
 }
 
+/// The prefix a trend's labels, marks and cursor are written in: the read-out's (`readout`: its factor, prefix and
+/// integer places) while the largest value on the axis fits its integer places, the axis's own ([`axis_prefix`])
+/// otherwise - a chart that still holds volts read on a millivolt range now reads in volts, not in thousands of
+/// millivolts.
+pub fn trend_prefix(axis: &Axis, readout: Option<(f64, &'static str, usize)>) -> (f64, &'static str) {
+    let a = axis.lo.abs().max(axis.hi().abs());
+    match readout {
+        Some((factor, prefix, int)) if a / factor < 10f64.powi(int as i32) => (factor, prefix),
+        _ => axis_prefix(axis),
+    }
+}
+
+/// The decimals a value of `v` (base units) takes in `factor` to show its first digit.
+fn decimals_of(v: f64, factor: f64) -> f64 {
+    (-((v / factor).log10() + 1e-9).floor()).max(0.0)
+}
+
+/// The decimals the trend's marks - the highest, the average, the lowest and the standard deviation - are all written
+/// with in `factor`: a place finer than the read-out's count (`count`, base units; the average of many readings
+/// resolves finer than one), but no more than three places past the axis labels' own (its `step`'s): a chart spanning
+/// volts does not write microvolts.
+pub fn mark_decimals(count: Option<f64>, step: f64, factor: f64) -> usize {
+    let by_axis = decimals_of(step, factor) + 3.0;
+    let d = count.filter(|c| *c > 0.0).map_or(by_axis, |c| (decimals_of(c, factor) + 1.0).min(by_axis));
+    d.clamp(0.0, 7.0) as usize
+}
+
+/// A mark's value in `factor` with `dec` decimals; what rounds to zero is `0`, not `-0`.
+pub fn mark_text(v: f64, factor: f64, dec: usize) -> String {
+    if !v.is_finite() {
+        return "---".into();
+    }
+    let x = v / factor;
+    let x = if x.abs() < 0.5 * 10f64.powi(-(dec as i32)) { 0.0 } else { x };
+    format!("{x:.dec$}")
+}
+
 /// The axis's division values as text, bottom first, in `factor` (from [`axis_prefix`]) with as many decimals as the
 /// step needs.
 pub fn axis_labels(axis: &Axis, factor: f64) -> Vec<String> {
@@ -221,6 +258,40 @@ pub fn axis_labels(axis: &Axis, factor: f64) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The trend's prefix follows the read-out's while the axis's values fit it, and the axis otherwise.
+    #[test]
+    fn the_trend_reads_in_the_read_out_s_prefix_while_its_values_fit() {
+        // 100 mV at Medium: mV with three integer places
+        let mv = Some((1e-3, "m", 3));
+        let small = Axis { lo: -0.005, step: 0.001, n: 5 };
+        assert_eq!(trend_prefix(&small, mv), (1e-3, "m"));
+        // volts read earlier on another range still on show: 4500 mV does not fit three places
+        let volts = Axis { lo: 0.0, step: 1.0, n: 5 };
+        assert_eq!(trend_prefix(&volts, mv), (1.0, ""));
+        // millivolts on a volt range read as the read-out writes them
+        assert_eq!(trend_prefix(&small, Some((1.0, "", 2))), (1.0, ""));
+        assert_eq!(trend_prefix(&volts, None), (1.0, ""));
+    }
+
+    /// The marks share their decimals: the read-out's count and a place more, no more than three past the labels'.
+    #[test]
+    fn the_marks_share_one_set_of_decimals() {
+        // a steady 2.5 V on 10 V at 4.5 digits (a count of 1 mV), the axis the narrowest
+        let d = mark_decimals(Some(1e-3), 0.0002, 1.0);
+        assert_eq!(d, 4);
+        assert_eq!([2.500_04, 2.5, 2.499_96].map(|v| mark_text(v, 1.0, d)), ["2.5000", "2.5000", "2.5000"]);
+        // millivolts of noise on 1 V at 5.5 digits (a count of 10 uV)
+        let d = mark_decimals(Some(1e-5), 0.0002, 1.0);
+        assert_eq!([-0.0035, -0.003_815_2, -0.004_24].map(|v| mark_text(v, 1.0, d)), ["-0.003500", "-0.003815", "-0.004240"]);
+        // volts on show while the read-out is on 100 mV (a count of 10 uV): a thousandth of the 1 V step
+        let d = mark_decimals(Some(1e-5), 1.0, 1.0);
+        assert_eq!(d, 3);
+        assert_eq!([4.521_01, 1.670_254, 1.437_072, -0.000_01].map(|v| mark_text(v, 1.0, d)), ["4.521", "1.670", "1.437", "0.000"]);
+        // no reading yet: by the axis alone, three places past its labels' (20 mV steps: whole millivolts)
+        assert_eq!(mark_decimals(None, 0.02, 1e-3), 3);
+        assert_eq!(mark_text(f64::NAN, 1.0, 3), "---");
+    }
 
     #[test]
     fn a_magnified_axis_gets_two_to_five_round_ticks_inside() {

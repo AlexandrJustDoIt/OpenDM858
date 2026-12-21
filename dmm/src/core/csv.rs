@@ -25,7 +25,7 @@ use crate::reading::{scpi_number, Unit};
 /// The first line.
 pub const HEADER: &str = "seq,time_s,timestamp,value,unit,function,range,status\n";
 
-const FLAGS: [(Status, &str); 12] = [
+const FLAGS: [(Status, &str); 17] = [
     (Status::OVERLOAD, "OVERLOAD"),
     (Status::SATURATED, "SATURATED"),
     (Status::NO_SIGNAL, "NO_SIGNAL"),
@@ -38,6 +38,11 @@ const FLAGS: [(Status, &str); 12] = [
     (Status::LIMIT_LO, "LIMIT_LO"),
     (Status::LIMIT_HI, "LIMIT_HI"),
     (Status::RANGE_SET, "RANGE_SET"),
+    (Status::PEAKS_OVER, "PEAKS_OVER"),
+    (Status::SETTLING, "SETTLING"),
+    (Status::UNSTEADY, "UNSTEADY"),
+    (Status::SENSE_OPEN, "SENSE_OPEN"),
+    (Status::UNDERRANGE, "UNDERRANGE"),
 ];
 
 /// How the readings' times become stamps: the system clock's time of the core's time zero, in Unix nanoseconds, and
@@ -68,7 +73,7 @@ pub fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, stamps:
     let (unit, function, range) = match memory.config(r.cfg) {
         Some(c) => {
             let unit = match c.quantity {
-                Quantity::Measured => unit_name(c.function.unit()),
+                Quantity::Measured => unit_name(c.unit()),
                 Quantity::Db { .. } => "dB",
                 Quantity::Dbm { .. } => "dBm",
             };
@@ -104,6 +109,9 @@ fn unit_name(u: Unit) -> &'static str {
         Unit::Hertz => "Hz",
         Unit::Second => "s",
         Unit::DegreeCelsius => "degC",
+        Unit::DegreeFahrenheit => "degF",
+        Unit::Kelvin => "K",
+        Unit::Watt => "W",
         Unit::None => "",
     }
 }
@@ -151,6 +159,7 @@ mod tests {
         MeasConfig {
             function,
             sensor: None,
+            temp_unit: Default::default(),
             range,
             auto: false,
             period_ns: 6_250_000,
@@ -163,7 +172,7 @@ mod tests {
     }
 
     fn reading(seq: u64, t_ns: u64, cfg: u16, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns, aperture_ns: 100_000_000, n: 16, cfg: ConfigKey(cfg), value, status, aux: None }
+        Reading { seq, t_ns, aperture_ns: 100_000_000, n: 16, cfg: ConfigKey(cfg), value, status, aux: None, power: None }
     }
 
     #[test]
@@ -190,7 +199,7 @@ mod tests {
         let memory = Memory::new(16);
         let mut table = ConfigTable::default();
         let dcv = table.key(config(Function::Dcv, 2, Quantity::Measured));
-        let db = table.key(config(Function::Acv, 1, Quantity::Db { reference: 1.0 }));
+        let db = table.key(config(Function::Acv, 1, Quantity::Db { ohm: 600.0, reference: 0.0 }));
         memory.sync_configs(&table);
         memory.push(&reading(0, 5_000_000_000, dcv.0, -6.25665493e-6, Status::NONE));
         memory.push(&reading(1, 5_400_000_000, dcv.0, 12.5, Status::OVERLOAD | Status::LIMIT_HI));

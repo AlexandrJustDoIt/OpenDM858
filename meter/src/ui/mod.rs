@@ -32,10 +32,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use i_slint_core::input::{TouchHistory, TouchPhase};
+use i_slint_core::lengths::LogicalPoint;
+use i_slint_core::platform::InternalEvent;
 use opendm858_render::{Canvas, Rect};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError};
+use slint::platform::{Platform, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize, PlatformError};
 
 use crate::app::{Action, App, Screen};
 use crate::input::gesture::{Area, ChartGesture, Gestures, Out, Pointer};
@@ -75,6 +78,11 @@ pub struct SlintView {
     /// The lines of the frame an item was drawn on in the screen's last drawing (`under::Frame`).
     lines: Vec<bool>,
     fixed_time: Rc<Cell<Option<Duration>>>,
+    /// The platform's start, which Slint's time counts from.
+    start: Instant,
+    /// When the finger the pointer follows was where its step says, on Slint's time: the step's own time, so that a
+    /// flick's speed is the finger's however its steps were delivered (`touches`).
+    pointer_at: Cell<Option<Duration>>,
     cv: Canvas,
     /// The next frame is drawn whole.
     whole: Cell<bool>,
@@ -108,10 +116,11 @@ impl SlintView {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         let fixed_time = Rc::new(Cell::new(scripted.then_some(Duration::ZERO)));
         let aside = icons::Aside::default();
+        let start = Instant::now();
         slint::platform::set_platform(Box::new(MeterPlatform {
             window: window.clone(),
             aside: aside.clone(),
-            start: Instant::now(),
+            start,
             fixed_time: fixed_time.clone(),
         }))
         .map_err(|e| format!("slint platform: {e:?}"))?;
@@ -133,6 +142,8 @@ impl SlintView {
             frame: vec![Xrgb8888::default(); (W * H) as usize],
             lines: vec![false; H as usize],
             fixed_time,
+            start,
+            pointer_at: Cell::new(None),
             cv: Canvas::new(W, H),
             whole: Cell::new(false),
             started: Cell::new(false),
@@ -335,29 +346,30 @@ impl SlintView {
         xrgb::as_words(&self.frame)
     }
 
+    /// The pointer's step, as Slint's touch: its press, move and release - with the step's own time where there is
+    /// one, from which a scrolling list takes a flick's speed - and a lift leaves no pointer behind to hover.
     fn pointer(&self, x: i32, y: i32, ev: Pointer) {
-        let position = LogicalPosition::new(x as f32, y as f32);
-        let button = PointerEventButton::Left;
         let w = self.window.window();
+        let touch = |phase, position| {
+            WindowEvent::internal(InternalEvent::Touch {
+                id: 0,
+                position,
+                phase,
+                event_time: self.pointer_at.get().map(Into::into),
+                history: TouchHistory::default(),
+            })
+        };
+        let position = LogicalPoint::new(x as f32, y as f32);
         match ev {
-            Pointer::Down => {
-                w.dispatch_event(WindowEvent::PointerMoved { position });
-                w.dispatch_event(WindowEvent::PointerPressed { position, button });
-            }
-            Pointer::Move => w.dispatch_event(WindowEvent::PointerMoved { position }),
-            Pointer::Up => {
-                w.dispatch_event(WindowEvent::PointerReleased { position, button });
-                // a finger leaves no pointer behind to hover
-                w.dispatch_event(WindowEvent::PointerExited);
-            }
+            Pointer::Down => w.dispatch_event(touch(TouchPhase::Started, position)),
+            Pointer::Move => w.dispatch_event(touch(TouchPhase::Moved, position)),
+            Pointer::Up => w.dispatch_event(touch(TouchPhase::Ended, position)),
             Pointer::Cancel => {
-                // the press goes without a click: Exit drops what holds it (a TouchArea cancels), and a release far off
-                // the window clears a press a scrolling list still holds back (Slint delivers it only with a release
-                // of the same button, and off the window it clicks nothing)
+                // the press goes without a click: Exit drops what holds it (a TouchArea cancels), and the finger ends
+                // far off the window, where its release clicks nothing and clears a press a scrolling list still
+                // holds back (Slint's cancel is a release where the finger is)
                 w.dispatch_event(WindowEvent::PointerExited);
-                let off = LogicalPosition::new(-1000.0, -1000.0);
-                w.dispatch_event(WindowEvent::PointerReleased { position: off, button });
-                w.dispatch_event(WindowEvent::PointerExited);
+                w.dispatch_event(touch(TouchPhase::Cancelled, LogicalPoint::new(-1000.0, -1000.0)));
             }
         }
     }
@@ -372,9 +384,9 @@ impl SlintView {
     }
 
     /// Where the trend's grid takes two-finger gestures now: on the main screen, with nothing open over it and the
-    /// trend on show (not another view of its section).
+    /// trend on show (not another view of its section; the trend that stands for a view the function has not).
     fn chart_area(&self, app: &App) -> Option<Area> {
-        let trend = app.section == crate::app::Section::Trend;
+        let trend = app.section_shown() == crate::app::Section::Trend;
         (app.screen == Screen::Main && app.overlays().is_empty() && trend).then(|| Area {
             x: self.ui.get_trend_grid_x().round() as i32,
             y: self.ui.get_trend_grid_y().round() as i32,
@@ -515,7 +527,12 @@ impl View for SlintView {
     /// tap that opened a list, then the next press); a gesture's own steps draw nothing in between.
     fn touches(&mut self, app: &mut App, batch: &[Touch]) {
         let mut stale = true;
+        // each step at its own time on Slint's: the batch's steps are its age before now - a burst a frame gathered
+        // keeps the time between them, where its delivery a millisecond apart read as a flick far faster than the
+        // finger
+        let now = self.fixed_time.get().unwrap_or_else(|| self.start.elapsed());
         for &t in batch {
+            self.pointer_at.set(t.age.map(|a| now.saturating_sub(a)));
             if self.waking(app, t) {
                 continue;
             }
@@ -547,6 +564,7 @@ impl View for SlintView {
                 stale = true;
             }
         }
+        self.pointer_at.set(None);
         // the gestures' moves in the batch, judged as one frame
         for out in self.gestures.flush() {
             if let Out::Chart(c) = out {
@@ -624,9 +642,15 @@ mod tests {
         let (mut v, mut app) = (view(), App::new());
         v.press(&mut app, "ACV").unwrap();
         assert_eq!(app.meter.settings().function, Function::Acv);
+        // MATH: the calculations' list under its button; a pick (on a fixed range) sets it and closes the list
+        app.run(Action::Range(1));
         v.press(&mut app, "Math").unwrap();
-        assert_eq!(app.screen, Screen::Math);
-        // the stand-in for the screen not drawn yet leads back
+        assert!(app.list_open(crate::app::ListKind::Math));
+        v.press(&mut app, "MAX").unwrap();
+        assert_eq!(app.meter.calculation(), opendm858_dmm::core::math::Calculation::Max);
+        assert!(!app.list_open(crate::app::ListKind::Math));
+        // the stand-in for a screen not drawn yet leads back
+        app.run(Action::Screen(Screen::Functions));
         v.press(&mut app, "Back").unwrap();
         assert_eq!(app.screen, Screen::Main);
         let err = v.press(&mut app, "No such button").unwrap_err();
@@ -664,7 +688,7 @@ mod tests {
     #[test]
     fn every_screen_in_the_body_has_its_buttons_and_leads_back() {
         let (mut v, mut app) = (view(), App::new());
-        for s in [Screen::Functions, Screen::Math, Screen::Trigger, Screen::Second] {
+        for s in [Screen::Functions, Screen::Second] {
             app.run(Action::Screen(s));
             v.press(&mut app, "Back").unwrap_or_else(|e| panic!("{s:?}: {e}"));
             assert_eq!(app.screen, Screen::Main, "{s:?}");
@@ -732,23 +756,40 @@ mod tests {
         assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Measurement)));
     }
 
+    /// A folder of the temp dir as the USB stick, with `files` in it: each `name` written `ago` seconds back.
+    fn stick_with(tag: &str, files: &[(String, u64)]) -> App {
+        let root = std::env::temp_dir().join(format!("opendm858-ui-stick-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, ago) in files {
+            let p = root.join(name);
+            std::fs::write(&p, b"update").unwrap();
+            let t = std::time::SystemTime::now() - Duration::from_secs(*ago);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        let mut app = App::new();
+        app.usb.put(Some(crate::app::Stick { root, name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 })).unwrap();
+        app.run(crate::app::Action::FilesOpen);
+        app
+    }
+
     #[test]
-    fn the_update_browser_asks_before_it_installs() {
-        let (mut v, mut app) = (view(), App::new());
-        app.screen = Screen::Browse;
-        app.browse_dir = "/nonexistent".into();
-        app.browse_entries = vec![("opendm858-update.img".into(), false)];
+    fn an_update_on_the_stick_asks_before_it_installs() {
+        let mut v = view();
+        let mut app = stick_with("install", &[("opendm858-update.img".into(), 5)]);
         v.press(&mut app, "opendm858-update.img").unwrap();
+        assert_eq!(app.files_view.file.as_deref(), Some("opendm858-update.img"), "its page");
+        v.press(&mut app, "Install this update").unwrap();
         assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
-        // only Install and Cancel act while it asks; a tap beside them is taken without a word
+        // only Install and Cancel act while it asks, over the settings; a tap beside them is taken without a word
         v.tap(&mut app, 700, 160);
         assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
         assert!(app.toast.is_empty(), "{}", app.toast);
         v.press(&mut app, "Cancel").unwrap();
         assert_eq!(app.install_confirm(), None);
-        assert_eq!(app.screen, Screen::Browse);
+        assert!(app.settings_page().is_some(), "back on the file's page");
         v.press(&mut app, "Close").unwrap();
-        assert_eq!(app.screen, Screen::Main);
+        assert!(app.settings_page().is_none());
     }
 
     #[test]
@@ -809,58 +850,230 @@ mod tests {
         v.render(app);
     }
 
-    /// The update browser on a folder of `n` update files.
+    /// The Limits tab: Off with no counts while the test is off; its switch and limits are the settings' rows, pressed
+    /// where they stand. On, the lamp outlined while a verdict settles and filled once it has held for the steady
+    /// time - a part judged, counted by the side it failed on, with the passed share; why in the reading's unit; the
+    /// window ruler's needle, or the end it is past, and the parts' spread; the parts on the tab row, which CLEAR
+    /// starts over; and the verdict's dot on the tab's name from the trend.
+    #[test]
+    fn the_limits_tab_judges_parts_and_holds_the_test() {
+        use crate::app::{Clock, CoreMeter, Section, SIM_INPUT};
+        use slint::Model;
+        // the simulated clock: a frame's time a measurement, so a verdict holds in frames
+        let mut app = App::start(
+            CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, SIM_INPUT),
+            None,
+            Clock::sim(Duration::from_millis(100)),
+        );
+        let mut v = view();
+        let lamp = |v: &SlintView| {
+            let g = v.ui.global::<Meter>();
+            (g.get_limit_word().to_string(), g.get_limit_lamp(), g.get_limit_state())
+        };
+        let why = |v: &SlintView| v.ui.global::<Meter>().get_limit_why().to_string();
+        let cells = |v: &SlintView| {
+            let c = v.ui.global::<Meter>().get_limit_cells();
+            c.iter().map(|c| format!("{} {}", c.value, c.unit).trim().to_string()).collect::<Vec<_>>()
+        };
+        // a part on the probes for two seconds, past the steady second
+        let part = |app: &mut App, v: &mut SlintView, input: f64| {
+            app.set_input(input);
+            for _ in 0..20 {
+                app.measure();
+            }
+            v.render(app);
+        };
+        app.set_input(0.25);
+        app.run(Action::Section(Section::Limits));
+        app.settle();
+        v.render(&app);
+        assert_eq!(lamp(&v), ("Off".to_string(), 0, 0));
+        assert_eq!(cells(&v), ["---", "---", "---"]);
+        // the test on its own row (its limits 0 V to 1 V): PASS outlined while it settles, then filled - one part
+        v.press(&mut app, "Limit test").unwrap();
+        assert!(app.limit_on);
+        app.settle();
+        v.render(&app);
+        assert_eq!(lamp(&v), ("PASS".to_string(), 1, 1));
+        assert!(why(&v).ends_with(" V inside the low limit") && why(&v).starts_with("0.25"), "{}", why(&v));
+        part(&mut app, &mut v, 0.25);
+        assert_eq!(lamp(&v), ("PASS".to_string(), 3, 1));
+        assert_eq!(cells(&v), ["1 100.0 %", "0", "0"]);
+        // one over the high limit, one good, one under the low limit: each its own part
+        part(&mut app, &mut v, 1.2);
+        assert_eq!(lamp(&v), ("FAIL".to_string(), 4, 2));
+        assert!(why(&v).ends_with(" V over the high limit"), "{}", why(&v));
+        // the ruler: the window in its middle two thirds, the reading (1.2 V) inside its right end
+        let r = v.ui.global::<Meter>().get_limit_ruler();
+        assert!((r.lo - 1.0 / 6.0).abs() < 1e-6 && (r.hi - 5.0 / 6.0).abs() < 1e-6, "{r:?}");
+        assert!(r.needle_on && (r.needle - 1.45 / 1.5).abs() < 1e-3 && r.pin == 0, "{r:?}");
+        part(&mut app, &mut v, 0.5);
+        part(&mut app, &mut v, -0.5);
+        assert_eq!(cells(&v), ["2 50.0 %", "1", "1"]);
+        // past the ruler's left end: no needle, the arrow; the spread from the lowest part (held to the ruler) on
+        let r = v.ui.global::<Meter>().get_limit_ruler();
+        assert_eq!((r.needle_on, r.pin), (false, -1));
+        assert!(r.spread_on && r.spread_from == 0.0 && (r.spread_to - 1.45 / 1.5).abs() < 1e-3, "{r:?}");
+        // the tab row counts the parts
+        assert!(v.ui.global::<Meter>().get_section_count().starts_with("4 parts in"));
+        // the trend on show: the verdict stays in the state the tab's dot is drawn from
+        app.run(Action::Section(Section::Trend));
+        v.render(&app);
+        assert_eq!(lamp(&v).2, 2);
+        assert!(v.visible(&app, "Limits"), "the tab, with its dot");
+        // CLEAR starts the parts over with the readings
+        app.run(Action::TrendClear);
+        app.measure();
+        assert_eq!(app.parts.total(), 0);
+    }
+
+    /// The statistics, grouped: where the readings are, how far they spread, how they came. The readings' own values
+    /// carry a figure space for the place more the average and the deviation have; under the highest and the lowest
+    /// when they came; the readings left out only while there are any.
+    #[test]
+    fn the_statistics_line_up_and_say_when() {
+        use crate::app::{Clock, CoreMeter, Section, SIM_INPUT};
+        use slint::Model;
+        let mut app = App::start(
+            CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, SIM_INPUT),
+            None,
+            Clock::sim(Duration::from_millis(100)),
+        );
+        let mut v = view();
+        app.run(Action::Section(Section::Statistics));
+        for input in [0.25, 0.75, 0.5] {
+            app.set_input(input);
+            for _ in 0..10 {
+                app.measure();
+            }
+        }
+        v.render(&app);
+        let cells: Vec<_> = v.ui.global::<Meter>().get_stat_cells().iter().collect();
+        let names: Vec<_> = cells.iter().map(|c| c.name.to_string()).collect();
+        assert_eq!(names, ["Max", "Average", "Min", "Peak to peak", "Std deviation", "", "Drift", "Rate", ""]);
+        let (max, avg) = (cells[0].value.to_string(), cells[1].value.to_string());
+        assert!(max.ends_with('\u{2007}'), "{max:?}");
+        // the points line up: as many characters after the point, the figure space for the place more
+        let after = |t: &str| t.split('.').nth(1).map(|f| f.chars().count());
+        assert_eq!(after(&max), after(&avg), "{max:?} {avg:?}");
+        assert!(cells[0].note.starts_with("at 0:0") && cells[2].note.starts_with("at 0:0"), "{:?}", cells[2].note);
+        assert_eq!(cells[1].note, "");
+        // an overload: left out, said so
+        app.set_input(2000.0);
+        for _ in 0..10 {
+            app.measure();
+        }
+        v.render(&app);
+        let left = v.ui.global::<Meter>().get_stat_cells().row_data(8).unwrap();
+        assert_eq!(left.name, "Left out");
+        assert!(left.unit == "overload" || left.unit == "overloads", "{left:?}");
+    }
+
+    /// A flick on the settings' Calibration section, 80 px up at 1000 px/s - a step every 8 ms, the lift 8 ms after
+    /// the last - read as the panel's steps reach the meter: the press alone, then its moves in batches a 35 ms frame
+    /// apart; `timed`, each step with its age, else at its delivery, a millisecond after the one before. How far the
+    /// list went when it came to rest.
+    fn flick(v: &mut SlintView, app: &mut App, timed: bool) -> f32 {
+        let list = bind::List::Settings;
+        list.set_scroll(&v.ui, 0.0);
+        v.render(app);
+        let later =
+            |v: &SlintView, ms: u64| v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_millis(ms)));
+        v.touches(app, &[Touch { age: timed.then_some(Duration::ZERO), ..Touch::new(0, Phase::Down, 640, 450) }]);
+        let mut steps: Vec<(u64, Touch)> =
+            (1..=10).map(|k| (8 * k, Touch::new(0, Phase::Move, 640, 450 - 8 * k as i32))).collect();
+        steps.push((88, Touch::new(0, Phase::Up, 640, 370)));
+        // (a frame apart, the clock moving on from wherever it is: a scripted press steps it a second)
+        for at in [35u64, 70, 105] {
+            let batch: Vec<Touch> = steps
+                .iter()
+                .filter(|(ms, _)| *ms <= at && *ms + 35 > at)
+                .map(|&(ms, t)| Touch { age: timed.then(|| Duration::from_millis(at - ms)), ..t })
+                .collect();
+            later(v, 35);
+            if timed {
+                v.touches(app, &batch);
+            } else {
+                for t in batch {
+                    v.touch(app, t);
+                    later(v, 1);
+                }
+            }
+            v.render(app);
+        }
+        for _ in 0..300 {
+            later(v, 16);
+            v.render(app);
+        }
+        -list.scroll(&v.ui)
+    }
+
+    /// The settings glide after a flick as far as the finger was fast: 1000 px/s carries the Measurement section
+    /// (a long one) about as far as Android's fling does (some 200 px past the 80 the finger drew), wherever the
+    /// frame's batches fall. Timed by their delivery the same steps read as 8000 px/s - what flung the list to its end
+    /// on the meter.
+    #[test]
+    fn a_flick_glides_as_far_as_the_finger_was_fast() {
+        let (mut v, mut app) = (view(), App::new());
+        app.run(Action::SettingsOpen(Page::section(SettingsSection::Measurement)));
+        let timed = flick(&mut v, &mut app, true);
+        let delivered = flick(&mut v, &mut app, false);
+        assert!((150.0..450.0).contains(&timed), "{timed} px");
+        assert!(delivered > 3.0 * timed, "{delivered} px");
+    }
+
+    /// The USB stick's Files on a folder of `n` update files, the first the newest (on top).
     fn long_folder(n: usize) -> App {
-        let mut app = App::new();
-        app.screen = Screen::Browse;
-        app.browse_dir = "/nonexistent".into();
-        app.browse_entries = (0..n).map(|i| (format!("update-{i:02}.img"), false)).collect();
-        app
+        stick_with(&format!("long{n}"), &(0..n).map(|i| (format!("update-{i:02}.img"), 60 + i as u64)).collect::<Vec<_>>())
+    }
+
+    fn on_page(app: &App) -> Option<crate::app::settings::Sub> {
+        app.settings_page().and_then(|p| p.sub)
     }
 
     #[test]
-    fn a_long_folder_scrolls_and_a_drag_through_it_installs_nothing() {
+    fn a_long_folder_scrolls_and_a_drag_through_it_opens_nothing() {
+        use crate::app::settings::Sub;
         let (mut v, mut app) = (view(), long_folder(30));
-        // two entries a row, eight rows in the room: the last ones and Close are below it
+        // a file a row: the last ones are below the room
         assert!(v.visible(&app, "update-00.img"));
         assert!(!v.visible(&app, "update-29.img"));
-        assert!(!v.visible(&app, "Close"));
-        // a finger dragged up through the entries scrolls them, and nothing is installed
+        // a finger dragged up through the entries scrolls them, and opens nothing
         finger_drag(&mut v, &mut app, (700, 400), 150);
-        assert_eq!(app.install_confirm(), None);
+        assert_eq!(on_page(&app), Some(Sub::Files));
         assert!(!v.visible(&app, "update-00.img"), "the first rows went up out of the room");
-        // a tap on an entry in a list that scrolls still asks (the press held back, then let go with the lift)
+        // a tap on an entry in a list that scrolls still opens it (the press held back, then let go with the lift)
         v.press(&mut app, "update-29.img").unwrap();
-        assert_eq!(app.install_confirm(), Some("update-29.img"));
-        v.press(&mut app, "Cancel").unwrap();
+        assert_eq!((on_page(&app), app.files_view.file.as_deref()), (Some(Sub::File), Some("update-29.img")));
+        v.press(&mut app, "Back").unwrap();
+        assert_eq!(on_page(&app), Some(Sub::Files));
         // press scrolls to what it presses
         v.press(&mut app, "update-00.img").unwrap();
-        assert_eq!(app.install_confirm(), Some("update-00.img"));
-        v.press(&mut app, "Cancel").unwrap();
+        assert_eq!(app.files_view.file.as_deref(), Some("update-00.img"));
         v.press(&mut app, "Close").unwrap();
-        assert_eq!(app.screen, Screen::Main);
-        v.render(&app);
-        assert!(!v.visible(&app, "update-00.img"));
-        // opened again (Close scrolled it to the end), it starts at the top
-        app.screen = Screen::Browse;
+        assert!(app.settings_page().is_none());
+        // opened again, it starts at the top
+        app.run(crate::app::Action::FilesOpen);
         assert!(v.visible(&app, "update-00.img"));
-        assert!(!v.visible(&app, "Close"));
+        assert!(!v.visible(&app, "update-29.img"));
     }
 
     #[test]
     fn a_second_finger_cancels_a_press_the_list_still_holds_back() {
+        use crate::app::settings::Sub;
         let (mut v, mut app) = (view(), long_folder(30));
+        v.render(&app);
         // the list scrolls, so it holds a press back for a moment: a second finger lands within it
-        v.touch(&mut app, Touch::new(0, Phase::Down, 700, 140));
-        v.touch(&mut app, Touch::new(1, Phase::Down, 800, 300));
-        v.touch(&mut app, Touch::new(0, Phase::Up, 700, 140));
-        v.touch(&mut app, Touch::new(1, Phase::Up, 800, 300));
+        v.touch(&mut app, Touch::new(0, Phase::Down, 700, 230));
+        v.touch(&mut app, Touch::new(1, Phase::Down, 800, 400));
+        v.touch(&mut app, Touch::new(0, Phase::Up, 700, 230));
+        v.touch(&mut app, Touch::new(1, Phase::Up, 800, 400));
         v.fixed_time.set(v.fixed_time.get().map(|t| t + Duration::from_secs(1)));
         v.render(&app);
-        assert_eq!(app.install_confirm(), None, "the held-back press never clicks");
+        assert_eq!(on_page(&app), Some(Sub::Files), "the held-back press never clicks");
         // and the next finger taps as ever
         v.press(&mut app, "update-01.img").unwrap();
-        assert_eq!(app.install_confirm(), Some("update-01.img"));
+        assert_eq!(app.files_view.file.as_deref(), Some("update-01.img"));
     }
 
     #[test]
@@ -883,7 +1096,8 @@ mod tests {
         let mut v = v;
         v.render(&app);
         let a = v.chart_area(&app).expect("the trend's plot");
-        assert_eq!((a.x, a.y, a.w, a.h), (70, 353, 858, 135), "the plot of the section's frame");
+        // (the limit test off: the reading card 217 px tall, the plot 25 px higher and taller than with its row)
+        assert_eq!((a.x, a.y, a.w, a.h), (70, 328, 858, 160), "the plot of the section's frame");
         // a pinch across it steps the span
         let (cx, cy) = (a.x + a.w / 2, a.y + a.h / 2);
         v.touches(&mut app, &[Touch::new(0, Phase::Down, cx - 50, cy)]);
@@ -905,6 +1119,12 @@ mod tests {
             app.run(Action::Section(section));
             assert_eq!(v.chart_area(&app), None, "{section:?}");
         }
+        // the energy's view, picked: the trend stands for it outside the power functions, and takes the gestures
+        app.run(Action::Section(crate::app::Section::Energy));
+        assert!(v.chart_area(&app).is_some(), "DC volts: the trend in the energy's place");
+        app.run(Action::Key(opendm858_dmm::Function::DcPower));
+        assert_eq!(v.chart_area(&app), None, "DC power: the energy");
+        app.run(Action::Key(opendm858_dmm::Function::Dcv));
         app.run(Action::Section(crate::app::Section::Trend));
         assert!(v.chart_area(&app).is_some());
     }
@@ -1026,11 +1246,12 @@ mod tests {
         // every reading as it comes, redraws apart)
         app.set_input(0.0517);
         app.measure();
-        let in_section = |r: &&crate::ui::Rect| r.y >= 291 && r.y + r.h <= 525;
+        // (the limit test off: the card 217 px tall, the section's tab row from 266)
+        let in_section = |r: &&crate::ui::Rect| r.y >= 266 && r.y + r.h <= 525;
         let rects = v.render(&app);
         let area: i32 = rects.iter().filter(|r| !in_section(r)).map(|r| r.w * r.h).sum();
         // and the section takes its own, not the screen up to the digits
-        assert!(rects.iter().all(|r| in_section(&r) || r.y + r.h <= 291), "{rects:?}");
+        assert!(rects.iter().all(|r| in_section(&r) || r.y + r.h <= 266), "{rects:?}");
         assert!(area > 0 && area < 60_000, "a new last digit redraws {area} px");
     }
 
@@ -1043,12 +1264,13 @@ mod tests {
         bar(&mut app, 0.0850);
         v.render(&app);
         let area = |r: &[Rect]| r.iter().map(|r| r.w * r.h).sum::<i32>();
-        // 100 mV, 120 % each way: 0.24 mV a pixel
+        // 100 mV, 140 mV each way: 0.28 mV a pixel
         bar(&mut app, 0.0851);
         assert!(v.bar_frame(&app).0.is_empty(), "a tenth of a millivolt is not a pixel of the bar");
         bar(&mut app, 0.0860);
         let rects = v.bar_frame(&app).0;
-        assert_eq!(rects, [Rect::new(20 + 841, 225, 4, 18)], "a millivolt: four columns of the track's rows");
+        // (the limit test off: the track's rows from 200, with no limits' row over the bar)
+        assert_eq!(rects, [Rect::new(20 + 791, 200, 3, 18)], "a millivolt: three columns of the track's rows");
         // across the zero: from the one end to the other, and still not the track
         bar(&mut app, -0.0910);
         let rects = v.bar_frame(&app).0;
@@ -1063,7 +1285,7 @@ mod tests {
         }
     }
 
-    /// A conversion for the bar: DC volts on the 100 mV range, whose track is 0.24 mV a pixel from -120 to 120 mV.
+    /// A conversion for the bar: DC volts on the 100 mV range, whose track is 0.28 mV a pixel from -140 to 140 mV.
     fn bar_at(app: &mut App, value: f64) {
         app.bar = Some(opendm858_dmm::core::bar::Bar { function: Function::Dcv, value, overload: false, range: 0 });
     }
@@ -1071,7 +1293,8 @@ mod tests {
     #[test]
     fn the_bars_track_is_drawn_as_the_screen_drew_it() {
         // the track is pixels of ours under the screen's items (bar.rs): the card's colour about it, what the range
-        // takes past its full scale at both ends, the range, the fill from the zero in the middle, the limits' lines
+        // shows past the data sheet's span at both ends (a darker shade), the span, the fill from the zero in the
+        // middle, the limits' lines
         let (mut v, mut app) = (view(), App::new());
         bar_at(&mut app, 0.0600);
         (app.limit_on, app.limit_lo, app.limit_hi) = (true, -0.03, 0.09);
@@ -1083,26 +1306,28 @@ mod tests {
             let m = c(a).mix(&c(b), f);
             (m.red() as u32) << 16 | (m.green() as u32) << 8 | m.blue() as u32
         };
-        // the track's rows are 225 to 242, its columns 20 to 1003: 492 of them to the zero, 410 to a full scale
+        // the track's rows are 225 to 242, its columns 20 to 1003: 492 of them to the zero and 140 mV, 422 to the
+        // data sheet's 120 mV
+        let past = mix(t.unlit, t.panel, 0.45);
         for y in [225, 242] {
             assert_eq!(px(&v, 19, y), t.panel, "the card, left of the track");
             assert_eq!(px(&v, 1004, y), t.panel, "and right of it");
-            assert_eq!(px(&v, 20, y), mix(t.unlit, t.panel, 0.45), "past the range's full scale");
-            assert_eq!(px(&v, 20 + 81, y), mix(t.unlit, t.panel, 0.45));
-            assert_eq!(px(&v, 20 + 82, y), t.unlit, "the range, from -100 mV");
+            assert_eq!(px(&v, 20, y), past, "past the data sheet's span, what the range shows to -140 mV");
+            assert_eq!(px(&v, 20 + 69, y), past);
+            assert_eq!(px(&v, 20 + 70, y), t.unlit, "the span, from -120 mV");
             assert_eq!(px(&v, 20 + 491, y), t.unlit, "up to the zero");
             assert_eq!(px(&v, 20 + 492, y), t.bar_fill, "the fill, from the zero");
-            assert_eq!(px(&v, 20 + 737, y), t.bar_fill, "to 60 mV");
-            assert_eq!(px(&v, 20 + 738, y), t.unlit);
-            assert_eq!(px(&v, 20 + 901, y), t.unlit, "the range, to 100 mV");
-            assert_eq!(px(&v, 20 + 902, y), mix(t.unlit, t.panel, 0.45));
-            assert_eq!(px(&v, 1003, y), mix(t.unlit, t.panel, 0.45));
+            assert_eq!(px(&v, 20 + 702, y), t.bar_fill, "to 60 mV");
+            assert_eq!(px(&v, 20 + 703, y), t.unlit);
+            assert_eq!(px(&v, 20 + 913, y), t.unlit, "the span, to 120 mV");
+            assert_eq!(px(&v, 20 + 914, y), past);
+            assert_eq!(px(&v, 1003, y), past, "to 140 mV");
         }
         for x in [20, 500, 1003] {
             assert_eq!((px(&v, x, 224), px(&v, x, 243)), (t.panel, t.panel), "the card over and under the track");
         }
         // the limits: a line of two columns in a cut of four, three rows past the track either way
-        for (value, column) in [(-0.03, 369), (0.09, 861)] {
+        for (value, column) in [(-0.03, 387), (0.09, 808)] {
             for y in [222, 230, 245] {
                 let line: Vec<u32> = (column - 3..column + 3).map(|c| px(&v, 20 + c, y)).collect();
                 let beside = |c: usize| if (225..243).contains(&y) { px(&v, 20 + c, 228) } else { t.panel };
@@ -1117,6 +1342,10 @@ mod tests {
         v.bar_frame(&app);
         assert_eq!(px(&v, 20 + 600, 230), mix(t.fail, t.unlit, 0.72));
         app.limit_on = false;
+        // past the data sheet's span, short of what the range shows: the fill orange
+        bar_at(&mut app, 0.1300);
+        v.bar_frame(&app);
+        assert_eq!(px(&v, 20 + 930, 230), t.warn, "130 mV: orange");
         app.bar = app.bar.map(|b| opendm858_dmm::core::bar::Bar { overload: true, ..b });
         v.bar_frame(&app);
         assert!((0..984).all(|c| px(&v, 20 + c, 230) == t.danger), "from end to end");
@@ -1144,8 +1373,8 @@ mod tests {
         }
         let mark = told(&v);
         bar_at(&mut app, -0.0650);
-        // 5 mV: the twenty columns from 226 to 245
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
+        // 5 mV: the seventeen columns from 264 to 280 (the limit test off: the track's rows from 200)
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 200, 17, 18)]);
         assert_eq!(told(&v), mark, "copied: the screen drew nothing");
         whole(&mut v, &app, "copied");
         // the range's list hangs from its button over the track's columns 197 to 294, the fill's end among them
@@ -1170,7 +1399,7 @@ mod tests {
         v.bar_frame(&app);
         let mark = told(&v);
         bar_at(&mut app, -0.0650);
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 226, 225, 20, 18)]);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 264, 200, 17, 18)]);
         assert_eq!(told(&v), mark, "the list is gone: copied");
         whole(&mut v, &app, "after the list");
         // the settings take the whole screen: the bar is out of sight, and a move of it draws nothing
@@ -1183,7 +1412,7 @@ mod tests {
         v.render(&app);
         whole(&mut v, &app, "the settings gone");
         // a page in the reading's place, and back: the track as it is now, under nothing
-        app.run(Action::Screen(Screen::Math));
+        app.run(Action::Screen(Screen::Functions));
         v.render(&app);
         bar_at(&mut app, -0.0200);
         v.bar_frame(&app);
@@ -1193,7 +1422,7 @@ mod tests {
         whole(&mut v, &app, "back from the page");
         let mark = told(&v);
         bar_at(&mut app, -0.0100);
-        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 410, 225, 41, 18)]);
+        assert_eq!(v.bar_frame(&app).0, [Rect::new(20 + 422, 200, 35, 18)]);
         assert_eq!(told(&v), mark);
         whole(&mut v, &app, "copied again");
     }
@@ -1293,7 +1522,8 @@ mod tests {
             app.measure();
             for r in v.render(&app) {
                 drawn += r.w * r.h;
-                assert!(r.y >= 291 && r.y + r.h <= 525, "a scroll redraws the section only: {r:?}");
+                // (the limit test off: the section from 266)
+                assert!(r.y >= 266 && r.y + r.h <= 525, "a scroll redraws the section only: {r:?}");
             }
         }
         assert!(drawn > 0, "the readings moved");
@@ -1352,6 +1582,8 @@ mod tests {
         );
         app.set_input(0.05);
         app.set_noise(0.02).unwrap();
+        // on 100 mV by hand: swings this wide reach past the range, and autorange would take them to 1 V
+        app.run(Action::Range(0));
         app.run(Action::TrendSpanSet(crate::app::TrendSpan::S10));
         for _ in 0..300 {
             app.measure();
@@ -1517,7 +1749,7 @@ mod tests {
                 step(&mut v, &mut app, id.name());
             }
             // a page takes the section's place: the window's own colour between its cards, no chart
-            app.run(Action::Screen(Screen::Math));
+            app.run(Action::Screen(Screen::Functions));
             step(&mut v, &mut app, "a page");
             app.run(Action::Back);
             step(&mut v, &mut app, "the page gone");
@@ -1839,7 +2071,8 @@ mod tests {
         }
         let px = v.canvas(&app).px.clone();
         let danger = app.theme.danger;
-        let ticks = (70..928).filter(|&x| (353..358).any(|y| px[(y * W + x) as usize] == danger)).count();
+        // (the chart's top at 328 while the limit test is off)
+        let ticks = (70..928).filter(|&x| (328..333).any(|y| px[(y * W + x) as usize] == danger)).count();
         assert!(ticks > 0, "a red tick at the top of the chart");
     }
 

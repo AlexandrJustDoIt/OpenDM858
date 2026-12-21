@@ -24,10 +24,14 @@ pub enum Function {
     Period,
     Freq,
     Sensor,
+    /// Power, volts and amps at once (docs/components/DCPower.md): the mean of their product, and their means.
+    DcPower,
+    /// Power of an AC load: real power, and the volts' and the amps' RMS.
+    AcPower,
 }
 
 impl Function {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Dcv,
         Self::Acv,
         Self::Dci,
@@ -40,7 +44,14 @@ impl Function {
         Self::Period,
         Self::Freq,
         Self::Sensor,
+        Self::DcPower,
+        Self::AcPower,
     ];
+
+    /// The power functions: their range is the amps', autorange judges the amps.
+    pub const fn is_power(self) -> bool {
+        matches!(self, Self::DcPower | Self::AcPower)
+    }
 
     /// The stock protocol's function number.
     pub const fn wire(self) -> WireFunction {
@@ -57,6 +68,8 @@ impl Function {
             Self::Period => WireFunction::Period,
             Self::Freq => WireFunction::Freq,
             Self::Sensor => WireFunction::Sensor,
+            Self::DcPower => WireFunction::DcPower,
+            Self::AcPower => WireFunction::AcPower,
         }
     }
 
@@ -74,6 +87,8 @@ impl Function {
             WireFunction::Period => Self::Period,
             WireFunction::Freq => Self::Freq,
             WireFunction::Sensor => Self::Sensor,
+            WireFunction::DcPower => Self::DcPower,
+            WireFunction::AcPower => Self::AcPower,
         }
     }
 
@@ -89,12 +104,13 @@ impl Function {
             Self::Cap => key::CAP,
             Self::Freq => key::FREQ,
             Self::Cont => key::CONT,
-            // Four-wire, diode, period and sensor are shifted keys; the caller has to send SHIFT first.
-            Self::Ohm4 | Self::Diode | Self::Period | Self::Sensor => key::SECOND,
+            // Four-wire, diode, period and sensor are shifted keys; the caller has to send SHIFT first. The stock has
+            // no power: no key of its own either.
+            Self::Ohm4 | Self::Diode | Self::Period | Self::Sensor | Self::DcPower | Self::AcPower => key::SECOND,
         }
     }
 
-    /// Unit of the reading.
+    /// Unit of the reading (the Sensor function's in Celsius: [`Settings::unit`] has the unit it reads in).
     pub const fn unit(self) -> crate::reading::Unit {
         use crate::reading::Unit;
         match self {
@@ -105,6 +121,7 @@ impl Function {
             Self::Period => Unit::Second,
             Self::Freq => Unit::Hertz,
             Self::Sensor => Unit::DegreeCelsius,
+            Self::DcPower | Self::AcPower => Unit::Watt,
         }
     }
 
@@ -123,12 +140,14 @@ impl Function {
             Self::Period => "PERIOD",
             Self::Freq => "FREQ",
             Self::Sensor => "SENSOR",
+            Self::DcPower => "DCW",
+            Self::AcPower => "ACW",
         }
     }
 
-    /// True for the functions whose ranges were recovered from the app.
+    /// True for the functions whose ranges were recovered from the app, and power's (the current ranges).
     pub const fn has_ranges(self) -> bool {
-        matches!(self, Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4)
+        matches!(self, Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4 | Self::DcPower | Self::AcPower)
     }
 }
 
@@ -153,6 +172,43 @@ impl Range {
             Self::Auto
         } else {
             Self::Index(v as u8)
+        }
+    }
+}
+
+/// The DC volt input impedance of the 100 mV and 1 V ranges: the divider's (about 10 MOhm there; 11.2 MOhm from the
+/// 10 V range up, which always have it) or more than 10 GOhm with the divider off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputZ {
+    #[default]
+    Divider,
+    High,
+}
+
+impl InputZ {
+    pub const ALL: [InputZ; 2] = [Self::Divider, Self::High];
+
+    /// The impedance as the settings name it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Divider => "10 M\u{3a9}",
+            Self::High => ">10 G\u{3a9}",
+        }
+    }
+
+    /// The word the settings file keeps.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Divider => "10M",
+            Self::High => "10G",
+        }
+    }
+
+    /// The front end's DC volt input.
+    pub const fn dcv_input(self) -> opendm858_hal::dm858::frontend::DcvInput {
+        match self {
+            Self::Divider => opendm858_hal::dm858::frontend::DcvInput::Divider,
+            Self::High => opendm858_hal::dm858::frontend::DcvInput::High,
         }
     }
 }
@@ -224,13 +280,13 @@ impl Rate {
 
     /// The reading resolution the manual ties to this rate and function, in half digits doubled (5½ =
     /// 11). The rate decides for DCV/ACV/DCI/ACI/2WR/4WR (Slow = 5½, Medium and Fast = 4½); the other
-    /// functions keep a fixed resolution — Sensor 5½, Continuity/Diode 4½, Freq/Period 5½, Cap 3½
-    /// (DM858 Series User Manual 5.2).
+    /// functions keep a fixed resolution — Sensor 5½, Continuity/Diode 4½, Freq/Period 5½ (DM858 Series
+    /// User Manual 5.2) — and Cap 4½, a place more than the manual's 3½ (docs/resolution.md).
     pub fn resolution_halves(self, function: Function) -> u8 {
         match function {
             Function::Sensor | Function::Freq | Function::Period => 11,
             Function::Cont | Function::Diode => 9,
-            Function::Cap => 7,
+            Function::Cap => 9,
             _ => match self {
                 Self::Slow => 11,
                 Self::Medium | Self::Fast => 9,
@@ -254,6 +310,8 @@ impl Rate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub function: Function,
+    /// The unit the Sensor function's temperatures are read in.
+    pub temp_unit: TempUnit,
     pub range: Range,
     pub rate: Rate,
     /// Display digits, 4..=7; the DM858 is a 6.5-digit meter.
@@ -265,18 +323,92 @@ pub struct Settings {
     /// AD1 input chopper (R22 bits 4:3). On by default; disabling can reduce offset steps but
     /// increases drift/noise. Exposed for DCV/DCI/ohm troubleshooting.
     pub chop: bool,
+    /// The DC volt input impedance of the 100 mV and 1 V ranges.
+    pub input_z: InputZ,
+    /// DC power: the volts at the load, through Sense LO.
+    pub power_sense: bool,
+}
+
+impl Settings {
+    /// The unit readings are in: the function's, a temperature's in the unit chosen.
+    pub fn unit(&self) -> crate::reading::Unit {
+        if self.function == Function::Sensor {
+            self.temp_unit.unit()
+        } else {
+            self.function.unit()
+        }
+    }
+}
+
+/// The unit temperatures are read, shown and answered in (the Sensor function's; SCPI's `UNIT:TEMPerature`). The
+/// sensors read in degrees Celsius; the core turns that into this unit, so everything after it - the read-out, the
+/// trend, the statistics, the limits, the logs, SCPI - is in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TempUnit {
+    #[default]
+    C,
+    F,
+    K,
+}
+
+impl TempUnit {
+    pub const ALL: [TempUnit; 3] = [Self::C, Self::F, Self::K];
+
+    /// Its SCPI letter (`UNIT:TEMP?`, a saved setting).
+    pub const fn letter(self) -> &'static str {
+        match self {
+            Self::C => "C",
+            Self::F => "F",
+            Self::K => "K",
+        }
+    }
+
+    pub const fn unit(self) -> crate::reading::Unit {
+        use crate::reading::Unit;
+        match self {
+            Self::C => Unit::DegreeCelsius,
+            Self::F => Unit::DegreeFahrenheit,
+            Self::K => Unit::Kelvin,
+        }
+    }
+
+    /// A temperature in degrees Celsius, in this unit.
+    pub fn from_celsius(self, c: f64) -> f64 {
+        match self {
+            Self::C => c,
+            Self::F => c * 9.0 / 5.0 + 32.0,
+            Self::K => c + 273.15,
+        }
+    }
+
+    /// A temperature in this unit, in degrees Celsius.
+    pub fn to_celsius(self, v: f64) -> f64 {
+        match self {
+            Self::C => v,
+            Self::F => (v - 32.0) * 5.0 / 9.0,
+            Self::K => v - 273.15,
+        }
+    }
+
+    /// A temperature in unit `from`, in this unit.
+    pub fn from(self, from: TempUnit, v: f64) -> f64 {
+        self.from_celsius(from.to_celsius(v))
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             function: Function::Dcv,
+            temp_unit: TempUnit::C,
             range: Range::Auto,
             rate: Rate::Medium,
             digits: 6,
             auto_zero: true,
             sensor_type: opendm858_hal::dm858::sensor::SensorType::TcK,
             chop: true,
+            input_z: InputZ::Divider,
+            power_sense: false,
         }
     }
 }
@@ -346,6 +478,6 @@ mod tests {
         assert_eq!(Rate::fixed_for(Function::Sensor), Some(Rate::Slow));
         assert_eq!(Rate::fixed_for(Function::Cap), Some(Rate::Slow));
         assert_eq!(Rate::Fast.resolution_halves(Function::Diode), 9);
-        assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 7);
+        assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 9);
     }
 }

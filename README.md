@@ -7,8 +7,9 @@ small Rust application that runs the meter directly. It boots over USB (FEL) or 
 recovery slot of the meter's own eMMC - next to the stock system, which keeps booting untouched. Measurements are
 real and verified against a calibrated Fluke.
 
-> **Status: working on the unit.** DCV/ACV/DCI/ACI, 2WR/4WR, capacitance, frequency and period all measure; the
-> big ones are checked against a Fluke reference (see [docs/dm858-reference-measurements.md](docs/dm858-reference-measurements.md)).
+> **Status: working on the unit.** DCV/ACV/DCI/ACI, 2WR/4WR, capacitance, frequency and period all measure, and DC
+> and AC power; the big ones are checked against a Fluke reference (see
+> [docs/dm858-reference-measurements.md](docs/dm858-reference-measurements.md)).
 > It is an experiment, not a calibrated instrument - read the [disclaimer](#disclaimer).
 
 <table>
@@ -45,12 +46,17 @@ real and verified against a calibrated Fluke.
 ## What OpenDM858 does
 
 - **The twelve functions of the meter**: DCV, ACV, DCI, ACI, 2WR and 4WR resistance, capacitance, continuity,
-  diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor), frequency and period - with autorange,
-  the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
+  diode, temperature (thermocouples B/E/J/K/N/R/S/T, RTD, thermistor, a 1N4148 diode), frequency and period - with
+  autorange, the stock's scan rates, REL/dB/dBm, statistics and a second measurement on screen.
+- **DC and AC power**, which the stock meter does not have: the volts and the amps measured at once, the watts with
+  them beside the reading (AC with the power factor and the apparent power), DC power's volts at the load through
+  the 4-wire Sense LO jack (SENSE), and the energy - watt-hours, amp-hours and the time measured - on a tab of its
+  own ([docs/components/DCPower.md](docs/components/DCPower.md)).
 - **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
-  it, a limit test with PASS/FAIL, a continuous bar graph, and under them the trend, the histogram and the
-  statistics of the readings on tabs; fourteen themes (dark, light, high contrast, amber, paper, ...) and
-  selectable value fonts - including the stock meter's own seven-segment face and the fonts you add yourself.
+  it, a limit test with PASS/FAIL and a chime once a part passes, a continuous bar graph, and under them on tabs
+  the trend, the histogram, the statistics and the limit test (its verdict, the parts passed and failed, the limits);
+  fifteen themes (dark, light, high contrast, amber, a red night, ...) and selectable value fonts - including the
+  stock meter's own seven-segment face and the fonts you add yourself.
   Multi-touch: two fingers zoom the trend's time span and magnify its fitted values - across, up and down or both,
   in one gesture - and pan its time; a double tap resets the view; long lists and the settings scroll.
 - **The curtain**: pulled down from the middle of the top bar, or opened at a tap - the switches one reaches for
@@ -63,16 +69,20 @@ real and verified against a calibrated Fluke.
   595-driven input relays and the RTC.
 - **A per-unit calibration**: the meter's own `cali_*.cal` files are copied from its stock partition at boot -
   each meter measures with its own factory calibration, nothing is baked into the image.
-- **The usual bench meter behaviour**: a stable DM40-style output rhythm (the reading stands between updates),
+- **The usual bench meter behaviour**: a reading that stands between its updates,
   fast autorange (a wrong range is named in half a second), overrange indication, and the counter-window
   restarts of the HY3131 handled the way the stock firmware does.
-- **Network**: SSH without a password, SCPI for logging (`opendm858-dmmd` - including the internal temperature
-  for tempco work), and the meter's screen in a web browser on the network (`http://<meter>/`), where
-  *Remote control* (on the curtain, or in the settings' Network section) makes the mouse the touch screen.
+- **Network**: SSH without a password; remote control by programs - SCPI in Keysight's Truevolt language (or the
+  34401A's) over VXI-11 and the raw socket, found by VISA tools and mDNS ([docs/scpi.md](docs/scpi.md)); and the
+  meter's screen in a web browser on the network (`http://<meter>/`), where *Remote control* (on the curtain, or in
+  the settings' Network section) makes the mouse the touch screen.
 - **Settings like a tablet's**: a column of sections and the open one's rows in cards - switches, choices, lists
   under their button, a keyboard for each kind of value (a number with its units, an address, a date, a time, the
   letters) that refuses what the field cannot hold and says why; the network's changes wait for APPLY, and what
   cannot be undone waits for a second tap.
+- **The USB stick's files**: Settings → USB stick → Files (or FILES in the curtain's USB pane) walks the whole
+  stick, a folder at a time - renames, deletes (a second tap), installs an update from it - and the web page
+  downloads them. Display → *Bar graph* off gives the bar's room to the trend.
 - **Safe installation**: the stock system, its calibration and licence live in partitions that are never
   written; OpenDM858 boots from USB or from the recovery slot, and one choice in the settings brings the stock back.
 
@@ -104,6 +114,10 @@ the serial number in About comes from the same file.
 <td><img src="docs/images/curtain-network.png" alt="The curtain with the network's details: the addresses and a code to scan for the remote page"></td>
 <td><img src="docs/images/curtain-pulled.png" alt="The curtain pulled half way down, the trend going on under it"></td>
 </tr>
+<tr>
+<td><img src="docs/images/power-dark.png" alt="DC power: the watts, with the volts and the amps they came from beside them"></td>
+<td><img src="docs/images/energy-light.png" alt="AC power's energy: watt-hours, amp-hours, the time measured and the averages, in the light theme"></td>
+</tr>
 </table>
 
 ## Status
@@ -123,8 +137,8 @@ Verified on the unit against a calibrated Fluke (details and the numbers: the
   loader is backed up and one command away (`emmc-install.sh loader restore`); details in
   [the boot notes](docs/dm858-boot.md).
 
-Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference, and the SCPI daemon. The
-checklist lives in the [reference measurements](docs/dm858-reference-measurements.md).
+Still open: the Sensor function (thermocouples, RTD, thermistor) against a reference. The checklist lives in the
+[reference measurements](docs/dm858-reference-measurements.md).
 
 The system runs from RAM (FEL boot) or from the stock loader's recovery slot; it mounts the meter's own rigol
 and data partitions - each meter measures with its own factory calibration, copied from `/rigol/data` to
@@ -190,7 +204,8 @@ happens:
 
 Over the network the meter finds a newer release by itself (see [Updating](#updating)). From a USB stick: put
 `OpenDM858Update.GEL` on it, plug it in and press *Install from the USB stick* in the settings' Updates section:
-the app opens the stick in a file browser. Pick the file and confirm *Install this update?*. When the meter boots with our loader and
+the app opens the stick's Files. Open the file, press *INSTALL* and confirm *Install this update?*. When the meter
+boots with our loader and
 the update brings another, that goes in first (the one it replaces is kept until the new one reads back right);
 then the recovery slot is rewritten - the system runs from RAM, so
 this is safe - and the meter restarts into the new version. A stock loader stays. The slot's previous content is kept
@@ -280,10 +295,12 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   | RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s (USB 2.0 port) |
   | RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
   | RTL8188EU (2.4 GHz, N150; also TP-Link's `2357:010c`) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data - use one of the sticks above there |
+  | RTL8188CUS / RTL8192CU (2.4 GHz; the Edimax EW-7811Un `7392:7811` and the like) | `rtl8xxxu` | not tried on the meter yet |
 
   One stick at a time: the meter joins with the first it finds. Several on one hub without a supply of its own can
   also be more than the port feeds: the MT7921AU starting its radio took the whole hub off the bus every time with
-  two other sticks powered beside it, some of the times with one, and never alone.
+  two other sticks powered beside it, some of the times with one, and never alone. A stick that drops off like
+  that three times in a minute stops Wi-Fi, so the hub stays up, and the curtain says so; *Apply* starts it again.
 
 - **A USB Ethernet adapter**, for a wire where the meter's own socket is not the one in reach, or a faster one (the
   socket is 100 Mbit/s): plug it into the USB port and the cable into it. The meter **follows the cable**: the
@@ -302,9 +319,10 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 - **The screen in a browser (Remote UI)**: open `http://192.168.50.147/`; *Remote control* lets the
   browser use the meter - see [Remote UI](#remote-ui).
 
-- **SCPI for logging and automation**: `opendm858-dmmd` serves it over TCP (`--scpi 0.0.0.0:5025`), including the
-  internal temperature (`SYST:TEMP?`) for tempco work - on a PC against the simulator, or on the meter with
-  `--device /dev/spidev0.0` while the meter app is not running.
+- **SCPI for logging and automation**: open `TCPIP::<meter>::INSTR` (VXI-11) or `TCPIP::<meter>::5025::SOCKET` in
+  any VISA library - Keysight's Truevolt commands, readings, triggers, statistics, the chip's temperature
+  (`SYST:TEMP?`) for tempco work. See [docs/scpi.md](docs/scpi.md); `opendm858 --serve` answers the same on a PC,
+  against the simulator.
 
 ## Remote UI
 
@@ -338,10 +356,12 @@ and with *Remote control* **On** (off by default; the setting is remembered):
   everything works like on the panel;
 - a command box and quick buttons that run script lines (`input 1.2`, `press FREQ`, `theme candy`,
   `expect function DCV`, ...) - handy for testing and automation;
-- *Upload & install* for updates without a USB stick - see [Updating](#updating).
+- *Upload & install* for updates without a USB stick - see [Updating](#updating);
+- the USB stick's files, a folder at a time, to download.
 
 There is no password, like the SSH above - a trusted network is assumed. With *Remote control* off the page
-only shows the screen, and the meter refuses the browser's touches, commands and uploads.
+only shows the screen, and the meter refuses the browser's touches, commands, uploads and downloads of the stick's
+files.
 
 <p align="center">
   <img src="docs/images/update-web.png" alt="The Remote UI page in a browser: the meter's screen live, the command box, and the Upload & install row with the meter asking Install this update?">
@@ -397,12 +417,13 @@ or *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-25
 - *Channel* - **Stable** (the releases, `v0.0.6`), **RC** (the release candidates too, `v0.0.6-RC`) or **Beta**
   (those and `v0.0.6-beta`). A newer version only, never back to an older one.
 - *Check at start* - on by default; off, the meter only asks when you press *Check now*.
-- *Download* and *What's new* while a newer release is on offer; *Install from the USB stick* for the file browser.
+- *Download* and *What's new* while a newer release is on offer; *Install from the USB stick* opens the stick's
+  Files.
 
 The request names the program and its version, nothing about the meter.
 
-**From a USB stick.** Put `OpenDM858Update.GEL` on a stick, press *Updates → Install from the USB stick*, pick the
-file in the browser and confirm. The update's loader goes in first when the meter boots with ours and it differs;
+**From a USB stick.** Put `OpenDM858Update.GEL` on a stick, press *Updates → Install from the USB stick*, open the
+file, press *INSTALL* and confirm. The update's loader goes in first when the meter boots with ours and it differs;
 then the recovery slot is rewritten - the system runs from RAM, so this is safe - and the meter restarts into the
 new version. The stock-side GEL installer updates the same way, and so does `emmc-install.sh install
 opendm858-boot.img --yes` over ssh (method 3), with `u-boot-sunxi-with-spl.bin` in the same folder. A power cut
@@ -465,8 +486,8 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one 
 | Directory | What it is |
 |---|---|
 | `hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
-| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, SCPI (Rigol, Agilent 34401A, Fluke 45) |
-| `dmmd/` | `opendm858-dmmd`, the SCPI daemon |
+| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI - the language a program drives the meter with (Keysight Truevolt, HP 34401A) |
+| `remote/` | `opendm858-remote`, remote control over the network: the raw SCPI socket, VXI-11 with its portmapper, mDNS |
 | `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
 | `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
@@ -498,9 +519,10 @@ the risk is yours. Do not use it for anything that matters.
   oscilloscopes: its architecture, its installer model (the recovery slot of the stock medium, the update
   package, the switch back to stock) and its README are the template this project follows - and its
   `rtw88`/`rtw89` WLAN drivers and stick-testing are what the meter's WiFi runs on.
-- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for the Rigol DM40 bench multimeter: the DM40 on the bench defined the
-  measurement rhythm of the readings (the capacitance output stands and updates the way the DM40's does) and
-  the numbers everything here was checked against.
+- **[opendm40](https://github.com/opendm40/opendm40)**, the open firmware for Alientek's DM40 (a multimeter,
+  oscilloscope and generator in one), for
+  gathering HYCON's notes on the HY3131 - its SPI note explains the chip's lost last bit
+  ([docs/datasheet](docs/datasheet)).
 - **[NovaOS](https://github.com/Bradyok/novaos-kernel-source)** by Olympian LED, Inc., for publishing the GPL
   source of its Linux port to closely related hardware.
 - **Linux** and **Allwinner/Rockchip** for the kernel support, **U-Boot** for the loader, **BusyBox** for the
@@ -516,7 +538,8 @@ the risk is yours. Do not use it for anything that matters.
 [GPL-2.0-or-later](LICENSE).
 
 The meter program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3, so the
-`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds two fonts,
-both in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0) and DSEG7 Classic (SIL Open Font License
-1.1). No font of the stock firmware is in the repository or the binary; other faces for the value are loaded on
-the meter from `/data/opendm858/fonts`, from files the user owns (`meter/README.md`).
+`opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds three fonts,
+all in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0), and DSEG7 Classic and OpenDM858 Segments,
+DSEG7's segments cut from its 8 (both SIL Open Font License 1.1). No font of the stock firmware is in the repository
+or the binary; other faces for the value are loaded on the meter from `/data/opendm858/fonts`, from files the user
+owns (`meter/README.md`).

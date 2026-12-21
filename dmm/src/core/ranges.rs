@@ -21,6 +21,11 @@ pub fn full_scale(f: Function, r: u8) -> f64 {
     range::full_scale(f.wire(), r as i8)
 }
 
+/// The full scale of a reading of `f` on range `r`: a power range's watts (hal::dm858::range::reading_full_scale).
+pub fn reading_full_scale(f: Function, r: u8) -> f64 {
+    range::reading_full_scale(f.wire(), r as i8)
+}
+
 /// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the rate's digits, so a
 /// range that is not a power of ten takes the decade above it (docs/resolution.md). Continuity and the diode read
 /// their fixed 1 kOhm and 2 V; not a number where a function has no range to count on (the counters, a sensor).
@@ -29,7 +34,7 @@ pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
         Function::Cont => 1000.0,
         Function::Diode => 2.0,
         Function::Freq | Function::Period | Function::Sensor => return f64::NAN,
-        _ => full_scale(f, r),
+        _ => reading_full_scale(f, r),
     };
     if fs <= 0.0 {
         return f64::NAN;
@@ -37,6 +42,16 @@ pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
     let decade = (fs.log10() - 1e-9).ceil() as i32;
     let counts = i32::from(rate.resolution_halves(f).saturating_sub(1) / 2);
     10f64.powi(decade - counts)
+}
+
+/// Where range `r`'s readings overload, in their own unit: the overload point; the power functions' in watts, where
+/// their amps overload at the volts' 40 V (their range is the amps').
+pub fn reading_overload_at(f: Function, r: u8) -> f64 {
+    if f.is_power() {
+        reading_full_scale(f, r) * range::overrange(f.wire(), r as i8)
+    } else {
+        overload_at(f, r)
+    }
 }
 
 /// The reading above which range `r` overloads. Continuity, diode and sensor have no range table and the counters'
@@ -60,6 +75,27 @@ pub fn overloads(f: Function, r: u8, v: f64) -> bool {
     v.is_nan() || v.abs() > overload_at(f, r)
 }
 
+/// The reading a range set by hand shows up to: where its converter is measured linear past its overload point - the
+/// DC volt 100 mV and 1 V ranges to 140 % (`range::shown_to`) - else its overload point. Autorange keeps to the
+/// overload point; between the two a reading is outside the data sheet.
+pub fn shown_to(f: Function, r: u8) -> f64 {
+    if count(f) == 0 || matches!(f, Function::Freq | Function::Period) {
+        return f64::INFINITY;
+    }
+    full_scale(f, r) * range::shown_to(f.wire(), r as i8)
+}
+
+/// A reading of `v` is past what range `r` shows, set by hand (`shown_to`).
+pub fn overloads_shown(f: Function, r: u8, v: f64) -> bool {
+    v.is_nan() || v.abs() > shown_to(f, r)
+}
+
+/// The highest range autorange takes: a function's top - for the current functions and power the range a search starts
+/// on, so a large current never meets the small shunts.
+pub fn auto_top(f: Function) -> u8 {
+    count(f).saturating_sub(1)
+}
+
 /// The range autorange moves to from `r` after a reading of `v` there (`saturated`: the converter's code was at its
 /// rail, so the value says only "too much"). Frequency and period stay on their first range: theirs is the input
 /// amplitude, not the reading.
@@ -68,7 +104,7 @@ pub fn autorange(f: Function, r: u8, v: f64, saturated: bool) -> u8 {
     if n <= 1 || matches!(f, Function::Freq | Function::Period) {
         return 0;
     }
-    let top = n - 1;
+    let top = auto_top(f);
     let r = r.min(top);
     let a = v.abs();
     if saturated || !a.is_finite() {
@@ -94,6 +130,15 @@ mod tests {
         Function::Cap,
         Function::Freq,
     ];
+
+    /// A reading's overload point is in its own unit: watts for power, whose range is the amps'.
+    #[test]
+    fn a_power_reading_overloads_in_watts() {
+        assert!((reading_overload_at(Function::DcPower, 3) - 4.8).abs() < 1e-12, "120 mA at 40 V");
+        assert!((reading_overload_at(Function::AcPower, 6) - 400.0).abs() < 1e-9, "10 A at 40 V, no overrange");
+        assert!((overload_at(Function::DcPower, 3) - 0.12).abs() < 1e-12, "the range's own: the amps'");
+        assert_eq!(reading_overload_at(Function::Dcv, 1), overload_at(Function::Dcv, 1));
+    }
 
     /// Readings from a millionth of the smallest full scale to twice the largest, in fine steps.
     fn grid(f: Function) -> Vec<f64> {
@@ -146,9 +191,10 @@ mod tests {
         assert_eq!(autorange(Function::Dci, 5, 3.1, false), 6);
         assert_eq!(autorange(Function::Dci, 6, 3.1, false), 6);
         assert_eq!(autorange(Function::Dci, 6, 2.6, false), 5);
-        // ACV 100 mV to 10 V overload at the RMS converter's rail, about 105 %
-        assert!(overloads(Function::Acv, 1, 1.06) && !overloads(Function::Acv, 1, 1.04));
-        assert_eq!(autorange(Function::Acv, 2, 1.04, false), 2, "1.04 V would overload 1 V's fit: it stays on 10 V");
+        // AC volts overload at the data sheet's 120 % - AD2's rail on a sine is past it, at about 147 %
+        assert!(overloads(Function::Acv, 1, 1.21) && !overloads(Function::Acv, 1, 1.19));
+        assert_eq!(autorange(Function::Acv, 2, 1.04, false), 2, "1.04 V is over 1 V's full scale: it stays on 10 V");
+        assert_eq!(autorange(Function::Acv, 2, 0.99, false), 1);
     }
 
     #[test]
@@ -166,15 +212,14 @@ mod tests {
         assert!(near(resolution(Function::Dcv, 0, Rate::Medium), 1e-5) && near(resolution(Function::Dcv, 0, Rate::Fast), 1e-5));
         assert!(near(resolution(Function::Acv, 4, Rate::Slow), 0.01), "750 V takes the 1000 V decade");
         assert!(near(resolution(Function::Dci, 5, Rate::Slow), 1e-4) && near(resolution(Function::Ohm2, 6, Rate::Slow), 1e3));
-        assert!(near(resolution(Function::Cap, 0, Rate::Slow), 1e-12), "capacitance is 3.5 digits at any rate");
+        assert!(near(resolution(Function::Cap, 0, Rate::Slow), 1e-13), "capacitance is 4.5 digits at any rate");
         assert!(near(resolution(Function::Cont, 0, Rate::Fast), 0.1) && near(resolution(Function::Diode, 0, Rate::Fast), 1e-3));
         assert!(resolution(Function::Freq, 0, Rate::Slow).is_nan() && resolution(Function::Sensor, 0, Rate::Slow).is_nan());
     }
 
     #[test]
     fn the_overload_points_are_the_documented_overrange() {
-        // 20 % over range everywhere but DCV 1000 V, ACV 750 V and 3 A/10 A (the data sheet), and the ACV ranges the
-        // RMS converter's rail cuts short
+        // 20 % over range everywhere but DCV 1000 V, ACV 750 V and 3 A/10 A (the data sheet)
         for f in RANGED {
             for r in 0..count(f) {
                 let w = f.wire();
@@ -182,7 +227,6 @@ mod tests {
                 let at = overload_at(f, r);
                 match f {
                     Function::Freq => assert!(at.is_infinite()),
-                    Function::Acv if r <= 2 => assert!(at < documented && at >= full_scale(f, r)),
                     _ => assert_eq!(at, documented, "{f:?} range {r}"),
                 }
             }

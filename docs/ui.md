@@ -21,16 +21,16 @@ how to add a screen, the fonts, and the scripts that test it.
   | `meter.slint` | the `Meter` global: every property the screens show and every callback a touch fires |
   | `theme.slint` | the colours (set from `src/theme.rs`, where each theme is a row of one palette table) and the faces |
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
-  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL, MATH, TRIGGER, the settings) and the function keys along the bottom |
+  | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - and the settings: those three at the rail's right end, the slot beside the handle empty) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
   | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
-  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics and the 2ND measurement on one frame |
+  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
-  | `pages.slint` | the screens in the body (Functions, Math, Trigger, 2ND), the update browser, the keyboards |
+  | `pages.slint` | the screens in the body (Functions, 2ND), the install question, the keyboards |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
-  | `fonts/` | Roboto (Apache 2.0) and DSEG7 Classic (SIL OFL), with their licences |
+  | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
 
 - **Between them** (`meter/src/ui/`):
   - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
@@ -39,7 +39,7 @@ how to add a screen, the fonts, and the scripts that test it.
     set to the value it has costs nothing and redraws nothing, so everything is simply set every frame.
   - `actions.rs`: each callback to its `Action`. A list's, a settings row's or a screen's buttons call back with
     their index; the action is looked up in the table `bind.rs` filled for what is on show.
-  - `layout.rs`: what the lists, the screens in the body and the update browser show, and where, as `Button`s (place,
+  - `layout.rs`: what the lists, the screens in the body and the install question show, and where, as `Button`s (place,
     label, value, action, current choice); where the settings' cards and rows go, and the lists under their buttons;
     and what the curtain's tiles and panes say and run. The keyboards place their own keys (`Keyboard::layout`). The
     rail, the reading, the section, the keys and the curtain are laid out in the `.slint` files themselves.
@@ -63,12 +63,41 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
   rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
-  colour, why there is none: warming up, uncalibrated, overload, no specification. Under it the limit test as a
-  button, PASS or FAIL filled, that opens the limits. Across the card's foot the bar graph: continuous, from zero to
-  the newest conversion on a scale that ends where the range overloads, the limits as lines on it. A frequency and a
-  period have no bar: the duty cycle, the pulse width and the reciprocal stand there.
-- **The section** under it shows one of four views on one frame, picked by its tabs (`App::section`, kept in the
-  settings): the trend, the histogram, the statistics, and the 2ND measurement where the front end has one. The tab
+  colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
+  beyond the calibration points, overload, no specification. The power functions have no specification: in its place
+  stand what the watts came from - the volts and the amps (DC power's means, AC power's RMS), right-aligned on one
+  edge, the amps in their range's places, the volts in those of the path's 40 V - and under them AC power's power
+  factor and apparent power. A reading without a number says why there instead, and shows nothing derived from it:
+  "Overload" with the part past its limit (OL in its line: the amps over their range, or the volts over 40 V), or
+  "Unsteady load" for a load that changes at 7 to 12 Hz, where the converters' rebuild cannot follow it: DC power
+  keeps its means, which the converters measure whatever the load does; AC power loses its RMS, which come from the
+  same rebuild.
+  In DC volts, at its foot, the
+  input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input
+  impedance), 11.2 MOhm from 10 V up; over it, in the warning colour, "Peaks over range" when the reading is OL for
+  its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts, alone,
+  when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). While dB is on, SET 0 dB
+  stands at the foot: it makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference
+  follows), and the one line over it is the warning, else the input impedance. Resistance has 4W there, lit while it
+  reads 4-wire; a tap switches between 2-wire and 4-wire. DC power has SENSE at the foot right of its column, lit while
+  the volts are read at the load through Sense LO
+  ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)); a tap switches, and the meter keeps it.
+  With Sense LO open the volts and the watts have no number: "Sense LO open", and under it what to do. Frequency and
+  period are one measurement, the counter's: the one that is not the reading stands there, at the uncertainty's size -
+  the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
+  limit test is a tab of the section (below); the rail has no TRIGGER
+  (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
+  the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
+  the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
+  last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
+  300 ms after a conversion with peaks over its range, so the conversions between a clipped swing's peaks, which
+  look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
+  volts' 40 V; DC power's from the centre. A frequency and a period
+  have no bar: the duty cycle and the pulse width stand there.
+- **The section** under it shows one of six views on one frame, picked by its tabs (`App::section`, kept in the
+  settings): the trend, the histogram, the statistics, the limit test, the energy in the power functions, and the
+  2ND measurement where the front end has one (`App::section_shown`: elsewhere the trend stands for the last
+  two). The tab
   row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
   against. Cursors and a look back belong to the trend: another tab returns it to now.
   - *Trend:* the readings in columns of time; behind them the average since the last clear as a line and one
@@ -86,11 +115,77 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     well under the step below. The average, the deviation's band and the limits as on the trend. Overloads and
     readings without a number stay out of the bars. A clear, a REL change or a new resolution counts again from the
     memory, and a signal spread over more than 4096 steps doubles the step.
-  - *Statistics:* the highest, the lowest and their distance in the reading's places, the average and the standard
-    deviation with one place more, the drift a minute (the slope of the line through the readings, in the places of
-    the range's uncertainty), the readings a second, and how many readings the limit test failed.
+  - *Statistics:* three columns by what they tell, a name at the left and its value right-aligned on one edge with
+    its unit hung after it:
+    - where the readings are: the highest, the average and the lowest, top to bottom as on the trend's strip, with
+      when the highest and the lowest came under their names (the time since the first reading counted);
+    - how far they spread: peak to peak beside the highest, the standard deviation beside the average;
+    - how they came: the drift a minute (the slope of the line through the readings, in the places of the range's
+      uncertainty), the readings a second, and the readings left out of the statistics (overloads, a counter without
+      a signal) while there are any.
+
+    The readings' values are in the reading's places, the average and the deviation one place finer; the others
+    carry a figure space for that place, so a column's points line up and nothing moves as they change. The rows
+    spread over the frame at every height the section has: the first row's digits on its top line, the last row on
+    its bottom line, the middle one halfway. The Energy view uses the same grid.
+  - *Limits:* the limit test ([The limit test](#the-limit-test)): its lamp, where the reading stands in the window,
+    the parts it judged since the last clear, the test and its limits. While it is on, its tab carries a dot in the
+    verdict's colour on every view.
+  - *Energy* (DC and AC power): the power and the current summed over the time measured, since the energy's own
+    RESET or the function's start - CLEAR, the readings', leaves it - in the statistics' grid: the energy, the charge
+    (AC power's from the RMS current) and the time measured, the sums in five digits; the average power and current
+    over that time, and when the count began (its date too from the next day on); and, while there was any, the time
+    the readings had no number, which the sums leave out (`core::energy`). It counts while the readings run free, not
+    while held or triggered.
   - *2nd:* a second function on the same input: its function (a button that opens the functions to pick from),
     SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
+- **The function keys** along the bottom: DC and AC volts, current and power, then resistance, capacitance,
+  continuity, the diode, the counter and the sensor. Resistance and the counter are a key each for two functions -
+  2-wire and 4-wire, frequency and period - and measure the one measuring, else the one last measured
+  (`App::key_function`, kept in the settings); the reading card switches between the two. Resistance's key reads RES
+  whichever it measures (the card's 4W says which); the counter's is named for the one it stands for, FREQ or PERIOD.
+  The power functions' ranges are the amps', all of them on autorange.
+
+### The limit test
+
+The section's Limits tab (`LimitsView` in `section.slint`, `bind::push_limits`), in the statistics' grid:
+- *The lamp* at the left, from the first row's digits' top to the second row's baseline: PASS filled green and FAIL
+  filled red once the verdict has held for the steady time - a part judged, the chime's moment - and outlined in
+  their colour while it settles; Off, or a dash while the test is on and has nothing to judge (an overload, no
+  reading), in a button's outline.
+- *The window ruler* under it, on the third row's digits: the window between the limits in its middle two thirds (a
+  quarter of the window's width either side; limits alike get a window 2 % of their value wide), in the bar graph's
+  colours - the track's for the window, the over-range's quieter grey either side, the limits as lines in their
+  colour. The needle marks the value judged, an arrow at the ruler's end one past it; a line under the track spans the
+  lowest to the highest part judged. It reads the reading while the test is off too, against the limits it would
+  use. Between the lamp and the ruler why, in the reading's own unit and places: how far the value judged - the
+  reading as shown, less REL's reference - is inside the nearer limit, or past the one it failed.
+- *The parts* in the middle, judged since the readings started over (CLEAR on the tab row, a new segment): passed,
+  with the passed share after it, failed under the low limit and failed over the high one. A part is a verdict that
+  held for the steady time (`limit_sound::Parts`), counted once whatever sounds: so moving the probes from part to
+  part is no fail, and a part left on them counts once. The tab row says how many: "36 parts in 4:10".
+- *The test and its limits* at the right: the rows Settings > Measurement has (`settings::limit_rows`), without their
+  lines of explanation, each centred on its row of digits. They are the settings' own components and their taps go
+  through the same tables while the settings are shut; the keyboard opens over the screen and goes back to the tab.
+
+The view's rows stand on the frame's foot, 58 px apart, while the bar graph is on: switching the test on adds the bar
+graph's row of the limits' values and moves the section's top down, and the view stays where the finger is. Without
+the bar graph they spread over the frame like the statistics'.
+
+While the test is on, the tab's name carries a dot in the verdict's colour (as the 2nd's while it measures), so the
+verdict shows from every view; the bar graph's fill turns a quieter red on FAIL. The test's sound - On PASS (Off,
+Chime), On FAIL (Off, Once, Repeat), Steady for (0.5 s, 1 s, 2 s, or one typed on the fourth button, which then shows
+it) and Length (Short, Medium, Long) - is in Settings > Measurement, under the test's rows. With the beeper off the
+sound's rows say so and can do nothing; the steady time and the length neither while nothing sounds.
+
+The sound (`app/limit_sound.rs`) plays once a verdict has held for the steady time, never for as long as a reading
+fails: the chime - the beeper's tone, a quarter note's rest, a fifth over it half as long again - when PASS has held,
+armed by any reading that is not PASS (a FAIL, an overload, the probes off), so every new part chimes and a part
+that stays chimes once; FAIL's note - an octave under the tone, twice a note long - when FAIL has held, once (armed by
+any reading that is not FAIL) or again every 2 s while it holds. An overload and no reading are no verdict. The app
+looks at the newest reading of the function on show each frame (`measure`); the buzzer's thread plays a tune's notes
+at their own pitches over whatever sounds, then does what the core's beeper last asked again (`beep.rs`). A choice is
+heard as it is picked, as a Tone is. Scripts check `expect tune` (chime, fail, none) and `expect tunes` (how many).
 
 ## The curtain
 
@@ -101,7 +196,9 @@ A sheet that comes down from the rail's handle to the function keys, which stay 
   wear their state - the beeper (it mutes every beep), the touch lock, a screenshot and the readings' log (both to a
   USB stick, and without one they say so and do nothing), the theme (its list opens over the messages' place), and
   remote control with who watches; the brightness; and six status tiles that say how things stand in a line or two
-  and open their details: accuracy, the network, the USB stick, the software, power, and All settings (the
+  and open their details: accuracy (the state, the specification in use, the front end's temperature and its
+  drift, or its age once it was read a while ago - the converter chip's own sensor,
+  [accuracy.md](accuracy.md#the-warm-up)), the network, the USB stick, the software, power, and All settings (the
   settings, on the section shown last).
   A tile is a button two keys wide: what is on is the rail's blue, the status tile whose details are open wears an
   open list's outline, one that opens something carries a mark in its corner, a state that is a warning is in the
@@ -207,13 +304,21 @@ leaves there is everything's.
   anywhere else. While the touch screen is locked a finger of the panel reaches nothing from the moment it comes
   down until it lifts, also once the screen has unlocked under it - so the finger that unlocked does not open the
   curtain as it lifts.
-- **The cancel** is three events Slint understands: `PointerExited`, a release far outside the window, and
-  `PointerExited` again. The first drops a `TouchArea`'s press without `clicked`; the release clears a press a
-  `Flickable` still holds back (its first 100 ms). The brightness slider keeps the value it shows on a cancel.
+- **The pointer is Slint's touch** (`platform::InternalEvent::Touch`, from `i-slint-core`, pinned with Slint): a
+  press, its moves and its release, each with the time the finger was there. The panel stamps its events, and the
+  touch reader gives each step its age when it was read (`input::touch`). A frame's drawing lets several steps
+  gather, and the loop hands them to Slint a millisecond apart: timed by that delivery, 8 px every 8 ms read as
+  8000 px/s and a small flick ran the settings to their end. Timed by their stamps, 1000 px/s glides on some 200 px
+  (Android's fling, Slint's on Linux) and 3000 px/s some 1300. Steps without a stamp - a script's, the remote
+  page's - are timed by their delivery.
+- **The cancel**: `PointerExited`, then the touch ended far outside the window. The first drops a `TouchArea`'s
+  press without `clicked`; the release that ends the touch clears a press a `Flickable` still holds back (its first
+  100 ms), and off the window it clicks nothing (Slint's own cancel is a release where the finger is). The
+  brightness slider keeps the value it shows on a cancel.
 - **The double tap** is the trend's own (`Trend::tap`): a tap within 400 ms and 20 px of the last one resets the view
   instead of setting a cursor, so no tap waits to see whether a second follows.
-- **Lists that scroll:** the settings' pane, the lists and the update browser put their rows in a `Flickable`, its
-  `content-y` two-way bound to a property of the meter global (`settings-scroll`, `list-scroll`, `browse-scroll`) so
+- **Lists that scroll:** the settings' pane and the lists put their rows in a `Flickable`, its
+  `content-y` two-way bound to a property of the meter global (`settings-scroll`, `list-scroll`) so
   the meter starts a new page at the top and a script can scroll it. One longer than its room shows a thin bar at its
   right, as long as the share of its rows in sight (`ScrollMark`). A list whose rows fit passes presses on at once and
   draws as before. One that scrolls follows Slint's rules: a press shows after 100 ms, a drag of 8 px within 500 ms
@@ -256,7 +361,11 @@ The Wi-Fi settings are in the settings' Network section: the switch, the network
 sees - the `iw` scan, a line a network, the strongest first, a padlock on the secured - and types another's name),
 the password on the letters. APPLY joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi
 glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on
-a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address).
+a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address). On the meter a thread looks at the stick
+once a second (`net::watch_wifi`): gone between two looks, or back as another interface, is a drop, and three in a
+minute (`net::StickDrops`) - a hub without power of its own, which the radio's start takes off the bus each time
+wpa_supplicant starts it again - stop the supplicant and the stick's radio until the next APPLY, with a line in the
+curtain's list.
 
 The wired settings (*Network → Wired*) belong to the wire, and the wire is where the cable is: the meter's own socket
 or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved
@@ -270,10 +379,12 @@ The whole screen, on its ground (`settings.slint`; the design it is built to is 
 the rail's last button and the curtain's All settings open it on the section shown last; the Display key on
 Display. In the rail's row the title - a section's name, a page's after it - with BACK on a page and CLOSE.
 
-- **The sections** in a column at the left, 56 px each: Measurement, Display, Sound, Network, Date & time, USB stick,
-  Updates, System, About. The open one stands on a piece of the cards' colour; a dot beside one says it wants a look -
-  the warning colour while the network has no link or changes wait for APPLY, or the clock is not set; the text's
-  while a release is on offer (`settings::dots`).
+- **The sections** in a column at the left, 56 px each: Measurement, Calibration, Display, Sound, Network, Date &
+  time, USB stick, Updates, System, About. The column scrolls: it holds more than the screen, and the last one it
+  shows is cut at the screen's foot to say so; a section opened by a key or a script is scrolled into sight. The open
+  one stands on a piece of the cards' colour; a dot beside one says it wants a look - the warning colour while the
+  network has no link or changes wait for APPLY, or the clock is not set; the text's while a release is on offer
+  (`settings::dots`).
 - **The open section** at the right, in groups: each a card under a small title, a report above them where the
   section has something to say (the address the meter has and by what; no Wi-Fi stick; the clock not set). The pane
   scrolls when they are taller than it.
@@ -294,18 +405,91 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
 - **A command that cannot be undone waits for a second tap:** RESTART, SHUT DOWN, FORGET (the Wi-Fi network) and
   RESET (every setting as a new install has it, the network too, applied at once) turn to CONFIRM in the warning
   colour for three seconds, and another section lets them go.
+- **Bar graph** (Display, on as it starts): off, the reading card ends under the digits and the section under it
+  takes the room. A counter keeps the card's band for what it shows there (a duty cycle, a pulse width).
+- **Files** (USB stick; also FILES in the curtain's USB pane and the Updates section's BROWSE): the whole stick, a
+  folder at a time - where it is and what it holds, then its folders by name and its files newest first, each a
+  button with its glyph, its size and its time (`app::stick_files`). A folder opens into it, a file to a page of its
+  own: its size, time and folder, INSTALL for an update (the install question first), RENAME on the letters'
+  keyboard (a name its folder has already is refused - FAT does not tell capitals apart) and DELETE (a second tap; a
+  folder with what is in it, on a worker, never the one the running log is written in). BACK walks up a folder at a
+  time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
+  two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
+- **Temperature** (Measurement): the sensor type, and what it takes. A thermistor: its part, from a list of common
+  ones (generic 10k and 100k 3950 probes, Semitec, Murata, Vishay and TDK parts), which sets its R25 and B, or the
+  two typed. The 1N4148: its line's point, set by typing the temperature it is at now (its forward voltage now is
+  taken), and its slope, -2 mV/K as it starts. Each row's note says what the sensor reads now, in the Sensor
+  function.
+- **Tone** (Sound): the beeper's tone - 1, 2, 3 or 4 kHz, the stock's 2 kHz as it starts; a pick beeps once in it.
+  The driver's own ioctl sets it (`kernel/sunxi/modules/ord_gpio_ctl`, `0x40047809`, the stock's duty kept at every
+  tone); a driver without it beeps at 2 kHz whatever is picked.
+- **dB and dBm** (Measurement): the dB reference (a power in dBm, -120 to 120, 0 as the DM858 starts; SET 0 dB in
+  the reading card takes it from the reading) and the reference resistance (2 to 8000 Ω, 600 Ω as it starts) that dBm
+  and dB take the power in.
+- **Temperature checks after warm-up** (Measurement, off as it starts): once the meter has warmed up the front end's
+  temperature is read again only after a function change; on, every 5 minutes, a short pause in the readings each
+  time ([accuracy.md](accuracy.md#the-warm-up)).
+- **Board configuration** (Measurement): which of the stock's two HY3131 rows the DC volt 100 mV and 1 V ranges take
+  - the stock's `CFGVER`. Auto is the meter's own (`CFG_VER` of its `productconfig.ini`, 0 without one), the one it
+  was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
+  that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
+
+### Calibration
+
+The user's own calibration points, on the stock's calibration files (`app/calibration.rs`; the files and the decode
+in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
+
+- **The section:** Use my calibration, a switch - off, every range reads by the factory's points and the user's are
+  kept for when it is on again; the reference's uncertainty, typed once, as it goes with every point of the user's;
+  the categories, a row each to a page of its own - DC and AC volts, DC and AC current, resistance (2-wire and 4-wire
+  together), capacitance, continuity, the diode, then power - each saying its ranges, first to last, and Factory or
+  how many points of the user's it has (power: Nominal or its points); EXPORT, which puts the factory's files as they
+  are, the user's file and every point in a table (`points.csv`) on the USB stick, in `OpenDM858/calibration/` and a
+  folder of the date and time.
+- **A category's page** has a row per range that has a file, saying Factory or how many points of the user's it has
+  (resistance's under 2-wire and 4-wire). BACK climbs a level at a time: a step to its range, a range to its
+  category, a category to the section.
+- **A range's page** lists its points, the largest reference first: the factory's, their count in a button whose list
+  measures the point again, types its reference or its count, or gives it back to the factory's; the user's, in a
+  factory point's place or beside them; and where a range shows to 140 % (DC and AC volts 100 mV and 1 V) the
+  places at 130 % - and -130 % on DC - that nobody has measured: a point there takes the calibrated span past the
+  factory's full scale. ADD measures a point at any reference of the range; RESET, two taps, forgets the user's
+  points of the range.
+- **The guided step** (MEASURE, or Measure it again): the meter goes to the range at Slow and asks for a steady
+  reference on the input. The true value is the point's and can be typed; MEASURE waits until the reference's
+  uncertainty is typed too. It takes 32 readings, turns their mean back into the converter's count along the lines in
+  use (`hal::calibration::count_for`), and shows that count with its spread, what the factory's points read it as
+  and how far that is off. SAVE makes the point, and the meter goes back to the function, range and rate it was on.
+- **A reading on a range with a point of the user's** carries the reference's uncertainty on top of the data sheet's
+  figure, and the line that gave the period reads "My calibration + 0.002 %" in place of "1 year"
+  ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
+- **Power** (the last category; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps'
+  scale is AC current's calibration, so its steps take what power adds - each a page with what to put on the inputs,
+  ZERO or MEASURE, where it is while it measures, and what it found beside what power read, with SAVE and AGAIN:
+  - **Zeros**, every lead out: DC volts and DC current look that nothing is on the inputs, then DC power runs on each
+    range from 10 A down and takes the amps' zero there and the volts' (their mean over the ranges) - about a minute;
+  - **the volts' scale**, 1 V to 40 V on V and COM: DC volts reads the reference before DC power's count, and again
+    after it to refuse a source that jumped (0.2 %) - only a check: DC current right after DC power reads low for a
+    while;
+  - **AD2's reference ratio** from 1 A up, 0.1 A or more through the current jack: DC current likewise, power on the
+    range DC current read it on - on zeros taken within 15 minutes, as power's zero there moves while currents warm
+    the meter and the ratio would take a stale one for gain.
+
+  Each step runs DC power without SENSE and gives the meter back as it was; SAVE starts a power function on again to
+  read by it. RESET, two taps, forgets power's points: its nominal zeros and scales again.
 
 ### The keyboards
 
 Each kind of value has its own (`keyboard.rs`): it says what it types into and what that takes, shows what is typed,
 and ends with CANCEL and OK. What stood there is shown dim and is taken as it is until the first key replaces it.
 OK refuses a value the field cannot hold, says why in the warning colour, and stays open; a tap beside the keyboard
-lets it go.
+lets it go. The pads - every keyboard but the letters - stand on the screen's centre, wherever they open from (the
+settings, the Limits tab), their keys 100 x 72 px with 28 px digits, the box that shows what is typed 64 px.
 
-- **A number with a unit** (the continuity threshold, the limits) on a pad in the middle of the pane: the digits, a
+- **A number with a unit** (the continuity threshold, the limits) on a pad: the digits, a
   point, a sign where the value may be below zero, and beside them the units the quantity is typed in, largest
   first. A unit's key keeps the number and picks the unit: 10 then mV is 10 mV. The range comes from the function:
   a fifth past its top range's full scale.
@@ -338,6 +522,19 @@ The value is drawn in DSEG7 Classic, bundled in bold italic. Faces a user owns a
 the Value font list by family name. `App::set_value_faces` gets the list; a saved face that is gone gives way to
 DSEG7. A script or a shot loads only DSEG7, so it draws the same on every machine; `OPEN_DM_FONTS_DIR` names
 another folder for both.
+
+**The busy pattern.** When the input's path moves - another function, a range set by hand or by autorange - and half
+a second (`BUSY_AFTER` in `app/text.rs`) passes with no reading on it, the read-out shows no number: the last one is
+of another path. Its last cell runs two neighbouring segments round the ring instead, until the reading comes. The
+core says when the path moved (`Snapshot::path_moved`); a hold, a Single and a program keep the last reading on show,
+as they asked for it. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
+closest to it (five of the 51 Hz panel's): the live loop draws each step at once, as it draws a touch, so that every
+step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
+segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
+f 32, g 64), built by `meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
+pattern's segments are DSEG7's to the pixel (`ui/fonts.rs` tests it in the same rasterizer). The readout's `Digits`
+draw their cells in it with `segments` set. DSEG reserves its name under the SIL Open Font License: a modified
+version carries another.
 
 ## Drawing only what changed
 
@@ -402,8 +599,9 @@ with a list, a toast, another theme and a page over each view.
 
 ### Nor is the bar graph's track
 
-The bar graph's track has a band of its own across the reading card (`bar.rs` draws it: the range and what it takes
-past its full scale, the fill from zero to the newest conversion, the limits' lines in their cuts; the card is the
+The bar graph's track has a band of its own across the reading card (`bar.rs` draws it: the range to its overload
+point and what it shows past that, the fill from zero to the newest conversion, the limits' lines in their cuts; the
+card is the
 two pieces above and below, as the panel is). Its scale's ticks and numbers and the limits' values stay items: they
 change with the range, the track with every conversion.
 
@@ -416,6 +614,16 @@ screen is not asked at all: its items there are none. Where an item does lie on 
 over it, the keyboard's shade - a rectangle of a colour that draws nothing (`bar-drawn`) is moved onto
 what changed, and the screen draws that place again as it does a chart's. What lies over the track is never asked
 of the app's state, so a screen or a list to come needs no word about the bar.
+
+With Display > Bar graph off the card has no band at all: one piece of the card's colour, and the band's watching
+off (`push_under`), so no old track shows where the section now is. The section's own band has moved with it: its
+place is measured again whenever it differs from the one watched, and the chart is drawn into the new one whole.
+The bar's row of the limits' values is there only while the limit test is on: without it the track sits 16 px under
+the digits - as far as the digits are under the card's top - and the card is 25 px shorter; the bar's band is
+measured again where it moved, as the section's is.
+
+In the section's tab row CLEAR (and LIVE, looking back) have a face 8 px short of the row: as clear of the panel
+under them as of the reading card over them, the count of readings on their middle.
 
 ### Nor are the trend's labels
 

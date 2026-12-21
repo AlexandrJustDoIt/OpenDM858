@@ -26,8 +26,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use super::frontend::{
-    AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, Timing, Truth,
-    WireFunction, WireRate,
+    AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, PowerCounts,
+    PowerParts, Timing, Truth, WireFunction, WireRate,
 };
 use super::range;
 use super::sensor::{tc_emf, SensorType};
@@ -38,13 +38,20 @@ const MS: u64 = 1_000_000;
 const RELAY_NS: u64 = 5 * MS;
 /// The input's RC time constants in a settle time: within 3e-7 of the final value.
 const SETTLE_TAUS: f64 = 15.0;
+/// The power functions' converters as a unit has them, for power's calibration to find (`Debug::PowerCounts`): AD2's
+/// reference ratio from 1 A up, the volts' counts a volt, and the true zeros' offsets over the converters' zero on
+/// AGND - the amps' per range, 100 uA to 10 A, and the volts'. Modelled on one meter's (docs/components/DCPower.md),
+/// the small ranges' amps and the volts' scale made up near it.
+pub const SIM_POWER_RATIO: f64 = 3.033;
+pub const SIM_POWER_VOLTS_COUNTS: f64 = 6_247.0;
+pub const SIM_POWER_ZEROS: [f64; 7] = [12.0, 25.0, 60.0, 147.0, 2_206.0, 174.0, 171.0];
+pub const SIM_POWER_VOLTS_ZERO: f64 = 240.0;
 /// A counter gate without a whole input cycle this long after its end reports no signal.
 const NO_SIGNAL_NS: u64 = 1_000 * MS;
-/// The thermocouple's cycle: the cold junction is converted first, then the EMF.
-const CJ_PHASE_NS: u64 = 800 * MS;
-const TC_PHASE_NS: u64 = 700 * MS;
 /// The calibration id the simulator reports: its values need none.
 const SIM_CAL: u32 = 0x5157;
+/// How long a die probe pauses the simulated converter.
+pub const PROBE_NS: u64 = 150 * MS;
 
 /// A change to the simulated input, made from another thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +59,8 @@ enum Change {
     Input(WireFunction, f64),
     ColdJunction(f64),
     Noise(f64),
+    Die(Option<f64>),
+    SenseOpen(bool),
 }
 
 /// A handle on a simulator's inputs for another thread (the simulator itself runs in the core's): a change takes
@@ -77,6 +86,16 @@ impl SimRemote {
 
     pub fn set_noise(&self, share: f64) {
         self.push(Change::Noise(share));
+    }
+
+    /// The die temperature a probe reads (degrees C); `None`: the converter has no die sensor.
+    pub fn set_die(&self, c: Option<f64>) {
+        self.push(Change::Die(c));
+    }
+
+    /// Sense LO unwired: DC power with its volts at the load finds no drop it can trust.
+    pub fn set_sense_open(&self, open: bool) {
+        self.push(Change::SenseOpen(open));
     }
 
     fn push(&self, c: Change) {
@@ -231,11 +250,19 @@ pub struct SimConverter {
     gate: Option<Gate>,
     /// the next conversion's index in the epoch
     index: u64,
-    inputs: [f64; 12],
+    inputs: [f64; 14],
     cold_junction: f64,
     duty: f64,
     hum: Option<Hum>,
     noise: f64,
+    /// every this many conversions one is PEAKS_OVER (0: none)
+    peaks_every: u64,
+    /// the converter chip's temperature a die probe reads (none: no die sensor), and a probe's result with the time it
+    /// is there
+    die: Option<f64>,
+    die_found: Option<(u64, f64)>,
+    /// Sense LO unwired (DC power with its volts at the load); the simulated load has no current path to drop
+    sense_open: bool,
     seen: Log,
     truth: Log,
     /// Ideal: every conversion not yet fetched; Dm858: the result register
@@ -254,6 +281,8 @@ impl SimConverter {
             rate: WireRate::Medium,
             sensor: SensorType::TcK,
             chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
         };
         let mut s = Self {
             profile,
@@ -269,11 +298,15 @@ impl SimConverter {
             grid: Grid { t0: 0, ticks: timing::period_ticks(&cfg), next: 0 },
             gate: None,
             index: 0,
-            inputs: [0.0; 12],
+            inputs: [0.0; 14],
             cold_junction: 25.0,
             duty: 50.0,
             hum: None,
             noise: 0.0,
+            peaks_every: 0,
+            die: None,
+            die_found: None,
+            sense_open: false,
             seen: Log::new(0.0),
             truth: Log::new(0.0),
             queue: VecDeque::new(),
@@ -305,9 +338,49 @@ impl SimConverter {
     pub fn set_input(&mut self, function: WireFunction, value: f64, now_ns: u64) {
         self.advance(now_ns);
         self.inputs[function as usize] = value;
-        if function == self.cfg.function {
+        if self.feeds(function) {
             self.retarget();
         }
+    }
+
+    /// The power functions' volts and amps: DC power the DC volts' and current's inputs, AC power the AC ones' (their
+    /// RMS, in phase).
+    fn power_inputs(&self) -> Option<(f64, f64)> {
+        let (v, i) = match self.cfg.function {
+            WireFunction::DcPower => (WireFunction::Dcv, WireFunction::Dci),
+            WireFunction::AcPower => (WireFunction::Acv, WireFunction::Aci),
+            _ => return None,
+        };
+        Some((self.inputs[v as usize], self.inputs[i as usize]))
+    }
+
+    /// The power functions' counts as the stock front end's watch gives them (`Debug::PowerCounts`): the inputs over
+    /// the modelled unit's zeros, the amps on AC current's scale from its file (the user's points left out: they are
+    /// the meter's reading, not the chip) times [`SIM_POWER_RATIO`] from 1 A up, the volts on its own scale.
+    fn power_counts(&self) -> Option<PowerCounts> {
+        let (volts, amps) = self.power_inputs()?;
+        let range = self.cfg.range.max(0);
+        let chip = super::calibration::UserCal { on: false, ..Default::default() };
+        let aci = super::calibration::power_cal(range, super::model::model(), &chip)
+            .map_or(range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count);
+        let ratio = if super::stock_config::power_drops_ad2rg(range) { SIM_POWER_RATIO } else { 1.0 };
+        Some(PowerCounts {
+            amps: amps / (ratio * aci) + SIM_POWER_ZEROS.get(range as usize).copied().unwrap_or(0.0),
+            volts: volts * SIM_POWER_VOLTS_COUNTS + SIM_POWER_VOLTS_ZERO,
+            n: 32,
+            range,
+            sense: None,
+        })
+    }
+
+    /// An input the configured function reads: its own, or a power function's volts or amps.
+    fn feeds(&self, f: WireFunction) -> bool {
+        f == self.cfg.function
+            || match self.cfg.function {
+                WireFunction::DcPower => matches!(f, WireFunction::Dcv | WireFunction::Dci),
+                WireFunction::AcPower => matches!(f, WireFunction::Acv | WireFunction::Aci),
+                _ => false,
+            }
     }
 
     pub fn input(&self, function: WireFunction) -> f64 {
@@ -338,6 +411,17 @@ impl SimConverter {
         self.noise = share;
     }
 
+    /// Marks every `n`th conversion PEAKS_OVER (none with 0): the meter's peaks watch on a swing clipped past the
+    /// range, which flags the conversions after a peak, not those between.
+    pub fn set_peaks_every(&mut self, n: u64) {
+        self.peaks_every = n;
+    }
+
+    /// The die temperature a probe reads (degrees C); `None`: the converter has no die sensor (the default).
+    pub fn set_die(&mut self, c: Option<f64>) {
+        self.die = c;
+    }
+
     /// Conversions overwritten in the result register before they were fetched (not counting those of an epoch a
     /// configure ended).
     pub fn lost(&self) -> u64 {
@@ -347,7 +431,7 @@ impl SimConverter {
     fn timing_for(&self, cfg: &Config) -> Timing {
         let t = timing::timing(cfg);
         match self.profile {
-            Profile::Ideal => Timing { settle_ns: 0, discard: 0, ..t },
+            Profile::Ideal => Timing { settle_ns: 0, discard: 0, tail_ns: 0, ..t },
             Profile::Dm858 => t,
         }
     }
@@ -362,6 +446,9 @@ impl SimConverter {
 
     /// What the converter is to read of the input: a thermocouple's EMF in volts, else the input.
     fn target(&self) -> f64 {
+        if let Some((v, i)) = self.power_inputs() {
+            return v * i;
+        }
         let u = self.inputs[self.cfg.function as usize];
         if self.is_tc() {
             match (tc_emf(self.cfg.sensor, u), tc_emf(self.cfg.sensor, self.cold_junction)) {
@@ -391,7 +478,8 @@ impl SimConverter {
         }
     }
 
-    /// Where the converter runs out: the RMS converter's rail on ACV 100 mV to 10 V, else 1.5 x full scale.
+    /// Where the converter runs out: AD2's rail on a sine on ACV 100 mV to 10 V (range::ceiling), else 1.5 x full
+    /// scale.
     fn rail(&self) -> f64 {
         let f = self.cfg.function;
         let c = range::ceiling(f, self.cfg.range);
@@ -432,19 +520,6 @@ impl SimConverter {
         h.volts / w * (h.phase.cos() - (w * x as f64 * 1e-9 + h.phase).cos())
     }
 
-    /// A thermocouple's EMF is converted only in its phase, the filter's memory included.
-    fn in_tc_phase(&self, a: u64, b: u64) -> bool {
-        if !self.is_tc() || self.profile != Profile::Dm858 {
-            return true;
-        }
-        if a < self.t_cfg {
-            return false;
-        }
-        let cycle = CJ_PHASE_NS + TC_PHASE_NS;
-        let (pa, pb) = (a - self.t_cfg, b - self.t_cfg);
-        pa / cycle == pb / cycle && pa % cycle >= CJ_PHASE_NS
-    }
-
     /// A conversion ending at `e`.
     fn convert(&mut self, e: u64) -> Conversion {
         let p = ticks_ns(self.grid.ticks);
@@ -457,8 +532,29 @@ impl SimConverter {
         v += self.noise_sample();
         let truth = Truth { value: self.truth.mean(e.saturating_sub(p), e), settled: a >= self.t_settled };
         let mut flags = ConvFlags::NONE;
+        if self.peaks_every > 0 && self.index.is_multiple_of(self.peaks_every) {
+            flags.insert(ConvFlags::PEAKS_OVER);
+        }
         let rail = self.rail();
-        if self.profile == Profile::Dm858 && v.abs() > rail {
+        let power = self.power_inputs().map(|(volts, amps)| {
+            // the watts with their noise, the amps carrying it
+            let amps = if volts != 0.0 { v / volts } else { amps };
+            if self.cfg.function == WireFunction::AcPower {
+                PowerParts { volts: 0.0, amps: 0.0, volts_rms: volts as f32, amps_rms: amps as f32 }
+            } else {
+                PowerParts { volts: volts as f32, amps: amps as f32, volts_rms: volts.abs() as f32, amps_rms: f32::NAN }
+            }
+        });
+        if self.cfg.function == WireFunction::DcPower && self.cfg.power_sense && self.sense_open {
+            flags.insert(ConvFlags::SENSE_OPEN);
+        }
+        if let Some(p) = power {
+            // the amps' converter runs out, not the watts'
+            let amps = if p.amps_rms.is_finite() { p.amps_rms } else { p.amps };
+            if self.profile == Profile::Dm858 && f64::from(amps).abs() > rail {
+                flags.insert(ConvFlags::SATURATED);
+            }
+        } else if self.profile == Profile::Dm858 && v.abs() > rail {
             v = rail.copysign(v);
             flags.insert(ConvFlags::SATURATED);
         }
@@ -478,6 +574,7 @@ impl SimConverter {
             code,
             flags,
             aux,
+            power,
             truth: Some(truth),
         }
     }
@@ -531,10 +628,11 @@ impl SimConverter {
             match c {
                 Change::Input(f, v) => {
                     self.inputs[f as usize] = v;
-                    if f == self.cfg.function {
+                    if self.feeds(f) {
                         self.retarget();
                     }
                 }
+                Change::SenseOpen(open) => self.sense_open = open,
                 Change::ColdJunction(c) => {
                     self.cold_junction = c;
                     if self.cfg.function == WireFunction::Sensor {
@@ -542,6 +640,7 @@ impl SimConverter {
                     }
                 }
                 Change::Noise(n) => self.noise = n,
+                Change::Die(c) => self.die = c,
             }
         }
     }
@@ -561,6 +660,7 @@ impl SimConverter {
                     flags: g.flags,
                     aux: (self.cfg.function != WireFunction::Cap && !g.flags.contains(ConvFlags::NO_SIGNAL))
                         .then_some(self.duty as f32),
+                    power: None,
                     truth: Some(Truth {
                         value: g.truth,
                         settled: g.end.saturating_sub(g.aperture) >= self.t_settled,
@@ -588,10 +688,6 @@ impl SimConverter {
             if e <= self.t_cfg {
                 continue;
             }
-            let p = ticks_ns(self.grid.ticks);
-            if !self.in_tc_phase(e.saturating_sub(p * self.memory), e) {
-                continue;
-            }
             let c = self.convert(e);
             self.deliver(c);
         }
@@ -606,11 +702,10 @@ impl SimConverter {
         if Self::is_counter(self.cfg.function) {
             return self.gate.map_or(u64::MAX, |g| g.end);
         }
-        let p = ticks_ns(self.grid.ticks);
         let mut j = self.grid.next;
         loop {
             let e = self.grid.end(j);
-            if e > self.t_cfg && self.in_tc_phase(e.saturating_sub(p * self.memory), e) {
+            if e > self.t_cfg {
                 return e;
             }
             j += 1;
@@ -673,6 +768,38 @@ impl Converter for SimConverter {
         })
     }
 
+    /// The die probe: the converter pauses for PROBE_NS and starts over on the input after it, a new epoch; a
+    /// counter's gates run on through it, nothing paused.
+    fn probe_die(&mut self, now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        // as at a configure: what the epoch converted and nobody fetched is dropped, not lost (and a die set from
+        // another thread is taken in first)
+        let lost = self.lost;
+        self.advance(now_ns);
+        self.lost = lost;
+        let Some(c) = self.die else { return Err(FrontEndError::NotImplemented) };
+        let now = self.now;
+        if Self::is_counter(self.cfg.function) {
+            self.die_found = Some((now, c));
+            return Ok(None);
+        }
+        self.epoch += 1;
+        self.index = 0;
+        self.queue.clear();
+        self.t_cfg = now;
+        self.grid = Grid { t0: now + PROBE_NS, ticks: self.grid.ticks, next: 0 };
+        self.die_found = Some((now + PROBE_NS, c));
+        Ok(Some(Configured { epoch: self.epoch, timing: self.timing, cal: SIM_CAL }))
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        let (at, c) = self.die_found?;
+        if self.now < at {
+            return None;
+        }
+        self.die_found = None;
+        Some(c)
+    }
+
     /// The acquisition bytes of a pretend chip: the input's bits and a noise word, so a debug page has something to
     /// show; no registers.
     fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
@@ -684,6 +811,7 @@ impl Converter for SimConverter {
                 Ok(DebugReply::Ad(AdRaw { bytes, len: 16 }))
             }
             Debug::LastError | Debug::LastDebug => Ok(DebugReply::Text(None)),
+            Debug::PowerCounts => Ok(DebugReply::PowerCounts(self.power_counts())),
             _ => Err(FrontEndError::NotImplemented),
         }
     }
@@ -694,7 +822,15 @@ mod tests {
     use super::*;
 
     fn cfg(function: WireFunction, range: i8, rate: WireRate) -> Config {
-        Config { function, range, rate, sensor: SensorType::TcK, chop: true }
+        Config {
+            function,
+            range,
+            rate,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        }
     }
 
     /// Polls every `step` from `from` to `to`, collecting every conversion.
@@ -708,6 +844,56 @@ mod tests {
             t += step;
         }
         out
+    }
+
+    /// A die probe pauses the converter for PROBE_NS - nothing converts meanwhile - and it starts over on the input
+    /// after, a new epoch; the temperature is there once the pause ends, once. Without a die sensor: not implemented;
+    /// a counter's gates run on through it.
+    #[test]
+    fn a_die_probe_pauses_the_converter_and_gives_the_temperature_once() {
+        let mut s = SimConverter::new(Profile::Ideal, 1);
+        s.set_input(WireFunction::Dcv, 1.5, 0);
+        let c = s.configure(cfg(WireFunction::Dcv, 1, WireRate::Medium), 0).unwrap();
+        assert_eq!(s.probe_die(10 * MS), Err(FrontEndError::NotImplemented), "no die sensor by default");
+        s.set_die(Some(31.5));
+        run(&mut s, 0, 20 * MS, MS);
+        let p = s.probe_die(20 * MS).unwrap().expect("a pause");
+        assert_eq!(p.epoch, c.epoch + 1);
+        assert_eq!(s.take_die(), None, "not before the pause ends");
+        let got = run(&mut s, 21 * MS, 20 * MS + PROBE_NS + 30 * MS, MS);
+        assert_eq!(got[0].t_end_ns, 20 * MS + PROBE_NS + 6_250_000, "the first conversion ends a period after the pause");
+        assert!(got.iter().all(|c| c.epoch == p.epoch && (c.value - 1.5).abs() < 1e-12));
+        assert_eq!((got[0].index, got.len()), (0, 4));
+        assert_eq!(s.take_die(), Some(31.5));
+        assert_eq!(s.take_die(), None, "once");
+        // a counter: read on the side
+        s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 400 * MS).unwrap();
+        assert_eq!(s.probe_die(410 * MS), Ok(None));
+        assert_eq!(s.take_die(), Some(31.5));
+    }
+
+    /// Power's counts as the meter's watch gives them: the inputs over the modelled unit's zeros, the amps from 1 A up
+    /// on AC current's scale times its own reference ratio, the volts on its own scale; none outside power.
+    #[test]
+    fn power_s_counts_carry_the_modelled_unit_s_zeros_and_scales() {
+        let mut s = SimConverter::new(Profile::Ideal, 1);
+        s.set_input(WireFunction::Dcv, 10.0, 0);
+        s.set_input(WireFunction::Dci, 2.0, 0);
+        let counts = |s: &mut SimConverter| match s.debug(Debug::PowerCounts).unwrap() {
+            DebugReply::PowerCounts(c) => c,
+            r => panic!("{r:?}"),
+        };
+        s.configure(cfg(WireFunction::Dcv, 2, WireRate::Medium), 0).unwrap();
+        assert_eq!(counts(&mut s), None, "not power");
+        for (range, ratio) in [(5, SIM_POWER_RATIO), (3, 1.0)] {
+            s.configure(cfg(WireFunction::DcPower, range, WireRate::Medium), 0).unwrap();
+            let c = counts(&mut s).expect("power's counts");
+            let aci = range::full_scale(WireFunction::Aci, range) / 100_000.0;
+            assert_eq!((c.range, c.n, c.sense), (range, 32, None));
+            let amps = 2.0 / (ratio * aci) + SIM_POWER_ZEROS[range as usize];
+            assert!((c.amps - amps).abs() < 1e-6, "range {range}: {} for {amps}", c.amps);
+            assert!((c.volts - (10.0 * SIM_POWER_VOLTS_COUNTS + SIM_POWER_VOLTS_ZERO)).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -798,11 +984,12 @@ mod tests {
 
     #[test]
     fn the_rail_saturates_on_the_meter() {
+        // AC volts 1 V: AD2's rail on a sine at 147 % of the range
         for (profile, value, flags) in
-            [(Profile::Dm858, 1.05, ConvFlags::SATURATED), (Profile::Ideal, 1.1, ConvFlags::NONE)]
+            [(Profile::Dm858, 1.47, ConvFlags::SATURATED), (Profile::Ideal, 1.6, ConvFlags::NONE)]
         {
             let mut s = SimConverter::new(profile, 1);
-            s.set_input(WireFunction::Acv, 1.1, 0);
+            s.set_input(WireFunction::Acv, 1.6, 0);
             s.configure(cfg(WireFunction::Acv, 1, WireRate::Medium), 0).unwrap();
             let c = *run(&mut s, 0, 2_000 * MS, MS).last().unwrap();
             assert!((c.value - value).abs() < 1e-9 && c.flags == flags, "{profile:?}: {c:?}");
@@ -839,19 +1026,17 @@ mod tests {
     }
 
     #[test]
-    fn a_thermocouple_converts_between_its_cold_junction_phases() {
+    fn a_thermocouple_converts_every_period_with_its_cold_junction() {
         let mut s = SimConverter::new(Profile::Dm858, 1);
         s.set_input(WireFunction::Sensor, 500.0, 0);
         s.set_cold_junction(25.0, 0);
         s.configure(cfg(WireFunction::Sensor, 0, WireRate::Medium), 0).unwrap();
-        let got = run(&mut s, 0, 4_000 * MS, MS);
-        assert!(!got.is_empty());
+        let got = run(&mut s, 0, 1_000 * MS, MS);
+        // the DC volt 100 mV row's conversions, one every 6.25 ms after the configure's settling
+        assert!(got.len() > 100, "{}", got.len());
         let emf = (tc_emf(SensorType::TcK, 500.0).unwrap() - tc_emf(SensorType::TcK, 25.0).unwrap()) * 1e-3;
-        let cycle = CJ_PHASE_NS + TC_PHASE_NS;
         for (k, c) in got.iter().enumerate() {
-            let p = c.t_start_ns() % cycle;
-            assert!(p >= CJ_PHASE_NS, "a conversion in the cold-junction phase: {c:?}");
-            assert_eq!(c.index, k as u64, "the phases lose nothing");
+            assert_eq!(c.index, k as u64, "every conversion delivered");
             assert_eq!(c.aux, Some(25.0));
             if c.truth.unwrap().settled {
                 assert!((c.value - emf).abs() < 1e-9, "{} V", c.value);

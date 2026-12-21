@@ -172,6 +172,8 @@ pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32,
         opendm858_dmm::Function::Freq => want |= bit(led::FREQ),
         opendm858_dmm::Function::Period => want |= bit(led::PERIOD),
         opendm858_dmm::Function::Sensor => want |= bit(led::SENSOR),
+        // the stock has no power: no LED of its own
+        opendm858_dmm::Function::DcPower | opendm858_dmm::Function::AcPower => {}
     }
     // RUN LED inverted: on when running, off when hold.
     if !app.meter.is_holding() {
@@ -210,6 +212,11 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
     let menu_open = app.settings_page().is_some();
     let range_open = app.list_open(app::ListKind::Range);
 
+    // a program has the meter: SHIFT is LOCAL, as on Keysight's meters; every other key is locked and says so
+    if app.program_has_meter() {
+        *shift = false;
+        return Some(if f.code == key::SHIFT { app::Action::Local } else { app::Action::Locked });
+    }
     if f.code == key::SHIFT {
         *shift = !*shift;
         return None;
@@ -257,9 +264,10 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
                 app::Action::Unsupported("OK (panel)")
             }
         }
-        key::TRIG => app::Action::Screen(app::Screen::Trigger),
+        // the trigger key takes one reading, as SINGLE does (RUN, SINGLE and HOLD are on the rail)
+        key::TRIG => app::Action::Single,
         key::UTILITY => app::Action::SettingsToggle,
-        key::MATH => app::Action::Screen(app::Screen::Math),
+        key::MATH => app::Action::MathDropdown,
         key::SAVE => app::Action::Unsupported("SAVE (panel)"),
         key::MEAS => app::Action::Screen(app::Screen::Functions),
         key::HELP => app::Action::Unsupported("HELP (panel)"),

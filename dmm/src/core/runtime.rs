@@ -234,7 +234,7 @@ where
                 *core.snap.lock().unwrap_or_else(|e| e.into_inner()) = inst.snapshot();
                 core.cv.notify_all();
             };
-            // the snapshot is published before the reply: a caller sees what its command did (dmmd's READ? arms
+            // the snapshot is published before the reply: a caller sees what its command did (SCPI's READ? arms
             // the model and looks at once - the snapshot from before had it idle with nothing taken)
             let handle = |inst: &mut Instrument<C>, msg: Msg| match msg {
                 Msg::Cmd(cmd, reply) => {
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_command_returns_once_the_snapshot_shows_it() {
-        // dmmd's READ? arms the model and looks at the snapshot straight after: it must not see the one before
+        // SCPI's READ? arms the model and looks at the snapshot straight after: it must not see the one before
         let core = spawn(SimConverter::new(Profile::Ideal, 1), Setup::default(), || {}, None).unwrap();
         for i in 0..600 {
             let rate = [Rate::Fast, Rate::Medium, Rate::Slow][i % 3];
@@ -357,12 +357,22 @@ mod tests {
         let snap = core.snapshot();
         assert!(started.load(Ordering::Relaxed), "the hook ran on the core's thread");
         assert!(snap.counters.readings >= 20, "{:?}", snap.counters);
-        assert_eq!(snap.counters.lost, lost.load(Ordering::Relaxed), "every conversion missed is counted");
+        // every conversion missed is counted. The converter's count runs ahead of the snapshot by up to one of the
+        // core's turns (a conversion missed between the two reads), so they must agree at some moment, not at any:
+        // a core that undercounts never does
+        let agree = (0..200).any(|_| {
+            let same = core.snapshot().counters.lost == lost.load(Ordering::Relaxed);
+            if !same {
+                thread::sleep(Duration::from_millis(5));
+            }
+            same
+        });
+        assert!(agree, "every conversion missed is counted: {:?}, the converter {}", core.snapshot().counters, lost.load(Ordering::Relaxed));
         assert!((snap.last.unwrap().value - 1.25).abs() < 1e-3);
         // commands go through; the memory is shared
         core.call(Command::Rate(Rate::Medium)).unwrap();
         assert_eq!(core.snapshot().setup.rate, Rate::Medium);
-        assert_eq!(core.call(Command::Zero), Ok(()));
+        assert_eq!(core.call(Command::Rel(true)), Ok(()));
         assert!(core.memory().span().total >= snap.counters.readings);
     }
 }

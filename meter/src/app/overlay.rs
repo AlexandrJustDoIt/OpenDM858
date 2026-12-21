@@ -6,8 +6,9 @@
 //!
 //! The top of the stack takes the taps and the Back key; what is below it waits. The screen draws the stack bottom to
 //! top, so what is drawn on top is always what a tap reaches. Every rule about opening and closing lives here:
-//! - a list from the rail replaces whatever is open; a list of the settings opens over them and replaces a sibling
-//!   list, and so does one opened from the curtain (its Theme tile);
+//! - a list from the rail replaces whatever is open, and so does the LIMITS panel (the keyboard opens over it); a
+//!   list of the settings opens over them and replaces a sibling list, and so does one opened from the curtain (its
+//!   Theme tile);
 //! - the settings are one entry, with the section or the page they show; they open over the bare screen, the
 //!   curtain's place included;
 //! - the curtain is one entry, with the pane it shows in the messages' place; it opens over the bare screen;
@@ -25,6 +26,8 @@ pub enum ListKind {
     Range,
     /// The reading rates, from the top bar's rate button.
     Rate,
+    /// The calculations the read-out shows, from the top bar's MATH button (and the panel's MATH key).
+    Math,
     /// The sensor types, from the AUTO button in the Sensor function.
     Sensor,
     /// The value faces, from Display > Value font.
@@ -35,25 +38,46 @@ pub enum ListKind {
     TrendSpan,
     /// The filters, from Measurement > Filter.
     Filter,
+    /// The thermistor parts, from Measurement > Thermistor.
+    NtcPreset,
+    /// The command languages programs speak, from Network > Programs > Commands.
+    ScpiLanguage,
+    /// What a calibration point can do, from its count's button: measure it again, type its reference or its count,
+    /// back to the factory's.
+    CalPoint(super::calibration::PointRef),
 }
 
 impl ListKind {
     /// It may be opened from the settings or the curtain (and then stays over them), rather than from the rail
     /// alone. The sensor types are both: the rail's range button in the Sensor function, and Measurement.
     pub fn in_menu(self) -> bool {
-        matches!(self, ListKind::ValueFace | ListKind::Theme | ListKind::TrendSpan | ListKind::Filter | ListKind::Sensor)
+        matches!(
+            self,
+            ListKind::ValueFace
+                | ListKind::Theme
+                | ListKind::TrendSpan
+                | ListKind::Filter
+                | ListKind::NtcPreset
+                | ListKind::ScpiLanguage
+                | ListKind::Sensor
+                | ListKind::CalPoint(_)
+        )
     }
 
-    /// The word scripts use: `range`, `rate`, `sensor`, `face`, `theme`, `span`, `filter`.
+    /// The word scripts use: `range`, `rate`, `math`, `sensor`, `face`, `theme`, `span`, `filter`.
     pub fn word(self) -> &'static str {
         match self {
             ListKind::Range => "range",
             ListKind::Rate => "rate",
+            ListKind::Math => "math",
             ListKind::Sensor => "sensor",
             ListKind::ValueFace => "face",
             ListKind::Theme => "theme",
             ListKind::TrendSpan => "span",
             ListKind::Filter => "filter",
+            ListKind::NtcPreset => "ntc",
+            ListKind::ScpiLanguage => "commands",
+            ListKind::CalPoint(_) => "calpoint",
         }
     }
 }
@@ -248,15 +272,27 @@ impl App {
             Some(i) => self.overlays.truncate(i),
             None => self.overlays.clear(),
         }
+        // (the calibration's step lets the meter go back to what it was, once its page is left; power's opens with its)
+        if self.cal.step.as_ref().is_some_and(|s| page.sub != Some(super::settings::Sub::CalStep(s.at))) {
+            self.cal_step_close();
+        }
+        match page.sub {
+            Some(super::settings::Sub::Power(job)) => self.power_cal_open(job),
+            _ => self.power_cal_close(),
+        }
         self.overlays.push(Overlay::Settings(page));
         self.settings_last = page.section;
         self.armed = None;
     }
 
-    /// From a page of the settings to its section, closing whatever was open over it.
+    /// From a page of the settings to the one over it - a range's from its step's - or to its section, closing
+    /// whatever was open over it.
     pub(super) fn settings_back(&mut self) {
         if let Some(page) = self.settings_page() {
-            self.open_settings(Page::section(page.section));
+            match page.sub.and_then(super::settings::Sub::back) {
+                Some(up) => self.open_settings(Page::sub(up)),
+                None => self.open_settings(Page::section(page.section)),
+            }
         }
     }
 
@@ -266,6 +302,8 @@ impl App {
             self.overlays.truncate(i);
             self.armed = None;
         }
+        self.cal_step_close();
+        self.power_cal_close();
     }
 
     /// Closes the install question; `false` when it was not open.

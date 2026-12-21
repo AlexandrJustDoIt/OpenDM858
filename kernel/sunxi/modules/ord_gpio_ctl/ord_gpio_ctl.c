@@ -10,6 +10,8 @@
  *   0x80047805 - beeper state get
  *   0x40047808 - beeper switch on/off (gated by state flag)
  *   0x7807     - beeper test pulse (100 ms, gated by state flag)
+ *   0x40047809 - beeper frequency in Hz (OpenDM858's own: tunes; 0 = the stock 2 kHz), applied at once while it
+ *                sounds; the duty keeps the stock's 90 %
  *
  * Other stock ioctls in the 0x78 ('x') magic family are accepted as no-ops;
  * unknown ioctls return -ENOTTY. Extend as needed when more ord_gpio_ctl
@@ -18,6 +20,7 @@
 
 #include <linux/delay.h>
 #include <linux/fs.h>
+#include <linux/math64.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -33,6 +36,7 @@
 #define ORD_GPIO_IOC_BEEPER_STATE_GET	0x80047805u /* _IOR('x', 5, int) */
 #define ORD_GPIO_IOC_BEEPER_SWITCH	0x40047808u /* _IOW('x', 8, int) */
 #define ORD_GPIO_IOC_BEEPER_TEST	0x7807u      /* _IO('x', 7) */
+#define ORD_GPIO_IOC_BEEPER_FREQ	0x40047809u /* _IOW('x', 9, int): OpenDM858, Hz */
 
 #define ORD_BEEPER_PERIOD_NS		500000
 #define ORD_BEEPER_DUTY_NS		450000
@@ -42,19 +46,25 @@ struct ord_gpio_ctl {
 	struct pwm_device *pwm;
 	struct mutex lock;
 	bool state_enabled;
+	/* the tone: its period, and whether it sounds now */
+	u64 period_ns;
+	bool on;
 };
 
 static struct ord_gpio_ctl *ord_gpio_ctl_dev;
 
 static int ord_beeper_apply(struct ord_gpio_ctl *ctl, bool on)
 {
+	u64 period = ctl->period_ns ? ctl->period_ns : ORD_BEEPER_PERIOD_NS;
 	struct pwm_state st = {
-		.period = ORD_BEEPER_PERIOD_NS,
-		.duty_cycle = on ? ORD_BEEPER_DUTY_NS : 0,
+		.period = period,
+		/* the stock's 450/500 ns duty at any period */
+		.duty_cycle = on ? div_u64(period * ORD_BEEPER_DUTY_NS, ORD_BEEPER_PERIOD_NS) : 0,
 		.enabled = on,
 		.polarity = PWM_POLARITY_NORMAL,
 	};
 
+	ctl->on = on;
 	return pwm_apply_might_sleep(ctl->pwm, &st);
 }
 
@@ -110,6 +120,18 @@ static long ord_gpio_ctl_ioctl(struct file *file, unsigned int cmd, unsigned lon
 		mutex_unlock(&ctl->lock);
 		return 0;
 
+	case ORD_GPIO_IOC_BEEPER_FREQ: {
+		/* 0: the stock tone; else 50 Hz .. 20 kHz */
+		unsigned long hz = arg;
+
+		mutex_lock(&ctl->lock);
+		ctl->period_ns = hz ? div_u64(1000000000ULL, clamp_val(hz, 50, 20000)) : ORD_BEEPER_PERIOD_NS;
+		if (ctl->on)
+			ord_beeper_apply(ctl, true);
+		mutex_unlock(&ctl->lock);
+		return 0;
+	}
+
 	default:
 		/* Accept other stock 'x'-magic cmds as benign no-ops for now. */
 		if (_IOC_TYPE(cmd) == ORD_GPIO_IOC_MAGIC)
@@ -144,6 +166,7 @@ static int ord_gpio_ctl_probe(struct platform_device *pdev)
 
 	mutex_init(&ctl->lock);
 	ctl->state_enabled = false;
+	ctl->period_ns = ORD_BEEPER_PERIOD_NS;
 
 	ctl->pwm = devm_pwm_get(&pdev->dev, NULL);
 	if (IS_ERR(ctl->pwm))

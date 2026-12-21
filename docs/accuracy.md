@@ -128,14 +128,52 @@ capacitance, frequency, period, sensor) add nothing. The read-out writes the cou
 
 The figure is shown only while the specification can hold. It gives way to a word, in the warning colour, when
 
-- the meter is still warming up (`Warmup`, `dmm/src/warmup.rs`: its internal temperature is still drifting),
-- the reading has no calibration behind it, or lies beyond the calibration points (`Status::UNCAL`,
-  `Status::EXTRAPOLATED`),
+- the meter is still warming up (`Warmup`, `dmm/src/warmup.rs`: the front end's temperature is still drifting,
+  [below](#the-warm-up)),
+- a DC volts range from 10 V up was switched to within about 2 s, and its input filter's tail may still hold a few
+  counts of the input before (`Status::SETTLING`,
+  [dm858-measurement.md](dm858-measurement.md#settling-autorange-losses)): Settling, in place of warming up while both
+  hold,
+- the reading has no calibration behind it, or lies past the calibration points beyond the data sheet's overrange -
+  the 100 mV and 1 V ranges' 120 to 140 % set by hand (`Status::UNCAL`, `Status::EXTRAPOLATED`); up to the overrange
+  the data sheet holds over the points' outer segment carried on, as the stock reads it,
 - the input overloads the range, or there is no reading,
 - the specification has no figure for it (the list above).
 
 The meter cannot check the room: the sheet's 18 to 28 degrees C and the year since calibration are for the user to
 keep.
+
+## The warm-up
+
+The data sheet's 30 minutes count from a cold start; the meter judges its own. It watches the front end's
+temperature - the HY3131's die sensor, read between two readings ([dm858-hy3131.md](dm858-hy3131.md#the-die-sensor))
+- and its drift, the slope of a least-squares line through the samples of a window:
+
+- **Warming** it is read every 15 s and judged over the last 3 minutes: settled once a full window drifts less than
+  0.05 degrees C a minute.
+- **Settled** it is read again only once after each function change - or every 5 minutes with Measurement >
+  Temperature checks after warm-up on (off as it starts) - and what came since it settled is judged once it holds
+  three samples over ten minutes: warming again above 0.15 degrees C a minute. A function's own load moves the die by itself - AC volts run
+  the chip about 1 K warmer than DC within a minute - and a step that then stays is under that over ten minutes,
+  where a drift that goes on is not.
+
+Each read pauses the measurement - DC volts' readings at Medium come 368 ms apart across it instead of 100, AC
+volts' about 630 ms instead of 93 - and the reading after it is marked GAP: every 15 s while warming, when the
+readings are not in spec anyway; once settled after a function change, or every 5 minutes with the checks on. The
+Accuracy pane gives the temperature with its drift, or with its age once it was read a while ago. The SoC's own sensor is not used: it
+follows the CPU's load, not the front end (90 s of a busy CPU took it up 23 degrees C; the die sensor stayed within
+its scatter).
+The history is kept in RAM (`/tmp`): a restart of the program on a warm meter is warm at once, a power cycle starts
+over. The thresholds are provisional until a cold start of the unit is logged ([todo.md](todo.md)).
+
+## On the user's own calibration
+
+A range with a point of the user's on it (Settings > Calibration, [ui.md](ui.md#calibration)) reads by that point, and
+the figure says so: the data sheet's terms - how far the meter itself can wander - plus the uncertainty of the
+reference the points were measured against, as a share of the reading. The line that gave the period reads
+`My calibration + 0.002 %` in place of `1 year`, since the sheet's year counts from the factory's calibration. This
+is an allowance of our own, not Rigol's guarantee. A reading past the outermost points, the user's or the factory's,
+is beyond calibration as before: a point at 130 % takes the span past the factory's full scale.
 
 ## Where the code is
 

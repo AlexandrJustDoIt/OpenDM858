@@ -14,30 +14,29 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use super::cap;
 use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
 
 /// The HY3131's clock: the 4.9152 MHz crystal every rate and count derives from.
 pub const SYSCLK_HZ: u64 = 4_915_200;
 
-/// The stock firmware's figure for the crystal, 4.91528 MHz: 16.3 ppm over the nominal, in parts per billion. The
-/// counter takes it until the meter has measured its own crystal against NTP time (`set_crystal_ppb`,
-/// docs/components/RTC.md).
-pub const STOCK_CRYSTAL_PPB: i64 = 16_276;
-static CRYSTAL_PPB: AtomicI64 = AtomicI64::new(STOCK_CRYSTAL_PPB);
+/// The crystal's error the counter follows, ppb: nominal until the app sets one ([`set_crystal_ppb`]).
+static CRYSTAL_PPB: AtomicI64 = AtomicI64::new(0);
 
-/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion: the stock's figure, or the meter's own
-/// once measured. One crystal per meter, so one value for the process.
+/// How far the crystal runs from its nominal 4.9152 MHz, parts per billion (positive: fast): as the meter timed it
+/// against NTP time, else as the factory's frequency calibration found it (`calibration::factory_crystal_ppb`), else
+/// nominal (docs/components/RTC.md). One crystal per meter, so one value for the process.
 pub fn crystal_ppb() -> i64 {
     CRYSTAL_PPB.load(Ordering::Relaxed)
 }
 
-/// Sets the crystal's error the counter's readings follow (the app, from its measurement against NTP time).
+/// Sets the crystal's error the counter's readings follow (the app: the factory's figure or its own measurement).
 pub fn set_crystal_ppb(ppb: i64) {
     CRYSTAL_PPB.store(ppb, Ordering::Relaxed);
 }
 
-/// The counter's clock, Hz: the crystal as measured (or the stock's figure). The counter counts its ticks over a gate
-/// (CTA), so a frequency is the input's periods (CTB) over CTA times this.
+/// The counter's clock, Hz: the crystal as [`crystal_ppb`] gives it. The counter counts its ticks over a gate (CTA), so
+/// a frequency is the input's periods (CTB) over CTA times this.
 pub fn counter_clock_hz() -> f64 {
     SYSCLK_HZ as f64 * (1.0 + crystal_ppb() as f64 * 1e-9)
 }
@@ -90,12 +89,13 @@ fn ad1_r22(cfg: &Config) -> Option<u8> {
         F::Diode => 0x14,
         // the stock row's: AD1 over 256, the chip's fastest, a result every 1.5625 ms - the beeper judges each one
         F::Cont => 0x00,
-        F::Acv | F::Aci | F::Freq | F::Period | F::Cap => return None,
+        F::Acv | F::Aci | F::DcPower | F::AcPower | F::Freq | F::Period | F::Cap => return None,
     })
 }
 
 /// A configuration's period in SYSCLK ticks: the R22 the DC and ohm rows run, the RMS converter of the AC rows, or a
-/// counter gate.
+/// counter gate - capacitance's own (`cap.rs`): the counter's 0.853 s on the oscillator ranges, a charge and the rest
+/// after it on the ramp ranges.
 pub fn period_ticks(cfg: &Config) -> u64 {
     use WireFunction as F;
     if let Some(r22) = ad1_r22(cfg) {
@@ -103,7 +103,10 @@ pub fn period_ticks(cfg: &Config) -> u64 {
     }
     match cfg.function {
         F::Acv => rms_ticks(0xb0, 0xe0),
-        F::Aci => rms_ticks(0x80, 0xf0),
+        // power runs on AC current's row
+        F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
+        F::Cap if cap::is_ramp(cfg.range) => SYSCLK_HZ * 2 * cap::ramp_window_ms(cfg.range) / 1000,
+        F::Cap => cap::GATE_TICKS,
         _ => gate_ticks(cfg.rate),
     }
 }
@@ -132,7 +135,18 @@ pub fn running_period_ns(cfg: &Config) -> u64 {
 pub fn settle(cfg: &Config) -> (u64, u16) {
     use WireFunction as F;
     match cfg.function {
-        F::Dcv | F::Dci | F::Diode | F::Sensor => (50 * MS, 2),
+        // DC volts from 10 V up reads through the input divider's taps into the converter's input filter. 10 V's tap
+        // charges it through about 1 MOhm, a 35 ms time constant (measured at Fast: the error halves every 25 ms):
+        // after the 50 ms the other rows take, 10 V's first reading read 0.5 V high on 1 V coming from the 1 V range
+        // (Medium), and 0.94 V low on 9 V coming from 100 V (Fast). 400 ms takes that below a count. The 100 V and
+        // 1000 V taps are stiffer; their 150 ms takes the steep start off the tail every tap then keeps - the filter's
+        // dielectric absorption, about a thousandth of the step on it, millivolts fading over a second
+        F::Dcv => match cfg.range {
+            2 => (400 * MS, 2),
+            3 | 4 => (150 * MS, 2),
+            _ => (50 * MS, 2),
+        },
+        F::Dci | F::Diode | F::Sensor => (50 * MS, 2),
         // the high ohm ranges charge the cable's capacitance through megohms
         F::Ohm2 | F::Ohm4 => match cfg.range {
             5 => (150 * MS, 2),
@@ -143,8 +157,22 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
         F::Cont => (10 * MS, 2),
         // the input's coupling capacitor and the RMS converter's filter
         F::Acv | F::Aci => (500 * MS, 1),
+        // the converters' start, their zero on AGND and the inputs' settling run in the front end (native::PowerWatch)
+        // before its first conversion
+        F::DcPower | F::AcPower => (0, 1),
         F::Freq | F::Period => (200 * MS, 1),
         F::Cap => (0, 1),
+    }
+}
+
+/// The tail a configure leaves after its settling (`Timing::tail_ns`): on DC volts' divider ranges the input filter's
+/// dielectric absorption, about a thousandth of the step on the filter, takes the readings into the specification
+/// within about 2 s - measured from 1 V to 10 V on 1 V at Slow: +2.5 mV at 0.9 s, +0.8 mV at 1.7 s (the figure there),
+/// +0.5 mV at 2.1 s. The ranges straight to the converter settle within theirs.
+pub fn tail(cfg: &Config) -> u64 {
+    match (cfg.function, cfg.range) {
+        (WireFunction::Dcv, 2..=4) => 2000 * MS,
+        _ => 0,
     }
 }
 
@@ -152,7 +180,8 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
 pub const fn combine(f: WireFunction) -> Combine {
     match f {
         WireFunction::Acv | WireFunction::Aci => Combine::Rms,
-        WireFunction::Period | WireFunction::Cap => Combine::Harmonic,
+        // a period's average is the time over the cycles; capacitance's count is proportional to the capacitance
+        WireFunction::Period => Combine::Harmonic,
         _ => Combine::Mean,
     }
 }
@@ -160,7 +189,8 @@ pub const fn combine(f: WireFunction) -> Combine {
 /// A configuration's timing on the DM858.
 pub fn timing(cfg: &Config) -> Timing {
     let (settle_ns, discard) = settle(cfg);
-    Timing { period_ns: ticks_ns(period_ticks(cfg)), settle_ns, discard, combine: combine(cfg.function) }
+    let combine = combine(cfg.function);
+    Timing { period_ns: ticks_ns(period_ticks(cfg)), settle_ns, discard, combine, tail_ns: tail(cfg) }
 }
 
 #[cfg(test)]
@@ -174,7 +204,15 @@ mod tests {
 
     #[test]
     fn only_the_unchopped_ad1_rows_time_the_crystal_exactly() {
-        let cfg = |function, chop| Config { function, range: 2, rate: WireRate::Medium, sensor: SensorType::TcK, chop };
+        let cfg = |function, chop| Config {
+            function,
+            range: 2,
+            rate: WireRate::Medium,
+            sensor: SensorType::TcK,
+            chop,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         // DCV: AD1 over 1024, 30 ticks a sample, nothing measured in it
         assert_eq!(exact_period_ticks(&cfg(WireFunction::Dcv, true)), Some(30_720));
         assert_eq!(ticks_ns(30_720), 6_250_000);
@@ -186,11 +224,35 @@ mod tests {
         }
     }
 
+    /// DC volts waits for the divider's taps: 10 V's, through about 1 MOhm, 400 ms; 100 V's and 1000 V's 150 ms; the
+    /// ranges straight to the converter the 50 ms of the other rows - whatever the rate.
     #[test]
-    fn the_counter_takes_the_stocks_crystal_until_one_is_measured() {
-        assert_eq!(STOCK_CRYSTAL_PPB, 16_276);
-        // the stock's 4.91528 MHz, to a thousandth of a hertz (the value no test changes)
-        assert!((counter_clock_hz() - 4_915_280.0).abs() < 1e-3, "{}", counter_clock_hz());
+    fn dc_volts_settles_by_the_divider_tap() {
+        let dcv = |range, rate| Config {
+            function: WireFunction::Dcv,
+            range,
+            rate,
+            sensor: SensorType::TcK,
+            chop: false,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
+        for rate in [WireRate::Slow, WireRate::Medium, WireRate::Fast] {
+            let at = |r| settle(&dcv(r, rate));
+            assert_eq!([at(0), at(1), at(2), at(3), at(4)], [(50 * MS, 2), (50 * MS, 2), (400 * MS, 2), (150 * MS, 2), (150 * MS, 2)]);
+            // and the divider's ranges keep a tail after it
+            let tails: Vec<u64> = (0..5).map(|r| timing(&dcv(r, rate)).tail_ns).collect();
+            assert_eq!(tails, [0, 0, 2000 * MS, 2000 * MS, 2000 * MS]);
+        }
+        let dci = Config { function: WireFunction::Dci, ..dcv(2, WireRate::Medium) };
+        assert_eq!((settle(&dci), tail(&dci)), ((50 * MS, 2), 0), "DC current has no divider");
+    }
+
+    #[test]
+    fn the_counter_takes_the_nominal_crystal_until_told() {
+        // 4.9152 MHz, to a thousandth of a hertz (the value no test changes)
+        assert_eq!(crystal_ppb(), 0);
+        assert!((counter_clock_hz() - 4_915_200.0).abs() < 1e-3, "{}", counter_clock_hz());
     }
 
     fn configs() -> Vec<Config> {
@@ -199,7 +261,15 @@ mod tests {
             for r in 0..range::range_count(f).max(1) {
                 for rate in RATES {
                     for chop in [true, false] {
-                        v.push(Config { function: f, range: r as i8, rate, sensor: SensorType::TcK, chop });
+                        v.push(Config {
+                            function: f,
+                            range: r as i8,
+                            rate,
+                            sensor: SensorType::TcK,
+                            chop,
+                            dcv_input: Default::default(),
+                            power_sense: false,
+                        });
                     }
                 }
             }
@@ -216,7 +286,7 @@ mod tests {
         for cfg in configs() {
             let row = stock_config::row_for(&cfg).unwrap_or_else(|e| panic!("{cfg:?}: {e:?}")).hy3131;
             let from_row = match cfg.function {
-                WireFunction::Acv | WireFunction::Aci => {
+                WireFunction::Acv | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => {
                     assert!(reg(&row, 0x29) & 0x80 != 0, "{cfg:?}: the row runs no RMS converter");
                     rms_ticks(reg(&row, 0x26), reg(&row, 0x29))
                 }
@@ -229,7 +299,15 @@ mod tests {
 
     #[test]
     fn the_periods_are_the_datasheet_s() {
-        let cfg = |function, rate| Config { function, range: 1, rate, sensor: SensorType::TcK, chop: true };
+        let cfg = |function, rate| Config {
+            function,
+            range: 1,
+            rate,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         let ms = |c: Config| timing(&c).period_ns as f64 / 1e6;
         assert_eq!(ms(cfg(WireFunction::Dcv, WireRate::Medium)), 6.25);
         assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Slow)), 200.0);

@@ -31,7 +31,17 @@ function hangNum(text) {
 }
 const canvas = (kind, x, y, w, h, o = {}) => `<canvas data-chart="${kind}" data-o='${JSON.stringify(o)}' style="position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px"></canvas>`;
 // the functions: their keys and the names on them
-const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['2w', '2WR'], ['4w', '4WR'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['per', 'PERIOD'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
+// Resistance is one key: the reading card's 4W button picks the variant, which the key's name says. Frequency and
+// period are one key too - one measurement, the counter's: the card shows both, and the key's name says which is the
+// reading. DC power and AC power follow the volts and the amps they combine.
+const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['dcw', 'DCW'], ['acw', 'ACW'], ['res', 'RES'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
+// the function a shared key stands for: the variant measuring, else the one last used (a tap goes back to it)
+const keyFn = k => k === 'res' ? (['2w', '4w'].includes(sim.fn) ? sim.fn : ui.fourWire ? '4w' : '2w')
+  : k === 'hz' ? (['hz', 'per'].includes(sim.fn) ? sim.fn : ui.period ? 'per' : 'hz') : k;
+// (resistance's key reads RES whichever it measures - the card's 4W says which; the counter's is named for the one
+// it stands for)
+const keyName = (k, lab) => ({ hz: 'FREQ', per: 'PERIOD' })[keyFn(k)] || lab;
+const isPower = fn => fn === 'dcw' || fn === 'acw';
 // the keys' symbols, one system: every symbol's ink is IH px tall, strokes 2.8 px; unit letters set so their capitals are IH tall
 const IH = 18, IS = 2.8;   // the stroke matches the capitals' stems at this size
 function keyIcon(k) {
@@ -46,16 +56,19 @@ function keyIcon(k) {
   const pair = (a, b) => `<span style="display:flex;align-items:center;gap:4px">${letters(a)}${b}</span>`;
   switch (k) {
     case 'dcv': return pair('V', dc); case 'acv': return pair('V', ac); case 'dci': return pair('A', dc); case 'aci': return pair('A', ac);
-    case '2w': return letters('2&#937;'); case '4w': return letters('4&#937;'); case 'hz': return letters('Hz');
+    case 'dcw': return pair('W', dc); case 'acw': return pair('W', ac);
+    case 'res': return letters('&#937;');
     // the C centred on its own, the degree sign hung to its left: centring "°C" as a block pushes the C off the middle
-    case 'temp': return letters('<span style="position:relative;display:inline-block">C<span style="position:absolute;right:100%;margin-right:-2px">&#176;</span></span>');
+    // (the unit the settings choose: K has no degree sign)
+    case 'temp': return ui.cfg.tunit === 'K' ? letters('K') : letters(`<span style="position:relative;display:inline-block">${ui.cfg.tunit === '\u00b0F' ? 'F' : 'C'}<span style="position:absolute;right:100%;margin-right:-2px">&#176;</span></span>`);
     case 'cap': return svg(28, st('M0 9 H10.6 M17.4 9 H28') + `<rect x="10.6" y="0" width="${IS}" height="${IH}" fill="currentColor"/><rect x="${17.4 - IS}" y="0" width="${IS}" height="${IH}" fill="currentColor"/>`);
     case 'diode': return svg(32, st('M0 9 H8 M22 9 H32') + `<path d="M8 0 L8 18 L21 9 Z" fill="currentColor"/><rect x="20.4" y="0" width="${IS}" height="${IH}" fill="currentColor"/>`);
     case 'cont': {   // a source and three waves, the outer one just touching the top and bottom
       const a = 35 * Math.PI / 180, rmax = (9 - IS / 2) / Math.sin(a), arc = r => { const x = 2.8 + r * Math.cos(a), y = r * Math.sin(a); return `M${x.toFixed(2)} ${(9 - y).toFixed(2)} A${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x.toFixed(2)} ${(9 + y).toFixed(2)}`; };
       return svg(Math.ceil(2.8 + rmax + IS / 2), `<circle cx="2.8" cy="9" r="2.8" fill="currentColor"/>` + st([rmax * 0.38, rmax * 0.69, rmax].map(arc).join(' ')));
     }
-    case 'per': return svg(30, st('M0 10.6 H3.5 V1.4 H15 V10.6 H26.5 V1.4 H30') + st('M3.5 13 V18 M26.5 13 V18 M3.5 15.5 H26.5', 2));   // a square wave, one period marked under it
+    // frequency and period's key: a square wave, one period marked under it
+    case 'hz': return svg(30, st('M0 10.6 H3.5 V1.4 H15 V10.6 H26.5 V1.4 H30') + st('M3.5 13 V18 M26.5 13 V18 M3.5 15.5 H26.5', 2));
   }
   return '';
 }
@@ -77,15 +90,23 @@ const GT = (() => {
 // meter around the measurement: the network, the USB stick, an update waiting, the clock set, control from the network
 // allowed and taken, viewers, logging, the touch lock, a command waiting for its second tap, the power menu, warming up
 const ui = { dd: 0, ttab: 'trend', second: 'acv', pane: null, seen: 0, update: true, clockSet: true, remoteCtl: true, viewers: 1, logging: false, touchlock: false, confirm: null, power: false,
+  // a program over SCPI: the one connected (null: none), who has the meter (ctl: 'local' the panel, 'remote' the program,
+  // 'lockout' the program with LOCAL locked out too), the display it switched off, the identify it asked for
+  prog: null, ctl: 'local', dispOff: false, ident: false,
   msgs: [{ sev: 'info', text: 'Warm-up done: the specification holds', t: Date.now() - 172 * 60000, t0: Date.now() - 172 * 60000, n: 1, pane: 'accuracy' },
     { sev: 'info', text: 'USB stick inserted: KINGSTON, 14.2 GB free', t: Date.now() - 25 * 60000, t0: Date.now() - 25 * 60000, n: 1, pane: 'usb' }],
   lan: true, wifi: 2, usb: true, remote: false, warming: false, beeper: true, limitsoff: false,
   // the settings: the open section and the page under it (null: shut); what they hold beyond the above; the network
   // settings as they were last applied (a change waits for APPLY); the Wi-Fi networks in range
   set: null, kb: null,
-  cfg: { filter: 'Auto', chop: true, cont: { v: 10, u: '\u03a9' }, lims: {}, limFail: false, sensor: 'Thermocouple K', font: 'DSEG7 Classic', span: '1 min', scale: 'Auto', dim: '5 min', opens: 'Trend',
-    beepCont: true, beepDiode: true, beepLim: false, click: false, mode: 'DHCP', ip: '192.0.2.10', mask: '255.255.255.0', gw: '192.0.2.1', dns: '192.0.2.1', ssh: true,
-    wifiOn: true, ssid: 'lab-net', psk: 'correct-horse', skew: 0, utc: '+02:00', ntp: 'pool.ntp.org', decimal: 'Point', columns: 'Comma', channel: 'Stable', atStart: true, boot: 'OpenDM858' },
+  cfg: { filter: 'Auto', chop: true, cont: { v: 10, u: '\u03a9' }, lims: {}, sensor: 'Thermocouple K', font: 'DSEG7 Classic', span: '1 min', scale: 'Auto', dim: '5 min', opens: 'Trend',
+    // the limit test's sound: on PASS, on FAIL, how long a verdict holds before it sounds (s), the notes' length
+    limPass: 'Chime', limFail: 'Off', limSteady: 1, limLen: 'Medium',
+    beepCont: true, beepDiode: true, click: false, mode: 'DHCP', ip: '192.0.2.10', mask: '255.255.255.0', gw: '192.0.2.1', dns: '192.0.2.1', ssh: true,
+    wifiOn: true, ssid: 'lab-net', psk: 'correct-horse', skew: 0, utc: '+02:00', ntp: 'pool.ntp.org', decimal: 'Point', columns: 'Comma', channel: 'Stable', atStart: true, boot: 'OpenDM858',
+    scpi: true, lang: 'Keysight Truevolt', mdns: true, tunit: '\u00b0C', bar: true },
+  // the Files page: the folder open (its names from the stick's root down) and the file whose page is open
+  files: { path: [], file: null },
   applied: null,
   nets: [['lab-net', 3, 1], ['lab-guest', 3, 0], ['Workshop', 2, 1], ['printer-setup', 2, 0], ['Building-B', 1, 1], ['field-2G', 1, 1]] };
 // what APPLY takes over, and whether something waits for it
@@ -97,7 +118,7 @@ const nowD = () => new Date(Date.now() + (ui.cfg.skew || 0));
 // a value with an SI unit: its number in the base unit (v) and the unit it was typed in (u). The units a quantity is
 // typed in, largest first; a unit's base and its factor
 const SI = { p: 1e-12, n: 1e-9, '\u00b5': 1e-6, m: 1e-3, '': 1, k: 1e3, M: 1e6 };
-const SI_UNITS = { V: ['V', 'mV', '\u00b5V'], A: ['A', 'mA', '\u00b5A'], '\u03a9': ['M\u03a9', 'k\u03a9', '\u03a9', 'm\u03a9'], F: ['mF', '\u00b5F', 'nF', 'pF'], Hz: ['MHz', 'kHz', 'Hz'], s: ['s', 'ms', '\u00b5s'], '\u00b0C': ['\u00b0C'] };
+const SI_UNITS = { V: ['V', 'mV', '\u00b5V'], A: ['A', 'mA', '\u00b5A'], '\u03a9': ['M\u03a9', 'k\u03a9', '\u03a9', 'm\u03a9'], F: ['mF', '\u00b5F', 'nF', 'pF'], Hz: ['MHz', 'kHz', 'Hz'], s: ['s', 'ms', '\u00b5s'], '\u00b0C': ['\u00b0C'], '\u00b0F': ['\u00b0F'], K: ['K'] };
 const MINUS = String.fromCharCode(0x2212);
 const siBase = u => Object.keys(SI_UNITS).find(b => u === b || (u.endsWith(b) && SI[u.slice(0, u.length - b.length)] !== undefined)) || u;
 const siScale = u => SI[u.slice(0, u.length - siBase(u).length)] || 1;
@@ -114,13 +135,23 @@ const clock = (style = '') => v('clock', style);
 const curtain = { h: 0, target: 0, drag: null };
 const CUR = { full: GT.keysTop - GT.M };
 
+// ---------------------------------------------------------------- remote control by a program
+// While a program has the meter (REMOTE) the screen is for looking: what changes the measurement, or what the program
+// sets, is drawn dim and answers a touch with a note (act 'locked'); the views, the curtain and reading the settings
+// stay. RUN becomes LOCAL, which gives the meter back - unless the program locked it out too.
+const progRemote = () => !!ui.prog && ui.ctl !== 'local';
+const lockedAct = (act, free = false) => progRemote() && !free ? 'locked' : act;
+const lockedCls = (cls, free = false) => progRemote() && !free ? (cls ? cls + ' ' : '') + 'locked' : cls;
+// the sections whose settings stay free: how the screen looks, the stick's files, what the meter is
+const FREE_SECS = ['display', 'usb', 'about'];
+
 // ---------------------------------------------------------------- the function keys
 // every symbol centred on one line, every name on one line under it, the same in every key
 function keys(s) {
   const inner = GT.KH - 4, iy = (inner - (IH + 8 + 13)) / 2, ly = iy + IH + 8;
-  const cells = FNS.map(([k, lab]) => B('fn:' + k, s.fn === k ? 'on' : '', `height:${GT.KH}px;padding:0;position:relative`,
+  const cells = FNS.map(([k, lab]) => B(lockedAct('fn:' + keyFn(k)), lockedCls(s.fn === keyFn(k) ? 'on' : ''), `height:${GT.KH}px;padding:0;position:relative`,
       `<span style="position:absolute;left:0;right:0;top:${iy}px;height:${IH}px;display:flex;align-items:center;justify-content:center">${keyIcon(k)}</span>`
-      + `<span style="position:absolute;left:0;right:0;top:${ly}px;height:13px;line-height:13px;text-align:center;font-size:12px;font-weight:500;opacity:.85">${lab}</span>`, lab)).join('');
+      + `<span style="position:absolute;left:0;right:0;top:${ly}px;height:13px;line-height:13px;text-align:center;font-size:12px;font-weight:500;opacity:.85">${keyName(k, lab)}</span>`, keyName(k, lab))).join('');
   return `<div class="bb" style="height:${GT.KH + GT.M}px;grid-template-columns:repeat(12,minmax(0,1fr));background:transparent;border-top:0;padding:0 ${GT.M}px ${GT.M}px">${cells}</div>`;
 }
 
@@ -142,7 +173,9 @@ function ddList(s) {
   const range = ui.dd === 'range', second = ui.dd === 'second';
   const x = second ? DD2.x : GT.railX(range ? 2 : 3), y = second ? DD2.y : GT.M + GT.RH + GT.GAP, w = second ? DD2.w : 2 * GT.RW + GT.RG;
   const rows = second ? [['second:off', 'Off', '', !ui.second], ['second:acv', 'AC volts', '', ui.second === 'acv']] : range
-    ? [['setrange:auto', 'AUTO', 'picks the range', s.auto], ...sim.f().ranges.map((r, i) => ['setrange:' + i, `${fmtNum(r[0] * r[2])} ${r[1]}`, `to ${fmtNum(1.2 * r[0] * r[2])} ${r[1]}`, !s.auto && sim.rangeIdx === i])]
+    // power's ranges are the amps', all of them on autorange
+    ? [['setrange:auto', 'AUTO', sim.f().power ? '' : 'picks the range', s.auto], ...sim.f().ranges.map((r, i) => ['setrange:' + i,
+      r[5] || `${fmtNum(r[0] * r[2])} ${r[1]}`, r[5] ? '' : `to ${fmtNum(1.2 * r[0] * r[2])} ${r[1]}`, !s.auto && sim.rangeIdx === i])]
     : RATES.map((r, i) => ['setrate:' + i, r.label.toUpperCase(), `${r.extra ? 5 : 4}&#189; digits &#183; ${r.per} /s`, sim.rate === i]);
   return `<div class="a" data-act="ui:dd:0" style="left:0;top:0;width:1024px;height:600px;z-index:34"></div>`
     // a panel behind the rows: the rows keep the button's left edge, the panel reaches 8 px around them
@@ -151,43 +184,59 @@ function ddList(s) {
       `<span>${t}</span><span style="font-size:12px;opacity:.75;letter-spacing:0;font-weight:400">${d}</span>`)).join('') + '</div>';
 }
 // status glyphs: the files in icons/ (16 px, 1.6 px strokes), drawn through a mask so they take the palette's label colour.
-// Two fixed slots each side of the handle, so nothing shifts when one comes or goes: LAN and Wi-Fi at the left (both can be
-// connected), the USB stick and remote control at the right. Warming up is shown at the uncertainty, which it affects.
+// LAN and Wi-Fi at the left of the handle (both can be connected); the USB stick, a browser in control and a program in
+// control (REMOTE) at the right - the program's blinks while it asks where the meter is (LXI identify). Those on show
+// spread evenly over their side's room, from the buttons to the handle's pill: as far from the buttons as from the pill
+// and from each other, on whole pixels. Warming up is shown at the uncertainty, which it affects.
 // an icon file as a mask, so it takes a colour (the text's own by default)
 const maskIcon = (file, px = 16, color = 'currentColor') => `<i style="display:block;flex:none;width:${px}px;height:${px}px;background:${color};-webkit-mask:url(icons/${file}.svg) center/${px}px ${px}px no-repeat;mask:url(icons/${file}.svg) center/${px}px ${px}px no-repeat"></i>`;
-function statusGlyphs(side) {
-  const g = (on, file, title) => `<span role="img" aria-label="${title}" style="display:block;width:16px;height:16px;flex:none;visibility:${on ? 'visible' : 'hidden'};background:var(--label);-webkit-mask:url(icons/${file}.svg) center/16px 16px no-repeat;mask:url(icons/${file}.svg) center/16px 16px no-repeat"></span>`;
-  if (side === 'left') return g(ui.lan, 'status-lan', 'LAN') + g(ui.wifi != null, `status-wifi-${ui.wifi ?? 0}`, `Wi-Fi, signal ${ui.wifi ?? 0} of 3`);
-  return g(ui.usb, 'status-usb-storage', 'USB stick') + g(ui.remote, 'status-remote', 'Remote control');
+function statusGlyphs(side, room) {
+  const g = (x, file, title, cls = '') => `<span role="img" aria-label="${title}"${cls ? ` class="${cls}"` : ''} style="position:absolute;left:${x}px;top:0;width:16px;height:16px;background:var(--label);-webkit-mask:url(icons/${file}.svg) center/16px 16px no-repeat;mask:url(icons/${file}.svg) center/16px 16px no-repeat"></span>`;
+  const all = side === 'left'
+    ? [[ui.lan, 'status-lan', 'LAN'], [ui.wifi != null, `status-wifi-${ui.wifi ?? 0}`, `Wi-Fi, signal ${ui.wifi ?? 0} of 3`]]
+    : [[ui.usb, 'status-usb-storage', 'USB stick'], [ui.remote, 'status-remote', 'A browser in control'],
+      [progRemote() || (!!ui.prog && ui.ident), 'status-program', 'A program in control', ui.ident ? 'idblink' : '']];
+  const shown = all.filter(([on]) => on), gap = (room - 16 * shown.length) / (shown.length + 1);
+  return shown.map(([, file, title, cls], i) => g(Math.round(gap + i * (16 + gap)), file, title, cls)).join('');
 }
-// The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH, TRIGGER and the menu at the
-// right, each 34 px tall and taking touches over 44 px (hit44: 4 px up to the screen's edge, 6 px down into the gap).
+// The rail: RUN/HOLD, SINGLE, the range and the rate with their lists at the left; REL, MATH and the menu at the right
+// end (the slot beside the handle stays empty: the limit test is a tab of the section), each 34 px tall and taking
+// touches over 44 px (hit44: 4 px up to the screen's edge, 6 px down into the gap).
 // Between them the curtain's handle with what is connected either side of it. One line each, in capitals: the range is
 // AUTO or the range itself (the reading's unit and the bar's scale tell the range on AUTO), the rate by name (the digits
 // show its resolution); a unit keeps its case.
 function rail(s) {
   const menu = `<span style="display:flex;flex-direction:column;gap:4px">${burger()}</span>`;
   const dot = `<span class="dot" data-blink style="${s.run === 'run' ? '' : 'background:var(--hold)'}"></span>`;   // RUN's dot: held in the same orange
-  const items = [['run', dot + s.runLabel.toUpperCase(), 'act'], ['single', 'SINGLE', ''],
+  // (while a program has the meter, RUN/HOLD is LOCAL - the program owns the trigger - and the buttons that change the
+  // measurement are locked; the menu still opens the settings, to read them)
+  const first = progRemote() ? [ui.ctl === 'lockout' ? 'lockedout' : 'local', 'LOCAL', ui.ctl === 'lockout' ? 'locked' : ''] : ['run', dot + s.runLabel.toUpperCase(), 'act'];
+  const L = ([a, t, c]) => [lockedAct(a), t, lockedCls(c)];
+  // each with its slot of the eight
+  const items = [[0, first], [1, L(['single', 'SINGLE', ''])],
     // range and rate open a list under them (a caret says so); a function with one range keeps the plain button
-    s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on'],
-    ['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : ''], ['rel', 'REL', s.rel ? 'on' : ''], ['math', 'MATH', ''], ['trigger', 'TRIGGER', ''], ['menu', menu, '']];
+    [2, L(s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on'])],
+    [3, L(['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : ''])], [5, L(['rel', 'REL', s.rel ? 'on' : ''])], [6, L(['math', 'MATH', ''])], [7, ['menu', menu, '']]];
   // RUN's outline in its state's own colour, the same as its dot, and its fill lightly tinted the same (12 %): green
   // while running, orange while held (--hold: the palette's warning colour 40 % of the way to its red, a true orange
   // where the warning colour is amber)
-  const runEdge = act => { if (act !== 'run') return ''; const c = s.run === 'hold' ? 'var(--hold)' : 'var(--ok)'; return `;border-color:${c};background:color-mix(in srgb, ${c} 12%, var(--btn))`; };
+  // LOCAL the same way in the warning colour: the message that a program has the meter is a warning, and the handle's
+  // pill wears it
+  const runEdge = act => { if (!['run', 'local', 'lockedout'].includes(act)) return ''; const c = act !== 'run' ? 'var(--warn)' : s.run === 'hold' ? 'var(--hold)' : 'var(--ok)'; return `;border-color:${c};background:color-mix(in srgb, ${c} 12%, var(--btn))`; };
   const btn = ([act, a, c], i) => B(act, (c ? c + ' ' : '') + 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;flex-direction:column;gap:0;font-size:14px;letter-spacing:.04em${runEdge(act)}`,
     `<span style="display:flex;align-items:center;gap:6px;line-height:1.05">${a}</span>`, act === 'menu' ? 'Menu' : '');
-  const hx = GT.railX(3) + GT.RW + GT.RG, hw = GT.railX(4) - GT.RG - hx;
-  return items.map(btn).join('')
+  // (on whole pixels, as the firmware's: the glyphs' room each side then is too)
+  const hx = Math.round(GT.railX(3) + GT.RW + GT.RG), hw = Math.round(GT.railX(4) - GT.RG) - hx, room = (hw - 32) / 2;
+  return items.map(([i, it]) => btn(it, i)).join('')
     // the handle stays on the screen's centre line; the glyphs hang off its sides. Its pill takes the colour of what
     // waits in the messages; while touch is locked it is a padlock over the lock's shield, and a 2 s hold on it unlocks
     // (a bar under it fills meanwhile)
     + `<div class="a" data-pull title="Pull down" style="left:${hx}px;top:0;width:${hw}px;height:${GT.M + GT.RH}px;cursor:grab;touch-action:none${ui.touchlock ? ';z-index:39' : ''}">`
     + (ui.touchlock ? `<span style="position:absolute;left:50%;top:50%;margin:-10px 0 0 -9px;color:var(--text)">${maskIcon('tile-lock', 18)}</span><span data-lockbar style="position:absolute;left:50%;bottom:4px;margin-left:-16px;width:0;height:2px;border-radius:1px;background:var(--text)"></span>`
       : `<span style="position:absolute;left:50%;top:50%;width:32px;height:5px;margin:-2.5px 0 0 -16px;border-radius:3px;background:${curPill()}"></span>`)
-    + `<span style="position:absolute;right:calc(50% + 24px);top:50%;margin-top:-8px;display:flex;gap:4px">${statusGlyphs('left')}</span>`
-    + `<span style="position:absolute;left:calc(50% + 24px);top:50%;margin-top:-8px;display:flex;gap:4px">${statusGlyphs('right')}</span></div>`;
+    // each side's room: from the buttons to the pill (32 px on the centre line)
+    + `<span style="position:absolute;left:0;top:50%;margin-top:-8px;width:${room}px;height:16px">${statusGlyphs('left', room)}</span>`
+    + `<span style="position:absolute;right:0;top:50%;margin-top:-8px;width:${room}px;height:16px">${statusGlyphs('right', room)}</span></div>`;
 }
 
 // ---------------------------------------------------------------- the reading card
@@ -265,9 +314,11 @@ function chart(s, y0, y1, { x, right, view, empty = false }) {
 // resets, in words, then CLEAR, a rail button under the menu button. The rail's height to see, 44 px to touch.
 // Every view keeps one frame inside the panel: top line y0, bottom line y1, its labels in the 20 px below.
 // G: the section's box (x0, x1, y0, y1), the panel's padding, the ground colour.
-const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['second', '2nd']];
+const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['limits', 'Limits'], ['energy', 'Energy'], ['second', '2nd']];
 function section(s, G) {
-  const view = ui.ttab || 'trend', ai = Math.max(0, TABS.findIndex(t => t[0] === view)), H = GT.RH, R = 8;
+  // Energy only on the power functions: elsewhere its tab is gone and its view is the trend's
+  const tabs = TABS.filter(([k]) => k !== 'energy' || isPower(s.fn));
+  const view = tabs.some(t => t[0] === ui.ttab) ? ui.ttab : 'trend', ai = Math.max(0, tabs.findIndex(t => t[0] === view)), H = GT.RH, R = 8;
   const tabX = i => GT.keyL(0) + i * (GT.RW + GT.RG), ax = tabX(ai), py = G.y0 + H, out = [];
   // the panel (its top-left corner square under the first tab: the edge runs straight up into it), then the open tab
   out.push(`<div class="a" style="left:${G.x0}px;top:${py}px;width:${G.x1 - G.x0}px;height:${G.y1 - py}px;border-radius:${ai ? R : 0}px ${R}px ${R}px ${R}px;background:var(--bg)"></div>`
@@ -277,36 +328,108 @@ function section(s, G) {
     return `<div class="a" style="left:${left ? x : x - 1}px;top:${py - R}px;width:${R + 1}px;height:${R}px;background:var(--bg)"></div>`
       + `<div class="a" style="left:${left ? x - R : x}px;top:${py - 2 * R}px;width:${2 * R}px;height:${2 * R}px;border-radius:${R}px;background:${G.ground}"></div>`; };
   out.push((ai ? fillet(true) : '') + fillet(false));
-  // the 2nd's dot hangs after its word (the word stays centred): RUN's colours, green while measuring, orange on hold
-  const dot = `<span style="position:absolute;left:100%;top:50%;width:8px;height:8px;margin:-4px 0 0 6px;border-radius:4px;background:${s.run === 'run' ? 'var(--ok)' : 'var(--hold)'}"></span>`;
-  out.push(TABS.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${k === 'second' && ui.second ? dot : ''}</span></button>`).join(''));
+  // the 2nd's dot hangs after its word (the word stays centred): RUN's colours, green while measuring, orange on hold;
+  // the limit test's while it judges, in the verdict's colour (live.js: limdot)
+  const dotAt = 'position:absolute;left:100%;top:50%;width:8px;height:8px;margin:-4px 0 0 6px;border-radius:4px';
+  const dot = k => k === 'second' && ui.second ? `<span style="${dotAt};background:${s.run === 'run' ? 'var(--ok)' : 'var(--hold)'}"></span>`
+    : k === 'limits' ? `<span data-v="limdot" style="${dotAt};visibility:hidden"></span>` : '';
+  out.push(tabs.map(([k, t], i) => `<button class="tabf${i === ai ? ' on' : ''}" data-act="tab:${k}" style="left:${tabX(i)}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px"><span style="position:relative">${t}${dot(k)}</span></button>`).join(''));
   const cx = GT.railX(7);
-  out.push(`<div class="a" style="right:${1024 - cx + 12}px;top:${G.y0}px;height:${H}px;display:flex;align-items:center"><span class="dim" style="font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap"><span data-v="n"></span> readings in <span data-v="time"></span></span></div>`
-    + B('clear', 'hit44c', `position:absolute;left:${cx}px;top:${G.y0}px;width:${GT.RW}px;height:${H}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CLEAR'));
+  // CLEAR's face 8 px short of the row: as clear of the panel below as of the card above; the count on its middle. What
+  // CLEAR resets, in words: the readings, or on the Limits tab the parts it judged
+  const FH = H - GT.GAP;
+  out.push(`<div class="a" style="right:${1024 - cx + 12}px;top:${G.y0}px;height:${FH}px;display:flex;align-items:center"><span class="dim" data-v="${view === 'limits' ? 'partsText' : 'readText'}" style="font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap"></span></div>`
+    + B(lockedAct('clear'), lockedCls('hit44c'), `position:absolute;left:${cx}px;top:${G.y0}px;width:${GT.RW}px;height:${FH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CLEAR'));
   const A = { x0: G.x0 + G.pad, x1: G.x1 - G.pad }, y0 = py + G.pad + 7, y1 = G.y1 - G.pad - 20;
   if (view === 'trend' || view === 'hist') out.push(chart(s, y0, y1, { x: A.x0, right: A.x1, view }));
   else if (view === 'stats') out.push(statsGrid(s, A, y0, y1));
+  else if (view === 'limits') out.push(limitsView(s, A, y0, y1));
+  else if (view === 'energy') out.push(energyView(s, A, y0, y1));
   else out.push(secondView(s, A, y0, y1));
   return out.join('');
 }
 // Roboto's baseline in a line box: half the leading, then the ascent (hhea 1900/2048 up, 500/2048 down); its cap height 1456/2048
 const blo = (F, LH) => (LH - 1.1719 * F) / 2 + 0.9277 * F, CAPH = 0.7109;
-// the statistics since the last Clear: three columns of three rows on a 320 px pitch. A name at the column's left, its value
-// right-aligned on one edge (decimal points line up, nothing moves as it changes), the unit hung after it. Column 1 reads like
-// the trend's strip (max, average, min); column 2 is how much it moves; column 3 how it was sampled and judged.
-// The first row's digits start on the frame's top line, the last row stands on its bottom line.
-function statsGrid(s, A, y0, y1) {
-  const cols = [[['Max', 'max', s.unit], ['Average', 'avg', s.unit], ['Min', 'min', s.unit]],
-    [['Peak to peak', 'pp', s.unit], ['Std deviation', 'sdev', s.unit], ['Drift', 'drift', '', 'driftU']],
-    [['Rate', 'rate', '/s'], ['Outside limits', 'failed', '']]];
-  const pitch = 320, valR = 216, F = 26, b0 = y0 + CAPH * F, step = (y1 - b0) / 2;
-  return cols.map((rows, c) => rows.map(([name, hook, u, uhook], i) => {
-    const x = A.x0 + c * pitch, base = b0 + i * step;
-    return `<div class="a dim" style="left:${x}px;top:${(base - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap">${name}</div>`
-      + `<span class="a" data-v="${hook}" style="right:${1024 - x - valR}px;top:${(base - blo(F, F)).toFixed(1)}px;font-size:${F}px;line-height:${F}px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap"></span>`
-      + `<span class="a dim" ${uhook ? `data-v="${uhook}" ` : ''}style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap">${u}</span>`;
-  }).join('')).join('');
+// A cell of the section's grid: its name at the column's left (x), its value right-aligned 216 px in (the points of a
+// column's values line up, nothing moves as they change), the unit hung after it; a hook for each that changes. `at`: a
+// small line under the name, 16 px under its baseline.
+function cell(x, base, { name = '', nameHook, hook, unit = '', unitHook, at }) {
+  const F = 26, valR = 216;
+  return `<div class="a dim" ${nameHook ? `data-v="${nameHook}" ` : ''}style="left:${x}px;top:${(base - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap">${name}</div>`
+    + (at ? `<div class="a dim" data-v="${at}" style="left:${x}px;top:${(base + 16 - blo(12, 14)).toFixed(1)}px;font-size:12px;line-height:14px;white-space:nowrap"></div>` : '')
+    + `<span class="a" data-v="${hook}" style="right:${1024 - x - valR}px;top:${(base - blo(F, F)).toFixed(1)}px;font-size:${F}px;line-height:${F}px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap"></span>`
+    + `<span class="a dim" ${unitHook ? `data-v="${unitHook}" ` : ''}style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap">${unit}</span>`;
 }
+// The rows of the section's grid: the first row's digits start on the frame's top line, the last row stands on its
+// bottom line, the middle one halfway - at every height the section has (the bar graph with or without its row of
+// the limits' values, or off)
+const gridRows = (y0, y1) => { const b0 = y0 + CAPH * 26; return [b0, (b0 + y1) / 2, y1]; };
+// The statistics since the last Clear: three columns of three rows on a 320 px pitch, by what they tell. Column 1 where
+// the readings are - max, average, min, top to bottom as on the trend's strip - with when the max and the min came
+// under their names (the time since Clear, as the count over the tabs says it); column 2 how far they spread - peak to
+// peak beside the max, the standard deviation beside the average it goes with; column 3 how they came - the drift a
+// minute, the readings a second, and the readings left out (overloads) while there are any. The average and the
+// deviation carry one place more than the readings; the readings' values are padded with a figure space for it, so
+// a column's points line up.
+function statsGrid(s, A, y0, y1) {
+  const U = s.unit, b = gridRows(y0, y1), colX = c => A.x0 + c * 320;
+  const cells = [[0, 0, { name: 'Max', hook: 'max', unit: U, at: 'maxAt' }], [0, 1, { name: 'Average', hook: 'avg', unit: U }],
+    [0, 2, { name: 'Min', hook: 'min', unit: U, at: 'minAt' }], [1, 0, { name: 'Peak to peak', hook: 'pp', unit: U }],
+    [1, 1, { name: 'Std deviation', hook: 'sdev', unit: U }], [2, 0, { name: 'Drift', hook: 'drift', unitHook: 'driftU' }],
+    [2, 1, { name: 'Rate', hook: 'rate', unit: '/s' }], [2, 2, { nameHook: 'leftL', hook: 'left', unitHook: 'leftU' }]];
+  return cells.map(([c, i, o]) => cell(colX(c), b[i], o)).join('');
+}
+// The limit test, in the statistics' grid.
+// - At the left what it says and where. The verdict as a lamp, from the first row's digits' top to the second row's
+//   baseline: PASS filled green and FAIL filled red once the verdict has held for the steady time (a part judged and
+//   counted, the chime's moment), outlined in their colour while it settles; Off, or a dash while there is nothing to
+//   judge, in a plain outline. On the third row's digits the window ruler: the limits' window in the track's colour
+//   with a quarter of its width either side in the over-range's quieter grey, the limits as lines in their colour,
+//   the reading's needle in the bar's fill colour (an arrow at the end when it is past the ruler), and the lowest and
+//   highest parts judged since Clear as a line under the track. Between the two, why: how far inside the nearer
+//   limit the reading is, or past the one it failed.
+// - In the middle the parts it judged since Clear: passed with the passed share, failed low, failed high.
+// - At the right the test and its limits, the settings' own rows, each centred on its row of digits.
+// Its rows stand on the frame's foot while the bar graph is on, so the switch stays under the finger.
+function limitsView(s, A, y0, y1) {
+  // (its rows stand on the frame's foot, as far apart as on the shorter frame, while the bar graph is on: switching
+  // the test on adds the bar's row of the limits' values and moves the section's top, and the view stays put)
+  const pitch = ui.cfg.bar ? (135 - CAPH * 26) / 2 : (y1 - y0 - CAPH * 26) / 2;
+  const b = [y1 - 2 * pitch, y1 - pitch, y1], mid = i => b[i] - CAPH * 26 / 2, W = 296;
+  const lamp = `<div class="a lamp" data-v="lamp" style="left:${A.x0}px;top:${y0}px;width:${W}px;height:${(b[1] - y0).toFixed(1)}px"></div>`;
+  const ruler = `<div class="a" data-ruler style="left:${A.x0}px;top:${Math.round(mid(2) - 6)}px;width:${W}px;height:12px">`
+    + '<i class="rz"></i><i class="rz"></i><i class="rz"></i><i class="rmm"></i><i class="rlim"></i><i class="rlim"></i><i class="rneedle"></i>'
+    + '<svg class="rpin" width="8" height="12" viewBox="0 0 8 12"><path d="M0.75 0.75 L7.25 6 L0.75 11.25 Z"/></svg></div>';
+  // (its capitals centred between the lamp's foot and the needle's top)
+  const whyBase = (b[1] + Math.round(mid(2) - 6) - 6) / 2 + CAPH * 14 / 2;
+  const why = `<div class="a dim" data-v="limWhy" style="left:${A.x0}px;top:${(whyBase - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap"></div>`;
+  const x = A.x0 + 320, tally = [{ name: 'Passed', hook: 'pPass', unitHook: 'pShare' }, { name: 'Failed low', hook: 'pLow' }, { name: 'Failed high', hook: 'pHigh' }]
+    .map((o, i) => cell(x, b[i], o)).join('');
+  const rx = A.x0 + 640, rows = limitRows(false).slice(0, 3).map((r, i) =>
+    `<div class="a" style="left:${rx}px;top:${(mid(i) - 28).toFixed(1)}px;width:${A.x1 - rx}px;height:56px;--ground:${PAL[app.pal].bg}">${rowHtml(r)}</div>`).join('');
+  return lamp + ruler + why + tally + rows;
+}
+// The energy a power function has measured since its own reset: the Statistics view's grid - the energy, the charge
+// and the time measured in column 1; the average power and current over that time and when it started in column 2;
+// RESET in column 3, on the first row's line. The tab row's CLEAR is the readings' and leaves the energy alone.
+// The time without a number (OL readings, which the sums leave out) in column 3's last row, while there was any.
+function energyView(s, A, y0, y1) {
+  const cols = [[['Energy', 'eE', 'eEU'], ['Charge', 'eQ', 'eQU'], ['Time', 'eT', '']],
+    [['Average power', 'eP', 'ePU'], ['Average current', 'eI', 'eIU'], ['Since', 'eS', '']],
+    [null, null, [null, 'eGap', '', 'eGapL']]];
+  const pitch = 320, valR = 216, F = 26, b0 = y0 + CAPH * F, step = (y1 - b0) / 2;
+  const grid = cols.map((rows, c) => rows.map((cell, i) => {
+    if (!cell) return '';
+    const [name, hook, uhook, nhook] = cell, x = A.x0 + c * pitch, base = b0 + i * step;
+    return `<div class="a dim" ${nhook ? `data-v="${nhook}" ` : ''}style="left:${x}px;top:${(base - blo(14, 16)).toFixed(1)}px;font-size:14px;line-height:16px;white-space:nowrap">${name || ''}</div>`
+      + `<span class="a" data-v="${hook}" style="right:${1024 - x - valR}px;top:${(base - blo(F, F)).toFixed(1)}px;font-size:${F}px;line-height:${F}px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap"></span>`
+      + (uhook ? `<span class="a dim" data-v="${uhook}" style="left:${x + valR + 6}px;top:${(base - blo(14, 14)).toFixed(1)}px;font-size:14px;line-height:14px;white-space:nowrap"></span>` : '');
+  }).join('')).join('');
+  // RESET in column 3's first row, centred on the row's digits
+  const rx = A.x0 + 2 * pitch, ry = b0 - CAPH * F / 2 - GT.TH / 2;
+  return grid + B(lockedAct('energy:reset'), lockedCls('hit44c'), `position:absolute;left:${rx}px;top:${ry.toFixed(1)}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'RESET');
+}
+
 // the second measurement: a second function on the same input, with its own trend. At the left, on the frame's top line, its
 // function (a list, with Off) and SWAP (it trades places with the main measurement); its value stands on the frame's bottom
 // line in the reading's own 7-segment face, in the text colour: yellow stays the main reading's. At the right its trend, the
@@ -316,8 +439,8 @@ function secondView(s, A, y0, y1) {
   const on = !!ui.second, bw = 2 * GT.KW + GT.GAP, F = 52, gx = GT.keyL(0) + 3 * (GT.RW + GT.RG);
   DD2 = { x: A.x0, y: y0 + GT.TH + GT.GAP, w: bw };
   const at = (x, w) => `position:absolute;left:${x}px;top:${y0}px;width:${w}px;height:${GT.TH}px;font-size:14px`;
-  return B('dd:second', ui.dd === 'second' ? 'act' : '', `${at(A.x0, bw)};justify-content:space-between;padding:0 14px`, `${on ? 'AC volts' : 'Off'}${CARET}`)
-    + (on ? B('swap', '', `${at(A.x0 + bw + GT.GAP, GT.KW)};padding:0;letter-spacing:.04em`, 'SWAP')
+  return B(lockedAct('dd:second'), lockedCls(ui.dd === 'second' ? 'act' : ''), `${at(A.x0, bw)};justify-content:space-between;padding:0 14px`, `${on ? 'AC volts' : 'Off'}${CARET}`)
+    + (on ? B(lockedAct('swap'), lockedCls(''), `${at(A.x0 + bw + GT.GAP, GT.KW)};padding:0;letter-spacing:.04em`, 'SWAP')
       // DSEG7's digits fill the em (see readingT): the box's top is the ink's top, the ink's bottom F under it; the unit centred
       // on the digits' middle, as beside the main reading
       + `<div class="a" style="left:${A.x0}px;top:${y1 - F}px;display:flex;align-items:flex-start;gap:8px"><span class="seg7" data-v="sec2" style="font-size:${F}px;color:var(--text)"></span><span style="font-size:26px;line-height:26px;margin-top:${F / 2 - 13}px;color:var(--text)">V</span></div>`
@@ -336,7 +459,10 @@ const CUR_SINCE = {};   // when each condition first held: a new one is unseen u
 const hm = t => new Date(t).toTimeString().slice(0, 5);
 function curMessages() {
   const cond = [
+    progRemote() && { key: 'prog', sev: 'warn', text: `A program at ${ui.prog.at} controls the meter`, sub: ui.ctl === 'lockout' ? `over ${ui.prog.via}; it has locked LOCAL out too` : `over ${ui.prog.via}; the panel is locked`,
+      act: ui.ctl === 'lockout' ? '' : 'local', label: 'LOCAL', pane: 'network' },
     ui.remote && { key: 'remote', sev: 'warn', text: '192.0.2.50 controls the meter', sub: 'over the network', act: 'cur:takeback', label: 'TAKE BACK', pane: 'network' },
+    !!ui.prog && ui.ident && { key: 'ident', sev: 'info', text: 'A program asks where this meter is', sub: 'LXI identify: the program\u2019s glyph on the rail blinks', act: 'cur:identoff', label: 'STOP' },
     !ui.clockSet && { key: 'clock', sev: 'warn', text: 'The clock is not set', sub: 'it lost its time; logs and screenshots are stamped with it', act: 'cur:setclock', label: 'SET' },
     ui.warming && { key: 'warm', sev: 'warn', text: 'Warming up', sub: 'the specification holds once the temperature inside has settled', pane: 'accuracy' },
     ui.update && { key: 'update', sev: 'info', text: 'Version 0.0.7 is on offer', sub: 'this meter runs 0.0.6', act: 'cur:install', label: 'DOWNLOAD', pane: 'software' },
@@ -364,7 +490,7 @@ function curtainHtml(s) {
   const head = `<div class="a" style="left:${GT.M + inset}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:baseline;gap:12px">${clock('font-size:26px;line-height:34px;font-variant-numeric:tabular-nums')}<span class="dim" style="font-size:14px;font-weight:400">${date}</span></div>`;
   // the switches: a tap acts, the state is written on the tile; what is on is the rail's blue
   const remote = ui.remote ? '192.0.2.50 in control' : !ui.remoteCtl ? 'Blocked' : `Allowed, ${ui.viewers} viewer${ui.viewers === 1 ? '' : 's'}`;
-  const sw = tile(0, R1, 'ui:beeper', 'tile-beeper', 'Beeper', ui.beeper ? 'On' : 'Off', { on: ui.beeper })
+  const sw = tile(0, R1, lockedAct('ui:beeper'), 'tile-beeper', 'Beeper', ui.beeper ? 'On' : 'Off', { on: ui.beeper, off: progRemote() })
     + tile(1, R1, 'cur:lock', 'tile-lock', 'Touch lock', 'Off')
     // (a screenshot and a log go to a USB stick: without one the two tiles say so, and do nothing)
     + tile(2, R1, 'cur:shot', 'tile-screenshot', 'Screenshot', ui.usb ? 'To the USB stick' : 'No USB stick', { off: !ui.usb })
@@ -407,6 +533,8 @@ function curList(x, y, w, h) {
   return `<div class="a clist" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${msgs.map(row).join('')}</div>`;
 }
 // a status tile's details: one flat card in the messages' place; facts as name and value, its commands right under them
+// the programs connected over SCPI, as the settings and the Network pane say it
+const progsText = () => !ui.prog ? 'none' : `1, ${ui.prog.at}${progRemote() ? ', in control' : ''}`;
 function curPane(x, y, w, h) {
   const kv = rows => rows.filter(Boolean).map(([k, t, o = {}]) => `<div class="ckv"><span class="dim">${k}</span><span${o.hook ? ` data-v="${o.hook}"` : ''}${o.warn ? ' style="color:var(--warn)"' : ''}>${t}</span></div>`).join('');
   const note = t => `<div class="dim" style="font-size:14px;font-weight:400;line-height:20px">${t}</div>`;
@@ -419,11 +547,12 @@ function curPane(x, y, w, h) {
       ['Calibration', 'the meter&#8217;s own, id 1A2B3C4D']]),
     network: () => ip ? `<div style="display:flex;gap:16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px">`
       + kv([['LAN', ui.lan ? '192.0.2.10' : 'no cable'], ['Wi-Fi', ui.wifi != null ? 'lab-net' : 'off'], ui.wifi != null && ['', '192.0.2.11'], ui.wifi != null && ['Signal', `${ui.wifi} of 3`],
-        ['Remote page', `http://${ip}`], ['Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)]])
+        ['Remote page', `http://${ip}`], ['Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)],
+        ['VISA address', ui.cfg.scpi ? `TCPIP::${ip}::INSTR` : 'programs are blocked'], ['Programs', progsText()]])
       + `</div><div style="flex:none;width:148px">${QR.svg(`http://${ip}`, 148)}<div class="dim" style="margin-top:8px;font-size:12px;font-weight:400;line-height:16px;text-align:center">Scan to open the remote page</div></div></div>`
       + cmds(['cur:netset', 'SETTINGS'])
       : note('No network. Plug in a cable, or join a Wi-Fi network.') + cmds(['cur:netset', 'SETTINGS']),
-    usb: () => ui.usb ? kv([['Name', 'KINGSTON'], ['Free', '14.2 GB of 16 GB'], ['Saved here', 'screenshots and logs, in OpenDM858']]) + cmds(['cur:eject', 'EJECT'])
+    usb: () => ui.usb ? kv([['Name', 'KINGSTON'], ['Free', '14.2 GB of 16 GB'], ['Saved here', 'screenshots and logs, in OpenDM858']]) + cmds(['cur:files', 'FILES'], ['cur:eject', 'EJECT'])
       : note('No USB stick. Screenshots and logs are saved to one: put a stick in to take them.'),
     software: () => kv([['Running', 'OpenDM858 0.0.6'], ['Newest', ui.update ? '0.0.7, on offer' : 'up to date'], ['Channel', 'Stable']])
       + (ui.update ? cmds(['cur:whatsnew', 'WHAT&#8217;S NEW'], ['cur:install', 'DOWNLOAD']) : cmds(['cur:check', 'CHECK NOW'])),
@@ -446,20 +575,31 @@ function curPane(x, y, w, h) {
 //   keyboard that suits it) - a page of its own (the Wi-Fi networks), a button with an arrow - a command, a button
 //   in capitals - a fact, bare text.
 // Changes to the network wait for APPLY in a bar at the pane's foot.
-const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
+const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['cal', 'Calibration', 'set-calibration'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
   ['time', 'Date & time', 'set-clock'], ['usb', 'USB stick', 'status-usb-storage'], ['updates', 'Updates', 'tile-software'], ['system', 'System', 'set-system'], ['about', 'About', 'msg-info']];
 // the pages under the sections, and the lists that open under a row's button (the key each sets in ui.cfg)
 const SET_PAGES = { wifi: 'Wi-Fi networks', hardware: 'Hardware' };
+// a page's name: the fixed ones, a range's calibration (cal-<function>-<range>), the guided step on it (calstep-...)
+function pageName(page) {
+  if (page === 'files') return ui.files.path.length ? ui.files.path[ui.files.path.length - 1] : 'Files';
+  if (page === 'file') return ui.files.file;
+  const m = /^(cal|calstep)-([^-]+)-(\d+)$/.exec(page);
+  if (!m) return SET_PAGES[page];
+  const t = `${FUNCS[m[2]].long}, ${cal.label(m[2], +m[3])}`;
+  return m[1] === 'calstep' ? `${t}: a point` : t;
+}
 const SET_MENUS = {
   filter: [['Auto', 'by the reading rate'], ['None', 'every reading as measured'], ['Moving 10', 'the mean of the last 10'], ['Moving 50', 'the mean of the last 50'], ['Repeating 10', 'one reading from every 10']],
   sensor: ['B', 'E', 'J', 'K', 'N', 'R', 'S', 'T'].map(t => ['Thermocouple ' + t, '']),
   font: [['DSEG7 Classic', 'seven segments'], ['Roboto', 'plain digits']],
   span: ['10 s', '30 s', '1 min', '5 min', '10 min', '30 min', '1 h', '4 h'].map(t => [t, '']),
+  lang: [['Keysight Truevolt', 'the 34460A, 34461A, 34465A and 34470A'], ['HP 34401A', 'the classic meter']],
 };
 // what a typed value is typed with (kbSpec): 'si' a number with its unit's prefix, 'num' digits and a point (an
 // address), 'mask' digits into a pattern (a date, a time), 'text' the letters
 function kbSpec(key) {
   const c = ui.cfg, r = sim.r(), base = siBase(r[1]);
+  const calSpec = calKb(key); if (calSpec) return calSpec;
   switch (key) {
     case 'cont': { const units = ['k\u03a9', '\u03a9', 'm\u03a9'];
       return { kind: 'si', name: 'Beeps below', units, min: 0, max: 1000, hint: `${siAuto(0, units)} to ${siAuto(1000, units)}`, cur: c.cont, set: q => { c.cont = q; } }; }
@@ -468,6 +608,10 @@ function kbSpec(key) {
       const cur = (c.lims[sim.fn] || {})[w] || { v: sim.limits()[w], u: siUnit(sim.limits()[w], units) };
       return { kind: 'si', name: `${w === 'lo' ? 'Low' : 'High'} limit, ${sim.f().long}`, units, min: neg ? -top : 0, max: top, neg, hint: `${siAuto(neg ? -top : 0, units)} to ${siAuto(top, units)}`, cur,
         set: q => { (c.lims[sim.fn] = c.lims[sim.fn] || {})[w] = q; } }; }
+    // how long a verdict holds before the limit test sounds: a preset, or this
+    case 'limsteady': { const units = ['s', 'ms'];
+      return { kind: 'si', name: 'Steady for', units, min: 0.1, max: 10, hint: `${siAuto(0.1, units)} to ${siAuto(10, units)}`, cur: { v: c.limSteady, u: siUnit(c.limSteady, units) },
+        set: q => { c.limSteady = +q.v.toPrecision(3); } }; }
     case 'ip': case 'mask': case 'gw': case 'dns': return { kind: 'num', name: { ip: 'Address', mask: 'Subnet mask', gw: 'Gateway', dns: 'DNS server' }[key], hint: 'four numbers from 0 to 255', cur: c[key],
       ok: t => /^\d{1,3}(\.\d{1,3}){3}$/.test(t) && t.split('.').every(n => +n <= 255), set: t => { c[key] = t; } };
     case 'date': { const d = nowD(), p2 = n => String(n).padStart(2, '0');
@@ -483,14 +627,59 @@ function kbSpec(key) {
     case 'ssid': return { kind: 'text', name: 'Network name', cur: '', ok: t => t.length > 0 && t.length <= 32, hint: 'up to 32 characters', set: t => { c.ssid = t; c.wifiOn = true; } };
     case 'psk': return { kind: 'text', name: 'Wi-Fi password', cur: c.psk, ok: t => t.length === 0 || (t.length >= 8 && t.length <= 63), hint: '8 to 63 characters; none for an open network', set: t => { c.psk = t; } };
     case 'ntp': return { kind: 'text', name: 'Time server', cur: c.ntp, ok: t => t.length > 0, hint: 'a name or an address', set: t => { c.ntp = t; } };
+    // a file's or a folder's new name: not empty, no slash, not one its folder has already
+    case 'fname': { const file = ui.set.page === 'file', parent = file ? stickDir() : stickDir(ui.files.path.slice(0, -1)), was = file ? ui.files.file : ui.files.path[ui.files.path.length - 1];
+      return { kind: 'text', name: file ? 'File name' : 'Folder name', cur: was, hint: 'not one its folder has already; no slash',
+        ok: t => t.trim().length > 0 && !t.includes('/') && (t === was || !parent.kids.some(k => k.name === t)),
+        set: t => { parent.kids.find(k => k.name === was).name = t; if (file) ui.files.file = t; else ui.files.path[ui.files.path.length - 1] = t; toast(`Renamed: ${t}`); } }; }
   }
   return null;
 }
+// ---------------------------------------------------------------- the stick's files
+// The USB stick the demo has in: folders and files with their sizes and times. The Files page walks the whole stick: a
+// folder's own folders first by name, then its files newest first; a file opens a page of its own with what it is and
+// what can be done to it - RENAME, DELETE (a second tap within 3 s does it), and INSTALL for an update file.
+const DAY = 86400000;
+const stickFile = (name, size, ago) => ({ name, size, t: Date.now() - ago });
+const STICK = { name: 'KINGSTON', dir: true, kids: [
+  { name: 'OpenDM858', dir: true, kids: [
+    { name: 'screenshots', dir: true, kids: [stickFile('2026-12-15_140502.png', 41210, 25 * 60000), stickFile('2026-12-15_093511.png', 39874, 5 * 3600000), stickFile('2026-12-12_171203.png', 40566, 3 * DAY)] },
+    { name: 'logs', dir: true, kids: [stickFile('2026-12-15_101500.csv', 2412233, 4 * 3600000), stickFile('2026-12-14_160000.csv', 845120, DAY + 3600000)] },
+    { name: 'calibration', dir: true, kids: [stickFile('calibration-1A2B3C4D.csv', 6143, 2 * DAY)] }] },
+  stickFile('OpenDM858Update-0.0.8.GEL', 9876543, 2 * 3600000),
+  { name: 'photos', dir: true, kids: [stickFile('bench.jpg', 2310442, 9 * DAY), stickFile('probe.jpg', 1844102, 9 * DAY)] },
+  stickFile('notes.txt', 1204, 30 * DAY)] };
+// the folder at `path` (names from the root), and the entry `name` in it
+const stickDir = (path = ui.files.path) => path.reduce((d, n) => (d && d.kids.find(k => k.dir && k.name === n)) || null, STICK);
+const stickEntry = name => (stickDir() || STICK).kids.find(k => k.name === name);
+const sizeText = b => b < 1e3 ? `${b} bytes` : b < 1e6 ? `${(b / 1e3).toFixed(1)} kB` : b < 1e9 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e9).toFixed(2)} GB`;
+// a time as a person says it: today at 14:05, yesterday at 09:30, 12 December at 17:12
+function whenText(t) {
+  const d = new Date(t), now = nowD(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const at = `at ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const days = Math.round((day(now) - day(d)) / DAY);
+  return days === 0 ? `today ${at}` : days === 1 ? `yesterday ${at}` : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })} ${at}`;
+}
+const countText = n => `${n} item${n === 1 ? '' : 's'}`;
+// an update file: the meter installs it (its name tells, as the firmware's update_file_kind does)
+const isUpdate = n => /\.(gel|img|tar\.gz)$/i.test(n) && !/backup|stock-loader|^dm858-/i.test(n);
+// what a folder holds, all the way down (its DELETE says so)
+const deepCount = d => d.kids.reduce((n, k) => n + 1 + (k.dir ? deepCount(k) : 0), 0);
+
 // the rows of a page. g: a group's title (a card of its own follows). Kinds: sw (a switch), seg (a choice), val (a
 // value: picked from a list under its button, typed on a keyboard, or on a page of its own), door (opens a page),
 // fact, cmd (a command), slider (brightness), note (a report), pick (a list's choice). later: the firmware does not
 // have it yet (the page's panel can mark these)
+// While a program has the meter the settings are read, not changed (but how the screen looks, the stick, and what the
+// meter is): every row that does something is dim and answers a touch with the note, under a report that says why.
 function setRows(sec, page) {
+  const rows = setRowsAll(sec, page);
+  if (!progRemote() || FREE_SECS.includes(sec)) return rows;
+  // (a row that only leads to a page of its own stays: the page's rows are locked in their turn)
+  const lock = r => !r || r.g !== undefined || ['fact', 'note', 'slider'].includes(r.t) || /^set:(goto|page):/.test(r.act || '') ? r : { ...r, off: true, locked: true, act: 'locked' };
+  return [{ t: 'note', sev: 'info', text: 'A program controls the meter: these settings can be read, not changed. LOCAL gives it back.' }, ...rows.map(lock)];
+}
+function setRowsAll(sec, page) {
   const c = ui.cfg;
   const sw = (name, key, o = {}) => ({ t: 'sw', name, on: o.on ?? !!c[key], act: o.act || 'set:tog:' + key, ...o });
   const seg = (name, key, opts, o = {}) => ({ t: 'seg', name, key, opts, at: c[key], ...o });
@@ -500,9 +689,32 @@ function setRows(sec, page) {
   const cmd = (name, label, act, o = {}) => ({ t: 'cmd', name, label, act, ...o });
   // a door: it opens a page that has no value of its own to show here
   const door = (name, label, act, o = {}) => ({ t: 'door', name, label, act, ...o });
+  if (sec === 'cal') return calRows(page, { sw, typed, fact, cmd });
   if (page === 'wifi') return [cmd(`${ui.nets.length} networks in range`, 'SCAN', 'set:cmd:rescan'),
     ...ui.nets.map(([name, sig, lock]) => ({ t: 'pick', name, on: c.wifiOn && c.ssid === name, act: 'set:pick:ssid:' + name, sig, lock, value: c.wifiOn && c.ssid === name && ui.wifi != null && ui.applied === netNow() ? 'Joined' : '' })),
     typed('Another network', 'ssid', '', { hint: 'type its name', wide: 1 })];
+  if (page === 'files') {
+    const d = stickDir(); if (!d) return [{ t: 'note', sev: 'info', text: 'No USB stick. Put one in to see its files.' }];
+    const kids = [...d.kids].sort((x, y) => (!!y.dir - !!x.dir) || (x.dir ? x.name.localeCompare(y.name) : y.t - x.t));
+    const where = [STICK.name, ...ui.files.path].join(' / ');
+    return [fact('Folder', where, { note: d.kids.length ? `${countText(d.kids.length)}; 14.2 GB free` : 'Empty; 14.2 GB free' }),
+      { g: '' },
+      // a folder's glyph or a page's; an update says it is one
+      ...(kids.length ? kids.map(k => ({ t: 'pick', name: k.name, icon: k.dir ? 'file-folder' : 'file-page', act: 'set:files:go:' + k.name, go: true,
+        note: k.dir ? countText(k.kids.length) : `${isUpdate(k.name) ? 'An update, ' : ''}${sizeText(k.size)}, ${whenText(k.t)}` })) : [{ t: 'note', sev: 'info', text: 'Nothing in this folder.' }]),
+      ...(ui.files.path.length ? [{ g: 'This folder' },
+        cmd('Rename', 'RENAME', 'set:kb:fname'),
+        cmd('Delete', ui.confirm === 'fdel' ? 'CONFIRM' : 'DELETE', 'set:arm:fdel', { armed: ui.confirm === 'fdel', note: d.kids.length ? `With the ${countText(deepCount(d))} in it` : 'It is empty' })] : [])];
+  }
+  if (page === 'file') {
+    const f = stickEntry(ui.files.file); if (!f) return [];
+    // (its name is the page's title)
+    return [{ g: '' }, fact('Size', sizeText(f.size)), fact('Changed', whenText(f.t)), fact('Folder', [STICK.name, ...ui.files.path].join(' / ')),
+      ...(isUpdate(f.name) ? [{ g: 'Update' }, cmd('Install this update', 'INSTALL', 'set:files:install', { note: 'Asks before it installs; the meter restarts with it' })] : []),
+      { g: 'This file' },
+      cmd('Rename', 'RENAME', 'set:kb:fname'),
+      cmd('Delete', ui.confirm === 'fdel' ? 'CONFIRM' : 'DELETE', 'set:arm:fdel', { armed: ui.confirm === 'fdel', note: 'From the stick, for good' })];
+  }
   if (page === 'hardware') return [fact('Processor', '12 % of 4 cores'), fact('Processor temperature', '48 \u00b0C'), fact('Memory', '61 MB of 245 MB in use'), fact('Storage', '212 MB of 3.4 GB in use'),
     fact('Running', '', { hook: 'uptime2' }), fact('Inside', ui.warming ? '36.8 \u00b0C, rising 0.4 \u00b0C a minute' : '41.3 \u00b0C, steady'), fact('Counter clock', '24 MHz, +1.2 ppm')];
   // (the address in use is the one last applied, not the one being typed)
@@ -516,11 +728,10 @@ function setRows(sec, page) {
       { g: 'Continuity' },
       typed('Beeps below', 'cont', siText(c.cont)),
       { g: 'Limit test' },
-      sw('Limit test', '', { on: !ui.limitsoff, act: 'set:tog:limits', note: 'PASS or FAIL beside the reading and on the bar graph' }),
-      typed('Low limit', 'limlo', lim('limlo'), { off: ui.limitsoff }), typed('High limit', 'limhi', lim('limhi'), { off: ui.limitsoff }),
-      sw('Beep on FAIL', 'limFail', { later: 1, off: ui.limitsoff }),
+      ...limitRows(true),
       { g: 'Temperature' },
       menu('Sensor type', 'sensor', c.sensor),
+      seg('Unit', 'tunit', ['\u00b0C', '\u00b0F', 'K']),
       { g: '2nd measurement' },
       door('2nd measurement', 'OPEN', 'set:goto:second', { note: `${ui.second ? 'AC volts' : 'Off'}: a second function on the same input, on its own tab` })];
     case 'display': return [{ g: 'Screen' },
@@ -528,6 +739,7 @@ function setRows(sec, page) {
       seg('Dim when idle', 'dim', ['Off', '1 min', '5 min', '15 min'], { note: 'The first touch or key brings it back' }),
       menu('Theme', 'theme', PAL[app.pal].name),
       menu('Value font', 'font', c.font),
+      sw('Bar graph', 'bar', { note: c.bar ? 'Under the reading, with the limits on it' : 'Off: the trend takes its room' }),
       { g: 'Trend' },
       menu('Span', 'span', c.span),
       seg('Scale', 'scale', ['Auto', 'Range', 'Hold', 'Manual']),
@@ -536,7 +748,7 @@ function setRows(sec, page) {
     case 'sound': return [{ g: 'Beeper' },
       sw('Beeper', '', { on: ui.beeper, act: 'set:tog:beeper', note: ui.beeper ? '' : 'Off: nothing below sounds' }),
       { g: 'Beeps on' },
-      sw('Continuity', 'beepCont', { later: 1, off: !ui.beeper }), sw('Diode', 'beepDiode', { later: 1, off: !ui.beeper }), sw('Limit test', 'beepLim', { later: 1, off: !ui.beeper }),
+      sw('Continuity', 'beepCont', { later: 1, off: !ui.beeper }), sw('Diode', 'beepDiode', { later: 1, off: !ui.beeper }),
       { g: 'Touch' },
       sw('Touch click', 'click', { later: 1, off: !ui.beeper })];
     case 'network': return [ip ? { t: 'note', sev: 'info', text: `${ip} ${ui.lan ? 'on the meter\u2019s socket' : 'over Wi-Fi'}` } : { t: 'note', sev: 'warn', text: 'Not connected: plug in a cable, or join a Wi-Fi network' },
@@ -555,7 +767,15 @@ function setRows(sec, page) {
       sw('Remote control', '', { on: ui.remoteCtl, act: 'set:tog:remote', note: 'A browser may work the meter; watching is always allowed' }),
       sw('SSH', 'ssh'),
       fact('Viewers', ui.remote ? `${ui.viewers}, 192.0.2.50 in control` : String(ui.viewers)),
-      fact('Name on the network', 'DM858-DEMO0001')];
+      fact('Name on the network', 'DM858-DEMO0001'),
+      // programs over SCPI: VISA tools find the meter (by name too) and open it at its address
+      { g: 'Programs' },
+      sw('Remote programs', 'scpi', { note: 'VISA tools may control the meter: SCPI over VXI-11 and port 5025' }),
+      menu('Commands', 'lang', c.lang, { off: !c.scpi }),
+      fact('VISA address', c.scpi && ip ? `TCPIP::${ip}::INSTR` : '\u2014'),
+      fact('Socket', c.scpi && ip ? `TCPIP::${ip}::5025::SOCKET` : '\u2014'),
+      fact('Connected', c.scpi ? progsText() : '\u2014'),
+      sw('Announce by name', 'mdns', { note: 'VISA tools and browsers find it as \u201cOpenDM858 DM858 DEMO0001\u201d (mDNS)' })];
     case 'time': return [!ui.clockSet && { t: 'note', sev: 'warn', text: 'The clock is not set: it lost its time' },
       { g: 'Clock' },
       typed('Date', 'date', ui.clockSet ? `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}` : '', { hint: 'not set', note: ui.clockSet ? d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : '' }),
@@ -565,6 +785,7 @@ function setRows(sec, page) {
       fact('State', ui.lan || ui.wifi != null ? 'in step, 3 ms off' : 'no network'),
       typed('Server', 'ntp', c.ntp, { later: 1, wide: 1 })].filter(Boolean);
     case 'usb': return [...(ui.usb ? [{ g: 'Stick' }, fact('Name', 'KINGSTON'), fact('Free', '14.2 GB of 16 GB'), fact('Saved here', 'screenshots and logs, in OpenDM858'),
+        door('Files', 'OPEN', 'set:files:open', { note: 'Everything on the stick: rename, delete, install an update' }),
         cmd('Eject', 'EJECT', 'set:cmd:eject', { note: ui.logging ? 'Stops the log that is running' : 'Then it is safe to remove' })]
         : [{ t: 'note', sev: 'info', text: 'No USB stick. Screenshots and logs are saved to one.' }]),
       { g: 'Logs' },
@@ -579,7 +800,7 @@ function setRows(sec, page) {
       sw('Check at start', 'atStart'),
       cmd('Check now', 'CHECK', 'set:cmd:check', { note: 'Last checked today at 14:05' }),
       { g: 'From a file' },
-      door('Install from the USB stick', 'BROWSE', 'set:cmd:usbupdate', { off: !ui.usb, note: ui.usb ? 'Pick an update file on it' : 'No USB stick' })].filter(Boolean);
+      door('Install from the USB stick', 'BROWSE', 'set:files:open', { off: !ui.usb, note: ui.usb ? 'Pick an update file on it' : 'No USB stick' })].filter(Boolean);
     case 'system': return [{ g: 'Start' },
       seg('Starts with', 'boot', ['OpenDM858', 'Stock'], { note: 'The system the meter starts when it is switched on' }),
       { g: 'Power' },
@@ -603,41 +824,50 @@ function setRows(sec, page) {
 // it), a font's digits in the font itself, a network's lock and signal; the current one lit
 function setPick(r) {
   const sig = r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`;
-  return `<button class="b spickb${r.on ? ' on' : ''}" data-act="${r.act}">`
+  return `<button class="b spickb${r.on ? ' on' : ''}${r.locked ? ' locked' : ''}" data-act="${r.act}">` + (r.icon ? maskIcon(r.icon, 18) : '')
     + (r.swatch ? `<span style="flex:none;box-sizing:border-box;width:52px;height:24px;border-radius:3px;border:1px solid ${mixHex(r.swatch[0], r.swatch[3], 0.35)};background:${r.swatch[0]};display:flex;align-items:center;gap:4px;padding:0 6px">`
       + `<i style="display:block;width:18px;height:10px;background:${r.swatch[1]}"></i><i style="display:block;width:8px;height:10px;background:${r.swatch[2]}"></i><i style="display:block;width:4px;height:10px;background:${r.swatch[3]}"></i></span>` : '')
     + `<span class="sn"><span class="sn1"${r.face ? ` style="font-family:${r.face === 'Roboto' ? 'Roboto' : 'DSEG7'},sans-serif;${r.face === 'Roboto' ? '' : 'font-style:italic;font-weight:700'}"` : ''}>${r.face ? '1.234 567' : r.name}</span>${r.face || r.note ? `<span class="sn2">${r.face ? r.name + ', ' + r.note : r.note}</span>` : ''}</span>`
-    + (r.value ? `<span style="flex:none;font-weight:400;opacity:.85">${r.value}</span>` : '') + (r.lock ? `<span style="flex:none;opacity:.75">${maskIcon('tile-lock', 16)}</span>` : '') + sig + '</button>';
+    + (r.value ? `<span style="flex:none;font-weight:400;opacity:.85">${r.value}</span>` : '') + (r.lock ? `<span style="flex:none;opacity:.75">${maskIcon('tile-lock', 16)}</span>` : '') + sig
+    + (r.go ? '<i class="chev go" style="margin-right:6px"></i>' : '') + '</button>';
 }
-function settingsHtml(s) {
-  if (!ui.set) return '';
-  const P = PAL[app.pal], { sec, page, menu } = ui.set, top = GT.M + GT.RH + GT.GAP, navW = 3 * GT.KW + 2 * GT.GAP, cx = GT.keyL(3), cw = GT.R - cx, ch = 600 - GT.M - top, R = 8;
-  const W2 = 2 * GT.KW + GT.GAP, W3 = 3 * GT.KW + 2 * GT.GAP, W4 = 4 * GT.KW + 3 * GT.GAP;
-  // Android's list sizes: a section in the column 56 px (60 apart), a row's controls 40 px, the pending bar 56 px
-  const NAV_H = 56, NAV_P = 60, CTL_H = 40, BAR_H = 56;
-  const si = Math.max(0, SET_SECS.findIndex(e => e[0] === sec)), secName = SET_SECS[si][1], out = [];
-  // the rail's row: the name (the section and the page, on a page under one), BACK and CLOSE in the rail's last two places
-  const railBtn = (i, act, label) => B(act, 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
-  const sep = '<span style="display:inline-block;width:6px;height:6px;margin:0 12px 2px 8px;border-top:1.6px solid var(--dim);border-right:1.6px solid var(--dim);transform:rotate(45deg)"></span>';
-  out.push(`<div class="a" style="left:${GT.M + 14}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:center;font-size:20px;white-space:nowrap">`
-    + (page ? `<span class="dim">${secName}</span>${sep}<span>${SET_PAGES[page]}</span>` : 'Settings') + '</div>'
-    + (page ? railBtn(6, 'set:back', 'BACK') : '') + railBtn(7, 'set:close', 'CLOSE'));
-  // the sections, the open one on a card-coloured piece; one may carry a dot: something there wants attention
-  const ny = i => top + i * NAV_P;
-  const dots = { time: !ui.clockSet && 'var(--warn)', updates: ui.update && 'var(--text)', network: !ui.lan && ui.wifi == null && 'var(--warn)' };
-  out.push(`<div class="a" style="left:${GT.M}px;top:${ny(si)}px;width:${navW}px;height:${NAV_H}px;border-radius:${R}px;background:var(--bg)"></div>`
-    + SET_SECS.map(([k, name, ic], i) => `<button class="snav${i === si ? ' on' : ''}" data-act="set:sec:${k}" style="left:${GT.M}px;top:${ny(i)}px;width:${navW}px;height:${NAV_H}px">`
-      + `${maskIcon(ic, 18)}<span>${name}</span>${dots[k] ? `<span class="sdot" style="background:${dots[k]}"></span>` : ''}</button>`).join(''));
-  // a row: its name at the left, what it holds at the right edge
-  const later = r => r.later && app.markLater ? '<span class="slater">later</span>' : '';
-  const name = r => `<span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span>${later(r)}`;
-  const hook = r => r.hook ? ` data-v="${r.hook}"` : '';
-  const btnStyle = `flex:none;width:${GT.RW}px;height:${CTL_H}px;padding:0;font-size:14px;letter-spacing:.04em`;
-  const command = r => r.off ? `<span class="b" style="${btnStyle}">${r.label}</span>` : B(r.act, (r.armed ? 'armed ' : '') + 'hit44c', btnStyle + ';position:relative', r.label);
-  const segs = r => { const st = `flex:none;min-width:${GT.KW}px;height:${CTL_H}px;padding:0 12px;font-size:14px;position:relative`;
-    return `<span class="sseg">${r.opts.map(o => r.off ? `<span class="b${o === r.at ? ' on' : ''}" style="${st}">${o}</span>` : B(`set:pick:${r.key}:${o}`, (o === r.at ? 'on ' : '') + 'hit44c', st, o)).join('')}</span>`; };
-  const held = (r, a) => r.kind === 'menu' ? `<button class="b sdrop${menu === r.key ? ' act' : ''}"${a} data-anchor="${r.key}" style="width:${W2}px"><span class="sdt">${r.value}</span>${CARET}</button>`
-    : r.kind === 'kb' ? `<button class="sinput"${a}${hook(r)} style="width:${r.wide ? W3 : W2}px">${r.value || (r.hook ? '' : `<span class="dim">${r.hint || ''}</span>`)}</button>`
+// ---------------------------------------------------------------- the limit test
+// Its rows, on the Limits tab (the test and its limits) and in Settings > Measurement (there with a line of explanation
+// each, and its sound under them). A sound plays once, when a verdict has held for the steady time - the chime when
+// PASS has held (armed by any reading that was not PASS: a FAIL, an overload, the leads off), a low note when FAIL has
+// held (Once: armed by any reading that was not FAIL; Repeat: again every 2 s while it holds). That moment is also a
+// part judged: the Limits tab counts it. The steady time: three presets, or one typed (the fourth button shows it).
+// Nothing to choose while the beeper is off, or the test is.
+const LIM_STEADY = [0.5, 1, 2];
+function limitRows(notes) {
+  const c = ui.cfg, off = ui.limitsoff, lim = w => siText(kbSpec(w).cur), n = t => notes ? t : '';
+  const mute = off || !ui.beeper, silent = mute || (c.limPass === 'Off' && c.limFail === 'Off'), custom = !LIM_STEADY.includes(c.limSteady);
+  return [{ t: 'sw', name: 'Limit test', on: !off, act: 'set:tog:limits', note: n('PASS or FAIL on the Limits tab and on the bar graph') },
+    { t: 'val', kind: 'kb', name: 'Low limit', key: 'limlo', value: lim('limlo'), act: 'set:kb:limlo', off },
+    { t: 'val', kind: 'kb', name: 'High limit', key: 'limhi', value: lim('limhi'), act: 'set:kb:limhi', off },
+    { g: notes ? 'Limit test sound' : 'Sound' },
+    { t: 'seg', name: 'On PASS', key: 'limPass', opts: ['Off', 'Chime'], at: c.limPass, off: mute, note: n(ui.beeper ? 'Two rising notes once PASS has held' : 'The beeper is off (Sound)') },
+    { t: 'seg', name: 'On FAIL', key: 'limFail', opts: ['Off', 'Once', 'Repeat'], at: c.limFail, off: mute, note: n('A low note once FAIL has held; Repeat: every 2 s') },
+    { t: 'seg', name: 'Steady for', off: silent, note: n('How long a verdict holds before it sounds'),
+      opts: [...LIM_STEADY.map(x => ({ label: `${x} s`, act: `set:pick:limSteady:${x}`, on: c.limSteady === x })), { label: custom ? `${siNum(c.limSteady)} s` : 'Custom', act: 'set:kb:limsteady', on: custom }] },
+    { t: 'seg', name: 'Length', key: 'limLen', opts: ['Short', 'Medium', 'Long'], at: c.limLen, off: silent }];
+}
+// the settings' sizes: controls two, three or four keys wide and 40 px tall (Android's), a command's button
+const W2 = 2 * GT.KW + GT.GAP, W3 = 3 * GT.KW + 2 * GT.GAP, W4 = 4 * GT.KW + 3 * GT.GAP, CTL_H = 40;
+const BTN_STYLE = `flex:none;width:${GT.RW}px;height:${CTL_H}px;padding:0;font-size:14px;letter-spacing:.04em`;
+// a row: its name at the left (a dim line of explanation under it), what it holds at the right edge. A choice's
+// options are names (picked into ui.cfg[key]) or { label, act, on } of their own
+function rowHtml(r) {
+  const menu = ui.set && ui.set.menu;
+  const later = r.later && app.markLater ? '<span class="slater">later</span>' : '';
+  const name = `<span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span>${later}`;
+  const hook = r.hook ? ` data-v="${r.hook}"` : '';
+  const command = () => r.off ? `<span class="b" style="${BTN_STYLE}">${r.label}</span>` : B(r.act, (r.armed ? 'armed ' : '') + 'hit44c', BTN_STYLE + ';position:relative', r.label);
+  const segs = () => { const st = `flex:none;min-width:${GT.KW}px;height:${CTL_H}px;padding:0 12px;font-size:14px;position:relative`;
+    const opts = r.opts.map(o => typeof o === 'string' ? { label: o, act: `set:pick:${r.key}:${o}`, on: o === r.at } : o);
+    return `<span class="sseg">${opts.map(o => r.off ? `<span class="b${o.on ? ' on' : ''}" style="${st}">${o.label}</span>` : B(o.act, (o.on ? 'on ' : '') + 'hit44c', st, o.label)).join('')}</span>`; };
+  const held = a => r.kind === 'menu' ? `<button class="b sdrop${menu === r.key ? ' act' : ''}"${a} data-anchor="${r.key}" style="width:${W2}px"><span class="sdt">${r.value}</span>${CARET}</button>`
+    : r.kind === 'kb' ? `<button class="sinput"${a}${hook} style="width:${r.wide ? W3 : W2}px">${r.value || (r.hook ? '' : `<span class="dim">${r.hint || ''}</span>`)}</button>`
     : `<button class="b sfield"${a} style="width:${W3}px"><span class="sft">${r.sig == null ? '' : `<span style="flex:none;display:block">${maskIcon('status-wifi-' + r.sig, 16)}</span>`}<span>${r.value}</span></span><i class="chev go"></i></button>`;
   // brightness: the curtain's slider, four keys wide; the track from x0 to x1, the figure at the right
   const slide = (x0, x1) => { const pct = (app.bright - 30) / 70;
@@ -646,16 +876,38 @@ function settingsHtml(s) {
       + `<span data-fill style="position:absolute;left:${x0}px;width:${(pct * (x1 - x0)).toFixed(1)}px;top:20px;height:4px;border-radius:2px;background:var(--text)"></span>`
       + `<span data-thumb style="position:absolute;left:${(x0 + pct * (x1 - x0) - 10).toFixed(1)}px;top:12px;width:20px;height:20px;border-radius:10px;background:var(--text)"></span>`
       + `<span data-pct style="position:absolute;right:0;top:0;height:44px;display:flex;align-items:center;font-size:16px;font-weight:400;color:var(--label);font-variant-numeric:tabular-nums">${app.bright} %</span></span>`; };
-  const row = r => { const off = r.off ? ' off' : '', a = r.act && !r.off ? ` data-act="${r.act}"` : '';
-    switch (r.t) {
-      case 'sw': return `<div class="srow${off}">${name(r)}<span class="sw${r.on ? ' on' : ''}" role="switch" aria-checked="${!!r.on}"${a}></span></div>`;
-      case 'seg': return `<div class="srow${off}">${name(r)}${segs(r)}</div>`;
-      case 'val': return `<div class="srow${off}">${name(r)}${held(r, a)}</div>`;
-      case 'fact': return `<div class="srow">${name(r)}<span class="sfact"${hook(r)}${r.warn ? ' style="color:var(--warn)"' : ''}>${r.value}</span></div>`;
-      case 'cmd': case 'door': return `<div class="srow${off}">${name(r)}${command(r)}</div>`;
-      case 'slider': return `<div class="srow">${name(r)}${slide(10, W4 - 62)}</div>`;
-      case 'pick': return setPick(r);
-    } return ''; };
+  const off = r.off ? ' off' : '', a = r.act && !r.off ? ` data-act="${r.act}"` : '', lk = r.locked ? ' data-act="locked"' : '';
+  switch (r.t) {
+    case 'sw': return `<div class="srow${off}"${lk}>${name}<span class="sw${r.on ? ' on' : ''}" role="switch" aria-checked="${!!r.on}"${a}></span></div>`;
+    case 'seg': return `<div class="srow${off}"${lk}>${name}${segs()}</div>`;
+    case 'val': return `<div class="srow${off}"${lk}>${name}${held(a)}</div>`;
+    case 'fact': return `<div class="srow">${name}<span class="sfact"${hook}${r.warn ? ' style="color:var(--warn)"' : ''}>${r.value}</span></div>`;
+    case 'cmd': case 'door': return `<div class="srow${off}"${lk}>${name}${command()}</div>`;
+    case 'slider': return `<div class="srow">${name}${slide(10, W4 - 62)}</div>`;
+    case 'pick': return setPick(r);
+  } return '';
+}
+function settingsHtml(s) {
+  if (!ui.set) return '';
+  const P = PAL[app.pal], { sec, page, menu } = ui.set, top = GT.M + GT.RH + GT.GAP, navW = 3 * GT.KW + 2 * GT.GAP, cx = GT.keyL(3), cw = GT.R - cx, ch = 600 - GT.M - top, R = 8;
+  // Android's list sizes: a section in the column 56 px (60 apart), the pending bar 56 px
+  const NAV_H = 56, NAV_P = 60, BAR_H = 56;
+  const si = Math.max(0, SET_SECS.findIndex(e => e[0] === sec)), secName = SET_SECS[si][1], out = [];
+  // the rail's row: the name (the section and the page, on a page under one), BACK and CLOSE in the rail's last two places
+  const railBtn = (i, act, label) => B(act, 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
+  const sep = '<span style="display:inline-block;width:6px;height:6px;margin:0 12px 2px 8px;border-top:1.6px solid var(--dim);border-right:1.6px solid var(--dim);transform:rotate(45deg)"></span>';
+  out.push(`<div class="a" style="left:${GT.M + 14}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:center;font-size:20px;white-space:nowrap">`
+    + (page ? `<span class="dim">${secName}</span>${sep}<span>${pageName(page)}</span>` : 'Settings') + '</div>'
+    + (page ? railBtn(6, 'set:back', 'BACK') : '') + railBtn(7, 'set:close', 'CLOSE'));
+  // the sections, the open one on a card-coloured piece; one may carry a dot: something there wants attention
+  // (the column scrolls when its sections are more than it holds: the last one cut at its foot says there are more)
+  const ny = i => i * NAV_P;
+  const dots = { time: !ui.clockSet && 'var(--warn)', updates: ui.update && 'var(--text)', network: !ui.lan && ui.wifi == null && 'var(--warn)' };
+  out.push(`<div class="a snavs" data-snav style="left:0;top:${top}px;width:${GT.M + navW}px;height:${ch}px">`
+    + `<div class="a" style="left:${GT.M}px;top:${ny(si)}px;width:${navW}px;height:${NAV_H}px;border-radius:${R}px;background:var(--bg)"></div>`
+    + SET_SECS.map(([k, name, ic], i) => `<button class="snav${i === si ? ' on' : ''}" data-act="set:sec:${k}" style="left:${GT.M}px;top:${ny(i)}px;width:${navW}px;height:${NAV_H}px">`
+      + `${maskIcon(ic, 18)}<span>${name}</span>${dots[k] ? `<span class="sdot" style="background:${dots[k]}"></span>` : ''}</button>`).join('')
+    + `<div style="position:absolute;left:0;top:${ny(SET_SECS.length - 1) + NAV_H}px;width:1px;height:1px"></div></div>`);
   // the groups: a title, then a card with the group's rows; a report is a card of its own
   const groups = [];
   for (const r of setRows(sec, page)) {
@@ -665,19 +917,20 @@ function settingsHtml(s) {
     else { if (!last || last.note) groups.push({ rows: [] }); groups[groups.length - 1].rows.push(r); }
   }
   const group = g => g.note ? `<div class="scard snote">${maskIcon('msg-' + g.note.sev, 16, g.note.sev === 'warn' ? 'var(--warn)' : 'var(--dim)')}<span>${g.note.text}</span></div>`
-    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}">${g.rows.map(row).join('')}</div>`;
+    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}">${g.rows.map(rowHtml).join('')}</div>`;
   const pend = ui.applied !== netNow() && sec === 'network', listH = ch - (pend ? BAR_H + GT.GAP : 0);
   out.push(`<div class="a slist" data-slist="${sec}/${page || ''}" style="left:${cx}px;top:${top}px;width:${cw}px;height:${listH}px">${groups.map(group).join('')}</div>`
     // where the list is, when it is longer than the pane: a mark at the screen's edge (placed by live.js)
     + `<i class="a" data-smark style="left:${GT.R + 0.5}px;top:${top}px;width:3px;height:0;border-radius:2px;background:var(--dim);opacity:.7"></i>`);
   // changes to the network wait here: nothing is cut off by a slip of the finger
   if (pend) out.push(`<div class="a" style="left:${cx}px;top:${top + ch - BAR_H}px;width:${cw}px;height:${BAR_H}px;box-sizing:border-box;padding:0 16px;border-radius:${R}px;background:var(--bg);display:flex;align-items:center;gap:10px;font-size:16px">`
-    + `${maskIcon('msg-warn', 16, 'var(--warn)')}<span style="flex:1">Changes not applied</span>${B('set:cmd:discard', 'hit44c', btnStyle + ';position:relative', 'DISCARD')}${B('set:cmd:apply', 'on hit44c', btnStyle + ';position:relative', 'APPLY')}</div>`);
+    + `${maskIcon('msg-warn', 16, 'var(--warn)')}<span style="flex:1">Changes not applied</span>${B('set:cmd:discard', 'hit44c', BTN_STYLE + ';position:relative', 'DISCARD')}${B('set:cmd:apply', 'on hit44c', BTN_STYLE + ';position:relative', 'APPLY')}</div>`);
   // the list under a row's button: rows like the lists under the rail, the panel 8 px around them; live.js puts it
   // under its button (over it, where there is no room), and a touch anywhere else shuts it
   if (menu) { const items = menu === 'theme' ? Object.entries(PAL).map(([k, p]) => ({ name: p.name, on: app.pal === k, act: 'set:theme:' + k, swatch: [p.bg, p.value, p.on, p.text] }))
+      : menu.startsWith('calpt|') ? calMenu(menu)
       : SET_MENUS[menu].map(([n, note]) => ({ name: n, note, on: ui.cfg[menu] === n, act: `set:pick:${menu}:${n}`, face: menu === 'font' ? n : '' }));
-    const mw = ({ theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
+    const mw = (menu.startsWith('calpt|') ? W3 : { theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
     out.push(`<div class="a" data-act="set:menu:" style="left:0;top:0;width:1024px;height:600px;z-index:2"></div>`
       + `<div class="a clist smenu" data-smenu="${menu}" style="visibility:hidden;left:0;top:0;width:${mw}px;z-index:3">${items.map(setPick).join('')}</div>`); }
   if (ui.kb) out.push(keyboardHtml(P));
@@ -688,14 +941,15 @@ function settingsHtml(s) {
 // 'si': a number with a unit - the digits, a point, a sign where the value can be negative, and the units the
 //   quantity is typed in, largest first; a unit's key picks the unit, OK takes the number in it.
 // 'num': digits and a point (an address). 'mask': digits that fill a pattern (a date, a time). These three are a pad
-//   in the middle of the pane. 'text': the letters, a sheet across the screen's foot.
+//   on the screen's centre, wherever it opens from, its keys 100 x 72 px. 'text': the letters, a sheet across the
+//   screen's foot.
 function keyboardHtml(P) {
-  const k = ui.kb, sp = kbSpec(k.key), KW = GT.KW, KH = 52, G = GT.GAP, cx = GT.keyL(3), cw = GT.R - cx;
+  const k = ui.kb, sp = kbSpec(k.key), KW = 100, KH = 72, G = GT.GAP;
   const scrim = `<div class="a" data-act="set:key:cancel" style="left:0;top:0;width:1024px;height:600px;z-index:5;background:rgba(0,0,0,.55)"></div>`;
-  const key = (act, label, cls = '', style = '') => B('set:key:' + act, cls, `flex:none;width:${KW}px;height:${KH}px;padding:0;font-size:20px;${style}`, label);
+  const key = (act, label, cls = '', style = '') => B('set:key:' + act, cls, `flex:none;width:${KW}px;height:${KH}px;padding:0;font-size:28px;${style}`, label);
   const del = `<button class="b" data-act="set:key:del" aria-label="Delete" style="flex:none;width:44px;height:40px;padding:0;border-color:transparent;background:transparent">`
     + `<svg width="24" height="16" viewBox="0 0 24 16" aria-hidden="true"><path d="M8 1 H22 A1 1 0 0 1 23 2 V14 A1 1 0 0 1 22 15 H8 L1.5 8 Z M11.5 5 L17.5 11 M17.5 5 L11.5 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></button>`;
-  const caret = '<i style="flex:none;width:2px;height:28px;background:var(--text)"></i>';
+  const caret = '<i style="flex:none;width:2px;height:28px;background:var(--text)"></i>', bigCaret = '<i style="flex:none;width:2px;height:36px;background:var(--text)"></i>';
   const actions = w => `<div style="display:flex;gap:${G}px;margin-top:12px">${B('set:key:cancel', '', `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'CANCEL')}${B('set:key:ok', 'on', `flex:1;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'OK')}</div>`;
   const hint = `<span style="flex:none;font-size:12px;font-weight:400;color:${k.err ? 'var(--warn)' : 'var(--dim)'}">${k.err || sp.hint || ''}</span>`;
   if (sp.kind === 'text') {
@@ -709,24 +963,29 @@ function keyboardHtml(P) {
       + rows.map(r => `<div style="display:flex;gap:${G}px;margin-top:${G}px">${[...r].map(ch).join('')}</div>`).join('')
       + `<div style="display:flex;gap:${G}px;margin-top:${G}px">${wide('shift', 'SHIFT', k.shift ? 'on' : '')}${B('set:key:ch:32', '', `flex:4;height:${GT.TH}px;padding:0;font-size:14px`, 'space')}${wide('cancel', 'CANCEL')}${wide('ok', 'OK', 'on')}</div></div>`;
   }
-  // the pad: three columns of digits, and beside them the units a number is typed in
-  const units = sp.units || [], w = 3 * KW + 2 * G + (units.length ? G + 8 + KW : 0), pw = w + 32;
-  const h = 16 + 20 + 8 + 52 + 12 + 4 * KH + 3 * G + 12 + GT.TH + 16, x = Math.round(cx + (cw - pw) / 2), y = Math.round(GT.M + GT.RH + GT.GAP + (600 - GT.M - (GT.M + GT.RH + GT.GAP) - h) / 2);
+  // the pad: three columns of digits, and beside them the units a number is typed in; on the screen's centre. Its head
+  // 24 px, the box with what is typed 64 px, CANCEL and OK 52 px
+  const units = sp.units || [], w = 3 * KW + 2 * G + (units.length ? G + 8 + KW : 0), pw = w + 32, DH = 64, AH = 52;
+  const h = 16 + 24 + 8 + DH + 12 + 4 * KH + 3 * G + 12 + AH + 16, x = Math.round((1024 - pw) / 2), y = Math.round((600 - h) / 2);
+  const padHint = `<span style="flex:none;font-size:14px;font-weight:400;color:${k.err ? 'var(--warn)' : 'var(--dim)'}">${k.err || sp.hint || ''}</span>`;
+  const padDel = `<button class="b" data-act="set:key:del" aria-label="Delete" style="flex:none;width:56px;height:52px;padding:0;border-color:transparent;background:transparent">`
+    + `<svg width="30" height="20" viewBox="0 0 24 16" aria-hidden="true"><path d="M8 1 H22 A1 1 0 0 1 23 2 V14 A1 1 0 0 1 22 15 H8 L1.5 8 Z M11.5 5 L17.5 11 M17.5 5 L11.5 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/></svg></button>`;
+  const padActions = `<div style="display:flex;gap:${G}px;margin-top:12px">${B('set:key:cancel', '', `flex:1;height:${AH}px;padding:0;font-size:16px;letter-spacing:.04em`, 'CANCEL')}${B('set:key:ok', 'on', `flex:1;height:${AH}px;padding:0;font-size:16px;letter-spacing:.04em`, 'OK')}</div>`;
   // what is shown: the number (a minus before it), or the pattern with what was typed in it
   const typedText = k.fresh ? (sp.kind === 'si' ? siNum(Math.abs(sp.cur.v) / siScale(sp.cur.u)) : sp.cur) : k.text;
   const filled = () => { let i = 0; return [...sp.mask].map(c => c === '_' ? (i < typedText.length ? `<span${k.fresh ? ' style="opacity:.5"' : ''}>${typedText[i++]}</span>` : '<span style="opacity:.35">_</span>') : `<span style="opacity:${i < typedText.length || (i === typedText.length && i > 0) ? (k.fresh ? .5 : 1) : .35}">${c}</span>`).join(''); };
   const sign = k.neg ? '\u2212' : sp.sign ? '+' : '';
   const shown = sp.kind === 'mask' ? `<span style="display:flex">${sign ? `<span>${sign}</span>` : ''}${filled()}</span>`
-    : `<span style="display:flex;align-items:center;gap:2px"><span style="${k.fresh ? 'opacity:.5' : ''}">${sign}${typedText || (sp.kind === 'si' ? '0' : '')}</span>${k.fresh ? '' : caret}</span>` + (sp.kind === 'si' ? `<span style="flex:none;color:var(--label)">${k.unit}</span>` : '');
+    : `<span style="display:flex;align-items:center;gap:2px"><span style="${k.fresh ? 'opacity:.5' : ''}">${sign}${typedText || (sp.kind === 'si' ? '0' : '')}</span>${k.fresh ? '' : bigCaret}</span>` + (sp.kind === 'si' ? `<span style="flex:none;color:var(--label)">${k.unit}</span>` : '');
   const left = sp.neg || sp.sign ? key('sign', '\u00b1') : `<span style="flex:none;width:${KW}px"></span>`;
   const right = sp.kind === 'mask' ? `<span style="flex:none;width:${KW}px"></span>` : key('dot', '.');
   const digits = [[1, 2, 3], [4, 5, 6], [7, 8, 9]].map(r => `<div style="display:flex;gap:${G}px">${r.map(d => key(d, d)).join('')}</div>`).join('') + `<div style="display:flex;gap:${G}px">${left}${key(0, 0)}${right}</div>`;
   return scrim + `<div class="a kpanel" style="left:${x}px;top:${y}px;width:${pw}px;height:${h}px;z-index:6">`
-    + `<div style="height:20px;display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap"><span style="font-size:16px;overflow:hidden;text-overflow:ellipsis">${sp.name}</span>${hint}</div>`
-    + `<div class="kdisp" style="margin-top:8px${k.err ? ';border-color:var(--warn)' : ''}">${shown}${del}</div>`
+    + `<div style="height:24px;display:flex;align-items:center;justify-content:space-between;gap:12px;white-space:nowrap"><span style="font-size:18px;overflow:hidden;text-overflow:ellipsis">${sp.name}</span>${padHint}</div>`
+    + `<div class="kdisp" style="margin-top:8px;height:${DH}px;font-size:36px${k.err ? ';border-color:var(--warn)' : ''}">${shown}${padDel}</div>`
     + `<div style="display:flex;gap:${G + 8}px;margin-top:12px"><div style="display:flex;flex-direction:column;gap:${G}px">${digits}</div>`
-    + (units.length ? `<div style="display:flex;flex-direction:column;gap:${G}px">${units.map(u => key('unit:' + u, u, u === k.unit ? 'on' : '', 'font-size:16px')).join('')}</div>` : '') + '</div>'
-    + actions(w) + '</div>';
+    + (units.length ? `<div style="display:flex;flex-direction:column;gap:${G}px">${units.map(u => key('unit:' + u, u, u === k.unit ? 'on' : '', 'font-size:20px')).join('')}</div>` : '') + '</div>'
+    + padActions + '</div>';
 }
 
 // ---------------------------------------------------------------- the power menu
@@ -753,13 +1012,60 @@ function powerMenuHtml() {
     + `<div style="margin-top:${GT.GAP}px">${B('pwr:cancel', '', `width:${x1 - x0}px;height:${GT.TH}px`, 'CANCEL')}</div></div>`;
 }
 
+// ---------------------------------------------------------------- the display a program switched off
+// DISPlay OFF: the ground and nothing on it but one line and LOCAL, in the screen's middle; the meter goes on measuring
+// and the backlight stays, so whoever looks sees why it is dark. LOCAL, or DISPlay ON, brings the screen back; under a
+// lockout LOCAL is dim and only the program can. The power menu still comes over it.
+function dispOffHtml() {
+  if (!(ui.prog && ui.dispOff)) return '';
+  // (the line, 16 px, and LOCAL as a rail button: one block on the screen's middle)
+  const y = Math.round(300 - (20 + 16 + GT.RH) / 2), x = Math.round(512 - GT.RW / 2), lo = ui.ctl === 'lockout';
+  return `<div class="a" data-dispoff style="left:0;top:0;width:1024px;height:600px;z-index:65;background:${PAL[app.pal].bg}">`
+    + `<div class="a dim" style="left:0;top:${y}px;width:1024px;height:20px;line-height:20px;text-align:center;font-size:16px;font-weight:400">Display off by a program</div>`
+    + B(lo ? 'lockedout' : 'local', lo ? 'locked' : '', `position:absolute;left:${x}px;top:${y + 20 + 16}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em;border-color:var(--warn);background:color-mix(in srgb, var(--warn) 12%, var(--btn))`, 'LOCAL')
+    + '</div>';
+}
+
+// ---------------------------------------------------------------- power's parts and the functions' variants
+// Power's left column: what the watts came from, in the place of the uncertainty (the data sheet has none for power):
+// the volts and the amps at the uncertainty's size - DC their means, AC their true RMS - and under them AC power's
+// power factor and apparent power, on one line; a reading the meter cannot stand behind says why there instead.
+function powerColumn(s, L, inkTop, colW) {
+  const ac = s.fn === 'acw';
+  return `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
+    + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">${v('pV')}</div>`
+    + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">${v('pA')}</div>`
+    + `<div style="font-size:14px;line-height:16px;height:${ac ? 16 : 0}px;margin-top:2px;display:flex;justify-content:space-between;white-space:pre;font-variant-numeric:tabular-nums" class="dim">`
+    + (ac ? `${v('pPF')}${v('pVA')}` : '') + '</div>'
+    // the reason, in AC's line's place (it is empty then): its word in the warning colour, what it means under it
+    + `<div style="font-size:14px;line-height:16px;color:var(--warn);margin-top:${ac ? -16 : 0}px">${v('pWhy')}</div><div class="dim" style="font-size:14px;line-height:16px;white-space:pre-line">${v('pMeans')}</div></div>`;
+}
+// Resistance's key has two variants; the card has the switch to the other: 4W, lit while it reads 4-wire.
+// Frequency and period are one measurement: the one that is not the reading stands in the same place as a value, in
+// the text's colour at the uncertainty's size; a tap on it makes it the reading. DC power's SENSE, lit while the volts
+// are read at the load through Sense LO; AC power reads them at the jacks and has none.
+function variantButton(s, x, y) {
+  if (s.fn === 'dcw') {
+    return B(lockedAct('sense'), lockedCls((sim.sense ? 'on ' : '') + 'hit44c'), `position:absolute;left:${x + 2 * GT.KW + GT.GAP}px;top:${y}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, 'SENSE');
+  }
+  if (s.fn === 'hz' || s.fn === 'per') {
+    return `<div class="a press${progRemote() ? ' locked' : ''}" data-act="${lockedAct('swapfp')}" role="button" style="left:${x}px;top:${y}px;width:${2 * GT.RW + GT.RG}px;height:${GT.TH}px;display:flex;align-items:center;font-size:26px;white-space:pre;font-variant-numeric:tabular-nums;cursor:pointer">${v('fpOther')}</div>`;
+  }
+  if (s.fn !== '2w' && s.fn !== '4w') return '';
+  return B(lockedAct('variant'), lockedCls((s.fn === '4w' ? 'on ' : '') + 'hit44c'), `position:absolute;left:${x}px;top:${y}px;width:${GT.RW}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`, '4W');
+}
+
 // ---------------------------------------------------------------- the whole screen
 // On the ground the rail and the function keys; between them two cards 8 px from the rail, each other and the keys, 16 px
 // of padding inside: the reading with its bar graph, and the section, whose tab row stands on the ground. Everything
 // left-aligned on the cards' inner edge; the bar edge to edge.
 function screen(s) {
   const CP = 16, c1Top = GT.M + GT.RH + GT.GAP, c2Bot = GT.keysTop - GT.GAP, L = GT.M + CP, R = GT.R - CP;
-  const F = 122, colW = 2 * GT.KW, barH = 64, inkTop = c1Top + CP, inkBottom = inkTop + F, barY = inkBottom + 24, c1Bot = barY + barH + CP, c2Top = c1Bot + GT.GAP;
+  // (the bar graph off - Display > Bar graph: the card ends under the digits and the section below takes the room)
+  // (the bar's row of the limits' values only while the limit test is on: without it the track is 16 px under the
+  // digits, as far as they are under the card's top, and the card is 25 px shorter)
+  const F = 122, colW = 2 * GT.KW, barH = 64, inkTop = c1Top + CP, inkBottom = inkTop + F, barY = inkBottom + (ui.limitsoff ? -1 : 24), bars = ui.cfg.bar;
+  const c1Bot = bars ? barY + barH + CP : inkBottom + CP, c2Top = c1Bot + GT.GAP;
   // the outlines (buttons, keys, lists) a step quieter than the palette's - its outline colour 62 % toward the ground -
   // and the buttons' fill one step toward the text, so the fill carries the button's shape
   const P = PAL[app.pal], quiet = `--bl:color-mix(in srgb, ${P.bl} 62%, ${P.bg});--btn:color-mix(in srgb, ${P.btn} 88%, ${P.text})`;
@@ -776,14 +1082,18 @@ function screen(s) {
     + shield + rail(s)
     // the left column, as wide as PASS/FAIL under it: the uncertainty, and its spec, which wraps rather than runs into
     // the reading. Its first line's ink (the ± and the digits' tops) on the reading's ink top: the text box sits 4.5 px higher
-    + `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
+    + (isPower(s.fn) ? powerColumn(s, L, inkTop, colW) : `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
     + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">&#177; ${v('uncF')}</div><div class="dim" style="font-size:14px;margin-top:2px">${v('uncSpecA')}</div>`
     // the second line: the conditions and the period; while warming up it says so, in the palette's warning colour
-    + `<div class="${ui.warming ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`
-    // PASS/FAIL is a control: it opens the limits
-    + `<div class="a press" data-act="limits" role="button" style="left:${L}px;top:${inkBottom - GT.TH}px;width:${colW}px;height:${GT.TH}px;cursor:pointer"><span class="ltag bt" data-v="limit2"></span></div>`
+    // (on the user's calibration the line is theirs, in the text's colour: the range reads by a point of the user's)
+    + `<div class="${ui.warming || cal.inUse(sim.fn, sim.rangeIdx) ? '' : 'dim'}" style="font-size:14px;${ui.warming ? 'color:var(--warn)' : ''}">${v('uncSpecB')}</div></div>`)
+    // resistance's 4W, frequency's period (period's frequency): the card's foot, at its left edge on the digits'
+    // bottom line; DC power's SENSE right of its column
+    + variantButton(s, L, inkBottom - GT.TH)
     + reading(s, R, inkTop, F)
-    + bar(s, L, barY, R, barH)
+    + (bars ? bar(s, L, barY, R, barH) : '')
     + section(s, { x0: GT.M, x1: GT.R, y0: c2Top, y1: c2Bot, pad: CP, ground: P.bg })
-    + keys(s) + ddList(s) + curtainHtml(s) + settingsHtml(s) + powerMenuHtml() + '</div>';
+    + keys(s) + ddList(s)
+    + (ui.kb && !ui.set ? `<div class="a" style="left:0;top:0;width:1024px;height:600px;z-index:50;--ground:${P.bg}">${keyboardHtml(P)}</div>` : '')
+    + curtainHtml(s) + settingsHtml(s) + dispOffHtml() + powerMenuHtml() + '</div>';
 }

@@ -353,6 +353,10 @@ struct Watched {
     /// a stale bit from before the configure
     stale: bool,
     reads: u64,
+    /// a die probe: the reads it lasts, those left, and the temperature it finds
+    probe_len: u32,
+    probe_left: u32,
+    die: Option<f64>,
 }
 
 impl FrontEnd for Watched {
@@ -363,6 +367,13 @@ impl FrontEnd for Watched {
 
     fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
         self.reads += 1;
+        if self.probe_left > 0 {
+            self.probe_left -= 1;
+            if self.probe_left == 0 {
+                self.die = Some(33.0);
+            }
+            return Ok(None);
+        }
         Ok(Some(RawReading {
             function: self.cfg.function,
             range: self.cfg.range,
@@ -371,11 +382,27 @@ impl FrontEnd for Watched {
             timestamp_ns: 0,
             duty_pct: Some(50.0),
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
+            under: false,
         }))
     }
 
     fn config(&self) -> Config {
         self.cfg
+    }
+
+    fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
+        self.probe_left = self.probe_len;
+        Ok(true)
+    }
+
+    fn probing(&self) -> bool {
+        self.probe_left > 0
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        self.die.take()
     }
 
     fn read_regs(&mut self, addr: u8, out: &mut [u8]) -> Result<(), FrontEndError> {
@@ -405,17 +432,28 @@ impl FrontEnd for Watched {
             timestamp_ns: 0,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
+            under: false,
         }))
     }
 }
 
 fn config(function: WireFunction) -> Config {
-    Config { function, range: 0, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true }
+    Config {
+        function,
+        range: 0,
+        rate: WireRate::Medium,
+        sensor: SensorType::TcK,
+        chop: true,
+        dcv_input: Default::default(),
+        power_sense: false,
+    }
 }
 
 fn watched(clock: &Rc<Cell<u64>>, period: u64) -> Native<Watched> {
     let chip = Chip { period, phase: 2 * MS };
-    Native::new(Watched { cfg: config(WireFunction::Dcv), clock: clock.clone(), chip, last_intf: 0, stale: true, reads: 0 })
+    Native::new(Watched { cfg: config(WireFunction::Dcv), clock: clock.clone(), chip, last_intf: 0, stale: true, reads: 0, probe_len: 5, probe_left: 0, die: None })
 }
 
 /// Polls from `from` until `until` as the core would, the clock at each look.
@@ -475,6 +513,36 @@ fn a_new_configuration_starts_a_new_epoch_from_index_0() {
     assert!(!got.is_empty());
     assert!(got.iter().all(|c| c.epoch == 2));
     assert_eq!(got[0].index, 0);
+}
+
+/// A die probe on a watched function: the watch stops while the old front end's reads run it, looked at every 2 ms,
+/// then starts over in the probe's epoch from index 0 - the core drops the table's discards and waits out no relays;
+/// on a function the old front end reads, its probe as there.
+#[test]
+fn a_die_probe_stops_the_watch_and_starts_it_over() {
+    let clock = Rc::new(Cell::new(0));
+    let mut n = watched(&clock, 6_250 * US);
+    n.configure(config(WireFunction::Dcv), 0).unwrap();
+    poll_until(&mut n, &clock, 0, 100 * MS);
+    clock.set(100 * MS);
+    let p = n.probe_die(100 * MS).unwrap().expect("a pause");
+    assert_eq!(p.epoch, 2);
+    assert_eq!(p.timing, Timing { settle_ns: 0, tail_ns: 0, ..timing::timing(&config(WireFunction::Dcv)) });
+    let reads = n.inner().reads;
+    assert_eq!(n.poll(100 * MS), Ok(Poll::Pending { due_ns: 100 * MS + PROBE_POLL_NS }), "nothing while it runs");
+    assert_eq!(n.take_die(), None);
+    let got = poll_until(&mut n, &clock, 102 * MS, 400 * MS);
+    assert_eq!(n.inner().reads, reads + 5, "the probe's reads, and no other old read");
+    assert_eq!(n.take_die(), Some(33.0));
+    assert!(!got.is_empty() && got.iter().all(|c| c.epoch == 2));
+    assert_eq!(got[0].index, 0);
+    // watched again AFTER_PROBE_NS after the probe ended, on the chip's own timing: one a period
+    assert!(got[0].t_end_ns >= 100 * MS + AFTER_PROBE_NS, "{}", got[0].t_end_ns);
+    assert!((30..=33).contains(&got.len()), "{}", got.len());
+    // a function the old front end reads: its probe, in its reads
+    n.configure(config(WireFunction::Freq), 300 * MS).unwrap();
+    let q = n.probe_die(301 * MS).unwrap().expect("a pause");
+    assert_eq!(q.epoch, 4);
 }
 
 #[test]

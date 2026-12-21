@@ -161,7 +161,6 @@ impl Civil {
     }
 
     /// `09:30:05`
-    #[cfg(test)]
     pub fn time(&self) -> String {
         format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
     }
@@ -169,6 +168,16 @@ impl Civil {
     /// `09:30`
     pub fn hour_minute(&self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    /// `December`
+    pub fn month_name(&self) -> &'static str {
+        MONTHS[(self.month as usize + 11) % 12]
+    }
+
+    /// `Dec`
+    pub fn month_short(&self) -> &'static str {
+        &MONTHS[(self.month as usize + 11) % 12][..3]
     }
 
     /// `Thursday 15 January`

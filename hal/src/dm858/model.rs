@@ -7,7 +7,7 @@
 //! range does not exist there. The hardware is the same on both.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 /// The model of the meter.
@@ -62,6 +62,8 @@ impl Model {
 static OVERRIDE: AtomicU8 = AtomicU8::new(0);
 static DETECTED: OnceLock<Model> = OnceLock::new();
 static SERIAL: OnceLock<String> = OnceLock::new();
+static CFG_VER: OnceLock<Option<u32>> = OnceLock::new();
+static CFG_VER_SET: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// The model: the one set by hand when there is no stock file (the simulator and the tests), else
 /// the one productconfig.ini names, else the DM858 (10 A) default.
@@ -87,6 +89,30 @@ pub fn serial() -> &'static str {
                 .unwrap_or_default()
         })
         .as_str()
+}
+
+/// The board's configuration version: the one set by hand ([`set_cfg_ver`]), else the meter's own
+/// ([`stored_cfg_ver`]), else 0 (as the stock starts). It tells which of the stock's two HY3131 rows the DC volt
+/// 100 mV and 1 V ranges take (`SYSTem:CFGVER` sets it on the stock, `RIGOL_ADC_SetCfgVer`); the board was
+/// calibrated with them.
+pub fn cfg_ver() -> u32 {
+    match CFG_VER_SET.load(Ordering::Relaxed) {
+        u32::MAX => stored_cfg_ver().unwrap_or(0),
+        v => v,
+    }
+}
+
+/// The meter's own configuration version, `CFG_VER = ...` of productconfig.ini; None without the file or the line.
+pub fn stored_cfg_ver() -> Option<u32> {
+    *CFG_VER.get_or_init(|| {
+        config_text().and_then(|s| s.lines().find_map(|l| value_of(l, "CFG_VER")).and_then(|v| v.parse().ok()))
+    })
+}
+
+/// Sets the configuration version by hand (None: the meter's own again). The front end takes it at its next
+/// configuration.
+pub fn set_cfg_ver(v: Option<u32>) {
+    CFG_VER_SET.store(v.map_or(u32::MAX, |v| v.min(u32::MAX - 1)), Ordering::Relaxed);
 }
 
 /// The stock's productconfig.ini, in the folder of the calibration files.
@@ -133,6 +159,14 @@ mod tests {
         assert_eq!(Model::parse_line("  model=8459"), Some(Model::DM858E));
         assert_eq!(Model::parse_line("SN = 20240101001"), None);
         assert_eq!(Model::parse_line("MODEL = 1234 - other"), None);
+    }
+
+    #[test]
+    fn the_config_version_is_its_own_key() {
+        assert_eq!(value_of("CFG_VER = 1", "CFG_VER"), Some("1"));
+        assert_eq!(value_of("cfg_ver=0", "CFG_VER"), Some("0"));
+        assert_eq!(value_of("HW_VER = 01.02", "CFG_VER"), None);
+        assert_eq!(value_of("CFG_VERSION = 2", "CFG_VER"), None);
     }
 
     #[test]

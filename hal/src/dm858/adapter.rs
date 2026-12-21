@@ -24,12 +24,11 @@ use super::timing;
 /// conversion is seen, within these bounds - every look is an SPI read and a decode.
 const POLL_MIN_NS: u64 = 1_000_000;
 const POLL_MAX_NS: u64 = 10_000_000;
+/// How soon to look again while a die probe runs.
+const PROBE_POLL_NS: u64 = 2_000_000;
 /// How long a counter's published value may stand unchanged before it counts again: the old front end publishes at
 /// least this often.
 const COUNTER_REPEAT_NS: u64 = 2_000_000_000;
-/// The old front end's sensor cycle, one temperature: the cold junction's two codes and then the thermocouple's, each
-/// after its mux settles (700 + 700 + 800 ms).
-const SENSOR_CYCLE_NS: u64 = 2_200_000_000;
 
 pub struct Legacy<F> {
     fe: F,
@@ -48,25 +47,35 @@ impl<F: FrontEnd> Legacy<F> {
             cfg: None,
             epoch: 0,
             index: 0,
-            timing: Timing { period_ns: 1, settle_ns: 0, discard: 1, combine: super::frontend::Combine::Mean },
+            timing: Timing {
+                period_ns: 1,
+                settle_ns: 0,
+                discard: 1,
+                combine: super::frontend::Combine::Mean,
+                tail_ns: 0,
+            },
             last: None,
         }
     }
 
-    /// When to look again.
+    /// When to look again: soon while a die probe runs (it reads a conversion of its own every 6.25 ms).
     fn due(&self, now_ns: u64) -> u64 {
+        if self.fe.probing() {
+            return now_ns + PROBE_POLL_NS;
+        }
         now_ns + (self.timing.period_ns / 2).clamp(POLL_MIN_NS, POLL_MAX_NS)
     }
 
     /// Whether a value the old front end gives now is a new conversion. The DC reads are new when the chip's bytes
-    /// changed; the AC reads change bytes all the time (the fast converter runs), and a counter's or the capacitance's
-    /// published value stands between publications - for those a value is new when it changed, or when it stood
-    /// longer than a conversion can (1.5 periods for AC, as the DC gate has it; 2 s for a counter).
+    /// changed, and capacitance gives a value only for a gate or a charge just measured; the AC reads change bytes all
+    /// the time (the fast converter runs), and a counter's published value stands between publications - for those a
+    /// value is new when it changed, or when it stood longer than a conversion can (1.5 periods for AC, as the DC gate
+    /// has it; 2 s for a counter).
     fn is_new(&self, f: WireFunction, value: f64, now_ns: u64) -> bool {
         let Some((bits, at)) = self.last else { return true };
         let repeat = match f {
             WireFunction::Acv | WireFunction::Aci => self.timing.period_ns.saturating_mul(3) / 2,
-            WireFunction::Freq | WireFunction::Period | WireFunction::Cap => COUNTER_REPEAT_NS,
+            WireFunction::Freq | WireFunction::Period => COUNTER_REPEAT_NS,
             _ => return true,
         };
         value.to_bits() != bits || now_ns.saturating_sub(at) >= repeat
@@ -94,6 +103,15 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
     if raw.overload {
         let ranged = range::range_count(f) > 0 && !counter;
         flags.insert(if ranged { ConvFlags::SATURATED } else { ConvFlags::OVERLOAD });
+    }
+    if raw.peaks_over {
+        flags.insert(ConvFlags::PEAKS_OVER);
+    }
+    if raw.extrapolated {
+        flags.insert(ConvFlags::EXTRAPOLATED);
+    }
+    if raw.under {
+        flags.insert(ConvFlags::UNDERRANGE);
     }
     if counter {
         if raw.value.is_nan() || raw.value <= 0.0 {
@@ -123,10 +141,6 @@ impl<F: FrontEnd> Converter for Legacy<F> {
         self.index = 0;
         self.last = None;
         self.timing = Timing { settle_ns: 0, discard: 1, ..timing::timing(&cfg) };
-        if cfg.function == WireFunction::Sensor {
-            // one temperature a cycle: a reading of its own
-            self.timing.period_ns = SENSOR_CYCLE_NS;
-        }
         Ok(Configured { epoch: self.epoch, timing: self.timing, cal: self.fe.calibration_id() })
     }
 
@@ -148,10 +162,31 @@ impl<F: FrontEnd> Converter for Legacy<F> {
             code: 0,
             flags,
             aux,
+            power: None,
             truth: None,
         };
         self.index += 1;
         Ok(Poll::New(c))
+    }
+
+    /// A die probe pauses the old front end's reads (it settles again by itself after), so the measurement after it
+    /// is a new epoch with the configure's one discarded conversion; where the temperature comes with the readings
+    /// nothing pauses.
+    fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        if self.cfg.is_none() {
+            return Err(FrontEndError::Invalid);
+        }
+        if !self.fe.start_die_probe()? {
+            return Ok(None);
+        }
+        self.epoch += 1;
+        self.index = 0;
+        self.last = None;
+        Ok(Some(Configured { epoch: self.epoch, timing: self.timing, cal: self.fe.calibration_id() }))
+    }
+
+    fn take_die(&mut self) -> Option<f64> {
+        self.fe.take_die()
     }
 
     fn debug(&mut self, req: Debug) -> Result<DebugReply, FrontEndError> {
@@ -166,10 +201,27 @@ impl<F: FrontEnd> Converter for Legacy<F> {
                 DebugReply::Done
             }
             Debug::ReadReg(r) => DebugReply::Reg(self.fe.read_reg(r)?),
+            Debug::Patch(r, v) => {
+                self.fe.patch(r, v)?;
+                DebugReply::Done
+            }
+            Debug::PatchRelays(b) => {
+                self.fe.patch_relays(b)?;
+                DebugReply::Done
+            }
+            Debug::PatchClear => {
+                self.fe.patch_clear()?;
+                DebugReply::Done
+            }
+            Debug::PowerFault { reg, val, late } => {
+                self.fe.power_fault(reg, val, late)?;
+                DebugReply::Done
+            }
             Debug::LastError => DebugReply::Text(self.fe.last_error()),
             Debug::LastDebug => DebugReply::Text(self.fe.last_debug()),
             // the old front end reads by a fixed cadence: it times nothing
             Debug::Timebase => DebugReply::Timebase(None),
+            Debug::PowerCounts => DebugReply::PowerCounts(None),
         })
     }
 }
@@ -181,7 +233,15 @@ mod tests {
     use crate::dm858::sensor::SensorType;
 
     fn cfg(function: WireFunction, range: i8) -> Config {
-        Config { function, range, rate: WireRate::Medium, sensor: SensorType::TcK, chop: true }
+        Config {
+            function,
+            range,
+            rate: WireRate::Medium,
+            sensor: SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        }
     }
 
     #[test]
@@ -197,6 +257,73 @@ mod tests {
             assert_eq!((x.epoch, x.index, x.t_end_ns, x.value), (1, k, 10 + k, 1.5));
         }
         assert_eq!(a.configure(cfg(WireFunction::Dcv, -1), 0), Err(FrontEndError::Invalid), "the core autoranges");
+    }
+
+    /// An old front end with a die probe: it reads nothing for `pause` reads after one starts, then has the
+    /// temperature; in Sensor the temperature comes with the readings.
+    struct Probed {
+        sim: Sim,
+        pause: u32,
+        left: u32,
+        found: Option<f64>,
+    }
+
+    impl FrontEnd for Probed {
+        fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
+            self.sim.configure(config)
+        }
+        fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+            if self.left > 0 {
+                self.left -= 1;
+                if self.left == 0 {
+                    self.found = Some(30.25);
+                }
+                return Ok(None);
+            }
+            self.sim.read()
+        }
+        fn config(&self) -> Config {
+            self.sim.config()
+        }
+        fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
+            if self.sim.config().function == WireFunction::Sensor {
+                self.found = Some(29.0);
+                return Ok(false);
+            }
+            self.left = self.pause;
+            Ok(true)
+        }
+        fn probing(&self) -> bool {
+            self.left > 0
+        }
+        fn take_die(&mut self) -> Option<f64> {
+            self.found.take()
+        }
+    }
+
+    /// A probe of the old front end is a new epoch the core settles as after a configure, and it is looked at soon
+    /// while it runs; in Sensor it pauses nothing.
+    #[test]
+    fn an_old_die_probe_is_a_new_epoch() {
+        let mut sim = Sim::new();
+        sim.set_input(1.5);
+        let mut a = Legacy::new(Probed { sim, pause: 3, left: 0, found: None });
+        assert_eq!(a.probe_die(0), Err(FrontEndError::Invalid), "nothing configured");
+        let c = a.configure(cfg(WireFunction::Dcv, 2), 0).unwrap();
+        let Ok(Poll::New(_)) = a.poll(1) else { panic!("a conversion") };
+        let p = a.probe_die(2).unwrap().expect("a pause");
+        assert_eq!((p.epoch, p.timing), (c.epoch + 1, c.timing));
+        for t in 3..5 {
+            assert_eq!(a.poll(t), Ok(Poll::Pending { due_ns: t + PROBE_POLL_NS }), "nothing while it runs, looked at soon");
+        }
+        assert_eq!(a.take_die(), None, "not before it ends");
+        assert!(matches!(a.poll(5), Ok(Poll::Pending { .. })), "the read that ends it");
+        assert_eq!(a.take_die(), Some(30.25));
+        let Ok(Poll::New(x)) = a.poll(7) else { panic!("conversions again") };
+        assert_eq!((x.epoch, x.index), (p.epoch, 0));
+        a.configure(cfg(WireFunction::Sensor, 0), 10).unwrap();
+        assert_eq!(a.probe_die(11), Ok(None), "Sensor: no pause");
+        assert_eq!(a.take_die(), Some(29.0));
     }
 
     #[test]
@@ -275,5 +402,9 @@ mod tests {
         a.configure(cfg(WireFunction::Freq, 0), 0).unwrap();
         let Ok(Poll::New(x)) = a.poll(1) else { panic!() };
         assert!(x.flags.contains(ConvFlags::NO_SIGNAL) && x.value.is_nan());
+        // the comparator's peaks on a reading: the conversion's mark
+        let peaks = RawReading { peaks_over: true, ..RawReading::from_value(WireFunction::Dcv, 0, 0.05, 0) };
+        let (_, flags, _) = convert(&cfg(WireFunction::Dcv, 0), &peaks);
+        assert!(flags.contains(ConvFlags::PEAKS_OVER) && !flags.contains(ConvFlags::SATURATED));
     }
 }

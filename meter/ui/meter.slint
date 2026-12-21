@@ -49,11 +49,27 @@ export struct AxisLabel {
     y: length,
 }
 
-// A cell of the statistics table: a name, its value, and the value's unit.
+// A cell of the statistics table: a name, its value, and the value's unit; a small line under the name (when the max
+// and the min came), or none.
 export struct StatCell {
     name: string,
     value: string,
     unit: string,
+    note: string,
+}
+
+// The Limits view's window ruler, as shares of its width (0 to 1): the limits' lines; the needle on the newest reading
+// (`needle-on`), or an arrow at the end it is past (`pin`: -1 the left, 1 the right, 0 none); the lowest and the
+// highest part judged (`spread-on`).
+export struct LimitRuler {
+    lo: float,
+    hi: float,
+    needle-on: bool,
+    needle: float,
+    pin: int,
+    spread-on: bool,
+    spread-from: float,
+    spread-to: float,
 }
 
 // A number on a mark of a scale: centred on the mark as a share of the scale's width (`at`, 0 to 1), its sign hung
@@ -159,12 +175,17 @@ export struct SettingsRow {
     label: string,
     on: bool,
     off: bool,
+    // a program has the meter: dimmed as `off`, and a touch says why
+    locked: bool,
     armed: bool,
     warn: bool,
     wide: bool,
     open: bool,
     lock: bool,
     signal: int,
+    // a list entry's glyph: -1 none, 0 a folder, 1 a file (the USB stick's files); and that it leads on (a chevron)
+    glyph: int,
+    leads: bool,
     opt0: string,
     opt1: string,
     opt2: string,
@@ -236,13 +257,24 @@ export global Meter {
     in property <bool> rate-fixed;
     in property <bool> rate-open;
     in property <bool> rel-on;
+    // the MATH button: its list open; a calculation other than REL on the read-out
+    in property <bool> math-open;
     in property <bool> math-on;
-    in property <bool> trigger-on;
     // what is connected: the wired network; Wi-Fi, with its signal in arcs, 0 to 3; control from the network allowed
     in property <bool> lan-up;
     in property <bool> wlan-up;
     in property <int> wlan-bars;
     in property <bool> remote-on;
+    // a program has the meter (REMOTE): the panel is for looking and RUN is LOCAL; `lockout`: LOCAL is the program's
+    // too. Its glyph on the rail (blinking while it asks where the meter is); the display it switched off
+    in property <bool> remote;
+    in property <bool> lockout;
+    in property <bool> program-glyph;
+    // the program's glyph has its place on the rail while it blinks (the others keep theirs)
+    in property <bool> program-slot;
+    in property <bool> display-off;
+    // the unit temperatures are read in, for the SENSOR key's symbol: 0 Celsius, 1 Fahrenheit, 2 kelvin
+    in property <int> temp-unit;
 
     // the main read-out: its value, a character a cell (a decimal point shares its digit's), so a new reading redraws
     // only the characters that changed
@@ -254,6 +286,8 @@ export global Meter {
     // the reading card: the value's colour (the danger colour on an overload) and its unit
     in property <color> main-color: #f2f020;
     in property <string> main-unit: "mV";
+    // the main read-out awaits a reading of the input's new path: its cells hold a pattern of segments (Faces.segments)
+    in property <bool> main-busy;
     // the uncertainty block beside the value (docs/accuracy.md): the figure, right-aligned in the room of
     // `trust-shape` (the widest figure of the range) so it keeps its place, and its unit; or, in the figure's place, the
     // word why there is none; under it what the figure is made of and what it holds for, a line each
@@ -262,14 +296,42 @@ export global Meter {
     in property <string> trust-unit;
     in property <string> trust-why;
     in property <[string]> trust-lines;
+    // DC volts: the input impedance in effect, and a word of warning under it (the 100 mV range straight to the
+    // converter, uncalibrated); empty in the other functions
+    in property <string> input-text;
+    in property <string> input-warn;
+    // dB on: SET 0 dB at the reading card's foot, the level on show made the dB reference
+    in property <bool> db-zero-shown;
+    // resistance: 4W at the reading card's foot, lit while it reads 4-wire (`four-wire-on`)
+    in property <bool> four-wire-shown;
+    in property <bool> four-wire-on;
+    // DC power: SENSE at the reading card's foot, lit while the volts are read at the load through Sense LO
+    in property <bool> sense-shown;
+    in property <bool> sense-on;
+    // frequency and period, one measurement: the one that is not the reading, at the card's foot (its name, what a
+    // script presses it by; its value and unit, "---" without one); a tap makes it the reading
+    in property <bool> counter-other-shown;
+    in property <string> counter-other-name;
+    in property <string> counter-other;
+    // the power functions: what the watts came from, in the uncertainty's place - the volts and the amps (DC their
+    // means, AC their RMS), each a number right-aligned in the room of `power-shape` with its unit after it; AC
+    // power's power factor and apparent power under them; a reading without a number says why in their place (the
+    // word in the warning colour, what it means under it, a line each)
+    in property <bool> power-column;
+    in property <string> power-volts;
+    in property <string> power-volts-unit;
+    in property <string> power-amps;
+    in property <string> power-amps-unit;
+    in property <string> power-shape;
+    in property <string> power-pf;
+    in property <string> power-va;
+    in property <string> power-why;
+    in property <[string]> power-means;
     // the limit test: 0 off, 1 PASS, 2 FAIL, 3 on with no verdict (an overload, no reading)
     in property <int> limit-state;
-    // FREQ and PERIOD have no bar: in its place the duty cycle, the pulse width and the reciprocal (a name and a value
-    // each; no value: not shown)
+    // FREQ and PERIOD have no bar: in its place the duty cycle and the pulse width (no value: not shown)
     in property <string> duty-value;
     in property <string> width-value;
-    in property <string> reciprocal-name;
-    in property <string> reciprocal-value;
     // READ AD: the raw acquisition bytes, three lines; empty otherwise
     in property <string> ad-text;
 
@@ -282,6 +344,12 @@ export global Meter {
     // changed (in the card's band, from its top left corner)
     in property <bool> bar-bipolar: true;
     in property <bool> bar-shown: true;
+    // the reading card's band under the digits is there (the bar graph on, or a counter's values in its place); else
+    // the card ends under the digits and the section takes the room (Display > Bar graph)
+    in property <bool> card-band: true;
+    // the bar graph's row of the limits' values is there (the limit test on); without it the bar sits 16 px under the
+    // digits, as far as the digits are under the card's top, and the card is that much shorter
+    in property <bool> bar-labels: true;
     in property <float> bar-over: 1.2;
     in property <[BarLabel]> bar-scale;
     in property <LimitMark> bar-lo;
@@ -293,10 +361,12 @@ export global Meter {
     in property <length> bar-drawn-height;
 
     // the section under the reading: the view on show (0 the trend, 1 the histogram, 2 the statistics, 3 the 2ND
-    // measurement), whether there is a 2ND to show (its tab), what CLEAR resets in words ("65322 readings in
-    // 54:26"), and the REL reference while REL is on ("REL 1.2345 mV"; empty otherwise)
+    // measurement, 4 the energy), whether there is a 2ND to show (its tab) and an energy (the power functions: its
+    // tab, before the 2nd's), what CLEAR resets in words ("65322 readings in 54:26"), and the REL reference while REL
+    // is on ("REL 1.2345 mV"; empty otherwise)
     in property <int> section;
     in property <bool> second-tab;
+    in property <bool> energy-tab;
     in property <string> section-count;
     in property <string> section-rel;
 
@@ -320,8 +390,11 @@ export global Meter {
     in property <bool> trend-paused;
     in property <string> trend-cursor;
 
-    // the statistics since the last clear, three to a column
+    // the statistics since the last clear, three to a column: where the readings are, how far they spread, how they
+    // came (an empty cell where a column has less)
     in property <[StatCell]> stat-cells;
+    // the energy since its reset, as the statistics: three to a column, the third column's first place RESET's
+    in property <[StatCell]> energy-cells;
 
     // the 2ND measurement: on or off, its function's name ("Off" while it is off), its value as `main-cells` with its
     // unit and colour, and its own trend as the chart above
@@ -334,8 +407,11 @@ export global Meter {
     in property <[AxisLabel]> second-ylabels;
     in property <[BarLabel]> second-xlabels;
 
-    // the bottom row: the function of the main read-out, an index of the row's twelve
+    // the bottom row: the function of the main read-out, an index of the row's twelve; the names of the two keys
+    // that have two functions each: resistance's RES (the card's 4W says which), the counter's the one it stands for
+    // now (FREQ or PERIOD)
     in property <int> function-index;
+    in property <string> counter-key: "FREQ";
 
     // the list on top (range, rate, sensor, ...): its items, each at its place, and the box around them
     in property <bool> list-open;
@@ -361,7 +437,8 @@ export global Meter {
     // The meter starts a new page or list at the top, and scrolls one to show the button a script presses.
     in-out property <length> list-scroll;
     in-out property <length> settings-scroll;
-    in-out property <length> browse-scroll;
+    // how far the column of sections is scrolled (it holds more than it shows): 0 at the top, negative further down
+    in-out property <length> settings-nav-scroll;
 
     // the settings (settings.slint): the title - "Settings", or the section over a page and the page's name; the
     // column of sections and the one open; the pane's cards, titles and rows, and how high they are together; the
@@ -374,6 +451,16 @@ export global Meter {
     in property <[SettingsCard]> settings-cards;
     in property <[SettingsTitle]> settings-titles;
     in property <[SettingsRow]> settings-rows;
+    // the section's Limits view: the verdict in words and its lamp (0 plain: off or nothing to judge; 1 PASS and 2
+    // FAIL while it settles, outlined; 3 PASS and 4 FAIL once it has held for the steady time, filled), why, the
+    // window ruler, the parts it judged since the last clear, and the test's rows - drawn as the settings' rows, their
+    // taps through settings-row while the settings are shut
+    in property <string> limit-word;
+    in property <int> limit-lamp;
+    in property <string> limit-why;
+    in property <LimitRuler> limit-ruler;
+    in property <[StatCell]> limit-cells;
+    in property <[SettingsRow]> limit-rows;
     in property <length> settings-content-height;
     in property <bool> settings-pending;
 
@@ -388,11 +475,7 @@ export global Meter {
     in property <[ButtonData]> page-items;
 
     // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
-    in property <bool> browse-shown;
-    in property <string> browse-path;
-    in property <[ButtonData]> browse-items;
     // the height of all the entries: more than the listing's room and it scrolls
-    in property <length> browse-content-height;
     in property <string> browse-confirm;
     in property <[ButtonData]> browse-confirm-items;
 
@@ -422,14 +505,20 @@ export global Meter {
     in property <string> toast;
 
     callback run-hold();
-    // the PASS/FAIL button: the limits' page
-    callback limits();
+    // LOCAL: the panel takes the meter back from a program; a locked control's touch: the note that says why
+    callback local();
+    callback locked-note();
     callback single();
     callback range-button();
     callback rate-button();
     callback rel();
     callback math();
-    callback trigger();
+    callback db-zero();
+    // the reading card's 4W; the counter's other value; the energy's RESET
+    callback four-wire();
+    callback sense();
+    callback counter-swap();
+    callback energy-reset();
     // the rail's last button: the settings
     callback menu-button();
     callback function(int);
@@ -456,7 +545,6 @@ export global Meter {
     // the brightness slider: while the finger moves (shown, not kept), and where it lifts (kept)
     callback brightness-drag(int);
     callback brightness-set(int);
-    callback browse-item(int);
     callback browse-confirm-item(int);
 
     // a newer release on GitHub (src/app/ota.rs): the popup's lines and its buttons

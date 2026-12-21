@@ -35,10 +35,15 @@ pub enum WireFunction {
     Period = 9,
     Freq = 10,
     Sensor = 11,
+    /// Power from both fast converters at once, the amps on AD2 and the volts on AD3 (docs/components/DCPower.md):
+    /// the mean of volts times amps, the means, the volts' RMS.
+    DcPower = 12,
+    /// The same, AC: real power, and both RMS (the amps' in windows of their own).
+    AcPower = 13,
 }
 
 impl WireFunction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Dcv,
         Self::Acv,
         Self::Dci,
@@ -51,7 +56,14 @@ impl WireFunction {
         Self::Period,
         Self::Freq,
         Self::Sensor,
+        Self::DcPower,
+        Self::AcPower,
     ];
+
+    /// The power functions: their range is the amps'.
+    pub const fn is_power(self) -> bool {
+        matches!(self, Self::DcPower | Self::AcPower)
+    }
 
     pub const fn from_u8(v: u8) -> Option<Self> {
         Some(match v {
@@ -67,6 +79,8 @@ impl WireFunction {
             9 => Self::Period,
             10 => Self::Freq,
             11 => Self::Sensor,
+            12 => Self::DcPower,
+            13 => Self::AcPower,
             _ => return None,
         })
     }
@@ -81,6 +95,17 @@ pub enum WireRate {
     Fast = 2,
 }
 
+/// The DC volt input of the 100 mV and 1 V ranges: the divider on it (about 10 MOhm; 11.2 MOhm from the 10 V range
+/// up, which always have it), or off it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DcvInput {
+    /// The divider on the input.
+    #[default]
+    Divider,
+    /// The divider off the input (relay output Q6, the stock's "10G"): more than 10 GOhm.
+    High,
+}
+
 /// One configuration request for the front end. `range` is the stock index, `-1` for autorange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -91,6 +116,11 @@ pub struct Config {
     pub sensor: crate::dm858::sensor::SensorType,
     /// AD1 input chopper enable (R22 bits 4:3). `true` = stock chopped mode.
     pub chop: bool,
+    /// The DC volt input (ignored by the other functions).
+    pub dcv_input: DcvInput,
+    /// DC power: the volts at the load - less the drop from Sense LO to COM, which AD1 reads beside the power
+    /// converters (ignored by the other functions).
+    pub power_sense: bool,
 }
 
 /// A raw reading.
@@ -113,11 +143,29 @@ pub struct RawReading {
     /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
     /// function's cold-junction sequence, the only time AD1 is switched over to the chip's own sensor; None otherwise.
     pub internal_temp_c: Option<f64>,
+    /// DC volts on 100 mV: the input's peaks reached where the range's amplifier clips (ConvFlags::PEAKS_OVER).
+    pub peaks_over: bool,
+    /// The count lies past the range's outermost calibration points: the value extends their outer segment.
+    pub extrapolated: bool,
+    /// The input lies below what the range measures, the value says nothing (ConvFlags::UNDERRANGE): a capacitor too
+    /// small for a charge ramp, which runs past AD1's range before the ramp's end.
+    pub under: bool,
 }
 
 impl RawReading {
     pub const fn from_value(function: WireFunction, range: i8, value: f64, timestamp_ns: u64) -> Self {
-        Self { function, range, value, overload: false, timestamp_ns, duty_pct: None, internal_temp_c: None }
+        Self {
+            function,
+            range,
+            value,
+            overload: false,
+            timestamp_ns,
+            duty_pct: None,
+            internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
+            under: false,
+        }
     }
 }
 
@@ -136,16 +184,25 @@ impl AdRaw {
         &self.bytes[..self.len.min(self.bytes.len())]
     }
 
-    /// Best-effort AD1 slice (first 4 unpacked bytes), for debug display.
+    /// AD1<23:0>, R00-R02 (little-endian).
     pub fn ad1(&self) -> &[u8] {
-        let s = self.as_slice();
-        &s[..s.len().min(4)]
+        self.field(0)
     }
 
-    /// Best-effort AD2 slice (next 4 unpacked bytes), for debug display.
+    /// The fast converters' data register, AD2<23:0> at R03-R05: AD2's conversion, or AD3's with SDO23 (R34).
     pub fn ad2(&self) -> &[u8] {
+        self.field(3)
+    }
+
+    /// The low-pass filter's output, LPF<23:0> at R06-R08.
+    pub fn lpf(&self) -> &[u8] {
+        self.field(6)
+    }
+
+    /// Three bytes from `at`, or what the block holds of them.
+    fn field(&self, at: usize) -> &[u8] {
         let s = self.as_slice();
-        if s.len() <= 4 { &[] } else { &s[4..s.len().min(8)] }
+        &s[at.min(s.len())..(at + 3).min(s.len())]
     }
 }
 
@@ -198,6 +255,23 @@ pub trait FrontEnd {
         Err(FrontEndError::NotImplemented)
     }
 
+    /// Debug: a register that stays as set over every row the front end writes (a configure, the die probe's return,
+    /// `rawcfg`) until `patch_clear`. Default: not implemented.
+    fn patch(&mut self, _reg: u8, _val: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: a relay (595) byte that stays the same way. Default: not implemented.
+    fn patch_relays(&mut self, _byte: u8) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: the patches gone - each patched register as it was before its first patch, then the row as computed
+    /// written again. Default: not implemented.
+    fn patch_clear(&mut self) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
     /// Debug: reads one HY3131 register. Default: not implemented.
     fn read_reg(&mut self, _reg: u8) -> Result<u8, FrontEndError> {
         Err(FrontEndError::NotImplemented)
@@ -231,6 +305,59 @@ pub trait FrontEnd {
     fn last_debug(&self) -> Option<String> {
         None
     }
+
+    /// Starts a reading of the converter chip's own temperature (the HY3131's die sensor) in place of the
+    /// measurement: `true` - it runs now, and the reads give nothing until it ended and the measurement settled
+    /// again; `false` - none to start, the temperature comes with the readings (the Sensor function's cold junction).
+    /// Default: no such sensor.
+    fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// A die-temperature probe is running: the reads give nothing until it ends.
+    fn probing(&self) -> bool {
+        false
+    }
+
+    /// The die temperature the last probe found, once: degrees C.
+    fn take_die(&mut self) -> Option<f64> {
+        None
+    }
+
+    /// Power: both fast converters started on one clock edge, with the amplifiers on AGND (`agnd`, for their zero) or
+    /// on the inputs. Default: not implemented.
+    fn power_start(&mut self, _agnd: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: the amplifiers moved to AGND or back to the inputs while the converters run on. Default: not
+    /// implemented.
+    fn power_inputs(&mut self, _agnd: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Debug: at the next switch of power's amplifiers to the inputs, `val` written to register `reg` behind the front
+    /// end's record of its writes - a write the chip took otherwise than sent: before the read-back that checks the
+    /// path, or after it (`late`), for the check of the first conversion. Default: not implemented.
+    fn power_fault(&mut self, _reg: u8, _val: u8, _late: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: the upper chain on X times Y (`true`) or X squared. Default: not implemented.
+    fn power_chain(&mut self, _xy: bool) -> Result<(), FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: one update of both converters, read in the gap between two (the RMS converter's flag). Default: not
+    /// implemented.
+    fn read_power(&mut self) -> Result<PowerBlock, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// Power: the configured range's scales and zeros. Default: none.
+    fn power_scales(&self) -> Option<PowerScales> {
+        None
+    }
 }
 
 // The front end as the measurement core drives it (contract v2): configure it, then poll it for conversions. It never
@@ -262,6 +389,10 @@ pub struct Timing {
     /// before.
     pub discard: u16,
     pub combine: Combine,
+    /// How long after a configure that moved the input's path the readings may still carry a slow tail of the input
+    /// before it - the input filter's dielectric absorption: right to within a few counts, not yet to the
+    /// specification. 0 where there is none.
+    pub tail_ns: u64,
 }
 
 /// What a configure did.
@@ -276,7 +407,7 @@ pub struct Configured {
 
 /// What a front end says about a conversion, as bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ConvFlags(pub u8);
+pub struct ConvFlags(pub u16);
 
 impl ConvFlags {
     pub const NONE: ConvFlags = ConvFlags(0);
@@ -292,6 +423,18 @@ impl ConvFlags {
     pub const OVERLOAD: ConvFlags = ConvFlags(1 << 4);
     /// The same code as the conversion before: a steady input, or a new conversion a phase tracker could not tell.
     pub const SAME_CODE: ConvFlags = ConvFlags(1 << 5);
+    /// DC volts on 100 mV: since the conversion before, the input's peaks reached where the range's x10 amplifier
+    /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong.
+    pub const PEAKS_OVER: ConvFlags = ConvFlags(1 << 6);
+    /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz for DC power, its DC level
+    /// moving for AC power - so the value may be more than about 1 % off.
+    pub const UNSTEADY: ConvFlags = ConvFlags(1 << 7);
+    /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value, and a smaller
+    /// range is the one to take.
+    pub const UNDERRANGE: ConvFlags = ConvFlags(1 << 8);
+    /// DC power with its volts at the load: Sense LO reads more than the current path can drop - unwired, or on
+    /// another point - so the volts at the load are not known.
+    pub const SENSE_OPEN: ConvFlags = ConvFlags(1 << 9);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0
@@ -339,8 +482,94 @@ pub struct Conversion {
     pub flags: ConvFlags,
     /// A second value: a thermocouple's cold-junction temperature (degrees C), a counter's duty cycle (%).
     pub aux: Option<f32>,
+    /// The power functions' parts: the volts and the amps the watts came from.
+    pub power: Option<PowerParts>,
     /// From a simulator only.
     pub truth: Option<Truth>,
+}
+
+/// What a power reading's watts came from: the volts and the amps over the same window.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PowerParts {
+    /// The means: DC volts and amps.
+    pub volts: f32,
+    pub amps: f32,
+    /// The true RMS, AC and DC together; NaN where the conversion did not measure it (the amps' on DC power).
+    pub volts_rms: f32,
+    pub amps_rms: f32,
+}
+
+impl PowerParts {
+    /// Parts combined over a block: the means' mean, the RMS's RMS (each over the parts that have it).
+    pub fn combine(parts: impl IntoIterator<Item = PowerParts>) -> Option<PowerParts> {
+        let (mut n, mut v, mut a) = (0usize, 0.0f64, 0.0f64);
+        let (mut nv, mut vv, mut na, mut aa) = (0usize, 0.0f64, 0usize, 0.0f64);
+        for p in parts {
+            n += 1;
+            v += f64::from(p.volts);
+            a += f64::from(p.amps);
+            if p.volts_rms.is_finite() {
+                nv += 1;
+                vv += f64::from(p.volts_rms).powi(2);
+            }
+            if p.amps_rms.is_finite() {
+                na += 1;
+                aa += f64::from(p.amps_rms).powi(2);
+            }
+        }
+        let rms = |sum: f64, k: usize| if k == 0 { f32::NAN } else { (sum / k as f64).sqrt() as f32 };
+        (n > 0).then(|| PowerParts {
+            volts: (v / n as f64) as f32,
+            amps: (a / n as f64) as f32,
+            volts_rms: rms(vv, nv),
+            amps_rms: rms(aa, na),
+        })
+    }
+}
+
+/// Power: one update of both fast converters, raw - each one's low-pass mean (19-bit counts) and the RMS converter's
+/// two chains (38-bit: X times Y or X squared above, Y squared below) - and the peak hold since the last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerBlock {
+    pub x: i32,
+    pub upper: i64,
+    pub y: i32,
+    pub yy: i64,
+    /// The upper chain held X times Y (`SVXI`), not X squared.
+    pub xy: bool,
+    /// The peak hold's lowest and highest sample of AD2 (the amps) since the last block.
+    pub peak: (i32, i32),
+    /// DC power with its volts at the load: AD1's latest count on Sense LO against COM.
+    pub sense: Option<i32>,
+}
+
+/// Power: how the configured range's counts read - amps and volts a count, each one's zero against its converter's
+/// own (the amplifiers on AGND), and its rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerScales {
+    pub amps_per_count: f64,
+    pub volts_per_count: f64,
+    /// The true zero less the AGND zero, counts.
+    pub amps_offset: f64,
+    pub volts_offset: f64,
+    /// Where a converter's data word clips, counts.
+    pub rail: f64,
+    /// The largest volts the path takes.
+    pub volts_limit: f64,
+    /// Both zeros and the volts' scale are the unit's own (the power calibration); otherwise nominal.
+    pub calibrated: bool,
+    /// DC power with its volts at the load: how AD1 reads Sense LO.
+    pub sense: Option<SenseScale>,
+}
+
+/// DC power's drop from the load's minus to COM, as AD1 reads it on Sense LO set up as on DC volts' 1 V range: the
+/// count at 0 V and the volts a count by that range's calibration, and the most the current path drops an amp - the
+/// range's shunt, with room for the fuse, the current lead and their contacts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SenseScale {
+    pub zero: f64,
+    pub volts_per_count: f64,
+    pub ohms: f64,
 }
 
 impl Conversion {
@@ -368,12 +597,25 @@ pub enum Debug {
     ApplyRaw([u8; 52], u8),
     WriteReg(u8, u8),
     ReadReg(u8),
+    /// A register patched over every row the front end writes, a relay byte the same way, and both cleared.
+    Patch(u8, u8),
+    PatchRelays(u8),
+    PatchClear,
     /// The last error the front end met.
     LastError,
     /// The trace of its last decode.
     LastDebug,
     /// How the chip's crystal times against the caller's clock ([`TimebaseSample`]).
     Timebase,
+    /// Power: the means of the recent updates, counts from the converters' zero on AGND - with the inputs open, the
+    /// true zero's offset over it (the power calibration's zero); with a known voltage on, the volts' scale.
+    PowerCounts,
+    /// Power: a register written wrong at the next switch to the inputs ([`FrontEnd::power_fault`]).
+    PowerFault {
+        reg: u8,
+        val: u8,
+        late: bool,
+    },
 }
 
 /// A conversion's end bracketed by two looks on the caller's clock: conversion `index` ended between `lo_ns` and
@@ -397,7 +639,7 @@ pub struct TimebaseSample {
 }
 
 /// The answer to a [`Debug`] request.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DebugReply {
     Done,
     Ad(AdRaw),
@@ -405,6 +647,20 @@ pub enum DebugReply {
     Text(Option<String>),
     /// `None`: no row timing the crystal is running, or its span is not measured yet.
     Timebase(Option<TimebaseSample>),
+    /// The amps' and the volts' counts over the AGND zero, the updates they are the mean of, and the range; `None`
+    /// outside power or before its first updates.
+    PowerCounts(Option<PowerCounts>),
+}
+
+/// See [`Debug::PowerCounts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerCounts {
+    pub amps: f64,
+    pub volts: f64,
+    pub n: u32,
+    pub range: i8,
+    /// DC power with its volts at the load: AD1's mean count on Sense LO over the recent updates.
+    pub sense: Option<f64>,
 }
 
 /// A front end as the measurement core drives it.
@@ -416,6 +672,18 @@ pub enum DebugReply {
 pub trait Converter {
     fn configure(&mut self, cfg: Config, now_ns: u64) -> Result<Configured, FrontEndError>;
     fn poll(&mut self, now_ns: u64) -> Result<Poll, FrontEndError>;
+
+    /// Reads the converter chip's own temperature (its die sensor) in place of the measurement, between two readings:
+    /// `Some` - the measurement paused, and a new epoch starts as after a configure of the same configuration; `None`
+    /// - read without a pause. Default: no such sensor.
+    fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
+        Err(FrontEndError::NotImplemented)
+    }
+
+    /// The die temperature the last probe found, once it has: degrees C.
+    fn take_die(&mut self) -> Option<f64> {
+        None
+    }
 
     /// Raw access for hardware experiments. Default: not implemented.
     fn debug(&mut self, _req: Debug) -> Result<DebugReply, FrontEndError> {
@@ -442,7 +710,18 @@ pub struct Hy3131<B: Bus> {
 
 impl<B: Bus> Hy3131<B> {
     pub fn new(bus: B) -> Self {
-        Self { bus, config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true } }
+        Self {
+            bus,
+            config: Config {
+                function: WireFunction::Dcv,
+                range: 2,
+                rate: WireRate::Medium,
+                sensor: crate::dm858::sensor::SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            },
+        }
     }
 }
 
@@ -495,8 +774,25 @@ pub mod spidev {
         pad: u8,
     }
 
+    /// Writes again for a lost last bit, at most.
+    const LAST_BIT_TRIES: usize = 3;
+    /// The log's line for writes that lost their last bit, at most this often.
+    const LAST_BIT_LOG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// Registers whose bit 0 is a setting (the datasheet's map): INTE, R21 to R33, R36. Elsewhere it is a status
+    /// (CTSTA, INTF), a counter's bit (15h-1Dh), a 0 (R20, R34, R35) or a test mode (37h on).
+    fn bit0_is_a_setting(reg: u8) -> bool {
+        reg == 0x1f || (0x21..=0x33).contains(&reg) || reg == 0x36
+    }
+
     pub struct SpiDev {
         file: File,
+        /// the value last written to each register through [`write`](Self::write), for the checks that read them
+        /// back
+        written: std::cell::RefCell<[Option<u8>; 64]>,
+        /// writes that lost their last bit and went again, by register, since the log's last line on them, and when
+        /// that was
+        lost: std::cell::RefCell<([u32; 64], Option<std::time::Instant>)>,
     }
 
     impl SpiDev {
@@ -521,7 +817,11 @@ pub mod spidev {
                     return Err(FrontEndError::Bus);
                 }
             }
-            Ok(Self { file })
+            Ok(Self {
+                file,
+                written: std::cell::RefCell::new([None; 64]),
+                lost: std::cell::RefCell::new(([0; 64], None)),
+            })
         }
 
         pub fn transfer(&self, tx: &[u8], rx: &mut [u8]) -> Result<(), FrontEndError> {
@@ -547,7 +847,61 @@ pub mod spidev {
                 return Err(FrontEndError::Bus);
             }
             let mut rx = vec![0u8; tx.len()];
-            self.transfer(tx, &mut rx)
+            self.transfer(tx, &mut rx)?;
+            if tx[0] & 1 != 0 || tx.len() < 2 {
+                return Ok(());
+            }
+            // a write runs through the registers from its first address
+            {
+                let mut written = self.written.borrow_mut();
+                for (i, &v) in tx[1..].iter().enumerate() {
+                    if let Some(slot) = written.get_mut(usize::from(tx[0] >> 1) + i) {
+                        *slot = Some(v);
+                    }
+                }
+            }
+            // The chip now and then takes a write's last bit as 0 (docs/components/SPI.md): a register written with
+            // its bit 0 set is read back, and written again until it holds it.
+            let (reg, v) = ((tx[0] >> 1).wrapping_add((tx.len() - 2) as u8), tx[tx.len() - 1]);
+            if v & 1 == 1 && bit0_is_a_setting(reg) {
+                for tries in 0..=LAST_BIT_TRIES {
+                    let mut read = [0u8; 1];
+                    self.read_data(reg, &mut read)?;
+                    if read[0] & 1 == 1 {
+                        break;
+                    }
+                    if tries == LAST_BIT_TRIES {
+                        eprintln!(
+                            "opendm858: spi: R{reg:02X} keeps its bit 0 at 0 after {} writes of {v:02x}",
+                            tries + 1
+                        );
+                        break;
+                    }
+                    self.lost_one(reg);
+                    self.transfer(&[reg << 1, v], &mut [0u8; 2])?;
+                }
+            }
+            Ok(())
+        }
+
+        /// One more write that lost its last bit; the log's line on them - the first at once, then at most one a
+        /// minute with those since.
+        fn lost_one(&self, reg: u8) {
+            let mut lost = self.lost.borrow_mut();
+            lost.0[usize::from(reg) & 0x3f] += 1;
+            let now = std::time::Instant::now();
+            if lost.1.is_some_and(|t| now.duration_since(t) < LAST_BIT_LOG) {
+                return;
+            }
+            let each: Vec<String> =
+                lost.0.iter().enumerate().filter(|(_, n)| **n > 0).map(|(r, n)| format!("R{r:02X} {n}")).collect();
+            eprintln!("opendm858: spi: writes that lost their last bit, written again: {}", each.join(", "));
+            *lost = ([0; 64], Some(now));
+        }
+
+        /// The value last written to register `reg` through [`write`](Self::write), if any.
+        pub fn written(&self, reg: u8) -> Option<u8> {
+            self.written.borrow().get(usize::from(reg)).copied().flatten()
         }
 
         /// HY3131 `RIGOL_ADC_ReadData`: read `len` unpacked bytes for `cmd`.
@@ -624,7 +978,15 @@ impl Default for Sim {
 impl Sim {
     pub fn new() -> Self {
         Self {
-            config: Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true },
+            config: Config {
+                function: WireFunction::Dcv,
+                range: 2,
+                rate: WireRate::Medium,
+                sensor: crate::dm858::sensor::SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            },
             input: 1.234_567,
             n: 0,
             noise: 0.0,
@@ -685,6 +1047,9 @@ impl FrontEnd for Sim {
             timestamp_ns: self.n * 1_000_000,
             duty_pct: None,
             internal_temp_c: None,
+            peaks_over: false,
+            extrapolated: false,
+            under: false,
         }))
     }
 
@@ -711,7 +1076,16 @@ mod tests {
     fn sim_is_deterministic_and_reports_overload() {
         let mut s = Sim::new();
         s.set_input(2.0);
-        s.configure(Config { function: WireFunction::Dcv, range: 1, rate: WireRate::Fast, sensor: crate::dm858::sensor::SensorType::TcK, chop: true }).unwrap();
+        s.configure(Config {
+            function: WireFunction::Dcv,
+            range: 1,
+            rate: WireRate::Fast,
+            sensor: crate::dm858::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        })
+        .unwrap();
         assert_eq!(s.full_scale(), 1.0);
         let r = s.read().unwrap().unwrap();
         assert!(r.overload);
@@ -745,7 +1119,15 @@ mod tests {
             }
         }
         let mut h = Hy3131::new(NullBus);
-        let cfg = Config { function: WireFunction::Dcv, range: 2, rate: WireRate::Medium, sensor: crate::dm858::sensor::SensorType::TcK, chop: true };
+        let cfg = Config {
+            function: WireFunction::Dcv,
+            range: 2,
+            rate: WireRate::Medium,
+            sensor: crate::dm858::sensor::SensorType::TcK,
+            chop: true,
+            dcv_input: Default::default(),
+            power_sense: false,
+        };
         assert_eq!(h.configure(cfg), Err(FrontEndError::NotImplemented));
         assert!(matches!(h.read(), Err(FrontEndError::NotImplemented)));
     }

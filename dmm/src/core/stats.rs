@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The statistics since the last clear: count, mean, sample standard deviation (n - 1, as GUM and NIST TN 1297
-//! define it), lowest and highest with the readings they came from, an exact running total, the drift (the slope of
-//! the least-squares line through the readings over time), the readings a limit test failed, and the readings that
-//! did not count (overloads, no signal) counted apart. They count the readings the core emits, nothing else, so the
-//! screen, the Math page and `CALC:AVER` show the same numbers.
+//! define it), lowest and highest with the readings they came from and when, an exact running total, the drift (the
+//! slope of the least-squares line through the readings over time), the readings a limit test passed and failed, and
+//! the readings that did not count (overloads, no signal) counted apart. They count the readings the core emits,
+//! nothing else, so the screen, the Math page and `CALC:AVER` show the same numbers.
 
 use super::reading::{Reading, Status};
 
@@ -76,25 +76,46 @@ impl Welford {
     }
 }
 
+/// A sum that stays exact over a long run: Neumaier's compensation keeps what each addition rounds away.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sum {
+    s: f64,
+    c: f64,
+}
+
+impl Sum {
+    pub fn add(&mut self, v: f64) {
+        let t = self.s + v;
+        self.c += if self.s.abs() >= v.abs() { (self.s - t) + v } else { (v - t) + self.s };
+        self.s = t;
+    }
+
+    pub fn get(&self) -> f64 {
+        self.s + self.c
+    }
+}
+
 /// The statistics of the readings since the last clear.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
     w: Welford,
-    /// the readings the lowest and the highest value came from
+    /// the readings the lowest and the highest value came from, and when they began
     pub min_seq: u64,
     pub max_seq: u64,
-    /// the total, summed with Neumaier's compensation so it stays exact over a long run
-    sum: f64,
-    comp: f64,
+    pub min_t_ns: u64,
+    pub max_t_ns: u64,
+    /// the total, exact over a long run
+    sum: Sum,
     /// readings that did not count: overloads (and saturated codes), and counters without a signal
     pub overloads: u64,
     pub no_signal: u64,
     /// when the first and the last counted reading began
     pub first_t_ns: Option<u64>,
     pub last_t_ns: Option<u64>,
-    /// the counted readings a limit test found below its lower and above its upper limit
+    /// the counted readings a limit test found below its lower and above its upper limit, and within them
     pub below: u64,
     pub above: u64,
+    pub passed: u64,
     /// for the drift: the readings' mean time (seconds from the first), the sum of the squared differences from it,
     /// and the sum of the products of the time's and the value's differences from their means
     mean_t: f64,
@@ -116,14 +137,14 @@ impl Stats {
         let v = r.value;
         if self.w.n == 0 || v < self.w.min {
             self.min_seq = r.seq;
+            self.min_t_ns = r.t_ns;
         }
         if self.w.n == 0 || v > self.w.max {
             self.max_seq = r.seq;
+            self.max_t_ns = r.t_ns;
         }
         self.w.add(v);
-        let t = self.sum + v;
-        self.comp += if self.sum.abs() >= v.abs() { (self.sum - t) + v } else { (v - t) + self.sum };
-        self.sum = t;
+        self.sum.add(v);
         let first = *self.first_t_ns.get_or_insert(r.t_ns);
         self.last_t_ns = Some(r.t_ns);
         if r.status.contains(Status::LIMIT_LO) {
@@ -131,6 +152,9 @@ impl Stats {
         }
         if r.status.contains(Status::LIMIT_HI) {
             self.above += 1;
+        }
+        if r.status.contains(Status::LIMIT_PASS) {
+            self.passed += 1;
         }
         // the line through (time, value) in one pass, like the mean and the deviation: the value's mean is already
         // this reading's
@@ -169,7 +193,7 @@ impl Stats {
 
     /// The sum of the readings.
     pub fn total(&self) -> f64 {
-        self.sum + self.comp
+        self.sum.get()
     }
 
     /// The drift: the slope of the least-squares line through the readings, in their unit per second; not a number
@@ -208,7 +232,7 @@ impl Stats {
             s.w.min -= off;
             s.w.max -= off;
         }
-        s.sum -= off * s.w.n as f64;
+        s.sum.add(-off * s.w.n as f64);
         s
     }
 }
@@ -219,7 +243,7 @@ mod tests {
     use crate::core::config::ConfigKey;
 
     fn reading(seq: u64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: seq * 100, aperture_ns: 100, n: 1, cfg: ConfigKey(0), value, status, aux: None }
+        Reading { seq, t_ns: seq * 100, aperture_ns: 100, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
     }
 
     /// A noisy, offset series that tests the arithmetic: a large mean and a small spread.
@@ -249,6 +273,10 @@ mod tests {
         assert_eq!(s.min(), lo);
         assert_eq!(v[s.min_seq as usize], lo, "the lowest reading's number");
         assert_eq!(s.first_t_ns, Some(0));
+        // when the extremes came: the readings' own times (the first of equal ones)
+        let hi = v.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!((s.min_t_ns, s.max_t_ns), (s.min_seq * 100, s.max_seq * 100));
+        assert_eq!(v.iter().position(|x| *x == hi), Some(s.max_seq as usize), "the first of the highest");
     }
 
     #[test]
@@ -314,12 +342,16 @@ mod tests {
     #[test]
     fn the_limit_failures_are_counted() {
         let mut s = Stats::default();
-        for (i, st) in [Status::NONE, Status::LIMIT_LO, Status::LIMIT_HI, Status::LIMIT_HI, Status::NONE].into_iter().enumerate() {
+        for (i, st) in [Status::NONE, Status::LIMIT_LO, Status::LIMIT_HI, Status::LIMIT_HI, Status::LIMIT_PASS]
+            .into_iter()
+            .enumerate()
+        {
             s.add(&reading(i as u64, 1.0, st));
         }
-        // an overload has no verdict: it is counted apart, never as a failure
+        // an overload has no verdict: it is counted apart, never as a failure; a reading the test did not judge
+        // (the first) is no pass either
         s.add(&reading(5, f64::INFINITY, Status::OVERLOAD | Status::LIMIT_HI));
-        assert_eq!((s.n(), s.below, s.above, s.outside(), s.overloads), (5, 1, 2, 3, 1));
+        assert_eq!((s.n(), s.below, s.above, s.outside(), s.passed, s.overloads), (5, 1, 2, 3, 1, 1));
     }
 
     #[test]

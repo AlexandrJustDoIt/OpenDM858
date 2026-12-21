@@ -1,5 +1,5 @@
 # The main screen: the reading of several functions with its uncertainty, the range and rate lists, an overload,
-# HOLD, REL, the limit test, the section's four views, READ AD, warming up and the themes. Controls are pressed by
+# HOLD, REL, the limit test, the section's views, READ AD, warming up and the themes. Controls are pressed by
 # their labels, so the script does not depend on where they sit.
 
 # a varying input draws a trace
@@ -16,7 +16,7 @@ shot target/test-shots/main-screen-main-dcv.png
 press ACV
 expect function ACV
 shot target/test-shots/main-screen-main-acv.png
-press 2WR
+press RES
 expect function 2WR
 press CONT
 expect function CONT
@@ -78,26 +78,31 @@ press 1 min
 expect trend_span 1 min
 press Close
 press REL
-expect calc REL
+expect rel on
 frames 10
 shot target/test-shots/main-screen-rel.png
 press REL
 expect calc NONE
 
-# the limit test: its verdict on the button beside the reading, its limits on the bar and in the trend
+# the limit test on its tab: the verdict, the readings it passed and failed, the test and its limits; from any view
+# the verdict's dot on the tab's name, the limits on the bar and in the trend
 press Limits
-expect settings measurement
+expect section limits
 press Limit test
-press Close
 frames 10
 shot target/test-shots/main-screen-limits-pass.png
 input -0.02
 frames 10
 shot target/test-shots/main-screen-limits-fail.png
+press Trend
+frames 10
+shot target/test-shots/main-screen-limits-fail-trend.png
 input 0.0423456
 press Limits
 press Limit test
-press Close
+press Trend
+expect section trend
+expect overlays none
 
 # the section's views: each tab, then the trend again
 press Histogram
@@ -132,8 +137,8 @@ expect section trend
 press DCV
 
 # a screen the Slint UI does not draw yet stands in, with the way back
-press Math
-expect screen math
+key measure
+expect screen functions
 shot target/test-shots/main-screen-not-yet.png
 press Back
 expect screen main
@@ -149,4 +154,6 @@ theme light
 shot target/test-shots/main-screen-theme-light.png
 theme candy
 shot target/test-shots/main-screen-theme-candy.png
+theme night
+shot target/test-shots/main-screen-theme-night.png
 theme dark

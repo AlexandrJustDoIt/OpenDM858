@@ -14,7 +14,9 @@
 // tiles' at 18 px, in the tiles' order, All settings and Wi-Fi in row 3; then at 16 px a message's three (an error,
 // a warning, a word), the USB stick's glyph for the rail, and the corner mark of a tile that opens something (the
 // settings' arrows too); then the settings' sections that have none of the curtain's, at 18 px (Display, Date & time,
-// System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password).
+// System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password), the
+// Calibration section's dial at 18 px, the SENSOR key's symbol in Fahrenheit and in kelvin, the rail's prompt of a
+// program that has the meter at 16 px, and the USB stick's folder and file at 18 px.
 
 import { Faces } from "theme.slint";
 import { Meter } from "meter.slint";
@@ -54,14 +56,17 @@ component FnSymbol inherits Rectangle {
     in property <int> kind;
     in property <color> fg;
     height: 18px;
-    // V and A with the DC mark (a line over a dashed one) or the AC mark (one period of a sine): the letter and its
-    // mark 4 px apart, the two centred, the mark on whole pixels (its ends are cut sharp)
-    if root.kind <= 3: Rectangle {
+    // V, A and W with the DC mark (a line over a dashed one) or the AC mark (one period of a sine): the letter and its
+    // mark 4 px apart (W's 2 px: its open sides keep their distance, and W with the AC mark fills the cell), the two
+    // centred, the mark on whole pixels (its ends are cut sharp)
+    if root.kind <= 5: Rectangle {
         property <length> mark-w: Math.mod(root.kind, 2) == 0 ? 16px : 18px;
-        property <length> mark-x: Math.round(((parent.width - letter.preferred-width - 4px - self.mark-w) / 2 + letter.preferred-width + 4px) / 1px) * 1px;
+        property <length> gap: root.kind >= 4 ? 2px : 4px;
+        property <length> mark-x: Math.round(((parent.width - letter.preferred-width - self.gap - self.mark-w) / 2
+            + letter.preferred-width + self.gap) / 1px) * 1px;
         letter := Letter {
-            x: parent.mark-x - 4px - self.preferred-width;
-            text: root.kind <= 1 ? "V" : "A";
+            x: parent.mark-x - parent.gap - self.preferred-width;
+            text: root.kind <= 1 ? "V" : root.kind <= 3 ? "A" : "W";
             color: root.fg;
         }
         if Math.mod(root.kind, 2) == 0: Stroke {
@@ -85,15 +90,15 @@ component FnSymbol inherits Rectangle {
             fg: root.fg;
         }
     }
-    // the ohm sign with its wire count; hertz
-    if root.kind == 4 || root.kind == 5 || root.kind == 10: Letter {
+    // the ohm sign: resistance, 2-wire and 4-wire
+    if root.kind == 6: Letter {
         width: parent.width;
-        text: root.kind == 4 ? "2\u{3a9}" : root.kind == 5 ? "4\u{3a9}" : "Hz";
+        text: "\u{3a9}";
         color: root.fg;
         horizontal-alignment: center;
     }
     // the capacitor: two plates with their leads
-    if root.kind == 6: Rectangle {
+    if root.kind == 7: Rectangle {
         x: (parent.width - 28px) / 2;
         width: 28px;
         Stroke {
@@ -111,7 +116,7 @@ component FnSymbol inherits Rectangle {
         }
     }
     // continuity: a source and three waves, the outer one touching the top and the bottom
-    if root.kind == 7: Rectangle {
+    if root.kind == 8: Rectangle {
         x: (parent.width - 18px) / 2;
         width: 18px;
         Rectangle { x: 0px; y: 6.2px; width: 5.6px; height: 5.6px; border-radius: 2.8px; background: root.fg; }
@@ -123,7 +128,7 @@ component FnSymbol inherits Rectangle {
         }
     }
     // the diode: a triangle into a bar, with its leads
-    if root.kind == 8: Rectangle {
+    if root.kind == 9: Rectangle {
         x: (parent.width - 32px) / 2;
         width: 32px;
         Stroke {
@@ -140,8 +145,8 @@ component FnSymbol inherits Rectangle {
         }
         Rectangle { x: 20.4px; width: 2.8px; background: root.fg; }
     }
-    // the period: a square wave, one period marked under it
-    if root.kind == 9: Rectangle {
+    // the counter, frequency and period: a square wave, one period marked under it
+    if root.kind == 10: Rectangle {
         x: (parent.width - 30px) / 2;
         width: 30px;
         Stroke {
@@ -158,11 +163,17 @@ component FnSymbol inherits Rectangle {
             fg: root.fg;
         }
     }
-    // degrees Celsius: the C on the key's middle, the degree sign hung before it
-    if root.kind == 11: Rectangle {
+    // kelvin: the K on the key's middle
+    if root.kind == 13: Letter {
+        x: (parent.width - self.preferred-width) / 2;
+        text: "K";
+        color: root.fg;
+    }
+    // degrees Celsius (and Fahrenheit, 12): the letter on the key's middle, the degree sign hung before it
+    if root.kind == 11 || root.kind == 12: Rectangle {
         c := Letter {
             x: (parent.width - self.preferred-width) / 2;
-            text: "C";
+            text: root.kind == 12 ? "F" : "C";
             color: root.fg;
         }
         Letter {
@@ -511,10 +522,44 @@ export component IconSheet inherits Window {
             stroke-line-join: round;
         }
     }
+    // the SENSOR key's symbol in Fahrenheit and in kelvin, in row 4 as the keys' are in row 0
+    FnSymbol {
+        x: 2 * 48px;
+        y: 4 * 32px + 7px;
+        width: 48px;
+        kind: 12;
+        fg: white;
+    }
+    FnSymbol {
+        x: 3 * 48px;
+        y: 4 * 32px + 7px;
+        width: 48px;
+        kind: 13;
+        fg: white;
+    }
+    // the USB stick's files, 18 px: a folder with its tab, a page with its corner folded (design/demo/icons/file-*.svg)
+    Cell {
+        sheet-col: 5; sheet-row: 4; w: 18px; h: 18px;
+        Glyph18 { commands: "M1.8 4.2 A1 1 0 0 1 2.8 3.2 H6.2 L7.8 4.8 H13.2 A1 1 0 0 1 14.2 5.8 V12 A1 1 0 0 1 13.2 13 H2.8 A1 1 0 0 1 1.8 12 Z"; }
+    }
+    Cell {
+        sheet-col: 6; sheet-row: 4; w: 18px; h: 18px;
+        Glyph18 { commands: "M3.6 2.2 H9.4 L12.4 5.2 V13 A0.8 0.8 0 0 1 11.6 13.8 H4.4 A0.8 0.8 0 0 1 3.6 13 Z M9.4 2.2 V5.2 H12.4"; }
+    }
+    // a program has the meter: a prompt, 16 px (design/demo/icons/status-program.svg)
+    Cell {
+        sheet-col: 4; sheet-row: 4; w: 16px; h: 16px;
+        Glyph { commands: "M2.6 4 L6.6 8 L2.6 12 M8.6 12.4 H13.4"; }
+    }
     // a lock, 16 px
     Cell {
         sheet-col: 0; sheet-row: 4; w: 16px; h: 16px;
         Glyph { commands: "M5.2 7.2 V5 A2.8 2.8 0 0 1 10.8 5 V7.2 M4.8 7.2 H11.2 A1.4 1.4 0 0 1 12.6 8.6 V12.4 A1.4 1.4 0 0 1 11.2 13.8 H4.8 A1.4 1.4 0 0 1 3.4 12.4 V8.6 A1.4 1.4 0 0 1 4.8 7.2 Z"; }
+    }
+    // the settings' Calibration, 18 px: a dial, two of its marks and the needle on a third (design/demo/icons)
+    Cell {
+        sheet-col: 1; sheet-row: 4; w: 18px; h: 18px;
+        Glyph18 { commands: "M2.4 12 A5.6 5.6 0 0 1 13.6 12 M8 6.4 V8 M4.04 8.04 L5.17 9.17 M8 12 L11 7.6"; }
     }
     // the power menu's tiles, 48 px: shut down (a ring open at the top, a stroke down into it), restart (an arrow
     // round three quarters of a circle)

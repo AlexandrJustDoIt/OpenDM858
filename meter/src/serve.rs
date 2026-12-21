@@ -225,7 +225,8 @@ pub(super) struct Shared {
     touches: Mutex<Fingers>,
     /// Script lines from the page's command box, with where each answer goes.
     cmds: Mutex<Vec<(String, mpsc::Sender<String>)>>,
-    /// The browser may control the meter - touches, commands, uploads: System > Remote control switches it (`--serve`
+    /// The browser may control the meter - touches, commands, uploads: Remote control switches it, the curtain's tile
+    /// or Settings > Network > Remote access (`--serve`
     /// keeps it on). The screen is shown either way.
     control: AtomicBool,
     /// What the encoder thread has done, for the loop's statistics: frames encoded, frames skipped (nobody watched),
@@ -239,6 +240,10 @@ pub(super) struct Shared {
     export: Mutex<Option<(Arc<Memory>, csv::Stamps)>>,
     /// Who watches and who has the controls, for the curtain.
     peers: Mutex<Peers>,
+    /// The LXI identification (XML) discovery tools read at `/lxi/identification`; the loop keeps it current.
+    lxi: Mutex<String>,
+    /// The USB stick's root while one is in: `/files.json` lists it and `/files/...` sends its files.
+    stick: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// What the encoder thread has done so far (`Shared::encoder_load`).
@@ -267,6 +272,8 @@ impl Shared {
             encoder_cpu_ns: AtomicU64::new(0),
             export: Mutex::new(None),
             peers: Mutex::new(Peers::default()),
+            lxi: Mutex::new(String::new()),
+            stick: Mutex::new(None),
         }
     }
 
@@ -298,6 +305,16 @@ impl Shared {
             wholes: self.wholes.load(Ordering::Relaxed),
             cpu: Duration::from_nanos(self.encoder_cpu_ns.load(Ordering::Relaxed)),
         }
+    }
+
+    /// The LXI identification as the meter has it now.
+    pub(super) fn set_lxi(&self, xml: String) {
+        *self.lxi.lock().unwrap() = xml;
+    }
+
+    /// The USB stick's root as the meter has it now.
+    pub(super) fn set_stick(&self, root: Option<std::path::PathBuf>) {
+        *self.stick.lock().unwrap() = root;
     }
 
     /// Whether the browser may control the meter. Turned off, the browser's fingers that are down are cancelled: none
@@ -563,6 +580,7 @@ pub(super) fn start_server(addr: &str, shared: Arc<Shared>) -> Result<(), String
 /// hardware one with `--device`) measures for real, the clock runs, the trend fills; only the glass is the browser.
 pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     let addr = addr.unwrap_or("127.0.0.1:8080");
+    let (hw_scpi, hw_vxi11) = (hw.scpi.clone(), hw.vxi11.clone());
     let shared = Arc::new(Shared::new());
     shared.set_control(true);
     if let Err(e) = start_server(addr, Arc::clone(&shared)) {
@@ -575,6 +593,8 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     app.timesync = Some(crate::timesync::TimeSync::start());
     app.timebase = Some(crate::timebase::Timebase::start(&crate::app::App::default_state_path()));
     let mut view = make_view(&mut app, false);
+    // SCPI too, on this machine unless the command line says otherwise
+    let mut scpi = crate::scpi::Scpi::new(crate::scpi::config(hw_scpi.as_deref(), hw_vxi11.as_deref(), false), &app, None);
     loop {
         app.measure();
         shared.set_export(app.meter.memory(), app.meter.now_ns(), app.utc_offset_min);
@@ -588,6 +608,11 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
                 Err(e) => e,
             };
             let _ = reply.send(answer);
+        }
+        scpi.turn(&mut app, Some((view.frame_words(), W as usize)));
+        if app.frames % 20 == 1 {
+            shared.set_lxi(app.lxi_identification());
+            shared.set_stick(app.files_root());
         }
         let (rects, frame) = view.frame(&app);
         shared.drawn(&rects, frame, W as usize);
@@ -636,8 +661,8 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
         let control = shared.control.load(Ordering::Relaxed);
         // the screen is anyone's on the network; using the meter from the browser is the meter's choice
-        if !control && matches!(path, "/touch" | "/cmd" | "/update") {
-            return respond(&mut s, "403 Forbidden", "text/plain", b"remote control is off: System > Remote control on the meter");
+        if !control && (matches!(path, "/touch" | "/cmd" | "/update" | "/files.json") || path.starts_with("/files/")) {
+            return respond(&mut s, "403 Forbidden", "text/plain", b"remote control is off: turn it on on the meter (the curtain, or Settings > Network)");
         }
         // who watches, and who has the controls (the curtain says)
         if let Some(who) = peer {
@@ -740,6 +765,15 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                     respond(&mut s, "400 Bad Request", "text/plain", answer.as_bytes())
                 }
             }
+            // the meter's identity for LXI discovery tools: maker, model, serial, firmware, its addresses
+            ("GET", "/lxi/identification") => {
+                let xml = shared.lxi.lock().unwrap().clone();
+                if xml.is_empty() {
+                    respond(&mut s, "503 Service Unavailable", "text/plain", b"not ready")
+                } else {
+                    respond(&mut s, "200 OK", "text/xml; charset=utf-8", xml.as_bytes())
+                }
+            }
             ("GET", "/trend.csv") => {
                 // the readings are open to anyone who sees the screen; streamed, a long trend never sits in memory twice
                 let export = shared.export.lock().unwrap().clone();
@@ -755,10 +789,110 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 csv::write(&mut out, &memory, stamps)?;
                 out.flush()
             }
+            // the USB stick's folders, a folder at a time, and its files to download (streamed: a file of gigabytes
+            // never sits in memory)
+            ("GET", "/files.json") => {
+                let Some(root) = shared.stick.lock().unwrap().clone() else {
+                    return respond(&mut s, "404 Not Found", "text/plain", b"no USB stick");
+                };
+                let dir = query.split('&').find_map(|kv| kv.strip_prefix("dir=")).unwrap_or("");
+                match pct_decode(dir).and_then(|d| stick_path(&root, &d)) {
+                    Some(at) if at.is_dir() => respond(&mut s, "200 OK", "application/json", files_json(&root, &at).as_bytes()),
+                    _ => respond(&mut s, "404 Not Found", "text/plain", b"no such folder"),
+                }
+            }
+            ("GET", p) if p.starts_with("/files/") => {
+                let Some(root) = shared.stick.lock().unwrap().clone() else {
+                    return respond(&mut s, "404 Not Found", "text/plain", b"no USB stick");
+                };
+                let Some(at) = pct_decode(&p["/files/".len()..]).and_then(|r| stick_path(&root, &r)).filter(|a| a.is_file()) else {
+                    return respond(&mut s, "404 Not Found", "text/plain", b"no such file");
+                };
+                let mut file = std::fs::File::open(&at)?;
+                let len = file.metadata()?.len();
+                let name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nContent-Disposition: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    attachment(&name)
+                )?;
+                std::io::copy(&mut file, &mut s).map(|_| ())
+            }
             _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
         };
         return answer;
     }
+}
+
+/// `%41` and the like as their bytes; none for a `%` without two hex digits or bytes that are no UTF-8.
+fn pct_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A path under the stick's root, `a/b/c.csv` as the page names it: none for `.`, `..` or a back slash in it, nor for
+/// one that leads out of the root by a link.
+fn stick_path(root: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
+    let mut p = root.to_path_buf();
+    for part in rel.split('/').filter(|c| !c.is_empty()) {
+        if part == "." || part == ".." || part.contains('\\') || part.contains('\0') {
+            return None;
+        }
+        p.push(part);
+    }
+    let (root, p) = (root.canonicalize().ok()?, p.canonicalize().ok()?);
+    p.starts_with(&root).then_some(p)
+}
+
+/// A string as JSON writes it.
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A folder of the stick as the page lists it: where it is from the root, and its entries in the meter's order
+/// (folders by name, then files newest first) with their sizes and times.
+fn files_json(root: &std::path::Path, dir: &std::path::Path) -> String {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let rel = dir.strip_prefix(&root).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+    let (list, total) = crate::app::stick_files::list(dir).unwrap_or_default();
+    let entries: Vec<String> = list
+        .iter()
+        .map(|e| {
+            let t = e.modified.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            format!("{{\"name\":{},\"dir\":{},\"size\":{},\"modified\":{t},\"count\":{}}}", json_str(&e.name), e.dir, e.size, e.count)
+        })
+        .collect();
+    format!("{{\"dir\":{},\"total\":{total},\"entries\":[{}]}}", json_str(&rel), entries.join(","))
+}
+
+/// The Content-Disposition of a download: its name as ASCII, and as UTF-8 for a browser that reads that.
+fn attachment(name: &str) -> String {
+    let ascii: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
+    let utf8: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")
 }
 
 /// The system clock now, in Unix nanoseconds.
@@ -840,22 +974,26 @@ const PAGE: &str = r#"<!DOCTYPE html>
   #st { color: #9ab; font-family: monospace; font-size: 12px; margin-top: 8px; }
   a.btn { background: #1c2128; color: #d7dde4; border: 1px solid #2a313b; border-radius: 6px; padding: 8px 12px;
           font-size: 14px; text-decoration: none; } a.btn:hover { background: #262c35; }
+  #files { margin-top: 12px; } #files .fl { display: flex; gap: 12px; align-items: center; margin: 6px 0; }
+  #files .where a { color: #9fc9f0; }
 </style>
 </head>
 <body>
 <h1>OpenDM858 - the meter's screen</h1>
-<p class="sub" id="sub">View only: turn on <b>System &gt; Remote control</b> on the meter to use the mouse as its
-touch screen.</p>
+<p class="sub" id="sub">View only: turn on <b>Remote control</b> on the meter (the curtain's tile, or Settings &gt;
+Network) to use the mouse as its touch screen.</p>
 <canvas id="scr" width="1024" height="600"></canvas>
 <div id="st">connecting...</div>
 <div class="row"><a class="btn" href="/trend.csv" download>Trend as CSV</a>
   <span class="sub">every reading the trend holds, with its time</span></div>
+<div id="files"><span class="sub">USB stick: turn on <b>Remote control</b> on the meter to download its
+  files.</span></div>
 <div id="ctl" hidden>
 <div class="row">
   <button data-cmd="input 1.2">input 1.2</button>
   <button data-cmd="input 0.05">input 0.05</button>
   <button data-cmd="input 0">input 0</button>
-  <button data-cmd="press FREQ">FREQ</button>
+  <button data-cmd="key freq">FREQ</button>
   <button data-cmd="press SENSOR">SENSOR</button>
   <button data-cmd="theme candy">theme</button>
 </div>
@@ -879,13 +1017,14 @@ let img = null, seq = 0, control = false;
 const sub = document.getElementById('sub');
 const VIEW = sub.innerHTML;
 const CONTROL = 'Click or tap the screen: the mouse is the touch screen, and on a touch screen two fingers pinch ' +
-  'and pan the trend as on the meter. The command box runs script lines, e.g. ' +
-  '<code>input 1.2</code>, <code>press FREQ</code>, <code>theme candy</code>, <code>expect function DCV</code>.';
-// the meter says with every frame whether it takes control from the browser (System > Remote control)
+  'and pan the trend as on the meter. The command box runs script lines, e.g. <code>input 1.2</code>, ' +
+  '<code>press DCV</code>, <code>key freq</code>, <code>theme candy</code>, <code>expect function DCV</code>.';
+// the meter says with every frame whether it takes control from the browser (its Remote control switch)
 function setControl(on) {
   if (on === control) return;
   control = on;
   document.getElementById('ctl').hidden = !on;
+  files(on ? '' : null);
   sub.innerHTML = on ? CONTROL : VIEW;
   scr.style.cursor = on ? 'pointer' : 'default';
 }
@@ -1038,6 +1177,38 @@ for (const b of document.querySelectorAll('button[data-cmd]')) b.addEventListene
 // An update over the network: the file lands on the meter and the meter asks "Install this update?" on its
 // screen - the same question as for a file picked on a USB stick. The native picker's own words follow the
 // browser's language, so it is hidden behind a button and a name of our own.
+// The USB stick's files, a folder at a time, while the meter takes control from the browser: a folder opens, a
+// file downloads. `dir` is its path from the stick's root; null: control is off.
+const box = document.getElementById('files');
+const OFF = box.innerHTML;
+const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sizeText = b => b < 1e3 ? b + ' bytes' : b < 1e6 ? (b / 1e3).toFixed(1) + ' kB' : b < 1e9 ? (b / 1e6).toFixed(1) + ' MB' : (b / 1e9).toFixed(2) + ' GB';
+async function files(dir) {
+  if (dir === null) { box.innerHTML = OFF; return; }
+  const r = await fetch('/files.json?dir=' + encodeURIComponent(dir)).catch(() => null);
+  if (!r || !r.ok) { box.innerHTML = '<span class="sub">USB stick: ' + (r ? esc(await r.text()) : 'not reachable') + '</span>'; return; }
+  const f = await r.json();
+  const parts = f.dir ? f.dir.split('/') : [];
+  const items = n => n + (n === 1 ? ' item' : ' items');
+  let html = '<div class="sub where">USB stick' + parts.map((p, i) =>
+    ' / <a href="." data-dir="' + esc(parts.slice(0, i + 1).join('/')) + '">' + esc(p) + '</a>').join('') +
+    (parts.length ? ' &middot; <a href="." data-dir="' + esc(parts.slice(0, -1).join('/')) + '">up</a>' : '') + '</div>';
+  for (const e of f.entries) {
+    const path = (f.dir ? f.dir + '/' : '') + e.name;
+    const when = e.modified ? new Date(e.modified * 1000).toLocaleString() : '';
+    html += '<div class="fl">' + (e.dir
+      ? '<a class="btn" href="." data-dir="' + esc(path) + '">' + esc(e.name) + '/</a><span class="sub">' + items(e.count) + '</span>'
+      : '<a class="btn" href="/files/' + path.split('/').map(encodeURIComponent).join('/') + '" download>' + esc(e.name) +
+        '</a><span class="sub">' + sizeText(e.size) + (when ? ', ' + esc(when) : '') + '</span>') + '</div>';
+  }
+  if (!f.entries.length) html += '<div class="sub">Nothing in this folder.</div>';
+  if (f.total > f.entries.length) html += '<div class="sub">and ' + (f.total - f.entries.length) + ' more</div>';
+  box.innerHTML = html;
+}
+box.addEventListener('click', e => {
+  const a = e.target.closest('a[data-dir]');
+  if (a) { e.preventDefault(); files(a.dataset.dir); }
+});
 document.getElementById('uppick').addEventListener('click', () => document.getElementById('up').click());
 document.getElementById('up').addEventListener('change', e => {
   const f = e.target.files[0];
@@ -1065,6 +1236,31 @@ document.getElementById('upgo').addEventListener('click', async () => {
 
 #[cfg(test)]
 mod tests {
+    /// The stick's files over the network stay under its root: `..`, a back slash, a link out are refused; names
+    /// come back as they are, percent-encoded or not.
+    #[test]
+    fn a_download_stays_on_the_stick() {
+        let root = std::env::temp_dir().join(format!("opendm858-web-stick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Open DM/logs")).unwrap();
+        std::fs::write(root.join("Open DM/logs/a b.csv"), b"x").unwrap();
+        assert_eq!(super::pct_decode("Open%20DM/logs/a%20b.csv").as_deref(), Some("Open DM/logs/a b.csv"));
+        assert_eq!(super::pct_decode("100%"), None, "a % without its digits");
+        let at = super::stick_path(&root, "Open DM/logs/a b.csv").unwrap();
+        assert!(at.is_file());
+        for bad in ["../etc/passwd", "Open DM/../../etc", "a\\b", "."] {
+            assert_eq!(super::stick_path(&root, bad), None, "{bad}");
+        }
+        std::os::unix::fs::symlink("/etc", root.join("out")).unwrap();
+        assert_eq!(super::stick_path(&root, "out/passwd"), None, "a link that leads out");
+        let json = super::files_json(&root, &root.join("Open DM"));
+        assert!(json.starts_with("{\"dir\":\"Open DM\",\"total\":1,"), "{json}");
+        assert!(json.contains("\"name\":\"logs\",\"dir\":true"), "{json}");
+        assert_eq!(super::json_str("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
+        assert_eq!(super::attachment("Löwe \"1\".csv"), "attachment; filename=\"L_we _1_.csv\"; filename*=UTF-8''L%C3%B6we%20%221%22.csv");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
 
     #[test]

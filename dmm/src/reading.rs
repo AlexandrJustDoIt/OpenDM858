@@ -7,6 +7,7 @@
 
 use crate::core::reading::Status;
 use crate::settings::{Function, Range};
+pub use opendm858_hal::dm858::frontend::PowerParts;
 
 /// Unit of a reading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,9 @@ pub enum Unit {
     Hertz,
     Second,
     DegreeCelsius,
+    DegreeFahrenheit,
+    Kelvin,
+    Watt,
     /// No unit (a ratio, e.g. after a dB calculation).
     None,
 }
@@ -32,6 +36,9 @@ impl Unit {
             Self::Hertz => "Hz",
             Self::Second => "s",
             Self::DegreeCelsius => "°C",
+            Self::DegreeFahrenheit => "°F",
+            Self::Kelvin => "K",
+            Self::Watt => "W",
             Self::None => "",
         }
     }
@@ -53,8 +60,10 @@ pub struct Reading {
     pub status: Status,
     /// Unit of `value`; `None` when a calculation replaced it (`dB`, `dBm`).
     pub unit: Unit,
-    /// Name of the active calculation, for the UI and SCPI status.
+    /// Name of the active calculation, for the UI and SCPI status (`REL` with REL on and no other).
     pub calculation: Option<&'static str>,
+    /// REL's relative value while REL is on: `value` is less it, a statistic's too.
+    pub rel: Option<f64>,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
     /// Duty cycle in percent, when measured (frequency/period counter mode).
@@ -62,6 +71,8 @@ pub struct Reading {
     /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
     /// function's cold-junction sequence; `None` otherwise.
     pub internal_temp_c: Option<f64>,
+    /// The power functions' volts and amps the watts came from.
+    pub power: Option<PowerParts>,
 }
 
 impl Reading {
@@ -76,9 +87,11 @@ impl Reading {
             status: if overload { Status::OVERLOAD } else { Status::NONE },
             unit: function.unit(),
             calculation: None,
+            rel: None,
             timestamp_ns,
             duty_pct: None,
             internal_temp_c: None,
+            power: None,
         }
     }
 

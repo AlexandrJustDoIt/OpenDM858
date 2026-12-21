@@ -30,7 +30,7 @@ function render() {
   updatePanel();
   writeHash();
 }
-const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui);
+const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui) + calKeyNow();
 function setupCanvas(cv) {
   const w = parseFloat(cv.style.width), h = parseFloat(cv.style.height), dpr = (window.devicePixelRatio || 1) * (app.scale || 1);
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -44,19 +44,27 @@ function setupCanvas(cv) {
 function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); const m = Math.floor(sec / 60), s = sec % 60; return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; }
 function fastValues() {
   const st = sim.stats, sc = sim.r()[2], dec = sim.decimals();
-  const f = x => isFinite(x) ? (x * sc).toFixed(dec) : '\u2014';
-  const last = sim.last, ol = last !== null && isNaN(last);
-  const sd = st.n > 1 ? Math.sqrt(st.m2 / (st.n - 1)) : NaN;
+  // the statistics: the readings' values in the reading's places and a figure space for the place more the average
+  // and the deviation carry, so a column's points line up
+  const f = x => isFinite(x) ? (x * sc).toFixed(dec) + '\u2007' : '\u2014', fine = x => isFinite(x) ? (x * sc).toFixed(dec + 1) : '\u2014';
+  const sd = st.n > 1 ? Math.sqrt(st.m2 / (st.n - 1)) : NaN, time = fmtTime(sim.now - st.since);
+  const counted = (n, one, many) => n === 0 ? `No ${many}` : `${n} ${n === 1 ? one : many} in ${time}`;
   const vals = {
-    max: st.n ? f(st.max) : '\u2014', min: st.n ? f(st.min) : '\u2014', avg: st.n ? f(st.mean) : '\u2014', sdev: isFinite(sd) ? (sd * sc).toFixed(dec) : '\u2014',
-    pp: st.n ? f(st.max - st.min) : '\u2014', n: String(st.n), time: fmtTime(sim.now - st.since),
-    // readings per second since Clear; the readings outside the limits; the second measurement's latest value
+    max: st.n ? f(st.max) : '\u2014', min: st.n ? f(st.min) : '\u2014', avg: st.n ? fine(st.mean) : '\u2014', sdev: fine(sd),
+    pp: st.n ? f(st.max - st.min) : '\u2014',
+    // when the max and the min came, since Clear; the readings left out, while there are any
+    maxAt: st.n ? 'at ' + fmtTime(st.tmax) : '', minAt: st.n ? 'at ' + fmtTime(st.tmin) : '',
+    leftL: st.ol ? 'Left out' : '', left: st.ol ? String(st.ol) : '', leftU: st.ol ? (st.ol === 1 ? 'overload' : 'overloads') : '',
+    // what CLEAR resets, over the tabs: the readings, or on the Limits tab the parts judged
+    readText: counted(st.n, 'reading', 'readings'), partsText: counted(st.parts.pass + st.parts.low + st.parts.high, 'part', 'parts'),
+    // readings per second since Clear; the second measurement's latest value
     rate: st.n > 1 && sim.now > st.since ? (r => r >= 100 ? r.toFixed(0) : r.toPrecision(3))(st.n / (sim.now - st.since)) : '\u2014',
-    failed: ui.limitsoff ? 'off' : String(st.low + st.high),
     sec2: sim.hist2.len ? sim.hist2.v[(sim.hist2.head - 1 + HN) % HN].toFixed(4) : '\u2014',
     clock: nowD().toTimeString().slice(0, 5),
   };
-  const U = sim.uncertainty(sim.shown), sp = sim.spec();
+  // on the user's calibration the reference's uncertainty adds to the data sheet's terms
+  const mine = cal.inUse(sim.fn, sim.rangeIdx) && cal.unc != null;
+  const U = sim.uncertainty(sim.shown) + (mine && typeof sim.shown === 'number' && isFinite(sim.shown) ? Math.abs(sim.shown) * cal.unc / 100 : 0), sp = sim.spec();
   const unitNow = sim.r()[1], base = unitNow.length > 1 && '\u00b5mkMn'.includes(unitNow[0]) ? unitNow.slice(1) : unitNow;
   // the uncertainty: one prefix and one number of decimals per range, the number padded to the range's widest with figure
   // spaces, so the line never changes width while the reading moves (only with the range): the prefix keeps the range's
@@ -82,14 +90,82 @@ function fastValues() {
   // instead of the period, which does not hold yet
   const extra = sp ? sp.notes.filter(n => !n.startsWith('+0.2')).map(n => n === 'the spec needs REL' ? 'with REL' : n.replace(' sine', '')) : [];
   vals.uncSpecA = sp ? `${sp.pr} % + ${sp.pg} %${sp.add ? ' + 0.2 \u03a9' : ''}` : 'set by the sensor';
-  vals.uncSpecB = (extra.length && sp ? extra.join(', ') + ' \u00b7 ' : '') + (ui.warming ? 'warming up' : '1 year');
+  calValues(vals);
+  // on the user's calibration the line says so, with the reference's term, in the period's place
+  const own = cal.inUse(sim.fn, sim.rangeIdx);
+  vals.uncSpecB = (extra.length && sp ? extra.join(', ') + ' \u00b7 ' : '') + (ui.warming ? 'warming up' : own ? `My calibration${mine ? ` + ${+cal.unc.toPrecision(3)} %` : ''}` : '1 year');
   vals.valueU = sim.shown;
-  const lim = sim.limits();
   // the curtain: the log's count and time; how long the meter has been on (18 min while it warms up in the demo)
   vals.logState = ui.logging ? `${String(logCount()).replace(/\B(?=(\d{3})+$)/g, '\u2009')} readings, ${fmtTime(sim.now - (app.logT0 ?? sim.now))}` : 'Off';
   { const m = (ui.warming ? 18 : 192) + Math.floor(sim.now / 60); vals.uptime2 = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; vals.uptime = 'On for ' + vals.uptime2; }
-  vals.limit2 = ui.limitsoff || last === null ? '' : (!ol && last >= lim.lo && last <= lim.hi) ? 'PASS' : 'FAIL';
+  limitValues(vals);
+  if (sim.f().power) powerValues(vals);
+  if (sim.fn === 'hz' || sim.fn === 'per') {
+    // frequency and period are one measurement: the other one from the reading on show (before REL), in its own unit
+    // and places; no reading, no number
+    const r = FUNCS[sim.fn === 'hz' ? 'per' : 'hz'].ranges[0], raw = typeof sim.shown === 'number' && isFinite(sim.shown) ? sim.shown + (sim.rel ? sim.relOffset : 0) : NaN;
+    const dec = Math.max(0, 5 - String(Math.floor(r[0] * r[2] + 1e-9)).length + RATES[sim.rate].extra);
+    vals.fpOther = raw > 0 ? `${(r[2] / raw).toFixed(dec)} ${r[1]}` : `\u2014 ${r[1]}`;
+  }
   return vals;
+}
+// A power function's parts and its energy. The volts and the amps in one field width - the amps' range's full scale
+// at the rate's digits, the volts in those of the path's 40 V (10 mV, 1 mV on Slow) - right-aligned, so their units
+// line up;
+// DC's means with their signs, AC's RMS. AC power's power factor and apparent power (in the reading's places).
+// A reading without a number has its reason under them, and nothing derived from it: the amps or the volts past their
+// limit read OL; a load the rebuild cannot follow leaves DC's means (the converters measure them whatever the load
+// does) and takes AC's RMS, which come from the same rebuild. The energy since its reset with the prefix that fits it,
+// five digits; its averages over the time measured; the time without a number, when there was any.
+function powerValues(vals) {
+  const p = sim.parts, r = sim.r(), ac = sim.f().power === 'ac', fig = '\u2007', extra = RATES[sim.rate].extra;
+  const [as, au] = ampsOf(r[6]), adec = Math.max(0, 5 - String(Math.floor(r[6] * as + 1e-9)).length + extra);
+  const w = (r[6] * as).toFixed(adec).length, vdec = 2 + extra;
+  const field = (x, dec) => ((x < 0 ? '\u2212' : '') + Math.abs(x).toFixed(dec)).padStart(w, fig);
+  const dash = '\u2014'.padStart(w, fig), lost = p && ac && p.unsteady;
+  vals.pV = !p ? '' : `${p.over === 'volts' || p.over === 'sense' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.v, vdec)} V`;
+  vals.pA = !p ? '' : `${p.over === 'amps' ? 'OL'.padStart(w, fig) : lost ? dash : field(p.a * as, adec)} ${au}`;
+  const ok = p && ac && !p.over && !p.unsteady;
+  vals.pPF = ok ? `PF ${p.pf.toFixed(3)}` : '';
+  vals.pVA = ok ? `${sim.fmt(p.s)} ${r[1].replace('W', 'VA')}` : '';
+  // the reason: a word, then what it means (as the uncertainty's block says why it has no figure); the amps' limit as
+  // the range writes it
+  const limit = ampsOver(r[6]) * r[6] * as;
+  [vals.pWhy, vals.pMeans] = !p ? ['', ''] : p.unsteady ? ['Unsteady load', 'it changes at 7 to 12 Hz']
+    : p.over === 'amps' ? ['Overload', `amps over ${+limit.toPrecision(4)} ${au}`]
+    : p.over === 'sense' ? ['Sense LO open', "wire it to the load's\nminus, or SENSE off"]
+    : p.over === 'volts' ? ['Overload', `volts over ${POWER_VOLTS} V`] : ['', ''];
+  // five digits, the prefix picked once rounded: 999.996 uWh is 1.0000 mWh
+  const e = sim.energy, sip = (x, u) => {
+    const y = +x.toPrecision(5), pre = [['k', 1e3], ['', 1], ['m', 1e-3], ['\u00b5', 1e-6]];
+    const [px, k] = pre.find(([, k]) => Math.abs(y) >= k) || pre[pre.length - 1];
+    return [(y / k).toPrecision(5).replace('-', '\u2212'), px + u]; };
+  [vals.eE, vals.eEU] = e.secs > 0 ? sip(e.wh, 'Wh') : ['\u2014', 'Wh'];
+  [vals.eQ, vals.eQU] = e.secs > 0 ? sip(e.ah, 'Ah') : ['\u2014', 'Ah'];
+  [vals.eP, vals.ePU] = e.secs > 0 ? sip(e.wh * 3600 / e.secs, 'W') : ['\u2014', 'W'];
+  [vals.eI, vals.eIU] = e.secs > 0 ? sip(e.ah * 3600 / e.secs, 'A') : ['\u2014', 'A'];
+  vals.eT = fmtTime(e.secs);
+  // the start's time, its date before it from another day on
+  const since = new Date(e.since), today = new Date().toDateString() === since.toDateString();
+  vals.eS = today ? since.toTimeString().slice(0, 8)
+    : `${since.getDate()} ${since.toLocaleString('en', { month: 'short' })} ${since.toTimeString().slice(0, 5)}`;
+  vals.eGap = e.gap >= 1 ? fmtTime(e.gap) : '';
+  vals.eGapL = e.gap >= 1 ? 'Without a reading' : '';
+}
+// The Limits tab: the lamp - its state and word; the tab's dot; why, in the reading's own unit and places (how far
+// inside the nearer limit the value judged is, or past the one it failed); the parts judged since Clear, and the
+// passed share
+function limitValues(vals) {
+  const l = sim.limits(), lo = Math.min(l.lo, l.hi), hi = Math.max(l.lo, l.hi), x = sim.last, v = limVerdict(), on = !ui.limitsoff;
+  const q = d => `${sim.fmt(d)} ${sim.r()[1]}`;
+  vals.lamp = !on ? ['', 'Off'] : !v ? ['', '\u2014'] : [v + (limHeld() ? ' held' : ''), v === 'pass' ? 'PASS' : 'FAIL'];
+  vals.limdot = on && v ? v : '';
+  vals.limWhy = !on ? 'The readings are not judged' : !v ? 'No reading to judge'
+    : v === 'pass' ? (x - lo <= hi - x ? `${q(x - lo)} inside the low limit` : `${q(hi - x)} inside the high limit`)
+    : x < lo ? `${q(lo - x)} under the low limit` : `${q(x - hi)} over the high limit`;
+  const p = sim.stats.parts, judged = p.pass + p.low + p.high, n = k => on || judged ? String(p[k]) : '\u2014';
+  vals.pPass = n('pass'); vals.pLow = n('low'); vals.pHigh = n('high');
+  vals.pShare = judged ? `${(100 * p.pass / judged).toFixed(1)} %` : '';
 }
 function setText(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
 function updateHooks(vals) {
@@ -102,10 +178,12 @@ function updateHooks(vals) {
       if (el._h !== h) { el._h = h; el.innerHTML = h; }
       el.style.color = t !== null && isNaN(t) ? 'var(--danger)' : ''; continue;
     }
-    if (k === 'limit2') {   // PASS and FAIL: a mark and the word; nothing while the limits are off
-      if (el._t2 !== t) { el._t2 = t; if (el._base === undefined) el._base = el.className.replace(/\b(pass|fail)\b/g, '').trim(); el.className = el._base + ' ' + (t === 'PASS' ? 'pass' : 'fail'); el.style.visibility = t ? '' : 'hidden';
-        el.innerHTML = (t === 'PASS' ? '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.6l3.1 3.1L13 4.8" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-          : '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>') + (t || ''); }
+    if (k === 'lamp') {   // the Limits tab's lamp: its state (pass, fail, held) and its word
+      const [c, w] = t; if (el._t !== c + w) { el._t = c + w; el.className = 'a lamp ' + c; el.textContent = w; }
+      continue;
+    }
+    if (k === 'limdot') {   // the Limits tab's dot: the verdict's colour while the test judges
+      if (el._t !== t) { el._t = t; el.style.visibility = t ? '' : 'hidden'; el.style.background = t === 'pass' ? 'var(--pass)' : 'var(--fail)'; }
       continue;
     }
     setText(el, t);
@@ -177,17 +255,16 @@ function bindOneSlider(sl) {
 // when it is longer than the room
 function bindSettings() {
   const l = app.root.querySelector('[data-slist]'), mark = app.root.querySelector('[data-smark]'); if (!l) return;
+  const nav = app.root.querySelector('[data-snav]');
+  if (nav) { const on = nav.querySelector('.snav.on'); nav.scrollTop = app.navScroll || 0;
+    if (on && (on.offsetTop < nav.scrollTop || on.offsetTop + on.offsetHeight > nav.scrollTop + nav.clientHeight)) nav.scrollTop = on.offsetTop + on.offsetHeight - nav.clientHeight;
+    nav.addEventListener('scroll', () => { app.navScroll = nav.scrollTop; }); dragScroll(nav); }
   app.setScroll = app.setScroll || {};
   const place = () => { const over = l.scrollHeight - l.clientHeight; if (over <= 0) { mark.style.height = '0'; return; }
     const h = Math.max(24, l.clientHeight * l.clientHeight / l.scrollHeight); mark.style.height = h.toFixed(1) + 'px'; mark.style.transform = `translateY(${(l.scrollTop / over * (l.clientHeight - h)).toFixed(1)}px)`; };
   l.scrollTop = app.setScroll[l.dataset.slist] || 0; place();
   l.addEventListener('scroll', () => { app.setScroll[l.dataset.slist] = l.scrollTop; place(); });
-  let from = null;
-  l.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.target.closest('[data-slider]')) from = { y: e.clientY, top: l.scrollTop, moved: false }; });
-  l.addEventListener('pointermove', e => { if (!from) return; const dy = (e.clientY - from.y) / (app.scale || 1);
-    if (Math.abs(dy) > 6) from.moved = true; if (from.moved) l.scrollTop = from.top - dy; });
-  const up = () => { if (from && from.moved) app.curtainGuard = performance.now(); from = null; };
-  l.addEventListener('pointerup', up); l.addEventListener('pointerleave', up); l.addEventListener('pointercancel', up);
+  dragScroll(l);
   const m = app.root.querySelector('[data-smenu]'), a = m && app.root.querySelector(`[data-anchor="${m.dataset.smenu}"]`);
   if (m && a) { const root = app.root.querySelector('[data-settings]').getBoundingClientRect(), z = root.width / 1024, r = a.getBoundingClientRect();
     const right = (r.right - root.left) / z, at = (r.top - root.top) / z, ab = (r.bottom - root.top) / z, full = m.scrollHeight + 2, below = 596 - (ab + 8), above = at - 8 - 46;   // (not over the rail's row)
@@ -196,16 +273,48 @@ function bindSettings() {
     m.style.left = (right + 9 - m.offsetWidth).toFixed(1) + 'px'; m.style.top = y.toFixed(1) + 'px'; m.style.height = h.toFixed(1) + 'px'; m.style.visibility = 'visible';
     const on = m.querySelector('.on'); if (on && h < full) m.scrollTop = on.offsetTop - h / 2 + 22; }
 }
+// a mouse's drag scrolls a list as a finger does by itself (and a drag is no tap)
+function dragScroll(l) {
+  let from = null;
+  l.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.target.closest('[data-slider]')) from = { y: e.clientY, top: l.scrollTop, moved: false }; });
+  l.addEventListener('pointermove', e => { if (!from) return; const dy = (e.clientY - from.y) / (app.scale || 1);
+    if (Math.abs(dy) > 6) from.moved = true; if (from.moved) l.scrollTop = from.top - dy; });
+  const up = () => { if (from && from.moved) app.curtainGuard = performance.now(); from = null; };
+  l.addEventListener('pointerup', up); l.addEventListener('pointerleave', up); l.addEventListener('pointercancel', up);
+}
 // the settings' taps: a section, a page under it, a switch, a choice, a list under a button, a keyboard and its
 // keys, a command; the dangerous ones wait 3 s for a second tap
 function setAct(k) {
   const c = ui.cfg, [verb, a, ...rest] = k.split(':'), b = rest.join(':');
-  const open = (sec, page = null) => { ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
+  // (leaving the guided calibration step forgets what it measured)
+  const open = (sec, page = null) => { if (cal.step && !(page || '').startsWith('calstep-')) cal.discard();
+    ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
   if (verb === 'open') open(a || (app.setLast || 'measure'), b || null);
-  else if (verb === 'close') { app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
+  else if (verb === 'files') {
+    if (a === 'open') { ui.files = { path: [], file: null }; open('usb', 'files'); }
+    else if (a === 'go') { const e = stickEntry(b); if (!e) return;
+      if (e.dir) { ui.files.path.push(b); ui.confirm = null; ui.set.page = 'files'; } else { ui.files.file = b; ui.confirm = null; ui.set.page = 'file'; } }
+    else if (a === 'install') toast('Install this update? The meter asks first, as it does today (demo)');
+  }
+  else if (verb === 'close') { cal.discard(); app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
   else if (verb === 'sec') open(a);
   else if (verb === 'page') open(ui.set.sec, a);
-  else if (verb === 'back') open(ui.set.sec);
+  // (in the stick's files BACK goes up a folder, from a file's page to its folder)
+  else if (verb === 'back' && ui.set.page === 'file') { ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
+  else if (verb === 'back' && ui.set.page === 'files' && ui.files.path.length) { ui.files.path.pop(); ui.confirm = null; }
+  else if (verb === 'back') { const m = ui.set.page && /^calstep-(.+)$/.exec(ui.set.page); open(ui.set.sec, m ? 'cal-' + m[1] : null); }
+  // the calibration: the switch, a point measured (a 130 % place, again, one added), typed, back to the factory's,
+  // the guided step's MEASURE and SAVE, the export
+  else if (verb === 'cal') { const [op, ...p] = a.split('|'); ui.set.menu = null;
+    if (op === 'use') cal.use = !cal.use;
+    else if (op === 'export') { cal.export(); toast(`Saved on the stick in ${cal.exported} (demo)`); }
+    else if (op === 'measure' || op === 'again') { const [fn, r, i, ref] = p; cal.open(fn, +r, +ref, i === '' ? null : +i); open(ui.set.sec, `calstep-${fn}-${r}`); }
+    else if (op === 'add') { const [fn, r] = p; cal.open(fn, +r); open(ui.set.sec, `calstep-${fn}-${r}`); }
+    else if (op === 'edit') setAct('kb:' + p.join('|'));
+    else if (op === 'undo') { const [fn, r, i, ref] = p; cal.undo(fn, +r, { i: i === '' ? null : +i, ref: +ref }); toast(i === '' ? 'Point removed' : 'The factory\u2019s point again'); }
+    else if (op === 'run') cal.measure();
+    else if (op === 'save') { const { fn, r } = cal.step; cal.save(); open(ui.set.sec, `cal-${fn}-${r}`); toast('Point saved: this range reads by it now'); }
+  }
   else if (verb === 'tog') {
     if (a === 'beeper') ui.beeper = !ui.beeper; else if (a === 'limits') ui.limitsoff = !ui.limitsoff;
     else if (a === 'remote') curAct('remote'); else c[a] = !c[a];
@@ -213,7 +322,7 @@ function setAct(k) {
   // the list under a row's button: its button again, or a touch beside it, shuts it
   else if (verb === 'menu') ui.set.menu = a && ui.set.menu !== a ? a : null;
   // a choice: of a few in the row, from the list under a button, or of a network on its page (which then goes back)
-  else if (verb === 'pick') { c[a] = b; ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } }
+  else if (verb === 'pick') { c[a] = a === 'limSteady' ? +b : b; if (ui.set) ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } if (a === 'tunit') sim.setTempUnit(b); limPreview(a, b); }
   else if (verb === 'theme') { app.pal = a; ui.set.menu = null; render(); }
   else if (verb === 'goto') { ui.set = null; ui.ttab = a; }
   else if (verb === 'kb') { const sp = kbSpec(a); ui.kb = { key: a, text: '', fresh: !!(sp.kind === 'si' || sp.cur), unit: sp.kind === 'si' ? sp.cur.u : '', neg: sp.kind === 'si' ? sp.cur.v < 0 : !!sp.neg, signed: false, shift: false, err: '' }; }
@@ -221,6 +330,10 @@ function setAct(k) {
   else if (verb === 'arm') {
     if (ui.confirm === a) { ui.confirm = null;
       if (a === 'forget') { c.ssid = ''; c.psk = ''; c.wifiOn = false; toast('Network forgotten'); }
+      // a file goes, or a folder with what is in it; the page goes back to the folder it was in
+      else if (a === 'fdel') { if (ui.set.page === 'file') { const d = stickDir(); d.kids = d.kids.filter(k => k.name !== ui.files.file); toast(`Deleted: ${ui.files.file}`); ui.files.file = null; ui.set.page = 'files'; }
+        else { const name = ui.files.path.pop(), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); toast(`Deleted: ${name}`); } }
+      else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.reset(m[1], +m[2]); toast('This range reads by the factory\u2019s points again'); }
       else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
     else { ui.confirm = a; clearTimeout(app.confirmT); app.confirmT = setTimeout(() => { ui.confirm = null; }, 3000); }
   }
@@ -256,7 +369,7 @@ function kbKey(a, b) {
       if (!isFinite(v)) k.err = 'type a number';
       else if (v < sp.min - 1e-12) k.err = `at least ${siAuto(sp.min, sp.units)}`;
       else if (v > sp.max + 1e-12) k.err = `at most ${siAuto(sp.max, sp.units)}`;
-      else { sp.set({ v, u: siUnit(v, sp.units) }); ui.kb = null; sim.clearStats(); } }
+      else { sp.set({ v, u: siUnit(v, sp.units) }); ui.kb = null; if (k.key !== 'limsteady') sim.clearStats(); } }
     else if (sp.kind === 'mask' && t.length < max) k.err = sp.hint;
     else if (sp.ok && !sp.ok(t)) k.err = sp.kind === 'mask' ? 'no such ' + (k.key === 'utc' ? 'offset' : sp.name.toLowerCase()) : sp.hint;
     else { sp.set(t, k.neg); ui.kb = null; if (k.key === 'ssid') setAct('back'); }
@@ -307,6 +420,29 @@ function updateBars() {
       for (const [d, v] of [[z.ll, lim.lo], [z.lh, lim.hi]]) { const show = on && Math.abs(v) < span; d.style.display = show ? 'block' : 'none'; if (show) { d.style.left = (X(v) - 1) + 'px'; d.classList.toggle('on', where === 'pass'); } }
     }
   }
+}
+
+// The Limits tab's window ruler, every frame: the window in the middle two thirds (a quarter of its width either side;
+// limits alike: a window 2 % of their value wide around them), on whole pixels; the needle on the newest reading, or
+// an arrow at the end it is past (none for an overload or no reading); the lowest and highest parts judged since Clear
+function updateRuler() {
+  const el = app.root.querySelector('[data-ruler]'); if (!el) return;
+  const z = el._z || (el._z = { zones: [...el.querySelectorAll('.rz')], lims: [...el.querySelectorAll('.rlim')], needle: el.querySelector('.rneedle'), mm: el.querySelector('.rmm'), pin: el.querySelector('.rpin') });
+  const l = sim.limits(), lo = Math.min(l.lo, l.hi), hi = Math.max(l.lo, l.hi), W = el.clientWidth, p = sim.stats.parts, x = sim.last;
+  const c = (lo + hi) / 2, h = hi > lo ? (hi - lo) / 2 : Math.abs(c) * 0.01 || sim.r()[0] * 0.01;
+  const X = v => (v - (c - 1.5 * h)) / (3 * h) * W, xl = Math.round(X(lo)), xh = Math.round(X(hi));
+  const put = (e, left, width, bg) => { e.style.display = 'block'; e.style.left = left + 'px'; if (width !== undefined) e.style.width = width + 'px'; if (bg) e.style.background = bg; };
+  const quiet = 'color-mix(in srgb, var(--unlit) 45%, var(--bg))';
+  put(z.zones[0], 0, xl, quiet); put(z.zones[1], xl, xh - xl, 'var(--unlit)'); put(z.zones[2], xh, W - xh, quiet);
+  put(z.lims[0], xl - 1); put(z.lims[1], xh - 1);
+  const has = x !== null && !isNaN(x), at = has ? X(x) : NaN;
+  z.needle.style.display = has && at >= 0 && at <= W ? 'block' : 'none';
+  if (z.needle.style.display === 'block') z.needle.style.left = (Math.round(at) - 1) + 'px';
+  z.pin.style.display = has && (at < 0 || at > W) ? 'block' : 'none';
+  if (has && at > W) { z.pin.style.left = (W - 8) + 'px'; z.pin.style.transform = ''; }
+  else if (has && at < 0) { z.pin.style.left = '0px'; z.pin.style.transform = 'scaleX(-1)'; }
+  if (p.pass + p.low + p.high) { const a = Math.round(clamp(X(p.min), 0, W)), b = Math.round(clamp(X(p.max), 0, W)); put(z.mm, a, Math.max(2, b - a)); }
+  else z.mm.style.display = 'none';
 }
 
 // ---------------------------------------------------------------- charts
@@ -555,9 +691,11 @@ function curAct(k) {
   else if (k === 'clear') ui.msgs = [];
   // TAKE BACK blocks remote control, as the tile does: watching stays
   else if (k === 'takeback') { ui.remote = false; ui.remoteCtl = false; pushMsg('info', 'Control is back at the meter: remote control is blocked', { pane: 'network' }); }
+  else if (k === 'identoff') ui.ident = false;
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
   else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
+  else if (k === 'files') setAct('files:open');
   else if (k === 'eject') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove', { pane: 'usb' }); }
   else if (k === 'menu') setAct('open');
   else if (k === 'netset') setAct('open:network');
@@ -583,8 +721,38 @@ function powerKey() {
   else ui.power = true;
 }
 
+// a program's control: LOCAL gives the meter back to the panel (and its display); the program stays connected, and its
+// next command takes the meter again. A locked control, or LOCAL under a lockout, says why it does nothing
+const LOCKED = 'A program controls the meter: LOCAL gives it back';
+function local() {
+  if (!ui.prog || ui.ctl === 'local') return;
+  if (ui.ctl === 'lockout') { toast('The program has locked LOCAL out: only it can give the meter back'); return; }
+  ui.ctl = 'local'; ui.dispOff = false; ui.ident = false; ui.dd = 0;
+  pushMsg('info', `The panel has the meter again: ${ui.prog.at} stays connected`, { pane: 'network' });
+}
+// the panel's keys: SHIFT is LOCAL while a program has the meter, as on Keysight's meters; any other key is locked then
+function panelKey(k) {
+  if (ui.prog && ui.ctl !== 'local') { if (k === 'shift') local(); else toast(LOCKED); }
+  else toast(k === 'shift' ? 'SHIFT: a key\u2019s second function (not in the demo)' : 'The panel\u2019s keys are not in the demo');
+}
+
 function act(a) {
-  if (a.startsWith('fn:')) sim.setFn(a.slice(3));
+  if (a === 'local' || a === 'lockedout') local();
+  else if (a === 'locked') toast(LOCKED);
+  else if (a.startsWith('fn:')) {
+    const k = a.slice(3);
+    // a shared key remembers the variant last measured
+    if (k === '2w' || k === '4w') ui.fourWire = k === '4w';
+    if (k === 'hz' || k === 'per') ui.period = k === 'per';
+    sim.setFn(k);
+  }
+  // the reading card's 4W: the other variant of resistance's key, which the key keeps
+  else if (a === 'variant' && (sim.fn === '2w' || sim.fn === '4w')) { ui.fourWire = sim.fn === '2w'; sim.setFn(ui.fourWire ? '4w' : '2w'); }
+  // a tap on the period beside a frequency (or the frequency beside a period) makes it the reading; the key keeps it
+  else if (a === 'swapfp' && (sim.fn === 'hz' || sim.fn === 'per')) { ui.period = sim.fn === 'hz'; sim.setFn(ui.period ? 'per' : 'hz'); }
+  // DC power's SENSE: the volts at the load, through Sense LO, or at the jacks - kept for the next time
+  else if (a === 'sense' && sim.fn === 'dcw') { sim.sense = !sim.sense; sim.touch(); }
+  else if (a === 'energy:reset') sim.resetEnergy();
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
   else if (a.startsWith('set:')) setAct(a.slice(4));
@@ -599,7 +767,6 @@ function act(a) {
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
   // the curtain's theme list: a pick leaves the curtain open
   else if (a.startsWith('pal:')) { app.pal = a.slice(4); ui.dd = 0; render(); }
-  else if (a === 'limits') setAct('open:measure');
   else switch (a) {
     case 'run': sim.toggleRun(); break;
     case 'single': sim.single(); break;
@@ -607,22 +774,87 @@ function act(a) {
     case 'rel': sim.toggleRel(); break;
     case 'clear': sim.clearStats(); break;
     case 'math': toast('Math (dB, dBm, statistics) opens its own page (not in the demo)'); break;
-    case 'trigger': toast('The trigger settings open their own page (not in the demo)'); break;
     case 'menu': setAct('open'); break;
     default: toast(a); break;
   }
   sim.touch();
 }
 
+// ---------------------------------------------------------------- the limit test's sounds
+// As the firmware does: a verdict from each reading (none while the test is off, or for an overload), since when it
+// holds, and one sound when it has held for the steady time (the rules at limitRows). The meter's buzzer is a square
+// wave from a PWM, and so is this: the chime the beeper's 2 kHz and a fifth over it, the FAIL note an octave under it.
+// Nothing while the beeper is off. A browser plays sound only after a first touch on its page.
+const LIM_LEN = { Short: 0.06, Medium: 0.12, Long: 0.24 }, LIM_REMIND = 2, TONE = 2000;
+const limSnd = { verdict: null, since: 0, passArmed: true, failArmed: true, remindAt: 0, seen: -1, heard: [] };
+let audio = null;
+function audioOn() { if (!audio) { const A = window.AudioContext || window.webkitAudioContext; if (A) audio = new A(); } if (audio && audio.state === 'suspended') audio.resume(); }
+document.addEventListener('pointerdown', audioOn, true);
+document.addEventListener('keydown', audioOn, true);
+function limVerdict() {
+  const x = sim.last; if (ui.limitsoff || x === null || isNaN(x)) return null;
+  const l = sim.limits(); return x >= Math.min(l.lo, l.hi) && x <= Math.max(l.lo, l.hi) ? 'pass' : 'fail';
+}
+// the verdict has held for the steady time: the lamp fills
+const limHeld = () => !!limSnd.verdict && limSnd.verdict === limVerdict() && sim.now - limSnd.since >= ui.cfg.limSteady;
+// the chime: two rising notes, the second half as long again; the FAIL note: one, twice the length
+function limPlay(kind, len = ui.cfg.limLen) {
+  if (!ui.beeper) return;
+  limSnd.heard = [`${new Date().toTimeString().slice(0, 8)}  ${kind === 'chime' ? 'PASS chime' : 'FAIL note'}, ${len.toLowerCase()}`, ...limSnd.heard].slice(0, 5);
+  const el = $('heard'); if (el) el.textContent = limSnd.heard.join('\n');
+  if (!audio) return;
+  const L = LIM_LEN[len], t0 = audio.currentTime + 0.02;
+  const notes = kind === 'chime' ? [[TONE, 0, L], [TONE * 1.5, 1.25 * L, 1.5 * L]] : [[TONE / 2, 0, 2 * L]];
+  for (const [hz, at, d] of notes) {
+    const o = audio.createOscillator(), g = audio.createGain(), a = t0 + at;
+    o.type = 'square'; o.frequency.value = hz;
+    g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(0.05, a + 0.002); g.gain.setValueAtTime(0.05, a + d - 0.002); g.gain.linearRampToValueAtTime(0, a + d);
+    o.connect(g).connect(audio.destination); o.start(a); o.stop(a + d + 0.01);
+  }
+}
+function limSoundTick() {
+  const c = ui.cfg;
+  if (sim.lastAt !== limSnd.seen) {   // a new reading: its verdict, and since when the verdict holds
+    limSnd.seen = sim.lastAt; const v = limVerdict();
+    if (v !== limSnd.verdict) { limSnd.verdict = v; limSnd.since = sim.lastAt; }
+    if (v !== 'pass') limSnd.passArmed = true;
+    if (v !== 'fail') limSnd.failArmed = true;
+  }
+  const v = limSnd.verdict, now = sim.now;
+  if (!v || now - limSnd.since < c.limSteady) return;
+  // a verdict that has held is a part judged: counted, whatever sounds (FAIL by the side it failed on), and its value
+  // kept for the parts' spread
+  const parts = sim.stats.parts, l = sim.limits(), x = sim.last;
+  const judged = () => { parts.min = Math.min(parts.min, x); parts.max = Math.max(parts.max, x); };
+  if (v === 'pass' && limSnd.passArmed) { limSnd.passArmed = false; parts.pass++; judged(); if (c.limPass === 'Chime') limPlay('chime'); }
+  else if (v === 'fail' && limSnd.failArmed) {
+    limSnd.failArmed = false; parts[x < Math.min(l.lo, l.hi) ? 'low' : 'high']++; judged();
+    limSnd.remindAt = now + LIM_REMIND; if (c.limFail !== 'Off') limPlay('fail');
+  }
+  else if (v === 'fail' && c.limFail === 'Repeat' && now >= limSnd.remindAt) { limSnd.remindAt = now + LIM_REMIND; limPlay('fail'); }
+}
+// a choice of the limit test's sound plays it, as the firmware's Tone does; a length plays the sound in use
+function limPreview(key, val) {
+  const c = ui.cfg;
+  if (key === 'limPass' && val === 'Chime') limPlay('chime');
+  else if (key === 'limFail' && val !== 'Off') limPlay('fail');
+  else if (key === 'limLen') limPlay(c.limPass === 'Chime' || c.limFail === 'Off' ? 'chime' : 'fail', val);
+}
+
 // ---------------------------------------------------------------- the page: its controls, keys, the URL
+// what the program does, as the page's list names it
+const progNow = () => !ui.prog ? '' : ui.ctl === 'local' ? 'local' : ui.ctl === 'lockout' ? 'lockout' : ui.dispOff ? 'dispoff' : ui.ident ? 'ident' : 'remote';
 function updatePanel() {
   $('palette').value = app.pal;
+  $('program').value = progNow();
   $('smooth').checked = app.fps > 30;
 }
 function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (PAL[h.get('pal')]) app.pal = h.get('pal');
   if (h.get('sig') && SCENARIOS[h.get('sig')]) sim.scenario = h.get('sig');
+  // a settings section, or a page in it (set=cal:cal-dcv-0), opened at the start
+  if (h.get('set')) setAct('open:' + h.get('set'));
 }
 function writeHash() { history.replaceState(null, '', `#pal=${app.pal}&sig=${sim.scenario}`); }
 
@@ -636,7 +868,9 @@ function buildPanel() {
   const pinned = (fn, range, rate, pin) => { if (sim.rel) sim.toggleRel(); sim.setFn(fn); if (FUNCS[fn].ranges.length > 1) sim.setRange(range); sim.rate = rate;
     sim.scenario = 'pin'; sim.pin = pin; sim.hist.len = 0; sim.hist.head = 0; sim.clearStats(); };
   const STRESS = [
-    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null;  ui.set = null; ui.confirm = null; Object.assign(ui.cfg, { mode: 'DHCP', ip: '192.0.2.10', wifiOn: true, ssid: 'lab-net' }); ui.applied = netNow(); ui.nets = ui.nets.slice(0, 6);  ui.kb = null; ui.cfg.lims = {}; ui.cfg.skew = 0; }],
+    ['', 'None: the signal above', () => { if (sim.rel) sim.toggleRel(); sim.setFn('dcv'); sim.setRange('auto'); sim.rate = 1; sim.pin = null; sim.scenario = $('signal').value; sim.sense = false; sim.senseOpen = false; sim.clearStats(); ui.lan = true; ui.wifi = 2; ui.remote = false; ui.warming = false; ui.usb = true; ui.update = true; ui.clockSet = true; ui.remoteCtl = true; ui.logging = false; ui.touchlock = false; ui.pane = null;  ui.set = null; ui.confirm = null; Object.assign(ui.cfg, { mode: 'DHCP', ip: '192.0.2.10', wifiOn: true, ssid: 'lab-net' }); ui.applied = netNow(); ui.nets = ui.nets.slice(0, 6);  ui.kb = null; ui.cfg.lims = {}; ui.cfg.skew = 0; }],
+    ['sense', 'DC power with SENSE on: the volts at the load', () => { sim.setFn('dcw'); sim.sense = true; sim.senseOpen = false; }],
+    ['senseopen', 'DC power with SENSE on and Sense LO open', () => { sim.setFn('dcw'); sim.sense = true; sim.senseOpen = true; }],
     ['status', 'Status: LAN and Wi-Fi, remote control on, warming up', () => { ui.lan = true; ui.wifi = 3; ui.remote = true; ui.warming = true; }],
     // the curtain in its states
     ['cur1', 'Curtain: a remote user in control, the clock not set, warming up', () => { ui.lan = true; ui.remoteCtl = true; ui.remote = true; ui.clockSet = false; ui.warming = true; ui.update = true; }],
@@ -655,7 +889,23 @@ function buildPanel() {
     ['slowi', 'Slow + negative current: -1.19000 mA', () => pinned('dci', 1, 0, -1.19e-3)],
     ['rel', 'REL on resistance: -119 Ω', () => { pinned('2w', 0, 1, 119); setTimeout(() => { sim.toggleRel(); sim.pin = 0; sim.clearStats(); }, 1200); }],
     ['lim', 'Limits outside the range: AC volts on 100 mV', () => pinned('acv', 0, 1, 0.05)],
+    // the section's Statistics and Limits in their hard states
+    ['stats1', 'Statistics: the widest values, readings left out', () => { pinned('dcv', 4, 0, [-1000.5, 1000.5, 5000]); ui.ttab = 'stats'; }],
+    ['stats2', 'Statistics: no readings yet (held)', () => { pinned('dcv', 0, 1, 0.05); sim.run = 'hold'; sim.clearStats(); ui.ttab = 'stats'; }],
+    ['lim1', 'Limits: the test off', () => { ui.limitsoff = true; ui.ttab = 'limits'; }],
+    ['lim2', 'Limits: the reading far past the high limit', () => { pinned('dcv', 0, 1, 0.115); ui.limitsoff = false; ui.ttab = 'limits'; }],
+    ['lim3', 'Limits: a 2 % window, the reading near its edges', () => { pinned('dcv', 0, 1, [0.0700, 0.07065, 0.06935]); ui.cfg.lims.dcv = { lo: { v: 0.0693, u: 'mV' }, hi: { v: 0.0707, u: 'mV' } }; ui.limitsoff = false; ui.ttab = 'limits'; }],
+    ['lim4', 'Limits: 1234 parts judged', () => { ui.limitsoff = false; ui.ttab = 'limits'; sim.stats.parts = { pass: 1187, low: 21, high: 26, min: 0.0372, max: 0.0841 }; }],
   ];
+  // a program over SCPI and what it does to the screen
+  const PROGRAM = [['', 'None connected'], ['remote', 'Has the meter, over VXI-11 (REMOTE)'], ['lockout', 'Has it, LOCAL locked out (SYST:RWLock)'],
+    ['dispoff', 'Has it, the display off (DISPlay OFF)'], ['ident', 'Has it, asks where it is (LXI identify)'], ['local', 'Connected; the panel has the meter (after LOCAL)']];
+  $('program').innerHTML = PROGRAM.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
+  $('program').addEventListener('change', e => { const k = e.target.value;
+    ui.prog = k ? { at: '192.0.2.50', via: 'VXI-11' } : null; ui.ctl = !k || k === 'local' ? 'local' : k === 'lockout' ? 'lockout' : 'remote';
+    ui.dispOff = k === 'dispoff'; ui.ident = k === 'ident'; ui.dd = 0; render(); });
+  $('shiftkey').addEventListener('click', () => { panelKey('shift'); render(); });
+  $('otherkey').addEventListener('click', () => panelKey('other'));
   $('stress').innerHTML = STRESS.map(([k, n]) => `<option value="${k}">${n}</option>`).join('');
   $('stress').addEventListener('change', e => { STRESS.find(x => x[0] === e.target.value)[2](); render(); });
   $('smooth').addEventListener('change', e => { app.fps = e.target.checked ? 60 : 20; });
@@ -679,6 +929,7 @@ function buildPanel() {
     if (e.key === 'p') { const ks = Object.keys(PAL); app.pal = ks[(ks.indexOf(app.pal) + 1) % ks.length]; render(); }
     else if (e.key === 'h' || e.key === ' ') { sim.toggleRun(); e.preventDefault(); }
     else if (e.key === 'o') powerKey();
+    else if (e.key === 's') { panelKey('shift'); render(); }
     else return;
   });
 }
@@ -690,10 +941,13 @@ function fit() {
 
 function frame(ts) {
   sim.tick();
+  limSoundTick();
+  // the guided calibration step takes its readings at 10 a second
+  if (cal.step && cal.step.phase === 'run' && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.tick(); }
   if (!app.drag && keyNow() !== app.key) render();
   if (ts - app.last >= 1000 / app.fps - 2) {
     app.last = ts;
-    updateHooks(fastValues()); updateBars(); drawCharts();
+    updateHooks(fastValues()); updateBars(); updateRuler(); drawCharts();
     // the curtain: opening and closing it marks the messages seen; closed, it forgets the open pane; left alone for
     // 60 s it closes itself
     { const open = curtain.target > 0;

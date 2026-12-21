@@ -14,8 +14,12 @@
 //!   opendm858 --live [--display] [--input V] [--function NAME]   run continuously, redraw every 200 ms, one per line (the same as the scripts), a status line after each
 //!                               and the errors on stderr; for a unit reached over the network or a serial line
 //!
-//! No display or panel backend exists yet: without one of the options above the program refuses to start, as
-//! `opendm858-dmmd` refuses `--device` until the front end is real.
+//! `--live` and `--serve` answer SCPI over the network (src/scpi.rs): `--scpi ADDR` moves the socket (the meter's
+//! default every address on 5025, a PC's 127.0.0.1:5025; `off`: no SCPI), `--vxi11 PORT` puts VXI-11's portmapper on
+//! a port of its own (the meter's 111; on a PC none, as 111 is root's; `off`: no VXI-11). OPEN_DM_SCPI and OPEN_DM_VXI11
+//! say the same where the command line cannot (the meter's init).
+//!
+//! No display or panel backend exists yet: without one of the options above the program refuses to start.
 
 mod app;
 mod input;
@@ -23,6 +27,7 @@ mod kms;
 mod live;
 mod probe;
 mod keyboard;
+mod scpi;
 mod script;
 mod serve;
 mod theme;
@@ -46,6 +51,9 @@ struct HwOpts {
     device: Option<String>,
     actuate_hy3131: bool,
     actuate_595: bool,
+    /// SCPI over the network: the socket's address or `off`, the portmapper's port or `off` (scpi.rs).
+    scpi: Option<String>,
+    vxi11: Option<String>,
 }
 
 fn main() {
@@ -156,6 +164,8 @@ fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn 
         device: value("--device").or_else(|| std::env::var("OPEN_DM_DEVICE").ok().filter(|s| !s.is_empty())),
         actuate_hy3131: flag("--actuate-hy3131") || env_bool("OPEN_DM_ACTUATE_HY3131"),
         actuate_595: flag("--actuate-595") || env_bool("OPEN_DM_ACTUATE_595"),
+        scpi: value("--scpi").or_else(|| std::env::var("OPEN_DM_SCPI").ok().filter(|s| !s.is_empty())),
+        vxi11: value("--vxi11").or_else(|| std::env::var("OPEN_DM_VXI11").ok().filter(|s| !s.is_empty())),
     }
 }
 
@@ -187,6 +197,9 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
             std::process::exit(2);
         }
     }
+    // a simulated meter has no calibration files of its own: a unit's, from OPEN_DM_CAL_DIR or the repository's copy
+    let cal_dir = std::env::var("OPEN_DM_CAL_DIR").ok().filter(|d| !d.is_empty());
+    opendm858_hal::dm858::calibration::set_dir(cal_dir.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../kernel/sunxi/caldata").to_string()));
     let profile = opendm858_hal::dm858::sim::Profile::Ideal;
     if matches!(clock, Clock::Sim { .. }) {
         return App::start(app::CoreMeter::stepped(profile, app::SIM_INPUT), state, clock);

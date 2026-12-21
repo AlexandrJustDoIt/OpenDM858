@@ -10,7 +10,8 @@
 // track; ok, warn and danger the states. pass and fail are the limit test's, lim its lines: picked so that PASS, FAIL
 // and the bar's own fill tell apart for every viewer - OKLab Delta E 15 or more for normal vision and 8 or more for
 // protan and deutan eyes between each pair, the limit lines 4.5:1 on a card. HMI grey has PASS in blue: no green
-// parts from its grey bar.
+// parts from its grey bar. Night is reds and oranges on black for a dark room: FAIL and an overload the one pale
+// colour, PASS orange.
 'use strict';
 window.OD = { palettes: {
   dark: { name: 'Dark', bg: '#0a0a0b', bar: '#141416', panel: '#121214', line: '#2e2e32', btn: '#1d1d21', bl: '#63636a', on: '#1565c0', onl: '#1565c0', onfg: '#ffffff', act: '#262a33', actl: '#e8e8ea', text: '#f2f2f2', label: '#c4c4c8', dim: '#a2a2a8', value: '#f2f020', acc: '#f2f2f2', plot: '#f2f020', fill: '#3fb4f0', unlit: '#2c2c32', ok: '#3fb950', warn: '#e3b341', danger: '#ff5a52', pass: '#4ade80', fail: '#ff5a52', lim: '#adfec2' },
@@ -27,4 +28,5 @@ window.OD = { palettes: {
   graphite: { name: 'Graphite', bg: '#161718', bar: '#1d1f21', panel: '#1a1c1e', line: '#34383c', btn: '#232629', bl: '#646b71', on: '#ff7a1a', onl: '#ff7a1a', onfg: '#1a0d02', act: '#2b2e31', actl: '#ff7a1a', text: '#eceef0', label: '#c2c7cc', dim: '#9aa1a8', value: '#eceef0', acc: '#ff7a1a', plot: '#ff7a1a', fill: '#ff7a1a', unlit: '#34383c', ok: '#6fcf73', warn: '#ffc24a', danger: '#ff5c5c', pass: '#00d68f', fail: '#e11d48', lim: '#a7fed1' },
   true_black: { name: 'True black', bg: '#000000', bar: '#050707', panel: '#3e4544', line: '#1d2b2b', btn: '#0a1212', bl: '#3a6e6a', on: '#2de2c6', onl: '#2de2c6', onfg: '#002a24', act: '#0d1f1d', actl: '#2de2c6', text: '#e8fffb', label: '#a8d8d2', dim: '#86beb7', value: '#2de2c6', acc: '#2de2c6', plot: '#2de2c6', fill: '#2de2c6', unlit: '#133b37', ok: '#2de2c6', warn: '#ffd166', danger: '#ff6b6b', pass: '#a3e635', fail: '#ff6b6b', lim: '#affe06' },
   teal: { name: 'Teal', bg: '#121416', bar: '#181b1e', panel: '#16191c', line: '#2c3237', btn: '#1d2125', bl: '#5f6972', on: '#2dd4bf', onl: '#2dd4bf', onfg: '#04201c', act: '#1f2a2a', actl: '#2dd4bf', text: '#eef2f4', label: '#c3cbd2', dim: '#9aa4ad', value: '#f4f7f9', acc: '#2dd4bf', plot: '#2dd4bf', fill: '#2dd4bf', unlit: '#2c3237', ok: '#5dd39e', warn: '#f5b94a', danger: '#ff6b61', pass: '#a3e635', fail: '#ff6b61', lim: '#d6ffa7' },
+  night: { name: 'Night', bg: '#000000', bar: '#070101', panel: '#120303', line: '#3a0d0a', btn: '#1a0504', bl: '#6a1d16', on: '#a8190f', onl: '#ff4a3a', onfg: '#ffd6cc', act: '#2a0706', actl: '#ff5a48', text: '#ff9686', label: '#ff7a68', dim: '#f0533f', value: '#ff3d2e', acc: '#ff5a48', plot: '#ff3d2e', fill: '#b3261b', unlit: '#2a0907', ok: '#ff8a3d', warn: '#ffad5c', danger: '#ffd9cf', pass: '#ff9a4a', fail: '#ffd9cf', lim: '#ffc0a8' },
 } };

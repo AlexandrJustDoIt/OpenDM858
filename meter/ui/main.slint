@@ -5,16 +5,18 @@
 // function keys, and what opens over them, drawn in the order the App's overlay stack has them. The model behind it is the App of src/app,
 // pushed into the `Meter` global every frame.
 
-// Roboto (Apache 2.0) for the text, DSEG7 Classic (SIL OFL) for the value; a user's own faces are registered at
+// Roboto (Apache 2.0) for the text, DSEG7 Classic (SIL OFL) for the value and OpenDM858 Segments (SIL OFL, cut from
+// DSEG7's 8) for the patterns the value's cells show while a reading is awaited; a user's own faces are registered at
 // start (src/ui/fonts.rs)
 import "fonts/Roboto-Regular.ttf";
 import "fonts/Roboto-Medium.ttf";
 import "fonts/DSEG7Classic-BoldItalic.ttf";
+import "fonts/OpenDM858Segments-BoldItalic.ttf";
 
 import { Theme, Faces } from "theme.slint";
 import { Meter, ButtonData, PageLine } from "meter.slint";
 import { Grid } from "grid.slint";
-import { Rail } from "rail.slint";
+import { Rail, RailBtn } from "rail.slint";
 import { ReadingCard } from "reading.slint";
 import { Section } from "section.slint";
 import { Keys } from "keys.slint";
@@ -68,15 +70,16 @@ export component MainWindow inherits Window {
     }
     // the reading card; under it the section with its tabs, which start 5 px above their row (a finger's 44 px)
     card := ReadingCard {
-        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 2 && !Meter.settings-shown;
+        visible: !Meter.page-shown && Meter.curtain-stage < 2 && !Meter.settings-shown;
         x: Grid.edge;
         y: Grid.edge + Grid.rail-h + Grid.gap;
         width: parent.width - 2 * Grid.edge;
-        height: 242px;
+        // the digits and their padding, and the band under them while it is there (ui/reading.slint)
+        height: !Meter.card-band ? Grid.pad + 122px + Grid.pad : Meter.bar-labels ? 242px : 217px;
         cells: Meter.main-cells;
     }
     section := Section {
-        visible: !Meter.page-shown && !Meter.browse-shown && Meter.curtain-stage < 3 && !Meter.settings-shown;
+        visible: !Meter.page-shown && Meter.curtain-stage < 3 && !Meter.settings-shown;
         x: 0px;
         y: card.y + card.height + Grid.gap - 5px;
         width: parent.width;
@@ -101,7 +104,6 @@ export component MainWindow inherits Window {
         width: parent.width - 2 * Grid.edge;
         height: Grid.keys-y - Grid.gap - self.y;
     }
-    if Meter.browse-shown || Meter.browse-confirm != "": BrowseDialog {}
     // the curtain: over the screen down to the function keys, under what opens from it (the theme list)
     if Meter.curtain-open: Curtain {}
 
@@ -110,11 +112,40 @@ export component MainWindow inherits Window {
     if Meter.settings-list-open: SettingsList {}
     if Meter.list-open: DropList {
         anchored: Meter.list-anchor != 0;
-        anchor-x: Meter.list-anchor == 2 ? top.rate-x : top.range-x;
+        anchor-x: Meter.list-anchor == 2 ? top.rate-x : Meter.list-anchor == 3 ? top.math-x : top.range-x;
         anchor-width: top.list-width;
     }
     if Meter.kb-shown: KeyboardSheet {}
+    // the install question: over the settings (an update's page of the USB stick's files) and the screen
+    if Meter.browse-confirm != "": BrowseDialog {}
     if Meter.update-shown: UpdateDialog {}
+    // a program switched the display off (DISPlay OFF): the ground and nothing on it but one line and LOCAL, in the
+    // screen's middle. The meter measures on, and the backlight stays, so whoever looks sees why it is dark; the
+    // power menu still comes over it
+    if Meter.display-off: Rectangle {
+        background: Theme.bg;
+        TouchArea {}
+        Text {
+            y: 265px;
+            width: parent.width;
+            height: 20px;
+            text: "Display off by a program";
+            color: Theme.dim;
+            font-size: 16px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        RailBtn {
+            x: Math.round((parent.width - self.width) / 2 / 1px) * 1px;
+            y: 301px - Grid.edge;
+            text: "LOCAL";
+            tinted: true;
+            dot: false;
+            tint: Theme.warn;
+            enabled: !Meter.lockout;
+            clicked => { Meter.local(); }
+        }
+    }
     // the power key's menu: over everything
     if Meter.power-shown: PowerDialog {}
     if Meter.toast != "": Toast {
