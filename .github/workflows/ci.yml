@@ -92,7 +92,28 @@ jobs:
         run: sh kernel/sunxi/test-boot-choice.sh
       - name: Restarts and power-off through the front-panel MCU (meter-power.sh)
         run: sh kernel/sunxi/test-meter-power.sh
+      # The fuzzer takes about five minutes, so it runs when something it exercises changed: the installs it runs
+      # (emmc-install.sh, the GEL's gel/), what it models write for write (the app's boot.rs and update.rs, the falcon
+      # loader's checks and patches, layout.env), itself, and this file. A tag (a release) and a run by hand always run
+      # it, and so does a push whose changes cannot be told (a new branch, a force push).
+      - name: Do the changes touch what the fuzzer exercises?
+        id: fuzz
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run=yes why="a tag or a run by hand"
+          if [ "$GITHUB_REF_TYPE" != tag ] && [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            why="the changes cannot be told (a new branch or a force push)"
+            if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] &&
+              git fetch -q --depth=1 origin "$BASE" 2>/dev/null && git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed"; then
+              hit=$( { grep -E '^(kernel/sunxi/(fuzz-installs\.py|emmc-install\.sh|gel/|layout\.env|uboot/dm858-falcon\.h|uboot/patches/)|meter/src/app/(boot|update)\.rs$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed" || true; } | head -3 | tr '\n' ' ')
+              if [ -n "$hit" ]; then why="the changes touch $hit"; else run=no why="no change touches what it exercises"; fi
+            fi
+          fi
+          echo "the fuzzer: $run - $why"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - name: Power cuts and write errors at every write of every install and update (fake meters)
+        if: steps.fuzz.outputs.run == 'yes'
         run: python3 kernel/sunxi/fuzz-installs.py --quick
       - name: The front end's record and its drawing (docs/components/frontend.json)
         run: python3 docs/components/frontend.py --check
