@@ -168,10 +168,11 @@ over. The thresholds are provisional until a cold start of the unit is logged ([
 
 ## On the user's own calibration
 
-A range with a point of the user's on it (Settings > Calibration, [ui.md](ui.md#calibration)) reads by that point, and
-the figure says so: the data sheet's terms - how far the meter itself can wander - plus the uncertainty of the
-reference the points were measured against, as a share of the reading. The line that gave the period reads
-`My calibration + 0.002 %` in place of `1 year`, since the sheet's year counts from the factory's calibration. This
+A reading on a value that reads by one of the user's measurements (Settings > Calibration, [ui.md](ui.md#calibration))
+says so in its figure: the data sheet's terms - how far the meter itself can wander - plus the uncertainty of the
+reference that measurement was made against, as its certificate gives it: a share of the reading and a floor. Each
+measurement carries its own. The line that gave the period reads `My calibration + 0.002 % + 3 µV` in place of
+`1 year`, since the sheet's year counts from the factory's calibration. This
 is an allowance of our own, not Rigol's guarantee. A reading past the outermost points, the user's or the factory's,
 is beyond calibration as before: a point at 130 % takes the span past the factory's full scale.
 

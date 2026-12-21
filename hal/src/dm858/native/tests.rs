@@ -385,6 +385,7 @@ impl FrontEnd for Watched {
             peaks_over: false,
             extrapolated: false,
             under: false,
+            count: None,
         }))
     }
 
@@ -435,6 +436,7 @@ impl FrontEnd for Watched {
             peaks_over: false,
             extrapolated: false,
             under: false,
+            count: None,
         }))
     }
 }

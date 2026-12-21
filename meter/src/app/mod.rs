@@ -45,6 +45,7 @@ mod trend;
 mod update;
 mod usb;
 mod warmup;
+pub mod wiring;
 #[cfg(test)]
 mod tests;
 
@@ -144,6 +145,8 @@ pub enum Armed {
     Reset,
     /// Calibration: a range back to the factory's points.
     CalReset,
+    /// Calibration: a measurement of the user's deleted.
+    CalDelete(calibration::MeasRef),
     /// Calibration: power back to its nominal zeros and scales.
     PowerReset,
 }
@@ -872,14 +875,11 @@ impl App {
                 (self.sys.sync, self.sys.server) = t.rows();
             }
             self.time_the_crystal();
-            if let Some(tb) = &self.timebase {
-                (self.sys.counter, self.sys.factory) = (tb.row(), tb.factory_row());
-            }
         }
     }
 
     /// Every ten seconds of a live run: the converter's span on the crystal against the core's clock, taken while
-    /// chronyd holds that clock to NTP (`crate::timebase`); a new measurement goes to the counter at once.
+    /// chronyd holds that clock to NTP (`crate::timebase`); a new measurement goes into the calibration at once.
     fn time_the_crystal(&mut self) {
         use opendm858_hal::dm858::frontend::{Debug, DebugReply};
         let (Some(tb), Some(ts)) = (self.timebase.as_mut(), self.timesync.as_ref()) else { return };
@@ -893,7 +893,7 @@ impl App {
             _ => None,
         };
         if let Some(ppb) = tb.update(held, sample) {
-            opendm858_hal::dm858::timing::set_crystal_ppb(ppb);
+            tb.publish();
             eprintln!("opendm858: the HY3131 crystal timed against NTP: {:+.3} ppm", ppb as f64 / 1000.0);
         }
     }
@@ -911,7 +911,8 @@ impl App {
             KbTarget::LimitSteady => return None,
             KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
-            KbTarget::CalUncertainty | KbTarget::CalTruth | KbTarget::CalRef(_) | KbTarget::CalCount(_) => return None,
+            KbTarget::PopValue | KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => return None,
+            KbTarget::CalCrystal => return None,
         })
     }
 

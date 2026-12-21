@@ -1090,6 +1090,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             peaks_over: false,
             extrapolated: false,
             under: false,
+            count: None,
         })
     }
 
@@ -1235,7 +1236,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             return Err(FrontEndError::NotImplemented);
         };
         self.last_error = None;
-        Ok(Some(self.cap_reading(value, overload, false)))
+        Ok(Some(RawReading { count: Some(count as f64), ..self.cap_reading(value, overload, false) }))
     }
 
     /// More capacitance than the range takes: an overload, and a gate anew.
@@ -1259,6 +1260,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             peaks_over: false,
             extrapolated: false,
             under,
+            count: None,
         }
     }
 
@@ -1388,6 +1390,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             peaks_over: false,
             extrapolated: false,
             under: false,
+            count: None,
         }))
     }
 
@@ -1443,6 +1446,8 @@ impl<R: Shift595> StockFrontEnd<R> {
                     peaks_over,
                     extrapolated,
                     under: false,
+                    // (the count every DC decode takes through its points)
+                    count: decode_ad1_count_raw(&ad).map(f64::from).filter(|_| value.is_finite()),
                 })
             }
             None => {
@@ -1531,6 +1536,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let mut value = sq / SQ_FS * fs;
         let mut overload = false;
         let file = cal_file_of(&self.config).unwrap_or((self.config.function as u8, self.config.range.max(0) as u8));
+        let mut cal_count = None;
         if let Some((pts, path, max_ref)) = load_cal_points(file.0, file.1) {
             // the full scale the file's references are written for: the model's top range for 3 A and 10 A
             let file_fs = cal_full_scale(&self.config, model::model());
@@ -1542,6 +1548,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             if let Some(refv) = interp_cal(count, &pts) {
                 if let Some(v) = ref_to_ohms(file_fs, refv, max_ref) {
                     value = v;
+                    cal_count = Some(count);
                     dbg.push_str(&format!("ref={refv:.6} v={v:.6} "));
                 }
             } else {
@@ -1567,6 +1574,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             peaks_over,
             extrapolated: false,
             under: false,
+            count: cal_count.filter(|_| value.is_finite()),
         })
     }
 }

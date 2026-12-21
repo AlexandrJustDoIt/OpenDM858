@@ -188,6 +188,9 @@ pub struct Acquisition<C> {
     /// the Sensor function's own value of the last reading: a resistive sensor's ohms, a diode's or a thermocouple's
     /// volts
     sensor_raw: Option<f64>,
+    /// the count the last reading's block decoded from: its conversions' counts combined as their values are, before
+    /// the filter and the quantity; none where no calibration points decode the function
+    last_count: Option<f64>,
     /// readings begun before this are SETTLING: the tail of the last move of the input's path
     tail_until: u64,
 }
@@ -270,6 +273,7 @@ impl<C: Converter> Acquisition<C> {
             resume: false,
             path: None,
             sensor_raw: None,
+            last_count: None,
             tail_until: 0,
         };
         let r = a.start_range(None);
@@ -318,6 +322,12 @@ impl<C: Converter> Acquisition<C> {
     /// voltage, a thermocouple's EMF - while it was a value.
     pub fn sensor_raw(&self) -> Option<f64> {
         self.sensor_raw
+    }
+
+    /// The count the last reading's block decoded from, before the filter and the quantity: what a calibration step
+    /// averages (a reading's value has been through both).
+    pub fn last_count(&self) -> Option<f64> {
+        self.last_count
     }
 
     /// The configurations the readings were taken in.
@@ -791,6 +801,10 @@ impl<C: Converter> Acquisition<C> {
             judged = f64::NAN;
         }
         let item = filter::Item { value: measured, t0: first.t_start_ns(), t1: last.t_end_ns, n: convs.len() as u32 };
+        // the block's count, combined as its values: none unless every conversion has one
+        let counts: Option<Vec<Conversion>> =
+            convs.iter().map(|c| c.count.filter(|v| v.is_finite()).map(|v| Conversion { value: v, ..*c })).collect();
+        let block_count = counts.map(|cs| combine(self.timing.combine, &cs));
         self.last_block = convs;
         let out = if status.is_measurement() {
             // the window as a share of the range's full scale; power's range is the amps', its window the reading's
@@ -801,6 +815,7 @@ impl<C: Converter> Acquisition<C> {
             Some(filter::Out { item, status: Status::NONE })
         };
         let Some(out) = out else { return (None, judged) };
+        self.last_count = block_count;
         status.insert(out.status);
         status.insert(std::mem::take(&mut self.mark));
         if self.by_hand.take().is_some_and(|before| before != self.range) {

@@ -1,19 +1,19 @@
-# The settings' Calibration section: a range's points - the factory's, the places at 130 % on the ranges that show to
-# 140 %, the user's in their places or beside them - the guided step that measures a point of the reference on the
-# input, a factory point typed over and back, the switch, the uncertainty on the user's points, and a range back to
-# the factory's.
+# The settings' Calibration section: what the meter reads by and a tile per function; a range's values - the factory's
+# points, the places at 130 % on the ranges that show to 140 %, values of the user's - each with its measurements; the
+# measurement popup that takes one (the meter on the range, the reference's exact value and uncertainty, MEASURE then
+# OK) and edits one; a value's choice; the uncertainty a reading carries on a line from the user's measurement;
+# frequency's crystal; the breadcrumb; and a range back to the factory's.
 input 0.05
 frames 10
 
-# the section, second in the column: whether the meter reads by the user's points and the reference's uncertainty,
-# then the categories - a function each, resistance's two together, power - each a row to its page
+# the section, second in the column: what the meter reads by; the categories - a function each, resistance's two
+# together, frequency, power - each a tile to its page
 key utility
 press Calibration
 expect settings calibration
-expect cal_use on
 shot target/test-shots/calibration-section.png
 
-# a category's page: DC volts' ranges, a row each; resistance's 2-wire and 4-wire under their titles
+# a category's page: DC volts' ranges, a tile each; resistance's 2-wire and 4-wire under their titles
 press DC volts
 expect settings calibration/dcv
 shot target/test-shots/calibration-category.png
@@ -24,81 +24,82 @@ shot target/test-shots/calibration-category-res.png
 press Back
 press DC volts
 
-# a range's points, largest first: the place at +130 mV nobody has measured, the factory's seven, the place at -130 mV
+# a range's page: its scale; a card per value, the largest first - the place at +130 mV nobody has measured
+# (Inactive, its only choice), the factory's seven, the place at -130 mV
 press DC volts, 100 mV
 expect settings calibration/dcv-0
 shot target/test-shots/calibration-range.png
 
-# the guided step on the place: the meter goes to the range at Slow and the true value is the place's; MEASURE waits
-# for the reference's uncertainty (asked once), then takes 32 readings of what is on the input
-press +130 mV
-expect settings calibration/dcv-0/step
-expect cal_step set
+# a new measurement at +100 mV: the meter on the range at Slow, the reference's exact value its nominal; MEASURE needs
+# nothing typed, OK the reference's uncertainty
+press +100 mV +
+expect overlays settings:calibration/dcv-0 measure
+expect cal_pop set
 expect range index 0
 expect rate S
-press Measure the point
-expect cal_step set
-press Its uncertainty
-press 0
+input 0.1
+frames 20
+shot target/test-shots/calibration-popup.png
+press Help tab
+shot target/test-shots/calibration-popup-help.png
+press Measurement tab
+press MEASURE
+expect cal_pop measuring
+frames 600
+expect cal_pop done
+press Its uncertainty, %
 press Point
 press 0
 press 0
 press 2
 press OK
-input 0.13
-frames 20
-shot target/test-shots/calibration-step-ready.png
-press Measure the point
-expect cal_step measuring
-frames 600
-expect cal_step done
-shot target/test-shots/calibration-step-done.png
-press Save the point
-expect settings calibration/dcv-0
+press Its uncertainty, floor
+press 3
+press µV
+press OK
+shot target/test-shots/calibration-popup-done.png
+press Keep the measurement
+expect overlays settings:calibration/dcv-0
+expect cal_pop none
 expect cal_mine dcv-0 1
 expect range auto
-expect cal_step none
 shot target/test-shots/calibration-range-mine.png
 
-# a factory point typed over - its list, its count on the pad - and back to the factory's
-press +100 mV
-expect overlays settings:calibration/dcv-0 list:calpoint
-shot target/test-shots/calibration-point-list.png
-press Type the count
-expect overlays settings:calibration/dcv-0 keyboard
-press 5
-press 8
-press 6
-press 7
-press 8
-press 0
-press 0
-press OK
-expect cal_mine dcv-0 2
-press +100 mV
-press Back to the factory’s
+# its menu: edit it - the popup again, on it - or delete it
+press +100 mV: measurement 1: menu
+expect overlays settings:calibration/dcv-0 list:calmeas
+shot target/test-shots/calibration-menu.png
+press Edit
+expect overlays settings:calibration/dcv-0 measure
+shot target/test-shots/calibration-popup-edit.png
+press Cancel the measurement
+expect overlays settings:calibration/dcv-0
+
+# a zero: the popup says to short HI to LO (an open input is no 0 V), and so does its help
+press 0 mV +
+expect overlays settings:calibration/dcv-0 measure
+shot target/test-shots/calibration-popup-zero.png
+press Help tab
+shot target/test-shots/calibration-popup-zero-help.png
+press Measurement tab
+press Cancel the measurement
+expect overlays settings:calibration/dcv-0
+
+# a value's choice: the factory's point, then the measurement again
+press +100 mV: Factory
+expect cal_mine dcv-0 0
+press +100 mV: measurement 1
 expect cal_mine dcv-0 1
 
-# a reading on the range: its uncertainty on the user's calibration, the reference's term in the period's place
-press Close
-input 0.05
-frames 40
-expect uncertainty ± 30 µV | 0.03 % + 0.004 % | + 1 count | My calibration + 0.002 %
-shot target/test-shots/calibration-main.png
-
-# the switch: off, the factory's points (the user's are kept for when it is on again)
-key utility
+# frequency's crystal: what the counter reads by, the meter's own figures, and the user's
+press Calibration
 expect settings calibration
-press Use my calibration
-expect cal_use off
-press Close
-frames 40
-expect uncertainty ± 29 µV | 0.03 % + 0.004 % | + 1 count | 1 year
-key utility
-press Use my calibration
-expect cal_use on
+press Frequency
+expect settings calibration/freq
+shot target/test-shots/calibration-frequency.png
+press Back
 
-# a range back to the factory's: two taps
+# a range back to the factory's: two taps; the measurement stays listed
 press DC volts
 press DC volts, 100 mV
 press Back to the factory’s
@@ -107,7 +108,10 @@ press Back to the factory’s
 expect cal_mine dcv-0 0
 shot target/test-shots/calibration-range-reset.png
 
-# BACK climbs a level at a time: the range's category, then the section
+# the breadcrumb: a level up by its word; BACK a level at a time
+press DC volts
+expect settings calibration/dcv
+press DC volts, 100 mV
 press Back
 expect settings calibration/dcv
 press Back

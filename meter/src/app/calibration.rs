@@ -1,16 +1,18 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The settings' Calibration section: the factory's points of each range and the user's own, in their places or beside
-//! them ([`hal::calibration`]: the decode reads by both while the user's are on), kept in a file beside the settings
-//! and handed to the decode as they change; the guided step that measures a point - the meter on the range at Slow,
-//! the user's reference on the input, the mean of [`STEP_N`] readings turned back into a count along the lines in
-//! use; power's steps, each against the meter's own DC volts or DC current ([`PowerJob`]); and the export to the USB
-//! stick.
+//! The settings' Calibration section: each range's values - the factory's points, values of the user's own and the
+//! places at 130 % - with the user's measurements at each, as many as they take, and what each value reads by
+//! ([`hal::calibration`]: the decode reads by the same), kept in a file beside the settings and handed to the decode as
+//! they change; the measurement popup that takes and edits a measurement - the meter on the range at Slow, the user's
+//! reference on the input, the mean of [`STEP_N`] readings' counts, the reference's exact value and uncertainty;
+//! power's steps, each against the meter's own DC volts or DC current ([`PowerJob`]); and the export to the USB stick.
 
 use std::path::{Path, PathBuf};
 
 use opendm858_dmm::core::Status;
+use opendm858_dmm::core::config::{FilterKind, FilterSpec};
+use opendm858_dmm::core::math::Calculation;
 use opendm858_dmm::{Function, Range, Rate, Reading};
 use opendm858_hal::dm858::calibration::{self as hal, How, Point, UserCal, UserPoint};
 use opendm858_hal::dm858::frontend::{Debug, DebugReply, PowerCounts};
@@ -206,64 +208,155 @@ impl CalRange {
     }
 }
 
-/// Where a point of a range's page is: the factory's (its index in the file), one of the user's added beside them (its
-/// index among those), or a place at 130 % (its index among the range's places).
+/// A value of a range's page: a factory point's (its index in the file), one of the user's own (its nominal value in
+/// the file's unit, as the float's bits), or a place at 130 % nobody has measured (its index among the range's places).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PointAt {
+pub enum ValueKey {
     Factory(u8),
-    Added(u8),
+    Own(u64),
     Place(u8),
 }
 
-/// A point of a range's page.
+/// A value of a range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PointRef {
+pub struct ValueRef {
     pub at: CalRange,
-    pub point: PointAt,
+    pub value: ValueKey,
 }
 
-/// Whose a point is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Whose {
-    Factory,
-    /// The user's: how and when; over the factory's point it replaced, where it replaced one.
-    Mine { how: How, when: u64, factory: Option<Point> },
-    /// A place nobody has measured.
-    Nobody,
+/// A measurement of the user's on a range, by its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MeasRef {
+    pub at: CalRange,
+    pub id: u32,
 }
 
-/// A point as its page shows it: its reference in the function's plain unit, its count (none for a place), whose.
+/// A measurement as its page shows it: its number; the reference's exact value (the plain unit); its count and their
+/// spread; how and when it was made; its reference's uncertainty (% of the value and a floor in the plain unit).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PointView {
-    pub point: PointAt,
+pub struct Meas {
+    pub id: u32,
     pub reference: f64,
-    pub count: Option<f64>,
-    pub whose: Whose,
+    pub count: f64,
+    pub spread: f64,
+    pub how: How,
+    pub when: u64,
+    pub uncertainty: Option<(f64, f64)>,
 }
 
-/// The guided step on a range: the point it measures again (or a new one), the reference's true value (the plain unit),
-/// what it has measured, and the meter's function, range and rate to go back to.
+/// A value as its page shows it: which it is, its nominal value (the plain unit), the factory's count at it (a factory
+/// point's), the user's measurements at it (the newest first), and what it reads by.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Step {
-    pub at: CalRange,
-    pub point: Option<PointAt>,
-    pub truth: Option<f64>,
-    pub running: bool,
+pub struct ValueView {
+    pub key: ValueKey,
+    pub nominal: f64,
+    pub factory: Option<f64>,
+    pub mine: Vec<Meas>,
+    pub choice: hal::Choice,
+}
+
+/// The measurement popup's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopTab {
+    Measurement,
+    Help,
+}
+
+/// Where a measured one is: nothing read yet (the reading now shows), reading, read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopPhase {
+    Set,
+    Run,
+    Done,
+}
+
+/// The measurement popup: a new measurement at a value (`added`: at a value of the user's own whose nominal the popup
+/// asks for) or one of the user's edited (`edit`, its number). Its fields: how it is made, the reference's exact value
+/// (the plain unit), the reference's uncertainty (% of the value and a floor in the plain unit), the count and the
+/// readings' spread; whether the count is a reading's (`read`) and was read here (`taken`); where its readings are.
+/// The meter is on the range at Slow, its filter and dB off, while it shows ([`App::cal_pop_open`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Popup {
+    pub value: ValueRef,
+    pub edit: Option<u32>,
+    pub added: bool,
+    pub tab: PopTab,
+    pub how: How,
+    pub reference: f64,
+    pub pct: Option<f64>,
+    pub floor: Option<f64>,
+    pub count: Option<f64>,
+    pub spread: f64,
+    pub read: bool,
+    pub taken: bool,
+    pub phase: PopPhase,
     pub got: Vec<f64>,
     /// the newest reading taken in: not again
     pub seen: u64,
-    pub result: Option<StepResult>,
+    /// an edited one's date
+    pub when: u64,
     was: (Function, Range, Rate),
+    guard: Guard,
 }
 
-/// What a step measured: the count (the mean of the readings, turned back along the lines in use), its spread in
-/// counts, and what the factory's points alone read it as.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StepResult {
-    pub count: f64,
-    pub spread: f64,
-    pub factory_reads: Option<f64>,
+impl Popup {
+    /// The reference's uncertainty is typed, both its terms.
+    pub fn ready(&self) -> bool {
+        self.pct.is_some() && self.floor.is_some()
+    }
+
+    /// OK keeps it: the uncertainty typed, and a count - typed, or read.
+    pub fn can_ok(&self) -> bool {
+        self.ready() && self.count.is_some() && (self.how == How::Typed || self.phase == PopPhase::Done)
+    }
 }
+
+/// The measurement popup as it shows ([`App::pop_view`]): its tab; its title (the value) and what it is for; the
+/// value's box (a new value's); how it is made and whether it reads now; the boxes' texts (empty: not given) and the
+/// line under the uncertainty; the last row - its name, its line, its value large, the readings' share (-1: none), a
+/// typed count's box; OK possible; help's wiring and paragraphs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopView {
+    pub tab: PopTab,
+    pub title: String,
+    pub sub: String,
+    pub added: bool,
+    pub value: String,
+    pub typed: bool,
+    pub how_note: String,
+    pub running: bool,
+    pub reference: String,
+    pub pct: String,
+    pub floor: String,
+    pub unc_note: String,
+    pub last_name: String,
+    pub last_note: String,
+    pub last_value: String,
+    pub progress: f32,
+    pub count: String,
+    pub ok: bool,
+    pub wiring: super::wiring::Wiring,
+    pub help: Vec<String>,
+}
+
+/// What a calibration's readings turned off, to put back after: the user's filter, and dB or dBm (where one was on).
+/// REL and the statistics never touch the counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Guard {
+    filter: FilterSpec,
+    calc: Option<Calculation>,
+}
+
+/// Readings a measurement starts its count again on: no measurement where the reading stood (a gap, a range set by
+/// hand), the input's path still settling, the filter filling or started again, readings lost.
+const NOT_STEADY: Status = Status::from_bits(
+    Status::GAP.bits()
+        | Status::RANGE_SET.bits()
+        | Status::SETTLING.bits()
+        | Status::FILTER_FILLING.bits()
+        | Status::FILTER_RESET.bits()
+        | Status::LOST.bits(),
+);
 
 /// Power's steps (the section's Power card): the zeros of every amps range and of the volts, every lead out; the volts'
 /// scale against DC volts; AD2's reference ratio from 1 A up against DC current. Each takes the counts power's watch
@@ -365,6 +458,7 @@ pub struct PowerStep {
     pub result: Option<PowerResult>,
     pub refused: Option<String>,
     was: Option<(Function, Range, Rate, bool)>,
+    guard: Option<Guard>,
 }
 
 impl PowerStep {
@@ -383,6 +477,7 @@ impl PowerStep {
             result: None,
             refused: None,
             was: None,
+            guard: None,
         }
     }
 
@@ -422,6 +517,17 @@ const RATIO_ZEROS_MOST_S: u64 = 15 * 60;
 /// A phase that has not finished in this long is given up: a start that never reads, a source taken away.
 const PHASE_MOST_NS: u64 = 60_000_000_000;
 
+/// Where the crystal's figure comes from, in a word (the export's table).
+pub fn crystal_source_word(source: hal::CrystalSource) -> &'static str {
+    match source {
+        hal::CrystalSource::Yours => "mine",
+        hal::CrystalSource::Timed => "timed",
+        hal::CrystalSource::Kept => "kept",
+        hal::CrystalSource::Factory => "factory",
+        hal::CrystalSource::Nominal => "nominal",
+    }
+}
+
 /// Power's amps ranges, 100 uA up.
 pub fn power_ranges() -> u8 {
     range::range_count(Function::DcPower.wire()) as u8
@@ -450,13 +556,13 @@ pub fn power_range_label(r: u8) -> String {
     )
 }
 
-/// The section's state: the user's calibration (as the decode has it), its file, the step, power's step, the last
-/// export's folder.
+/// The section's state: the user's calibration (as the decode has it), its file, the measurement popup, power's step,
+/// the last export's folder.
 #[derive(Clone, Debug, Default)]
 pub struct Calibration {
     pub user: UserCal,
     file: Option<PathBuf>,
-    pub step: Option<Step>,
+    pub pop: Option<Popup>,
     pub power: Option<PowerStep>,
     pub exported: Option<String>,
 }
@@ -467,14 +573,16 @@ impl Calibration {
         let file = state_file.map(hal::user_file_beside);
         let user = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(UserCal::default, |t| UserCal::parse(&t));
         hal::set_user(user.clone());
-        Self { user, file, step: None, power: None, exported: None }
+        Self { user, file, pop: None, power: None, exported: None }
     }
 
     /// Power's point of the user's (hal::POWER_FILE): an amps range's zero, the volts' zero or their scale - in the
     /// place of the one before it.
     pub fn set_power(&mut self, range: u8, point: Point, now: u64) {
         self.user.points.retain(|p| !(p.function == hal::POWER_FILE && p.range == range));
-        self.user.points.push(UserPoint { function: hal::POWER_FILE, range, over: None, point, how: How::Measured, when: now });
+        let id = self.user.next_id();
+        let p = UserPoint { function: hal::POWER_FILE, range, over: None, at: point.reference, point, how: How::Measured, when: now, id, spread: 0.0, uncertainty: None };
+        self.user.points.push(p);
         self.store();
     }
 
@@ -500,125 +608,203 @@ impl Calibration {
         }
     }
 
-    /// The user's points of a range's file.
-    fn mine(&self, at: CalRange) -> Vec<(usize, &UserPoint)> {
-        let Some((f, r)) = at.file() else { return Vec::new() };
-        self.user.points.iter().enumerate().filter(|(_, p)| p.function == f && p.range == r).collect()
-    }
-
-    /// How many of a range's points are the user's.
-    pub fn mine_count(&self, at: CalRange) -> usize {
-        self.mine(at).len()
-    }
-
-    /// The meter reads this range by a point of the user's now.
-    pub fn in_use(&self, at: CalRange) -> bool {
-        self.user.on && self.mine_count(at) > 0
-    }
-
-    /// A range's points as its page shows them: the factory's with the user's in their places, the user's added, and
-    /// the places nobody has filled (a point of the user's within 5 % of the range from one fills it) - the largest
-    /// reference first.
-    pub fn points(&self, at: CalRange) -> Vec<PointView> {
-        let Some((factory, _)) = at.factory() else { return Vec::new() };
-        let mine = self.mine(at);
-        let mut out: Vec<PointView> = factory
+    /// A range's values as its page shows them, the largest nominal first: the factory's points, the user's own values,
+    /// and the places at 130 % nobody has measured (a value of the user's within 5 % of the range from one fills it).
+    pub fn values(&self, at: CalRange) -> Vec<ValueView> {
+        let (Some((factory, _)), Some((f, r))) = (at.factory(), at.file()) else { return Vec::new() };
+        let meas = |v: hal::Value| -> Vec<Meas> {
+            self.user
+                .at(f, r, v)
+                .into_iter()
+                .map(|p| Meas {
+                    id: p.id,
+                    reference: at.to_plain(p.point.reference),
+                    count: p.point.count,
+                    spread: p.spread,
+                    how: p.how,
+                    when: p.when,
+                    uncertainty: p.uncertainty,
+                })
+                .collect()
+        };
+        let mut out: Vec<ValueView> = factory
             .iter()
             .enumerate()
-            .map(|(i, p)| match mine.iter().find(|(_, u)| u.over == Some(i as u8)) {
-                Some((_, u)) => PointView {
-                    point: PointAt::Factory(i as u8),
-                    reference: at.to_plain(u.point.reference),
-                    count: Some(u.point.count),
-                    whose: Whose::Mine { how: u.how, when: u.when, factory: Some(*p) },
-                },
-                None => PointView { point: PointAt::Factory(i as u8), reference: at.to_plain(p.reference), count: Some(p.count), whose: Whose::Factory },
+            .map(|(i, p)| {
+                let v = hal::Value::Factory(i as u8);
+                ValueView { key: ValueKey::Factory(i as u8), nominal: at.to_plain(p.reference), factory: Some(p.count), mine: meas(v), choice: self.user.choice(f, r, v, true) }
             })
             .collect();
-        for (k, (_, u)) in mine.iter().filter(|(_, u)| u.over.is_none_or(|i| usize::from(i) >= factory.len())).enumerate() {
-            out.push(PointView { point: PointAt::Added(k as u8), reference: at.to_plain(u.point.reference), count: Some(u.point.count), whose: Whose::Mine { how: u.how, when: u.when, factory: None } });
+        let mut own: Vec<f64> = Vec::new();
+        for p in self.user.of(f, r) {
+            if let hal::Value::Own(a) = p.value() {
+                if !own.iter().any(|o| hal::Value::Own(*o) == hal::Value::Own(a)) {
+                    own.push(a);
+                }
+            }
+        }
+        for a in own {
+            let v = hal::Value::Own(a);
+            out.push(ValueView { key: ValueKey::Own(a.to_bits()), nominal: at.to_plain(a), factory: None, mine: meas(v), choice: self.user.choice(f, r, v, false) });
         }
         let fs = at.file_fs();
         for (s, share) in at.places().iter().enumerate() {
             let place = share * fs;
-            if !out.iter().any(|p| (p.reference - place).abs() < 0.05 * fs) {
-                out.push(PointView { point: PointAt::Place(s as u8), reference: place, count: None, whose: Whose::Nobody });
+            if !out.iter().any(|v| (v.nominal - place).abs() < 0.05 * fs) {
+                out.push(ValueView { key: ValueKey::Place(s as u8), nominal: place, factory: None, mine: Vec::new(), choice: hal::Choice::Inactive });
             }
         }
-        out.sort_by(|a, b| b.reference.total_cmp(&a.reference));
+        out.sort_by(|a, b| b.nominal.total_cmp(&a.nominal));
         out
     }
 
-    pub fn point(&self, p: PointRef) -> Option<PointView> {
-        self.points(p.at).into_iter().find(|v| v.point == p.point)
-    }
-
-    /// The index in the user's points of the one at `point` (the factory's it replaced, or an added one).
-    fn index_of(&self, at: CalRange, point: PointAt) -> Option<usize> {
-        let factory_len = at.factory().map_or(0, |(f, _)| f.len());
-        let mine = self.mine(at);
-        match point {
-            PointAt::Factory(i) => mine.iter().find(|(_, u)| u.over == Some(i)).map(|(j, _)| *j),
-            PointAt::Added(k) => mine.iter().filter(|(_, u)| u.over.is_none_or(|i| usize::from(i) >= factory_len)).nth(usize::from(k)).map(|(j, _)| *j),
-            PointAt::Place(_) => None,
+    /// A value's nominal, the plain unit: a factory point's reference, the user's value, a place's 130 %.
+    pub fn nominal(&self, v: ValueRef) -> f64 {
+        match v.value {
+            ValueKey::Factory(i) => v.at.factory().and_then(|(f, _)| f.get(usize::from(i)).map(|p| v.at.to_plain(p.reference))).unwrap_or(f64::NAN),
+            ValueKey::Own(bits) => v.at.to_plain(f64::from_bits(bits)),
+            ValueKey::Place(s) => v.at.places().get(usize::from(s)).map_or(f64::NAN, |share| share * v.at.file_fs()),
         }
     }
 
-    /// Sets a point: its reference (the plain unit) and its count, made `how` now - in the factory's point's place, in
-    /// the place of one of the user's, or added (a place, or a new one).
-    pub fn set(&mut self, at: CalRange, point: Option<PointAt>, reference: f64, count: f64, how: How, now: u64) {
-        let Some((function, range)) = at.file() else { return };
-        let new = UserPoint {
-            function,
-            range,
-            over: match point {
-                Some(PointAt::Factory(i)) => Some(i),
-                _ => None,
-            },
-            point: Point { count, reference: at.to_file(reference) },
-            how,
-            when: now,
+    /// The value a nominal (the plain unit) is on a range: one it already has within a millionth of its full scale -
+    /// a factory point, a value of the user's, a place - else a new value of the user's own.
+    pub fn key_at(&self, at: CalRange, nominal: f64) -> ValueKey {
+        let tol = 1e-6 * at.file_fs();
+        self.values(at).into_iter().find(|v| (v.nominal - nominal).abs() <= tol).map_or(ValueKey::Own(at.to_file(nominal).to_bits()), |v| v.key)
+    }
+
+    /// The value as the user's calibration keys it: a place's is a value of the user's own at 130 %.
+    fn hal_value(&self, v: ValueRef) -> Option<hal::Value> {
+        match v.value {
+            ValueKey::Factory(i) => Some(hal::Value::Factory(i)),
+            ValueKey::Own(bits) => Some(hal::Value::Own(f64::from_bits(bits))),
+            ValueKey::Place(_) => Some(hal::Value::Own(v.at.to_file(self.nominal(v)))).filter(|x| matches!(x, hal::Value::Own(a) if a.is_finite())),
+        }
+    }
+
+    /// A measurement and the value it is at.
+    pub fn meas(&self, m: MeasRef) -> Option<(ValueRef, Meas)> {
+        self.values(m.at).into_iter().find_map(|v| v.mine.iter().find(|x| x.id == m.id).map(|x| (ValueRef { at: m.at, value: v.key }, *x)))
+    }
+
+    /// A value made to read by `choice` - a measurement of the user's, the factory's point, or nothing (inactive).
+    /// Refused where the range would keep fewer than two points.
+    pub fn choose(&mut self, v: ValueRef, choice: hal::Choice) -> Result<(), &'static str> {
+        let (Some((f, r)), Some(hv), Some((factory, _))) = (v.at.file(), self.hal_value(v), v.at.factory()) else {
+            return Err("No calibration file for this range");
         };
-        match point.and_then(|p| self.index_of(at, p)) {
-            Some(j) => self.user.points[j] = new,
-            None => self.user.points.push(new),
+        let mut next = self.user.clone();
+        next.set_choice(f, r, hv, Some(choice));
+        if hal::pick(&factory, f, r, &next).0.len() < 2 {
+            return Err("A range needs two points at least");
         }
+        self.user = next;
         self.store();
+        Ok(())
     }
 
-    /// A point back to the factory's: the user's in its place goes (an added one goes altogether).
-    pub fn undo(&mut self, p: PointRef) {
-        if let Some(j) = self.index_of(p.at, p.point) {
-            self.user.points.remove(j);
+    /// A new measurement at a value, made `how` at `now`: the reference's exact value (the plain unit), its count and
+    /// the readings' spread, the reference's uncertainty. The value reads by it from now on. Its number.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add(&mut self, v: ValueRef, reference: f64, count: f64, spread: f64, how: How, uncertainty: Option<(f64, f64)>, now: u64) -> Option<u32> {
+        let (f, r) = v.at.file()?;
+        let hv = self.hal_value(v)?;
+        let (over, at) = match hv {
+            hal::Value::Factory(i) => (Some(i), v.at.factory()?.0.get(usize::from(i))?.reference),
+            hal::Value::Own(a) => (None, a),
+        };
+        let id = self.user.next_id();
+        let point = Point { count, reference: v.at.to_file(reference) };
+        self.user.points.push(UserPoint { function: f, range: r, over, at, point, how, when: now, id, spread, uncertainty });
+        self.user.set_choice(f, r, hv, None);
+        self.store();
+        Some(id)
+    }
+
+    /// A measurement changed: the reference's exact value (the plain unit), its count and the readings' spread, how it
+    /// was made, the reference's uncertainty; `now` where it was read again - its date the new reading's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn edit(&mut self, m: MeasRef, reference: f64, count: f64, spread: f64, how: How, uncertainty: Option<(f64, f64)>, now: Option<u64>) {
+        let to_file = m.at.to_file(reference);
+        if let Some(p) = self.user.points.iter_mut().find(|p| p.id == m.id) {
+            p.point = Point { count, reference: to_file };
+            p.spread = spread;
+            p.how = how;
+            p.uncertainty = uncertainty;
+            if let Some(t) = now {
+                p.when = t;
+            }
             self.store();
         }
     }
 
-    /// A range back to the factory's points.
+    /// A measurement deleted: a value that read by it goes back to its default (its newest left, else the factory's).
+    pub fn delete(&mut self, m: MeasRef) {
+        let Some(k) = self.user.points.iter().position(|p| p.id == m.id) else { return };
+        let p = self.user.points.remove(k);
+        self.user.uses.retain(|u| !(u.function == p.function && u.range == p.range && u.choice == hal::Choice::Mine(m.id)));
+        self.store();
+    }
+
+    /// A range back to the factory's: each value with a factory point reads by it, the others by nothing; the user's
+    /// measurements stay, to be chosen again.
     pub fn reset(&mut self, at: CalRange) {
-        if let Some((f, r)) = at.file() {
-            self.user.points.retain(|p| !(p.function == f && p.range == r));
-            self.store();
+        let Some((f, r)) = at.file() else { return };
+        for v in self.values(at).into_iter().filter(|v| !matches!(v.key, ValueKey::Place(_))) {
+            let choice = if v.factory.is_some() { hal::Choice::Factory } else { hal::Choice::Inactive };
+            if let Some(hv) = self.hal_value(ValueRef { at, value: v.key }) {
+                self.user.set_choice(f, r, hv, Some(choice));
+            }
         }
-    }
-
-    pub fn set_on(&mut self, on: bool) {
-        self.user.on = on;
         self.store();
     }
 
-    /// The reference's uncertainty, % of its value.
-    pub fn set_uncertainty(&mut self, pct: f64) {
-        self.user.uncertainty = Some(pct);
+    /// How many of a range's values read by a measurement of the user's.
+    pub fn yours(&self, at: CalRange) -> usize {
+        self.values(at).iter().filter(|v| matches!(v.choice, hal::Choice::Mine(_))).count()
+    }
+
+    /// How many of a range's values read by nothing (the places nobody has measured aside).
+    pub fn inactive(&self, at: CalRange) -> usize {
+        self.values(at).iter().filter(|v| v.choice == hal::Choice::Inactive && !matches!(v.key, ValueKey::Place(_))).count()
+    }
+
+    /// The date of a range's newest measurement of the user's, seconds since 1970.
+    pub fn newest(&self, at: CalRange) -> Option<u64> {
+        let (f, r) = at.file()?;
+        self.user.of(f, r).map(|p| p.when).max()
+    }
+
+    /// The uncertainty a new measurement on a range starts with: that of the newest there with one (most likely the
+    /// same reference again).
+    pub fn last_uncertainty(&self, at: CalRange) -> Option<(f64, f64)> {
+        let (f, r) = at.file()?;
+        self.user.of(f, r).filter(|p| p.uncertainty.is_some()).max_by_key(|p| (p.when, p.id)).and_then(|p| p.uncertainty)
+    }
+
+    /// The crystal's error as the user measured it, ppb (`None`: back to the meter's own figure).
+    pub fn set_crystal(&mut self, ppb: Option<i64>, now: u64) {
+        self.user.crystal = ppb.map(|p| (p, now));
         self.store();
     }
+
 }
 
 impl App {
-    /// Opens the guided step on `at`, measuring `point` again or a new one (its true value set where it is known): the
-    /// meter goes to the range at Slow, the step's page shows.
-    pub(super) fn cal_step_open(&mut self, at: CalRange, point: Option<PointAt>, truth: Option<f64>) {
-        self.cal_step_close();
+    /// Now, as a calibration edit is stamped: seconds since 1970.
+    pub(super) fn cal_now(&self) -> u64 {
+        u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0)
+    }
+
+    /// The measurement popup on a value: a new measurement (`edit` none; `added`: at a value of the user's own, its
+    /// nominal asked for in the popup) or one of the user's edited. The meter goes to the range at Slow, its filter and
+    /// dB off; a new one's reference starts at the nominal value, its uncertainty at the newest measurement's there.
+    pub(super) fn cal_pop_open(&mut self, value: ValueRef, edit: Option<u32>, added: bool) {
+        self.cal_pop_close();
+        let at = value.at;
+        let existing = edit.and_then(|id| self.cal.meas(MeasRef { at, id })).map(|(_, m)| m);
+        let guard = self.cal_guard();
         let s = self.meter.settings();
         let was = (s.function, s.range, s.rate);
         if s.function != at.function {
@@ -628,14 +814,37 @@ impl App {
         }
         let _ = self.meter.set_range(at.range_setting());
         self.meter.set_rate(Rate::Slow);
-        self.cal.step = Some(Step { at, point, truth, running: false, got: Vec::new(), seen: 0, result: None, was });
-        self.open_settings(super::settings::Page::sub(super::settings::Sub::CalStep(at)));
+        let unc = existing.map_or_else(|| self.cal.last_uncertainty(at), |m| m.uncertainty);
+        let read = existing.is_some_and(|m| m.how == How::Measured);
+        self.cal.pop = Some(Popup {
+            value,
+            edit: existing.map(|m| m.id),
+            added,
+            tab: PopTab::Measurement,
+            how: existing.map_or(How::Measured, |m| m.how),
+            reference: existing.map_or_else(|| self.cal.nominal(value), |m| m.reference),
+            pct: unc.map(|u| u.0),
+            floor: unc.map(|u| u.1),
+            count: existing.map(|m| m.count),
+            spread: existing.map_or(0.0, |m| m.spread),
+            read,
+            taken: false,
+            phase: if read { PopPhase::Done } else { PopPhase::Set },
+            got: Vec::new(),
+            seen: 0,
+            when: existing.map_or(0, |m| m.when),
+            was,
+            guard,
+        });
+        self.push_overlay(super::overlay::Overlay::Measure);
     }
 
-    /// Leaves the step: the meter back to its function, range and rate.
-    pub(super) fn cal_step_close(&mut self) {
-        let Some(step) = self.cal.step.take() else { return };
-        let (function, range, rate) = step.was;
+    /// The popup gone (OK, CANCEL, Back, a page left): the meter back to its function, range and rate, its filter and
+    /// dB as they were.
+    pub(super) fn cal_pop_close(&mut self) {
+        let Some(p) = self.cal.pop.take() else { return };
+        self.overlays.retain(|o| !matches!(o, super::overlay::Overlay::Measure));
+        let (function, range, rate) = p.was;
         if self.meter.settings().function != function {
             self.meter.set_function(function);
             self.last = None;
@@ -643,65 +852,192 @@ impl App {
         }
         let _ = self.meter.set_range(range);
         self.meter.set_rate(rate);
+        self.cal_unguard(p.guard);
     }
 
-    /// MEASURE: the next [`STEP_N`] readings of the range make the point - once the reference's true value and its
-    /// uncertainty are typed.
-    pub(super) fn cal_step_run(&mut self) {
-        if self.cal.step.as_ref().is_none_or(|s| s.truth.is_none()) || self.cal.user.uncertainty.is_none() {
-            self.say("Type the true value and its uncertainty first");
-            return;
+    /// A calibration's readings as the converter gives them: the user's filter off, and dB or dBm off (they change
+    /// the reading's value, which the step shows). What was on, to put back.
+    pub(super) fn cal_guard(&mut self) -> Guard {
+        let filter = self.meter.filter();
+        if filter.kind != FilterKind::Off {
+            self.meter.set_filter(FilterSpec { kind: FilterKind::Off, ..filter });
         }
+        let calc = self.meter.calculation();
+        let calc = matches!(calc, Calculation::Db | Calculation::Dbm).then(|| {
+            let _ = self.meter.set_calculation(Calculation::None);
+            calc
+        });
+        Guard { filter, calc }
+    }
+
+    /// The filter and dB or dBm back as they were - unless they were changed meanwhile: that change stands.
+    pub(super) fn cal_unguard(&mut self, g: Guard) {
+        if g.filter.kind != FilterKind::Off && self.meter.filter().kind == FilterKind::Off {
+            self.meter.set_filter(g.filter);
+        }
+        if let Some(c) = g.calc.filter(|_| self.meter.calculation() == Calculation::None) {
+            let _ = self.meter.set_calculation(c);
+        }
+    }
+
+    /// MEASURE: the next [`STEP_N`] steady readings of the range make the count - again as often as wanted; nothing is
+    /// kept before OK.
+    pub(super) fn cal_pop_measure(&mut self) {
         let seen = self.meter.reading().map_or(0, |r| r.timestamp_ns);
-        if let Some(s) = self.cal.step.as_mut() {
-            s.running = true;
-            s.got.clear();
-            s.result = None;
-            s.seen = seen;
+        if let Some(p) = self.cal.pop.as_mut().filter(|p| p.how == How::Measured) {
+            p.phase = PopPhase::Run;
+            p.got.clear();
+            p.seen = seen;
         }
     }
 
-    /// A frame of the step while it measures: each new reading of its range once; a reading that is no measurement
-    /// (an overload, a range the meter left) starts the count again.
-    pub(super) fn cal_step_tick(&mut self) {
+    /// A frame of the popup: while it reads, each new reading of its range once - one that is no measurement (an
+    /// overload, a range the meter left, the input still settling) starts the count again. Its overlay gone, the meter
+    /// goes back.
+    pub(super) fn cal_pop_tick(&mut self) {
+        if self.cal.pop.is_some() && !self.overlays.iter().any(|o| matches!(o, super::overlay::Overlay::Measure)) {
+            self.cal_pop_close();
+            return;
+        }
         let Some(r) = self.meter.reading() else { return };
-        let Some(s) = self.cal.step.as_mut() else { return };
-        if !s.running || r.timestamp_ns == s.seen {
+        let Some(p) = self.cal.pop.as_mut() else { return };
+        if p.phase != PopPhase::Run || r.timestamp_ns == p.seen {
             return;
         }
-        s.seen = r.timestamp_ns;
-        let ours = r.function == s.at.function && (s.at.range_setting() == Range::Auto || r.range == Range::Index(s.at.range));
-        if !ours || r.overload || r.status.intersects(Status::GAP | Status::RANGE_SET) || !r.raw.is_finite() {
-            s.got.clear();
+        p.seen = r.timestamp_ns;
+        let at = p.value.at;
+        let ours = r.function == at.function && (at.range_setting() == Range::Auto || r.range == Range::Index(at.range));
+        // (the converter's count, before the filter and dB: none where no points decode the range)
+        let count = r.count.filter(|c| c.is_finite());
+        let Some(count) = count.filter(|_| ours && !r.overload && !r.status.intersects(NOT_STEADY)) else {
+            p.got.clear();
+            return;
+        };
+        p.got.push(count);
+        if p.got.len() < STEP_N {
             return;
         }
-        s.got.push(r.raw);
-        if s.got.len() < STEP_N {
-            return;
-        }
-        let n = s.got.len() as f64;
-        let mean = s.got.iter().sum::<f64>() / n;
-        let sd = (s.got.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
-        let (w, ri, m) = (s.at.function.wire(), s.at.range as i8, model::model());
-        let count = hal::count_for(w, ri, mean, m, &self.cal.user);
-        let spread = count.zip(hal::count_for(w, ri, mean + sd, m, &self.cal.user)).map(|(a, b)| (b - a).abs());
-        s.running = false;
-        s.result = count.map(|count| StepResult { count, spread: spread.unwrap_or(0.0), factory_reads: hal::factory_reads(w, ri, count, m) });
-        if s.result.is_none() {
-            self.say("No calibration file for this range: nothing to measure by");
+        let n = p.got.len() as f64;
+        let mean = p.got.iter().sum::<f64>() / n;
+        p.spread = (p.got.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+        p.count = Some(mean);
+        p.phase = PopPhase::Done;
+        p.read = true;
+        p.taken = true;
+    }
+
+    /// How a measurement is made: Measured (MEASURE reads it) or Typed (its count from a record). Not while it reads.
+    pub(super) fn cal_pop_how(&mut self, how: How) {
+        if let Some(p) = self.cal.pop.as_mut().filter(|p| p.phase != PopPhase::Run && p.how != how) {
+            p.how = how;
+            if how == How::Measured {
+                p.phase = if p.read { PopPhase::Done } else { PopPhase::Set };
+            }
         }
     }
 
-    /// SAVE: the point measured, in its place - the factory's it replaces, the user's it measured again, or added.
-    pub(super) fn cal_step_save(&mut self) {
-        let Some(s) = self.cal.step.clone() else { return };
-        let (Some(truth), Some(res)) = (s.truth, s.result) else { return };
-        let point = s.point.filter(|p| !matches!(p, PointAt::Place(_)));
-        let now = u64::try_from(self.clock.unix_ns() / 1_000_000_000).unwrap_or(0);
-        self.cal.set(s.at, point, truth, res.count, How::Measured, now);
-        self.cal_step_close();
-        self.open_settings(super::settings::Page::sub(super::settings::Sub::CalRange(s.at)));
-        self.say("Point saved: the range reads by it now");
+    /// OK: the measurement kept - a new one at its value, the value reading by it from now on, or the one edited
+    /// changed (its date the new reading's where it was read again). The popup goes.
+    pub(super) fn cal_pop_ok(&mut self) {
+        let Some(p) = self.cal.pop.clone().filter(Popup::can_ok) else { return };
+        let (Some(count), Some(pct), Some(floor)) = (p.count, p.pct, p.floor) else { return };
+        let spread = if p.how == How::Typed { 0.0 } else { p.spread };
+        let now = self.cal_now();
+        let name = super::settings::cal_ref_text(p.value.at, self.cal.nominal(p.value));
+        match p.edit {
+            None => {
+                self.cal.add(p.value, p.reference, count, spread, p.how, Some((pct, floor)), now);
+                self.say(&format!("{name}: your new measurement is in use"));
+            }
+            Some(id) => {
+                self.cal.edit(MeasRef { at: p.value.at, id }, p.reference, count, spread, p.how, Some((pct, floor)), p.taken.then_some(now));
+                self.say(&format!("{name}: the measurement is changed"));
+            }
+        }
+        self.cal_pop_close();
+    }
+
+    /// The popup as it shows, while it is open ([`PopView`]).
+    pub fn pop_view(&self) -> Option<PopView> {
+        use super::settings::{cal_measured_text, cal_ref_text, count_text};
+        let p = self.cal.pop.as_ref()?;
+        let at = p.value.at;
+        let nominal = self.cal.nominal(p.value);
+        let units = crate::keyboard::units_of(at.function.unit());
+        let (unit, factor) = crate::keyboard::si_unit(at.file_fs(), units);
+        let (w, r, m) = (at.function.wire(), at.range as i8, model::model());
+        // how far the factory's line is from the reference at a count: the correction, in the range's unit
+        let correction = |count: f64| {
+            hal::factory_reads(w, r, count, m).map_or(String::new(), |f| format!("Correction {:+.4} {unit}", (p.reference - f) / factor))
+        };
+        let sub = match (p.edit, p.added) {
+            (Some(_), _) => {
+                let t = super::clock::Civil::local(p.when as i64, self.utc_offset_min);
+                format!("Your measurement of {} {} {}, {}", t.day, t.month_short(), t.year, t.hour_minute())
+            }
+            (None, true) => format!("A new value on {}", at.title()),
+            (None, false) => format!("A new measurement on {}", at.title()),
+        };
+        let (last_name, last_note, last_value, progress) = match (p.how, p.phase) {
+            (How::Typed, _) => ("Count", p.count.map_or("The converter\u{2019}s count for it".into(), correction), String::new(), -1.0),
+            (How::Measured, PopPhase::Run) => ("Measuring", format!("{} of {STEP_N} readings", p.got.len()), String::new(), p.got.len() as f32 / STEP_N as f32),
+            (How::Measured, PopPhase::Done) => {
+                let count = p.count.unwrap_or(f64::NAN);
+                ("Count", correction(count), format!("{} \u{b1} {}", count_text(count), p.spread.round()), -1.0)
+            }
+            (How::Measured, PopPhase::Set) => {
+                // the newest reading of the range: its count, and what the calibration in use reads it as
+                let live = self.newest.as_ref().filter(|r| r.function == at.function && !r.overload).and_then(|r| r.count).filter(|c| c.is_finite());
+                let value = live.and_then(|c| hal::value_at(w, r, c, m, &self.cal.user));
+                let note = live.map_or("No reading yet".to_string(), |c| format!("Count {}", count_text(c)));
+                ("Reading now", note, value.map_or("\u{2014}".to_string(), |v| cal_measured_text(at, v)), -1.0)
+            }
+        };
+        let truth = cal_measured_text(at, p.reference);
+        // (a zero: the input shorted, or nothing on it, as the function's zero is)
+        let zero = nominal.abs() < 1e-9 * at.file_fs();
+        let wiring = if zero { super::wiring::zero(at) } else { super::wiring::calibrating(at, Some(&truth)) };
+        let how_note = match p.how {
+            How::Typed => "You type its count, from a record",
+            How::Measured if zero => super::wiring::zero_hint(at),
+            How::Measured => "The meter reads your reference on the input",
+        };
+        let mut help = Vec::new();
+        if p.added {
+            help.push("Value: the point on the range this measurement is for, its card\u{2019}s title.".to_string());
+        }
+        help.push(format!(
+            "How it\u{2019}s made: Measured - MEASURE has the meter read your reference {STEP_N} times, the filter and dB off and unsettled readings skipped, and take their mean count, again as often as you like. Typed - you type the count, from a record."
+        ));
+        help.push("Reference\u{2019}s exact value: what your reference really gives, from its certificate - a little off the value it is set to. The correction is worked out against it.".to_string());
+        help.push("Its uncertainty: your reference\u{2019}s, % of the value plus a floor. Readings by this measurement carry it. A new measurement starts with the newest one\u{2019}s on this range.".to_string());
+        help.push("OK keeps the measurement; CANCEL leaves everything as it was.".to_string());
+        Some(PopView {
+            tab: p.tab,
+            title: cal_ref_text(at, nominal),
+            sub,
+            added: p.added,
+            value: cal_ref_text(at, nominal),
+            typed: p.how == How::Typed,
+            how_note: how_note.into(),
+            running: p.phase == PopPhase::Run,
+            reference: truth,
+            pct: p.pct.map_or(String::new(), |v| format!("{} %", crate::keyboard::si_number(v))),
+            floor: p.floor.map_or(String::new(), |v| crate::keyboard::si_text(v, units)),
+            unc_note: if p.ready() {
+                "Your reference\u{2019}s: % of the value, plus a floor".into()
+            } else {
+                "Your reference\u{2019}s, from its certificate: needed for OK".into()
+            },
+            last_name: last_name.into(),
+            last_note,
+            last_value,
+            progress,
+            count: p.count.map_or(String::new(), count_text),
+            ok: p.can_ok(),
+            wiring,
+            help,
+        })
     }
 
     /// The export: on the stick, in `OpenDM858/calibration/<date>_<time>`, the factory's files as they are, the user's
@@ -734,21 +1070,41 @@ impl App {
         }
     }
 
-    /// Every point of every range, as the meter reads by them now and whose: `function,range,reference,unit,count,
-    /// whose,how,when` - the reference in the function's plain unit.
+    /// Every value of every range - its factory point and the user's measurements at it - as the meter reads by them
+    /// now: `function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor`; the value and the
+    /// reference in the function's plain unit, the reference's uncertainty in % and in the plain unit.
     pub(crate) fn cal_table(&self) -> String {
-        let mut out = String::from("function,range,reference,unit,count,whose,how,when\n");
+        let mut out = String::from("function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor\n");
+        let yes = |b: bool| if b { "yes" } else { "no" };
         for at in CalRange::all() {
-            for p in self.cal.points(at) {
-                let Some(count) = p.count else { continue };
-                let (whose, how, when) = match p.whose {
-                    Whose::Factory => ("factory", "", String::new()),
-                    Whose::Mine { how, when, .. } => ("mine", how.word(), when.to_string()),
-                    Whose::Nobody => continue,
-                };
-                out.push_str(&format!("{},{},{},{},{count},{whose},{how},{when}\n", at.function.name(), at.label(), p.reference, at.function.unit().symbol()));
+            let unit = at.function.unit().symbol();
+            for v in self.cal.values(at) {
+                if let Some(count) = v.factory {
+                    let used = v.choice == hal::Choice::Factory;
+                    out.push_str(&format!("{},{},{},{},{unit},{count},,factory,{},,,,\n", at.function.name(), at.label(), v.nominal, v.nominal, yes(used)));
+                }
+                for m in &v.mine {
+                    let used = v.choice == hal::Choice::Mine(m.id);
+                    let (pct, floor) = m.uncertainty.map_or((String::new(), String::new()), |(p, f)| (p.to_string(), f.to_string()));
+                    out.push_str(&format!(
+                        "{},{},{},{},{unit},{},{},mine,{},{},{},{pct},{floor}\n",
+                        at.function.name(),
+                        at.label(),
+                        v.nominal,
+                        m.reference,
+                        m.count,
+                        m.spread,
+                        yes(used),
+                        m.how.word(),
+                        m.when
+                    ));
+                }
             }
         }
+        // the counter's crystal: its error in ppm, and where the figure in use comes from
+        let (ppb, source) = hal::crystal();
+        let when = self.cal.user.crystal.map_or(String::new(), |c| c.1.to_string());
+        out.push_str(&format!("Frequency,crystal,,{},ppm,,,{},yes,,{when},,\n", ppb as f64 / 1000.0, crystal_source_word(source)));
         out
     }
 }
@@ -780,12 +1136,17 @@ impl App {
         self.meter.set_rate(rate);
     }
 
-    /// The meter back to the function, range, rate and SENSE it had before the step measured.
+    /// The meter back to the function, range, rate and SENSE it had before the step measured, its filter and dB or dBm
+    /// too.
     fn power_cal_restore(&mut self) {
+        let guard = self.cal.power.as_mut().and_then(|s| s.guard.take());
         let Some((function, range, rate, sense)) = self.cal.power.as_mut().and_then(|s| s.was.take()) else { return };
         self.power_cal_go(function, range, rate);
         if self.meter.settings().power_sense != sense {
             self.meter.set_power_sense(sense);
+        }
+        if let Some(g) = guard {
+            self.cal_unguard(g);
         }
     }
 
@@ -824,11 +1185,12 @@ impl App {
         }
         let s = self.meter.settings();
         let was = (s.function, s.range, s.rate, s.power_sense);
+        let guard = self.cal_guard();
         if was.3 {
             self.meter.set_power_sense(false);
         }
         if let Some(p) = self.cal.power.as_mut() {
-            *p = PowerStep { was: Some(was), ..PowerStep::new(job) };
+            *p = PowerStep { was: Some(was), guard: Some(guard), ..PowerStep::new(job) };
         }
         let function = if job == PowerJob::Ratio { Function::Dci } else { Function::Dcv };
         self.power_cal_phase(PowerPhase::Dc { function, after: false });
@@ -909,9 +1271,10 @@ impl App {
     }
 
     /// A reading of a DC phase: once it has the readings it wants, their mean - the inputs looked at, or the reference
-    /// before or after power's counts. A reading still settling from the switch starts the count again.
+    /// before or after power's counts. A reading that is not steady - still settling from the switch, the filter
+    /// filling, readings lost - starts the count again.
     fn power_cal_dc(&mut self, r: &Reading, function: Function, after: bool) {
-        if r.function != function || r.status.intersects(Status::GAP | Status::RANGE_SET | Status::SETTLING) {
+        if r.function != function || r.status.intersects(NOT_STEADY) {
             if let Some(s) = self.cal.power.as_mut() {
                 s.got.clear();
             }
@@ -1134,78 +1497,99 @@ pub(crate) mod tests {
         assert_eq!(CalRange::new(Function::Ohm2, 1).word(), "2wr-1");
     }
 
-    /// A range's points: the factory's, the user's in their places and beside them, the places, largest first; back
-    /// to the factory's one by one or all.
+    /// A range's values: the factory's points and the two 130 % places, the largest first; a measurement at a place
+    /// makes it a value of the user's; at a factory point the newest is in use, an older one, the factory's or nothing
+    /// may be chosen; a deleted one gives the value back to its default; back to the factory's keeps the measurements.
     #[test]
-    fn points_in_their_places() {
+    fn values_with_their_measurements() {
+        use hal::Choice;
         with_files();
         let at = CalRange::new(Function::Dcv, 0);
         let mut c = Calibration::default();
-        let p = c.points(at);
-        assert_eq!(p.len(), 9, "seven factory points and the two 130 % places");
-        assert!(matches!(p[0], PointView { point: PointAt::Place(0), count: None, .. }) && (p[0].reference - 0.13).abs() < 1e-12);
-        assert!((p[1].reference - 0.1).abs() < 1e-12 && p[1].whose == Whose::Factory);
-        c.set(at, None, 0.1300021, 7_621_412.0, How::Measured, 5);
-        let p = c.points(at);
-        assert_eq!(p.len(), 9, "the point fills the place");
-        assert!(matches!(p[0].whose, Whose::Mine { how: How::Measured, .. }) && (p[0].reference - 0.1300021).abs() < 1e-12);
-        let hundred = p[1].point;
-        c.set(at, Some(hundred), 0.1, 5_867_800.0, How::Typed, 6);
-        let v = c.point(PointRef { at, point: hundred }).unwrap();
-        assert!(matches!(v.whose, Whose::Mine { factory: Some(_), .. }) && v.count == Some(5_867_800.0));
-        assert_eq!(c.mine_count(at), 2);
-        c.undo(PointRef { at, point: hundred });
-        assert_eq!(c.point(PointRef { at, point: hundred }).unwrap().whose, Whose::Factory);
+        let v = c.values(at);
+        assert_eq!(v.len(), 9, "seven factory points and the two 130 % places");
+        assert!(matches!(v[0].key, ValueKey::Place(0)) && (v[0].nominal - 0.13).abs() < 1e-12 && v[0].choice == Choice::Inactive);
+        assert!((v[1].nominal - 0.1).abs() < 1e-12 && v[1].choice == Choice::Factory);
+        let place = ValueRef { at, value: v[0].key };
+        let hundred = ValueRef { at, value: v[1].key };
+        c.add(place, 0.1300021, 7_621_412.0, 2.0, How::Measured, Some((0.002, 3e-6)), 5).unwrap();
+        let v = c.values(at);
+        assert_eq!(v.len(), 9, "the measurement fills the place");
+        assert!(matches!(v[0].key, ValueKey::Own(_)) && matches!(v[0].choice, Choice::Mine(_)));
+        let old = c.add(hundred, 0.1000012, 5_867_087.0, 3.0, How::Measured, Some((0.005, 5e-6)), 6).unwrap();
+        let new = c.add(hundred, 0.0999987, 5_867_070.0, 4.0, How::Typed, Some((0.002, 3e-6)), 7).unwrap();
+        let h = c.values(at).into_iter().find(|x| x.key == hundred.value).unwrap();
+        assert_eq!(h.mine.iter().map(|m| m.id).collect::<Vec<_>>(), [new, old], "the newest first");
+        assert_eq!(h.choice, Choice::Mine(new), "the newest in use");
+        assert_eq!(c.yours(at), 2);
+        c.choose(hundred, Choice::Mine(old)).unwrap();
+        assert_eq!(c.values(at)[1].choice, Choice::Mine(old));
+        c.choose(hundred, Choice::Inactive).unwrap();
+        assert_eq!(c.inactive(at), 1);
+        c.choose(hundred, Choice::Mine(old)).unwrap();
+        c.delete(MeasRef { at, id: old });
+        assert_eq!(c.values(at)[1].choice, Choice::Mine(new), "its one gone: back to the newest");
         c.reset(at);
-        assert_eq!(c.mine_count(at), 0);
+        assert_eq!((c.yours(at), c.inactive(at)), (0, 1), "the factory's everywhere, the own value inactive");
+        assert_eq!(c.user.points.len(), 2, "the measurements stay");
+        hal::set_user(UserCal::default());
     }
 
-    /// The guided step: the meter goes to the range at Slow; MEASURE waits for the reference's uncertainty, then takes
-    /// 32 readings of the reference on the input; SAVE makes the point - the range reads by it, its uncertainty says
-    /// so - and the meter goes back to what it was.
+    /// The popup on a value: the meter on the range at Slow; MEASURE needs nothing typed and takes 32 readings of the
+    /// reference on the input; OK keeps them, in use, and the meter goes back. A reading on a line from that
+    /// measurement carries its reference's uncertainty; one between two factory points does not.
     #[test]
-    fn the_guided_step_measures_a_point() {
-        use super::super::settings::{Page, Sub};
+    fn the_popup_measures_and_readings_carry_its_uncertainty() {
         use super::super::Action;
         with_files();
         let mut app = App::new();
         let before = (app.meter.settings().function, app.meter.settings().range, app.meter.settings().rate);
         let at = CalRange::new(Function::Dcv, 0);
-        app.run(Action::CalMeasure(PointRef { at, point: PointAt::Place(0) }));
-        let s = app.cal.step.as_ref().expect("the step is open");
-        assert!((s.truth.unwrap() - 0.13).abs() < 1e-12, "the place's reference: 130 mV");
+        let hundred = ValueRef { at, value: app.cal.key_at(at, 0.1) };
+        assert!(matches!(hundred.value, ValueKey::Factory(_)), "100 mV is a factory point");
+        app.run(Action::CalNew(hundred));
         let set = app.meter.settings();
         assert_eq!((set.function, set.range, set.rate), (Function::Dcv, Range::Index(0), Rate::Slow));
-        assert_eq!(app.settings_page(), Some(Page::sub(Sub::CalStep(at))));
-        app.run(Action::CalRun);
-        assert!(!app.cal.step.as_ref().unwrap().running, "no uncertainty yet: nothing measured");
-        app.cal.set_uncertainty(0.002);
-        app.set_input(0.13);
-        app.run(Action::CalRun);
+        let p = app.cal.pop.as_ref().expect("the popup is open");
+        assert!((p.reference - 0.1).abs() < 1e-12 && p.pct.is_none(), "the nominal; nothing measured on the range yet");
+        app.set_input(0.1);
+        app.run(Action::PopMeasure);
         for _ in 0..4000 {
             app.measure();
-            if app.cal.step.as_ref().unwrap().result.is_some() {
+            if app.cal.pop.as_ref().unwrap().phase == PopPhase::Done {
                 break;
             }
         }
-        let r = app.cal.step.as_ref().unwrap().result.expect("32 readings came");
-        let want = hal::count_for(Function::Dcv.wire(), 0, 0.13, model::model(), &UserCal::default()).unwrap();
-        assert!((r.count - want).abs() < 1.0, "the factory's lines at 130 mV: {} for {want}", r.count);
-        app.run(Action::CalSave);
-        assert_eq!(app.cal.mine_count(at), 1);
-        assert!(app.cal.step.is_none());
-        assert_eq!(app.settings_page(), Some(Page::sub(Sub::CalRange(at))), "back on the range's page");
+        let p = app.cal.pop.as_ref().unwrap();
+        assert_eq!(p.phase, PopPhase::Done, "32 readings came");
+        assert!(!p.can_ok(), "no uncertainty yet: OK waits");
+        let want = hal::count_for(Function::Dcv.wire(), 0, 0.1, model::model(), &UserCal::default()).unwrap();
+        assert!((p.count.unwrap() - want).abs() < 1.0, "the factory's line at 100 mV: {:?} for {want}", p.count);
+        if let Some(p) = app.cal.pop.as_mut() {
+            (p.pct, p.floor) = (Some(0.002), Some(3e-6));
+        }
+        app.run(Action::PopOk);
+        assert!(app.cal.pop.is_none(), "OK: the popup goes");
+        assert_eq!(app.cal.yours(at), 1, "the measurement kept, in use");
         let set = app.meter.settings();
         assert_eq!((set.function, set.range, set.rate), before, "the meter as it was");
-        // a reading on the range: the uncertainty on the user's calibration
+        // readings on the range: between 70 mV and the user's 100 mV, its reference's terms; between 0 and 70 mV (two
+        // factory points), the data sheet's year
         app.run(Action::SettingsToggle);
         app.run(Action::Range(0));
-        app.set_input(0.05);
+        app.set_input(0.085);
         app.settle();
         let t = app.uncertainty().text();
-        assert!(t.ends_with("My calibration + 0.002 %"), "{t}");
-        app.cal.set_on(false);
-        assert!(app.uncertainty().text().ends_with("1 year"), "off: the factory's");
+        assert!(t.ends_with("My calibration + 0.002 % + 3 \u{b5}V"), "{t}");
+        app.set_input(0.03);
+        app.settle();
+        let t = app.uncertainty().text();
+        assert!(t.ends_with("1 year"), "between two factory points: {t}");
+        // back to the factory's: the year everywhere
+        app.cal.reset(at);
+        app.set_input(0.085);
+        app.settle();
+        assert!(app.uncertainty().text().ends_with("1 year"), "the factory's");
         hal::set_user(UserCal::default());
     }
 
@@ -1222,16 +1606,18 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&root).unwrap();
         app.usb.put(Some(Stick { root: root.clone(), name: "TEST".into(), free: 1 << 30, total: 1 << 30 })).unwrap();
         let at = CalRange::new(Function::Dcv, 0);
-        app.cal.set(at, None, 0.13, 7_622_354.0, How::Measured, 9);
+        let place = ValueRef { at, value: app.cal.key_at(at, 0.13) };
+        app.cal.add(place, 0.13, 7_622_354.0, 2.0, How::Measured, Some((0.002, 3e-6)), 9);
         app.cal_export();
         let shown = app.cal.exported.clone().expect("exported");
         let dir = root.join(&shown);
         assert!(dir.join("cali_0_0.cal").is_file() && dir.join("cali_8_0.cal").is_file(), "the factory's files");
         assert_eq!(std::fs::read(dir.join("cali_0_0.cal")).unwrap(), std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../kernel/sunxi/caldata/cali_0_0.cal")).unwrap(), "as they are");
-        assert!(std::fs::read_to_string(dir.join("calibration.txt")).unwrap().contains("point 0 0 - 7622354 130 measured 9"));
+        let text = std::fs::read_to_string(dir.join("calibration.txt")).unwrap();
+        assert!(text.contains(" 7622354 ") && text.contains(" measured 9 1 2 0.002 0.000003\n"), "{text}");
         let table = std::fs::read_to_string(dir.join("points.csv")).unwrap();
-        assert!(table.starts_with("function,range,reference,unit,count,whose,how,when\n"));
-        assert!(table.contains("DCV,100 mV,0.13,V,7622354,mine,measured,9\n") && table.contains(",factory,,\n"), "{table}");
+        assert!(table.starts_with("function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor\n"));
+        assert!(table.contains(",V,7622354,2,mine,yes,measured,9,0.002,0.000003\n") && table.contains(",factory,yes,,,,\n"), "{table}");
         let _ = std::fs::remove_dir_all(root);
         hal::set_user(UserCal::default());
     }
@@ -1244,11 +1630,11 @@ pub(crate) mod tests {
         let state = dir.join("state.txt");
         let at = CalRange::new(Function::Acv, 1);
         let mut c = Calibration::load(Some(&state));
-        c.set_uncertainty(0.002);
-        c.set(at, None, 1.3, 162_000.0 * 100.0, How::Measured, 9);
+        let place = ValueRef { at, value: c.key_at(at, 1.3) };
+        c.add(place, 1.3, 162_000.0 * 100.0, 0.0, How::Typed, Some((0.01, 1e-4)), 9);
         let back = Calibration::load(Some(&state));
         assert_eq!(back.user, c.user);
-        assert_eq!(back.mine_count(at), 1);
+        assert_eq!(back.yours(at), 1);
         let _ = std::fs::remove_dir_all(dir);
         hal::set_user(UserCal::default());
     }

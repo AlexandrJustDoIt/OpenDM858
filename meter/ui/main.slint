@@ -24,6 +24,7 @@ import { IconSheet } from "icons.slint";
 import { Curtain } from "curtain.slint";
 import { DropList, PowerDialog, Toast, UpdateDialog } from "overlays.slint";
 import { Settings, SettingsList } from "settings.slint";
+import { MeasurePopup } from "measure.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
 export { Theme, Meter, ButtonData, PageLine, IconSheet }
@@ -110,6 +111,8 @@ export component MainWindow inherits Window {
     if Meter.settings-shown: Settings {}
     // a list opened from the settings sits over them
     if Meter.settings-list-open: SettingsList {}
+    // the calibration's measurement popup, over the settings; its keypads over it
+    if Meter.pop-shown: MeasurePopup {}
     if Meter.list-open: DropList {
         anchored: Meter.list-anchor != 0;
         anchor-x: Meter.list-anchor == 2 ? top.rate-x : Meter.list-anchor == 3 ? top.math-x : top.range-x;

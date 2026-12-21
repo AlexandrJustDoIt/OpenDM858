@@ -93,7 +93,7 @@ impl App {
             self.note(super::Severity::Error, format!("Front end: {}", self.toast), None);
         }
         self.watch_warmup();
-        self.cal_step_tick();
+        self.cal_pop_tick();
         self.power_cal_tick();
         self.poll_files();
         self.watch_curtain();

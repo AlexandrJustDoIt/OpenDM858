@@ -22,6 +22,7 @@ mod plot;
 mod qr;
 mod scale;
 mod under;
+mod wiring;
 mod xrgb;
 
 slint::include_modules!();

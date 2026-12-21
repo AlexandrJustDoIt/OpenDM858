@@ -579,10 +579,30 @@ const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['cal', 'Calibrat
   ['time', 'Date & time', 'set-clock'], ['usb', 'USB stick', 'status-usb-storage'], ['updates', 'Updates', 'tile-software'], ['system', 'System', 'set-system'], ['about', 'About', 'msg-info']];
 // the pages under the sections, and the lists that open under a row's button (the key each sets in ui.cfg)
 const SET_PAGES = { wifi: 'Wi-Fi networks', hardware: 'Hardware' };
+// the breadcrumb: the section, then every page on the way down to the open one, each [its name, the act that opens it]
+// - a calibration range under its function (resistance's with 2-wire or 4-wire), the guided step under its range, a
+// folder of the stick under the folders it is in
+function crumbs(secName, page) {
+  const top = [secName, 'set:crumb:'], cat = fn => CAL_CATS.find(c => c[2].includes(fn));
+  const range = (fn, r) => `${fn === '2w' ? '2-wire ' : fn === '4w' ? '4-wire ' : ''}${cal.label(fn, r)}`;
+  const m = /^(cal|calstep)-([^-]+)-(\d+)$/.exec(page), fc = /^calf-(.+)$/.exec(page);
+  if (fc) return [top, [CAL_CATS.find(c => c[0] === fc[1])[1], '']];
+  if (m) { const [, kind, fn, r] = m, c = cat(fn), list = [top, [c[1], `set:crumb:calf-${c[0]}`], [range(fn, +r), `set:crumb:cal-${fn}-${r}`]];
+    return kind === 'calstep' ? [...list, ['A point', '']] : list; }
+  if (page === 'files' || page === 'file') {
+    const path = ui.files.path, list = [top, ['Files', 'set:crumb:files|0'], ...path.map((f, i) => [f, `set:crumb:files|${i + 1}`])];
+    return page === 'file' ? [...list, [ui.files.file, '']] : list;
+  }
+  return [top, [pageName(page), '']];
+}
 // a page's name: the fixed ones, a range's calibration (cal-<function>-<range>), the guided step on it (calstep-...)
 function pageName(page) {
   if (page === 'files') return ui.files.path.length ? ui.files.path[ui.files.path.length - 1] : 'Files';
   if (page === 'file') return ui.files.file;
+  const fc = /^calf-(.+)$/.exec(page || '');
+  if (fc) return CAL_CATS.find(c => c[0] === fc[1])[1];
+  if (page === 'calfreq') return 'Frequency';
+  if (page === 'calpower') return 'Power';
   const m = /^(cal|calstep)-([^-]+)-(\d+)$/.exec(page);
   if (!m) return SET_PAGES[page];
   const t = `${FUNCS[m[2]].long}, ${cal.label(m[2], +m[3])}`;
@@ -881,10 +901,15 @@ function rowHtml(r) {
     case 'sw': return `<div class="srow${off}"${lk}>${name}<span class="sw${r.on ? ' on' : ''}" role="switch" aria-checked="${!!r.on}"${a}></span></div>`;
     case 'seg': return `<div class="srow${off}"${lk}>${name}${segs()}</div>`;
     case 'val': return `<div class="srow${off}"${lk}>${name}${held(a)}</div>`;
+    case 'link': return `<div class="slink" data-act="${r.act}"><span class="sn"><span class="sn1">${r.name}</span>${r.note ? `<span class="sn2">${r.note}</span>` : ''}</span><span class="slv">${r.value || ''}</span>`
+      + '<svg class="chev" width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><path d="M2.5 2.5L8 8L2.5 13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
     case 'fact': return `<div class="srow">${name}<span class="sfact"${hook}${r.warn ? ' style="color:var(--warn)"' : ''}>${r.value}</span></div>`;
     case 'cmd': case 'door': return `<div class="srow${off}"${lk}>${name}${command()}</div>`;
     case 'slider': return `<div class="srow">${name}${slide(10, W4 - 62)}</div>`;
     case 'pick': return setPick(r);
+    case 'calscale': return calScaleHtml(r);
+    case 'calhead': return calHeadHtml(r);
+    case 'calmeas': case 'calitem': return calItemHtml(r);
   } return '';
 }
 function settingsHtml(s) {
@@ -897,7 +922,7 @@ function settingsHtml(s) {
   const railBtn = (i, act, label) => B(act, 'hit44', `position:absolute;left:${GT.railX(i)}px;top:${GT.M}px;width:${GT.RW}px;height:${GT.RH}px;padding:0;font-size:14px;letter-spacing:.04em`, label);
   const sep = '<span style="display:inline-block;width:6px;height:6px;margin:0 12px 2px 8px;border-top:1.6px solid var(--dim);border-right:1.6px solid var(--dim);transform:rotate(45deg)"></span>';
   out.push(`<div class="a" style="left:${GT.M + 14}px;top:${GT.M}px;height:${GT.RH}px;display:flex;align-items:center;font-size:20px;white-space:nowrap">`
-    + (page ? `<span class="dim">${secName}</span>${sep}<span>${pageName(page)}</span>` : 'Settings') + '</div>'
+    + (page ? crumbs(secName, page).map(([label, act], i, all) => i < all.length - 1 ? `<button class="crumb" data-act="${act}">${label}</button>${sep}` : `<span>${label}</span>`).join('') : 'Settings') + '</div>'
     + (page ? railBtn(6, 'set:back', 'BACK') : '') + railBtn(7, 'set:close', 'CLOSE'));
   // the sections, the open one on a card-coloured piece; one may carry a dot: something there wants attention
   // (the column scrolls when its sections are more than it holds: the last one cut at its foot says there are more)
@@ -917,7 +942,7 @@ function settingsHtml(s) {
     else { if (!last || last.note) groups.push({ rows: [] }); groups[groups.length - 1].rows.push(r); }
   }
   const group = g => g.note ? `<div class="scard snote">${maskIcon('msg-' + g.note.sev, 16, g.note.sev === 'warn' ? 'var(--warn)' : 'var(--dim)')}<span>${g.note.text}</span></div>`
-    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}">${g.rows.map(rowHtml).join('')}</div>`;
+    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}${g.rows.some(r => r.t === 'calhead') ? ' scal' : ''}${g.rows.every(r => r.t === 'link') ? ' stiles' : ''}">${g.rows.map(rowHtml).join('')}</div>`;
   const pend = ui.applied !== netNow() && sec === 'network', listH = ch - (pend ? BAR_H + GT.GAP : 0);
   out.push(`<div class="a slist" data-slist="${sec}/${page || ''}" style="left:${cx}px;top:${top}px;width:${cw}px;height:${listH}px">${groups.map(group).join('')}</div>`
     // where the list is, when it is longer than the pane: a mark at the screen's edge (placed by live.js)
@@ -929,10 +954,12 @@ function settingsHtml(s) {
   // under its button (over it, where there is no room), and a touch anywhere else shuts it
   if (menu) { const items = menu === 'theme' ? Object.entries(PAL).map(([k, p]) => ({ name: p.name, on: app.pal === k, act: 'set:theme:' + k, swatch: [p.bg, p.value, p.on, p.text] }))
       : menu.startsWith('calpt|') ? calMenu(menu)
+      : menu.startsWith('calm|') ? calItemMenu(menu)
       : SET_MENUS[menu].map(([n, note]) => ({ name: n, note, on: ui.cfg[menu] === n, act: `set:pick:${menu}:${n}`, face: menu === 'font' ? n : '' }));
-    const mw = (menu.startsWith('calpt|') ? W3 : { theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
+    const mw = (menu.startsWith('calpt|') || menu.startsWith('calm|') ? W3 : { theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
     out.push(`<div class="a" data-act="set:menu:" style="left:0;top:0;width:1024px;height:600px;z-index:2"></div>`
       + `<div class="a clist smenu" data-smenu="${menu}" style="visibility:hidden;left:0;top:0;width:${mw}px;z-index:3">${items.map(setPick).join('')}</div>`); }
+  if (ui.cpop) out.push(calPopHtml());
   if (ui.kb) out.push(keyboardHtml(P));
   return `<div class="a" data-settings style="left:0;top:0;width:1024px;height:600px;z-index:60;background:${P.bg};--ground:${P.bg}">${out.join('')}</div>`;
 }

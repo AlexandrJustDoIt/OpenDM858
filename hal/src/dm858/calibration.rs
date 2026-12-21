@@ -1,14 +1,22 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The calibration a reading is decoded by: the factory's points of each function and range - the stock's files
-//! `cali_{function}_{range}.cal`, read once - and the user's own points, in the place of the factory's or beside them,
-//! kept in a file of their own (the factory's files are never written). With the user's switched on, a range reads by
-//! the factory's points with the user's in them. Its scale stays the factory's: the file's largest reference is the
-//! range's full scale, so a point past it (130 mV on 100 mV) adds a segment and rescales nothing.
+//! The calibration the meter reads by: the one place every function's corrections come from.
+//! - A range's points ([`in_use`]): the factory's - the stock's files `cali_{function}_{range}.cal`, read once and
+//!   never written - with the user's edits in them: points of the user's in the place of the factory's or beside them,
+//!   and factory points the user left out. Its scale stays the factory's: the file's largest reference is the range's
+//!   full scale, so a point past it (130 mV on 100 mV) adds a segment and rescales nothing.
+//! - Power's zeros and scales ([`power_cal`]): AC current's points for the amps, the user's power points for the rest.
+//! - The counter's crystal ([`crystal`]): the user's own figure, else what the meter found without them - timed against
+//!   NTP, kept from an earlier timing, or the factory's frequency calibration - else nominal.
+//!
+//! The user's edits live in a file of their own ([`UserCal`]): their measurements, at the factory's points or at values
+//! of their own, as many at a value as they take - and for each value what it reads by. There is no second calibration
+//! to switch to.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use super::frontend::WireFunction;
@@ -23,12 +31,12 @@ pub struct Point {
     pub reference: f64,
 }
 
-/// How a point of the user's came about.
+/// How a measurement of the user's came about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum How {
-    /// The guided step: the reference on the input, the mean of readings.
+    /// MEASURE: the reference on the input, the mean of readings.
     Measured,
-    /// Typed by hand: its reference or its count (from a certificate).
+    /// Typed by hand: its count, from a record.
     Typed,
 }
 
@@ -41,62 +49,208 @@ impl How {
     }
 }
 
-/// A point of the user's in a function's and range's file: in the place of the factory's point `over` (its index in
-/// the file), or beside them; when it was made, in seconds since 1970.
+/// A value of a range's file a measurement is at: one of the factory's points (its index in the file), or one of the
+/// user's own (its nominal value, in the file's unit).
+#[derive(Clone, Copy, Debug)]
+pub enum Value {
+    Factory(u8),
+    Own(f64),
+}
+
+impl PartialEq for Value {
+    /// The same factory point, or values of the user's within a billionth of each other.
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Factory(i), Self::Factory(j)) => i == j,
+            (Self::Own(a), Self::Own(b)) => (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(f64::MIN_POSITIVE),
+            _ => false,
+        }
+    }
+}
+
+/// A measurement of the user's at a value of a function's and range's file.
+/// - `over`: the factory point it is at (its index in the file); none for a value of the user's own, `at` (its nominal
+///   value, the file's unit - for a factory point's, that point's reference).
+/// - `point`: the converter's count, and the reference's exact value it reads as (the file's unit).
+/// - How and when it was made (seconds since 1970); `id`, its number among the user's, by which a choice names it.
+/// - `spread`: the standard deviation of the readings it is the mean of, in counts (0 typed).
+/// - `uncertainty`: the reference's, as its certificate gives it - % of the value, and a floor in the function's plain
+///   unit; none where not given.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserPoint {
     pub function: u8,
     pub range: u8,
     pub over: Option<u8>,
+    pub at: f64,
     pub point: Point,
     pub how: How,
     pub when: u64,
+    pub id: u32,
+    pub spread: f64,
+    pub uncertainty: Option<(f64, f64)>,
 }
 
-/// The user's calibration: whether the meter reads by it, the uncertainty of the user's reference (% of its value,
-/// asked once, at the first point), and the points.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UserCal {
-    pub on: bool,
-    pub uncertainty: Option<f64>,
-    pub points: Vec<UserPoint>,
-}
-
-impl Default for UserCal {
-    fn default() -> Self {
-        Self { on: true, uncertainty: None, points: Vec::new() }
+impl UserPoint {
+    /// The value it is at.
+    pub fn value(&self) -> Value {
+        self.over.map_or(Value::Own(self.at), Value::Factory)
     }
 }
 
+/// What a value reads by: a measurement of the user's (its id), the factory's point, or nothing - inactive: the range
+/// reads between its neighbours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Mine(u32),
+    Factory,
+    Inactive,
+}
+
+/// The user's choice of what a value of a function's and range's file reads by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Use {
+    pub function: u8,
+    pub range: u8,
+    pub value: Value,
+    pub choice: Choice,
+}
+
+/// The user's calibration: their choices of what values read by (a value without one reads by its newest measurement,
+/// else the factory's point, else nothing - [`UserCal::choice`]), their measurements, and the crystal's error as the
+/// user typed it (ppb, and when, in seconds since 1970).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserCal {
+    pub uses: Vec<Use>,
+    pub points: Vec<UserPoint>,
+    pub crystal: Option<(i64, u64)>,
+}
+
 impl UserCal {
-    /// The user's points of a function's and range's file.
+    /// The user's measurements of a function's and range's file.
     pub fn of(&self, function: u8, range: u8) -> impl Iterator<Item = &UserPoint> {
         self.points.iter().filter(move |p| p.function == function && p.range == range)
     }
 
-    /// From its file: a line `on yes`/`on no`, `uncertainty 0.002` (%), and a line a point - `point` function range
-    /// over count reference how when, the over a factory point's index or `-`. Lines it does not know are left out.
+    /// The user's measurements at a value, the newest first.
+    pub fn at(&self, function: u8, range: u8, value: Value) -> Vec<&UserPoint> {
+        let mut v: Vec<&UserPoint> = self.of(function, range).filter(|p| p.value() == value).collect();
+        v.sort_by(|a, b| b.when.cmp(&a.when).then(b.id.cmp(&a.id)));
+        v
+    }
+
+    /// The user's choice for a value; none: it reads by the default ([`UserCal::choice`]).
+    pub fn chosen(&self, function: u8, range: u8, value: Value) -> Option<Choice> {
+        self.uses.iter().find(|u| u.function == function && u.range == range && u.value == value).map(|u| u.choice)
+    }
+
+    /// What a value reads by: the user's choice while it stands - a measurement still there, the factory's point where
+    /// the value is one (`factory`), nothing - else its newest measurement, else the factory's point, else nothing.
+    pub fn choice(&self, function: u8, range: u8, value: Value, factory: bool) -> Choice {
+        let mine = self.at(function, range, value);
+        match self.chosen(function, range, value) {
+            Some(Choice::Mine(id)) if mine.iter().any(|p| p.id == id) => return Choice::Mine(id),
+            Some(Choice::Factory) if factory => return Choice::Factory,
+            Some(Choice::Inactive) => return Choice::Inactive,
+            _ => {}
+        }
+        mine.first().map_or(if factory { Choice::Factory } else { Choice::Inactive }, |p| Choice::Mine(p.id))
+    }
+
+    /// A value's choice set, or (none) back to the default.
+    pub fn set_choice(&mut self, function: u8, range: u8, value: Value, choice: Option<Choice>) {
+        self.uses.retain(|u| !(u.function == function && u.range == range && u.value == value));
+        if let Some(choice) = choice {
+            self.uses.push(Use { function, range, value, choice });
+        }
+    }
+
+    /// The number a new measurement takes: one past the largest.
+    pub fn next_id(&self) -> u32 {
+        self.points.iter().map(|p| p.id).max().unwrap_or(0) + 1
+    }
+
+    /// From its file, a line each:
+    /// - `crystal` ppb when;
+    /// - `use` function range over at choice - a value's choice: the factory point's index (`over`) or `-` and the
+    ///   user's value (`at`), then a measurement's id, `factory` or `inactive`;
+    /// - `point` function range over at count reference how when id spread pct floor - a measurement: `over` a factory
+    ///   point's index or `-`, `pct` and `floor` `-` where not given. A point line may stop after `when` (its value its
+    ///   reference, no uncertainty, a number of its own);
+    /// - `off` function range index - that factory point inactive;
+    /// - `uncertainty` function range pct floor - the range's measurements without one of their own take it.
+    ///
+    /// Lines it does not know, and broken ones, are left out.
     pub fn parse(text: &str) -> Self {
         let mut cal = Self::default();
+        let mut ranges: Vec<(u8, u8, f64, f64)> = Vec::new();
+        let num = |v: &str| v.parse::<f64>().ok().filter(|x| x.is_finite());
+        let size = |v: &str| num(v).filter(|x| *x >= 0.0);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let w: Vec<&str> = line.split_whitespace().collect();
             match w.as_slice() {
-                ["on", v] => cal.on = *v == "yes",
-                ["uncertainty", v] => cal.uncertainty = v.parse().ok().filter(|u: &f64| u.is_finite() && *u >= 0.0),
-                ["point", f, r, over, count, reference, how, when] => {
-                    let point = (|| {
+                ["crystal", ppb, when] => {
+                    if let Ok(ppb) = ppb.parse::<i64>() {
+                        cal.crystal = Some((ppb, when.parse().unwrap_or(0)));
+                    }
+                }
+                ["use", f, r, over, at, choice] => {
+                    let u = (|| {
+                        let value = if *over == "-" { Value::Own(num(at)?) } else { Value::Factory(over.parse().ok()?) };
+                        let choice = match *choice {
+                            "factory" => Choice::Factory,
+                            "inactive" => Choice::Inactive,
+                            id => Choice::Mine(id.parse().ok()?),
+                        };
+                        Some(Use { function: f.parse().ok()?, range: r.parse().ok()?, value, choice })
+                    })();
+                    cal.uses.extend(u);
+                }
+                ["point", f, r, over, rest @ ..] if rest.len() == 4 || rest.len() == 9 => {
+                    let p = (|| {
+                        let (at, rest) = if rest.len() == 9 { (Some(num(rest[0])?), &rest[1..]) } else { (None, rest) };
+                        let point = Point { count: num(rest[0])?, reference: num(rest[1])? };
+                        let (id, spread, uncertainty) = match rest {
+                            [_, _, _, _, id, spread, pct, floor] => {
+                                (id.parse().ok()?, size(spread).unwrap_or(0.0), size(pct).zip(size(floor)))
+                            }
+                            _ => (0, 0.0, None),
+                        };
                         Some(UserPoint {
                             function: f.parse().ok()?,
                             range: r.parse().ok()?,
                             over: if *over == "-" { None } else { Some(over.parse().ok()?) },
-                            point: Point { count: count.parse().ok().filter(|c: &f64| c.is_finite())?, reference: reference.parse().ok().filter(|v: &f64| v.is_finite())? },
-                            how: if *how == "typed" { How::Typed } else { How::Measured },
-                            when: when.parse().unwrap_or(0),
+                            at: at.unwrap_or(point.reference),
+                            point,
+                            how: if rest[2] == "typed" { How::Typed } else { How::Measured },
+                            when: rest[3].parse().unwrap_or(0),
+                            id,
+                            spread,
+                            uncertainty,
                         })
                     })();
-                    cal.points.extend(point);
+                    cal.points.extend(p);
+                }
+                ["off", f, r, i] => {
+                    if let (Ok(function), Ok(range), Ok(i)) = (f.parse(), r.parse(), i.parse()) {
+                        cal.uses.push(Use { function, range, value: Value::Factory(i), choice: Choice::Inactive });
+                    }
+                }
+                ["uncertainty", f, r, pct, floor] => {
+                    if let (Ok(f), Ok(r), Some(pct), Some(floor)) = (f.parse(), r.parse(), size(pct), size(floor)) {
+                        ranges.push((f, r, pct, floor));
+                    }
                 }
                 _ => {}
+            }
+        }
+        // a measurement without a number takes the next free one; a range's uncertainty goes to its measurements
+        // without one of their own
+        for (next, p) in (cal.next_id()..).zip(cal.points.iter_mut().filter(|p| p.id == 0)) {
+            p.id = next;
+        }
+        for (f, r, pct, floor) in ranges {
+            for p in cal.points.iter_mut().filter(|p| p.function == f && p.range == r && p.uncertainty.is_none()) {
+                p.uncertainty = Some((pct, floor));
             }
         }
         cal
@@ -104,25 +258,86 @@ impl UserCal {
 
     /// As its file holds it ([`UserCal::parse`]).
     pub fn text(&self) -> String {
-        let mut out = String::from("# The user's calibration (OpenDM858): points over the factory's, which are never written.\n");
-        out.push_str(&format!("on {}\n", if self.on { "yes" } else { "no" }));
-        if let Some(u) = self.uncertainty {
-            out.push_str(&format!("uncertainty {u}\n"));
+        let mut out = String::from("# The user's calibration (OpenDM858): measurements beside the factory's points, which are never written.\n");
+        if let Some((ppb, when)) = self.crystal {
+            out.push_str(&format!("crystal {ppb} {when}\n"));
+        }
+        for u in &self.uses {
+            let (over, at) = match u.value {
+                Value::Factory(i) => (i.to_string(), "-".to_string()),
+                Value::Own(a) => ("-".to_string(), a.to_string()),
+            };
+            let choice = match u.choice {
+                Choice::Mine(id) => id.to_string(),
+                Choice::Factory => "factory".to_string(),
+                Choice::Inactive => "inactive".to_string(),
+            };
+            out.push_str(&format!("use {} {} {over} {at} {choice}\n", u.function, u.range));
         }
         for p in &self.points {
             let over = p.over.map_or("-".to_string(), |i| i.to_string());
-            out.push_str(&format!("point {} {} {over} {} {} {} {}\n", p.function, p.range, p.point.count, p.point.reference, p.how.word(), p.when));
+            let (pct, floor) = p.uncertainty.map_or(("-".to_string(), "-".to_string()), |(a, b)| (a.to_string(), b.to_string()));
+            out.push_str(&format!(
+                "point {} {} {over} {} {} {} {} {} {} {} {pct} {floor}\n",
+                p.function,
+                p.range,
+                p.at,
+                p.point.count,
+                p.point.reference,
+                p.how.word(),
+                p.when,
+                p.id,
+                p.spread
+            ));
         }
         out
     }
 }
 
-/// The factory's points with the user's: each of the user's in the place of the one it is over, the others added.
-pub fn merge(factory: &[Point], user: &[&UserPoint]) -> Vec<Point> {
-    let mut out: Vec<Point> =
-        factory.iter().enumerate().map(|(i, p)| user.iter().find(|u| u.over == Some(i as u8)).map_or(*p, |u| u.point)).collect();
-    out.extend(user.iter().filter(|u| u.over.is_none_or(|i| usize::from(i) >= factory.len())).map(|u| u.point));
-    out
+/// What [`pick`] gives: the points, the uncertainty beside each, and whether any value reads otherwise than the
+/// factory's point.
+pub type Picked = (Vec<Point>, Vec<Option<(f64, f64)>>, bool);
+
+/// The points a range reads by, from its factory's (`factory`, of `function`'s and `range`'s file) and the user's
+/// calibration: each factory point's value by its choice - the factory's, a measurement of the user's, or nothing -
+/// then each value of the user's own by its. Beside each point the uncertainty of the reference behind it where it is
+/// a measurement of the user's (0 not given), none for the factory's; and whether any value reads otherwise than the
+/// factory's point.
+pub fn pick(factory: &[Point], function: u8, range: u8, cal: &UserCal) -> Picked {
+    let (mut points, mut own, mut mine) = (Vec::new(), Vec::new(), false);
+    let take = |id: u32, points: &mut Vec<Point>, own: &mut Vec<Option<(f64, f64)>>| {
+        if let Some(u) = cal.points.iter().find(|u| u.id == id) {
+            points.push(u.point);
+            own.push(Some(u.uncertainty.unwrap_or((0.0, 0.0))));
+        }
+    };
+    for (i, p) in factory.iter().enumerate() {
+        match cal.choice(function, range, Value::Factory(i as u8), true) {
+            Choice::Factory => {
+                points.push(*p);
+                own.push(None);
+            }
+            Choice::Mine(id) => {
+                take(id, &mut points, &mut own);
+                mine = true;
+            }
+            Choice::Inactive => mine = true,
+        }
+    }
+    // the user's own values, each once (one at a factory index the file has not is a value of its own too)
+    let mut done: Vec<Value> = Vec::new();
+    for u in cal.of(function, range) {
+        let v = u.value();
+        if matches!(v, Value::Factory(i) if usize::from(i) < factory.len()) || done.contains(&v) {
+            continue;
+        }
+        done.push(v);
+        if let Choice::Mine(id) = cal.choice(function, range, v, false) {
+            take(id, &mut points, &mut own);
+            mine = true;
+        }
+    }
+    (points, own, mine)
 }
 
 /// The points of a calibration file for `function` and `range`: records of 24 bytes (u32 function, u32 range, f64
@@ -230,27 +445,90 @@ pub fn factory_files() -> Vec<PathBuf> {
 
 static USER: RwLock<Option<Arc<UserCal>>> = RwLock::new(None);
 
-/// The user's calibration from now on (the app's, read from its file and changed in the settings).
+/// The user's edits from now on (the app's, read from its file and changed in the settings).
 pub fn set_user(cal: UserCal) {
+    let crystal = cal.crystal;
     *USER.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(cal));
+    publish_crystal(crystal.map(|c| c.0));
 }
 
-/// The user's calibration as the meter reads by it now.
+/// The user's edits as the meter reads by them now.
 pub fn user() -> Arc<UserCal> {
     USER.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
-/// The points a function's and range's file reads by now, its path, the factory's largest reference (the range's full
-/// scale in the file's unit, which maps a reference to the reading), and whether any of the points is the user's.
+/// Where the crystal's figure in use comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrystalSource {
+    /// The user's own, typed.
+    Yours,
+    /// Timed against NTP in this run.
+    Timed,
+    /// Timed against NTP in an earlier run, kept.
+    Kept,
+    /// The factory's frequency calibration ([`factory_crystal_ppb`]).
+    Factory,
+    /// Nothing to go by: the nominal 4.9152 MHz.
+    Nominal,
+}
+
+impl CrystalSource {
+    const ALL: [Self; 5] = [Self::Yours, Self::Timed, Self::Kept, Self::Factory, Self::Nominal];
+
+    fn of(i: u8) -> Self {
+        Self::ALL.get(usize::from(i)).copied().unwrap_or(Self::Nominal)
+    }
+}
+
+/// The crystal's figure the counter goes by, ppb, and its source; the meter's own (no user's), ppb, and its source.
+/// Published whole: the counter reads it for every frequency, and it changes only on an edit or a timing.
+static CRYSTAL: AtomicI64 = AtomicI64::new(0);
+static CRYSTAL_SOURCE: AtomicU8 = AtomicU8::new(CrystalSource::Nominal as u8);
+static AUTO: AtomicI64 = AtomicI64::new(0);
+static AUTO_SOURCE: AtomicU8 = AtomicU8::new(CrystalSource::Nominal as u8);
+
+/// The crystal as the meter found it without the user (the app's timebase): timed against NTP, kept from an earlier
+/// timing, or the factory's; the user's own figure, where there is one, still goes first.
+pub fn set_crystal_auto(ppb: i64, source: CrystalSource) {
+    AUTO.store(ppb, Ordering::Relaxed);
+    AUTO_SOURCE.store(source as u8, Ordering::Relaxed);
+    publish_crystal(user().crystal.map(|c| c.0));
+}
+
+fn publish_crystal(yours: Option<i64>) {
+    let (ppb, source) = match yours {
+        Some(p) => (p, CrystalSource::Yours),
+        None => crystal_auto(),
+    };
+    CRYSTAL.store(ppb, Ordering::Relaxed);
+    CRYSTAL_SOURCE.store(source as u8, Ordering::Relaxed);
+}
+
+/// How far the crystal runs from its nominal 4.9152 MHz, ppb (positive: fast), as the counter goes by it, and where
+/// that comes from: the user's own figure, else the meter's ([`crystal_auto`]).
+pub fn crystal() -> (i64, CrystalSource) {
+    (CRYSTAL.load(Ordering::Relaxed), CrystalSource::of(CRYSTAL_SOURCE.load(Ordering::Relaxed)))
+}
+
+/// The crystal as the meter found it without the user ([`set_crystal_auto`]); nominal until the app tells it.
+pub fn crystal_auto() -> (i64, CrystalSource) {
+    (AUTO.load(Ordering::Relaxed), CrystalSource::of(AUTO_SOURCE.load(Ordering::Relaxed)))
+}
+
+/// The points a function's and range's file reads by now, beside each the uncertainty of the reference behind it where
+/// it is a measurement of the user's (% of the value and a floor in the plain unit; 0 not given) - none for the
+/// factory's; its path, the factory's largest reference (the range's full scale in the file's unit, which maps a
+/// reference to the reading), and whether any value reads otherwise than the factory's point.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InUse {
     pub points: Vec<Point>,
+    pub own: Vec<Option<(f64, f64)>>,
     pub path: String,
     pub full: f64,
     pub mine: bool,
 }
 
-/// The points `function`'s and `range`'s file reads by: the factory's, with the user's in them while those are on.
+/// The points `function`'s and `range`'s file reads by: the factory's, with the user's edits in them.
 pub fn in_use(function: u8, range: u8) -> Option<InUse> {
     in_use_by(function, range, &user())
 }
@@ -259,9 +537,8 @@ pub fn in_use(function: u8, range: u8) -> Option<InUse> {
 pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
     let (factory, path) = factory(function, range)?;
     let full = factory.iter().map(|p| p.reference.abs()).fold(0.0, f64::max);
-    let mine: Vec<&UserPoint> = if cal.on { cal.of(function, range).collect() } else { Vec::new() };
-    let points = if mine.is_empty() { factory } else { merge(&factory, &mine) };
-    Some(InUse { points, path, full, mine: !mine.is_empty() })
+    let (points, own, mine) = pick(&factory, function, range, cal);
+    Some(InUse { points, own, path, full, mine })
 }
 
 /// The file a configuration reads by: none for those decoded without one (frequency and period are counts against the
@@ -324,6 +601,37 @@ pub fn count_for(function: WireFunction, range: i8, value: f64, m: Model, cal: &
     count_at(&u.points, value * u.full / file_full_scale(function, range, m))
 }
 
+/// What a count reads as on `function`'s `range` by the points the user's calibration `cal` puts in use, in the
+/// function's plain unit: the decode, as a calibration step shows the count it measured.
+pub fn value_at(function: WireFunction, range: i8, count: f64, m: Model, cal: &UserCal) -> Option<f64> {
+    let (f, r) = file_of(function, range)?;
+    let u = in_use_by(f, r, cal)?;
+    Some(reference_at(&u.points, count)? * file_full_scale(function, range, m) / u.full)
+}
+
+/// The uncertainty of the user's references behind a reading of `value` (the function's plain unit) on `function`'s
+/// `range`, by the user's calibration `cal`: % of the value and a floor in the plain unit ([`own_at`]); none where the
+/// reading stands between two factory points - the data sheet's year holds there - and on a range without a file.
+pub fn own_uncertainty(function: WireFunction, range: i8, value: f64, m: Model, cal: &UserCal) -> Option<(f64, f64)> {
+    let (f, r) = file_of(function, range)?;
+    let u = in_use_by(f, r, cal)?;
+    own_at(&u.points, &u.own, value * u.full / file_full_scale(function, range, m))
+}
+
+/// The reference uncertainty a reading at `x` (the file's unit) carries on `points`, `own` beside each: the decode
+/// reads it on the line between two points - the two it lies between, or the outer two past them. Where either is a
+/// measurement of the user's, the larger % and the larger floor of the two (one: its own); none where both are the
+/// factory's.
+pub fn own_at(points: &[Point], own: &[Option<(f64, f64)>], x: f64) -> Option<(f64, f64)> {
+    if points.len() < 2 || own.len() != points.len() || !x.is_finite() || own.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut by: Vec<usize> = (0..points.len()).collect();
+    by.sort_by(|a, b| points[*a].reference.total_cmp(&points[*b].reference));
+    let k = by.windows(2).position(|w| x <= points[w[1]].reference).unwrap_or(by.len() - 2);
+    [by[k], by[k + 1]].iter().filter_map(|&i| own[i]).reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+}
+
 /// What the factory's points alone read a count as on `function`'s `range`, in the function's plain unit.
 pub fn factory_reads(function: WireFunction, range: i8, count: f64, m: Model) -> Option<f64> {
     let (f, r) = file_of(function, range)?;
@@ -381,13 +689,9 @@ pub fn power_cal(range: i8, m: Model, cal: &UserCal) -> Option<PowerCal> {
     })
 }
 
-/// A power point of the user's, while the user's calibration is on: the newest at `place`.
+/// A power point of the user's: the newest at `place`.
 pub fn power_point(cal: &UserCal, place: u8) -> Option<Point> {
-    if cal.on {
-        cal.of(POWER_FILE, place).last().map(|p| p.point)
-    } else {
-        None
-    }
+    cal.of(POWER_FILE, place).last().map(|p| p.point)
 }
 
 /// The volts' scale by the user's points: a count from the volts' true zero - the scale's point over the converter's
@@ -463,9 +767,8 @@ mod tests {
         let mut cal = UserCal { points: vec![point], ..UserCal::default() };
         let ratio = power_amps_ratio(&cal).unwrap();
         assert!((ratio - 2.0042 / (over * per)).abs() < 1e-12 && (3.0..3.1).contains(&ratio), "{ratio}");
-        cal.on = false;
-        assert_eq!(power_amps_ratio(&cal), None, "the user's calibration off");
-        assert_eq!(power_amps_ratio(&UserCal::default()), None, "no point");
+        cal.points.clear();
+        assert_eq!(power_amps_ratio(&cal), None, "no point");
         assert!(power_amps_ratio_point(1000.0, per, 0.29, 3.0).is_err(), "under a tenth of the range");
         assert!(power_amps_ratio_point(over * 3.0, per, 2.0042, 3.0).is_err(), "near 1: the old scale's counts");
     }
@@ -484,15 +787,18 @@ mod tests {
         assert_eq!(power_volts_scale(&cal), Some((62_470.0, 10.0)));
         cal.points.push(pt(POWER_VOLTS_ZERO, 240.0, 0.0));
         assert_eq!(power_volts_scale(&cal), Some((62_230.0, 10.0)), "from the zero");
-        cal.on = false;
-        assert_eq!(power_volts_scale(&cal), None, "the user's calibration off");
-        let flat =
-            UserCal { points: vec![pt(POWER_VOLTS_SCALE, 240.0, 10.0), pt(POWER_VOLTS_ZERO, 240.0, 0.0)], ..cal };
-        assert_eq!(power_volts_scale(&UserCal { on: true, ..flat }), None, "a scale at its own zero is none");
+        let flat = UserCal { points: vec![pt(POWER_VOLTS_SCALE, 240.0, 10.0), pt(POWER_VOLTS_ZERO, 240.0, 0.0)], ..cal };
+        assert_eq!(power_volts_scale(&flat), None, "a scale at its own zero is none");
     }
 
     fn up(over: Option<u8>, count: f64, reference: f64) -> UserPoint {
-        UserPoint { function: 0, range: 0, over, point: Point { count, reference }, how: How::Measured, when: 1 }
+        let point = Point { count, reference };
+        UserPoint { function: 0, range: 0, over, at: reference, point, how: How::Measured, when: 1, id: 0, spread: 0.0, uncertainty: None }
+    }
+
+    /// A measurement of the user's: at a factory point (`over`) or a value of their own (`at`), made `when`, its id.
+    fn meas(over: Option<u8>, at: f64, count: f64, when: u64, id: u32, unc: Option<(f64, f64)>) -> UserPoint {
+        UserPoint { at, when, id, uncertainty: unc, ..up(over, count, at) }
     }
 
     /// The frequency file's points give the crystal they were counted with: points as the stock writes them (whole
@@ -513,26 +819,71 @@ mod tests {
         assert_eq!(crystal_ppb_of(&[Point { count: 0.0, reference: 0.0 }]), None);
     }
 
-    /// The user's points go in the place of the factory's they are over, the others beside them.
+    /// What a range reads by: each factory point's value its newest measurement of the user's, unless a choice says
+    /// otherwise - an older one, the factory's, nothing; a value of the user's own beside them; a choice of a
+    /// measurement that is gone goes back to the default.
     #[test]
-    fn the_users_points_take_their_places() {
+    fn each_value_reads_by_its_choice() {
         let factory = [Point { count: 0.0, reference: 0.0 }, Point { count: 100.0, reference: 1.0 }];
-        let (a, b) = (up(Some(1), 101.0, 1.0), up(None, 130.0, 1.3));
-        let m = merge(&factory, &[&a, &b]);
-        assert_eq!(m, [factory[0], Point { count: 101.0, reference: 1.0 }, Point { count: 130.0, reference: 1.3 }]);
-        assert_eq!(merge(&factory, &[]), factory, "none: the factory's");
-        let stray = up(Some(9), 5.0, 0.05);
-        assert_eq!(merge(&factory, &[&stray]).len(), 3, "over a point the file has not: beside them");
+        let (old, new) = (meas(Some(1), 1.0, 101.0, 10, 1, Some((0.005, 5e-6))), meas(Some(1), 1.0, 102.0, 20, 2, Some((0.002, 3e-6))));
+        let own = meas(None, 1.3, 130.0, 30, 3, None);
+        let mut cal = UserCal { points: vec![old, new, own], ..UserCal::default() };
+        let pts = |cal: &UserCal| pick(&factory, 0, 0, cal);
+        let (p, u, mine) = pts(&cal);
+        assert_eq!(p.iter().map(|q| q.count).collect::<Vec<_>>(), [0.0, 102.0, 130.0], "the newest, and the own value");
+        assert_eq!(u, [None, Some((0.002, 3e-6)), Some((0.0, 0.0))], "the uncertainty behind each; 0 not given");
+        assert!(mine);
+        cal.set_choice(0, 0, Value::Factory(1), Some(Choice::Mine(1)));
+        assert_eq!(pts(&cal).0[1].count, 101.0, "the older one chosen");
+        cal.set_choice(0, 0, Value::Factory(1), Some(Choice::Factory));
+        assert_eq!(pts(&cal).0[1], factory[1], "the factory's chosen");
+        cal.set_choice(0, 0, Value::Factory(1), Some(Choice::Inactive));
+        cal.set_choice(0, 0, Value::Own(1.3), Some(Choice::Inactive));
+        assert_eq!(pts(&cal).0, [factory[0]], "inactive: no point");
+        cal.set_choice(0, 0, Value::Factory(1), Some(Choice::Mine(9)));
+        assert_eq!(pts(&cal).0[1].count, 102.0, "a choice of one that is gone: the newest");
+        assert_eq!(pick(&factory, 0, 0, &UserCal::default()), (factory.to_vec(), vec![None, None], false), "none: the factory's");
     }
 
-    /// The file round-trips; lines it does not know, and broken points, are left out.
+    /// A reading carries the uncertainty of the user's references behind the line it is read on: between a factory
+    /// point and one of the user's, theirs; between two of the user's, the larger of each term; between two factory
+    /// points, none - and past the outer points, the outer line's.
+    #[test]
+    fn a_reading_carries_the_references_behind_its_line() {
+        let pt = |reference: f64| Point { count: reference * 1000.0, reference };
+        let points = [pt(-100.0), pt(0.0), pt(70.0), pt(100.0)];
+        let own = [None, Some((0.005, 5e-6)), None, Some((0.002, 3e-6))];
+        assert_eq!(own_at(&points, &own, 85.0), Some((0.002, 3e-6)), "70 (factory) to 100 (mine)");
+        assert_eq!(own_at(&points, &own, 30.0), Some((0.005, 5e-6)), "0 (mine) to 70 (factory)");
+        assert_eq!(own_at(&points, &own, -50.0), Some((0.005, 5e-6)), "-100 (factory) to 0 (mine)");
+        assert_eq!(own_at(&points, &own, 120.0), Some((0.002, 3e-6)), "past 100: the outer line");
+        let both = [None, Some((0.005, 1e-6)), Some((0.001, 4e-6)), None];
+        assert_eq!(own_at(&points, &both, 50.0), Some((0.005, 4e-6)), "two of mine: each term's larger");
+        assert_eq!(own_at(&points, &[None; 4], 50.0), None, "the factory's alone");
+        assert_eq!(own_at(&points[..1], &own[..1], 0.0), None, "one point is no line");
+    }
+
+    /// The file round-trips; a point line that stops after its time, an `off` and an `uncertainty` line read as
+    /// what they say; lines it does not know, and broken ones, are left out.
     #[test]
     fn the_users_file_reads_back() {
-        let cal = UserCal { on: false, uncertainty: Some(0.002), points: vec![up(None, 7_621_412.0, 130.0021), UserPoint { how: How::Typed, over: Some(1), ..up(Some(1), -5.5, -100.0) }] };
+        let uses = vec![
+            Use { function: 0, range: 0, value: Value::Factory(3), choice: Choice::Inactive },
+            Use { function: 0, range: 0, value: Value::Factory(1), choice: Choice::Mine(2) },
+            Use { function: 0, range: 1, value: Value::Own(130.0), choice: Choice::Factory },
+        ];
+        let points = vec![
+            meas(None, 130.0, 7_621_412.0, 9, 1, Some((0.002, 3e-6))),
+            UserPoint { how: How::Typed, spread: 3.5, point: Point { count: -5.5, reference: -100.0012 }, ..meas(Some(1), -100.0, 0.0, 8, 2, None) },
+        ];
+        let cal = UserCal { uses, points, crystal: Some((37_070, 9)) };
         assert_eq!(UserCal::parse(&cal.text()), cal);
-        let odd = UserCal::parse("on yes\npoint 0 0 - x 1 measured 0\nwhat now\nuncertainty -1\npoint 0 1 2 5 0.3 typed 7\n");
-        assert!(odd.on && odd.uncertainty.is_none() && odd.points.len() == 1 && odd.points[0].over == Some(2));
-        assert_eq!(UserCal::parse(""), UserCal::default(), "no file: on, nothing in it");
+        let short = UserCal::parse("point 0 1 2 5 0.3 typed 7\npoint 0 1 - 9 1.3 measured 8\noff 0 1 4\nuncertainty 0 1 0.01 2e-6\n");
+        assert_eq!(short.points.iter().map(|p| (p.id, p.at, p.uncertainty)).collect::<Vec<_>>(), [(1, 0.3, Some((0.01, 2e-6))), (2, 1.3, Some((0.01, 2e-6)))]);
+        assert_eq!(short.uses, [Use { function: 0, range: 1, value: Value::Factory(4), choice: Choice::Inactive }]);
+        let odd = UserCal::parse("on no\npoint 0 0 - x 1 measured 0\nwhat now\nuncertainty -1\nuse 0 0 - x 3\n");
+        assert!(odd.points.is_empty() && odd.uses.is_empty());
+        assert_eq!(UserCal::parse(""), UserCal::default(), "no file: nothing in it");
     }
 
     /// The records of a file: those of its function and range, two at least.

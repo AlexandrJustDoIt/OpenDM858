@@ -64,25 +64,25 @@
 //!                       second (name or off),
 //!                       second_display (2ND read-out text), beeper (on|off), toast (contains),
 //!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first: list:range|rate|math|sensor|face|theme|span|filter|calpoint,
-//!                       limits (the LIMITS panel), settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or
-//!                       none), settings (what they
-//!                       show: measurement, calibration, display, sound, network, time, usb, updates, system, about,
-//!                       network/wifi, about/hardware, calibration/dcv-0 (a range's points), calibration/dcv-0/step
-//!                       (the step measuring a point of it); or none), brightness (percent), section (the view under the
-//!                       reading: trend|histogram|statistics|second|energy), trend_span (the span's name: 1 min, 37 s),
-//!                       trend_points (readings in the trend's history), trend_view (live|paused), trend_cursors
-//!                       (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL] (the values' magnification
-//!                       over their fitted scale, within TOL, 1e-9 by default), update (not checked, checking, up to date,
-//!                       VERSION available, downloading N%, failed, ...), filter (its name: Off, Moving 10, ...),
-//!                       readings (the core's readings so far),
-//!                       lost (conversions the core missed), stats_n (readings in the statistics), stats_mean V [TOL]
-//!                       (their mean within TOL, 1e-9 by default), curtain (shut | open | its pane: accuracy,
-//!                       network, usb, software, power), messages (how many the curtain lists), message (one
-//!                       contains), lock (on|off), logging (on|off), remote (on|off), stick (its name, or none),
-//!                       clock (2026-01-15 09:30, or lost), offset (+02:00), cal_mine RANGE N (the user's
-//!                       calibration points of a range, dcv-0), cal_step (none|set|measuring|done), cal_use (on|off),
-//!                       tune (the limit test's last tune: chime, fail or none), tunes (how many it has played)
+//!                       overlays (what is open, bottom first:
+//!                       list:range|rate|math|sensor|face|theme|span|filter|calmeas, measure, limits
+//!                       (the LIMITS panel), settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none),
+//!                       settings (what they show: measurement, calibration, display, sound, network, time, usb,
+//!                       updates, system, about, network/wifi, about/hardware, calibration/dcv-0 (a range's points),
+//!                       calibration/dcv-0/step (the step measuring a point of it); or none), brightness (percent),
+//!                       section (the view under the reading: trend|histogram|statistics|second|energy), trend_span
+//!                       (the span's name: 1 min, 37 s), trend_points (readings in the trend's history), trend_view
+//!                       (live|paused), trend_cursors (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL]
+//!                       (the values' magnification over their fitted scale, within TOL, 1e-9 by default), update (not
+//!                       checked, checking, up to date, VERSION available, downloading N%, failed, ...), filter (its
+//!                       name: Off, Moving 10, ...), readings (the core's readings so far), lost (conversions the core
+//!                       missed), stats_n (readings in the statistics), stats_mean V [TOL] (their mean within TOL, 1e-9
+//!                       by default), curtain (shut | open | its pane: accuracy, network, usb, software, power),
+//!                       messages (how many the curtain lists), message (one contains), lock (on|off), logging
+//!                       (on|off), remote (on|off), stick (its name, or none), clock (2026-01-15 09:30, or lost),
+//!                       offset (+02:00), cal_mine RANGE N (the user's calibration points of a range, dcv-0), cal_pop
+//!                       (none|set|measuring|done), tune (the limit test's last tune: chime, fail or none), tunes (how
+//!                       many it has played)
 //!   echo TEXT           print a line
 //!   toast TEXT          show TEXT in the message bar until the next key
 //!   # ...               comment
@@ -735,16 +735,19 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "cal_mine" => {
             let at = crate::app::calibration::CalRange::parse(w.get(1).ok_or("cal_mine RANGE N")?).ok_or("cal_mine: no such range")?;
             let want = w.get(2).ok_or("cal_mine RANGE N")?;
-            let got = app.cal.mine_count(at).to_string();
+            let got = app.cal.yours(at).to_string();
             return if got == *want { Ok(()) } else { Err(format!("cal_mine {} is {got}, expected {want}", at.word())) };
         }
-        "cal_step" => (
-            app.cal.step.as_ref().map_or("none".to_string(), |s| {
-                if s.running { "measuring".into() } else if s.result.is_some() { "done".into() } else { "set".into() }
+        "cal_pop" => (
+            app.cal.pop.as_ref().map_or("none".to_string(), |p| {
+                match p.phase {
+                    crate::app::calibration::PopPhase::Run => "measuring".into(),
+                    crate::app::calibration::PopPhase::Done => "done".into(),
+                    crate::app::calibration::PopPhase::Set => "set".into(),
+                }
             }),
             rest.to_ascii_lowercase(),
         ),
-        "cal_use" => ((if app.cal.user.on { "on" } else { "off" }).to_string(), rest.to_ascii_lowercase()),
         // a power step: none (its page not open), set, measuring, done (a result to save) or refused
         "power_cal" => (
             app.cal.power.as_ref().map_or("none".to_string(), |s| {

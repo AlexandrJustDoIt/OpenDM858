@@ -557,6 +557,7 @@ impl CoreMeter {
             duty_pct: r.aux.filter(|_| counter).map(f64::from),
             internal_temp_c: r.aux.filter(|_| f == Function::Sensor).map(f64::from),
             power: r.power,
+            count: self.snap.count,
         })
     }
 }

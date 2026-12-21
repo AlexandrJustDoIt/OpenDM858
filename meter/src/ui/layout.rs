@@ -525,6 +525,9 @@ pub(crate) const ROW_TWO: i32 = 72;
 const CONTROL_H: i32 = 40;
 /// A card's padding above its first row and under its last.
 const CARD_PAD: i32 = 8;
+/// A card of tiles (the calibration's): a 4 px frame of the card round them, 4 px between them; a tile 48 px.
+const TILE_FRAME: i32 = 4;
+const TILE_H: i32 = 48;
 /// A group's title: 16 px under the card before it, its text 18 px high, 8 px over its own card.
 const TITLE_ABOVE: i32 = 16;
 const TITLE_H: i32 = 18;
@@ -534,7 +537,14 @@ const REPORT_H: i32 = ROW_ONE;
 
 /// How high a row of the settings is: a line under its name makes it two.
 pub fn row_h(row: &Row) -> i32 {
-    if row.note.is_empty() { ROW_ONE } else { ROW_TWO }
+    match &row.kind {
+        // a range's scale with its words; a wiring, drawn; a step's result, large
+        Kind::Scale { .. } => 104,
+        Kind::Wiring(w) => super::wiring::row_h(w),
+        Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } => TILE_H,
+        _ if row.note.is_empty() => ROW_ONE,
+        _ => ROW_TWO,
+    }
 }
 
 /// The widths of the settings' controls, on the screen's grid: a key of the function row, two, three and four of them
@@ -575,7 +585,13 @@ impl RowView {
             Kind::Command { .. } => at(RAIL_W, CONTROL_H),
             Kind::Slider => at(W4, self.h),
             Kind::Pick { .. } => Some(Rect::new(PANE.x + INSET, PANE.y + self.y, PANE.w - 2 * INSET, self.h)),
+            // a tile: all of it, 4 px in from the card's edges; a value's "+" and a line's menu: a 40 px round button
+            Kind::Link { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
+            Kind::CalHead { .. } => at(40.0, 40),
+            Kind::CalItem { menu: Some(_), .. } => at(40.0, 40),
+            Kind::CalItem { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
             Kind::Choice { .. } | Kind::Fact { .. } => None,
+            Kind::Scale { .. } | Kind::Wiring(_) => None,
         }
     }
 }
@@ -619,14 +635,24 @@ pub fn settings_view(app: &App, page: Page) -> SettingsView {
             continue;
         }
         let top = y;
-        y += CARD_PAD;
-        for row in g.rows {
+        // (a card of the calibration's tiles and headers: framed, its rows 4 px apart)
+        let tiles = !g.rows.is_empty() && g.rows.iter().all(|r| matches!(r.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. }));
+        let pad = if tiles { TILE_FRAME } else { CARD_PAD };
+        y += pad;
+        let n = g.rows.len();
+        for (i, row) in g.rows.into_iter().enumerate() {
             let h = row_h(&row);
-            let pitch = if matches!(row.kind, Kind::Pick { .. }) { h + GAP } else { h };
+            let pitch = if matches!(row.kind, Kind::Pick { .. }) {
+                h + GAP
+            } else if tiles && i + 1 < n {
+                h + TILE_FRAME
+            } else {
+                h
+            };
             view.rows.push(RowView { row, y, h });
             y += pitch;
         }
-        y += CARD_PAD;
+        y += pad;
         view.cards.push(CardView { y: top, h: y - top, report: None });
         y += GAP;
     }
@@ -651,25 +677,13 @@ pub struct PickView {
 pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
     let pick = |name: &str, note: &str, on: bool, action: Action| PickView { name: name.into(), note: note.into(), face: String::new(), swatch: None, on, action };
     match kind {
-        // a calibration point's: measure it again, type its reference or its count, back to the factory's (an added one
-        // goes)
-        ListKind::CalPoint(p) => {
-            use crate::app::calibration::Whose;
-            use crate::app::settings::{cal_ref_text, count_text};
-            let mut out = vec![
-                pick("Measure it again", "Reference on the input", false, Action::CalAgain(p)),
-                pick("Type the reference", "From a certificate", false, Action::KbOpen(crate::keyboard::KbTarget::CalRef(p))),
-                pick("Type the count", "The converter\u{2019}s count", false, Action::KbOpen(crate::keyboard::KbTarget::CalCount(p))),
-            ];
-            match app.cal.point(p).map(|v| v.whose) {
-                Some(Whose::Mine { factory: Some(f), .. }) => {
-                    let was = format!("{} at {}", cal_ref_text(p.at, p.at.to_plain(f.reference)), count_text(f.count));
-                    out.push(pick("Back to the factory\u{2019}s", &was, false, Action::CalUndo(p)));
-                }
-                Some(Whose::Mine { factory: None, .. }) => out.push(pick("Remove it", "An added point", false, Action::CalUndo(p))),
-                _ => {}
-            }
-            out
+        // a measurement of the user's, what its menu holds: edit it (the popup), delete it - two taps
+        ListKind::CalMeas(m) => {
+            let armed = app.is_armed(crate::app::Armed::CalDelete(m));
+            vec![
+                pick("Edit", "Its exact value, uncertainty or count", false, Action::CalEdit(m)),
+                pick(if armed { "Tap again to delete it" } else { "Delete it" }, "This measurement only", false, Action::CalDelete(m)),
+            ]
         }
         ListKind::ScpiLanguage => {
             let notes = ["the 34460A, 34461A, 34465A and 34470A", "the classic meter"];
@@ -748,9 +762,18 @@ const SETTINGS_LIST_END: i32 = H - 4 - GAP;
 pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsList> {
     let page = app.settings_page()?;
     let view = settings_view(app, page);
-    let button = view.rows.iter().find(|r| matches!(&r.row.kind, Kind::Drop { list, .. } if *list == kind))?.control()?;
+    // (under its row's button: a dropdown's, or a measurement's menu)
+    let button = view
+        .rows
+        .iter()
+        .find(|r| match &r.row.kind {
+            Kind::Drop { list, .. } => *list == kind,
+            Kind::CalItem { menu: Some(Action::CalMenu(m)), .. } => ListKind::CalMeas(*m) == kind,
+            _ => false,
+        })?
+        .control()?;
     let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
-    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage) { W3 } else { W2 }
+    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage | ListKind::CalMeas(_)) { W3 } else { W2 }
         .round() as i32;
     let picks = picks(app, kind);
     let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };
@@ -816,11 +839,15 @@ mod tests {
                 assert!(gap == GAP || gap == TITLE_ABOVE + TITLE_H + TITLE_BELOW, "{}: cards {gap} px apart", page.word());
             }
             for r in &v.rows {
-                assert_eq!(r.h, if r.row.note.is_empty() { 56 } else { 72 }, "{}: {}", page.word(), r.row.name);
+                // (the calibration's tiles and value headers: 48 px; a tile's touch is the tile, to its own edge)
+                let tile = matches!(r.row.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. });
+                let h = if tile { TILE_H } else if r.row.note.is_empty() { 56 } else { 72 };
+                assert_eq!(r.h, h, "{}: {}", page.word(), r.row.name);
                 let card = v.cards.iter().find(|c| c.y <= r.y && r.y + r.h <= c.y + c.h).unwrap_or_else(|| panic!("{}: {} is in no card", page.word(), r.row.name));
                 assert!(card.report.is_none());
                 if let Some(c) = r.control() {
-                    assert_eq!(c.x + c.w, 1004, "{}: {} ends at {}", page.word(), r.row.name, c.x + c.w);
+                    let end = if matches!(r.row.kind, Kind::Link { .. } | Kind::CalItem { menu: None, .. }) { PANE.x + PANE.w - TILE_FRAME } else { 1004 };
+                    assert_eq!(c.x + c.w, end, "{}: {} ends at {}", page.word(), r.row.name, c.x + c.w);
                     assert!(c.y >= PANE.y + card.y && c.y + c.h <= PANE.y + card.y + card.h, "{}: {} out of its card", page.word(), r.row.name);
                     // centred in the row
                     assert_eq!((c.y - (PANE.y + r.y)) * 2 + c.h, r.h, "{}: {} off its row's middle", page.word(), r.row.name);

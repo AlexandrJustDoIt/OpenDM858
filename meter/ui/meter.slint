@@ -162,8 +162,11 @@ export struct SettingsTitle {
 // a few (opt0 to opt3, n-opts of them, `at` the chosen one or -1), 2 a value picked from a list (`open`: its list is),
 // 3 a value typed (`hint` while it is empty; `wide`: a three-key box), 4 a value with a page of its own, 5 a command
 // (`value` its word; `armed` it waits for its second tap), 6 a fact (`warn` in the warning colour), 7 the brightness,
-// 8 a choice of a page of choices (a Wi-Fi network: `lock`, `signal` in arcs or -1). `off`: it can do nothing now.
-// `label` is what a script presses its control by (a choice's buttons: label + ": " + the option).
+// 8 a choice of a page of choices (a Wi-Fi network: `lock`, `signal` in arcs or -1), 10 a calibration range's scale,
+// 11 a wiring, 13 a link tile (`note` beside its name, `value` at its right), 14 a calibration value's header (`on`:
+// its columns' names show), 15 a line of a value's choice list (`on`: chosen; opt0 to opt2 its columns, `wide`: opt0
+// across them; `n-opts` 1: a menu, `open` while it is). `off`: it can do nothing now. `label` is what a script presses
+// its control by (a choice's buttons: label + ": " + the option).
 export struct SettingsRow {
     kind: int,
     y: length,
@@ -192,6 +195,72 @@ export struct SettingsRow {
     opt3: string,
     n-opts: int,
     at: int,
+}
+
+// A wiring, as src/ui/wiring.rs lays it out for the Connections widget (ui/connections.slint): every position in the
+// widget's own coordinates.
+// A binding post: its centre, whether a lead goes to it, its legend, and whether it is red (HI, A) or black (LO).
+export struct WirePost {
+    x: length,
+    y: length,
+    lit: bool,
+    word: string,
+    red: bool,
+}
+
+// A part: its box; what it is (0 an instrument's box, 1 the IEC resistor box, 2 a capacitor's plates, 3 a diode's
+// body with its cathode band at the left); its name and where that goes (`lx`, `ly` its text's top; `align` 0 from
+// there, 1 centred on it, 2 ending there).
+export struct WirePart {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    kind: int,
+    name: string,
+    lx: length,
+    ly: length,
+    align: int,
+}
+
+// A straight run of a lead (a rim under a black one comes as a run of its own, first).
+export struct WireSeg {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    color: color,
+}
+
+// A dot where three leads meet, or a source's terminal (`sign` beside it: "+", the minus, or none): its centre, its
+// size, its colour and whether it has a grey rim (black's).
+export struct WireDot {
+    x: length,
+    y: length,
+    size: length,
+    color: color,
+    rim: bool,
+    sign: string,
+}
+
+// The whole of it: its size, where the SENSE caption beside the sense pair starts (its left, its middle's height),
+// and its pieces.
+export struct WiringScene {
+    width: length,
+    height: length,
+    sense-x: length,
+    sense-y: length,
+    posts: [WirePost],
+    parts: [WirePart],
+    segs: [WireSeg],
+    dots: [WireDot],
+}
+
+// A point on a calibration range's scale: where it stands (0 the scale's low end, 1 its high end) and whose it is - 0
+// the factory's, 1 the factory's left out, 2 the user's, 3 a place nobody has measured.
+export struct CalMark {
+    at: float,
+    kind: int,
 }
 
 // A choice of the list that opens under a settings row's button: its name and a dim line under it; a value face's
@@ -440,17 +509,54 @@ export global Meter {
     // how far the column of sections is scrolled (it holds more than it shows): 0 at the top, negative further down
     in-out property <length> settings-nav-scroll;
 
-    // the settings (settings.slint): the title - "Settings", or the section over a page and the page's name; the
-    // column of sections and the one open; the pane's cards, titles and rows, and how high they are together; the
-    // bar that says changes to the network wait for APPLY
+    // the settings (settings.slint): the title - "Settings", or the breadcrumb, the section and every page down to the
+    // open one; the column of sections and the one open; the pane's cards, titles and rows, and how high they are
+    // together; the bar that says changes to the network wait for APPLY
     in property <bool> settings-shown;
-    in property <string> settings-title: "Settings";
-    in property <string> settings-sub;
+    in property <[string]> settings-crumbs;
+    callback settings-crumb(int);
     in property <[SettingsNav]> settings-nav;
     in property <int> settings-at;
     in property <[SettingsCard]> settings-cards;
     in property <[SettingsTitle]> settings-titles;
     in property <[SettingsRow]> settings-rows;
+    // a calibration range's page: its points on its scale
+    in property <[CalMark]> cal-marks;
+    // the settings page's wiring (a power step, Help's pages)
+    in property <WiringScene> wiring;
+    // the calibration's measurement popup (measure.slint): its tab (0 the measurement, 1 help), its title and what it
+    // is for; the value's box (a new value's), how it is made (`typed`), whether it reads now (`running`); the boxes -
+    // the exact value, the uncertainty's % and floor (empty: not given) - and the line under the uncertainty; the last
+    // row - its name, its line, its value large, the readings' share (-1: no bar), a typed count; OK possible; help's
+    // wiring, its steps and the fields' paragraphs
+    in property <bool> pop-shown;
+    in property <int> pop-tab;
+    in property <string> pop-title;
+    in property <string> pop-sub;
+    in property <bool> pop-added;
+    in property <string> pop-value;
+    in property <bool> pop-typed;
+    in property <string> pop-how-note;
+    in property <bool> pop-running;
+    in property <string> pop-ref;
+    in property <string> pop-pct;
+    in property <string> pop-floor;
+    in property <string> pop-unc-note;
+    in property <string> pop-last-name;
+    in property <string> pop-last-note;
+    in property <string> pop-last-value;
+    in property <float> pop-progress: -1;
+    in property <string> pop-count;
+    in property <bool> pop-ok-on;
+    in property <WiringScene> pop-wiring;
+    in property <[string]> pop-steps;
+    in property <[string]> pop-help;
+    callback pop-tab-set(int);
+    callback pop-how(bool);
+    callback pop-box(int);
+    callback pop-measure();
+    callback pop-ok();
+    callback pop-cancel();
     // the section's Limits view: the verdict in words and its lamp (0 plain: off or nothing to judge; 1 PASS and 2
     // FAIL while it settles, outlined; 3 PASS and 4 FAIL once it has held for the steady time, filled), why, the
     // window ruler, the parts it judged since the last clear, and the test's rows - drawn as the settings' rows, their

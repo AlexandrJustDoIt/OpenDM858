@@ -42,9 +42,8 @@ pub enum ListKind {
     NtcPreset,
     /// The command languages programs speak, from Network > Programs > Commands.
     ScpiLanguage,
-    /// What a calibration point can do, from its count's button: measure it again, type its reference or its count,
-    /// back to the factory's.
-    CalPoint(super::calibration::PointRef),
+    /// What a measurement of the user's can do, from its menu button: edit it, delete it.
+    CalMeas(super::calibration::MeasRef),
 }
 
 impl ListKind {
@@ -60,7 +59,7 @@ impl ListKind {
                 | ListKind::NtcPreset
                 | ListKind::ScpiLanguage
                 | ListKind::Sensor
-                | ListKind::CalPoint(_)
+                | ListKind::CalMeas(_)
         )
     }
 
@@ -77,7 +76,7 @@ impl ListKind {
             ListKind::Filter => "filter",
             ListKind::NtcPreset => "ntc",
             ListKind::ScpiLanguage => "commands",
-            ListKind::CalPoint(_) => "calpoint",
+            ListKind::CalMeas(_) => "calmeas",
         }
     }
 }
@@ -97,6 +96,8 @@ pub enum Overlay {
     Curtain(Option<Pane>),
     /// The front panel's power key was pressed: SHUT DOWN, RESTART or CANCEL, over everything else.
     PowerMenu,
+    /// The calibration's measurement popup, over the settings (its keypads over it): `app.cal.pop`.
+    Measure,
 }
 
 impl Overlay {
@@ -111,6 +112,7 @@ impl Overlay {
             Overlay::Curtain(None) => "curtain".into(),
             Overlay::Curtain(Some(p)) => format!("curtain:{}", p.word()),
             Overlay::PowerMenu => "power".into(),
+            Overlay::Measure => "measure".into(),
         }
     }
 }
@@ -228,6 +230,7 @@ impl App {
             Some(Overlay::Settings(Page { sub: Some(_), .. })) => self.settings_back(),
             Some(Overlay::Settings(_)) => self.close_settings(),
             Some(Overlay::PowerMenu) => self.power_menu(None),
+            Some(Overlay::Measure) => self.cal_pop_close(),
             Some(_) => {
                 self.overlays.pop();
             }
@@ -272,10 +275,9 @@ impl App {
             Some(i) => self.overlays.truncate(i),
             None => self.overlays.clear(),
         }
-        // (the calibration's step lets the meter go back to what it was, once its page is left; power's opens with its)
-        if self.cal.step.as_ref().is_some_and(|s| page.sub != Some(super::settings::Sub::CalStep(s.at))) {
-            self.cal_step_close();
-        }
+        // (the measurement popup goes with whatever was over the page, the meter back to what it was; power's step
+        // opens with its page)
+        self.cal_pop_close();
         match page.sub {
             Some(super::settings::Sub::Power(job)) => self.power_cal_open(job),
             _ => self.power_cal_close(),
@@ -285,7 +287,7 @@ impl App {
         self.armed = None;
     }
 
-    /// From a page of the settings to the one over it - a range's from its step's - or to its section, closing
+    /// From a page of the settings to the one over it - a range's to its function's - or to its section, closing
     /// whatever was open over it.
     pub(super) fn settings_back(&mut self) {
         if let Some(page) = self.settings_page() {
@@ -302,7 +304,7 @@ impl App {
             self.overlays.truncate(i);
             self.armed = None;
         }
-        self.cal_step_close();
+        self.cal_pop_close();
         self.power_cal_close();
     }
 

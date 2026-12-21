@@ -4,15 +4,17 @@
 //! The HY3131's crystal timed against NTP, for the counter (docs/components/RTC.md). A frequency is the input's
 //! periods over the crystal's ticks, so the counter is as right as the crystal's frequency is known: as the factory's
 //! frequency calibration found it (`calibration::factory_crystal_ppb`) until the meter has timed it itself, nominal on
-//! a meter without that file. The converter brackets conversion ends on the core's clock
-//! (`Debug::Timebase`) on a row the crystal alone times (DCV, the meter's default); while chronyd holds that clock to
-//! NTP's rate, a span of minutes gives the crystal to well under a ppm. A measurement counts only when its whole span
-//! lies in such a time; the latest is used - it follows the crystal's temperature - and kept beside the settings, so
-//! the next boot starts from it.
+//! a meter without that file. What it finds goes into the calibration (`calibration::set_crystal_auto`), where the
+//! counter reads the crystal - the user's own figure, typed in the Calibration section, before it. The converter
+//! brackets conversion ends on the core's clock (`Debug::Timebase`) on a row the crystal alone times (DCV, the meter's
+//! default); while chronyd holds that clock to NTP's rate, a span of minutes gives the crystal to well under a ppm. A
+//! measurement counts only when its whole span lies in such a time; the latest is used - it follows the crystal's
+//! temperature - and kept beside the settings, so the next boot starts from it.
 
 use std::path::{Path, PathBuf};
 
 use opendm858_hal::dm858::frontend::{EndBracket, TimebaseSample};
+use opendm858_hal::dm858::calibration::CrystalSource;
 use opendm858_hal::dm858::{calibration, timing};
 
 /// A measurement is used once its brackets bound the crystal this tightly: half the bounds' width, ppb.
@@ -54,8 +56,6 @@ pub enum Source {
 pub struct Timebase {
     ppb: i64,
     source: Source,
-    /// the crystal as the factory's frequency calibration found it, ppb
-    factory: Option<i64>,
     /// The measurement's start while chronyd holds the clock: the converter's phase (its first bracket, which a new
     /// phase changes) and the latest bracket of the first sample in the hold. A sample of the same phase measures from
     /// it, so every span lies in the hold.
@@ -74,10 +74,10 @@ impl Timebase {
             (None, Some(f)) => (f, Source::Factory),
             (None, None) => (0, Source::Nominal),
         };
-        Self { ppb, source, factory, start: None, path, stored: kept }
+        Self { ppb, source, start: None, path, stored: kept }
     }
 
-    /// A live run's: the value kept beside the settings file, else the factory's, put to the counter at once.
+    /// A live run's: the value kept beside the settings file, else the factory's, into the calibration at once.
     pub fn start(settings: &Path) -> Self {
         let factory = calibration::factory_crystal_ppb();
         if let Some(f) = factory {
@@ -87,11 +87,12 @@ impl Timebase {
             );
         }
         let tb = Self::load(Some(settings.with_file_name("timebase.txt")), factory);
-        timing::set_crystal_ppb(tb.ppb());
+        tb.publish();
         tb
     }
 
     /// The crystal's error in use, ppb.
+    #[cfg(test)]
     pub fn ppb(&self) -> i64 {
         self.ppb
     }
@@ -139,21 +140,15 @@ impl Timebase {
         Some(ppb)
     }
 
-    /// The Hardware page's Counter clock row: the crystal's error and where it came from (19 characters at most).
-    pub fn row(&self) -> String {
-        let ppm = self.ppb as f64 / 1000.0;
-        match self.source {
-            Source::Measured => format!("{ppm:+.1} ppm"),
-            Source::Kept => format!("{ppm:+.1} ppm (kept)"),
-            Source::Factory => format!("{ppm:+.1} ppm (factory)"),
-            Source::Nominal => format!("{ppm:+.1} ppm (nominal)"),
-        }
-    }
-
-    /// The Hardware page's Clock at calibration row: the crystal as the factory's frequency calibration found it, empty
-    /// without the file.
-    pub fn factory_row(&self) -> String {
-        self.factory.map_or(String::new(), |f| format!("{:+.1} ppm", f as f64 / 1000.0))
+    /// Hands the crystal's error in use to the calibration, with where it came from.
+    pub fn publish(&self) {
+        let source = match self.source {
+            Source::Measured => CrystalSource::Timed,
+            Source::Kept => CrystalSource::Kept,
+            Source::Factory => CrystalSource::Factory,
+            Source::Nominal => CrystalSource::Nominal,
+        };
+        calibration::set_crystal_auto(self.ppb, source);
     }
 }
 
@@ -224,15 +219,14 @@ mod tests {
         // 20 ppm fast, warming to 20.3 ppm at conversion 320 000 (2000 s in)
         let c = Crystal { base: 20.0, change: 320_000, ppm: 20.3 };
         let mut tb = Timebase::load(None, None);
-        assert_eq!((tb.ppb(), tb.source(), tb.row()), (0, Source::Nominal, "+0.0 ppm (nominal)".into()));
-        assert_eq!(tb.factory_row(), "", "no factory file");
+        assert_eq!((tb.ppb(), tb.source()), (0, Source::Nominal));
         // not held: nothing; held: the first sample only sets where the measurement starts
         assert_eq!(tb.update(false, Some(c.sample(0, 600))), None);
         assert_eq!(tb.update(true, Some(c.sample(0, 600))), None);
         // two minutes on: bounds of 3 ppm, not good enough; fifteen minutes on: used
         assert_eq!(tb.update(true, Some(c.sample(0, 720))), None);
         assert_eq!(tb.update(true, Some(c.sample(0, 1500))), Some(20_000));
-        assert_eq!((tb.source(), tb.row()), (Source::Measured, "+20.0 ppm".to_string()));
+        assert_eq!(tb.source(), Source::Measured);
         // more of the same: nothing to change
         assert_eq!(tb.update(true, Some(c.sample(0, 1800))), None);
         // chronyd lets go a moment: the measurement starts again in the next hold, on the same phase, and follows the
@@ -253,7 +247,7 @@ mod tests {
         // 12.5 ppm fast, 12.6 from conversion 145 600 (910 s in)
         let c = Crystal { base: 12.5, change: 145_600, ppm: 12.6 };
         let mut tb = Timebase::load(Some(path.clone()), Some(37_070));
-        assert_eq!((tb.ppb(), tb.source(), tb.row()), (37_070, Source::Factory, "+37.1 ppm (factory)".to_string()));
+        assert_eq!((tb.ppb(), tb.source()), (37_070, Source::Factory));
         assert_eq!(tb.update(true, Some(c.sample(0, 10))), None);
         assert_eq!(tb.update(true, Some(c.sample(0, 910))), Some(12_500));
         assert_eq!(read_kept(&path), Some(12_500));
@@ -262,10 +256,9 @@ mod tests {
         assert_eq!(tb.update(true, Some(c.sample(0, 910))), None);
         assert_eq!(tb.update(true, Some(c.sample(0, 1910))), Some(12_600));
         assert_eq!(read_kept(&path), Some(12_500));
-        // the next run starts from the kept one; the factory's figure stays on its own row
+        // the next run starts from the kept one
         let next = Timebase::load(Some(path.clone()), Some(37_070));
-        assert_eq!((next.ppb(), next.source(), next.row()), (12_500, Source::Kept, "+12.5 ppm (kept)".to_string()));
-        assert_eq!(next.factory_row(), "+37.1 ppm");
+        assert_eq!((next.ppb(), next.source()), (12_500, Source::Kept));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

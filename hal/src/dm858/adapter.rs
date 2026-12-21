@@ -163,6 +163,7 @@ impl<F: FrontEnd> Converter for Legacy<F> {
             flags,
             aux,
             power: None,
+            count: raw.count,
             truth: None,
         };
         self.index += 1;

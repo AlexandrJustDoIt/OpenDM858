@@ -21,6 +21,8 @@ pub(super) struct Tables {
     /// The settings' rows: each one's control (none where it can do nothing now), and a choice's options.
     pub(super) settings_rows: Vec<Option<Action>>,
     pub(super) settings_options: Vec<Vec<Action>>,
+    /// The settings' breadcrumb: what each of its words opens.
+    pub(super) crumbs: Vec<Action>,
     /// The buttons of the screen in the body.
     pub(super) page: Vec<Action>,
     pub(super) confirm: Vec<Action>,
@@ -41,6 +43,7 @@ impl Default for Tables {
             list: Vec::new(),
             settings_rows: Vec::new(),
             settings_options: Vec::new(),
+            crumbs: Vec::new(),
             page: Vec::new(),
             confirm: Vec::new(),
             update: Vec::new(),
@@ -156,6 +159,35 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     g.on_power_restart(fixed(Action::PowerMenuRestart));
     g.on_power_cancel(fixed(Action::PowerMenuCancel));
     g.on_kb_cancel(fixed(Action::KbCancel));
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_settings_crumb(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().crumbs.get(i).copied());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    // the calibration's measurement popup: its tabs, how it is made, its boxes' keypads, MEASURE, OK, CANCEL
+    let q = queue.clone();
+    g.on_pop_tab_set(move |k| {
+        let tab = if k == 1 { crate::app::calibration::PopTab::Help } else { crate::app::calibration::PopTab::Measurement };
+        q.borrow_mut().push(Action::PopTab(tab));
+    });
+    let q = queue.clone();
+    g.on_pop_how(move |typed| {
+        use opendm858_hal::dm858::calibration::How;
+        q.borrow_mut().push(Action::PopHow(if typed { How::Typed } else { How::Measured }));
+    });
+    let q = queue.clone();
+    g.on_pop_box(move |k| {
+        use crate::keyboard::KbTarget;
+        let target = [KbTarget::PopValue, KbTarget::PopRef, KbTarget::PopPct, KbTarget::PopFloor, KbTarget::PopCount];
+        if let Some(t) = usize::try_from(k).ok().and_then(|k| target.get(k)) {
+            q.borrow_mut().push(Action::KbOpen(*t));
+        }
+    });
+    g.on_pop_measure(fixed(Action::PopMeasure));
+    g.on_pop_ok(fixed(Action::PopOk));
+    g.on_pop_cancel(fixed(Action::PopCancel));
     // the curtain
     g.on_curtain_handle(fixed(Action::CurtainToggle));
     let (q, t) = (queue.clone(), tables.clone());

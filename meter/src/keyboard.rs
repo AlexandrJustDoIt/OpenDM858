@@ -47,13 +47,15 @@ pub enum KbTarget {
     Time,
     /// The meter's offset from UTC, `+02:00`.
     UtcOffset,
-    /// Calibration: the user's reference's uncertainty, % of its value.
-    CalUncertainty,
-    /// The guided step's reference: its true value.
-    CalTruth,
-    /// A calibration point's reference, typed (from a certificate), and its count.
-    CalRef(crate::app::calibration::PointRef),
-    CalCount(crate::app::calibration::PointRef),
+    /// Calibration > Frequency: the crystal's error as the user measured it, ppm.
+    CalCrystal,
+    /// The measurement popup's boxes: a new value's nominal, the reference's exact value, its uncertainty (% of the
+    /// value, the floor), a typed count.
+    PopValue,
+    PopRef,
+    PopPct,
+    PopFloor,
+    PopCount,
 }
 
 impl KbTarget {
@@ -80,10 +82,12 @@ impl KbTarget {
             Self::Date => "Date",
             Self::Time => "Time",
             Self::UtcOffset => "Offset from UTC",
-            Self::CalUncertainty => "Reference uncertainty",
-            Self::CalTruth => "True value of the reference",
-            Self::CalRef(_) => "The point's true value",
-            Self::CalCount(_) => "The point's count",
+            Self::CalCrystal => "The crystal\u{2019}s error, ppm (+ when fast)",
+            Self::PopValue => "Value",
+            Self::PopRef => "Reference\u{2019}s exact value",
+            Self::PopPct => "Its uncertainty, % of the value",
+            Self::PopFloor => "Its uncertainty, the floor",
+            Self::PopCount => "Count",
         }
     }
 }
@@ -190,10 +194,19 @@ impl Keyboard {
             }
             KbTarget::DbmOhm => return kb.with_number(app.dbm_ohm),
             // (a value not set yet: an empty box)
-            KbTarget::CalUncertainty => return app.cal.user.uncertainty.map_or(kb.clone(), |u| kb.with_number(u)),
-            KbTarget::CalTruth => return app.cal.step.as_ref().and_then(|s| s.truth).map_or(kb.clone(), |t| kb.with_number(t)),
-            KbTarget::CalRef(p) => return app.cal.point(p).map_or(kb.clone(), |v| kb.with_number(v.reference)),
-            KbTarget::CalCount(p) => return app.cal.point(p).and_then(|v| v.count).map_or(kb.clone(), |c| kb.with_number(c)),
+            KbTarget::CalCrystal => return app.cal.user.crystal.map_or(kb.clone(), |c| kb.with_number(c.0 as f64 / 1000.0)),
+            // the popup's fields as they stand (one not given yet: an empty box)
+            KbTarget::PopValue | KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => {
+                let Some(p) = app.cal.pop.as_ref() else { return kb.clone() };
+                let now = match target {
+                    KbTarget::PopValue => Some(app.cal.nominal(p.value)),
+                    KbTarget::PopRef => Some(p.reference),
+                    KbTarget::PopPct => p.pct,
+                    KbTarget::PopFloor => p.floor,
+                    _ => p.count.map(f64::round),
+                };
+                return now.filter(|v| v.is_finite()).map_or(kb.clone(), |v| kb.with_number(v));
+            }
             KbTarget::LimitLo => return kb.with_number(app.limit_lo),
             KbTarget::LimitHi => return kb.with_number(app.limit_hi),
             KbTarget::LimitSteady => return kb.with_number(f64::from(app.limit_sound.steady_ms) / 1000.0),
@@ -247,15 +260,20 @@ impl Keyboard {
             KbTarget::DiodeCal => KbKind::Si { units: CELSIUS_UNITS, min: -55.0, max: 150.0, negative: true },
             KbTarget::DiodeSlope => KbKind::Si { units: SLOPE_UNITS, min: -0.01, max: -0.0001, negative: true },
             KbTarget::DbmOhm => KbKind::Si { units: OHM_UNITS, min: math::DBM_OHM_MIN, max: math::DBM_OHM_MAX, negative: false },
-            KbTarget::CalUncertainty => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
-            KbTarget::CalCount(_) => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
-            // a reference on its range: to half as much again past its full scale, below zero where the range reads both
-            // ways
-            KbTarget::CalTruth | KbTarget::CalRef(_) => {
-                let at = match target {
-                    KbTarget::CalRef(p) => Some(p.at),
-                    _ => app.cal.step.as_ref().map(|s| s.at),
-                };
+            KbTarget::PopPct => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
+            // (a crystal some tens of ppm off at most: the calibration's sanity bound)
+            KbTarget::CalCrystal => KbKind::Si { units: PPM_UNITS, min: -99.0, max: 99.0, negative: true },
+            // a floor up to a tenth of the range's full scale
+            KbTarget::PopFloor => {
+                let at = app.cal.pop.as_ref().map(|p| p.value.at);
+                let (f, fs) = at.map_or((Function::Dcv, 1.0), |a| (a.function, a.file_fs()));
+                KbKind::Si { units: units_of(f.unit()), min: 0.0, max: 0.1 * fs, negative: false }
+            }
+            KbTarget::PopCount => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
+            // a value or a reference on its range: to half as much again past its full scale, below zero where the
+            // range reads both ways
+            KbTarget::PopValue | KbTarget::PopRef => {
+                let at = app.cal.pop.as_ref().map(|p| p.value.at);
                 let (f, fs, two) = at.map_or((Function::Dcv, 1.0, true), |a| (a.function, a.file_fs(), a.two_way()));
                 KbKind::Si { units: units_of(f.unit()), min: if two { -1.5 * fs } else { 0.0 }, max: 1.5 * fs, negative: two }
             }
@@ -661,6 +679,8 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
 pub const THRESHOLD_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0), ("m\u{3a9}", 1e-3)];
 /// A reference's uncertainty, in % of its value.
 pub const PERCENT_UNITS: &[(&str, f64)] = &[("%", 1.0)];
+/// A crystal's error.
+pub const PPM_UNITS: &[(&str, f64)] = &[("ppm", 1.0)];
 /// A power, as dB's reference.
 pub const DBM_UNITS: &[(&str, f64)] = &[("dBm", 1.0)];
 /// dBm's reference resistance, a thermistor's R25.

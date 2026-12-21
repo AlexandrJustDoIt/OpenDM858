@@ -15,7 +15,7 @@ use opendm858_dmm::Function;
 
 use super::calibration::{
     category, category_functions, category_name, category_word, function_name, power_range_label, power_ranges,
-    CalRange, PointRef, PowerJob, PowerPhase, PowerResult, Whose, CATEGORIES, STEP_N,
+    CalRange, MeasRef, PowerJob, PowerPhase, PowerResult, ValueKey, ValueRef, CATEGORIES,
 };
 use super::{Action, App, ListKind, Severity};
 use crate::keyboard::KbTarget;
@@ -34,11 +34,13 @@ pub enum SettingsSection {
     Usb,
     Updates,
     System,
+    /// How to wire each function, drawn.
+    Help,
     About,
 }
 
 impl SettingsSection {
-    pub const ALL: [SettingsSection; 10] = [
+    pub const ALL: [SettingsSection; 11] = [
         Self::Measurement,
         Self::Calibration,
         Self::Display,
@@ -48,6 +50,7 @@ impl SettingsSection {
         Self::Usb,
         Self::Updates,
         Self::System,
+        Self::Help,
         Self::About,
     ];
 
@@ -62,6 +65,7 @@ impl SettingsSection {
             Self::Usb => "USB stick",
             Self::Updates => "Updates",
             Self::System => "System",
+            Self::Help => "Help",
             Self::About => "About",
         }
     }
@@ -78,6 +82,7 @@ impl SettingsSection {
             Self::Usb => "usb",
             Self::Updates => "updates",
             Self::System => "system",
+            Self::Help => "help",
             Self::About => "about",
         }
     }
@@ -94,6 +99,7 @@ impl SettingsSection {
             Self::Usb => (9, 2),
             Self::Updates => (10, 2),
             Self::System => (9, 3),
+            Self::Help => (7, 4),
             Self::About => (10, 3),
         }
     }
@@ -114,15 +120,17 @@ pub enum Sub {
     /// under `Ohm2` - or power's steps.
     CalFunction(Function),
     CalPower,
-    /// A range's calibration points (Calibration, under its category).
+    /// Frequency's calibration (Calibration): the counter's crystal.
+    CalFrequency,
+    /// A range's values and their measurements (Calibration, under its category).
     CalRange(CalRange),
-    /// The guided step that measures a point of a range (Calibration, under the range's page).
-    CalStep(CalRange),
     /// One of power's calibration steps (Calibration, under Power).
     Power(PowerJob),
     /// The USB stick's files: the folder open (USB stick), and a file's own page.
     Files,
     File,
+    /// How to wire a function (Help).
+    HelpWiring(super::wiring::Topic),
 }
 
 impl Sub {
@@ -132,28 +140,30 @@ impl Sub {
             Self::Hardware => "Hardware".into(),
             Self::CalFunction(f) => category_name(f).into(),
             Self::CalPower => "Power".into(),
+            Self::CalFrequency => "Frequency".into(),
             Self::CalRange(r) => r.title(),
-            Self::CalStep(r) => format!("{}: a point", r.title()),
             Self::Power(job) => job.title(),
             // (titled by the folder or the file: App::page_title)
             Self::Files => "Files".into(),
             Self::File => "File".into(),
+            Self::HelpWiring(t) => t.name().into(),
         }
     }
 
-    /// The word scripts use: `wifi`, `dcv` (a category of the calibration), `dcv-0` (a range's), `dcv-0/step`,
-    /// `power`, `power-zeros`.
+    /// The word scripts use: `wifi`, `dcv` (a category of the calibration), `dcv-0` (a range's), `power`,
+    /// `power-zeros`.
     pub fn word(self) -> String {
         match self {
             Self::Wifi => "wifi".into(),
             Self::Hardware => "hardware".into(),
             Self::CalFunction(f) => category_word(f),
             Self::CalPower => "power".into(),
+            Self::CalFrequency => "freq".into(),
             Self::CalRange(r) => r.word(),
-            Self::CalStep(r) => format!("{}/step", r.word()),
             Self::Power(job) => job.word().into(),
             Self::Files => "files".into(),
             Self::File => "file".into(),
+            Self::HelpWiring(t) => t.word().into(),
         }
     }
 
@@ -162,17 +172,34 @@ impl Sub {
         match self {
             Self::Wifi => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
-            Self::CalFunction(_) | Self::CalPower | Self::CalRange(_) | Self::CalStep(_) | Self::Power(_) => {
-                SettingsSection::Calibration
-            }
+            Self::CalFunction(_)
+            | Self::CalPower
+            | Self::CalFrequency
+            | Self::CalRange(_)
+            | Self::Power(_) => SettingsSection::Calibration,
             Self::Files | Self::File => SettingsSection::Usb,
+            Self::HelpWiring(_) => SettingsSection::Help,
         }
     }
 
-    /// The page BACK goes to: a step's range's page, a range's category, a power step's Power; else the section.
+    /// Its word in the breadcrumb, under the pages over it: a range's its full scale alone (`100 mV`; resistance's with
+    /// `2-wire` or `4-wire`, its category holding both); others their name.
+    pub fn crumb(self) -> String {
+        match self {
+            Self::CalRange(r) => match r.function {
+                Function::Ohm2 => format!("2-wire {}", r.label()),
+                Function::Ohm4 => format!("4-wire {}", r.label()),
+                _ => r.label(),
+            },
+            // (a power step under Power: its own name)
+            Self::Power(job) => job.name().to_string(),
+            s => s.name(),
+        }
+    }
+
+    /// The page BACK goes to: a range's category, a power step's Power; else the section.
     pub const fn back(self) -> Option<Sub> {
         match self {
-            Self::CalStep(r) => Some(Self::CalRange(r)),
             Self::CalRange(r) => Some(Self::CalFunction(category(r.function))),
             Self::Power(_) => Some(Self::CalPower),
             _ => None,
@@ -196,6 +223,19 @@ impl Page {
         Self { section: sub.section(), sub: Some(sub) }
     }
 
+    /// The breadcrumb: the section, then every page on the way down to this one - each its word and its page.
+    pub fn crumbs(self) -> Vec<(String, Page)> {
+        let mut chain = Vec::new();
+        let mut at = self.sub;
+        while let Some(sub) = at {
+            chain.push((sub.crumb(), Page::sub(sub)));
+            at = sub.back();
+        }
+        chain.push((self.section.name().to_string(), Page::section(self.section)));
+        chain.reverse();
+        chain
+    }
+
     /// The word scripts use: `network`, or `network/wifi` for a page under it.
     pub fn word(self) -> String {
         match self.sub {
@@ -215,12 +255,17 @@ impl Page {
                 match (category, PowerJob::parse(word)) {
                     (Some(f), _) => Some(Self::sub(Sub::CalFunction(f))),
                     _ if word.eq_ignore_ascii_case("power") => Some(Self::sub(Sub::CalPower)),
+                    _ if word.eq_ignore_ascii_case("freq") => Some(Self::sub(Sub::CalFrequency)),
                     (None, Some(job)) => Some(Self::sub(Sub::Power(job))),
                     (None, None) => {
                         CalRange::parse(word).filter(|r| r.file().is_some()).map(|r| Self::sub(Sub::CalRange(r)))
                     }
                 }
             }
+            Some(word) if section == SettingsSection::Help => super::wiring::Topic::ALL
+                .into_iter()
+                .find(|t| t.word().eq_ignore_ascii_case(word))
+                .map(|t| Self::sub(Sub::HelpWiring(t))),
             Some(word) => [Sub::Wifi, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
         }
     }
@@ -257,6 +302,21 @@ pub enum Kind {
     /// A choice of a page of choices (a Wi-Fi network): a button across the card with its lock and its signal, and
     /// a word at its end ("Joined").
     Pick { on: bool, lock: bool, signal: Option<i32>, value: String, action: Action, glyph: Glyph, leads: bool },
+    /// A link to a page, as a tile: the whole tile the touch, one line - its name, its note dim beside it, what it
+    /// holds at the right, a chevron.
+    Link { value: String, action: Action },
+    /// A range's calibration as a scale (`App::cal_scale`): its points where they stand, from the low end to the high;
+    /// the scale's words under its ends and its middle.
+    Scale { low: String, mid: String, high: String },
+    /// What goes on the binding posts, drawn (`app::wiring`), and its steps, numbered.
+    Wiring(super::wiring::Wiring),
+    /// A value's header on its range's page: the value (the row's name), the names of its lines' columns (`columns`:
+    /// none for a value with no measurement), and its "+" - a new measurement.
+    CalHead { columns: bool, add: Action },
+    /// A line of a value's choice list, a tile: its mark (`sel`: the one the value reads by); its title (when it was
+    /// made, `Factory`, `Inactive` - the row's name); the reference, its uncertainty and the count in their columns, or
+    /// (`wide`) one text across them; what a tap on it runs (none: nothing - the only choice); its menu (edit, delete).
+    CalItem { sel: bool, cols: [String; 3], wide: bool, choose: Option<Action>, menu: Option<Action>, menu_open: bool },
 }
 
 impl Kind {
@@ -268,8 +328,12 @@ impl Kind {
             | Kind::Typed { action, .. }
             | Kind::Page { action, .. }
             | Kind::Command { action, .. }
-            | Kind::Pick { action, .. } => Some(*action),
+            | Kind::Pick { action, .. }
+            | Kind::Link { action, .. } => Some(*action),
+            Kind::CalHead { add, .. } => Some(*add),
+            Kind::CalItem { choose, .. } => *choose,
             Kind::Choice { .. } | Kind::Fact { .. } | Kind::Slider => None,
+            Kind::Scale { .. } | Kind::Wiring(_) => None,
         }
     }
 }
@@ -512,7 +576,10 @@ fn or_none(s: &str) -> String {
 /// report that says why. (A row that only leads to a page of its own stays: the page's rows are locked in turn.)
 pub fn groups(app: &App, page: Page) -> Vec<Group> {
     let mut out = groups_as_set(app, page);
-    let free = matches!(page.section, SettingsSection::Display | SettingsSection::Usb | SettingsSection::About);
+    let free = matches!(
+        page.section,
+        SettingsSection::Display | SettingsSection::Usb | SettingsSection::Help | SettingsSection::About
+    );
     if app.program_has_meter() && !free {
         for row in out.iter_mut().flat_map(|g| g.rows.iter_mut()) {
             let leads = matches!(row.kind, Kind::Page { .. }) || matches!(row.kind.action(), Some(Action::SettingsOpen(_)));
@@ -534,9 +601,12 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
-        Some(Sub::CalPower) => vec![Group { title: None, report: None, rows: power_rows(app) }],
+        Some(Sub::CalPower) => power_groups(app),
+        Some(Sub::CalFrequency) => cal_frequency_page(app),
+        Some(Sub::HelpWiring(t)) => {
+            vec![Group { title: None, report: None, rows: vec![Row::new("Wiring", Kind::Wiring(t.wiring()))] }]
+        }
         Some(Sub::CalRange(r)) => cal_range_page(app, r),
-        Some(Sub::CalStep(r)) => cal_step_page(app, r),
         Some(Sub::Power(job)) => power_page(app, job),
         None => match page.section {
             SettingsSection::Measurement => measurement(app),
@@ -548,6 +618,7 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
             SettingsSection::Usb => usb(app),
             SettingsSection::Updates => updates(app),
             SettingsSection::System => system(app),
+            SettingsSection::Help => help(),
             SettingsSection::About => about(app),
         },
     }
@@ -877,11 +948,6 @@ fn date_time(app: &App) -> Vec<Group> {
     out
 }
 
-/// `3 points`, `1 range`
-fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
-}
-
 /// A value on its range's page, in the range's unit (the one its full scale is written in): `+100 mV` where the
 /// function reads both ways, `0 mV`, `130 mV`, `1 k\u{3a9}`.
 pub(crate) fn cal_ref_text(at: CalRange, v: f64) -> String {
@@ -890,127 +956,208 @@ pub(crate) fn cal_ref_text(at: CalRange, v: f64) -> String {
     if at.two_way() && v > 0.0 { format!("+{t}") } else { t }
 }
 
-/// A count: `5\u{2009}867\u{2009}719`, its thousands apart.
+/// A measured value on its range's page, in the range's unit a digit past the display's five and a half (seven figures
+/// at full scale): `+0.999987 V` on 1 V, `+130.0021 mV` on 100 mV (a typed value: [`cal_ref_text`]).
+pub(crate) fn cal_measured_text(at: CalRange, v: f64) -> String {
+    let (unit, factor) = crate::keyboard::si_unit(at.file_fs(), crate::keyboard::units_of(at.function.unit()));
+    let whole = ((at.file_fs() / factor).abs().log10().floor() as i32 + 1).max(1);
+    let places = (7 - whole).max(0) as usize;
+    let t = format!("{:.*} {unit}", places, v / factor);
+    if at.two_way() && v > 0.0 { format!("+{t}") } else { t.replacen('-', "\u{2212}", 1) }
+}
+
+/// A count: `5.867.719`, its thousands apart by points.
 pub(crate) fn count_text(c: f64) -> String {
     let n = c.round() as i64;
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('\u{2009}');
+            out.push('.');
         }
         out.push(d);
     }
     if n < 0 { format!("-{out}") } else { out }
 }
 
-/// Whose a point is, under its reference: `Factory`, or `Yours, measured 14 Dec, 14:03 - the factory's was 5 867 719`.
-fn whose_text(app: &App, w: Whose) -> String {
-    match w {
-        Whose::Factory => "Factory".into(),
-        Whose::Nobody => String::new(),
-        Whose::Mine { how, when, factory } => {
-            let t = super::clock::Civil::local(when as i64, app.utc_offset_min);
-            let was = factory.map_or(String::new(), |f| format!(" \u{2014} the factory\u{2019}s was {}", count_text(f.count)));
-            format!("Yours, {} {} {}, {}{was}", how.word(), t.day, t.month_short(), t.hour_minute())
-        }
+/// A sentence's first letter in lower case, to follow another in one line: `Taken 19 Dec` -> `taken 19 Dec`.
+fn lower_word(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
+}
+
+/// A date and time as a measurement's line says it: `19 Dec 2026, 14:05`, the meter's local time.
+fn cal_when_text(app: &App, when: u64) -> String {
+    let t = super::clock::Civil::local(when as i64, app.utc_offset_min);
+    format!("{} {} {}, {}", t.day, t.month_short(), t.year, t.hour_minute())
+}
+
+/// A day as the section's lines say it: `19 Dec`, or `19 Dec 2026` with its year.
+fn cal_day_text(app: &App, when: u64, year: bool) -> String {
+    let t = super::clock::Civil::local(when as i64, app.utc_offset_min);
+    if year { format!("{} {} {}", t.day, t.month_short(), t.year) } else { format!("{} {}", t.day, t.month_short()) }
+}
+
+/// A reference's uncertainty as a measurement's line says it: `0.002 % + 3 µV`.
+fn cal_unc_text(at: CalRange, u: Option<(f64, f64)>) -> String {
+    u.map_or("Not given".to_string(), |(pct, floor)| {
+        format!("{} % + {}", crate::keyboard::si_number(pct), crate::keyboard::si_text(floor, crate::keyboard::units_of(at.function.unit())))
+    })
+}
+
+/// A link tile: its name, its note beside it, what it holds, the page it opens.
+fn link_tile(name: &str, note: &str, value: impl Into<String>, sub: Sub) -> Row {
+    Row::new(name, Kind::Link { value: value.into(), action: Action::SettingsOpen(Page::sub(sub)) }).note(note)
+}
+
+/// A row that leads to a page of its own: a button across the card, its name and the line under it.
+fn link(sub: Sub) -> Kind {
+    Kind::Pick {
+        on: false,
+        lock: false,
+        signal: None,
+        value: String::new(),
+        action: Action::SettingsOpen(Page::sub(sub)),
+        glyph: Glyph::None,
+        leads: true,
     }
 }
 
-/// The reference's uncertainty as its box shows it: `0.002 %`, empty while it is not set.
-fn uncertainty_text(app: &App) -> String {
-    app.cal.user.uncertainty.map_or(String::new(), |u| format!("{} %", crate::keyboard::si_number(u)))
+/// Help: how to wire each function, a row to its page with the posts it takes.
+fn help() -> Vec<Group> {
+    let rows = super::wiring::Topic::ALL
+        .into_iter()
+        .map(|t| Row::new(t.name(), link(Sub::HelpWiring(t))).note(t.posts()))
+        .collect();
+    vec![Group::titled("Connections", rows)]
 }
 
-/// Calibration: whether the meter reads by the user's points and the reference's uncertainty; the categories - a
-/// function each, resistance's two together, then power - each a row to its page with what of it is the user's; the
-/// export to the stick.
+/// Calibration: the one calibration every function reads by.
+/// - A line on what the meter reads by: the values on the user's measurements, the ranges they are in, the newest of
+///   them, the values inactive - or the factory's everywhere.
+/// - A tile to each part of it: a function's ranges (resistance's two together) - its span, and how many of its ranges
+///   are the user's - frequency's crystal, power's steps.
+/// - The export to the stick.
 fn calibration(app: &App) -> Vec<Group> {
     let c = &app.cal;
     let ranges = CalRange::all();
-    // (power's points apart: they are no range's)
-    let power = c.power_count() > 0;
-    let n = c.user.points.len() - c.power_count();
-    let k = ranges.iter().filter(|r| c.mine_count(**r) > 0).count();
-    let note = match (c.user.on, n, power) {
-        (false, _, false) => "Off: every range reads by the factory\u{2019}s points".to_string(),
-        (false, _, true) => {
-            "Off: every range reads by the factory\u{2019}s points, power on its nominal scales".to_string()
-        }
-        (true, 0, false) => "No points of yours yet".to_string(),
-        (true, 0, true) => "Yours for power, the factory\u{2019}s for every range".to_string(),
-        (true, n, power) => {
-            format!(
-                "{} of yours, in {}{}",
-                plural(n, "point"),
-                plural(k, "range"),
-                if power { ", and power\u{2019}s" } else { "" }
-            )
-        }
+    let (mut values, mut yours_in, mut inactive, mut newest) = (0, 0, 0, None::<u64>);
+    for &at in &ranges {
+        let n = c.yours(at);
+        values += n;
+        yours_in += usize::from(n > 0);
+        inactive += c.inactive(at);
+        newest = newest.max(c.newest(at));
+    }
+    let pl = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    let line = if values > 0 {
+        let when = newest.map_or(String::new(), |t| format!(", newest {}", cal_day_text(app, t, true)));
+        let off = if inactive > 0 { format!("; {inactive} inactive") } else { String::new() };
+        format!("Yours on {} in {}{when}{off}", pl(values, "value"), pl(yours_in, "range"))
+    } else if inactive > 0 {
+        format!("The factory\u{2019}s calibration; {inactive} inactive")
+    } else {
+        "Every range reads by the factory\u{2019}s calibration".to_string()
     };
-    let mut out = vec![Group::titled(
-        "Use",
-        vec![
-            switch("Use my calibration", c.user.on, Action::CalUseToggle).note(note),
-            typed_hint("Reference uncertainty", uncertainty_text(app), "not set", KbTarget::CalUncertainty)
-                .note("Your reference\u{2019}s, added to the data sheet\u{2019}s terms on your points"),
-        ],
-    )];
-    // a category's row: its ranges, the first to the last; the user's points in them, or the factory's, or no file
     let mut rows: Vec<Row> = CATEGORIES
         .into_iter()
         .filter_map(|f| {
             let of: Vec<CalRange> = ranges.iter().copied().filter(|r| category(r.function) == f).collect();
             let (first, last) = (of.first()?, of.last()?);
             let span = if of.len() == 1 { first.label() } else { format!("{} to {}", first.label(), last.label()) };
-            let mine: usize = of.iter().map(|r| c.mine_count(*r)).sum();
-            let value = match (mine, of.iter().any(|r| r.factory().is_some())) {
-                (0, false) => "No file".to_string(),
-                (0, true) => "Factory".to_string(),
-                (n, _) => format!("{n} of yours"),
-            };
             let note = if f == Function::Ohm2 { format!("2-wire and 4-wire, {span}") } else { span };
-            let open = Action::SettingsOpen(Page::sub(Sub::CalFunction(f)));
-            Some(Row::new(category_name(f), Kind::Page { value, signal: None, action: open }).note(note))
+            let own = of.iter().filter(|r| c.yours(**r) > 0).count();
+            let value = if own > 0 { format!("{own} of {} ranges yours", of.len()) } else { "Factory".to_string() };
+            Some(link_tile(category_name(f), &note, value, Sub::CalFunction(f)))
         })
         .collect();
-    let mine = c.power_count();
-    let open = Action::SettingsOpen(Page::sub(Sub::CalPower));
-    let value = if mine == 0 { "Nominal".to_string() } else { format!("{mine} of yours") };
-    let note = "Zeros, volts\u{2019} scale, amps\u{2019} reference ratio";
-    rows.push(Row::new("Power", Kind::Page { value, signal: None, action: open }).note(note));
-    out.push(Group::titled("Functions", rows));
+    let (ppb, source) = opendm858_hal::dm858::calibration::crystal();
+    let crystal = format!("{:+.2} ppm, {}", ppb as f64 / 1000.0, super::calibration::crystal_source_word(source));
+    rows.push(link_tile("Frequency", "The counter\u{2019}s crystal", crystal, Sub::CalFrequency));
+    let power = if c.power_count() > 0 { "Yours" } else { "Nominal" };
+    rows.push(link_tile("Power", "Zeros, volts\u{2019} scale, amps\u{2019} reference ratio", power, Sub::CalPower));
     let stick = app.stick();
     let note = match (&stick, &c.exported) {
         (None, _) => "No USB stick".to_string(),
         (Some(_), Some(e)) => format!("Last: {e}"),
-        (Some(_), None) => "The factory\u{2019}s files as they are, yours, and every point in a table".to_string(),
+        (Some(_), None) => "The factory\u{2019}s files as they are, yours, and every measurement in a table".to_string(),
     };
-    out.push(Group::titled("Files", vec![command("Export to the USB stick", "EXPORT", Action::CalExport).off(stick.is_none()).note(note)]));
-    out
+    vec![
+        Group::report(Severity::Info, &line),
+        Group::titled("Functions", rows),
+        Group::titled("Files", vec![command("Export to the USB stick", "EXPORT", Action::CalExport).off(stick.is_none()).note(note)]),
+    ]
 }
 
-/// A category's page: its ranges, a row each to the range's page with what of it is the user's - resistance's 2-wire
-/// and 4-wire each under its title.
+/// Frequency's calibration: the counter's crystal, its error against the nominal 4.9152 MHz.
+/// - In use: the figure the counter reads by now, and whose it is.
+/// - The meter's own: timed against NTP (this run's, or one kept from an earlier run), and the factory's, from its
+///   frequency file.
+/// - Yours: a figure the user measured, typed in ppm; it goes before the meter's own until BACK TO AUTOMATIC.
+fn cal_frequency_page(app: &App) -> Vec<Group> {
+    use opendm858_hal::dm858::calibration::{self as hal, CrystalSource};
+    // (timed to some tenths of a ppm; the factory's file and a typed figure to a hundredth)
+    let ppm = |ppb: i64, source: CrystalSource| {
+        let places = if matches!(source, CrystalSource::Timed | CrystalSource::Kept) { 1 } else { 2 };
+        format!("{:+.*} ppm", places, ppb as f64 / 1000.0)
+    };
+    let (ppb, source) = hal::crystal();
+    let from = match source {
+        CrystalSource::Yours => "yours",
+        CrystalSource::Timed => "timed against NTP",
+        CrystalSource::Kept => "timed against NTP on an earlier run",
+        CrystalSource::Factory => "the factory\u{2019}s",
+        CrystalSource::Nominal => "nominal, nothing to go by",
+    };
+    let in_use = fact("In use", ppm(ppb, source)).note(format!("What the counter reads by: {from}"));
+    let (auto, auto_from) = hal::crystal_auto();
+    let timed = match auto_from {
+        CrystalSource::Timed => fact("Timed against NTP", ppm(auto, auto_from)).note("This run\u{2019}s, timed again every few minutes"),
+        CrystalSource::Kept => fact("Timed against NTP", ppm(auto, auto_from)).note("An earlier run\u{2019}s, until this one times it"),
+        _ => fact("Timed against NTP", "Not yet").note("Timed while the network\u{2019}s time holds the clock"),
+    };
+    let file = hal::factory(hal::FREQ_FILE.0, hal::FREQ_FILE.1)
+        .and_then(|(_, p)| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()));
+    let factory = match (hal::factory_crystal_ppb(), file) {
+        (Some(f), Some(file)) => fact("The factory\u{2019}s", ppm(f, CrystalSource::Factory)).note(format!("From {file}")),
+        _ => fact("The factory\u{2019}s", NONE).note("No frequency file on this meter"),
+    };
+    let yours = app.cal.user.crystal.map_or(String::new(), |c| ppm(c.0, CrystalSource::Yours));
+    let mine = vec![
+        typed_hint("Your figure", yours, "not set", KbTarget::CalCrystal)
+            .note("A crystal error you measured, + when fast; it goes before the meter\u{2019}s own"),
+        command("Back to automatic", "RESET", Action::CalCrystalClear)
+            .off(app.cal.user.crystal.is_none())
+            .note("Your figure goes: the counter reads by the meter\u{2019}s own"),
+    ];
+    vec![
+        Group { title: None, report: None, rows: vec![in_use] },
+        Group::titled("The meter\u{2019}s own", vec![timed, factory]),
+        Group::titled("Yours", mine),
+    ]
+}
+
+/// A category's page: its ranges, a tile each to the range's page with what of it is the user's - how many of its
+/// values and the newest measurement's day - resistance's 2-wire and 4-wire each under its title.
 fn cal_category_page(app: &App, f: Function) -> Vec<Group> {
     let c = &app.cal;
-    let functions = category_functions(f);
     let ranges = CalRange::all();
-    functions
+    category_functions(f)
         .iter()
         .filter_map(|&g| {
             let rows: Vec<Row> = ranges
                 .iter()
                 .filter(|r| r.function == g)
                 .map(|&r| {
-                    let mine = c.mine_count(r);
-                    let value = match (mine, r.factory().is_some()) {
+                    let value = match (c.yours(r), r.factory().is_some()) {
                         (0, false) => "No file".to_string(),
                         (0, true) => "Factory".to_string(),
-                        (n, _) => format!("{n} of yours"),
+                        (n, _) => {
+                            let when = c.newest(r).map_or(String::new(), |t| format!(", newest {}", cal_day_text(app, t, false)));
+                            format!("{n} of yours{when}")
+                        }
                     };
-                    let open = Action::SettingsOpen(Page::sub(Sub::CalRange(r)));
-                    Row::new(&r.label(), Kind::Page { value, signal: None, action: open }).label(&r.title())
+                    Row::new(&r.label(), Kind::Link { value, action: Action::SettingsOpen(Page::sub(Sub::CalRange(r))) }).label(&r.title())
                 })
                 .collect();
             let title = match g {
@@ -1023,100 +1170,80 @@ fn cal_category_page(app: &App, f: Function) -> Vec<Group> {
         .collect()
 }
 
-/// A range's page: its points, the largest first - the user's in the factory's places or beside them, the 130 % places
-/// nobody has measured - then ADD, and back to the factory's for the whole range.
+/// A range's page.
+/// - The range as a scale, its points where they stand (the factory's, the inactive, the user's, the places nobody has
+///   measured), what reads it under it.
+/// - A card per value, the largest first: its header - the value, its lines' columns' names, "+" (a new measurement) -
+///   then its choice list: the user's measurements, the newest first (when, the reference's exact value, its
+///   uncertainty, the count and the readings' spread; a menu: edit, delete), the factory's point (its file and count),
+///   and Inactive (the range reads between its neighbours). A tap makes one the value's. A value nobody has measured
+///   has Inactive alone, chosen.
+/// - ADD: a value of the user's own; back to the factory's for the whole range.
 fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
+    use opendm858_hal::dm858::calibration::{Choice, How};
     let Some((factory, path)) = at.factory() else {
         return vec![Group::report(Severity::Warn, "No calibration file for this range: it reads on a nominal scale")];
     };
     let file = std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-    let mut rows: Vec<Row> = app
-        .cal
-        .points(at)
-        .into_iter()
-        .map(|p| {
-            let (name, r) = (cal_ref_text(at, p.reference), PointRef { at, point: p.point });
-            match p.count {
-                None => command(&name, "MEASURE", Action::CalMeasure(r)).note("No calibration: past the last point, its line goes on"),
-                Some(count) => drop(&name, count_text(count), Action::CalPointList(r), ListKind::CalPoint(r)).note(whose_text(app, p.whose)),
-            }
-        })
-        .collect();
-    rows.push(command("Add a point", "ADD", Action::CalAdd(at)).note("At any reference on this range"));
-    let mine = app.cal.mine_count(at);
-    let reset = armed("Back to the factory\u{2019}s", "RESET", Action::CalReset(at), app.is_armed(super::Armed::CalReset))
-        .off(mine == 0)
-        .note(if mine == 0 { "Every point is the factory\u{2019}s".to_string() } else { format!("Forgets your {} here", if mine == 1 { "point".to_string() } else { plural(mine, "point") }) });
-    vec![Group::report(Severity::Info, format!("{} factory points, from {file}", factory.len())), Group::titled("Points", rows), Group::titled("This range", vec![reset])]
-}
-
-/// The guided step's page: the reference (its true value and uncertainty), the reading now, MEASURE, and what the
-/// point came out as - its count, what the factory's points read it as - with SAVE.
-fn cal_step_page(app: &App, at: CalRange) -> Vec<Group> {
-    let Some(s) = app.cal.step.as_ref().filter(|s| s.at == at) else {
-        return vec![Group::report(Severity::Info, "Nothing measured here: a point's MEASURE opens this page")];
-    };
-    let units = crate::keyboard::units_of(at.function.unit());
-    let truth = s.truth.map(|t| cal_ref_text(at, t));
-    let ask = match &truth {
-        Some(t) => format!("Put a steady {t} on the input from your reference"),
-        None => "Put a steady reference on the input, and type its true value".to_string(),
-    };
-    let unc_set = app.cal.user.uncertainty.is_some();
-    let mut out = vec![
-        Group::report(Severity::Info, ask),
-        Group::titled(
-            "Reference",
-            vec![
-                typed_hint("True value", truth.clone().unwrap_or_default(), "not set", KbTarget::CalTruth).off(s.running),
-                typed_hint("Its uncertainty", uncertainty_text(app), "not set", KbTarget::CalUncertainty)
-                    .off(s.running)
-                    .note(if unc_set { "" } else { "Asked once: it goes with every point of yours" }),
-            ],
-        ),
-    ];
-    let now = app
-        .newest
-        .as_ref()
-        .filter(|r| r.function == at.function && !r.overload && r.raw.is_finite())
-        .map_or("\u{2014}".to_string(), |r| cal_ref_text(at, r.raw));
-    let mut m = vec![fact("Reading now", now)];
-    match (s.running, s.result) {
-        (true, _) => m.push(fact("Measuring", format!("{} of {STEP_N}", s.got.len()))),
-        (false, None) => m.push(
-            command("Measure the point", "MEASURE", Action::CalRun).off(s.truth.is_none() || !unc_set).note(if s.truth.is_none() {
-                "Type the true value first".to_string()
-            } else if !unc_set {
-                "Type its uncertainty first".to_string()
-            } else {
-                format!(
-                    "{STEP_N} readings at Slow, about {:.0} s",
-                    STEP_N as f64 * opendm858_dmm::core::timing::window_ns(opendm858_dmm::settings::Rate::Slow) as f64 / 1e9
-                )
-            }),
-        ),
-        (false, Some(r)) => {
-            m.push(fact("Count", format!("{} \u{b1} {}", count_text(r.count), r.spread.round())));
-            if let (Some(f), Some(t)) = (r.factory_reads, s.truth) {
-                m.push(fact("The factory\u{2019}s points read it as", cal_ref_text(at, f)));
-                // in the true value's unit (the range's at zero), to a ten-thousandth of it, and as a share of it
-                // but at zero; none below a billionth of the range
-                let (unit, factor) = crate::keyboard::si_unit(if t == 0.0 { at.file_fs() } else { t }, units);
-                let off = if (f - t).abs() < 1e-9 * at.file_fs() {
-                    "none".to_string()
-                } else if t == 0.0 {
-                    format!("{:+.4} {unit}", f / factor)
-                } else {
-                    format!("{:+.4} {unit}, {:.4} %", (f - t) / factor, ((f - t) / t * 100.0).abs())
-                };
-                m.push(fact("Off by", off));
-            }
-            let save_note = if s.point.is_some_and(|p| matches!(p, super::calibration::PointAt::Factory(_))) { "In the factory\u{2019}s point\u{2019}s place" } else { "Beside the factory\u{2019}s points" };
-            m.push(command("Save the point", "SAVE", Action::CalSave).note(save_note));
-            m.push(command("Measure it again", "AGAIN", Action::CalRun));
-        }
+    let (yours, inactive) = (app.cal.yours(at), app.cal.inactive(at));
+    let mut reads = format!("{} factory points from {file}", factory.len());
+    if inactive > 0 {
+        reads.push_str(&format!(", {inactive} inactive"));
     }
-    out.push(Group::titled("Measurement", m));
+    if yours > 0 {
+        reads.push_str(&format!("; {yours} {} yours", if yours == 1 { "value uses" } else { "values use" }));
+    }
+    let fs = at.file_fs();
+    let units = crate::keyboard::units_of(at.function.unit());
+    let end = crate::keyboard::si_text(1.3 * fs, units);
+    let (low, high) = if at.two_way() { (format!("\u{2212}{end}"), format!("+{end}")) } else { ("0".to_string(), end) };
+    let scale = Row::new("", Kind::Scale { low, mid: if at.two_way() { "0".into() } else { String::new() }, high }).note(reads);
+    let mut out = vec![Group { title: None, report: None, rows: vec![scale] }];
+    let menu_open = |m: MeasRef| app.list_open(ListKind::CalMeas(m));
+    for v in app.cal.values(at) {
+        let value = ValueRef { at, value: v.key };
+        let place = matches!(v.key, ValueKey::Place(_));
+        let name = cal_ref_text(at, v.nominal);
+        let mut rows = vec![Row::new(&name, Kind::CalHead { columns: !place, add: Action::CalNew(value) }).label(&format!("{name} +"))];
+        // (a script presses a line by its value and what it is - a measurement by its number, its date being the
+        // clock's)
+        let item = |title: &str, sel: bool, cols: [String; 3], wide: bool, choose: Option<Action>, menu: Option<MeasRef>| {
+            let kind = Kind::CalItem { sel, cols, wide, choose, menu: menu.map(Action::CalMenu), menu_open: menu.is_some_and(menu_open) };
+            let what = menu.map_or(title.to_string(), |m| format!("measurement {}", m.id));
+            Row::new(title, kind).label(&format!("{name}: {what}"))
+        };
+        for m in &v.mine {
+            let count = match m.how {
+                How::Typed => format!("{} typed", count_text(m.count)),
+                How::Measured => format!("{} \u{b1} {}", count_text(m.count), m.spread.round()),
+            };
+            let cols = [cal_measured_text(at, m.reference), cal_unc_text(at, m.uncertainty), count];
+            let r = MeasRef { at, id: m.id };
+            rows.push(item(&cal_when_text(app, m.when), v.choice == Choice::Mine(m.id), cols, false, Some(Action::CalChoose(value, Choice::Mine(m.id))), Some(r)));
+        }
+        if let Some(count) = v.factory {
+            let cols = [file.clone(), String::new(), count_text(count)];
+            rows.push(item("Factory", v.choice == Choice::Factory, cols, false, Some(Action::CalChoose(value, Choice::Factory)), None));
+        }
+        let why = if place { "A point here takes the line past full scale" } else { "The range reads between its neighbours" };
+        let choose = (!place).then_some(Action::CalChoose(value, Choice::Inactive));
+        rows.push(item("Inactive", v.choice == Choice::Inactive, [why.to_string(), String::new(), String::new()], true, choose, None));
+        out.push(Group { title: None, report: None, rows });
+    }
+    out.push(Group {
+        title: None,
+        report: None,
+        rows: vec![command("Add a value", "ADD", Action::CalAddValue(at)).note("A value of your own on this range, then its first measurement")],
+    });
+    let mine = yours > 0 || inactive > 0;
+    let reset = armed("Back to the factory\u{2019}s", "RESET", Action::CalReset(at), app.is_armed(super::Armed::CalReset))
+        .off(!mine)
+        .note(if mine {
+            "Every value reads by the factory\u{2019}s point; yours stay listed".to_string()
+        } else {
+            "Every value reads by the factory\u{2019}s point".to_string()
+        });
+    out.push(Group::titled("This range", vec![reset]));
     out
 }
 
@@ -1126,8 +1253,9 @@ pub(crate) fn signed_text(v: f64, function: opendm858_dmm::Function) -> String {
     format!("{:+.4} {unit}", v / factor)
 }
 
-/// The Calibration section's Power page: a row per step - what the user's calibration has of it - and RESET.
-fn power_rows(app: &App) -> Vec<Row> {
+/// The Calibration section's Power page: a tile per step - what the user's calibration has of it - and RESET under
+/// them.
+fn power_groups(app: &App) -> Vec<Group> {
     use opendm858_hal::dm858::calibration as hal;
     let c = &app.cal;
     let stored = |place: u8| c.user.of(hal::POWER_FILE, place).last().map(|p| p.point);
@@ -1142,28 +1270,18 @@ fn power_rows(app: &App) -> Vec<Row> {
     let ratio = stored(hal::POWER_AMPS_RATIO)
         .filter(|p| p.count != 0.0)
         .map_or("Nominal".to_string(), |p| format!("{:.4}", p.reference / p.count));
-    let page = |job: PowerJob, value: String, note: &str| {
-        Row::new(
-            job.name(),
-            Kind::Page { value, signal: None, action: Action::SettingsOpen(Page::sub(Sub::Power(job))) },
-        )
-        .label(&job.title())
-        .note(note)
-    };
+    let page = |job: PowerJob, value: String, note: &str| link_tile(job.name(), note, value, Sub::Power(job)).label(&job.title());
     let mine = c.power_count();
-    vec![
+    let steps = vec![
         page(PowerJob::Zeros, zeros, "Of every current range and of the volts, every lead out"),
-        page(PowerJob::Volts, volts.into(), "Against DC volts, 1 V to 40 V on V and COM"),
-        page(PowerJob::Ratio, ratio, "1 A to 10 A, against DC current through the current jack"),
-        armed("Back to nominal", "RESET", Action::PowerCalReset, app.is_armed(super::Armed::PowerReset))
-            .label("Power back to nominal")
-            .off(mine == 0)
-            .note(if mine == 0 {
-                "Power reads on its nominal zeros and scales"
-            } else {
-                "Forgets power\u{2019}s zeros and scales"
-            }),
-    ]
+        page(PowerJob::Volts, volts.into(), "Against DC volts, 1 V to 40 V on HI and LO"),
+        page(PowerJob::Ratio, ratio, "1 A to 10 A, against DC current through A"),
+    ];
+    let reset = armed("Back to nominal", "RESET", Action::PowerCalReset, app.is_armed(super::Armed::PowerReset))
+        .label("Power back to nominal")
+        .off(mine == 0)
+        .note(if mine == 0 { "Power reads on its nominal zeros and scales" } else { "Forgets power\u{2019}s zeros and scales" });
+    vec![Group { title: None, report: None, rows: steps }, Group { title: None, report: None, rows: vec![reset] }]
 }
 
 /// Where a power step is, as its page says it while it measures.
@@ -1200,17 +1318,55 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
     let Some(s) = app.cal.power.as_ref().filter(|s| s.job == job) else {
         return vec![Group::report(Severity::Info, "Nothing measured here: the Calibration section opens this page")];
     };
-    let ask = match job {
-        PowerJob::Zeros => "Take every lead out of the jacks",
-        PowerJob::Volts => "Put a steady 1 V to 40 V on V and COM",
-        PowerJob::Ratio => "Run a steady 0.1 A to 10 A through the current jack, from a supply into a load",
-    };
     let mut out = Vec::new();
     if let Some(why) = &s.refused {
         out.push(Group::report(Severity::Warn, why.clone()));
     }
-    out.push(Group::report(Severity::Info, ask));
+    out.push(Group {
+        title: None,
+        report: None,
+        rows: vec![Row::new("Wiring", Kind::Wiring(super::wiring::power_step(job)))],
+    });
     let user = &app.cal.user;
+    // what power reads by now: the user's figures, with when each was taken, or the nominal ones
+    let taken = |place: u8| user.of(hal::POWER_FILE, place).last().map(|p| (p.point, p.when));
+    let when = |t: u64| format!("Taken {}", cal_when_text(app, t));
+    let model = model::model();
+    let mut now = Vec::new();
+    match job {
+        PowerJob::Zeros => {
+            for range in 0..power_ranges() {
+                let per = hal::power_amps_per_count(range as i8, model, user);
+                now.push(match taken(range) {
+                    Some((p, t)) => fact(&power_range_label(range), signed_text(p.count * per, Function::Dci)).note(when(t)),
+                    None => fact(&power_range_label(range), "Nominal").note("No zero of yours on this range"),
+                });
+            }
+            let per = hal::power_volts_per_count(0, model, user);
+            now.push(match taken(hal::POWER_VOLTS_ZERO) {
+                Some((p, t)) => fact("Volts", signed_text(p.count * per, Function::Dcv)).note(when(t)),
+                None => fact("Volts", "Nominal").note("No volts zero of yours"),
+            });
+            if let Some((p, t)) = taken(hal::POWER_SENSE_ZERO) {
+                let note = format!("AD1 on Sense LO with no current; {}", lower_word(&when(t)));
+                now.push(fact("Volts at the load", format!("{} counts", count_text(p.count))).note(note));
+            }
+        }
+        PowerJob::Volts => {
+            let zero = hal::power_point(user, hal::POWER_VOLTS_ZERO).map_or(0.0, |p| p.count);
+            now.push(match taken(hal::POWER_VOLTS_SCALE) {
+                Some((p, t)) if p.reference != 0.0 => fact("Counts a volt", format!("{:.1}", (p.count - zero) / p.reference)).note(when(t)),
+                _ => fact("Counts a volt", format!("{}", hal::POWER_VOLTS_COUNTS)).note("Nominal: no scale of yours"),
+            });
+        }
+        PowerJob::Ratio => {
+            now.push(match hal::power_amps_ratio(user).zip(taken(hal::POWER_AMPS_RATIO)) {
+                Some((r, (_, t))) => fact("Reference ratio", format!("{r:.4}")).note(when(t)),
+                None => fact("Reference ratio", "3").note("The datasheet\u{2019}s: no ratio of yours"),
+            });
+        }
+    }
+    out.push(Group::titled("In use", now));
     let mut m = Vec::new();
     match &s.result {
         _ if s.running() => m.push(fact("Measuring", power_phase_text(s))),
@@ -1433,8 +1589,6 @@ fn hardware_page(app: &App) -> Vec<Group> {
             fact("Storage", s.data()),
             fact("Running", app.running_text()),
             fact("Inside", inside),
-            fact("Counter clock", s.counter_clock()),
-            fact("Clock at calibration", s.factory_clock()),
         ],
     }]
 }
@@ -1555,8 +1709,9 @@ mod tests {
         pages.push(Page::sub(Sub::Hardware));
         pages.extend(CATEGORIES.map(|f| Page::sub(Sub::CalFunction(f))));
         pages.push(Page::sub(Sub::CalPower));
+        pages.push(Page::sub(Sub::CalFrequency));
+        pages.extend(super::super::wiring::Topic::ALL.map(|t| Page::sub(Sub::HelpWiring(t))));
         pages.extend(CalRange::all().into_iter().map(|at| Page::sub(Sub::CalRange(at))));
-        pages.push(Page::sub(Sub::CalStep(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0))));
         pages.extend(PowerJob::ALL.map(|job| Page::sub(Sub::Power(job))));
         pages
     }
@@ -1598,31 +1753,17 @@ mod tests {
         }
     }
 
-    /// The guided step's result: how far the factory's points are from the reference - in the true value's unit and
-    /// as a share of it, in the range's unit alone at zero, none when they agree.
+    /// The breadcrumb: the section, then every page down - a range under its category, by its full scale alone
+    /// (resistance's with 2-wire or 4-wire); each word opens its page.
     #[test]
-    fn the_step_says_how_far_off_the_factorys_points_are() {
-        use super::super::calibration::{PointAt, StepResult};
-        let mut app = App::new();
-        let at = CalRange::new(opendm858_dmm::settings::Function::Dcv, 0);
-        app.run(Action::CalMeasure(PointRef { at, point: PointAt::Place(0) }));
-        let page = Page::sub(Sub::CalStep(at));
-        let mut off = |truth: f64, reads: f64| {
-            let s = app.cal.step.as_mut().expect("the step is open");
-            s.truth = Some(truth);
-            s.result = Some(StepResult { count: 1.0, spread: 0.0, factory_reads: Some(reads) });
-            match row(&app, page, "Off by").kind {
-                Kind::Fact { value, .. } => value,
-                k => panic!("{k:?}"),
-            }
-        };
-        assert_eq!(off(0.13, 0.1298), "-0.2000 mV, 0.1538 %");
-        assert_eq!(off(-0.07, -0.070_01), "-0.0100 mV, 0.0143 %");
-        assert_eq!(off(0.0, 3e-6), "+0.0030 mV", "at zero: no share of nothing");
-        assert_eq!(off(0.1, 0.1), "none");
-        // the labels a script presses, once each
-        let labels: Vec<String> = rows(&app, page).into_iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).map(|r| r.label).collect();
-        assert_eq!(labels, ["True value", "Its uncertainty", "Save the point", "Measure it again"]);
+    fn the_breadcrumb_names_every_level() {
+        let at = CalRange::new(Function::Dcv, 0);
+        let words = |p: Page| p.crumbs().into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+        assert_eq!(words(Page::sub(Sub::CalRange(at))), ["Calibration", "DC volts", "100 mV"]);
+        assert_eq!(words(Page::sub(Sub::CalRange(CalRange::new(Function::Ohm4, 2)))), ["Calibration", "Resistance", "4-wire 10 k\u{3a9}"]);
+        assert_eq!(words(Page::sub(Sub::CalFrequency)), ["Calibration", "Frequency"]);
+        let pages: Vec<Page> = Page::sub(Sub::CalRange(at)).crumbs().into_iter().map(|(_, p)| p).collect();
+        assert_eq!(pages, [Page::section(SettingsSection::Calibration), Page::sub(Sub::CalFunction(Function::Dcv)), Page::sub(Sub::CalRange(at))]);
     }
 
     #[test]
@@ -1759,24 +1900,26 @@ mod tests {
     #[test]
     fn the_calibration_goes_category_then_range() {
         let app = App::new();
-        // the section: Use, the categories (resistance's two as one, power last), the files
+        // the section: what the meter reads by, the categories as tiles (resistance's two as one, frequency and
+        // power last), the files
         let section = groups(&app, Page::section(SettingsSection::Calibration));
         let titles: Vec<_> = section.iter().map(|g| g.title.clone().unwrap_or_default()).collect();
-        assert_eq!(titles, ["Use", "Functions", "Files"]);
+        assert_eq!(titles, ["", "Functions", "Files"]);
+        assert!(section[0].report.as_ref().is_some_and(|r| r.1 == "Every range reads by the factory\u{2019}s calibration"));
         let names: Vec<_> = section[1].rows.iter().map(|r| r.name.clone()).collect();
         let want = ["DC volts", "AC volts", "DC current", "AC current", "Resistance", "Capacitance", "Continuity"];
-        assert_eq!(names, [&want[..], &["Diode", "Power"]].concat());
+        assert_eq!(names, [&want[..], &["Diode", "Frequency", "Power"]].concat());
+        assert!(section[1].rows.iter().all(|r| matches!(r.kind, Kind::Link { .. })));
         // a category's page: its ranges, each to its own page; resistance's under 2-wire and 4-wire
         let dcv = groups(&app, Page::sub(Sub::CalFunction(Function::Dcv)));
         assert_eq!(dcv.len(), 1);
-        assert!(dcv[0].rows.iter().all(|r| matches!(&r.kind, Kind::Page { action: Action::SettingsOpen(p), .. }
+        assert!(dcv[0].rows.iter().all(|r| matches!(&r.kind, Kind::Link { action: Action::SettingsOpen(p), .. }
             if matches!(p.sub, Some(Sub::CalRange(at)) if at.function == Function::Dcv))));
         let res = groups(&app, Page::sub(Sub::CalFunction(Function::Ohm2)));
         let titles: Vec<_> = res.iter().map(|g| g.title.clone().unwrap_or_default()).collect();
         assert_eq!(titles, ["2-wire", "4-wire"]);
-        // BACK: a step to its range, a range to its category (4-wire's to resistance), a power step to Power
+        // BACK: a range to its category (4-wire's to resistance), a power step to Power
         let at = CalRange::new(Function::Ohm4, 0);
-        assert_eq!(Sub::CalStep(at).back(), Some(Sub::CalRange(at)));
         assert_eq!(Sub::CalRange(at).back(), Some(Sub::CalFunction(Function::Ohm2)));
         assert_eq!(Sub::Power(PowerJob::Zeros).back(), Some(Sub::CalPower));
         assert_eq!(Sub::CalFunction(Function::Ohm2).back(), None);
@@ -1786,8 +1929,7 @@ mod tests {
     #[test]
     fn a_page_goes_by_its_word() {
         for page in all_pages() {
-            // (but the guided step: it opens from a point, which its word does not name)
-            let want = if matches!(page.sub, Some(Sub::CalStep(_))) { None } else { Some(page) };
+            let want = Some(page);
             assert_eq!(Page::parse(&page.word()), want, "{}", page.word());
         }
         assert_eq!(Page::parse("calibration/dcv-0"), Some(Page::sub(Sub::CalRange(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0)))));
