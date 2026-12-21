@@ -73,7 +73,12 @@ mod tests {
             let (inside, edge) = cell(col, 4);
             assert!(inside > 40 && !edge, "the SENSOR symbol {col} of row 4: {inside} px of ink, on the edge: {edge}");
         }
-        assert_eq!(cell(8, 4).0, 0);
+        // the file list's column head arrow (up), and the calendar's arrow back
+        for col in [8, 9] {
+            let (inside, edge) = cell(col, 4);
+            assert!(inside > 8 && !edge, "icon {col} of row 4: {inside} px of ink, on the edge: {edge}");
+        }
+        assert_eq!(cell(10, 4).0, 0);
         // the power menu's two, 48 x 48 in the last row (from y 160)
         let big = |col: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((160 + y) * 576 + col * 48 + x) as usize].a;
@@ -85,7 +90,12 @@ mod tests {
             let (inside, edge) = big(col);
             assert!(inside > 100 && !edge, "the power menu's icon {col}: {inside} px of ink, on the edge: {edge}");
         }
-        assert_eq!(big(2).0, 0);
+        // the stick's files' six at 24 px
+        for col in 2..8 {
+            let (inside, edge) = big(col);
+            assert!(inside > 60 && !edge, "the file icon {col}: {inside} px of ink, on the edge: {edge}");
+        }
+        assert_eq!(big(8).0, 0);
         // white ink: the colour is given where an icon is shown
         // (to the last step: where two parts of an icon lie over each other on a pixel's edge, the blend rounds)
         assert!(px.as_slice().iter().filter(|p| p.a == 255).all(|p| p.r.min(p.g).min(p.b) >= 254));

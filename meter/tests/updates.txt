@@ -38,7 +38,7 @@ expect overlays settings:updates
 expect visible Download
 # the stick's row is at the section's foot: a finger scrolls the pane to it
 drag 640 520 640 120
-expect visible Install from the USB stick
+expect visible From the USB stick
 shot target/test-shots/update-page.png
 # a script has no network: Check now says so
 press Check now

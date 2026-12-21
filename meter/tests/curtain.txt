@@ -129,11 +129,13 @@ press CLEAR ALL
 expect messages 1
 expect hidden CLEAR ALL
 shot target/test-shots/curtain-clock.png
-# SET: Date & time in the settings, in the curtain's place; a date and a time typed there set it
+# SET: Date & time in the settings, in the curtain's place; a date and a time typed there set it (the pickers'
+# TYPE: the keyboard)
 press SET
 expect settings time
 expect curtain shut
 press Date
+press Type the date
 press 2
 press 0
 press 2
@@ -144,6 +146,7 @@ press 1
 press 4
 press OK
 press Time
+press Type the time
 press 1
 press 0
 press 1

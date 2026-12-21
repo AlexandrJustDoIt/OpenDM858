@@ -872,12 +872,13 @@ fn json_str(s: &str) -> String {
     out
 }
 
-/// A folder of the stick as the page lists it: where it is from the root, and its entries in the meter's order
-/// (folders by name, then files newest first) with their sizes and times.
+/// A folder of the stick as the page lists it: where it is from the root, and its entries - folders first, then
+/// files, each newest first - with their sizes and times.
 fn files_json(root: &std::path::Path, dir: &std::path::Path) -> String {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let rel = dir.strip_prefix(&root).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
-    let (list, total) = crate::app::stick_files::list(dir).unwrap_or_default();
+    use crate::app::stick_files::{Sort, SortBy};
+    let (list, total) = crate::app::stick_files::list(dir, Sort { by: SortBy::Time, desc: true }).unwrap_or_default();
     let entries: Vec<String> = list
         .iter()
         .map(|e| {

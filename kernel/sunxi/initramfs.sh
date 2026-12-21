@@ -453,6 +453,10 @@ fi
         _sn=$(grep -i '^ *SN *=' /rigol/data/productconfig.ini | head -1 | cut -d= -f2- | tr -cd 'A-Za-z0-9-')
         [ -z "$_sn" ] || HOST_NAME=$(echo "$HOST_NAME-$_sn" | cut -c1-63)
     fi
+    # a name given in Settings > Network (the app saves it as host_name=): letters, digits and hyphens, none at either
+    # end - else the model and serial number above
+    _hn=$([ -n "$STATE_FILE" ] && grep '^host_name=' "$STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    case "$_hn" in ''|-*|*-|*[!A-Za-z0-9-]*) ;; *) HOST_NAME=$(echo "$_hn" | cut -c1-63) ;; esac
     if [ -f /rigol/data/mac.conf ]; then
         _m=$(grep -i '^ *Mac Addr *=' /rigol/data/mac.conf | head -1 | cut -d= -f2- | tr -d ' :\r-' | tr 'A-F' 'a-f')
         # 12 hex digits, unicast (the first octet even), not all zero

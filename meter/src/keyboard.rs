@@ -40,6 +40,9 @@ pub enum KbTarget {
     WifiSsid,
     /// A new name for a file or a folder of the USB stick (Files: RENAME).
     FileName,
+    /// The meter's name on the network (DHCP, `<name>.local`, what VISA tools list): blank for its own,
+    /// `DM858-<serial>`.
+    HostName,
     WifiPsk,
     /// The date, `2026-01-15`.
     Date,
@@ -79,6 +82,7 @@ impl KbTarget {
             Self::WifiSsid => "Network name",
             Self::WifiPsk => "Wi-Fi password",
             Self::FileName => "New name",
+            Self::HostName => "Name on the network",
             Self::Date => "Date",
             Self::Time => "Time",
             Self::UtcOffset => "Offset from UTC",
@@ -215,6 +219,7 @@ impl Keyboard {
             KbTarget::Gw => app.net.gw.clone(),
             KbTarget::Dns => app.net.dns.clone(),
             KbTarget::WifiSsid => String::new(),
+            KbTarget::HostName => app.host_name_set.clone(),
             // (what it is called now, to change)
             KbTarget::FileName => app.files_target().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default(),
             KbTarget::WifiPsk => app.net.wifi_psk.clone(),
@@ -303,7 +308,7 @@ impl Keyboard {
             KbTarget::Date => KbKind::Mask { pattern: "____-__-__", sign: false },
             KbTarget::Time => KbKind::Mask { pattern: "__:__", sign: false },
             KbTarget::UtcOffset => KbKind::Mask { pattern: "__:__", sign: true },
-            KbTarget::WifiSsid | KbTarget::FileName => KbKind::Text { password: false },
+            KbTarget::WifiSsid | KbTarget::FileName | KbTarget::HostName => KbKind::Text { password: false },
             KbTarget::WifiPsk => KbKind::Text { password: true },
         }
     }
@@ -317,6 +322,7 @@ impl Keyboard {
             (_, KbTarget::Time) => "hours and minutes, 24-hour clock".into(),
             (_, KbTarget::UtcOffset) => "hours and minutes ahead of UTC (+) or behind it (-)".into(),
             (KbKind::Text { password: true }, _) => "8 to 63 characters; none for an open network".into(),
+            (_, KbTarget::HostName) => "letters, digits and -, up to 63; none for its own".into(),
             _ => "up to 32 characters".into(),
         }
     }
@@ -328,6 +334,7 @@ impl Keyboard {
             KbKind::Number => 15,
             KbKind::Si { .. } => 12,
             KbKind::Text { password: true } => 63,
+            KbKind::Text { password: false } if self.target == KbTarget::HostName => 63,
             KbKind::Text { password: false } => 32,
         }
     }
@@ -534,6 +541,10 @@ impl Keyboard {
                     _ => "offset",
                 };
                 if ok { Ok(KbValue::Text(text)) } else { Err(format!("no such {what}")) }
+            }
+            // (a host name: blank gives the meter its own back)
+            KbKind::Text { .. } if self.target == KbTarget::HostName => {
+                if t.is_empty() || crate::app::valid_host_name(t) { Ok(KbValue::Text(t.to_string())) } else { Err(self.hint()) }
             }
             KbKind::Text { password } => {
                 let n = t.chars().count();
@@ -927,6 +938,10 @@ mod tests {
         let letters = |s: &str| s.chars().map(Action::KbInput).collect::<Vec<_>>();
         assert_eq!(typed(&app, KbTarget::WifiSsid, &[]).1, Err("up to 32 characters".into()));
         assert_eq!(typed(&app, KbTarget::WifiSsid, &letters("lab-net")).1, Ok(KbValue::Text("lab-net".into())));
+        // the meter's name: blank gives it its own back; a name a host may not have is refused
+        assert_eq!(typed(&app, KbTarget::HostName, &[]).1, Ok(KbValue::Text(String::new())));
+        assert_eq!(typed(&app, KbTarget::HostName, &letters("bench-dmm")).1, Ok(KbValue::Text("bench-dmm".into())));
+        assert!(typed(&app, KbTarget::HostName, &letters("bench-")).1.is_err());
         assert_eq!(typed(&app, KbTarget::WifiPsk, &letters("short")).1, Err("8 to 63 characters; none for an open network".into()));
         assert_eq!(typed(&app, KbTarget::WifiPsk, &[]).1, Ok(KbValue::Text(String::new())), "none: an open network");
         assert_eq!(typed(&app, KbTarget::WifiPsk, &letters("secret123")).1, Ok(KbValue::Text("secret123".into())));

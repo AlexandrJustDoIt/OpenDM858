@@ -40,7 +40,7 @@ press Ω
 press OK
 expect overlays settings:measurement
 # the limits are dimmed until the limit test is on; the low limit takes a sign
-press Limit test
+press Test the reading
 press Low limit
 press 5
 press Sign
@@ -48,7 +48,7 @@ press mV
 press OK
 expect overlays settings:measurement
 shot target/test-shots/settings-limits.png
-press Limit test
+press Test the reading
 
 # Display: the screen and the trend
 press Display
@@ -147,7 +147,7 @@ press Date & time
 expect settings time
 shot target/test-shots/settings-time.png
 press Time
-shot target/test-shots/settings-keyboard-time.png
+shot target/test-shots/settings-time-picker.png
 press Cancel
 
 # USB stick: without one, and with one

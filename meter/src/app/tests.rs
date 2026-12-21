@@ -1742,7 +1742,7 @@ fn file_names(app: &App) -> Vec<String> {
     app.files_view.list.iter().map(|e| e.name.clone()).collect()
 }
 
-/// The stick's Files: folders open, a file's page opens, RENAME takes a free name, DELETE takes two taps, and BACK
+/// The stick's Files: folders open, a file's menu opens, Rename takes a free name, Delete takes two taps, and BACK
 /// walks up to the section.
 #[test]
 fn the_stick_files_open_rename_and_delete() {
@@ -1755,14 +1755,15 @@ fn the_stick_files_open_rename_and_delete() {
     assert_eq!(app.page_title(Sub::Files), "OpenDM858");
     app.run(Action::FilesEnter(0));
     app.run(Action::FilesEnter(0));
-    assert_eq!((sub(&app), app.files_view.file.as_deref()), (Some(Sub::File), Some("a.csv")));
+    assert_eq!((sub(&app), app.files_view.target.as_deref()), (Some(Sub::Files), Some("a.csv")));
+    assert!(app.list_open(crate::app::ListKind::FileMenu), "a touch on a file opens its menu");
     // a free name, then one the folder has already (FAT does not tell capitals apart)
     app.files_rename("b.csv").unwrap();
     assert!(root.join("OpenDM858/logs/b.csv").is_file() && !root.join("OpenDM858/logs/a.csv").exists());
     std::fs::write(root.join("OpenDM858/logs/c.csv"), b"").unwrap();
     assert!(app.files_rename("C.CSV").unwrap_err().contains("in this folder already"));
     assert!(app.files_rename("x/y").is_err());
-    // DELETE: the first tap arms it, the second deletes on a worker, and the page goes back to the folder
+    // Delete: the first tap arms it, the second deletes on a worker; the menu closes
     app.run(Action::FilesDelete);
     assert!(root.join("OpenDM858/logs/b.csv").exists(), "armed only");
     app.run(Action::FilesDelete);
@@ -1792,9 +1793,10 @@ fn the_running_log_is_not_deleted() {
     let (mut app, root) = files_stick("log");
     app.run(Action::LogToggle);
     assert!(app.is_logging());
+    // (its folder's menu: Delete, twice)
     app.run(Action::FilesEnter(0));
-    app.run(Action::FilesEnter(0));
-    assert_eq!(app.page_title(crate::app::settings::Sub::Files), "logs");
+    let logs = app.files_view.list.iter().position(|e| e.name == "logs").unwrap();
+    app.run(Action::FilesMenu(logs));
     app.run(Action::FilesDelete);
     app.run(Action::FilesDelete);
     assert!(app.toast.contains("stop it first"), "{}", app.toast);

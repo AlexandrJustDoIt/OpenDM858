@@ -187,6 +187,27 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     });
     g.on_pop_measure(fixed(Action::PopMeasure));
     g.on_pop_ok(fixed(Action::PopOk));
+    // the date's and the time's pickers (ui/pickers.slint): a code and its argument; a finger on the dial
+    let q = queue.clone();
+    g.on_pick(move |code, arg| {
+        use crate::app::pickers::Pick;
+        let p = match code {
+            0 => Pick::Day(u32::try_from(arg + 1).unwrap_or(0)),
+            1 => Pick::Month(u32::try_from(arg + 1).unwrap_or(0)),
+            2 => Pick::Step(arg),
+            3 => Pick::View,
+            4 => Pick::Dial(arg == 1),
+            7 => Pick::Type,
+            8 => Pick::Ok,
+            _ => Pick::Cancel,
+        };
+        q.borrow_mut().push(Action::Pick(p));
+    });
+    let q = queue.clone();
+    g.on_dial_touch(move |x, y, phase| {
+        let at = |v: f32| v.round().clamp(-400.0, 400.0) as i16;
+        q.borrow_mut().push(Action::Pick(crate::app::pickers::Pick::At { x: at(x), y: at(y), lift: phase == 2 }));
+    });
     g.on_pop_cancel(fixed(Action::PopCancel));
     // the curtain
     g.on_curtain_handle(fixed(Action::CurtainToggle));

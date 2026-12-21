@@ -44,6 +44,9 @@ pub enum ListKind {
     ScpiLanguage,
     /// What a measurement of the user's can do, from its menu button: edit it, delete it.
     CalMeas(super::calibration::MeasRef),
+    /// What can be done to an entry of the stick's folder, from its menu button (or a touch on a file): Install an
+    /// update, Rename, Delete (`App::files_view.target`).
+    FileMenu,
 }
 
 impl ListKind {
@@ -60,6 +63,7 @@ impl ListKind {
                 | ListKind::ScpiLanguage
                 | ListKind::Sensor
                 | ListKind::CalMeas(_)
+                | ListKind::FileMenu
         )
     }
 
@@ -77,6 +81,7 @@ impl ListKind {
             ListKind::NtcPreset => "ntc",
             ListKind::ScpiLanguage => "commands",
             ListKind::CalMeas(_) => "calmeas",
+            ListKind::FileMenu => "file",
         }
     }
 }
@@ -98,6 +103,9 @@ pub enum Overlay {
     PowerMenu,
     /// The calibration's measurement popup, over the settings (its keypads over it): `app.cal.pop`.
     Measure,
+    /// The date's picker and the time's, over the settings (`app::pickers`).
+    DatePick(super::pickers::DatePick),
+    TimePick(super::pickers::TimePick),
 }
 
 impl Overlay {
@@ -113,6 +121,8 @@ impl Overlay {
             Overlay::Curtain(Some(p)) => format!("curtain:{}", p.word()),
             Overlay::PowerMenu => "power".into(),
             Overlay::Measure => "measure".into(),
+            Overlay::DatePick(_) => "datepick".into(),
+            Overlay::TimePick(_) => "timepick".into(),
         }
     }
 }

@@ -20,7 +20,7 @@ expect section histogram
 shot target/test-shots/histogram-cleared.png
 # the limits fall on its scale as lines, as on the bar graph
 settings measurement
-press Limit test
+press Test the reading
 press Low limit
 press 9
 press 9

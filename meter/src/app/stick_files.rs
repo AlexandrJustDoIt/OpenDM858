@@ -1,17 +1,21 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The USB stick's files as Settings > USB stick > Files shows them: a folder's own folders by name, then its files
-//! newest first, each opening - a folder into it, a file to a page of its own with its size and time, RENAME, DELETE,
-//! and INSTALL for an update. The whole stick but what is hidden (a dot first) and the system's own folders. Every
-//! path stays under the stick's root: a name is one entry of a folder, never a path. A folder is read when the page
-//! opens on it, after a change, and every two seconds while it shows; deleting runs on a worker of its own (a folder
-//! of screenshots on a slow stick takes its time).
+//! The USB stick's files as Settings > USB stick > Files shows them, as a file manager lists a folder: its folders
+//! first, then its files, in the order the column heads ask (name, size or time, either way), each with its kind's
+//! icon. Each has a menu - Install for an update, Rename, Delete - which a touch on a file opens too (the meter shows
+//! no file's contents: it is a meter); a touch on a folder opens the folder. The folder that is open has no commands
+//! of its own: its parent's list has them. The whole stick but what is hidden (a dot first) and the system's own
+//! folders. Every path stays under the stick's root: a name is
+//! one entry of a folder, never a path. A folder is read when the page opens on it, after a change, and every two
+//! seconds while it shows; deleting runs on a worker of its own (a folder of screenshots on a slow stick takes its
+//! time).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::files::Done;
+use super::overlay::ListKind;
 use super::settings::{Page, Sub};
 use super::{clock, App, Pane, Severity};
 
@@ -35,12 +39,75 @@ pub const LIST_MAX: usize = 300;
 /// How often a folder on show is read again.
 const READ_EVERY: Duration = Duration::from_secs(2);
 
-/// The Files page's place: the folder open (under the stick's root), the file whose page is open, and the folder's
-/// entries as last read with how many it had in all.
+/// What a folder's list is sorted by: a column of its heads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortBy {
+    #[default]
+    Name,
+    Size,
+    Time,
+}
+
+/// The list's order: its column, and whether down (Z to A, largest first, newest first).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sort {
+    pub by: SortBy,
+    pub desc: bool,
+}
+
+/// What a thing on the stick is, by its name: its icon in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Folder,
+    Update,
+    Picture,
+    Table,
+    Text,
+    Other,
+}
+
+impl FileKind {
+    pub fn of(name: &str, dir: bool) -> Self {
+        let lower = name.to_ascii_lowercase();
+        let ext = lower.rsplit_once('.').map_or("", |(_, e)| e);
+        if dir {
+            FileKind::Folder
+        } else if is_update(name) {
+            FileKind::Update
+        } else if matches!(ext, "png" | "jpg" | "jpeg" | "bmp") {
+            FileKind::Picture
+        } else if ext == "csv" {
+            FileKind::Table
+        } else if matches!(ext, "txt" | "log" | "md" | "ini" | "cfg" | "conf") {
+            FileKind::Text
+        } else {
+            FileKind::Other
+        }
+    }
+
+    /// The icon's place in the sheet's row of 24 px file icons (ui/icons.slint).
+    pub fn icon(self) -> i32 {
+        match self {
+            FileKind::Folder => 0,
+            FileKind::Other => 1,
+            FileKind::Picture => 2,
+            FileKind::Table => 3,
+            FileKind::Text => 4,
+            FileKind::Update => 5,
+        }
+    }
+}
+
+/// The Files page's place: the folder open (under the stick's root), the entry a menu acts on, the list's order, and
+/// the folder's entries as last read with how many it had in all.
 #[derive(Clone, Debug, Default)]
 pub struct FilesView {
     pub dir: PathBuf,
-    pub file: Option<String>,
+    /// the entry of the folder its menu acts on: Install, Rename, Delete; a folder's: everything in it, counted when
+    /// its menu opened (what Delete takes along)
+    pub target: Option<String>,
+    pub target_deep: usize,
+    pub sort: Sort,
     pub list: Vec<Entry>,
     pub total: usize,
     read_at: Option<Instant>,
@@ -57,9 +124,9 @@ pub fn hidden(name: &str) -> bool {
         || name.eq_ignore_ascii_case("$RECYCLE.BIN")
 }
 
-/// The folder's entries in the page's order - its folders by name, then its files newest first - at most
-/// [`LIST_MAX`], and how many there were.
-pub fn list(dir: &Path) -> std::io::Result<(Vec<Entry>, usize)> {
+/// The folder's entries in the list's order - its folders first, then its files, each by `sort` (a name as a person
+/// counts, 2 before 10; a tie by name) - at most [`LIST_MAX`], and how many there were.
+pub fn list(dir: &Path, sort: Sort) -> std::io::Result<(Vec<Entry>, usize)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -77,17 +144,52 @@ pub fn list(dir: &Path) -> std::io::Result<(Vec<Entry>, usize)> {
         });
     }
     out.sort_by(|a, b| {
-        b.dir.cmp(&a.dir).then_with(|| {
-            if a.dir {
-                a.name.to_lowercase().cmp(&b.name.to_lowercase())
-            } else {
-                b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name))
-            }
-        })
+        let by = match sort.by {
+            SortBy::Name => natural(&a.name, &b.name),
+            SortBy::Size => (if a.dir { a.count as u64 } else { a.size }).cmp(&(if b.dir { b.count as u64 } else { b.size })),
+            SortBy::Time => a.modified.cmp(&b.modified),
+        };
+        b.dir.cmp(&a.dir).then(if sort.desc { by.reverse() } else { by }).then_with(|| natural(&a.name, &b.name))
     });
     let total = out.len();
     out.truncate(LIST_MAX);
     Ok((out, total))
+}
+
+/// Two names as a person orders them: capitals or not alike, a number in a name by its value (`2` before `10`).
+pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let num = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        s.push(c);
+                        it.next();
+                    }
+                    s
+                };
+                let (m, n) = (num(&mut x), num(&mut y));
+                let (m0, n0) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                let o = m0.len().cmp(&n0.len()).then_with(|| m0.cmp(n0));
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(c), Some(d)) => {
+                let o = c.to_lowercase().cmp(d.to_lowercase());
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
 }
 
 /// The entries a folder shows, up to [`COUNT_MAX`].
@@ -156,20 +258,12 @@ pub fn bytes_text(b: u64) -> String {
     }
 }
 
-/// When, as a person says it on the meter's own clock: `today at 14:05`, `yesterday at 09:30`, `12 December at
-/// 17:12`, and with the year when it is another one's.
+/// When, on the meter's own clock, as every screen says a date: `12 Dec, 17:12`, with the year when it is another
+/// one's: `12 Dec 2025, 17:12`.
 pub fn when_text(t: SystemTime, now_unix: i64, offset_min: i32) -> String {
     let s = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let (at, now) = (clock::Civil::local(s, offset_min), clock::Civil::local(now_unix, offset_min));
-    let day = |c: &clock::Civil| clock::Civil { hour: 0, minute: 0, second: 0, ..*c }.unix_s(offset_min);
-    let days = (day(&now) - day(&at)).div_euclid(86_400);
-    let hm = at.hour_minute();
-    match days {
-        0 => format!("today at {hm}"),
-        1 => format!("yesterday at {hm}"),
-        _ if at.year == now.year => format!("{} {} at {hm}", at.day, at.month_name()),
-        _ => format!("{} {} {} at {hm}", at.day, at.month_name(), at.year),
-    }
+    at.day_text(now.year, true)
 }
 
 /// An update file the meter installs (`update::update_file_kind`'s judgement).
@@ -178,11 +272,10 @@ pub fn is_update(name: &str) -> bool {
 }
 
 impl App {
-    /// A page's title on the settings' rail: the folder open (Files at the stick's root), or the file.
+    /// A page's title on the settings' rail: the folder open (Files at the stick's root).
     pub fn page_title(&self, sub: Sub) -> String {
         let v = &self.files_view;
         match sub {
-            Sub::File => v.file.clone().unwrap_or_else(|| sub.name()),
             Sub::Files if Some(&v.dir) != self.files_root().as_ref() => {
                 v.dir.file_name().map_or_else(|| sub.name(), |n| n.to_string_lossy().into_owned())
             }
@@ -207,7 +300,7 @@ impl App {
 
     /// Reads the folder open again (`force`: now, else when two seconds have gone by while it shows).
     pub(super) fn files_refresh(&mut self, force: bool) {
-        let shows = matches!(self.settings_page().and_then(|p| p.sub), Some(Sub::Files | Sub::File));
+        let shows = matches!(self.settings_page().and_then(|p| p.sub), Some(Sub::Files));
         if shows && (force || self.files_view.read_at.is_none_or(|t| t.elapsed() >= READ_EVERY)) {
             self.files_read();
         }
@@ -224,44 +317,66 @@ impl App {
         };
         if !v.dir.starts_with(&root) || !v.dir.is_dir() {
             v.dir = root;
-            v.file = None;
         }
-        match list(&v.dir) {
+        match list(&v.dir, v.sort) {
             Ok((l, n)) => (v.list, v.total, v.error) = (l, n, None),
             Err(e) => (v.list, v.total, v.error) = (Vec::new(), 0, Some(e.to_string())),
         }
-        if v.file.as_ref().is_some_and(|f| !v.list.iter().any(|e| &e.name == f && !e.dir)) {
-            v.file = None;
+        if v.target.as_ref().is_some_and(|t| !v.list.iter().any(|e| &e.name == t)) {
+            v.target = None;
         }
     }
 
-    /// An entry of the folder: a folder opens, a file's page does.
+    /// A column head: the list sorted by it - a name A to Z, a size largest first, a time newest first; the same
+    /// head again, the other way.
+    pub(super) fn files_sort(&mut self, by: SortBy) {
+        let s = self.files_view.sort;
+        self.files_view.sort = if s.by == by { Sort { by, desc: !s.desc } } else { Sort { by, desc: by != SortBy::Name } };
+        self.files_read();
+    }
+
+    /// An entry's menu (its dots, or a touch on a file): what Install, Rename and Delete act on. Again: closed.
+    pub(super) fn files_menu(&mut self, i: usize) {
+        let name = self.files_view.list.get(i).map(|e| e.name.clone());
+        let again = self.list_open(ListKind::FileMenu) && self.files_view.target == name;
+        self.armed = None;
+        self.close_list(ListKind::FileMenu);
+        if !again && name.is_some() {
+            let deep = self.files_root().zip(name.as_ref()).and_then(|(root, n)| child(&root, &self.files_view.dir, n)).filter(|p| p.is_dir());
+            self.files_view.target_deep = deep.map_or(0, |p| deep_count(&p));
+            self.files_view.target = name;
+            self.open_list(ListKind::FileMenu);
+        }
+    }
+
+    /// The entry the menu acts on, as listed.
+    pub fn files_target_entry(&self) -> Option<&Entry> {
+        let t = self.files_view.target.as_ref()?;
+        self.files_view.list.iter().find(|e| &e.name == t)
+    }
+
+    /// A touch on an entry of the folder: a folder opens, a file's menu does.
     pub(super) fn files_enter(&mut self, i: usize) {
         let Some(e) = self.files_view.list.get(i).cloned() else { return };
-        if e.dir {
-            let Some(root) = self.files_root() else { return };
-            if let Some(p) = child(&root, &self.files_view.dir, &e.name) {
-                self.files_view.dir = p;
-                self.files_view.file = None;
-                self.armed = None;
-                self.files_read();
-                self.open_settings(Page::sub(Sub::Files));
-            }
-        } else {
-            self.files_view.file = Some(e.name);
+        if !e.dir {
+            return self.files_menu(i);
+        }
+        let Some(root) = self.files_root() else { return };
+        if let Some(p) = child(&root, &self.files_view.dir, &e.name) {
+            self.files_view.dir = p;
+            self.files_view.target = None;
             self.armed = None;
-            self.open_settings(Page::sub(Sub::File));
+            self.close_list(ListKind::FileMenu);
+            self.files_read();
+            self.open_settings(Page::sub(Sub::Files));
         }
     }
 
-    /// BACK on the Files pages: from a file's page to its folder, from a folder to the one it is in; `false` at the
-    /// stick's root (BACK goes on to the section).
+    /// BACK on the Files page: up to the folder the open one is in; `false` at the stick's root (BACK goes on to the
+    /// section).
     pub(super) fn files_back(&mut self) -> bool {
         self.armed = None;
-        if self.files_view.file.take().is_some() {
-            self.open_settings(Page::sub(Sub::Files));
-            return true;
-        }
+        self.files_view.target = None;
         let Some(root) = self.files_root() else { return false };
         if self.files_view.dir == root || !self.files_view.dir.starts_with(&root) {
             return false;
@@ -274,14 +389,11 @@ impl App {
         true
     }
 
-    /// What RENAME and DELETE act on: the file whose page is open, else the folder open (never the stick's root).
+    /// What Install, Rename and Delete act on: the entry of the folder whose menu was opened.
     pub fn files_target(&self) -> Option<PathBuf> {
         let root = self.files_root()?;
         let v = &self.files_view;
-        match &v.file {
-            Some(f) => child(&root, &v.dir, f),
-            None => (v.dir != root && v.dir.starts_with(&root)).then(|| v.dir.clone()),
-        }
+        child(&root, &v.dir, v.target.as_ref()?)
     }
 
     /// RENAME's new name for the file or the folder: refused with why when it is no name, or one its folder has
@@ -304,18 +416,14 @@ impl App {
         }
         let new = child(&self.files_root().ok_or("no USB stick")?, &parent, name).ok_or("not a name")?;
         std::fs::rename(&target, &new).map_err(|e| format!("Not renamed: {e}"))?;
-        if self.files_view.file.is_some() {
-            self.files_view.file = Some(name.to_string());
-        } else {
-            self.files_view.dir = new;
-        }
+        self.files_view.target = Some(name.to_string());
         self.files_read();
         self.toast = format!("Renamed: {name}");
         Ok(())
     }
 
-    /// DELETE's second tap: the file or the folder goes (a folder with what is in it), on a worker; the page goes
-    /// back to the folder it was in. Refused while the log that is being written is in it.
+    /// Delete's second tap: the file or the folder goes (a folder with what is in it), on a worker; the menu closes.
+    /// Refused while the log that is being written is in it.
     pub(super) fn files_delete(&mut self) -> Result<(), String> {
         let target = self.files_target().ok_or("no file or folder to delete")?;
         if self.log_path().is_some_and(|p| p.starts_with(&target)) {
@@ -323,12 +431,8 @@ impl App {
         }
         let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let dir = target.is_dir();
-        // the page leaves what goes: a file's page for its folder, a folder for the one it is in
-        if self.files_view.file.take().is_none() {
-            if let Some(up) = target.parent() {
-                self.files_view.dir = up.to_path_buf();
-            }
-        }
+        self.files_view.target = None;
+        self.close_list(ListKind::FileMenu);
         self.files_view.deleting = Some(name.clone());
         self.open_settings(Page::sub(Sub::Files));
         let tx = self.files_tx();
@@ -354,7 +458,7 @@ impl App {
         self.files_refresh(true);
     }
 
-    /// INSTALL on an update file's page: the question every install asks first ("Install this update?").
+    /// Install, in an update file's menu: the question every install asks first ("Install this update?").
     pub(super) fn files_install(&mut self) -> Result<(), String> {
         let target = self.files_target().filter(|p| p.is_file()).ok_or("no update file")?;
         let path = target.to_string_lossy().into_owned();
@@ -388,17 +492,33 @@ mod tests {
         write(&d.join("notes.txt"), 1204, 3000);
         write(&d.join("OpenDM858Update.GEL"), 9_876_543, 60);
         write(&d.join("._notes.txt"), 10, 1);
-        let (l, n) = list(&d).unwrap();
+        let (l, n) = list(&d, Sort::default()).unwrap();
         let names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["OpenDM858", "photos", "OpenDM858Update.GEL", "notes.txt"],
-            "the hidden and the system's left out"
-        );
+        assert_eq!(names, ["OpenDM858", "photos", "notes.txt", "OpenDM858Update.GEL"], "the hidden and the system's left out");
+        let (l, _) = list(&d, Sort { by: SortBy::Time, desc: true }).unwrap();
+        let names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(&names[2..], ["OpenDM858Update.GEL", "notes.txt"], "folders first, then the newest file");
         assert_eq!(n, 4);
         assert_eq!(l[0].count, 1, "OpenDM858 holds logs");
         assert!(is_update("OpenDM858Update.GEL") && !is_update("notes.txt"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_kind_by_its_name_and_its_icon() {
+        assert_eq!(FileKind::of("2026-12-15_140502.png", false), FileKind::Picture);
+        assert_eq!(FileKind::of("log.CSV", false), FileKind::Table);
+        assert_eq!(FileKind::of("logs", true), FileKind::Folder);
+        assert_eq!(FileKind::of("OpenDM858Update.GEL", false), FileKind::Update);
+        assert_eq!(FileKind::of("calibration.bin", false), FileKind::Other);
+        assert_eq!((FileKind::Folder.icon(), FileKind::Update.icon()), (0, 5));
+    }
+
+    #[test]
+    fn names_in_the_order_a_person_counts() {
+        let mut v = vec!["log10.csv", "Log2.csv", "log1.csv", "b.txt", "A.txt"];
+        v.sort_by(|a, b| natural(a, b));
+        assert_eq!(v, ["A.txt", "b.txt", "log1.csv", "Log2.csv", "log10.csv"]);
     }
 
     #[test]
@@ -424,12 +544,9 @@ mod tests {
         // 2026-12-15 14:05 UTC, and the times before it, on a UTC clock
         let now = 1_797_343_500;
         let at = |s: i64| UNIX_EPOCH + Duration::from_secs(s as u64);
-        assert_eq!(
-            when_text(at(now - 600), now, 0),
-            format!("today at {}", clock::Civil::local(now - 600, 0).hour_minute())
-        );
-        assert!(when_text(at(now - 86_400), now, 0).starts_with("yesterday at "));
-        assert!(when_text(at(now - 3 * 86_400), now, 0).contains(" December at "));
-        assert!(when_text(at(now - 400 * 86_400), now, 0).contains(" 2025 at "));
+        // (as every screen says a date: the year only when it is another one's)
+        assert_eq!(when_text(at(now - 600), now, 0), format!("15 Dec, {}", clock::Civil::local(now - 600, 0).hour_minute()));
+        assert!(when_text(at(now - 86_400), now, 0).starts_with("14 Dec, "));
+        assert!(when_text(at(now - 400 * 86_400), now, 0).contains(" 2025, "));
     }
 }

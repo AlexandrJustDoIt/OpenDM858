@@ -25,7 +25,7 @@ function render() {
   app.blinks = [...app.root.querySelectorAll('[data-blink]')];
   app.charts = [...app.root.querySelectorAll('canvas[data-chart]')].map(setupCanvas);
   if (app.bright < 100) app.root.style.filter = `brightness(${app.bright / 100})`;
-  bindCurtain(); bindSlider(); bindSettings();
+  bindCurtain(); bindSlider(); bindSettings(); bindDial();
   app.key = keyNow();
   updatePanel();
   writeHash();
@@ -291,20 +291,28 @@ function setAct(k) {
     ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
   if (verb === 'open') open(a || (app.setLast || 'measure'), b || null);
   else if (verb === 'files') {
-    if (a === 'open') { ui.files = { path: [], file: null }; open('usb', 'files'); }
+    if (a === 'open') { ui.files = { path: [], sort: ui.files.sort || { by: 'name', desc: false }, target: null }; open('usb', 'files'); }
     else if (a === 'go') { const e = stickEntry(b); if (!e) return;
-      if (e.dir) { ui.files.path.push(b); ui.confirm = null; ui.set.page = 'files'; } else { ui.files.file = b; ui.confirm = null; ui.set.page = 'file'; } }
-    else if (a === 'install') toast('Install this update? The meter asks first, as it does today (demo)');
+      // (a folder opens; a file, its menu - the meter shows no file's contents)
+      if (e.dir) { ui.files.path.push(b); ui.confirm = null; ui.set.menu = null; ui.set.page = 'files'; } else { ui.confirm = null; ui.set.menu = ui.set.menu === 'file|' + b ? null : 'file|' + b; } }
+    // a column head: sorts by it (a name A to Z, a size largest first, a time newest first); again, the other way
+    else if (a === 'sort') { const s = ui.files.sort; ui.files.sort = s.by === b ? { by: b, desc: !s.desc } : { by: b, desc: b !== 'name' }; }
+    else if (a.startsWith('rename|')) { ui.files.target = a.slice(7); ui.set.menu = null; setAct('kb:fname'); }
+    else if (a.startsWith('install|')) { ui.set.menu = null; toast('Install this update? The meter asks first, as it does today (demo)'); }
   }
   else if (verb === 'close') { cal.discard(); app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
   else if (verb === 'sec') open(a);
+  // the update's popup over the settings, on a tab: its notes from Updates' What's new; DOWNLOAD from its row
+  else if (verb === 'upop') ui.upop = { tab: a || 'update' };
+  else if (verb === 'upd') updAct(a);
+  else if (verb === 'dp') dpAct(a, b);
+  else if (verb === 'tp') tpAct(a, b);
   else if (verb === 'page') open(ui.set.sec, a);
-  // (in the stick's files BACK goes up a folder, from a file's page to its folder)
-  else if (verb === 'back' && ui.set.page === 'file') { ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
+  // (in the stick's files BACK goes up a folder)
   else if (verb === 'back' && ui.set.page === 'files' && ui.files.path.length) { ui.files.path.pop(); ui.confirm = null; }
   // a crumb: the page it names (a folder of the stick: the path to it)
   else if (verb === 'crumb') { const [pg, d] = (a || '').split('|');
-    if (pg === 'files') { ui.files.path = ui.files.path.slice(0, +d); ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
+    if (pg === 'files') { ui.files.path = ui.files.path.slice(0, +d); ui.confirm = null; ui.set.page = 'files'; }
     else open(ui.set.sec, pg || null); }
   else if (verb === 'back') { const p = ui.set.page || '', st = /^calstep-(.+)$/.exec(p), rg = /^cal-([^-]+)-\d+$/.exec(p);
     open(ui.set.sec, st ? 'cal-' + st[1] : rg ? 'calf-' + CAL_CAT_OF(rg[1]) : null); }
@@ -350,8 +358,8 @@ function setAct(k) {
     if (ui.confirm === a) { ui.confirm = null;
       if (a === 'forget') { c.ssid = ''; c.psk = ''; c.wifiOn = false; toast('Network forgotten'); }
       // a file goes, or a folder with what is in it; the page goes back to the folder it was in
-      else if (a === 'fdel') { if (ui.set.page === 'file') { const d = stickDir(); d.kids = d.kids.filter(k => k.name !== ui.files.file); toast(`Deleted: ${ui.files.file}`); ui.files.file = null; ui.set.page = 'files'; }
-        else { const name = ui.files.path.pop(), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); toast(`Deleted: ${name}`); } }
+      // a thing of the folder goes (a folder with what is in it)
+      else if (a.startsWith('fdel|')) { const name = a.slice(5), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); ui.set.menu = null; toast(`Deleted: ${name}`); }
       else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.resetAll(m[1], +m[2]); toast('Every value uses the factory\u2019s measurement again; yours stay listed'); }
       else if (a.startsWith('caldel|')) { const [, fn, r, at, id] = a.split('|'); cal.delAt(calKey(fn, +r), +id); ui.set.menu = null; toast(`${cal.refText(fn, +r, +at)}: the measurement is deleted`); }
       else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
@@ -363,7 +371,7 @@ function setAct(k) {
     else if (a === 'eject') curAct('eject');
     else if (a === 'check') toast(ui.update ? 'Version 0.0.7 is on offer' : 'Checked: 0.0.6 is the newest (demo)');
     else if (a === 'download') curAct('install');
-    else if (a === 'whatsnew') curAct('whatsnew');
+    else if (a === 'whatsnew') ui.upop = { tab: 'notes' };
     else if (a === 'rescan') toast('Looking for networks (demo)');
     else toast({ usbupdate: 'The files on the stick open here (the firmware has its own browser)', save: 'Settings saved to the stick (not in the firmware yet)', load: 'Settings loaded from the stick (not in the firmware yet)',
       selftest: 'Self-test (not in the firmware yet)', licences: 'The licences open here (not in the firmware yet)' }[a] || a);
@@ -713,7 +721,7 @@ function curAct(k) {
   else if (k === 'takeback') { ui.remote = false; ui.remoteCtl = false; pushMsg('info', 'Control is back at the meter: remote control is blocked', { pane: 'network' }); }
   else if (k === 'identoff') ui.ident = false;
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
-  else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
+  else if (k === 'whatsnew') ui.upop = { tab: 'notes' };
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
   else if (k === 'files') setAct('files:open');
   else if (k === 'eject') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove', { pane: 'usb' }); }
@@ -734,6 +742,13 @@ function powerAct(k) {
   ui.power = false;
   if (k === 'down') toast('The meter shuts down to standby (demo)');
   else if (k === 'restart') toast('The meter restarts (demo)');
+}
+// The update's popup: its tabs; LATER keeps it on offer (Settings > Updates and its dot say so), DOWNLOAD fetches it
+// and the meter asks before it installs. A tap on the dimmed screen around it does nothing.
+function updAct(k) {
+  if (k.startsWith('tab:')) { if (ui.upop) ui.upop.tab = k.slice(4); }
+  else if (k === 'later') { ui.upop = null; toast(`${UPD.v} stays on offer: Settings > Updates`); }
+  else if (k === 'download') { ui.upop = null; toast(`Downloading ${UPD.v} (${UPD.size}); it asks before it installs (demo)`); }
 }
 // The panel's power key: the menu; pressed again while it is open, the meter shuts down.
 function powerKey() {
@@ -776,6 +791,7 @@ function act(a) {
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
   else if (a.startsWith('set:')) setAct(a.slice(4));
+  else if (a.startsWith('upd:')) updAct(a.slice(4));
   else if (a.startsWith('pwr:')) powerAct(a.slice(4));
   else if (a.startsWith('tab:')) { ui.ttab = a.slice(4); ui.dd = 0; }   // the section's views
   // the 2nd measurement: a function or off; it keeps running on every tab
@@ -946,6 +962,8 @@ function buildPanel() {
     const b = e.target.closest('[data-act]'); if (b) act(b.dataset.act);
   });
   $('powerkey').addEventListener('click', () => powerKey());
+  // a release found at the start: the meter offers it in its popup
+  $('updkey').addEventListener('click', () => { ui.update = true; ui.upop = { tab: 'update' }; render(); });
   window.addEventListener('keydown', e => {
     if (e.target.tagName === 'SELECT') return;
     if (e.key === 'p') { const ks = Object.keys(PAL); app.pal = ks[(ks.indexOf(app.pal) + 1) % ks.length]; render(); }

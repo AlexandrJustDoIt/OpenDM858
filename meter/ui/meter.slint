@@ -158,6 +158,23 @@ export struct SettingsTitle {
     text: string,
 }
 
+// A place of the date picker's grid (ui/pickers.slint): a day's number (none: an empty place), or a month's name;
+// picked; today (this month).
+export struct PickCell {
+    text: string,
+    on: bool,
+    now: bool,
+}
+
+// A label of the time picker's dial: its middle from the dial's top left, its text, picked, on the inner ring.
+export struct DialLabel {
+    x: length,
+    y: length,
+    text: string,
+    on: bool,
+    inner: bool,
+}
+
 // A row of the settings (src/app/settings.rs), its top from the pane's content top. `kind`: 0 a switch, 1 a choice of
 // a few (opt0 to opt3, n-opts of them, `at` the chosen one or -1), 2 a value picked from a list (`open`: its list is),
 // 3 a value typed (`hint` while it is empty; `wide`: a three-key box), 4 a value with a page of its own, 5 a command
@@ -165,8 +182,10 @@ export struct SettingsTitle {
 // 8 a choice of a page of choices (a Wi-Fi network: `lock`, `signal` in arcs or -1), 10 a calibration range's scale,
 // 11 a wiring, 13 a link tile (`note` beside its name, `value` at its right), 14 a calibration value's header (`on`:
 // its columns' names show), 15 a line of a value's choice list (`on`: chosen; opt0 to opt2 its columns, `wide`: opt0
-// across them; `n-opts` 1: a menu, `open` while it is). `off`: it can do nothing now. `label` is what a script presses
-// its control by (a choice's buttons: label + ": " + the option).
+// across them; `n-opts` 1: a menu, `open` while it is), 16 a folder's column heads (`at` the column the list is sorted
+// by, `on` the other way), 17 a thing on the USB stick (`glyph` its icon, `value` its size, `hint` when it changed,
+// `leads` a touch opens it, `n-opts` 1: its menu, `open` while it is), 20 a line of text (`on` dim). `off`: it can do
+// nothing now. `label` is what a script presses its control by (a choice's buttons: label + ": " + the option).
 export struct SettingsRow {
     kind: int,
     y: length,
@@ -186,7 +205,7 @@ export struct SettingsRow {
     open: bool,
     lock: bool,
     signal: int,
-    // a list entry's glyph: -1 none, 0 a folder, 1 a file (the USB stick's files); and that it leads on (a chevron)
+    // a list entry's glyph: -1 none (a stick's file: its icon, `FileKind::icon`); and that it leads on (a chevron)
     glyph: int,
     leads: bool,
     opt0: string,
@@ -524,6 +543,29 @@ export global Meter {
     in property <[CalMark]> cal-marks;
     // the settings page's wiring (a power step, Help's pages)
     in property <WiringScene> wiring;
+    // the date's or the time's picker (src/app/pickers.rs, ui/pickers.slint): 0 none, 1 the date's, 2 the time's.
+    // The date: the picked day's weekday, number, month and year; the month bar's words, whether it shows the year's
+    // months, whether its arrows go back and on; the grid. The time: the hour, the minute, whether the minutes' dial
+    // shows; its labels, the picked one's middle, a dot there (a minute between the marks), the hand (an image).
+    in property <int> picker;
+    in property <string> pick-weekday;
+    in property <string> pick-day;
+    in property <string> pick-month-year;
+    in property <string> pick-view;
+    in property <bool> pick-months;
+    in property <bool> pick-back;
+    in property <bool> pick-on;
+    in property <[PickCell]> pick-cells;
+    in property <string> pick-hour;
+    in property <string> pick-minute;
+    in property <bool> pick-minutes;
+    in property <[DialLabel]> pick-labels;
+    in property <length> pick-at-x;
+    in property <length> pick-at-y;
+    in property <bool> pick-dot;
+    in property <image> pick-hand;
+    callback pick(int, int);
+    callback dial-touch(length, length, int);
     // the calibration's measurement popup (measure.slint): its tab (0 the measurement, 1 help), its title and what it
     // is for; the value's box (a new value's), how it is made (`typed`), whether it reads now (`running`); the boxes -
     // the exact value, the uncertainty's % and floor (empty: not given) - and the line under the uncertainty; the last

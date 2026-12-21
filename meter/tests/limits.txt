@@ -45,9 +45,9 @@ expect tunes 2
 frames 30
 expect tunes 2
 
-# the sound's rows are the settings': a choice is heard as it is picked; FAIL's note once FAIL has held, once - the
-# meter measures on under the settings
-settings measurement
+# the sound's rows are the settings' (under Sound): a choice is heard as it is picked; FAIL's note once FAIL has held,
+# once - the meter measures on under the settings
+settings sound
 press On FAIL: Once
 expect tune fail
 expect tunes 3
@@ -80,12 +80,12 @@ input 0.5
 
 # a steady time of one's own: the fourth button types it, and shows it lit
 press Steady for: Custom
-expect overlays settings:measurement keyboard
+expect overlays settings:sound keyboard
 press 1
 press Point
 press 5
 press OK
-expect overlays settings:measurement
+expect overlays settings:sound
 expect visible Steady for: 1.5 s
 shot target/test-shots/limits-sound-custom.png
 press Steady for: 1 s
@@ -96,7 +96,7 @@ expect section limits
 key utility
 press Sound
 press Beeper
-settings measurement
+settings sound
 shot target/test-shots/limits-sound-beeper-off.png
 press Close
 key utility

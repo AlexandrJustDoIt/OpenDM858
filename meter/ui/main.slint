@@ -25,6 +25,7 @@ import { Curtain } from "curtain.slint";
 import { DropList, PowerDialog, Toast, UpdateDialog } from "overlays.slint";
 import { Settings, SettingsList } from "settings.slint";
 import { MeasurePopup } from "measure.slint";
+import { Picker } from "pickers.slint";
 import { Page, NotesPage, BrowseDialog, KeyboardSheet } from "pages.slint";
 
 export { Theme, Meter, ButtonData, PageLine, IconSheet }
@@ -113,6 +114,8 @@ export component MainWindow inherits Window {
     if Meter.settings-list-open: SettingsList {}
     // the calibration's measurement popup, over the settings; its keypads over it
     if Meter.pop-shown: MeasurePopup {}
+    // the date's and the time's pickers, over the settings; TYPE's keyboard over them
+    if Meter.picker != 0: Picker {}
     if Meter.list-open: DropList {
         anchored: Meter.list-anchor != 0;
         anchor-x: Meter.list-anchor == 2 ? top.rate-x : Meter.list-anchor == 3 ? top.math-x : top.range-x;

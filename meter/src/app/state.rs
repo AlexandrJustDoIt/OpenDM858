@@ -176,6 +176,7 @@ impl App {
                         self.mdns_on = matches!(v.trim(), "1" | "true" | "on" | "yes");
                     }
                     "mdns_name" => self.mdns_name = v.trim().chars().take(63).collect(),
+                    "host_name" if v.trim().is_empty() || super::valid_host_name(v.trim()) => self.host_name_set = v.trim().to_string(),
                     "chop" => {
                         let chop = matches!(v.trim(), "1" | "true" | "on" | "yes");
                         self.meter.set_chop(chop);
@@ -303,12 +304,13 @@ impl App {
         ));
         content.push_str(&format!("bar={}\n", if self.bar_on { "on" } else { "off" }));
         content.push_str(&format!(
-            "scpi={}\nscpi_language={}\ntemp_unit={}\nmdns={}\nmdns_name={}\n",
+            "scpi={}\nscpi_language={}\ntemp_unit={}\nmdns={}\nmdns_name={}\nhost_name={}\n",
             if self.scpi_on { "on" } else { "off" },
             self.scpi_language.word(),
             self.meter.settings().temp_unit.letter(),
             if self.mdns_on { "on" } else { "off" },
-            self.mdns_name
+            self.mdns_name,
+            self.host_name_set
         ));
         let sensors = self.meter.sensor_params();
         content.push_str(&format!(
@@ -377,6 +379,7 @@ impl App {
         self.meter.set_temp_unit(opendm858_dmm::settings::TempUnit::C);
         self.mdns_on = true;
         self.mdns_name.clear();
+        self.host_name_set.clear();
         (self.limit_on, self.limit_lo, self.limit_hi, self.limit_pass) = (false, 0.0, 1.0, None);
         self.limit_sound = super::limit_sound::LimitSound::default();
         self.ota.channel = crate::ota::Channel::default();

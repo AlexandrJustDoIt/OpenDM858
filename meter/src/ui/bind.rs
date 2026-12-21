@@ -22,6 +22,7 @@ use super::{AxisLabel, BarLabel, ButtonData, KeyData, LimitMark, MainWindow, Met
 use super::{CalMark, LimitRuler};
 use super::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile};
 use super::{SettingsCard, SettingsNav, SettingsPick, SettingsRow, SettingsTitle};
+use super::{DialLabel, PickCell};
 use crate::app::settings::{self, Kind};
 use crate::app::{full_scale_label, Action, App, ListKind, Overlay, Places, Screen, Section, SettingsSection, Severity, TrendScale, DEFAULT_VALUE_FACE};
 use super::layout::{self, Button};
@@ -108,6 +109,10 @@ pub(super) struct Binding {
     update: Rc<VecModel<ButtonData>>,
     notes: Rc<VecModel<PageLine>>,
     notes_of: RefCell<String>,
+    /// the date picker's grid, the time picker's dial labels, and the hand drawn last (its place; NaN: none)
+    pick_cells: Rc<VecModel<PickCell>>,
+    pick_labels: Rc<VecModel<DialLabel>>,
+    pick_hand_at: Cell<(f32, f32)>,
 }
 
 /// The settings' column of sections (ui/settings.slint): a section 56 px high, 60 apart, from the pane's top to 4 px
@@ -437,6 +442,9 @@ impl Binding {
             update: Rc::new(VecModel::default()),
             notes: Rc::new(VecModel::default()),
             notes_of: RefCell::default(),
+            pick_cells: Rc::new(VecModel::default()),
+            pick_labels: Rc::new(VecModel::default()),
+            pick_hand_at: Cell::new((f32::NAN, f32::NAN)),
         };
         let g = ui.global::<UiMeter>();
         g.set_list_items(ModelRc::from(b.list.clone()));
@@ -444,6 +452,8 @@ impl Binding {
         g.set_settings_cards(ModelRc::from(b.set_cards.clone()));
         g.set_settings_titles(ModelRc::from(b.set_titles.clone()));
         g.set_settings_rows(ModelRc::from(b.set_rows.clone()));
+        g.set_pick_cells(ModelRc::from(b.pick_cells.clone()));
+        g.set_pick_labels(ModelRc::from(b.pick_labels.clone()));
         g.set_limit_rows(ModelRc::from(b.limit_rows.clone()));
         g.set_limit_cells(ModelRc::from(b.limit_cells.clone()));
         g.set_settings_list(ModelRc::from(b.set_picks.clone()));
@@ -532,7 +542,7 @@ impl Binding {
             .iter()
             .enumerate()
             .map(|(i, (w, p))| match p.sub {
-                Some(sub @ (settings::Sub::Files | settings::Sub::File)) if i + 1 == n => app.page_title(sub).into(),
+                Some(sub @ settings::Sub::Files) if i + 1 == n => app.page_title(sub).into(),
                 _ => w.as_str().into(),
             })
             .collect();
@@ -563,6 +573,12 @@ impl Binding {
                 Kind::Choice { options, .. } if !r.row.off => options.iter().map(|o| o.1).collect(),
                 // a measurement's menu, its one option
                 Kind::CalItem { menu: Some(m), .. } if !r.row.off => vec![*m],
+                // a folder's column heads; a line's menu
+                Kind::FileHead { .. } => {
+                    use crate::app::stick_files::SortBy;
+                    [SortBy::Name, SortBy::Size, SortBy::Time].into_iter().map(Action::FilesSort).collect()
+                }
+                Kind::FileLine { menu: Some(m), .. } => vec![*m],
                 _ => Vec::new(),
             })
             .collect();
@@ -604,7 +620,9 @@ impl Binding {
             .flat_map(|r| {
                 let labels: Vec<String> = match &r.row.kind {
                     Kind::Choice { options, .. } => options.iter().map(|(o, _)| format!("{}: {o}", r.row.label)).collect(),
-                    Kind::Fact { .. } => Vec::new(),
+                    Kind::FileHead { .. } => FILE_HEADS.iter().map(|h| format!("{}: {h}", r.row.label)).collect(),
+                    Kind::FileLine { menu: Some(_), .. } => vec![r.row.label.clone(), format!("{}: menu", r.row.label)],
+                    Kind::Fact { .. } | Kind::TextLine { .. } => Vec::new(),
                     _ => vec![r.row.label.clone()],
                 };
                 labels.into_iter().map(move |l| (l, r.y, r.h))
@@ -928,6 +946,7 @@ impl Binding {
         }
         // the settings, under a list or the keyboard opened from them; the Limits view's rows, while they are shut
         self.push_settings(ui, app, &mut tables);
+        self.push_picker(&ui.global::<UiMeter>(), app);
         self.push_limit_rows(app, &mut tables);
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
@@ -941,7 +960,8 @@ impl Binding {
 
         g.set_power_shown(app.power_menu_open());
         // the calibration's measurement popup
-        match app.pop_view() {
+        // (under an open power menu the measurement's popup hides, as the update's does)
+        match app.pop_view().filter(|_| !app.power_menu_open()) {
             Some(v) => {
                 g.set_pop_shown(true);
                 g.set_pop_tab(i32::from(v.tab == crate::app::calibration::PopTab::Help));
@@ -971,7 +991,8 @@ impl Binding {
             None => g.set_pop_shown(false),
         }
         // the popup of a newer release, and its notes
-        let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound));
+        // (the power menu, when it is open, is the only popup on the screen)
+        let popup = app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound)) && !app.power_menu_open();
         g.set_update_shown(popup);
         if popup {
             let (title, detail, progress) = app.ota.popup_text();
@@ -981,8 +1002,8 @@ impl Binding {
         }
         tables.update = sync(&self.update, &if popup { layout::update_popup_items(app) } else { Vec::new() });
         self.push_notes(ui, app);
-        // the install question draws over any screen: the settings' (a file's page of the USB stick), or the main one
-        // after a network upload
+        // the install question draws over any screen: the settings' (an update file's menu on the USB stick), or the
+        // main one after a network upload
         let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
         tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
@@ -2493,8 +2514,6 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
             r.value = value.as_str().into();
             r.glyph = match glyph {
                 settings::Glyph::None => -1,
-                settings::Glyph::Folder => 0,
-                settings::Glyph::File => 1,
             };
             r.leads = *leads;
         }
@@ -2505,6 +2524,29 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
         Kind::CalHead { columns, .. } => {
             r.kind = 14;
             r.on = *columns;
+        }
+        Kind::FileHead { sort } => {
+            use crate::app::stick_files::SortBy;
+            r.kind = 16;
+            r.at = match sort.by {
+                SortBy::Name => 0,
+                SortBy::Size => 1,
+                SortBy::Time => 2,
+            };
+            r.on = sort.desc;
+        }
+        Kind::FileLine { icon, size, when, open, menu, menu_open } => {
+            r.kind = 17;
+            r.glyph = *icon;
+            r.value = size.as_str().into();
+            r.hint = when.as_str().into();
+            r.leads = open.is_some();
+            r.n_opts = i32::from(menu.is_some());
+            r.open = *menu_open;
+        }
+        Kind::TextLine { dim } => {
+            r.kind = 20;
+            r.on = *dim;
         }
         Kind::CalItem { sel, cols, wide, menu, menu_open, .. } => {
             r.kind = 15;
@@ -2528,6 +2570,109 @@ fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<ListKind>) -> 
     }
     r
 }
+
+impl Binding {
+    /// The date's or the time's picker (ui/pickers.slint), when one is open: the date's grid of the month on view (or
+    /// the year's months), the time's dial - its labels, where the picked one is, the hand to it (drawn again when it
+    /// moved).
+    fn push_picker(&self, g: &UiMeter, app: &App) {
+        use crate::app::{DAYS, MONTHS};
+        use crate::app::pickers::{DIAL, INNER, OUTER};
+        let today = app.clock_is_set().then(|| app.local());
+        if let Some(d) = app.date_pick() {
+            g.set_picker(1);
+            g.set_pick_weekday(DAYS[crate::app::weekday_of(d.year, d.month, d.day) as usize].into());
+            g.set_pick_day(d.day.to_string().into());
+            g.set_pick_month_year(format!("{} {}", MONTHS[d.month as usize - 1], d.year).into());
+            let view = if d.months { d.view_year.to_string() } else { format!("{} {}", MONTHS[d.view_month as usize - 1], d.view_year) };
+            g.set_pick_view(view.into());
+            g.set_pick_months(d.months);
+            let (back, on) = d.can_step();
+            g.set_pick_back(back);
+            g.set_pick_on(on);
+            let cells: Vec<PickCell> = if d.months {
+                (1..=12u32)
+                    .map(|m| PickCell {
+                        text: MONTHS[m as usize - 1][..3].into(),
+                        on: d.view_year == d.year && m == d.month,
+                        now: today.is_some_and(|t| t.year == d.view_year && t.month == m),
+                    })
+                    .collect()
+            } else {
+                let shown = d.view_year == d.year && d.view_month == d.month;
+                let this = |n: u32| today.is_some_and(|t| t.year == d.view_year && t.month == d.view_month && t.day == n);
+                d.grid()
+                    .iter()
+                    .map(|&n| PickCell {
+                        text: if n == 0 { SharedString::new() } else { n.to_string().into() },
+                        on: n != 0 && shown && n == d.day,
+                        now: n != 0 && this(n),
+                    })
+                    .collect()
+            };
+            sync_rows(&self.pick_cells, cells);
+        } else if let Some(t) = app.time_pick() {
+            g.set_picker(2);
+            g.set_pick_hour(format!("{:02}", t.hour).into());
+            g.set_pick_minute(format!("{:02}", t.minute).into());
+            g.set_pick_minutes(t.minutes);
+            let c = DIAL / 2.0;
+            let (x, y) = t.place();
+            g.set_pick_at_x(c + x);
+            g.set_pick_at_y(c + y);
+            g.set_pick_dot(t.minutes && t.minute % 5 != 0);
+            let label = |v: u32, r: f32, i: u32, text: String| {
+                let a = (i as f32 * 30.0).to_radians();
+                let on = if t.minutes { v == t.minute } else { v == t.hour };
+                DialLabel { x: c + r * a.sin(), y: c - r * a.cos(), text: text.into(), on, inner: r == INNER }
+            };
+            let labels: Vec<DialLabel> = if t.minutes {
+                (0..12).map(|i| label(i * 5, OUTER, i, format!("{:02}", i * 5))).collect()
+            } else {
+                (0..12)
+                    .map(|i| label(if i == 0 { 12 } else { i }, OUTER, i, (if i == 0 { 12 } else { i }).to_string()))
+                    .chain((0..12).map(|i| label(if i == 0 { 0 } else { i + 12 }, INNER, i, if i == 0 { "00".into() } else { (i + 12).to_string() })))
+                    .collect()
+            };
+            sync_rows(&self.pick_labels, labels);
+            if self.pick_hand_at.get() != (x, y) {
+                self.pick_hand_at.set((x, y));
+                g.set_pick_hand(hand(x, y));
+            }
+        } else {
+            g.set_picker(0);
+        }
+    }
+}
+
+/// The dial's hand: a 2 px line from the dial's middle to (`x`, `y`) from it, white on nothing, its edges smooth - an
+/// image the dial's size that Slint colours (the screen has no Path: ui/icons.slint).
+fn hand(x: f32, y: f32) -> slint::Image {
+    use crate::app::pickers::DIAL;
+    let n = DIAL as u32;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(n, n);
+    let (ax, ay) = (DIAL / 2.0, DIAL / 2.0);
+    let (dx, dy) = (x, y);
+    let len2 = (dx * dx + dy * dy).max(1e-6);
+    let span = |a: f32, b: f32| ((a.min(b) - 2.0).floor().max(0.0) as u32, (a.max(b) + 2.0).ceil().min(DIAL - 1.0) as u32);
+    let ((x0, x1), (y0, y1)) = (span(ax, ax + dx), span(ay, ay + dy));
+    let px = buf.make_mut_slice();
+    for py in y0..=y1 {
+        for qx in x0..=x1 {
+            let (cx, cy) = (qx as f32 + 0.5 - ax, py as f32 + 0.5 - ay);
+            let t = ((cx * dx + cy * dy) / len2).clamp(0.0, 1.0);
+            let d = (cx - t * dx).hypot(cy - t * dy);
+            let a = (1.5 - d).clamp(0.0, 1.0);
+            if a > 0.0 {
+                px[(py * n + qx) as usize] = slint::Rgba8Pixel { r: 255, g: 255, b: 255, a: (a * 255.0).round() as u8 };
+            }
+        }
+    }
+    slint::Image::from_rgba8(buf)
+}
+
+/// A folder's column heads, as scripts press them (`Sort: Name`).
+const FILE_HEADS: [&str; 3] = ["Name", "Size", "Changed"];
 
 fn color_of(v: u32) -> Color {
     Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)

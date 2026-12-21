@@ -226,10 +226,20 @@ pub enum Action {
     /// Display > Bar graph: on or off.
     BarToggle,
     /// Settings > USB stick > Files: the stick's root (the section's Files, the curtain's FILES, the update section's
-    /// BROWSE); an entry of the folder open (a folder opens, a file's page does); INSTALL on an update's page; DELETE
-    /// of the file or the folder (it waits for its second tap).
+    /// BROWSE); a touch on an entry of the folder open (a folder opens, a file's menu does); the menu's Install (an
+    /// update), Rename and Delete (it waits for its second tap).
     FilesOpen,
     FilesEnter(usize),
+    /// Date & time: the date's picker (a month's calendar), the time's (a clock's dial); a touch on the one open.
+    DatePickOpen,
+    TimePickOpen,
+    Pick(super::pickers::Pick),
+    /// A column head of a folder's list: sorts by it (again: the other way).
+    FilesSort(super::stick_files::SortBy),
+    /// An entry's menu button.
+    FilesMenu(usize),
+    /// The menu's Rename: the keyboard, with the entry's name.
+    FilesRename,
     FilesInstall,
     FilesDelete,
     /// LOCAL: a program has the meter, and the panel takes it back (the rail's LOCAL, the panel's SHIFT, the message's
@@ -344,6 +354,8 @@ impl Action {
                 | Action::BarToggle
                 | Action::FilesOpen
                 | Action::FilesEnter(_)
+                | Action::FilesSort(_)
+                | Action::FilesMenu(_)
                 | Action::ValueFaceDropdown
                 | Action::ValueFaceSet(_)
                 | Action::TrendSpanDropdown
@@ -441,6 +453,18 @@ impl App {
     /// its CANCEL (`input::panel::PanelInput::cancel_power_off`).
     pub fn take_power_cancel(&mut self) -> bool {
         std::mem::take(&mut self.power_cancel)
+    }
+
+    /// Sets the clock's time of day: a clock that lost its date gets the first day this time of day can be on - the
+    /// day this firmware was made, or the one after (1970 it is not).
+    pub(super) fn set_time_of_day(&mut self, hour: u32, minute: u32, second: u32) -> Result<(), String> {
+        let (off, floor) = (self.utc_offset_min, self.clock_floor());
+        let day = if self.clock_is_set() { self.local() } else { super::Civil::local(floor, off) };
+        let mut at = super::Civil { hour, minute, second, ..day };
+        if at.unix_s(off) < floor {
+            at = super::Civil::local(at.unix_s(off) + 86_400, off);
+        }
+        self.set_clock(at)
     }
 
     pub(super) fn apply(&mut self, a: Action) -> Result<(), String> {
@@ -956,8 +980,23 @@ impl App {
                 self.save_state();
             }
             Action::FilesOpen => self.files_open(),
-            Action::FilesEnter(i) => self.files_enter(i),
-            Action::FilesInstall => self.files_install()?,
+            Action::FilesEnter(i) => {
+                self.close_list(ListKind::FileMenu);
+                self.files_enter(i);
+            }
+            Action::FilesSort(by) => self.files_sort(by),
+            Action::DatePickOpen => self.date_pick_open(),
+            Action::TimePickOpen => self.time_pick_open(),
+            Action::Pick(p) => self.pick(p)?,
+            Action::FilesMenu(i) => self.files_menu(i),
+            Action::FilesRename => {
+                self.close_list(ListKind::FileMenu);
+                self.apply(Action::KbOpen(KbTarget::FileName))?;
+            }
+            Action::FilesInstall => {
+                self.close_list(ListKind::FileMenu);
+                self.files_install()?;
+            }
             Action::FilesDelete => {
                 if self.arm(Armed::FilesDelete) {
                     self.files_delete()?;
@@ -1067,7 +1106,7 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::SettingsBack => {
-                let on_files = matches!(self.settings_page().and_then(|p| p.sub), Some(super::settings::Sub::Files | super::settings::Sub::File));
+                let on_files = matches!(self.settings_page().and_then(|p| p.sub), Some(super::settings::Sub::Files));
                 if !(on_files && self.files_back()) {
                     self.settings_back();
                 }
@@ -1163,6 +1202,7 @@ impl App {
                 }
             }
             KbTarget::WifiPsk => self.net.wifi_psk = text,
+            KbTarget::HostName => self.set_host_name(text),
             KbTarget::FileName => self.files_rename(&text)?,
             KbTarget::Date => {
                 let (year, month, day) = super::clock::parse_date(&text).ok_or("no such date")?;
@@ -1170,15 +1210,7 @@ impl App {
             }
             KbTarget::Time => {
                 let (hour, minute, second) = super::clock::parse_time(&text).ok_or("no such time")?;
-                // a clock that lost its date gets the first day this time of day can be on: the day this firmware was
-                // made, or the one after (1970 it is not)
-                let (off, floor) = (self.utc_offset_min, self.clock_floor());
-                let day = if self.clock_is_set() { self.local() } else { super::Civil::local(floor, off) };
-                let mut at = super::Civil { hour, minute, second, ..day };
-                if at.unix_s(off) < floor {
-                    at = super::Civil::local(at.unix_s(off) + 86_400, off);
-                }
-                self.set_clock(at)?;
+                self.set_time_of_day(hour, minute, second)?;
             }
             KbTarget::UtcOffset => {
                 self.utc_offset_min = super::clock::parse_offset(&text).ok_or("no such offset")?;
