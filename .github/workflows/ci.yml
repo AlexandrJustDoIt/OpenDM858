@@ -18,8 +18,8 @@ jobs:
       # the five crates in one build folder: what they share is built once
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -41,8 +41,8 @@ jobs:
   ui:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -60,7 +60,7 @@ jobs:
           ls tests/*.txt | xargs -P "$(nproc)" -n 1 ./target/debug/opendm858 --script
       - name: UI screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ui-shots
           path: meter/target/test-shots/*.png
@@ -76,7 +76,7 @@ jobs:
   installs:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Shell syntax
         run: |
           for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
@@ -129,7 +129,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The tag is the version the meter shows - `v0.0.3` for meter/Cargo.toml 0.0.3 - and the notes are that
       # version's: the GitHub release, About and the meter's What's new cannot drift apart.
       - name: The tag is the version in meter/Cargo.toml, and docs/ReleasePreview.md its notes
@@ -146,7 +146,7 @@ jobs:
       - name: Every file of the release
         run: sh kernel/sunxi/release.sh
       - name: The files, as a download of this run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-files
           path: kernel/sunxi/out/release/
