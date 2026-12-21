@@ -740,7 +740,7 @@ mod tests {
         // the limits do nothing while the test is off
         v.press(&mut app, "Low limit").unwrap();
         assert!(app.keyboard().is_none());
-        v.press(&mut app, "Limit test").unwrap();
+        v.press(&mut app, "Test the reading").unwrap();
         v.press(&mut app, "Low limit").unwrap();
         assert!(app.keyboard().is_some());
         // the settings stay under the keyboard; a touch beside it lets it go
@@ -779,8 +779,8 @@ mod tests {
         let mut v = view();
         let mut app = stick_with("install", &[("opendm858-update.img".into(), 5)]);
         v.press(&mut app, "opendm858-update.img").unwrap();
-        assert_eq!(app.files_view.file.as_deref(), Some("opendm858-update.img"), "its page");
-        v.press(&mut app, "Install this update").unwrap();
+        assert_eq!(app.files_view.target.as_deref(), Some("opendm858-update.img"), "its menu");
+        v.press(&mut app, "Install").unwrap();
         assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
         // only Install and Cancel act while it asks, over the settings; a tap beside them is taken without a word
         v.tap(&mut app, 700, 160);
@@ -788,7 +788,7 @@ mod tests {
         assert!(app.toast.is_empty(), "{}", app.toast);
         v.press(&mut app, "Cancel").unwrap();
         assert_eq!(app.install_confirm(), None);
-        assert!(app.settings_page().is_some(), "back on the file's page");
+        assert!(app.settings_page().is_some(), "back on the stick's files");
         v.press(&mut app, "Close").unwrap();
         assert!(app.settings_page().is_none());
     }
@@ -1045,12 +1045,15 @@ mod tests {
         assert!(!v.visible(&app, "update-00.img"), "the first rows went up out of the room");
         // a tap on an entry in a list that scrolls still opens it (the press held back, then let go with the lift)
         v.press(&mut app, "update-29.img").unwrap();
-        assert_eq!((on_page(&app), app.files_view.file.as_deref()), (Some(Sub::File), Some("update-29.img")));
-        v.press(&mut app, "Back").unwrap();
-        assert_eq!(on_page(&app), Some(Sub::Files));
+        assert_eq!((on_page(&app), app.files_view.target.as_deref()), (Some(Sub::Files), Some("update-29.img")));
+        // (its menu again: shut)
+        v.press(&mut app, "update-29.img: menu").unwrap();
+        assert!(!app.list_open(crate::app::ListKind::FileMenu));
         // press scrolls to what it presses
         v.press(&mut app, "update-00.img").unwrap();
-        assert_eq!(app.files_view.file.as_deref(), Some("update-00.img"));
+        assert_eq!(app.files_view.target.as_deref(), Some("update-00.img"));
+        // (a touch outside an open menu only shuts it: shut, then CLOSE)
+        v.press(&mut app, "update-00.img: menu").unwrap();
         v.press(&mut app, "Close").unwrap();
         assert!(app.settings_page().is_none());
         // opened again, it starts at the top
@@ -1074,7 +1077,7 @@ mod tests {
         assert_eq!(on_page(&app), Some(Sub::Files), "the held-back press never clicks");
         // and the next finger taps as ever
         v.press(&mut app, "update-01.img").unwrap();
-        assert_eq!(app.files_view.file.as_deref(), Some("update-01.img"));
+        assert_eq!(app.files_view.target.as_deref(), Some("update-01.img"));
     }
 
     #[test]

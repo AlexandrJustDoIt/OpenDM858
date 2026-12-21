@@ -175,8 +175,8 @@ the bar graph they spread over the frame like the statistics'.
 While the test is on, the tab's name carries a dot in the verdict's colour (as the 2nd's while it measures), so the
 verdict shows from every view; the bar graph's fill turns a quieter red on FAIL. The test's sound - On PASS (Off,
 Chime), On FAIL (Off, Once, Repeat), Steady for (0.5 s, 1 s, 2 s, or one typed on the fourth button, which then shows
-it) and Length (Short, Medium, Long) - is in Settings > Measurement, under the test's rows. With the beeper off the
-sound's rows say so and can do nothing; the steady time and the length neither while nothing sounds.
+it) and Length (Short, Medium, Long) - is in Settings > Sound, under Limit test. With the beeper off the sound's rows
+say so and can do nothing; the steady time and the length neither while nothing sounds.
 
 The sound (`app/limit_sound.rs`) plays once a verdict has held for the steady time, never for as long as a reading
 fails: the chime - the beeper's tone, a quarter note's rest, a fifth over it half as long again - when PASS has held,
@@ -407,12 +407,14 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   colour for three seconds, and another section lets them go.
 - **Bar graph** (Display, on as it starts): off, the reading card ends under the digits and the section under it
   takes the room. A counter keeps the card's band for what it shows there (a duty cycle, a pulse width).
-- **Files** (USB stick; also FILES in the curtain's USB pane and the Updates section's BROWSE): the whole stick, a
-  folder at a time - where it is and what it holds, then its folders by name and its files newest first, each a
-  button with its glyph, its size and its time (`app::stick_files`). A folder opens into it, a file to a page of its
-  own: its size, time and folder, INSTALL for an update (the install question first), RENAME on the letters'
-  keyboard (a name its folder has already is refused - FAT does not tell capitals apart) and DELETE (a second tap; a
-  folder with what is in it, on a worker, never the one the running log is written in). BACK walks up a folder at a
+- **Files** (USB stick; also FILES in the curtain's USB pane and Updates' From the USB stick): the whole stick, a
+  folder at a time, as a file manager lists it (`app::stick_files`) - how many things it holds and the room left over
+  column heads (Name, Size, Changed: a touch sorts by one, again the other way; folders always first), then a line for
+  each thing: its kind's icon, its name, its size or how many things it holds, when it changed, and its menu's dots.
+  A touch on a folder opens it; on a file, its menu - the meter shows no file's contents. The menu: Install for an
+  update (the install question first), Rename on the letters' keyboard (a name its folder has already is refused - FAT
+  does not tell capitals apart) and Delete (a second tap; a folder with what is in it, on a worker, never the one the
+  running log is written in). The folder that is open has no commands of its own. BACK walks up a folder at a
   time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
   two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
@@ -510,9 +512,18 @@ settings, the Limits tab), their keys 100 x 72 px with 28 px digits, the box tha
   a fifth past its top range's full scale.
 - **An address** on the digits and the point: four numbers from 0 to 255.
 - **A date, a time, an offset from UTC** on the digits: they fill the pattern (`____-__-__`, `__:__`), the sign key
-  before an offset. OK takes only what is one: no 30 February, no 25:00.
+  before an offset. OK takes only what is one: no 30 February, no 25:00. The date and the time open on their pickers
+  first (below); their TYPE opens these.
 - **A name or a password** on the letters, a sheet across the screen's foot: four rows of ten, SHIFT, the symbols'
-  page, the space. A network's name is 1 to 32 characters, a password none or 8 to 63.
+  page, the space. A network's name is 1 to 32 characters, a password none or 8 to 63; the meter's name on the
+  network blank (its own, `DM858-<serial>`) or a host name's letters, digits and hyphens, up to 63.
+
+The date's and the time's pickers (`app::pickers`, `ui/pickers.slint`) are popups over Date & time: at the left what
+is set and its value large, at the right the picker, TYPE at the foot's left and CANCEL and OK at its right; a touch
+outside is CANCEL. The date: a month's calendar, Monday first - today ringed, the picked day filled; the arrows step a
+month, the month's name opens its year's months, 2024 to 2099. The time: a 24-hour dial - 1 to 12 on the outer ring,
+00 and 13 to 23 on the inner; lifting the finger from the hour turns it to the minutes, every minute picked by its
+angle. The hand is an image Rust draws (the screen has no `Path`).
 
 ## Adding a screen
 

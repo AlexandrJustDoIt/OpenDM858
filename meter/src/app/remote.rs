@@ -56,11 +56,31 @@ impl App {
 impl App {
     /// The mDNS service name asked for: the setting's, or the meter's own.
     pub fn service_name(&self) -> String {
-        if self.mdns_name.is_empty() {
-            default_service_name()
-        } else {
+        // (a name a program set wins; else the one the user gave the meter; else its model and serial number)
+        if !self.mdns_name.is_empty() {
             self.mdns_name.clone()
+        } else if !self.host_name_set.is_empty() {
+            self.host_name_set.clone()
+        } else {
+            default_service_name()
         }
+    }
+
+    /// The host name the meter should have: the user's, else its own (`DM858-<serial>`, as the boot makes it).
+    pub fn wanted_host_name(&self) -> String {
+        if self.host_name_set.is_empty() { auto_host_name() } else { self.host_name_set.clone() }
+    }
+
+    /// Gives the meter the name the user typed (blank: its own back): on the network at once - the kernel's host name,
+    /// `<name>.local` and what VISA tools list - and to the DHCP server when the meter next asks for an address.
+    pub fn set_host_name(&mut self, name: String) {
+        self.host_name_set = name;
+        let want = self.wanted_host_name();
+        if !self.clock.is_sim() && !self.net_pinned {
+            let _ = std::fs::write("/proc/sys/kernel/hostname", &want);
+        }
+        self.host_name = want;
+        self.save_state();
     }
 
     /// What `*IDN?` says: the hardware's maker and model, its serial number, OpenDM858 and its version.
@@ -342,6 +362,20 @@ impl Instrument for Remote<'_> {
 }
 
 /// The meter's own mDNS service name: its model and serial number.
+/// The meter's own name on the network, as the boot makes it (initramfs.sh): its model and serial number,
+/// `DM858-<serial>`, in the letters, digits and hyphens a host name takes.
+pub fn auto_host_name() -> String {
+    let serial: String = opendm858_hal::dm858::model::serial().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    let model = opendm858_hal::dm858::model::model().name();
+    let name = if serial.is_empty() { model.to_string() } else { format!("{model}-{serial}") };
+    name.chars().take(63).collect()
+}
+
+/// A name a host can have on the network: 1 to 63 letters, digits and hyphens, no hyphen at either end (RFC 1123).
+pub fn valid_host_name(s: &str) -> bool {
+    (1..=63).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !s.starts_with('-') && !s.ends_with('-')
+}
+
 pub fn default_service_name() -> String {
     let serial = opendm858_hal::dm858::model::serial();
     let model = opendm858_hal::dm858::model::model().name();
@@ -355,6 +389,27 @@ pub fn default_service_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name the user gives the meter: what a host name may be, and what then calls the meter by it - the service
+    /// VISA tools list (unless a program named it), the state it is saved in; blank gives the meter its own back.
+    #[test]
+    fn the_meter_takes_the_name_it_is_given() {
+        for ok in ["bench-dmm", "DM858-2", "a", &"x".repeat(63)] {
+            assert!(valid_host_name(ok), "{ok}");
+        }
+        for bad in ["", "-bench", "bench-", "bench dmm", "bench_dmm", "b\u{e9}nch", &"x".repeat(64)] {
+            assert!(!valid_host_name(bad), "{bad}");
+        }
+        let mut app = App::new();
+        assert_eq!(app.wanted_host_name(), auto_host_name());
+        app.set_host_name("bench-dmm".into());
+        assert_eq!((app.host_name.as_str(), app.service_name()), ("bench-dmm", "bench-dmm".to_string()));
+        app.mdns_name = "From a program".into();
+        assert_eq!(app.service_name(), "From a program", "a program's name wins");
+        app.mdns_name.clear();
+        app.set_host_name(String::new());
+        assert_eq!((app.host_name.clone(), app.service_name()), (auto_host_name(), default_service_name()));
+    }
 
     #[test]
     fn a_bitmap_is_bottom_up_and_padded() {

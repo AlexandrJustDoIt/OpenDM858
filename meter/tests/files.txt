@@ -1,5 +1,6 @@
-# Settings > USB stick > Files: the whole stick, a folder at a time - its folders by name, then its files newest first
-# - each opening: a folder into it, a file to its own page (RENAME, DELETE; INSTALL for an update). BACK walks up.
+# Settings > USB stick > Files: the whole stick, a folder at a time, as a file manager lists it - its folders first,
+# sorted by the column heads - a folder opening into it, a file its menu (Rename, Delete; Install for an update). BACK
+# walks up.
 # The stick here is a folder of the build's; a screenshot puts a file on it.
 usb target/test-stick KINGSTON
 input 0.05

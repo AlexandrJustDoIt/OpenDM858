@@ -14,7 +14,7 @@ import { Theme, Faces } from "theme.slint";
 import { Grid } from "grid.slint";
 import { Meter, SettingsNav, SettingsRow, SettingsPick } from "meter.slint";
 import { ScrollMark } from "widgets.slint";
-import { Icon } from "icons.slint";
+import { Icon, FileIcon } from "icons.slint";
 import { RailBtn } from "rail.slint";
 import { Connections } from "connections.slint";
 
@@ -670,6 +670,154 @@ component CalItemRow inherits Rectangle {
     }
 }
 
+// The USB stick's files (src/app/stick_files.rs), as a file manager lists a folder. Its columns from the row's left
+// and right: the icon's 40 px, the name, the size (its right edge 12 px before the time), the time, the menu's 40 px.
+global FileCols {
+    out property <length> icon: Grid.pad;
+    out property <length> name: Grid.pad + 40px + 12px;
+    out property <length> menu-w: 40px;
+    out property <length> time-w: 148px;
+    out property <length> size-w: 104px;
+    out property <length> gap: 12px;
+}
+
+// A folder's column heads: Name, Size, Changed - a touch sorts the list by that column, again the other way; the one
+// it is sorted by bright, with its arrow (up: A to Z, small to large, old to new).
+component FileHeadRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <length> time-x: root.right - FileCols.menu-w - FileCols.gap - FileCols.time-w;
+    property <length> size-x: self.time-x - FileCols.gap - FileCols.size-w;
+    for h[k] in [
+        { word: "Name", x: FileCols.name, w: 160px, end: false },
+        { word: "Size", x: root.size-x, w: FileCols.size-w, end: true },
+        { word: "Changed", x: root.time-x, w: FileCols.time-w, end: false },
+    ]: head := Rectangle {
+        property <bool> sorted: root.line.at == k;
+        x: h.x;
+        width: h.w;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: root.line.label + ": " + h.word;
+        accessible-action-default => { Meter.settings-option(root.index, k); }
+        word := Text {
+            x: h.end ? parent.width - self.preferred-width : 0px;
+            height: parent.height;
+            text: h.word;
+            color: head.sorted ? Theme.text : Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if head.sorted: Icon {
+            x: h.end ? word.x - 6px - self.width : word.x + word.preferred-width + 6px;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 5px;
+            sheet-col: root.line.on ? 0 : 8;
+            sheet-row: root.line.on ? 1 : 4;
+            fg: Theme.text;
+        }
+        TouchArea {
+            clicked => { Meter.settings-option(root.index, k); }
+        }
+    }
+}
+
+// A thing in a folder, a line of its list: its icon (a folder in the bar's fill colour, a file in the label's), its
+// name, its size or how many things it holds, when it changed, its menu's dots; a line over it. A touch on the line
+// opens a folder, a file's menu.
+component FileLineRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <length> time-x: root.right - FileCols.menu-w - FileCols.gap - FileCols.time-w;
+    property <length> size-x: self.time-x - FileCols.gap - FileCols.size-w;
+    Rectangle {
+        x: Grid.pad;
+        y: 0px;
+        width: root.right - Grid.pad;
+        height: 1px;
+        background: Theme.panel-border;
+    }
+    Rectangle {
+        x: 8px;
+        y: 1px;
+        width: root.right + Grid.pad - 16px;
+        height: parent.height - 1px;
+        border-radius: 4px;
+        background: touch.pressed ? Theme.panel.mix(Theme.text, 0.9) : transparent;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { if root.line.leads { Meter.settings-row(root.index); } }
+        touch := TouchArea {
+            enabled: root.line.leads && !root.line.off;
+            clicked => { Meter.settings-row(root.index); }
+        }
+    }
+    FileIcon {
+        x: FileCols.icon + 8px;
+        y: (parent.height - self.height) / 2;
+        kind: root.line.glyph;
+        fg: root.line.glyph == 0 ? Theme.bar-fill : Theme.label;
+    }
+    Text {
+        x: FileCols.name;
+        width: root.size-x - FileCols.gap - self.x;
+        height: parent.height;
+        text: root.line.name;
+        color: Theme.text;
+        font-size: 16px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.size-x;
+        width: FileCols.size-w;
+        height: parent.height;
+        text: root.line.value;
+        color: Theme.label;
+        font-size: 14px;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.time-x;
+        width: FileCols.time-w;
+        height: parent.height;
+        text: root.line.hint;
+        color: Theme.label;
+        font-size: 14px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.line.n-opts > 0: RoundKey {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        plus: false;
+        open: root.line.open;
+        name: root.line.label + ": menu";
+        clicked => { Meter.settings-option(root.index, 0); }
+    }
+}
+
+// A line of text: a remark on the list, dim (`on`) - the folder is empty, how many more there are.
+component TextRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <length> right;
+    Text {
+        x: Grid.pad;
+        width: root.right - Grid.pad;
+        height: parent.height;
+        text: root.line.name;
+        color: root.line.on ? Theme.dim : Theme.text;
+        font-size: root.line.on ? 14px : 15px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 // A calibration range as a scale: what reads it along the top, a key of the marks at the right of that line; the
 // track with the range's ends and its middle under it; each point a ring on the track - the factory's in the label's
 // grey, an inactive one dim, the user's filled in the bar's fill, a place nobody has measured faint.
@@ -1215,6 +1363,9 @@ export component Settings inherits Rectangle {
             if r.kind == 13: LinkRow { line: r; index: i; right: root.right; }
             if r.kind == 14: CalHeadRow { line: r; index: i; right: root.right; }
             if r.kind == 15: CalItemRow { line: r; index: i; right: root.right; }
+            if r.kind == 16: FileHeadRow { line: r; index: i; right: root.right; }
+            if r.kind == 17: FileLineRow { line: r; index: i; right: root.right; }
+            if r.kind == 20: TextRow { line: r; right: root.right; }
             // a program has the meter: the row does nothing, and a touch on it says why
             if r.locked: TouchArea {
                 clicked => { Meter.locked-note(); }

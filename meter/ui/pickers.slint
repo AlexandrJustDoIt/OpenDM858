@@ -1,0 +1,386 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The date's and the time's pickers (src/app/pickers.rs, design/demo/pickers.js): a popup on the screen's middle
+// over the dimmed settings, outlined as the measurement popup is - at its left a strip of the ground with what is set
+// and its value large, at its right the picker; TYPE at the foot's left, CANCEL and OK at its right. A touch outside
+// is CANCEL.
+// The date: the month bar (its name, which opens the year's months; the arrows), the weekdays' letters, the month's
+// days in a grid, Monday first - today ringed, the picked day filled. The months: a grid of three by four.
+// The time: the hour and the minute at the left as two buttons, the one picked lit; the dial at the right - a disc,
+// the labels on its rings, the picked one in a filled circle, the hand to it from the middle (an image Rust draws:
+// the screen has no Path).
+// Meter.pick(code, arg): 0 a day, 1 a month, 2 a step (arg -1 or 1), 3 the view, 4 a dial (arg 1: the minutes'),
+// 7 TYPE, 8 OK, 9 CANCEL. Meter.dial-touch(x, y, phase): a finger on the dial, from its middle; 0 down, 1 moved, 2 up.
+
+import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter } from "meter.slint";
+import { Btn } from "widgets.slint";
+import { Icon } from "icons.slint";
+
+global Pk {
+    out property <length> w: 640px;
+    out property <length> h: 452px;
+    out property <length> side: 200px;
+    out property <length> pad: 24px;
+    // CANCEL and OK: a key and 40 px each, so TYPE has the foot's left (the picker is narrower than the screen's
+    // popups)
+    out property <length> btn-w: Grid.key-w + 40px;
+    out property <length> dial: 288px;
+}
+
+// A round choice of the calendar: a day (40 px) or a month (104 x 44); picked, filled; today, ringed.
+component Round inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <bool> on;
+    in property <bool> now;
+    callback clicked();
+    border-radius: self.height / 2;
+    border-width: root.now && !root.on ? 1.5px : 0px;
+    border-color: Theme.text;
+    background: root.on ? Theme.btn-on : touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        color: root.on ? Theme.btn-on-fg : Theme.text;
+        font-size: 16px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// An arrow of the month bar, 44 px: back or on; off at the end of the years the clock takes.
+component Arrow inherits Rectangle {
+    in property <bool> back;
+    in property <bool> enabled;
+    in property <string> name;
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { if root.enabled { Meter.pick(2, root.back ? -1 : 1); } }
+    // (the chevron of a row that leads on; back, the same turned round is the menu's way back, row 1)
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 7px;
+        height: 12px;
+        sheet-col: root.back ? 9 : 6;
+        sheet-row: root.back ? 4 : 3;
+        fg: root.enabled ? Theme.text : Theme.dim;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { Meter.pick(2, root.back ? -1 : 1); }
+    }
+}
+
+export component Picker inherits Rectangle {
+    background: #0000008c;
+    // a touch outside the popup is CANCEL
+    TouchArea {
+        clicked => { Meter.pick(9, 0); }
+    }
+    box := Rectangle {
+        x: (parent.width - Pk.w) / 2;
+        y: (parent.height - Pk.h) / 2;
+        width: Pk.w;
+        height: Pk.h;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        border-radius: Grid.card-radius;
+        clip: true;
+        // a touch between its controls stays in it
+        TouchArea {}
+        // the strip: what is set, its value large
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: Pk.side - 1px;
+            height: parent.height - 2px;
+            background: Theme.bg;
+        }
+        Text {
+            x: 20px;
+            y: 22px;
+            text: Meter.picker == 1 ? "Date" : "Time";
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        if Meter.picker == 1: Text {
+            x: 20px;
+            y: 62px;
+            text: Meter.pick-weekday;
+            color: Theme.label;
+            font-size: 16px;
+        }
+        if Meter.picker == 1: Text {
+            x: 20px;
+            y: 84px;
+            text: Meter.pick-day;
+            color: Theme.text;
+            font-size: 56px;
+            font-weight: 500;
+        }
+        if Meter.picker == 1: Text {
+            x: 20px;
+            y: 156px;
+            text: Meter.pick-month-year;
+            color: Theme.label;
+            font-size: 16px;
+        }
+        // the time: the hour and the minute, the one whose dial shows lit
+        for f[k] in [{ text: Meter.pick-hour, on: !Meter.pick-minutes, name: "Hour" }, { text: Meter.pick-minute, on: Meter.pick-minutes, name: "Minute" }]: Rectangle {
+            visible: Meter.picker == 2;
+            x: 20px + k * (72px + 16px);
+            y: 60px;
+            width: 72px;
+            height: 72px;
+            border-radius: 8px;
+            background: f.on ? Theme.btn-on : Theme.btn;
+            accessible-role: button;
+            accessible-label: f.name;
+            accessible-action-default => { Meter.pick(4, k); }
+            Text {
+                text: f.text;
+                color: f.on ? Theme.btn-on-fg : Theme.text;
+                font-size: 40px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                enabled: Meter.picker == 2;
+                clicked => { Meter.pick(4, k); }
+            }
+        }
+        if Meter.picker == 2: Text {
+            x: 20px + 72px;
+            y: 60px;
+            width: 16px;
+            height: 72px;
+            text: ":";
+            color: Theme.text;
+            font-size: 36px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if Meter.picker == 2: Text {
+            x: 20px;
+            y: 146px;
+            text: Meter.pick-minutes ? "Pick the minute" : "Pick the hour";
+            color: Theme.label;
+            font-size: 16px;
+        }
+
+        // the date: the month bar, the weekdays, the days - or the year's months
+        if Meter.picker == 1: Rectangle {
+            x: Pk.side + Pk.pad;
+            y: 16px;
+            width: Pk.w - Pk.side - 2 * Pk.pad;
+            height: 48px;
+            Rectangle {
+                x: -8px;
+                y: 2px;
+                width: bar-word.preferred-width + 16px + 12px + 8px;
+                height: 44px;
+                border-radius: 6px;
+                background: bar-touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : transparent;
+                accessible-role: button;
+                accessible-label: Meter.pick-months ? "Days" : "Months";
+                accessible-action-default => { Meter.pick(3, 0); }
+                bar-word := Text {
+                    x: 8px;
+                    height: parent.height;
+                    text: Meter.pick-view;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    x: bar-word.x + bar-word.preferred-width + 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: 8px;
+                    height: 5px;
+                    sheet-col: Meter.pick-months ? 8 : 0;
+                    sheet-row: Meter.pick-months ? 4 : 1;
+                    fg: Theme.text;
+                }
+                bar-touch := TouchArea {
+                    clicked => { Meter.pick(3, 0); }
+                }
+            }
+            Arrow {
+                x: parent.width - 2 * self.width - 4px;
+                y: 2px;
+                back: true;
+                enabled: Meter.pick-back;
+                name: Meter.pick-months ? "The year before" : "The month before";
+            }
+            Arrow {
+                x: parent.width - self.width;
+                y: 2px;
+                back: false;
+                enabled: Meter.pick-on;
+                name: Meter.pick-months ? "The year after" : "The month after";
+            }
+        }
+        if Meter.picker == 1 && !Meter.pick-months: Rectangle {
+            x: Pk.side + Pk.pad;
+            y: 68px;
+            width: 7 * 56px;
+            height: 24px;
+            for w[k] in ["M", "T", "W", "T", "F", "S", "S"]: Text {
+                x: k * 56px;
+                width: 56px;
+                height: parent.height;
+                text: w;
+                color: Theme.dim;
+                font-size: 13px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if Meter.picker == 1 && !Meter.pick-months: Rectangle {
+            x: Pk.side + Pk.pad;
+            y: 94px;
+            width: 7 * 56px;
+            height: 6 * 44px;
+            for c[k] in Meter.pick-cells: Round {
+                visible: c.text != "";
+                x: Math.mod(k, 7) * 56px + 8px;
+                y: Math.floor(k / 7) * 44px + 2px;
+                width: 40px;
+                height: 40px;
+                text: c.text;
+                on: c.on;
+                now: c.now;
+                clicked => { Meter.pick(0, k); }
+            }
+        }
+        if Meter.picker == 1 && Meter.pick-months: Rectangle {
+            x: Pk.side + Pk.pad;
+            y: 76px;
+            width: 3 * 130px;
+            height: 4 * 64px;
+            for c[k] in Meter.pick-cells: Round {
+                x: Math.mod(k, 3) * 130px + 13px;
+                y: Math.floor(k / 3) * 64px + 10px;
+                width: 104px;
+                height: 44px;
+                text: c.text;
+                on: c.on;
+                now: c.now;
+                clicked => { Meter.pick(1, k); }
+            }
+        }
+
+        // the time: the dial - its disc, the hand (Rust's image), the picked label's circle, the labels
+        if Meter.picker == 2: Rectangle {
+            x: Pk.side + (Pk.w - Pk.side - Pk.dial) / 2;
+            y: 20px;
+            width: Pk.dial;
+            height: Pk.dial;
+            border-radius: Pk.dial / 2;
+            background: Theme.btn;
+            Image {
+                width: Pk.dial;
+                height: Pk.dial;
+                source: Meter.pick-hand;
+                colorize: Theme.btn-on;
+            }
+            Rectangle {
+                x: Pk.dial / 2 - 4px;
+                y: Pk.dial / 2 - 4px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.btn-on;
+            }
+            Rectangle {
+                x: Meter.pick-at-x - 20px;
+                y: Meter.pick-at-y - 20px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.btn-on;
+            }
+            if Meter.pick-dot: Rectangle {
+                x: Meter.pick-at-x - 3px;
+                y: Meter.pick-at-y - 3px;
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.btn-on-fg;
+            }
+            for l in Meter.pick-labels: Text {
+                x: l.x - 20px;
+                y: l.y - 20px;
+                width: 40px;
+                height: 40px;
+                text: l.text;
+                color: l.on ? Theme.btn-on-fg : l.inner ? Theme.label : Theme.text;
+                font-size: l.inner ? 14px : 16px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                moved => { Meter.dial-touch(self.mouse-x - Pk.dial / 2, self.mouse-y - Pk.dial / 2, 1); }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        Meter.dial-touch(self.mouse-x - Pk.dial / 2, self.mouse-y - Pk.dial / 2, 0);
+                    } else if e.kind == PointerEventKind.up {
+                        Meter.dial-touch(self.mouse-x - Pk.dial / 2, self.mouse-y - Pk.dial / 2, 2);
+                    }
+                }
+            }
+        }
+
+        // TYPE; CANCEL and OK
+        Btn {
+            x: Pk.side + Pk.pad;
+            y: Pk.h - 20px - self.height;
+            width: Grid.key-w;
+            height: 44px;
+            text: "TYPE";
+            name: Meter.picker == 1 ? "Type the date" : "Type the time";
+            font-size: 14px;
+            spacing: 0.56px;
+            clicked => { Meter.pick(7, 0); }
+        }
+        Btn {
+            x: Pk.w - Pk.pad - 2 * Pk.btn-w - Grid.gap;
+            y: Pk.h - 20px - self.height;
+            width: Pk.btn-w;
+            height: 44px;
+            text: "CANCEL";
+            name: "Cancel";
+            font-size: 14px;
+            spacing: 0.56px;
+            clicked => { Meter.pick(9, 0); }
+        }
+        Btn {
+            x: Pk.w - Pk.pad - Pk.btn-w;
+            y: Pk.h - 20px - self.height;
+            width: Pk.btn-w;
+            height: 44px;
+            text: "OK";
+            font-size: 14px;
+            spacing: 0.56px;
+            on: true;
+            clicked => { Meter.pick(8, 0); }
+        }
+    }
+}

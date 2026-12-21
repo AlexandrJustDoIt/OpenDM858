@@ -528,6 +528,9 @@ const CARD_PAD: i32 = 8;
 /// A card of tiles (the calibration's): a 4 px frame of the card round them, 4 px between them; a tile 48 px.
 const TILE_FRAME: i32 = 4;
 const TILE_H: i32 = 48;
+/// The stick's files: a folder's column heads, a line of its list.
+const FILE_HEAD_H: i32 = 40;
+const FILE_LINE_H: i32 = 52;
 /// A group's title: 16 px under the card before it, its text 18 px high, 8 px over its own card.
 const TITLE_ABOVE: i32 = 16;
 const TITLE_H: i32 = 18;
@@ -542,6 +545,10 @@ pub fn row_h(row: &Row) -> i32 {
         Kind::Scale { .. } => 104,
         Kind::Wiring(w) => super::wiring::row_h(w),
         Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } => TILE_H,
+        // the stick's files: the column heads, a line of the list, a remark
+        Kind::FileHead { .. } => FILE_HEAD_H,
+        Kind::FileLine { .. } => FILE_LINE_H,
+        Kind::TextLine { .. } => 28,
         _ if row.note.is_empty() => ROW_ONE,
         _ => ROW_TWO,
     }
@@ -590,6 +597,9 @@ impl RowView {
             Kind::CalHead { .. } => at(40.0, 40),
             Kind::CalItem { menu: Some(_), .. } => at(40.0, 40),
             Kind::CalItem { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
+            // a line of the stick's files: its menu's dots, 40 px round at its right end
+            Kind::FileLine { menu: Some(_), .. } => at(40.0, 40),
+            Kind::FileLine { .. } | Kind::FileHead { .. } | Kind::TextLine { .. } => None,
             Kind::Choice { .. } | Kind::Fact { .. } => None,
             Kind::Scale { .. } | Kind::Wiring(_) => None,
         }
@@ -677,6 +687,24 @@ pub struct PickView {
 pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
     let pick = |name: &str, note: &str, on: bool, action: Action| PickView { name: name.into(), note: note.into(), face: String::new(), swatch: None, on, action };
     match kind {
+        // an entry of the stick's folder, what its menu holds: install an update, rename it, delete it - two taps
+        ListKind::FileMenu => {
+            let Some(e) = app.files_target_entry() else { return Vec::new() };
+            let armed = app.is_armed(crate::app::Armed::FilesDelete);
+            let deep = app.files_view.target_deep;
+            let gone = if e.dir {
+                if deep == 0 { "It is empty".to_string() } else { format!("With the {} in it", crate::app::stick_files::count_text(deep)) }
+            } else {
+                "From the stick, for good".to_string()
+            };
+            let mut v = Vec::new();
+            if !e.dir && crate::app::stick_files::is_update(&e.name) {
+                v.push(pick("Install", "Asks first; the meter restarts with it", false, Action::FilesInstall));
+            }
+            v.push(pick("Rename", "", false, Action::FilesRename));
+            v.push(pick(if armed { "Tap again to delete" } else { "Delete" }, &gone, false, Action::FilesDelete));
+            v
+        }
         // a measurement of the user's, what its menu holds: edit it (the popup), delete it - two taps
         ListKind::CalMeas(m) => {
             let armed = app.is_armed(crate::app::Armed::CalDelete(m));
@@ -769,11 +797,12 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
         .find(|r| match &r.row.kind {
             Kind::Drop { list, .. } => *list == kind,
             Kind::CalItem { menu: Some(Action::CalMenu(m)), .. } => ListKind::CalMeas(*m) == kind,
+            Kind::FileLine { menu_open: true, .. } => kind == ListKind::FileMenu,
             _ => false,
         })?
         .control()?;
     let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
-    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage | ListKind::CalMeas(_)) { W3 } else { W2 }
+    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage | ListKind::CalMeas(_) | ListKind::FileMenu) { W3 } else { W2 }
         .round() as i32;
     let picks = picks(app, kind);
     let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { ROW_TWO } else { ROW_ONE };

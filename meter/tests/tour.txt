@@ -149,7 +149,7 @@ shot target/test-shots/tour-settings-network.png
 # the keyboard over the settings: the low limit becomes 1 V, the limit test goes on, the reading fails it
 tap 120 74
 expect settings measurement
-press Limit test
+press Test the reading
 press Low limit
 shot target/test-shots/tour-keyboard.png
 press 1
@@ -160,7 +160,7 @@ press Close
 expect settings none
 shot target/test-shots/tour-limit-fail.png
 key utility
-press Limit test
+press Test the reading
 press Close
 expect settings none
 

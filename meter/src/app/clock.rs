@@ -94,8 +94,8 @@ pub struct Civil {
     pub weekday: u32,
 }
 
-const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const MONTHS: [&str; 12] =
+pub(crate) const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+pub(crate) const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// The days from 1970-01-01 to a date of the Gregorian calendar (Howard Hinnant's `days_from_civil`).
@@ -107,6 +107,11 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+/// The day of the week of a date: 0 Monday .. 6 Sunday (1970-01-01 was a Thursday).
+pub fn weekday_of(year: i32, month: u32, day: u32) -> u32 {
+    (days_from_civil(year, month, day) + 3).rem_euclid(7) as u32
 }
 
 /// The days of a month.
@@ -170,25 +175,33 @@ impl Civil {
         format!("{:02}:{:02}", self.hour, self.minute)
     }
 
-    /// `December`
-    pub fn month_name(&self) -> &'static str {
-        MONTHS[(self.month as usize + 11) % 12]
-    }
-
     /// `Dec`
     pub fn month_short(&self) -> &'static str {
         &MONTHS[(self.month as usize + 11) % 12][..3]
     }
 
-    /// `Thursday 15 January`
+    /// `Thursday, 15 Jan`: today's date as Date & time says it - the weekday, then the date as every screen says it
     pub fn long_date(&self) -> String {
-        format!("{} {} {}", DAYS[self.weekday as usize % 7], self.day, MONTHS[(self.month as usize + 11) % 12])
+        format!("{}, {}", DAYS[self.weekday as usize % 7], self.day_text(self.year, false))
+    }
+
+    /// The date as every screen says it: `21 Dec`, `21 Dec, 15:29` with its time; the year only when it is not
+    /// `this_year`: `21 Dec 2025, 15:29`.
+    pub fn day_text(&self, this_year: i32, time: bool) -> String {
+        let day = day_words(self.year, self.month, self.day, this_year);
+        if time { format!("{day}, {}", self.hour_minute()) } else { day }
     }
 
     /// `2026-01-15_093005`: a file's name.
     pub fn stamp(&self) -> String {
         format!("{}_{:02}{:02}{:02}", self.date(), self.hour, self.minute, self.second)
     }
+}
+
+/// A date as every screen says it: `1 Mar`, `1 Mar 2027` when it is not `this_year`.
+pub fn day_words(year: i32, month: u32, day: u32, this_year: i32) -> String {
+    let m = &MONTHS[(month as usize + 11) % 12][..3];
+    if year == this_year { format!("{day} {m}") } else { format!("{day} {m} {year}") }
 }
 
 /// A date as typed, `2026-01-15`: the year, the month and the day, if that day is one of the calendar's this century.
@@ -315,7 +328,7 @@ mod tests {
         let c = Civil::local(SIM_EPOCH_S, 0);
         assert_eq!((c.year, c.month, c.day, c.hour, c.minute, c.second, c.weekday), (2026, 1, 15, 9, 30, 0, 3));
         assert_eq!((c.date(), c.time(), c.hour_minute()), ("2026-01-15".into(), "09:30:00".into(), "09:30".into()));
-        assert_eq!((c.long_date(), c.stamp()), ("Thursday 15 January".into(), "2026-01-15_093000".into()));
+        assert_eq!((c.long_date(), c.stamp()), ("Thursday, 15 Jan".into(), "2026-01-15_093000".into()));
         assert_eq!(c.unix_s(0), SIM_EPOCH_S);
         // local: two hours east is two hours later on the clock, and the same moment
         let east = Civil::local(SIM_EPOCH_S, 120);

@@ -128,7 +128,6 @@ pub enum Sub {
     Power(PowerJob),
     /// The USB stick's files: the folder open (USB stick), and a file's own page.
     Files,
-    File,
     /// How to wire a function (Help).
     HelpWiring(super::wiring::Topic),
 }
@@ -145,7 +144,6 @@ impl Sub {
             Self::Power(job) => job.title(),
             // (titled by the folder or the file: App::page_title)
             Self::Files => "Files".into(),
-            Self::File => "File".into(),
             Self::HelpWiring(t) => t.name().into(),
         }
     }
@@ -162,7 +160,6 @@ impl Sub {
             Self::CalRange(r) => r.word(),
             Self::Power(job) => job.word().into(),
             Self::Files => "files".into(),
-            Self::File => "file".into(),
             Self::HelpWiring(t) => t.word().into(),
         }
     }
@@ -177,7 +174,7 @@ impl Sub {
             | Self::CalFrequency
             | Self::CalRange(_)
             | Self::Power(_) => SettingsSection::Calibration,
-            Self::Files | Self::File => SettingsSection::Usb,
+            Self::Files => SettingsSection::Usb,
             Self::HelpWiring(_) => SettingsSection::Help,
         }
     }
@@ -271,12 +268,10 @@ impl Page {
     }
 }
 
-/// The glyph before a list entry's name: none, a folder's, a file's (the USB stick's files).
+/// The glyph before a list entry's name: none (the USB stick's files have rows of their own, `Kind::FileLine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     None,
-    Folder,
-    File,
 }
 
 /// What a row holds at the card's right edge.
@@ -317,6 +312,15 @@ pub enum Kind {
     /// made, `Factory`, `Inactive` - the row's name); the reference, its uncertainty and the count in their columns, or
     /// (`wide`) one text across them; what a tap on it runs (none: nothing - the only choice); its menu (edit, delete).
     CalItem { sel: bool, cols: [String; 3], wide: bool, choose: Option<Action>, menu: Option<Action>, menu_open: bool },
+    /// A folder's column heads - Name, Size, Changed - each sorting the list by it; the one it is sorted by bright,
+    /// with its arrow.
+    FileHead { sort: super::stick_files::Sort },
+    /// A thing on the USB stick, a line of its folder's list: its kind's icon (`stick_files::FileKind::icon`), its name
+    /// (the row's), its size or how many things it holds, when it changed; a tap opens it - a folder into it, a file's
+    /// menu (`open`) - and its dots its menu.
+    FileLine { icon: i32, size: String, when: String, open: Option<Action>, menu: Option<Action>, menu_open: bool },
+    /// A line of text, the row's name; `dim`: a remark (the folder is empty, how many more there are).
+    TextLine { dim: bool },
 }
 
 impl Kind {
@@ -332,6 +336,8 @@ impl Kind {
             | Kind::Link { action, .. } => Some(*action),
             Kind::CalHead { add, .. } => Some(*add),
             Kind::CalItem { choose, .. } => *choose,
+            Kind::FileLine { open, .. } => *open,
+            Kind::FileHead { .. } | Kind::TextLine { .. } => None,
             Kind::Choice { .. } | Kind::Fact { .. } | Kind::Slider => None,
             Kind::Scale { .. } | Kind::Wiring(_) => None,
         }
@@ -419,7 +425,7 @@ fn command(name: &str, word: &str, action: Action) -> Row {
 
 /// A command that waits for its second tap: `CONFIRM` while it does.
 fn armed(name: &str, word: &str, action: Action, armed: bool) -> Row {
-    Row::new(name, Kind::Command { word: if armed { "CONFIRM".into() } else { word.into() }, armed, action })
+    Row::new(name, Kind::Command { word: if armed { "TAP AGAIN".into() } else { word.into() }, armed, action })
 }
 
 fn fact(name: &str, value: impl Into<String>) -> Row {
@@ -476,17 +482,10 @@ fn temperature_rows(app: &App) -> Vec<Row> {
     rows
 }
 
-/// Where the folder open is, from the stick's name down: `KINGSTON / OpenDM858 / logs`.
-fn files_where(app: &App) -> String {
-    let (Some(stick), dir) = (app.stick(), &app.files_view.dir) else { return NONE.into() };
-    let rel = dir.strip_prefix(&stick.root).ok().map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>());
-    std::iter::once(stick.title().to_string()).chain(rel.unwrap_or_default()).collect::<Vec<_>>().join(" / ")
-}
-
-/// Settings > USB stick > Files: where the folder is and what it holds, its entries as buttons - its folders by name,
-/// then its files newest first - and, under the stick's root, RENAME and DELETE of the folder itself.
+/// Settings > USB stick > Files: a folder of the stick as a file manager lists it - its column heads, then a line for
+/// each thing in it (its icon, name, size or count, time and menu) - under how many things it holds and the room left.
 fn files_page(app: &App) -> Vec<Group> {
-    use super::stick_files::{bytes_text, count_text, deep_count, is_update, when_text};
+    use super::stick_files::{bytes_text, count_text, when_text, FileKind};
     let Some(stick) = app.stick() else { return vec![Group::report(Severity::Info, "No USB stick. Put one in to see its files.")] };
     let v = &app.files_view;
     let mut out = Vec::new();
@@ -495,80 +494,32 @@ fn files_page(app: &App) -> Vec<Group> {
     }
     let held = if v.total == 0 { "Empty".to_string() } else { count_text(v.total) };
     let deleting = v.deleting.as_ref().map(|n| format!("; deleting {n}")).unwrap_or_default();
-    out.push(Group { title: None, report: None, rows: vec![fact("Folder", files_where(app)).note(format!("{held}; {}{deleting}", stick.free_text()))] });
     let now = (app.clock.unix_ns() / 1_000_000_000) as i64;
-    let mut rows: Vec<Row> = v
-        .list
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let note = if e.dir {
-                count_text(e.count)
-            } else {
-                let when = e.modified.map(|t| format!(", {}", when_text(t, now, app.utc_offset_min))).unwrap_or_default();
-                format!("{}{}{when}", if is_update(&e.name) { "An update, " } else { "" }, bytes_text(e.size))
-            };
-            let glyph = if e.dir { Glyph::Folder } else { Glyph::File };
-            let kind = Kind::Pick { on: false, lock: false, signal: None, value: String::new(), action: Action::FilesEnter(i), glyph, leads: true };
-            Row::new(&e.name, kind).note(note)
-        })
-        .collect();
+    let menu_open = app.list_open(ListKind::FileMenu);
+    let mut rows = vec![Row::new("Sort", Kind::FileHead { sort: v.sort })];
+    for (i, e) in v.list.iter().enumerate() {
+        let kind = Kind::FileLine {
+            icon: FileKind::of(&e.name, e.dir).icon(),
+            size: if e.dir { count_text(e.count) } else { bytes_text(e.size) },
+            when: e.modified.map(|t| when_text(t, now, app.utc_offset_min)).unwrap_or_default(),
+            open: Some(Action::FilesEnter(i)),
+            menu: Some(Action::FilesMenu(i)),
+            menu_open: menu_open && v.target.as_deref() == Some(e.name.as_str()),
+        };
+        rows.push(Row::new(&e.name, kind));
+    }
+    if v.list.is_empty() {
+        rows.push(Row::new("This folder is empty", Kind::TextLine { dim: true }));
+    }
     if v.total > v.list.len() {
-        rows.push(fact("And more", format!("{} not listed", v.total - v.list.len())));
+        rows.push(Row::new(&format!("And {} more, not listed", v.total - v.list.len()), Kind::TextLine { dim: true }));
     }
-    if !rows.is_empty() {
-        out.push(Group { title: None, report: None, rows });
-    }
-    // the folder itself, under the root: what DELETE takes along is said
-    if v.dir != stick.root {
-        let n = deep_count(&v.dir);
-        let armed_now = app.is_armed(super::Armed::FilesDelete);
-        let note = if n == 0 { "It is empty".to_string() } else { format!("With the {} in it", count_text(n)) };
-        out.push(Group::titled(
-            "This folder",
-            vec![
-                command("Rename", "RENAME", Action::KbOpen(KbTarget::FileName)).label("Rename the folder"),
-                armed("Delete", "DELETE", Action::FilesDelete, armed_now).note(note).label("Delete the folder"),
-            ],
-        ));
-    }
-    out
-}
-
-/// A file's page: its size, its time and its folder; INSTALL for an update; RENAME and DELETE.
-fn file_page(app: &App) -> Vec<Group> {
-    use super::stick_files::{bytes_text, is_update, when_text};
-    let v = &app.files_view;
-    let Some(e) = v.file.as_ref().and_then(|f| v.list.iter().find(|e| &e.name == f && !e.dir)) else {
-        return vec![Group::report(Severity::Info, "The file is not there any more.")];
-    };
-    let now = (app.clock.unix_ns() / 1_000_000_000) as i64;
-    let mut out = vec![Group {
-        title: None,
-        report: None,
-        rows: vec![
-            fact("Size", bytes_text(e.size)),
-            fact("Changed", e.modified.map_or(NONE.to_string(), |t| when_text(t, now, app.utc_offset_min))),
-            fact("Folder", files_where(app)),
-        ],
-    }];
-    if is_update(&e.name) {
-        let install = command("Install this update", "INSTALL", Action::FilesInstall).note("Asks before it installs; the meter restarts with it");
-        out.push(Group::titled("Update", vec![install]));
-    }
-    let armed_now = app.is_armed(super::Armed::FilesDelete);
-    out.push(Group::titled(
-        "This file",
-        vec![
-            command("Rename", "RENAME", Action::KbOpen(KbTarget::FileName)),
-            armed("Delete", "DELETE", Action::FilesDelete, armed_now).note("From the stick, for good"),
-        ],
-    ));
+    out.push(Group::titled(&format!("{held}, {}{deleting}", stick.free_text()), rows));
     out
 }
 
 fn or_none(s: &str) -> String {
-    if s.is_empty() { NONE.into() } else { s.into() }
+    if s.is_empty() { "Unknown".into() } else { s.into() }
 }
 
 /// The groups of `page`, as `app` stands. While a program has the meter the settings are read, not changed - but how
@@ -597,7 +548,6 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
 fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
     match page.sub {
         Some(Sub::Files) => files_page(app),
-        Some(Sub::File) => file_page(app),
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
@@ -640,9 +590,10 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
     let (off, ls) = (!app.limit_on, &app.limit_sound);
     let mute = off || !app.beeper;
     let silent = mute || ls.silent();
+    // (in Settings the switch is under the group "Limit test", so it says what it does)
     let test = vec![
         note(
-            switch("Limit test", app.limit_on, Action::LimitToggle),
+            switch(if notes { "Test the reading" } else { "Limit test" }, app.limit_on, Action::LimitToggle),
             "PASS or FAIL on the Limits tab and on the bar graph",
         ),
         typed("Low limit", crate::keyboard::si_text(app.limit_lo, units), KbTarget::LimitLo).off(off),
@@ -660,7 +611,13 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
     let sound = vec![
         note(
             choice("On PASS", pass, PassSound::ALL.iter().position(|p| *p == ls.pass)).off(mute),
-            if app.beeper { "Two rising notes once PASS has held" } else { "The beeper is off (Sound)" },
+            if off {
+                "The limit test is off (Measurement)"
+            } else if app.beeper {
+                "Two rising notes once PASS has held"
+            } else {
+                "The beeper is off"
+            },
         ),
         note(choice("On FAIL", fail, FailSound::ALL.iter().position(|f| *f == ls.fail)).off(mute), "A low note once FAIL has held; Repeat: every 2 s"),
         note(choice("Steady for", steady, Some(preset.unwrap_or(STEADY_MS.len()))).off(silent), "How long a verdict holds before it sounds"),
@@ -671,14 +628,12 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
 
 fn measurement(app: &App) -> Vec<Group> {
     let s = app.meter.settings();
-    let (limit_test, limit_sound) = limit_rows(app, true);
+    // (the limit test's sound is under Sound)
+    let (limit_test, _) = limit_rows(app, true);
     let mut out = vec![
         Group::titled(
             "Reading",
-            vec![
-                drop("Filter", super::filter_name(&app.meter.filter()), Action::FilterDropdown, ListKind::Filter).note("Smooths the reading"),
-                switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"),
-            ],
+            vec![drop("Filter", super::filter_name(&app.meter.filter()), Action::FilterDropdown, ListKind::Filter).note("Smooths the reading")],
         ),
         Group::titled("DC volts", dc_volts(app)),
         Group::titled(
@@ -686,7 +641,6 @@ fn measurement(app: &App) -> Vec<Group> {
             vec![typed("Beeps below", crate::keyboard::si_text(app.cont_threshold, crate::keyboard::THRESHOLD_UNITS), KbTarget::ContThreshold)],
         ),
         Group::titled("Limit test", limit_test),
-        Group::titled("Limit test sound", limit_sound),
         Group::titled(
             "dB and dBm",
             vec![
@@ -706,15 +660,21 @@ fn measurement(app: &App) -> Vec<Group> {
             })],
         ),
     ];
-    // (a second measurement where the front end has one)
+    // (a second measurement where the front end has one: a tile with what it measures)
     if app.meter.is_sim() {
         let on = app.second.as_ref().map_or("Off".to_string(), |s| s.meter.settings().function.name().to_string());
-        out.push(Group::titled(
-            "2nd measurement",
-            vec![command("2nd measurement", "OPEN", Action::Screen(super::Screen::Second))
-                .note(format!("{on}: a second function on the same input, on its own tab"))],
-        ));
+        out.push(Group {
+            title: None,
+            report: None,
+            rows: vec![Row::new("2nd measurement", Kind::Link { value: on, action: Action::Screen(super::Screen::Second) })
+                .note("a second function on its own tab")],
+        });
     }
+    // what only an expert changes, last
+    out.push(Group::titled(
+        "Advanced",
+        vec![switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"), cfg_ver_row(app)],
+    ));
     out
 }
 
@@ -726,7 +686,6 @@ fn dc_volts(app: &App) -> Vec<Row> {
     let z_at = InputZ::ALL.iter().position(|z| *z == s.input_z);
     vec![
         choice("Input impedance", zs, z_at).note("100 mV and 1 V; 10 V and up are 11.2 M\u{3a9}"),
-        cfg_ver_row(app),
     ]
 }
 
@@ -793,7 +752,9 @@ fn sound(app: &App) -> Vec<Group> {
         .collect();
     let at = super::BEEPER_TONES.iter().position(|&hz| hz == app.beeper_hz);
     let tone = choice("Tone", tones, at).note("2 kHz is the stock's");
-    vec![Group::titled("Beeper", vec![beeper, tone])]
+    // (the beeper's card needs no title over its own switch; the limit test's sound under it)
+    let (_, limit_sound) = limit_rows(app, true);
+    vec![Group { title: None, report: None, rows: vec![beeper, tone] }, Group::titled("Limit test", limit_sound)]
 }
 
 /// Where the wire's address comes from, in words: the meter's own socket or a USB adapter's.
@@ -817,7 +778,7 @@ fn network(app: &App) -> Vec<Group> {
     // the addresses: typed under Static; under DHCP what the lease gave, where it is known
     let dhcp = net.mode == NetMode::Dhcp;
     let wire = app.wire.clone().unwrap_or_default();
-    let lease = |value: String| if lan_ip.is_some() { or_none(&value) } else { NONE.to_string() };
+    let lease = |value: String| if lan_ip.is_some() { or_none(&value) } else { "No cable".to_string() };
     let addr = |name: &str, value: &str, held: String, target: KbTarget| if dhcp { fact(name, lease(held)) } else { typed(name, value, target) };
     let modes = [NetMode::Dhcp, NetMode::Static].iter().map(|m| (m.name().to_string(), Action::NetModeSet(*m))).collect();
     let cable = match &app.wire {
@@ -838,9 +799,9 @@ fn network(app: &App) -> Vec<Group> {
     // Wi-Fi: the network to join is picked on a page of its own
     let joined = wlan.is_some() && !net.wifi_ssid.is_empty();
     let network = if !net.wifi_on {
-        NONE.to_string()
+        "Off".to_string()
     } else if net.wifi_ssid.is_empty() {
-        "none chosen".to_string()
+        "None chosen".to_string()
     } else {
         net.wifi_ssid.clone()
     };
@@ -853,8 +814,8 @@ fn network(app: &App) -> Vec<Group> {
             .off(!net.wifi_on)
             .label("Wi-Fi network"),
         typed_hint("Password", password, "none", KbTarget::WifiPsk).off(!net.wifi_on),
-        fact("Address", wlan.map_or(NONE.to_string(), |w| w.ip.clone())).label("Wi-Fi address"),
-        fact("Signal", if wlan.is_some() && app.wifi_dbm().is_some() { format!("{} of 3", app.wifi_bars()) } else { NONE.to_string() }),
+        fact("Address", wlan.map_or("Not joined".to_string(), |w| w.ip.clone())).label("Wi-Fi address"),
+        fact("Signal", if wlan.is_some() && app.wifi_dbm().is_some() { format!("{} of 3", app.wifi_bars()) } else { "Not joined".to_string() }),
         armed("Forget this network", "FORGET", Action::WifiForget, forget).off(net.wifi_ssid.is_empty()),
     ];
     let viewers = match (&app.remote_controller, app.remote_on) {
@@ -865,16 +826,18 @@ fn network(app: &App) -> Vec<Group> {
         switch("Remote control", app.remote_on, Action::RemoteToggle).note("A browser may work the meter; watching is always allowed"),
         switch("SSH", net.ssh_enabled, Action::NetSshToggle),
         fact("Viewers", viewers),
-        fact("Name on the network", or_none(&app.host_name)),
+        // (the name the user gives the meter; blank: its own, shown dim)
+        typed_hint("Name on the network", app.host_name_set.clone(), &super::auto_host_name(), KbTarget::HostName)
+            .note("What routers and browsers call it; blank: its model and serial number"),
     ];
     // programs over SCPI: VISA tools find the meter (by name too) and open it at its address
     let ip = lan_ip.clone().or_else(|| wlan.map(|w| w.ip.clone())).filter(|_| app.scpi_on);
     let programs = vec![
         switch("Remote programs", app.scpi_on, Action::ScpiToggle).note("VISA tools may control the meter: SCPI over VXI-11 and port 5025"),
         drop("Commands", app.scpi_language.name(), Action::ScpiLanguageDropdown, ListKind::ScpiLanguage).off(!app.scpi_on),
-        fact("VISA address", ip.as_ref().map_or(NONE.to_string(), |ip| format!("TCPIP::{ip}::INSTR"))),
-        fact("Socket", ip.as_ref().map_or(NONE.to_string(), |ip| format!("TCPIP::{ip}::5025::SOCKET"))),
-        fact("Connected", if app.scpi_on { app.programs_text() } else { NONE.to_string() }),
+        fact("VISA address", ip.as_ref().map_or("No network".to_string(), |ip| format!("TCPIP::{ip}::INSTR"))),
+        fact("Socket", ip.as_ref().map_or("No network".to_string(), |ip| format!("TCPIP::{ip}::5025::SOCKET"))),
+        fact("Connected", if app.scpi_on { app.programs_text() } else { "Off".to_string() }),
         switch("Announce by name", app.mdns_on, Action::MdnsToggle)
             .note(format!("VISA tools and browsers find it as \u{201c}{}\u{201d} (mDNS)", app.service_name())),
     ];
@@ -934,13 +897,15 @@ fn date_time(app: &App) -> Vec<Group> {
     if !set {
         out.push(Group::report(Severity::Warn, "The clock is not set: it lost its time"));
     }
-    let date = typed_hint("Date", if set { now.date() } else { String::new() }, "not set", KbTarget::Date);
+    // (each opens its picker: a month's calendar, a clock's dial - `pickers`)
+    let picked = |value: String, action: Action| Kind::Typed { value, hint: "not set".into(), action, wide: false };
+    let date = Row::new("Date", picked(if set { now.date() } else { String::new() }, Action::DatePickOpen));
     let date = if set { date.note(now.long_date()) } else { date };
     out.push(Group::titled(
         "Clock",
         vec![
             date,
-            typed_hint("Time", if set { now.hour_minute() } else { String::new() }, "not set", KbTarget::Time),
+            Row::new("Time", picked(if set { now.hour_minute() } else { String::new() }, Action::TimePickOpen)),
             typed("Offset from UTC", super::clock::offset_text(app.utc_offset_min), KbTarget::UtcOffset),
         ],
     ));
@@ -986,16 +951,31 @@ fn lower_word(s: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
 }
 
-/// A date and time as a measurement's line says it: `19 Dec 2026, 14:05`, the meter's local time.
+/// A date and time as every screen says it, on the meter's local time: `19 Dec, 14:05` (the year only when it is not
+/// this one).
 fn cal_when_text(app: &App, when: u64) -> String {
-    let t = super::clock::Civil::local(when as i64, app.utc_offset_min);
-    format!("{} {} {}, {}", t.day, t.month_short(), t.year, t.hour_minute())
+    super::clock::Civil::local(when as i64, app.utc_offset_min).day_text(app.local().year, true)
 }
 
-/// A day as the section's lines say it: `19 Dec`, or `19 Dec 2026` with its year.
-fn cal_day_text(app: &App, when: u64, year: bool) -> String {
-    let t = super::clock::Civil::local(when as i64, app.utc_offset_min);
-    if year { format!("{} {} {}", t.day, t.month_short(), t.year) } else { format!("{} {}", t.day, t.month_short()) }
+/// A day, as every screen says it: `19 Dec` (the year only when it is not this one).
+fn cal_day_text(app: &App, when: u64, _year: bool) -> String {
+    super::clock::Civil::local(when as i64, app.utc_offset_min).day_text(app.local().year, false)
+}
+
+/// The calibration in a few words, for About: the values on the user's measurements, or the factory's.
+fn cal_summary(app: &App) -> String {
+    let n: usize = CalRange::all().iter().map(|&at| app.cal.yours(at)).sum();
+    if n > 0 { format!("Yours on {n} value{}", if n == 1 { "" } else { "s" }) } else { "Factory".into() }
+}
+
+/// What Check now found, in words: the release itself is the row above it.
+fn check_note(o: &super::ota::Ota) -> String {
+    let s = o.status();
+    if o.release().is_some() && s.ends_with("available") {
+        return "Checked: a newer version is on offer".into();
+    }
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 /// A reference's uncertainty as a measurement's line says it: `0.002 % + 3 µV`.
@@ -1120,7 +1100,7 @@ fn cal_frequency_page(app: &App) -> Vec<Group> {
         .and_then(|(_, p)| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()));
     let factory = match (hal::factory_crystal_ppb(), file) {
         (Some(f), Some(file)) => fact("The factory\u{2019}s", ppm(f, CrystalSource::Factory)).note(format!("From {file}")),
-        _ => fact("The factory\u{2019}s", NONE).note("No frequency file on this meter"),
+        _ => fact("The factory\u{2019}s", "None").note("No frequency file on this meter"),
     };
     let yours = app.cal.user.crystal.map_or(String::new(), |c| ppm(c.0, CrystalSource::Yours));
     let mine = vec![
@@ -1467,10 +1447,10 @@ fn usb(app: &App) -> Vec<Group> {
         Some(s) => vec![Group::titled(
             "Stick",
             vec![
-                fact("Name", if s.name.is_empty() { NONE.into() } else { s.name.clone() }),
+                fact("Name", if s.name.is_empty() { "No name".into() } else { s.name.clone() }),
                 fact("Free", s.room_text()),
-                fact("Saved here", "screenshots and logs, in OpenDM858"),
-                command("Files", "OPEN", Action::FilesOpen).note("Everything on the stick: rename, delete, install an update"),
+                fact("Saved here", "Screenshots and logs, in OpenDM858"),
+                Row::new("Files", Kind::Link { value: String::new(), action: Action::FilesOpen }).note("rename, delete, install an update"),
                 command("Eject", "EJECT", Action::UsbEject).note(if app.is_logging() { "Stops the log that is running" } else { "Then it is safe to remove" }),
             ],
         )],
@@ -1484,13 +1464,13 @@ fn updates(app: &App) -> Vec<Group> {
     let mut out = Vec::new();
     let mut this = vec![fact("Installed", format!("OpenDM858 {running}"))];
     if let Some(r) = o.release() {
-        out.push(Group::report(Severity::Info, format!("Version {} is on offer", r.version)));
+        let released = super::clock::parse_date(&r.date).map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, app.local().year));
         this.push(
             command(&format!("Version {}", r.version), "DOWNLOAD", Action::UpdateDownload)
-                .note(format!("{:.1} MB; asks before it installs", r.gel.size as f64 / 1e6))
+                .note(format!("{:.1} MB, released {released}; asks before it installs", r.gel.size as f64 / 1e6))
                 .label("Download"),
         );
-        this.push(command(&format!("What\u{2019}s new in {}", r.version), "OPEN", Action::UpdateNotes).note(format!("Released on {}", r.date)).label("What's new"));
+        this.push(Row::new("What\u{2019}s new", Kind::Link { value: String::new(), action: Action::UpdateNotes }).note(format!("in {}", r.version)).label("What's new"));
     }
     out.push(Group::titled("This meter", this));
     let channels = crate::ota::Channel::ALL
@@ -1503,15 +1483,15 @@ fn updates(app: &App) -> Vec<Group> {
         vec![
             choice("Channel", channels, at),
             switch("Check at start", o.at_start, Action::UpdateAtStartToggle),
-            command("Check now", "CHECK", Action::UpdateCheck).note(o.status()),
+            command("Check now", "CHECK", Action::UpdateCheck).note(check_note(o)),
         ],
     ));
     let stick = app.stick().is_some();
     out.push(Group::titled(
         "From a file",
-        vec![command("Install from the USB stick", "BROWSE", Action::FilesOpen)
-            .note(if stick { "Pick an update file on it" } else { "No USB stick" })
-            .off(!stick)],
+        // (a tile to the stick's files; without a stick they say so)
+        vec![Row::new("From the USB stick", Kind::Link { value: if stick { String::new() } else { "No stick".into() }, action: Action::FilesOpen })
+            .note("an update file on it")],
     ));
     out
 }
@@ -1554,24 +1534,24 @@ fn about(app: &App) -> Vec<Group> {
                 fact("Model", model),
                 fact("Serial number", or_none(serial)),
                 fact("Firmware", format!("OpenDM858 {}, build {}", env!("CARGO_PKG_VERSION"), env!("OPENDM858_GIT"))),
-                fact("Front end", if app.meter.is_sim() { "simulated" } else { "the meter\u{2019}s HY3131" }),
-                match cal {
-                    Some(id) => fact("Calibration", format!("the meter\u{2019}s own, id {id:08X}")),
-                    None => Row::new("Calibration", Kind::Fact { value: "none: a nominal scale".into(), warn: true }),
-                },
+                fact("Front end", if app.meter.is_sim() { "Simulated" } else { "The meter\u{2019}s HY3131" }),
                 Row::new("Accuracy", Kind::Fact { value: accuracy, warn }),
+                // (what the meter reads by: the calibration section's own words, and the factory's file id)
+                match cal {
+                    Some(id) => Row::new("Calibration", Kind::Link { value: cal_summary(app), action: Action::SettingsOpen(Page::section(SettingsSection::Calibration)) })
+                        .note(format!("factory id {id:08X}"))
+                        .label("The calibration in use"),
+                    None => Row::new("Calibration", Kind::Fact { value: "None: a nominal scale".into(), warn: true }),
+                },
             ],
         ),
-        Group::titled(
-            "More",
-            vec![command("Hardware", "OPEN", Action::SettingsOpen(Page::sub(Sub::Hardware))).note("Processor, memory, storage, temperatures")],
-        ),
+        Group { title: None, report: None, rows: vec![link_tile("Hardware", "processor, memory, storage, temperatures", "", Sub::Hardware)] },
     ]
 }
 
 fn hardware_page(app: &App) -> Vec<Group> {
     let s = &app.sys;
-    let inside = app.warmup.temperature().map_or(NONE.to_string(), |c| {
+    let inside = app.warmup.temperature().map_or("Not measured yet".to_string(), |c| {
         let drift = match app.warmup.drift_c_per_min() {
             Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
             Some(_) => ", steady".into(),
@@ -1643,7 +1623,7 @@ impl App {
         match self.uncertainty().why {
             "Warming up" => ("Warming up".into(), true),
             "Uncalibrated" => ("No calibration".into(), true),
-            _ => ("1-year spec applies".into(), false),
+            _ => ("The 1-year spec applies".into(), false),
         }
     }
 
@@ -1778,7 +1758,7 @@ mod tests {
         assert_eq!(action(measurement, "AD1 chop"), Some(Action::ChopToggle));
         assert_eq!(action(measurement, "Temperature checks after warm-up"), Some(Action::WarmupChecksToggle));
         assert_eq!(action(measurement, "Beeps below"), Some(Action::KbOpen(KbTarget::ContThreshold)));
-        assert_eq!(action(measurement, "Limit test"), Some(Action::LimitToggle));
+        assert_eq!(action(measurement, "Test the reading"), Some(Action::LimitToggle));
         assert_eq!(action(measurement, "Low limit"), Some(Action::KbOpen(KbTarget::LimitLo)));
         assert_eq!(action(measurement, "High limit"), Some(Action::KbOpen(KbTarget::LimitHi)));
         assert_eq!(action(measurement, "Sensor type"), Some(Action::SensorTypeDropdown));
@@ -1793,13 +1773,13 @@ mod tests {
         assert_eq!(action(network, "SSH"), Some(Action::NetSshToggle));
         assert_eq!(action(network, "Network"), Some(Action::SettingsOpen(Page::sub(Sub::Wifi))));
         let date_time = Page::section(SettingsSection::DateTime);
-        assert_eq!(action(date_time, "Date"), Some(Action::KbOpen(KbTarget::Date)));
-        assert_eq!(action(date_time, "Time"), Some(Action::KbOpen(KbTarget::Time)));
+        assert_eq!(action(date_time, "Date"), Some(Action::DatePickOpen));
+        assert_eq!(action(date_time, "Time"), Some(Action::TimePickOpen));
         assert_eq!(action(date_time, "Offset from UTC"), Some(Action::KbOpen(KbTarget::UtcOffset)));
         let updates = Page::section(SettingsSection::Updates);
         assert_eq!(action(updates, "Check at start"), Some(Action::UpdateAtStartToggle));
         assert_eq!(action(updates, "Check now"), Some(Action::UpdateCheck));
-        assert_eq!(action(updates, "Install from the USB stick"), Some(Action::FilesOpen));
+        assert_eq!(action(updates, "From the USB stick"), Some(Action::FilesOpen));
         let system = Page::section(SettingsSection::System);
         assert_eq!(action(system, "Restart"), Some(Action::PowerRestart));
         assert_eq!(action(system, "Shut down"), Some(Action::PowerDown));
@@ -1879,7 +1859,7 @@ mod tests {
         app.net.wifi_ssid = "lab-net".into();
         assert!(!row(&app, network, "Network").off && !row(&app, network, "Forget this network").off);
         let updates = Page::section(SettingsSection::Updates);
-        assert!(row(&app, updates, "Install from the USB stick").off, "no stick");
+        assert!(matches!(row(&app, updates, "From the USB stick").kind, Kind::Link { ref value, .. } if value == "No stick"), "no stick");
         let wifi = Page::sub(Sub::Wifi);
         assert!(row(&app, wifi, "No networks in range").off, "no Wi-Fi stick to scan with");
         app.pin_net(None, Some(("lab-net", "192.0.2.11", Some(-62))));

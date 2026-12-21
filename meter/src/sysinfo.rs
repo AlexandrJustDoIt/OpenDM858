@@ -110,23 +110,19 @@ impl SysInfo {
 
     /// The time sync row: how close to NTP time the clock is (`crate::timesync`).
     pub fn time_sync(&self) -> String {
-        dash_if_empty(&self.sync)
+        or_words(&self.sync, "Not known yet")
     }
 
     /// The time server row: the NTP source the clock follows.
     pub fn time_server(&self) -> String {
-        dash_if_empty(&self.server)
+        or_words(&self.server, "None yet")
     }
 
 }
 
-/// A row's value, or a dash where there is none.
-fn dash_if_empty(s: &str) -> String {
-    if s.is_empty() {
-        "\u{2014}".to_string()
-    } else {
-        s.to_string()
-    }
+/// A row's value, or what stands in for it in words where there is none.
+fn or_words(s: &str, none: &str) -> String {
+    if s.is_empty() { none.to_string() } else { s.to_string() }
 }
 
 /// The 1-minute load as a percent of `cpus` cores (`loadavg`'s first field).
@@ -242,8 +238,8 @@ mod tests {
 
     #[test]
     fn the_clocks_rows_say_how_it_is_kept() {
-        assert_eq!(SysInfo::default().time_sync(), "\u{2014}", "nothing asks chronyd");
-        assert_eq!(SysInfo::default().time_server(), "\u{2014}");
+        assert_eq!(SysInfo::default().time_sync(), "Not known yet", "nothing asks chronyd");
+        assert_eq!(SysInfo::default().time_server(), "None yet");
         let synced = SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
         assert_eq!((synced.time_sync(), synced.time_server()), ("Synced \u{b7} 0.2 ms".into(), "192.168.1.3".into()));
     }

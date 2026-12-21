@@ -34,6 +34,7 @@ mod messages;
 mod meter;
 mod ota;
 mod overlay;
+pub mod pickers;
 mod remote;
 pub mod settings;
 mod sheet;
@@ -51,13 +52,14 @@ mod tests;
 
 pub use action::{Action, ARMED, LOCKED, UNLOCK_HOLD};
 pub use usb::{Stick, Usb};
-pub use clock::{offset_text, parse_date, parse_offset, parse_time, Civil, Clock};
+pub use clock::{offset_text, parse_date, parse_offset, parse_time, weekday_of, Civil, Clock};
+pub(crate) use clock::{DAYS, MONTHS};
 pub use messages::{Mark, Pane, Severity};
 pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
 pub(crate) use ota::note_lines;
 pub use ota::Busy as OtaBusy;
 pub use overlay::{ListKind, Overlay};
-pub use remote::Remote;
+pub use remote::{auto_host_name, valid_host_name, Remote};
 pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
 pub use text::{busy_glyph, duration_text, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP};
@@ -303,6 +305,8 @@ pub struct App {
     /// same on every machine).
     pub wire: Option<crate::net::WireFacts>,
     pub host_name: String,
+    /// The name the user gave the meter on the network (Settings > Network); blank: its own, `DM858-<serial>`.
+    pub host_name_set: String,
     /// The settings: the section they open on (the last one shown).
     pub settings_last: SettingsSection,
     /// Display > Dim when idle: after this many minutes without a touch or a key the backlight goes down to
@@ -576,6 +580,7 @@ impl App {
             net_applied: NetConfig::default(),
             wire: None,
             host_name: String::new(),
+            host_name_set: String::new(),
             settings_last: SettingsSection::default(),
             dim_after: 0,
             cfg_ver: None,
@@ -870,6 +875,11 @@ impl App {
             if !self.clock.is_sim() && !self.net_pinned {
                 self.wire = crate::net::wire_facts();
                 self.host_name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
+                // (the name given in Settings, here before the boot's own one knew it, or back to the meter's own)
+                let want = self.wanted_host_name();
+                if self.host_name != want && std::fs::write("/proc/sys/kernel/hostname", &want).is_ok() {
+                    self.host_name = want;
+                }
             }
             if let Some(t) = &self.timesync {
                 (self.sys.sync, self.sys.server) = t.rows();
@@ -906,7 +916,7 @@ impl App {
             KbTarget::Dns => &mut self.net.dns,
             KbTarget::WifiSsid => &mut self.net.wifi_ssid,
             KbTarget::WifiPsk => &mut self.net.wifi_psk,
-            KbTarget::FileName => return None,
+            KbTarget::FileName | KbTarget::HostName => return None,
             KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
             KbTarget::LimitSteady => return None,
             KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
