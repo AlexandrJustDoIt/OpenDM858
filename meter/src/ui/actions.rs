@@ -26,7 +26,6 @@ pub(super) struct Tables {
     /// The buttons of the screen in the body.
     pub(super) page: Vec<Action>,
     pub(super) confirm: Vec<Action>,
-    pub(super) update: Vec<Action>,
     /// The keyboard's keys.
     pub(super) keys: Vec<Action>,
     /// The curtain: its twelve tiles; its head's command; each message's pane and command; the open pane's commands.
@@ -46,7 +45,6 @@ impl Default for Tables {
             crumbs: Vec::new(),
             page: Vec::new(),
             confirm: Vec::new(),
-            update: Vec::new(),
             keys: Vec::new(),
             tiles: Vec::new(),
             curtain_head: Action::Nop,
@@ -147,14 +145,13 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
             q.borrow_mut().push(a);
         }
     });
-    let (q, t) = (queue.clone(), tables.clone());
-    g.on_update_item(move |i| {
-        let a = usize::try_from(i).ok().and_then(|i| t.borrow().update.get(i).copied());
-        if let Some(a) = a {
-            q.borrow_mut().push(a);
-        }
+    let q = queue.clone();
+    g.on_update_tab_set(move |k| {
+        let tab = if k == 1 { crate::app::UpdateTab::Notes } else { crate::app::UpdateTab::Update };
+        q.borrow_mut().push(Action::UpdateTab(tab));
     });
-    g.on_notes_back(fixed(Action::NotesBack));
+    g.on_update_later(fixed(Action::UpdateLater));
+    g.on_update_download(fixed(Action::UpdateDownload));
     g.on_power_down(fixed(Action::PowerMenuDown));
     g.on_power_restart(fixed(Action::PowerMenuRestart));
     g.on_power_cancel(fixed(Action::PowerMenuCancel));

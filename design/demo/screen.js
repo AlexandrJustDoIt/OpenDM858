@@ -759,7 +759,7 @@ function setRowsAll(sec, page) {
         dhcp ? fact(x, c[all[i + 1]]) : typed(x, all[i + 1], c[all[i + 1]])], [])),
     { g: '' }, fact('Cable', ui.lan ? 'In the meter’s socket' : 'Not plugged in'), fact('MAC address', '00:00:5E:00:53:10')];
   if (page === 'wifi') { const joined = c.wifiOn && c.ssid && ui.wifi != null && ui.applied === netNow();
-    return [sw('Wi-Fi', 'wifiOn', { note: c.wifiOn ? 'Through a USB dongle' : 'Off: the dongle is not used' }),
+    return [sw('Wi-Fi', 'wifiOn', { note: c.wifiOn ? 'Through a USB Wi-Fi stick' : 'Off: the stick is not used' }),
       ...(c.wifiOn ? [{ g: `${ui.nets.length} networks in range` },
         ...ui.nets.map(([name, sig, lock]) => ({ t: 'pick', name, on: c.ssid === name, act: 'set:pick:ssid:' + name, sig, lock, value: c.ssid === name ? (joined ? 'Joined' : 'Chosen') : '' })),
         { g: '' }, cmd('Look again', 'SCAN', 'set:cmd:rescan'), typed('Another network', 'ssid', '', { hint: 'type its name', wide: 1 }),
@@ -822,7 +822,7 @@ function setRowsAll(sec, page) {
     case 'network': return [!ip && { t: 'note', sev: 'warn', text: 'Not connected: plug in a cable, or join a Wi-Fi network' },
       { g: '' },
       link('Wired', 'the meter’s socket', ui.lan ? `${ip}, ${c.mode}` : 'No cable', 'set:page:wired'),
-      link('Wi-Fi', 'a USB dongle', !c.wifiOn ? 'Off' : ui.wifi != null && c.ssid ? `${c.ssid}, signal ${ui.wifi} of 3` : c.ssid ? `${c.ssid}, not joined` : 'On, no network chosen', 'set:page:wifi'),
+      link('Wi-Fi', 'a USB Wi-Fi stick', !c.wifiOn ? 'Off' : ui.wifi != null && c.ssid ? `${c.ssid}, signal ${ui.wifi} of 3` : c.ssid ? `${c.ssid}, not joined` : 'On, no network chosen', 'set:page:wifi'),
       link('Remote access', 'a browser, SSH', `${ui.remoteCtl ? 'Control allowed' : 'Watching only'}${ui.viewers ? `, ${ui.viewers} watching` : ''}`, 'set:page:remote'),
       link('Programs', 'SCPI for VISA tools', c.scpi ? `On, ${c.lang}` : 'Off', 'set:page:programs')].filter(Boolean);
     case 'time': return [!ui.clockSet && { t: 'note', sev: 'warn', text: 'The clock is not set: it lost its time' },

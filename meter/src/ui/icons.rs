@@ -144,7 +144,7 @@ mod tests {
         look(&mut app, "a limit test that fails");
         app.pin_net(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", Some(-62))));
         app.wifi_networks = crate::net::fake_networks();
-        let pages = SettingsSection::ALL.iter().map(|s| Page::section(*s)).chain([Page::sub(Sub::Wifi), Page::sub(Sub::Hardware)]);
+        let pages = SettingsSection::ALL.iter().map(|s| Page::section(*s)).chain([Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware].map(Page::sub));
         for page in pages {
             app.run(Action::SettingsOpen(page));
             look(&mut app, &page.word());

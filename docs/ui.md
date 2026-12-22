@@ -341,7 +341,8 @@ control goes off. Nothing is persisted - the app runs without a
 settings file. A developer tool for looking at and driving the UI without a meter.
 
 On the meter the same server runs from the start on `0.0.0.0:80` (`OPEN_DM_REMOTE_ADDR` changes the address): anyone
-on the network may watch the screen, and *Network → Remote control* in the settings lets the browser use the meter -
+on the network may watch the screen, and *Network → Remote access → Remote control* in the settings lets the browser
+use the meter -
 panel and browser work side by side, and a browser's tap takes the same path as a finger. Control is off by default;
 without it the server refuses touches, commands and uploads, and the page only shows the screen. No password, like the
 meter's SSH; the changed rectangles are only encoded while a browser watches, so a meter nobody watches pays nothing
@@ -357,16 +358,15 @@ The page also installs updates over the network: its *Upload & install* row send
 (backups, unknown names) as the file browser. The same goes through the command FIFO: `install PATH` is a script
 line like any other.
 
-The Wi-Fi settings are in the settings' Network section: the switch, the network (its page lists what the stick
-sees - the `iw` scan, a line a network, the strongest first, a padlock on the secured - and types another's name),
-the password on the letters. APPLY joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi
-glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on
-a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address). On the meter a thread looks at the stick
-once a second (`net::watch_wifi`): gone between two looks, or back as another interface, is a drop, and three in a
-minute (`net::StickDrops`) - a hub without power of its own, which the radio's start takes off the bus each time
-wpa_supplicant starts it again - stop the supplicant and the stick's radio until the next APPLY, with a line in the
-curtain's list.
-
+The Wi-Fi settings are a page of the settings' Network section (*Network → Wi-Fi*): the switch; the networks the stick
+sees, a tile each (the `iw` scan, the strongest first, a padlock on the secured - a touch picks one, and the page
+stays); LOOK AGAIN; another network's name, typed; and the chosen network's password on the letters, and FORGET. APPLY
+joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi glyph with its signal beside the wired
+network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on a PC - for the UI previews and the scripts
+(`=1.2.3.4` sets its address). On the meter a thread looks at the stick once a second (`net::watch_wifi`): gone between
+two looks, or back as another interface, is a drop, and three in a minute (`net::StickDrops`) - a hub without power of
+its own, which the radio's start takes off the bus each time wpa_supplicant starts it again - stop the supplicant and
+the stick's radio until the next APPLY, with a line in the curtain's list.
 The wired settings (*Network → Wired*) belong to the wire, and the wire is where the cable is: the meter's own socket
 or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved
 and stayed for two looks (`net::WireFollow`, `net::pick_wire`: the meter's own socket first), the interface it
@@ -392,15 +392,21 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   its name at the card's left edge, and what it holds at the right edge, 40 px tall and in the row's middle. What can
   be touched has a body and what is only read is bare text: a switch; a choice of two to four (Off, 1 min, 5 min, 15
   min); a button with an arrow that opens a list under it (the filter, the theme, the value's face, the trend's span,
-  the sensor type); a box with the value in it that opens its keyboard; a page of its own (the Wi-Fi networks, the
-  hardware); a command (CHECK, EJECT, RESTART); a fact; the brightness slider. A row that can do nothing now is dimmed
+  the sensor type); a box with the value in it that opens its keyboard; a tile that opens a page of its own (the
+  Network section's Wired, Wi-Fi, Remote access and Programs, each with what it is now; the hardware); a command
+  (CHECK, EJECT, RESTART); a fact; the brightness slider. A row that can do nothing now is dimmed
   (the limits while the limit test is off). A script presses a row's control by the row's name - a choice's buttons by
   `name: option`, `Scale: Range`.
-- **A list hangs under its button:** its choices a row high (56 px, 72 with a line under their name), 8 px apart,
-  their right edge on the button's, starting a little under it; over the button where it does not fit below, else on
-  the side with the more room, scrolling (`layout::settings_list`). A tap beside it closes it.
+- **A page's list** - the Wi-Fi networks in range, Help's topics - is tiles on its card as the calibration's are:
+  48 px (64 with a line under the name), 4 px apart, a tone over the card and no outline, the chosen one tinted with
+  the bar's colour.
+- **A list hangs under its button:** its choices the same tiles (48 px, 64 with a line under their name), 4 px apart
+  in a panel 4 px round them, their right edge on the button's, starting a little under it; over the button where it
+  does not fit below, else on the side with the more room, scrolling (`layout::settings_list`). A tap beside it closes
+  it.
 - **The network's changes wait:** the wired settings and the Wi-Fi network are kept as they are typed, and a bar at
-  the pane's foot says they are not applied, with DISCARD and APPLY - on the Network section, where they were made.
+  the pane's foot says they are not applied, with DISCARD and APPLY - on the Network section and its pages, where they
+  were made.
   Only APPLY sets the interfaces up; until then nothing is saved (`App::settings_pending`).
 - **A command that cannot be undone waits for a second tap:** RESTART, SHUT DOWN, FORGET (the Wi-Fi network) and
   RESET (every setting as a new install has it, the network too, applied at once) turn to CONFIRM in the warning
@@ -417,6 +423,13 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   running log is written in). The folder that is open has no commands of its own. BACK walks up a folder at a
   time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
   two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
+- **A newer release** pops up as the calibration's measurement popup does: one box over the screen dimmed, its tab
+  strip inside its outline (`UpdatePopup`, `App::update_words`). *Update*: the version and what it is (a release, a
+  release candidate, a beta), when it came out, its size, the version this meter has and the channel, then what
+  DOWNLOAD does - or how far the download is, or why it failed. *What's new*: the release's notes, a heading per part
+  and its points a list with a bullet each, scrolling (`layout::note_layout` wraps them by the pixel). LATER at its
+  foot's left puts the version off until the next start; DOWNLOAD at its right, dim while it downloads. *What's new*
+  in Updates and in the curtain's Software pane opens it on its notes, over them.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.

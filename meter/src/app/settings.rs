@@ -112,8 +112,12 @@ impl SettingsSection {
 /// A page under a section, opened from one of its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sub {
-    /// The Wi-Fi networks in range (Network).
+    /// Network's pages: the wire (its addressing and addresses), Wi-Fi (the networks in range, the one chosen),
+    /// remote access (a browser, SSH, the meter's name), programs (SCPI for VISA tools).
+    Wired,
     Wifi,
+    Remote,
+    Programs,
     /// What the meter says about its processor, memory, storage and clocks (About).
     Hardware,
     /// A category of the calibration (Calibration): a function's ranges - resistance's 2-wire and 4-wire together,
@@ -135,7 +139,10 @@ pub enum Sub {
 impl Sub {
     pub fn name(self) -> String {
         match self {
-            Self::Wifi => "Wi-Fi networks".into(),
+            Self::Wired => "Wired".into(),
+            Self::Wifi => "Wi-Fi".into(),
+            Self::Remote => "Remote access".into(),
+            Self::Programs => "Programs".into(),
             Self::Hardware => "Hardware".into(),
             Self::CalFunction(f) => category_name(f).into(),
             Self::CalPower => "Power".into(),
@@ -152,7 +159,10 @@ impl Sub {
     /// `power-zeros`.
     pub fn word(self) -> String {
         match self {
+            Self::Wired => "wired".into(),
             Self::Wifi => "wifi".into(),
+            Self::Remote => "remote".into(),
+            Self::Programs => "programs".into(),
             Self::Hardware => "hardware".into(),
             Self::CalFunction(f) => category_word(f),
             Self::CalPower => "power".into(),
@@ -167,7 +177,7 @@ impl Sub {
     /// The section it is under.
     pub const fn section(self) -> SettingsSection {
         match self {
-            Self::Wifi => SettingsSection::Network,
+            Self::Wired | Self::Wifi | Self::Remote | Self::Programs => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
             Self::CalFunction(_)
             | Self::CalPower
@@ -263,7 +273,7 @@ impl Page {
                 .into_iter()
                 .find(|t| t.word().eq_ignore_ascii_case(word))
                 .map(|t| Self::sub(Sub::HelpWiring(t))),
-            Some(word) => [Sub::Wifi, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
+            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
         }
     }
 }
@@ -286,8 +296,6 @@ pub enum Kind {
     /// A value typed on the keyboard that suits it: what its box shows (the hint, dim, while it is empty); a long one
     /// takes a wider box.
     Typed { value: String, hint: String, action: Action, wide: bool },
-    /// A value with a page of its own; Wi-Fi's signal before it, in arcs (0 to 3), where there is one.
-    Page { value: String, signal: Option<i32>, action: Action },
     /// A command, in capitals; armed, it waits for its second tap.
     Command { word: String, armed: bool, action: Action },
     /// A fact, only read; `warn` in the warning colour.
@@ -330,7 +338,6 @@ impl Kind {
             Kind::Switch { action, .. }
             | Kind::Drop { action, .. }
             | Kind::Typed { action, .. }
-            | Kind::Page { action, .. }
             | Kind::Command { action, .. }
             | Kind::Pick { action, .. }
             | Kind::Link { action, .. } => Some(*action),
@@ -533,7 +540,7 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
     );
     if app.program_has_meter() && !free {
         for row in out.iter_mut().flat_map(|g| g.rows.iter_mut()) {
-            let leads = matches!(row.kind, Kind::Page { .. }) || matches!(row.kind.action(), Some(Action::SettingsOpen(_)));
+            let leads = matches!(row.kind.action(), Some(Action::SettingsOpen(_)));
             if !matches!(row.kind, Kind::Fact { .. } | Kind::Slider) && !leads {
                 row.off = true;
                 row.locked = true;
@@ -548,7 +555,10 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
 fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
     match page.sub {
         Some(Sub::Files) => files_page(app),
+        Some(Sub::Wired) => wired_page(app),
         Some(Sub::Wifi) => wifi_page(app),
+        Some(Sub::Remote) => remote_page(app),
+        Some(Sub::Programs) => programs_page(app),
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
         Some(Sub::CalPower) => power_groups(app),
@@ -757,82 +767,183 @@ fn sound(app: &App) -> Vec<Group> {
     vec![Group { title: None, report: None, rows: vec![beeper, tone] }, Group::titled("Limit test", limit_sound)]
 }
 
-/// Where the wire's address comes from, in words: the meter's own socket or a USB adapter's.
-fn wire_place(app: &App) -> &'static str {
-    match app.wire.as_ref() {
-        Some(w) if w.usb => "on the USB adapter",
-        _ => "on the meter\u{2019}s socket",
-    }
+/// The wire's address where it has one: a cable in and a lease or a static address on it.
+fn lan_ip(app: &App) -> Option<String> {
+    let lan = &app.lan_state;
+    (lan.up && !lan.ip.is_empty()).then(|| lan.ip.clone())
 }
 
+/// Whether a cable is in the wire's socket: its carrier where the wire is known, else whether the link is up.
+fn cable_in(app: &App) -> bool {
+    app.wire.as_ref().map_or(app.lan_state.up, |w| w.carrier)
+}
+
+/// Network: a line while the meter is on no network, then a tile per way it is reached - the wire, Wi-Fi, a browser or
+/// SSH, programs - each with how it stands, to a page of its own.
 fn network(app: &App) -> Vec<Group> {
-    let net = &app.net;
-    let lan = &app.lan_state;
-    let wlan = app.wifi_link();
-    let lan_ip = (lan.up && !lan.ip.is_empty()).then(|| lan.ip.clone());
-    let report = match (&lan_ip, wlan) {
-        (Some(ip), _) => Group::report(Severity::Info, format!("{ip} {}", wire_place(app))),
-        (None, Some(w)) => Group::report(Severity::Info, format!("{} over Wi-Fi", w.ip)),
-        (None, None) => Group::report(Severity::Warn, "Not connected: plug in a cable, or join a Wi-Fi network"),
+    let (net, lan_ip, wlan) = (&app.net, lan_ip(app), app.wifi_link());
+    let mut out = Vec::new();
+    if lan_ip.is_none() && wlan.is_none() {
+        out.push(Group::report(Severity::Warn, "Not connected: plug in a cable, or join a Wi-Fi network"));
+    }
+    let wired = match lan_ip {
+        Some(ip) => format!("{ip}, {}", net.mode.name()),
+        None if cable_in(app) => "No address yet".to_string(),
+        None => "No cable".to_string(),
     };
-    // the addresses: typed under Static; under DHCP what the lease gave, where it is known
-    let dhcp = net.mode == NetMode::Dhcp;
-    let wire = app.wire.clone().unwrap_or_default();
-    let lease = |value: String| if lan_ip.is_some() { or_none(&value) } else { "No cable".to_string() };
-    let addr = |name: &str, value: &str, held: String, target: KbTarget| if dhcp { fact(name, lease(held)) } else { typed(name, value, target) };
-    let modes = [NetMode::Dhcp, NetMode::Static].iter().map(|m| (m.name().to_string(), Action::NetModeSet(*m))).collect();
-    let cable = match &app.wire {
-        Some(w) if w.carrier => if w.usb { "in the USB adapter" } else { "in the meter\u{2019}s socket" },
-        Some(_) => "none",
-        None if lan.up => "in the meter\u{2019}s socket",
-        None => "none",
-    };
-    let wired = vec![
-        choice("Addressing", modes, Some(dhcp as usize ^ 1)),
-        addr("Address", &net.ip, lan_ip.clone().unwrap_or_default(), KbTarget::Ip),
-        addr("Subnet mask", &net.mask, wire.mask.clone(), KbTarget::Mask),
-        addr("Gateway", &net.gw, wire.gateway.clone(), KbTarget::Gw),
-        addr("DNS server", &net.dns, wire.dns.clone(), KbTarget::Dns),
-        fact("Cable", cable),
-        fact("MAC address", or_none(&wire.mac)),
-    ];
-    // Wi-Fi: the network to join is picked on a page of its own
-    let joined = wlan.is_some() && !net.wifi_ssid.is_empty();
-    let network = if !net.wifi_on {
+    // (joined: the chosen network is the one the stick is on - a network picked and not applied yet is not)
+    let wifi = if !net.wifi_on {
         "Off".to_string()
     } else if net.wifi_ssid.is_empty() {
-        "None chosen".to_string()
+        "On, no network chosen".to_string()
+    } else if wlan.is_some() && app.net == app.net_applied {
+        format!("{}, signal {} of 3", net.wifi_ssid, app.wifi_bars())
     } else {
-        net.wifi_ssid.clone()
+        format!("{}, not joined", net.wifi_ssid)
     };
-    // a saved password as dots, as many whatever its length
-    let password = if net.wifi_psk.is_empty() { String::new() } else { "\u{2022}".repeat(8) };
-    let forget = app.is_armed(super::Armed::Forget);
-    let wifi = vec![
-        switch("Wi-Fi", net.wifi_on, Action::WifiToggle),
-        Row::new("Network", Kind::Page { value: network, signal: joined.then(|| app.wifi_bars()), action: Action::SettingsOpen(Page::sub(Sub::Wifi)) })
-            .off(!net.wifi_on)
-            .label("Wi-Fi network"),
-        typed_hint("Password", password, "none", KbTarget::WifiPsk).off(!net.wifi_on),
-        fact("Address", wlan.map_or("Not joined".to_string(), |w| w.ip.clone())).label("Wi-Fi address"),
-        fact("Signal", if wlan.is_some() && app.wifi_dbm().is_some() { format!("{} of 3", app.wifi_bars()) } else { "Not joined".to_string() }),
-        armed("Forget this network", "FORGET", Action::WifiForget, forget).off(net.wifi_ssid.is_empty()),
-    ];
+    let watching = if app.remote_viewers > 0 { format!(", {} watching", app.remote_viewers) } else { String::new() };
+    let remote = format!("{}{watching}", if app.remote_on { "Control allowed" } else { "Watching only" });
+    let programs = if app.scpi_on { format!("On, {}", app.scpi_language.name()) } else { "Off".to_string() };
+    let socket = if app.wire.as_ref().is_some_and(|w| w.usb) { "a USB adapter" } else { "the meter\u{2019}s socket" };
+    out.push(Group {
+        title: None,
+        report: None,
+        rows: vec![
+            link_tile("Wired", socket, wired, Sub::Wired),
+            link_tile("Wi-Fi", "a USB Wi-Fi stick", wifi, Sub::Wifi),
+            link_tile("Remote access", "a browser, SSH", remote, Sub::Remote),
+            link_tile("Programs", "SCPI for VISA tools", programs, Sub::Programs),
+        ],
+    });
+    out
+}
+
+/// The wire: how it gets its address, and the addresses - typed under Static; under DHCP what the lease gave, where
+/// it is known (without a lease, a line: asking, or asking once a cable is in) - then the cable and the MAC address.
+fn wired_page(app: &App) -> Vec<Group> {
+    let (net, lan_ip) = (&app.net, lan_ip(app));
+    let dhcp = net.mode == NetMode::Dhcp;
+    let wire = app.wire.clone().unwrap_or_default();
+    let addr = |name: &str, value: &str, held: String, target: KbTarget| if dhcp { fact(name, or_none(&held)) } else { typed(name, value, target) };
+    let modes = [NetMode::Dhcp, NetMode::Static].iter().map(|m| (m.name().to_string(), Action::NetModeSet(*m))).collect();
+    let mut first = vec![choice("Addressing", modes, Some(dhcp as usize ^ 1))];
+    let mut out = Vec::new();
+    if dhcp && lan_ip.is_none() {
+        out.push(Group { title: None, report: None, rows: first });
+        let report = if cable_in(app) {
+            "Asking the network for an address"
+        } else {
+            "No cable: the meter asks for an address once one is plugged in"
+        };
+        out.push(Group::report(Severity::Info, report));
+    } else {
+        first.extend([
+            addr("Address", &net.ip, lan_ip.clone().unwrap_or_default(), KbTarget::Ip),
+            addr("Subnet mask", &net.mask, wire.mask.clone(), KbTarget::Mask),
+            addr("Gateway", &net.gw, wire.gateway.clone(), KbTarget::Gw),
+            addr("DNS server", &net.dns, wire.dns.clone(), KbTarget::Dns),
+        ]);
+        out.push(Group { title: None, report: None, rows: first });
+    }
+    let cable = match &app.wire {
+        Some(w) if w.carrier => if w.usb { "In the USB adapter" } else { "In the meter\u{2019}s socket" },
+        Some(_) => "Not plugged in",
+        None if app.lan_state.up => "In the meter\u{2019}s socket",
+        None => "Not plugged in",
+    };
+    out.push(Group { title: None, report: None, rows: vec![fact("Cable", cable), fact("MAC address", or_none(&wire.mac))] });
+    out
+}
+
+/// Wi-Fi: on or off; then the networks in range, a tile each (its lock where it asks for a password, its signal; the
+/// chosen one tinted), LOOK AGAIN and one typed by hand; then the chosen network - its password, its address and
+/// signal once joined, FORGET.
+fn wifi_page(app: &App) -> Vec<Group> {
+    let net = &app.net;
+    let mut out = Vec::new();
+    if app.wlan_state.is_none() {
+        out.push(Group::report(Severity::Warn, "No Wi-Fi stick: put one into a USB port"));
+    }
+    let note = if net.wifi_on { "Through a USB Wi-Fi stick" } else { "Off: the stick is not used" };
+    out.push(Group { title: None, report: None, rows: vec![switch("Wi-Fi", net.wifi_on, Action::WifiToggle).note(note)] });
+    if !net.wifi_on {
+        return out;
+    }
+    let joined = app.wifi_link().is_some() && app.net == app.net_applied;
+    let picks: Vec<Row> = app
+        .wifi_networks
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let on = net.wifi_ssid == w.ssid;
+            let value = match (on, joined) {
+                (true, true) => "Joined",
+                (true, false) => "Chosen",
+                _ => "",
+            };
+            let kind = Kind::Pick {
+                on,
+                lock: w.secured,
+                signal: w.dbm.map(super::bars),
+                value: value.into(),
+                action: Action::WifiSsidSet(i),
+                glyph: Glyph::None,
+                leads: false,
+            };
+            Row::new(&w.ssid, kind)
+        })
+        .collect();
+    match picks.len() {
+        0 => out.push(Group::report(Severity::Info, "No networks in range")),
+        1 => out.push(Group::titled("1 network in range", picks)),
+        n => out.push(Group::titled(&format!("{n} networks in range"), picks)),
+    }
+    // (without a stick there is nothing to look with; a name typed for later still is)
+    let mut other = typed_hint("Another network", "", "type its name", KbTarget::WifiSsid);
+    if let Kind::Typed { wide, .. } = &mut other.kind {
+        *wide = true;
+    }
+    let scan = command("Look again", "SCAN", Action::WifiScan).label("Scan").off(app.wlan_state.is_none());
+    out.push(Group { title: None, report: None, rows: vec![scan, other] });
+    if !net.wifi_ssid.is_empty() {
+        // a saved password as dots, as many whatever its length
+        let password = if net.wifi_psk.is_empty() { String::new() } else { "\u{2022}".repeat(8) };
+        let mut rows = vec![typed_hint("Password", password, "none", KbTarget::WifiPsk)];
+        match app.wifi_link().filter(|_| joined) {
+            Some(w) => {
+                rows.push(fact("Address", w.ip.clone()));
+                rows.push(fact("Signal", format!("{} of 3", app.wifi_bars())));
+            }
+            None => rows.push(fact("State", "Not joined")),
+        }
+        rows.push(armed("Forget this network", "FORGET", Action::WifiForget, app.is_armed(super::Armed::Forget)));
+        out.push(Group::titled(&net.wifi_ssid, rows));
+    }
+    out
+}
+
+/// Remote access: control from a browser (watching is always allowed), SSH, who watches, and the meter's name on the
+/// network.
+fn remote_page(app: &App) -> Vec<Group> {
     let viewers = match (&app.remote_controller, app.remote_on) {
         (Some(who), true) => format!("{}, {who} in control", app.remote_viewers),
         _ => app.remote_viewers.to_string(),
     };
-    let remote = vec![
+    let rows = vec![
         switch("Remote control", app.remote_on, Action::RemoteToggle).note("A browser may work the meter; watching is always allowed"),
-        switch("SSH", net.ssh_enabled, Action::NetSshToggle),
+        switch("SSH", app.net.ssh_enabled, Action::NetSshToggle),
         fact("Viewers", viewers),
         // (the name the user gives the meter; blank: its own, shown dim)
         typed_hint("Name on the network", app.host_name_set.clone(), &super::auto_host_name(), KbTarget::HostName)
             .note("What routers and browsers call it; blank: its model and serial number"),
     ];
-    // programs over SCPI: VISA tools find the meter (by name too) and open it at its address
-    let ip = lan_ip.clone().or_else(|| wlan.map(|w| w.ip.clone())).filter(|_| app.scpi_on);
-    let programs = vec![
+    vec![Group { title: None, report: None, rows }]
+}
+
+/// Programs over SCPI: VISA tools find the meter (by name too) and open it at its address.
+fn programs_page(app: &App) -> Vec<Group> {
+    let ip = lan_ip(app).or_else(|| app.wifi_link().map(|w| w.ip.clone())).filter(|_| app.scpi_on);
+    let rows = vec![
         switch("Remote programs", app.scpi_on, Action::ScpiToggle).note("VISA tools may control the meter: SCPI over VXI-11 and port 5025"),
         drop("Commands", app.scpi_language.name(), Action::ScpiLanguageDropdown, ListKind::ScpiLanguage).off(!app.scpi_on),
         fact("VISA address", ip.as_ref().map_or("No network".to_string(), |ip| format!("TCPIP::{ip}::INSTR"))),
@@ -841,53 +952,7 @@ fn network(app: &App) -> Vec<Group> {
         switch("Announce by name", app.mdns_on, Action::MdnsToggle)
             .note(format!("VISA tools and browsers find it as \u{201c}{}\u{201d} (mDNS)", app.service_name())),
     ];
-    vec![
-        report,
-        Group::titled("Wired", wired),
-        Group::titled("Wi-Fi", wifi),
-        Group::titled("Remote access", remote),
-        Group::titled("Programs", programs),
-    ]
-}
-
-/// The Wi-Fi networks in range: a scan again, a button each (the lock of one that asks for a password, its signal),
-/// and one typed by hand.
-fn wifi_page(app: &App) -> Vec<Group> {
-    let mut out = Vec::new();
-    if app.wlan_state.is_none() {
-        out.push(Group::report(Severity::Warn, "No Wi-Fi stick: put one into a USB port"));
-    }
-    let n = app.wifi_networks.len();
-    let count = match n {
-        0 => "No networks in range".to_string(),
-        1 => "1 network in range".to_string(),
-        n => format!("{n} networks in range"),
-    };
-    // (without a stick there is nothing to scan with; a name typed for later still is)
-    let mut rows = vec![command(&count, "SCAN", Action::WifiScan).label("Scan").off(app.wlan_state.is_none())];
-    let joined = app.wifi_link().is_some() && app.net == app.net_applied;
-    for (i, w) in app.wifi_networks.iter().enumerate() {
-        let on = app.net.wifi_on && app.net.wifi_ssid == w.ssid;
-        rows.push(Row::new(
-            &w.ssid,
-            Kind::Pick {
-                on,
-                lock: w.secured,
-                signal: w.dbm.map(super::bars),
-                value: if on && joined { "Joined".into() } else { String::new() },
-                action: Action::WifiSsidSet(i),
-                glyph: Glyph::None,
-                leads: false,
-            },
-        ));
-    }
-    let mut other = typed_hint("Another network", "", "type its name", KbTarget::WifiSsid);
-    if let Kind::Typed { wide, .. } = &mut other.kind {
-        *wide = true;
-    }
-    rows.push(other);
-    out.push(Group { title: None, report: None, rows });
-    out
+    vec![Group { title: None, report: None, rows }]
 }
 
 fn date_time(app: &App) -> Vec<Group> {
@@ -1685,7 +1750,7 @@ mod tests {
 
     fn all_pages() -> Vec<Page> {
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
-        pages.push(Page::sub(Sub::Wifi));
+        pages.extend([Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs].map(Page::sub));
         pages.push(Page::sub(Sub::Hardware));
         pages.extend(CATEGORIES.map(|f| Page::sub(Sub::CalFunction(f))));
         pages.push(Page::sub(Sub::CalPower));
@@ -1767,11 +1832,16 @@ mod tests {
         assert_eq!(action(display, "Span"), Some(Action::TrendSpanDropdown));
         assert_eq!(row(&app, display, "Brightness").kind, Kind::Slider);
         assert_eq!(action(Page::section(SettingsSection::Sound), "Beeper"), Some(Action::Beeper));
-        assert_eq!(action(network, "Wi-Fi"), Some(Action::WifiToggle));
-        assert_eq!(action(network, "Password"), Some(Action::KbOpen(KbTarget::WifiPsk)));
-        assert_eq!(action(network, "Remote control"), Some(Action::RemoteToggle));
-        assert_eq!(action(network, "SSH"), Some(Action::NetSshToggle));
-        assert_eq!(action(network, "Network"), Some(Action::SettingsOpen(Page::sub(Sub::Wifi))));
+        // Network: a tile to each of its pages, and on them their settings
+        for (tile, sub) in [("Wired", Sub::Wired), ("Wi-Fi", Sub::Wifi), ("Remote access", Sub::Remote), ("Programs", Sub::Programs)] {
+            assert_eq!(action(network, tile), Some(Action::SettingsOpen(Page::sub(sub))));
+        }
+        let (wifi, remote) = (Page::sub(Sub::Wifi), Page::sub(Sub::Remote));
+        assert_eq!(action(wifi, "Wi-Fi"), Some(Action::WifiToggle));
+        assert_eq!(action(remote, "Remote control"), Some(Action::RemoteToggle));
+        assert_eq!(action(remote, "SSH"), Some(Action::NetSshToggle));
+        assert_eq!(action(remote, "Name on the network"), Some(Action::KbOpen(KbTarget::HostName)));
+        assert_eq!(action(Page::sub(Sub::Programs), "Remote programs"), Some(Action::ScpiToggle));
         let date_time = Page::section(SettingsSection::DateTime);
         assert_eq!(action(date_time, "Date"), Some(Action::DatePickOpen));
         assert_eq!(action(date_time, "Time"), Some(Action::TimePickOpen));
@@ -1789,7 +1859,7 @@ mod tests {
             Kind::Choice { options, at } => (options, at),
             k => panic!("{name} is {k:?}"),
         };
-        let (modes, at) = options(network, "Addressing");
+        let (modes, at) = options(Page::sub(Sub::Wired), "Addressing");
         assert_eq!(modes, [("DHCP".to_string(), Action::NetModeSet(NetMode::Dhcp)), ("Static".to_string(), Action::NetModeSet(NetMode::Static))]);
         assert_eq!(at, Some(0));
         let (channels, at) = options(updates, "Channel");
@@ -1849,32 +1919,58 @@ mod tests {
     fn a_row_that_can_do_nothing_now_is_dimmed() {
         let mut app = App::new();
         let measurement = Page::section(SettingsSection::Measurement);
-        let network = Page::section(SettingsSection::Network);
         assert!(row(&app, measurement, "Low limit").off && row(&app, measurement, "High limit").off, "the test is off");
         app.run(Action::LimitToggle);
         assert!(!row(&app, measurement, "Low limit").off);
-        assert!(row(&app, network, "Network").off && row(&app, network, "Password").off, "Wi-Fi is off");
-        assert!(row(&app, network, "Forget this network").off, "no network to forget");
+        // Wi-Fi off: its page has the switch alone; on, with a network chosen, that network's rows
+        let wifi = Page::sub(Sub::Wifi);
+        let names = |app: &App| rows(app, wifi).into_iter().map(|r| r.name).collect::<Vec<_>>();
+        assert!(!names(&app).iter().any(|n| n == "Password" || n == "Look again"), "Wi-Fi is off: {:?}", names(&app));
         app.net.wifi_on = true;
+        assert!(!names(&app).iter().any(|n| n == "Forget this network"), "no network to forget");
         app.net.wifi_ssid = "lab-net".into();
-        assert!(!row(&app, network, "Network").off && !row(&app, network, "Forget this network").off);
+        assert!(!row(&app, wifi, "Forget this network").off);
         let updates = Page::section(SettingsSection::Updates);
         assert!(matches!(row(&app, updates, "From the USB stick").kind, Kind::Link { ref value, .. } if value == "No stick"), "no stick");
-        let wifi = Page::sub(Sub::Wifi);
-        assert!(row(&app, wifi, "No networks in range").off, "no Wi-Fi stick to scan with");
+        assert!(row(&app, wifi, "Look again").off, "no Wi-Fi stick to look with");
         app.pin_net(None, Some(("lab-net", "192.0.2.11", Some(-62))));
-        assert!(!row(&app, wifi, "No networks in range").off);
+        assert!(!row(&app, wifi, "Look again").off);
+    }
+
+    /// The Network section's tiles say what is so: a cable in without a lease is not "No cable", and a network picked
+    /// but not applied is not the one joined.
+    #[test]
+    fn the_network_tiles_say_what_is_so() {
+        let value = |app: &App, name: &str| match row(app, Page::section(SettingsSection::Network), name).kind {
+            Kind::Link { value, .. } => value,
+            k => panic!("{name}: {k:?}"),
+        };
+        let mut app = App::new();
+        app.lan_state = crate::net::LinkStatus { up: false, ip: String::new() };
+        app.wire = Some(crate::net::WireFacts::default());
+        assert_eq!(value(&app, "Wired"), "No cable");
+        app.wire = Some(crate::net::WireFacts { carrier: true, ..Default::default() });
+        assert_eq!(value(&app, "Wired"), "No address yet");
+        let reports: Vec<String> = groups(&app, Page::sub(Sub::Wired)).into_iter().filter_map(|g| g.report.map(|r| r.1)).collect();
+        assert_eq!(reports, ["Asking the network for an address"]);
+        app.pin_net(None, Some(("lab-net", "192.0.2.11", Some(-62))));
+        assert_eq!(value(&app, "Wi-Fi"), "lab-net, signal 2 of 3");
+        app.net.wifi_ssid = "Home".into();
+        assert_eq!(value(&app, "Wi-Fi"), "Home, not joined", "picked, not applied");
     }
 
     #[test]
     fn the_addresses_are_typed_under_static_and_read_under_dhcp() {
         let mut app = App::new();
         app.pin_net(Some("192.0.2.10"), None);
-        let network = Page::section(SettingsSection::Network);
-        assert_eq!(row(&app, network, "Address").kind, Kind::Fact { value: "192.0.2.10".into(), warn: false });
+        let wired = Page::sub(Sub::Wired);
+        assert_eq!(row(&app, wired, "Address").kind, Kind::Fact { value: "192.0.2.10".into(), warn: false });
         app.run(Action::NetModeSet(NetMode::Static));
-        assert_eq!(row(&app, network, "Address").kind.action(), Some(Action::KbOpen(KbTarget::Ip)));
-        assert_eq!(row(&app, network, "Gateway").kind.action(), Some(Action::KbOpen(KbTarget::Gw)));
+        assert_eq!(row(&app, wired, "Address").kind.action(), Some(Action::KbOpen(KbTarget::Ip)));
+        assert_eq!(row(&app, wired, "Gateway").kind.action(), Some(Action::KbOpen(KbTarget::Gw)));
+        // the section's tile says where the address is
+        let tile = row(&app, Page::section(SettingsSection::Network), "Wired");
+        assert!(matches!(tile.kind, Kind::Link { ref value, .. } if value == "192.0.2.10, Static"), "{tile:?}");
     }
 
     #[test]

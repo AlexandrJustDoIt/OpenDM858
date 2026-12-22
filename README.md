@@ -75,7 +75,7 @@ real and verified against a calibrated Fluke.
 - **Network**: SSH without a password; remote control by programs - SCPI in Keysight's Truevolt language (or the
   34401A's) over VXI-11 and the raw socket, found by VISA tools and mDNS ([docs/scpi.md](docs/scpi.md)); and the
   meter's screen in a web browser on the network (`http://<meter>/`), where *Remote control* (on the curtain, or in
-  the settings' Network section) makes the mouse the touch screen.
+  the settings' *Network → Remote access*) makes the mouse the touch screen.
 - **Settings like a tablet's**: a column of sections and the open one's rows in cards - switches, choices, lists
   under their button, a keyboard for each kind of value (a number with its units, an address, a date, a time, the
   letters) that refuses what the field cannot hold and says why; the network's changes wait for APPLY, and what
@@ -328,7 +328,7 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 
 The meter's screen in a browser on your PC or phone - the same picture as the panel. Anyone on the network can
 watch it; to use the meter from the browser (the mouse as its touch screen, commands, updates), turn on
-*Remote control* on the meter (the curtain's tile, or *Network → Remote control* in the settings). Panel and
+*Remote control* on the meter (the curtain's tile, or *Network → Remote access* in the settings). Panel and
 browser then work side by side; what one does, the other shows.
 
 **How to connect:** open the meter's page in any browser:
@@ -409,10 +409,11 @@ power-cycles the whole meter, so the stock comes up as from power-on.
 
 ## Updating
 
-**Over the network, by itself.** Once after each start - when the network has an address and the clock is set -
-the meter asks GitHub for the project's releases. A newer one pops up: *Later*, *What's new* (the release's notes)
-or *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-256 GitHub gives for it, and asks
-"Install this update?" as below. The settings' Updates section shows the version installed and holds the rest:
+**Over the network, by itself.** Once after each start - when the network has an address and the clock is set - the
+meter asks GitHub for the project's releases. A newer one pops up - the release on its first tab, its notes on *What's
+new* - with *Later* and *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-256 GitHub gives for
+it, and asks "Install this update?" as below. The settings' Updates section shows the version installed and holds the
+rest:
 
 - *Channel* - **Stable** (the releases, `v0.0.6`), **RC** (the release candidates too, `v0.0.6-RC`) or **Beta**
   (those and `v0.0.6-beta`). A newer version only, never back to an older one.

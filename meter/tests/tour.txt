@@ -164,9 +164,10 @@ press Test the reading
 press Close
 expect settings none
 
-# the Network settings: under Static the addresses are typed, on the number pad, and wait for APPLY
+# the Network settings: the wire's page; under Static the addresses are typed, on the number pad, and wait for APPLY
 key utility
 tap 120 314
+press Wired
 press Addressing: Static
 expect visible Apply
 press Address

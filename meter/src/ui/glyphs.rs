@@ -19,6 +19,8 @@ use super::xrgb::Xrgb8888;
 
 /// The face of the screen's labels (ui/main.slint imports it for Slint).
 const FACE: &[u8] = include_bytes!("../../ui/fonts/Roboto-Medium.ttf");
+/// The screen's text at weight 400 (ui/main.slint imports it for Slint).
+const REGULAR: &[u8] = include_bytes!("../../ui/fonts/Roboto-Regular.ttf");
 /// A glyph's place across is in this many steps a pixel, as Slint's.
 const STEPS: f32 = 4.0;
 
@@ -29,6 +31,14 @@ struct Glyph {
     w: usize,
     h: usize,
     alpha: Vec<u8>,
+}
+
+/// How wide `text` is at `size` pixels in Roboto - Medium (500) or Regular (400) - as the screen lays it out: its
+/// glyphs' advances (the release's notes are wrapped by it, layout.rs `note_layout`).
+pub(super) fn text_width(text: &str, size: f32, medium: bool) -> f32 {
+    let font = FontRef::from_index(if medium { FACE } else { REGULAR }, 0).expect("Roboto");
+    let (map, metrics) = (font.charmap(), font.glyph_metrics(&[]).scale(size));
+    text.chars().map(|c| metrics.advance_width(map.map(c))).sum()
 }
 
 /// The glyphs drawn so far: by the character, the size and the quarter pixel; none for a character without one.
