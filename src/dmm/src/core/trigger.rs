@@ -65,7 +65,10 @@ pub enum State {
     /// Armed, waiting for a trigger from the source.
     Waiting,
     /// Taking readings from conversions that began at `from` or later; `left` readings to go.
-    Sampling { from: u64, left: u32 },
+    Sampling {
+        from: u64,
+        left: u32,
+    },
 }
 
 /// The trigger model as set, and where it stands (see the module).

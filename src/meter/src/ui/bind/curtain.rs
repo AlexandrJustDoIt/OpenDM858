@@ -3,12 +3,12 @@
 
 //! The curtain pulled down from the top: its tiles, facts and commands.
 
-use slint::ComponentHandle;
+use super::{sync_rows, Binding};
 use crate::app::{Action, App};
-use crate::ui::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile, MainWindow, Meter as UiMeter};
 use crate::ui::actions::Tables;
 use crate::ui::layout;
-use super::{sync_rows, Binding};
+use crate::ui::{CurtainCommand, CurtainFact, CurtainMessage, CurtainTile, MainWindow, Meter as UiMeter};
+use slint::ComponentHandle;
 
 impl Binding {
     /// The curtain, while any of its sheet is in sight: how much of it, its head, its tiles, and its messages or the
@@ -25,7 +25,11 @@ impl Binding {
         g.set_curtain_open(true);
         // the time and the date in the meter's own time; a clock that lost its time says so instead of 1970
         let now = app.local();
-        let (time, date) = if app.clock_is_set() { (now.hour_minute(), now.long_date()) } else { ("--:--".into(), "the clock is not set".into()) };
+        let (time, date) = if app.clock_is_set() {
+            (now.hour_minute(), now.long_date())
+        } else {
+            ("--:--".into(), "the clock is not set".into())
+        };
         g.set_curtain_time(time.into());
         g.set_curtain_date(date.into());
         let tiles = layout::curtain_tiles(app);
@@ -71,9 +75,19 @@ impl Binding {
         );
         tables.messages = messages.iter().map(|m| (m.pane.map(Action::CurtainPane), m.command.map(|c| c.1))).collect();
         let view = pane.map(|p| layout::curtain_pane(app, p)).unwrap_or_default();
-        sync_rows(&self.facts, view.facts.iter().map(|(name, value, warn)| CurtainFact { name: name.into(), value: value.into(), warn: *warn }));
+        sync_rows(
+            &self.facts,
+            view.facts.iter().map(|(name, value, warn)| CurtainFact {
+                name: name.into(),
+                value: value.into(),
+                warn: *warn,
+            }),
+        );
         g.set_curtain_note(view.note.as_str().into());
-        sync_rows(&self.commands, view.commands.iter().map(|(label, _, armed)| CurtainCommand { label: label.into(), armed: *armed }));
+        sync_rows(
+            &self.commands,
+            view.commands.iter().map(|(label, _, armed)| CurtainCommand { label: label.into(), armed: *armed }),
+        );
         tables.pane_commands = view.commands.iter().map(|c| c.1).collect();
         // the code to scan: made anew only when its text is another
         let text = view.qr.unwrap_or_default();
@@ -81,7 +95,8 @@ impl Binding {
         g.set_curtain_qr_shown(picture.is_some());
         if *self.qr.borrow() != text {
             if let Some((px, side)) = picture {
-                let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, side as u32, side as u32);
+                let buffer =
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, side as u32, side as u32);
                 g.set_curtain_qr(slint::Image::from_rgba8(buffer));
             }
             *self.qr.borrow_mut() = text;

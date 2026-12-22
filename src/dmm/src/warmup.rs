@@ -106,8 +106,10 @@ impl Warmup {
         //? tail of the warm-up still in the longer window.
         self.settled_at = match self.settled_at {
             Some(at) => {
-                let since: Vec<(f64, f64)> = self.samples.iter().copied().filter(|&(t, _)| t >= at && t_s - t <= SETTLED_WINDOW_S).collect();
-                let judged = since.len() >= SETTLED_JUDGED_N && since[since.len() - 1].0 - since[0].0 >= SETTLED_JUDGED_S;
+                let since: Vec<(f64, f64)> =
+                    self.samples.iter().copied().filter(|&(t, _)| t >= at && t_s - t <= SETTLED_WINDOW_S).collect();
+                let judged =
+                    since.len() >= SETTLED_JUDGED_N && since[since.len() - 1].0 - since[0].0 >= SETTLED_JUDGED_S;
                 match slope(&since) {
                     Some(d) if judged && d.abs() > UNSETTLE_C_PER_MIN => None,
                     _ => Some(at),

@@ -28,7 +28,12 @@ pub enum Clock {
 impl Clock {
     /// A simulated clock that starts now and moves by `step` at each measurement.
     pub fn sim(step: Duration) -> Self {
-        Clock::Sim { start: Instant::now(), elapsed: Duration::ZERO, step, wall_ns: i128::from(SIM_EPOCH_S) * 1_000_000_000 }
+        Clock::Sim {
+            start: Instant::now(),
+            elapsed: Duration::ZERO,
+            step,
+            wall_ns: i128::from(SIM_EPOCH_S) * 1_000_000_000,
+        }
     }
 
     pub fn is_sim(&self) -> bool {
@@ -65,9 +70,9 @@ impl Clock {
     /// moves with it, so a script's pictures and files say the same time in every run.
     pub fn unix_ns(&self) -> i128 {
         match self {
-            Clock::System => std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos() as i128),
+            Clock::System => {
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
+            }
             Clock::Sim { elapsed, wall_ns, .. } => *wall_ns + elapsed.as_nanos() as i128,
         }
     }
@@ -95,8 +100,20 @@ pub struct Civil {
 }
 
 pub(crate) const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-pub(crate) const MONTHS: [&str; 12] =
-    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub(crate) const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 /// The days from 1970-01-01 to a date of the Gregorian calendar (Howard Hinnant's `days_from_civil`).
 fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
@@ -189,7 +206,11 @@ impl Civil {
     /// `this_year`: `21 Dec 2025, 15:29`.
     pub fn day_text(&self, this_year: i32, time: bool) -> String {
         let day = day_words(self.year, self.month, self.day, this_year);
-        if time { format!("{day}, {}", self.hour_minute()) } else { day }
+        if time {
+            format!("{day}, {}", self.hour_minute())
+        } else {
+            day
+        }
     }
 
     /// `2026-01-15_093005`: a file's name.
@@ -201,14 +222,20 @@ impl Civil {
 /// A date as every screen says it: `1 Mar`, `1 Mar 2027` when it is not `this_year`.
 pub fn day_words(year: i32, month: u32, day: u32, this_year: i32) -> String {
     let m = &MONTHS[(month as usize + 11) % 12][..3];
-    if year == this_year { format!("{day} {m}") } else { format!("{day} {m} {year}") }
+    if year == this_year {
+        format!("{day} {m}")
+    } else {
+        format!("{day} {m} {year}")
+    }
 }
 
 /// A date as typed, `2026-01-15`: the year, the month and the day, if that day is one of the calendar's this century.
 pub fn parse_date(text: &str) -> Option<(i32, u32, u32)> {
     let mut parts = text.trim().split('-');
-    let (y, m, d) = (parts.next()?.parse::<i32>().ok()?, parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?);
-    (parts.next().is_none() && (2000..2100).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= days_in(y, m)).then_some((y, m, d))
+    let (y, m, d) =
+        (parts.next()?.parse::<i32>().ok()?, parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?);
+    (parts.next().is_none() && (2000..2100).contains(&y) && (1..=12).contains(&m) && d >= 1 && d <= days_in(y, m))
+        .then_some((y, m, d))
 }
 
 /// A time of day as typed, `14:05` or `14:05:30`.
@@ -275,7 +302,10 @@ pub fn set_system_clock(unix_s: i64) -> Result<(), String> {
         0,
         0,
     ]);
-    let rtc = std::fs::OpenOptions::new().write(true).open("/dev/rtc0").map_err(|e| format!("the clock is set, its RTC is not: /dev/rtc0: {e}"))?;
+    let rtc = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/rtc0")
+        .map_err(|e| format!("the clock is set, its RTC is not: /dev/rtc0: {e}"))?;
     // SAFETY: the driver reads one struct rtc_time through the pointer, which is valid for the call
     if unsafe { libc::ioctl(rtc.as_raw_fd(), RTC_SET_TIME as _, &t as *const RtcTime) } != 0 {
         return Err(format!("the clock is set, its RTC is not: {}", std::io::Error::last_os_error()));
@@ -335,7 +365,11 @@ mod tests {
         assert_eq!((east.hour, east.unix_s(120)), (11, SIM_EPOCH_S));
         // across midnight and the year, west of UTC
         let eve = Civil::local(1_767_225_600 + 3600, -5 * 60 - 30);
-        assert_eq!((eve.date(), eve.time(), eve.weekday), ("2025-12-31".into(), "19:30:00".into(), 2), "1 January 2026 01:00 UTC");
+        assert_eq!(
+            (eve.date(), eve.time(), eve.weekday),
+            ("2025-12-31".into(), "19:30:00".into(), 2),
+            "1 January 2026 01:00 UTC"
+        );
         // every day of forty years, and the leap days among them
         let mut day = days_from_civil(2000, 1, 1);
         for year in 2000..2040 {
@@ -356,7 +390,17 @@ mod tests {
     fn what_is_typed_for_the_clock_is_read_strictly() {
         assert_eq!(parse_date("2026-03-01"), Some((2026, 3, 1)));
         assert_eq!(parse_date(" 2024-2-29 "), Some((2024, 2, 29)));
-        for bad in ["2026-02-29", "2026-13-01", "2026-00-10", "1999-01-01", "2026-01", "2026-01-15-3", "15-01-2026", "", "2026.01.15"] {
+        for bad in [
+            "2026-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "1999-01-01",
+            "2026-01",
+            "2026-01-15-3",
+            "15-01-2026",
+            "",
+            "2026.01.15",
+        ] {
             assert_eq!(parse_date(bad), None, "{bad}");
         }
         assert_eq!(parse_time("14:05"), Some((14, 5, 0)));
@@ -364,7 +408,10 @@ mod tests {
         for bad in ["24:00", "12:60", "12:00:60", "12", "12:00:00:00", "", "1405"] {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
-        assert_eq!([parse_offset("+2"), parse_offset("-5:30"), parse_offset("+02:00"), parse_offset("0"), parse_offset("14")], [Some(120), Some(-330), Some(120), Some(0), Some(840)]);
+        assert_eq!(
+            [parse_offset("+2"), parse_offset("-5:30"), parse_offset("+02:00"), parse_offset("0"), parse_offset("14")],
+            [Some(120), Some(-330), Some(120), Some(0), Some(840)]
+        );
         for bad in ["+2:10", "-13", "+15", "2:60", "", "+", "east", "--2"] {
             assert_eq!(parse_offset(bad), None, "{bad}");
         }

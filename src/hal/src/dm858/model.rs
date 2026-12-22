@@ -77,7 +77,13 @@ pub fn model() -> Model {
 
 /// Set the model by hand: the simulator and the tests read no stock file.
 pub fn set_model(m: Model) {
-    OVERRIDE.store(match m { Model::DM858 => 1, Model::DM858E => 2 }, Ordering::Relaxed);
+    OVERRIDE.store(
+        match m {
+            Model::DM858 => 1,
+            Model::DM858E => 2,
+        },
+        Ordering::Relaxed,
+    );
 }
 
 /// The serial number of `[PRODUCT] SN = ...` of productconfig.ini, empty without the stock file.
@@ -117,13 +123,7 @@ pub fn set_cfg_ver(v: Option<u32>) {
 
 /// The stock's productconfig.ini, in the folder of the calibration files.
 fn config_text() -> Option<String> {
-    let bases = [
-        "/rigol/data",
-        "/mnt/stock/rigol/data",
-        "/data",
-        "/cal",
-        "/opendm858-cal",
-    ];
+    let bases = ["/rigol/data", "/mnt/stock/rigol/data", "/data", "/cal", "/opendm858-cal"];
     for base in bases {
         if let Ok(s) = std::fs::read_to_string(Path::new(base).join("productconfig.ini")) {
             return Some(s);
@@ -133,9 +133,7 @@ fn config_text() -> Option<String> {
 }
 
 fn detect() -> Model {
-    config_text()
-        .and_then(|s| s.lines().find_map(Model::parse_line))
-        .unwrap_or(Model::DM858)
+    config_text().and_then(|s| s.lines().find_map(Model::parse_line)).unwrap_or(Model::DM858)
 }
 
 /// The value of a `KEY = value` line, matched exactly (so `SN` does not catch `SN2`).

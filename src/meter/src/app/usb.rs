@@ -44,12 +44,20 @@ impl Stick {
 
     /// What it is called where it has to be called something: its name, or "USB stick".
     pub fn title(&self) -> &str {
-        if self.name.is_empty() { "USB stick" } else { &self.name }
+        if self.name.is_empty() {
+            "USB stick"
+        } else {
+            &self.name
+        }
     }
 
     /// `KINGSTON, 14.2 GB free`, and for one without a name `14.2 GB free`.
     pub fn named_free_text(&self) -> String {
-        if self.name.is_empty() { self.free_text() } else { format!("{}, {}", self.name, self.free_text()) }
+        if self.name.is_empty() {
+            self.free_text()
+        } else {
+            format!("{}, {}", self.name, self.free_text())
+        }
     }
 
     /// `14.2 GB free`
@@ -182,7 +190,10 @@ fn look(found: &Mutex<Found>) {
 
 /// Mounts `device` at [`MOUNT`] as FAT; what `mount` has to say about a stick it cannot read is not the log's.
 fn mount(device: &str) -> bool {
-    let run = std::process::Command::new("mount").args(["-t", "vfat", device, MOUNT]).stderr(std::process::Stdio::null()).status();
+    let run = std::process::Command::new("mount")
+        .args(["-t", "vfat", device, MOUNT])
+        .stderr(std::process::Stdio::null())
+        .status();
     run.is_ok_and(|s| s.success())
 }
 
@@ -278,7 +289,11 @@ mod tests {
         assert_eq!(name("/dev/sda1: LABEL=\"KINGSTON\" UUID=\"1234-ABCD\" TYPE=\"vfat\"\n"), Some("KINGSTON".into()));
         assert_eq!(name("/dev/sda1: LABEL=\"MY STICK\" UUID=\"1234-ABCD\" TYPE=\"vfat\"\n"), Some("MY STICK".into()));
         assert_eq!(name("/dev/sda1: UUID=\"1234-ABCD\" TYPE=\"vfat\"\n"), None);
-        assert_eq!(name("/dev/sda1: PARTLABEL=\"primary\" UUID=\"1234-ABCD\" TYPE=\"vfat\"\n"), None, "a partition's label is not the volume's");
+        assert_eq!(
+            name("/dev/sda1: PARTLABEL=\"primary\" UUID=\"1234-ABCD\" TYPE=\"vfat\"\n"),
+            None,
+            "a partition's label is not the volume's"
+        );
         assert_eq!(name("/dev/sda1: LABEL=\"NO NAME\" UUID=\"1234-ABCD\" TYPE=\"vfat\"\n"), None);
         assert_eq!(name("LABEL=\"DATA\" TYPE=\"vfat\"\n"), Some("DATA".into()));
         // util-linux: the value alone

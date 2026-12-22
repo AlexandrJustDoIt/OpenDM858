@@ -97,7 +97,8 @@ pub(super) fn falcon_takes(h: &[u8]) -> bool {
     let (kernel, klen) = (word(12), pad(word(8)));
     let (ramdisk, rlen) = (word(20), pad(word(16)));
     let (dtb, dlen) = (word(28), pad(word(24)));
-    let inside = |at: u64, len: u64, hi: u32| len > 0 && at.is_multiple_of(4096) && at >= RAM_LO as u64 && at + len <= hi as u64;
+    let inside =
+        |at: u64, len: u64, hi: u32| len > 0 && at.is_multiple_of(4096) && at >= RAM_LO as u64 && at + len <= hi as u64;
     let apart = |a: u64, an: u64, b: u64, bn: u64| a + an <= b || b + bn <= a;
     inside(kernel, klen, ZIMAGE_HI)
         && inside(ramdisk, rlen, RAM_HI)
@@ -225,7 +226,13 @@ pub(super) fn take_update_loader(d: &BootDisk, loader: &[u8]) -> Result<bool, St
     }
     let bak = d.keep.join(LOADER_BEFORE_UPDATE);
     keep_file(&bak, &before)
-        .and_then(|_| if std::fs::read(&bak).ok().as_deref() == Some(&before[..]) { Ok(()) } else { Err("reads back wrong".into()) })
+        .and_then(|_| {
+            if std::fs::read(&bak).ok().as_deref() == Some(&before[..]) {
+                Ok(())
+            } else {
+                Err("reads back wrong".into())
+            }
+        })
         .map_err(|e| format!("cannot keep the loader it replaces ({}: {e}); nothing written", bak.display()))?;
     let reads_back = |data: &[u8]| read_fresh(&d.disk, at, data.len()).ok().as_deref() == Some(data);
     match write_at(&d.disk, at, loader).and_then(|_| if reads_back(loader) { Ok(()) } else { Err("it reads back wrong".into()) }) {
@@ -466,7 +473,11 @@ mod tests {
 
         /// The three places a switch writes, to compare.
         fn state(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-            (std::fs::read(&self.d.disk).unwrap(), std::fs::read(&self.d.boot).unwrap(), std::fs::read(&self.d.misc).unwrap())
+            (
+                std::fs::read(&self.d.disk).unwrap(),
+                std::fs::read(&self.d.boot).unwrap(),
+                std::fs::read(&self.d.misc).unwrap(),
+            )
         }
 
         /// Our loader at sector 16 and the flags set, with no copy of the stock loader in the meter; returns the stock
@@ -521,7 +532,8 @@ mod tests {
     fn seal(mut b: Vec<u8>) -> Vec<u8> {
         let len = u32::from_le_bytes(b[0x10..0x14].try_into().unwrap()) as usize;
         b[0xc..0x10].copy_from_slice(&0x5F0A_6C39u32.to_le_bytes());
-        let sum = (0..len).step_by(4).fold(0u32, |t, i| t.wrapping_add(u32::from_le_bytes(b[i..i + 4].try_into().unwrap())));
+        let sum =
+            (0..len).step_by(4).fold(0u32, |t, i| t.wrapping_add(u32::from_le_bytes(b[i..i + 4].try_into().unwrap())));
         b[0xc..0x10].copy_from_slice(&sum.to_le_bytes());
         b
     }
@@ -551,7 +563,9 @@ mod tests {
         let mut b = pattern(64 * 1024, 5);
         b[0..64].fill(0);
         b[0..8].copy_from_slice(b"ANDROID!");
-        for (at, v) in [(8, 0x8000u32), (12, 0x4200_0000), (16, 0x6000), (20, ramdisk), (24, 0x800), (28, 0x4300_0000), (36, 2048)] {
+        for (at, v) in
+            [(8, 0x8000u32), (12, 0x4200_0000), (16, 0x6000), (20, ramdisk), (24, 0x800), (28, 0x4300_0000), (36, 2048)]
+        {
             b[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
         b
@@ -703,7 +717,8 @@ mod tests {
             std::fs::write(dir.join("tools").join(OUR_LOADER), l).unwrap();
         }
         let pkg = m.root.join("OpenDM858Update.GEL");
-        let packed = std::process::Command::new("tar").arg("-czf").arg(&pkg).arg("-C").arg(&dir).arg("tools").status().unwrap();
+        let packed =
+            std::process::Command::new("tar").arg("-czf").arg(&pkg).arg("-C").arg(&dir).arg("tools").status().unwrap();
         assert!(packed.success());
         pkg
     }
@@ -723,7 +738,10 @@ mod tests {
         assert_eq!(disk[LOADER_AT..LOADER_AT + ours_next().len()], ours_next()[..]);
         assert_eq!(slot(&m), image());
         assert_eq!(std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap(), ours_next());
-        assert!(!m.d.keep.join(LOADER_BEFORE_UPDATE).exists(), "the copy of the replaced loader goes once the new one is in");
+        assert!(
+            !m.d.keep.join(LOADER_BEFORE_UPDATE).exists(),
+            "the copy of the replaced loader goes once the new one is in"
+        );
         // the same loader again: sector 16 is not written
         let (disk_before, ..) = m.state();
         let msg = install_package_on(&m.d, &pkg, &m.root.join("tmp")).unwrap();
@@ -774,11 +792,15 @@ mod tests {
     #[test]
     fn an_update_whose_loader_is_not_ours_writes_nothing() {
         let m = Meter::new("update-wrong-loader");
-        let before = (m.state(), std::fs::read(&m.d.recovery).unwrap(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap());
+        let before =
+            (m.state(), std::fs::read(&m.d.recovery).unwrap(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap());
         let pkg = gel(&m, &image(), Some(&stock()));
         let e = install_package_on(&m.d, &pkg, &m.root.join("tmp")).unwrap_err();
         assert!(e.ends_with("is not the OpenDM858 loader"), "{e}");
-        assert!((m.state(), std::fs::read(&m.d.recovery).unwrap(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap()) == before);
+        assert!(
+            (m.state(), std::fs::read(&m.d.recovery).unwrap(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap())
+                == before
+        );
     }
 
     #[test]
@@ -859,7 +881,9 @@ mod tests {
         std::fs::write(dir.join("opendm858-boot.img"), image()).unwrap();
         install_package_on(&m.d, &dir.join("opendm858-boot.img"), &m.root.join("tmp")).unwrap();
         assert_eq!(slot(&m), image());
-        assert!(falcon_takes(&image()) && !falcon_takes(&image_at(0x4A40_0000)) && !falcon_takes(&image_at(0x4340_0800)));
+        assert!(
+            falcon_takes(&image()) && !falcon_takes(&image_at(0x4A40_0000)) && !falcon_takes(&image_at(0x4340_0800))
+        );
     }
 
     #[test]

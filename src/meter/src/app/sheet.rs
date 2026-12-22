@@ -209,7 +209,12 @@ mod tests {
     fn the_fingers_speed_is_over_its_last_way_not_between_two_steps() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
-        let pull = |steps: &[(i32, u64)]| Pull { y0: steps[0].0, h0: 0.0, moved: true, trail: steps.iter().map(|&(y, ms)| (y, at(ms))).collect() };
+        let pull = |steps: &[(i32, u64)]| Pull {
+            y0: steps[0].0,
+            h0: 0.0,
+            moved: true,
+            trail: steps.iter().map(|&(y, ms)| (y, at(ms))).collect(),
+        };
         // 100 px in 50 ms
         assert_eq!(pull(&[(0, 0), (20, 10), (40, 20), (60, 30), (80, 40), (100, 50)]).speed(at(55)), 2000.0);
         // two steps the loop took at one instant, a pixel apart: slow, not the thousands their own times would say

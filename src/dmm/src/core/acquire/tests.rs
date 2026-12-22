@@ -442,7 +442,8 @@ fn ac_volts_overrange_and_peaks() {
         rig.run(t, 0, 0);
         *rig.readings().last().unwrap()
     };
-    let mut rig = Rig::new(Profile::Ideal, 1, Setup { function: Function::Acv, range: Range::Index(1), ..Setup::default() });
+    let mut rig =
+        Rig::new(Profile::Ideal, 1, Setup { function: Function::Acv, range: Range::Index(1), ..Setup::default() });
     let r = last(&mut rig, 1.35);
     assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 1.35).abs() < 1e-9, "1.35 V on 1 V: a value, {r:?}");
     assert!(last(&mut rig, 1.45).status.contains(Status::OVERLOAD), "past 140 %");
@@ -461,7 +462,12 @@ fn ac_volts_overrange_and_peaks() {
     assert!(rig.acq.front_end_mut().epochs.len() > before);
     let t = rig.now + 3 * S;
     rig.run(t, 0, 0);
-    assert!(rig.readings()[from..].iter().all(|r| !r.status.intersects(Status::PEAKS_OVER | Status::OVERLOAD) && (r.value - 0.05).abs() < 1e-9), "in auto: the 1 V range's value, no OL");
+    assert!(
+        rig.readings()[from..]
+            .iter()
+            .all(|r| !r.status.intersects(Status::PEAKS_OVER | Status::OVERLOAD) && (r.value - 0.05).abs() < 1e-9),
+        "in auto: the 1 V range's value, no OL"
+    );
     rig.acq.front_end_mut().peaks = false;
     let t = rig.now + 30 * S;
     rig.run(t, 0, 0);
@@ -485,7 +491,10 @@ fn peaks_over_a_fixed_range_are_an_overload() {
     let t = rig.now + S;
     rig.run(t, 0, 0);
     let marked = &rig.readings()[from..];
-    assert!(!marked.is_empty() && marked.iter().all(|r| r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD)), "{marked:?}");
+    assert!(
+        !marked.is_empty() && marked.iter().all(|r| r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD)),
+        "{marked:?}"
+    );
     assert_eq!(rig.acq.range(), 0, "set by hand: it stays");
     rig.acq.front_end_mut().peaks = false;
     let from = rig.readings().len();
@@ -515,7 +524,10 @@ fn a_fixed_100mv_range_shows_past_its_overload_point() {
     assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 1.38).abs() < 1e-9, "1 V range, 1.38 V: a value, {r:?}");
     assert!(last(&mut rig, 1.45).status.contains(Status::OVERLOAD), "1.45 V: past what it shows");
     rig.set(Setup { range: Range::Index(2), ..Setup::default() });
-    assert!(last(&mut rig, 12.5).status.contains(Status::OVERLOAD), "10 V range: not measured past 120 %, 12.5 V is OL");
+    assert!(
+        last(&mut rig, 12.5).status.contains(Status::OVERLOAD),
+        "10 V range: not measured past 120 %, 12.5 V is OL"
+    );
     rig.set(Setup { range: Range::Index(0), ..Setup::default() });
     let mut rig = Rig::new(Profile::Ideal, 1, Setup::default());
     last(&mut rig, 0.05);
@@ -865,7 +877,9 @@ fn auto_averages_dci_at_slow_and_not_at_medium() {
     check(&rig);
     let medium: Vec<Reading> = rig.readings().into_iter().filter(|x| x.t_ns > from).collect();
     assert!(!medium.is_empty());
-    assert!(medium.iter().all(|x| rig.label(x).filter.kind == FilterKind::Off && !x.status.contains(Status::FILTER_FILLING)));
+    assert!(medium
+        .iter()
+        .all(|x| rig.label(x).filter.kind == FilterKind::Off && !x.status.contains(Status::FILTER_FILLING)));
 }
 
 #[test]

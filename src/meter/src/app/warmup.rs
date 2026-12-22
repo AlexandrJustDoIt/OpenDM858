@@ -50,7 +50,8 @@ fn resume(text: &str, now: f64) -> Option<History> {
     if at.is_none() && now - newest.0 > RESUME_S {
         return None;
     }
-    let mut samples: Vec<(f64, f64)> = all.into_iter().filter(|&(t, _)| now - t <= opendm858_dmm::warmup::SETTLED_WINDOW_S).collect();
+    let mut samples: Vec<(f64, f64)> =
+        all.into_iter().filter(|&(t, _)| now - t <= opendm858_dmm::warmup::SETTLED_WINDOW_S).collect();
     if samples.is_empty() {
         samples.push(newest);
     }
@@ -132,11 +133,17 @@ impl App {
         let c = self.warmup.judgement.temperature()?;
         let age_s = self.warmup.judgement.newest_s().map_or(0.0, |t| self.warmup_clock_s() - t);
         if age_s >= 60.0 {
-            let ago = if age_s < 3600.0 { format!("{} min", (age_s / 60.0) as u64) } else { format!("{} h", (age_s / 3600.0) as u64) };
+            let ago = if age_s < 3600.0 {
+                format!("{} min", (age_s / 60.0) as u64)
+            } else {
+                format!("{} h", (age_s / 3600.0) as u64)
+            };
             return Some(format!("{c:.1} \u{b0}C, {ago} ago"));
         }
         let drift = match self.warmup.judgement.drift_c_per_min() {
-            Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
+            Some(d) if d.abs() >= 0.05 => {
+                format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs())
+            }
             Some(_) => ", steady".into(),
             None => String::new(),
         };
@@ -209,7 +216,9 @@ impl App {
     pub fn warmup_text(&self) -> String {
         let w = &self.warmup.judgement;
         match (w.temperature(), w.drift_c_per_min()) {
-            (Some(c), Some(d)) => format!("warmup {} {c:.1} C drift {d:+.3} C/min over {:.1} min", w.state().word(), w.span_s() / 60.0),
+            (Some(c), Some(d)) => {
+                format!("warmup {} {c:.1} C drift {d:+.3} C/min over {:.1} min", w.state().word(), w.span_s() / 60.0)
+            }
             (Some(c), None) => format!("warmup {} {c:.1} C", w.state().word()),
             _ => format!("warmup {}", w.state().word()),
         }
@@ -226,13 +235,18 @@ mod tests {
     #[test]
     fn the_warmup_reads_the_front_ends_temperature() {
         // (a front end without a die sensor is asked once: this one has it from the start)
-        let meter = super::super::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, super::super::SIM_INPUT);
+        let meter =
+            super::super::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, super::super::SIM_INPUT);
         meter.set_sim_die(Some(35.5)).unwrap();
         let mut app = App::with_meter(meter);
         for _ in 0..30 {
             app.measure();
         }
-        assert_eq!((app.warmup.state(), app.warmup.judgement.temperature()), (WarmupState::Warming, Some(35.5)), "the first probe at once");
+        assert_eq!(
+            (app.warmup.state(), app.warmup.judgement.temperature()),
+            (WarmupState::Warming, Some(35.5)),
+            "the first probe at once"
+        );
         assert_eq!(app.warmup.die_every, Some(PROBE_WARMING));
         let seen = app.warmup.die_seen;
         let readings = app.readings;
@@ -248,7 +262,10 @@ mod tests {
             }
         }
         assert_eq!(app.warmup.die_seen, seen.map(|s| s + 1), "the next 15 s on");
-        assert!((app.warmup.judgement.temperature().unwrap() - 35.55).abs() < 1e-9, "both within the half minute shown");
+        assert!(
+            (app.warmup.judgement.temperature().unwrap() - 35.55).abs() < 1e-9,
+            "both within the half minute shown"
+        );
         assert!(app.readings > readings + 100 && gaps == 1, "readings go on, one GAP after the probe: {gaps}");
     }
 
@@ -257,7 +274,8 @@ mod tests {
     #[test]
     fn once_settled_the_probes_stop_unless_the_checks_are_on() {
         use opendm858_dmm::settings::Function;
-        let meter = super::super::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, super::super::SIM_INPUT);
+        let meter =
+            super::super::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, super::super::SIM_INPUT);
         meter.set_sim_die(Some(35.0)).unwrap();
         let mut app = App::with_meter(meter);
         let probes = |app: &App| app.meter.snapshot().counters.probes;

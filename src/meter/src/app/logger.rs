@@ -84,7 +84,10 @@ impl Logger {
 
     /// The thread has ended: the file is closed. With what went wrong, if it ended by itself.
     pub fn ended(&self) -> Option<Option<String>> {
-        self.state.done.load(Ordering::Acquire).then(|| self.state.error.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        self.state
+            .done
+            .load(Ordering::Acquire)
+            .then(|| self.state.error.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     /// Stops the log and waits for the file to be closed (before the stick is unmounted): a second at most.
@@ -98,7 +101,13 @@ impl Logger {
 }
 
 /// Writes every reading from number `next` on until told to stop.
-fn follow(memory: &Memory, stamps: csv::Stamps, file: std::fs::File, mut next: u64, state: &State) -> std::io::Result<()> {
+fn follow(
+    memory: &Memory,
+    stamps: csv::Stamps,
+    file: std::fs::File,
+    mut next: u64,
+    state: &State,
+) -> std::io::Result<()> {
     let mut out = std::io::BufWriter::with_capacity(64 * 1024, file);
     let mut t0 = None;
     let mut flushed = Instant::now();
@@ -129,7 +138,11 @@ fn follow(memory: &Memory, stamps: csv::Stamps, file: std::fs::File, mut next: u
 /// How long a log has run, as the tile writes it: `2:05`, `1:02:05`.
 pub fn duration_text(d: Duration) -> String {
     let s = d.as_secs();
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
 }
 
 /// A count as a person reads it: `1 234`, `12 345 678`.
@@ -152,7 +165,17 @@ mod tests {
     use opendm858_dmm::core::reading::{Reading, Status};
 
     fn reading(seq: u64, value: f64) -> Reading {
-        Reading { seq, t_ns: seq * 100_000_000, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status: Status::NONE, aux: None, power: None }
+        Reading {
+            seq,
+            t_ns: seq * 100_000_000,
+            aperture_ns: 0,
+            n: 1,
+            cfg: ConfigKey(0),
+            value,
+            status: Status::NONE,
+            aux: None,
+            power: None,
+        }
     }
 
     fn wait(log: &Logger, rows: u64) {
@@ -175,7 +198,11 @@ mod tests {
         }
         let stamps = csv::Stamps { epoch_unix_ns: 1_768_469_400_000_000_000, offset_min: 60 };
         let log = Logger::start(Arc::clone(&memory), stamps, &path, Instant::now()).unwrap();
-        assert_eq!((log.name.as_str(), log.rows(), log.ended()), ("a.csv", 0, None), "the readings before it are not its");
+        assert_eq!(
+            (log.name.as_str(), log.rows(), log.ended()),
+            ("a.csv", 0, None),
+            "the readings before it are not its"
+        );
         for i in 5..8 {
             memory.push(&reading(i, i as f64));
         }
@@ -231,7 +258,10 @@ mod tests {
 
     #[test]
     fn counts_and_times_read_as_the_tile_writes_them() {
-        assert_eq!([count_text(0), count_text(999), count_text(1234), count_text(12_345_678)], ["0", "999", "1 234", "12 345 678"]);
+        assert_eq!(
+            [count_text(0), count_text(999), count_text(1234), count_text(12_345_678)],
+            ["0", "999", "1 234", "12 345 678"]
+        );
         assert_eq!(duration_text(Duration::from_secs(125)), "2:05");
         assert_eq!(duration_text(Duration::from_secs(3725)), "1:02:05");
         assert_eq!(duration_text(Duration::from_secs(0)), "0:00");

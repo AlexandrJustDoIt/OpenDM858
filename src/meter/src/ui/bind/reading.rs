@@ -4,15 +4,15 @@
 //! The rail and the reading card: the function's controls, the value in its cells with its unit and its spec,
 //! the counter's other value, the bar graph's scale and track.
 
-use opendm858_dmm::{Calculation, Function, Range, Rate};
-use slint::{Color, ComponentHandle, SharedString, VecModel};
+use super::{color_of, sync_rows, Binding};
 use crate::app::{full_scale_label, Action, App, ListKind, DEFAULT_VALUE_FACE};
-use crate::ui::{BarLabel, LimitMark, MainWindow, Meter as UiMeter, Theme as UiTheme};
 use crate::ui::actions::Tables;
 use crate::ui::bar::Bar;
 use crate::ui::layout;
 use crate::ui::under;
-use super::{color_of, sync_rows, Binding};
+use crate::ui::{BarLabel, LimitMark, MainWindow, Meter as UiMeter, Theme as UiTheme};
+use opendm858_dmm::{Calculation, Function, Range, Rate};
+use slint::{Color, ComponentHandle, SharedString, VecModel};
 
 pub(super) fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     let g = ui.global::<UiMeter>();
@@ -65,7 +65,9 @@ pub(super) fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
         crate::app::Mark::Error => 3,
     });
     g.set_touch_locked(app.touch_lock);
-    let held = app.lock_hold.map_or(0.0, |since| app.clock.now().duration_since(since).as_secs_f32() / crate::app::UNLOCK_HOLD.as_secs_f32());
+    let held = app.lock_hold.map_or(0.0, |since| {
+        app.clock.now().duration_since(since).as_secs_f32() / crate::app::UNLOCK_HOLD.as_secs_f32()
+    });
     g.set_lock_hold(held.clamp(0.0, 1.0));
 }
 
@@ -142,12 +144,20 @@ pub(super) fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
 /// only inside its box, which reaches that far on both sides. DSEG7's digits stay inside their advance; its decimal
 /// point, which shares its digit's cell, reaches 0.018 past it. A face a user added may be italic and reach further.
 pub(super) fn value_reach(face: &str) -> f32 {
-    if face == DEFAULT_VALUE_FACE { 0.05 } else { 0.2 }
+    if face == DEFAULT_VALUE_FACE {
+        0.05
+    } else {
+        0.2
+    }
 }
 
 /// A value as drawn: seven segments show the overload as 0L (the face draws a letter O as a small o).
 pub(super) fn shown(value: &str) -> String {
-    if crate::app::is_overload(value) { value.replace("OL", "0L") } else { value.into() }
+    if crate::app::is_overload(value) {
+        value.replace("OL", "0L")
+    } else {
+        value.into()
+    }
 }
 
 /// A value's cells: a character each, a decimal point with the digit before it.
@@ -204,9 +214,9 @@ pub(super) fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x
         f => ranges::reading_full_scale(f, range),
     };
     // (none while Display > Bar graph is off)
-    let Some((value, overload, range)) =
-        sample.filter(|s| app.bar_on && !matches!(func, Function::Freq | Function::Period | Function::Sensor) && fs(s.2) > 0.0)
-    else {
+    let Some((value, overload, range)) = sample.filter(|s| {
+        app.bar_on && !matches!(func, Function::Freq | Function::Period | Function::Sensor) && fs(s.2) > 0.0
+    }) else {
         g.set_bar_shown(false);
         return None;
     };
@@ -274,7 +284,15 @@ pub(super) fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x
     let (lo, hi) = (app.meter.limits().lo.min(app.meter.limits().hi), app.meter.limits().lo.max(app.meter.limits().hi));
     let name = |v: f64| format!("{} {unit}", layout::fmt_num(v / factor));
     let span = over * fs;
-    let beyond = |v: f64| if v + off >= span { 1 } else if v + off <= if bipolar { -span } else { 0.0 } && !(v + off == 0.0 && !bipolar) { -1 } else { 0 };
+    let beyond = |v: f64| {
+        if v + off >= span {
+            1
+        } else if v + off <= if bipolar { -span } else { 0.0 } && !(v + off == 0.0 && !bipolar) {
+            -1
+        } else {
+            0
+        }
+    };
     let mark = |v: f64, shown: bool| {
         let side = beyond(v);
         LimitMark {
@@ -295,7 +313,12 @@ pub(super) fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x
     let (mut l, mut h) = (mark(lo, app.meter.limits().on), mark(hi, app.meter.limits().on));
     if app.meter.limits().on && l.beyond != 0 && l.beyond == h.beyond {
         l.shown = false;
-        h.text = if h.beyond > 0 { format!("{} \u{2013} {} \u{203a}", name(lo), name(hi)) } else { format!("\u{2039} {} \u{2013} {}", name(lo), name(hi)) }.into();
+        h.text = if h.beyond > 0 {
+            format!("{} \u{2013} {} \u{203a}", name(lo), name(hi))
+        } else {
+            format!("\u{2039} {} \u{2013} {}", name(lo), name(hi))
+        }
+        .into();
     }
     // a limit's line: four columns from two before its place, the line the middle two
     let line = |m: &LimitMark| (m.shown && m.beyond == 0).then(|| edge(x0 as f32 + (m.at * points - 2.0)) + 2);

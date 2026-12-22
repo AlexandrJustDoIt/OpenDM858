@@ -4,9 +4,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::polled::Fixed;
 use super::*;
 use crate::dm858::frontend::{RawReading, WireRate};
-use super::polled::Fixed;
 use crate::dm858::sensor::SensorType;
 
 const MS: u64 = 1_000_000;
@@ -131,7 +131,12 @@ fn run(s: Setup) -> Run {
         let Some(seen) = look else { continue };
         assert!(sample.data, "a conversion handed over without its data read");
         assert!(seen.index >= data, "found at {t}: {} for {data}: a loss went uncounted", seen.index);
-        assert!(seen.index <= data + r.lost_phases, "found at {t}: {} for {data}, {} phases lost", seen.index, r.lost_phases);
+        assert!(
+            seen.index <= data + r.lost_phases,
+            "found at {t}: {} for {data}, {} phases lost",
+            seen.index,
+            r.lost_phases
+        );
         if let Some(i) = last_index {
             assert!(seen.index > i, "{} after {i}: handed over twice", seen.index);
             r.jumps += seen.index - i - 1;
@@ -194,7 +199,16 @@ fn the_meters_wake_up_lateness() {
     // meter
     for seed in 1..=8 {
         let chip = Chip { period: 6_250 * US, phase: 300 * US };
-        let r = run(Setup { nominal: 6_250 * US, chip, seconds: 4, jitter: 400 * US, stall_every: 40, stall: 2_500 * US, seed, steady: false });
+        let r = run(Setup {
+            nominal: 6_250 * US,
+            chip,
+            seconds: 4,
+            jitter: 400 * US,
+            stall_every: 40,
+            stall: 2_500 * US,
+            seed,
+            steady: false,
+        });
         assert!(r.seen > 630, "{r:?}");
         // a look 2.5 ms late is still in the gap, one held up 5 ms too - both at once are not: the data cannot be
         // placed, and that conversion is lost (counted)
@@ -230,7 +244,16 @@ fn a_chip_off_the_nominal_rate_is_followed() {
     for (nominal, ppm_fast) in [(6_250_000, 5_000i64), (6_250_000, -5_000), (13_333_333, 5_000), (13_333_333, -5_000)] {
         let period = (nominal as i64 - nominal as i64 * ppm_fast / 1_000_000) as u64;
         let chip = Chip { period, phase: 333 * US };
-        let r = run(Setup { nominal, chip, seconds: 20, jitter: 100 * US, stall_every: 0, stall: 0, seed: 3, steady: false });
+        let r = run(Setup {
+            nominal,
+            chip,
+            seconds: 20,
+            jitter: 100 * US,
+            stall_every: 0,
+            stall: 0,
+            seed: 3,
+            steady: false,
+        });
         assert_eq!((r.jumps, r.lost_phases), (0, 0), "{nominal} ns {ppm_fast} ppm: {r:?}");
         assert!(r.looks as f64 / r.seen as f64 <= 1.2, "{nominal} ns {ppm_fast} ppm: {r:?}");
     }
@@ -242,7 +265,8 @@ fn the_span_times_the_crystal_to_a_ppm_in_ten_minutes() {
     // within a ppm and hold the true one
     let nominal = 6_250_000u64;
     let chip = Chip { period: 6_249_875, phase: 333 * US };
-    let r = run(Setup { nominal, chip, seconds: 600, jitter: 200 * US, stall_every: 0, stall: 0, seed: 11, steady: false });
+    let r =
+        run(Setup { nominal, chip, seconds: 600, jitter: 200 * US, stall_every: 0, stall: 0, seed: 11, steady: false });
     assert_eq!(r.lost_phases, 0, "{r:?}");
     let (a, b) = r.span.expect("a span after ten minutes");
     let n = (b.index - a.index) as f64;
@@ -258,7 +282,16 @@ fn the_span_times_the_crystal_to_a_ppm_in_ten_minutes() {
 fn a_period_off_the_tables_is_measured() {
     // as the chopped rows on the meter: 25.80 ms where the running period says 25.78 (0.07 % off)
     let chip = Chip { period: 25_800 * US, phase: 100 * US };
-    let r = run(Setup { nominal: 25_781_250, chip, seconds: 20, jitter: 300 * US, stall_every: 0, stall: 0, seed: 5, steady: false });
+    let r = run(Setup {
+        nominal: 25_781_250,
+        chip,
+        seconds: 20,
+        jitter: 300 * US,
+        stall_every: 0,
+        stall: 0,
+        seed: 5,
+        steady: false,
+    });
     assert!(r.seen > 770, "{r:?}");
     assert_eq!((r.jumps, r.lost_phases), (0, 0), "{r:?}");
     assert!(r.looks as f64 / r.seen as f64 <= 1.2, "the period is measured: {r:?}");
@@ -295,7 +328,16 @@ fn continuity_at_the_chips_fastest_rate() {
     for seed in 1..=8 {
         for steady in [false, true] {
             let chip = Chip { period: 1_562_500, phase: 333 * US };
-            let r = run(Setup { nominal: 1_562_500, chip, seconds: 4, jitter: 200 * US, stall_every: 0, stall: 0, seed, steady });
+            let r = run(Setup {
+                nominal: 1_562_500,
+                chip,
+                seconds: 4,
+                jitter: 200 * US,
+                stall_every: 0,
+                stall: 0,
+                seed,
+                steady,
+            });
             // of 2560: what the held-up reads cost, about 5 %
             assert!(r.seen > 2350 && r.jumps * 16 <= r.seen && r.lost_phases == 0, "{r:?}");
             assert!(r.looks as f64 / r.seen as f64 <= 1.3, "{r:?}");
@@ -317,7 +359,16 @@ fn many_seeds_hold_the_rules() {
             for nominal in [1_562_500u64, 6_250_000, 13_333_333] {
                 let period = (nominal as i64 - nominal as i64 * ppm / 1_000_000) as u64;
                 let chip = Chip { period, phase: seed * 1_234 % period };
-                run(Setup { nominal, chip, seconds: 4, jitter: 150 * US, stall_every: 25, stall: 4 * nominal, seed, steady: seed % 2 == 0 });
+                run(Setup {
+                    nominal,
+                    chip,
+                    seconds: 4,
+                    jitter: 150 * US,
+                    stall_every: 25,
+                    stall: 4 * nominal,
+                    seed,
+                    steady: seed % 2 == 0,
+                });
             }
         }
     }
@@ -457,7 +508,17 @@ fn config(function: WireFunction) -> Config {
 
 fn watched(clock: &Rc<Cell<u64>>, period: u64) -> Native<Watched> {
     let chip = Chip { period, phase: 2 * MS };
-    Native::new(Watched { cfg: config(WireFunction::Dcv), clock: clock.clone(), chip, last_intf: 0, stale: true, reads: 0, probe_len: 5, probe_left: 0, die: None })
+    Native::new(Watched {
+        cfg: config(WireFunction::Dcv),
+        clock: clock.clone(),
+        chip,
+        last_intf: 0,
+        stale: true,
+        reads: 0,
+        probe_len: 5,
+        probe_left: 0,
+        die: None,
+    })
 }
 
 /// Polls from `from` until `until` as the core would, the clock at each look.

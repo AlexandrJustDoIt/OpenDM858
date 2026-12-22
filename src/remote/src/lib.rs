@@ -13,7 +13,6 @@
 //! None of it knows what a measurement is: messages go into the [`hub::Hub`] and responses come out. The servers
 //! run on threads of their own; [`Servers::stop`] closes the listeners and every connection.
 
-
 pub mod framing;
 pub mod hub;
 pub mod mdns;

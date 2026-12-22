@@ -172,7 +172,13 @@ fn across(kind: PartKind, name: &str) -> Wiring {
     };
     let (l, r) = (1.5 - half, 1.5 + half);
     Wiring {
-        parts: vec![Part { kind, name: name.into(), at: (l, y - h / 2.0, r - l, h), label: Label::Below, pins: Vec::new() }],
+        parts: vec![Part {
+            kind,
+            name: name.into(),
+            at: (l, y - h / 2.0, r - l, h),
+            label: Label::Below,
+            pins: Vec::new(),
+        }],
         wires: vec![
             Wire { lead: Lead::Black, path: vec![(LO, INPUT), (LO, y), (l, y)] },
             Wire { lead: Lead::Red, path: vec![(HI, INPUT), (HI, y), (r, y)] },
@@ -271,8 +277,12 @@ pub fn zero(at: CalRange) -> Wiring {
         w
     };
     match at.function {
-        F::Dci | F::Aci => Wiring::default().with_steps(&["Take every lead out of A and LO", "No current flows: that is the zero"]),
-        F::Cap => Wiring::default().with_steps(&["Take the leads out of HI and LO", "Nothing on them: that is the zero"]),
+        F::Dci | F::Aci => {
+            Wiring::default().with_steps(&["Take every lead out of A and LO", "No current flows: that is the zero"])
+        }
+        F::Cap => {
+            Wiring::default().with_steps(&["Take the leads out of HI and LO", "Nothing on them: that is the zero"])
+        }
         F::Ohm4 => short(true).with_steps(&[
             "Short HI, LO, SENSE HI and SENSE LO together at one point",
             "Not open: an open input is no zero",
@@ -524,10 +534,8 @@ impl Topic {
                 "Its + leg to HI, its \u{2212} leg to LO",
                 "The meter reads its own temperature at the posts: the cold end",
             ]),
-            Topic::Rtd => across(PartKind::Resistor, "RTD or thermistor").with_steps(&[
-                "One end to HI, the other to LO",
-                "It reads as 2-wire resistance: keep the leads short",
-            ]),
+            Topic::Rtd => across(PartKind::Resistor, "RTD or thermistor")
+                .with_steps(&["One end to HI, the other to LO", "It reads as 2-wire resistance: keep the leads short"]),
             Topic::DcPower => series("Supply", true, true, false).with_steps(&[
                 "The supply\u{2019}s + to the load and to HI",
                 "The load\u{2019}s other end to A",

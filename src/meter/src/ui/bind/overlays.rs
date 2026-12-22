@@ -4,12 +4,12 @@
 //! What is open over the screen or in the reading's place: the lists, the settings, a screen in the body, the
 //! measurement popup, the update, the install question, the keyboard, the toast.
 
+use super::{sync, sync_rows, Binding, List};
+use crate::app::{Action, App, ListKind, Overlay, Screen};
+use crate::ui::layout;
+use crate::ui::{CurtainFact, KeyData, MainWindow, Meter as UiMeter, NoteLine, PageLine, SettingsPick};
 use opendm858_dmm::Function;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use crate::app::{Action, App, ListKind, Overlay, Screen};
-use crate::ui::{CurtainFact, KeyData, MainWindow, Meter as UiMeter, NoteLine, PageLine, SettingsPick};
-use crate::ui::layout;
-use super::{sync, sync_rows, Binding, List};
 
 impl Binding {
     /// What is open over the screen or in the reading's place: the lists, the menu, a screen in the body, the update
@@ -37,14 +37,25 @@ impl Binding {
             if self.keep_scroll(ui, List::Drop, format!("settings {kind:?}"), l.content, l.at.h) {
                 // a list just opened shows its current choice: in the middle of its room, where it scrolls
                 let on = l.picks.iter().position(|p| p.on).unwrap_or(0) as i32 * (l.pick_h + layout::LIST_GAP);
-                List::Drop.set_scroll(ui, (l.at.h / 2 - l.pick_h / 2 - on).clamp(-(l.content - l.at.h).max(0), 0) as f32);
+                List::Drop
+                    .set_scroll(ui, (l.at.h / 2 - l.pick_h / 2 - on).clamp(-(l.content - l.at.h).max(0), 0) as f32);
             }
             let rgb = |c: u32| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8);
             sync_rows(
                 &self.set_picks,
                 l.picks.iter().map(|p| {
                     let [c0, c1, c2, c3] = p.swatch.unwrap_or_default().map(rgb);
-                    SettingsPick { name: p.name.as_str().into(), note: p.note.as_str().into(), face: p.face.as_str().into(), on: p.on, swatch: p.swatch.is_some(), c0, c1, c2, c3 }
+                    SettingsPick {
+                        name: p.name.as_str().into(),
+                        note: p.note.as_str().into(),
+                        face: p.face.as_str().into(),
+                        on: p.on,
+                        swatch: p.swatch.is_some(),
+                        c0,
+                        c1,
+                        c2,
+                        c3,
+                    }
                 }),
             );
             tables.list = l.picks.iter().map(|p| p.action).collect();
@@ -145,7 +156,8 @@ impl Binding {
         // main one after a network upload
         let confirm = app.install_confirm();
         g.set_browse_confirm(confirm.unwrap_or("").into());
-        tables.confirm = sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
+        tables.confirm =
+            sync(&self.confirm, &if confirm.is_some() { layout::browse_confirm_items() } else { Vec::new() });
 
         match (app.keyboard(), layout::keyboard(app)) {
             (Some(kb), Some(l)) => {
@@ -210,7 +222,9 @@ impl Binding {
     /// new one's start at the top. (The power menu, when it is open, is the only popup on the screen.)
     pub(super) fn push_update(&self, ui: &MainWindow, app: &App) {
         let g = ui.global::<UiMeter>();
-        let words = app.update_words().filter(|_| app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound)) && !app.power_menu_open());
+        let words = app
+            .update_words()
+            .filter(|_| app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound)) && !app.power_menu_open());
         g.set_update_shown(words.is_some());
         let Some(w) = words else {
             self.keep_scroll(ui, List::Notes, String::new(), 0, 0);
@@ -219,7 +233,14 @@ impl Binding {
         g.set_update_tab(i32::from(app.ota.tab == crate::app::UpdateTab::Notes));
         g.set_update_title(w.title.as_str().into());
         g.set_update_kind(w.kind.into());
-        sync_rows(&self.update_facts, w.facts.iter().map(|(name, value)| CurtainFact { name: (*name).into(), value: value.as_str().into(), warn: false }));
+        sync_rows(
+            &self.update_facts,
+            w.facts.iter().map(|(name, value)| CurtainFact {
+                name: (*name).into(),
+                value: value.as_str().into(),
+                warn: false,
+            }),
+        );
         g.set_update_note(w.note.as_str().into());
         g.set_update_busy(w.downloading);
         if *self.notes_of.borrow() != w.tag {
@@ -227,7 +248,10 @@ impl Binding {
             let notes = if w.notes.trim().is_empty() { "No notes came with this release." } else { w.notes.as_str() };
             let (lines, height) = layout::note_layout(&crate::app::note_blocks(notes), layout::UPDATE_NOTES.w);
             g.set_update_notes_height(height as f32);
-            sync_rows(&self.notes, lines.into_iter().map(|l| NoteLine { text: l.text.into(), y: l.y as f32, kind: l.kind }));
+            sync_rows(
+                &self.notes,
+                lines.into_iter().map(|l| NoteLine { text: l.text.into(), y: l.y as f32, kind: l.kind }),
+            );
         }
         let content = g.get_update_notes_height() as i32;
         self.keep_scroll(ui, List::Notes, w.tag, content, layout::UPDATE_NOTES.h);
@@ -258,7 +282,8 @@ pub(super) fn page_text(app: &App) -> (String, Vec<PageLine>) {
 
 /// Makes `model` show `lines`, touching it only if they differ.
 pub(super) fn sync_lines(model: &VecModel<PageLine>, lines: Vec<PageLine>) {
-    let same = model.row_count() == lines.len() && lines.iter().enumerate().all(|(i, l)| model.row_data(i).as_ref() == Some(l));
+    let same = model.row_count() == lines.len()
+        && lines.iter().enumerate().all(|(i, l)| model.row_data(i).as_ref() == Some(l));
     if !same {
         model.set_vec(lines);
     }

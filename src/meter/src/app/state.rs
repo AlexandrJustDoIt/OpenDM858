@@ -36,7 +36,8 @@ impl App {
         }
         for p in ["/data/opendm858/state.txt", "/var/lib/opendm858/state.txt", "/tmp/opendm858-state.txt"] {
             // prefer existing parent or writable-looking locations; saving will also try to create dirs
-            if std::path::Path::new(p).exists() || std::path::Path::new(p).parent().map(|d| d.exists()).unwrap_or(false) {
+            if std::path::Path::new(p).exists() || std::path::Path::new(p).parent().map(|d| d.exists()).unwrap_or(false)
+            {
                 return PathBuf::from(p);
             }
         }
@@ -199,7 +200,9 @@ impl App {
                         }
                     }
                     "mdns_name" => self.programs.mdns.name = v.trim().chars().take(63).collect(),
-                    "host_name" if v.trim().is_empty() || super::valid_host_name(v.trim()) => self.network.host_name_set = v.trim().to_string(),
+                    "host_name" if v.trim().is_empty() || super::valid_host_name(v.trim()) => {
+                        self.network.host_name_set = v.trim().to_string()
+                    }
                     "chop" => {
                         if let Some(on) = switch(v) {
                             self.meter.set_chop(on);
@@ -230,8 +233,16 @@ impl App {
                             self.meter.set_limits(Limits { on, ..self.meter.limits() });
                         }
                     }
-                    "limit_lo" => { if let Ok(lo) = v.trim().parse() { self.meter.set_limits(Limits { lo, ..self.meter.limits() }); } }
-                    "limit_hi" => { if let Ok(hi) = v.trim().parse() { self.meter.set_limits(Limits { hi, ..self.meter.limits() }); } }
+                    "limit_lo" => {
+                        if let Ok(lo) = v.trim().parse() {
+                            self.meter.set_limits(Limits { lo, ..self.meter.limits() });
+                        }
+                    }
+                    "limit_hi" => {
+                        if let Ok(hi) = v.trim().parse() {
+                            self.meter.set_limits(Limits { hi, ..self.meter.limits() });
+                        }
+                    }
                     // the limit test's sound: words as the settings name them, the steady time in ms within its range
                     "limit_pass" => {
                         use super::limit_sound::{parse, PassSound};
@@ -269,7 +280,8 @@ impl App {
                     }
                     "dim_after" => {
                         // minutes, as Display > Dim when idle offers them
-                        self.dim_after = v.trim().parse().ok().filter(|m| super::settings::DIM_AFTER.contains(m)).unwrap_or(0);
+                        self.dim_after =
+                            v.trim().parse().ok().filter(|m| super::settings::DIM_AFTER.contains(m)).unwrap_or(0);
                     }
                     "input_z" => {
                         if let Some(z) = opendm858_dmm::InputZ::ALL.into_iter().find(|z| z.word() == v.trim()) {

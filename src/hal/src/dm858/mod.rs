@@ -24,9 +24,13 @@ pub mod range;
 pub mod sensor;
 pub mod sim;
 pub mod stock_config;
+// generated (src/hal/tools/its90_forward.py, NIST SRD 60): the generator's layout, which rustfmt leaves alone
+#[rustfmt::skip]
 pub mod tc_forward;
-// generated from the NIST tables (see its header), with the curves named as the sensor types are (TcB, ...)
+// generated from the NIST tables (see its header), with the curves named as the sensor types are (TcB, ...); the
+// generator's layout, which rustfmt leaves alone
 #[allow(non_upper_case_globals)]
+#[rustfmt::skip]
 pub mod tc_tables;
 pub mod thermal;
 pub mod timing;

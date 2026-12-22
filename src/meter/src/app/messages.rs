@@ -155,7 +155,15 @@ impl Messages {
                 if self.events.len() == KEPT {
                     self.events.pop_front();
                 }
-                self.events.push_back(Event { severity, text, pane, at: now, at_unix_s: unix_s, first_unix_s: unix_s, times: 1 });
+                self.events.push_back(Event {
+                    severity,
+                    text,
+                    pane,
+                    at: now,
+                    at_unix_s: unix_s,
+                    first_unix_s: unix_s,
+                    times: 1,
+                });
             }
         }
     }
@@ -206,16 +214,35 @@ impl App {
         let mut out = Vec::new();
         if self.program_has_meter() {
             let (text, sub) = self.program_words();
-            let local = (self.programs.mode != opendm858_dmm::scpi::RemoteMode::Lockout).then_some(("LOCAL", Action::Local));
+            let local =
+                (self.programs.mode != opendm858_dmm::scpi::RemoteMode::Lockout).then_some(("LOCAL", Action::Local));
             out.push((Condition::Program, line(Severity::Warn, &text, sub, local, Some(Pane::Network))));
         }
         if self.programs.identify {
             let sub = "LXI identify: the program\u{2019}s glyph on the rail blinks".to_string();
-            out.push((Condition::Identify, line(Severity::Info, "A program asks where this meter is", sub, Some(("STOP", Action::IdentifyOff)), None)));
+            out.push((
+                Condition::Identify,
+                line(
+                    Severity::Info,
+                    "A program asks where this meter is",
+                    sub,
+                    Some(("STOP", Action::IdentifyOff)),
+                    None,
+                ),
+            ));
         }
         if let Some(who) = self.remote_access.controller.as_ref().filter(|_| self.remote_access.control) {
             let take = Some(("TAKE BACK", Action::RemoteTakeBack));
-            out.push((Condition::Remote, line(Severity::Warn, &format!("{who} controls the meter"), "over the network".into(), take, Some(Pane::Network))));
+            out.push((
+                Condition::Remote,
+                line(
+                    Severity::Warn,
+                    &format!("{who} controls the meter"),
+                    "over the network".into(),
+                    take,
+                    Some(Pane::Network),
+                ),
+            ));
         }
         if !self.clock_is_set() {
             let detail = "it lost its time; logs and screenshots are stamped with it".to_string();
@@ -228,16 +255,25 @@ impl App {
         }
         if self.newest.as_ref().is_some_and(|r| r.status.contains(Status::UNCAL)) {
             let detail = "the readings are on a nominal scale".to_string();
-            out.push((Condition::Uncalibrated, line(Severity::Warn, "No calibration", detail, None, Some(Pane::Accuracy))));
+            out.push((
+                Condition::Uncalibrated,
+                line(Severity::Warn, "No calibration", detail, None, Some(Pane::Accuracy)),
+            ));
         }
         if let Some(r) = self.ota.release() {
             let text = format!("Version {} is on offer", r.version);
             let detail = format!("this meter runs {}", crate::ota::Version::running());
-            out.push((Condition::Update, line(Severity::Info, &text, detail, Some(("DOWNLOAD", Action::UpdateDownload)), Some(Pane::Software))));
+            out.push((
+                Condition::Update,
+                line(Severity::Info, &text, detail, Some(("DOWNLOAD", Action::UpdateDownload)), Some(Pane::Software)),
+            ));
         }
         if let Some(log) = self.log_text() {
             let stop = Some(("STOP", Action::LogToggle));
-            out.push((Condition::Logging, line(Severity::Info, "Logging to the USB stick", log, stop, Some(Pane::Usb))));
+            out.push((
+                Condition::Logging,
+                line(Severity::Info, "Logging to the USB stick", log, stop, Some(Pane::Usb)),
+            ));
         }
         out.sort_by_key(|(_, m)| m.severity);
         out

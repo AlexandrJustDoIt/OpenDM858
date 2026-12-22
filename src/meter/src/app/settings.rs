@@ -179,11 +179,9 @@ impl Sub {
         match self {
             Self::Wired | Self::Wifi | Self::Remote | Self::Programs => SettingsSection::Network,
             Self::Hardware => SettingsSection::About,
-            Self::CalFunction(_)
-            | Self::CalPower
-            | Self::CalFrequency
-            | Self::CalRange(_)
-            | Self::Power(_) => SettingsSection::Calibration,
+            Self::CalFunction(_) | Self::CalPower | Self::CalFrequency | Self::CalRange(_) | Self::Power(_) => {
+                SettingsSection::Calibration
+            }
             Self::Files => SettingsSection::Usb,
             Self::HelpWiring(_) => SettingsSection::Help,
         }
@@ -273,7 +271,10 @@ impl Page {
                 .into_iter()
                 .find(|t| t.word().eq_ignore_ascii_case(word))
                 .map(|t| Self::sub(Sub::HelpWiring(t))),
-            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware].into_iter().find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section).map(Self::sub),
+            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware]
+                .into_iter()
+                .find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section)
+                .map(Self::sub),
         }
     }
 }
@@ -419,7 +420,10 @@ fn drop(name: &str, value: impl Into<String>, action: Action, list: ListKind) ->
 }
 
 fn typed(name: &str, value: impl Into<String>, target: KbTarget) -> Row {
-    Row::new(name, Kind::Typed { value: value.into(), hint: String::new(), action: Action::KbOpen(target), wide: false })
+    Row::new(
+        name,
+        Kind::Typed { value: value.into(), hint: String::new(), action: Action::KbOpen(target), wide: false },
+    )
 }
 
 fn typed_hint(name: &str, value: impl Into<String>, hint: &str, target: KbTarget) -> Row {
@@ -454,7 +458,11 @@ fn temperature_rows(app: &App) -> Vec<Row> {
     // the unit temperatures are read in: the read-out, the trend, the limits, the logs and SCPI
     let units = opendm858_dmm::settings::TempUnit::ALL;
     let at = units.iter().position(|u| *u == s.temp_unit);
-    rows.push(choice("Unit", units.iter().map(|u| (u.unit().symbol().to_string(), Action::TempUnitSet(*u))).collect(), at));
+    rows.push(choice(
+        "Unit",
+        units.iter().map(|u| (u.unit().symbol().to_string(), Action::TempUnitSet(*u))).collect(),
+        at,
+    ));
     // what the sensor reads now, in the Sensor function
     let now = |unit: &str, digits: usize| {
         app.meter.sensor_raw().filter(|_| s.function == opendm858_dmm::Function::Sensor).map(|v| match unit {
@@ -494,7 +502,9 @@ fn temperature_rows(app: &App) -> Vec<Row> {
 fn files_page(app: &App) -> Vec<Group> {
     use super::bytes_text;
     use super::stick_files::{count_text, when_text, FileKind};
-    let Some(stick) = app.stick() else { return vec![Group::report(Severity::Info, "No USB stick. Put one in to see its files.")] };
+    let Some(stick) = app.stick() else {
+        return vec![Group::report(Severity::Info, "No USB stick. Put one in to see its files.")];
+    };
     let v = &app.files_view;
     let mut out = Vec::new();
     if let Some(e) = &v.error {
@@ -527,7 +537,11 @@ fn files_page(app: &App) -> Vec<Group> {
 }
 
 fn or_none(s: &str) -> String {
-    if s.is_empty() { "Unknown".into() } else { s.into() }
+    if s.is_empty() {
+        "Unknown".into()
+    } else {
+        s.into()
+    }
 }
 
 /// The groups of `page`, as `app` stands. While a program has the meter the settings are read, not changed - but how
@@ -615,9 +629,15 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
     let length = NoteLength::ALL.iter().map(|l| (l.name().to_string(), Action::LimitLength(*l))).collect();
     // (the steady time: a preset lit, or the typed one on the fourth button)
     let preset = STEADY_MS.iter().position(|ms| *ms == ls.steady_ms);
-    let mut steady: Vec<(String, Action)> =
-        STEADY_MS.iter().map(|ms| (format!("{} s", crate::keyboard::si_number(f64::from(*ms) / 1000.0)), Action::LimitSteady(*ms))).collect();
-    let typed_one = if preset.is_some() { "Custom".to_string() } else { format!("{} s", crate::keyboard::si_number(f64::from(ls.steady_ms) / 1000.0)) };
+    let mut steady: Vec<(String, Action)> = STEADY_MS
+        .iter()
+        .map(|ms| (format!("{} s", crate::keyboard::si_number(f64::from(*ms) / 1000.0)), Action::LimitSteady(*ms)))
+        .collect();
+    let typed_one = if preset.is_some() {
+        "Custom".to_string()
+    } else {
+        format!("{} s", crate::keyboard::si_number(f64::from(ls.steady_ms) / 1000.0))
+    };
     steady.push((typed_one, Action::KbOpen(KbTarget::LimitSteady)));
     let sound = vec![
         note(
@@ -630,8 +650,14 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
                 "The beeper is off"
             },
         ),
-        note(choice("On FAIL", fail, FailSound::ALL.iter().position(|f| *f == ls.fail)).off(mute), "A low note once FAIL has held; Repeat: every 2 s"),
-        note(choice("Steady for", steady, Some(preset.unwrap_or(STEADY_MS.len()))).off(silent), "How long a verdict holds before it sounds"),
+        note(
+            choice("On FAIL", fail, FailSound::ALL.iter().position(|f| *f == ls.fail)).off(mute),
+            "A low note once FAIL has held; Repeat: every 2 s",
+        ),
+        note(
+            choice("Steady for", steady, Some(preset.unwrap_or(STEADY_MS.len()))).off(silent),
+            "How long a verdict holds before it sounds",
+        ),
         choice("Length", length, NoteLength::ALL.iter().position(|l| *l == ls.length)).off(silent),
     ];
     (test, sound)
@@ -644,31 +670,46 @@ fn measurement(app: &App) -> Vec<Group> {
     let mut out = vec![
         Group::titled(
             "Reading",
-            vec![drop("Filter", super::filter_name(&app.meter.filter()), Action::FilterDropdown, ListKind::Filter).note("Smooths the reading")],
+            vec![drop("Filter", super::filter_name(&app.meter.filter()), Action::FilterDropdown, ListKind::Filter)
+                .note("Smooths the reading")],
         ),
         Group::titled("DC volts", dc_volts(app)),
         Group::titled(
             "Continuity",
-            vec![typed("Beeps below", crate::keyboard::si_text(app.meter.continuity(), crate::keyboard::THRESHOLD_UNITS), KbTarget::ContThreshold)],
+            vec![typed(
+                "Beeps below",
+                crate::keyboard::si_text(app.meter.continuity(), crate::keyboard::THRESHOLD_UNITS),
+                KbTarget::ContThreshold,
+            )],
         ),
         Group::titled("Limit test", limit_test),
         Group::titled(
             "dB and dBm",
             vec![
-                typed("dB reference", crate::keyboard::si_text(app.meter.db_ref(), crate::keyboard::DBM_UNITS), KbTarget::DbRef)
-                    .note("dB shows the reading in dBm less this"),
-                typed("Reference resistance", crate::keyboard::si_text(app.meter.dbm_ohm(), crate::keyboard::OHM_UNITS), KbTarget::DbmOhm)
-                    .note("dBm and dB take the power in it"),
+                typed(
+                    "dB reference",
+                    crate::keyboard::si_text(app.meter.db_ref(), crate::keyboard::DBM_UNITS),
+                    KbTarget::DbRef,
+                )
+                .note("dB shows the reading in dBm less this"),
+                typed(
+                    "Reference resistance",
+                    crate::keyboard::si_text(app.meter.dbm_ohm(), crate::keyboard::OHM_UNITS),
+                    KbTarget::DbmOhm,
+                )
+                .note("dBm and dB take the power in it"),
             ],
         ),
         Group::titled("Temperature", temperature_rows(app)),
         Group::titled(
             "Warm-up",
-            vec![switch("Temperature checks after warm-up", app.warmup.checks, Action::WarmupChecksToggle).note(if app.warmup.checks {
-                "Every 5 minutes, a short pause in the readings"
-            } else {
-                "Only after a function change"
-            })],
+            vec![switch("Temperature checks after warm-up", app.warmup.checks, Action::WarmupChecksToggle).note(
+                if app.warmup.checks {
+                    "Every 5 minutes, a short pause in the readings"
+                } else {
+                    "Only after a function change"
+                },
+            )],
         ),
     ];
     // (a second measurement where the front end has one: a tile with what it measures)
@@ -677,14 +718,20 @@ fn measurement(app: &App) -> Vec<Group> {
         out.push(Group {
             title: None,
             report: None,
-            rows: vec![Row::new("2nd measurement", Kind::Link { value: on, action: Action::Screen(super::Screen::Second) })
-                .note("a second function on its own tab")],
+            rows: vec![Row::new(
+                "2nd measurement",
+                Kind::Link { value: on, action: Action::Screen(super::Screen::Second) },
+            )
+            .note("a second function on its own tab")],
         });
     }
     // what only an expert changes, last
     out.push(Group::titled(
         "Advanced",
-        vec![switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"), cfg_ver_row(app)],
+        vec![
+            switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"),
+            cfg_ver_row(app),
+        ],
     ));
     out
 }
@@ -695,9 +742,7 @@ fn dc_volts(app: &App) -> Vec<Row> {
     let s = app.meter.settings();
     let zs = InputZ::ALL.iter().map(|z| (z.name().to_string(), Action::InputZSet(*z))).collect();
     let z_at = InputZ::ALL.iter().position(|z| *z == s.input_z);
-    vec![
-        choice("Input impedance", zs, z_at).note("100 mV and 1 V; 10 V and up are 11.2 M\u{3a9}"),
-    ]
+    vec![choice("Input impedance", zs, z_at).note("100 mV and 1 V; 10 V and up are 11.2 M\u{3a9}")]
 }
 
 /// The configuration versions a board can be set to by hand (the stock's `SYSTem:CFGVER`).
@@ -723,7 +768,10 @@ fn cfg_ver_row(app: &App) -> Row {
 pub const DIM_AFTER: [u16; 4] = [0, 1, 5, 15];
 
 fn display(app: &App) -> Vec<Group> {
-    let dim = DIM_AFTER.iter().map(|&m| (if m == 0 { "Off".to_string() } else { format!("{m} min") }, Action::DimAfter(m))).collect();
+    let dim = DIM_AFTER
+        .iter()
+        .map(|&m| (if m == 0 { "Off".to_string() } else { format!("{m} min") }, Action::DimAfter(m)))
+        .collect();
     let dim_at = DIM_AFTER.iter().position(|&m| m == app.dim_after);
     let scale = super::TrendScale::ALL.iter().map(|s| (s.name().to_string(), Action::TrendScaleSet(*s))).collect();
     let scale_at = super::TrendScale::ALL.iter().position(|s| *s == app.trend.scale);
@@ -755,7 +803,11 @@ fn display(app: &App) -> Vec<Group> {
 
 fn sound(app: &App) -> Vec<Group> {
     let beeper = switch("Beeper", app.beeper, Action::Beeper);
-    let beeper = if app.beeper { beeper.note("Continuity, the diode and the limit test") } else { beeper.note("Off: nothing sounds") };
+    let beeper = if app.beeper {
+        beeper.note("Continuity, the diode and the limit test")
+    } else {
+        beeper.note("Off: nothing sounds")
+    };
     // the tones, the stock's 2 kHz among them; a tone picked beeps once in it
     let tones = super::BEEPER_TONES
         .iter()
@@ -802,10 +854,12 @@ fn network(app: &App) -> Vec<Group> {
     } else {
         format!("{}, not joined", net.wifi_ssid)
     };
-    let watching = if app.remote_access.viewers > 0 { format!(", {} watching", app.remote_access.viewers) } else { String::new() };
+    let watching =
+        if app.remote_access.viewers > 0 { format!(", {} watching", app.remote_access.viewers) } else { String::new() };
     let remote = format!("{}{watching}", if app.remote_access.control { "Control allowed" } else { "Watching only" });
     let programs = if app.programs.on { format!("On, {}", app.programs.language.name()) } else { "Off".to_string() };
-    let socket = if app.network.wire.as_ref().is_some_and(|w| w.usb) { "a USB adapter" } else { "the meter\u{2019}s socket" };
+    let socket =
+        if app.network.wire.as_ref().is_some_and(|w| w.usb) { "a USB adapter" } else { "the meter\u{2019}s socket" };
     out.push(Group {
         title: None,
         report: None,
@@ -825,8 +879,15 @@ fn wired_page(app: &App) -> Vec<Group> {
     let (net, lan_ip) = (&app.network.config, lan_ip(app));
     let dhcp = net.mode == NetMode::Dhcp;
     let wire = app.network.wire.clone().unwrap_or_default();
-    let addr = |name: &str, value: &str, held: String, target: KbTarget| if dhcp { fact(name, or_none(&held)) } else { typed(name, value, target) };
-    let modes = [NetMode::Dhcp, NetMode::Static].iter().map(|m| (m.name().to_string(), Action::NetModeSet(*m))).collect();
+    let addr = |name: &str, value: &str, held: String, target: KbTarget| {
+        if dhcp {
+            fact(name, or_none(&held))
+        } else {
+            typed(name, value, target)
+        }
+    };
+    let modes =
+        [NetMode::Dhcp, NetMode::Static].iter().map(|m| (m.name().to_string(), Action::NetModeSet(*m))).collect();
     let mut first = vec![choice("Addressing", modes, Some(dhcp as usize ^ 1))];
     let mut out = Vec::new();
     if dhcp && lan_ip.is_none() {
@@ -847,12 +908,22 @@ fn wired_page(app: &App) -> Vec<Group> {
         out.push(Group { title: None, report: None, rows: first });
     }
     let cable = match &app.network.wire {
-        Some(w) if w.carrier => if w.usb { "In the USB adapter" } else { "In the meter\u{2019}s socket" },
+        Some(w) if w.carrier => {
+            if w.usb {
+                "In the USB adapter"
+            } else {
+                "In the meter\u{2019}s socket"
+            }
+        }
         Some(_) => "Not plugged in",
         None if app.network.lan.up => "In the meter\u{2019}s socket",
         None => "Not plugged in",
     };
-    out.push(Group { title: None, report: None, rows: vec![fact("Cable", cable), fact("MAC address", or_none(&wire.mac))] });
+    out.push(Group {
+        title: None,
+        report: None,
+        rows: vec![fact("Cable", cable), fact("MAC address", or_none(&wire.mac))],
+    });
     out
 }
 
@@ -866,7 +937,11 @@ fn wifi_page(app: &App) -> Vec<Group> {
         out.push(Group::report(Severity::Warn, "No Wi-Fi stick: put one into a USB port"));
     }
     let note = if net.wifi_on { "Through a USB Wi-Fi stick" } else { "Off: the stick is not used" };
-    out.push(Group { title: None, report: None, rows: vec![switch("Wi-Fi", net.wifi_on, Action::WifiToggle).note(note)] });
+    out.push(Group {
+        title: None,
+        report: None,
+        rows: vec![switch("Wi-Fi", net.wifi_on, Action::WifiToggle).note(note)],
+    });
     if !net.wifi_on {
         return out;
     }
@@ -929,12 +1004,18 @@ fn wifi_page(app: &App) -> Vec<Group> {
 fn remote_page(app: &App) -> Vec<Group> {
     let viewers = app.remote_access.watching();
     let rows = vec![
-        switch("Remote control", app.remote_access.control, Action::RemoteToggle).note("A browser may work the meter; watching is always allowed"),
+        switch("Remote control", app.remote_access.control, Action::RemoteToggle)
+            .note("A browser may work the meter; watching is always allowed"),
         switch("SSH", app.network.config.ssh_enabled, Action::NetSshToggle),
         fact("Viewers", viewers),
         // (the name the user gives the meter; blank: its own, shown dim)
-        typed_hint("Name on the network", app.network.host_name_set.clone(), &super::auto_host_name(), KbTarget::HostName)
-            .note("What routers and browsers call it; blank: its model and serial number"),
+        typed_hint(
+            "Name on the network",
+            app.network.host_name_set.clone(),
+            &super::auto_host_name(),
+            KbTarget::HostName,
+        )
+        .note("What routers and browsers call it; blank: its model and serial number"),
     ];
     vec![Group { title: None, report: None, rows }]
 }
@@ -943,8 +1024,10 @@ fn remote_page(app: &App) -> Vec<Group> {
 fn programs_page(app: &App) -> Vec<Group> {
     let ip = lan_ip(app).or_else(|| app.network.wifi_link().map(|w| w.ip.clone())).filter(|_| app.programs.on);
     let rows = vec![
-        switch("Remote programs", app.programs.on, Action::ScpiToggle).note("VISA tools may control the meter: SCPI over VXI-11 and port 5025"),
-        drop("Commands", app.programs.language.name(), Action::ScpiLanguageDropdown, ListKind::ScpiLanguage).off(!app.programs.on),
+        switch("Remote programs", app.programs.on, Action::ScpiToggle)
+            .note("VISA tools may control the meter: SCPI over VXI-11 and port 5025"),
+        drop("Commands", app.programs.language.name(), Action::ScpiLanguageDropdown, ListKind::ScpiLanguage)
+            .off(!app.programs.on),
         fact("VISA address", ip.as_ref().map_or("No network".to_string(), |ip| format!("TCPIP::{ip}::INSTR"))),
         fact("Socket", ip.as_ref().map_or("No network".to_string(), |ip| format!("TCPIP::{ip}::5025::SOCKET"))),
         fact("Connected", if app.programs.on { app.programs_text() } else { "Off".to_string() }),
@@ -973,7 +1056,10 @@ fn date_time(app: &App) -> Vec<Group> {
             typed("Offset from UTC", super::clock::offset_text(app.utc_offset_min), KbTarget::UtcOffset),
         ],
     ));
-    out.push(Group::titled("Network time", vec![fact("State", app.sys.time_sync()), fact("Server", app.sys.time_server())]));
+    out.push(Group::titled(
+        "Network time",
+        vec![fact("State", app.sys.time_sync()), fact("Server", app.sys.time_server())],
+    ));
     out
 }
 
@@ -982,7 +1068,11 @@ fn date_time(app: &App) -> Vec<Group> {
 pub(crate) fn cal_ref_text(at: CalRange, v: f64) -> String {
     let (unit, factor) = crate::keyboard::si_unit(at.file_fs(), crate::keyboard::units_of(at.function.unit()));
     let t = format!("{} {unit}", crate::keyboard::si_number(v / factor));
-    if at.two_way() && v > 0.0 { format!("+{t}") } else { t }
+    if at.two_way() && v > 0.0 {
+        format!("+{t}")
+    } else {
+        t
+    }
 }
 
 /// A measured value on its range's page, in the range's unit a digit past the display's five and a half (seven figures
@@ -992,7 +1082,11 @@ pub(crate) fn cal_measured_text(at: CalRange, v: f64) -> String {
     let whole = ((at.file_fs() / factor).abs().log10().floor() as i32 + 1).max(1);
     let places = (7 - whole).max(0) as usize;
     let t = format!("{:.*} {unit}", places, v / factor);
-    if at.two_way() && v > 0.0 { format!("+{t}") } else { t.replacen('-', "\u{2212}", 1) }
+    if at.two_way() && v > 0.0 {
+        format!("+{t}")
+    } else {
+        t.replacen('-', "\u{2212}", 1)
+    }
 }
 
 /// A count: `5.867.719`, its thousands apart by points.
@@ -1006,7 +1100,11 @@ pub(crate) fn count_text(c: f64) -> String {
         }
         out.push(d);
     }
-    if n < 0 { format!("-{out}") } else { out }
+    if n < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
 }
 
 /// A sentence's first letter in lower case, to follow another in one line: `Taken 19 Dec` -> `taken 19 Dec`.
@@ -1029,7 +1127,11 @@ fn cal_day_text(app: &App, when: u64, _year: bool) -> String {
 /// The calibration in a few words, for About: the values on the user's measurements, or the factory's.
 fn cal_summary(app: &App) -> String {
     let n: usize = CalRange::all().iter().map(|&at| app.cal.yours(at)).sum();
-    if n > 0 { format!("Yours on {n} value{}", if n == 1 { "" } else { "s" }) } else { "Factory".into() }
+    if n > 0 {
+        format!("Yours on {n} value{}", if n == 1 { "" } else { "s" })
+    } else {
+        "Factory".into()
+    }
 }
 
 /// What Check now found, in words: the release itself is the row above it.
@@ -1045,7 +1147,11 @@ fn check_note(o: &super::ota::Ota) -> String {
 /// A reference's uncertainty as a measurement's line says it: `0.002 % + 3 µV`.
 fn cal_unc_text(at: CalRange, u: Option<(f64, f64)>) -> String {
     u.map_or("Not given".to_string(), |(pct, floor)| {
-        format!("{} % + {}", crate::keyboard::si_number(pct), crate::keyboard::si_text(floor, crate::keyboard::units_of(at.function.unit())))
+        format!(
+            "{} % + {}",
+            crate::keyboard::si_number(pct),
+            crate::keyboard::si_text(floor, crate::keyboard::units_of(at.function.unit()))
+        )
     })
 }
 
@@ -1124,12 +1230,17 @@ fn calibration(app: &App) -> Vec<Group> {
     let note = match (&stick, &c.exported) {
         (None, _) => "No USB stick".to_string(),
         (Some(_), Some(e)) => format!("Last: {e}"),
-        (Some(_), None) => "The factory\u{2019}s files as they are, yours, and every measurement in a table".to_string(),
+        (Some(_), None) => {
+            "The factory\u{2019}s files as they are, yours, and every measurement in a table".to_string()
+        }
     };
     vec![
         Group::report(Severity::Info, &line),
         Group::titled("Functions", rows),
-        Group::titled("Files", vec![command("Export to the USB stick", "EXPORT", Action::CalExport).off(stick.is_none()).note(note)]),
+        Group::titled(
+            "Files",
+            vec![command("Export to the USB stick", "EXPORT", Action::CalExport).off(stick.is_none()).note(note)],
+        ),
     ]
 }
 
@@ -1156,14 +1267,20 @@ fn cal_frequency_page(app: &App) -> Vec<Group> {
     let in_use = fact("In use", ppm(ppb, source)).note(format!("What the counter reads by: {from}"));
     let (auto, auto_from) = app.cal.in_force.crystal_auto();
     let timed = match auto_from {
-        CrystalSource::Timed => fact("Timed against NTP", ppm(auto, auto_from)).note("This run\u{2019}s, timed again every few minutes"),
-        CrystalSource::Kept => fact("Timed against NTP", ppm(auto, auto_from)).note("An earlier run\u{2019}s, until this one times it"),
+        CrystalSource::Timed => {
+            fact("Timed against NTP", ppm(auto, auto_from)).note("This run\u{2019}s, timed again every few minutes")
+        }
+        CrystalSource::Kept => {
+            fact("Timed against NTP", ppm(auto, auto_from)).note("An earlier run\u{2019}s, until this one times it")
+        }
         _ => fact("Timed against NTP", "Not yet").note("Timed while the network\u{2019}s time holds the clock"),
     };
     let file = hal::factory(hal::FREQ_FILE.0, hal::FREQ_FILE.1)
         .and_then(|(_, p)| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()));
     let factory = match (hal::factory_crystal_ppb(), file) {
-        (Some(f), Some(file)) => fact("The factory\u{2019}s", ppm(f, CrystalSource::Factory)).note(format!("From {file}")),
+        (Some(f), Some(file)) => {
+            fact("The factory\u{2019}s", ppm(f, CrystalSource::Factory)).note(format!("From {file}"))
+        }
         _ => fact("The factory\u{2019}s", "None").note("No frequency file on this meter"),
     };
     let yours = app.cal.user.crystal.map_or(String::new(), |c| ppm(c.0, CrystalSource::Yours));
@@ -1197,11 +1314,17 @@ fn cal_category_page(app: &App, f: Function) -> Vec<Group> {
                         (0, false) => "No file".to_string(),
                         (0, true) => "Factory".to_string(),
                         (n, _) => {
-                            let when = c.newest(r).map_or(String::new(), |t| format!(", newest {}", cal_day_text(app, t, false)));
+                            let when = c
+                                .newest(r)
+                                .map_or(String::new(), |t| format!(", newest {}", cal_day_text(app, t, false)));
                             format!("{n} of yours{when}")
                         }
                     };
-                    Row::new(&r.label(), Kind::Link { value, action: Action::SettingsOpen(Page::sub(Sub::CalRange(r))) }).label(&r.title())
+                    Row::new(
+                        &r.label(),
+                        Kind::Link { value, action: Action::SettingsOpen(Page::sub(Sub::CalRange(r))) },
+                    )
+                    .label(&r.title())
                 })
                 .collect();
             let title = match g {
@@ -1241,21 +1364,32 @@ fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
     let units = crate::keyboard::units_of(at.function.unit());
     let end = crate::keyboard::si_text(1.3 * fs, units);
     let (low, high) = if at.two_way() { (format!("\u{2212}{end}"), format!("+{end}")) } else { ("0".to_string(), end) };
-    let scale = Row::new("", Kind::Scale { low, mid: if at.two_way() { "0".into() } else { String::new() }, high }).note(reads);
+    let scale =
+        Row::new("", Kind::Scale { low, mid: if at.two_way() { "0".into() } else { String::new() }, high }).note(reads);
     let mut out = vec![Group { title: None, report: None, rows: vec![scale] }];
     let menu_open = |m: MeasRef| app.list_open(ListKind::CalMeas(m));
     for v in app.cal.values(at) {
         let value = ValueRef { at, value: v.key };
         let place = matches!(v.key, ValueKey::Place(_));
         let name = cal_ref_text(at, v.nominal);
-        let mut rows = vec![Row::new(&name, Kind::CalHead { columns: !place, add: Action::CalNew(value) }).label(&format!("{name} +"))];
+        let mut rows =
+            vec![Row::new(&name, Kind::CalHead { columns: !place, add: Action::CalNew(value) })
+                .label(&format!("{name} +"))];
         // (a script presses a line by its value and what it is - a measurement by its number, its date being the
         // clock's)
-        let item = |title: &str, sel: bool, cols: [String; 3], wide: bool, choose: Option<Action>, menu: Option<MeasRef>| {
-            let kind = Kind::CalItem { sel, cols, wide, choose, menu: menu.map(Action::CalMenu), menu_open: menu.is_some_and(menu_open) };
-            let what = menu.map_or(title.to_string(), |m| format!("measurement {}", m.id));
-            Row::new(title, kind).label(&format!("{name}: {what}"))
-        };
+        let item =
+            |title: &str, sel: bool, cols: [String; 3], wide: bool, choose: Option<Action>, menu: Option<MeasRef>| {
+                let kind = Kind::CalItem {
+                    sel,
+                    cols,
+                    wide,
+                    choose,
+                    menu: menu.map(Action::CalMenu),
+                    menu_open: menu.is_some_and(menu_open),
+                };
+                let what = menu.map_or(title.to_string(), |m| format!("measurement {}", m.id));
+                Row::new(title, kind).label(&format!("{name}: {what}"))
+            };
         for m in &v.mine {
             let count = match m.how {
                 How::Typed => format!("{} typed", count_text(m.count)),
@@ -1263,30 +1397,57 @@ fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
             };
             let cols = [cal_measured_text(at, m.reference), cal_unc_text(at, m.uncertainty), count];
             let r = MeasRef { at, id: m.id };
-            rows.push(item(&cal_when_text(app, m.when), v.choice == Choice::Mine(m.id), cols, false, Some(Action::CalChoose(value, Choice::Mine(m.id))), Some(r)));
+            rows.push(item(
+                &cal_when_text(app, m.when),
+                v.choice == Choice::Mine(m.id),
+                cols,
+                false,
+                Some(Action::CalChoose(value, Choice::Mine(m.id))),
+                Some(r),
+            ));
         }
         if let Some(count) = v.factory {
             let cols = [file.clone(), String::new(), count_text(count)];
-            rows.push(item("Factory", v.choice == Choice::Factory, cols, false, Some(Action::CalChoose(value, Choice::Factory)), None));
+            rows.push(item(
+                "Factory",
+                v.choice == Choice::Factory,
+                cols,
+                false,
+                Some(Action::CalChoose(value, Choice::Factory)),
+                None,
+            ));
         }
-        let why = if place { "A point here takes the line past full scale" } else { "The range reads between its neighbours" };
+        let why = if place {
+            "A point here takes the line past full scale"
+        } else {
+            "The range reads between its neighbours"
+        };
         let choose = (!place).then_some(Action::CalChoose(value, Choice::Inactive));
-        rows.push(item("Inactive", v.choice == Choice::Inactive, [why.to_string(), String::new(), String::new()], true, choose, None));
+        rows.push(item(
+            "Inactive",
+            v.choice == Choice::Inactive,
+            [why.to_string(), String::new(), String::new()],
+            true,
+            choose,
+            None,
+        ));
         out.push(Group { title: None, report: None, rows });
     }
     out.push(Group {
         title: None,
         report: None,
-        rows: vec![command("Add a value", "ADD", Action::CalAddValue(at)).note("A value of your own on this range, then its first measurement")],
+        rows: vec![command("Add a value", "ADD", Action::CalAddValue(at))
+            .note("A value of your own on this range, then its first measurement")],
     });
     let mine = yours > 0 || inactive > 0;
-    let reset = armed("Back to the factory\u{2019}s", "RESET", Action::CalReset(at), app.is_armed(super::Armed::CalReset))
-        .off(!mine)
-        .note(if mine {
-            "Every value reads by the factory\u{2019}s point; yours stay listed".to_string()
-        } else {
-            "Every value reads by the factory\u{2019}s point".to_string()
-        });
+    let reset =
+        armed("Back to the factory\u{2019}s", "RESET", Action::CalReset(at), app.is_armed(super::Armed::CalReset))
+            .off(!mine)
+            .note(if mine {
+                "Every value reads by the factory\u{2019}s point; yours stay listed".to_string()
+            } else {
+                "Every value reads by the factory\u{2019}s point".to_string()
+            });
     out.push(Group::titled("This range", vec![reset]));
     out
 }
@@ -1314,7 +1475,9 @@ fn power_groups(app: &App) -> Vec<Group> {
     let ratio = stored(hal::POWER_AMPS_RATIO)
         .filter(|p| p.count != 0.0)
         .map_or("Nominal".to_string(), |p| format!("{:.4}", p.reference / p.count));
-    let page = |job: PowerJob, value: String, note: &str| link_tile(job.name(), note, value, Sub::Power(job)).label(&job.title());
+    let page = |job: PowerJob, value: String, note: &str| {
+        link_tile(job.name(), note, value, Sub::Power(job)).label(&job.title())
+    };
     let mine = c.power_count();
     let steps = vec![
         page(PowerJob::Zeros, zeros, "Of every current range and of the volts, every lead out"),
@@ -1324,7 +1487,11 @@ fn power_groups(app: &App) -> Vec<Group> {
     let reset = armed("Back to nominal", "RESET", Action::PowerCalReset, app.is_armed(super::Armed::PowerReset))
         .label("Power back to nominal")
         .off(mine == 0)
-        .note(if mine == 0 { "Power reads on its nominal zeros and scales" } else { "Forgets power\u{2019}s zeros and scales" });
+        .note(if mine == 0 {
+            "Power reads on its nominal zeros and scales"
+        } else {
+            "Forgets power\u{2019}s zeros and scales"
+        });
     vec![Group { title: None, report: None, rows: steps }, Group { title: None, report: None, rows: vec![reset] }]
 }
 
@@ -1382,7 +1549,9 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
             for range in 0..power_ranges() {
                 let per = hal::power_amps_per_count(range as i8, model, user);
                 now.push(match taken(range) {
-                    Some((p, t)) => fact(&power_range_label(range), signed_text(p.count * per, Function::Dci)).note(when(t)),
+                    Some((p, t)) => {
+                        fact(&power_range_label(range), signed_text(p.count * per, Function::Dci)).note(when(t))
+                    }
                     None => fact(&power_range_label(range), "Nominal").note("No zero of yours on this range"),
                 });
             }
@@ -1399,7 +1568,9 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
         PowerJob::Volts => {
             let zero = hal::power_point(user, hal::POWER_VOLTS_ZERO).map_or(0.0, |p| p.count);
             now.push(match taken(hal::POWER_VOLTS_SCALE) {
-                Some((p, t)) if p.reference != 0.0 => fact("Counts a volt", format!("{:.1}", (p.count - zero) / p.reference)).note(when(t)),
+                Some((p, t)) if p.reference != 0.0 => {
+                    fact("Counts a volt", format!("{:.1}", (p.count - zero) / p.reference)).note(when(t))
+                }
                 _ => fact("Counts a volt", format!("{}", hal::POWER_VOLTS_COUNTS)).note("Nominal: no scale of yours"),
             });
         }
@@ -1514,8 +1685,13 @@ fn usb(app: &App) -> Vec<Group> {
                 fact("Name", if s.name.is_empty() { "No name".into() } else { s.name.clone() }),
                 fact("Free", s.room_text()),
                 fact("Saved here", "Screenshots and logs, in OpenDM858"),
-                Row::new("Files", Kind::Link { value: String::new(), action: Action::FilesOpen }).note("rename, delete, install an update"),
-                command("Eject", "EJECT", Action::UsbEject).note(if app.is_logging() { "Stops the log that is running" } else { "Then it is safe to remove" }),
+                Row::new("Files", Kind::Link { value: String::new(), action: Action::FilesOpen })
+                    .note("rename, delete, install an update"),
+                command("Eject", "EJECT", Action::UsbEject).note(if app.is_logging() {
+                    "Stops the log that is running"
+                } else {
+                    "Then it is safe to remove"
+                }),
             ],
         )],
         None => vec![Group::report(Severity::Info, "No USB stick. Screenshots and logs are saved to one.")],
@@ -1528,18 +1704,28 @@ fn updates(app: &App) -> Vec<Group> {
     let mut out = Vec::new();
     let mut this = vec![fact("Installed", format!("OpenDM858 {running}"))];
     if let Some(r) = o.release() {
-        let released = super::clock::parse_date(&r.date).map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, app.local().year));
+        let released = super::clock::parse_date(&r.date)
+            .map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, app.local().year));
         this.push(
             command(&format!("Version {}", r.version), "DOWNLOAD", Action::UpdateDownload)
                 .note(format!("{}, released {released}; asks before it installs", super::bytes_text(r.gel.size)))
                 .label("Download"),
         );
-        this.push(Row::new("What\u{2019}s new", Kind::Link { value: String::new(), action: Action::UpdateNotes }).note(format!("in {}", r.version)).label("What's new"));
+        this.push(
+            Row::new("What\u{2019}s new", Kind::Link { value: String::new(), action: Action::UpdateNotes })
+                .note(format!("in {}", r.version))
+                .label("What's new"),
+        );
     }
     out.push(Group::titled("This meter", this));
     let channels = crate::ota::Channel::ALL
         .iter()
-        .map(|c| (if *c == crate::ota::Channel::Rc { "RC".to_string() } else { c.name().to_string() }, Action::UpdateChannelSet(*c)))
+        .map(|c| {
+            (
+                if *c == crate::ota::Channel::Rc { "RC".to_string() } else { c.name().to_string() },
+                Action::UpdateChannelSet(*c),
+            )
+        })
         .collect();
     let at = crate::ota::Channel::ALL.iter().position(|c| *c == o.channel);
     out.push(Group::titled(
@@ -1554,24 +1740,32 @@ fn updates(app: &App) -> Vec<Group> {
     out.push(Group::titled(
         "From a file",
         // (a tile to the stick's files; without a stick they say so)
-        vec![Row::new("From the USB stick", Kind::Link { value: if stick { String::new() } else { "No stick".into() }, action: Action::FilesOpen })
-            .note("an update file on it")],
+        vec![Row::new(
+            "From the USB stick",
+            Kind::Link { value: if stick { String::new() } else { "No stick".into() }, action: Action::FilesOpen },
+        )
+        .note("an update file on it")],
     ));
     out
 }
 
 fn system(app: &App) -> Vec<Group> {
-    let starts = [("OpenDM858", true), ("Stock", false)].iter().map(|(n, b)| (n.to_string(), Action::BootDefaultSet(*b))).collect();
+    let starts = [("OpenDM858", true), ("Stock", false)]
+        .iter()
+        .map(|(n, b)| (n.to_string(), Action::BootDefaultSet(*b)))
+        .collect();
     vec![
         Group::titled(
             "Start",
-            vec![choice("Starts with", starts, Some(usize::from(!app.boot_default))).note("The system the meter starts when it is switched on")],
+            vec![choice("Starts with", starts, Some(usize::from(!app.boot_default)))
+                .note("The system the meter starts when it is switched on")],
         ),
         Group::titled(
             "Power",
             vec![
                 armed("Restart", "RESTART", Action::PowerRestart, app.is_armed(super::Armed::Restart)),
-                armed("Shut down", "SHUT DOWN", Action::PowerDown, app.is_armed(super::Armed::ShutDown)).note("To standby; the power key starts it again"),
+                armed("Shut down", "SHUT DOWN", Action::PowerDown, app.is_armed(super::Armed::ShutDown))
+                    .note("To standby; the power key starts it again"),
             ],
         ),
         Group::titled(
@@ -1598,23 +1792,36 @@ fn about(app: &App) -> Vec<Group> {
                 fact("Model", model),
                 fact("Serial number", or_none(serial)),
                 // (a simulated meter names no build: its pictures stay the same from commit to commit)
-                fact("Firmware", if app.clock.is_sim() {
-                    format!("OpenDM858 {}, simulated", env!("CARGO_PKG_VERSION"))
-                } else {
-                    format!("OpenDM858 {}, build {}", env!("CARGO_PKG_VERSION"), env!("OPENDM858_GIT"))
-                }),
+                fact(
+                    "Firmware",
+                    if app.clock.is_sim() {
+                        format!("OpenDM858 {}, simulated", env!("CARGO_PKG_VERSION"))
+                    } else {
+                        format!("OpenDM858 {}, build {}", env!("CARGO_PKG_VERSION"), env!("OPENDM858_GIT"))
+                    },
+                ),
                 fact("Front end", if app.meter.is_sim() { "Simulated" } else { "The meter\u{2019}s HY3131" }),
                 Row::new("Accuracy", Kind::Fact { value: accuracy, warn }),
                 // (what the meter reads by: the calibration section's own words, and the factory's file id)
                 match cal {
-                    Some(id) => Row::new("Calibration", Kind::Link { value: cal_summary(app), action: Action::SettingsOpen(Page::section(SettingsSection::Calibration)) })
-                        .note(format!("factory id {id:08X}"))
-                        .label("The calibration in use"),
+                    Some(id) => Row::new(
+                        "Calibration",
+                        Kind::Link {
+                            value: cal_summary(app),
+                            action: Action::SettingsOpen(Page::section(SettingsSection::Calibration)),
+                        },
+                    )
+                    .note(format!("factory id {id:08X}"))
+                    .label("The calibration in use"),
                     None => Row::new("Calibration", Kind::Fact { value: "None: a nominal scale".into(), warn: true }),
                 },
             ],
         ),
-        Group { title: None, report: None, rows: vec![link_tile("Hardware", "processor, memory, storage, temperatures", "", Sub::Hardware)] },
+        Group {
+            title: None,
+            report: None,
+            rows: vec![link_tile("Hardware", "processor, memory, storage, temperatures", "", Sub::Hardware)],
+        },
     ]
 }
 
@@ -1622,7 +1829,9 @@ fn hardware_page(app: &App) -> Vec<Group> {
     let s = &app.sys;
     let inside = app.warmup.judgement.temperature().map_or("Not measured yet".to_string(), |c| {
         let drift = match app.warmup.judgement.drift_c_per_min() {
-            Some(d) if d.abs() >= 0.05 => format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs()),
+            Some(d) if d.abs() >= 0.05 => {
+                format!(", {} {:.1} \u{b0}C a minute", if d > 0.0 { "rising" } else { "falling" }, d.abs())
+            }
             Some(_) => ", steady".into(),
             None => String::new(),
         };
@@ -1770,7 +1979,10 @@ mod tests {
     }
 
     fn row(app: &App, page: Page, name: &str) -> Row {
-        rows(app, page).into_iter().find(|r| r.name == name).unwrap_or_else(|| panic!("no row {name} on {}", page.word()))
+        rows(app, page)
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("no row {name} on {}", page.word()))
     }
 
     #[test]
@@ -1786,7 +1998,9 @@ mod tests {
             let mut labels: Vec<String> = Vec::new();
             for r in &rows {
                 match &r.kind {
-                    Kind::Choice { options, .. } => labels.extend(options.iter().map(|(o, _)| format!("{}: {o}", r.label))),
+                    Kind::Choice { options, .. } => {
+                        labels.extend(options.iter().map(|(o, _)| format!("{}: {o}", r.label)))
+                    }
                     Kind::Fact { .. } | Kind::Slider => {}
                     _ => labels.push(r.label.clone()),
                 }
@@ -1809,10 +2023,20 @@ mod tests {
         let at = CalRange::new(Function::Dcv, 0);
         let words = |p: Page| p.crumbs().into_iter().map(|(w, _)| w).collect::<Vec<_>>();
         assert_eq!(words(Page::sub(Sub::CalRange(at))), ["Calibration", "DC volts", "100 mV"]);
-        assert_eq!(words(Page::sub(Sub::CalRange(CalRange::new(Function::Ohm4, 2)))), ["Calibration", "Resistance", "4-wire 10 k\u{3a9}"]);
+        assert_eq!(
+            words(Page::sub(Sub::CalRange(CalRange::new(Function::Ohm4, 2)))),
+            ["Calibration", "Resistance", "4-wire 10 k\u{3a9}"]
+        );
         assert_eq!(words(Page::sub(Sub::CalFrequency)), ["Calibration", "Frequency"]);
         let pages: Vec<Page> = Page::sub(Sub::CalRange(at)).crumbs().into_iter().map(|(_, p)| p).collect();
-        assert_eq!(pages, [Page::section(SettingsSection::Calibration), Page::sub(Sub::CalFunction(Function::Dcv)), Page::sub(Sub::CalRange(at))]);
+        assert_eq!(
+            pages,
+            [
+                Page::section(SettingsSection::Calibration),
+                Page::sub(Sub::CalFunction(Function::Dcv)),
+                Page::sub(Sub::CalRange(at))
+            ]
+        );
     }
 
     #[test]
@@ -1837,7 +2061,9 @@ mod tests {
         assert_eq!(row(&app, display, "Brightness").kind, Kind::Slider);
         assert_eq!(action(Page::section(SettingsSection::Sound), "Beeper"), Some(Action::Beeper));
         // Network: a tile to each of its pages, and on them their settings
-        for (tile, sub) in [("Wired", Sub::Wired), ("Wi-Fi", Sub::Wifi), ("Remote access", Sub::Remote), ("Programs", Sub::Programs)] {
+        for (tile, sub) in
+            [("Wired", Sub::Wired), ("Wi-Fi", Sub::Wifi), ("Remote access", Sub::Remote), ("Programs", Sub::Programs)]
+        {
             assert_eq!(action(network, tile), Some(Action::SettingsOpen(Page::sub(sub))));
         }
         let (wifi, remote) = (Page::sub(Sub::Wifi), Page::sub(Sub::Remote));
@@ -1857,14 +2083,23 @@ mod tests {
         let system = Page::section(SettingsSection::System);
         assert_eq!(action(system, "Restart"), Some(Action::PowerRestart));
         assert_eq!(action(system, "Shut down"), Some(Action::PowerDown));
-        assert_eq!(action(Page::section(SettingsSection::About), "Hardware"), Some(Action::SettingsOpen(Page::sub(Sub::Hardware))));
+        assert_eq!(
+            action(Page::section(SettingsSection::About), "Hardware"),
+            Some(Action::SettingsOpen(Page::sub(Sub::Hardware)))
+        );
         // the choices: each option runs its own setting
         let options = |page, name| match row(&app, page, name).kind {
             Kind::Choice { options, at } => (options, at),
             k => panic!("{name} is {k:?}"),
         };
         let (modes, at) = options(Page::sub(Sub::Wired), "Addressing");
-        assert_eq!(modes, [("DHCP".to_string(), Action::NetModeSet(NetMode::Dhcp)), ("Static".to_string(), Action::NetModeSet(NetMode::Static))]);
+        assert_eq!(
+            modes,
+            [
+                ("DHCP".to_string(), Action::NetModeSet(NetMode::Dhcp)),
+                ("Static".to_string(), Action::NetModeSet(NetMode::Static))
+            ]
+        );
         assert_eq!(at, Some(0));
         let (channels, at) = options(updates, "Channel");
         assert_eq!(channels.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Stable", "RC", "Beta"]);
@@ -1878,7 +2113,14 @@ mod tests {
         assert_eq!(zs.iter().map(|z| z.0.as_str()).collect::<Vec<_>>(), ["10 M\u{3a9}", ">10 G\u{3a9}"]);
         assert_eq!(at, Some(0));
         let (boards, at) = options(measurement, "Board configuration");
-        assert_eq!(boards, [("Auto".to_string(), Action::CfgVer(None)), ("0".to_string(), Action::CfgVer(Some(0))), ("1".to_string(), Action::CfgVer(Some(1)))]);
+        assert_eq!(
+            boards,
+            [
+                ("Auto".to_string(), Action::CfgVer(None)),
+                ("0".to_string(), Action::CfgVer(Some(0))),
+                ("1".to_string(), Action::CfgVer(Some(1)))
+            ]
+        );
         assert_eq!(at, Some(0), "the meter's own at first");
     }
 
@@ -1935,7 +2177,10 @@ mod tests {
         app.network.config.wifi_ssid = "lab-net".into();
         assert!(!row(&app, wifi, "Forget this network").off);
         let updates = Page::section(SettingsSection::Updates);
-        assert!(matches!(row(&app, updates, "From the USB stick").kind, Kind::Link { ref value, .. } if value == "No stick"), "no stick");
+        assert!(
+            matches!(row(&app, updates, "From the USB stick").kind, Kind::Link { ref value, .. } if value == "No stick"),
+            "no stick"
+        );
         assert!(row(&app, wifi, "Look again").off, "no Wi-Fi stick to look with");
         app.network.pin(None, Some(("lab-net", "192.0.2.11", Some(-62))));
         assert!(!row(&app, wifi, "Look again").off);
@@ -1955,7 +2200,8 @@ mod tests {
         assert_eq!(value(&app, "Wired"), "No cable");
         app.network.wire = Some(crate::net::WireFacts { carrier: true, ..Default::default() });
         assert_eq!(value(&app, "Wired"), "No address yet");
-        let reports: Vec<String> = groups(&app, Page::sub(Sub::Wired)).into_iter().filter_map(|g| g.report.map(|r| r.1)).collect();
+        let reports: Vec<String> =
+            groups(&app, Page::sub(Sub::Wired)).into_iter().filter_map(|g| g.report.map(|r| r.1)).collect();
         assert_eq!(reports, ["Asking the network for an address"]);
         app.network.pin(None, Some(("lab-net", "192.0.2.11", Some(-62))));
         assert_eq!(value(&app, "Wi-Fi"), "lab-net, signal 2 of 3");
@@ -1985,7 +2231,10 @@ mod tests {
         let section = groups(&app, Page::section(SettingsSection::Calibration));
         let titles: Vec<_> = section.iter().map(|g| g.title.clone().unwrap_or_default()).collect();
         assert_eq!(titles, ["", "Functions", "Files"]);
-        assert!(section[0].report.as_ref().is_some_and(|r| r.1 == "Every range reads by the factory\u{2019}s calibration"));
+        assert!(section[0]
+            .report
+            .as_ref()
+            .is_some_and(|r| r.1 == "Every range reads by the factory\u{2019}s calibration"));
         let names: Vec<_> = section[1].rows.iter().map(|r| r.name.clone()).collect();
         let want = ["DC volts", "AC volts", "DC current", "AC current", "Resistance", "Capacitance", "Continuity"];
         assert_eq!(names, [&want[..], &["Diode", "Frequency", "Power"]].concat());
@@ -2012,7 +2261,10 @@ mod tests {
             let want = Some(page);
             assert_eq!(Page::parse(&page.word()), want, "{}", page.word());
         }
-        assert_eq!(Page::parse("calibration/dcv-0"), Some(Page::sub(Sub::CalRange(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0)))));
+        assert_eq!(
+            Page::parse("calibration/dcv-0"),
+            Some(Page::sub(Sub::CalRange(CalRange::new(opendm858_dmm::settings::Function::Dcv, 0))))
+        );
         assert_eq!(Page::parse("calibration/freq-0"), None, "no file: no page");
         assert_eq!(Page::parse("calibration/res"), Some(Page::sub(Sub::CalFunction(Function::Ohm2))));
         assert_eq!(Page::parse("calibration/power"), Some(Page::sub(Sub::CalPower)));

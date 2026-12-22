@@ -85,12 +85,7 @@ impl Filter {
         let item = match self.spec.kind {
             // the newest reading's place in time, the average's value
             FilterKind::Moving => Item { value: self.mean(), ..it },
-            _ => Item {
-                value: self.mean(),
-                t0: first.t0,
-                t1: it.t1,
-                n: self.buf.iter().map(|i| i.n).sum(),
-            },
+            _ => Item { value: self.mean(), t0: first.t0, t1: it.t1, n: self.buf.iter().map(|i| i.n).sum() },
         };
         let mut status = Status::NONE;
         if !full {

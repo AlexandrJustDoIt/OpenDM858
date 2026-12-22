@@ -22,13 +22,13 @@ use std::thread;
 use std::time::Duration;
 
 use super::cap::{self, Gate};
-use super::timing;
 use super::frontend::{
     spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, SenseScale, WireFunction, WireRate,
 };
 use super::model;
 use super::range;
 use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
+use super::timing;
 use super::tmp275::Tmp275;
 
 /// 8-bit shift register (SN74AHC595) control: shift MSB-first (b7→b0), Qn=bn, latch after 8 bits.
@@ -66,11 +66,7 @@ fn decode_ad1_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
         return None;
     }
     let raw = (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16);
-    let v = if raw & 0x0080_0000 != 0 {
-        (raw | 0xFF00_0000) as i32
-    } else {
-        raw as i32
-    };
+    let v = if raw & 0x0080_0000 != 0 { (raw | 0xFF00_0000) as i32 } else { raw as i32 };
     Some(v)
 }
 
@@ -129,7 +125,11 @@ const AD2_TOP: i32 = 0x3_ffff;
 fn peaks_at_rail(pk: &[u8; 6]) -> bool {
     let s24 = |b: &[u8]| {
         let v = i32::from(b[0]) | i32::from(b[1]) << 8 | i32::from(b[2]) << 16;
-        if v & 0x80_0000 != 0 { v - (1 << 24) } else { v }
+        if v & 0x80_0000 != 0 {
+            v - (1 << 24)
+        } else {
+            v
+        }
     };
     s24(&pk[3..6]) >= AD2_TOP || s24(&pk[0..3]) < -AD2_TOP
 }
@@ -145,7 +145,8 @@ fn load_cal_points(func: u8, range: u8, user: &UserCal) -> Option<(Vec<CalPoint>
 /// A file's points as the decode takes them (the tests' fixtures).
 #[cfg(test)]
 fn parse_cal_points(b: &[u8], func: u8, range: u8) -> Option<Vec<CalPoint>> {
-    super::calibration::parse(b, func, range).map(|pts| pts.iter().map(|p| CalPoint { adc: p.count, ref_value: p.reference }).collect())
+    super::calibration::parse(b, func, range)
+        .map(|pts| pts.iter().map(|p| CalPoint { adc: p.count, ref_value: p.reference }).collect())
 }
 
 /// The largest reference of points (a fixture's full scale).
@@ -252,7 +253,9 @@ fn shunt_ohms(range: i8) -> f64 {
 
 fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
     let s = ad.as_slice();
-    if s.len() < 14 { return None; }
+    if s.len() < 14 {
+        return None;
+    }
     // RMS = R09-R0D (bytes 9-13), 37-bit little-endian value
     let rms = (s[9] as u64)
         | ((s[10] as u64) << 8)
@@ -273,7 +276,12 @@ fn overlay(pairs: &mut Vec<(u8, u8)>, patches: &[(u8, u8)]) {
     }
 }
 
-fn decode_reading(config: Config, ad: &super::frontend::AdRaw, user: &UserCal, dbg: &mut String) -> Option<(f64, bool)> {
+fn decode_reading(
+    config: Config,
+    ad: &super::frontend::AdRaw,
+    user: &UserCal,
+    dbg: &mut String,
+) -> Option<(f64, bool)> {
     let raw1 = decode_ad1_count_raw(ad)?;
     let raw2 = decode_ad2_count_raw(ad).unwrap_or(0);
     let lpf = decode_lpf_count_raw(ad).unwrap_or(0);
@@ -342,9 +350,7 @@ fn decode_resistance(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
         if let Some(refv) = interp_cal(count, &pts) {
             if let Some(ohms) = ref_to_ohms(fs, refv, max_ref) {
                 if !ohms.is_finite() {
-                    dbg.push_str(&format!(
-                        "cal={path} ref={refv:.6} ohms=inf"
-                    ));
+                    dbg.push_str(&format!("cal={path} ref={refv:.6} ohms=inf"));
                     return Some((f64::INFINITY, true));
                 }
                 let overload = ohms.abs() > fs * range::overrange(config.function, config.range);
@@ -356,9 +362,7 @@ fn decode_resistance(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
         }
         dbg.push_str(&format!("cal={path} interp=fail"));
     } else {
-        dbg.push_str(&format!(
-            "cal=none func={func} range={range} fs={fs:.6}"
-        ));
+        dbg.push_str(&format!("cal=none func={func} range={range} fs={fs:.6}"));
     }
 
     // Fallback provisional scaling when calibration files are unavailable.
@@ -430,9 +434,7 @@ fn decode_points_as(
     // a range set by hand shows to where its converter is measured linear (the DC volt 100 mV and 1 V ranges past
     // their overrange); autorange keeps to the overrange (the core's ranges)
     let overload = v.abs() > fs * range::shown_to(config.function, config.range);
-    dbg.push_str(&format!(
-        "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"
-    ));
+    dbg.push_str(&format!("cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"));
     Some((v, overload))
 }
 
@@ -530,10 +532,7 @@ impl GpioOut {
         let base = Path::new("/sys/class/gpio");
         let gpath = base.join(format!("gpio{num}"));
         if !gpath.exists() {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .open(base.join("export"))
-                .map_err(|_| FrontEndError::Bus)?;
+            let mut f = OpenOptions::new().write(true).open(base.join("export")).map_err(|_| FrontEndError::Bus)?;
             write!(f, "{num}").map_err(|_| FrontEndError::Bus)?;
             // wait for udev/sysfs
             for _ in 0..50 {
@@ -544,24 +543,16 @@ impl GpioOut {
             }
         }
         // set direction out, initial low
-        let mut dir = OpenOptions::new()
-            .write(true)
-            .open(gpath.join("direction"))
-            .map_err(|_| FrontEndError::Bus)?;
+        let mut dir = OpenOptions::new().write(true).open(gpath.join("direction")).map_err(|_| FrontEndError::Bus)?;
         dir.write_all(b"low").map_err(|_| FrontEndError::Bus)?;
-        let value = OpenOptions::new()
-            .write(true)
-            .open(gpath.join("value"))
-            .map_err(|_| FrontEndError::Bus)?;
+        let value = OpenOptions::new().write(true).open(gpath.join("value")).map_err(|_| FrontEndError::Bus)?;
         Ok(Self { value })
     }
 
     fn set(&mut self, high: bool) -> Result<(), FrontEndError> {
         use std::io::{Seek, SeekFrom};
         self.value.seek(SeekFrom::Start(0)).map_err(|_| FrontEndError::Bus)?;
-        self.value
-            .write_all(if high { b"1" } else { b"0" })
-            .map_err(|_| FrontEndError::Bus)?;
+        self.value.write_all(if high { b"1" } else { b"0" }).map_err(|_| FrontEndError::Bus)?;
         Ok(())
     }
 }
@@ -782,7 +773,11 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
 
 impl StockFrontEnd<Noop595> {
     /// Open SPI device and create a front end with 595 actuation disabled (noop).
-    pub fn open(spi_path: &str, policy: ActuationPolicy, cal: super::calibration::InForce) -> Result<Self, FrontEndError> {
+    pub fn open(
+        spi_path: &str,
+        policy: ActuationPolicy,
+        cal: super::calibration::InForce,
+    ) -> Result<Self, FrontEndError> {
         let spi = spidev::SpiDev::open(spi_path)?;
         Ok(Self::with(spi, Noop595::default(), policy, cal))
     }
@@ -868,16 +863,23 @@ impl<R: Shift595> StockFrontEnd<R> {
     fn apply(&mut self, stock: &StockConfig) -> Result<(), FrontEndError> {
         if self.policy.hy3131 {
             // ADCInitial: 26 pairs [reg, val] -> write [reg<<1, val]
-            let mut pairs: Vec<(u8, u8)> = (0..26)
-                .map(|i| (stock.hy3131[2 * i], stock.hy3131[2 * i + 1]))
-                .collect();
+            let mut pairs: Vec<(u8, u8)> = (0..26).map(|i| (stock.hy3131[2 * i], stock.hy3131[2 * i + 1])).collect();
             if self.config.function == WireFunction::Acv {
                 // Stock ACV captures show stable R10-R13,R15-R1D not present in T52A58.
                 // Missing these can leave HY3131 RMS/control in wrong state.
                 let defaults: &[(u8, u8)] = &[
-                    (0x10, 0x03), (0x11, 0x00), (0x12, 0x00), (0x13, 0xfc),
-                    (0x15, 0x00), (0x16, 0x00), (0x17, 0x00), (0x18, 0x00),
-                    (0x19, 0x00), (0x1a, 0x00), (0x1b, 0x00), (0x1c, 0x00),
+                    (0x10, 0x03),
+                    (0x11, 0x00),
+                    (0x12, 0x00),
+                    (0x13, 0xfc),
+                    (0x15, 0x00),
+                    (0x16, 0x00),
+                    (0x17, 0x00),
+                    (0x18, 0x00),
+                    (0x19, 0x00),
+                    (0x1a, 0x00),
+                    (0x1b, 0x00),
+                    (0x1c, 0x00),
                     (0x1d, 0xc0),
                 ];
                 for &(r, v) in defaults {
@@ -920,8 +922,12 @@ impl<R: Shift595> StockFrontEnd<R> {
             if matches!((r26, r34), (Some(a2), Some(a3)) if a2 & enad2 != 0 && a3 & enad3 != 0) {
                 // Enable AD3 before AD2 to avoid RMS beat/bad phase.
                 for p in &mut pairs {
-                    if p.0 == 0x26 { p.1 &= !enad2; }
-                    if p.0 == 0x34 { p.1 &= !enad3; }
+                    if p.0 == 0x26 {
+                        p.1 &= !enad2;
+                    }
+                    if p.0 == 0x34 {
+                        p.1 &= !enad3;
+                    }
                 }
                 self.spi.adc_initial(&pairs)?;
                 self.spi.write(&[0x34 << 1, r34.unwrap()])?;
@@ -1067,7 +1073,13 @@ impl<R: Shift595> StockFrontEnd<R> {
                 } else {
                     0.0
                 };
-                dbg.push_str(&format!("pub {}p {:.1}s f={:.4} duty={:.1}% ", self.freq_sum_ctb, span.as_secs_f64(), self.freq_hz, self.freq_duty));
+                dbg.push_str(&format!(
+                    "pub {}p {:.1}s f={:.4} duty={:.1}% ",
+                    self.freq_sum_ctb,
+                    span.as_secs_f64(),
+                    self.freq_hz,
+                    self.freq_duty
+                ));
                 self.freq_sum_ctb = 0;
                 self.freq_sum_n = 0;
                 self.freq_sum_ctc = 0;
@@ -1332,7 +1344,12 @@ impl<R: Shift595> StockFrontEnd<R> {
         };
         let die = die_celsius(tcode, gain);
         self.die = Some(die);
-        eprintln!("opendm858: die {die:.3} C, {} ms (lo {:?} hi {:?})", p.started.elapsed().as_millis(), p.lo_codes, p.codes);
+        eprintln!(
+            "opendm858: die {die:.3} C, {} ms (lo {:?} hi {:?})",
+            p.started.elapsed().as_millis(),
+            p.lo_codes,
+            p.codes
+        );
         Ok(())
     }
 
@@ -1425,11 +1442,8 @@ impl<R: Shift595> StockFrontEnd<R> {
         let mut bytes = [0u8; 16];
         self.spi.acq_data(&mut bytes)?;
         let now = self.epoch.elapsed().as_nanos() as u64;
-        let period = self
-            .last_stock
-            .as_ref()
-            .and_then(|s| super::conversion::row_period_ns(&s.hy3131))
-            .unwrap_or(100_000_000);
+        let period =
+            self.last_stock.as_ref().and_then(|s| super::conversion::row_period_ns(&s.hy3131)).unwrap_or(100_000_000);
         Ok(self.gate.admit(&bytes, now, period).then_some((bytes, now)))
     }
 
@@ -1443,7 +1457,8 @@ impl<R: Shift595> StockFrontEnd<R> {
                 self.last_debug = Some(dbg);
                 let peaks_over = if self.watches_peaks() { self.peaks_seen(value >= 0.0)? } else { false };
                 let extrapolated = matches!(self.config.function, WireFunction::Dcv | WireFunction::Dci)
-                    && decode_ad1_count_raw(&ad).is_some_and(|c| beyond_calibration(&self.config, f64::from(c), value, &self.cal.user()));
+                    && decode_ad1_count_raw(&ad)
+                        .is_some_and(|c| beyond_calibration(&self.config, f64::from(c), value, &self.cal.user()));
                 Ok(RawReading {
                     function: self.config.function,
                     range: self.config.range,
@@ -1528,7 +1543,10 @@ impl<R: Shift595> StockFrontEnd<R> {
         let peaks_over = if self.config.function == WireFunction::Acv {
             let mut pk = [0u8; 6];
             self.spi.read_data(PKHMIN, &mut pk)?;
-            let r29 = self.last_stock.as_ref().and_then(|s| (0..26).find(|&i| s.hy3131[2 * i] == 0x29).map(|i| s.hy3131[2 * i + 1]));
+            let r29 = self
+                .last_stock
+                .as_ref()
+                .and_then(|s| (0..26).find(|&i| s.hy3131[2 * i] == 0x29).map(|i| s.hy3131[2 * i + 1]));
             if let Some(r29) = r29 {
                 self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
                 self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
@@ -1622,7 +1640,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                     self.cap_ctr_restart();
                 }
                 eprintln!("opendm858: configure range={} rate={}", config.range, config.rate as u8);
-                self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
+                self.settle_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
                 self.gate.reset();
                 Ok(())
             }
@@ -1638,7 +1657,6 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             }
         }
     }
-
 
     fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
         if self.probe.is_some() {
@@ -1696,7 +1714,9 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         let Some(stock) = self.last_stock.as_ref() else { return Err(FrontEndError::Invalid) };
         let reg = |r: u8| stock.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == r).map(|p| p[1]);
-        let (Some(r22), Some(r23), Some(r25), Some(r28), Some(r33)) = (reg(0x22), reg(0x23), reg(0x25), reg(0x28), reg(0x33)) else {
+        let (Some(r22), Some(r23), Some(r25), Some(r28), Some(r33)) =
+            (reg(0x22), reg(0x23), reg(0x25), reg(0x28), reg(0x33))
+        else {
             return Err(FrontEndError::Invalid);
         };
         let row = [r22, r23, r25, r28, r33];
@@ -1715,13 +1735,28 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             }
         }
         // AD1 off, the Sensor row's setup on the first output, AD1 on: a restart with an empty filter
-        start.extend([(0x23, PROBE_R23 & !0x80), (0x22, PROBE_R22), (0x25, r25 & !0x30), (0x28, PROBE_R28), (0x33, (r33 & !0x03) | 0x02), (0x23, PROBE_R23)]);
+        start.extend([
+            (0x23, PROBE_R23 & !0x80),
+            (0x22, PROBE_R22),
+            (0x25, r25 & !0x30),
+            (0x28, PROBE_R28),
+            (0x33, (r33 & !0x03) | 0x02),
+            (0x23, PROBE_R23),
+        ]);
         if let Err(e) = start.iter().try_for_each(|&(r, v)| self.spi.write(&[r << 1, v])) {
             self.end_die_probe(&row);
             return Err(e);
         }
         let first = now + std::time::Duration::from_nanos(super::conversion::conversion_period_ns(PROBE_R22));
-        self.probe = Some(DieProbe { row, phase: 0, next: first, codes: Vec::new(), lo: 0.0, lo_codes: Vec::new(), started: now });
+        self.probe = Some(DieProbe {
+            row,
+            phase: 0,
+            next: first,
+            codes: Vec::new(),
+            lo: 0.0,
+            lo_codes: Vec::new(),
+            started: now,
+        });
         Ok(true)
     }
 
@@ -1809,7 +1844,10 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         self.spi.write(&[0x34 << 1, r34])?;
         xr?;
         self.spi.read_data(PKHMIN, &mut pk)?;
-        let r29 = self.last_stock.as_ref().and_then(|s| s.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == 0x29).map(|p| p[1]));
+        let r29 = self
+            .last_stock
+            .as_ref()
+            .and_then(|s| s.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == 0x29).map(|p| p[1]));
         if let Some(r29) = r29 {
             self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
             self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
@@ -1863,7 +1901,11 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         })
     }
 
-    fn decode_block(&mut self, block: &super::frontend::AdRaw, at_ns: u64) -> Result<Option<RawReading>, FrontEndError> {
+    fn decode_block(
+        &mut self,
+        block: &super::frontend::AdRaw,
+        at_ns: u64,
+    ) -> Result<Option<RawReading>, FrontEndError> {
         if !self.policy.hy3131 {
             return Err(FrontEndError::Unsupported);
         }
@@ -1883,7 +1925,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         let stock = stock_config::StockConfig { hy3131: row, m595: byte };
         self.last_stock = Some(stock.clone());
         self.apply(&stock)?;
-        self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
+        self.settle_until =
+            Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
         self.gate.reset();
         Ok(())
     }
@@ -1982,7 +2025,10 @@ mod tests {
         let mut bytes = [0u8; 16];
         bytes[..9].copy_from_slice(&[0x24, 0xa6, 0x08, 0x05, 0x00, 0xd2, 0xe0, 0x01, 0x00]);
         let ad = super::super::frontend::AdRaw { bytes, len: 16 };
-        assert_eq!((ad.ad1(), ad.ad2(), ad.lpf()), (&[0x24, 0xa6, 0x08][..], &[0x05, 0x00, 0xd2][..], &[0xe0, 0x01, 0x00][..]));
+        assert_eq!(
+            (ad.ad1(), ad.ad2(), ad.lpf()),
+            (&[0x24, 0xa6, 0x08][..], &[0x05, 0x00, 0xd2][..], &[0xe0, 0x01, 0x00][..])
+        );
         assert_eq!(decode_ad1_count_raw(&ad), Some(0x08a624));
         // a negative word keeps its sign; a positive one is as it reads
         assert_eq!(decode_ad2_count_raw(&ad), Some(0xd20005 - (1 << 24)));
@@ -2012,13 +2058,29 @@ mod tests {
         assert_eq!(cal_file_of(&cfg(WireFunction::Dci, 6)), Some((2, 5)));
         assert_eq!(cal_file_of(&cfg(WireFunction::Aci, 6)), Some((3, 5)));
         // a DM858's cali_2_5 (a unit's points): the coarse row calibrated to 10 A, some 187,700 counts an ampere
-        let pts: Vec<CalPoint> = [(225.0, 0.0), (563_168.0, 3.0), (1_313_985.0, 7.0), (1_877_502.0, 10.0),
-            (-562_905.0, -3.0), (-1_313_798.0, -7.0), (-1_877_297.0, -10.0)]
-            .map(|(adc, ref_value)| CalPoint { adc, ref_value })
-            .to_vec();
+        let pts: Vec<CalPoint> = [
+            (225.0, 0.0),
+            (563_168.0, 3.0),
+            (1_313_985.0, 7.0),
+            (1_877_502.0, 10.0),
+            (-562_905.0, -3.0),
+            (-1_313_798.0, -7.0),
+            (-1_877_297.0, -10.0),
+        ]
+        .map(|(adc, ref_value)| CalPoint { adc, ref_value })
+        .to_vec();
         let read = |range: i8, amps: f64| {
             let count = 225.0 + amps * 187_727.7;
-            decode_points_as(cfg(WireFunction::Dci, range), count, &pts, full_of(&pts), "t", &mut String::new(), Model::DM858).unwrap()
+            decode_points_as(
+                cfg(WireFunction::Dci, range),
+                count,
+                &pts,
+                full_of(&pts),
+                "t",
+                &mut String::new(),
+                Model::DM858,
+            )
+            .unwrap()
         };
         for range in [5, 6] {
             let (v, over) = read(range, 1.0);
@@ -2027,10 +2089,13 @@ mod tests {
         assert!(read(5, 4.0).1, "4 A is over the 3 A range");
         assert!(!read(6, 4.0).1, "but not the 10 A one");
         // a DM858E's cali_2_5 (the repository's): the fine row calibrated to 3 A, its 3 A range reads it as written
-        let file = std::fs::read(format!("{}/../../kernel/sunxi/caldata/cali_2_5.cal", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let file =
+            std::fs::read(format!("{}/../../kernel/sunxi/caldata/cali_2_5.cal", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let e = parse_cal_points(&file, 2, 5).unwrap();
         let one = e.iter().find(|p| p.ref_value == 1.0).unwrap().adc;
-        let (v, _) = decode_points_as(cfg(WireFunction::Dci, 5), one, &e, full_of(&e), "t", &mut String::new(), Model::DM858E).unwrap();
+        let (v, _) =
+            decode_points_as(cfg(WireFunction::Dci, 5), one, &e, full_of(&e), "t", &mut String::new(), Model::DM858E)
+                .unwrap();
         assert!((v - 1.0).abs() < 1e-9, "{v}");
     }
 
@@ -2067,12 +2132,40 @@ mod tests {
         let hundred = factory.iter().find(|p| p.ref_value == 100.0).unwrap().adc;
         let mut pts = factory.clone();
         pts.push(CalPoint { adc: 7_621_412.0, ref_value: 130.0021 });
-        let read = |count| decode_points_as(cfg(WireFunction::Dcv, 0), count, &pts, full_of(&factory), "t", &mut String::new(), Model::DM858).unwrap().0;
-        assert!((read(hundred) - 0.1).abs() < 1e-12, "the factory's 100 mV point still reads 100 mV: {}", read(hundred));
+        let read = |count| {
+            decode_points_as(
+                cfg(WireFunction::Dcv, 0),
+                count,
+                &pts,
+                full_of(&factory),
+                "t",
+                &mut String::new(),
+                Model::DM858,
+            )
+            .unwrap()
+            .0
+        };
+        assert!(
+            (read(hundred) - 0.1).abs() < 1e-12,
+            "the factory's 100 mV point still reads 100 mV: {}",
+            read(hundred)
+        );
         assert!((read(7_621_412.0) - 0.130_002_1).abs() < 1e-12, "the user's reads as its reference");
         assert!(read(6_744_565.0) > 0.115 && read(6_744_565.0) < 0.116, "between them: on the new segment");
         // below the factory's top point every reading is as it was, to the last bit
-        let factory_only = |count| decode_points_as(cfg(WireFunction::Dcv, 0), count, &factory, full_of(&factory), "t", &mut String::new(), Model::DM858).unwrap().0;
+        let factory_only = |count| {
+            decode_points_as(
+                cfg(WireFunction::Dcv, 0),
+                count,
+                &factory,
+                full_of(&factory),
+                "t",
+                &mut String::new(),
+                Model::DM858,
+            )
+            .unwrap()
+            .0
+        };
         for count in [2_900_000.0, -1_000_000.0, 18_382.0, 5_000_000.0] {
             assert_eq!(read(count).to_bits(), factory_only(count).to_bits(), "{count}");
         }
@@ -2214,7 +2307,8 @@ mod tests {
         for (count, sign) in [(0x7f_fff0i32, 1.0), (-0x7f_fff0, -1.0)] {
             let mut bytes = [0u8; 16];
             bytes[..3].copy_from_slice(&count.to_le_bytes()[..3]);
-            let (v, ov) = decode_reading(cfg, &AdRaw { bytes, len: 16 }, &UserCal::default(), &mut String::new()).unwrap();
+            let (v, ov) =
+                decode_reading(cfg, &AdRaw { bytes, len: 16 }, &UserCal::default(), &mut String::new()).unwrap();
             assert!(ov && v.is_infinite() && v.signum() == sign, "{count}: {v}");
         }
     }

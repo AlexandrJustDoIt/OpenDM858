@@ -3,6 +3,6 @@
 
 //! The meter's inputs on the unit: the touch screen and the front panel.
 
-pub mod panel;
 pub mod gesture;
+pub mod panel;
 pub mod touch;

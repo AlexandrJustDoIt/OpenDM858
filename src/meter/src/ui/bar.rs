@@ -42,7 +42,11 @@ pub(super) struct Bar {
 impl Bar {
     /// The fill from `from` to `to`: none when it is empty or turned around.
     pub fn fill(from: i32, to: i32) -> (i32, i32) {
-        if to > from { (from, to) } else { (0, 0) }
+        if to > from {
+            (from, to)
+        } else {
+            (0, 0)
+        }
     }
 
     /// The drawing's size: the track with what the limits' lines reach past it.
@@ -118,7 +122,18 @@ mod tests {
 
     /// A track of 20 x 2, its range the columns 2 to 18.
     fn bar(fill: (i32, i32)) -> Bar {
-        Bar { w: 20, h: 2, range: (2, 18), fill, ink: INK, limits: [None; 2], ground: G, over: OVER, unlit: UNLIT, limit: LIMIT }
+        Bar {
+            w: 20,
+            h: 2,
+            range: (2, 18),
+            fill,
+            ink: INK,
+            limits: [None; 2],
+            ground: G,
+            over: OVER,
+            unlit: UNLIT,
+            limit: LIMIT,
+        }
     }
 
     /// The drawing of `b` alone, and its width.
@@ -140,7 +155,9 @@ mod tests {
             assert_eq!(row(y), [G; 24], "row {y}");
         }
         // the track: two columns of the card either side, the over-range, the range, the fill in it
-        let track = [vec![G; 2], vec![OVER; 2], vec![UNLIT; 8], vec![INK; 4], vec![UNLIT; 4], vec![OVER; 2], vec![G; 2]].concat();
+        let track =
+            [vec![G; 2], vec![OVER; 2], vec![UNLIT; 8], vec![INK; 4], vec![UNLIT; 4], vec![OVER; 2], vec![G; 2]]
+                .concat();
         assert_eq!(row(3), track);
         assert_eq!(row(4), track);
         // no fill, and one turned around
@@ -156,7 +173,11 @@ mod tests {
         let (px, w) = drawn(&b);
         for y in 0..8 {
             let row = &px[y * w..(y + 1) * w];
-            assert_eq!(row[..4], [G, LIMIT, LIMIT, G], "row {y}: the cut and the line, from two columns before the track");
+            assert_eq!(
+                row[..4],
+                [G, LIMIT, LIMIT, G],
+                "row {y}: the cut and the line, from two columns before the track"
+            );
             assert_eq!(row[SIDE as usize + 10..SIDE as usize + 14], [G, LIMIT, LIMIT, G], "row {y}");
         }
         assert_eq!(px[3 * w + SIDE as usize + 9], UNLIT, "the fill starts under the cut");
@@ -211,7 +232,10 @@ mod tests {
                 b.limits = was.limits;
             }
             if let Some(r) = b.differs(&was) {
-                assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= b.size().0 && r.y + r.h <= b.size().1, "step {step}: {r:?}");
+                assert!(
+                    r.x >= 0 && r.y >= 0 && r.x + r.w <= b.size().0 && r.y + r.h <= b.size().1,
+                    "step {step}: {r:?}"
+                );
                 b.paint(&mut px, w, r.x..r.x + r.w);
             }
             assert!(px == drawn(&b).0, "step {step}: {b:?} over {was:?}");

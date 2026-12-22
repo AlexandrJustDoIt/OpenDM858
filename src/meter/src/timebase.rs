@@ -13,8 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
-use opendm858_hal::dm858::frontend::{EndBracket, TimebaseSample};
 use opendm858_hal::dm858::calibration::CrystalSource;
+use opendm858_hal::dm858::frontend::{EndBracket, TimebaseSample};
 use opendm858_hal::dm858::{calibration, timing};
 
 /// A measurement is used once its brackets bound the crystal this tightly: half the bounds' width, ppb.
@@ -81,10 +81,7 @@ impl Timebase {
     pub fn start(settings: &Path, cal: &calibration::InForce) -> Self {
         let factory = calibration::factory_crystal_ppb();
         if let Some(f) = factory {
-            info!(
-                "the factory's frequency calibration puts the HY3131 crystal at {:+.3} ppm",
-                f as f64 / 1000.0
-            );
+            info!("the factory's frequency calibration puts the HY3131 crystal at {:+.3} ppm", f as f64 / 1000.0);
         }
         let tb = Self::load(Some(settings.with_file_name("timebase.txt")), factory);
         tb.publish(cal);

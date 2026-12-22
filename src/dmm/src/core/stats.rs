@@ -171,15 +171,27 @@ impl Stats {
 
     /// The mean; not a number without readings.
     pub fn mean(&self) -> f64 {
-        if self.w.n == 0 { f64::NAN } else { self.w.mean }
+        if self.w.n == 0 {
+            f64::NAN
+        } else {
+            self.w.mean
+        }
     }
 
     pub fn min(&self) -> f64 {
-        if self.w.n == 0 { f64::NAN } else { self.w.min }
+        if self.w.n == 0 {
+            f64::NAN
+        } else {
+            self.w.min
+        }
     }
 
     pub fn max(&self) -> f64 {
-        if self.w.n == 0 { f64::NAN } else { self.w.max }
+        if self.w.n == 0 {
+            f64::NAN
+        } else {
+            self.w.max
+        }
     }
 
     pub fn sdev(&self) -> f64 {
@@ -243,7 +255,17 @@ mod tests {
     use crate::core::config::ConfigKey;
 
     fn reading(seq: u64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: seq * 100, aperture_ns: 100, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
+        Reading {
+            seq,
+            t_ns: seq * 100,
+            aperture_ns: 100,
+            n: 1,
+            cfg: ConfigKey(0),
+            value,
+            status,
+            aux: None,
+            power: None,
+        }
     }
 
     /// A noisy, offset series that tests the arithmetic: a large mean and a small spread.
@@ -285,7 +307,11 @@ mod tests {
         let (mut all, mut a, mut b) = (Welford::default(), Welford::default(), Welford::default());
         for (i, &x) in v.iter().enumerate() {
             all.add(x);
-            if i < 1234 { a.add(x) } else { b.add(x) }
+            if i < 1234 {
+                a.add(x)
+            } else {
+                b.add(x)
+            }
         }
         a.merge(&b);
         assert_eq!(a.n, all.n);
@@ -324,7 +350,10 @@ mod tests {
         for i in 0..200u64 {
             let t = i as f64 * 0.1;
             let wobble = if i % 2 == 0 { 1e-3 } else { -1e-3 };
-            let r = Reading { t_ns: 5_000_000_000 + i * 100_000_000, ..reading(i, 1000.0 + 2.0 + 3.0 * t + wobble, Status::NONE) };
+            let r = Reading {
+                t_ns: 5_000_000_000 + i * 100_000_000,
+                ..reading(i, 1000.0 + 2.0 + 3.0 * t + wobble, Status::NONE)
+            };
             s.add(&r);
         }
         assert!((s.slope() - 3.0).abs() < 1e-4, "{}", s.slope());

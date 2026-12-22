@@ -209,12 +209,23 @@ mod tests {
     fn a_count_is_the_decade_over_the_rates_counts() {
         let near = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-9;
         assert!(near(resolution(Function::Dcv, 0, Rate::Slow), 1e-6), "100 mV at 5.5 digits reads to a microvolt");
-        assert!(near(resolution(Function::Dcv, 0, Rate::Medium), 1e-5) && near(resolution(Function::Dcv, 0, Rate::Fast), 1e-5));
+        assert!(
+            near(resolution(Function::Dcv, 0, Rate::Medium), 1e-5)
+                && near(resolution(Function::Dcv, 0, Rate::Fast), 1e-5)
+        );
         assert!(near(resolution(Function::Acv, 4, Rate::Slow), 0.01), "750 V takes the 1000 V decade");
-        assert!(near(resolution(Function::Dci, 5, Rate::Slow), 1e-4) && near(resolution(Function::Ohm2, 6, Rate::Slow), 1e3));
+        assert!(
+            near(resolution(Function::Dci, 5, Rate::Slow), 1e-4)
+                && near(resolution(Function::Ohm2, 6, Rate::Slow), 1e3)
+        );
         assert!(near(resolution(Function::Cap, 0, Rate::Slow), 1e-13), "capacitance is 4.5 digits at any rate");
-        assert!(near(resolution(Function::Cont, 0, Rate::Fast), 0.1) && near(resolution(Function::Diode, 0, Rate::Fast), 1e-3));
-        assert!(resolution(Function::Freq, 0, Rate::Slow).is_nan() && resolution(Function::Sensor, 0, Rate::Slow).is_nan());
+        assert!(
+            near(resolution(Function::Cont, 0, Rate::Fast), 0.1)
+                && near(resolution(Function::Diode, 0, Rate::Fast), 1e-3)
+        );
+        assert!(
+            resolution(Function::Freq, 0, Rate::Slow).is_nan() && resolution(Function::Sensor, 0, Rate::Slow).is_nan()
+        );
     }
 
     #[test]

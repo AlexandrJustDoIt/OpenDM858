@@ -154,7 +154,11 @@ pub fn time_label(ago: f64, furthest: f64) -> String {
     } else if furthest < 180.5 {
         format!("-{s} s")
     } else if furthest < 180.5 * 60.0 {
-        if s.is_multiple_of(60) { format!("-{} min", s / 60) } else { format!("-{}:{:02}", s / 60, s % 60) }
+        if s.is_multiple_of(60) {
+            format!("-{} min", s / 60)
+        } else {
+            format!("-{}:{:02}", s / 60, s % 60)
+        }
     } else if s.is_multiple_of(3600) {
         format!("-{} h", s / 3600)
     } else {
@@ -165,7 +169,8 @@ pub fn time_label(ago: f64, furthest: f64) -> String {
 /// The SI prefix the axis's labels are written in: that of its largest magnitude.
 pub fn axis_prefix(axis: &Axis) -> (f64, &'static str) {
     let a = axis.lo.abs().max(axis.hi().abs());
-    const STEPS: [(f64, &str); 7] = [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "\u{b5}"), (1e-9, "n"), (1e-12, "p")];
+    const STEPS: [(f64, &str); 7] =
+        [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "\u{b5}"), (1e-9, "n"), (1e-12, "p")];
     for (factor, prefix) in STEPS {
         if a >= factor {
             return (factor, prefix);
@@ -283,11 +288,17 @@ mod tests {
         assert_eq!([2.500_04, 2.5, 2.499_96].map(|v| mark_text(v, 1.0, d)), ["2.5000", "2.5000", "2.5000"]);
         // millivolts of noise on 1 V at 5.5 digits (a count of 10 uV)
         let d = mark_decimals(Some(1e-5), 0.0002, 1.0);
-        assert_eq!([-0.0035, -0.003_815_2, -0.004_24].map(|v| mark_text(v, 1.0, d)), ["-0.003500", "-0.003815", "-0.004240"]);
+        assert_eq!(
+            [-0.0035, -0.003_815_2, -0.004_24].map(|v| mark_text(v, 1.0, d)),
+            ["-0.003500", "-0.003815", "-0.004240"]
+        );
         // volts on show while the read-out is on 100 mV (a count of 10 uV): a thousandth of the 1 V step
         let d = mark_decimals(Some(1e-5), 1.0, 1.0);
         assert_eq!(d, 3);
-        assert_eq!([4.521_01, 1.670_254, 1.437_072, -0.000_01].map(|v| mark_text(v, 1.0, d)), ["4.521", "1.670", "1.437", "0.000"]);
+        assert_eq!(
+            [4.521_01, 1.670_254, 1.437_072, -0.000_01].map(|v| mark_text(v, 1.0, d)),
+            ["4.521", "1.670", "1.437", "0.000"]
+        );
         // no reading yet: by the axis alone, three places past its labels' (20 mV steps: whole millivolts)
         assert_eq!(mark_decimals(None, 0.02, 1e-3), 3);
         assert_eq!(mark_text(f64::NAN, 1.0, 3), "---");

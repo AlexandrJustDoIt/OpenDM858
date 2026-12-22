@@ -364,12 +364,12 @@ impl Trend {
         self.before_span.unwrap_or(self.span)
     }
 
-
     /// A new span. Paused with a cursor, the cursor keeps its place on the chart: the span zooms about it.
     pub fn set_span(&mut self, span: TrendSpan, now_ns: u64) {
         let old = self.seconds();
         self.free = None;
-        let (Some(c), TrendView::Paused { right_ns }, Some(old), Some(new)) = (self.cursors[0], self.view, old, span.seconds())
+        let (Some(c), TrendView::Paused { right_ns }, Some(old), Some(new)) =
+            (self.cursors[0], self.view, old, span.seconds())
         else {
             self.span = span;
             return;
@@ -556,7 +556,14 @@ mod tests {
 
     #[test]
     fn a_span_between_the_presets_reads_in_the_unit_of_its_size() {
-        for (s, text) in [(37.24, "37 s"), (162.0, "162 s"), (195.0, "3.3 min"), (2700.0, "45 min"), (5040.0, "1.4 h"), (43_200.0, "12 h")] {
+        for (s, text) in [
+            (37.24, "37 s"),
+            (162.0, "162 s"),
+            (195.0, "3.3 min"),
+            (2700.0, "45 min"),
+            (5040.0, "1.4 h"),
+            (43_200.0, "12 h"),
+        ] {
             assert_eq!(span_text(s), text);
         }
     }
@@ -602,7 +609,10 @@ mod tests {
         assert!(t.is_paused() && t.cursors[0].is_some());
         // the second tap, at the same moment and 10 px off: everything as before the gestures
         t.tap(410, &a);
-        assert_eq!((t.view, t.cursors, t.span, t.free, t.zoom_y), (TrendView::Live, [None; 2], TrendSpan::M1, None, 1.0));
+        assert_eq!(
+            (t.view, t.cursors, t.span, t.free, t.zoom_y),
+            (TrendView::Live, [None; 2], TrendSpan::M1, None, 1.0)
+        );
         // 300 px apart: two cursors
         t.tap(500, &a);
         t.tap(200, &a);

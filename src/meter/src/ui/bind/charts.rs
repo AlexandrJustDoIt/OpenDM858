@@ -3,16 +3,16 @@
 
 //! The section's charts: the trend, the histogram, the 2ND reading's trace; their axes, scale labels and marks.
 
+use super::reading::{cells, shown};
+use super::section::Writer;
+use super::{sync_rows, Binding, TrendChart};
+use crate::app::{App, TrendScale};
+use crate::ui::plot::{Arrow, ColPx, HistPlot, Label, Mark, Picture, Plot};
+use crate::ui::scale;
+use crate::ui::{AxisLabel, BarLabel, MainWindow, Meter as UiMeter, Theme as UiTheme};
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_render::Rect;
 use slint::{Color, ComponentHandle, SharedString};
-use crate::app::{App, TrendScale};
-use crate::ui::{AxisLabel, BarLabel, MainWindow, Meter as UiMeter, Theme as UiTheme};
-use crate::ui::plot::{Arrow, ColPx, HistPlot, Label, Mark, Picture, Plot};
-use crate::ui::scale;
-use super::{sync_rows, Binding, TrendChart};
-use super::reading::{cells, shown};
-use super::section::Writer;
 
 /// The time lines of a chart `n` columns wide, a column `dt` seconds, whose right edge is `behind` seconds before now:
 /// at fixed distances from the right edge, so the readings scroll under them. Each with its column and how long before
@@ -211,7 +211,9 @@ pub(super) fn push_trend(
     let axis = match app.trend.scale {
         // the readings, and the limits while they are on
         TrendScale::Auto => {
-            let lim = app.meter.limits().on.then(|| (app.meter.limits().lo.min(app.meter.limits().hi), app.meter.limits().lo.max(app.meter.limits().hi)));
+            let lim = app.meter.limits().on.then(|| {
+                (app.meter.limits().lo.min(app.meter.limits().hi), app.meter.limits().lo.max(app.meter.limits().hi))
+            });
             let both = match (data, lim) {
                 (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
                 (d, None) => d,
@@ -288,9 +290,23 @@ pub(super) fn push_trend(
     // the prefix factor and the step the labels are written by, for the marks and the cursor too
     let mut written: Option<(f64, f64)> = None;
     if extent.is_some() {
-        plot.marks = marks.iter().filter(|m| inside(m.0)).map(|&(v, colour, dashed)| Mark { row: row(v), colour, dashed }).collect();
+        plot.marks = marks
+            .iter()
+            .filter(|m| inside(m.0))
+            .map(|&(v, colour, dashed)| Mark { row: row(v), colour, dashed })
+            .collect();
         // beyond the scale by more than half a row, as the arrows have it
-        let beyond = |v: f64| place(v).map_or(0, |y| if y < -0.5 { -1 } else if y > last_row + 0.5 { 1 } else { 0 });
+        let beyond = |v: f64| {
+            place(v).map_or(0, |y| {
+                if y < -0.5 {
+                    -1
+                } else if y > last_row + 0.5 {
+                    1
+                } else {
+                    0
+                }
+            })
+        };
         for (px, c) in plot.cols.iter_mut().zip(&chart.cols.cols) {
             *px = col_px(c, |v| row(v - off), |v| beyond(v - off));
         }
@@ -372,7 +388,8 @@ pub(super) fn push_trend(
     let (ox, oy) = ((gx - band.x) as f32, (gy - band.y) as f32);
     let (dim, quiet, ink) = (rgb(theme.get_dim()), rgb(theme.get_label()), rgb(theme.get_text()));
     let glyphs = &b.glyphs;
-    let mut labels = chart_labels(glyphs, (ox, oy), (n, rows), &unit, &ylabels, &time_labels(&lines, n, dt, behind), dim);
+    let mut labels =
+        chart_labels(glyphs, (ox, oy), (n, rows), &unit, &ylabels, &time_labels(&lines, n, dt, behind), dim);
     let sx = ox + n as f32 + 14.0;
     if !strip.is_empty() {
         label(&mut labels, sx, oy + 4.0, &unit, 12, dim);
@@ -409,7 +426,8 @@ pub(super) fn push_trend(
 }
 
 /// The steps of the histogram's share scale, in percent of the readings.
-pub(super) const SHARE_STEPS: [f64; 15] = [1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0];
+pub(super) const SHARE_STEPS: [f64; 15] =
+    [1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 30.0, 40.0, 50.0, 60.0, 80.0, 100.0];
 
 /// The top of the share scale for a tallest bar of `share` percent, from the top before (0: none): the first step
 /// that holds the bar; up as soon as the bar passes it, down only once the bar is well under the step below, so the
@@ -504,7 +522,11 @@ pub(super) fn push_hist(
                 }
             }
             if app.meter.limits().on {
-                plot.limits = [app.meter.limits().lo, app.meter.limits().hi].into_iter().filter(|&v| a.contains(v, v)).map(col).collect();
+                plot.limits = [app.meter.limits().lo, app.meter.limits().hi]
+                    .into_iter()
+                    .filter(|&v| a.contains(v, v))
+                    .map(col)
+                    .collect();
             }
             // the scale's middle: half its top (zero is the value scale's line, the top line carries the unit)
             let half = chart.hist_top / 2.0;
@@ -515,11 +537,14 @@ pub(super) fn push_hist(
                 Some(p) => (p.factor, p.prefix),
                 None => scale::axis_prefix(&a),
             };
-            let unit = format!("{prefix}{}", match app.meter.calculation() {
-                Calculation::Db => "dB",
-                Calculation::Dbm => "dBm",
-                _ => app.meter.settings().unit().symbol(),
-            });
+            let unit = format!(
+                "{prefix}{}",
+                match app.meter.calculation() {
+                    Calculation::Db => "dB",
+                    Calculation::Dbm => "dBm",
+                    _ => app.meter.settings().unit().symbol(),
+                }
+            );
             for (i, text) in scale::axis_labels(&a, factor).iter().enumerate() {
                 let zero = text.bytes().all(|c| matches!(c, b'0' | b'.' | b'-'));
                 let mut label = hung(text, i as f32 / a.n as f32);
@@ -528,7 +553,12 @@ pub(super) fn push_hist(
             }
         }
     }
-    let at = Rect::new(ui.get_trend_grid_x().round() as i32, ui.get_trend_grid_y().round() as i32, plot.w as i32, plot.h as i32);
+    let at = Rect::new(
+        ui.get_trend_grid_x().round() as i32,
+        ui.get_trend_grid_y().round() as i32,
+        plot.w as i32,
+        plot.h as i32,
+    );
     b.draw_chart(ui, at, &mut chart.hist_plot, plot, |p, px, stride| p.draw(px, stride));
     sync_rows(&b.ylabels, ylabels);
     sync_rows(&b.xlabels, xlabels);
@@ -605,7 +635,15 @@ pub(super) fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
                 plot.hlines = (1..a.n).map(|i| row(a.value(i))).collect();
                 for (px, c) in plot.cols.iter_mut().zip(&chart.cols.cols) {
                     // (its scale holds every reading it goes by; one from before a range set by hand may lie beyond)
-                    *px = col_px(c, row, |v| if v > a.hi() { -1 } else if v < a.lo { 1 } else { 0 });
+                    *px = col_px(c, row, |v| {
+                        if v > a.hi() {
+                            -1
+                        } else if v < a.lo {
+                            1
+                        } else {
+                            0
+                        }
+                    });
                 }
                 // its scale in its read-out's prefix
                 let places = s.last.as_ref().and_then(|r| crate::app::places(r, settings.rate));
@@ -615,7 +653,12 @@ pub(super) fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
             }
         }
     }
-    let at = Rect::new(ui.get_second_grid_x().round() as i32, ui.get_trend_grid_y().round() as i32, plot.w as i32, plot.h as i32);
+    let at = Rect::new(
+        ui.get_second_grid_x().round() as i32,
+        ui.get_trend_grid_y().round() as i32,
+        plot.w as i32,
+        plot.h as i32,
+    );
     b.draw_chart(ui, at, &mut chart.plot, plot, |p, px, stride| p.draw(px, stride));
     g.set_second_chart_unit(unit.into());
     sync_rows(&b.ylabels2, ylabels);
@@ -644,7 +687,11 @@ pub(super) const TRACE_JOIN_S: f64 = 2.0;
 
 /// A column's pixels: its readings at the rows `row` gives them (the edge's for one beyond the scale), and where
 /// `beyond` says its average lies: -1 over the scale's top, 1 under its bottom, 0 on it.
-pub(super) fn col_px(c: &opendm858_dmm::core::columns::Column, row: impl Fn(f64) -> u32, beyond: impl Fn(f64) -> i8) -> ColPx {
+pub(super) fn col_px(
+    c: &opendm858_dmm::core::columns::Column,
+    row: impl Fn(f64) -> u32,
+    beyond: impl Fn(f64) -> i8,
+) -> ColPx {
     ColPx {
         data: c.n > 0,
         first: row(c.first),
@@ -686,7 +733,12 @@ pub(in crate::ui) fn trend_min_span(app: &App) -> f64 {
 
 /// [`trend_min_span`] for a read-out in `function` at `rate` showing `last`: a count of the places it is written in
 /// (a counter, continuity and a temperature have them from the reading alone); before a reading, of its range.
-pub(super) fn min_span(calculation: Calculation, function: Function, rate: Rate, last: Option<&opendm858_dmm::Reading>) -> f64 {
+pub(super) fn min_span(
+    calculation: Calculation,
+    function: Function,
+    rate: Rate,
+    last: Option<&opendm858_dmm::Reading>,
+) -> f64 {
     if let Some(p) = last.and_then(|r| crate::app::places(r, rate)) {
         return 10f64.powi(-(p.dec as i32)) * p.factor;
     }
@@ -699,7 +751,11 @@ pub(super) fn min_span(calculation: Calculation, function: Function, rate: Rate,
     };
     let fs = opendm858_hal::dm858::range::reading_full_scale(function.wire(), index as i8);
     let counts = if rate == Rate::Slow { 100_000.0 } else { 10_000.0 };
-    if fs > 0.0 { fs / counts } else { 0.0 }
+    if fs > 0.0 {
+        fs / counts
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]

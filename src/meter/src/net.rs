@@ -41,7 +41,6 @@ pub struct LinkStatus {
     pub ip: String,
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetConfig {
     pub mode: NetMode,
@@ -208,7 +207,10 @@ pub fn parse_scan(text: &str) -> Vec<WifiNet> {
             net.dbm = s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()).map(|v| v.round() as i32);
         } else if let Some(s) = l.strip_prefix("SSID:") {
             net.ssid = s.trim().to_string();
-        } else if l.starts_with("RSN:") || l.starts_with("WPA:") || (l.starts_with("capability:") && l.contains("Privacy")) {
+        } else if l.starts_with("RSN:")
+            || l.starts_with("WPA:")
+            || (l.starts_with("capability:") && l.contains("Privacy"))
+        {
             net.secured = true;
         }
     }
@@ -244,7 +246,13 @@ pub fn scan_wifi_networks() -> Vec<WifiNet> {
 /// The pretend stick's networks, for the previews and the scripts.
 pub fn fake_networks() -> Vec<WifiNet> {
     let net = |ssid: &str, dbm, secured| WifiNet { ssid: ssid.into(), dbm: Some(dbm), secured };
-    vec![net("MyWiFi", -48, true), net("Lab-2G", -60, true), net("Lab-5G", -67, true), net("Home", -74, true), net("Guest", -81, false)]
+    vec![
+        net("MyWiFi", -48, true),
+        net("Lab-2G", -60, true),
+        net("Lab-5G", -67, true),
+        net("Home", -74, true),
+        net("Guest", -81, false),
+    ]
 }
 
 /// What the settings say of the wire: whether it is a USB adapter's, whether a cable is in, its hardware address, and
@@ -274,16 +282,21 @@ pub fn wire_facts() -> Option<WireFacts> {
 /// The gateway of `iface` in `/proc/net/route`: its default route's. The kernel writes an address as the number its
 /// four bytes are in the machine's own order.
 pub fn route_gateway(route: &str, iface: &str) -> Option<String> {
-    route.lines().skip(1).find_map(|line| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        (f.len() > 2 && f[0] == iface && f[1] == "00000000").then(|| u32::from_str_radix(f[2], 16).ok()).flatten()
-    })
-    .map(|gw| std::net::Ipv4Addr::from(gw.to_ne_bytes()).to_string())
+    route
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.len() > 2 && f[0] == iface && f[1] == "00000000").then(|| u32::from_str_radix(f[2], 16).ok()).flatten()
+        })
+        .map(|gw| std::net::Ipv4Addr::from(gw.to_ne_bytes()).to_string())
 }
 
 /// The first name server of a `resolv.conf`.
 pub fn resolv_dns(text: &str) -> Option<String> {
-    text.lines().find_map(|l| l.trim().strip_prefix("nameserver").map(|s| s.trim().to_string())).filter(|s| !s.is_empty())
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("nameserver").map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
 }
 
 /// A wired interface as the meter finds it: its name, whether it hangs on USB (an Ethernet adapter and not the
@@ -423,7 +436,9 @@ pub enum NetEvent {
     Applied(Result<String, String>),
     Scanned(Vec<WifiNet>),
     /// The cable moved: the wire is a USB adapter's interface now, or the meter's own.
-    Wire { usb: bool },
+    Wire {
+        usb: bool,
+    },
     /// Wi-Fi was stopped: its stick kept dropping off USB ([`StickDrops`]).
     WifiStopped,
 }
@@ -488,14 +503,18 @@ mod linux {
             .filter(|n| {
                 let dir = format!("/sys/class/net/{n}");
                 let ethernet = std::fs::read_to_string(format!("{dir}/type")).is_ok_and(|t| t.trim() == "1");
-                let wireless = ["wireless", "phy80211"].iter().any(|d| std::path::Path::new(&format!("{dir}/{d}")).exists());
+                let wireless =
+                    ["wireless", "phy80211"].iter().any(|d| std::path::Path::new(&format!("{dir}/{d}")).exists());
                 ethernet && !wireless && n != "lo"
             })
             .map(|name| {
                 let dir = format!("/sys/class/net/{name}");
                 // the device behind it: an adapter's sits under the USB host's (.../usb1/1-1/1-1.4/...)
-                let usb = std::fs::canonicalize(format!("{dir}/device"))
-                    .is_ok_and(|d| d.components().any(|c| c.as_os_str().to_str().is_some_and(|c| c.starts_with("usb") && c[3..].parse::<u32>().is_ok())));
+                let usb = std::fs::canonicalize(format!("{dir}/device")).is_ok_and(|d| {
+                    d.components().any(|c| {
+                        c.as_os_str().to_str().is_some_and(|c| c.starts_with("usb") && c[3..].parse::<u32>().is_ok())
+                    })
+                });
                 // (an interface that is down has no carrier to read: the file fails)
                 let carrier = std::fs::read_to_string(format!("{dir}/carrier")).is_ok_and(|c| c.trim() == "1");
                 super::Wired { name, usb, carrier }
@@ -616,7 +635,8 @@ mod linux {
         let wpid = format!("/var/run/udhcpc.{wlan}.pid");
         // -A 3: the client asks at once, before the dongle has joined (a dongle starting cold takes ten seconds
         // and more), and its own pause before it asks again is twenty seconds - the address came half a minute late
-        run("udhcpc", &["-i", wlan, "-s", UDHCPC_SCRIPT, "-p", &wpid, "-b", "-A", "3"]).map_err(|e| format!("WiFi DHCP: {e}"))?;
+        run("udhcpc", &["-i", wlan, "-s", UDHCPC_SCRIPT, "-p", &wpid, "-b", "-A", "3"])
+            .map_err(|e| format!("WiFi DHCP: {e}"))?;
         Ok(wlan.to_string())
     }
 
@@ -712,7 +732,8 @@ mod linux {
     /// The wired interface the settings sit on now: the one with a DHCP client of its own, or with an address.
     fn settled_wire(found: &[super::Wired]) -> Option<String> {
         let has = |w: &&super::Wired| {
-            std::path::Path::new(&format!("/var/run/udhcpc.{}.pid", w.name)).exists() || read_iface_ipv4(&w.name).is_some()
+            std::path::Path::new(&format!("/var/run/udhcpc.{}.pid", w.name)).exists()
+                || read_iface_ipv4(&w.name).is_some()
         };
         found.iter().find(has).map(|w| w.name.clone())
     }
@@ -810,7 +831,8 @@ mod linux {
         let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         *IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg.clone());
         let found = wired_ifaces();
-        let iface = super::pick_wire(&found).map(str::to_string).ok_or_else(|| "no network interface found".to_string())?;
+        let iface =
+            super::pick_wire(&found).map(str::to_string).ok_or_else(|| "no network interface found".to_string())?;
         let _ = std::fs::create_dir_all("/etc");
         let _ = std::fs::create_dir_all("/var/run");
 
@@ -844,8 +866,15 @@ mod linux {
         if !std::path::Path::new("/usr/sbin/dropbear").exists() && !std::path::Path::new("/bin/dropbear").exists() {
             return Err("dropbear binary not found".into());
         }
-        let dropbear = if std::path::Path::new("/usr/sbin/dropbear").exists() { "/usr/sbin/dropbear" } else { "/bin/dropbear" };
-        let dropbearkey = if std::path::Path::new("/usr/bin/dropbearkey").exists() { "/usr/bin/dropbearkey" } else if std::path::Path::new("/bin/dropbearkey").exists() { "/bin/dropbearkey" } else { "" };
+        let dropbear =
+            if std::path::Path::new("/usr/sbin/dropbear").exists() { "/usr/sbin/dropbear" } else { "/bin/dropbear" };
+        let dropbearkey = if std::path::Path::new("/usr/bin/dropbearkey").exists() {
+            "/usr/bin/dropbearkey"
+        } else if std::path::Path::new("/bin/dropbearkey").exists() {
+            "/bin/dropbearkey"
+        } else {
+            ""
+        };
         let _ = std::fs::create_dir_all("/etc/dropbear");
         let _ = std::fs::create_dir_all("/root");
         let _ = std::fs::create_dir_all("/var/log");
@@ -908,9 +937,13 @@ mod linux {
 
     fn mask_to_prefix(mask: &str) -> Option<u8> {
         let parts: Vec<u8> = mask.trim().split('.').filter_map(|p| p.parse().ok()).collect();
-        if parts.len() != 4 { return None; }
+        if parts.len() != 4 {
+            return None;
+        }
         let mut n: u32 = 0;
-        for p in parts { n = (n << 8) | p as u32; }
+        for p in parts {
+            n = (n << 8) | p as u32;
+        }
         Some(n.count_ones() as u8)
     }
 }
@@ -929,9 +962,21 @@ mod tests {
     fn the_wire_is_where_the_cable_is() {
         assert_eq!(pick_wire(&[]), None);
         assert_eq!(pick_wire(&[wired("eth0", false, false)]), Some("eth0"), "the only one, cable or not");
-        assert_eq!(pick_wire(&[wired("eth0", false, false), wired("eth1", true, true)]), Some("eth1"), "the cable is in the adapter");
-        assert_eq!(pick_wire(&[wired("eth0", false, true), wired("eth1", true, true)]), Some("eth0"), "both: the meter's own");
-        assert_eq!(pick_wire(&[wired("eth0", false, false), wired("eth1", true, false)]), Some("eth0"), "neither: the meter's own");
+        assert_eq!(
+            pick_wire(&[wired("eth0", false, false), wired("eth1", true, true)]),
+            Some("eth1"),
+            "the cable is in the adapter"
+        );
+        assert_eq!(
+            pick_wire(&[wired("eth0", false, true), wired("eth1", true, true)]),
+            Some("eth0"),
+            "both: the meter's own"
+        );
+        assert_eq!(
+            pick_wire(&[wired("eth0", false, false), wired("eth1", true, false)]),
+            Some("eth0"),
+            "neither: the meter's own"
+        );
         // the names say nothing of which is the meter's: an adapter found first is eth0
         assert_eq!(pick_wire(&[wired("eth0", true, true), wired("eth1", false, true)]), Some("eth1"));
         assert_eq!(pick_wire(&[wired("eth0", true, false), wired("eth1", false, false)]), Some("eth1"));
@@ -946,7 +991,8 @@ mod tests {
         let own = |c| wired("eth0", false, c);
         let adapter = |c| wired("eth1", true, c);
         let name = |s: &str| Some(s.to_string());
-        let moved = |from: Option<&str>, to: &str| Some(WireNews::Moved { from: from.map(str::to_string), to: name(to) });
+        let moved =
+            |from: Option<&str>, to: &str| Some(WireNews::Moved { from: from.map(str::to_string), to: name(to) });
         let mut f = WireFollow::new(name("eth0"));
         // the cable in the meter: nothing to say, however long
         for _ in 0..3 {
@@ -1096,14 +1142,20 @@ BSS 00:00:5e:00:53:05(on wlan0)
         assert_eq!(route_gateway(&route, "eth0").as_deref(), Some("192.0.2.1"));
         assert_eq!(route_gateway(&route, "eth1").as_deref(), Some("198.51.100.1"));
         assert_eq!(route_gateway(&route, "eth2"), None);
-        assert_eq!(resolv_dns("# by udhcpc\nsearch lan\nnameserver 192.0.2.53\nnameserver 192.0.2.54\n").as_deref(), Some("192.0.2.53"));
+        assert_eq!(
+            resolv_dns("# by udhcpc\nsearch lan\nnameserver 192.0.2.53\nnameserver 192.0.2.54\n").as_deref(),
+            Some("192.0.2.53")
+        );
         assert_eq!(resolv_dns("search lan\n"), None);
     }
 
     #[test]
     fn a_dhcp_client_is_known_by_its_interface() {
         let words = |line: &'static str| -> Vec<&'static [u8]> { line.split(' ').map(str::as_bytes).collect() };
-        assert!(is_dhcp_client_of(&words("udhcpc -i eth0 -s /etc/udhcpc.script -p /var/run/udhcpc.eth0.pid -b"), "eth0"));
+        assert!(is_dhcp_client_of(
+            &words("udhcpc -i eth0 -s /etc/udhcpc.script -p /var/run/udhcpc.eth0.pid -b"),
+            "eth0"
+        ));
         assert!(is_dhcp_client_of(&words("/sbin/udhcpc -x hostname:DM858 -i eth1 -b"), "eth1"));
         assert!(!is_dhcp_client_of(&words("udhcpc -i eth0 -b"), "eth1"), "another interface's");
         assert!(!is_dhcp_client_of(&words("udhcpc -i eth10 -b"), "eth1"), "a longer name is another interface");

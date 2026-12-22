@@ -205,9 +205,29 @@ mod tests {
     fn a_contact_about_the_threshold_sounds_on_once_started() {
         let mut b = Beeper::default();
         // a light touch: over the threshold, then under it once, then about it
-        let out = run(&mut b, 0, P, &[cont(Some(14.0)), cont(Some(12.0)), cont(Some(9.5)), cont(Some(13.0)),
-            cont(Some(19.9)), cont(Some(11.0)), cont(Some(16.0)), cont(Some(19.0)), cont(Some(12.5)), cont(Some(15.0)),
-            cont(Some(17.0)), cont(Some(20.5)), cont(Some(25.0)), cont(Some(30.0)), cont(Some(30.0)), cont(Some(30.0))]);
+        let out = run(
+            &mut b,
+            0,
+            P,
+            &[
+                cont(Some(14.0)),
+                cont(Some(12.0)),
+                cont(Some(9.5)),
+                cont(Some(13.0)),
+                cont(Some(19.9)),
+                cont(Some(11.0)),
+                cont(Some(16.0)),
+                cont(Some(19.0)),
+                cont(Some(12.5)),
+                cont(Some(15.0)),
+                cont(Some(17.0)),
+                cont(Some(20.5)),
+                cont(Some(25.0)),
+                cont(Some(30.0)),
+                cont(Some(30.0)),
+                cont(Some(30.0)),
+            ],
+        );
         // on at the first under 10 ohms, on while under 20, off a hold after the last
         assert_eq!(out, vec![(2 * P, true), (10 * P + 5 * P / 2, false)]);
         // before it started, under twice the threshold is not enough
@@ -218,8 +238,23 @@ mod tests {
     #[test]
     fn a_touch_of_one_conversion_is_heard_for_the_shortest_beep() {
         let mut b = Beeper::default();
-        let out = run(&mut b, 0, P, &[cont(Some(1.0)), cont(None), cont(None), cont(None), cont(None), cont(None),
-            cont(None), cont(None), cont(None), cont(None)]);
+        let out = run(
+            &mut b,
+            0,
+            P,
+            &[
+                cont(Some(1.0)),
+                cont(None),
+                cont(None),
+                cont(None),
+                cont(None),
+                cont(None),
+                cont(None),
+                cont(None),
+                cont(None),
+                cont(None),
+            ],
+        );
         assert_eq!(out, vec![(0, true), (MIN_ON_NS, false)]);
     }
 

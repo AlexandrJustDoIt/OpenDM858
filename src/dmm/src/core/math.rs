@@ -63,9 +63,14 @@ impl Calculation {
 pub enum Quantity {
     Measured,
     /// The DM858's dB: the reading as a power in dBm, less the dB reference in dBm, both at the reference resistance.
-    Db { ohm: f64, reference: f64 },
+    Db {
+        ohm: f64,
+        reference: f64,
+    },
     /// 10 log10(v^2 / ohm / 1 mW).
-    Dbm { ohm: f64 },
+    Dbm {
+        ohm: f64,
+    },
 }
 
 /// A voltage as a power in dBm at `ohm`; not a number where it has none (0 V).

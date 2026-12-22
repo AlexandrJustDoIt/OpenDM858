@@ -4,9 +4,9 @@
 //! The running meter: measure, read the inputs and redraw, until killed.
 
 use crate::app;
-use crate::kms::{now_us, Display};
 use crate::input::panel::{panel_action, panel_frame_log, panel_led_sync, PanelInput};
 use crate::input::touch::TouchInput;
+use crate::kms::{now_us, Display};
 use crate::view::View;
 use crate::{make_app, script, serve, HwOpts};
 use opendm858_render::Rect;
@@ -24,7 +24,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             None
         }
     });
-    let mut stats = std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(0, Default::default()));
+    let mut stats =
+        std::env::var("OPEN_DM_UI_STATS").is_ok_and(|v| v == "1").then(|| Stats::new(0, Default::default()));
     let mut first_frame = true;
     let scpi_cfg = crate::scpi::config(hw.scpi.as_deref(), hw.vxi11.as_deref(), true);
     let mut app = make_app(hw, Some(app::App::default_state_path()), app::Clock::System);
@@ -109,8 +110,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut held_at = 0u64; // when the held frame is flipped in
     let mut held_draw = std::time::Duration::ZERO;
     let mut held_draw_cpu = std::time::Duration::ZERO; // the loop thread's own CPU in the drawing
-    // The bar is not paced: when its conversion changes it is drawn alone and flipped in at the next vblank, with a
-    // frame held for its slot if there is one, and never waits for a flip on its way. Its own flips leave the pace be.
+                                                       // The bar is not paced: when its conversion changes it is drawn alone and flipped in at the next vblank, with a
+                                                       // frame held for its slot if there is one, and never waits for a flip on its way. Its own flips leave the pace be.
     let mut bar_drawn = None; // the bar's conversion last drawn
     let mut held_bar_only = false; // what is held is the bar alone
     let mut flipped_bar_only = false; // so was the last flip
@@ -144,7 +145,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         for f in panel.poll() {
             let msg = panel_frame_log(f);
             info!("panel {msg}");
-            if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log") {
+            if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log")
+            {
                 use std::io::Write;
                 let _ = writeln!(logf, "panel {msg}");
             }
@@ -506,4 +508,3 @@ struct Snapshot {
     soc_c: Option<f64>,
     cpu_mhz: u32,
 }
-

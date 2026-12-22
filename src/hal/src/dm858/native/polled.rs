@@ -49,13 +49,7 @@ impl<F: FrontEnd> Polled<F> {
             cfg: None,
             epoch: 0,
             index: 0,
-            timing: Timing {
-                period_ns: 1,
-                settle_ns: 0,
-                discard: 1,
-                combine: Combine::Mean,
-                tail_ns: 0,
-            },
+            timing: Timing { period_ns: 1, settle_ns: 0, discard: 1, combine: Combine::Mean, tail_ns: 0 },
             last: None,
         }
     }
@@ -124,9 +118,7 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
     }
     if f == WireFunction::Sensor && cfg.sensor.is_tc() {
         let cj = raw.internal_temp_c;
-        value = cj
-            .and_then(|cj| tc_emf(cfg.sensor, raw.value - cj))
-            .map_or(f64::NAN, |mv| mv * 1e-3);
+        value = cj.and_then(|cj| tc_emf(cfg.sensor, raw.value - cj)).map_or(f64::NAN, |mv| mv * 1e-3);
         aux = cj.map(|c| c as f32);
     }
     (value, flags, aux)
@@ -389,7 +381,11 @@ mod tests {
         let p = a.probe_die(2).unwrap().expect("a pause");
         assert_eq!((p.epoch, p.timing), (c.epoch + 1, c.timing));
         for t in 3..5 {
-            assert_eq!(a.poll(t), Ok(Poll::Pending { due_ns: t + PROBE_POLL_NS }), "nothing while it runs, looked at soon");
+            assert_eq!(
+                a.poll(t),
+                Ok(Poll::Pending { due_ns: t + PROBE_POLL_NS }),
+                "nothing while it runs, looked at soon"
+            );
         }
         assert_eq!(a.take_die(), None, "not before it ends");
         assert!(matches!(a.poll(5), Ok(Poll::Pending { .. })), "the read that ends it");

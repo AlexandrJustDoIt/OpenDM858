@@ -40,7 +40,8 @@ pub(super) fn install_package_on(d: &BootDisk, pkg: &Path, tmp: &Path) -> Result
         if !status.success() {
             return Err(format!("{}: unpack failed", pkg.display()));
         }
-        let img = find_file(tmp, &|p| p.extension().is_some_and(|x| x == "img")).ok_or("no boot image in the package")?;
+        let img =
+            find_file(tmp, &|p| p.extension().is_some_and(|x| x == "img")).ok_or("no boot image in the package")?;
         (img, find_file(tmp, &|p| p.file_name().is_some_and(|n| n == OUR_LOADER)))
     };
     let mut head = vec![0u8; 64];
@@ -142,10 +143,8 @@ impl App {
     /// script's `install` command: the "Install this update?" question, its path kept until it is answered.
     pub fn install_from(&mut self, path: &str) -> Result<(), String> {
         let p = std::path::Path::new(path);
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .ok_or_else(|| format!("{path}: no file name"))?;
+        let name =
+            p.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| format!("{path}: no file name"))?;
         if !p.is_file() {
             return Err(format!("{path}: no such file"));
         }

@@ -68,7 +68,11 @@ impl App {
 
     /// The host name the meter should have: the user's, else its own (`DM858-<serial>`, as the boot makes it).
     pub fn wanted_host_name(&self) -> String {
-        if self.network.host_name_set.is_empty() { auto_host_name() } else { self.network.host_name_set.clone() }
+        if self.network.host_name_set.is_empty() {
+            auto_host_name()
+        } else {
+            self.network.host_name_set.clone()
+        }
     }
 
     /// Gives the meter the name the user typed (blank: its own back): on the network at once - the kernel's host name,
@@ -263,7 +267,8 @@ impl Instrument for Remote<'_> {
     fn owned(&self) -> Owned {
         let app = &*self.app;
         let name = app.service_name();
-        let resolved = if app.programs.mdns.resolved.is_empty() { name.clone() } else { app.programs.mdns.resolved.clone() };
+        let resolved =
+            if app.programs.mdns.resolved.is_empty() { name.clone() } else { app.programs.mdns.resolved.clone() };
         Owned {
             beeper: app.beeper,
             display: app.programs.display_on,
@@ -273,7 +278,11 @@ impl Instrument for Remote<'_> {
             mdns: app.programs.mdns.on,
             mdns_name: name,
             mdns_resolved: resolved,
-            mdns_host: if app.network.host_name.is_empty() { String::new() } else { format!("{}.local", app.network.host_name) },
+            mdns_host: if app.network.host_name.is_empty() {
+                String::new()
+            } else {
+                format!("{}.local", app.network.host_name)
+            },
         }
     }
 
@@ -354,7 +363,8 @@ impl Instrument for Remote<'_> {
 /// The meter's own name on the network, as the boot makes it (initramfs.sh): its model and serial number,
 /// `DM858-<serial>`, in the letters, digits and hyphens a host name takes.
 pub fn auto_host_name() -> String {
-    let serial: String = opendm858_hal::dm858::model::serial().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    let serial: String =
+        opendm858_hal::dm858::model::serial().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     let model = opendm858_hal::dm858::model::model().name();
     let name = if serial.is_empty() { model.to_string() } else { format!("{model}-{serial}") };
     name.chars().take(63).collect()
@@ -362,7 +372,10 @@ pub fn auto_host_name() -> String {
 
 /// A name a host can have on the network: 1 to 63 letters, digits and hyphens, no hyphen at either end (RFC 1123).
 pub fn valid_host_name(s: &str) -> bool {
-    (1..=63).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !s.starts_with('-') && !s.ends_with('-')
+    (1..=63).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
 }
 
 pub fn default_service_name() -> String {

@@ -3,13 +3,13 @@
 
 //! The settings pages: their cards and rows, the file list's heads, the Limits tab's rows.
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use crate::app::{Action, App, ListKind, Overlay, Section, SettingsSection, Severity};
+use super::{nav_content, nav_room, sync_rows, Binding, List, NAV_H, NAV_PITCH};
 use crate::app::settings::{self, Kind};
-use crate::ui::{CalMark, MainWindow, Meter as UiMeter, SettingsCard, SettingsNav, SettingsRow, SettingsTitle};
+use crate::app::{Action, App, ListKind, Overlay, Section, SettingsSection, Severity};
 use crate::ui::actions::Tables;
 use crate::ui::layout;
-use super::{nav_content, nav_room, sync_rows, Binding, List, NAV_H, NAV_PITCH};
+use crate::ui::{CalMark, MainWindow, Meter as UiMeter, SettingsCard, SettingsNav, SettingsRow, SettingsTitle};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 impl Binding {
     /// The Limits view's rows while it is on show and the settings are shut: the test and its limits as Settings >
@@ -62,7 +62,13 @@ impl Binding {
         if self.nav_at.get() != Some(at) {
             self.nav_at.set(Some(at));
             let (top, s) = ((at as i32 * NAV_PITCH) as f32, List::Column.scroll(ui));
-            let s = if top + s < 0.0 { -top } else if top + NAV_H as f32 + s > nav_room() as f32 { nav_room() as f32 - top - NAV_H as f32 } else { s };
+            let s = if top + s < 0.0 {
+                -top
+            } else if top + NAV_H as f32 + s > nav_room() as f32 {
+                nav_room() as f32 - top - NAV_H as f32
+            } else {
+                s
+            };
             List::Column.set_scroll(ui, s.clamp(-((nav_content() - nav_room()).max(0) as f32), 0.0));
         }
         // the breadcrumb: the section and every page down to the open one - the open one by its title where that is
@@ -94,7 +100,10 @@ impl Binding {
                 text: c.report.as_ref().map_or("", |(_, t)| t.as_str()).into(),
             }),
         );
-        sync_rows(&self.set_titles, view.titles.iter().map(|(y, t)| SettingsTitle { y: *y as f32, text: t.as_str().into() }));
+        sync_rows(
+            &self.set_titles,
+            view.titles.iter().map(|(y, t)| SettingsTitle { y: *y as f32, text: t.as_str().into() }),
+        );
         sync_rows(&self.set_rows, view.rows.iter().map(|r| settings_row(&r.row, r.y, r.h, open)));
         tables.settings_rows = view.rows.iter().map(|r| if r.row.off { None } else { r.row.kind.action() }).collect();
         tables.settings_options = view
@@ -150,7 +159,9 @@ impl Binding {
             .iter()
             .flat_map(|r| {
                 let labels: Vec<String> = match &r.row.kind {
-                    Kind::Choice { options, .. } => options.iter().map(|(o, _)| format!("{}: {o}", r.row.label)).collect(),
+                    Kind::Choice { options, .. } => {
+                        options.iter().map(|(o, _)| format!("{}: {o}", r.row.label)).collect()
+                    }
                     Kind::FileHead { .. } => FILE_HEADS.iter().map(|h| format!("{}: {h}", r.row.label)).collect(),
                     Kind::FileLine { menu: Some(_), .. } => vec![r.row.label.clone(), format!("{}: menu", r.row.label)],
                     Kind::Fact { .. } | Kind::TextLine { .. } => Vec::new(),

@@ -155,7 +155,9 @@ impl Tune {
     pub fn notes(self, length: NoteLength, tone_hz: u32) -> Vec<Note> {
         let (tone, l) = (if tone_hz == 0 { 2000 } else { tone_hz }, length.ms());
         match self {
-            Self::Chime => vec![Note { hz: tone, ms: l, rest_ms: l / 4 }, Note { hz: tone * 3 / 2, ms: l * 3 / 2, rest_ms: 0 }],
+            Self::Chime => {
+                vec![Note { hz: tone, ms: l, rest_ms: l / 4 }, Note { hz: tone * 3 / 2, ms: l * 3 / 2, rest_ms: 0 }]
+            }
             Self::Fail => vec![Note { hz: tone / 2, ms: 2 * l, rest_ms: 0 }],
         }
     }
@@ -327,8 +329,15 @@ mod tests {
     #[test]
     fn every_good_part_chimes() {
         let set = LimitSound::default();
-        let parts = [of(PASS, 15), of(None, 5), of(PASS, 15), of(None, 5), of(FAIL, 15), of(None, 5), of(PASS, 15)].concat();
-        let chimes: Vec<u64> = run(&set, &parts).into_iter().map(|(ms, t)| { assert_eq!(t, Tune::Chime); ms }).collect();
+        let parts =
+            [of(PASS, 15), of(None, 5), of(PASS, 15), of(None, 5), of(FAIL, 15), of(None, 5), of(PASS, 15)].concat();
+        let chimes: Vec<u64> = run(&set, &parts)
+            .into_iter()
+            .map(|(ms, t)| {
+                assert_eq!(t, Tune::Chime);
+                ms
+            })
+            .collect();
         assert_eq!(chimes, [1000, 3000, 7000]);
     }
 

@@ -110,10 +110,18 @@ enum State {
     #[default]
     Idle,
     /// Slint follows this finger
-    One { id: u32 },
+    One {
+        id: u32,
+    },
     /// a finger on the trend's grid: the chart's - where it came down, the x the pan goes on from (whole columns
     /// emitted, the rest carried), whether it has dragged, and the grid
-    Chart { id: u32, start: P, x: f32, dragged: bool, area: Area },
+    Chart {
+        id: u32,
+        start: P,
+        x: f32,
+        dragged: bool,
+        area: Area,
+    },
     Two(Two),
     /// fingers still down after a gesture, or more than two: nothing until all are up or a gesture begins again
     Rest,
@@ -351,7 +359,13 @@ mod tests {
     /// The span steps a gesture's outputs add up to.
     /// The last zoom of the span: the distances it was taken from and to, and the midpoint's column.
     fn last_zoom(out: &[Out]) -> Option<(f32, f32, i32)> {
-        chart(out).iter().rev().find_map(|c| if let ChartGesture::Zoom { s0, s, x } = c { Some((*s0, *s, *x)) } else { None })
+        chart(out).iter().rev().find_map(|c| {
+            if let ChartGesture::Zoom { s0, s, x } = c {
+                Some((*s0, *s, *x))
+            } else {
+                None
+            }
+        })
     }
 
     fn pointers(out: &[Out]) -> Vec<(Pointer, i32, i32)> {
@@ -512,7 +526,10 @@ mod tests {
 
     /// The last magnification of the values: the spreads up and down it was taken from and to.
     fn last_value(out: &[Out]) -> Option<(f32, f32)> {
-        chart(out).iter().rev().find_map(|c| if let ChartGesture::Values { s0, s } = c { Some((*s0, *s)) } else { None })
+        chart(out)
+            .iter()
+            .rev()
+            .find_map(|c| if let ChartGesture::Values { s0, s } = c { Some((*s0, *s)) } else { None })
     }
 
     #[test]
@@ -528,7 +545,10 @@ mod tests {
         };
         // 10 degrees: up and down they stay within 40 px of each other, a scale's least spread - the span alone
         let out = pinch(10.0);
-        assert!(last_zoom(&out).is_some_and(|(_, s, _)| (s - 197.0).abs() < 1.5) && last_value(&out).is_none(), "{out:?}");
+        assert!(
+            last_zoom(&out).is_some_and(|(_, s, _)| (s - 197.0).abs() < 1.5) && last_value(&out).is_none(),
+            "{out:?}"
+        );
         // 80: the values alone
         let out = pinch(80.0);
         assert!(last_zoom(&out).is_none() && last_value(&out).is_some_and(|(_, s)| (s - 197.0).abs() < 1.5), "{out:?}");
@@ -567,7 +587,13 @@ mod tests {
         let mut out = Vec::new();
         for k in 1..=30 {
             let w = [0, 6, 12, 6, 0, -6, -12, -6][k % 8];
-            out.extend(run(&mut g, &[t(0, Phase::Move, 500 + 4 * k as i32 - w / 2, 400), t(1, Phase::Move, 600 + 4 * k as i32 + w / 2, 400)]));
+            out.extend(run(
+                &mut g,
+                &[
+                    t(0, Phase::Move, 500 + 4 * k as i32 - w / 2, 400),
+                    t(1, Phase::Move, 600 + 4 * k as i32 + w / 2, 400),
+                ],
+            ));
         }
         assert!(pan(&out) > 90 && last_zoom(&out).is_none(), "{out:?}");
         // then apart past the slop: the span follows, from the spread it joined at

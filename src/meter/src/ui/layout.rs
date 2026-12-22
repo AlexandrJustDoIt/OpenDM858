@@ -83,8 +83,11 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
 fn math_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.calculation();
     let col = (TOP_LIST_W - GAP) / 2;
-    let picks: Vec<(String, Action, bool)> =
-        Calculation::ALL.iter().filter(|&&c| c != Calculation::Pf).map(|&c| (c.name().to_string(), Action::Calc(c), c == cur)).collect();
+    let picks: Vec<(String, Action, bool)> = Calculation::ALL
+        .iter()
+        .filter(|&&c| c != Calculation::Pf)
+        .map(|&c| (c.name().to_string(), Action::Calc(c), c == cur))
+        .collect();
     picks
         .into_iter()
         .enumerate()
@@ -122,7 +125,12 @@ fn sensor_dropdown_items(app: &App) -> Vec<Button> {
         .iter()
         .enumerate()
         .map(|(i, &ty)| Button {
-            rect: Rect::new((i % 2) as i32 * (col_w + GAP), LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP), col_w, LIST_ROW),
+            rect: Rect::new(
+                (i % 2) as i32 * (col_w + GAP),
+                LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP),
+                col_w,
+                LIST_ROW,
+            ),
             label: ty.name().into(),
             value: String::new(),
             action: Action::SensorTypeSet(ty),
@@ -191,8 +199,10 @@ pub fn body(app: &App) -> Vec<Button> {
                 }
                 Function::Sensor => {
                     let cur = s.sensor_type;
-                    let mut items: Vec<Button> =
-                        SensorType::ALL.iter().map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur)).collect();
+                    let mut items: Vec<Button> = SensorType::ALL
+                        .iter()
+                        .map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur))
+                        .collect();
                     items.push(item("Back", Action::Back, false));
                     grid(items, 4, 4, page_area(TITLE))
                 }
@@ -203,7 +213,12 @@ pub fn body(app: &App) -> Vec<Button> {
             let on = app.second.as_ref().map(|s| s.meter.settings().function);
             let mut items = vec![item("Off", Action::Second(None), on.is_none())];
             // power takes both converters and its own start: not a second measurement
-            items.extend(Function::ALL.iter().filter(|f| !f.is_power()).map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))));
+            items.extend(
+                Function::ALL
+                    .iter()
+                    .filter(|f| !f.is_power())
+                    .map(|&f| item(f.name(), Action::Second(Some(f)), on == Some(f))),
+            );
             items.push(item("Back", Action::Back, false));
             grid(items, 4, 4, page_area(TITLE))
         }
@@ -213,7 +228,8 @@ pub fn body(app: &App) -> Vec<Button> {
 /// The update popup's notes (ui/overlays.slint `UpdatePopup`, the measurement popup's box: 800 x 552 on the screen's
 /// centre, its tab strip 44 px, its body 24 px in): their room in the box, under the title and over the foot's
 /// buttons, 8 px left at its right for the scroll mark.
-pub(crate) const UPDATE_NOTES: Rect = Rect::new(24, 44 + 22 + 32 + 8, 800 - 2 * 24 - 8, 552 - 24 - 52 - 12 - (44 + 22 + 32 + 8));
+pub(crate) const UPDATE_NOTES: Rect =
+    Rect::new(24, 44 + 22 + 32 + 8, 800 - 2 * 24 - 8, 552 - 24 - 52 - 12 - (44 + 22 + 32 + 8));
 
 /// A line of the release's notes in their room: its text, its top, and its kind - 0 a paragraph's, 1 an item's first
 /// (its bullet beside it), 2 a heading's, 3 an item's next ones.
@@ -295,17 +311,30 @@ const LIST_W: i32 = 220;
 /// A list opened from the curtain (its Theme tile): over the messages' place, from its left edge and its top; or, from
 /// nowhere in particular, along the screen's right edge under the rail (a script's).
 fn side_list(app: &App, entries: Vec<(String, Action, bool)>) -> Vec<Button> {
-    let (x, y) = if app.curtain().is_some() { (CURTAIN_RIGHT + GAP, CURTAIN_ROWS + GAP) } else { (W - 2 * GAP - LIST_W, LIST_TOP) };
+    let (x, y) = if app.curtain().is_some() {
+        (CURTAIN_RIGHT + GAP, CURTAIN_ROWS + GAP)
+    } else {
+        (W - 2 * GAP - LIST_W, LIST_TOP)
+    };
     entries
         .into_iter()
         .enumerate()
-        .map(|(i, (label, action, active))| Button { rect: Rect::new(x, y + i as i32 * (ROW + GAP), LIST_W, ROW), label, value: String::new(), action, active })
+        .map(|(i, (label, action, active))| Button {
+            rect: Rect::new(x, y + i as i32 * (ROW + GAP), LIST_W, ROW),
+            label,
+            value: String::new(),
+            action,
+            active,
+        })
         .collect()
 }
 
 /// The theme list of the curtain's Theme tile (public for the tests).
 pub fn theme_dropdown_items(app: &App) -> Vec<Button> {
-    side_list(app, ThemeId::ALL.iter().map(|&id| (id.name().to_string(), Action::Theme(id), id == app.theme_id)).collect())
+    side_list(
+        app,
+        ThemeId::ALL.iter().map(|&id| (id.name().to_string(), Action::Theme(id), id == app.theme_id)).collect(),
+    )
 }
 
 /// The curtain (ui/curtain.slint): the handle in the middle of the rail, between its two groups of buttons, from the
@@ -348,8 +377,22 @@ fn viewers(n: usize) -> String {
 pub fn curtain_tiles(app: &App) -> Vec<Tile> {
     let pane = app.curtain_shown().flatten();
     let stick = app.stick();
-    let tile = |icon, name, state: String, action| Tile { icon, name, state, on: false, open: false, opens: false, warn: false, off: false, action };
-    let status = |icon, name, state: String, p: Pane| Tile { open: pane == Some(p), opens: true, ..tile(icon, name, state, Action::CurtainPane(p)) };
+    let tile = |icon, name, state: String, action| Tile {
+        icon,
+        name,
+        state,
+        on: false,
+        open: false,
+        opens: false,
+        warn: false,
+        off: false,
+        action,
+    };
+    let status = |icon, name, state: String, p: Pane| Tile {
+        open: pane == Some(p),
+        opens: true,
+        ..tile(icon, name, state, Action::CurtainPane(p))
+    };
     let no_stick = || "No USB stick".to_string();
     let remote = match (&app.remote_access.controller, app.remote_access.control) {
         (_, false) => "Blocked".to_string(),
@@ -373,17 +416,39 @@ pub fn curtain_tiles(app: &App) -> Vec<Tile> {
     };
     vec![
         // (a program sets the beeper too: while it has the meter the switch is locked)
-        Tile { on: app.beeper, off: app.program_has_meter(), ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper) },
+        Tile {
+            on: app.beeper,
+            off: app.program_has_meter(),
+            ..tile((0, 2), "Beeper", if app.beeper { "On" } else { "Off" }.into(), Action::Beeper)
+        },
         // (locked, the panel's fingers do not reach it: the remote page's do, and unlock)
         Tile {
             on: app.touch_lock,
-            ..tile((1, 2), "Touch lock", if app.touch_lock { "On" } else { "Off" }.into(), if app.touch_lock { Action::TouchUnlock } else { Action::TouchLock })
+            ..tile(
+                (1, 2),
+                "Touch lock",
+                if app.touch_lock { "On" } else { "Off" }.into(),
+                if app.touch_lock { Action::TouchUnlock } else { Action::TouchLock },
+            )
         },
-        Tile { off: stick.is_none(), ..tile((2, 2), "Screenshot", if stick.is_some() { "To the USB stick".into() } else { no_stick() }, Action::Screenshot) },
+        Tile {
+            off: stick.is_none(),
+            ..tile(
+                (2, 2),
+                "Screenshot",
+                if stick.is_some() { "To the USB stick".into() } else { no_stick() },
+                Action::Screenshot,
+            )
+        },
         Tile {
             on: app.is_logging(),
             off: stick.is_none() && !app.is_logging(),
-            ..tile((3, 2), "Logging", app.log_text().unwrap_or_else(|| if stick.is_some() { "Off".into() } else { no_stick() }), Action::LogToggle)
+            ..tile(
+                (3, 2),
+                "Logging",
+                app.log_text().unwrap_or_else(|| if stick.is_some() { "Off".into() } else { no_stick() }),
+                Action::LogToggle,
+            )
         },
         Tile { opens: true, ..tile((4, 2), "Theme", app.theme_id.name().to_string(), Action::ThemeDropdown) },
         Tile { on: app.remote_access.control, ..tile((5, 2), "Remote control", remote, Action::RemoteToggle) },
@@ -393,7 +458,15 @@ pub fn curtain_tiles(app: &App) -> Vec<Tile> {
         status((10, 2), "Software", software, Pane::Software),
         status((11, 2), "Power", format!("On for {}", app.running_text()), Pane::Power),
         // the section it opens on: the one shown last
-        Tile { opens: true, ..tile((0, 3), "All settings", app.settings_last.name().into(), Action::SettingsOpen(Page::section(app.settings_last))) },
+        Tile {
+            opens: true,
+            ..tile(
+                (0, 3),
+                "All settings",
+                app.settings_last.name().into(),
+                Action::SettingsOpen(Page::section(app.settings_last)),
+            )
+        },
     ]
 }
 
@@ -435,7 +508,10 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
             let wlan = app.network.wifi_link();
             match app.network.address().map(String::from) {
                 Some(ip) => {
-                    v.facts.push(fact("LAN", if lan.up && !lan.ip.is_empty() { lan.ip.clone() } else { "no cable".into() }));
+                    v.facts.push(fact(
+                        "LAN",
+                        if lan.up && !lan.ip.is_empty() { lan.ip.clone() } else { "no cable".into() },
+                    ));
                     // Wi-Fi: its network, its address under it, and the signal as the rail's arcs count it - on a
                     // line of its own: beside a name of any length it was cut off
                     v.facts.push(fact("Wi-Fi", wlan.map_or("off".into(), |_| app.network.config.wifi_ssid.clone())));
@@ -448,7 +524,10 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
                     v.facts.push(fact("Remote page", format!("http://{ip}")));
                     let watching = app.remote_access.watching();
                     v.facts.push(fact("Viewers", watching));
-                    v.facts.push(fact("VISA address", if app.programs.on { format!("TCPIP::{ip}::INSTR") } else { "programs are blocked".into() }));
+                    v.facts.push(fact(
+                        "VISA address",
+                        if app.programs.on { format!("TCPIP::{ip}::INSTR") } else { "programs are blocked".into() },
+                    ));
                     v.facts.push(fact("Programs", app.programs_text()));
                     v.qr = Some(format!("http://{ip}"));
                 }
@@ -469,10 +548,13 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
         Pane::Software => {
             let running = crate::ota::Version::running();
             v.facts.push(fact("Running", format!("OpenDM858 {running}")));
-            v.facts.push(fact("Newest", match app.ota.release() {
-                Some(r) => format!("{}, on offer", r.version),
-                None => app.ota.status(),
-            }));
+            v.facts.push(fact(
+                "Newest",
+                match app.ota.release() {
+                    Some(r) => format!("{}, on offer", r.version),
+                    None => app.ota.status(),
+                },
+            ));
             v.facts.push(fact("Channel", app.ota.channel.name().into()));
             if app.ota.release().is_some() {
                 v.commands.push(("WHAT'S NEW".into(), Action::UpdateNotes, false));
@@ -485,7 +567,11 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
             v.facts.push(fact("Running", app.running_text()));
             v.note = "Shut down leaves the meter in standby; its power key starts it again.".into();
             let (restart, down) = (app.is_armed(crate::app::Armed::Restart), app.is_armed(crate::app::Armed::ShutDown));
-            v.commands.push((if restart { "CONFIRM RESTART" } else { "RESTART" }.into(), Action::PowerRestart, restart));
+            v.commands.push((
+                if restart { "CONFIRM RESTART" } else { "RESTART" }.into(),
+                Action::PowerRestart,
+                restart,
+            ));
             v.commands.push((if down { "CONFIRM SHUT DOWN" } else { "SHUT DOWN" }.into(), Action::PowerDown, down));
         }
     }
@@ -496,7 +582,6 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
 fn dialog_rect() -> Rect {
     Rect::new(BODY.x + BODY.w - 430, BODY.y, 430, BODY.h)
 }
-
 
 /// The items of an open list that is not the settings' (public for the tests): under the rail's buttons, over the
 /// curtain's messages.
@@ -525,31 +610,40 @@ pub(crate) fn fmt_num(v: f64) -> String {
     let dec = (5.0 - a.log10().floor()).clamp(0.0, 5.0) as usize;
     let mut s = format!("{a:.dec$}");
     if s.contains('.') {
-        while s.ends_with('0') { s.pop(); }
-        if s.ends_with('.') { s.pop(); }
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
     }
     format!("{sign}{s}")
 }
 
 /// The multiplier of a unit's SI prefix ("mV" -> 1e-3): display units to base units.
 pub(crate) fn unit_mul(unit: &str) -> f64 {
-    if unit.starts_with('M') { 1e6 }
-    else if unit.starts_with('k') { 1e3 }
-    else if unit.starts_with('m') { 1e-3 }
-    else if unit.starts_with('\u{b5}') || unit.starts_with('u') { 1e-6 }
-    else if unit.starts_with('n') { 1e-9 }
-    else if unit.starts_with('p') { 1e-12 }
-    else { 1.0 }
+    if unit.starts_with('M') {
+        1e6
+    } else if unit.starts_with('k') {
+        1e3
+    } else if unit.starts_with('m') {
+        1e-3
+    } else if unit.starts_with('\u{b5}') || unit.starts_with('u') {
+        1e-6
+    } else if unit.starts_with('n') {
+        1e-9
+    } else if unit.starts_with('p') {
+        1e-12
+    } else {
+        1.0
+    }
 }
 
 /// Install and Cancel under the install question.
 pub fn browse_confirm_items() -> Vec<Button> {
     let d = dialog_rect();
     let area = Rect::new(d.x + 40, d.y + d.h / 2 + 10, d.w - 80, 52);
-    grid(vec![
-        item("Install", Action::BrowseConfirm, true),
-        item("Cancel", Action::BrowseCancel, false),
-    ], 2, 1, area)
+    grid(vec![item("Install", Action::BrowseConfirm, true), item("Cancel", Action::BrowseCancel, false)], 2, 1, area)
 }
 
 /// The settings (ui/settings.slint): their pane on the screen - from the fourth key column's left to 4 px from the
@@ -643,7 +737,9 @@ impl RowView {
             Kind::Link { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
             Kind::CalHead { .. } => at(40.0, 40),
             Kind::CalItem { menu: Some(_), .. } => at(40.0, 40),
-            Kind::CalItem { .. } => Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h)),
+            Kind::CalItem { .. } => {
+                Some(Rect::new(PANE.x + TILE_FRAME, PANE.y + self.y, PANE.w - 2 * TILE_FRAME, self.h))
+            }
             // a line of the stick's files: its menu's dots, 40 px round at its right end
             Kind::FileLine { menu: Some(_), .. } => at(40.0, 40),
             Kind::FileLine { .. } | Kind::FileHead { .. } | Kind::TextLine { .. } => None,
@@ -695,7 +791,9 @@ pub fn settings_view(app: &App, page: Page) -> SettingsView {
         // (a card of tiles - the calibration's, links, a list's choices - and of value headers: framed, its rows 4 px
         // apart)
         let tiles = !g.rows.is_empty()
-            && g.rows.iter().all(|r| matches!(r.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } | Kind::Pick { .. }));
+            && g.rows.iter().all(|r| {
+                matches!(r.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } | Kind::Pick { .. })
+            });
         let pad = if tiles { TILE_FRAME } else { CARD_PAD };
         y += pad;
         let n = g.rows.len();
@@ -728,7 +826,14 @@ pub struct PickView {
 
 /// The choices of a list.
 pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
-    let pick = |name: &str, note: &str, on: bool, action: Action| PickView { name: name.into(), note: note.into(), face: String::new(), swatch: None, on, action };
+    let pick = |name: &str, note: &str, on: bool, action: Action| PickView {
+        name: name.into(),
+        note: note.into(),
+        face: String::new(),
+        swatch: None,
+        on,
+        action,
+    };
     match kind {
         // an entry of the stick's folder, what its menu holds: install an update, rename it, delete it - two taps
         ListKind::FileMenu => {
@@ -736,7 +841,11 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             let armed = app.is_armed(crate::app::Armed::FilesDelete);
             let deep = app.files_view.target_deep;
             let gone = if e.dir {
-                if deep == 0 { "It is empty".to_string() } else { format!("With the {} in it", crate::app::stick_files::count_text(deep)) }
+                if deep == 0 {
+                    "It is empty".to_string()
+                } else {
+                    format!("With the {} in it", crate::app::stick_files::count_text(deep))
+                }
             } else {
                 "From the stick, for good".to_string()
             };
@@ -753,7 +862,12 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             let armed = app.is_armed(crate::app::Armed::CalDelete(m));
             vec![
                 pick("Edit", "Its exact value, uncertainty or count", false, Action::CalEdit(m)),
-                pick(if armed { "Tap again to delete it" } else { "Delete it" }, "This measurement only", false, Action::CalDelete(m)),
+                pick(
+                    if armed { "Tap again to delete it" } else { "Delete it" },
+                    "This measurement only",
+                    false,
+                    Action::CalDelete(m),
+                ),
             ]
         }
         ListKind::ScpiLanguage => {
@@ -766,14 +880,29 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
         }
         ListKind::Filter => {
             let on = crate::app::filter_name(&app.meter.filter());
-            let notes = ["by the reading rate", "every reading as measured", "the mean of the last 10", "the mean of the last 50", "one reading from every 10"];
-            crate::app::FILTERS.iter().enumerate().map(|(i, (name, _, _))| pick(name, notes.get(i).copied().unwrap_or(""), *name == on, Action::FilterSet(i as u8))).collect()
+            let notes = [
+                "by the reading rate",
+                "every reading as measured",
+                "the mean of the last 10",
+                "the mean of the last 50",
+                "one reading from every 10",
+            ];
+            crate::app::FILTERS
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _, _))| {
+                    pick(name, notes.get(i).copied().unwrap_or(""), *name == on, Action::FilterSet(i as u8))
+                })
+                .collect()
         }
         ListKind::Theme => ThemeId::ALL
             .iter()
             .map(|&id| {
                 let t = id.theme();
-                PickView { swatch: Some([t.bg, t.value, t.btn_on, t.text]), ..pick(id.name(), "", id == app.theme_id, Action::Theme(id)) }
+                PickView {
+                    swatch: Some([t.bg, t.value, t.btn_on, t.text]),
+                    ..pick(id.name(), "", id == app.theme_id, Action::Theme(id))
+                }
             })
             .collect(),
         ListKind::ValueFace => app
@@ -781,7 +910,11 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             .iter()
             .enumerate()
             .map(|(i, face)| {
-                let note = if face == crate::app::DEFAULT_VALUE_FACE { format!("{face}, seven segments") } else { face.clone() };
+                let note = if face == crate::app::DEFAULT_VALUE_FACE {
+                    format!("{face}, seven segments")
+                } else {
+                    face.clone()
+                };
                 PickView { face: face.clone(), ..pick(face, &note, *face == app.value_face, Action::ValueFaceSet(i)) }
             })
             .collect(),
@@ -845,8 +978,21 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
         })?
         .control()?;
     let (top, bottom) = (button.y + scroll, button.y + scroll + button.h);
-    let w = if matches!(kind, ListKind::Theme | ListKind::ValueFace | ListKind::Filter | ListKind::NtcPreset | ListKind::ScpiLanguage | ListKind::CalMeas(_) | ListKind::FileMenu) { W3 } else { W2 }
-        .round() as i32;
+    let w = if matches!(
+        kind,
+        ListKind::Theme
+            | ListKind::ValueFace
+            | ListKind::Filter
+            | ListKind::NtcPreset
+            | ListKind::ScpiLanguage
+            | ListKind::CalMeas(_)
+            | ListKind::FileMenu
+    ) {
+        W3
+    } else {
+        W2
+    }
+    .round() as i32;
     let picks = picks(app, kind);
     let pick_h = if picks.iter().any(|p| !p.note.is_empty()) { TILE_TWO } else { TILE_H };
     let full = (picks.len() as i32 * (pick_h + LIST_GAP) - LIST_GAP).max(0);
@@ -875,14 +1021,21 @@ mod tests {
     #[test]
     fn the_network_pane_gives_the_signal_its_own_line() {
         let rows = |app: &App| -> Vec<(String, String)> {
-            curtain_pane(app, crate::app::Pane::Network).facts.into_iter().map(|(name, value, _)| (name, value)).collect()
+            curtain_pane(app, crate::app::Pane::Network)
+                .facts
+                .into_iter()
+                .map(|(name, value, _)| (name, value))
+                .collect()
         };
         let row = |name: &str, value: &str| (name.to_string(), value.to_string());
         let mut app = App::new();
         app.network.pin(Some("192.0.2.10"), Some(("a-rather-long-network-name-5G", "192.0.2.11", Some(-62))));
         let got = rows(&app);
         let at = got.iter().position(|r| r.0 == "Wi-Fi").expect("a Wi-Fi row");
-        assert_eq!(got[at..at + 3], [row("Wi-Fi", "a-rather-long-network-name-5G"), row("", "192.0.2.11"), row("Signal", "2 of 3")]);
+        assert_eq!(
+            got[at..at + 3],
+            [row("Wi-Fi", "a-rather-long-network-name-5G"), row("", "192.0.2.11"), row("Signal", "2 of 3")]
+        );
         // a dongle that reports no signal: the two rows, and nothing made up
         app.network.pin(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", None)));
         let got = rows(&app);
@@ -910,12 +1063,19 @@ mod tests {
             // 8 px between cards, 42 across a title (16 over it, its 18, 8 under it)
             for w in v.cards.windows(2) {
                 let gap = w[1].y - (w[0].y + w[0].h);
-                assert!(gap == GAP || gap == TITLE_ABOVE + TITLE_H + TITLE_BELOW, "{}: cards {gap} px apart", page.word());
+                assert!(
+                    gap == GAP || gap == TITLE_ABOVE + TITLE_H + TITLE_BELOW,
+                    "{}: cards {gap} px apart",
+                    page.word()
+                );
             }
             for r in &v.rows {
                 // (tiles and value headers: 48 px, a list's choice with a line under its name 64; a tile's touch is
                 // the tile, to its own edge)
-                let tile = matches!(r.row.kind, Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } | Kind::Pick { .. });
+                let tile = matches!(
+                    r.row.kind,
+                    Kind::Link { .. } | Kind::CalHead { .. } | Kind::CalItem { .. } | Kind::Pick { .. }
+                );
                 let h = if matches!(r.row.kind, Kind::Pick { .. }) && !r.row.note.is_empty() {
                     TILE_TWO
                 } else if tile {
@@ -926,18 +1086,36 @@ mod tests {
                     72
                 };
                 assert_eq!(r.h, h, "{}: {}", page.word(), r.row.name);
-                let card = v.cards.iter().find(|c| c.y <= r.y && r.y + r.h <= c.y + c.h).unwrap_or_else(|| panic!("{}: {} is in no card", page.word(), r.row.name));
+                let card = v
+                    .cards
+                    .iter()
+                    .find(|c| c.y <= r.y && r.y + r.h <= c.y + c.h)
+                    .unwrap_or_else(|| panic!("{}: {} is in no card", page.word(), r.row.name));
                 assert!(card.report.is_none());
                 if let Some(c) = r.control() {
-                    let end = if matches!(r.row.kind, Kind::Link { .. } | Kind::CalItem { menu: None, .. } | Kind::Pick { .. }) {
+                    let end = if matches!(
+                        r.row.kind,
+                        Kind::Link { .. } | Kind::CalItem { menu: None, .. } | Kind::Pick { .. }
+                    ) {
                         PANE.x + PANE.w - TILE_FRAME
                     } else {
                         1004
                     };
                     assert_eq!(c.x + c.w, end, "{}: {} ends at {}", page.word(), r.row.name, c.x + c.w);
-                    assert!(c.y >= PANE.y + card.y && c.y + c.h <= PANE.y + card.y + card.h, "{}: {} out of its card", page.word(), r.row.name);
+                    assert!(
+                        c.y >= PANE.y + card.y && c.y + c.h <= PANE.y + card.y + card.h,
+                        "{}: {} out of its card",
+                        page.word(),
+                        r.row.name
+                    );
                     // centred in the row
-                    assert_eq!((c.y - (PANE.y + r.y)) * 2 + c.h, r.h, "{}: {} off its row's middle", page.word(), r.row.name);
+                    assert_eq!(
+                        (c.y - (PANE.y + r.y)) * 2 + c.h,
+                        r.h,
+                        "{}: {} off its row's middle",
+                        page.word(),
+                        r.row.name
+                    );
                 }
                 assert!(r.y + r.h <= v.content, "{}: {} past the content", page.word(), r.row.name);
             }
@@ -966,7 +1144,10 @@ mod tests {
                 1 | 3 => (14.0, false, NOTE_INDENT),
                 _ => (14.0, false, 0),
             };
-            assert!(super::super::glyphs::text_width(&l.text, size, medium) <= (UPDATE_NOTES.w - indent) as f32, "{l:?}");
+            assert!(
+                super::super::glyphs::text_width(&l.text, size, medium) <= (UPDATE_NOTES.w - indent) as f32,
+                "{l:?}"
+            );
         }
         let kinds: Vec<i32> = lines.iter().map(|l| l.kind).collect();
         assert_eq!(&kinds[..3], [2, 1, 3], "a heading, then an item that goes on to a second line");

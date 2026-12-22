@@ -41,10 +41,11 @@ fn git_id() -> String {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let Some(id) = id else { return "unknown".to_string() };
-    let dirty = std::process::Command::new("git")
-        .args(["diff", "--quiet"])
-        .status()
-        .map(|s| !s.success())
-        .unwrap_or(false);
-    if dirty { format!("{id}-dirty") } else { id }
+    let dirty =
+        std::process::Command::new("git").args(["diff", "--quiet"]).status().map(|s| !s.success()).unwrap_or(false);
+    if dirty {
+        format!("{id}-dirty")
+    } else {
+        id
+    }
 }

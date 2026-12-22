@@ -754,11 +754,7 @@ pub mod spidev {
 
     impl SpiDev {
         pub fn open(path: &str) -> Result<Self, FrontEndError> {
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map_err(|_| FrontEndError::Bus)?;
+            let file = OpenOptions::new().read(true).write(true).open(path).map_err(|_| FrontEndError::Bus)?;
             let fd = file.as_raw_fd();
             // SAFETY: each SPI_IOC_WR_* request reads one value of its size (a u8, a u8, a u32) through the pointer, a
             // local valid for the call

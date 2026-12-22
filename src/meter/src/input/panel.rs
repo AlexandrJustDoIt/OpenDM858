@@ -23,11 +23,7 @@ impl PanelInput {
             use std::io::Write;
             let _ = writeln!(logf, "{msg}");
         }
-        Self {
-            fd,
-            parser: opendm858_hal::dm858::panel::FrameParser::new(),
-            buf: [0u8; 256],
-        }
+        Self { fd, parser: opendm858_hal::dm858::panel::FrameParser::new(), buf: [0u8; 256] }
     }
 
     #[cfg(target_os = "linux")]
@@ -78,7 +74,9 @@ impl PanelInput {
                 Ok(None) => break,
                 Err(e) => {
                     warn!("panel frame error: {e:?}");
-                    if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log") {
+                    if let Ok(mut logf) =
+                        std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log")
+                    {
                         use std::io::Write;
                         let _ = writeln!(logf, "frame_error: {e:?}");
                     }
@@ -91,7 +89,9 @@ impl PanelInput {
     /// Writes the whole frame, waiting up to [`SEND_WAIT`] for the port to take it: the port does not block, and a
     /// frame is all or nothing to the controller (a lost CANCEL lets it switch the meter off).
     fn send(&self, frame: &opendm858_hal::dm858::panel::Frame) -> std::io::Result<()> {
-        let Some(fd) = self.fd else { return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no panel port")) };
+        let Some(fd) = self.fd else {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, "no panel port"));
+        };
         let buf = frame.encode();
         let until = std::time::Instant::now() + SEND_WAIT;
         let mut done = 0;
@@ -106,7 +106,11 @@ impl PanelInput {
             let e = std::io::Error::last_os_error();
             let full = n == 0 || matches!(e.raw_os_error(), Some(libc::EAGAIN | libc::EINTR));
             if !full || std::time::Instant::now() >= until {
-                return Err(if full { std::io::Error::new(std::io::ErrorKind::TimedOut, "the port stayed full") } else { e });
+                return Err(if full {
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "the port stayed full")
+                } else {
+                    e
+                });
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -225,7 +229,11 @@ pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32,
     }
 }
 
-pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame, shift: &mut bool) -> Option<app::Action> {
+pub(crate) fn panel_action(
+    app: &app::App,
+    f: opendm858_hal::dm858::panel::Frame,
+    shift: &mut bool,
+) -> Option<app::Action> {
     use opendm858_hal::dm858::panel::{get_group, key};
     if f.group != get_group::KEYCODE {
         return None;
@@ -253,34 +261,61 @@ pub(crate) fn panel_action(app: &app::App, f: opendm858_hal::dm858::panel::Frame
     let mut clear_shift = false;
 
     let action = match f.code {
-        key::DCV => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Dcv) }
-        key::DCI => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Dci) }
+        key::DCV => {
+            clear_shift = shift_active;
+            app::Action::Function(opendm858_dmm::Function::Dcv)
+        }
+        key::DCI => {
+            clear_shift = shift_active;
+            app::Action::Function(opendm858_dmm::Function::Dci)
+        }
         key::TWO_WIRE => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(opendm858_dmm::Function::Ohm4) }
-            else { app::Action::Function(opendm858_dmm::Function::Ohm2) }
+            if shift_active {
+                app::Action::Function(opendm858_dmm::Function::Ohm4)
+            } else {
+                app::Action::Function(opendm858_dmm::Function::Ohm2)
+            }
         }
         key::CONT => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(opendm858_dmm::Function::Diode) }
-            else { app::Action::Function(opendm858_dmm::Function::Cont) }
+            if shift_active {
+                app::Action::Function(opendm858_dmm::Function::Diode)
+            } else {
+                app::Action::Function(opendm858_dmm::Function::Cont)
+            }
         }
         key::SECOND => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Unsupported("PRESET (panel)") }
-            else { app::Action::Screen(app::Screen::Second) }
+            if shift_active {
+                app::Action::Unsupported("PRESET (panel)")
+            } else {
+                app::Action::Screen(app::Screen::Second)
+            }
         }
-        key::ACV => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Acv) }
-        key::ACI => { clear_shift = shift_active; app::Action::Function(opendm858_dmm::Function::Aci) }
+        key::ACV => {
+            clear_shift = shift_active;
+            app::Action::Function(opendm858_dmm::Function::Acv)
+        }
+        key::ACI => {
+            clear_shift = shift_active;
+            app::Action::Function(opendm858_dmm::Function::Aci)
+        }
         key::CAP => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(opendm858_dmm::Function::Sensor) }
-            else { app::Action::Function(opendm858_dmm::Function::Cap) }
+            if shift_active {
+                app::Action::Function(opendm858_dmm::Function::Sensor)
+            } else {
+                app::Action::Function(opendm858_dmm::Function::Cap)
+            }
         }
         key::FREQ => {
             clear_shift = shift_active;
-            if shift_active { app::Action::Function(opendm858_dmm::Function::Period) }
-            else { app::Action::Function(opendm858_dmm::Function::Freq) }
+            if shift_active {
+                app::Action::Function(opendm858_dmm::Function::Period)
+            } else {
+                app::Action::Function(opendm858_dmm::Function::Freq)
+            }
         }
         key::BACK => app::Action::Back,
         key::OK => {

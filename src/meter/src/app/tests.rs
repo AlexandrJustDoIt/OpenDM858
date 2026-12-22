@@ -50,14 +50,21 @@ fn a_change_to_the_network_waits_for_apply() {
     press(&mut app, Action::NetModeSet(NetMode::Static));
     press(&mut app, Action::NetSshToggle);
     press(&mut app, Action::NetApply);
-    assert_eq!((app.network.applied.mode, app.network.applied.ssh_enabled, app.settings_pending()), (NetMode::Static, false, false));
+    assert_eq!(
+        (app.network.applied.mode, app.network.applied.ssh_enabled, app.settings_pending()),
+        (NetMode::Static, false, false)
+    );
     assert!(app.toast.contains("applies nothing"), "{}", app.toast);
 }
 
 #[test]
 fn the_caret_blinks_in_time_and_stands_still_after_a_key() {
     // a measurement every 100 ms on the simulated clock
-    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    let mut app = App::start(
+        CoreMeter::stepped(Profile::Ideal, SIM_INPUT),
+        None,
+        crate::app::Clock::sim(std::time::Duration::from_millis(100)),
+    );
     app.run(Action::KbOpen(crate::keyboard::KbTarget::Gw));
     let on_after = |app: &mut App, n: usize| {
         for _ in 0..n {
@@ -286,11 +293,17 @@ fn a_network_of_the_page_is_the_one_to_join() {
     assert_eq!(app.network.wifi_networks, crate::net::fake_networks());
     // another network: its own password is another one; Wi-Fi goes on; the page stays, its password on it
     press(&mut app, Action::WifiSsidSet(3));
-    assert_eq!((app.network.config.wifi_ssid.as_str(), app.network.config.wifi_psk.as_str(), app.network.config.wifi_on), ("Home", "", true));
+    assert_eq!(
+        (app.network.config.wifi_ssid.as_str(), app.network.config.wifi_psk.as_str(), app.network.config.wifi_on),
+        ("Home", "", true)
+    );
     assert_eq!(app.overlay_words(), "settings:network/wifi");
     // typed by hand the same way
     type_in(&mut app, crate::keyboard::KbTarget::WifiSsid, "hidden-net");
-    assert_eq!((app.network.config.wifi_ssid.as_str(), app.overlay_words().as_str()), ("hidden-net", "settings:network/wifi"));
+    assert_eq!(
+        (app.network.config.wifi_ssid.as_str(), app.overlay_words().as_str()),
+        ("hidden-net", "settings:network/wifi")
+    );
 }
 
 #[test]
@@ -303,7 +316,11 @@ fn forget_and_reset_wait_for_a_second_tap() {
     press(&mut app, Action::WifiForget);
     assert!(app.is_armed(Armed::Forget) && app.network.config.wifi_on, "armed, nothing done");
     press(&mut app, Action::WifiForget);
-    assert!(!app.network.config.wifi_on && app.network.config.wifi_ssid.is_empty() && app.network.config.wifi_psk.is_empty());
+    assert!(
+        !app.network.config.wifi_on
+            && app.network.config.wifi_ssid.is_empty()
+            && app.network.config.wifi_psk.is_empty()
+    );
     assert!(!app.settings_pending(), "applied at once");
     // RESET: everything as a new install has it, the network too
     press(&mut app, Action::Theme(ThemeId::Light));
@@ -318,7 +335,10 @@ fn forget_and_reset_wait_for_a_second_tap() {
     press(&mut app, Action::SettingsReset);
     assert_eq!(app.theme_id, ThemeId::Light);
     press(&mut app, Action::SettingsReset);
-    assert_eq!((app.theme_id, app.dim_after, app.network.config.mode), (ThemeId::default(), 0, crate::net::NetMode::Dhcp));
+    assert_eq!(
+        (app.theme_id, app.dim_after, app.network.config.mode),
+        (ThemeId::default(), 0, crate::net::NetMode::Dhcp)
+    );
     assert!(!app.settings_pending());
 }
 
@@ -571,7 +591,11 @@ fn reboot_restarts_only_a_meter() {
 
 #[test]
 fn pressing_the_current_function_again_keeps_the_trend() {
-    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    let mut app = App::start(
+        CoreMeter::stepped(Profile::Ideal, SIM_INPUT),
+        None,
+        crate::app::Clock::sim(std::time::Duration::from_millis(100)),
+    );
     app.set_input(0.05);
     for _ in 0..30 {
         app.measure();
@@ -611,7 +635,11 @@ fn the_chart_is_live_again_when_the_readings_start_over() {
     // a look back, its cursor, a span pinched out and an axis set by two fingers belong to the readings they were
     // made on. Another function clears those: the chart would stay on a time with nothing in it, or show the new
     // readings as a line on the edge of an hour
-    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)));
+    let mut app = App::start(
+        CoreMeter::stepped(Profile::Ideal, SIM_INPUT),
+        None,
+        crate::app::Clock::sim(std::time::Duration::from_millis(100)),
+    );
     app.set_input(0.05);
     for _ in 0..30 {
         app.measure();
@@ -633,18 +661,29 @@ fn the_chart_is_live_again_when_the_readings_start_over() {
     press(&mut app, Action::Function(Function::Acv));
     assert!(!app.trend.is_paused(), "live again");
     assert_eq!(app.trend.cursors, [None, None]);
-    assert_eq!((app.trend.span, app.trend.free, app.trend.zoom_y), (TrendSpan::M1, None, 1.0), "as before the gestures");
+    assert_eq!(
+        (app.trend.span, app.trend.free, app.trend.zoom_y),
+        (TrendSpan::M1, None, 1.0),
+        "as before the gestures"
+    );
     // so does a clear; a span picked from the list is a setting, and stays
     press(&mut app, Action::TrendSpanSet(TrendSpan::M10));
     made(&mut app);
     press(&mut app, Action::TrendClear);
     assert!(!app.trend.is_paused() && app.trend.cursors == [None, None]);
-    assert_eq!((app.trend.span, app.trend.free, app.trend.zoom_y, app.trend.scale), (TrendSpan::M10, None, 1.0, TrendScale::Auto));
+    assert_eq!(
+        (app.trend.span, app.trend.free, app.trend.zoom_y, app.trend.scale),
+        (TrendSpan::M10, None, 1.0, TrendScale::Auto)
+    );
 }
 
 /// A meter on a clock that moves 100 ms a frame from half past nine, as in the scripts.
 fn clocked() -> App {
-    App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(100)))
+    App::start(
+        CoreMeter::stepped(Profile::Ideal, SIM_INPUT),
+        None,
+        crate::app::Clock::sim(std::time::Duration::from_millis(100)),
+    )
 }
 
 #[test]
@@ -693,10 +732,10 @@ fn the_messages_are_what_holds_and_what_happened() {
     }
     app.note(Severity::Error, "Front end: no answer", None);
     let m = app.messages();
-    assert_eq!(m.iter().map(|m| (m.text.as_str(), m.detail.as_str())).collect::<Vec<_>>(), [
-        ("Front end: no answer", "3 times since 09:31"),
-        ("USB stick inserted: KINGSTON", "09:30"),
-    ]);
+    assert_eq!(
+        m.iter().map(|m| (m.text.as_str(), m.detail.as_str())).collect::<Vec<_>>(),
+        [("Front end: no answer", "3 times since 09:31"), ("USB stick inserted: KINGSTON", "09:30"),]
+    );
     assert!(m.iter().all(|m| !m.holds && m.fresh && m.command.is_none()));
     assert_eq!((m[0].pane, m[1].pane), (None, Some(Pane::Usb)));
     assert_eq!(app.handle_mark(), Mark::Error, "an error came unseen");
@@ -716,7 +755,10 @@ fn the_messages_are_what_holds_and_what_happened() {
     app.feed_internal_temp(30.0, 0.0).unwrap();
     app.measure();
     let m = app.messages();
-    assert_eq!((m[0].text.as_str(), m[0].severity, m[0].holds, m[0].fresh, m[0].pane), ("Warming up", Severity::Warn, true, true, Some(Pane::Accuracy)));
+    assert_eq!(
+        (m[0].text.as_str(), m[0].severity, m[0].holds, m[0].fresh, m[0].pane),
+        ("Warming up", Severity::Warn, true, true, Some(Pane::Accuracy))
+    );
     assert_eq!(m.len(), 4);
     app.measure();
     app.messages_seen();
@@ -731,7 +773,10 @@ fn the_messages_are_what_holds_and_what_happened() {
     app.feed_internal_temp(30.0, 10.0).unwrap();
     app.measure();
     let m = app.messages();
-    assert_eq!(m.iter().map(|m| (m.text.as_str(), m.holds)).collect::<Vec<_>>(), [("Warm-up done: the specification holds", false)]);
+    assert_eq!(
+        m.iter().map(|m| (m.text.as_str(), m.holds)).collect::<Vec<_>>(),
+        [("Warm-up done: the specification holds", false)]
+    );
     assert_eq!(app.handle_mark(), Mark::Fresh);
     // the list keeps the last fifty
     for i in 0..60 {
@@ -757,7 +802,11 @@ fn the_clock_is_local_and_set_by_hand() {
     let unix = |app: &App| (app.clock.unix_ns() / 1_000_000_000) as i64;
     let t0 = unix(&app);
     assert!(app.clock_is_set());
-    assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-01-15".into(), "09:30".into()), "UTC until it has an offset");
+    assert_eq!(
+        (app.local().date(), app.local().hour_minute()),
+        ("2026-01-15".into(), "09:30".into()),
+        "UTC until it has an offset"
+    );
     // the offset: the same moment, two hours later on the clock; kept in the settings
     type_in(&mut app, KbTarget::UtcOffset, "+2:00");
     assert_eq!(app.utc_offset_min, 120);
@@ -775,12 +824,24 @@ fn the_clock_is_local_and_set_by_hand() {
     assert_eq!((app.local().date(), app.local().hour_minute()), ("2026-03-01".into(), "11:30".into()));
     type_in(&mut app, KbTarget::Time, "14:05");
     assert_eq!((app.local().date(), app.local().time()), ("2026-03-01".into(), "14:05:00".into()));
-    assert_eq!(unix(&app), crate::app::Civil { year: 2026, month: 3, day: 1, hour: 12, minute: 5, second: 0, weekday: 6 }.unix_s(0), "12:05 UTC");
+    assert_eq!(
+        unix(&app),
+        crate::app::Civil { year: 2026, month: 3, day: 1, hour: 12, minute: 5, second: 0, weekday: 6 }.unix_s(0),
+        "12:05 UTC"
+    );
     assert!(app.messages().iter().any(|m| m.text == "The clock was set: 2026-03-01 14:05" && !m.holds));
     // what is no date, no time or no offset keeps the keypad open and says so
-    for (target, bad, why) in [(KbTarget::Date, "2026-02-30", "no such date"), (KbTarget::Time, "25:00", "no such time"), (KbTarget::UtcOffset, "+2:10", "no such offset")] {
+    for (target, bad, why) in [
+        (KbTarget::Date, "2026-02-30", "no such date"),
+        (KbTarget::Time, "25:00", "no such time"),
+        (KbTarget::UtcOffset, "+2:10", "no such offset"),
+    ] {
         type_in(&mut app, target, bad);
-        assert_eq!((app.overlay_words().as_str(), app.keyboard().map(|k| k.error.as_str())), ("keyboard", Some(why)), "{bad}");
+        assert_eq!(
+            (app.overlay_words().as_str(), app.keyboard().map(|k| k.error.as_str())),
+            ("keyboard", Some(why)),
+            "{bad}"
+        );
         press(&mut app, Action::KbCancel);
     }
     assert_eq!(app.local().date(), "2026-03-01", "nothing was set by them");
@@ -796,7 +857,10 @@ fn a_clock_that_lost_its_time_says_so_until_it_is_set() {
     app.measure();
     assert!(!app.clock_is_set());
     let m = app.messages();
-    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].severity), ("The clock is not set", true, crate::app::Severity::Warn));
+    assert_eq!(
+        (m[0].text.as_str(), m[0].holds, m[0].severity),
+        ("The clock is not set", true, crate::app::Severity::Warn)
+    );
     let date_time = Page::section(SettingsSection::DateTime);
     assert_eq!(m[0].command, Some(("SET", Action::SettingsOpen(date_time))));
     assert_eq!(app.handle_mark(), crate::app::Mark::Warn);
@@ -835,7 +899,8 @@ fn stick_in(app: &mut App, tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("opendm858-stick-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let stick = crate::app::Stick { root: dir.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 };
+    let stick =
+        crate::app::Stick { root: dir.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 };
     app.usb.put(Some(stick)).unwrap();
     app.measure();
     dir
@@ -1107,7 +1172,10 @@ fn a_log_is_started_and_stopped_from_the_curtain_and_ends_with_its_stick() {
     // far is waited for)
     app.settle_files();
     let m = app.messages();
-    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].command), ("Logging to the USB stick", true, Some(("STOP", Action::LogToggle))));
+    assert_eq!(
+        (m[0].text.as_str(), m[0].holds, m[0].command),
+        ("Logging to the USB stick", true, Some(("STOP", Action::LogToggle)))
+    );
     assert!(m[0].detail.contains("readings, 0:0"), "{}", m[0].detail);
     press(&mut app, Action::LogToggle);
     assert!(!app.is_logging());
@@ -1132,7 +1200,11 @@ fn a_log_is_started_and_stopped_from_the_curtain_and_ends_with_its_stick() {
     app.usb.put(None).unwrap();
     app.measure();
     assert!(!app.is_logging());
-    assert!(texts(&app).iter().any(|t| t.starts_with("Logging stopped, ") && t.ends_with(": the stick was removed")), "{:?}", texts(&app));
+    assert!(
+        texts(&app).iter().any(|t| t.starts_with("Logging stopped, ") && t.ends_with(": the stick was removed")),
+        "{:?}",
+        texts(&app)
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1144,10 +1216,17 @@ fn a_browser_with_the_controls_is_named_and_can_be_shut_out() {
     app.remote_access.controller = Some("192.0.2.50".into());
     app.measure();
     let m = app.messages();
-    assert_eq!((m[0].text.as_str(), m[0].holds, m[0].command), ("192.0.2.50 controls the meter", true, Some(("TAKE BACK", Action::RemoteTakeBack))));
+    assert_eq!(
+        (m[0].text.as_str(), m[0].holds, m[0].command),
+        ("192.0.2.50 controls the meter", true, Some(("TAKE BACK", Action::RemoteTakeBack)))
+    );
     press(&mut app, Action::RemoteTakeBack);
     assert!(!app.remote_access.control);
-    assert_eq!(texts(&app), ["Control is back at the meter: remote control is blocked"], "blocked: nobody has the controls");
+    assert_eq!(
+        texts(&app),
+        ["Control is back at the meter: remote control is blocked"],
+        "blocked: nobody has the controls"
+    );
 }
 
 /// The read-out's number and SI prefix as a value.
@@ -1229,20 +1308,48 @@ fn the_spec_is_the_data_sheets_and_says_when_it_does_not_hold() {
     let t = trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Settled);
     assert_eq!(t.text(), "\u{b1} 23.4 \u{b5}V | 0.03 % + 0.004 % | 1 year");
     assert_eq!(t.shape, "40.0", "the widest figure of the range, at its overload point");
-    assert_eq!(trust(&at(F::Dcv, 0, -0.06452), Rate::Slow, DM858, W::Settled).figure, t.figure, "the sign does not matter");
+    assert_eq!(
+        trust(&at(F::Dcv, 0, -0.06452), Rate::Slow, DM858, W::Settled).figure,
+        t.figure,
+        "the sign does not matter"
+    );
     // Medium and Fast add counts of their 4.5 digits, and say so; without a temperature sensor nothing is held back
-    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Medium, DM858, W::Unknown).text(), "\u{b1} 34 \u{b5}V | 0.03 % + 0.004 % | + 1 count | 1 year");
-    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Fast, DM858E, W::Settled).text(), "\u{b1} 63 \u{b5}V | 0.06 % + 0.004 % | + 2 counts | 1 year");
+    assert_eq!(
+        trust(&at(F::Dcv, 0, 0.06452), Rate::Medium, DM858, W::Unknown).text(),
+        "\u{b1} 34 \u{b5}V | 0.03 % + 0.004 % | + 1 count | 1 year"
+    );
+    assert_eq!(
+        trust(&at(F::Dcv, 0, 0.06452), Rate::Fast, DM858E, W::Settled).text(),
+        "\u{b1} 63 \u{b5}V | 0.06 % + 0.004 % | + 2 counts | 1 year"
+    );
     // above 500 V the sheet's extra term has its own line, shared with the counts where both apply
-    assert_eq!(trust(&at(F::Dcv, 4, 800.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 276 mV | 0.03 % + 0.003 % | + 0.02 mV per V over 500 | 1 year");
+    assert_eq!(
+        trust(&at(F::Dcv, 4, 800.0), Rate::Slow, DM858, W::Settled).text(),
+        "\u{b1} 276 mV | 0.03 % + 0.003 % | + 0.02 mV per V over 500 | 1 year"
+    );
     assert_eq!(trust(&at(F::Dcv, 4, 800.0), Rate::Medium, DM858, W::Settled).lines[1], "+ 1 count + 0.02 mV/V");
     // the leads on 2-wire, the band on AC, a frequency by its own size
-    assert_eq!(trust(&at(F::Ohm2, 1, 470.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.64 \u{3a9} | 0.05 % + 0.02 % + 0.2 \u{3a9} | 1 year");
-    assert_eq!(trust(&at(F::Acv, 2, 5.0), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 20 mV | 0.2 % + 0.1 % | 1 year, 45 Hz to 1 kHz");
-    assert_eq!(trust(&at(F::Freq, 0, 1e3), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.16 Hz | 0.01 % + 0.003 % | 1 year");
-    assert_eq!(trust(&at(F::Period, 0, 1e-3), Rate::Slow, DM858, W::Settled).text(), "\u{b1} 0.16 \u{b5}s | 0.01 % + 0.003 % | 1 year");
+    assert_eq!(
+        trust(&at(F::Ohm2, 1, 470.0), Rate::Slow, DM858, W::Settled).text(),
+        "\u{b1} 0.64 \u{3a9} | 0.05 % + 0.02 % + 0.2 \u{3a9} | 1 year"
+    );
+    assert_eq!(
+        trust(&at(F::Acv, 2, 5.0), Rate::Slow, DM858, W::Settled).text(),
+        "\u{b1} 20 mV | 0.2 % + 0.1 % | 1 year, 45 Hz to 1 kHz"
+    );
+    assert_eq!(
+        trust(&at(F::Freq, 0, 1e3), Rate::Slow, DM858, W::Settled).text(),
+        "\u{b1} 0.16 Hz | 0.01 % + 0.003 % | 1 year"
+    );
+    assert_eq!(
+        trust(&at(F::Period, 0, 1e-3), Rate::Slow, DM858, W::Settled).text(),
+        "\u{b1} 0.16 \u{b5}s | 0.01 % + 0.003 % | 1 year"
+    );
     // what stops the specification from holding, as a word in the figure's place
-    assert_eq!(trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Warming).text(), "Warming up | 0.03 % + 0.004 % | 1 year");
+    assert_eq!(
+        trust(&at(F::Dcv, 0, 0.06452), Rate::Slow, DM858, W::Warming).text(),
+        "Warming up | 0.03 % + 0.004 % | 1 year"
+    );
     let mut r = at(F::Dcv, 0, 0.06452);
     r.status = Status::UNCAL;
     assert_eq!(trust(&r, Rate::Slow, DM858, W::Settled).why, "Uncalibrated");
@@ -1255,13 +1362,28 @@ fn the_spec_is_the_data_sheets_and_says_when_it_does_not_hold() {
         let t = trust(&s, Rate::Slow, DM858, w);
         assert!(t.why == "Settling" && t.figure.is_none() && !t.lines.is_empty(), "{}", t.text());
     }
-    assert_eq!(trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(), "Overload");
+    assert_eq!(
+        trust(&Reading::new(1.0, F::Dcv, Range::Index(0), true, 0), Rate::Slow, DM858, W::Settled).text(),
+        "Overload"
+    );
     // what the sheet leaves out
     assert_eq!(trust(&at(F::Sensor, 0, 23.5), Rate::Slow, DM858, W::Settled).text(), "No spec | set by the sensor");
-    assert_eq!(trust(&at(F::Cap, 3, 0.47e-6), Rate::Slow, DM858, W::Settled).text(), "Needs REL | specified with REL on");
-    assert_eq!(trust(&at(F::Acv, 2, 0.2), Rate::Slow, DM858, W::Settled).text(), "Low input | specified from 5 % of range");
-    assert_eq!(trust(&at(F::Dci, 5, 2.0), Rate::Slow, DM858, W::Settled).text(), "No spec | not specified for this range");
-    assert_eq!(trust(&at(F::Freq, 0, 5.0), Rate::Slow, DM858, W::Settled).text(), "Out of band | specified 20 Hz to 100 kHz");
+    assert_eq!(
+        trust(&at(F::Cap, 3, 0.47e-6), Rate::Slow, DM858, W::Settled).text(),
+        "Needs REL | specified with REL on"
+    );
+    assert_eq!(
+        trust(&at(F::Acv, 2, 0.2), Rate::Slow, DM858, W::Settled).text(),
+        "Low input | specified from 5 % of range"
+    );
+    assert_eq!(
+        trust(&at(F::Dci, 5, 2.0), Rate::Slow, DM858, W::Settled).text(),
+        "No spec | not specified for this range"
+    );
+    assert_eq!(
+        trust(&at(F::Freq, 0, 5.0), Rate::Slow, DM858, W::Settled).text(),
+        "Out of band | specified 20 Hz to 100 kHz"
+    );
     // the app's own: a figure for the reading on show (Medium, no temperature sensor on the PC), nothing before one
     let mut app = App::new();
     app.run(Action::Range(0));
@@ -1285,7 +1407,10 @@ fn the_statistics_read_as_the_read_out_does() {
     assert_eq!(p.text(0.050_460_5), "50.46");
     assert_eq!(p.text(-0.000_001), "0.00");
     // the average and the standard deviation: one place more
-    assert_eq!((p.finer(0.050_460_6), p.finer(0.000_004_4), p.finer(-0.957_557_4)), ("50.461".into(), "0.004".into(), "-957.557".into()));
+    assert_eq!(
+        (p.finer(0.050_460_6), p.finer(0.000_004_4), p.finer(-0.957_557_4)),
+        ("50.461".into(), "0.004".into(), "-957.557".into())
+    );
     assert_eq!(p.finer(f64::NAN), "---");
     assert_eq!(p.text(1.058_48), "1058.48", "past the range: the integer places it needs");
     assert_eq!(p.text(f64::NAN), "---");
@@ -1301,8 +1426,15 @@ fn the_sign_and_the_point_keep_their_places_on_a_range() {
     // 100.00 mV: a sign cell, three integer places with the leading zeros blank, two decimals
     let mut app = App::new();
     app.run(Action::Range(0));
-    for (v, shown) in [(-0.012_34, "- 12.34"), (0.012_34, "  12.34"), (-0.001_23, "-  1.23"), (0.000_12, "   0.12"),
-        (-0.000_001, "   0.00"), (0.1, " 100.00"), (-0.119_99, "-119.99")] {
+    for (v, shown) in [
+        (-0.012_34, "- 12.34"),
+        (0.012_34, "  12.34"),
+        (-0.001_23, "-  1.23"),
+        (0.000_12, "   0.12"),
+        (-0.000_001, "   0.00"),
+        (0.1, " 100.00"),
+        (-0.119_99, "-119.99"),
+    ] {
         app.set_input(v);
         app.settle();
         assert_eq!(app.main_parts(), (shown.to_string(), "mV".to_string()), "{v}");
@@ -1407,12 +1539,24 @@ fn the_resolution_guide_matches_the_read_out() {
                 .map(|i| (i, range::full_scale(f.wire(), i as i8)))
                 .unwrap_or_else(|| panic!("no such range: {line}")),
         };
-        assert_eq!(cells[2], match f { F::Cont => "1 kOhm", F::Diode => "2 V", _ => cells[2] }, "{line}");
+        assert_eq!(
+            cells[2],
+            match f {
+                F::Cont => "1 kOhm",
+                F::Diode => "2 V",
+                _ => cells[2],
+            },
+            "{line}"
+        );
         let show = |rate| {
             let (v, u) = super::text::read_parts(Some(&Reading::new(fs, f, Range::Index(index), false, 0)), rate);
             format!("`{}`", ascii(format!("{} {u}", v.split_whitespace().collect::<String>())))
         };
-        assert_eq!((show(Rate::Slow), show(Rate::Medium), show(Rate::Fast)), (cells[3].into(), cells[4].into(), cells[4].into()), "{line}");
+        assert_eq!(
+            (show(Rate::Slow), show(Rate::Medium), show(Rate::Fast)),
+            (cells[3].into(), cells[4].into(), cells[4].into()),
+            "{line}"
+        );
         assert!(seen.insert((f.name(), index)), "listed twice: {line}");
     }
     for f in functions {
@@ -1424,7 +1568,11 @@ fn the_resolution_guide_matches_the_read_out() {
 
 /// A meter whose clock moves 10 ms a frame, with the curtain's sheet moving as on the running meter.
 fn sheeted() -> App {
-    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, crate::app::Clock::sim(std::time::Duration::from_millis(10)));
+    let mut app = App::start(
+        CoreMeter::stepped(Profile::Ideal, SIM_INPUT),
+        None,
+        crate::app::Clock::sim(std::time::Duration::from_millis(10)),
+    );
     app.animate = true;
     app
 }
@@ -1676,7 +1824,11 @@ fn set_0_db_makes_the_level_on_show_the_reference() {
     press(&mut app, Action::Calc(Calculation::Db));
     shown_after(&mut app);
     press(&mut app, Action::ZeroDb);
-    assert!((app.meter.db_ref() - 8.239_087_409_443_188).abs() < 1e-9, "the power of 2 V at 600 ohm: {}", app.meter.db_ref());
+    assert!(
+        (app.meter.db_ref() - 8.239_087_409_443_188).abs() < 1e-9,
+        "the power of 2 V at 600 ohm: {}",
+        app.meter.db_ref()
+    );
     assert_eq!(app.toast, "0 dB = 8.23909 dBm");
     assert!(shown_after(&mut app).abs() < 1e-9, "0 dB");
     app.set_input(4.0);
@@ -1772,7 +1924,14 @@ fn files_stick(tag: &str) -> (App, std::path::PathBuf) {
     std::fs::write(root.join("OpenDM858/logs/a.csv"), b"seq,t\n").unwrap();
     std::fs::write(root.join("notes.txt"), b"hello").unwrap();
     let mut app = clocked();
-    app.usb.put(Some(crate::app::Stick { root: root.clone(), name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 })).unwrap();
+    app.usb
+        .put(Some(crate::app::Stick {
+            root: root.clone(),
+            name: "KINGSTON".into(),
+            free: 14_200_000_000,
+            total: 16_000_000_000,
+        }))
+        .unwrap();
     app.run(Action::FilesOpen);
     (app, root)
 }
@@ -1864,7 +2023,10 @@ fn a_program_with_the_meter_leaves_the_panel_for_looking() {
     let g = groups(&app, Page::section(SettingsSection::Measurement));
     assert!(g[0].report.as_ref().is_some_and(|(_, t)| t.starts_with("A program controls the meter")));
     let rows: Vec<_> = g.iter().flat_map(|g| g.rows.iter()).collect();
-    assert!(rows.iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).all(|r| r.locked && r.off), "every control locked");
+    assert!(
+        rows.iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).all(|r| r.locked && r.off),
+        "every control locked"
+    );
     // how the screen looks is the panel's still
     let display = groups(&app, Page::section(SettingsSection::Display));
     assert!(display.iter().flat_map(|g| g.rows.iter()).all(|r| !r.locked));
@@ -1910,7 +2072,12 @@ fn the_temperature_unit_takes_the_limits_along() {
     app.meter.set_limits(opendm858_dmm::core::limits::Limits { lo: 20.0, hi: 30.0, ..app.meter.limits() });
     app.run(Action::TempUnitSet(TempUnit::F));
     assert_eq!(app.meter.settings().temp_unit, TempUnit::F);
-    assert!((app.meter.limits().lo - 68.0).abs() < 1e-9 && (app.meter.limits().hi - 86.0).abs() < 1e-9, "{} {}", app.meter.limits().lo, app.meter.limits().hi);
+    assert!(
+        (app.meter.limits().lo - 68.0).abs() < 1e-9 && (app.meter.limits().hi - 86.0).abs() < 1e-9,
+        "{} {}",
+        app.meter.limits().lo,
+        app.meter.limits().hi
+    );
     assert_eq!(app.meter.settings().unit(), opendm858_dmm::reading::Unit::DegreeFahrenheit);
     // another function's limits are not temperatures
     app.run(Action::Function(Function::Dcv));
@@ -1932,7 +2099,19 @@ fn the_lxi_identification_names_the_meter_and_its_addresses() {
     assert!(x.contains("<Hostname>meter-a</Hostname>"));
     assert!(x.contains(&format!("<FirmwareRevision>OpenDM858 {}</FirmwareRevision>", env!("CARGO_PKG_VERSION"))));
     // the elements in the schema's order, each once
-    let order = ["<Manufacturer>", "<Model>", "<SerialNumber>", "<FirmwareRevision>", "<ManufacturerDescription>", "<HomepageURL>", "<DriverURL>", "<UserDescription>", "<IdentificationURL>", "<Interface ", "<LXIVersion>"];
+    let order = [
+        "<Manufacturer>",
+        "<Model>",
+        "<SerialNumber>",
+        "<FirmwareRevision>",
+        "<ManufacturerDescription>",
+        "<HomepageURL>",
+        "<DriverURL>",
+        "<UserDescription>",
+        "<IdentificationURL>",
+        "<Interface ",
+        "<LXIVersion>",
+    ];
     let at: Vec<usize> = order.iter().map(|t| x.find(t).unwrap_or_else(|| panic!("{t}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
     // a name with markup characters stays text

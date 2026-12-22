@@ -601,7 +601,8 @@ pub(super) fn serve(addr: Option<&str>, hw: HwOpts) {
     app.timebase = Some(crate::timebase::Timebase::start(&crate::app::App::default_state_path(), &app.cal.in_force));
     let mut view = make_view(&mut app, false);
     // SCPI too, on this machine unless the command line says otherwise
-    let mut scpi = crate::scpi::Scpi::new(crate::scpi::config(hw_scpi.as_deref(), hw_vxi11.as_deref(), false), &app, None);
+    let mut scpi =
+        crate::scpi::Scpi::new(crate::scpi::config(hw_scpi.as_deref(), hw_vxi11.as_deref(), false), &app, None);
     loop {
         app.measure();
         shared.set_export(app.meter.memory(), app.meter.now_ns(), app.utc_offset_min);
@@ -656,7 +657,9 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
             buf.extend_from_slice(&tmp[..n]);
             match find(&buf, b"\r\n\r\n") {
                 Some(i) => break i + 4,
-                None if buf.len() > 65536 => return respond(&mut s, "431 Request Header Fields Too Large", "text/plain", b""),
+                None if buf.len() > 65536 => {
+                    return respond(&mut s, "431 Request Header Fields Too Large", "text/plain", b"")
+                }
                 None => {}
             }
         };
@@ -668,7 +671,12 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         let control = shared.control.load(Ordering::Relaxed);
         // the screen is anyone's on the network; using the meter from the browser is the meter's choice
         if !control && (matches!(path, "/touch" | "/cmd" | "/update" | "/files.json") || path.starts_with("/files/")) {
-            return respond(&mut s, "403 Forbidden", "text/plain", b"remote control is off: turn it on on the meter (the curtain, or Settings > Network)");
+            return respond(
+                &mut s,
+                "403 Forbidden",
+                "text/plain",
+                b"remote control is off: turn it on on the meter (the curtain, or Settings > Network)",
+            );
         }
         // what uses the meter comes from its own page, not from a page elsewhere that a browser on the network was
         // made to send it (cross-site request forgery)
@@ -687,7 +695,9 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         // the page shows its controls (and takes the mouse as the touch screen) only while control is on
         let mode = format!("X-Remote-Control: {}\r\n", if control { "on" } else { "off" });
         let answer = match (method.as_str(), path) {
-            ("GET", "/") | ("GET", "/index.html") => respond(&mut s, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
+            ("GET", "/") | ("GET", "/index.html") => {
+                respond(&mut s, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes())
+            }
             ("GET", "/frame") => {
                 let since = query_map(query).get("since").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
                 match shared.since(since) {
@@ -784,7 +794,10 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 let Some((memory, stamps)) = export else {
                     return respond(&mut s, "503 Service Unavailable", "text/plain", b"no readings yet");
                 };
-                let name = format!("opendm858-trend-{}.csv", csv::timestamp_at(unix_ns(), stamps.offset_min)[..19].replace(':', "-"));
+                let name = format!(
+                    "opendm858-trend-{}.csv",
+                    csv::timestamp_at(unix_ns(), stamps.offset_min)[..19].replace(':', "-")
+                );
                 write!(
                     s,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
@@ -801,7 +814,9 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 };
                 let dir = query.split('&').find_map(|kv| kv.strip_prefix("dir=")).unwrap_or("");
                 match pct_decode(dir).and_then(|d| stick_path(&root, &d)) {
-                    Some(at) if at.is_dir() => respond(&mut s, "200 OK", "application/json", files_json(&root, &at).as_bytes()),
+                    Some(at) if at.is_dir() => {
+                        respond(&mut s, "200 OK", "application/json", files_json(&root, &at).as_bytes())
+                    }
                     _ => respond(&mut s, "404 Not Found", "text/plain", b"no such folder"),
                 }
             }
@@ -809,7 +824,9 @@ fn handle(shared: Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
                 let Some(root) = lock(&shared.stick).clone() else {
                     return respond(&mut s, "404 Not Found", "text/plain", b"no USB stick");
                 };
-                let Some(at) = pct_decode(&p["/files/".len()..]).and_then(|r| stick_path(&root, &r)).filter(|a| a.is_file()) else {
+                let Some(at) =
+                    pct_decode(&p["/files/".len()..]).and_then(|r| stick_path(&root, &r)).filter(|a| a.is_file())
+                else {
                     return respond(&mut s, "404 Not Found", "text/plain", b"no such file");
                 };
                 let mut file = std::fs::File::open(&at)?;
@@ -887,7 +904,13 @@ fn files_json(root: &std::path::Path, dir: &std::path::Path) -> String {
         .iter()
         .map(|e| {
             let t = e.modified.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            format!("{{\"name\":{},\"dir\":{},\"size\":{},\"modified\":{t},\"count\":{}}}", json_str(&e.name), e.dir, e.size, e.count)
+            format!(
+                "{{\"name\":{},\"dir\":{},\"size\":{},\"modified\":{t},\"count\":{}}}",
+                json_str(&e.name),
+                e.dir,
+                e.size,
+                e.count
+            )
         })
         .collect();
     format!("{{\"dir\":{},\"total\":{total},\"entries\":[{}]}}", json_str(&rel), entries.join(","))
@@ -895,8 +918,18 @@ fn files_json(root: &std::path::Path, dir: &std::path::Path) -> String {
 
 /// The Content-Disposition of a download: its name as ASCII, and as UTF-8 for a browser that reads that.
 fn attachment(name: &str) -> String {
-    let ascii: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
-    let utf8: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let ascii: String =
+        name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
+    let utf8: String = name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")
 }
 
@@ -1298,7 +1331,10 @@ mod tests {
         assert!(json.starts_with("{\"dir\":\"Open DM\",\"total\":1,"), "{json}");
         assert!(json.contains("\"name\":\"logs\",\"dir\":true"), "{json}");
         assert_eq!(super::json_str("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
-        assert_eq!(super::attachment("Löwe \"1\".csv"), "attachment; filename=\"L_we _1_.csv\"; filename*=UTF-8''L%C3%B6we%20%221%22.csv");
+        assert_eq!(
+            super::attachment("Löwe \"1\".csv"),
+            "attachment; filename=\"L_we _1_.csv\"; filename*=UTF-8''L%C3%B6we%20%221%22.csv"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1419,7 +1455,9 @@ mod tests {
 
     fn noisy_frame(seed: u32) -> Vec<u32> {
         // flat areas, short runs and single pixels, like a screen
-        (0..(W * H) as u32).map(|i| if i % 97 < 60 { 0x10_2030 } else { (i.wrapping_mul(2654435761) ^ seed) % 5 }).collect()
+        (0..(W * H) as u32)
+            .map(|i| if i % 97 < 60 { 0x10_2030 } else { (i.wrapping_mul(2654435761) ^ seed) % 5 })
+            .collect()
     }
 
     #[test]
@@ -1434,7 +1472,11 @@ mod tests {
         for y in 0..H as usize {
             for x in 0..w {
                 let inside = (x < 295 && (3..43).contains(&y)) || (x >= 1000 && y >= 590);
-                assert_eq!(screen[y * w + x], if inside { frame[y * w + x] & 0xff_ffff } else { u32::MAX }, "({x},{y})");
+                assert_eq!(
+                    screen[y * w + x],
+                    if inside { frame[y * w + x] & 0xff_ffff } else { u32::MAX },
+                    "({x},{y})"
+                );
             }
         }
     }

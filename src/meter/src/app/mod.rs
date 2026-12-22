@@ -26,47 +26,49 @@ pub mod calibration;
 mod clock;
 mod files;
 pub mod limit_sound;
+mod limit_test;
 mod logger;
 mod measure;
 mod messages;
 mod meter;
+mod network;
 mod ota;
 mod overlay;
 pub mod pickers;
+mod programs;
 mod remote;
+mod remote_access;
 pub mod settings;
 mod sheet;
 mod smooth;
 mod state;
 pub mod stick_files;
+#[cfg(test)]
+mod tests;
 mod text;
-mod network;
-mod programs;
-mod limit_test;
-mod remote_access;
 mod trend;
 mod update;
 mod usb;
 mod warmup;
 pub mod wiring;
-#[cfg(test)]
-mod tests;
 
 pub use action::{Action, ARMED, LOCKED, UNLOCK_HOLD};
-pub use usb::{Stick, Usb};
+use boot::{boots_opendm858, BootDisk};
 pub use clock::{offset_text, parse_date, parse_offset, parse_time, weekday_of, Civil, Clock};
 pub(crate) use clock::{DAYS, MONTHS};
 pub use messages::{Mark, Pane, Severity};
 pub use meter::{filter_name, filter_spec, CoreMeter, FILTERS, SIM_INPUT};
-pub(crate) use ota::{note_blocks, NoteKind};
 pub use ota::UpdateTab;
+pub(crate) use ota::{note_blocks, NoteKind};
 pub use overlay::{ListKind, Overlay};
 pub use remote::{auto_host_name, valid_host_name, Remote};
 pub use settings::{Page, SettingsSection};
 pub use sheet::SHEET;
-pub use text::{busy_glyph, bytes_text, duration_text, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP};
+pub use text::{
+    busy_glyph, bytes_text, duration_text, full_scale_label, is_overload, places, range_prefix, Places, BUSY_STEP,
+};
 pub use trend::{ChartAt, TrendScale, TrendSpan};
-use boot::{boots_opendm858, BootDisk};
+pub use usb::{Stick, Usb};
 
 /// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,7 +348,9 @@ impl App {
         use opendm858_dmm::scpi::RemoteMode;
         match self.programs.mode {
             RemoteMode::Local => None,
-            RemoteMode::Lockout if a == Action::Local => Some("The program has locked LOCAL out: only it can give the meter back"),
+            RemoteMode::Lockout if a == Action::Local => {
+                Some("The program has locked LOCAL out: only it can give the meter back")
+            }
             _ if a.free_while_remote() => None,
             _ => Some(PROGRAM_LOCKED),
         }
@@ -385,7 +389,11 @@ impl App {
         }
         if self.meter.settings().function == opendm858_dmm::settings::Function::Sensor {
             let l = self.meter.limits();
-            self.meter.set_limits(opendm858_dmm::core::limits::Limits { lo: u.from(was, l.lo), hi: u.from(was, l.hi), ..l });
+            self.meter.set_limits(opendm858_dmm::core::limits::Limits {
+                lo: u.from(was, l.lo),
+                hi: u.from(was, l.hi),
+                ..l
+            });
         }
         self.meter.set_temp_unit(u);
     }
@@ -642,13 +650,29 @@ impl App {
     /// synchronous.
     pub fn wifi_scan(&mut self) {
         if crate::net::fake_wlan().is_some() || self.network.pinned {
-            self.network.wifi_networks = if self.network.wlan.is_some() { crate::net::fake_networks() } else { Vec::new() };
+            self.network.wifi_networks =
+                if self.network.wlan.is_some() { crate::net::fake_networks() } else { Vec::new() };
             // the network joined is in range too, where its signal puts it
             let joined = &self.network.config.wifi_ssid;
-            if self.network.wlan.as_ref().is_some_and(|w| w.up) && !joined.is_empty() && !self.network.wifi_networks.iter().any(|n| &n.ssid == joined) {
+            if self.network.wlan.as_ref().is_some_and(|w| w.up)
+                && !joined.is_empty()
+                && !self.network.wifi_networks.iter().any(|n| &n.ssid == joined)
+            {
                 let dbm = self.wifi_dbm();
-                let at = self.network.wifi_networks.iter().position(|n| n.dbm < dbm).unwrap_or(self.network.wifi_networks.len());
-                self.network.wifi_networks.insert(at, crate::net::WifiNet { ssid: joined.clone(), dbm, secured: !self.network.config.wifi_psk.is_empty() });
+                let at = self
+                    .network
+                    .wifi_networks
+                    .iter()
+                    .position(|n| n.dbm < dbm)
+                    .unwrap_or(self.network.wifi_networks.len());
+                self.network.wifi_networks.insert(
+                    at,
+                    crate::net::WifiNet {
+                        ssid: joined.clone(),
+                        dbm,
+                        secured: !self.network.config.wifi_psk.is_empty(),
+                    },
+                );
             }
             return;
         }
@@ -683,7 +707,8 @@ impl App {
                 }
                 crate::net::NetEvent::Wire { usb } => {
                     self.network.refresh();
-                    let text = if usb { "Network cable: on the USB adapter" } else { "Network cable: on the meter's socket" };
+                    let text =
+                        if usb { "Network cable: on the USB adapter" } else { "Network cable: on the meter's socket" };
                     self.note(Severity::Info, text, Some(Pane::Network));
                 }
                 crate::net::NetEvent::WifiStopped => {
@@ -715,7 +740,8 @@ impl App {
             };
             if !self.clock.is_sim() && !self.network.pinned {
                 self.network.wire = crate::net::wire_facts();
-                self.network.host_name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
+                self.network.host_name =
+                    std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
                 // (the name given in Settings, here before the boot's own one knew it, or back to the meter's own)
                 let want = self.wanted_host_name();
                 if self.network.host_name != want && std::fs::write("/proc/sys/kernel/hostname", &want).is_ok() {
@@ -754,7 +780,9 @@ impl App {
     pub fn running_text(&self) -> String {
         match self.clock {
             Clock::System => self.sys.uptime(),
-            Clock::Sim { elapsed, .. } => crate::sysinfo::SysInfo { uptime_s: elapsed.as_secs(), ..Default::default() }.uptime(),
+            Clock::Sim { elapsed, .. } => {
+                crate::sysinfo::SysInfo { uptime_s: elapsed.as_secs(), ..Default::default() }.uptime()
+            }
         }
     }
 
@@ -821,7 +849,11 @@ impl App {
     /// The earliest the wall clock can be right: when this firmware was made (a simulated clock's own start), in
     /// seconds since 1970.
     pub(super) fn clock_floor(&self) -> i64 {
-        if self.clock.is_sim() { clock::SIM_EPOCH_S } else { env!("OPENDM858_BUILT").parse().unwrap_or(0) }
+        if self.clock.is_sim() {
+            clock::SIM_EPOCH_S
+        } else {
+            env!("OPENDM858_BUILT").parse().unwrap_or(0)
+        }
     }
 
     /// Whether the clock has a time: a meter whose RTC lost power starts in 1970, long before this firmware was made.

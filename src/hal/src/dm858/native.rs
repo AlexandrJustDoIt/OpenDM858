@@ -623,7 +623,9 @@ impl<F: FrontEnd> Converter for Native<F> {
     /// on a DC row; on an AC row the RMS block started over too, and the table's settling is waited out as after a
     /// configure.
     fn probe_die(&mut self, now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
-        let Some((cfg, flag)) = self.watch.as_ref().map(|w| (w.cfg, w.flag)) else { return self.polled.probe_die(now_ns) };
+        let Some((cfg, flag)) = self.watch.as_ref().map(|w| (w.cfg, w.flag)) else {
+            return self.polled.probe_die(now_ns);
+        };
         if cfg.function.is_power() {
             // a probe stops both fast converters, and power's start after it takes some 2 s: none while power runs
             return Ok(None);

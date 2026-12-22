@@ -256,7 +256,11 @@ fn current_slot(fd: i32) -> i32 {
     let mut info = [0i32; 6];
     // SAFETY: EVIOCGABS writes one struct input_absinfo, six ints (the 24 bytes the request carries), into `info`
     let r = unsafe { libc::ioctl(fd, eviocg(0x40 + ABS_MT_SLOT as u32, 24) as _, info.as_mut_ptr()) };
-    if r < 0 { 0 } else { info[0] }
+    if r < 0 {
+        0
+    } else {
+        info[0]
+    }
 }
 
 /// A device's name, for the log.
@@ -302,12 +306,7 @@ impl TouchInput {
             crate::sys::set_nonblocking(fd);
             let base = 16 * decoders.len() as u32;
             let slot = if mt { current_slot(fd) } else { 0 };
-            info!(
-                "touch input {} ({}, {})",
-                p.display(),
-                name(fd),
-                if mt { "multi-touch" } else { "one contact" }
-            );
+            info!("touch input {} ({}, {})", p.display(), name(fd), if mt { "multi-touch" } else { "one contact" });
             fds.push(fd);
             clocks.push(stamp_on_monotonic(fd));
             decoders.push(Decoder::new(mt, base, slot));

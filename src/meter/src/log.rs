@@ -74,7 +74,10 @@ mod tests {
 
     #[test]
     fn a_line_says_when_how_and_what() {
-        assert_eq!(text(Level::Warn, 12.3456, format_args!("the wire on {}: {}", "eth1", "down")), "opendm858:     12.346 WARN  the wire on eth1: down");
+        assert_eq!(
+            text(Level::Warn, 12.3456, format_args!("the wire on {}: {}", "eth1", "down")),
+            "opendm858:     12.346 WARN  the wire on eth1: down"
+        );
         assert_eq!(text(Level::Info, 0.0, format_args!("x")), "opendm858:      0.000 INFO  x");
     }
 }
