@@ -49,6 +49,8 @@ pub enum ListKind {
     /// What can be done to an entry of the stick's folder, from its menu button (or a touch on a file): Install an
     /// update, Rename, Delete (`App::files_view.target`).
     FileMenu,
+    /// The functions a user's sensor may read its signal in, from its page's Reads.
+    UserInput(u32),
 }
 
 impl ListKind {
@@ -67,6 +69,7 @@ impl ListKind {
                 | ListKind::Sensor
                 | ListKind::CalMeas(_)
                 | ListKind::FileMenu
+                | ListKind::UserInput(_)
         )
     }
 
@@ -86,6 +89,7 @@ impl ListKind {
             ListKind::ScpiLanguage => "commands",
             ListKind::CalMeas(_) => "calmeas",
             ListKind::FileMenu => "file",
+            ListKind::UserInput(_) => "reads",
         }
     }
 }
@@ -107,6 +111,8 @@ pub enum Overlay {
     PowerMenu,
     /// The calibration's measurement popup, over the settings (its keypads over it): `app.cal.pop`.
     Measure,
+    /// A user's sensor's point popup, over the settings (its keypads over it): `app.us_pop`.
+    UserPoint,
     /// The date's picker and the time's, over the settings (`app::pickers`).
     DatePick(super::pickers::DatePick),
     TimePick(super::pickers::TimePick),
@@ -125,6 +131,7 @@ impl Overlay {
             Overlay::Curtain(Some(p)) => format!("curtain:{}", p.word()),
             Overlay::PowerMenu => "power".into(),
             Overlay::Measure => "measure".into(),
+            Overlay::UserPoint => "point".into(),
             Overlay::DatePick(_) => "datepick".into(),
             Overlay::TimePick(_) => "timepick".into(),
         }

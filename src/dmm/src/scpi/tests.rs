@@ -651,6 +651,41 @@ fn units_of_temperature() {
     assert!(r.errors(1).is_empty());
 }
 
+/// A user's sensor's readings are in its own unit: TYPE? says USER, USER:UNIT? names the unit and DATA:LAST? writes
+/// it; they are no temperatures, so the temperature unit leaves them as they are. The meter picks the sensor (here
+/// the core is told, as the meter's controls tell it).
+#[test]
+fn a_users_sensor_has_its_own_unit() {
+    use crate::core::curve::{Shape, UnitText, UserCurve};
+    use crate::core::sensor::SensorParams;
+    use opendm858_hal::dm858::sensor::SensorType;
+    let mut r = Rig::new(Language::Truevolt);
+    assert_eq!(r.q("TEMP:TRAN:USER:UNIT?"), "\"\"", "no user's sensor");
+    let core = Arc::clone(&r.meter.core);
+    core.call(Command::Function(Function::Sensor)).unwrap();
+    let p = core.snapshot().setup.sensor_params;
+    let unit = UnitText::new("bar");
+    core.call(Command::SensorParams(SensorParams { user_input: Function::Dcv, user_unit: unit, ..p })).unwrap();
+    let curve = UserCurve::new(Function::Dcv, &[(0.0, 0.0), (2.0, 20.0)], Shape::Lines).unwrap();
+    core.call(Command::UserCurve(Some(Arc::new(curve)))).unwrap();
+    core.call(Command::Sensor(SensorType::User)).unwrap();
+    assert_eq!(r.q("TEMP:TRAN:TYPE?"), "USER");
+    assert_eq!(r.q("TEMP:TRAN:USER:UNIT?"), "\"bar\"");
+    let v = r.num("READ?");
+    assert!((v - 12.345_67).abs() < 1e-3, "1.234567 V is 12.34567 bar: {v}");
+    let last = r.q("DATA:LAST?");
+    assert!(last.ends_with(" bar"), "{last}");
+    r.cmd("UNIT:TEMP F");
+    assert!((r.num("READ?") - v).abs() < 1e-3, "no temperature: not converted");
+    assert!(r.q("DATA:LAST?").ends_with(" bar"));
+    r.cmd("TEMP:TRAN:USER:UNIT kg");
+    assert_eq!(r.errors(1), vec![code::UNDEFINED_HEADER], "the meter's own setting: a query only");
+    // a thermocouple again: its readings are temperatures, and the unit names none
+    r.cmd("TEMP:TRAN:TYPE TC");
+    assert_eq!(r.q("TEMP:TRAN:USER:UNIT?"), "\"\"");
+    assert!(r.q("DATA:LAST?").ends_with(" F"));
+}
+
 /// Every header of Keysight's quick reference is known: done, or refused with its error - never "undefined".
 #[test]
 fn every_truevolt_command_is_known() {

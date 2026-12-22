@@ -542,7 +542,7 @@ pub(super) fn push_hist(
                 match app.meter.calculation() {
                     Calculation::Db => "dB",
                     Calculation::Dbm => "dBm",
-                    _ => app.meter.settings().unit().symbol(),
+                    _ => app.unit_symbol(),
                 }
             );
             for (i, text) in scale::axis_labels(&a, factor).iter().enumerate() {
@@ -708,7 +708,7 @@ pub(super) fn col_px(
 /// The prefix factor, the prefix and the unit symbol a value axis's labels are written in: the read-out's prefix while
 /// the axis's values fit its integer places, so the labels, the marks and the digits read alike; the axis's own once
 /// they do not (readings of a larger range still on show), and without a reading (dB and dBm as they are).
-pub(super) fn label_units(app: &App, axis: &scale::Axis) -> (f64, &'static str, &'static str) {
+pub(super) fn label_units<'a>(app: &'a App, axis: &scale::Axis) -> (f64, &'static str, &'a str) {
     let db = app.meter.calculation();
     let (factor, prefix) = match app.places() {
         _ if matches!(db, Calculation::Db | Calculation::Dbm) => (1.0, ""),
@@ -717,7 +717,7 @@ pub(super) fn label_units(app: &App, axis: &scale::Axis) -> (f64, &'static str, 
     let symbol = match db {
         Calculation::Db => "dB",
         Calculation::Dbm => "dBm",
-        _ => app.meter.settings().unit().symbol(),
+        _ => app.unit_symbol(),
     };
     (factor, prefix, symbol)
 }

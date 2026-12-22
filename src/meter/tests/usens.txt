@@ -1,0 +1,65 @@
+# The user's sensors: their list (NEW first), a sensor's page - what it reads, its curve drawn, its points with ADD on
+# their title's line - the point popup (measured: the reading now, MEASURE's mean; the output typed; its Help on DC
+# current, the amps Help with the sensor in the drawings, and on another function the wiring), and SENSOR reading by
+# one: the value in its unit, the meter's part of its uncertainty, past the points extrapolated.
+frames 4
+settings measurement/usens
+shot target/test-shots/usens-none.png
+usens load tests/data/sensors.txt
+settings measurement/usens
+shot target/test-shots/usens-list.png
+press Pressure
+expect settings measurement/usens-1
+shot target/test-shots/usens-sensor.png
+drag 640 560 640 160
+frames 30
+shot target/test-shots/usens-points.png
+press Points: ADD
+expect overlays settings:measurement/usens-1 point
+input 0.006
+frames 20
+shot target/test-shots/usens-point-new.png
+press MEASURE
+frames 300
+press Output
+press 1
+press Point
+press 2
+press 5
+press OK
+expect overlays settings:measurement/usens-1 point
+shot target/test-shots/usens-point-ready.png
+press Help tab
+shot target/test-shots/usens-point-help-amps.png
+press Point tab
+press Keep the point
+expect overlays settings:measurement/usens-1
+shot target/test-shots/usens-point-added.png
+settings measurement/usens-2
+press Point 2
+press Help tab
+shot target/test-shots/usens-point-help-wiring.png
+press Point tab
+press Cancel the point
+# SENSOR reading by one: the sensor's name on the range button, its value in its unit
+usens use 1
+key utility
+input 0.012
+frames 40
+expect function SENSOR
+shot target/test-shots/usens-reading.png
+input 0.0215
+frames 40
+shot target/test-shots/usens-extrapolated.png
+# the range button opens the Sensor tab: the user's sensors as tiles, the one in use lit, EDIT and NEW; a tile reads
+# by its sensor at once
+tap 266 21
+expect section sensor
+shot target/test-shots/usens-sensor-tab.png
+press Humidity
+expect range label Humidity
+input 2.0
+frames 20
+shot target/test-shots/usens-sensor-tab-humidity.png
+press Thermocouple
+expect range label TC K

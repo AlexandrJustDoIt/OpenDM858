@@ -21,14 +21,17 @@ pub(super) fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     let range_label = match s.function {
         Function::Cont => format!("THR {:.0}\u{3a9}", app.meter.continuity()),
         Function::Diode => "2.1 V".to_string(),
-        Function::Sensor => s.sensor_type.name().to_string(),
+        Function::Sensor => app.range_label(),
         _ => match s.range {
             Range::Auto => "AUTO".to_string(),
             Range::Index(i) => full_scale_label(s.function, i),
         },
     };
     g.set_range_label(range_label.into());
-    tables.range = if s.function == Function::Sensor { Action::SensorTypeDropdown } else { Action::RangeDropdown };
+    // (SENSOR's button: what it reads by, and a tap opens the Sensor tab, where that is changed)
+    let sensor = s.function == Function::Sensor;
+    tables.range = if sensor { Action::Section(crate::app::Section::Sensor) } else { Action::RangeDropdown };
+    g.set_range_active(sensor && app.section_shown() == crate::app::Section::Sensor);
     let fixed = Rate::fixed_for(s.function);
     g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
@@ -97,6 +100,7 @@ pub(super) fn push_reading(ui: &MainWindow, app: &App, b: &Binding) {
     g.set_trust_shape(trust.shape.as_str().into());
     g.set_trust_why(trust.why.into());
     sync_rows(&b.trust_lines, trust.lines.iter().map(SharedString::from));
+    g.set_trust_warn_line(trust.warn.map_or(-1, |i| i as i32));
     let (input, input_warn) = app.input_line().unwrap_or_default();
     g.set_input_text(input.into());
     g.set_input_warn(input_warn.unwrap_or_default().into());

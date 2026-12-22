@@ -271,6 +271,7 @@ impl App {
             Sub::Files if Some(&v.dir) != self.files_root().as_ref() => {
                 v.dir.file_name().map_or_else(|| sub.name(), |n| n.to_string_lossy().into_owned())
             }
+            Sub::UserSensor(id) => self.usens.get(id).map_or_else(|| sub.name(), |s| s.name.clone()),
             _ => sub.name(),
         }
     }

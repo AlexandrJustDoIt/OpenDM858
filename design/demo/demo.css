@@ -309,6 +309,36 @@ body.narrow #panel{display:none}
 /* a settings card that shows a wiring: the drawing at the left, the steps beside it */
 .scard.swire{padding:16px}
 .scard.swire .cphelp{margin-top:0}
+/* Help on current: the circuit before and after, side by side, each drawing over its caption, the idea under both;
+   the steps numbered (a real sequence), the numbers dim; prose between the facts; a long warning grows to its lines */
+.scard.shelp{padding:16px}
+.hpair{display:flex;gap:24px}
+.hfig{flex:1;min-width:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.hfig svg{display:block}
+.hpair.hone .hfig{flex-direction:row;align-items:center;gap:28px}
+.hpair.hone .hcap{flex:1;max-width:360px}
+.hcap{font-size:14px;line-height:20px;color:var(--label)}
+.hcap b{display:block;margin-bottom:2px;font-size:16px;line-height:22px;font-weight:500;color:var(--text)}
+.hidea{margin:16px 0 0;font-size:16px;line-height:24px;color:var(--text)}
+.hsteps{list-style:none;margin:0;padding:4px 0;font-size:16px;line-height:24px;color:var(--text)}
+.hsteps li{display:flex;gap:12px;padding:8px 0}
+.hsteps .hn{flex:none;width:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.hprose{margin:0;padding:12px 0 8px;font-size:16px;line-height:24px;color:var(--label)}
+.snote.tall{height:auto;padding:14px 16px;align-items:flex-start;line-height:22px}
+.snote.tall > :first-child{flex:none;margin-top:3px}
+/* the same in a popup's Help: one scrolling column in the popup's own type */
+.cphs{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;margin-top:10px;padding-right:8px;font-size:14px;line-height:20px;color:var(--label)}
+.cphs p{margin:0 0 10px}
+.cphs b{font-weight:500;color:var(--text)}
+.cphs .hidea{margin:12px 0 14px;font-size:14px;line-height:20px}
+.hwarn{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;color:var(--text)}
+.hwarn > :first-child{flex:none;margin-top:2px}
+.cphs .hsteps{padding:0 0 6px;font-size:14px;line-height:20px}
+.cphs .hsteps li{gap:10px;padding:3px 0}
+.cphs .hsteps .hn{width:10px}
+.hfacts{display:grid;grid-template-columns:max-content max-content;column-gap:24px;row-gap:6px;margin:0 0 14px}
+.hfacts span:nth-child(even){color:var(--text);font-variant-numeric:tabular-nums}
+.hfacts i{display:block;font-style:normal;color:var(--dim)}
 /* the settings' breadcrumb: the open page's name in full colour; the pages above it dim words, each going back to its
    page, their reach the header's height */
 .crumb{position:relative;appearance:none;border:0;margin:0;padding:0;background:transparent;font:inherit;color:var(--dim);cursor:pointer}
@@ -374,3 +404,7 @@ body.narrow #panel{display:none}
 .pkn{position:absolute;width:40px;height:40px;display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--text);pointer-events:none;font-variant-numeric:tabular-nums}
 .pkn.in{font-size:14px;color:var(--label)}
 .pkn.on{color:var(--onfg)}
+.uscurve{padding:8px 0 4px}
+.uscurve canvas{display:block}
+/* a group title carrying its group's command: the title on the command's middle, the command on the card controls' right edge, 8 px above the card */
+.sgt.sgtc{height:48px;padding:0 16px 8px;display:flex;align-items:center;justify-content:space-between}

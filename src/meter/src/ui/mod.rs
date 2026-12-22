@@ -11,10 +11,12 @@ mod actions;
 mod bar;
 mod bench;
 mod bind;
+mod circuit;
 pub(crate) mod fonts;
 #[cfg(test)]
 mod fuzz;
 mod glyphs;
+mod help;
 mod hist;
 mod icons;
 pub(crate) mod layout;
@@ -22,6 +24,7 @@ mod plot;
 mod qr;
 mod scale;
 mod under;
+mod uscurve;
 mod wiring;
 mod xrgb;
 
@@ -133,7 +136,7 @@ impl SlintView {
         window.set_size(PhysicalSize::new(W as u32, H as u32));
         ui.show().map_err(|e| format!("slint UI: {e}"))?;
         let actions = Rc::new(RefCell::new(Vec::new()));
-        let binding = bind::Binding::new(&ui);
+        let binding = bind::Binding::new(&ui, aside.clone());
         actions::connect(&ui, &binding.tables, &actions);
         Ok(Self {
             window,

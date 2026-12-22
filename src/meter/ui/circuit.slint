@@ -1,0 +1,142 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import { CircuitScene } from "meter.slint";
+import { Faces } from "theme.slint";
+
+// The panel's and the leads' own colours, the same in every theme (as ui/connections.slint has them): a post's red or
+// black face, its socket and hole, a black lead's grey rim.
+global Panel {
+    out property <color> red: #c8312b;
+    out property <color> black: #121214;
+    out property <color> rim: #6b6b72;
+    out property <color> red-socket: #8c1f1a;
+    out property <color> black-socket: #2a2a2e;
+    out property <color> hole: #050506;
+}
+
+// Help's circuit drawing, as src/ui/circuit.rs lays it out: the boxes first (the case's tone, the load, the circuit's
+// straight wires, the rail's and GND's bars), the paths over them (the leads with their rounded corners, a black one
+// over its rim, and the current's heads), the junction dots, the posts in the panel's colours, the words last. It has
+// Paths, so it is never on the screen (ui/icons.slint says why): `CircuitSheet` draws it into a picture, and a sheet
+// is a window of its own, with globals of its own - so the theme's colours come in as properties.
+component Circuit inherits Rectangle {
+    in property <CircuitScene> scene;
+    in property <color> label;
+    in property <color> text;
+    in property <color> dim;
+    in property <color> panel;
+    in property <color> unlit;
+    in property <color> plot;
+    width: root.scene.width;
+    height: root.scene.height;
+
+    pure function paint(r: int) -> color {
+        return r == 0 ? root.label : r == 1 ? root.text : r == 2 ? root.dim : r == 3 ? root.panel
+            : r == 4 ? root.plot : r == 5 ? Panel.red : r == 6 ? Panel.black : r == 7 ? Panel.rim
+            : r == 8 ? root.text.mix(root.panel, 0.07) : r == 10 ? root.dim.with-alpha(0.5) : transparent;
+    }
+
+    for b in root.scene.boxes: Rectangle {
+        x: b.x;
+        y: b.y;
+        width: b.w;
+        height: b.h;
+        border-radius: b.radius;
+        background: root.paint(b.fill);
+        border-width: b.bw;
+        border-color: root.paint(b.border);
+    }
+    // (a stroked path is fitted into its box less its stroke, half a stroke in: so its box is a stroke larger and
+    // half a stroke out, and its viewbox the drawing's pixels - as ui/icons.slint's are)
+    for p in root.scene.paths: Path {
+        x: p.fill ? 0px : -p.w / 2;
+        y: p.fill ? 0px : -p.w / 2;
+        width: root.width + (p.fill ? 0px : p.w);
+        height: root.height + (p.fill ? 0px : p.w);
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: p.d;
+        fill: p.fill ? root.paint(p.role) : transparent;
+        stroke: p.fill ? transparent : root.paint(p.role);
+        stroke-width: p.fill ? 0px : p.w;
+    }
+    for d in root.scene.dots: Rectangle {
+        x: d.x - d.r;
+        y: d.y - d.r;
+        width: 2 * d.r;
+        height: 2 * d.r;
+        border-radius: d.r;
+        background: root.paint(d.role);
+    }
+    for post in root.scene.posts: Rectangle {
+        x: post.x - post.r;
+        y: post.y - post.r;
+        width: 2 * post.r;
+        height: 2 * post.r;
+        Rectangle {
+            x: post.lit == 1 ? 0px : 1px;
+            y: self.x;
+            width: parent.width - 2 * self.x;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: post.lit == 1 ? Panel.red : post.lit == 2 ? Panel.black : root.panel;
+            border-width: post.lit == 1 ? 0px : 2px;
+            border-color: post.lit == 2 ? Panel.rim : root.unlit;
+        }
+        Rectangle {
+            x: post.r - post.r * 0.52;
+            y: self.x;
+            width: 2 * post.r * 0.52;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: post.lit == 1 ? Panel.red-socket : post.lit == 2 ? Panel.black-socket : root.unlit;
+        }
+        Rectangle {
+            x: post.r - post.r * 0.22;
+            y: self.x;
+            width: 2 * post.r * 0.22;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Panel.hole;
+        }
+    }
+    for t in root.scene.texts: Text {
+        x: t.x;
+        y: t.y;
+        width: t.w;
+        height: t.h;
+        text: t.text;
+        color: root.paint(t.role);
+        font-size: t.size;
+        font-weight: t.medium ? 500 : 400;
+        vertical-alignment: center;
+    }
+}
+
+// A drawing as a window of its own, on the card's colour: Rust gives it a window its size, draws it once into a
+// picture and drops it (src/ui/circuit.rs `picture`).
+export component CircuitSheet inherits Window {
+    in property <CircuitScene> scene;
+    in property <color> label;
+    in property <color> text;
+    in property <color> dim;
+    in property <color> panel;
+    in property <color> unlit;
+    in property <color> plot;
+    width: root.scene.width;
+    height: root.scene.height;
+    background: root.panel;
+    default-font-family: Faces.text;
+    Circuit {
+        x: 0px;
+        y: 0px;
+        scene: root.scene;
+        label: root.label;
+        text: root.text;
+        dim: root.dim;
+        panel: root.panel;
+        unlit: root.unlit;
+        plot: root.plot;
+    }
+}

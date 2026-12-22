@@ -85,6 +85,7 @@ impl App {
         }
         self.watch_warmup();
         self.cal_pop_tick();
+        self.us_pop_tick();
         self.power_cal_tick();
         self.poll_files();
         self.watch_curtain();

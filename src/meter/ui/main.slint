@@ -21,14 +21,16 @@ import { ReadingCard } from "reading.slint";
 import { Section } from "section.slint";
 import { Keys } from "keys.slint";
 import { IconSheet } from "icons.slint";
+import { CircuitSheet } from "circuit.slint";
 import { Curtain } from "curtain.slint";
 import { DropList, PowerDialog, Toast, UpdatePopup } from "overlays.slint";
 import { Settings, SettingsList } from "settings.slint";
 import { MeasurePopup } from "measure.slint";
+import { PointPopup } from "point.slint";
 import { Picker } from "pickers.slint";
 import { Page, BrowseDialog, KeyboardSheet } from "pages.slint";
 
-export { Theme, Meter, ButtonData, PageLine, IconSheet }
+export { Theme, Meter, ButtonData, PageLine, IconSheet, CircuitSheet }
 
 export component MainWindow inherits Window {
     // the plots of the section's charts in pixels, for Rust, which draws them: the trend's or the histogram's, and
@@ -108,6 +110,8 @@ export component MainWindow inherits Window {
     if Meter.settings-list-open: SettingsList {}
     // the calibration's measurement popup, over the settings; its keypads over it
     if Meter.pop-shown: MeasurePopup {}
+    // a user's sensor's point popup, over the settings; its keypads over it
+    if Meter.pt-shown: PointPopup {}
     // the date's and the time's pickers, over the settings; TYPE's keyboard over them
     if Meter.picker != 0: Picker {}
     if Meter.list-open: DropList {

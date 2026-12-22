@@ -1,0 +1,25 @@
+# OpenDM858: the user's sensors (Settings > Measurement > User sensors)
+
+[sensor 1]
+name=Pressure
+reads=dci
+unit=bar
+curve=lines
+degree=2
+point=4.0003e-3 0e0 measured 2.1e-7 1766000000
+point=8.0118e-3 2.5e0 measured 2.4e-7 1766000000
+point=1.20307e-2 5e0 measured 2.2e-7 1766000000
+point=1.60182e-2 7.5e0 measured 2.6e-7 1766000000
+point=1.99871e-2 1e1 measured 2.3e-7 1766000000
+
+[sensor 2]
+name=Humidity
+reads=dcv
+unit=%RH
+curve=fit
+degree=2
+point=9.58e-1 5e0 typed - 1765500000
+point=1.597e0 2.5e1 typed - 1765500000
+point=2.389e0 5e1 typed - 1765500000
+point=3.172e0 7.5e1 typed - 1765500000
+point=3.701e0 9.2e1 typed - 1765500000

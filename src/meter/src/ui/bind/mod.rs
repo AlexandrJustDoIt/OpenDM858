@@ -109,6 +109,14 @@ pub(super) struct Binding {
     scrolled: RefCell<[Scrolled; 5]>,
     /// the section the column of the settings was last brought to: a new one is scrolled into sight
     nav_at: Cell<Option<usize>>,
+    /// the Help page whose words and drawings are on show, in the theme they were drawn in; and the platform's slot
+    /// for a window, which a drawing takes to be drawn in (`circuit::picture`)
+    pictures_of: RefCell<Option<(String, Theme)>>,
+    /// the point popup's drawings: the sensor they name, in the theme they were drawn in
+    pt_pics_of: RefCell<Option<(String, Theme)>>,
+    /// a user's sensor's curve on show: its chart's mapping and its top in the pane
+    us_chart: Cell<Option<(super::uscurve::Chart, f32)>>,
+    aside: super::icons::Aside,
     /// the settings: the column of sections, the pane's cards, titles and rows, a list's choices over them; and where
     /// each control of the pane is, by what a script presses it by (its label, its top from the content's top and its
     /// height), for [`Binding::reveal`]
@@ -118,6 +126,9 @@ pub(super) struct Binding {
     set_rows: Rc<VecModel<SettingsRow>>,
     /// The Limits view's rows (the test and its limits), and its counts.
     limit_rows: Rc<VecModel<SettingsRow>>,
+    /// the Sensor tab: its rows and the user's sensors' tiles
+    sensor_rows: Rc<VecModel<SettingsRow>>,
+    sensor_tiles: Rc<VecModel<super::SensorTile>>,
     limit_cells: Rc<VecModel<StatCell>>,
     set_picks: Rc<VecModel<SettingsPick>>,
     set_marks: RefCell<Vec<(String, i32, i32)>>,
@@ -400,7 +411,7 @@ impl Binding {
         (c.cols.cols.clone(), c.cols.right(), c.cols.dt())
     }
 
-    pub(super) fn new(ui: &MainWindow) -> Self {
+    pub(super) fn new(ui: &MainWindow, aside: super::icons::Aside) -> Self {
         let px = |v: f32| v.round() as i32;
         let bar_band = Rect::new(
             px(ui.get_bar_band_x()),
@@ -451,11 +462,17 @@ impl Binding {
             qr: RefCell::default(),
             scrolled: RefCell::default(),
             nav_at: Cell::new(None),
+            pictures_of: RefCell::new(None),
+            pt_pics_of: RefCell::new(None),
+            us_chart: Cell::new(None),
+            aside,
             set_nav: Rc::new(VecModel::default()),
             set_cards: Rc::new(VecModel::default()),
             set_titles: Rc::new(VecModel::default()),
             set_rows: Rc::new(VecModel::default()),
             limit_rows: Rc::new(VecModel::default()),
+            sensor_rows: Rc::new(VecModel::default()),
+            sensor_tiles: Rc::new(VecModel::default()),
             limit_cells: Rc::new(VecModel::default()),
             set_picks: Rc::new(VecModel::default()),
             set_marks: RefCell::default(),
@@ -475,6 +492,8 @@ impl Binding {
         g.set_pick_cells(ModelRc::from(b.pick_cells.clone()));
         g.set_pick_labels(ModelRc::from(b.pick_labels.clone()));
         g.set_limit_rows(ModelRc::from(b.limit_rows.clone()));
+        g.set_sensor_rows(ModelRc::from(b.sensor_rows.clone()));
+        g.set_sensor_tiles(ModelRc::from(b.sensor_tiles.clone()));
         g.set_limit_cells(ModelRc::from(b.limit_cells.clone()));
         g.set_settings_list(ModelRc::from(b.set_picks.clone()));
         g.set_page_items(ModelRc::from(b.page.clone()));

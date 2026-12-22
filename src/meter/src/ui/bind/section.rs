@@ -27,7 +27,7 @@ impl Writer {
         let symbol = match app.meter.calculation() {
             Calculation::Db => "dB",
             Calculation::Dbm => "dBm",
-            _ => app.meter.settings().unit().symbol(),
+            _ => app.unit_symbol(),
         };
         let unit = places.map_or_else(|| app.main_parts().1, |p| format!("{}{symbol}", p.prefix));
         let disp = if unit.is_empty() { 1.0 } else { 1.0 / layout::unit_mul(&unit) };
@@ -62,6 +62,7 @@ pub(super) fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
     g.set_section(Section::ALL.iter().position(|s| *s == section).unwrap_or(0) as i32);
     g.set_second_tab(has_second);
     g.set_energy_tab(app.meter.settings().function.is_power());
+    g.set_sensor_tab(app.meter.settings().function == opendm858_dmm::Function::Sensor);
     g.set_second_on(app.second.is_some());
 
     let mut chart = b.chart.borrow_mut();
@@ -128,6 +129,8 @@ pub(super) fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
             b.clear_chart(ui);
             push_limits(ui, app, b, &wr);
         }
+        // (its rows are the settings', pushed with them: `push_sensor_rows`)
+        Section::Sensor => b.clear_chart(ui),
     }
     // the trend and the histogram share one place: each draws again when it is back
     if section != Section::Trend {
@@ -177,7 +180,7 @@ pub(super) fn push_stats(app: &App, b: &Binding, stats: &opendm858_dmm::core::st
     let (drift, drift_unit) = match (app.fine_places(), wr.places) {
         (Some(fine), _) => {
             let (text, prefix) = drift_text(per_min, fine);
-            (text, format!("{prefix}{}/min", app.meter.settings().unit().symbol()))
+            (text, format!("{prefix}{}/min", app.unit_symbol()))
         }
         // no figure to take the places from: the read-out's, one finer
         (None, Some(p)) => (signed(per_min / p.factor, p.dec + 1), format!("{unit}/min")),

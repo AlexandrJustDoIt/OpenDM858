@@ -281,7 +281,9 @@ mod tests {
                 std::thread::spawn(move || {
                     let (mut whole, mut gone) = (0u64, 0u64);
                     let mut x = 0x9e37_79b9u64 + k;
-                    while m.span().total < n {
+                    // (and until one whole: a reader started late on a busy machine finds the writer done, and the
+                    // ring holding its last readings)
+                    while m.span().total < n || whole == 0 {
                         x ^= x << 13;
                         x ^= x >> 7;
                         x ^= x << 17;

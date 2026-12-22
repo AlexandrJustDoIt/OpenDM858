@@ -7,7 +7,9 @@
 use super::{sync, sync_rows, Binding, List};
 use crate::app::{Action, App, ListKind, Overlay, Screen};
 use crate::ui::layout;
-use crate::ui::{CurtainFact, KeyData, MainWindow, Meter as UiMeter, NoteLine, PageLine, SettingsPick};
+use crate::ui::{
+    CurtainFact, HelpFigure, KeyData, MainWindow, Meter as UiMeter, NoteLine, PageLine, PointPop, PtBlock, SettingsPick,
+};
 use opendm858_dmm::Function;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -109,6 +111,7 @@ impl Binding {
         self.push_settings(ui, app, &mut tables);
         self.push_picker(&ui.global::<UiMeter>(), app);
         self.push_limit_rows(app, &mut tables);
+        self.push_sensor_rows(ui, app, &mut tables);
         g.set_brightness(app.brightness as i32);
         self.push_curtain(ui, app, &mut tables);
 
@@ -151,6 +154,7 @@ impl Binding {
             }
             None => g.set_pop_shown(false),
         }
+        self.push_point(ui, app);
         self.push_update(ui, app);
         // the install question draws over any screen: the settings' (an update file's menu on the USB stick), or the
         // main one after a network upload
@@ -173,7 +177,7 @@ impl Binding {
                 g.set_kb_dy(px(l.display.y));
                 g.set_kb_dw(px(l.display.w));
                 g.set_kb_dh(px(l.display.h));
-                g.set_kb_title(kb.target.name().into());
+                g.set_kb_title(kb.title.as_str().into());
                 let error = !kb.error.is_empty();
                 g.set_kb_error(error);
                 g.set_kb_hint(if error { kb.error.clone() } else { kb.hint() }.into());
@@ -184,7 +188,9 @@ impl Binding {
                     KbKind::Si { units, .. } => {
                         let sign = if kb.negative { "-" } else { "" };
                         let number = if value.is_empty() { "0" } else { value.as_str() };
-                        (format!("{sign}{number}"), units.get(kb.unit).map_or("", |u| u.0).to_string())
+                        let unit =
+                            kb.unit_word.clone().unwrap_or_else(|| units.get(kb.unit).map_or("", |u| u.0).into());
+                        (format!("{sign}{number}"), unit)
                     }
                     _ => (value, String::new()),
                 };
@@ -255,6 +261,91 @@ impl Binding {
         }
         let content = g.get_update_notes_height() as i32;
         self.keep_scroll(ui, List::Notes, w.tag, content, layout::UPDATE_NOTES.h);
+    }
+}
+
+impl Binding {
+    /// A user's sensor's point popup: its fields, and its Help - the wiring, or on DC current the amps Help with the
+    /// sensor in its drawings (pictures, made again only for another sensor or theme).
+    fn push_point(&self, ui: &MainWindow, app: &App) {
+        let g = ui.global::<UiMeter>();
+        let Some(v) = app.us_pop_view().filter(|_| !app.power_menu_open()) else {
+            g.set_pt_shown(false);
+            return;
+        };
+        g.set_pt_shown(true);
+        g.set_pt(PointPop {
+            help: v.help,
+            title: v.title.into(),
+            sub: v.sub.into(),
+            measured: v.measured,
+            running: v.running,
+            how_note: v.how_note.into(),
+            in_name: v.in_name.into(),
+            in_note: v.in_note.into(),
+            in_warn: v.in_warn,
+            in_value: v.in_value.into(),
+            in_box: v.in_box,
+            progress: v.progress,
+            out_note: v.out_note.into(),
+            out_value: v.out_value.into(),
+            can_delete: v.can_delete,
+            armed: v.armed,
+            ok: v.ok,
+        });
+        if !v.help {
+            return;
+        }
+        let strings = |l: &[String]| ModelRc::new(VecModel::from(l.iter().map(SharedString::from).collect::<Vec<_>>()));
+        g.set_pt_fields(strings(&v.fields));
+        g.set_pt_amps(v.amps.is_some());
+        if let Some(w) = &v.wiring {
+            g.set_pt_steps(strings(&w.steps));
+            g.set_pt_wiring(crate::ui::wiring::scene(w));
+        }
+        let Some(h) = v.amps else { return };
+        let key = Some((v.name.clone(), app.theme));
+        if *self.pt_pics_of.borrow() != key {
+            *self.pt_pics_of.borrow_mut() = key;
+            let figures: Vec<HelpFigure> = crate::ui::circuit::figures(h.figures.topic, &h.figures.load)
+                .into_iter()
+                .filter_map(|scene| {
+                    let (w, hh) = (scene.width, scene.height);
+                    crate::ui::circuit::picture(&self.aside, scene, &app.theme)
+                        .map_err(|e| log::warn!("{e}"))
+                        .ok()
+                        .map(|image| HelpFigure { x: 0.0, y: 0.0, w, h: hh, image })
+                })
+                .collect();
+            g.set_pt_figures(ModelRc::new(VecModel::from(figures)));
+        }
+        let caps: Vec<String> = h.figures.caps.iter().flat_map(|(t, n)| [t.clone(), n.clone()]).collect();
+        g.set_pt_caps(strings(&caps));
+        g.set_pt_idea(h.figures.idea.as_str().into());
+        let block = |kind: i32, text: &str, value: &str, note: &str| PtBlock {
+            kind,
+            text: text.into(),
+            value: value.into(),
+            note: note.into(),
+        };
+        let mut blocks = vec![block(3, &h.warn, "", ""), block(0, "Step by step", "", "")];
+        blocks.extend(h.steps.iter().enumerate().map(|(i, s)| block(2, s, &(i + 1).to_string(), "")));
+        if !h.sensor_loop.is_empty() {
+            blocks.push(block(0, "A 4\u{2013}20 mA sensor", "", ""));
+            blocks.extend(h.sensor_loop.iter().map(|t| block(1, t, "", "")));
+        }
+        blocks.push(block(0, "Limits and the fuse", "", ""));
+        blocks.extend(h.limits.iter().map(|(n, v, note)| block(4, n, v, note)));
+        blocks.push(block(0, "The meter\u{2019}s own drop", "", ""));
+        blocks.push(block(1, &h.drop, "", ""));
+        blocks.extend(h.drops.iter().map(|(n, v)| block(4, n, v, "")));
+        if let Some(w) = &h.without {
+            blocks.push(block(0, "Without opening the circuit", "", ""));
+            blocks.push(block(1, w, "", ""));
+        }
+        blocks.push(block(0, "The fields", "", ""));
+        blocks.extend(v.fields.iter().map(|t| block(1, t, "", "")));
+        g.set_pt_blocks(ModelRc::new(VecModel::from(blocks)));
     }
 }
 

@@ -63,6 +63,10 @@ checks for a 34401A can have one: `SYSTem:IDENtify HP34401A` makes `*IDN?` answe
 - Over SCPI, dB and dBm work in autorange too; the screen's MATH list keeps them for a fixed range.
 - `UNIT:TEMPerature C|F|K` is the meter's temperature unit, the one Settings > Measurement > Temperature > Unit sets:
   the Sensor function reads in it, so the readings, the statistics, the limits and the null value are all in it.
+- While the Sensor function reads by a user's sensor (Settings > Measurement > User sensors), its readings are in the
+  sensor's own unit, not temperatures: `TEMPerature:TRANsducer:TYPE?` answers `USER`,
+  `TEMPerature:TRANsducer:USER:UNIT?` names the unit, `DATA:LAST?` writes it after the value, and `UNIT:TEMPerature`
+  leaves them as they are. The meter's controls pick the sensor.
 - `HCOPy:SDUMp:DATA?` sends the screen as a PNG (or BMP) block.
 
 ## Who controls the meter
@@ -119,7 +123,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 
 ### Keysight Truevolt (the default)
 
-339 commands.
+340 commands.
 
 #### IEEE 488.2 common commands
 
@@ -499,6 +503,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `[SENSe:]TEMPerature:TRANsducer:TCouple:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TCouple:TYPE?` | `{B\|E\|J\|K\|N\|R\|S\|T}` | The thermocouple type |
 | `[SENSe:]TEMPerature:TRANsducer:THERmistor:POWer:LIMit[:STATe]`, `[SENSe:]TEMPerature:TRANsducer:THERmistor:POWer:LIMit[:STATe]?` |  | Not available: Low-power thermistor (-203) |
 | `[SENSe:]TEMPerature:TRANsducer:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TYPE?` | `{FRTD\|RTD\|FTHermistor\|THERmistor\|TCouple}` | The temperature sensor: an RTD or a thermistor on four wires (FRTD, FTHermistor) or two, or a thermocouple |
+| `[SENSe:]TEMPerature:TRANsducer:USER:UNIT?` |  | The unit of a user's sensor's readings, as typed on the meter ("" while the type is not USER) |
 | `[SENSe:]TEMPerature:ZERO:AUTO`, `[SENSe:]TEMPerature:ZERO:AUTO?` | `{OFF\|ON}` | Autozero: the converter's input chopper (shared by every function) |
 | `[SENSe:]VOLTage:AC:BANDwidth`, `[SENSe:]VOLTage:AC:BANDwidth?` | `{<filter>\|MIN\|MAX\|DEF}` | The AC filter: 20 Hz (a slower one is not available) |
 | `[SENSe:]VOLTage:AC:NULL:VALue`, `[SENSe:]VOLTage:AC:NULL:VALue?` | `{<value>\|MIN\|MAX\|DEF}` | The null value (null value auto off) |
