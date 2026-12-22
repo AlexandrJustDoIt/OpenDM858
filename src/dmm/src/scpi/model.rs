@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::core::acquire::Setup;
 use crate::core::instrument::Snapshot;
 use crate::core::memory::Span;
 use crate::core::reading::Reading;
@@ -365,12 +366,15 @@ pub const FUNCTION_PATTERNS: [(&str, Function); 14] = [
     ("POWer:AC", Function::AcPower),
 ];
 
-/// The unit word `DATA:LAST?` writes after a value.
-pub fn unit_word(f: Function, calc_db: Option<&'static str>, t: TempUnit) -> &'static str {
+/// The unit word `DATA:LAST?` writes after a value: a user's sensor's own unit, as typed.
+pub fn unit_word<'a>(setup: &'a Setup, calc_db: Option<&'static str>) -> &'a str {
     if let Some(db) = calc_db {
         return db;
     }
-    match f {
+    match setup.function {
+        Function::Sensor if setup.sensor == opendm858_hal::dm858::sensor::SensorType::User => {
+            setup.sensor_params.user_unit.as_str()
+        }
         Function::Dcv | Function::Diode => "VDC",
         Function::Acv => "VAC",
         Function::Dci => "ADC",
@@ -379,7 +383,7 @@ pub fn unit_word(f: Function, calc_db: Option<&'static str>, t: TempUnit) -> &'s
         Function::Cap => "F",
         Function::Period => "SEC",
         Function::Freq => "HZ",
-        Function::Sensor => t.letter(),
+        Function::Sensor => setup.temp_unit.letter(),
         Function::DcPower | Function::AcPower => "W",
     }
 }

@@ -16,7 +16,7 @@ import { Btn } from "widgets.slint";
 import { Connections } from "connections.slint";
 
 // A field's box: the value at its right, the hint dim while it is empty; a touch opens its keypad.
-component PopBox inherits Rectangle {
+export component PopBox inherits Rectangle {
     in property <string> text;
     in property <string> hint;
     in property <string> name;
@@ -48,9 +48,11 @@ component PopBox inherits Rectangle {
 }
 
 // A field's name and the dim line under it, as a settings row has them.
-component PopName inherits Rectangle {
+export component PopName inherits Rectangle {
     in property <string> name;
     in property <string> note;
+    // the line under it in the warning's colour
+    in property <bool> warn;
     Text {
         y: 16px;
         width: parent.width;
@@ -67,7 +69,7 @@ component PopName inherits Rectangle {
         width: parent.width;
         height: 18px;
         text: root.note;
-        color: Theme.dim;
+        color: root.warn ? Theme.warn : Theme.dim;
         font-size: 14px;
         vertical-alignment: center;
         overflow: elide;

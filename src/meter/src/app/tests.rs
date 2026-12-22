@@ -2081,8 +2081,10 @@ fn a_program_with_the_meter_leaves_the_panel_for_looking() {
     let g = groups(&app, Page::section(SettingsSection::Measurement));
     assert!(g[0].report.as_ref().is_some_and(|(_, t)| t.starts_with("A program controls the meter")));
     let rows: Vec<_> = g.iter().flat_map(|g| g.rows.iter()).collect();
+    // (a row that only leads to a page stays: the page's rows are locked in turn)
+    let leads = |r: &&&crate::app::settings::Row| matches!(r.kind.action(), Some(Action::SettingsOpen(_)));
     assert!(
-        rows.iter().filter(|r| !matches!(r.kind, Kind::Fact { .. })).all(|r| r.locked && r.off),
+        rows.iter().filter(|r| !matches!(r.kind, Kind::Fact { .. }) && !leads(r)).all(|r| r.locked && r.off),
         "every control locked"
     );
     // how the screen looks is the panel's still

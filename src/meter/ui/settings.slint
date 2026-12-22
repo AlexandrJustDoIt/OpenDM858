@@ -173,7 +173,7 @@ export component SwitchRow inherits Rectangle {
 }
 
 // A choice of up to four, as buttons that end on the card's edge, 8 px apart.
-component ChoiceRow inherits Rectangle {
+export component ChoiceRow inherits Rectangle {
     in property <SettingsRow> line;
     in property <int> index;
     in property <length> right;
@@ -182,7 +182,12 @@ component ChoiceRow inherits Rectangle {
     property <length> w1: root.n > 1 ? k1.want : 0px;
     property <length> w2: root.n > 2 ? k2.want : 0px;
     property <length> w3: root.n > 3 ? k3.want : 0px;
-    property <length> all: root.w0 + root.w1 + root.w2 + root.w3 + (root.n - 1) * Grid.gap;
+    property <length> w4: root.n > 4 ? k4.want : 0px;
+    property <length> w5: root.n > 5 ? k5.want : 0px;
+    property <length> w6: root.n > 6 ? k6.want : 0px;
+    property <length> w7: root.n > 7 ? k7.want : 0px;
+    property <length> all: root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + root.w5 + root.w6 + root.w7
+        + (root.n - 1) * Grid.gap;
     property <length> x0: root.right - root.all;
     Name {
         x: Grid.pad;
@@ -233,11 +238,55 @@ component ChoiceRow inherits Rectangle {
         enabled: !root.line.off;
         clicked => { Meter.settings-option(root.index, 3); }
     }
+    k4 := Key {
+        visible: root.n > 4;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + 4 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt4;
+        name: root.n > 4 ? root.line.label + ": " + root.line.opt4 : "";
+        on: root.line.at == 4;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 4); }
+    }
+    k5 := Key {
+        visible: root.n > 5;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + 5 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt5;
+        name: root.n > 5 ? root.line.label + ": " + root.line.opt5 : "";
+        on: root.line.at == 5;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 5); }
+    }
+    k6 := Key {
+        visible: root.n > 6;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + root.w5 + 6 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt6;
+        name: root.n > 6 ? root.line.label + ": " + root.line.opt6 : "";
+        on: root.line.at == 6;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 6); }
+    }
+    k7 := Key {
+        visible: root.n > 7;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + root.w5 + root.w6 + 7 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt7;
+        name: root.n > 7 ? root.line.label + ": " + root.line.opt7 : "";
+        on: root.line.at == 7;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 7); }
+    }
 }
 
 // A value picked from a list: a button two keys wide like the rail's AUTO, its value and the caret that says a list
 // opens under it; outlined while it is open.
-component DropRow inherits Rectangle {
+export component DropRow inherits Rectangle {
     in property <SettingsRow> line;
     in property <int> index;
     in property <length> right;
@@ -889,7 +938,7 @@ component WiringRow inherits Rectangle {
 // What a step found: its name over it, the value large, a line under it; its commands at the right, a rail button's
 // width each.
 // A fact: bare text ending on the card's right edge, as every row's control does.
-component FactRow inherits Rectangle {
+export component FactRow inherits Rectangle {
     in property <SettingsRow> line;
     in property <length> right;
     property <length> value-w: Math.min(value.preferred-width, 440px);
@@ -1276,15 +1325,29 @@ export component Settings inherits Rectangle {
                 overflow: elide;
             }
         }
-        for t in Meter.settings-titles: Text {
-            x: Grid.pad;
+        for t[i] in Meter.settings-titles: Rectangle {
             y: t.y;
-            height: 18px;
-            text: t.text;
-            color: Theme.dim;
-            font-size: 14px;
-            font-weight: 500;
-            vertical-alignment: center;
+            height: t.h;
+            Text {
+                x: Grid.pad;
+                y: 0px;
+                height: parent.height;
+                text: t.text;
+                color: Theme.dim;
+                font-size: 14px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            // what acts on the whole list under it: an outlined command at the line's right end, never a row
+            if t.cmd != "": Key {
+                x: root.right - self.width;
+                y: 0px;
+                width: Grid.rail-w;
+                text: t.cmd;
+                name: t.text + ": " + t.cmd;
+                spacing: 0.56px;
+                clicked => { Meter.settings-title-cmd(i); }
+            }
         }
         for r[i] in Meter.settings-rows: Rectangle {
             y: r.y;
@@ -1305,10 +1368,56 @@ export component Settings inherits Rectangle {
             if r.kind == 16: FileHeadRow { line: r; index: i; right: root.right; }
             if r.kind == 17: FileLineRow { line: r; index: i; right: root.right; }
             if r.kind == 20: TextRow { line: r; right: root.right; }
+            // Help's warning: its icon (its words are the page's, under)
+            if r.kind == 24: Icon {
+                x: Grid.pad;
+                y: 9px;
+                width: 16px;
+                height: 16px;
+                sheet-col: 3;
+                sheet-row: 3;
+                fg: Theme.warn;
+            }
             // a program has the meter: the row does nothing, and a touch on it says why
             if r.locked: TouchArea {
                 clicked => { Meter.locked-note(); }
             }
+        }
+        // Help's page on current or power: its drawings, drawn once into pictures, and its words, every line placed
+        // (src/ui/help.rs)
+        for f in Meter.help-figures: Image {
+            x: f.x;
+            y: f.y;
+            width: f.w;
+            height: f.h;
+            source: f.image;
+        }
+        if Meter.us-now.shown: Rectangle {
+            x: Meter.us-now.x - 0.5px;
+            y: Meter.us-now.top;
+            width: 1px;
+            height: Meter.us-now.h;
+            background: Meter.us-now.warn ? Theme.warn : Theme.label;
+        }
+        if Meter.us-now.shown: Rectangle {
+            x: Meter.us-now.x - 6px;
+            y: Meter.us-now.ring - 6px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: Meter.us-now.warn ? Theme.warn : Theme.label;
+        }
+        for t in Meter.help-lines: Text {
+            x: t.x;
+            y: t.y;
+            width: t.w;
+            height: t.h;
+            text: t.text;
+            color: t.role == 0 ? Theme.label : t.role == 2 ? Theme.dim : Theme.text;
+            font-size: t.size;
+            font-weight: 500;
+            vertical-alignment: center;
         }
     }
     // where the pane is, when it is longer than its room: a mark at the screen's edge

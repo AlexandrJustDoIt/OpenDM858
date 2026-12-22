@@ -34,12 +34,15 @@ use super::trigger::{self, Source, TriggerModel};
 use crate::settings::{Function, Range, Rate, TempUnit};
 
 /// What the instrument can be told.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// A function; the same one again changes nothing. Math goes off and autorange on.
     Function(Function),
     Sensor(SensorType),
     SensorParams(SensorParams),
+    /// A user's sensor's curve (`None`: none), which the Sensor function reads through while its type is
+    /// [`SensorType::User`]: another one there starts the readings again.
+    UserCurve(Option<std::sync::Arc<super::curve::UserCurve>>),
     /// The unit temperatures are read in. The Sensor function's readings start again in it; REL's reference, a
     /// temperature, follows.
     TempUnit(TempUnit),
@@ -347,11 +350,22 @@ impl<C: Converter> Instrument<C> {
             }
             Command::SensorParams(p) => {
                 let measuring = s.function == Function::Sensor
-                    && matches!(s.sensor, SensorType::Rtd | SensorType::Thermistor | SensorType::Diode)
+                    && matches!(
+                        s.sensor,
+                        SensorType::Rtd | SensorType::Thermistor | SensorType::Diode | SensorType::User
+                    )
                     && p != s.sensor_params;
                 s.sensor_params = p;
                 self.acq.set(s, now)?;
                 if measuring {
+                    self.new_segment();
+                }
+            }
+            Command::UserCurve(c) => {
+                let measuring = s.function == Function::Sensor && s.sensor == SensorType::User;
+                self.acq.set_user_curve(c);
+                if measuring {
+                    self.bar.clear();
                     self.new_segment();
                 }
             }
@@ -1014,6 +1028,55 @@ mod tests {
         s.apply(Command::TempUnit(TempUnit::K)).unwrap();
         s.advance(S).unwrap();
         assert_eq!(s.snapshot().config.unwrap().unit(), crate::reading::Unit::Volt);
+    }
+
+    /// A user's sensor: its input read in its curve's function, through its curve - OL without one, and past the input
+    /// function's top - the end segment carried on past the last point. Another curve starts the readings again, and
+    /// a reading's configuration names the curve it went through.
+    #[test]
+    fn a_users_sensor_reads_its_input_through_its_curve() {
+        use crate::core::curve::{Shape, UserCurve};
+        use std::sync::Arc;
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Function(Function::Sensor)).unwrap();
+        let p = s.snapshot().setup.sensor_params;
+        s.apply(Command::SensorParams(SensorParams { user_input: Function::Dci, ..p })).unwrap();
+        s.apply(Command::Sensor(SensorType::User)).unwrap();
+        input(&mut s, Function::Dci, 0.012);
+        s.advance(3 * S).unwrap();
+        assert!(s.snapshot().last.unwrap().status.contains(Status::OVERLOAD), "no curve: OL");
+        let c = Arc::new(UserCurve::new(Function::Dci, &[(0.004, 0.0), (0.020, 10.0)], Shape::Lines).unwrap());
+        s.apply(Command::UserCurve(Some(Arc::clone(&c)))).unwrap();
+        s.advance(3 * S).unwrap();
+        let snap = s.snapshot();
+        assert!((snap.last.unwrap().value - 5.0).abs() < 1e-3, "12 mA is 5 bar: {:?}", snap.last);
+        assert!((snap.sensor_raw.unwrap() - 0.012).abs() < 1e-8, "{:?}", snap.sensor_raw);
+        let cfg = snap.config.unwrap();
+        assert_eq!(cfg.unit(), crate::reading::Unit::None);
+        assert_eq!(cfg.curve, c.id());
+        assert!(snap.stats.n() > 0);
+        // its unit goes with the readings; another one starts them again, in it
+        assert_eq!(cfg.user_unit(), Some(""), "none set yet");
+        let unit = crate::core::curve::UnitText::new("bar");
+        s.apply(Command::SensorParams(SensorParams { user_unit: unit, ..s.snapshot().setup.sensor_params })).unwrap();
+        assert_eq!(s.snapshot().stats.n(), 0, "the readings start again");
+        s.advance(3 * S).unwrap();
+        assert_eq!(s.snapshot().config.unwrap().user_unit(), Some("bar"));
+        // another curve: the readings start again, through it
+        let fit = UserCurve::new(Function::Dci, &[(0.004, 0.0), (0.012, 4.0), (0.020, 10.0)], Shape::Fit(2)).unwrap();
+        s.apply(Command::UserCurve(Some(Arc::new(fit)))).unwrap();
+        assert_eq!(s.snapshot().stats.n(), 0, "the readings start again");
+        s.advance(3 * S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 4.0).abs() < 1e-3);
+        // past the last point: the curve carries on
+        s.apply(Command::UserCurve(Some(c))).unwrap();
+        input(&mut s, Function::Dci, 0.024);
+        s.advance(3 * S).unwrap();
+        assert!((s.snapshot().last.unwrap().value - 12.5).abs() < 1e-3, "{:?}", s.snapshot().last);
+        // past the input's top range: OL
+        input(&mut s, Function::Dci, 30.0);
+        s.advance(5 * S).unwrap();
+        assert!(s.snapshot().last.unwrap().status.contains(Status::OVERLOAD));
     }
 
     /// The Sensor function measures a thermistor in 2-wire ohms and a diode in the diode function, as the stock does:

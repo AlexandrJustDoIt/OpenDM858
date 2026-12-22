@@ -154,6 +154,27 @@ pub enum Action {
     CalDelete(super::calibration::MeasRef),
     /// A range back to the factory's points: armed by a first tap.
     CalReset(super::calibration::CalRange),
+    /// The user's sensors (Settings > Measurement > User sensors): a new one, its page open; the one SENSOR reads by;
+    /// a sensor's function (its list), its curve's shape and its fit's degree; DELETE (a second tap).
+    UserSensorNew,
+    UserSensorUse(u32),
+    /// The Sensor tab: a category (what SENSOR reads by from now on); EDIT, the user's sensor on its page.
+    SensorCategory(super::usens::SensorCat),
+    SensorEdit,
+    UserSensorInputDropdown(u32),
+    UserSensorInputSet(u32, Function),
+    UserSensorFit(u32, bool),
+    UserSensorDegree(u32, u8),
+    UserSensorDelete(u32),
+    /// A point's popup: a new point (`None`) or one of the list; its tab (Help or not), how it is made (measured or
+    /// not), MEASURE, OK, CANCEL, DELETE (a second tap).
+    UserPointOpen(u32, Option<usize>),
+    UserPointTab(bool),
+    UserPointMeasured(bool),
+    UserPointMeasure,
+    UserPointOk,
+    UserPointCancel,
+    UserPointDelete,
     /// The measurement popup: its tab, how it is made, MEASURE, OK, CANCEL.
     PopTab(super::calibration::PopTab),
     PopHow(opendm858_hal::dm858::calibration::How),
@@ -575,7 +596,16 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::SensorTypeSet(ty) => {
+                // (a type of the meter's: the user's sensor in use is let go - the one last used is kept)
+                if ty != opendm858_hal::dm858::sensor::SensorType::User && self.usens.in_use.take().is_some() {
+                    self.meter.set_user_curve(None);
+                    self.save_usens();
+                }
                 self.meter.set_sensor_type(ty);
+                if ty.is_tc() {
+                    self.last_tc = ty;
+                }
+                self.sensor_cat = None;
                 self.close_list(ListKind::Sensor);
                 self.save_state();
                 self.toast = format!("Sensor: {}", ty.name());
@@ -879,6 +909,32 @@ impl App {
             Action::PopMeasure => self.cal_pop_measure(),
             Action::PopOk => self.cal_pop_ok(),
             Action::PopCancel => self.cal_pop_close(),
+            Action::UserSensorNew => self.us_new(),
+            Action::SensorCategory(c) => self.sensor_category(c),
+            Action::SensorEdit => self.sensor_edit(),
+            Action::UserSensorUse(id) => {
+                self.close_list(ListKind::Sensor);
+                self.use_user_sensor(id);
+            }
+            Action::UserSensorInputDropdown(id) => self.toggle_list(ListKind::UserInput(id)),
+            Action::UserSensorInputSet(id, f) => {
+                self.close_list(ListKind::UserInput(id));
+                self.us_input(id, f);
+            }
+            Action::UserSensorFit(id, fit) => self.us_fit(id, fit),
+            Action::UserSensorDegree(id, d) => self.us_degree(id, d),
+            Action::UserSensorDelete(id) => self.us_delete(id),
+            Action::UserPointOpen(id, index) => self.us_pop_open(id, index),
+            Action::UserPointTab(help) => {
+                if let Some(p) = self.us_pop.as_mut() {
+                    p.tab = if help { super::usens::PointTab::Help } else { super::usens::PointTab::Point };
+                }
+            }
+            Action::UserPointMeasured(m) => self.us_pop_how(m),
+            Action::UserPointMeasure => self.us_pop_measure(),
+            Action::UserPointOk => self.us_pop_ok(),
+            Action::UserPointCancel => self.us_pop_close(),
+            Action::UserPointDelete => self.us_pop_delete(),
             Action::CalReset(at) => {
                 if self.arm(Armed::CalReset) {
                     self.cal.reset(at);
@@ -1283,6 +1339,10 @@ impl App {
                 self.save_state();
             }
             KbTarget::CalCrystal => self.cal.set_crystal(Some((number * 1000.0).round() as i64), self.cal_now()),
+            KbTarget::UsName(id) => self.us_text(id, true, &text)?,
+            KbTarget::UsUnit(id) => self.us_text(id, false, &text)?,
+            KbTarget::UsIn => self.us_pop_take(true, number),
+            KbTarget::UsOut => self.us_pop_take(false, number),
             // the popup's boxes: a new value's nominal (its exact value moves with it while it is the nominal), the
             // reference's exact value, its uncertainty, a typed count
             KbTarget::PopValue => {

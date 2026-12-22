@@ -368,7 +368,7 @@ pub(super) struct Guard {
 
 /// Readings a measurement starts its count again on: no measurement where the reading stood (a gap, a range set by
 /// hand), the input's path still settling, the filter filling or started again, readings lost.
-const NOT_STEADY: Status = Status::from_bits(
+pub(super) const NOT_STEADY: Status = Status::from_bits(
     Status::GAP.bits()
         | Status::RANGE_SET.bits()
         | Status::SETTLING.bits()

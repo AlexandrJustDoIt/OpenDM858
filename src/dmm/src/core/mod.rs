@@ -24,6 +24,7 @@ pub mod beeper;
 pub mod columns;
 pub mod config;
 pub mod csv;
+pub mod curve;
 pub mod energy;
 pub mod filter;
 pub mod format;

@@ -26,11 +26,13 @@ function render() {
   app.charts = [...app.root.querySelectorAll('canvas[data-chart]')].map(setupCanvas);
   if (app.bright < 100) app.root.style.filter = `brightness(${app.bright / 100})`;
   bindCurtain(); bindSlider(); bindSettings(); bindDial();
+  // a list that opens on its choice (the Sensor tab's thermistor parts): the choice in its middle
+  for (const l of app.root.querySelectorAll('[data-scroll-on]')) { const on = l.querySelector('.on'); if (on) l.scrollTop = on.offsetTop - (l.clientHeight - on.offsetHeight) / 2; }
   app.key = keyNow();
   updatePanel();
   writeHash();
 }
-const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui) + calKeyNow();
+const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui) + calKeyNow() + usKeyNow();
 function setupCanvas(cv) {
   const w = parseFloat(cv.style.width), h = parseFloat(cv.style.height), dpr = (window.devicePixelRatio || 1) * (app.scale || 1);
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -100,6 +102,7 @@ function fastValues() {
   { const m = (ui.warming ? 18 : 192) + Math.floor(sim.now / 60); vals.uptime2 = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; vals.uptime = 'On for ' + vals.uptime2; }
   limitValues(vals);
   if (sim.f().power) powerValues(vals);
+  if (sim.fn === 'usr') usValues(vals);
   if (sim.fn === 'hz' || sim.fn === 'per') {
     // frequency and period are one measurement: the other one from the reading on show (before REL), in its own unit
     // and places; no reading, no number
@@ -315,7 +318,9 @@ function setAct(k) {
     if (pg === 'files') { ui.files.path = ui.files.path.slice(0, +d); ui.confirm = null; ui.set.page = 'files'; }
     else open(ui.set.sec, pg || null); }
   else if (verb === 'back') { const p = ui.set.page || '', st = /^calstep-(.+)$/.exec(p), rg = /^cal-([^-]+)-\d+$/.exec(p);
-    open(ui.set.sec, st ? 'cal-' + st[1] : rg ? 'calf-' + CAL_CAT_OF(rg[1]) : null); }
+    open(ui.set.sec, st ? 'cal-' + st[1] : rg ? 'calf-' + CAL_CAT_OF(rg[1]) : usPageId(p) != null ? 'usens' : null); }
+  // the user's sensors: their pages, the point popup (usens.js)
+  else if (verb === 'us') usAct(a);
   // the calibration: a point measured (a 130 % place, again, one added), typed, back to the factory's,
   // the guided step's MEASURE and SAVE, the export
   else if (verb === 'cal') { const [op, ...p] = a.split('|'); ui.set.menu = null;
@@ -329,7 +334,7 @@ function setAct(k) {
     else if (op === 'run') cal.measure();
     // a range's values: MEASURE at one, LEAVE OUT / TAKE IN, USE a measurement, a value of the user's added
     else if (op === 'mv') { const [fn, r, at] = p; calPopOpen(fn, +r, +at); }
-    // the measurement popup: its tabs, how it is made, MEASURE / AGAIN, SAVE, CANCEL; Edit from a measurement's menu
+    // the measurement popup: its tabs, how it is made, MEASURE, OK, CANCEL; Edit from a measurement's menu
     else if (op === 'pedit') { const [fn, r, at, id] = p; calPopOpen(fn, +r, +at, +id); }
     else if (op === 'ptab') ui.cpop.tab = p[0];
     else if (op === 'phow') { const c = ui.cpop; if (c.phase !== 'run' && c.how !== p[0]) { c.how = p[0]; if (c.how === 'measured') c.phase = c.read ? 'done' : 'set'; } }
@@ -653,6 +658,7 @@ function axisLabels(c, r) {
 }
 function drawCharts() {
   for (const c of app.charts) {
+    if (c.kind === 'uscurve') { drawUsCurve(c); continue; }
     const r = c.kind === 'hist' ? drawHist(c) : drawTrend(c);
     axisLabels(c, r);
     if (c.panel && c.panel.querySelector('[data-mk]')) placeMarks(c, r);
@@ -779,7 +785,8 @@ function act(a) {
     // a shared key remembers the variant last measured
     if (k === '2w' || k === '4w') ui.fourWire = k === '4w';
     if (k === 'hz' || k === 'per') ui.period = k === 'per';
-    sim.setFn(k);
+    // SENSOR on a user's sensor: its function made again from the sensor as it is now
+    if (k === 'usr') usMeasure(usens.cur); else sim.setFn(k);
   }
   // the reading card's 4W: the other variant of resistance's key, which the key keeps
   else if (a === 'variant' && (sim.fn === '2w' || sim.fn === '4w')) { ui.fourWire = sim.fn === '2w'; sim.setFn(ui.fourWire ? '4w' : '2w'); }
@@ -799,6 +806,8 @@ function act(a) {
   else if (a === 'swap') toast('SWAP trades the 2nd measurement with the main one (not in the demo)');
   // the lists under the range and rate buttons, and the 2nd's functions
   else if (a.startsWith('dd:')) ui.dd = ui.dd === a.slice(3) ? 0 : a.slice(3);
+  // the Sensor tab: a category, a choice, a setting (usens.js)
+  else if (a.startsWith('us:')) usAct(a.slice(3));
   else if (a.startsWith('setrange:')) { const v = a.slice(9); sim.setRange(v === 'auto' ? 'auto' : +v); ui.dd = 0; }
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
   // the curtain's theme list: a pick leaves the curtain open
@@ -986,6 +995,7 @@ function frame(ts) {
   if (cal.step && cal.step.phase === 'run' && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.tick(); }
   if (calRun && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.runTick(); }
   if (ui.cpop && ui.cpop.phase === 'run' && ts - (app.cpT || 0) >= 100) { app.cpT = ts; calPopTick(); }
+  if (ui.uspop && ui.uspop.phase === 'run' && ts - (app.usT || 0) >= 100) { app.usT = ts; usPopTick(); }
   if (!app.drag && keyNow() !== app.key) render();
   if (ts - app.last >= 1000 / app.fps - 2) {
     app.last = ts;

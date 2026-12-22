@@ -21,6 +21,10 @@ pub(super) struct Tables {
     /// The settings' rows: each one's control (none where it can do nothing now), and a choice's options.
     pub(super) settings_rows: Vec<Option<Action>>,
     pub(super) settings_options: Vec<Vec<Action>>,
+    /// what a group title's command runs, by the title's place in the pane (none: a title without one)
+    pub(super) settings_title_cmds: Vec<Option<Action>>,
+    /// the Sensor tab's tiles: the user's sensors' ids, in their order
+    pub(super) sensor_tiles: Vec<u32>,
     /// The settings' breadcrumb: what each of its words opens.
     pub(super) crumbs: Vec<Action>,
     /// The buttons of the screen in the body.
@@ -42,6 +46,8 @@ impl Default for Tables {
             list: Vec::new(),
             settings_rows: Vec::new(),
             settings_options: Vec::new(),
+            settings_title_cmds: Vec::new(),
+            sensor_tiles: Vec::new(),
             crumbs: Vec::new(),
             page: Vec::new(),
             confirm: Vec::new(),
@@ -94,6 +100,28 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     let (q, t) = (queue.clone(), tables.clone());
     g.on_settings_row(move |i| {
         let a = usize::try_from(i).ok().and_then(|i| t.borrow().settings_rows.get(i).copied().flatten());
+        if let Some(a) = a {
+            q.borrow_mut().push(a);
+        }
+    });
+    // the Sensor tab: a category, a user's sensor, EDIT, NEW
+    let q = queue.clone();
+    g.on_sensor_cat_set(move |i| {
+        if let Some(c) = usize::try_from(i).ok().and_then(|i| crate::app::usens::SensorCat::ALL.get(i)) {
+            q.borrow_mut().push(Action::SensorCategory(*c));
+        }
+    });
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_sensor_tile(move |i| {
+        if let Some(id) = usize::try_from(i).ok().and_then(|i| t.borrow().sensor_tiles.get(i).copied()) {
+            q.borrow_mut().push(Action::UserSensorUse(id));
+        }
+    });
+    g.on_sensor_edit(fixed(Action::SensorEdit));
+    g.on_sensor_new(fixed(Action::UserSensorNew));
+    let (q, t) = (queue.clone(), tables.clone());
+    g.on_settings_title_cmd(move |i| {
+        let a = usize::try_from(i).ok().and_then(|i| t.borrow().settings_title_cmds.get(i).copied().flatten());
         if let Some(a) = a {
             q.borrow_mut().push(a);
         }
@@ -185,6 +213,20 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     });
     g.on_pop_measure(fixed(Action::PopMeasure));
     g.on_pop_ok(fixed(Action::PopOk));
+    // a user's sensor's point popup: its tabs, how it is made, its boxes' keypads, MEASURE, OK, CANCEL, DELETE
+    let q = queue.clone();
+    g.on_pt_tab_set(move |k| q.borrow_mut().push(Action::UserPointTab(k == 1)));
+    let q = queue.clone();
+    g.on_pt_how(move |measured| q.borrow_mut().push(Action::UserPointMeasured(measured)));
+    let q = queue.clone();
+    g.on_pt_box(move |k| {
+        use crate::keyboard::KbTarget;
+        q.borrow_mut().push(Action::KbOpen(if k == 0 { KbTarget::UsIn } else { KbTarget::UsOut }));
+    });
+    g.on_pt_measure(fixed(Action::UserPointMeasure));
+    g.on_pt_ok(fixed(Action::UserPointOk));
+    g.on_pt_cancel(fixed(Action::UserPointCancel));
+    g.on_pt_delete(fixed(Action::UserPointDelete));
     // the date's and the time's pickers (ui/pickers.slint): a code and its argument; a finger on the dial
     let q = queue.clone();
     g.on_pick(move |code, arg| {

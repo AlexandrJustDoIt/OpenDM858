@@ -10,11 +10,12 @@
 //! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
 //! only supported with the simulated front end.
 
-use log::{info, warn};
+use log::{error, info, warn};
 use std::path::PathBuf;
 
 use opendm858_dmm::{Function, Reading};
 use opendm858_hal::dm858::frontend::AdRaw;
+use opendm858_hal::dm858::sensor::SensorType;
 use opendm858_hal::dm858::sim::Profile;
 use opendm858_hal::dm858::thermal::SocThermal;
 
@@ -26,6 +27,7 @@ mod boot;
 pub mod calibration;
 mod clock;
 mod files;
+pub mod help;
 pub mod limit_sound;
 mod limit_test;
 mod logger;
@@ -50,11 +52,15 @@ mod text;
 mod trend;
 mod update;
 mod usb;
+pub mod usens;
 mod warmup;
 pub mod wiring;
 
 pub use action::{Action, ARMED, LOCKED, UNLOCK_HOLD};
 use boot::{boots_opendm858, BootDisk};
+
+/// The user's sensors' file, beside the settings'.
+const USENS_FILE: &str = "sensors.txt";
 pub use clock::{offset_text, parse_date, parse_offset, parse_time, weekday_of, Civil, Clock};
 pub(crate) use clock::{DAYS, MONTHS};
 pub use messages::{Mark, Pane, Severity};
@@ -106,12 +112,21 @@ pub enum Section {
     /// The limit test: its verdict, where the reading stands in the window, the parts it judged since the last
     /// clear, the test and its limits.
     Limits,
+    /// What SENSOR reads by: the categories, the one picked's settings, the user's sensors (while SENSOR measures).
+    Sensor,
 }
 
 impl Section {
     /// In the order of the screen's views (ui/section.slint numbers them so).
-    pub const ALL: [Section; 6] =
-        [Section::Trend, Section::Histogram, Section::Statistics, Section::Second, Section::Energy, Section::Limits];
+    pub const ALL: [Section; 7] = [
+        Section::Trend,
+        Section::Histogram,
+        Section::Statistics,
+        Section::Second,
+        Section::Energy,
+        Section::Limits,
+        Section::Sensor,
+    ];
 
     /// The word scripts and the settings file use.
     pub const fn word(self) -> &'static str {
@@ -122,6 +137,7 @@ impl Section {
             Self::Second => "second",
             Self::Energy => "energy",
             Self::Limits => "limits",
+            Self::Sensor => "sensor",
         }
     }
 
@@ -153,6 +169,8 @@ pub enum Armed {
     CalDelete(calibration::MeasRef),
     /// Calibration: power back to its nominal zeros and scales.
     PowerReset,
+    /// Settings > Measurement > User sensors: a sensor deleted.
+    UsDelete(u32),
 }
 
 /// How dim the screen goes when it is left alone (Display > Dim when idle), in percent of the backlight at most.
@@ -309,6 +327,14 @@ pub struct App {
     state_file: Option<PathBuf>,
     /// The settings' Calibration section: the user's points (in a file beside the settings), the guided step.
     pub cal: calibration::Calibration,
+    /// The user's own sensors (in a file beside the settings, `sensors.txt`), and the one the Sensor function reads by.
+    pub usens: usens::UserSensors,
+    /// A user's sensor's point popup, while it shows (`Overlay::UserPoint`).
+    pub us_pop: Option<usens::PointPop>,
+    /// The Sensor tab's category picked (none: the type's in use), and the thermocouple last used, which its
+    /// category picks again.
+    pub sensor_cat: Option<usens::SensorCat>,
+    pub last_tc: SensorType,
     /// The time the display smoothing and the trend run on.
     pub clock: Clock,
     /// The front end's warm-up: the judgement over the die samples and when the core probes the die
@@ -492,6 +518,14 @@ impl App {
             ohm_key: Function::Ohm2,
             counter_key: Function::Freq,
             cal: calibration::Calibration::load(state_file.as_deref(), in_force),
+            usens: state_file
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p.with_file_name(USENS_FILE)).ok())
+                .map(|t| usens::UserSensors::parse(&t))
+                .unwrap_or_default(),
+            us_pop: None,
+            sensor_cat: None,
+            last_tc: SensorType::TcK,
             state_file,
             warmup: warmup::WarmupWatch::new(clock.now()),
             soc_thermal,
@@ -500,6 +534,7 @@ impl App {
         app.meter.set_limits(limit_test::START);
         if app.state_file.is_some() {
             app.restore_saved_state();
+            app.restore_user_sensor();
             // the boot choice is what the meter boots at power-on (its loader and flags), not what was saved
             app.boot_default = boots_opendm858(&BootDisk::meter());
         }
@@ -511,6 +546,65 @@ impl App {
         app.load_warmup();
         app.measure();
         app
+    }
+
+    /// The user's sensor the Sensor function reads by now: while it measures with the user's type and one is in use.
+    pub fn user_reading(&self) -> Option<&usens::UserSensor> {
+        let s = self.meter.settings();
+        (s.function == Function::Sensor && s.sensor_type == SensorType::User).then(|| self.usens.using()).flatten()
+    }
+
+    /// The Sensor function reads by the user's sensor `id` from now on: its input's function, its curve, and SENSOR
+    /// measuring.
+    pub fn use_user_sensor(&mut self, id: u32) {
+        if self.usens.get(id).is_none() {
+            return;
+        }
+        self.usens.in_use = Some(id);
+        self.usens.last = Some(id);
+        self.sensor_cat = None;
+        self.send_user_curve();
+        self.meter.set_sensor_type(SensorType::User);
+        if self.meter.settings().function != Function::Sensor {
+            self.run(Action::Function(Function::Sensor));
+        }
+        self.save_usens();
+        self.save_state();
+    }
+
+    /// The core reads through the sensor in use as it is now: its input's function, its unit (for the readings'
+    /// files and SCPI) and its curve (none: OL). Called whenever that sensor changes.
+    pub(crate) fn send_user_curve(&mut self) {
+        let Some(s) = self.usens.using() else {
+            self.meter.set_user_curve(None);
+            return;
+        };
+        let (input, curve) = (s.input, s.curve().map(std::sync::Arc::new));
+        let user_unit = opendm858_dmm::core::curve::UnitText::new(&s.unit);
+        let p = self.meter.sensor_params();
+        self.meter.set_sensor_params(opendm858_dmm::core::sensor::SensorParams { user_input: input, user_unit, ..p });
+        self.meter.set_user_curve(curve);
+    }
+
+    /// At start: the sensor in use read through again; the user's type without one in use gives way to a
+    /// thermocouple.
+    fn restore_user_sensor(&mut self) {
+        if self.meter.settings().sensor_type != SensorType::User {
+            return;
+        }
+        if self.usens.using().is_some() {
+            self.send_user_curve();
+        } else {
+            self.meter.set_sensor_type(SensorType::TcK);
+        }
+    }
+
+    /// The user's sensors are kept beside the settings, whole or not at all.
+    pub(crate) fn save_usens(&self) {
+        let Some(path) = self.state_file.as_ref().map(|p| p.with_file_name(USENS_FILE)) else { return };
+        if let Err(e) = crate::fsio::write_atomic(&path, self.usens.text().as_bytes()) {
+            error!("the user's sensors were not saved: {}: {e}", path.display());
+        }
     }
 
     /// The faces the UI can draw the value in. A saved face that is not among them (its file was removed) gives way
@@ -793,6 +887,7 @@ impl App {
         match self.section {
             Section::Second if !self.meter.is_sim() => Section::Trend,
             Section::Energy if !self.meter.settings().function.is_power() => Section::Trend,
+            Section::Sensor if self.meter.settings().function != Function::Sensor => Section::Trend,
             s => s,
         }
     }

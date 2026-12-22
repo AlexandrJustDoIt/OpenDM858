@@ -63,6 +63,11 @@ pub enum KbTarget {
     PopPct,
     PopFloor,
     PopCount,
+    /// A user's sensor's name and unit (its page), and a point's input and output (its popup).
+    UsName(u32),
+    UsUnit(u32),
+    UsIn,
+    UsOut,
 }
 
 impl KbTarget {
@@ -98,6 +103,10 @@ impl KbTarget {
             Self::PopPct => "Its uncertainty, % of the value",
             Self::PopFloor => "Its uncertainty, the floor",
             Self::PopCount => "Count",
+            Self::UsName(_) => "Sensor name",
+            Self::UsUnit(_) => "Unit",
+            Self::UsIn => "Input",
+            Self::UsOut => "Output",
         }
     }
 }
@@ -162,6 +171,11 @@ pub struct Keyboard {
     pub error: String,
     pub shift: bool,
     pub page: KbPage,
+    /// What it says it types into: the target's name, or more (`Output, bar`); a unit of the user's after the number
+    /// (none of the kind's); what the line under the box says in place of the span.
+    pub title: String,
+    pub unit_word: Option<String>,
+    pub hint_over: Option<String>,
 }
 
 /// What a keyboard's OK gives the field: a number in the plain unit, or text.
@@ -201,6 +215,9 @@ impl Keyboard {
             error: String::new(),
             shift: false,
             page: KbPage::Letters,
+            title: target.name().to_string(),
+            unit_word: None,
+            hint_over: None,
         };
         let clock = |text: String| text.chars().filter(char::is_ascii_digit).collect::<String>();
         let was = match target {
@@ -232,6 +249,23 @@ impl Keyboard {
                     _ => p.count.map(f64::round),
                 };
                 return now.filter(|v| v.is_finite()).map_or(kb.clone(), |v| kb.with_number(v));
+            }
+            // a user's sensor's fields: its name and unit as they are; the popup's input and output as they stand,
+            // named with the function and the unit
+            KbTarget::UsName(id) => app.usens.get(id).map(|s| s.name.clone()).unwrap_or_default(),
+            KbTarget::UsUnit(id) => app.usens.get(id).map(|s| s.unit.clone()).unwrap_or_default(),
+            KbTarget::UsIn | KbTarget::UsOut => {
+                let Some((s, p)) = app.us_pop.as_ref().and_then(|p| Some((app.usens.get(p.id)?, p))) else {
+                    return kb.clone();
+                };
+                if target == KbTarget::UsIn {
+                    kb.title = format!("Input, {}", crate::app::usens::input_words(s.input));
+                    return p.x.map_or(kb.clone(), |x| kb.with_number(x));
+                }
+                kb.title = format!("Output, {}", s.unit);
+                kb.unit_word = Some(s.unit.clone());
+                kb.hint_over = Some(format!("in {}", s.unit));
+                return p.y.map_or(kb.clone(), |y| kb.with_number(y));
             }
             KbTarget::LimitLo => return kb.with_number(app.meter.limits().lo),
             KbTarget::LimitHi => return kb.with_number(app.meter.limits().hi),
@@ -358,13 +392,40 @@ impl Keyboard {
             KbTarget::Time => KbKind::Mask { pattern: "__:__", sign: false },
             KbTarget::UtcOffset => KbKind::Mask { pattern: "__:__", sign: true },
             KbTarget::WifiSsid | KbTarget::FileName | KbTarget::HostName => KbKind::Text { password: false },
+            KbTarget::UsName(_) | KbTarget::UsUnit(_) => KbKind::Text { password: false },
+            // a point's input on its function: to a fifth past its top range, below zero for DC; its output any number
+            KbTarget::UsIn => {
+                let f = app.us_pop.as_ref().and_then(|p| app.usens.get(p.id)).map_or(Function::Dcv, |s| s.input);
+                let w = f.wire();
+                let top = match f {
+                    Function::Freq => 1e6,
+                    _ => (0..opendm858_hal::dm858::range::range_count(w))
+                        .map(|i| opendm858_hal::dm858::range::full_scale(w, i as i8))
+                        .fold(0.0, f64::max),
+                };
+                let negative = matches!(f, Function::Dcv | Function::Dci);
+                KbKind::Si {
+                    units: units_of(f.unit()),
+                    min: if negative { -1.2 * top } else { 0.0 },
+                    max: 1.2 * top,
+                    negative,
+                }
+            }
+            KbTarget::UsOut => KbKind::Si { units: PLAIN_UNITS, min: -1e9, max: 1e9, negative: true },
             KbTarget::WifiPsk => KbKind::Text { password: true },
         }
     }
 
     /// What the keyboard says the field takes.
     pub fn hint(&self) -> String {
+        if let Some(h) = &self.hint_over {
+            return h.clone();
+        }
         match (self.kind, self.target) {
+            (_, KbTarget::UsName(_)) => {
+                format!("up to {} characters; not one another sensor has", crate::app::usens::NAME_MAX)
+            }
+            (_, KbTarget::UsUnit(_)) => format!("up to {} characters: bar, %RH, kg", crate::app::usens::UNIT_MAX),
             (KbKind::Si { units, min, max, .. }, _) => format!("{} to {}", si_text(min, units), si_text(max, units)),
             (KbKind::Number, _) => "four numbers from 0 to 255".into(),
             (_, KbTarget::Date) => "year, month, day".into(),
@@ -384,6 +445,12 @@ impl Keyboard {
             KbKind::Si { .. } => 12,
             KbKind::Text { password: true } => 63,
             KbKind::Text { password: false } if self.target == KbTarget::HostName => 63,
+            KbKind::Text { password: false } if matches!(self.target, KbTarget::UsName(_)) => {
+                crate::app::usens::NAME_MAX
+            }
+            KbKind::Text { password: false } if matches!(self.target, KbTarget::UsUnit(_)) => {
+                crate::app::usens::UNIT_MAX
+            }
             KbKind::Text { password: false } => 32,
         }
     }
@@ -795,6 +862,8 @@ pub const KELVIN_UNITS: &[(&str, f64)] = &[("K", 1.0)];
 pub const CELSIUS_UNITS: &[(&str, f64)] = &[("\u{b0}C", 1.0)];
 /// A diode's slope, typed in millivolts per kelvin.
 pub const SLOPE_UNITS: &[(&str, f64)] = &[("mV/K", 1e-3)];
+/// A number in a unit of the user's own (a user's sensor's output): no unit key, the unit written after it.
+pub const PLAIN_UNITS: &[(&str, f64)] = &[("", 1.0)];
 /// A converter's count, as a calibration file holds it.
 pub const COUNT_UNITS: &[(&str, f64)] = &[("counts", 1.0)];
 /// A time: the limit test's steady time.

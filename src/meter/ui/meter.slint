@@ -160,10 +160,13 @@ export struct SettingsCard {
     text: string,
 }
 
-// A group's title over its card, its text's top from the pane's content top.
+// A group's title over its card: its line's top from the pane's content top and its height, its words, and the word of
+// the command at its line's right end (empty: none).
 export struct SettingsTitle {
     y: length,
+    h: length,
     text: string,
+    cmd: string,
 }
 
 // A place of the date picker's grid (ui/pickers.slint): a day's number (none: an empty place), or a month's name;
@@ -220,8 +223,77 @@ export struct SettingsRow {
     opt1: string,
     opt2: string,
     opt3: string,
+    // a choice's further options: up to eight (a thermocouple's type)
+    opt4: string,
+    opt5: string,
+    opt6: string,
+    opt7: string,
     n-opts: int,
     at: int,
+}
+
+// A tile of the Sensor tab's user's sensors: its name, what it reads to what, lit while SENSOR reads by it.
+export struct SensorTile { name: string, sub: string, on: bool }
+
+// Help's circuit drawing (src/ui/circuit.rs, drawn by ui/circuit.slint), and a user's sensor's curve: every position
+// in the drawing's own pixels, every colour by role - 0 the circuit's grey, 1 bright words, 2 dim words, 3 the card,
+// 4 a chart's curve, 5 a lead's red, 6 its black, 7 a black lead's rim, 8 the case's tone, 9 none, 10 a chart's dots. A path is SVG path data, stroked `w` wide or filled; a post lit 0
+// none, 1 red, 2 black.
+export struct CirPath { d: string, w: length, role: int, fill: bool }
+export struct CirBox { x: length, y: length, w: length, h: length, radius: length, fill: int, border: int, bw: length }
+export struct CirText {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    size: length,
+    medium: bool,
+    role: int,
+}
+export struct CirPost { x: length, y: length, r: length, lit: int }
+export struct CirDot { x: length, y: length, r: length, role: int }
+// The input now over a user's sensor's curve: the line across (its x, its top and height) and the curve's point on it
+// ringed (its y), in the warning's colour past the points.
+export struct UsNow { shown: bool, x: length, top: length, h: length, ring: length, warn: bool }
+
+// A user's sensor's point popup as it shows (src/app/usens.rs `PointView`): its tab, title and what it is for; how
+// the point is made; the input's row (a box when typed, the reading now, the readings' share while MEASURE reads, the
+// mean); the output's box; DELETE, MEASURE, OK.
+export struct PointPop {
+    help: bool,
+    title: string,
+    sub: string,
+    measured: bool,
+    running: bool,
+    how-note: string,
+    in-name: string,
+    in-note: string,
+    in-warn: bool,
+    in-value: string,
+    in-box: bool,
+    progress: float,
+    out-note: string,
+    out-value: string,
+    can-delete: bool,
+    armed: bool,
+    ok: bool,
+}
+
+// A block of the point popup's Help on DC current: kind 0 a heading, 1 a paragraph, 2 a step (its number in `value`),
+// 3 the warning, 4 a fact (its value and a line under it).
+export struct PtBlock { kind: int, text: string, value: string, note: string }
+
+// A drawing of Help's as the screen shows it: drawn once into a picture, and where it goes in the pane.
+export struct HelpFigure { x: length, y: length, w: length, h: length, image: image }
+export struct CircuitScene {
+    width: length,
+    height: length,
+    paths: [CirPath],
+    boxes: [CirBox],
+    texts: [CirText],
+    posts: [CirPost],
+    dots: [CirDot],
 }
 
 // A wiring, as src/ui/wiring.rs lays it out for the Connections widget (ui/connections.slint): every position in the
@@ -392,6 +464,8 @@ export global Meter {
     in property <string> trust-unit;
     in property <string> trust-why;
     in property <[string]> trust-lines;
+    // the line of them in the warning colour (-1: none): a user's sensor's reading past its points
+    in property <int> trust-warn-line: -1;
     // DC volts: the input impedance in effect, and a word of warning under it (the 100 mV range straight to the
     // converter, uncalibrated); empty in the other functions
     in property <string> input-text;
@@ -463,6 +537,16 @@ export global Meter {
     in property <int> section;
     in property <bool> second-tab;
     in property <bool> energy-tab;
+    // the Sensor tab (while SENSOR measures): the category on show, its rows (the settings' own), the user's sensors
+    in property <bool> sensor-tab;
+    in property <int> sensor-cat;
+    in property <[SettingsRow]> sensor-rows;
+    in property <[SensorTile]> sensor-tiles;
+    in property <bool> range-active;
+    callback sensor-cat-set(int);
+    callback sensor-tile(int);
+    callback sensor-edit();
+    callback sensor-new();
     in property <string> section-count;
     in property <string> section-rel;
 
@@ -551,6 +635,12 @@ export global Meter {
     in property <[CalMark]> cal-marks;
     // the settings page's wiring (a power step, Help's pages)
     in property <WiringScene> wiring;
+    // Help's page on current or power (src/ui/help.rs): its drawings, each a picture (src/ui/circuit.rs), and its
+    // words, every line placed, from the pane's content top
+    in property <[HelpFigure]> help-figures;
+    // a user's sensor's curve: the input now over it (src/ui/uscurve.rs)
+    in property <UsNow> us-now;
+    in property <[CirText]> help-lines;
     // the date's or the time's picker (src/app/pickers.rs, ui/pickers.slint): 0 none, 1 the date's, 2 the time's.
     // The date: the picked day's weekday, number, month and year; the month bar's words, whether it shows the year's
     // months, whether its arrows go back and on; the grid. The time: the hour, the minute, whether the minutes' dial
@@ -580,6 +670,25 @@ export global Meter {
     // row - its name, its line, its value large, the readings' share (-1: no bar), a typed count; OK possible; help's
     // wiring, its steps and the fields' paragraphs
     in property <bool> pop-shown;
+    // a user's sensor's point popup (ui/point.slint): its fields; its Help - the function's wiring and steps, or on DC
+    // current the amps Help's drawings (their captions, title and line each), blocks and the fields' paragraphs
+    in property <bool> pt-shown;
+    in property <PointPop> pt;
+    in property <WiringScene> pt-wiring;
+    in property <[string]> pt-steps;
+    in property <[string]> pt-fields;
+    in property <bool> pt-amps;
+    in property <[HelpFigure]> pt-figures;
+    in property <[string]> pt-caps;
+    in property <string> pt-idea;
+    in property <[PtBlock]> pt-blocks;
+    callback pt-tab-set(int);
+    callback pt-how(bool);
+    callback pt-box(int);
+    callback pt-measure();
+    callback pt-ok();
+    callback pt-cancel();
+    callback pt-delete();
     in property <int> pop-tab;
     in property <string> pop-title;
     in property <string> pop-sub;
@@ -693,6 +802,8 @@ export global Meter {
     // bar's APPLY and DISCARD
     callback settings-section(int);
     callback settings-row(int);
+    // a group title's command (ADD on a list's title)
+    callback settings-title-cmd(int);
     callback settings-option(int, int);
     callback settings-back();
     callback settings-close();

@@ -47,29 +47,31 @@ expect toast Value font: DSEG7 Classic
 expect overlays settings:display
 key utility
 
-# The sensor types hung under the range button in one column, so half of them lay hidden under the other half; the
-# list keeps its two columns.
+# SENSOR's range button opens the Sensor tab: the categories at the left, the one picked reads at once; its settings at
+# the right - a thermocouple's eight types in one row
 key sensor
 press TC K
-expect overlays list:sensor
-shot target/test-shots/overlays-sensor-types.png
-press TC B
+expect section sensor
+shot target/test-shots/overlays-sensor-tab.png
+press Type: B
 expect range label TC B
-press TC B
 press RTD
 expect range label RTD
+press Thermocouple
+expect range label TC B
 key dcv
 
 # Back closed only some overlays: it left the rate and sensor lists, the keyboard and the install question open.
 tap 373 21
 key back
 expect overlays none
-key sensor
-tap 266 21
-expect overlays list:sensor
+settings measurement
+press Sensor type
+expect overlays settings:measurement list:sensor
+key back
+expect overlays settings:measurement
 key back
 expect overlays none
-key dcv
 settings measurement
 press Beeps below
 expect overlays settings:measurement keyboard

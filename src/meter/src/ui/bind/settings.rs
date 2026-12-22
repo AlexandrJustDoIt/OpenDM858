@@ -7,14 +7,52 @@ use super::{nav_content, nav_room, sync_rows, Binding, List, NAV_H, NAV_PITCH};
 use crate::app::settings::{self, Kind};
 use crate::app::{Action, App, ListKind, Overlay, Section, SettingsSection, Severity};
 use crate::ui::actions::Tables;
-use crate::ui::layout;
-use crate::ui::{CalMark, MainWindow, Meter as UiMeter, SettingsCard, SettingsNav, SettingsRow, SettingsTitle};
+use crate::ui::layout::US_CURVE_TOP;
+use crate::ui::{circuit, help, layout, uscurve};
+use crate::ui::{
+    CalMark, CirText, HelpFigure, MainWindow, Meter as UiMeter, SettingsCard, SettingsNav, SettingsRow, SettingsTitle,
+    UsNow,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 impl Binding {
     /// The Limits view's rows while it is on show and the settings are shut: the test and its limits as Settings >
     /// Measurement has them, without their lines, drawn by the settings' row components (the view places them) and
     /// their taps found in the same tables - which the settings, shut, left empty.
+    /// The Sensor tab's rows while it is on show and the settings are shut: the category's, as Settings > Measurement
+    /// has them, without their lines, 44 px high, drawn by the settings' row components and their taps found in the
+    /// same tables; and the user's sensors as tiles.
+    pub(super) fn push_sensor_rows(&self, ui: &MainWindow, app: &App, tables: &mut Tables) {
+        let g = ui.global::<UiMeter>();
+        if app.section_shown() != Section::Sensor || app.settings_page().is_some() {
+            sync_rows(&self.sensor_rows, []);
+            return;
+        }
+        let cat = app.sensor_cat_shown();
+        g.set_sensor_cat(crate::app::usens::SensorCat::ALL.iter().position(|c| *c == cat).unwrap_or(0) as i32);
+        let rows: Vec<settings::Row> =
+            settings::sensor_tab_rows(app).into_iter().map(|r| settings::Row { note: String::new(), ..r }).collect();
+        sync_rows(&self.sensor_rows, rows.iter().map(|r| settings_row(r, 0, 44, None)));
+        tables.settings_rows = rows.iter().map(|r| if r.off { None } else { r.kind.action() }).collect();
+        tables.settings_options = rows
+            .iter()
+            .map(|r| match &r.kind {
+                Kind::Choice { options, .. } if !r.off => options.iter().map(|o| o.1).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let user = app.meter.settings().sensor_type == opendm858_hal::dm858::sensor::SensorType::User;
+        sync_rows(
+            &self.sensor_tiles,
+            app.usens.list.iter().map(|s| crate::ui::SensorTile {
+                name: s.name.as_str().into(),
+                sub: format!("{} to {}", crate::app::usens::input_short(s.input), s.unit).into(),
+                on: user && app.usens.in_use == Some(s.id),
+            }),
+        );
+        tables.sensor_tiles = app.usens.list.iter().map(|s| s.id).collect();
+    }
+
     pub(super) fn push_limit_rows(&self, app: &App, tables: &mut Tables) {
         if app.section_shown() != Section::Limits || app.settings_page().is_some() {
             sync_rows(&self.limit_rows, []);
@@ -79,7 +117,9 @@ impl Binding {
             .iter()
             .enumerate()
             .map(|(i, (w, p))| match p.sub {
-                Some(sub @ settings::Sub::Files) if i + 1 == n => app.page_title(sub).into(),
+                Some(sub @ (settings::Sub::Files | settings::Sub::UserSensor(_))) if i + 1 == n => {
+                    app.page_title(sub).into()
+                }
                 _ => w.as_str().into(),
             })
             .collect();
@@ -102,10 +142,16 @@ impl Binding {
         );
         sync_rows(
             &self.set_titles,
-            view.titles.iter().map(|(y, t)| SettingsTitle { y: *y as f32, text: t.as_str().into() }),
+            view.titles.iter().map(|t| SettingsTitle {
+                y: t.y as f32,
+                h: t.h as f32,
+                text: t.text.as_str().into(),
+                cmd: t.cmd.as_ref().map_or("", |c| c.0.as_str()).into(),
+            }),
         );
         sync_rows(&self.set_rows, view.rows.iter().map(|r| settings_row(&r.row, r.y, r.h, open)));
         tables.settings_rows = view.rows.iter().map(|r| if r.row.off { None } else { r.row.kind.action() }).collect();
+        tables.settings_title_cmds = view.titles.iter().map(|t| t.cmd.as_ref().map(|c| c.1)).collect();
         tables.settings_options = view
             .rows
             .iter()
@@ -153,11 +199,16 @@ impl Binding {
         }) {
             g.set_wiring(crate::ui::wiring::scene(w));
         }
-        // what a script presses, and where it is
-        *self.set_marks.borrow_mut() = view
-            .rows
+        self.push_pictures(ui, app, page, &view);
+        // what a script presses, and where it is: a title's command by the title and its word (`Points: ADD`)
+        let title_cmds: Vec<(String, i32, i32)> = view
+            .titles
             .iter()
-            .flat_map(|r| {
+            .filter_map(|t| t.cmd.as_ref().map(|c| (format!("{}: {}", t.text, c.0), t.y, t.h)))
+            .collect();
+        *self.set_marks.borrow_mut() = title_cmds
+            .into_iter()
+            .chain(view.rows.iter().flat_map(|r| {
                 let labels: Vec<String> = match &r.row.kind {
                     Kind::Choice { options, .. } => {
                         options.iter().map(|(o, _)| format!("{}: {o}", r.row.label)).collect()
@@ -165,14 +216,100 @@ impl Binding {
                     Kind::FileHead { .. } => FILE_HEADS.iter().map(|h| format!("{}: {h}", r.row.label)).collect(),
                     Kind::FileLine { menu: Some(_), .. } => vec![r.row.label.clone(), format!("{}: menu", r.row.label)],
                     Kind::Fact { .. } | Kind::TextLine { .. } => Vec::new(),
+                    Kind::Figures(_) | Kind::Steps(_) | Kind::Prose(_) | Kind::Warn(_) => Vec::new(),
+                    Kind::UsCurve(_) => Vec::new(),
                     _ => vec![r.row.label.clone()],
                 };
                 labels.into_iter().map(move |l| (l, r.y, r.h))
-            })
+            }))
             .collect();
         g.set_settings_content_height(view.content as f32);
         g.set_settings_pending(view.pending);
         self.keep_scroll(ui, List::Settings, page.word(), view.content, layout::pane_room(view.pending).h);
+    }
+}
+
+impl Binding {
+    /// The page's pictures and placed words: Help's page on current or power (its words, every line placed, and its
+    /// drawings), a user's sensor's curve - made when the page, what they are drawn from or the theme is another (a
+    /// picture is a window of Slint's drawn), dropped when no such page is open. Over the curve, the input now, as it
+    /// moves.
+    fn push_pictures(&self, ui: &MainWindow, app: &App, page: settings::Page, view: &layout::SettingsView) {
+        let g = ui.global::<UiMeter>();
+        let curve = view.rows.iter().find_map(|r| match r.row.kind {
+            Kind::UsCurve(id) => app.usens.get(id).map(|s| (s, r.y)),
+            _ => None,
+        });
+        let key = match (page.sub, &curve) {
+            (_, Some((s, _))) => {
+                Some((format!("curve {} {} {}", s.id, s.curve().map_or(0, |c| c.id()), s.unit), app.theme))
+            }
+            (Some(settings::Sub::HelpWiring(t)), _)
+                if view.rows.iter().any(|r| matches!(r.row.kind, Kind::Figures(_))) =>
+            {
+                Some((format!("help {t:?}"), app.theme))
+            }
+            _ => None,
+        };
+        if *self.pictures_of.borrow() != key {
+            *self.pictures_of.borrow_mut() = key;
+            self.us_chart.set(None);
+            let (mut lines, mut figures) = (Vec::new(), Vec::new());
+            let mut picture = |scene: crate::ui::CircuitScene, x: f32, y: f32| {
+                let (w, h) = (scene.width, scene.height);
+                match circuit::picture(&self.aside, scene, &app.theme) {
+                    Ok(image) => figures.push(HelpFigure { x, y, w, h, image }),
+                    Err(e) => log::warn!("{e}"),
+                }
+            };
+            if let Some((s, top)) = &curve {
+                if let Some((scene, chart)) = uscurve::scene(s) {
+                    let y = (top + US_CURVE_TOP) as f32;
+                    picture(scene, layout::INSET as f32, y);
+                    self.us_chart.set(Some((chart, y)));
+                }
+            }
+            for r in &view.rows {
+                let Some(set) = help::set(&r.row.kind, r.y) else { continue };
+                if let Kind::Figures(f) = &r.row.kind {
+                    for (scene, (x, y)) in circuit::figures(f.topic, &f.load).into_iter().zip(set.figures) {
+                        picture(scene, x as f32, y as f32);
+                    }
+                }
+                lines.extend(set.lines.into_iter().map(|l| CirText {
+                    x: l.x as f32,
+                    y: l.y as f32,
+                    w: l.w as f32,
+                    h: l.h as f32,
+                    text: l.text.into(),
+                    size: l.size,
+                    medium: true,
+                    role: l.role,
+                }));
+            }
+            g.set_help_lines(ModelRc::new(VecModel::from(lines)));
+            g.set_help_figures(ModelRc::new(VecModel::from(figures)));
+        }
+        // the input now on the curve: while SENSOR reads by this sensor, the line across and its point ringed
+        let now = curve
+            .as_ref()
+            .zip(self.us_chart.get())
+            .filter(|((s, _), _)| app.user_reading().is_some_and(|u| u.id == s.id))
+            .and_then(|((s, _), (chart, y))| {
+                let (x, ring, past) = uscurve::now(s, &chart, app.meter.sensor_raw()?)?;
+                Some(UsNow {
+                    shown: true,
+                    x: layout::INSET as f32 + x,
+                    top: y,
+                    h: uscurve::H - 22.0,
+                    ring: y + ring,
+                    warn: past,
+                })
+            })
+            .unwrap_or_default();
+        if g.get_us_now() != now {
+            g.set_us_now(now);
+        }
     }
 }
 
@@ -200,7 +337,8 @@ pub(super) fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<Lis
             r.kind = 1;
             let opt = |i: usize| options.get(i).map_or(SharedString::new(), |o| o.0.as_str().into());
             (r.opt0, r.opt1, r.opt2, r.opt3) = (opt(0), opt(1), opt(2), opt(3));
-            r.n_opts = options.len().min(4) as i32;
+            (r.opt4, r.opt5, r.opt6, r.opt7) = (opt(4), opt(5), opt(6), opt(7));
+            r.n_opts = options.len().min(8) as i32;
             r.at = at.map_or(-1, |a| a as i32);
         }
         Kind::Drop { value, list, .. } => {
@@ -279,6 +417,13 @@ pub(super) fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<Lis
             r.kind = 10;
             (r.opt0, r.opt1, r.opt2) = (low.as_str().into(), mid.as_str().into(), high.as_str().into());
         }
+        // (Help's rows hold their room: their words and drawings are the page's, `push_help`)
+        Kind::Figures(_) => r.kind = 21,
+        Kind::Steps(_) => r.kind = 22,
+        Kind::Prose(_) => r.kind = 23,
+        Kind::Warn(_) => r.kind = 24,
+        // (the curve is the page's picture, `push_us_curve`)
+        Kind::UsCurve(_) => r.kind = 25,
         // (the drawing is the page's, Meter.wiring)
         Kind::Wiring(w) => {
             r.kind = 11;

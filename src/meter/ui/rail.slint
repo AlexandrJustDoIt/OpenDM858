@@ -166,6 +166,7 @@ export component Rail inherits Rectangle {
         x: Grid.rail-x(2);
         text: Meter.range-label;
         on: true;
+        active: Meter.range-active;
         caret: true;
         enabled: !Meter.remote;
         clicked => { Meter.range-button(); }

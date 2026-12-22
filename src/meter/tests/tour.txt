@@ -52,7 +52,7 @@ tap 373 21
 tap 426 128
 expect rate M
 
-# the sensor-type list of the Sensor function
+# the Sensor function's range button: the Sensor tab, what it reads by
 key sensor
 tap 266 21
 shot target/test-shots/tour-sensor-dropdown.png

@@ -116,25 +116,40 @@ fn rate_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
-/// The sensor types (TC B..T, RTD, thermistor, user) under the range button in the Sensor function: eleven types in
-/// two columns of six rows, from the button's left edge, so the list stays well inside the screen.
-fn sensor_dropdown_items(app: &App) -> Vec<Button> {
+/// What the Sensor function may read by: the meter's types (TC B..T, RTD, thermistor, the 1N4148), then the user's
+/// sensors by their names - each its name, a line under it, what picks it, and whether it is the one in use.
+pub(crate) fn sensor_choices(app: &App) -> Vec<(String, String, Action, bool)> {
+    use crate::app::usens::input_short;
     let cur = app.meter.settings().sensor_type;
+    let theirs = SensorType::ALL.into_iter().filter(|t| *t != SensorType::User).map(|t| {
+        let note = if t.is_tc() { "Thermocouple" } else { "" };
+        (t.name().to_string(), note.to_string(), Action::SensorTypeSet(t), t == cur)
+    });
+    let mine = app.usens.list.iter().map(|s| {
+        let on = cur == SensorType::User && app.usens.in_use == Some(s.id);
+        (s.name.clone(), format!("Yours: {} to {}", input_short(s.input), s.unit), Action::UserSensorUse(s.id), on)
+    });
+    theirs.chain(mine).collect()
+}
+
+/// The sensor types under the range button in the Sensor function, the user's sensors after them: two columns from
+/// the button's left edge, so the list stays well inside the screen.
+fn sensor_dropdown_items(app: &App) -> Vec<Button> {
     let col_w = 200;
-    SensorType::ALL
-        .iter()
+    sensor_choices(app)
+        .into_iter()
         .enumerate()
-        .map(|(i, &ty)| Button {
+        .map(|(i, (label, _, action, active))| Button {
             rect: Rect::new(
                 (i % 2) as i32 * (col_w + GAP),
                 LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP),
                 col_w,
                 LIST_ROW,
             ),
-            label: ty.name().into(),
+            label,
             value: String::new(),
-            action: Action::SensorTypeSet(ty),
-            active: ty == cur,
+            action,
+            active,
         })
         .collect()
 }
@@ -198,11 +213,8 @@ pub fn body(app: &App) -> Vec<Button> {
                     grid(items, 2, 2, page_area(TITLE))
                 }
                 Function::Sensor => {
-                    let cur = s.sensor_type;
-                    let mut items: Vec<Button> = SensorType::ALL
-                        .iter()
-                        .map(|&ty| item(ty.name(), Action::SensorTypeSet(ty), ty == cur))
-                        .collect();
+                    let mut items: Vec<Button> =
+                        sensor_choices(app).into_iter().map(|(name, _, a, on)| item(&name, a, on)).collect();
                     items.push(item("Back", Action::Back, false));
                     grid(items, 4, 4, page_area(TITLE))
                 }
@@ -653,9 +665,13 @@ pub(crate) const PANE: Rect = Rect::new(260, TOP.h + GAP, W - 4 - 260, H - 4 - T
 /// The bar that says changes wait for APPLY: a row high, 8 px under the pane.
 const PENDING_ROOM: i32 = ROW_ONE + GAP;
 /// A row's control ends this far in from the pane's right edge (a card's padding): on the screen at 1004.
-const INSET: i32 = PAD;
+pub(crate) const INSET: i32 = PAD;
 /// A row, at Android's list sizes: one line 56 px, a name with a line under it 72 px ([`row_h`]).
 pub(crate) const ROW_ONE: i32 = 56;
+/// A user's sensor's curve, drawn on its page: the chart's height, and the room over it in its row (design/demo/usens.js
+/// `usCurveRow`, its CSS `.uscurve`: 8 px over, 4 under).
+pub(crate) const US_CURVE_H: i32 = 188;
+pub(crate) const US_CURVE_TOP: i32 = 8;
 pub(crate) const ROW_TWO: i32 = 72;
 /// A row's control - a button, a box, a choice's keys - 40 px tall, centred in its row; a switch 52 x 32.
 const CONTROL_H: i32 = 40;
@@ -691,6 +707,12 @@ pub fn row_h(row: &Row) -> i32 {
         Kind::FileHead { .. } => FILE_HEAD_H,
         Kind::FileLine { .. } => FILE_LINE_H,
         Kind::TextLine { .. } => 28,
+        // Help's: the drawings, the steps, a paragraph, a warning - as tall as their words wrap
+        Kind::Figures(_) | Kind::Steps(_) | Kind::Prose(_) | Kind::Warn(_) => {
+            super::help::set(&row.kind, 0).map_or(0, |s| s.h)
+        }
+        // a user's sensor's curve: its chart, and 8 px over it and 4 under
+        Kind::UsCurve(_) => US_CURVE_TOP + US_CURVE_H + 4,
         _ if row.note.is_empty() => ROW_ONE,
         _ => ROW_TWO,
     }
@@ -745,6 +767,7 @@ impl RowView {
             Kind::FileLine { .. } | Kind::FileHead { .. } | Kind::TextLine { .. } => None,
             Kind::Choice { .. } | Kind::Fact { .. } => None,
             Kind::Scale { .. } | Kind::Wiring(_) => None,
+            Kind::Figures(_) | Kind::Steps(_) | Kind::Prose(_) | Kind::Warn(_) | Kind::UsCurve(_) => None,
         }
     }
 }
@@ -762,10 +785,20 @@ pub struct CardView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsView {
     pub cards: Vec<CardView>,
-    pub titles: Vec<(i32, String)>,
+    pub titles: Vec<TitleView>,
     pub rows: Vec<RowView>,
     pub content: i32,
     pub pending: bool,
+}
+
+/// A group's title: its line's top from the pane's content top and its height, its words, and the command at its
+/// right end (its word, what it runs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitleView {
+    pub y: i32,
+    pub h: i32,
+    pub text: String,
+    pub cmd: Option<(String, Action)>,
 }
 
 /// The settings on `page`, laid out: each group a card of its rows ([`row_h`] high each, 8 px of the card above the
@@ -776,11 +809,21 @@ pub fn settings_view(app: &App, page: Page) -> SettingsView {
     let mut view = SettingsView { cards: Vec::new(), titles: Vec::new(), rows: Vec::new(), content: 0, pending };
     let mut y = 0;
     for g in settings::groups(app, page) {
-        if let Some(title) = g.title {
-            // (y is 8 px under the card before: the title goes 16 px under it)
-            let at = if y == 0 { 0 } else { y - GAP + TITLE_ABOVE };
-            view.titles.push((at, title));
-            y = at + TITLE_H + TITLE_BELOW;
+        if let Some(text) = g.title {
+            match g.cmd {
+                // (y is 8 px under the card before: the title goes 16 px under it)
+                None => {
+                    let at = if y == 0 { 0 } else { y - GAP + TITLE_ABOVE };
+                    view.titles.push(TitleView { y: at, h: TITLE_H, text, cmd: None });
+                    y = at + TITLE_H + TITLE_BELOW;
+                }
+                // with a command at its right end: a line as high as the command, right under the card before, the
+                // title on its middle (design/demo/demo.css `.sgt.sgtc`)
+                Some(cmd) => {
+                    view.titles.push(TitleView { y, h: CONTROL_H, text, cmd: Some(cmd) });
+                    y += CONTROL_H + TITLE_BELOW;
+                }
+            }
         }
         if let Some(report) = g.report {
             view.cards.push(CardView { y, h: REPORT_H, report: Some(report) });
@@ -835,6 +878,18 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
         action,
     };
     match kind {
+        // the functions a user's sensor may read its signal in, each with the unit its points' inputs are in
+        ListKind::UserInput(id) => {
+            use crate::app::usens::input_name;
+            let now = app.usens.get(id).map(|s| s.input);
+            opendm858_dmm::core::curve::INPUTS
+                .into_iter()
+                .map(|f| {
+                    let note = format!("in {}", f.unit().symbol());
+                    pick(input_name(f), &note, Some(f) == now, Action::UserSensorInputSet(id, f))
+                })
+                .collect()
+        }
         // an entry of the stick's folder, what its menu holds: install an update, rename it, delete it - two taps
         ListKind::FileMenu => {
             let Some(e) = app.files_target_entry() else { return Vec::new() };
@@ -924,8 +979,7 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             TrendSpan::ALL.iter().map(|&s| pick(s.label(), "", on(s), Action::TrendSpanSet(s))).collect()
         }
         ListKind::Sensor => {
-            let cur = app.meter.settings().sensor_type;
-            SensorType::ALL.iter().map(|&t| pick(t.name(), "", t == cur, Action::SensorTypeSet(t))).collect()
+            sensor_choices(app).into_iter().map(|(name, note, a, on)| pick(&name, &note, on, a)).collect()
         }
         ListKind::NtcPreset => {
             use opendm858_dmm::core::sensor::NTC_PRESETS;

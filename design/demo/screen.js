@@ -37,7 +37,8 @@ const canvas = (kind, x, y, w, h, o = {}) => `<canvas data-chart="${kind}" data-
 const FNS = [['dcv', 'DCV'], ['acv', 'ACV'], ['dci', 'DCI'], ['aci', 'ACI'], ['dcw', 'DCW'], ['acw', 'ACW'], ['res', 'RES'], ['cap', 'CAP'], ['cont', 'CONT'], ['diode', 'DIODE'], ['hz', 'FREQ'], ['temp', 'SENSOR']];
 // the function a shared key stands for: the variant measuring, else the one last used (a tap goes back to it)
 const keyFn = k => k === 'res' ? (['2w', '4w'].includes(sim.fn) ? sim.fn : ui.fourWire ? '4w' : '2w')
-  : k === 'hz' ? (['hz', 'per'].includes(sim.fn) ? sim.fn : ui.period ? 'per' : 'hz') : k;
+  : k === 'hz' ? (['hz', 'per'].includes(sim.fn) ? sim.fn : ui.period ? 'per' : 'hz')
+  : k === 'temp' && usens.cur != null ? 'usr' : k;
 // (resistance's key reads RES whichever it measures - the card's 4W says which; the counter's is named for the one
 // it stands for)
 const keyName = (k, lab) => ({ hz: 'FREQ', per: 'PERIOD' })[keyFn(k)] || lab;
@@ -170,6 +171,8 @@ function ddList(s) {
       + Object.entries(PAL).map(([k, p]) => B('pal:' + k, app.pal === k ? 'act' : '', `flex:none;height:${GT.TH}px;padding:0;font-size:16px`, p.name)).join('') + '</div>';
   }
   // 'second': the 2nd measurement's functions, under its button in the section (DD2); the demo's meter models AC volts
+  // the Sensor tab's thermistor parts
+  if (ui.dd === 'thpart') return usTherList();
   const range = ui.dd === 'range', second = ui.dd === 'second';
   const x = second ? DD2.x : GT.railX(range ? 2 : 3), y = second ? DD2.y : GT.M + GT.RH + GT.GAP, w = second ? DD2.w : 2 * GT.RW + GT.RG;
   const rows = second ? [['second:off', 'Off', '', !ui.second], ['second:acv', 'AC volts', '', ui.second === 'acv']] : range
@@ -215,7 +218,9 @@ function rail(s) {
   // each with its slot of the eight
   const items = [[0, first], [1, L(['single', 'SINGLE', ''])],
     // range and rate open a list under them (a caret says so); a function with one range keeps the plain button
-    [2, L(s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on'])],
+    // (SENSOR's: the sensor it reads by; a tap opens the Sensor tab, where it is changed)
+    [2, L(s.fn === 'temp' || s.fn === 'usr' ? ['tab:sensor', usLabel(), ui.ttab === 'sensor' ? 'act' : '']
+      : s.fixedRange ? ['range', '&#8212;', ''] : ['dd:range', (s.auto ? 'AUTO' : s.range) + CARET, 'on'])],
     [3, L(['dd:rate', s.rate.toUpperCase() + CARET, ui.dd === 'rate' ? 'act' : ''])], [5, L(['rel', 'REL', s.rel ? 'on' : ''])], [6, L(['math', 'MATH', ''])], [7, ['menu', menu, '']]];
   // RUN's outline in its state's own colour, the same as its dot, and its fill lightly tinted the same (12 %): green
   // while running, orange while held (--hold: the palette's warning colour 40 % of the way to its red, a true orange
@@ -314,10 +319,11 @@ function chart(s, y0, y1, { x, right, view, empty = false }) {
 // resets, in words, then CLEAR, a rail button under the menu button. The rail's height to see, 44 px to touch.
 // Every view keeps one frame inside the panel: top line y0, bottom line y1, its labels in the 20 px below.
 // G: the section's box (x0, x1, y0, y1), the panel's padding, the ground colour.
-const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['limits', 'Limits'], ['energy', 'Energy'], ['second', '2nd']];
+const TABS = [['trend', 'Trend'], ['hist', 'Histogram'], ['stats', 'Statistics'], ['limits', 'Limits'], ['energy', 'Energy'], ['sensor', 'Sensor'], ['second', '2nd']];
 function section(s, G) {
   // Energy only on the power functions: elsewhere its tab is gone and its view is the trend's
-  const tabs = TABS.filter(([k]) => k !== 'energy' || isPower(s.fn));
+  // (and Sensor only while SENSOR measures: what it reads by, and its settings)
+  const tabs = TABS.filter(([k]) => (k !== 'energy' || isPower(s.fn)) && (k !== 'sensor' || s.fn === 'temp' || s.fn === 'usr'));
   const view = tabs.some(t => t[0] === ui.ttab) ? ui.ttab : 'trend', ai = Math.max(0, tabs.findIndex(t => t[0] === view)), H = GT.RH, R = 8;
   const tabX = i => GT.keyL(0) + i * (GT.RW + GT.RG), ax = tabX(ai), py = G.y0 + H, out = [];
   // the panel (its top-left corner square under the first tab: the edge runs straight up into it), then the open tab
@@ -345,6 +351,8 @@ function section(s, G) {
   else if (view === 'stats') out.push(statsGrid(s, A, y0, y1));
   else if (view === 'limits') out.push(limitsView(s, A, y0, y1));
   else if (view === 'energy') out.push(energyView(s, A, y0, y1));
+  // (its five categories need the height: 8 px from the panel's top and foot)
+  else if (view === 'sensor') out.push(usSensorView(A, py + GT.GAP, G.y1 - GT.GAP));
   else out.push(secondView(s, A, y0, y1));
   return out.join('');
 }
@@ -578,7 +586,7 @@ function curPane(x, y, w, h) {
 const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['cal', 'Calibration', 'set-calibration'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
   ['time', 'Date & time', 'set-clock'], ['usb', 'USB stick', 'status-usb-storage'], ['updates', 'Updates', 'tile-software'], ['system', 'System', 'set-system'], ['help', 'Help', 'set-help'], ['about', 'About', 'msg-info']];
 // the pages under the sections, and the lists that open under a row's button (the key each sets in ui.cfg)
-const SET_PAGES = { wired: 'Wired', wifi: 'Wi-Fi', remote: 'Remote access', programs: 'Programs', hardware: 'Hardware' };
+const SET_PAGES = { wired: 'Wired', wifi: 'Wi-Fi', remote: 'Remote access', programs: 'Programs', hardware: 'Hardware', usens: 'User sensors' };
 // Help: the connections of every function, in the calibration's categories - [page word, name, the posts it uses]
 const HELP = [
   ['Volts', [['dcv', 'DC volts', 'HI and LO'], ['acv', 'AC volts', 'HI and LO'], ['freq', 'Frequency and period', 'HI and LO']]],
@@ -595,8 +603,6 @@ function helpWiring(w) {
     dcv: () => src('Source', W_HI, true, ['Red lead from the source’s + to HI', 'Black lead from its − to LO']),
     acv: () => src('Source', W_HI, false, ['One lead to HI, the other to LO', 'The reading is the RMS']),
     freq: () => src('Source', W_HI, false, ['One lead to HI, the other to LO', 'The period and the duty come with it']),
-    dci: () => src('Circuit', W_A, true, ['Break the circuit where the current is wanted', 'The side it comes from to A (red)', 'The other side to LO (black)']),
-    aci: () => src('Circuit', W_A, false, ['Break the circuit where the current is wanted', 'One side to A, the other to LO']),
     '2w': () => ({ ...wAcross('resistor', 'Resistor'), steps: ['Nothing powered: the meter drives its own current', 'Its ends to HI and LO'] }),
     '4w': () => ({ ...wFourWire('Resistor'), steps: ['Its current ends to HI and LO', 'Its sense ends to SENSE HI and SENSE LO'] }),
     cont: () => ({ ...wAcross('resistor', 'Path'), steps: ['Nothing powered', 'Its ends to HI and LO: it beeps below the set resistance'] }),
@@ -604,10 +610,105 @@ function helpWiring(w) {
     diode: () => ({ ...wAcross('diode', 'Diode'), steps: ['Anode to HI, cathode to LO', 'The reading is its forward voltage'] }),
     tc: () => src('Thermocouple', W_HI, true, ['Its + leg to HI, its − leg to LO', 'The cold junction is the meter’s own']),
     rtd: () => ({ ...wAcross('resistor', 'RTD or thermistor'), steps: ['Its ends to HI and LO', 'Read as ohms, then as a temperature'] }),
-    dcw: () => ({ steps: ['The supply’s + to the load and to HI', 'The load’s other end to A', 'LO to the supply’s −'] }),
-    dcws: () => ({ steps: ['The supply’s + to the load and to HI', 'The load’s other end to A', 'LO to the supply’s −', 'SENSE LO to the load’s end at A: the volts are read at the load'] }),
-    acw: () => ({ steps: ['The source to the load and to HI', 'The load’s other end to A', 'LO to the source’s other side'] }),
   }[w]();
+}
+// Help on current and on power, for someone who has never used the meter for them: the circuit with the meter in it
+// (helpdraw.js: +V and GND, the meter's posts in its filled case, the leads' corners rounded), why,
+// the short circuit the meter is across a source, the steps from switching off to the lead out of A, the limits and
+// the fuse, the meter's own drop - the figures the DM858 data sheet's and docs/components/DCPower.md's.
+// Current: the meter in either place - under the load or over it, the same current all along; `o` names the load
+// (a sensor's point names its sensor) and adds a 4-20 mA sensor's loop.
+function ampsHelp(fn, o = {}) {
+  const ac = fn === 'aci', it = o.it || 'the load', rail = ac ? 'V~' : '+V';
+  const lead = ['Move the red lead from HI to A. The black lead stays in LO.', 'Open the circuit anywhere along the path whose current you want: unplug a wire, or free one end of a part.'];
+  const end = ['Switch off, take the leads away and close the circuit again.', 'Put the red lead back in HI. Left in A, the next volts measurement would short what it touches.'];
+  return {
+    figs: HD.helpFigs(fn, { load: o.load }),
+    caps: [[`Between ${it} and GND`, ac ? 'All the current flows through the meter' : 'In at A, out at LO: the meter closes the gap'],
+      [`Or between ${rail} and ${it}`, 'The same current flows all along: either place reads the same']],
+    idea: 'A current has to flow through the meter to be read, so the meter goes into the circuit, not across it: open the circuit at one point and let the meter close the gap. '
+      + `Along one path the same current flows everywhere, so either side of ${it} reads the same. This is called connecting it in series.`,
+    warn: `In amps the meter is nearly a plain wire. Never put its leads across ${ac ? 'a socket, a transformer or a supply' : 'a battery, a supply or a socket'}: `
+      + `that is a short circuit through the meter. The fuse blows, and ${ac ? 'mains' : 'a strong source'} can spark at the tips.`,
+    steps: ac ? ['Switch the circuit off; on mains, at its breaker.', ...lead, 'Red lead to one end, black lead to the other: with AC the way round makes no difference.',
+      'Switch on and read: the current’s RMS.', ...end]
+      : ['Switch the circuit off.', ...lead, 'Red lead to the end on the +V side, black lead to the end on the GND side. The meter now closes the circuit.',
+        'Switch on and read. A minus sign only means the leads are the other way round: nothing is harmed.', ...end],
+    limits: [['Highest current', ac ? '10 A RMS' : '10 A'], [ac ? 'Above 7 A RMS' : 'Above 7 A', '30 s at a time', 'Then 30 s with no current, to cool'],
+      ['Fuse', '10 A, 250 V, fast-blow', 'On the front panel; replace it with the same type only'], ['Reads 0 while current flows', 'Check the fuse']],
+    drop: 'The meter itself drops a little voltage, most at the top of a range, so in a circuit of a few volts the current runs a little lower '
+      + 'while it measures. A higher range drops less, for fewer digits: pick one on the range button. At the top of each range, by the data sheet:',
+    drops: HELP_DROPS,
+    without: `If a resistor of known value carries the current, read the volts across it in ${ac ? 'AC' : 'DC'} volts and divide by its resistance: `
+      + (ac ? '2.3 V across 10 Ω is 230 mA.' : '0.47 V across 100 Ω is 4.7 mA.') + ' There is nothing to open, and no short circuit is possible.',
+    loop: o.loop && !ac ? ['It sits in a loop with its supply, often 24 V, and sets the loop’s current: 4 mA at the bottom of its scale, 20 mA at the top. '
+      + 'Open the loop at one of its wires and put the meter in the gap, as above.',
+      'Some sensors have TEST terminals for this: the meter across them reads the loop’s current with the loop closed.',
+      'Or keep the meter out of the loop: a 250 Ω resistor in it turns 4–20 mA into 1–5 V. Set Reads to DC volts and give the points in volts; the supply needs 5 V to spare.'] : null,
+  };
+}
+// the meter's own drop at the top of each current range, by the data sheet
+const HELP_DROPS = [['100 µA and 10 mA ranges', 'Under 0.05 V'], ['1 mA and 100 mA ranges', 'Under 0.5 V'], ['1 A range', 'Under 0.01 V'], ['10 A range', 'Under 0.1 V']];
+// Power: one place only - LO is shared by the volts and the amps, so the meter goes between the load and GND, HI on
+// the +V side (DC power at the load: HI and SENSE LO on the load's own ends). Power reads 40 V at most and is not
+// for mains (docs/components/DCPower.md).
+function powerHelp(fn) {
+  const ac = fn === 'acw', sense = fn === 'dcws', rail = ac ? 'V~' : '+V', src = ac ? 'source' : 'supply';
+  const end = ['Switch off, take the leads away and close the circuit again.', 'Take the lead out of A, so it is not taken for HI’s next time.'];
+  return {
+    figs: HD.helpFigs(fn),
+    caps: [sense ? ['The volts at the load', 'HI and SENSE LO on the load’s own two ends: the meter’s own drop between A and LO stays out of the watts']
+      : [`Between the load and GND, HI on ${rail}`, 'The amps through A and LO, the volts from HI to LO: LO is shared, so this is the one place']],
+    idea: sense ? 'As DC power, with the volts read at the load itself. Between A and LO the meter drops a little voltage, and HI to LO would count it with the load’s: '
+      + 'HI and SENSE LO on the load’s own ends read the volts across the load alone, so the watts are the load’s own.'
+      : `Power is volts times amps, and the meter reads both at once: the current through A and LO, in the circuit as for ${ac ? 'AC' : 'DC'} current, and the volts from HI to LO. `
+        + 'LO is shared by the two, so the meter goes between the load and GND, never on the other side' + (ac ? '. The watts are the mean of volts times amps from instant to instant: the power the load really takes.' : '.'),
+    warn: `Between A and LO the meter is nearly a plain wire. Never put those two across ${ac ? 'the source' : 'a supply or a battery'}: that is a short circuit through the meter, `
+      + 'and the fuse blows. The volts go on HI, never on A.',
+    steps: [ac ? 'Check the source: 40 V at most and isolated from mains, such as a low-voltage transformer’s output. Power reads no more, and is not for mains.'
+      : 'Check the supply: 40 V at most, a bench supply or a battery. Power reads no more, and is not for mains.',
+      'Switch the circuit off.',
+      sense ? 'Volts at the load take four leads: one in HI and one in A (red), one in LO and one in SENSE LO (black).' : 'Power takes three leads: one in HI and one in A (red), one in LO (black).',
+      'Open the circuit between the load and GND: unplug a wire, or free the load’s GND end.',
+      'A to the load’s free end, LO to the GND side. The meter now closes the circuit.',
+      sense ? 'HI to the load’s +V end, SENSE LO to its GND end: on the load’s own terminals.' : `HI to the ${rail} side, where the load’s other end is.`,
+      sense ? 'Switch on, and tap SENSE in the reading card: lit, it reads the volts at the load.'
+        : ac ? 'Switch on and read: the watts, with the volts, the amps, the apparent power and the power factor.' : 'Switch on and read: the watts, with the volts and the amps beside them.',
+      ...end],
+    limits: [['Volts on HI', 'Up to 40 V', 'Past it the reading is OL'], ['Highest current', ac ? '10 A RMS' : '10 A'],
+      [ac ? 'Above 7 A RMS' : 'Above 7 A', '30 s at a time', 'Then 30 s with no current, to cool'],
+      ['Fuse', '10 A, 250 V, fast-blow', 'On the front panel; replace it with the same type only'], ['Amps read 0 while current flows', 'Check the fuse']],
+    drop: sense ? 'This is what SENSE leaves out: the meter’s own drop between A and LO, at the top of each range by the data sheet:'
+      : 'Between A and LO the meter drops a little voltage itself, most at the top of a range, and HI to LO reads it with the load’s volts: the watts then hold the meter’s own share, '
+        + 'a few percent at low volts. ' + (ac ? 'AC power cannot read the volts at the load: the converter SENSE uses cannot follow AC. '
+        : 'SENSE in the reading card leaves it out: see DC power, volts at the load. ') + 'At the top of each range, by the data sheet:',
+    drops: HELP_DROPS,
+  };
+}
+// the drawings - two side by side over their captions, or one with its caption beside it - and the idea under them
+function helpPairHtml(h) {
+  const fig = (svg, [t, n]) => `<figure class="hfig">${svg}<figcaption class="hcap"><b>${t}</b>${n}</figcaption></figure>`;
+  return `<div class="hpair${h.figs.length === 1 ? ' hone' : ''}">${h.figs.map((svg, i) => fig(svg, h.caps[i])).join('')}</div><p class="hidea">${h.idea}</p>`;
+}
+// Help's page on it: the drawings' card, the warning, then a card each - the steps, the limits, the drop, the way round
+function helpRows(h) {
+  const fact = ([name, value, note]) => ({ t: 'fact', name, value, ...(note ? { note } : {}) });
+  return [{ t: 'wpair', h }, { t: 'note', sev: 'warn', text: h.warn, tall: true },
+    { g: 'Step by step' }, { t: 'steps', items: h.steps },
+    { g: 'Limits and the fuse' }, ...h.limits.map(fact),
+    { g: 'The meter’s own drop' }, { t: 'prose', text: h.drop }, ...h.drops.map(fact),
+    ...(h.without ? [{ g: 'Without opening the circuit' }, { t: 'prose', text: h.without }] : [])];
+}
+const HELP_PAGES = { dci: ampsHelp, aci: ampsHelp, dcw: powerHelp, dcws: powerHelp, acw: powerHelp };
+// the same in a popup's Help: the drawings over the text, all of it scrolling; a 4-20 mA sensor's loop after the steps
+function ampsPopHtml(fn, o) {
+  const h = ampsHelp(fn, o), facts = l => `<div class="hfacts">${l.map(([n, v, note]) => `<span>${n}</span><span>${v}${note ? `<i>${note}</i>` : ''}</span>`).join('')}</div>`;
+  return helpPairHtml(h) + `<div class="hwarn">${maskIcon('msg-warn', 16, 'var(--warn)')}<span>${h.warn}</span></div>`
+    + `<div class="cph">Step by step</div><ol class="hsteps">${h.steps.map((t, i) => `<li><span class="hn">${i + 1}</span><span>${t}</span></li>`).join('')}</ol>`
+    + (h.loop ? `<div class="cph">A 4–20 mA sensor</div>${h.loop.map(t => `<p>${t}</p>`).join('')}` : '')
+    + `<div class="cph">Limits and the fuse</div>${facts(h.limits)}`
+    + `<div class="cph">The meter’s own drop</div><p>${h.drop}</p>${facts(h.drops)}`
+    + `<div class="cph">Without opening the circuit</div><p>${h.without}</p>`;
 }
 // the breadcrumb: the section, then every page on the way down to the open one, each [its name, the act that opens it]
 // - a calibration range under its function (resistance's with 2-wire or 4-wire), the guided step under its range, a
@@ -624,6 +725,7 @@ function crumbs(secName, page) {
     // (a long way down: the folders between Files and the last two fold into one "…", which opens the one above them)
     return list.reduce((n, c) => n + c[0].length + 3, 0) > 62 && list.length > 4 ? [top, list[1], ['\u2026', list[list.length - 3][1]], ...list.slice(-2)] : list;
   }
+  if (usPageId(page) != null) return [top, ['User sensors', 'set:crumb:usens'], [pageName(page), '']];
   return [top, [pageName(page), '']];
 }
 // a page's name: the fixed ones, a range's calibration (cal-<function>-<range>), the guided step on it (calstep-...)
@@ -635,6 +737,7 @@ function pageName(page) {
   const ht = /^help-(.+)$/.exec(page || '');
   if (ht) return helpTopic(ht[1])[1];
   if (page === 'calpower') return 'Power';
+  if (usPageId(page) != null) return (usens.get(usPageId(page)) || { name: 'A sensor' }).name;
   const m = /^(cal|calstep)-([^-]+)-(\d+)$/.exec(page);
   if (!m) return SET_PAGES[page];
   const t = `${FUNCS[m[2]].long}, ${cal.label(m[2], +m[3])}`;
@@ -652,6 +755,7 @@ const SET_MENUS = {
 function kbSpec(key) {
   const c = ui.cfg, r = sim.r(), base = siBase(r[1]);
   const calSpec = calKb(key); if (calSpec) return calSpec;
+  const usSpec = usKb(key); if (usSpec) return usSpec;
   switch (key) {
     case 'cont': { const units = ['k\u03a9', '\u03a9', 'm\u03a9'];
       return { kind: 'si', name: 'Beeps below', units, min: 0, max: 1000, hint: `${siAuto(0, units)} to ${siAuto(1000, units)}`, cur: c.cont, set: q => { c.cont = q; } }; }
@@ -751,6 +855,7 @@ function setRowsAll(sec, page) {
   // a link: a tile that opens a page - its name, a dim word on what is there, its state at the right, a chevron
   const link = (name, note, value, act, o = {}) => ({ t: 'link', name, note, value, act, ...o });
   if (sec === 'cal') return calRows(page, { sw, typed, fact, cmd });
+  if (page === 'usens' || usPageId(page) != null) return usRows(page, { typed, menu, fact, cmd, link });
   // (the address in use is the one last applied, not the one being typed)
   const ip = ui.lan ? JSON.parse(ui.applied)[1] : ui.wifi != null ? '192.0.2.11' : null, dhcp = c.mode === 'DHCP';
   if (page === 'wired') return [seg('Addressing', 'mode', ['DHCP', 'Static']),
@@ -775,7 +880,7 @@ function setRowsAll(sec, page) {
       fact('Connected', progsText())] : []),
     sw('Announce by name', 'mdns', { note: `VISA tools and browsers find it as \u201c${c.hname || 'OpenDM858 DM858 DEMO0001'}\u201d (mDNS)` })];
   const ht = /^help-(.+)$/.exec(page || '');
-  if (ht) return [{ t: 'wiring', w: helpWiring(ht[1]) }];
+  if (ht) return HELP_PAGES[ht[1]] ? helpRows(HELP_PAGES[ht[1]](ht[1])) : [{ t: 'wiring', w: helpWiring(ht[1]) }];
   if (page === 'files') {
     const d = stickDir(); if (!d) return [{ t: 'note', sev: 'info', text: 'No USB stick. Put one in to see its files.' }];
     return [{ g: `${countText(d.kids.length)}, 14.2 GB free` }, { t: 'files', d }];
@@ -791,9 +896,12 @@ function setRowsAll(sec, page) {
       { g: 'Limit test' },
       ...limitRows(true),
       { g: 'Temperature' },
-      menu('Sensor type', 'sensor', c.sensor),
+      // (the Sensor tab's settings, kept in step: what SENSOR reads by, then the rows it takes)
+      menu('Sensor type', 'senstype', usLabel()),
       seg('Unit', 'tunit', ['\u00b0C', '\u00b0F', 'K']),
+      ...usTypeRows({ menu, typed, seg, link }),
       { g: '' },
+      link('User sensors', 'curves of your own, to any unit', usCount(usens.list.length), 'set:page:usens'),
       link('2nd measurement', 'a second function on its own tab', ui.second ? 'AC volts' : 'Off', 'set:goto:second'),
       // what only an expert changes, last
       { g: 'Advanced' },
@@ -948,7 +1056,11 @@ function rowHtml(r) {
     case 'pick': return setPick(r);
     case 'files': return filesHtml(r.d);
     case 'wiring': return `<div class="cphelp">${r.w.wires ? wiringSvg(r.w) : ''}<div class="cphtext"><div class="cph">Wiring</div><ol class="cpol">${r.w.steps.map(x => `<li>${x}</li>`).join('')}</ol></div></div>`;
+    case 'wpair': return helpPairHtml(r.h);
+    case 'steps': return `<ol class="hsteps">${r.items.map((x, i) => `<li><span class="hn">${i + 1}</span><span>${x}</span></li>`).join('')}</ol>`;
+    case 'prose': return `<p class="hprose">${r.text}</p>`;
     case 'calscale': return calScaleHtml(r);
+    case 'uscurve': return usCurveRow(r);
     case 'calhead': return calHeadHtml(r);
     case 'calmeas': case 'calitem': return calItemHtml(r);
   } return '';
@@ -978,12 +1090,15 @@ function settingsHtml(s) {
   const groups = [];
   for (const r of setRows(sec, page)) {
     const last = groups[groups.length - 1];
-    if (r.g !== undefined) groups.push({ title: r.g, rows: [] });
+    if (r.g !== undefined) groups.push({ title: r.g, cmd: r.cmd, rows: [] });
     else if (r.t === 'note') groups.push({ note: r });
     else { if (!last || last.note) groups.push({ rows: [] }); groups[groups.length - 1].rows.push(r); }
   }
-  const group = g => g.note ? `<div class="scard snote">${maskIcon('msg-' + g.note.sev, 16, g.note.sev === 'warn' ? 'var(--warn)' : 'var(--dim)')}<span>${g.note.text}</span></div>`
-    : (g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}${g.rows.some(r => r.t === 'calhead') ? ' scal' : ''}${g.rows.every(r => r.t === 'link') ? ' stiles' : ''}${g.rows.some(r => r.t === 'wiring') ? ' swire' : ''}${g.rows.some(r => r.t === 'files') ? ' sfiles' : ''}">${g.rows.map(rowHtml).join('')}</div>`;
+  const group = g => g.note ? `<div class="scard snote${g.note.tall ? ' tall' : ''}">${maskIcon('msg-' + g.note.sev, 16, g.note.sev === 'warn' ? 'var(--warn)' : 'var(--dim)')}<span>${g.note.text}</span></div>`
+    // (a group's own command - one on the whole list, as ADD on a sensor's points - stands at its title's right end,
+    // on the card controls' edge, as CLEAR stands at the tab row's)
+    : (g.cmd ? `<div class="sgt sgtc"><span>${g.title}</span>${B(g.cmd.act, 'hit44c', BTN_STYLE + ';position:relative', g.cmd.label)}</div>`
+      : g.title ? `<div class="sgt">${g.title}</div>` : '') + `<div class="scard${g.rows.some(r => r.t === 'pick') ? ' spicks' : ''}${g.rows.some(r => r.t === 'calhead') ? ' scal' : ''}${g.rows.every(r => r.t === 'link') ? ' stiles' : ''}${g.rows.some(r => r.t === 'wiring') ? ' swire' : ''}${g.rows.some(r => r.t === 'wpair') ? ' shelp' : ''}${g.rows.some(r => r.t === 'files') ? ' sfiles' : ''}">${g.rows.map(rowHtml).join('')}</div>`;
   const pend = ui.applied !== netNow() && sec === 'network', listH = ch - (pend ? BAR_H + GT.GAP : 0);
   out.push(`<div class="a slist" data-slist="${sec}/${page || ''}" style="left:${cx}px;top:${top}px;width:${cw}px;height:${listH}px">${groups.map(group).join('')}</div>`
     // where the list is, when it is longer than the pane: a mark at the screen's edge (placed by live.js)
@@ -997,11 +1112,14 @@ function settingsHtml(s) {
       : menu.startsWith('calpt|') ? calMenu(menu)
       : menu.startsWith('calm|') ? calItemMenu(menu)
       : menu.startsWith('file|') ? fileMenu(menu)
+      : menu.startsWith('usfn|') ? usFnMenu(menu)
+      : menu === 'senstype' ? usTypeMenu() : menu === 'rtdcurve' ? usRtdMenu() : menu === 'thpart' ? usTherMenu()
       : SET_MENUS[menu].map(([n, note]) => ({ name: n, note, on: ui.cfg[menu] === n, act: `set:pick:${menu}:${n}`, face: menu === 'font' ? n : '' }));
     const mw = (menu.startsWith('calpt|') || menu.startsWith('calm|') || menu.startsWith('file|') ? W3 : { theme: W3, font: W3, filter: W3 }[menu] || W2) + 18;
     out.push(`<div class="a" data-act="set:menu:" style="left:0;top:0;width:1024px;height:600px;z-index:2"></div>`
       + `<div class="a clist smenu" data-smenu="${menu}" style="visibility:hidden;left:0;top:0;width:${mw}px;z-index:3">${items.map(setPick).join('')}</div>`); }
   if (ui.cpop) out.push(calPopHtml());
+  if (ui.uspop) out.push(usPopHtml());
   if (ui.dp) out.push(datePickerHtml());
   if (ui.tp) out.push(timePickerHtml());
   if (ui.kb) out.push(keyboardHtml(P));
@@ -1176,7 +1294,7 @@ function screen(s) {
     + shield + rail(s)
     // the left column, as wide as PASS/FAIL under it: the uncertainty, and its spec, which wraps rather than runs into
     // the reading. Its first line's ink (the ± and the digits' tops) on the reading's ink top: the text box sits 4.5 px higher
-    + (isPower(s.fn) ? powerColumn(s, L, inkTop, colW) : `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
+    + (isPower(s.fn) ? powerColumn(s, L, inkTop, colW) : s.fn === 'usr' ? usColumn(L, inkTop, colW) : `<div class="a" style="left:${L}px;top:${inkTop - 4.5}px;width:${colW}px;line-height:1.15">`
     + `<div style="font-size:26px;white-space:pre;font-variant-numeric:tabular-nums">&#177; ${v('uncF')}</div><div class="dim" style="font-size:14px;margin-top:2px">${v('uncSpecA')}</div>`
     // the second line: the conditions and the period; while warming up it says so, in the palette's warning colour
     // (on the user's calibration the line is theirs, in the text's colour: the range reads by a point of the user's)

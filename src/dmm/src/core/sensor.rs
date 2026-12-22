@@ -5,7 +5,8 @@
 //! junction (compensated in the EMF domain) - the TMP275 beside the jacks, or a temperature the user fixed - a
 //! platinum RTD's resistance on its standard's curve, a thermistor's on a YSI curve or the beta model, a diode's
 //! forward voltage. The resistive sensors and the diode are measured in their own functions, as the stock does
-//! ([`measured_as`]): the resistive ones in 2-wire or, with the sense pair, 4-wire resistance.
+//! ([`measured_as`]): the resistive ones in 2-wire or, with the sense pair, 4-wire resistance. A user's sensor reads
+//! its input in the function its curve takes (`core::curve`), and its curve gives what it stands for.
 
 use crate::settings::Function;
 use opendm858_hal::dm858::sensor::{
@@ -32,6 +33,10 @@ pub struct SensorParams {
     pub junction_fixed: bool,
     pub junction_c: f64,
     pub diode: DiodeLine,
+    /// The function a user's sensor reads its input in (its curve's, `core::curve::INPUTS`), and the unit its
+    /// readings are in.
+    pub user_input: Function,
+    pub user_unit: super::curve::UnitText,
 }
 
 impl Default for SensorParams {
@@ -46,6 +51,8 @@ impl Default for SensorParams {
             junction_fixed: false,
             junction_c: JUNCTION_DEFAULT_C,
             diode: DiodeLine::default(),
+            user_input: Function::Dcv,
+            user_unit: super::curve::UnitText::default(),
         }
     }
 }
@@ -56,12 +63,14 @@ pub const JUNCTION_DEFAULT_C: f64 = 20.0;
 
 /// The function the front end measures `f` in: the Sensor function's thermistor and RTD as resistance - 2-wire, as
 /// the stock's Therm and RTD do by default (the manual's 2WR), or 4-wire with the sense pair - autoranged in the ohms'
-/// ranges; its diode in the diode function; every other function, and the thermocouples, as itself.
-pub fn measured_as(f: Function, ty: SensorType, four_wire: bool) -> Function {
+/// ranges; its diode in the diode function; a user's sensor in its input's; every other function, and the
+/// thermocouples, as itself.
+pub fn measured_as(f: Function, ty: SensorType, p: &SensorParams) -> Function {
     match (f, ty) {
-        (Function::Sensor, SensorType::Thermistor | SensorType::Rtd) if four_wire => Function::Ohm4,
+        (Function::Sensor, SensorType::Thermistor | SensorType::Rtd) if p.four_wire => Function::Ohm4,
         (Function::Sensor, SensorType::Thermistor | SensorType::Rtd) => Function::Ohm2,
         (Function::Sensor, SensorType::Diode) => Function::Diode,
+        (Function::Sensor, SensorType::User) => p.user_input,
         _ => f,
     }
 }
@@ -134,7 +143,8 @@ pub fn ntc_preset(r25: f64, beta: f64) -> Option<&'static NtcPreset> {
 
 /// The temperature in degrees C of a reading's combined value: a thermocouple's EMF in volts with its cold junction -
 /// the one fixed in `p`, else the TMP275's in `aux` - the resistance of an RTD or a thermistor, a diode's forward
-/// voltage; a user sensor's value as it is. `None` outside the sensor's curve.
+/// voltage. `None` outside the sensor's curve, and for a user's sensor, whose curve says what it reads
+/// (`core::curve`).
 pub fn temperature(ty: SensorType, value: f64, aux: Option<f32>, p: &SensorParams) -> Option<f64> {
     if !value.is_finite() {
         return None;
@@ -146,7 +156,7 @@ pub fn temperature(ty: SensorType, value: f64, aux: Option<f32>, p: &SensorParam
             None => ntc_temp(value, p.ntc_r25, p.ntc_beta),
         },
         SensorType::Diode => p.diode.temperature(value),
-        SensorType::User => Some(value),
+        SensorType::User => None,
         tc => {
             let junction = if p.junction_fixed { p.junction_c } else { f64::from(aux?) };
             tc_compensated(tc, value * 1e3, junction)
@@ -170,7 +180,7 @@ mod tests {
         assert!((t - 100.0).abs() < 0.05, "a Pt100 at 100 C: {t}");
         let t = temperature(SensorType::Thermistor, 10_000.0, None, &p).unwrap();
         assert!((t - 25.0).abs() < 0.01, "{t}");
-        assert_eq!(temperature(SensorType::User, 1.25, None, &p), Some(1.25));
+        assert_eq!(temperature(SensorType::User, 1.25, None, &p), None, "its curve reads it, not this");
         assert_eq!(temperature(SensorType::Rtd, f64::INFINITY, None, &p), None, "an open RTD");
         // a 1N4148: 0.620 V at 25 C, 2 mV less a kelvin warmer
         assert!((temperature(SensorType::Diode, 0.620, None, &p).unwrap() - 25.0).abs() < 1e-9);
@@ -178,20 +188,26 @@ mod tests {
         assert_eq!(temperature(SensorType::Diode, 0.1, None, &p), None, "far off its line: 285 C");
     }
 
-    /// The thermistor and the RTD are measured as 2-wire resistance, the diode in the diode function; the
-    /// thermocouples, and every other function, as themselves.
+    /// The thermistor and the RTD are measured as 2-wire resistance, the diode in the diode function, a user's sensor
+    /// in its input's; the thermocouples, and every other function, as themselves.
     #[test]
     fn each_sensor_is_measured_in_its_own_function() {
-        assert_eq!(measured_as(Function::Sensor, SensorType::Thermistor, false), Function::Ohm2);
-        assert_eq!(measured_as(Function::Sensor, SensorType::Rtd, false), Function::Ohm2);
-        assert_eq!(measured_as(Function::Sensor, SensorType::Diode, false), Function::Diode);
-        assert_eq!(measured_as(Function::Sensor, SensorType::TcK, false), Function::Sensor);
-        assert_eq!(measured_as(Function::Dcv, SensorType::Thermistor, false), Function::Dcv);
+        let two = SensorParams::default();
+        let four = SensorParams { four_wire: true, ..two };
+        assert_eq!(measured_as(Function::Sensor, SensorType::Thermistor, &two), Function::Ohm2);
+        assert_eq!(measured_as(Function::Sensor, SensorType::Rtd, &two), Function::Ohm2);
+        assert_eq!(measured_as(Function::Sensor, SensorType::Diode, &two), Function::Diode);
+        assert_eq!(measured_as(Function::Sensor, SensorType::TcK, &two), Function::Sensor);
+        assert_eq!(measured_as(Function::Dcv, SensorType::Thermistor, &two), Function::Dcv);
         // with the sense pair: 4-wire resistance, for the resistive sensors only
-        assert_eq!(measured_as(Function::Sensor, SensorType::Rtd, true), Function::Ohm4);
-        assert_eq!(measured_as(Function::Sensor, SensorType::Thermistor, true), Function::Ohm4);
-        assert_eq!(measured_as(Function::Sensor, SensorType::TcK, true), Function::Sensor);
-        assert_eq!(measured_as(Function::Sensor, SensorType::Diode, true), Function::Diode);
+        assert_eq!(measured_as(Function::Sensor, SensorType::Rtd, &four), Function::Ohm4);
+        assert_eq!(measured_as(Function::Sensor, SensorType::Thermistor, &four), Function::Ohm4);
+        assert_eq!(measured_as(Function::Sensor, SensorType::TcK, &four), Function::Sensor);
+        assert_eq!(measured_as(Function::Sensor, SensorType::Diode, &four), Function::Diode);
+        // a user's sensor: in the function its curve reads, the wires as that function has them
+        let amps = SensorParams { user_input: Function::Dci, ..four };
+        assert_eq!(measured_as(Function::Sensor, SensorType::User, &amps), Function::Dci);
+        assert_eq!(measured_as(Function::Dcv, SensorType::User, &amps), Function::Dcv);
     }
 
     /// A calibration moves the diode's line through the point it took, its slope kept.

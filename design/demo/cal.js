@@ -486,7 +486,9 @@ function calWiring(fn, truth) {
   return { ...wSource('Calibrator', W_HI, W_LO, !ac), steps: ['Red lead from the calibrator’s HI to HI', 'Black lead from the calibrator’s LO to LO', set] };
 }
 function wiringSvg(w) {
-  const { COL, ROW, TOP, MARGIN, R, CAP_GAP, CAP_W, BELOW } = WG, tw = t => t.length * 6.6;
+  // (a part's name measured in its own font, so a drawing's ink starts where its frame says)
+  const { COL, ROW, TOP, MARGIN, R, CAP_GAP, CAP_W, BELOW } = WG;
+  const tw = t => (wiringSvg.ctx ||= Object.assign(document.createElement('canvas').getContext('2d'), { font: '12px Roboto, sans-serif' })).measureText(t).width;
   const RED = '#c8312b', BLACK = '#121214', RIM = '#6b6b72', SGREY = '#8a8a90';
   // the extent: the posts and SENSE, every part with its name, every lead
   let l = -R / COL, rr = 2 + (R + CAP_GAP + CAP_W) / COL, foot = 1 + R / ROW;
@@ -507,7 +509,7 @@ function wiringSvg(w) {
     s += `<text x="${lx}" y="${ly}" text-anchor="${al}" dominant-baseline="text-before-edge" font-size="12" style="fill:var(--dim)">${p.name}</text>`; }
   // the leads, straight runs: a black one's grey rim first, then every lead over the rims
   const run = (a, b, t, c) => { const x0 = Math.min(px(a[0]), px(b[0])), x1 = Math.max(px(a[0]), px(b[0])), y0 = Math.min(py(a[1]), py(b[1])), y1 = Math.max(py(a[1]), py(b[1]));
-    return `<rect x="${x0 - t / 2}" y="${y0 - t / 2}" width="${x1 - x0 + t}" height="${y1 - y0 + t}" fill="${c}"/>`; };
+    return `<rect x="${x0 - t / 2}" y="${y0 - t / 2}" width="${x1 - x0 + t}" height="${y1 - y0 + t}" style="fill:${c}"/>`; };
   const runs = (wire, t, c) => wire.path.slice(1).map((b, i) => run(wire.path[i], b, t, c)).join('');
   for (const wire of w.wires) if (wire.lead === 'black') s += runs(wire, 6, RIM);
   for (const wire of w.wires) s += runs(wire, wire.lead === 'red' || wire.lead === 'black' ? 4 : 2, wire.lead === 'red' || wire.lead === 'sred' ? RED : wire.lead === 'black' ? BLACK : SGREY);

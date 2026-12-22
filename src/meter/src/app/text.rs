@@ -51,7 +51,20 @@ impl App {
         if self.busy_step().is_some() {
             return (MEASURING.into(), String::new());
         }
+        if let (Some(s), Some(r)) = (self.user_reading(), self.last.as_ref()) {
+            if !matches!(r.calculation, Some("dB" | "dBm")) {
+                return user_parts(s, r);
+            }
+        }
         read_parts(self.last.as_ref(), self.meter.settings().rate)
+    }
+
+    /// The unit the read-out's values are in: a user's sensor's own, else the function's symbol (`V`, `degC`).
+    pub fn unit_symbol(&self) -> &str {
+        match self.user_reading() {
+            Some(s) => &s.unit,
+            None => self.meter.settings().unit().symbol(),
+        }
     }
 
     /// The main read-out as one string without its blank places, `-12.34 mV`; the form scripts compare against.
@@ -70,7 +83,12 @@ impl App {
     /// newest's; `None` before a reading (or a counter's overload).
     pub fn places(&self) -> Option<Places> {
         let r = self.last.as_ref().or(self.newest.as_ref())?;
-        places(r, self.meter.settings().rate)
+        match self.user_reading() {
+            Some(s) if !matches!(r.calculation, Some("dB" | "dBm")) => {
+                Some(Places { factor: 1.0, prefix: "", int: s.integers(), dec: s.decimals() })
+            }
+            _ => places(r, self.meter.settings().rate),
+        }
     }
 
     /// The input line at the box's foot. DC volts: the input impedance in effect on the range running - the divider's
@@ -103,6 +121,9 @@ impl App {
         let Some(r) = self.last.as_ref().or(self.newest.as_ref()) else {
             return Trust::default();
         };
+        if let Some(s) = self.user_reading() {
+            return user_trust(s, r, self.meter.sensor_raw(), self.meter.settings().rate, self.warmup.state());
+        }
         trust_own(r, self.meter.settings().rate, model::model(), self.warmup.state(), self.cal_own(r))
     }
 
@@ -178,12 +199,11 @@ impl App {
         let s = self.meter.settings();
         if s.function == Function::Cont {
             format!("THR {:.0}Ω", self.meter.continuity())
+        } else if let Some(u) = self.user_reading() {
+            u.name.clone()
         } else if s.function == Function::Sensor {
-            let four_wire = opendm858_dmm::core::sensor::measured_as(
-                s.function,
-                s.sensor_type,
-                self.meter.sensor_params().four_wire,
-            );
+            let four_wire =
+                opendm858_dmm::core::sensor::measured_as(s.function, s.sensor_type, &self.meter.sensor_params());
             match four_wire {
                 Function::Ohm4 => format!("{} 4W", s.sensor_type.name()),
                 _ => s.sensor_type.name().to_string(),
@@ -716,6 +736,8 @@ pub struct Trust {
     pub shape: String,
     pub why: &'static str,
     pub lines: Vec<String>,
+    /// The line of `lines` in the warning colour (a user's sensor's reading past its points).
+    pub warn: Option<usize>,
 }
 
 impl Trust {
@@ -830,7 +852,64 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
     }
     let total = u.value + own.map_or(0.0, |(pct, floor)| value.abs() * pct / 100.0 + floor);
     let (number, prefix, shape) = spec_number(&m, total);
-    Trust { figure: Some((number, format!("{prefix}{}", r.unit.symbol()))), shape, why: "", lines }
+    Trust { figure: Some((number, format!("{prefix}{}", r.unit.symbol()))), shape, why: "", lines, warn: None }
+}
+
+/// The main read-out of a user's sensor: its value in the sensor's unit and places (4 1/2 digits on its full scale),
+/// OL as every function writes it.
+fn user_parts(s: &super::usens::UserSensor, r: &Reading) -> (String, String) {
+    if r.overload {
+        return (format!("{}{OVERLOAD}", if r.raw < 0.0 { '-' } else { ' ' }), s.unit.clone());
+    }
+    if !r.value.is_finite() {
+        return ("---".into(), String::new());
+    }
+    (fixed(r.value, s.integers(), s.decimals()), s.unit.clone())
+}
+
+/// The block beside a user's sensor's reading (design/demo/usens.js `usColumn`): the meter's part of its uncertainty
+/// in the sensor's unit - the input's specification carried through the curve's slope - what the input reads, and
+/// the curve in use; past the points, that the reading is extrapolated (in the warning colour) and from where.
+fn user_trust(s: &super::usens::UserSensor, r: &Reading, x: Option<f64>, rate: Rate, warmup: WarmupState) -> Trust {
+    use opendm858_dmm::core::curve::Side;
+    let reads = match x {
+        Some(x) => format!("Reads {}", s.in_fmt(x, 0)),
+        None => format!("Reads {}", super::usens::input_words(s.input)),
+    };
+    if r.overload {
+        return Trust { why: "Overload", lines: vec![reads], ..Trust::default() };
+    }
+    let (Some(x), Some(curve)) = (x, s.curve()) else {
+        return Trust { lines: vec![reads], ..Trust::default() };
+    };
+    let mut lines = vec![reads];
+    let mut warn = None;
+    match curve.side(x) {
+        Side::Within => lines.push(s.curve_text()),
+        side => {
+            let (words, end) = match side {
+                Side::Below => ("Below the first point,", curve.points()[0].0),
+                _ => ("Past the last point,", curve.points()[curve.points().len() - 1].0),
+            };
+            warn = Some(lines.len());
+            lines.extend(["Extrapolated".to_string(), words.to_string(), s.in_fmt(end, 0)]);
+        }
+    }
+    if r.status.contains(Status::SETTLING) {
+        return Trust { why: "Settling", lines, warn, ..Trust::default() };
+    }
+    if warmup == WarmupState::Warming {
+        return Trust { why: "Warming up", lines, warn, ..Trust::default() };
+    }
+    let Range::Index(range) = r.range else { return Trust { lines, warn, ..Trust::default() } };
+    let m = Measured { model: model::model(), function: s.input, range, rate, value: x, rel: false };
+    let u = accuracy::limit(&m).ok().map(|u| u.value * curve.slope(x).abs()).filter(|u| u.is_finite() && *u > 0.0);
+    let Some(u) = u else { return Trust { lines, warn, ..Trust::default() } };
+    // its two first digits, or the reading's places where they are finer; rounded up, as a limit is
+    let dec = (s.decimals() as i32).max(1 - u.log10().floor() as i32).clamp(0, 6) as usize;
+    let scale = 10f64.powi(dec as i32);
+    let figure = format!("{:.dec$}", (u * scale - 1e-9).ceil() / scale);
+    Trust { figure: Some((figure.clone(), s.unit.clone())), shape: figure, why: "", lines, warn }
 }
 
 /// The smallest and the largest spec figure a range can have: at the lowest input the sheet covers, and where the

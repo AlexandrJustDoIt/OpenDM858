@@ -194,7 +194,7 @@ export component ReadingCard inherits Rectangle {
             x: Grid.pad;
             base: root.ink-top + 40.2px + i * 16.1px;
             text: line;
-            color: Theme.dim;
+            color: i == Meter.trust-warn-line ? Theme.warn : Theme.dim;
             font-size: 14px;
             font-weight: 500;
         }

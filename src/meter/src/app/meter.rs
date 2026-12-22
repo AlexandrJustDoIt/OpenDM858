@@ -414,6 +414,12 @@ impl CoreMeter {
         }
     }
 
+    /// A user's sensor's curve, which the Sensor function reads through with the user's type.
+    pub fn set_user_curve(&mut self, c: Option<std::sync::Arc<opendm858_dmm::core::curve::UserCurve>>) {
+        let _ = self.call(Command::UserCurve(c));
+        self.fresh();
+    }
+
     /// What the sensor itself read for the last temperature: a thermistor's or an RTD's ohms, a diode's forward
     /// voltage, a thermocouple's EMF.
     pub fn sensor_raw(&self) -> Option<f64> {

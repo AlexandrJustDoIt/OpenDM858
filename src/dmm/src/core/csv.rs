@@ -12,7 +12,8 @@
 //! - `value`: the measured value as SCPI writes it, without REL or the read-out's calculations - in dB or dBm where the
 //!   meter measured those (`unit` says); empty for an overload and a reading without a number (`status` says which).
 //! - `unit`, `function` (the stock's names), `range` (its full scale in the unit; empty where the function has
-//!   none), `status` (the reading's flags, joined by `|`).
+//!   none), `status` (the reading's flags, joined by `|`). A user's sensor's unit is as it was typed, in double
+//!   quotes (theirs doubled) where it holds a comma, a quote or a line's end (RFC 4180).
 
 use std::io::{self, Write};
 
@@ -73,15 +74,16 @@ pub fn write<W: Write>(out: &mut W, memory: &Memory, stamps: Stamps) -> io::Resu
 pub fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, stamps: Stamps) -> io::Result<()> {
     let (unit, function, range) = match memory.config(r.cfg) {
         Some(c) => {
-            let unit = match c.quantity {
-                Quantity::Measured => unit_name(c.unit()),
-                Quantity::Db { .. } => "dB",
-                Quantity::Dbm { .. } => "dBm",
+            let unit = match (c.quantity, c.user_unit()) {
+                (Quantity::Measured, Some(u)) => field(u),
+                (Quantity::Measured, None) => unit_name(c.unit()).into(),
+                (Quantity::Db { .. }, _) => "dB".into(),
+                (Quantity::Dbm { .. }, _) => "dBm".into(),
             };
             let fs = ranges::full_scale(c.function, c.range);
             (unit, c.function.name(), if fs > 0.0 { scpi_number(fs, DECIMALS) } else { String::new() })
         }
-        None => ("", "", String::new()),
+        None => (String::new(), "", String::new()),
     };
     let numeric = r.value.is_finite() && !r.status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
     let value = if numeric { scpi_number(r.value, DECIMALS) } else { String::new() };
@@ -98,6 +100,15 @@ pub fn row<W: Write>(out: &mut W, memory: &Memory, r: &Reading, t0: u64, stamps:
         range,
         flags.join("|")
     )
+}
+
+/// A text field as RFC 4180 has it: in double quotes, theirs doubled, where it holds a comma, a quote or a line's end.
+fn field(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 /// Units in ASCII, so that any spreadsheet reads them.
@@ -169,6 +180,8 @@ mod tests {
             filter: FilterSpec::default(),
             quantity,
             cal: CalId(1),
+            curve: 0,
+            user_unit: Default::default(),
         }
     }
 
@@ -236,6 +249,36 @@ mod tests {
             text.lines().nth(1).unwrap(),
             "0,0.000000,2026-12-11T11:00:05.000+02:00,-6.25665493E-06,V,DCV,1.00000000E+01,"
         );
+    }
+
+    /// A user's sensor's readings are in its own unit, as typed - quoted where a spreadsheet would split it.
+    #[test]
+    fn a_users_sensor_writes_its_own_unit() {
+        use crate::core::curve::UnitText;
+        use opendm858_hal::dm858::sensor::SensorType;
+        let memory = Memory::new(16);
+        let mut table = ConfigTable::default();
+        let user = |unit: &str| MeasConfig {
+            sensor: Some(SensorType::User),
+            curve: 7,
+            user_unit: UnitText::new(unit),
+            ..config(Function::Sensor, 0, Quantity::Measured)
+        };
+        let bar = table.key(user("bar"));
+        let odd = table.key(user("a,\"b\""));
+        // a thermocouple's readings keep the meter's unit, whatever the parameters carried
+        let tc = table.key(MeasConfig { sensor: Some(SensorType::TcK), ..user("bar") });
+        memory.sync_configs(&table);
+        memory.push(&reading(0, 0, bar.0, 2.5, Status::NONE));
+        memory.push(&reading(1, 1, odd.0, 2.5, Status::NONE));
+        memory.push(&reading(2, 2, tc.0, 25.0, Status::NONE));
+        let mut out = Vec::new();
+        write(&mut out, &memory, Stamps { epoch_unix_ns: 0, offset_min: 0 }).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[1], "0,0.000000,1970-01-01T00:00:00.000Z,2.50000000E+00,bar,SENSOR,,");
+        assert_eq!(lines[2], "1,0.000000,1970-01-01T00:00:00.000Z,2.50000000E+00,\"a,\"\"b\"\"\",SENSOR,,");
+        assert_eq!(lines[3], "2,0.000000,1970-01-01T00:00:00.000Z,2.50000000E+01,degC,SENSOR,,");
     }
 
     #[test]

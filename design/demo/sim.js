@@ -60,7 +60,7 @@ function fmtNum(x) { return Number.isInteger(x) ? String(x) : String(+x.toPrecis
 const HN = 40000;
 const sim = {
   fn: 'dcv', rangeIdx: 0, auto: true, rate: 1, run: 'run', rel: false, relOffset: 0, tunit: '°C',
-  scenario: 'sine', pin: null, sense: false, senseOpen: false, t0: performance.now() / 1000, now: 0, nextAt: 0,
+  scenario: 'sine', pin: null, sense: false, senseOpen: false, usIn: NaN, usPast: 0, t0: performance.now() / 1000, now: 0, nextAt: 0,
   last: null, lastAt: 0, shown: null, shownAt: 0, digitsHz: 4,
   hist: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
   hist2: { t: new Float64Array(HN), v: new Float64Array(HN), head: 0, len: 0 },
@@ -78,7 +78,7 @@ const sim = {
   clearStats() { this.stats = { n: 0, mean: 0, m2: 0, min: Infinity, max: -Infinity, tmin: 0, tmax: 0, since: this.now, ol: 0, low: 0, high: 0, mt: 0, m2t: 0, ct: 0,
     parts: { pass: 0, low: 0, high: 0, min: Infinity, max: -Infinity } }; this.touch(); },
   // the limits: absolute values (40 mV to 80 mV on DC volts), so they stay put when autorange changes the scale
-  limits() { const t = this.f().typ, nice = x => +x.toPrecision(2), u = x => this.fn === 'temp' ? nice(tempIn(x, this.tunit)) : nice(x); return { lo: u(t * 0.5715), hi: u(t * 1.143) }; },
+  limits() { const t = this.f().limTyp ?? this.f().typ, nice = x => +x.toPrecision(2), u = x => this.fn === 'temp' ? nice(tempIn(x, this.tunit)) : nice(x); return { lo: u(t * 0.5715), hi: u(t * 1.143) }; },
 
   signal(t) {
     const typ = this.f().typ;
@@ -139,6 +139,8 @@ const sim = {
   convert(t) {
     const f = this.f();
     if (f.power) return this.convertPower(t);
+    // a user's sensor: its function's reading, then its curve (usens.js)
+    if (this.fn === 'usr') return usConvert(this, t);
     let x = this.signal(t);
     if (x === null) {
       if (f.open === 'ol') return NaN;

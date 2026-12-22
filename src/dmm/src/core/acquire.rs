@@ -29,6 +29,7 @@ use opendm858_hal::dm858::sensor::SensorType;
 
 use super::beeper;
 use super::config::{CalId, ConfigKey, ConfigTable, FilterSpec, MeasConfig};
+use super::curve::UserCurve;
 use super::filter::{self, Filter};
 use super::limits::{Limits, Verdict};
 use super::math::Quantity;
@@ -190,8 +191,10 @@ pub struct Acquisition<C> {
     /// the function and range the input's path was last configured for
     path: Option<(Function, u8)>,
     /// the Sensor function's own value of the last reading: a resistive sensor's ohms, a diode's or a thermocouple's
-    /// volts
+    /// volts, a user's sensor's input
     sensor_raw: Option<f64>,
+    /// a user's sensor's curve, which the Sensor function reads through while its type is the user's
+    user: Option<std::sync::Arc<UserCurve>>,
     /// the count the last reading's block decoded from: its conversions' counts combined as their values are, before
     /// the filter and the quantity; none where no calibration points decode the function
     last_count: Option<f64>,
@@ -233,7 +236,7 @@ fn peaks(lo: f64, hi: f64) -> f64 {
 /// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them - a sensor
 /// measured in another function, that function's.
 fn filter_for(setup: &Setup, range: u8) -> Filter {
-    let f = sensor::measured_as(setup.function, setup.sensor, setup.sensor_params.four_wire);
+    let f = sensor::measured_as(setup.function, setup.sensor, &setup.sensor_params);
     Filter::new(setup.filter.effective(f, setup.rate, ranges::full_scale(f, range)))
 }
 
@@ -277,6 +280,7 @@ impl<C: Converter> Acquisition<C> {
             resume: false,
             path: None,
             sensor_raw: None,
+            user: None,
             last_count: None,
             tail_until: 0,
         };
@@ -447,7 +451,7 @@ impl<C: Converter> Acquisition<C> {
 
     /// The function the front end measures in: the setup's, or the one its sensor is measured in.
     fn hw(&self) -> Function {
-        sensor::measured_as(self.setup.function, self.setup.sensor, self.setup.sensor_params.four_wire)
+        sensor::measured_as(self.setup.function, self.setup.sensor, &self.setup.sensor_params)
     }
 
     fn count(&self) -> u8 {
@@ -537,7 +541,34 @@ impl<C: Converter> Acquisition<C> {
             filter: self.filter.spec(),
             quantity: s.quantity,
             cal: CalId(self.cal),
+            curve: self.reads_curve().map_or(0, |c| c.id()),
+            user_unit: if s.function == Function::Sensor && s.sensor == SensorType::User {
+                s.sensor_params.user_unit
+            } else {
+                Default::default()
+            },
         });
+    }
+
+    /// The user's sensor's curve the readings go through now: while the Sensor function reads by a user's sensor.
+    fn reads_curve(&self) -> Option<&UserCurve> {
+        let s = &self.setup;
+        (s.function == Function::Sensor && s.sensor == SensorType::User).then_some(self.user.as_deref()).flatten()
+    }
+
+    /// A user's sensor's curve (`None`: none). While the Sensor function reads by it, another one starts the readings
+    /// again: the filter, and a gap before the next.
+    pub fn set_user_curve(&mut self, c: Option<std::sync::Arc<UserCurve>>) {
+        if self.user == c {
+            return;
+        }
+        let reading = self.reads_curve().is_some();
+        self.user = c;
+        if reading || self.reads_curve().is_some() {
+            self.filter = filter_for(&self.setup, self.range);
+            self.mark.insert(Status::GAP);
+            self.rekey();
+        }
     }
 
     fn drop_block(&mut self) {
@@ -581,8 +612,9 @@ impl<C: Converter> Acquisition<C> {
             && old.chop == setup.chop
             && old.input_z == setup.input_z
             && old.power_sense == setup.power_sense
-            && old.sensor_params.four_wire == setup.sensor_params.four_wire;
-        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor, old.sensor_params.four_wire)));
+            && old.sensor_params.four_wire == setup.sensor_params.four_wire
+            && old.sensor_params.user_input == setup.sensor_params.user_input;
+        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor, &old.sensor_params)));
         if !same || range != self.range {
             return self.configure(range, now);
         }
@@ -784,7 +816,28 @@ impl<C: Converter> Acquisition<C> {
         let mut measured = combined;
         let mut judged = judged_of(combined, power);
         let hw = self.hw();
-        if s.function == Function::Sensor {
+        if s.function == Function::Sensor && s.sensor == SensorType::User {
+            // a user's sensor: its input read as its function reads it - OL past that function's overload point - then
+            // its curve; OL without one
+            let over = !status.contains(Status::NO_SIGNAL)
+                && if self.auto() {
+                    ranges::overloads(hw, self.range, judged)
+                } else {
+                    ranges::overloads_shown(hw, self.range, judged)
+                };
+            if over {
+                status.insert(Status::OVERLOAD);
+            }
+            let clean = !status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
+            self.sensor_raw = (clean && combined.is_finite()).then_some(combined);
+            match self.user.as_ref().filter(|_| clean).and_then(|c| c.output(combined)) {
+                Some(y) => measured = y,
+                None => {
+                    status.insert(Status::OVERLOAD);
+                    measured = f64::INFINITY.copysign(combined);
+                }
+            }
+        } else if s.function == Function::Sensor {
             // what the sensor itself read - a thermistor's or an RTD's ohms, a diode's or a thermocouple's volts -
             // while it is a value
             let clean = !status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);

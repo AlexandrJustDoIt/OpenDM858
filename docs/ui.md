@@ -195,6 +195,17 @@ looks at the newest reading of the function on show each frame (`measure`); the 
 at their own pitches over whatever sounds, then does what the core's beeper last asked again (`beep.rs`). A choice is
 heard as it is picked, as a Tone is. Scripts check `expect tune` (chime, fail, none) and `expect tunes` (how many).
 
+### The Sensor tab
+
+While SENSOR measures, the section has a Sensor tab (`SensorView` in `section.slint`, `bind::push_sensor_rows`), and
+the range button - which says what SENSOR reads by: `TC K`, `RTD 4W`, a user's sensor by its name - opens it. At the
+left the categories (Thermocouple, RTD, Thermistor, 1N4148, Your sensors): a tap reads by that one at once - the
+thermocouple last used, the user's sensor last used. At the right the category's settings, the rows Settings >
+Measurement > Temperature has (`settings::sensor_tab_rows`, without their lines): a thermocouple's eight types in one
+row and its junction, an RTD's curve, R0 and wires, a thermistor's part (R25 and B on the beta model) and wires, the
+1N4148's line. Your sensors are tiles - the one in use lit, a tap reads by it - with EDIT (its page in Settings) and
+NEW beside them.
+
 ## The curtain
 
 A sheet that comes down from the rail's handle to the function keys, which stay in sight and in use under it
@@ -467,6 +478,30 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
   that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
 
+### User sensors
+
+Measurement > User sensors (`app::usens`, `settings::user_sensors_page`): curves of the user's own, from what the
+meter measures to any unit - a 4-20 mA pressure transmitter to bar, a humidity probe's volts to %RH. NEW first, then a
+tile each (what it reads to what, how many points; In use). A sensor's page:
+- **Sensor:** its name, what it reads (DC volts, DC current, resistance 2-wire or 4-wire, frequency), its unit, DELETE.
+- **Curve:** drawn (`ui/uscurve.rs`, a picture like Help's drawings): its outputs on whole steps at the left, a row of
+  dots each, the inputs under the first and the last point, the curve solid among the points and dashed past them;
+  while SENSOR reads by it, the input now is a line across, its point ringed (in the warning colour past the points).
+  Between the points it runs as lines from point to point or as a least-squares fit of degree 1 to 3 (`dmm`'s
+  `core::curve`, the input scaled to -1..1 so the equations stay well conditioned); the fit says by how much it misses
+  its points. Past the first and the last point it carries on, and the reading is marked extrapolated.
+- **Points:** ADD on their title's line - a command on the whole list, never a row - and a tile each: the input, how
+  and when it was made, the output. A point's popup (`ui/point.slint`): measured - the meter reads the sensor's
+  function while it shows, MEASURE takes the mean of 32 steady readings and their deviation - or typed; the output
+  typed; DELETE while the curve keeps two. Its Help: the function's wiring, or on DC current the amps Help with the
+  sensor in the drawings and its 4-20 mA loop.
+
+SENSOR reading by one (the Sensor tab, the sensor lists) reads its input in its function and gives the curve's output
+in its unit, 4 1/2 digits on the full scale of its points' largest output. The block beside it gives the meter's part
+of the uncertainty in the sensor's unit - the input's specification through the curve's slope there; the points' own
+references are not in it - what the input reads, and the curve in use, or Extrapolated and from which point. OL past
+the input function's top range. The sensors are kept beside the settings, in `sensors.txt`, whole or not at all.
+
 ### Calibration
 
 One calibration, which every function reads by (`hal::dm858::calibration`, `app/calibration.rs`): the stock's
@@ -526,6 +561,14 @@ temperature by a thermocouple and by an RTD or a thermistor on two wires or four
 AC power - each a page
 with the binding posts drawn, the leads to the part or the instrument, and the steps numbered. The calibration's popup
 and Power's steps draw their wiring with the same widget.
+
+Current and power have pages of their own, for someone who has never used the meter for them (`app::help`, set by
+`ui/help.rs`): the circuit drawn with the meter in it - for current under the load or over it, the same current all
+along; for power under it only, as LO is shared by the volts and the amps - and why it goes there; the short circuit
+the meter is across a source; the steps, from switching off to the lead out of A; the limits and the fuse; the meter's
+own drop; for current, the way without opening the circuit. The drawings (`ui/circuit.rs`) have Paths, which the
+screen may not (`ui/icons.slint` says why): a window of their own (`ui/circuit.slint`) draws each once into a picture,
+again when the theme changes.
 
 ### The keyboards
 

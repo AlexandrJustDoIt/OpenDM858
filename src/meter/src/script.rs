@@ -650,6 +650,16 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             "wired" => app.meter.set_sense_open(false)?,
             other => return Err(format!("sense_lo: open or wired, not {other}")),
         },
+        // the user's sensors: `usens load PATH` takes them from a file as the meter keeps them (sensors.txt),
+        // `usens use ID` has SENSOR read by one
+        "usens" => match arg(1)? {
+            "load" => {
+                let text = std::fs::read_to_string(arg(2)?).map_err(|e| format!("usens load: {e}"))?;
+                app.usens = crate::app::usens::UserSensors::parse(&text);
+            }
+            "use" => app.use_user_sensor(arg(2)?.parse().map_err(|_| "usens use: no sensor number")?),
+            other => return Err(format!("usens: load PATH or use ID, not {other}")),
+        },
         // a message on the screen until the next key: `toast STEP 2 OF 5 - GAMMA 1.4`
         "toast" => app.toast = w[1..].join(" "),
         other => return Err(format!("unknown command {other}")),

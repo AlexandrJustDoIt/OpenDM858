@@ -339,6 +339,18 @@ fn temperature(t: &mut Table<Handler>) {
         }),
     );
     t.add(
+        &format!("{tr}:USER:UNIT"),
+        "",
+        "The unit of a user's sensor's readings, as typed on the meter (\"\" while the type is not USER)",
+        None,
+        h(|cx, a| {
+            a.none()?;
+            let s = cx.snap().setup;
+            let user = s.sensor == opendm858_hal::dm858::sensor::SensorType::User;
+            text(format::quoted(if user { s.sensor_params.user_unit.as_str() } else { "" }))
+        }),
+    );
+    t.add(
         &format!("{tr}:TCouple:TYPE"),
         "{B|E|J|K|N|R|S|T}",
         "The thermocouple type",
@@ -880,7 +892,10 @@ fn data(t: &mut Table<Handler>) {
                 _ => None,
             };
             let v = s.last.map_or(format::NO_DATA, |r| model::answered(&s, &r));
-            text(format!("{} {}", format::nr3(v), model::unit_word(s.setup.function, db, s.setup.temp_unit)))
+            match model::unit_word(&s.setup, db) {
+                "" => text(format::nr3(v)),
+                unit => text(format!("{} {unit}", format::nr3(v))),
+            }
         }),
     );
     t.add(

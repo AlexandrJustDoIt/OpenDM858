@@ -81,15 +81,24 @@ pub struct MeasConfig {
     /// What the value is: the measured quantity, or dB or dBm of it.
     pub quantity: Quantity,
     pub cal: CalId,
+    /// A user's sensor's curve (`core::curve::UserCurve::id`); 0 for none. And its unit (none for the others).
+    pub curve: u32,
+    pub user_unit: super::curve::UnitText,
 }
 
 impl MeasConfig {
-    /// The unit its readings are in: the function's, a temperature's in the unit it was read in.
+    /// A user's sensor's unit, while its readings are a user's sensor's.
+    pub fn user_unit(&self) -> Option<&str> {
+        (self.function == Function::Sensor && self.sensor == Some(SensorType::User)).then(|| self.user_unit.as_str())
+    }
+
+    /// The unit its readings are in: the function's, a temperature's in the unit it was read in; none of the meter's
+    /// for a user's sensor, whose unit is its own ([`Self::user_unit`]).
     pub fn unit(&self) -> Unit {
-        if self.function == Function::Sensor {
-            self.temp_unit.unit()
-        } else {
-            self.function.unit()
+        match (self.function, self.sensor) {
+            (Function::Sensor, Some(SensorType::User)) => Unit::None,
+            (Function::Sensor, _) => self.temp_unit.unit(),
+            _ => self.function.unit(),
         }
     }
 }
@@ -178,6 +187,8 @@ mod tests {
             filter: FilterSpec::default(),
             quantity: Quantity::Measured,
             cal: CalId(7),
+            curve: 0,
+            user_unit: Default::default(),
         }
     }
 

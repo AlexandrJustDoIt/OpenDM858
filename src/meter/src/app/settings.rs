@@ -134,6 +134,9 @@ pub enum Sub {
     Files,
     /// How to wire a function (Help).
     HelpWiring(super::wiring::Topic),
+    /// The user's sensors (Measurement), and one's own page: what it reads, its curve, its points.
+    UserSensors,
+    UserSensor(u32),
 }
 
 impl Sub {
@@ -152,6 +155,9 @@ impl Sub {
             // (titled by the folder or the file: App::page_title)
             Self::Files => "Files".into(),
             Self::HelpWiring(t) => t.name().into(),
+            Self::UserSensors => "User sensors".into(),
+            // (titled by its name: App::page_title)
+            Self::UserSensor(_) => "A sensor".into(),
         }
     }
 
@@ -171,6 +177,8 @@ impl Sub {
             Self::Power(job) => job.word().into(),
             Self::Files => "files".into(),
             Self::HelpWiring(t) => t.word().into(),
+            Self::UserSensors => "usens".into(),
+            Self::UserSensor(id) => format!("usens-{id}"),
         }
     }
 
@@ -184,6 +192,7 @@ impl Sub {
             }
             Self::Files => SettingsSection::Usb,
             Self::HelpWiring(_) => SettingsSection::Help,
+            Self::UserSensors | Self::UserSensor(_) => SettingsSection::Measurement,
         }
     }
 
@@ -207,6 +216,7 @@ impl Sub {
         match self {
             Self::CalRange(r) => Some(Self::CalFunction(category(r.function))),
             Self::Power(_) => Some(Self::CalPower),
+            Self::UserSensor(_) => Some(Self::UserSensors),
             _ => None,
         }
     }
@@ -267,6 +277,10 @@ impl Page {
                     }
                 }
             }
+            Some(word) if section == SettingsSection::Measurement => match word.strip_prefix("usens-") {
+                Some(id) => id.parse().ok().map(|id| Self::sub(Sub::UserSensor(id))),
+                None => word.eq_ignore_ascii_case("usens").then(|| Self::sub(Sub::UserSensors)),
+            },
             Some(word) if section == SettingsSection::Help => super::wiring::Topic::ALL
                 .into_iter()
                 .find(|t| t.word().eq_ignore_ascii_case(word))
@@ -314,6 +328,17 @@ pub enum Kind {
     Scale { low: String, mid: String, high: String },
     /// What goes on the binding posts, drawn (`app::wiring`), and its steps, numbered.
     Wiring(super::wiring::Wiring),
+    /// Help's circuit drawings for current and power (ui/circuit.rs): one or two, each over its caption, and the idea
+    /// under them.
+    Figures(super::help::Figures),
+    /// Numbered steps, each wrapped over as many lines as it takes.
+    Steps(Vec<String>),
+    /// A user's sensor's curve, drawn: its points, the curve among them and past them, the input now.
+    UsCurve(u32),
+    /// A paragraph, wrapped.
+    Prose(String),
+    /// A warning in a card of its own: its icon, and its words over as many lines as they take.
+    Warn(String),
     /// A value's header on its range's page: the value (the row's name), the names of its lines' columns (`columns`:
     /// none for a value with no measurement), and its "+" - a new measurement.
     CalHead { columns: bool, add: Action },
@@ -348,6 +373,7 @@ impl Kind {
             Kind::FileHead { .. } | Kind::TextLine { .. } => None,
             Kind::Choice { .. } | Kind::Fact { .. } | Kind::Slider => None,
             Kind::Scale { .. } | Kind::Wiring(_) => None,
+            Kind::Figures(_) | Kind::Steps(_) | Kind::Prose(_) | Kind::Warn(_) | Kind::UsCurve(_) => None,
         }
     }
 }
@@ -394,16 +420,24 @@ impl Row {
 pub struct Group {
     pub title: Option<String>,
     pub report: Option<(Severity, String)>,
+    /// A command on the title's line, at its right end: what acts on the whole list under it (ADD), so it never
+    /// passes for one of the list's rows. Its word and what it runs.
+    pub cmd: Option<(String, Action)>,
     pub rows: Vec<Row>,
 }
 
 impl Group {
     fn titled(title: &str, rows: Vec<Row>) -> Self {
-        Self { title: Some(title.into()), report: None, rows }
+        Self { title: Some(title.into()), report: None, cmd: None, rows }
+    }
+
+    /// A titled group with a command on its title's line.
+    fn titled_cmd(title: &str, word: &str, action: Action, rows: Vec<Row>) -> Self {
+        Self { title: Some(title.into()), report: None, cmd: Some((word.into(), action)), rows }
     }
 
     fn report(severity: Severity, text: impl Into<String>) -> Self {
-        Self { title: None, report: Some((severity, text.into())), rows: Vec::new() }
+        Self { title: None, report: Some((severity, text.into())), cmd: None, rows: Vec::new() }
     }
 }
 
@@ -450,12 +484,14 @@ const NONE: &str = "\u{2014}";
 /// (a YSI curve, or a part's or its own R25 and B), the wires of either, a thermocouple's reference junction, the
 /// 1N4148's calibration at a known temperature and its slope.
 fn temperature_rows(app: &App) -> Vec<Row> {
-    use crate::keyboard::{si_number, si_text, OHM_UNITS};
-    use opendm858_dmm::core::sensor::ntc_preset;
     use opendm858_hal::dm858::sensor::SensorType;
     let s = app.meter.settings();
-    let p = app.meter.sensor_params();
-    let mut rows = vec![drop("Sensor type", s.sensor_type.name(), Action::SensorTypeDropdown, ListKind::Sensor)];
+    // (a user's sensor by its name)
+    let type_name = match (s.sensor_type == SensorType::User).then(|| app.usens.using()).flatten() {
+        Some(u) => u.name.clone(),
+        None => s.sensor_type.name().to_string(),
+    };
+    let mut rows = vec![drop("Sensor type", type_name, Action::SensorTypeDropdown, ListKind::Sensor)];
     // the unit temperatures are read in: the read-out, the trend, the limits, the logs and SCPI
     let units = opendm858_dmm::settings::TempUnit::ALL;
     let at = units.iter().position(|u| *u == s.temp_unit);
@@ -464,6 +500,45 @@ fn temperature_rows(app: &App) -> Vec<Row> {
         units.iter().map(|u| (u.unit().symbol().to_string(), Action::TempUnitSet(*u))).collect(),
         at,
     ));
+    rows.extend(type_rows(app, s.sensor_type));
+    rows
+}
+
+/// The Sensor tab's rows (the section under the reading, while SENSOR measures): the category in view's - a
+/// thermocouple's type and its junction, an RTD's, a thermistor's, the 1N4148's - as Settings > Measurement has them
+/// (design/demo/usens.js `usSensorView`). The user's sensors are tiles of the tab's own.
+pub fn sensor_tab_rows(app: &App) -> Vec<Row> {
+    use super::usens::SensorCat;
+    use opendm858_hal::dm858::sensor::SensorType;
+    let ty = app.meter.settings().sensor_type;
+    match app.sensor_cat_shown() {
+        SensorCat::Tc => {
+            let types: Vec<SensorType> = SensorType::ALL.into_iter().filter(|t| t.is_tc()).collect();
+            let at = types.iter().position(|t| *t == ty);
+            let letters = types
+                .iter()
+                .map(|t| (t.name().trim_start_matches("TC ").to_string(), Action::SensorTypeSet(*t)))
+                .collect();
+            let mut rows = vec![choice("Type", letters, at)];
+            rows.extend(type_rows(app, if ty.is_tc() { ty } else { app.last_tc }));
+            rows
+        }
+        SensorCat::Rtd => type_rows(app, SensorType::Rtd),
+        SensorCat::Thermistor => type_rows(app, SensorType::Thermistor),
+        SensorCat::Diode => type_rows(app, SensorType::Diode),
+        SensorCat::User => Vec::new(),
+    }
+}
+
+/// A sensor type's own rows: an RTD's curve, R0 and wires; a thermistor's part (its R25 and B on the beta model) and
+/// wires; a thermocouple's junction; the diode's line; a user's sensor's tile to its page.
+fn type_rows(app: &App, ty: opendm858_hal::dm858::sensor::SensorType) -> Vec<Row> {
+    use crate::keyboard::{si_number, si_text, OHM_UNITS};
+    use opendm858_dmm::core::sensor::ntc_preset;
+    use opendm858_hal::dm858::sensor::SensorType;
+    let s = app.meter.settings();
+    let p = app.meter.sensor_params();
+    let mut rows = Vec::new();
     // what the sensor reads now, in the Sensor function
     let now = |unit: &str, digits: usize| {
         app.meter.sensor_raw().filter(|_| s.function == opendm858_dmm::Function::Sensor).map(|v| match unit {
@@ -481,7 +556,7 @@ fn temperature_rows(app: &App) -> Vec<Row> {
         Some(usize::from(p.four_wire)),
     )
     .note(if p.four_wire { "Sense HI and LO to it as well" } else { "HI and LO only: keep the leads short" });
-    match s.sensor_type {
+    match ty {
         SensorType::Rtd => {
             let curve = drop("Curve", p.rtd_curve.name(), Action::RtdCurveDropdown, ListKind::RtdCurve);
             rows.push(curve.note("The alpha it is sold with"));
@@ -541,6 +616,14 @@ fn temperature_rows(app: &App) -> Vec<Row> {
             rows.push(typed("Calibrate", point, KbTarget::DiodeCal).note(note));
             let slope = format!("{} mV/K", si_number(d.slope * 1e3));
             rows.push(typed("Slope", slope, KbTarget::DiodeSlope).note("A 1N4148: about -2"));
+        }
+        // a user's sensor: a tile to its page
+        SensorType::User => {
+            if let Some(u) = app.usens.using() {
+                let note = format!("Yours, {} to {}", super::usens::input_name(u.input), u.unit);
+                let open = Action::SettingsOpen(Page::sub(Sub::UserSensor(u.id)));
+                rows.push(Row::new(&u.name, Kind::Link { value: "Its page".into(), action: open }).note(note));
+            }
         }
         _ => {}
     }
@@ -604,6 +687,10 @@ pub fn groups(app: &App, page: Page) -> Vec<Group> {
         SettingsSection::Display | SettingsSection::Usb | SettingsSection::Help | SettingsSection::About
     );
     if app.program_has_meter() && !free {
+        // (a title's command acts as a row does: none while a program has the meter)
+        for g in &mut out {
+            g.cmd = None;
+        }
         for row in out.iter_mut().flat_map(|g| g.rows.iter_mut()) {
             let leads = matches!(row.kind.action(), Some(Action::SettingsOpen(_)));
             if !matches!(row.kind, Kind::Fact { .. } | Kind::Slider) && !leads {
@@ -628,10 +715,18 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
         Some(Sub::CalPower) => power_groups(app),
         Some(Sub::CalFrequency) => cal_frequency_page(app),
-        Some(Sub::HelpWiring(t)) => {
-            vec![Group { title: None, report: None, rows: vec![Row::new("Wiring", Kind::Wiring(t.wiring()))] }]
-        }
+        Some(Sub::HelpWiring(t)) => match super::help::of(t) {
+            Some(h) => help_page(h),
+            None => vec![Group {
+                title: None,
+                report: None,
+                cmd: None,
+                rows: vec![Row::new("Wiring", Kind::Wiring(t.wiring()))],
+            }],
+        },
         Some(Sub::CalRange(r)) => cal_range_page(app, r),
+        Some(Sub::UserSensors) => user_sensors_page(app),
+        Some(Sub::UserSensor(id)) => user_sensor_page(app, id),
         Some(Sub::Power(job)) => power_page(app, job),
         None => match page.section {
             SettingsSection::Measurement => measurement(app),
@@ -762,19 +857,26 @@ fn measurement(app: &App) -> Vec<Group> {
             )],
         ),
     ];
-    // (a second measurement where the front end has one: a tile with what it measures)
+    // the user's sensors, a tile to their page; a second measurement where the front end has one: a tile with what
+    // it measures
+    let n = app.usens.list.len();
+    let kept = match n {
+        0 => "None yet".to_string(),
+        1 => "1 sensor".to_string(),
+        n => format!("{n} sensors"),
+    };
+    let usens = Action::SettingsOpen(Page::sub(Sub::UserSensors));
+    let mut links = vec![
+        Row::new("User sensors", Kind::Link { value: kept, action: usens }).note("Curves of your own, to any unit")
+    ];
     if app.meter.is_sim() {
         let on = app.second.as_ref().map_or("Off".to_string(), |s| s.meter.settings().function.name().to_string());
-        out.push(Group {
-            title: None,
-            report: None,
-            rows: vec![Row::new(
-                "2nd measurement",
-                Kind::Link { value: on, action: Action::Screen(super::Screen::Second) },
-            )
-            .note("a second function on its own tab")],
-        });
+        links.push(
+            Row::new("2nd measurement", Kind::Link { value: on, action: Action::Screen(super::Screen::Second) })
+                .note("a second function on its own tab"),
+        );
     }
+    out.push(Group { title: None, report: None, cmd: None, rows: links });
     // what only an expert changes, last
     out.push(Group::titled(
         "Advanced",
@@ -867,7 +969,10 @@ fn sound(app: &App) -> Vec<Group> {
     let tone = choice("Tone", tones, at).note("2 kHz is the stock's");
     // (the beeper's card needs no title over its own switch; the limit test's sound under it)
     let (_, limit_sound) = limit_rows(app, true);
-    vec![Group { title: None, report: None, rows: vec![beeper, tone] }, Group::titled("Limit test", limit_sound)]
+    vec![
+        Group { title: None, report: None, cmd: None, rows: vec![beeper, tone] },
+        Group::titled("Limit test", limit_sound),
+    ]
 }
 
 /// The wire's address where it has one: a cable in and a lease or a static address on it.
@@ -913,6 +1018,7 @@ fn network(app: &App) -> Vec<Group> {
     out.push(Group {
         title: None,
         report: None,
+        cmd: None,
         rows: vec![
             link_tile("Wired", socket, wired, Sub::Wired),
             link_tile("Wi-Fi", "a USB Wi-Fi stick", wifi, Sub::Wifi),
@@ -941,7 +1047,7 @@ fn wired_page(app: &App) -> Vec<Group> {
     let mut first = vec![choice("Addressing", modes, Some(dhcp as usize ^ 1))];
     let mut out = Vec::new();
     if dhcp && lan_ip.is_none() {
-        out.push(Group { title: None, report: None, rows: first });
+        out.push(Group { title: None, report: None, cmd: None, rows: first });
         let report = if cable_in(app) {
             "Asking the network for an address"
         } else {
@@ -955,7 +1061,7 @@ fn wired_page(app: &App) -> Vec<Group> {
             addr("Gateway", &net.gw, wire.gateway.clone(), KbTarget::Gw),
             addr("DNS server", &net.dns, wire.dns.clone(), KbTarget::Dns),
         ]);
-        out.push(Group { title: None, report: None, rows: first });
+        out.push(Group { title: None, report: None, cmd: None, rows: first });
     }
     let cable = match &app.network.wire {
         Some(w) if w.carrier => {
@@ -972,6 +1078,7 @@ fn wired_page(app: &App) -> Vec<Group> {
     out.push(Group {
         title: None,
         report: None,
+        cmd: None,
         rows: vec![fact("Cable", cable), fact("MAC address", or_none(&wire.mac))],
     });
     out
@@ -990,6 +1097,7 @@ fn wifi_page(app: &App) -> Vec<Group> {
     out.push(Group {
         title: None,
         report: None,
+        cmd: None,
         rows: vec![switch("Wi-Fi", net.wifi_on, Action::WifiToggle).note(note)],
     });
     if !net.wifi_on {
@@ -1031,7 +1139,7 @@ fn wifi_page(app: &App) -> Vec<Group> {
         *wide = true;
     }
     let scan = command("Look again", "SCAN", Action::WifiScan).label("Scan").off(app.network.wlan.is_none());
-    out.push(Group { title: None, report: None, rows: vec![scan, other] });
+    out.push(Group { title: None, report: None, cmd: None, rows: vec![scan, other] });
     if !net.wifi_ssid.is_empty() {
         // a saved password as dots, as many whatever its length
         let password = if net.wifi_psk.is_empty() { String::new() } else { "\u{2022}".repeat(8) };
@@ -1067,7 +1175,7 @@ fn remote_page(app: &App) -> Vec<Group> {
         )
         .note("What routers and browsers call it; blank: its model and serial number"),
     ];
-    vec![Group { title: None, report: None, rows }]
+    vec![Group { title: None, report: None, cmd: None, rows }]
 }
 
 /// Programs over SCPI: VISA tools find the meter (by name too) and open it at its address.
@@ -1084,7 +1192,7 @@ fn programs_page(app: &App) -> Vec<Group> {
         switch("Announce by name", app.programs.mdns.on, Action::MdnsToggle)
             .note(format!("VISA tools and browsers find it as \u{201c}{}\u{201d} (mDNS)", app.service_name())),
     ];
-    vec![Group { title: None, report: None, rows }]
+    vec![Group { title: None, report: None, cmd: None, rows }]
 }
 
 fn date_time(app: &App) -> Vec<Group> {
@@ -1223,6 +1331,119 @@ fn link(sub: Sub) -> Kind {
     }
 }
 
+/// Measurement > User sensors: NEW first, then a tile each, the one in use saying so.
+fn user_sensors_page(app: &App) -> Vec<Group> {
+    let n = app.usens.list.len();
+    let kept = match n {
+        0 => "None kept yet".to_string(),
+        1 => "1 sensor kept".to_string(),
+        n => format!("{n} sensors kept"),
+    };
+    let new = command("A new sensor", "NEW", Action::UserSensorNew).note(kept);
+    let mut out = vec![Group { title: None, report: None, cmd: None, rows: vec![new] }];
+    if n > 0 {
+        let rows = app
+            .usens
+            .list
+            .iter()
+            .map(|s| {
+                let value = if app.usens.in_use == Some(s.id) { "In use" } else { "" };
+                let open = Action::SettingsOpen(Page::sub(Sub::UserSensor(s.id)));
+                Row::new(&s.name, Kind::Link { value: value.into(), action: open }).note(s.summary())
+            })
+            .collect();
+        out.push(Group { title: None, report: None, cmd: None, rows });
+    }
+    out
+}
+
+/// A user's sensor's page: what it is (its name, what it reads, its unit, DELETE), its curve (drawn, how it runs
+/// between the points, a fit's degree, past the points), its points - ADD on their title's line, a tile each.
+fn user_sensor_page(app: &App, id: u32) -> Vec<Group> {
+    use super::usens::{in_text, input_name, Made};
+    let Some(s) = app.usens.get(id) else {
+        return vec![Group::report(Severity::Info, "This sensor was deleted")];
+    };
+    let sensor = vec![
+        typed("Name", &s.name, KbTarget::UsName(id)),
+        drop("Reads", input_name(s.input), Action::UserSensorInputDropdown(id), ListKind::UserInput(id))
+            .note("Its signal on the input, as that function measures it"),
+        typed("Unit", &s.unit, KbTarget::UsUnit(id)).note("Shown after the number"),
+        armed("Delete this sensor", "DELETE", Action::UserSensorDelete(id), app.is_armed(super::Armed::UsDelete(id))),
+    ];
+    let degree = s.fit_degree();
+    let shapes = vec![
+        ("Lines".to_string(), Action::UserSensorFit(id, false)),
+        ("Fit".to_string(), Action::UserSensorFit(id, true)),
+    ];
+    let between = choice("Between the points", shapes, Some(usize::from(s.fit))).note(if s.fit {
+        let miss = s.curve().map_or(f64::NAN, |c| c.worst_miss());
+        format!("Least squares: misses the points by up to {}", s.out_text(miss))
+    } else {
+        "Straight from point to point, through each".to_string()
+    });
+    let mut curve = vec![Row::new("Curve", Kind::UsCurve(id)), between];
+    if s.fit {
+        let n = s.points.len().saturating_sub(1).clamp(1, 3) as u8;
+        let options = (1..=n).map(|d| (d.to_string(), Action::UserSensorDegree(id, d))).collect();
+        let note = match degree {
+            1 => "A straight line",
+            2 => "A gentle curve",
+            _ => "A curve that may bend twice",
+        };
+        curve.push(choice("Degree", options, Some(usize::from(degree) - 1)).note(note));
+    }
+    curve.push(
+        fact("Past the points", if s.fit { "The fit carries on" } else { "The end lines carry on" })
+            .note("Readings there are marked extrapolated"),
+    );
+    let this_year = app.local().year;
+    let points = s
+        .points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let day = super::clock::Civil::local(p.when, app.utc_offset_min).day_text(this_year, false);
+            let note = match p.made {
+                Made::Measured { sd } => format!("Measured {day}, \u{b1} {}", in_text(s.input, sd, 2)),
+                Made::Typed => format!("Typed {day}"),
+            };
+            let open = Action::UserPointOpen(id, Some(i));
+            Row::new(&s.in_fmt(p.x, 0), Kind::Link { value: s.out_text(p.y), action: open })
+                .note(note)
+                .label(&format!("Point {}", i + 1))
+        })
+        .collect();
+    vec![
+        Group::titled("Sensor", sensor),
+        Group::titled("Curve", curve),
+        Group::titled_cmd("Points", "ADD", Action::UserPointOpen(id, None), points),
+    ]
+}
+
+/// Help's own page on current or on power (app::help): the drawings with their captions and the idea, the warning,
+/// the steps, the limits and the fuse, the meter's own drop, and for current the way round opening the circuit.
+fn help_page(h: super::help::Help) -> Vec<Group> {
+    let limit = |(name, value, note): (String, String, String)| fact(&name, value).note(note);
+    let untitled = |rows: Vec<Row>| Group { title: None, report: None, cmd: None, rows };
+    let mut groups = vec![
+        untitled(vec![Row::new("Drawings", Kind::Figures(h.figures))]),
+        untitled(vec![Row::new("Warning", Kind::Warn(h.warn))]),
+        Group::titled("Step by step", vec![Row::new("Steps", Kind::Steps(h.steps))]),
+        Group::titled("Limits and the fuse", h.limits.into_iter().map(limit).collect()),
+        Group::titled(
+            "The meter\u{2019}s own drop",
+            std::iter::once(Row::new("Drop", Kind::Prose(h.drop)))
+                .chain(h.drops.into_iter().map(|(name, value)| fact(&name, value)))
+                .collect(),
+        ),
+    ];
+    if let Some(w) = h.without {
+        groups.push(Group::titled("Without opening the circuit", vec![Row::new("Without", Kind::Prose(w))]));
+    }
+    groups
+}
+
 /// Help: how to wire each function, a row to its page with the posts it takes.
 fn help() -> Vec<Group> {
     let rows = super::wiring::Topic::ALL
@@ -1342,7 +1563,7 @@ fn cal_frequency_page(app: &App) -> Vec<Group> {
             .note("Your figure goes: the counter reads by the meter\u{2019}s own"),
     ];
     vec![
-        Group { title: None, report: None, rows: vec![in_use] },
+        Group { title: None, report: None, cmd: None, rows: vec![in_use] },
         Group::titled("The meter\u{2019}s own", vec![timed, factory]),
         Group::titled("Yours", mine),
     ]
@@ -1382,7 +1603,7 @@ fn cal_category_page(app: &App, f: Function) -> Vec<Group> {
                 Function::Ohm4 => Some("4-wire".to_string()),
                 _ => None,
             };
-            (!rows.is_empty()).then_some(Group { title, report: None, rows })
+            (!rows.is_empty()).then_some(Group { title, report: None, cmd: None, rows })
         })
         .collect()
 }
@@ -1416,7 +1637,7 @@ fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
     let (low, high) = if at.two_way() { (format!("\u{2212}{end}"), format!("+{end}")) } else { ("0".to_string(), end) };
     let scale =
         Row::new("", Kind::Scale { low, mid: if at.two_way() { "0".into() } else { String::new() }, high }).note(reads);
-    let mut out = vec![Group { title: None, report: None, rows: vec![scale] }];
+    let mut out = vec![Group { title: None, report: None, cmd: None, rows: vec![scale] }];
     let menu_open = |m: MeasRef| app.list_open(ListKind::CalMeas(m));
     for v in app.cal.values(at) {
         let value = ValueRef { at, value: v.key };
@@ -1481,11 +1702,12 @@ fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
             choose,
             None,
         ));
-        out.push(Group { title: None, report: None, rows });
+        out.push(Group { title: None, report: None, cmd: None, rows });
     }
     out.push(Group {
         title: None,
         report: None,
+        cmd: None,
         rows: vec![command("Add a value", "ADD", Action::CalAddValue(at))
             .note("A value of your own on this range, then its first measurement")],
     });
@@ -1542,7 +1764,10 @@ fn power_groups(app: &App) -> Vec<Group> {
         } else {
             "Forgets power\u{2019}s zeros and scales"
         });
-    vec![Group { title: None, report: None, rows: steps }, Group { title: None, report: None, rows: vec![reset] }]
+    vec![
+        Group { title: None, report: None, cmd: None, rows: steps },
+        Group { title: None, report: None, cmd: None, rows: vec![reset] },
+    ]
 }
 
 /// Where a power step is, as its page says it while it measures.
@@ -1586,6 +1811,7 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
     out.push(Group {
         title: None,
         report: None,
+        cmd: None,
         rows: vec![Row::new("Wiring", Kind::Wiring(super::wiring::power_step(job)))],
     });
     let user = &app.cal.user;
@@ -1870,6 +2096,7 @@ fn about(app: &App) -> Vec<Group> {
         Group {
             title: None,
             report: None,
+            cmd: None,
             rows: vec![link_tile("Hardware", "processor, memory, storage, temperatures", "", Sub::Hardware)],
         },
     ]
@@ -1890,6 +2117,7 @@ fn hardware_page(app: &App) -> Vec<Group> {
     vec![Group {
         title: None,
         report: None,
+        cmd: None,
         rows: vec![
             fact("Processor", s.cpu()),
             fact("Processor temperature", s.temp()),

@@ -140,6 +140,7 @@ impl Network {
                 return None
             }
             KbTarget::CalCrystal => return None,
+            KbTarget::UsName(_) | KbTarget::UsUnit(_) | KbTarget::UsIn | KbTarget::UsOut => return None,
         })
     }
 }
