@@ -582,7 +582,7 @@ impl Model {
         let body = match f {
             Function::Cont | Function::Diode => name.to_string(),
             Function::Sensor => {
-                let (ty, sub) = temperature_names(s.setup.sensor);
+                let (ty, sub) = temperature_names(s.setup.sensor, &s.setup.sensor_params);
                 format!("{name} {ty},{sub},{},{}", format::nr3(1.0), format::nr3(0.001))
             }
             Function::Freq | Function::Period => {
@@ -599,10 +599,35 @@ impl Model {
     }
 }
 
-/// The transducer and its type as `CONF?` and the TEMPerature queries name them.
-pub fn temperature_names(t: opendm858_hal::dm858::sensor::SensorType) -> (&'static str, &'static str) {
-    use opendm858_hal::dm858::sensor::SensorType as T;
+/// The transducer and its type as `CONF?` and the TEMPerature queries name them: a 4-wire RTD or thermistor as FRTD or
+/// FTH; an RTD's type is its alpha's last two digits (85, 91, 92), a thermistor's its resistance at 25 C.
+pub fn temperature_names(
+    t: opendm858_hal::dm858::sensor::SensorType,
+    p: &crate::core::sensor::SensorParams,
+) -> (&'static str, &'static str) {
+    use opendm858_hal::dm858::sensor::{RtdCurve, SensorType as T, ThermistorCurve};
+    let rtd = match p.rtd_curve {
+        RtdCurve::Iec60751 | RtdCurve::Din43760 => "85",
+        RtdCurve::Us3911 => "91",
+        RtdCurve::Its3926 => "92",
+    };
+    let ther = match p.ntc_curve {
+        Some(ThermistorCurve::Ysi44004) => "2252",
+        Some(ThermistorCurve::Ysi44005) => "3000",
+        Some(ThermistorCurve::Ysi44007) => "5000",
+        Some(ThermistorCurve::Ysi44006) => "10000",
+        Some(ThermistorCurve::Ysi44008) => "30000",
+        // the beta model: its R25 as the stock's types name them, a figure of its own otherwise
+        None => match p.ntc_r25 {
+            5_000.0 => "5000",
+            10_000.0 => "10000",
+            100_000.0 => "100000",
+            _ => "0",
+        },
+    };
     match t {
+        T::Rtd if p.four_wire => ("FRTD", rtd),
+        T::Thermistor if p.four_wire => ("FTH", ther),
         T::TcB => ("TC", "B"),
         T::TcE => ("TC", "E"),
         T::TcJ => ("TC", "J"),
@@ -611,8 +636,8 @@ pub fn temperature_names(t: opendm858_hal::dm858::sensor::SensorType) -> (&'stat
         T::TcR => ("TC", "R"),
         T::TcS => ("TC", "S"),
         T::TcT => ("TC", "T"),
-        T::Rtd => ("RTD", "85"),
-        T::Thermistor => ("THER", "5000"),
+        T::Rtd => ("RTD", rtd),
+        T::Thermistor => ("THER", ther),
         T::Diode => ("DIOD", "0"),
         T::User => ("USER", "0"),
     }

@@ -173,13 +173,21 @@ impl App {
     }
 
     /// Label of the active range of the main measurement: `AUTO`, `AUTO 1 V`, or the full scale of a fixed range.
-    /// For continuity, shows the continuity threshold.
+    /// For continuity, shows the continuity threshold; for a sensor, its type (`RTD 4W` on four wires).
     pub fn range_label(&self) -> String {
         let s = self.meter.settings();
         if s.function == Function::Cont {
             format!("THR {:.0}Ω", self.meter.continuity())
         } else if s.function == Function::Sensor {
-            s.sensor_type.name().to_string()
+            let four_wire = opendm858_dmm::core::sensor::measured_as(
+                s.function,
+                s.sensor_type,
+                self.meter.sensor_params().four_wire,
+            );
+            match four_wire {
+                Function::Ohm4 => format!("{} 4W", s.sensor_type.name()),
+                _ => s.sensor_type.name().to_string(),
+            }
         } else {
             range_text(&self.meter, self.last.as_ref())
         }

@@ -134,6 +134,7 @@ impl Network {
             }
             KbTarget::LimitSteady => return None,
             KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
+            KbTarget::RtdR0 | KbTarget::JunctionC => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
             KbTarget::PopValue | KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => {
                 return None

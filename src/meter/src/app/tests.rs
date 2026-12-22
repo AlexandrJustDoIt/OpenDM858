@@ -1899,6 +1899,64 @@ fn the_thermistor_and_the_diode_sensors() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// An RTD on its curve and R0, a thermistor on a YSI part's curve, both on four wires, a thermocouple's fixed reference
+/// junction: what each reads, the card's label, and all of it kept with the settings and put back by Reset.
+#[test]
+fn the_rtd_curves_the_ysi_parts_the_wires_and_the_junction() {
+    use crate::keyboard::KbTarget;
+    use opendm858_dmm::core::sensor::SensorParams;
+    use opendm858_hal::dm858::sensor::{rtd_temp, RtdCurve, SensorType, ThermistorCurve};
+    let path = std::env::temp_dir().join(format!("opendm858-sensor-curves-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    press(&mut app, Action::Function(Function::Sensor));
+    press(&mut app, Action::SensorTypeSet(SensorType::Rtd));
+    // a Pt100 at 100 C on IEC 60751's curve: 138.5055 ohm
+    app.set_input(138.5055);
+    assert!((shown_after(&mut app) - 100.0).abs() < 1e-3);
+    assert_eq!(app.range_label(), "RTD");
+    press(&mut app, Action::RtdCurveSet(RtdCurve::Its3926));
+    let on_392 = rtd_temp(1.385055, RtdCurve::Its3926).unwrap();
+    assert!((shown_after(&mut app) - on_392).abs() < 1e-6, "the same ohms on 392's curve");
+    assert!(on_392 < 99.0, "a steeper curve: fewer degrees");
+    // a Pt1000: R0 typed
+    type_in(&mut app, KbTarget::RtdR0, "1000");
+    app.set_input(1385.055);
+    assert!((shown_after(&mut app) - on_392).abs() < 1e-6, "ten times the ohms on ten times R0");
+    press(&mut app, Action::SensorWiresSet(true));
+    assert_eq!(app.range_label(), "RTD 4W");
+    assert!((shown_after(&mut app) - on_392).abs() < 1e-6, "four wires read the same ohms");
+    // a YSI 44006 on its Steinhart-Hart curve: 25 C at 10 kohm; a part on the beta model leaves the curve
+    press(&mut app, Action::SensorTypeSet(SensorType::Thermistor));
+    press(&mut app, Action::NtcCurveSet(ThermistorCurve::Ysi44006));
+    assert_eq!(app.range_label(), "Thermistor 4W");
+    app.set_input(10_000.0);
+    assert!((shown_after(&mut app) - 25.0).abs() < 0.05);
+    assert_eq!(app.toast, "Thermistor: YSI 44006");
+    // a thermocouple with its hot end at the simulated junction's 25 C makes no EMF: it reads the junction's
+    // temperature - the TMP275's, or the one typed
+    press(&mut app, Action::SensorTypeSet(SensorType::TcK));
+    assert_eq!(app.range_label(), "TC K", "a thermocouple has two wires whatever the setting");
+    app.set_input(25.0);
+    assert!((shown_after(&mut app) - 25.0).abs() < 0.05);
+    press(&mut app, Action::JunctionFixedSet(true));
+    type_in(&mut app, KbTarget::JunctionC, "0");
+    assert!(shown_after(&mut app).abs() < 0.05);
+    type_in(&mut app, KbTarget::JunctionC, "23.5");
+    assert!((shown_after(&mut app) - 23.5).abs() < 0.05);
+    let kept = app.meter.sensor_params();
+    assert_eq!((kept.rtd_curve, kept.rtd_r0, kept.four_wire), (RtdCurve::Its3926, 1000.0, true));
+    assert_eq!((kept.ntc_curve, kept.junction_fixed, kept.junction_c), (Some(ThermistorCurve::Ysi44006), true, 23.5));
+    let again = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    assert_eq!(again.meter.sensor_params(), kept, "kept with the settings");
+    // a part on the beta model, from the same list: the curve goes
+    press(&mut app, Action::NtcPresetSet(1));
+    assert_eq!(app.meter.sensor_params().ntc_curve, None);
+    app.reset_settings();
+    assert_eq!(app.meter.sensor_params(), SensorParams::default());
+    let _ = std::fs::remove_file(&path);
+}
+
 /// Sound > Tone: the beeper's tones, the stock's 2 kHz as it starts; a pick is kept with the settings, and Reset
 /// brings back 2 kHz.
 #[test]

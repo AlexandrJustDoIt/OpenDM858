@@ -40,6 +40,8 @@ pub enum ListKind {
     Filter,
     /// The thermistor parts, from Measurement > Thermistor.
     NtcPreset,
+    /// The RTD curves, from Measurement > Curve.
+    RtdCurve,
     /// The command languages programs speak, from Network > Programs > Commands.
     ScpiLanguage,
     /// What a measurement of the user's can do, from its menu button: edit it, delete it.
@@ -60,6 +62,7 @@ impl ListKind {
                 | ListKind::TrendSpan
                 | ListKind::Filter
                 | ListKind::NtcPreset
+                | ListKind::RtdCurve
                 | ListKind::ScpiLanguage
                 | ListKind::Sensor
                 | ListKind::CalMeas(_)
@@ -79,6 +82,7 @@ impl ListKind {
             ListKind::TrendSpan => "span",
             ListKind::Filter => "filter",
             ListKind::NtcPreset => "ntc",
+            ListKind::RtdCurve => "rtd",
             ListKind::ScpiLanguage => "commands",
             ListKind::CalMeas(_) => "calmeas",
             ListKind::FileMenu => "file",

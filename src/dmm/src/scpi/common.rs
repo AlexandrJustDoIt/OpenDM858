@@ -443,7 +443,7 @@ pub fn configure(cx: &mut Cx, f: Function, a: &Args) -> Result<()> {
         }
         if let Some(p) = a.get(1) {
             if !matches!(p, super::lex::Param::Chars(w) if param::word_is(w, "DEFault")) {
-                set_tc_type(cx, p)?;
+                set_sensor_kind(cx, p)?;
             }
         }
         cx.select(f)?;
@@ -522,7 +522,9 @@ pub fn measure(t: &mut Table<Handler>, lang: Language) {
     for (f, form) in CONF {
         let params = match f {
             Function::Cont | Function::Diode => "",
-            Function::Sensor => "[{RTD|THERmistor|TCouple|DEF}[,{<type>|DEF}[,1[,{<resolution>|DEF}]]]]",
+            Function::Sensor => {
+                "[{FRTD|RTD|FTHermistor|THERmistor|TCouple|DEF}[,{<type>|DEF}[,1[,{<resolution>|DEF}]]]]"
+            }
             _ => "[{<range>|AUTO|MIN|MAX|DEF}[,{<resolution>|MIN|MAX|DEF}]]",
         };
         t.add(
@@ -779,23 +781,61 @@ pub fn trigger(t: &mut Table<Handler>, lang: Language) {
 // ---------------------------------------------------------------------------------------------------------------
 // temperature
 
-/// `TEMPerature:TRANsducer:TYPE`: RTD, thermistor or thermocouple (2-wire); the 4-wire ones are not available.
+/// `TEMPerature:TRANsducer:TYPE`: an RTD or a thermistor on two wires or four (FRTD, FTHermistor: the sense pair as
+/// well), or a thermocouple.
 pub fn set_transducer(cx: &mut Cx, p: &super::lex::Param) -> Result<()> {
     use opendm858_hal::dm858::sensor::SensorType as T;
-    let t = param::choice(
+    let (t, four_wire) = param::choice(
         p,
         &[
-            ("FRTD", None),
-            ("RTD", Some(T::Rtd)),
-            ("FTHermistor", None),
-            ("THERmistor", Some(T::Thermistor)),
-            ("TCouple", Some(T::TcK)),
+            ("FRTD", (T::Rtd, Some(true))),
+            ("RTD", (T::Rtd, Some(false))),
+            ("FTHermistor", (T::Thermistor, Some(true))),
+            ("THERmistor", (T::Thermistor, Some(false))),
+            ("TCouple", (T::TcK, None)),
         ],
     )?;
-    let Some(t) = t else { return Err(Error::new(code::UNSUPPORTED_TRANSDUCER)) };
     let t = if t == T::TcK { cx.m.tc_type } else { t };
+    let params = cx.snap().setup.sensor_params;
+    if let Some(four_wire) = four_wire.filter(|w| *w != params.four_wire) {
+        cx.apply(Change::SensorParams(crate::core::sensor::SensorParams { four_wire, ..params }))?;
+    }
     if cx.snap().setup.sensor != t {
         cx.apply(Change::Sensor(t))?;
+    }
+    Ok(())
+}
+
+/// `CONFigure:TEMPerature`'s type, as the transducer takes it: a thermocouple's letter, an RTD's alpha (85, 91, 92:
+/// 85 keeps a 385 curve, IEC 60751 unless DIN 43760 is chosen), a thermistor's resistance at 25 C (a YSI curve's).
+fn set_sensor_kind(cx: &mut Cx, p: &super::lex::Param) -> Result<()> {
+    use opendm858_hal::dm858::sensor::{RtdCurve, SensorType as T, ThermistorCurve};
+    let params = cx.snap().setup.sensor_params;
+    let wrong = || Error::with(code::ILLEGAL_PARAMETER_VALUE, "not a type of this transducer");
+    let figure = match p {
+        super::lex::Param::Number { value, suffix: None } => *value,
+        _ => f64::NAN,
+    };
+    let next = match cx.snap().setup.sensor {
+        t if t.is_tc() => return set_tc_type(cx, p),
+        T::Rtd => {
+            let rtd_curve = match figure {
+                85.0 if params.rtd_curve == RtdCurve::Din43760 => RtdCurve::Din43760,
+                85.0 => RtdCurve::Iec60751,
+                91.0 => RtdCurve::Us3911,
+                92.0 => RtdCurve::Its3926,
+                _ => return Err(wrong()),
+            };
+            crate::core::sensor::SensorParams { rtd_curve, ..params }
+        }
+        T::Thermistor => {
+            let curve = ThermistorCurve::ALL.into_iter().find(|c| c.r25() == figure).ok_or_else(wrong)?;
+            crate::core::sensor::SensorParams { ntc_curve: Some(curve), ..params }
+        }
+        _ => return Err(wrong()),
+    };
+    if next != params {
+        cx.apply(Change::SensorParams(next))?;
     }
     Ok(())
 }
@@ -818,7 +858,7 @@ pub fn set_tc_type(cx: &mut Cx, p: &super::lex::Param) -> Result<()> {
     )?;
     cx.m.tc_type = t;
     let now = cx.snap().setup.sensor;
-    if model::temperature_names(now).0 == "TC" && now != t {
+    if now.is_tc() && now != t {
         cx.apply(Change::Sensor(t))?;
     }
     Ok(())

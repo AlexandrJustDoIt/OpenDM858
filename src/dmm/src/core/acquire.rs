@@ -233,7 +233,7 @@ fn peaks(lo: f64, hi: f64) -> f64 {
 /// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them - a sensor
 /// measured in another function, that function's.
 fn filter_for(setup: &Setup, range: u8) -> Filter {
-    let f = sensor::measured_as(setup.function, setup.sensor);
+    let f = sensor::measured_as(setup.function, setup.sensor, setup.sensor_params.four_wire);
     Filter::new(setup.filter.effective(f, setup.rate, ranges::full_scale(f, range)))
 }
 
@@ -447,7 +447,7 @@ impl<C: Converter> Acquisition<C> {
 
     /// The function the front end measures in: the setup's, or the one its sensor is measured in.
     fn hw(&self) -> Function {
-        sensor::measured_as(self.setup.function, self.setup.sensor)
+        sensor::measured_as(self.setup.function, self.setup.sensor, self.setup.sensor_params.four_wire)
     }
 
     fn count(&self) -> u8 {
@@ -562,8 +562,8 @@ impl<C: Converter> Acquisition<C> {
     }
 
     /// A new setup from `now`. A new function, sensor, rate, chopper or DC volt input configures the front end, and so
-    /// does a range
-    /// other than the running one; a new filter or quantity starts the filter over.
+    /// do a resistive sensor's wires and a range other than the running one; a new filter or quantity starts the
+    /// filter over.
     pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
         let old = self.setup;
         self.setup = setup;
@@ -580,8 +580,9 @@ impl<C: Converter> Acquisition<C> {
             && old.rate == setup.rate
             && old.chop == setup.chop
             && old.input_z == setup.input_z
-            && old.power_sense == setup.power_sense;
-        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor)));
+            && old.power_sense == setup.power_sense
+            && old.sensor_params.four_wire == setup.sensor_params.four_wire;
+        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor, old.sensor_params.four_wire)));
         if !same || range != self.range {
             return self.configure(range, now);
         }

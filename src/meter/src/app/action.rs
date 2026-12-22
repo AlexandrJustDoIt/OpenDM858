@@ -233,9 +233,17 @@ pub enum Action {
     TrendScaleSet(TrendScale),
     /// The filters, from the Display page; one of `FILTERS`.
     FilterDropdown,
-    /// Measurement > Thermistor: the parts' list; a part, its R25 and B.
+    /// Measurement > Thermistor: the parts' list; a part, its R25 and B; a YSI part's curve.
     NtcPresetDropdown,
     NtcPresetSet(u8),
+    NtcCurveSet(opendm858_hal::dm858::sensor::ThermistorCurve),
+    /// Measurement > RTD: the curves' list; a curve.
+    RtdCurveDropdown,
+    RtdCurveSet(opendm858_hal::dm858::sensor::RtdCurve),
+    /// Measurement > Temperature: an RTD or a thermistor on four wires, or two.
+    SensorWiresSet(bool),
+    /// Measurement > Temperature: a thermocouple's reference junction fixed, or the TMP275 beside the jacks.
+    JunctionFixedSet(bool),
     FilterSet(u8),
     /// Measurement > Temperature > Unit: the unit temperatures are read and shown in.
     TempUnitSet(opendm858_dmm::settings::TempUnit),
@@ -981,12 +989,38 @@ impl App {
             Action::NtcPresetSet(i) => {
                 if let Some(t) = opendm858_dmm::core::sensor::NTC_PRESETS.get(usize::from(i)) {
                     let mut p = self.meter.sensor_params();
-                    (p.ntc_r25, p.ntc_beta) = (t.r25, t.beta);
+                    (p.ntc_r25, p.ntc_beta, p.ntc_curve) = (t.r25, t.beta, None);
                     self.meter.set_sensor_params(p);
                     self.save_state();
                     self.toast = format!("Thermistor: {}", t.name);
                 }
                 self.close_list(ListKind::NtcPreset);
+            }
+            Action::NtcCurveSet(curve) => {
+                let mut p = self.meter.sensor_params();
+                p.ntc_curve = Some(curve);
+                self.meter.set_sensor_params(p);
+                self.save_state();
+                self.toast = format!("Thermistor: {}", curve.part());
+                self.close_list(ListKind::NtcPreset);
+            }
+            Action::RtdCurveDropdown => self.toggle_list(ListKind::RtdCurve),
+            Action::RtdCurveSet(rtd_curve) => {
+                let p = self.meter.sensor_params();
+                self.meter.set_sensor_params(opendm858_dmm::core::sensor::SensorParams { rtd_curve, ..p });
+                self.save_state();
+                self.toast = format!("RTD: {}", rtd_curve.name());
+                self.close_list(ListKind::RtdCurve);
+            }
+            Action::SensorWiresSet(four_wire) => {
+                let p = self.meter.sensor_params();
+                self.meter.set_sensor_params(opendm858_dmm::core::sensor::SensorParams { four_wire, ..p });
+                self.save_state();
+            }
+            Action::JunctionFixedSet(junction_fixed) => {
+                let p = self.meter.sensor_params();
+                self.meter.set_sensor_params(opendm858_dmm::core::sensor::SensorParams { junction_fixed, ..p });
+                self.save_state();
             }
             Action::FilterSet(i) => {
                 let f = super::filter_spec(i as usize);
@@ -1198,11 +1232,14 @@ impl App {
                 self.meter.set_limits(Limits { lo: number, ..self.meter.limits() });
                 self.save_state();
             }
-            KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeSlope => {
+            KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeSlope | KbTarget::RtdR0 | KbTarget::JunctionC => {
                 let mut p = self.meter.sensor_params();
                 match target {
-                    KbTarget::NtcR25 => p.ntc_r25 = number,
-                    KbTarget::NtcBeta => p.ntc_beta = number,
+                    // a beta model's figure typed: the beta model it is
+                    KbTarget::NtcR25 => (p.ntc_r25, p.ntc_curve) = (number, None),
+                    KbTarget::NtcBeta => (p.ntc_beta, p.ntc_curve) = (number, None),
+                    KbTarget::RtdR0 => p.rtd_r0 = number,
+                    KbTarget::JunctionC => p.junction_c = number,
                     _ => p.diode.slope = number,
                 }
                 self.meter.set_sensor_params(p);

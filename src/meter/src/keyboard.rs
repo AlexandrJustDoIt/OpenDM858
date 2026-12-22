@@ -26,6 +26,10 @@ pub enum KbTarget {
     /// The thermistor's R25 and B.
     NtcR25,
     NtcBeta,
+    /// The RTD's resistance at 0 C.
+    RtdR0,
+    /// A thermocouple's fixed reference junction, in C.
+    JunctionC,
     /// The 1N4148's temperature now, for its line's point; its slope.
     DiodeCal,
     DiodeSlope,
@@ -73,6 +77,8 @@ impl KbTarget {
             Self::DbRef => "dB reference",
             Self::NtcR25 => "R25",
             Self::NtcBeta => "B constant",
+            Self::RtdR0 => "R0",
+            Self::JunctionC => "Fixed junction",
             Self::DiodeCal => "Its temperature now",
             Self::DiodeSlope => "Slope",
             Self::DbmOhm => "Reference resistance",
@@ -202,6 +208,8 @@ impl Keyboard {
             KbTarget::DbRef => return kb.with_number(app.meter.db_ref()),
             KbTarget::NtcR25 => return kb.with_number(app.meter.sensor_params().ntc_r25),
             KbTarget::NtcBeta => return kb.with_number(app.meter.sensor_params().ntc_beta),
+            KbTarget::RtdR0 => return kb.with_number(app.meter.sensor_params().rtd_r0),
+            KbTarget::JunctionC => return kb.with_number(app.meter.sensor_params().junction_c),
             KbTarget::DiodeSlope => return kb.with_number(app.meter.sensor_params().diode.slope),
             // the temperature it reads now, to set right
             KbTarget::DiodeCal => {
@@ -286,6 +294,12 @@ impl Keyboard {
             }
             KbTarget::NtcR25 => KbKind::Si { units: OHM_UNITS, min: 100.0, max: 1e6, negative: false },
             KbTarget::NtcBeta => KbKind::Si { units: KELVIN_UNITS, min: 1000.0, max: 10_000.0, negative: false },
+            // (SCPI's span for R0: a Pt100, Pt500 and Pt1000 and between)
+            KbTarget::RtdR0 => KbKind::Si { units: OHM_UNITS, min: 49.0, max: 2100.0, negative: false },
+            KbTarget::JunctionC => {
+                use opendm858_dmm::core::sensor::JUNCTION_SPAN_C;
+                KbKind::Si { units: CELSIUS_UNITS, min: JUNCTION_SPAN_C.0, max: JUNCTION_SPAN_C.1, negative: true }
+            }
             KbTarget::DiodeCal => KbKind::Si { units: CELSIUS_UNITS, min: -55.0, max: 150.0, negative: true },
             KbTarget::DiodeSlope => KbKind::Si { units: SLOPE_UNITS, min: -0.01, max: -0.0001, negative: true },
             KbTarget::DbmOhm => {
