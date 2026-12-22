@@ -182,6 +182,12 @@ since the sheet's year counts from the factory's calibration. This is an allowan
 A reading past the outermost points, the user's or the factory's, is beyond calibration: a point at 130 % takes the
 span past the factory's full scale.
 
+## The limit test
+
+The limit test does not use the specification: its verdict is simple acceptance - the reading as shown within the
+limits, both included - and the specification beside the reading is the margin to keep from a limit where the risk
+of a wrong verdict matters ([ui.md](ui.md), The limit test).
+
 ## Where the code is
 
 - The tables and the arithmetic: `src/dmm/src/accuracy.rs` (`spec`, `limit`, `rate_counts`), with figures worked

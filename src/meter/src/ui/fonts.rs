@@ -5,6 +5,7 @@
 //! TrueType or OpenType files a user puts in the fonts folder, registered with Slint when the UI starts. A face is
 //! known by its family name, which the readout's `font-family` takes.
 
+use log::warn;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

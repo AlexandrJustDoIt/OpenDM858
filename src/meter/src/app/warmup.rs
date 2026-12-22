@@ -7,6 +7,7 @@
 //! minutes - and the `itemp` command in scripts. On the meter the history is kept in a file in RAM, so a restart of the
 //! program on a warm meter is warm at once, while a power cycle starts over.
 
+use log::info;
 use std::time::{Duration, Instant};
 
 use opendm858_dmm::settings::Function;

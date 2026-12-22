@@ -9,6 +9,7 @@ use crate::input::touch::TouchInput;
 use crate::kms::{now_us, Display};
 use crate::view::View;
 use crate::{make_app, script, serve, HwOpts};
+use log::{error, info, warn};
 use opendm858_render::Rect;
 use std::sync::Arc;
 

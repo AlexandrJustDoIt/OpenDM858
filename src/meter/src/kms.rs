@@ -7,6 +7,7 @@
 //! tearing, and the console cannot draw over the meter. The buffers are XRGB8888 like the frame, so the copy is plain
 //! rows of words. Raw ioctls, as the kernel's uapi headers (drm.h, drm_mode.h) define them.
 
+use log::error;
 use std::io;
 use std::os::unix::io::AsRawFd;
 

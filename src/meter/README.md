@@ -39,9 +39,9 @@ shot out.png         PNG of the current screen
 
 The value is drawn in DSEG7 Classic (SIL Open Font License, `ui/fonts/`). Other faces can be added on the meter:
 put TrueType or OpenType files in `/data/opendm858/fonts`, and after the next start they are in the settings'
-*Display → Value font*, by family name. A face that is gone again (its file removed) gives way to DSEG7. Scripts and shots load
-only DSEG7, so they look the same everywhere; `OPEN_DM_FONTS_DIR` names another folder to load faces from. No font
-of the stock firmware is used. The busy pattern the read-out runs while it awaits a reading is drawn in DSEG7's own
+*Display → Value font*, by family name. A face that is gone again (its file removed) gives way to DSEG7. Scripts and
+shots load only DSEG7, so they look the same everywhere; `OPEN_DM_FONTS_DIR` names another folder to load faces from. No
+font of the stock firmware is used. The busy pattern the read-out runs while it awaits a reading is drawn in DSEG7's own
 segments whatever the value's face: OpenDM858 Segments (`ui/fonts/`, built by `tools/segments-font.py`).
 
 ## Screens

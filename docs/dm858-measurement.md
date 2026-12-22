@@ -35,9 +35,9 @@ the stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs
 digits each rate shows are in [resolution.md](resolution.md)): DCV
 converts every 6.25 ms (16 conversions a Medium reading), DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise
 (the chopped rows: 25.8 ms measured), continuity every 1.56 ms (the chip's fastest, the stock's row: the beeper judges
-each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as measured
-on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends on a
-whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
+each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as
+measured on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends
+on a whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
 docs/components/RTC.md). AC readings combine
 their conversions in quadrature, periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its
 aperture.
@@ -77,9 +77,9 @@ such a reading is clean to keep: the converter's filter spans 25 ms, four conver
 average. So on the range set by hand the reading is an OVERLOAD, PEAKS_OVER saying why. Autorange steps up to 1 V at
 the first such conversion (`core/acquire.rs`), with no reading of the 100 mV range - neither its value nor an OL -
 and 1 V's headroom carries the swing (measured: 50 Hz on 50 mV up to 1 Vpp, peaks +550 and -450 mV, reads on 1 V as
-through the 10 V range's divider, within 0.25 mV). It stays at least there - its search too - until five readings in a row have
-peaks under 80 % of the comparator's point, estimated from their conversions (their middle and 2.8 times half their
-swing: a conversion's filter averages much of a mains swing away, half the conversions' swing measured 0.51 of a
+through the 10 V range's divider, within 0.25 mV). It stays at least there - its search too - until five readings in a
+row have peaks under 80 % of the comparator's point, estimated from their conversions (their middle and 2.8 times half
+their swing: a conversion's filter averages much of a mains swing away, half the conversions' swing measured 0.51 of a
 50 Hz sine's peak, 0.39 of a 60 Hz one's); each time going back meets the peaks again at once it waits twice as long,
 so it never goes back and forth. Checked on the meter: every wrong reading marked at 50 and 60 Hz and either
 polarity, the mark from 160 mV peaks on; none on a steady +-130 mV or 0 V, after a range change too; a swing around

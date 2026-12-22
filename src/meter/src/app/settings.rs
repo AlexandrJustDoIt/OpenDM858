@@ -619,7 +619,7 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
     let test = vec![
         note(
             switch(if notes { "Test the reading" } else { "Limit test" }, app.meter.limits().on, Action::LimitToggle),
-            "PASS or FAIL on the Limits tab and on the bar graph",
+            "PASS when the reading as shown lies within the limits, both included",
         ),
         typed("Low limit", crate::keyboard::si_text(app.meter.limits().lo, units), KbTarget::LimitLo).off(off),
         typed("High limit", crate::keyboard::si_text(app.meter.limits().hi, units), KbTarget::LimitHi).off(off),

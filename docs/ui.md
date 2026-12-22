@@ -107,9 +107,9 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     highest, the average and the lowest reading as arrows on the plot's own scale with their values, and the
     deviation beside its band's edge. The value scale follows the readings down to one count of the read-out's last
     digit from top to bottom, so it resolves a tenth of that digit - the place the average and the deviation are
-    written in - and the noise under the last digit shows as what it is. A tap stops it and sets a cursor, a second one a window (the marks and the
-    count then cover the readings between them), a drag pans (back to now it is live again), LIVE returns to now. The
-    span is set in *Display*, or smoothly by two fingers to any span between.
+    written in - and the noise under the last digit shows as what it is. A tap stops it and sets a cursor, a second one
+    a window (the marks and the count then cover the readings between them), a drag pans (back to now it is live again),
+    LIVE returns to now. The span is set in *Display*, or smoothly by two fingers to any span between.
   - *Histogram:* the readings since the last clear, counted in steps of a tenth of the read-out's last digit and
     shown in at most forty bars of a round width: a tenth of a count each where the readings are that close, else
     two tenths, half a count, a count, two counts and so on. The scale is in percent of the readings and settles as
@@ -169,6 +169,12 @@ The section's Limits tab (`LimitsView` in `section.slint`, `bind::push_limits`),
 - *The test and its limits* at the right: the rows Settings > Measurement has (`settings::limit_rows`), without their
   lines of explanation, each centred on its row of digits. They are the settings' own components and their taps go
   through the same tables while the settings are shut; the keyboard opens over the screen and goes back to the tab.
+
+The decision rule is simple acceptance (ILAC G8:09/2019, a guard band of zero): the verdict is PASS when the reading
+as the read-out shows it - REL's reference taken off, in dB while dB is on - lies within the limits, both included, and
+FAIL past either. The reading's specification is not taken off the window, so for a reading within it of a limit the
+verdict is a risk shared with the user; for a margin, set the limits inside the tolerance by the specification shown
+beside the reading. Settings > Measurement says it under the test's switch.
 
 The view's rows stand on the frame's foot, 58 px apart, while the bar graph is on: switching the test on adds the bar
 graph's row of the limits' values and moves the section's top down, and the view stays where the finger is. Without
@@ -252,7 +258,8 @@ On the meter (`src/live.rs`) each turn measures, reads the touch screen and the 
 sets the properties, Slint redraws what changed into a frame of our own, and only those rectangles are copied into
 the framebuffer's two buffers. The reading is drawn twenty times a second and the bar graph whenever its conversion
 moved it a pixel - copied into the frame with no drawing of the screen at all (below); the section under the reading
-- the chart, the statistics, the count - ten times a second, and at once with whatever the user does. A finger goes the other way: evdev (`src/input/touch.rs`) gives every finger's down,
+- the chart, the statistics, the count - ten times a second, and at once with whatever the user does. A finger goes the
+  other way: evdev (`src/input/touch.rs`) gives every finger's down,
 move and up; `SlintView::touches` hands one finger to Slint as pointer events, so a held button shows pressed and a
 slider follows the finger, keeps one on the trend's grid and two of them for the chart (below); the callbacks
 they fire and the chart's gestures queue actions, which run on the `App` right after.
@@ -490,8 +497,8 @@ choices.
   is; the meter's own, timed against NTP (this run's or one kept from an earlier one) and the factory's (from its
   frequency file); and Yours, typed in ppm, which goes before the meter's own until BACK TO AUTOMATIC.
 - **A reading on a value of the user's** carries what that measurement adds - its reference's uncertainty and its own
-  scatter - on top of the data sheet's figure, and the line that gave the period reads "My calibration + 0.002 % + 3 µV" in place of "1 year"
-  ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
+  scatter - on top of the data sheet's figure, and the line that gave the period reads "My calibration + 0.002 % + 3 µV"
+  in place of "1 year" ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
 - **Power** (the last tile; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps' scale is AC
   current's calibration, so its steps take what power adds - each a page with the wiring drawn, ZERO or MEASURE,
   where it is while it measures, and what it found beside what power reads by the calibration in use, with SAVE and
@@ -699,10 +706,10 @@ The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), 
 and moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart
 is wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
 few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a frame
-([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a column holds a
-reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already fills the
-chart moves nothing and redraws nothing. The trend and the histogram share one place; the histogram's labels are
-items (`trend-ylabels`, `trend-xlabels`), the trend's are drawn with it (above). Only the view on show is computed.
+([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a
+column holds a reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already
+fills the chart moves nothing and redraws nothing. The trend and the histogram share one place; the histogram's labels
+are items (`trend-ylabels`, `trend-xlabels`), the trend's are drawn with it (above). Only the view on show is computed.
 The scripts set the simulator's noise with `noise F`, pick a view with `press Histogram` and check with `expect
 section`, `expect trend_span` and `expect trend_points`.
 
@@ -717,8 +724,9 @@ finger; `expect` checks the state and stops the script with its line number when
 - `cargo test` in `src/meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
   frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
   long folder scrolls and a drag through it installs nothing, a touch on a dimmed screen only wakes it, a second
-  finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the curtain's sheet follows a finger
-  and every frame of its way is what a whole frame draws, a locked screen takes a hold on the handle alone).
+  finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the
+  curtain's sheet follows a finger and every frame of its way is what a whole frame draws, a locked screen takes a hold
+  on the handle alone).
 - The trend under random fingers (`src/ui/fuzz.rs`): one and two fingers on the chart and beside it - taps, drags,
   pinches, pans, cancels, a third finger, and now and then two fingers kept down for seconds, pinching, turning and
   panning at once - with readings, clears, spans, scales, functions, ranges, REL and holds

@@ -3,6 +3,7 @@
 
 //! The settings kept across restarts: where they live, reading them back and writing them.
 
+use log::error;
 use std::path::PathBuf;
 
 use opendm858_dmm::core::limits::Limits;

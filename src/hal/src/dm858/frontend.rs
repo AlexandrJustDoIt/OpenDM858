@@ -498,11 +498,11 @@ pub struct Conversion {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PowerParts {
     /// The means: DC volts and amps.
-    pub volts: f32,
-    pub amps: f32,
+    pub volts: f64,
+    pub amps: f64,
     /// The true RMS, AC and DC together; NaN where the conversion did not measure it (the amps' on DC power).
-    pub volts_rms: f32,
-    pub amps_rms: f32,
+    pub volts_rms: f64,
+    pub amps_rms: f64,
 }
 
 impl PowerParts {
@@ -512,21 +512,21 @@ impl PowerParts {
         let (mut nv, mut vv, mut na, mut aa) = (0usize, 0.0f64, 0usize, 0.0f64);
         for p in parts {
             n += 1;
-            v += f64::from(p.volts);
-            a += f64::from(p.amps);
+            v += p.volts;
+            a += p.amps;
             if p.volts_rms.is_finite() {
                 nv += 1;
-                vv += f64::from(p.volts_rms).powi(2);
+                vv += p.volts_rms.powi(2);
             }
             if p.amps_rms.is_finite() {
                 na += 1;
-                aa += f64::from(p.amps_rms).powi(2);
+                aa += p.amps_rms.powi(2);
             }
         }
-        let rms = |sum: f64, k: usize| if k == 0 { f32::NAN } else { (sum / k as f64).sqrt() as f32 };
+        let rms = |sum: f64, k: usize| if k == 0 { f64::NAN } else { (sum / k as f64).sqrt() };
         (n > 0).then(|| PowerParts {
-            volts: (v / n as f64) as f32,
-            amps: (a / n as f64) as f32,
+            volts: v / n as f64,
+            amps: a / n as f64,
             volts_rms: rms(vv, nv),
             amps_rms: rms(aa, na),
         })
@@ -828,10 +828,7 @@ pub mod spidev {
                         break;
                     }
                     if tries == LAST_BIT_TRIES {
-                        eprintln!(
-                            "opendm858: spi: R{reg:02X} keeps its bit 0 at 0 after {} writes of {v:02x}",
-                            tries + 1
-                        );
+                        log::error!("spi: R{reg:02X} keeps its bit 0 at 0 after {} writes of {v:02x}", tries + 1);
                         break;
                     }
                     self.lost_one(reg);
@@ -852,7 +849,7 @@ pub mod spidev {
             }
             let each: Vec<String> =
                 lost.0.iter().enumerate().filter(|(_, n)| **n > 0).map(|(r, n)| format!("R{r:02X} {n}")).collect();
-            eprintln!("opendm858: spi: writes that lost their last bit, written again: {}", each.join(", "));
+            log::warn!("spi: writes that lost their last bit, written again: {}", each.join(", "));
             *lost = ([0; 64], Some(now));
         }
 

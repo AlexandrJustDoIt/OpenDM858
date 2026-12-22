@@ -59,7 +59,7 @@ impl Energy {
         if dt_ns == 0 {
             return;
         }
-        let amps = r.power.map(|p| f64::from(if ac { p.amps_rms } else { p.amps }));
+        let amps = r.power.map(|p| if ac { p.amps_rms } else { p.amps });
         match amps {
             Some(a) if r.is_measurement() && r.value.is_finite() && a.is_finite() => {
                 let dt = dt_ns as f64 * 1e-9;
@@ -109,8 +109,8 @@ mod tests {
 
     const MS: u64 = 1_000_000;
 
-    fn reading(t_ns: u64, aperture_ns: u64, watts: f64, amps: f32, status: Status) -> Reading {
-        let power = PowerParts { volts: 5.0, amps, volts_rms: f32::NAN, amps_rms: f32::NAN };
+    fn reading(t_ns: u64, aperture_ns: u64, watts: f64, amps: f64, status: Status) -> Reading {
+        let power = PowerParts { volts: 5.0, amps, volts_rms: f64::NAN, amps_rms: f64::NAN };
         Reading {
             seq: 0,
             t_ns,

@@ -18,6 +18,7 @@
 //! `OPEN_DM_TOUCH_LOG=1` logs every step; `OPEN_DM_TOUCH_TRACE=path` appends them as `t_ms id phase x y` lines (a
 //! trace the gesture tests can replay).
 
+use log::info;
 use std::io::Write;
 use std::time::Duration;
 

@@ -14,6 +14,7 @@
 #![cfg(target_os = "linux")]
 
 use super::calibration::UserCal;
+use log::{debug, info, warn};
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -1006,8 +1007,8 @@ impl<R: Shift595> StockFrontEnd<R> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        eprintln!(
-            "opendm858: power: the switch to the inputs read {}: written again{}",
+        warn!(
+            "power: the switch to the inputs read {}: written again{}",
             list(&wrong),
             if still.is_empty() { String::new() } else { format!(", and read {} after", list(&still)) }
         );
@@ -1047,7 +1048,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             let (_khz, duty) = counter_vals(ctc, ctb, cta, self.cal.crystal().0);
             let n = cta as u64;
             if super::trace() {
-                eprintln!("opendm858: freq harvest cta={cta} ctb={ctb} ctc={ctc}");
+                debug!("freq harvest cta={cta} ctb={ctb} ctc={ctc}");
             }
             self.freq_sum_ctb += ctb as u64;
             self.freq_sum_n += n;
@@ -1260,7 +1261,7 @@ impl<R: Shift595> StockFrontEnd<R> {
     /// More capacitance than the range takes: an overload, and a gate anew.
     fn cap_overload(&mut self, dbg: String, why: &str) -> Result<Option<RawReading>, FrontEndError> {
         if super::trace() {
-            eprintln!("opendm858: cap OL ({why}, range {})", self.config.range);
+            debug!("cap OL ({why}, range {})", self.config.range);
         }
         self.cap_gate_reset();
         self.last_debug = Some(format!("{dbg}{why}: overload"));
@@ -1337,19 +1338,14 @@ impl<R: Shift595> StockFrontEnd<R> {
                 // board); 25 C without the TMP275, as HYCON's example takes
                 let at = self.cold_junction().unwrap_or(25.0);
                 let g = die_gain(tcode, at);
-                eprintln!("opendm858: die sensor gain {g:.2} codes/K, read as {at:.2} C at its first probe");
+                info!("die sensor gain {g:.2} codes/K, read as {at:.2} C at its first probe");
                 self.die_gain = Some(g);
                 g
             }
         };
         let die = die_celsius(tcode, gain);
         self.die = Some(die);
-        eprintln!(
-            "opendm858: die {die:.3} C, {} ms (lo {:?} hi {:?})",
-            p.started.elapsed().as_millis(),
-            p.lo_codes,
-            p.codes
-        );
+        info!("die {die:.3} C, {} ms (lo {:?} hi {:?})", p.started.elapsed().as_millis(), p.lo_codes, p.codes);
         Ok(())
     }
 
@@ -1639,7 +1635,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 } else {
                     self.cap_ctr_restart();
                 }
-                eprintln!("opendm858: configure range={} rate={}", config.range, config.rate as u8);
+                info!("configure range={} rate={}", config.range, config.rate as u8);
                 self.settle_until =
                     Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
                 self.gate.reset();

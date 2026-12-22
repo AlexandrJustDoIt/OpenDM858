@@ -6,8 +6,8 @@ figures the same way, and keep the old ones while they are worth comparing again
 
 The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores (all four run since
 `kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), the CPU speed set
-by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on a framebuffer (no
-vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
+by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on a
+framebuffer (no vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
 
 ## Boot
 
@@ -130,10 +130,10 @@ Memory, the same runs (`VmRSS` / `VmHWM`): 22.8 / 25.0 MB before, 22.3 / 28.2 MB
 
 2026-12-12, the last build above beside one whose bar graph's track is no item of the screen (`ui.md`), the same way:
 ARMv7 release builds from `/tmp` on one RAM boot. The bar follows every conversion, and with open leads no conversion
-moves it, so the runs above do not show what a moving bar costs. Here the app ran on its simulated front end (`--live --display` without `--device`;
-`sim profile dm858`, `input 0.05`, `noise 0.005`: each conversion some two pixels of the bar off the last, so the bar
-moves at nearly every refresh of the panel). The simulated meter converts as fast as it is asked and takes a core's
-time doing so: the CPU loads are for comparing the two builds, not the real meter's.
+moves it, so the runs above do not show what a moving bar costs. Here the app ran on its simulated front end (`--live
+--display` without `--device`; `sim profile dm858`, `input 0.05`, `noise 0.005`: each conversion some two pixels of the
+bar off the last, so the bar moves at nearly every refresh of the panel). The simulated meter converts as fast as it is
+asked and takes a core's time doing so: the CPU loads are for comparing the two builds, not the real meter's.
 
 | The bar moving at every conversion | Its track items of the screen | Its track copied into the frame |
 |---|---|---|

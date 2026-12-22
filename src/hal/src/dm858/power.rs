@@ -587,12 +587,12 @@ impl PowerWatch {
             flags.insert(ConvFlags::UNSTEADY);
         }
         let parts = PowerParts {
-            volts: volts as f32,
-            amps: amps as f32,
-            volts_rms: (vv.max(0.0).sqrt() * s.volts_per_count) as f32,
+            volts,
+            amps,
+            volts_rms: vv.max(0.0).sqrt() * s.volts_per_count,
             amps_rms: match (self.ac, self.xx) {
-                (true, Some(xx)) => (xx.max(0.0).sqrt() * s.amps_per_count) as f32,
-                _ => f32::NAN,
+                (true, Some(xx)) => xx.max(0.0).sqrt() * s.amps_per_count,
+                _ => f64::NAN,
             },
         };
         let band_share = band.0 * band.1 / mean_power.max(f64::MIN_POSITIVE);
@@ -1022,13 +1022,9 @@ mod tests {
         assert_eq!(outs.len(), 20, "then one an update");
         let o = outs[19];
         let (volts, amps) = (56007.0 * s.volts_per_count, 9830.0 * s.amps_per_count);
-        assert!(
-            (f64::from(o.parts.volts) / volts - 1.0).abs() < 1e-6
-                && (f64::from(o.parts.amps) / amps - 1.0).abs() < 1e-6,
-            "{o:?}"
-        );
+        assert!((o.parts.volts / volts - 1.0).abs() < 1e-6 && (o.parts.amps / amps - 1.0).abs() < 1e-6, "{o:?}");
         assert!((o.watts / (volts * amps) - 1.0).abs() < 1e-6, "{} W, {} W", o.watts, volts * amps);
-        assert!((f64::from(o.parts.volts_rms) / volts - 1.0).abs() < 1e-6 && o.parts.amps_rms.is_nan());
+        assert!((o.parts.volts_rms / volts - 1.0).abs() < 1e-6 && o.parts.amps_rms.is_nan());
         assert_eq!(o.flags, ConvFlags::NONE);
     }
 
@@ -1053,7 +1049,7 @@ mod tests {
         // the 10 Ohm shunts' 3.3 Ohm at 9.57 mA: 31.6 mV
         let d = 3.3 * amps;
         let o = run(code(d));
-        assert!((f64::from(o.parts.volts) - (volts - d)).abs() < 1e-5, "{o:?}");
+        assert!((o.parts.volts - (volts - d)).abs() < 1e-5, "{o:?}");
         assert!((o.watts - (volts - d) * amps).abs() < 1e-8, "{} W", o.watts);
         assert_eq!(o.flags, ConvFlags::NONE);
         assert_eq!(run(code(3.6 * amps + 0.025)).flags, ConvFlags::SENSE_OPEN, "more than the path's ohms");
@@ -1063,7 +1059,7 @@ mod tests {
         let mut w = PowerWatch::new(false, scales());
         bench.sense = Some(code(1.0));
         let o = *bench.run(&mut w, START_DROP as usize + ZERO_TAKE + SWITCH_DROP as usize + 24).last().unwrap();
-        assert!((f64::from(o.parts.volts) - volts).abs() < 1e-5, "no scale for Sense LO: the volts at the jacks");
+        assert!((o.parts.volts - volts).abs() < 1e-5, "no scale for Sense LO: the volts at the jacks");
     }
 
     #[test]
@@ -1117,12 +1113,8 @@ mod tests {
             let watts = 9000.0 * 70000.0 / 2.0 * pf * s.amps_per_count * s.volts_per_count;
             let (vrms, irms) = (70000.0 / 2f64.sqrt() * s.volts_per_count, 9000.0 / 2f64.sqrt() * s.amps_per_count);
             assert!((mean(&|o| o.watts) / watts - 1.0).abs() < 2e-3, "pf {pf}: {} W, {} W", mean(&|o| o.watts), watts);
-            assert!((mean(&|o| f64::from(o.parts.volts_rms)) / vrms - 1.0).abs() < 2e-3);
-            assert!(
-                (mean(&|o| f64::from(o.parts.amps_rms)) / irms - 1.0).abs() < 2e-3,
-                "{} A",
-                mean(&|o| f64::from(o.parts.amps_rms))
-            );
+            assert!((mean(&|o| o.parts.volts_rms) / vrms - 1.0).abs() < 2e-3);
+            assert!((mean(&|o| o.parts.amps_rms) / irms - 1.0).abs() < 2e-3, "{} A", mean(&|o| o.parts.amps_rms));
             assert!(tail.iter().all(|o| !o.flags.contains(ConvFlags::UNSTEADY)));
             // a conversion on X times Y only: AC_XY_RUN of each cycle
             let cycle = AC_XY_RUN as usize + 2 * CHAIN_DROP as usize + AC_XX_TAKE;
@@ -1171,7 +1163,7 @@ mod tests {
         let outs = bench.run(&mut w, FIRST + 4);
         assert_eq!(outs.len(), 5, "then a conversion an update");
         let volts = 56007.0 * s.volts_per_count;
-        assert!(outs.iter().all(|o| (f64::from(o.parts.volts) / volts - 1.0).abs() < 1e-6), "{:?}", outs[0]);
+        assert!(outs.iter().all(|o| (o.parts.volts / volts - 1.0).abs() < 1e-6), "{:?}", outs[0]);
         assert_eq!(bench.restarts, 1);
         assert!(w.take_suspect().is_none());
     }

@@ -9,6 +9,7 @@
 //! uncertainty; power's steps, each against the meter's own DC volts or DC current ([`PowerJob`]); and the export to
 //! the USB stick.
 
+use log::{error, info};
 use std::path::{Path, PathBuf};
 
 use opendm858_dmm::core::config::{FilterKind, FilterSpec};
@@ -1510,8 +1511,8 @@ impl App {
             return;
         };
         if let Some(p) = r.power {
-            s.got.push(f64::from(p.volts));
-            s.amps.push(f64::from(p.amps));
+            s.got.push(p.volts);
+            s.amps.push(p.amps);
         }
         if r.timestamp_ns < t0 + COUNTS_AFTER_NS {
             return;

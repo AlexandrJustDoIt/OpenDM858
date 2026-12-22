@@ -8,6 +8,7 @@
 //! acts on the app as its own controls do, and hands the responses back. The servers run while the setting has them
 //! on (Settings > Network); the language is the setting's too.
 
+use log::{error, info, warn};
 use std::sync::Arc;
 
 use opendm858_dmm::scpi::{Executor, Input, Output};

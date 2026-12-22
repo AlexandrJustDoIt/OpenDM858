@@ -23,6 +23,8 @@ opendm858-dmm = { path = "src/dmm" }
 opendm858-render = { path = "src/render" }
 opendm858-remote = { path = "src/remote" }
 libc = "0.2"
+# the standard logging facade: the crates log through its macros, the meter writes the lines (log_sink.rs)
+log = "0.4"
 
 # Every crate's lint policy (`[lints] workspace = true`), on top of rustc's and Clippy's defaults, which CI denies
 # (`cargo clippy -- -D warnings`). A crate's stricter rule of its own stays in its root: dmm and render forbid unsafe

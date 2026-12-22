@@ -20,6 +20,7 @@
 //! A die probe - the chip's own temperature read between two readings - runs in the driver's reads; on a watched
 //! function the watch stops for it and starts over after it, on the chip's own timing as after a configure.
 
+use log::{debug, warn};
 use std::time::Instant;
 
 mod polled;
@@ -501,8 +502,8 @@ impl Watch {
         let s = self.pacer.stats;
         let d: Vec<u64> = s.iter().zip(self.shown.1.iter()).map(|(a, b)| a.saturating_sub(*b)).collect();
         self.pacer.stats[11] = 0;
-        eprintln!(
-            "opendm858: native {:?} over {:.1} s: looks {} set {} taken {} probed {} skipped {} lost-phase {} scan {} worst-late {} us; period {} ns +-{}",
+        debug!(
+            "native {:?} over {:.1} s: looks {} set {} taken {} probed {} skipped {} lost-phase {} scan {} worst-late {} us; period {} ns +-{}",
             self.cfg.function,
             (now - self.shown.0) as f64 / 1e9,
             d[0],
@@ -583,8 +584,8 @@ fn log_suspect<F: FrontEnd>(fe: &mut F, s: &Suspect) {
         Ok(()) => regs.iter().map(|r| format!("{r:02x}")).collect::<Vec<_>>().join(" "),
         Err(e) => format!("unread ({e:?})"),
     };
-    eprintln!(
-        "opendm858: power: the first conversion after a start read the volts' mean {} counts, their noise {} against \
+    warn!(
+        "power: the first conversion after a start read the volts' mean {} counts, their noise {} against \
          the zero's {:.0}: {}; R20-36 {regs}",
         s.y,
         s.noise,
@@ -702,7 +703,7 @@ impl<F: FrontEnd> Converter for Native<F> {
                 let Some(pw) = w.power.as_mut() else { return Ok(Poll::New(w.conversion(fe, &data, seen)?)) };
                 let (out, act) = pw.update(seen.index, &block);
                 if power_debug() {
-                    eprintln!("opendm858: power {} {block:?} -> {:?} {act:?} {out:?}", seen.index, pw.phase());
+                    debug!("power {} {block:?} -> {:?} {act:?} {out:?}", seen.index, pw.phase());
                 }
                 if let Some(s) = pw.take_suspect() {
                     log_suspect(fe, &s);

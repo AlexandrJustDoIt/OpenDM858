@@ -1,12 +1,21 @@
 # DM858: stock action scheme for the modes caught in the capture (strace 2026-11-20)
 
-> **Reference material for manual checking (observations/correlations).** It does not confirm the Q->load semantics and does not define a safe state. The 595 latch is unreadable; the current state is unknown. HY3131 configs are a best-effort reconstruction from strace (patches/window attribution possible); for some states they are incomplete and are filled in from the nearest base table (marked `*`). Cross-check with `docs/dm858-595-hy3131-pairs-observed.md`, the raw `bd_strace.log`, `analyze_strace3.py`, `build_pairs.py`. **Do not apply DM858 10A / range 6 (current) / Ω 2WR range 6.**
+> **Reference material for manual checking (observations/correlations).** It does not confirm the Q->load semantics and
+> does not define a safe state. The 595 latch is unreadable; the current state is unknown. HY3131 configs are a
+> best-effort reconstruction from strace (patches/window attribution possible); for some states they are incomplete and
+> are filled in from the nearest base table (marked `*`). Cross-check with `docs/dm858-595-hy3131-pairs-observed.md`,
+> the raw `bd_strace.log`, `analyze_strace3.py`, `build_pairs.py`. **Do not apply DM858 10A / range 6 (current) / Ω 2WR
+> range 6.**
 
 ## General order (stock, RE `CRIGOL_ADC_UpdateConfig`/`ADCInitial`/`Switch595`)
 For each configuration change:
-1. **HY3131** - write the 52-byte config (26 `{reg,value}` pairs) through `ADCInitial`: **26 separate 2-byte SPI writes** `[reg<<1, value]` in register order `14 1e 1f 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36` (SPI mode 0, 8 bits, 1 MHz; stock `/dev/spidev3.0`, 6.12 `/dev/spidev0.0`).
-2. **595** - if the computed mode byte differs from the cached `m_595Mode`, latch the byte into the 595 (`write(fd, &byte, 1)` / equivalent bit-bang). If the byte is unchanged, there is no write.
-   - Bit-bang: **MSB-first** over bits `b7..b0` on SER, one SRCLK clock per bit, then an RCLK pulse. Mapping **`Qn=bn`**. Pins: PE8=RCLK(GPIO136), PE9=SER(GPIO137), PE10=SRCLK(GPIO138).
+1. **HY3131** - write the 52-byte config (26 `{reg,value}` pairs) through `ADCInitial`: **26 separate 2-byte SPI
+   writes** `[reg<<1, value]` in register order `14 1e 1f 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34
+   35 36` (SPI mode 0, 8 bits, 1 MHz; stock `/dev/spidev3.0`, 6.12 `/dev/spidev0.0`).
+2. **595** - if the computed mode byte differs from the cached `m_595Mode`, latch the byte into the 595 (`write(fd,
+   &byte, 1)` / equivalent bit-bang). If the byte is unchanged, there is no write.
+   - Bit-bang: **MSB-first** over bits `b7..b0` on SER, one SRCLK clock per bit, then an RCLK pulse. Mapping
+     **`Qn=bn`**. Pins: PE8=RCLK(GPIO136), PE9=SER(GPIO137), PE10=SRCLK(GPIO138).
    - In stock, the decision to write or not was made from the `m_595Mode` cache; the hardware latch is unreadable.
 
 ## Ω 2WR, range 2 (1 kΩ reported)
@@ -17,7 +26,8 @@ For each configuration change:
 - **Filled in from @0x52e9c r1:** regs ['2a', '2d', '31'] (marked `*` because they were missing from the burst)
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2020 21cf 2216 2390 2485 2510 2600 2755 2800 2900 2a00* 2b00 2c00 2d60* 2e00 2f94 3080 31d2* 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 2020 21cf 2216 2390 2485 2510 2600 2755 2800 2900 2a00* 2b00 2c00 2d60* 2e00 2f94 3080 31d2* 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 2WR, range 3 (10 kΩ)
@@ -28,7 +38,8 @@ For each configuration change:
 - **Filled in from @0x52e9c r1:** regs ['2a', '2d', '31'] (marked `*` because they were missing from the burst)
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2020 21cf 2216 2390 2485 2510 2600 2755 2800 2900 2a00* 2b00 2c00 2d60* 2e00 2f94 3080 31d2* 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 2020 21cf 2216 2390 2485 2510 2600 2755 2800 2900 2a00* 2b00 2c00 2d60* 2e00 2f94 3080 31d2* 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 2WR, range 4 (100 kΩ)
@@ -38,7 +49,8 @@ For each configuration change:
 - **HY3131 source:** observed std 17, incomplete; no match with base found (comp<20) - full capture required; match none
 - **Missing (absent from burst and base):** ['20', '23', '28', '2a', '2b', '2e', '34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20?? 21cf 2216 23?? 2485 2520 2600 2755 28?? 2900 2a?? 2b?? 2c00 2d00 2e?? 2f94 3080 31d2 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 20?? 21cf 2216 23?? 2485 2520 2600 2755 28?? 2900 2a?? 2b?? 2c00 2d00 2e?? 2f94 3080 31d2 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 2WR, range 5 (1 MΩ)
@@ -48,7 +60,8 @@ For each configuration change:
 - **HY3131 source:** observed std 18, incomplete; no match with base found - full capture required; match none
 - **Missing (absent from burst and base):** ['24', '26', '27', '2f', '33', '34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20c0 21cf 2216 2393 24?? 2500 26?? 27?? 2855 2900 2a00 2b08 2c00 2d00 2e80 2f?? 3080 31d0 323c 33?? 34?? 35?? 36??`
+  `1400 1e00 1f00 20c0 21cf 2216 2393 24?? 2500 26?? 27?? 2855 2900 2a00 2b08 2c00 2d00 2e80 2f?? 3080 31d0 323c 33??
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 2WR, range 6 (10 MΩ, observed)
@@ -58,7 +71,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x528ec r5
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2060 2100 2202 2388 2401 2501 2600 2755 2831 2900 2a22 2b00 2c00 2d09 2e28 2fa0 3080 31c7 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 2060 2100 2202 2388 2401 2501 2600 2755 2831 2900 2a22 2b00 2c00 2d09 2e28 2fa0 3080 31c7 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## DCV manual, range 3 (100 V)
@@ -68,7 +82,8 @@ For each configuration change:
 - **HY3131 source:** observed; nearest burst before FM (window attribution), std 23, diff 1/23; match @0x528ec r5
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2060 2100 2202 2388 2401 2501 2600 2755 2831 2900 2a22 2b00 2c00 2d09 2e28 2fa0 3080 31c7 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 2060 2100 2202 2388 2401 2501 2600 2755 2831 2900 2a22 2b00 2c00 2d09 2e28 2fa0 3080 31c7 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x07` -> `Qn=bn`: Q2, Q1, Q0; SER sequence `0,0,0,0,0,1,1,1`.
 
 ## DCV Auto (entry via r0)
@@ -78,7 +93,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x528ec r2
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2060 2100 2202 238c 2435 2501 2600 2755 2831 2900 2a00 2b00 2c00 2d00 2e08 2f81 3080 31c7 323c 3360 34?? 35?? 36??`
+  `1400 1e00 1f00 2060 2100 2202 238c 2435 2501 2600 2755 2831 2900 2a00 2b00 2c00 2d00 2e08 2f81 3080 31c7 323c 3360
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x03` -> `Qn=bn`: Q1, Q0; SER sequence `0,0,0,0,0,0,1,1`.
 
 ## CONT
@@ -88,7 +104,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x52d30 r6
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20c0 21cf 2200 2393 2485 2520 2600 2755 2800 2900 2a00 2b40 2c60 2d00 2e44 2f94 3080 31d3 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 20c0 21cf 2200 2393 2485 2520 2600 2755 2800 2900 2a00 2b40 2c60 2d00 2e44 2f94 3080 31d3 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## ACV manual, range 4 (750 V)
@@ -97,7 +114,8 @@ For each configuration change:
 - **595 note:** transition 0x07->0x04, settled 0x04
 - **HY3131 source:** observed std 26, diff 1/26 (reg 29: e0 observed vs f8 base); match @0x52a58 r4
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2204 2303 2452 2510 26a0 2795 2831 29e0 2a22 2b00 2cd0 2d00 2e28 2fa0 3080 31c7 3238 332c 3400 3550 360c`
+  `1400 1e00 1f00 20f6 21dd 2204 2303 2452 2510 26a0 2795 2831 29e0 2a22 2b00 2cd0 2d00 2e28 2fa0 3080 31c7 3238 332c
+  3400 3550 360c`
 - **Step 2 (595, on mode change):** latch `0x04` -> `Qn=bn`: Q2; SER sequence `0,0,0,0,0,1,0,0`.
 
 ## ACV Auto (entry via r0)
@@ -107,7 +125,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x52a58 r0
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2207 2303 2452 25d0 26b0 2795 2811 29e0 2a00 2b00 2c00 2d00 2e08 2f91 3080 31c7 323a 3328 34?? 35?? 36??`
+  `1400 1e00 1f00 20f6 21dd 2207 2303 2452 25d0 26b0 2795 2811 29e0 2a00 2b00 2c00 2d00 2e08 2f91 3080 31c7 323a 3328
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x00` -> `Qn=bn`: -; SER sequence `0,0,0,0,0,0,0,0`.
 
 ## DCI manual, range 5 (DM858E 3A; do not apply 10A/r6)
@@ -117,7 +136,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23 (reg 22: 13 vs 17); match @0x52bc4 r3
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2000 2100 2213 2388 2495 2531 2600 2755 2831 2900 2a00 2b00 2c00 2d00 2e00 2f80 3080 31c7 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 2000 2100 2213 2388 2495 2531 2600 2755 2831 2900 2a00 2b00 2c00 2d00 2e00 2f80 3080 31c7 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x06` -> `Qn=bn`: Q2, Q1; SER sequence `0,0,0,0,0,1,1,0`.
 
 ## DCI Auto (entry via r0)
@@ -127,7 +147,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 2/23; match @0x52a58 r0
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2811 29f8 2a00 2b00 2c00 2d00 2e08 2f91 3080 31c7 323a 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2811 29f8 2a00 2b00 2c00 2d00 2e08 2f91 3080 31c7 323a 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x1e` -> `Qn=bn`: Q4, Q3, Q2, Q1; SER sequence `0,0,0,1,1,1,1,0`.
 
 ## ACI manual, range 5 (observed transition, DM858E)
@@ -137,7 +158,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x52d30 r3
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2092 21dd 2207 2303 2452 25d0 2690 2725 2811 29e0 2a00 2b00 2c00 2d00 2e00 2f90 3080 31c7 323d 3328 34?? 35?? 36??`
+  `1400 1e00 1f00 2092 21dd 2207 2303 2452 25d0 2690 2725 2811 29e0 2a00 2b00 2c00 2d00 2e00 2f90 3080 31c7 323d 3328
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x06` -> `Qn=bn`: Q2, Q1; SER sequence `0,0,0,0,0,1,1,0`.
 
 ## ACI Auto (entry via r0)
@@ -147,7 +169,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x52bc4 r5
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 2052 21dd 2207 2303 2400 2593 2680 2725 2811 29e0 2a00 2b00 2c00 2d00 2e00 2f90 3080 31c7 323d 3328 34?? 35?? 36??`
+  `1400 1e00 1f00 2052 21dd 2207 2303 2400 2593 2680 2725 2811 29e0 2a00 2b00 2c00 2d00 2e00 2f90 3080 31c7 323d 3328
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x1e` -> `Qn=bn`: Q4, Q3, Q2, Q1; SER sequence `0,0,0,1,1,1,1,0`.
 
 ## CAP manual, range 7 (10 mF)
@@ -156,7 +179,8 @@ For each configuration change:
 - **595 note:** transition 0x04->0x02, settled 0x02
 - **HY3131 source:** observed std 26, diff 0/26; match @0x52710 r0
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1470 1e00 1f00 2072 21de 22a4 2393 2485 2511 2600 2755 2855 2900 2a80 2b00 2c08 2d00 2e00 2f8e 3080 31c2 323c 332c 3400 3500 3600`
+  `1470 1e00 1f00 2072 21de 22a4 2393 2485 2511 2600 2755 2855 2900 2a80 2b00 2c08 2d00 2e00 2f8e 3080 31c2 323c 332c
+  3400 3500 3600`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## CAP Auto (entry via r3)
@@ -165,7 +189,8 @@ For each configuration change:
 - **595 note:** no 595 write observed (stayed 0x02)
 - **HY3131 source:** observed std 26, diff 1/26; match @0x52a58 r4
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2204 2303 2452 2510 26a0 2795 2831 29f0 2a22 2b00 2cd0 2d00 2e28 2fa0 3080 31c7 3238 332c 3400 3550 360c`
+  `1400 1e00 1f00 20f6 21dd 2204 2303 2452 2510 26a0 2795 2831 29f0 2a22 2b00 2cd0 2d00 2e28 2fa0 3080 31c7 3238 332c
+  3400 3550 360c`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Freq, range 4 (750 V)
@@ -174,7 +199,8 @@ For each configuration change:
 - **595 note:** settled 0x04 (in window)
 - **HY3131 source:** observed std 26, diff 1/26 (reg 29: f0 vs f8); match @0x52a58 r4
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2204 2303 2452 2510 26a0 2795 2831 29f0 2a22 2b00 2cd0 2d00 2e28 2fa0 3080 31c7 3238 332c 3400 3550 360c`
+  `1400 1e00 1f00 20f6 21dd 2204 2303 2452 2510 26a0 2795 2831 29f0 2a22 2b00 2cd0 2d00 2e28 2fa0 3080 31c7 3238 332c
+  3400 3550 360c`
 - **Step 2 (595, on mode change):** latch `0x04` -> `Qn=bn`: Q2; SER sequence `0,0,0,0,0,1,0,0`.
 
 ## Freq Auto (entry via r2)
@@ -183,7 +209,8 @@ For each configuration change:
 - **595 note:** settled 0x00 (0x04 later - transition to 4WR)
 - **HY3131 source:** observed std 26, diff 1/26; match @0x52a58 r1
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2831 29f8 2a22 2b00 2c00 2dd0 2e88 2fa0 309c 31c7 3238 3320 3400 3550 360c`
+  `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2831 29f8 2a22 2b00 2c00 2dd0 2e88 2fa0 309c 31c7 3238 3320
+  3400 3550 360c`
 - **Step 2 (595, on mode change):** latch `0x00` -> `Qn=bn`: -; SER sequence `0,0,0,0,0,0,0,0`.
 
 ## Ω 4WR manual, range 6 (50 MΩ)
@@ -192,7 +219,8 @@ For each configuration change:
 - **595 note:** transition 0x04->0x02, settled 0x02
 - **HY3131 source:** observed std 26, diff 1/26; match @0x52a58 r1
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2831 29f8 2a22 2b00 2c00 2dd0 2e88 2fa0 309c 31c7 3238 3320 3400 3550 360c`
+  `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2831 29f8 2a22 2b00 2c00 2dd0 2e88 2fa0 309c 31c7 3238 3320
+  3400 3550 360c`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 4WR Auto (entry via r3)
@@ -202,7 +230,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 1/23; match @0x52e9c r6
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20c0 21cf 2213 2393 24a7 2520 2600 2755 2800 2900 2a00 2b40 2c60 2d00 2e44 2f94 3080 31d3 3233 3320 34?? 35?? 36??`
+  `1400 1e00 1f00 20c0 21cf 2213 2393 24a7 2520 2600 2755 2800 2900 2a00 2b40 2c60 2d00 2e44 2f94 3080 31d3 3233 3320
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## DIODE
@@ -212,7 +241,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 0/23; match @0x52e9c r4
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20c0 21cf 2216 2393 2485 2500 2600 2755 2855 2900 2a00 2b08 2c00 2d00 2e80 2f86 3080 31d0 323c 33a0 34?? 35?? 36??`
+  `1400 1e00 1f00 20c0 21cf 2216 2393 2485 2500 2600 2755 2855 2900 2a00 2b08 2c00 2d00 2e80 2f86 3080 31d0 323c 33a0
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 2WR manual, range 6 (intermediate event 05:24:17, before 2WR Auto)
@@ -222,7 +252,8 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 0/23; event interpretation ambiguous; match @0x52e9c r4
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20c0 21cf 2216 2393 2485 2500 2600 2755 2855 2900 2a00 2b08 2c00 2d00 2e80 2f86 3080 31d0 323c 33a0 34?? 35?? 36??`
+  `1400 1e00 1f00 20c0 21cf 2216 2393 2485 2500 2600 2755 2855 2900 2a00 2b08 2c00 2d00 2e80 2f86 3080 31d0 323c 33a0
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 
 ## Ω 2WR Auto (entry via r3)
@@ -232,6 +263,7 @@ For each configuration change:
 - **HY3131 source:** observed std 23, diff 0/23; match @0x52d30 r5
 - **Missing (absent from burst and base):** ['34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
-  `1400 1e00 1f00 20c0 21cf 2216 2393 2435 2520 2600 2755 2800 2900 2a00 2b40 2c06 2d00 2e44 2f94 3080 31d2 323c 33a0 34?? 35?? 36??`
+  `1400 1e00 1f00 20c0 21cf 2216 2393 2435 2520 2600 2755 2800 2900 2a00 2b40 2c06 2d00 2e44 2f94 3080 31d2 323c 33a0
+  34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x02` -> `Qn=bn`: Q1; SER sequence `0,0,0,0,0,0,1,0`.
 

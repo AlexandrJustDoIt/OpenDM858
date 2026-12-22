@@ -8,6 +8,7 @@
 //! the core's last snapshot, turns the screens' requests into core commands, and gives the newest reading in the form
 //! the read-outs format.
 
+use log::warn;
 use std::sync::Arc;
 use std::time::Duration;
 
