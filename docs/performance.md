@@ -387,10 +387,11 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
 
 - **Screen:** `OPEN_DM_UI_STATS=1` before `opendm858 --live ...` logs every 5 s: frames (changed, and those that
   drew the whole screen), readings a second, draw average and worst (with the worst's time on the CPU: the rest the
-  loop was not running), with the copy, pixels a frame, the time the loop takes to hand the Remote UI its frames and
-  whole screens, what the encoder thread did (frames encoded, frames skipped while nobody watched, whole screens, and
-  its own CPU load), the loop's context switches (voluntary and forced) and CPU load, the SoC temperature and the
-  fastest core's clock.
+  loop was not running), with the copy, the draws that changed nothing and their average (a still page drawn again
+  at its pace: no frame, so in no frame's time), pixels a frame, the time the loop takes to hand the Remote UI its
+  frames and whole screens, what the encoder thread did (frames encoded, frames skipped while nobody watched, whole
+  screens, and its own CPU load), the loop's context switches (voluntary and forced) and CPU load, the SoC temperature
+  and the fastest core's clock.
   `opendm858 --ui-bench` times the Slint UI without hardware (creation, first frame, whole frames, reading changes
   and what each part of the screen costs in them, the section alone in each view, the curtain opening, closing,
   open and under a finger): on a PC only for comparing two builds.
