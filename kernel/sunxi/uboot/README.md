@@ -16,7 +16,11 @@ Open questions before it can boot the DM858:
 
 - **DRAM parameters.** Read from the stock device tree (`dram` node): DDR3, **480 MHz** (`dram_clk = 0x1e0`), 2 GiB.
   `CONFIG_DRAM_CLK=480`. The first FEL test with the Bananapi 576 MHz value hung the SPL in DRAM init; the clock is the
-  fix, but the timing delays (tpr0..tpr13) have not been compared against U-Boot's compile-time defaults yet.
+  fix, but the timing delays (tpr0..tpr13) have not been compared against U-Boot's compile-time defaults yet: the
+  controller's timing and PHY registers still differ from the stock's.
+- **Memory bus.** `patches/0002` sets it as the stock's boot loader does, read on the meter's running stock: every
+  master unlimited (all port configs 0, `bwcr` 0x0f, `mapr` 0) and the bus at 400 MHz (PLL_PERIPH0(2X) / 3). Mainline's
+  R40 table limited every master in 1 µs windows, put the CPU first and ran the bus at 300 MHz.
 - **Boot path.** Nothing is written yet. The safe first test is FEL over USB (the R40 boot ROM, entered via
   `reboot efex` on the stock system), which needs a USB connection and `sunxi-fel`. Writing to the eMMC at 8 KiB needs
   the full stock backup and a recovery plan.
