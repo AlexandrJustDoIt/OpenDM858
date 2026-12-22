@@ -612,11 +612,18 @@ pub fn temperature_names(
         RtdCurve::Its3926 => "92",
     };
     let ther = match p.ntc_curve {
+        Some(ThermistorCurve::Ysi44001) => "100",
+        Some(ThermistorCurve::Ysi44002) => "300",
+        Some(ThermistorCurve::Ysi44003) => "1000",
         Some(ThermistorCurve::Ysi44004) => "2252",
         Some(ThermistorCurve::Ysi44005) => "3000",
         Some(ThermistorCurve::Ysi44007) => "5000",
-        Some(ThermistorCurve::Ysi44006) => "10000",
+        Some(ThermistorCurve::Ysi44017) => "6000",
+        Some(ThermistorCurve::Ysi44016 | ThermistorCurve::Ysi44006) => "10000",
         Some(ThermistorCurve::Ysi44008) => "30000",
+        Some(ThermistorCurve::Ysi44011) => "100000",
+        Some(ThermistorCurve::Ysi44014) => "300000",
+        Some(ThermistorCurve::Ysi44015) => "1000000",
         // the beta model: its R25 as the stock's types name them, a figure of its own otherwise
         None => match p.ntc_r25 {
             5_000.0 => "5000",

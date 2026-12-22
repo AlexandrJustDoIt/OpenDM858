@@ -248,82 +248,193 @@ pub fn rtd_temp(ratio: f64, curve: RtdCurve) -> Option<f64> {
     (RTD_MIN_C..=curve.max_c()).contains(&t).then_some(t)
 }
 
-/// A thermistor curve: the Steinhart-Hart coefficients of a YSI 44000-series part, as the stock DM858 has them (its
-/// thermistor types, 2.2 to 30 kOhm).
+/// A thermistor curve: a YSI 44000-series part's Steinhart-Hart coefficients. Five are the stock DM858's own (its
+/// thermistor types, 2.2 to 30 kOhm: Omega's published coefficients for those parts); the other eight are fitted to
+/// YSI's catalogue - each part's resistance at 25 C, its beta over 0 to 50 C and its 25/125 C ratio, three facts for
+/// the three coefficients. Each +/-0.1 C part (44033, 44031 and the rest) is on its +/-0.2 C twin's curve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThermistorCurve {
-    /// 2252 ohm at 25 C.
+    /// 100 ohm at 25 C (L mix).
+    Ysi44001,
+    /// 300 ohm (L mix).
+    Ysi44002,
+    /// 1 kohm (L mix); 44035 its +/-0.1 C twin.
+    Ysi44003,
+    /// 2252 ohm (B mix); 44033.
     Ysi44004,
-    /// 3000 ohm at 25 C.
+    /// 3 kohm (B mix); 44030.
     Ysi44005,
-    /// 5000 ohm at 25 C.
+    /// 5 kohm (B mix); 44034.
     Ysi44007,
-    /// 10 kohm at 25 C.
+    /// 6 kohm (B mix); 44037.
+    Ysi44017,
+    /// 10 kohm, B mix; 44036.
+    Ysi44016,
+    /// 10 kohm, H mix; 44031.
     Ysi44006,
-    /// 30 kohm at 25 C.
+    /// 30 kohm (H mix); 44032.
     Ysi44008,
+    /// 100 kohm (H mix).
+    Ysi44011,
+    /// 300 kohm (H mix).
+    Ysi44014,
+    /// 1 Mohm (H mix).
+    Ysi44015,
 }
 
 impl ThermistorCurve {
-    pub const ALL: [ThermistorCurve; 5] = [
+    /// The series by resistance at 25 C.
+    pub const ALL: [ThermistorCurve; 13] = [
+        ThermistorCurve::Ysi44001,
+        ThermistorCurve::Ysi44002,
+        ThermistorCurve::Ysi44003,
         ThermistorCurve::Ysi44004,
         ThermistorCurve::Ysi44005,
         ThermistorCurve::Ysi44007,
+        ThermistorCurve::Ysi44017,
+        ThermistorCurve::Ysi44016,
         ThermistorCurve::Ysi44006,
         ThermistorCurve::Ysi44008,
+        ThermistorCurve::Ysi44011,
+        ThermistorCurve::Ysi44014,
+        ThermistorCurve::Ysi44015,
     ];
 
     /// A, B and C of 1/T = A + B ln R + C (ln R)^3 (T in kelvin, R in ohm).
     pub const fn coefficients(self) -> (f64, f64, f64) {
         match self {
+            // the stock's five
             ThermistorCurve::Ysi44004 => (1.468e-3, 2.383e-4, 1.007e-7),
             ThermistorCurve::Ysi44005 => (1.403e-3, 2.373e-4, 9.827e-8),
             ThermistorCurve::Ysi44007 => (1.285e-3, 2.362e-4, 9.285e-8),
             ThermistorCurve::Ysi44006 => (1.032e-3, 2.387e-4, 1.58e-7),
             ThermistorCurve::Ysi44008 => (9.376e-4, 2.208e-4, 1.276e-7),
+            // fitted to the catalogue's R25, beta 0/50 C and 25/125 C ratio
+            ThermistorCurve::Ysi44001 => (1.777_013_750_9e-3, 3.386_836_419_7e-4, 1.772_072_803_6e-7),
+            ThermistorCurve::Ysi44002 => (1.624_147_179_3e-3, 2.949_469_945_8e-4, 2.562_797_157_3e-7),
+            ThermistorCurve::Ysi44003 => (1.372_411_456_7e-3, 2.777_871_332_1e-4, 1.902_792_174_1e-7),
+            ThermistorCurve::Ysi44017 => (1.242_613_617_9e-3, 2.358_029_843_5e-4, 9.117_851_057_5e-8),
+            ThermistorCurve::Ysi44016 => (1.125_089_546_6e-3, 2.347_470_857_4e-4, 8.553_040_963_1e-8),
+            ThermistorCurve::Ysi44011 => (8.287_131_891_5e-4, 2.040_133_676_8e-4, 1.156_694_069_7e-7),
+            ThermistorCurve::Ysi44014 => (8.182_457_668_1e-4, 1.850_403_828_1e-4, 1.007_673_806_5e-7),
+            ThermistorCurve::Ysi44015 => (8.068_004_130_1e-4, 1.678_034_057_8e-4, 8.681_501_945_2e-8),
         }
     }
 
     /// The part's nominal resistance at 25 C (ohm).
     pub const fn r25(self) -> f64 {
         match self {
+            ThermistorCurve::Ysi44001 => 100.0,
+            ThermistorCurve::Ysi44002 => 300.0,
+            ThermistorCurve::Ysi44003 => 1000.0,
             ThermistorCurve::Ysi44004 => 2252.0,
             ThermistorCurve::Ysi44005 => 3000.0,
             ThermistorCurve::Ysi44007 => 5000.0,
-            ThermistorCurve::Ysi44006 => 10_000.0,
+            ThermistorCurve::Ysi44017 => 6000.0,
+            ThermistorCurve::Ysi44016 | ThermistorCurve::Ysi44006 => 10_000.0,
             ThermistorCurve::Ysi44008 => 30_000.0,
+            ThermistorCurve::Ysi44011 => 100_000.0,
+            ThermistorCurve::Ysi44014 => 300_000.0,
+            ThermistorCurve::Ysi44015 => 1_000_000.0,
+        }
+    }
+
+    /// The catalogue's beta over 0 to 50 C (K): what tells the two 10 kohm parts apart.
+    pub const fn beta(self) -> f64 {
+        match self {
+            ThermistorCurve::Ysi44001 => 2854.0,
+            ThermistorCurve::Ysi44002 => 3118.0,
+            ThermistorCurve::Ysi44003 => 3271.0,
+            ThermistorCurve::Ysi44004
+            | ThermistorCurve::Ysi44005
+            | ThermistorCurve::Ysi44007
+            | ThermistorCurve::Ysi44017
+            | ThermistorCurve::Ysi44016 => 3891.0,
+            ThermistorCurve::Ysi44006 => 3574.0,
+            ThermistorCurve::Ysi44008 => 3810.0,
+            ThermistorCurve::Ysi44011 => 3988.0,
+            ThermistorCurve::Ysi44014 => 4276.0,
+            ThermistorCurve::Ysi44015 => 4582.0,
+        }
+    }
+
+    /// The top of the part's span (C): its maximum working temperature, 100 C for the L-mix parts, 150 C for the rest.
+    pub const fn max_c(self) -> f64 {
+        match self {
+            ThermistorCurve::Ysi44001 | ThermistorCurve::Ysi44002 | ThermistorCurve::Ysi44003 => 100.0,
+            _ => 150.0,
         }
     }
 
     /// The YSI part it is.
     pub const fn part(self) -> &'static str {
         match self {
+            ThermistorCurve::Ysi44001 => "YSI 44001A",
+            ThermistorCurve::Ysi44002 => "YSI 44002A",
+            ThermistorCurve::Ysi44003 => "YSI 44003A",
             ThermistorCurve::Ysi44004 => "YSI 44004",
             ThermistorCurve::Ysi44005 => "YSI 44005",
             ThermistorCurve::Ysi44007 => "YSI 44007",
+            ThermistorCurve::Ysi44017 => "YSI 44017",
+            ThermistorCurve::Ysi44016 => "YSI 44016",
             ThermistorCurve::Ysi44006 => "YSI 44006",
             ThermistorCurve::Ysi44008 => "YSI 44008",
+            ThermistorCurve::Ysi44011 => "YSI 44011",
+            ThermistorCurve::Ysi44014 => "YSI 44014",
+            ThermistorCurve::Ysi44015 => "YSI 44015",
+        }
+    }
+
+    /// The +/-0.1 C part on the same curve, where there is one.
+    pub const fn twin(self) -> Option<&'static str> {
+        match self {
+            ThermistorCurve::Ysi44003 => Some("44035"),
+            ThermistorCurve::Ysi44004 => Some("44033"),
+            ThermistorCurve::Ysi44005 => Some("44030"),
+            ThermistorCurve::Ysi44007 => Some("44034"),
+            ThermistorCurve::Ysi44017 => Some("44037"),
+            ThermistorCurve::Ysi44016 => Some("44036"),
+            ThermistorCurve::Ysi44006 => Some("44031"),
+            ThermistorCurve::Ysi44008 => Some("44032"),
+            _ => None,
         }
     }
 
     /// The word the settings file keeps it by.
     pub const fn word(self) -> &'static str {
         match self {
+            ThermistorCurve::Ysi44001 => "ysi44001",
+            ThermistorCurve::Ysi44002 => "ysi44002",
+            ThermistorCurve::Ysi44003 => "ysi44003",
             ThermistorCurve::Ysi44004 => "ysi44004",
             ThermistorCurve::Ysi44005 => "ysi44005",
             ThermistorCurve::Ysi44007 => "ysi44007",
+            ThermistorCurve::Ysi44017 => "ysi44017",
+            ThermistorCurve::Ysi44016 => "ysi44016",
             ThermistorCurve::Ysi44006 => "ysi44006",
             ThermistorCurve::Ysi44008 => "ysi44008",
+            ThermistorCurve::Ysi44011 => "ysi44011",
+            ThermistorCurve::Ysi44014 => "ysi44014",
+            ThermistorCurve::Ysi44015 => "ysi44015",
         }
     }
 
     pub fn from_word(w: &str) -> Option<ThermistorCurve> {
         ThermistorCurve::ALL.into_iter().find(|c| c.word() == w)
     }
+
+    /// The part a thermistor type names by its resistance at 25 C, as SCPI's types do: of the two 10 kohm parts the H
+    /// mix, 44006 - Keysight's 10 kohm type and the stock's.
+    pub fn by_r25(r25: f64) -> Option<ThermistorCurve> {
+        if r25 == 10_000.0 {
+            return Some(ThermistorCurve::Ysi44006);
+        }
+        ThermistorCurve::ALL.into_iter().find(|c| c.r25() == r25)
+    }
 }
 
-/// A thermistor's temperature (C) on its Steinhart-Hart curve: 1/T = A + B ln R + C (ln R)^3; `None` outside -80 to
-/// 150 C, the series' span.
+/// A thermistor's temperature (C) on its Steinhart-Hart curve: 1/T = A + B ln R + C (ln R)^3; `None` outside the part's
+/// span, -80 C to its maximum working temperature.
 pub fn steinhart_hart_temp(r: f64, curve: ThermistorCurve) -> Option<f64> {
     if !r.is_finite() || r <= 0.0 {
         return None;
@@ -331,7 +442,7 @@ pub fn steinhart_hart_temp(r: f64, curve: ThermistorCurve) -> Option<f64> {
     let (a, b, c) = curve.coefficients();
     let x = r.ln();
     let t = 1.0 / (a + x * (b + c * x * x)) - 273.15;
-    (-80.0..=150.0).contains(&t).then_some(t)
+    (-80.0..=curve.max_c()).contains(&t).then_some(t)
 }
 
 /// NTC, beta model: R (ohm) -> C (`None` outside -55..300 C).
@@ -485,6 +596,62 @@ mod tests {
         }
         assert_eq!(steinhart_hart_temp(0.0, ThermistorCurve::Ysi44006), None);
         assert_eq!(steinhart_hart_temp(1.0, ThermistorCurve::Ysi44006), None, "far past the span");
+    }
+
+    /// The resistance at a temperature on a curve: 1/T = A + B x + C x^3 solved for x = ln R, Newton from the R25.
+    fn sh_resistance(t: f64, curve: ThermistorCurve) -> f64 {
+        let (a, b, c) = curve.coefficients();
+        let y = 1.0 / (t + 273.15);
+        let mut x = curve.r25().ln();
+        for _ in 0..50 {
+            let step = (a + b * x + c * x * x * x - y) / (b + 3.0 * c * x * x);
+            x -= step;
+            if step.abs() < 1e-14 {
+                break;
+            }
+        }
+        x.exp()
+    }
+
+    /// Every YSI curve meets its part's facts in YSI's catalogue - the resistance at 25 C, the beta over 0 to 50 C, the
+    /// 25/125 C ratio: the eight fitted to them to their digits, the stock's five within what their four-figure
+    /// coefficients carry (0.3 %); each runs down over its span; the twins and the SCPI types name the right parts.
+    #[test]
+    fn every_ysi_curve_meets_the_catalogue() {
+        use ThermistorCurve as Y;
+        let catalogue_ratio = |c: Y| match c {
+            Y::Ysi44001 => 11.49,
+            Y::Ysi44002 => 15.15,
+            Y::Ysi44003 => 17.33,
+            Y::Ysi44006 => 23.51,
+            Y::Ysi44008 => 29.15,
+            Y::Ysi44011 => 34.82,
+            Y::Ysi44014 => 46.02,
+            Y::Ysi44015 => 61.96,
+            // the B mix
+            _ => 29.26,
+        };
+        let stock = [Y::Ysi44004, Y::Ysi44005, Y::Ysi44007, Y::Ysi44006, Y::Ysi44008];
+        for curve in ThermistorCurve::ALL {
+            let r = |t: f64| sh_resistance(t, curve);
+            let beta = (r(0.0) / r(50.0)).ln() / (1.0 / 273.15 - 1.0 / 323.15);
+            let ratio = r(25.0) / r(125.0);
+            let tol = if stock.contains(&curve) { 3e-3 } else { 1e-6 };
+            assert!((r(25.0) / curve.r25() - 1.0).abs() < tol, "{curve:?}: R25 {}", r(25.0));
+            assert!((beta / curve.beta() - 1.0).abs() < tol, "{curve:?}: beta {beta}");
+            assert!((ratio / catalogue_ratio(curve) - 1.0).abs() < tol, "{curve:?}: ratio {ratio}");
+            let mut last = f64::INFINITY;
+            let mut t = -80.0;
+            while t <= curve.max_c() {
+                assert!(r(t) < last, "{curve:?} at {t} C");
+                last = r(t);
+                t += 1.0;
+            }
+            assert_eq!(steinhart_hart_temp(r(curve.max_c() + 1.0), curve), None, "{curve:?} past its top");
+        }
+        assert_eq!((Y::Ysi44004.twin(), Y::Ysi44006.twin(), Y::Ysi44011.twin()), (Some("44033"), Some("44031"), None));
+        assert_eq!(Y::by_r25(10_000.0), Some(Y::Ysi44006), "the H mix: Keysight's 10 kohm type");
+        assert_eq!((Y::by_r25(6000.0), Y::by_r25(1234.0)), (Some(Y::Ysi44017), None));
     }
 
     #[test]

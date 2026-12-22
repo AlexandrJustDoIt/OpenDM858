@@ -829,7 +829,7 @@ fn set_sensor_kind(cx: &mut Cx, p: &super::lex::Param) -> Result<()> {
             crate::core::sensor::SensorParams { rtd_curve, ..params }
         }
         T::Thermistor => {
-            let curve = ThermistorCurve::ALL.into_iter().find(|c| c.r25() == figure).ok_or_else(wrong)?;
+            let curve = ThermistorCurve::by_r25(figure).ok_or_else(wrong)?;
             crate::core::sensor::SensorParams { ntc_curve: Some(curve), ..params }
         }
         _ => return Err(wrong()),
