@@ -5,6 +5,7 @@
 //! start once the network and the clock are up, *Check now*, the popup when a newer release is found - the release on
 //! one tab, its notes on the other - and the download that ends in the usual "Install this update?" question.
 
+use log::{info, warn};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};

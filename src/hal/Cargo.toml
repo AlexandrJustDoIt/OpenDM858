@@ -11,6 +11,7 @@ name = "opendm858_hal"
 
 [dependencies]
 libc.workspace = true
+log.workspace = true
 
 [lints]
 workspace = true

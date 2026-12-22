@@ -550,9 +550,9 @@ impl SimConverter {
             // the watts with their noise, the amps carrying it
             let amps = if volts != 0.0 { v / volts } else { amps };
             if self.cfg.function == WireFunction::AcPower {
-                PowerParts { volts: 0.0, amps: 0.0, volts_rms: volts as f32, amps_rms: amps as f32 }
+                PowerParts { volts: 0.0, amps: 0.0, volts_rms: volts, amps_rms: amps }
             } else {
-                PowerParts { volts: volts as f32, amps: amps as f32, volts_rms: volts.abs() as f32, amps_rms: f32::NAN }
+                PowerParts { volts, amps, volts_rms: volts.abs(), amps_rms: f64::NAN }
             }
         });
         if self.cfg.function == WireFunction::DcPower && self.cfg.power_sense && self.sense_open {
@@ -561,7 +561,7 @@ impl SimConverter {
         if let Some(p) = power {
             // the amps' converter runs out, not the watts'
             let amps = if p.amps_rms.is_finite() { p.amps_rms } else { p.amps };
-            if self.profile == Profile::Dm858 && f64::from(amps).abs() > rail {
+            if self.profile == Profile::Dm858 && amps.abs() > rail {
                 flags.insert(ConvFlags::SATURATED);
             }
         } else if self.profile == Profile::Dm858 && v.abs() > rail {

@@ -460,6 +460,7 @@ pub fn spawn_scan(tx: std::sync::mpsc::Sender<NetEvent>) {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{NetConfig, NetMode};
+    use log::{info, warn};
     use std::process::Command;
 
     fn run(cmd: &str, args: &[&str]) -> Result<(), String> {

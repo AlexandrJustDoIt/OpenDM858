@@ -64,7 +64,8 @@ when this machine gives no answer in the first 120 s after the kernel starts, or
 (`GUARD_HOST`, `GUARD_FIRST`, `GUARD_QUIET`; `touch /tmp/guard-off` on the meter pauses it). In FEL the meter waits
 for the next `fel-boot.sh`.
 
-A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture, troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
+A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture,
+troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
 
 The display runs on mainline DRM; the panel (Jadard JD9365, 1024x600) gets the stock loader's setup sequence from
 its driver (`patches/0002-panel-jd9365.patch`). See [../../docs/dm858-display.md](../../docs/dm858-display.md) for the

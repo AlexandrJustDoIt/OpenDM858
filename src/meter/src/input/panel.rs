@@ -4,6 +4,7 @@
 //! The front panel: key frames from the panel MCU's serial port, and its LEDs.
 
 use crate::app;
+use log::{error, info, warn};
 
 pub(crate) struct PanelInput {
     fd: Option<i32>,

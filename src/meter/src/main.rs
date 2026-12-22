@@ -31,14 +31,13 @@
 //! Started as PID 1 with no arguments, it is the live meter on the display; otherwise, without one of the options
 //! above, it prints its usage and exits.
 
-#[macro_use]
-mod log;
 mod app;
 mod fsio;
 mod input;
 mod keyboard;
 mod kms;
 mod live;
+mod log_sink;
 mod net;
 mod ota;
 mod probe;
@@ -56,6 +55,7 @@ mod view;
 use app::{App, Clock};
 use kms::{display_test, Display};
 use live::live;
+use log::{error, info};
 use probe::hy3131_probe;
 use view::View;
 
@@ -70,7 +70,7 @@ struct HwOpts {
 }
 
 fn main() {
-    log::start();
+    log_sink::start();
     let args: Vec<String> = std::env::args().collect();
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
     let flag = |name: &str| args.iter().any(|a| a == name);

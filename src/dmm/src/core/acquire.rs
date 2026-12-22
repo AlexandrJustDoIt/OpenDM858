@@ -219,8 +219,8 @@ const MAX_RETRIES: u8 = 4;
 /// the conversion has it (AC power), else the mean's size.
 pub(super) fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
     match power {
-        Some(p) if p.amps_rms.is_finite() => f64::from(p.amps_rms),
-        Some(p) => f64::from(p.amps).abs(),
+        Some(p) if p.amps_rms.is_finite() => p.amps_rms,
+        Some(p) => p.amps.abs(),
         None => value,
     }
 }

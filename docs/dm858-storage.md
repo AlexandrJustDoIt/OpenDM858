@@ -41,8 +41,8 @@ Sizes from `/proc/partitions` (KiB). `by-name` links are the names the stock ini
 | p16 | empty | 39 461 888 | 15.5 MiB | raw | | |
 | p17 | alog | 39 493 632 | 80 MiB | ext4 | `/logger` | logs |
 
-Sectors are from `busybox fdisk -l` (the second listing, in 512-byte units). The first listing in cylinders gives the same
-starts after rounding.
+Sectors are from `busybox fdisk -l` (the second listing, in 512-byte units). The first listing in cylinders gives the
+same starts after rounding.
 
 ## What this means for the port
 

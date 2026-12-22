@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 libc.workspace = true
+log.workspace = true
 opendm858-dmm.workspace = true
 opendm858-hal.workspace = true
 opendm858-remote.workspace = true

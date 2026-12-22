@@ -653,8 +653,7 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
         t.amps = ("---".into(), amps_unit);
         return t;
     };
-    let (v, a) =
-        if ac { (f64::from(p.volts_rms), f64::from(p.amps_rms)) } else { (f64::from(p.volts), f64::from(p.amps)) };
+    let (v, a) = if ac { (p.volts_rms, p.amps_rms) } else { (p.volts, p.amps) };
     let unsteady = r.status.contains(Status::UNSTEADY);
     // DC power with its volts at the load and Sense LO unwired: the volts not known
     let sense_open = r.status.contains(Status::SENSE_OPEN);
@@ -894,7 +893,7 @@ mod power_tests {
         }
     }
 
-    const DC: PowerParts = PowerParts { volts: 5.02, amps: 0.0846, volts_rms: f32::NAN, amps_rms: f32::NAN };
+    const DC: PowerParts = PowerParts { volts: 5.02, amps: 0.0846, volts_rms: f64::NAN, amps_rms: f64::NAN };
     const AC: PowerParts = PowerParts { volts: 0.0, amps: 0.0, volts_rms: 12.0, amps_rms: 0.045 };
 
     #[test]

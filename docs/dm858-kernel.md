@@ -66,9 +66,9 @@ shift registers, calibration storage and every GPIO. A wrong regulator or displa
 it can brown out the board or drive a panel with the wrong timings. Each node is added only after it is read from the
 stock DTB (or measured), and the reason goes into the DTS comment.
 
-`sun8i-r40.dtsi` already provides the labels used later: `mmc0` (SD), `mmc2` (eMMC), `uart0..7`, `pio`, `gmac`, `ehci1/2`,
-`ohci1/2`, `usbphy`, `i2c0..2`, `spi0..3`, `de`, `tcon_*`, `dsi`, `hdmi`, `ths`, `wdt`, `rtc`. The board file then only
-needs `&label { ... status = "okay"; }` blocks.
+`sun8i-r40.dtsi` already provides the labels used later: `mmc0` (SD), `mmc2` (eMMC), `uart0..7`, `pio`, `gmac`,
+`ehci1/2`, `ohci1/2`, `usbphy`, `i2c0..2`, `spi0..3`, `de`, `tcon_*`, `dsi`, `hdmi`, `ths`, `wdt`, `rtc`. The board file
+then only needs `&label { ... status = "okay"; }` blocks.
 
 ## Facts from the live unit (stock 3.10 kernel, read over adb)
 
@@ -137,10 +137,10 @@ exactly the A64 layout. The R40 CCU provides `CLK_BUS_MIPI_DSI` (29), `CLK_BUS_T
 `sun6i_mipi_dsi` (A64), `phy-sun6i-mipi-dphy`, and `sun4i_tcon` with `sun8i-a83t-tcon-lcd`.
 
 Done: the `tcon_lcd0` (`sun8i-r40-tcon-lcd`), `dsi` (`sun8i-r40-mipi-dsi`) and `dphy` (A64) nodes are in the board DTS
-(via `&{/soc}`), wired to the existing `tcon_top` LCD endpoints. The driver compatibles are in `patches/0001-r40-dsi.patch`
-(reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver is in `patches/0002-panel-jd9365.patch`
-(`CONFIG_DRM_PANEL_RIGOL_JD9365`). The display runs on this mainline DRM path; the rest of what the R40 needed, and
-how to check it on the unit, is in [dm858-display.md](dm858-display.md).
+(via `&{/soc}`), wired to the existing `tcon_top` LCD endpoints. The driver compatibles are in
+`patches/0001-r40-dsi.patch` (reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver is in
+`patches/0002-panel-jd9365.patch` (`CONFIG_DRM_PANEL_RIGOL_JD9365`). The display runs on this mainline DRM path; the
+rest of what the R40 needed, and how to check it on the unit, is in [dm858-display.md](dm858-display.md).
 
 Resolved since: the backlight is PWM0/PB2, driven by the mainline `pwm-backlight`; the panel
 power/switch lines are `lcd_gpio_0` = PA16 (power), `lcd_gpio_1` = PA17 (reset), `lcd_switch` =
@@ -274,5 +274,8 @@ Not done (in the order they block a test on the unit):
    the stock eMMC backup (`boot`, `gap`, `boot0`, `boot1`, `env`) in hand.
 3. **PMIC.** The AXP221 (`x-powers,axp221`, I2C0 `0x34`) and its regulators are not in the DTS. Without them the
    supplies for touch and the panel are not controlled by the kernel.
-4. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`). FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
+4. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added
+   (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`).
+   FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs
+   `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
 5. **Hardware.** HY3131 and the relays are not implemented; the calibration files are not decoded.

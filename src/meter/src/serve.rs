@@ -14,6 +14,7 @@
 //! trend holds (`opendm858_dmm::core::csv`), for anyone who sees the screen. Nothing is persisted: the app runs
 //! without a settings file.
 
+use log::{error, info, warn};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};

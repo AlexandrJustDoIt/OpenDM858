@@ -2785,6 +2785,7 @@ dependencies = [
  "i-slint-core",
  "i-slint-renderer-software",
  "libc",
+ "log",
  "miniz_oxide 0.9.1",
  "opendm858-dmm",
  "opendm858-hal",
@@ -2812,6 +2813,7 @@ name = "opendm858-hal"
 version = "0.1.5"
 dependencies = [
  "libc",
+ "log",
 ]
 
 [[package]]

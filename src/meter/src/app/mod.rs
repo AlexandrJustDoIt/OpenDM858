@@ -10,6 +10,7 @@
 //! shows that input in its own function; on a real meter the two functions would share one front end. 2ND is currently
 //! only supported with the simulated front end.
 
+use log::{info, warn};
 use std::path::PathBuf;
 
 use opendm858_dmm::{Function, Reading};

@@ -191,8 +191,8 @@ itself into OpenDM858.
 The install backs up first: the stock recovery slot to the stick (`opendm858-p10-stock-recovery.img`), and this
 meter's stock loader into the meter (`/data/opendm858/opendm858-stock-loader.img`, where *Starts with: Stock* finds it)
 and onto the stick (`opendm858-stock-loader.img`; a stick that already holds one - another meter's, or from an
-earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next to the GEL change what
-happens:
+earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next
+to the GEL change what happens:
 
 | File on the stick | Effect |
 |---|---|
@@ -226,8 +226,8 @@ emmc-install.sh loader restore --yes                # the stock loader back, not
 emmc-install.sh show                                # what is installed right now
 ```
 
-Everything is a dry run until `--yes`. Release assets: `OpenDM858Update.GEL`, `opendm858-boot.img`, `u-boot-sunxi-with-spl.bin`,
-`emmc-install.sh`.
+Everything is a dry run until `--yes`. Release assets: `OpenDM858Update.GEL`, `opendm858-boot.img`,
+`u-boot-sunxi-with-spl.bin`, `emmc-install.sh`.
 
 ### 4. Without installing: boot over USB (FEL/RAM)
 
@@ -272,9 +272,10 @@ hands that area back to the stock loader.
 ## The meter on the network
 
 The meter is a little Linux box on the LAN - the settings' *Network* section shows its address (DHCP by default;
-a fixed address under *Wired → Addressing: Static*, e.g. `192.168.50.147`), and a glyph on the rail says it is connected. It is the same device to the router as under the
-stock firmware - the wired MAC comes from Rigol's `/rigol/data/mac.conf`, so it gets the same entry and the same DHCP
-address - and it is named after its model and serial number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
+a fixed address under *Wired → Addressing: Static*, e.g. `192.168.50.147`), and a glyph on the rail says it is
+connected. It is the same device to the router as under the stock firmware - the wired MAC comes from Rigol's
+`/rigol/data/mac.conf`, so it gets the same entry and the same DHCP address - and it is named after its model and serial
+number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
 
 - **A shell** - logs, scripts, the restore kit ([Restoring the stock firmware](#restoring-the-stock-firmware)):
 
@@ -283,10 +284,10 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   ```
 
 - **WiFi** (a USB dongle): in the settings' *Network* section, *Wi-Fi → Network* picks one of the networks in
-  range (or types its name) and *Password* takes its password; *APPLY* joins it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
-  driver comes up with it. The rail shows a Wi-Fi glyph with the
-  signal's strength while it has joined a network; its address is in the *Network* section. Supported sticks (the
-  Realtek `rtw88`/`rtw89` ones with the OOS project's drivers, built from a newer kernel beside ours; the others
+  range (or types its name) and *Password* takes its password; *APPLY* joins it, and the meter **rejoins the saved
+  network at every start**. Plug the stick in at any time - its driver comes up with it. The rail shows a Wi-Fi glyph
+  with the signal's strength while it has joined a network; its address is in the *Network* section. Supported sticks
+  (the Realtek `rtw88`/`rtw89` ones with the OOS project's drivers, built from a newer kernel beside ours; the others
   with the kernel's own):
 
   | Stick | Driver | Real throughput |
@@ -337,7 +338,8 @@ browser then work side by side; what one does, the other shows.
 http://192.168.50.147/
 ```
 
-Use your meter's IP in place of `192.168.50.147` - it is in the *Network* section of the meter's settings and on the curtain's *Network* tile. `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
+Use your meter's IP in place of `192.168.50.147` - it is in the *Network* section of the meter's settings and on the
+curtain's *Network* tile. `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
 
 **What the page gives:**
 
@@ -397,9 +399,9 @@ It restores the stock loader over SSH from a running OpenDM858 and is a dry run 
 
 ## Back to the stock
 
-*System → Starts with: Stock* in the settings makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
-puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter, or
-`opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
+*System → Starts with: Stock* in the settings makes the stock boot again. With the OpenDM858 loader at sector 16 (the
+GEL install puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter,
+or `opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
 until a good backup is found: 4 MiB with the stock loader in it, not one taken after the install (that holds
 the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
 stays as it is.

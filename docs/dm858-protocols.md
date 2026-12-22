@@ -32,7 +32,8 @@ a compatibility layer is only needed to run the stock app against OOS.
 Recovered from `com.rigol.keyboard.KeyboardManage`, `UartHandle`, `KeyCodeHandle` and `PanelKeyCodeParam`.
 
 - Device: `/dev/ttyS3`, 1 500 000 baud (`0x16e360`), 8 data bits, 1 stop bit, no parity.
-- SoC UART: `uart3` at `0x01c28c00` (`1c28c00.serial` on mainline), **PH0/PH1** mux function `uart3` (confirmed by stock debugfs pinmux and live FEL capture; an earlier PG6/PG7 assumption was wrong).
+- SoC UART: `uart3` at `0x01c28c00` (`1c28c00.serial` on mainline), **PH0/PH1** mux function `uart3` (confirmed by stock
+  debugfs pinmux and live FEL capture; an earlier PG6/PG7 assumption was wrong).
 - Frame: **6 bytes**, both directions:
 
 ```
@@ -59,7 +60,8 @@ There is no group 2.
 For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x4000_0000` and `KEY_STATUS` masks
 `0xff00`. The low byte is the key id below; the high byte/`event` is a key status.
 
-**Confirmed on hardware (DM858, stock capture and OpenDM858 FEL):** short press emits two frames with same `group/code`, `event=0x0a` then `event=0x0b` (press, release). Hold/repeat not yet confirmed. OpenDM858 dispatches on `0x0a` only.
+**Confirmed on hardware (DM858, stock capture and OpenDM858 FEL):** short press emits two frames with same `group/code`,
+`event=0x0a` then `event=0x0b` (press, release). Hold/repeat not yet confirmed. OpenDM858 dispatches on `0x0a` only.
 
 ### Send groups (`UartSendCodeGroupEnum`)
 
@@ -71,7 +73,8 @@ For group 1 the stock app forms a 16-bit scan code, `getPanelKey(code)` adds `0x
 | `GROUP_SYSTEM_CMD` | 4 | `SystemManageEnum` | argument/0 |
 
 `SetLEDEnableByMode1(byte, byte)` sends group 1 with the two bytes as code/event; `SetLEDEnableByMode2(led, on)` sends
-group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open. See "Panel LEDs" below for the confirmed DM858 LED_MODE2 map.
+group 2 with the LED id and value. Which LEDs the mode-1 mask addresses is open. See "Panel LEDs" below for the
+confirmed DM858 LED_MODE2 map.
 
 ### Keys (`KEY_*`)
 
@@ -95,11 +98,17 @@ Invalid/no key: `0xfe`. Scan code length: 6.
 
 ### Panel LEDs (`PanelLedEnum` / `LED_MODE2`)
 
-Stock enum names: `DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ=8, RUN/HOLD=9, SINGLE=10, SHIFT=11, 4WR=12, DIODE=13, PERIOD=14, SENSOR=15`.
+Stock enum names: `DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ=8, RUN/HOLD=9, SINGLE=10, SHIFT=11,
+4WR=12, DIODE=13, PERIOD=14, SENSOR=15`.
 
-**OpenDM858 DM858 hardware map (current panel mode, 1-based IDs):** `0=none, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV, 7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD, 16=SENSOR (17 also lights SENSOR)`. `PRESET` LED not observed.
+**OpenDM858 DM858 hardware map (current panel mode, 1-based IDs):** `0=none, 1=DCV, 2=DCI, 3=2WR, 4=CONT, 5=2ND, 6=ACV,
+7=ACI, 8=CAP, 9=FREQ, 10=RUN/HOLD, 11=SINGLE, 12=SHIFT, 13=4WR, 14=DIODE, 15=PERIOD, 16=SENSOR (17 also lights SENSOR)`.
+`PRESET` LED not observed.
 
-**OpenDM858 behavior:** press dispatch on `event=0x0a` only; release `0x0b` ignored. SHIFT is a toggle (1st press on, 2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`, `Shift+2ND=Preset` (action unsupported, no LED). RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED latched while single-armed/held until RUN/HOLD resume or function change.
+**OpenDM858 behavior:** press dispatch on `event=0x0a` only; release `0x0b` ignored. SHIFT is a toggle (1st press on,
+2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`,
+`Shift+2ND=Preset` (action unsupported, no LED). RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED
+latched while single-armed/held until RUN/HOLD resume or function change.
 
 ### System commands (`SystemManageEnum`)
 
@@ -164,8 +173,8 @@ math in its User Guide (5.6) and Programming Guide (`CALCulate:SCALe`, `CALCulat
 - **dB:** the reading's dBm less a dB reference in dBm, -120 to 120, 0 dBm as the DM858 starts
   (`CALCulate:SCALe:DB:REFerence`); with the default it reads as dBm. The DM858 takes it typed; here SET 0 dB in the
   reading card also takes it from the reading on show.
-- **MIN, MAX, AVERAGE:** the statistics since the last clear (the DM858's Statistics: maximum, minimum, average, standard
-  deviation, count).
+- **MIN, MAX, AVERAGE:** the statistics since the last clear (the DM858's Statistics: maximum, minimum, average,
+  standard deviation, count).
 - **TOTAL** is not the DM858's (the DM3058's word for all the statistics at once): not offered. **PF** is pass/fail,
   the limit operation: the limit test here (`CALCulate:LIMit`), beside any calculation, not a read-out of its own.
 

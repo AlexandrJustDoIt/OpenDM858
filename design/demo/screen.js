@@ -896,7 +896,7 @@ function limitRows(notes) {
   const c = ui.cfg, off = ui.limitsoff, lim = w => siText(kbSpec(w).cur), n = t => notes ? t : '';
   const mute = off || !ui.beeper, silent = mute || (c.limPass === 'Off' && c.limFail === 'Off'), custom = !LIM_STEADY.includes(c.limSteady);
   // (in Settings the switch is under the group 'Limit test', so it says what it does; the sound is under Sound there)
-  return [{ t: 'sw', name: notes ? 'Test the reading' : 'Limit test', on: !off, act: 'set:tog:limits', note: n('PASS or FAIL on the Limits tab and on the bar graph') },
+  return [{ t: 'sw', name: notes ? 'Test the reading' : 'Limit test', on: !off, act: 'set:tog:limits', note: n('PASS when the reading as shown lies within the limits, both included') },
     { t: 'val', kind: 'kb', name: 'Low limit', key: 'limlo', value: lim('limlo'), act: 'set:kb:limlo', off },
     { t: 'val', kind: 'kb', name: 'High limit', key: 'limhi', value: lim('limhi'), act: 'set:kb:limhi', off },
     ...(notes ? [] : [{ g: 'Sound' }, ...limitSoundRows(false)])];

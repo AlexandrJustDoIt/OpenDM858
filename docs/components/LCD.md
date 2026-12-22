@@ -7,8 +7,8 @@ dither on the greys. The panel driver turns it off (page 3 `R01h` = `00h`). What
 which the panel reloads from its OTP at every sleep-out, over whatever the driver writes - and its very blue white
 (11,200 K): the display controller's gamma table, loaded at boot from the device tree, puts every grey on gamma 2.2
 (within 3 % from grey 16 up) and in the colour of the panel's white, at its full 311 cd/m2. Tables for D65 (white 174
-cd/m2) and 7500 K (188 cd/m2) are measured too and kept beside it, one switch away.** Every figure below was measured on 2026-12-11 on
-one DM858 booted from RAM over FEL (mainline Linux 6.12, the test image of
+cd/m2) and 7500 K (188 cd/m2) are measured too and kept beside it, one switch away.** Every figure below was measured on
+2026-12-11 on one DM858 booted from RAM over FEL (mainline Linux 6.12, the test image of
 [`kernel/sunxi/test-image.sh`](../../kernel/sunxi/test-image.sh)), with the instrument and the method described
 first.
 
@@ -165,12 +165,13 @@ finding here rests on measured light.
 ## The analog gamma does not take our values
 
 The JD9365's analog gamma is 19 taps per polarity, one for each of the greys 0, 4, 8, 12, 20, 28, 44, 64, 96, 128,
-159, 191, 211, 227, 235, 243, 247, 251 and 255 (page 1 `R5Dh`-`R6Fh` positive and `R70h`-`R82h` negative, tap 255 first),
-each a 7-bit selector n on a 360-step ladder from VGSP to VGMP: `V = VGSP + (base - 128 + n) / 360 * (VGMP - VGSP)`
-(datasheet 8.2.1; base 128 for the greys 0-12, 144 for 20-28, 172 for 44-64, 224 for 96, 244 for 128, 264 for 159, 316 for
-191-211, 344 for 227-235, 360 for 243-255). The stock values make a sensible, monotonic ladder from 0 V (grey 0) to
-4.28 V (grey 255), with VGMP 4.325 V (`R17h`/`R18h` = `0B1h`), VGSP 0 V (`R19h` = 0) and VCOM -1.90 V (`R00h`/`R01h` =
-`0A0h`). A set of taps computed for gamma 2.2 from the CE-off curve was tried every way the panel allows, with CE off:
+159, 191, 211, 227, 235, 243, 247, 251 and 255 (page 1 `R5Dh`-`R6Fh` positive and `R70h`-`R82h` negative, tap 255
+first), each a 7-bit selector n on a 360-step ladder from VGSP to VGMP: `V = VGSP + (base - 128 + n) / 360 * (VGMP -
+VGSP)` (datasheet 8.2.1; base 128 for the greys 0-12, 144 for 20-28, 172 for 44-64, 224 for 96, 244 for 128, 264 for
+159, 316 for 191-211, 344 for 227-235, 360 for 243-255). The stock values make a sensible, monotonic ladder from 0 V
+(grey 0) to 4.28 V (grey 255), with VGMP 4.325 V (`R17h`/`R18h` = `0B1h`), VGSP 0 V (`R19h` = 0) and VCOM -1.90 V
+(`R00h`/`R01h` = `0A0h`). A set of taps computed for gamma 2.2 from the CE-off curve was tried every way the panel
+allows, with CE off:
 
 | Taps, written how | Grey 0 | Grey 8 | Grey 128 | Grey 255 |
 | --- | ---: | ---: | ---: | ---: |

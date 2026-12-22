@@ -3,6 +3,10 @@
 
 //! What a reading means for the beeper and the pass/fail indicator: the limit verdict (on the value the read-out
 //! shows), continuity and the diode test (on the reading itself, never a smoothed one).
+//!
+//! The limit verdict's decision rule is simple acceptance (ILAC G8:09/2019, a guard band of zero): PASS when the
+//! value shown lies within the limits, both included. The measurement's own specification is not taken off the
+//! window; a user who wants a margin sets the limits inside the tolerance by it (docs/ui.md, The limit test).
 
 use super::reading::Reading;
 
@@ -23,8 +27,8 @@ pub enum Verdict {
 }
 
 impl Limits {
-    /// The verdict on a reading shown as `shown`: none while off, or for a reading without a value (an overload, no
-    /// signal, not a number).
+    /// The verdict on a reading shown as `shown`, by simple acceptance (the module's doc): PASS within the limits,
+    /// both included; none while off, or for a reading without a value (an overload, no signal, not a number).
     pub fn judge(&self, r: &Reading, shown: f64) -> Option<Verdict> {
         if !self.on || !r.is_measurement() || !shown.is_finite() {
             return None;

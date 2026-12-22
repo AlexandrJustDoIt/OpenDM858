@@ -1,7 +1,7 @@
 # opendm858-dmm: measurement domain of the DM858
 
-Platform-independent Rust library. No hardware, no I/O, no dependencies besides `opendm858-hal` (for the wire enums, range
-tables and the `FrontEnd` trait).
+Platform-independent Rust library. No hardware, no I/O, no dependencies besides `opendm858-hal` (for the wire enums,
+range tables and the `FrontEnd` trait).
 
 | module | content |
 |---|---|

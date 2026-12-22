@@ -11,6 +11,7 @@
 //! measurement counts only when its whole span lies in such a time; the latest is used - it follows the crystal's
 //! temperature - and kept beside the settings, so the next boot starts from it.
 
+use log::info;
 use std::path::{Path, PathBuf};
 
 use opendm858_hal::dm858::calibration::CrystalSource;
