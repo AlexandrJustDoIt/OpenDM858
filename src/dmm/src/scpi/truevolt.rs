@@ -325,8 +325,8 @@ fn temperature(t: &mut Table<Handler>) {
     let tr = "[SENSe:]TEMPerature:TRANsducer";
     t.add(
         &format!("{tr}:TYPE"),
-        "{RTD|THERmistor|TCouple}",
-        "The temperature sensor (2-wire; FRTD and FTHermistor are not available)",
+        "{FRTD|RTD|FTHermistor|THERmistor|TCouple}",
+        "The temperature sensor: an RTD or a thermistor on four wires (FRTD, FTHermistor) or two, or a thermocouple",
         h(|cx, a| {
             a.count(1, 1)?;
             set_transducer(cx, a.req(0)?)?;
@@ -334,7 +334,8 @@ fn temperature(t: &mut Table<Handler>) {
         }),
         h(|cx, a| {
             a.none()?;
-            text(model::temperature_names(cx.snap().setup.sensor).0)
+            let s = cx.snap().setup;
+            text(model::temperature_names(s.sensor, &s.sensor_params).0)
         }),
     );
     t.add(
@@ -348,9 +349,9 @@ fn temperature(t: &mut Table<Handler>) {
         }),
         h(|cx, a| {
             a.none()?;
-            let now = cx.snap().setup.sensor;
-            let t = if model::temperature_names(now).0 == "TC" { now } else { cx.m.tc_type };
-            text(model::temperature_names(t).1)
+            let s = cx.snap().setup;
+            let t = if s.sensor.is_tc() { s.sensor } else { cx.m.tc_type };
+            text(model::temperature_names(t, &s.sensor_params).1)
         }),
     );
     for kind in ["FRTD", "RTD"] {
@@ -384,22 +385,47 @@ fn temperature(t: &mut Table<Handler>) {
     }
     t.add(
         &format!("{tr}:TCouple:RJUNction:TYPE"),
-        "{INTernal}",
-        "The thermocouple's reference junction: the meter's own (a fixed one is not available)",
-        h(|_, a| {
+        "{INTernal|FIXed}",
+        "The thermocouple's reference junction: the meter's own (the TMP275 beside the jacks) or a fixed temperature",
+        h(|cx, a| {
             a.count(1, 1)?;
-            if a.choice(0, &[("INTernal", true), ("FIXed", false)])? {
-                done()
-            } else {
-                Err(Error::with(code::SETTINGS_CONFLICT, "a fixed reference junction is not available"))
+            let junction_fixed = a.choice(0, &[("INTernal", false), ("FIXed", true)])?;
+            let p = cx.snap().setup.sensor_params;
+            if p.junction_fixed != junction_fixed {
+                cx.apply(Change::SensorParams(SensorParams { junction_fixed, ..p }))?;
             }
+            done()
         }),
-        h(|_, a| {
+        h(|cx, a| {
             a.none()?;
-            text("INT")
+            text(if cx.snap().setup.sensor_params.junction_fixed { "FIX" } else { "INT" })
         }),
     );
-    add_unavailable(t, &format!("{tr}:TCouple:RJUNction"), "A fixed reference junction temperature");
+    t.add(
+        &format!("{tr}:TCouple:RJUNction"),
+        "{<temperature>|MIN|MAX|DEF}",
+        "The fixed reference junction's temperature, in C whatever the unit (-20 to 80 C)",
+        h(|cx, a| {
+            a.count(1, 1)?;
+            use crate::core::sensor::{JUNCTION_DEFAULT_C, JUNCTION_SPAN_C};
+            let (lo, hi) = JUNCTION_SPAN_C;
+            let (c, e) = param::clipped(a.num(0, "CEL", &[])?, lo, hi, JUNCTION_DEFAULT_C);
+            cx.warn(e);
+            let p = cx.snap().setup.sensor_params;
+            cx.apply(Change::SensorParams(SensorParams { junction_c: c, ..p }))?;
+            done()
+        }),
+        h(|cx, a| {
+            use crate::core::sensor::{JUNCTION_DEFAULT_C, JUNCTION_SPAN_C};
+            let v = match a.num_opt(0, "", &[])? {
+                Some(Num::Min) => JUNCTION_SPAN_C.0,
+                Some(Num::Max) => JUNCTION_SPAN_C.1,
+                Some(Num::Def) => JUNCTION_DEFAULT_C,
+                _ => cx.snap().setup.sensor_params.junction_c,
+            };
+            text(format::nr3(v))
+        }),
+    );
     add_unavailable(t, &format!("{tr}:TCouple:RJUNction:OFFSet:ADJust"), "Reference junction offset");
     add_unavailable(t, &format!("{tr}:TCouple:CHECk"), "Thermocouple check");
     t.add(

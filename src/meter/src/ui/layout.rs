@@ -929,14 +929,29 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
         }
         ListKind::NtcPreset => {
             use opendm858_dmm::core::sensor::NTC_PRESETS;
+            use opendm858_hal::dm858::sensor::ThermistorCurve;
             let p = app.meter.sensor_params();
-            NTC_PRESETS
-                .iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    let r25 = crate::keyboard::si_text(t.r25, crate::keyboard::OHM_UNITS);
-                    let note = format!("{}: {r25}, {} K", t.part, t.beta);
-                    pick(t.name, &note, t.r25 == p.ntc_r25 && t.beta == p.ntc_beta, Action::NtcPresetSet(i as u8))
+            let r25 = |r: f64| crate::keyboard::si_text(r, crate::keyboard::OHM_UNITS);
+            // the YSI parts on their Steinhart-Hart curves, as the stock has them; then parts on the beta model
+            let ysi = ThermistorCurve::ALL.into_iter().map(|c| {
+                let note = format!("Steinhart-Hart: {} at 25 \u{b0}C", r25(c.r25()));
+                pick(c.part(), &note, p.ntc_curve == Some(c), Action::NtcCurveSet(c))
+            });
+            let beta = NTC_PRESETS.iter().enumerate().map(|(i, t)| {
+                let note = format!("{}: {}, {} K", t.part, r25(t.r25), t.beta);
+                let on = p.ntc_curve.is_none() && t.r25 == p.ntc_r25 && t.beta == p.ntc_beta;
+                pick(t.name, &note, on, Action::NtcPresetSet(i as u8))
+            });
+            ysi.chain(beta).collect()
+        }
+        ListKind::RtdCurve => {
+            use opendm858_hal::dm858::sensor::RtdCurve;
+            let now = app.meter.sensor_params().rtd_curve;
+            RtdCurve::ALL
+                .into_iter()
+                .map(|c| {
+                    let note = format!("Alpha {}, -200 to {} \u{b0}C", c.alpha(), c.max_c());
+                    pick(c.name(), &note, c == now, Action::RtdCurveSet(c))
                 })
                 .collect()
         }
@@ -984,6 +999,7 @@ pub fn settings_list(app: &App, kind: ListKind, scroll: i32) -> Option<SettingsL
             | ListKind::ValueFace
             | ListKind::Filter
             | ListKind::NtcPreset
+            | ListKind::RtdCurve
             | ListKind::ScpiLanguage
             | ListKind::CalMeas(_)
             | ListKind::FileMenu

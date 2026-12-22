@@ -629,8 +629,8 @@ fn units_of_temperature() {
     r.cmd("CONF:TEMP TC,K");
     assert_eq!(r.q("TEMP:TRAN:TYPE?"), "TC");
     assert_eq!(r.q("TEMP:TRAN:TC:TYPE?"), "K");
-    r.cmd("TEMP:TRAN:TYPE FRTD");
-    assert_eq!(r.errors(1), vec![code::UNSUPPORTED_TRANSDUCER]);
+    // back to the thermocouple for the readings below (FRTD and FTH: tests::four_wire_sensors)
+    r.cmd("TEMP:TRAN:TYPE TC");
     let c = r.num("READ?");
     assert!((c - 25.0).abs() < 1.0, "{c}");
     // the core reads in the unit: the readings, the last one with its unit, the null value set in it
@@ -677,4 +677,37 @@ fn every_truevolt_command_is_known() {
         }
     }
     assert!(checked > 900, "{checked}");
+}
+
+#[test]
+fn four_wire_sensors_and_the_reference_junction() {
+    let mut r = Rig::with_input(Language::Truevolt, 100.0);
+    // a 4-wire RTD: FRTD, measured with the sense pair; back to two wires with RTD
+    r.cmd("CONF:TEMP FRTD,85");
+    assert_eq!(r.q("TEMP:TRAN:TYPE?"), "FRTD");
+    assert!(r.q("CONF?").contains("FRTD,85"), "{}", r.q("CONF?"));
+    r.cmd("TEMP:TRAN:TYPE RTD");
+    assert_eq!(r.q("TEMP:TRAN:TYPE?"), "RTD");
+    // its alpha by CONF's type: 92 is the ITS-90 laboratory curve
+    r.cmd("CONF:TEMP RTD,92");
+    assert!(r.q("CONF?").contains("RTD,92"), "{}", r.q("CONF?"));
+    r.cmd("CONF:TEMP RTD,89");
+    assert_eq!(r.errors(1), vec![code::ILLEGAL_PARAMETER_VALUE], "no 389 curve");
+    // a thermistor on four wires, a YSI curve by its resistance at 25 C
+    r.cmd("CONF:TEMP FTH,10000");
+    assert_eq!(r.q("TEMP:TRAN:TYPE?"), "FTH");
+    assert!(r.q("CONF?").contains("FTH,10000"), "{}", r.q("CONF?"));
+    // the thermocouple's reference junction: the meter's own, or a temperature fixed in C
+    r.cmd("CONF:TEMP TC,K");
+    assert_eq!(r.q("TEMP:TRAN:TC:RJUN:TYPE?"), "INT");
+    assert_eq!(r.num("TEMP:TRAN:TC:RJUN?"), 20.0, "Keysight's default");
+    r.cmd("TEMP:TRAN:TC:RJUN 0");
+    r.cmd("TEMP:TRAN:TC:RJUN:TYPE FIX");
+    assert_eq!(r.q("TEMP:TRAN:TC:RJUN:TYPE?"), "FIX");
+    assert_eq!(r.num("TEMP:TRAN:TC:RJUN?"), 0.0);
+    // the fixed temperature stays while the meter's own junction is used
+    r.cmd("TEMP:TRAN:TC:RJUN:TYPE INT");
+    assert_eq!(r.num("TEMP:TRAN:TC:RJUN?"), 0.0);
+    assert_eq!(r.num("TEMP:TRAN:TC:RJUN? MAX"), 80.0);
+    assert!(r.errors(0).is_empty());
 }

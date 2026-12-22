@@ -411,13 +411,14 @@ pub enum Topic {
     Diode,
     Thermocouple,
     Rtd,
+    Rtd4,
     DcPower,
     DcPowerSense,
     AcPower,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 15] = [
+    pub const ALL: [Topic; 16] = [
         Topic::Dcv,
         Topic::Acv,
         Topic::Freq,
@@ -430,6 +431,7 @@ impl Topic {
         Topic::Diode,
         Topic::Thermocouple,
         Topic::Rtd,
+        Topic::Rtd4,
         Topic::DcPower,
         Topic::DcPowerSense,
         Topic::AcPower,
@@ -449,6 +451,7 @@ impl Topic {
             Topic::Diode => "Diode",
             Topic::Thermocouple => "Temperature, thermocouple",
             Topic::Rtd => "Temperature, RTD or thermistor",
+            Topic::Rtd4 => "Temperature, RTD or thermistor, 4-wire",
             Topic::DcPower => "DC power",
             Topic::DcPowerSense => "DC power, volts at the load",
             Topic::AcPower => "AC power",
@@ -470,6 +473,7 @@ impl Topic {
             Topic::Diode => "diode",
             Topic::Thermocouple => "tc",
             Topic::Rtd => "rtd",
+            Topic::Rtd4 => "rtd4",
             Topic::DcPower => "dcpower",
             Topic::DcPowerSense => "dcpower-sense",
             Topic::AcPower => "acpower",
@@ -480,7 +484,7 @@ impl Topic {
     pub const fn posts(self) -> &'static str {
         match self {
             Topic::Dci | Topic::Aci => "A and LO, in the circuit",
-            Topic::Ohm4 => "HI and LO, and the sense pair",
+            Topic::Ohm4 | Topic::Rtd4 => "HI and LO, and the sense pair",
             Topic::DcPower | Topic::AcPower => "HI, LO and A",
             Topic::DcPowerSense => "HI, LO, A and SENSE LO",
             _ => "HI and LO",
@@ -534,8 +538,15 @@ impl Topic {
                 "Its + leg to HI, its \u{2212} leg to LO",
                 "The meter reads its own temperature at the posts: the cold end",
             ]),
-            Topic::Rtd => across(PartKind::Resistor, "RTD or thermistor")
-                .with_steps(&["One end to HI, the other to LO", "It reads as 2-wire resistance: keep the leads short"]),
+            Topic::Rtd => across(PartKind::Resistor, "RTD or thermistor").with_steps(&[
+                "One end to HI, the other to LO",
+                "2-wire in the sensor's settings: keep the leads short",
+            ]),
+            Topic::Rtd4 => four_wire("RTD or thermistor").with_steps(&[
+                "Red lead from HI and black lead from LO to its ends",
+                "SENSE HI and SENSE LO to it, inside those",
+                "4-wire in the sensor's settings: the leads\u{2019} resistance drops out",
+            ]),
             Topic::DcPower => series("Supply", true, true, false).with_steps(&[
                 "The supply\u{2019}s + to the load and to HI",
                 "The load\u{2019}s other end to A",
@@ -580,6 +591,7 @@ mod tests {
         let sense = Topic::DcPowerSense.wiring();
         assert!(sense.uses(Post::A) && sense.uses(Post::SenseLo) && !sense.uses(Post::SenseHi));
         assert!(Topic::Ohm4.wiring().uses(Post::SenseHi));
+        assert!(Topic::Rtd4.wiring().uses(Post::SenseHi) && Topic::Rtd4.wiring().uses(Post::SenseLo));
         assert!(power_step(PowerJob::Zeros).wires.is_empty());
     }
 }

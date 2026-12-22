@@ -26,6 +26,35 @@ expect overlays settings:measurement list:sensor
 key back
 expect overlays settings:measurement
 
+# a sensor's own rows: an RTD's curve, R0 and wires; a thermistor's parts, the YSI ones on their curves; a
+# thermocouple's reference junction, the TMP275 beside the jacks or a temperature typed
+press Sensor type
+press RTD
+press Curve
+expect overlays settings:measurement list:rtd
+shot target/test-shots/settings-list-rtd-curve.png
+press 392
+expect toast RTD: 392
+press Wires: 4-wire
+shot target/test-shots/settings-sensor-rtd.png
+press Sensor type
+press Thermistor
+press Thermistor
+expect overlays settings:measurement list:ntc
+shot target/test-shots/settings-list-thermistor.png
+press YSI 44006
+expect toast Thermistor: YSI 44006
+shot target/test-shots/settings-sensor-ysi.png
+press Sensor type
+press TC K
+press Cold junction: Fixed
+shot target/test-shots/settings-sensor-tc-fixed.png
+press Fixed at
+expect overlays settings:measurement keyboard
+key back
+expect overlays settings:measurement
+press Cold junction: Internal
+
 # a number on its pad: the units of the quantity beside the digits; OK refuses what the field cannot hold, says why,
 # and stays open
 press Beeps below

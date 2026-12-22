@@ -214,13 +214,17 @@ impl App {
                             self.warmup.checks = on;
                         }
                     }
-                    // the sensors' constants: a thermistor's R25 and B, the 1N4148's line
-                    "ntc_r25" | "ntc_beta" | "diode_vf" | "diode_t_ref" | "diode_slope" => {
+                    // the sensors' constants: an RTD's R0, a thermistor's R25 and B, a fixed junction's
+                    // temperature, the 1N4148's line
+                    "ntc_r25" | "ntc_beta" | "rtd_r0" | "junction_c" | "diode_vf" | "diode_t_ref" | "diode_slope" => {
                         if let Ok(x) = v.trim().parse::<f64>() {
                             let mut p = self.meter.sensor_params();
+                            let (lo, hi) = opendm858_dmm::core::sensor::JUNCTION_SPAN_C;
                             match k.trim() {
                                 "ntc_r25" if x > 0.0 && x.is_finite() => p.ntc_r25 = x,
                                 "ntc_beta" if x > 0.0 && x.is_finite() => p.ntc_beta = x,
+                                "rtd_r0" if (49.0..=2100.0).contains(&x) => p.rtd_r0 = x,
+                                "junction_c" if (lo..=hi).contains(&x) => p.junction_c = x,
                                 "diode_vf" if x.is_finite() => p.diode.vf = x,
                                 "diode_t_ref" if x.is_finite() => p.diode.t_ref = x,
                                 "diode_slope" if x < 0.0 && x.is_finite() => p.diode.slope = x,
@@ -228,6 +232,19 @@ impl App {
                             }
                             self.meter.set_sensor_params(p);
                         }
+                    }
+                    // the RTD's curve, the thermistor's (beta: its R25 and B), the wires, the reference junction
+                    "rtd_curve" | "ntc_curve" | "sensor_wires" | "junction_fixed" => {
+                        use opendm858_hal::dm858::sensor::{RtdCurve, ThermistorCurve};
+                        let mut p = self.meter.sensor_params();
+                        match (k.trim(), v.trim()) {
+                            ("rtd_curve", w) => p.rtd_curve = RtdCurve::from_word(w).unwrap_or(p.rtd_curve),
+                            ("ntc_curve", "beta") => p.ntc_curve = None,
+                            ("ntc_curve", w) => p.ntc_curve = ThermistorCurve::from_word(w).or(p.ntc_curve),
+                            ("sensor_wires", w) => p.four_wire = w == "4",
+                            (_, w) => p.junction_fixed = switch(w).unwrap_or(p.junction_fixed),
+                        }
+                        self.meter.set_sensor_params(p);
                     }
                     "limit_on" => {
                         if let Some(on) = switch(v) {
@@ -365,7 +382,8 @@ impl App {
         content.push_str(&format!(
             "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\n\
              power_sense={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
-             ntc_r25={}\nntc_beta={}\ndiode_vf={}\ndiode_t_ref={}\ndiode_slope={}\n",
+             ntc_r25={}\nntc_beta={}\ndiode_vf={}\ndiode_t_ref={}\ndiode_slope={}\n\
+             rtd_r0={}\nrtd_curve={}\nntc_curve={}\nsensor_wires={}\njunction_fixed={}\njunction_c={}\n",
             self.ota.channel.word(),
             if self.ota.at_start { "on" } else { "off" },
             super::clock::offset_text(self.utc_offset_min),
@@ -380,7 +398,13 @@ impl App {
             sensors.ntc_beta,
             sensors.diode.vf,
             sensors.diode.t_ref,
-            sensors.diode.slope
+            sensors.diode.slope,
+            sensors.rtd_r0,
+            sensors.rtd_curve.word(),
+            sensors.ntc_curve.map_or("beta", |c| c.word()),
+            if sensors.four_wire { "4" } else { "2" },
+            if sensors.junction_fixed { "on" } else { "off" },
+            sensors.junction_c
         ));
         // the network as it was last applied: changes that wait for APPLY are not kept
         content.push_str(&self.network.applied.save_lines());

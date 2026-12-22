@@ -446,8 +446,9 @@ fn fact(name: &str, value: impl Into<String>) -> Row {
 /// What a fact says where there is nothing to say.
 const NONE: &str = "\u{2014}";
 
-/// Measurement > Temperature: the sensor type, and what the type takes - a thermistor's part (or its own R25 and
-/// B), the 1N4148's calibration at a known temperature and its slope.
+/// Measurement > Temperature: the sensor type, and what the type takes - an RTD's curve and R0, a thermistor's part
+/// (a YSI curve, or a part's or its own R25 and B), the wires of either, a thermocouple's reference junction, the
+/// 1N4148's calibration at a known temperature and its slope.
 fn temperature_rows(app: &App) -> Vec<Row> {
     use crate::keyboard::{si_number, si_text, OHM_UNITS};
     use opendm858_dmm::core::sensor::ntc_preset;
@@ -470,16 +471,65 @@ fn temperature_rows(app: &App) -> Vec<Row> {
             _ => format!("Reads {v:.digits$} V now"),
         })
     };
+    // an RTD's or a thermistor's wires: the sense pair to the sensor too, or not
+    let wires = choice(
+        "Wires",
+        vec![
+            ("2-wire".to_string(), Action::SensorWiresSet(false)),
+            ("4-wire".to_string(), Action::SensorWiresSet(true)),
+        ],
+        Some(usize::from(p.four_wire)),
+    )
+    .note(if p.four_wire { "Sense HI and LO to it as well" } else { "HI and LO only: keep the leads short" });
     match s.sensor_type {
-        SensorType::Thermistor => {
-            let part = ntc_preset(p.ntc_r25, p.ntc_beta).map_or("Its own", |t| t.name);
-            let list = drop("Thermistor", part, Action::NtcPresetDropdown, ListKind::NtcPreset);
-            rows.push(list.note("A part sets R25 and B"));
+        SensorType::Rtd => {
+            let curve = drop("Curve", p.rtd_curve.name(), Action::RtdCurveDropdown, ListKind::RtdCurve);
+            rows.push(curve.note("The alpha it is sold with"));
             rows.push(
-                typed("R25", si_text(p.ntc_r25, OHM_UNITS), KbTarget::NtcR25)
-                    .note(now("ohm", 0).unwrap_or_else(|| "Its resistance at 25 \u{b0}C".into())),
+                typed("R0", si_text(p.rtd_r0, OHM_UNITS), KbTarget::RtdR0).note(
+                    now("ohm", 0).unwrap_or_else(|| "Its resistance at 0 \u{b0}C: a Pt100's is 100 \u{3a9}".into()),
+                ),
             );
-            rows.push(typed("B constant", format!("{} K", si_number(p.ntc_beta)), KbTarget::NtcBeta));
+            rows.push(wires);
+        }
+        SensorType::Thermistor => {
+            let part = match p.ntc_curve {
+                Some(curve) => curve.part(),
+                None => ntc_preset(p.ntc_r25, p.ntc_beta).map_or("Its own", |t| t.name),
+            };
+            let list = drop("Thermistor", part, Action::NtcPresetDropdown, ListKind::NtcPreset);
+            match p.ntc_curve {
+                Some(curve) => {
+                    let note = format!("Steinhart-Hart curve, {} at 25 \u{b0}C", si_text(curve.r25(), OHM_UNITS));
+                    rows.push(list.note(now("ohm", 0).unwrap_or(note)));
+                }
+                None => {
+                    rows.push(list.note("A part sets R25 and B"));
+                    rows.push(
+                        typed("R25", si_text(p.ntc_r25, OHM_UNITS), KbTarget::NtcR25)
+                            .note(now("ohm", 0).unwrap_or_else(|| "Its resistance at 25 \u{b0}C".into())),
+                    );
+                    rows.push(typed("B constant", format!("{} K", si_number(p.ntc_beta)), KbTarget::NtcBeta));
+                }
+            }
+            rows.push(wires);
+        }
+        tc if tc.is_tc() => {
+            let junction = choice(
+                "Cold junction",
+                vec![
+                    ("Internal".to_string(), Action::JunctionFixedSet(false)),
+                    ("Fixed".to_string(), Action::JunctionFixedSet(true)),
+                ],
+                Some(usize::from(p.junction_fixed)),
+            );
+            if p.junction_fixed {
+                rows.push(junction.note("A temperature you know: an ice bath, a reference block"));
+                let at = format!("{} \u{b0}C", si_number(p.junction_c));
+                rows.push(typed("Fixed at", at, KbTarget::JunctionC).note("In \u{b0}C, -20 to 80"));
+            } else {
+                rows.push(junction.note("Measured beside the jacks"));
+            }
         }
         SensorType::Diode => {
             let d = p.diode;
@@ -2124,8 +2174,9 @@ mod tests {
         assert_eq!(at, Some(0), "the meter's own at first");
     }
 
-    /// Measurement > Temperature shows what the sensor type takes: a thermistor's part, R25 and B; the 1N4148's
-    /// calibration and slope; a thermocouple nothing more.
+    /// Measurement > Temperature shows what the sensor type takes: an RTD's curve, R0 and wires; a thermistor's part,
+    /// R25 and B (none for a YSI part's curve) and wires; the 1N4148's calibration and slope; a thermocouple its
+    /// reference junction.
     #[test]
     fn the_temperature_rows_follow_the_sensor_type() {
         use opendm858_hal::dm858::sensor::SensorType;
@@ -2136,12 +2187,35 @@ mod tests {
             Kind::Drop { value, .. } | Kind::Typed { value, .. } => value,
             _ => String::new(),
         };
+        let choice = |app: &App, name: &str| match row(app, measurement, name).kind {
+            Kind::Choice { options, at } => (options.into_iter().map(|o| o.1).collect::<Vec<_>>(), at),
+            k => panic!("{name} is {k:?}"),
+        };
+        // a thermocouple: its reference junction, the TMP275's or one typed
         app.run(Action::SensorTypeSet(SensorType::TcK));
-        assert!(!names(&app).iter().any(|n| n == "R25" || n == "Calibrate"), "a thermocouple takes nothing more");
+        assert!(!names(&app).iter().any(|n| n == "R25" || n == "Calibrate" || n == "Wires"));
+        let junction = choice(&app, "Cold junction");
+        assert_eq!(junction, (vec![Action::JunctionFixedSet(false), Action::JunctionFixedSet(true)], Some(0)));
+        assert!(!names(&app).iter().any(|n| n == "Fixed at"), "the TMP275's: nothing to type");
+        app.run(Action::JunctionFixedSet(true));
+        assert_eq!(row(&app, measurement, "Fixed at").kind.action(), Some(Action::KbOpen(KbTarget::JunctionC)));
+        assert_eq!(value(&app, "Fixed at"), "20 \u{b0}C", "SCPI's default");
+        // an RTD: its curve, R0 and wires
+        app.run(Action::SensorTypeSet(SensorType::Rtd));
+        assert_eq!(row(&app, measurement, "Curve").kind.action(), Some(Action::RtdCurveDropdown));
+        assert_eq!(value(&app, "Curve"), "385 (IEC 60751)");
+        assert_eq!(value(&app, "R0"), "100 \u{3a9}");
+        assert_eq!(choice(&app, "Wires"), (vec![Action::SensorWiresSet(false), Action::SensorWiresSet(true)], Some(0)));
+        assert!(!names(&app).iter().any(|n| n == "Cold junction"));
         app.run(Action::SensorTypeSet(SensorType::Thermistor));
         assert_eq!(row(&app, measurement, "Thermistor").kind.action(), Some(Action::NtcPresetDropdown));
         assert_eq!(value(&app, "Thermistor"), "10k 3950", "the default R25 and B are the generic probe's");
         assert_eq!((value(&app, "R25"), value(&app, "B constant")), ("10 k\u{3a9}".to_string(), "3950 K".to_string()));
+        assert_eq!(choice(&app, "Wires").1, Some(0));
+        // a YSI part: its own curve, no R25 and B to type
+        app.run(Action::NtcCurveSet(opendm858_hal::dm858::sensor::ThermistorCurve::Ysi44006));
+        assert_eq!(value(&app, "Thermistor"), "YSI 44006");
+        assert!(!names(&app).iter().any(|n| n == "R25" || n == "B constant"));
         app.run(Action::SensorTypeSet(SensorType::Diode));
         assert_eq!(value(&app, "Calibrate"), "0.6200 V at 25 \u{b0}C");
         assert_eq!(value(&app, "Slope"), "-2 mV/K");
