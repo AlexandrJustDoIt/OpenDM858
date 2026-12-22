@@ -36,7 +36,7 @@ for name in RAM_LO RAM_HI ZIMAGE_HI; do
 	[ -n "$v" ] || fail "$falcon: no DM858_$name"
 	grep -q "^FALCON_$name=$(hex "$v")$" "$here/emmc-install.sh" || fail "emmc-install.sh: FALCON_$name is not $v ($falcon)"
 	rs=$(printf '0x%04x_%04x' $((v >> 16)) $((v & 0xffff)))
-	grep -qi "^const $name: u32 = $rs;" "$here/../../meter/src/app/boot.rs" || fail "meter/src/app/boot.rs: $name is not $v ($falcon)"
+	grep -qi "^const $name: u32 = $rs;" "$here/../../src/meter/src/app/boot.rs" || fail "src/meter/src/app/boot.rs: $name is not $v ($falcon)"
 done
 
 cfg=$here/uboot/rigol_dm858_defconfig

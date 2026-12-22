@@ -1,0 +1,16 @@
+[package]
+name = "opendm858-dmm"
+version = "0.1.0"
+repository.workspace = true
+edition.workspace = true
+description = "OpenDM858 measurement domain for the Rigol DM858: functions, ranges, measurement engine, calculations and SCPI"
+license.workspace = true
+
+[lib]
+name = "opendm858_dmm"
+
+[dependencies]
+opendm858-hal.workspace = true
+
+[lints]
+workspace = true

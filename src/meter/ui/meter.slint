@@ -1,0 +1,734 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The meter as the screens see it: its state, set from Rust (src/ui/bind/) once per frame, and the callbacks a
+// touch fires, which Rust turns into the App's actions (src/ui/actions.rs).
+
+// A button of a repeated row (a list, a screen's buttons, the keyboard's keys). The rectangle places it
+// where Rust says, in the window's coordinates.
+export struct ButtonData {
+    // its name on one line: what `press` finds it by
+    label: string,
+    // what it shows, in one or two lines ("IP" over the address)
+    text: string,
+    value: string,
+    active: bool,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+// A key of the keyboard: what it shows (`delete`: the backspace's mark instead), what a script presses it by, lit (the
+// unit picked, SHIFT, OK), its text's size, and where it is in the window.
+export struct KeyData {
+    text: string,
+    label: string,
+    on: bool,
+    delete: bool,
+    size: length,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+// A line of text on a screen in the body, set on its baseline `base` (from the panel's top). `kind`: 0 a note (dim),
+// 1 and 2 the statistics (large: the reading's colour, the label's), 3 a name and its value (About), 4 a status
+// line (small).
+export struct PageLine {
+    key: string,
+    text: string,
+    kind: int,
+    base: length,
+}
+
+// A line of a release's notes (src/ui/layout.rs `note_layout`): its text, its top in the notes' room, and its kind -
+// 0 a paragraph's, 1 an item's first (its bullet beside it), 2 a heading's, 3 an item's next ones.
+export struct NoteLine {
+    text: string,
+    y: length,
+    kind: int,
+}
+
+// A label of a chart's value scale: its text and the row of its line, from the chart's top.
+export struct AxisLabel {
+    text: string,
+    y: length,
+}
+
+// A cell of the statistics table: a name, its value, and the value's unit; a small line under the name (when the max
+// and the min came), or none.
+export struct StatCell {
+    name: string,
+    value: string,
+    unit: string,
+    note: string,
+}
+
+// The Limits view's window ruler, as shares of its width (0 to 1): the limits' lines; the needle on the newest reading
+// (`needle-on`), or an arrow at the end it is past (`pin`: -1 the left, 1 the right, 0 none); the lowest and the
+// highest part judged (`spread-on`).
+export struct LimitRuler {
+    lo: float,
+    hi: float,
+    needle-on: bool,
+    needle: float,
+    pin: int,
+    spread-on: bool,
+    spread-from: float,
+    spread-to: float,
+}
+
+// A number on a mark of a scale: centred on the mark as a share of the scale's width (`at`, 0 to 1), its sign hung
+// before it and its unit after (none on 0), so the centring holds for the number.
+export struct BarLabel {
+    sign: string,
+    number: string,
+    unit: string,
+    at: float,
+}
+
+// A limit on the bar graph: where its line is (`at`, 0 to 1 of the bar's width) and its value, as a BarLabel's parts
+// and whole (`text`: what stands beside the line when the two lines are close, or at the bar's end with an arrow
+// when the limit lies beyond the scale: `beyond` -1 the left end, 1 the right, 0 on the scale).
+export struct LimitMark {
+    shown: bool,
+    at: float,
+    beyond: int,
+    sign: string,
+    number: string,
+    unit: string,
+    text: string,
+}
+
+// A tile of the curtain: its icon (the sheet's column and row), its name, its state in a line or two. `on`: a switch
+// that is on; `open`: its details are; `opens`: it opens something; `warn`: its state is a warning; `off`: it can do
+// nothing now.
+export struct CurtainTile {
+    icon-col: int,
+    icon-row: int,
+    name: string,
+    state: string,
+    state2: string,
+    on: bool,
+    open: bool,
+    opens: bool,
+    warn: bool,
+    off: bool,
+}
+
+// A message of the curtain's list: how much it matters (0 an error, 1 a warning, 2 a word), its line and what
+// stands under it, its command's word (none: no button), and whether a tap opens a pane with more.
+export struct CurtainMessage {
+    severity: int,
+    text: string,
+    detail: string,
+    command: string,
+    opens: bool,
+}
+
+// A fact of a pane: its name and its value, in the warning colour or not.
+export struct CurtainFact {
+    name: string,
+    value: string,
+    warn: bool,
+}
+
+// A command of a pane: its word, and whether it waits for its second tap.
+export struct CurtainCommand {
+    label: string,
+    armed: bool,
+}
+
+// A section in the settings' column: its name, its icon (the sheet's column and row), and its dot - something there
+// wants attention (0 none, 1 a warning, 2 a word).
+export struct SettingsNav {
+    name: string,
+    icon-col: int,
+    icon-row: int,
+    dot: int,
+}
+
+// A card of the settings' pane, from the pane's content top: a group's, or one that reports (its mark: 1 a warning,
+// 2 a word; and its text).
+export struct SettingsCard {
+    y: length,
+    h: length,
+    report: bool,
+    sev: int,
+    text: string,
+}
+
+// A group's title over its card, its text's top from the pane's content top.
+export struct SettingsTitle {
+    y: length,
+    text: string,
+}
+
+// A place of the date picker's grid (ui/pickers.slint): a day's number (none: an empty place), or a month's name;
+// picked; today (this month).
+export struct PickCell {
+    text: string,
+    on: bool,
+    now: bool,
+}
+
+// A label of the time picker's dial: its middle from the dial's top left, its text, picked, on the inner ring.
+export struct DialLabel {
+    x: length,
+    y: length,
+    text: string,
+    on: bool,
+    inner: bool,
+}
+
+// A row of the settings (src/app/settings.rs), its top from the pane's content top. `kind`: 0 a switch, 1 a choice of
+// a few (opt0 to opt3, n-opts of them, `at` the chosen one or -1), 2 a value picked from a list (`open`: its list is),
+// 3 a value typed (`hint` while it is empty; `wide`: a three-key box), 5 a command
+// (`value` its word; `armed` it waits for its second tap), 6 a fact (`warn` in the warning colour), 7 the brightness,
+// 8 a choice of a page of choices (a Wi-Fi network: `lock`, `signal` in arcs or -1), 10 a calibration range's scale,
+// 11 a wiring, 13 a link tile (`note` beside its name, `value` at its right), 14 a calibration value's header (`on`:
+// its columns' names show), 15 a line of a value's choice list (`on`: chosen; opt0 to opt2 its columns, `wide`: opt0
+// across them; `n-opts` 1: a menu, `open` while it is), 16 a folder's column heads (`at` the column the list is sorted
+// by, `on` the other way), 17 a thing on the USB stick (`glyph` its icon, `value` its size, `hint` when it changed,
+// `leads` a touch opens it, `n-opts` 1: its menu, `open` while it is), 20 a line of text (`on` dim). `off`: it can do
+// nothing now. `label` is what a script presses its control by (a choice's buttons: label + ": " + the option).
+export struct SettingsRow {
+    kind: int,
+    y: length,
+    h: length,
+    name: string,
+    note: string,
+    value: string,
+    hint: string,
+    label: string,
+    on: bool,
+    off: bool,
+    // a program has the meter: dimmed as `off`, and a touch says why
+    locked: bool,
+    armed: bool,
+    warn: bool,
+    wide: bool,
+    open: bool,
+    lock: bool,
+    signal: int,
+    // a list entry's glyph: -1 none (a stick's file: its icon, `FileKind::icon`); and that it leads on (a chevron)
+    glyph: int,
+    leads: bool,
+    opt0: string,
+    opt1: string,
+    opt2: string,
+    opt3: string,
+    n-opts: int,
+    at: int,
+}
+
+// A wiring, as src/ui/wiring.rs lays it out for the Connections widget (ui/connections.slint): every position in the
+// widget's own coordinates.
+// A binding post: its centre, whether a lead goes to it, its legend, and whether it is red (HI, A) or black (LO).
+export struct WirePost {
+    x: length,
+    y: length,
+    lit: bool,
+    word: string,
+    red: bool,
+}
+
+// A part: its box; what it is (0 an instrument's box, 1 the IEC resistor box, 2 a capacitor's plates, 3 a diode's
+// body with its cathode band at the left); its name and where that goes (`lx`, `ly` its text's top; `align` 0 from
+// there, 1 centred on it, 2 ending there).
+export struct WirePart {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    kind: int,
+    name: string,
+    lx: length,
+    ly: length,
+    align: int,
+}
+
+// A straight run of a lead (a rim under a black one comes as a run of its own, first).
+export struct WireSeg {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    color: color,
+}
+
+// A dot where three leads meet, or a source's terminal (`sign` beside it: "+", the minus, or none): its centre, its
+// size, its colour and whether it has a grey rim (black's).
+export struct WireDot {
+    x: length,
+    y: length,
+    size: length,
+    color: color,
+    rim: bool,
+    sign: string,
+}
+
+// The whole of it: its size, where the SENSE caption beside the sense pair starts (its left, its middle's height),
+// and its pieces.
+export struct WiringScene {
+    width: length,
+    height: length,
+    sense-x: length,
+    sense-y: length,
+    posts: [WirePost],
+    parts: [WirePart],
+    segs: [WireSeg],
+    dots: [WireDot],
+}
+
+// A point on a calibration range's scale: where it stands (0 the scale's low end, 1 its high end) and whose it is - 0
+// the factory's, 1 the factory's left out, 2 the user's, 3 a place nobody has measured.
+export struct CalMark {
+    at: float,
+    kind: int,
+}
+
+// A choice of the list that opens under a settings row's button: its name and a dim line under it; a value face's
+// sample drawn in `face`; a theme's colours as a chip (its ground, its reading, its lit button, its text); the current
+// one lit.
+export struct SettingsPick {
+    name: string,
+    note: string,
+    face: string,
+    on: bool,
+    swatch: bool,
+    c0: color,
+    c1: color,
+    c2: color,
+    c3: color,
+}
+
+export global Meter {
+    // the icons, all in one image drawn at the start (icons.slint): an icon on the screen is a piece of it
+    in property <image> icon-sheet;
+
+    // the curtain (curtain.slint): any of it in sight or none, and how much of it from the screen's top (all of it:
+    // it is open); the time and the date in its head; its twelve tiles, the six
+    // switches first; the pane in its messages' place (-1: the messages) with its title and the head's one command
+    // (CLEAR ALL, CLOSE, or none); the messages; a pane's facts, note, commands and its code to scan
+    in property <bool> curtain-open;
+    in property <length> curtain-reveal;
+    // what its lower edge has passed on its way down: 1 the rail's row, 2 the reading (and its own brightness
+    // row), 3 everything - it is down. What comes and goes with it goes by this, not by the edge's own place: a
+    // thing that looks at the place is drawn again at every step of it, covered or not
+    in property <int> curtain-stage;
+    in property <string> curtain-time;
+    in property <string> curtain-date;
+    in property <[CurtainTile]> curtain-tiles;
+    in property <int> curtain-pane: -1;
+    in property <string> curtain-title: "Messages";
+    in property <string> curtain-head-command;
+    in property <[CurtainMessage]> curtain-messages;
+    in property <[CurtainFact]> curtain-facts;
+    in property <string> curtain-note;
+    in property <[CurtainCommand]> curtain-commands;
+    in property <image> curtain-qr;
+    in property <bool> curtain-qr-shown;
+    // its handle in the rail: what the messages have that was not looked at (0 nothing, 1 something, 2 a warning,
+    // 3 an error); the touch screen locked, and how much of its two seconds the handle has been held (0 to 1)
+    in property <int> handle-mark;
+    in property <bool> touch-locked;
+    in property <float> lock-hold;
+    // a USB stick is in (its glyph on the rail)
+    in property <bool> usb-in;
+    callback curtain-handle();
+    callback curtain-tile(int);
+    callback curtain-head();
+    callback curtain-message(int);
+    callback curtain-command(int);
+    callback curtain-pane-command(int);
+
+    // the rail
+    in property <bool> holding;
+    in property <string> range-label: "AUTO";
+    in property <string> rate-label: "MEDIUM";
+    // the function fixes the rate: the button is dimmed
+    in property <bool> rate-fixed;
+    in property <bool> rate-open;
+    in property <bool> rel-on;
+    // the MATH button: its list open; a calculation other than REL on the read-out
+    in property <bool> math-open;
+    in property <bool> math-on;
+    // what is connected: the wired network; Wi-Fi, with its signal in arcs, 0 to 3; control from the network allowed
+    in property <bool> lan-up;
+    in property <bool> wlan-up;
+    in property <int> wlan-bars;
+    in property <bool> remote-on;
+    // a program has the meter (REMOTE): the panel is for looking and RUN is LOCAL; `lockout`: LOCAL is the program's
+    // too. Its glyph on the rail (blinking while it asks where the meter is); the display it switched off
+    in property <bool> remote;
+    in property <bool> lockout;
+    in property <bool> program-glyph;
+    // the program's glyph has its place on the rail while it blinks (the others keep theirs)
+    in property <bool> program-slot;
+    in property <bool> display-off;
+    // the unit temperatures are read in, for the SENSOR key's symbol: 0 Celsius, 1 Fahrenheit, 2 kelvin
+    in property <int> temp-unit;
+
+    // the main read-out: its value, a character a cell (a decimal point shares its digit's), so a new reading redraws
+    // only the characters that changed
+    in property <[string]> main-cells;
+    // the value's face, by family name (the Value font setting): the bundled DSEG7, or one a user added
+    in property <string> value-face: "DSEG7 Classic";
+    // how far the face's ink reaches past a character, as a share of its size (src/ui/bind/reading.rs)
+    in property <float> value-reach: 0.05;
+    // the reading card: the value's colour (the danger colour on an overload) and its unit
+    in property <color> main-color: #f2f020;
+    in property <string> main-unit: "mV";
+    // the main read-out awaits a reading of the input's new path: its cells hold a pattern of segments (Faces.segments)
+    in property <bool> main-busy;
+    // the spec block beside the value (docs/accuracy.md): the figure, right-aligned in the room of `trust-shape`
+    // (the widest figure of the range) so it keeps its place, and its unit; or, in the figure's place, the word why
+    // there is none; under it what the figure is made of and what it holds for, a line each
+    in property <string> trust-figure;
+    in property <string> trust-shape;
+    in property <string> trust-unit;
+    in property <string> trust-why;
+    in property <[string]> trust-lines;
+    // DC volts: the input impedance in effect, and a word of warning under it (the 100 mV range straight to the
+    // converter, uncalibrated); empty in the other functions
+    in property <string> input-text;
+    in property <string> input-warn;
+    // dB on: SET 0 dB at the reading card's foot, the level on show made the dB reference
+    in property <bool> db-zero-shown;
+    // resistance: 4W at the reading card's foot, lit while it reads 4-wire (`four-wire-on`)
+    in property <bool> four-wire-shown;
+    in property <bool> four-wire-on;
+    // DC power: SENSE at the reading card's foot, lit while the volts are read at the load through Sense LO
+    in property <bool> sense-shown;
+    in property <bool> sense-on;
+    // frequency and period, one measurement: the one that is not the reading, at the card's foot (its name, what a
+    // script presses it by; its value and unit, "---" without one); a tap makes it the reading
+    in property <bool> counter-other-shown;
+    in property <string> counter-other-name;
+    in property <string> counter-other;
+    // the power functions: what the watts came from, in the spec's place - the volts and the amps (DC their
+    // means, AC their RMS), each a number right-aligned in the room of `power-shape` with its unit after it; AC
+    // power's power factor and apparent power under them; a reading without a number says why in their place (the
+    // word in the warning colour, what it means under it, a line each)
+    in property <bool> power-column;
+    in property <string> power-volts;
+    in property <string> power-volts-unit;
+    in property <string> power-amps;
+    in property <string> power-amps-unit;
+    in property <string> power-shape;
+    in property <string> power-pf;
+    in property <string> power-va;
+    in property <string> power-why;
+    in property <[string]> power-means;
+    // the limit test: 0 off, 1 PASS, 2 FAIL, 3 on with no verdict (an overload, no reading)
+    in property <int> limit-state;
+    // FREQ and PERIOD have no bar: in its place the duty cycle and the pulse width (no value: not shown)
+    in property <string> duty-value;
+    in property <string> width-value;
+    // READ AD: the raw acquisition bytes, three lines; empty otherwise
+    in property <string> ad-text;
+
+    // the bar graph, for every function with a range: from the centre for the functions that read both ways
+    // (`bar-bipolar`); its scale ends at `bar-over` times the full scale (the range's overload point); its scale's
+    // labels; the limits' values and where their lines stand. The track itself - the range, the fill, the limits'
+    // lines - is no item of the screen: Rust draws it into the pixels the screen has under its items
+    // (src/ui/bar.rs) and copies what changed into the frame. Only where an item lies over what changed is the
+    // screen to draw the place again: bar-drawn is then another colour that draws nothing, on the rectangle that
+    // changed (in the card's band, from its top left corner)
+    in property <bool> bar-bipolar: true;
+    in property <bool> bar-shown: true;
+    // the reading card's band under the digits is there (the bar graph on, or a counter's values in its place); else
+    // the card ends under the digits and the section takes the room (Display > Bar graph)
+    in property <bool> card-band: true;
+    // the bar graph's row of the limits' values is there (the limit test on); without it the bar sits 16 px under the
+    // digits, as far as the digits are under the card's top, and the card is that much shorter
+    in property <bool> bar-labels: true;
+    in property <float> bar-over: 1.2;
+    in property <[BarLabel]> bar-scale;
+    in property <LimitMark> bar-lo;
+    in property <LimitMark> bar-hi;
+    in property <color> bar-drawn;
+    in property <length> bar-drawn-x;
+    in property <length> bar-drawn-y;
+    in property <length> bar-drawn-width;
+    in property <length> bar-drawn-height;
+
+    // the section under the reading: the view on show (0 the trend, 1 the histogram, 2 the statistics, 3 the 2ND
+    // measurement, 4 the energy), whether there is a 2ND to show (its tab) and an energy (the power functions: its
+    // tab, before the 2nd's), what CLEAR resets in words ("65322 readings in 54:26"), and the REL reference while REL
+    // is on ("REL 1.2345 mV"; empty otherwise)
+    in property <int> section;
+    in property <bool> second-tab;
+    in property <bool> energy-tab;
+    in property <string> section-count;
+    in property <string> section-rel;
+
+    // the chart of the trend or the histogram. Its grid and readings are no item of the screen: Rust draws them
+    // into the pixels the screen has under its items (src/ui/under.rs), the plot's size (MainWindow's trend-points
+    // and trend-rows; the trend's reach past the plot for its marks' arrows, by trend-margin and trend-reach), and
+    // sets chart-drawn to another colour that draws nothing, which is what has the chart's place drawn again. Here:
+    // the histogram's unit over its value scale, the scale's labels, and the values under it. The trend draws its
+    // labels with its chart, the strip's too, across the whole band (src/ui/glyphs.rs)
+    in property <color> chart-drawn;
+    // the same for the whole band the charts are drawn in (the panel's width), and for the bar graph's across the
+    // reading card: another such colour when the bands themselves are another - there or not, or in another colour,
+    // or the trend's picture changed under something that lies over it
+    in property <color> band-drawn;
+    in property <string> trend-unit;
+    in property <[AxisLabel]> trend-ylabels;
+    in property <[BarLabel]> trend-xlabels;
+    // what stands on the plot when there is nothing to draw; empty otherwise
+    in property <string> trend-note;
+    // looking back: the chart stays where a finger stopped it (LIVE returns to now); what the cursors read
+    in property <bool> trend-paused;
+    in property <string> trend-cursor;
+
+    // the statistics since the last clear, three to a column: where the readings are, how far they spread, how they
+    // came (an empty cell where a column has less)
+    in property <[StatCell]> stat-cells;
+    // the energy since its reset, as the statistics: three to a column, the third column's first place RESET's
+    in property <[StatCell]> energy-cells;
+
+    // the 2ND measurement: on or off, its function's name ("Off" while it is off), its value as `main-cells` with its
+    // unit and colour, and its own trend as the chart above
+    in property <bool> second-on;
+    in property <string> second-function: "Off";
+    in property <[string]> second-cells;
+    in property <string> second-unit;
+    in property <color> second-color;
+    in property <string> second-chart-unit;
+    in property <[AxisLabel]> second-ylabels;
+    in property <[BarLabel]> second-xlabels;
+
+    // the bottom row: the function of the main read-out, an index of the row's twelve; the names of the two keys
+    // that have two functions each: resistance's RES (the card's 4W says which), the counter's the one it stands for
+    // now (FREQ or PERIOD)
+    in property <int> function-index;
+    in property <string> counter-key: "FREQ";
+
+    // the list on top (range, rate, sensor, ...): its items, each at its place, and the box around them
+    in property <bool> list-open;
+    in property <[ButtonData]> list-items;
+    in property <length> list-x;
+    in property <length> list-y;
+    in property <length> list-width;
+    in property <length> list-height;
+    // the list hangs under a rail button (1: the range button, 2: the rate button) at its place and width;
+    // 0: as placed
+    in property <int> list-anchor;
+    // a list of the settings, in the place of the one above: its choices (src/ui/layout.rs `settings_list`)
+    in property <bool> settings-list-open;
+    in property <[SettingsPick]> settings-list;
+    // how high a choice of that list is: 56 px, 72 where they carry a line under their name
+    in property <length> settings-list-pick-h: 56px;
+    // the type in its rows: smaller for long names (the WiFi networks)
+    in property <length> list-font: 18px;
+    // the height of all its items: more than list-height (what shows of them) and the list scrolls
+    in property <length> list-content-height;
+
+    // how far each list that scrolls is scrolled: its Flickable's content-y, 0 at the top and negative further down.
+    // The meter starts a new page or list at the top, and scrolls one to show the button a script presses.
+    in-out property <length> list-scroll;
+    in-out property <length> settings-scroll;
+    // how far the column of sections is scrolled (it holds more than it shows): 0 at the top, negative further down
+    in-out property <length> settings-nav-scroll;
+
+    // the settings (settings.slint): the title - "Settings", or the breadcrumb, the section and every page down to the
+    // open one; the column of sections and the one open; the pane's cards, titles and rows, and how high they are
+    // together; the bar that says changes to the network wait for APPLY
+    in property <bool> settings-shown;
+    in property <[string]> settings-crumbs;
+    callback settings-crumb(int);
+    in property <[SettingsNav]> settings-nav;
+    in property <int> settings-at;
+    in property <[SettingsCard]> settings-cards;
+    in property <[SettingsTitle]> settings-titles;
+    in property <[SettingsRow]> settings-rows;
+    // a calibration range's page: its points on its scale
+    in property <[CalMark]> cal-marks;
+    // the settings page's wiring (a power step, Help's pages)
+    in property <WiringScene> wiring;
+    // the date's or the time's picker (src/app/pickers.rs, ui/pickers.slint): 0 none, 1 the date's, 2 the time's.
+    // The date: the picked day's weekday, number, month and year; the month bar's words, whether it shows the year's
+    // months, whether its arrows go back and on; the grid. The time: the hour, the minute, whether the minutes' dial
+    // shows; its labels, the picked one's middle, a dot there (a minute between the marks), the hand (an image).
+    in property <int> picker;
+    in property <string> pick-weekday;
+    in property <string> pick-day;
+    in property <string> pick-month-year;
+    in property <string> pick-view;
+    in property <bool> pick-months;
+    in property <bool> pick-back;
+    in property <bool> pick-on;
+    in property <[PickCell]> pick-cells;
+    in property <string> pick-hour;
+    in property <string> pick-minute;
+    in property <bool> pick-minutes;
+    in property <[DialLabel]> pick-labels;
+    in property <length> pick-at-x;
+    in property <length> pick-at-y;
+    in property <bool> pick-dot;
+    in property <image> pick-hand;
+    callback pick(int, int);
+    callback dial-touch(length, length, int);
+    // the calibration's measurement popup (measure.slint): its tab (0 the measurement, 1 help), its title and what it
+    // is for; the value's box (a new value's), how it is made (`typed`), whether it reads now (`running`); the boxes -
+    // the exact value, the uncertainty's % and floor (empty: not given) - and the line under the uncertainty; the last
+    // row - its name, its line, its value large, the readings' share (-1: no bar), a typed count; OK possible; help's
+    // wiring, its steps and the fields' paragraphs
+    in property <bool> pop-shown;
+    in property <int> pop-tab;
+    in property <string> pop-title;
+    in property <string> pop-sub;
+    in property <bool> pop-added;
+    in property <string> pop-value;
+    in property <bool> pop-typed;
+    in property <string> pop-how-note;
+    in property <bool> pop-running;
+    in property <string> pop-ref;
+    in property <string> pop-pct;
+    in property <string> pop-floor;
+    in property <string> pop-unc-note;
+    in property <string> pop-last-name;
+    in property <string> pop-last-note;
+    in property <string> pop-last-value;
+    in property <float> pop-progress: -1;
+    in property <string> pop-count;
+    in property <bool> pop-ok-on;
+    in property <WiringScene> pop-wiring;
+    in property <[string]> pop-steps;
+    in property <[string]> pop-help;
+    callback pop-tab-set(int);
+    callback pop-how(bool);
+    callback pop-box(int);
+    callback pop-measure();
+    callback pop-ok();
+    callback pop-cancel();
+    // the section's Limits view: the verdict in words and its lamp (0 plain: off or nothing to judge; 1 PASS and 2
+    // FAIL while it settles, outlined; 3 PASS and 4 FAIL once it has held for the steady time, filled), why, the
+    // window ruler, the parts it judged since the last clear, and the test's rows - drawn as the settings' rows, their
+    // taps through settings-row while the settings are shut
+    in property <string> limit-word;
+    in property <int> limit-lamp;
+    in property <string> limit-why;
+    in property <LimitRuler> limit-ruler;
+    in property <[StatCell]> limit-cells;
+    in property <[SettingsRow]> limit-rows;
+    in property <length> settings-content-height;
+    in property <bool> settings-pending;
+
+    // the brightness, in percent (the settings' slider and the curtain's)
+    in property <int> brightness: 100;
+
+    // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
+    // text and its buttons
+    in property <bool> page-shown;
+    in property <string> page-title;
+    in property <[PageLine]> page-lines;
+    in property <[ButtonData]> page-items;
+
+    // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
+    // the height of all the entries: more than the listing's room and it scrolls
+    in property <string> browse-confirm;
+    in property <[ButtonData]> browse-confirm-items;
+
+    // the keyboard (src/keyboard.rs): a pad (a number, an address, a date, a time, an offset) or the letters' sheet;
+    // its panel and the box that shows what is typed; what it types into and what that takes (or why OK refused); what
+    // is typed - dim while it is what stood there, the rest of a pattern still to type, the unit - with the caret; its
+    // keys
+    in property <bool> kb-shown;
+    in property <bool> kb-pad;
+    in property <length> kb-x;
+    in property <length> kb-y;
+    in property <length> kb-w;
+    in property <length> kb-h;
+    in property <length> kb-dx;
+    in property <length> kb-dy;
+    in property <length> kb-dw;
+    in property <length> kb-dh;
+    in property <string> kb-title;
+    in property <string> kb-hint;
+    in property <bool> kb-error;
+    in property <string> kb-value;
+    in property <string> kb-rest;
+    in property <string> kb-unit;
+    in property <bool> kb-fresh;
+    in property <bool> kb-caret;
+    in property <[KeyData]> kb-keys;
+
+    in property <string> toast;
+
+    callback run-hold();
+    // LOCAL: the panel takes the meter back from a program; a locked control's touch: the note that says why
+    callback local();
+    callback locked-note();
+    callback single();
+    callback range-button();
+    callback rate-button();
+    callback rel();
+    callback math();
+    callback db-zero();
+    // the reading card's 4W; the counter's other value; the energy's RESET
+    callback four-wire();
+    callback sense();
+    callback counter-swap();
+    callback energy-reset();
+    // the rail's last button: the settings
+    callback menu-button();
+    callback function(int);
+    // a tab of the section
+    callback section-pick(int);
+    callback trend-clear();
+    // a tap or a drag on the trend's chart: the pixel, or the pixels moved to the right, and the chart's width
+    callback trend-live();
+    // the 2ND's function button: the functions to pick from
+    callback second-pick();
+    callback swap();
+    callback list-pick(int);
+    callback dismiss();
+    // the settings: a section of the column; a row's control (a choice's option of a row); BACK; CLOSE; the pending
+    // bar's APPLY and DISCARD
+    callback settings-section(int);
+    callback settings-row(int);
+    callback settings-option(int, int);
+    callback settings-back();
+    callback settings-close();
+    callback settings-apply();
+    callback settings-discard();
+    callback page-item(int);
+    // the brightness slider: while the finger moves (shown, not kept), and where it lifts (kept)
+    callback brightness-drag(int);
+    callback brightness-set(int);
+    callback browse-confirm-item(int);
+
+    // the power key's menu (ui/overlays.slint `PowerDialog`): its three answers
+    in property <bool> power-shown;
+    callback power-down();
+    callback power-restart();
+    callback power-cancel();
+    // a newer release on GitHub (src/app/ota.rs `UpdateWords`): the popup, its open tab (0 the release, 1 what is new
+    // in it), its title and what the release is, its facts, its note (what DOWNLOAD does, or how far the download is,
+    // or why it failed) and whether it downloads; its notes as lines, how high they are together and how far they are
+    // scrolled (as the lists above)
+    in property <bool> update-shown;
+    in property <int> update-tab;
+    in property <string> update-title;
+    in property <string> update-kind;
+    in property <[CurtainFact]> update-facts;
+    in property <string> update-note;
+    in property <bool> update-busy;
+    in property <[NoteLine]> update-lines;
+    in property <length> update-notes-height;
+    in-out property <length> update-notes-scroll;
+    callback update-tab-set(int);
+    callback update-later();
+    callback update-download();
+    callback kb-key(int);
+    // a touch beside the keyboard: it is let go
+    callback kb-cancel();
+    // a tap on a dialog's background: taken, so it reaches nothing below
+    callback nop();
+}

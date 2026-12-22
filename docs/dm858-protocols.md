@@ -2,7 +2,7 @@
 
 Source: the decompiled `BlueDamsel` APK in `/home/alex/Projects/DM858E/BlueDamsel` (smali). Everything below is what
 the smali actually does; guesses and open questions are marked. The Rust implementation lives in
-`hal/src/dm858/` and `dmm/`.
+`src/hal/src/dm858/` and `src/dmm/`.
 
 ## 1. App ↔ hardware daemon (Android-local TCP)
 
@@ -144,7 +144,7 @@ eMMC and the USB sticks, which are unmounted.
 | resistance | 0: 100 Ω, 1: 1 kΩ, 2: 10 kΩ, 3: 100 kΩ, 4: 1 MΩ, 5: 10 MΩ, 6: 100 MΩ |
 
 Capacitance, continuity, diode, period, frequency and sensor also have range indices in the protocol, but their tables
-were **not** recovered. `hal/src/dm858/range.rs` returns “unknown” for them instead of inventing values.
+were **not** recovered. `src/hal/src/dm858/range.rs` returns “unknown” for them instead of inventing values.
 
 ### Rate
 

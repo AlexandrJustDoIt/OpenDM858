@@ -33,7 +33,7 @@ written to the device.
 # 1. build everything
 kernel/sunxi/uboot/build.sh                 # u-boot-sunxi-with-spl.bin
 kernel/sunxi/build.sh                       # Image + DTB
-(cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
+(cd src/meter && cargo build --release --target armv7-unknown-linux-musleabihf)
 kernel/sunxi/initramfs.sh                   # opendm858 as /init
 
 # 2. enter FEL mode: connect USB, then over the network

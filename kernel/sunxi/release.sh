@@ -21,12 +21,12 @@ git -C "$root" diff --quiet HEAD || {
 	echo "  (a kernel/sunxi/initramfs.cpio.zst packed again counts: git checkout kernel/sunxi/initramfs.cpio.zst)" >&2
 	exit 1
 }
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/meter/Cargo.toml" | head -1)
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/src/meter/Cargo.toml" | head -1)
 about="OpenDM858 $version, build $(git -C "$root" rev-parse --short HEAD)"
 echo "release.sh: $about"
 
 # the app first: the kernel build packs the initramfs at its end, with whatever app it finds
-(cd "$root/meter" && cargo build --release --locked --target armv7-unknown-linux-musleabihf)
+(cd "$root/src/meter" && cargo build --release --locked --target armv7-unknown-linux-musleabihf)
 "$here/build.sh"
 "$here/uboot/build.sh"
 # packed again: build.sh only warns when packing fails, and here a failure stops the release

@@ -1,0 +1,159 @@
+# The main screen: the reading of several functions with its uncertainty, the range and rate lists, an overload,
+# HOLD, REL, the limit test, the section's views, READ AD, warming up and the themes. Controls are pressed by
+# their labels, so the script does not depend on where they sit.
+
+# a varying input draws a trace
+input 0.0123456
+frames 20
+input 0.0623456
+frames 20
+input 0.0423456
+frames 20
+expect spec ± 27 µV | 0.03 % + 0.004 % | + 1 count | 1 year
+shot target/test-shots/main-screen-main-dcv.png
+
+# the functions, each a press on its symbol
+press ACV
+expect function ACV
+shot target/test-shots/main-screen-main-acv.png
+press RES
+expect function 2WR
+press CONT
+expect function CONT
+shot target/test-shots/main-screen-main-cont.png
+press DIODE
+expect function DIODE
+shot target/test-shots/main-screen-main-diode.png
+press FREQ
+expect function FREQ
+shot target/test-shots/main-screen-main-freq.png
+press SENSOR
+expect function SENSOR
+press SENSOR
+shot target/test-shots/main-screen-main-sensor.png
+
+# the range list, a fixed range, an overload
+press DCV
+press AUTO
+expect overlays list:range
+shot target/test-shots/main-screen-range-list.png
+press 100 mV
+expect range index 0
+expect overlays none
+input 1
+shot target/test-shots/main-screen-overload.png
+key auto
+input 0.0423456
+expect range auto
+
+# the rate list
+press MEDIUM
+expect overlays list:rate
+shot target/test-shots/main-screen-rate-list.png
+press SLOW
+expect rate S
+frames 10
+shot target/test-shots/main-screen-rate-slow.png
+press SLOW
+press MEDIUM
+expect rate M
+
+# HOLD, the trend's span from the Display settings, REL
+press RUN
+expect hold true
+shot target/test-shots/main-screen-hold.png
+press HOLD
+expect hold false
+expect trend_span 1 min
+press Menu
+press Display
+press Span
+expect overlays settings:display list:span
+press 10 min
+expect toast Trend span: 10 min
+expect trend_span 10 min
+expect overlays settings:display
+press Span
+press 1 min
+expect trend_span 1 min
+press Close
+press REL
+expect rel on
+frames 10
+shot target/test-shots/main-screen-rel.png
+press REL
+expect calc NONE
+
+# the limit test on its tab: the verdict, the readings it passed and failed, the test and its limits; from any view
+# the verdict's dot on the tab's name, the limits on the bar and in the trend
+press Limits
+expect section limits
+press Limit test
+frames 10
+shot target/test-shots/main-screen-limits-pass.png
+input -0.02
+frames 10
+shot target/test-shots/main-screen-limits-fail.png
+press Trend
+frames 10
+shot target/test-shots/main-screen-limits-fail-trend.png
+input 0.0423456
+press Limits
+press Limit test
+press Trend
+expect section trend
+expect overlays none
+
+# the section's views: each tab, then the trend again
+press Histogram
+expect section histogram
+frames 5
+shot target/test-shots/main-screen-histogram.png
+press Statistics
+expect section statistics
+frames 5
+shot target/test-shots/main-screen-statistics.png
+press 2nd
+expect section second
+shot target/test-shots/main-screen-second-off.png
+
+# the 2ND in its tab: its function from the button, its value and its own trend; SWAP trades it with the main one
+input 2.5
+press 2nd function
+expect screen second
+press ACV
+expect screen main
+expect second ACV
+expect section second
+frames 30
+shot target/test-shots/main-screen-second.png
+press SWAP
+expect function ACV
+expect second DCV
+second off
+expect section second
+press Trend
+expect section trend
+press DCV
+
+# a screen the Slint UI does not draw yet stands in, with the way back
+key measure
+expect screen functions
+shot target/test-shots/main-screen-not-yet.png
+press Back
+expect screen main
+
+# the raw acquisition bytes; a meter still warming up says so where its uncertainty would stand
+readad
+itemp 34
+expect spec Warming up | 0.03 % + 0.004 % | + 1 count | 1 year
+shot target/test-shots/main-screen-readad-warmup.png
+
+# the themes
+theme light
+shot target/test-shots/main-screen-theme-light.png
+theme candy
+shot target/test-shots/main-screen-theme-candy.png
+theme night
+shot target/test-shots/main-screen-theme-night.png
+theme dark

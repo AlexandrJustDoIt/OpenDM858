@@ -431,9 +431,10 @@ function calPopOk() {
 }
 
 // ---------------------------------------------------------------- wiring, as the meter's Connections widget draws it
-// meter/src/app/wiring.rs's presets on meter/src/ui/wiring.rs's grid, in ui/connections.slint's look: columns 72 px,
-// rows 70 px; the posts in the panel's places - the sense pair (LO, HI) over the input's A, LO, HI - each with its word
-// over it, lit where a lead goes, a dim ring where none does; SENSE beside the sense pair; parts and leads in grid units.
+// src/meter/src/app/wiring.rs's presets on src/meter/src/ui/wiring.rs's grid, in ui/connections.slint's look: columns
+// 72 px, rows 70 px; the posts in the panel's places - the sense pair (LO, HI) over the input's A, LO, HI - each with
+// its word over it, lit where a lead goes, a dim ring where none does; SENSE beside the sense pair; parts and leads in
+// grid units.
 const WG = { COL: 72, ROW: 70, TOP: 38, MARGIN: 8, R: 17, CAP_GAP: 12, CAP_W: 44, BELOW: 24 };
 const W_A = 0, W_LO = 1, W_HI = 2, W_SENSE = 0, W_INPUT = 1;
 const WPOSTS = [{ x: W_LO, y: W_SENSE, word: 'LO' }, { x: W_HI, y: W_SENSE, word: 'HI', red: true },

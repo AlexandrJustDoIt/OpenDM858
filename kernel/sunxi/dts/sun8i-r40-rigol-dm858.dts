@@ -145,7 +145,7 @@
 /*
  * I2C4 (TWI4, PI2/PI3, the stock twi4 at 200 kHz): the TI TMP275 at 0x48 beside the input jacks, the thermocouples'
  * cold junction. The stock reads it from userspace (/dev/i2c-4: 12 bits, the temperature register), and so does the
- * front end (hal/src/dm858/tmp275.rs), which finds the bus by this controller; no kernel driver binds it.
+ * front end (src/hal/src/dm858/tmp275.rs), which finds the bus by this controller; no kernel driver binds it.
  */
 &i2c4 {
 	clock-frequency = <200000>;

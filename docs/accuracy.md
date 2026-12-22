@@ -1,9 +1,11 @@
-# Accuracy: the uncertainty the read-out shows, and where it comes from
+# Accuracy: the specification the read-out shows, and where it comes from
 
-**The meter shows a reading's uncertainty next to it. The figure is not measured: it is the accuracy Rigol specifies
-for the DM858, applied to the reading on show. This page is the one place for the tables, the conditions they hold
-under, what the firmware adds to them and where it shows no figure at all.** The table below is checked against the
-code by a test (`the_accuracy_guide_matches_the_code` in `dmm/src/accuracy.rs`): a change to a figure that does not
+**The meter shows a reading's specification next to it: the limit of its error Rigol specifies for the DM858, applied
+to the reading on show. The figure is not measured. It is a limit, not an uncertainty in the GUM's sense - the sheet
+states no coverage probability or distribution - so its terms add up as limits do, linearly. This page is the one
+place for the tables, the conditions they hold under, what the firmware adds to them and where it shows no figure at
+all.** The table below is checked against the
+code by a test (`the_accuracy_guide_matches_the_code` in `src/dmm/src/accuracy.rs`): a change to a figure that does not
 change this page too fails the build, and so does the reverse.
 
 ## The source and its conditions
@@ -91,7 +93,7 @@ Frequency and period, on a voltage input:
 
 ## What the firmware makes of the tables
 
-The uncertainty of a measured value is
+The specified limit of a measured value's error is
 
     % of reading x |value| + % of range x full scale + what a note of the sheet adds + the rate's counts
 
@@ -113,7 +115,7 @@ with the value as measured, before REL.
 
 **Frequency and period.** The sheet does not say what "range" is for a frequency. The firmware takes the upper end
 of the band the reading falls in: 1 kHz is uncertain by 0.01 % of 1 kHz plus 0.003 % of 2 kHz, 0.16 Hz. A period
-takes its frequency's relative uncertainty, since one is the other's reciprocal and the meter counts one to show
+takes its frequency's relative limit, since one is the other's reciprocal and the meter counts one to show
 either.
 
 **Medium and Fast: an allowance of our own.** The sheet's figures are for the slow mode only, and the meter starts
@@ -128,7 +130,7 @@ capacitance, frequency, period, sensor) add nothing. The read-out writes the cou
 
 The figure is shown only while the specification can hold. It gives way to a word, in the warning colour, when
 
-- the meter is still warming up (`Warmup`, `dmm/src/warmup.rs`: the front end's temperature is still drifting,
+- the meter is still warming up (`Warmup`, `src/dmm/src/warmup.rs`: the front end's temperature is still drifting,
   [below](#the-warm-up)),
 - a DC volts range from 10 V up was switched to within about 2 s, and its input filter's tail may still hold a few
   counts of the input before (`Status::SETTLING`,
@@ -153,33 +155,37 @@ temperature - the HY3131's die sensor, read between two readings ([dm858-hy3131.
   0.05 degrees C a minute.
 - **Settled** it is read again only once after each function change - or every 5 minutes with Measurement >
   Temperature checks after warm-up on (off as it starts) - and what came since it settled is judged once it holds
-  three samples over ten minutes: warming again above 0.15 degrees C a minute. A function's own load moves the die by itself - AC volts run
-  the chip about 1 K warmer than DC within a minute - and a step that then stays is under that over ten minutes,
+  three samples over ten minutes: warming again above 0.15 degrees C a minute. A function's own load moves the die by
+  itself - AC volts run the chip about 1 K warmer than DC within a minute - and a step that then stays is under that
+  over ten minutes,
   where a drift that goes on is not.
 
 Each read pauses the measurement - DC volts' readings at Medium come 368 ms apart across it instead of 100, AC
 volts' about 630 ms instead of 93 - and the reading after it is marked GAP: every 15 s while warming, when the
 readings are not in spec anyway; once settled after a function change, or every 5 minutes with the checks on. The
-Accuracy pane gives the temperature with its drift, or with its age once it was read a while ago. The SoC's own sensor is not used: it
-follows the CPU's load, not the front end (90 s of a busy CPU took it up 23 degrees C; the die sensor stayed within
-its scatter).
+Accuracy pane gives the temperature with its drift, or with its age once it was read a while ago. The SoC's own
+sensor is not used: it follows the CPU's load, not the front end (90 s of a busy CPU took it up 23 degrees C; the die
+sensor stayed within its scatter).
 The history is kept in RAM (`/tmp`): a restart of the program on a warm meter is warm at once, a power cycle starts
 over. The thresholds are provisional until a cold start of the unit is logged ([todo.md](todo.md)).
 
 ## On the user's own calibration
 
 A reading on a value that reads by one of the user's measurements (Settings > Calibration, [ui.md](ui.md#calibration))
-says so in its figure: the data sheet's terms - how far the meter itself can wander - plus the uncertainty of the
-reference that measurement was made against, as its certificate gives it: a share of the reading and a floor. Each
-measurement carries its own. The line that gave the period reads `My calibration + 0.002 % + 3 µV` in place of
-`1 year`, since the sheet's year counts from the factory's calibration. This
-is an allowance of our own, not Rigol's guarantee. A reading past the outermost points, the user's or the factory's,
-is beyond calibration as before: a point at 130 % takes the span past the factory's full scale.
+says so in its figure: the data sheet's terms - how far the meter itself can wander - plus what the measurement
+adds: the uncertainty of the reference it was made against, as its certificate gives it (a share of the reading and a
+floor), and its own scatter - the standard deviation of the mean of the readings it took (32,
+`calibration::MEASURED_READINGS`), carried from counts into the reading's unit along the line the reading is read on
+and added to the floor (none for a count typed in). Each measurement carries its own; between two of them the larger
+of each term counts. The line that gave the period reads `My calibration + 0.002 % + 3 µV` in place of `1 year`,
+since the sheet's year counts from the factory's calibration. This is an allowance of our own, not Rigol's guarantee.
+A reading past the outermost points, the user's or the factory's, is beyond calibration: a point at 130 % takes the
+span past the factory's full scale.
 
 ## Where the code is
 
-- The tables and the arithmetic: `dmm/src/accuracy.rs` (`spec`, `uncertainty`, `rate_counts`), with figures worked
+- The tables and the arithmetic: `src/dmm/src/accuracy.rs` (`spec`, `limit`, `rate_counts`), with figures worked
   by hand in its tests.
-- One count of a range at a rate: `ranges::resolution` in `dmm/src/core/ranges.rs`.
+- One count of a range at a rate: `ranges::resolution` in `src/dmm/src/core/ranges.rs`.
 - The model, which decides the DC voltage line and the top current and capacitance ranges:
-  `hal/src/dm858/model.rs`.
+  `src/hal/src/dm858/model.rs`.

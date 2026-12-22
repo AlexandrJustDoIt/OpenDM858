@@ -1,7 +1,7 @@
 # Tests without hardware, in three jobs side by side - the Rust crates; the UI on the simulator and the ARM build; the
 # installs and the boot - then the releases: a v* tag that passes them builds every file of its release here and
 # publishes it (the release job at the end; docs/dm858-build.md, Version and releases). The Rust jobs keep their builds
-# between runs, keyed by the Rust release and the Cargo.lock files, so a run compiles only what changed.
+# between runs, keyed by the Rust release and the Cargo.lock, so a run compiles only what changed.
 name: CI
 on:
   push:
@@ -14,9 +14,6 @@ jobs:
   # rustup installs the Rust release rust-toolchain.toml pins, with clippy and the ARM target, at the first cargo
   rust:
     runs-on: ubuntu-24.04
-    env:
-      # the five crates in one build folder: what they share is built once
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -26,18 +23,13 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', '*/Cargo.lock') }}
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
+      # the workspace's crates (Cargo.toml at the root), in one build folder
       - name: Tests
-        run: |
-          for c in hal dmm render remote meter; do
-            (cd "$c" && cargo test --locked) || exit 1
-          done
+        run: cargo test --workspace --locked
       - name: Clippy, no warnings
-        run: |
-          for c in hal dmm render remote meter; do
-            (cd "$c" && cargo clippy --locked --all-targets -- -D warnings) || exit 1
-          done
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
   ui:
     runs-on: ubuntu-24.04
     steps:
@@ -48,30 +40,30 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            meter/target
-          key: ui-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'meter/Cargo.lock') }}
+            target
+          key: ui-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: ui-${{ runner.os }}-
       # each script drives its own simulated meter and keeps nothing on disk (no OPEN_DM_STATE_PATH), and their
       # pictures have names of their own, so the scripts run side by side, one per core
       - name: UI scripts
         run: |
-          cd meter && cargo build --locked
+          cd src/meter && cargo build --locked
           rm -rf target/test-shots && mkdir -p target/test-shots
-          ls tests/*.txt | xargs -P "$(nproc)" -n 1 ./target/debug/opendm858 --script
+          ls tests/*.txt | xargs -P "$(nproc)" -n 1 ../../target/debug/opendm858 --script
       - name: UI screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ui-shots
-          path: meter/target/test-shots/*.png
+          path: src/meter/target/test-shots/*.png
           if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
-        # ring (the updates' TLS crypto) compiles a little C for the target with the ARM GCC (meter/.cargo/config.toml),
+        # ring (the updates' TLS crypto) compiles a little C for the target with the ARM GCC (.cargo/config.toml),
         # which needs the ARM C library's headers too (kernel/sunxi/setup-host.sh installs the same two)
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-          (cd meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
+          (cd src/meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
   # the installs, the boot and the front end's record: shell, Python and the host's C compiler only
   installs:
     runs-on: ubuntu-24.04
@@ -106,7 +98,7 @@ jobs:
             why="the changes cannot be told (a new branch or a force push)"
             if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] &&
               git fetch -q --depth=1 origin "$BASE" 2>/dev/null && git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed"; then
-              hit=$( { grep -E '^(kernel/sunxi/(fuzz-installs\.py|emmc-install\.sh|gel/|layout\.env|uboot/dm858-falcon\.h|uboot/patches/)|meter/src/app/(boot|update)\.rs$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed" || true; } | head -3 | tr '\n' ' ')
+              hit=$( { grep -E '^(kernel/sunxi/(fuzz-installs\.py|emmc-install\.sh|gel/|layout\.env|uboot/dm858-falcon\.h|uboot/patches/)|src/meter/src/app/(boot|update)\.rs$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed" || true; } | head -3 | tr '\n' ' ')
               if [ -n "$hit" ]; then why="the changes touch $hit"; else run=no why="no change touches what it exercises"; fi
             fi
           fi
@@ -130,13 +122,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      # The tag is the version the meter shows - `v0.0.3` for meter/Cargo.toml 0.0.3 - and the notes are that
+      # The tag is the version the meter shows - `v0.0.3` for src/meter/Cargo.toml 0.0.3 - and the notes are that
       # version's: the GitHub release, About and the meter's What's new cannot drift apart.
-      - name: The tag is the version in meter/Cargo.toml, and docs/ReleasePreview.md its notes
+      - name: The tag is the version in src/meter/Cargo.toml, and docs/ReleasePreview.md its notes
         if: github.ref_type == 'tag'
         run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' meter/Cargo.toml | head -1)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match meter/Cargo.toml version $v"; exit 1; }
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src/meter/Cargo.toml | head -1)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match src/meter/Cargo.toml version $v"; exit 1; }
           t=$(head -1 docs/ReleasePreview.md)
           [ "$t" = "# OpenDM858 $v" ] || { echo "docs/ReleasePreview.md starts \"$t\", not \"# OpenDM858 $v\""; exit 1; }
       - name: The ARM GCC (the app's C, the image's helpers; Docker is on the runner, rustup installs the pinned Rust)

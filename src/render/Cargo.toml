@@ -1,0 +1,13 @@
+[package]
+name = "opendm858-render"
+version = "0.1.0"
+repository.workspace = true
+edition.workspace = true
+description = "OpenDM858 pixels: an XRGB8888 canvas and a PNG encoder"
+license.workspace = true
+
+[lib]
+name = "opendm858_render"
+
+[lints]
+workspace = true

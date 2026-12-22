@@ -7,7 +7,7 @@ frontend.json is the record of the DM858's analog front end as traced on a board
 parts and wires, each with its evidence. This script
   --write   draws frontend.svg from it;
   --check   fails when frontend.svg is not the drawing the file gives, or when what the file says the stock writes
-            for a range (its stock_byte, or its byte) is not in the stock's table (hal/src/dm858/stock_config.rs).
+            for a range (its stock_byte, or its byte) is not in the stock's table (src/hal/src/dm858/stock_config.rs).
 """
 import json
 import pathlib
@@ -18,7 +18,7 @@ from xml.sax.saxutils import escape
 HERE = pathlib.Path(__file__).resolve().parent
 DATA = HERE / "frontend.json"
 SVG = HERE / "frontend.svg"
-STOCK = HERE.parent.parent / "hal" / "src" / "dm858" / "stock_config.rs"
+STOCK = HERE.parent.parent / "src" / "hal" / "src" / "dm858" / "stock_config.rs"
 INK = "#1b1b1f"
 # traced or measured: a solid line; inferred: dashed
 LINE = {"traced": 'stroke-width="1.8"', "measured": 'stroke-width="1.8"', "inferred": 'stroke-width="1.2" stroke-dasharray="5 4"'}

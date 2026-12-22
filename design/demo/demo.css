@@ -1,10 +1,10 @@
 /* Copyright (C) 2026 OpenDM858
    SPDX-License-Identifier: GPL-2.0-or-later
    The screen's vocabulary, driven by the palette's variables on .scr, and the page around it. */
-/* the firmware's own faces (meter/ui/fonts): Roboto in its two weights, DSEG7 for the reading */
-@font-face{font-family:Roboto;src:url(../../meter/ui/fonts/Roboto-Regular.ttf) format("truetype");font-weight:400}
-@font-face{font-family:Roboto;src:url(../../meter/ui/fonts/Roboto-Medium.ttf) format("truetype");font-weight:500 900}
-@font-face{font-family:DSEG7;src:url(../../meter/ui/fonts/DSEG7Classic-BoldItalic.ttf) format("truetype");font-weight:700;font-style:italic}
+/* the firmware's own faces (src/meter/ui/fonts): Roboto in its two weights, DSEG7 for the reading */
+@font-face{font-family:Roboto;src:url(../../src/meter/ui/fonts/Roboto-Regular.ttf) format("truetype");font-weight:400}
+@font-face{font-family:Roboto;src:url(../../src/meter/ui/fonts/Roboto-Medium.ttf) format("truetype");font-weight:500 900}
+@font-face{font-family:DSEG7;src:url(../../src/meter/ui/fonts/DSEG7Classic-BoldItalic.ttf) format("truetype");font-weight:700;font-style:italic}
 .scr{position:relative;width:1024px;height:600px;overflow:hidden;background:var(--bg);color:var(--text);font-family:Roboto,sans-serif;font-weight:500;user-select:none;-webkit-user-select:none}
 .a{position:absolute;box-sizing:border-box}
 .bb{position:absolute;left:0;bottom:0;width:1024px;height:68px;background:var(--bar);border-top:1px solid var(--line);box-sizing:border-box;display:grid;gap:8px;padding:4px 8px}

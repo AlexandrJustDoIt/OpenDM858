@@ -1,6 +1,6 @@
 # OpenDM858 0.0.7
 
-Release notes. The version lives in `meter/Cargo.toml` (CI checks the tag); *About* shows the version and
+Release notes. The version lives in `src/meter/Cargo.toml` (CI checks the tag); *About* shows the version and
 the build commit. 34 commits since `v0.0.6` - **every one of them is FireDeveloper's work** (PRs #79-#108):
 power and energy measurement, the calibration, the limits and the statistics, the sensors, the counter's
 crystal, the files on a stick, the remote control by programs, and the polish of every screen.

@@ -26,7 +26,7 @@ a supply rail and the register's output, with no driver: **they pull in when the
 
 ## What each function sets
 
-From the relay bytes (`hal/src/dm858/stock_config.rs`) and the table above:
+From the relay bytes (`src/hal/src/dm858/stock_config.rs`) and the table above:
 
 | Function | Range | Byte | RL5 (Q0): ohms source line | RL1 (Q1): V jack | RL3 (Q2) | Power relay (Q3): current goes to | RL2 (Q4): small shunt | U2027 (Q5) |
 |---|---|---|---|---|---|---|---|---|

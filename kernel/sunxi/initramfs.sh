@@ -12,7 +12,7 @@
 # UI; a shell is respawned on ttyS0 for debugging.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-meter="$here/../../meter/target/armv7-unknown-linux-musleabihf/release/opendm858"
+meter="$here/../../target/armv7-unknown-linux-musleabihf/release/opendm858"
 moddir="$here/out/base/modules"
 modtar="$here/out/base/modules.tar.gz"
 busybox="$here/src/busybox-armv7l"
@@ -20,19 +20,19 @@ kdgraphics="$here/kdgraphics"
 reboot_efex="$here/reboot-efex"
 out="$here/initramfs.cpio.gz"
 
-[ -f "$meter" ] || { echo "build the meter first: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
+[ -f "$meter" ] || { echo "build the meter first: (cd src/meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
 [ -f "$busybox" ] || { echo "missing $busybox (ARM busybox binary)" >&2; exit 1; }
 
 # The app must be this tree's. One left from another commit would go out under this version: About names the
 # version and the build the app was made from, so a meter would show the old one and be offered the update it
 # already has, again and again. A build of this commit with changes on top (-dirty) is fine for a test image;
-# release.sh takes a clean one only. The About line is one string in the binary (meter/src/app/settings.rs).
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../meter/Cargo.toml" | head -1)
+# release.sh takes a clean one only. The About line is one string in the binary (src/meter/src/app/settings.rs).
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../src/meter/Cargo.toml" | head -1)
 commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if ! grep -a -q -F "OpenDM858 $version, build $commit" "$meter"; then
 	echo "$meter is not this tree's app (OpenDM858 $version, build $commit): it says" \
 		"\"$(grep -a -o -m1 'OpenDM858 [0-9][0-9A-Za-z.-]*, build [0-9a-f]*' "$meter" | head -1)\"" >&2
-	echo "build it again: (cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2
+	echo "build it again: (cd src/meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2
 	[ "${OPEN_DM_ANY_APP:-}" = 1 ] || exit 1
 	echo "OPEN_DM_ANY_APP=1: packing it anyway" >&2
 fi
@@ -411,7 +411,7 @@ fi
 (
     # The wired interfaces: the meter's own socket, and a USB Ethernet adapter's when one is plugged in - its own
     # first. The wire is the one with a cable in (chosen below, once the meter's MAC is set); the meter follows
-    # the cable from then on (meter/src/net.rs).
+    # the cable from then on (src/meter/src/net.rs).
     on_usb() { case "$(readlink -f "/sys/class/net/$1/device" 2>/dev/null)" in */usb[0-9]*) return 0 ;; esac; return 1; }
     wired() {
         for _w in /sys/class/net/eth* /sys/class/net/en*; do [ -e "$_w" ] && ! on_usb "${_w##*/}" && echo "${_w##*/}"; done
@@ -519,7 +519,7 @@ fi
     else
         echo "opendm858 init: no ethernet interface found" >/dev/ttyS0 2>&1
     fi
-    # the wire is set up: from here the meter follows the cable itself (it waits for this file, meter/src/net.rs)
+    # the wire is set up: from here the meter follows the cable itself (it waits for this file, src/meter/src/net.rs)
     : > /var/run/opendm858-wire
     # WiFi (a USB dongle): rejoin the last network on boot - what the app's Apply (WiFi Config) saved.
     # The dongle needs a moment to probe after USB, so wait up to 5 s for its interface.
@@ -702,7 +702,7 @@ elif os.path.exists("/tmp/opencode/hy3131_rd"):
 
 # Calibration is NOT baked into the image: the files are unique per meter and the init copies
 # the unit's own /rigol/data (the stock p15 partition) into /opendm858-cal at first boot. The
-# load order in hal/src/dm858/stock_hw.rs prefers that folder.
+# load order in src/hal/src/dm858/stock_hw.rs prefers that folder.
 
 # kernel modules at /
 for m in ("ord_gpio_ctl.ko",):
