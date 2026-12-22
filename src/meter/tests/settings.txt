@@ -42,7 +42,7 @@ press Thermistor
 press Thermistor
 expect overlays settings:measurement list:ntc
 shot target/test-shots/settings-list-thermistor.png
-press YSI 44006
+press YSI 44006 / 44031
 expect toast Thermistor: YSI 44006
 shot target/test-shots/settings-sensor-ysi.png
 press Sensor type

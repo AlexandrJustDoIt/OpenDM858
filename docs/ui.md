@@ -444,9 +444,10 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   (`SlintView::waking`) - and a key wakes it and acts.
 - **Temperature** (Measurement): the sensor type, and what it takes. An RTD: its curve, by its alpha - 385 to
   IEC 60751 as it starts, 385 to DIN 43760, 391 or 392, the four the stock has - and its R0 (100 ohm, a Pt100, as
-  it starts; 49 to 2100 ohm). A thermistor: its part, from a list - YSI's 44004, 44005, 44007, 44006 and 44008 on
-  their Steinhart-Hart curves, as the stock has them, then common parts on the beta model (generic 10k and 100k
-  3950 probes, Semitec, Murata, Vishay and TDK parts), which set its R25 and B, or the two typed. Either reads on
+  it starts; 49 to 2100 ohm). A thermistor: its part, from a list - YSI's 44000 series on their Steinhart-Hart
+  curves, 100 ohm to 1 Mohm, each +/-0.1 C part named with its +/-0.2 C twin (`YSI 44004 / 44033`) and the beta that
+  tells the two 10 kohm parts apart, then common parts on the beta model (generic 10k and 100k 3950 probes,
+  Semitec, Murata, Vishay and TDK parts), which set its R25 and B, or the two typed. Either reads on
   two wires or four (Wires; four: the sense pair to the sensor too, and the reading card says `RTD 4W`). A
   thermocouple: its cold junction, measured beside the jacks or fixed at a temperature typed (-20 to 80 C, 20 C as
   it starts). The 1N4148: its line's point, set by typing the temperature it is at now (its forward voltage now is

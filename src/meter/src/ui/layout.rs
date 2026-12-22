@@ -931,11 +931,15 @@ pub fn picks(app: &App, kind: ListKind) -> Vec<PickView> {
             use opendm858_dmm::core::sensor::NTC_PRESETS;
             use opendm858_hal::dm858::sensor::ThermistorCurve;
             let p = app.meter.sensor_params();
-            let r25 = |r: f64| crate::keyboard::si_text(r, crate::keyboard::OHM_UNITS);
-            // the YSI parts on their Steinhart-Hart curves, as the stock has them; then parts on the beta model
+            // (megohms too: the series reaches 1 Mohm; the keyboards' units stop at kilohms)
+            const OHMS: &[(&str, f64)] = &[("M\u{3a9}", 1e6), ("k\u{3a9}", 1e3), ("\u{3a9}", 1.0)];
+            let r25 = |r: f64| crate::keyboard::si_text(r, OHMS);
+            // YSI's 44000 series on their Steinhart-Hart curves, a +/-0.1 C twin named with its part, the beta that
+            // tells the two 10 kohm parts apart; then parts on the beta model
             let ysi = ThermistorCurve::ALL.into_iter().map(|c| {
-                let note = format!("Steinhart-Hart: {} at 25 \u{b0}C", r25(c.r25()));
-                pick(c.part(), &note, p.ntc_curve == Some(c), Action::NtcCurveSet(c))
+                let name = c.twin().map_or_else(|| c.part().to_string(), |t| format!("{} / {t}", c.part()));
+                let note = format!("{}, B0/50 {} K", r25(c.r25()), c.beta());
+                pick(&name, &note, p.ntc_curve == Some(c), Action::NtcCurveSet(c))
             });
             let beta = NTC_PRESETS.iter().enumerate().map(|(i, t)| {
                 let note = format!("{}: {}, {} K", t.part, r25(t.r25), t.beta);
