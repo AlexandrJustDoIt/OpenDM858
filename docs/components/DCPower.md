@@ -75,7 +75,7 @@ sections 6, 8 to 11:
   2 mV without a chopper and 20 uV with one; only OP1 has a chopper (`OP1CHOP`, R33 bits 7-6, 1 or 2 kHz). AD2 and
   AD3 together draw about 3.1 mA.
 
-What the stock firmware uses: none of its hundred rows (`hal/src/dm858/stock_config.rs`) switches AD3 or OP2 on.
+What the stock firmware uses: none of its hundred rows (`src/hal/src/dm858/stock_config.rs`) switches AD3 or OP2 on.
 AC volts goes from SENSE through OP1 and parts outside the chip to PB4 into AD2; AC current from the shunt at PB1
 through OP1 into AD2. R36 reads `0C` on the unit measured; no row of ours writes it.
 
@@ -98,7 +98,7 @@ overloaded). Against a Keysight 34461A in series, the meter on Slow, 24 pairs ea
 | 100 mA | **+0.48 %** +- 0.08 | +0.02 % +- 0.07 |
 | 10 mA | +0.01 % +- 0.09 | -0.09 % +- 0.11 |
 
-So the firmware writes every DC current range without Q1 (`dc_current_byte` in `hal/src/dm858/stock_config.rs`).
+So the firmware writes every DC current range without Q1 (`dc_current_byte` in `src/hal/src/dm858/stock_config.rs`).
 With the 10 V divider written into the row, Q1 on does not move the current: 100 mA -0.21 % against -0.19 % on its
 own row, 1 A -1.50 % against -0.97 % (the 34461A); and in the AD1 tests below the 1 A range read its own row's value
 within 0.02 mA at Slow and at Fast.

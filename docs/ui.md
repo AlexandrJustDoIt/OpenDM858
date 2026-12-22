@@ -1,11 +1,11 @@
 # The meter's UI
 
-How the screen of `opendm858` (`meter/`) is built: the model it shows, the Slint screens, the code between them,
+How the screen of `opendm858` (`src/meter/`) is built: the model it shows, the Slint screens, the code between them,
 how to add a screen, the fonts, and the scripts that test it.
 
 ## The parts
 
-- **The model** (`meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
+- **The model** (`src/meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
   (`Screen`), and what is open over it as one stack (`app/overlay.rs`: the lists, the settings, the curtain, the
   keyboard, the install question). What the settings hold - their sections, the groups in each and the rows - is
   `app/settings.rs`; the keyboards, one for each kind of value, `keyboard.rs`. Every input becomes an `Action`;
@@ -13,7 +13,7 @@ how to add a screen, the fonts, and the scripts that test it.
   FIFO all go this one way, and the UI never changes the state itself. What the curtain shows and does is here too:
   the messages (`messages.rs`), the sheet's way between shut and open (`sheet.rs`), the USB stick (`usb.rs`), the
   screenshot and the log on it (`files.rs`, `logger.rs`), the meter's own time (`clock.rs`).
-- **The screens** (`meter/ui/*.slint`), drawn by Slint's software renderer:
+- **The screens** (`src/meter/ui/*.slint`), drawn by Slint's software renderer:
 
   | File | What |
   |---|---|
@@ -23,7 +23,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
   | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - and the settings: those three at the rail's right end, the slot beside the handle empty) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
-  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
+  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its specification, the limit test, the bar graph |
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
@@ -32,13 +32,15 @@ how to add a screen, the fonts, and the scripts that test it.
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
 
-- **Between them** (`meter/src/ui/`):
+- **Between them** (`src/meter/src/ui/`):
   - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
     takes the touch and runs the actions it asked for.
-  - `bind.rs`: the `App` into the `Meter` global, once a frame, a part of the screen at a time (below). A property
-    set to the value it has costs nothing and redraws nothing, so everything is simply set every frame.
+  - `bind/`: the `App` into the `Meter` global, once a frame, a part of the screen at a time (below); a file for each
+    area of the screen - the reading, the section's numbers and its charts, the settings, the curtain, what is open
+    over the screen, the pickers. A property set to the value it has costs nothing and redraws nothing, so
+    everything is simply set every frame.
   - `actions.rs`: each callback to its `Action`. A list's, a settings row's or a screen's buttons call back with
-    their index; the action is looked up in the table `bind.rs` filled for what is on show.
+    their index; the action is looked up in the table `bind/` filled for what is on show.
   - `layout.rs`: what the lists, the screens in the body and the install question show, and where, as `Button`s (place,
     label, value, action, current choice); where the settings' cards and rows go, and the lists under their buttons;
     and what the curtain's tiles and panes say and run. The keyboards place their own keys (`Keyboard::layout`). The
@@ -61,7 +63,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
 
 - **The reading card.** The value in seven segments at one size, a character a cell, right-aligned to its unit: a
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
-  rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
+  rescales and never shifts. Beside it the specification the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
   colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
   beyond the calibration points, overload, no specification. The power functions have no specification: in its place
@@ -83,7 +85,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   the volts are read at the load through Sense LO
   ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)); a tap switches, and the meter keeps it.
   With Sense LO open the volts and the watts have no number: "Sense LO open", and under it what to do. Frequency and
-  period are one measurement, the counter's: the one that is not the reading stands there, at the uncertainty's size -
+  period are one measurement, the counter's: the one that is not the reading stands there, at the specification's size -
   the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
   limit test is a tab of the section (below); the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
@@ -121,7 +123,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
       when the highest and the lowest came under their names (the time since the first reading counted);
     - how far they spread: peak to peak beside the highest, the standard deviation beside the average;
     - how they came: the drift a minute (the slope of the line through the readings, in the places of the range's
-      uncertainty), the readings a second, and the readings left out of the statistics (overloads, a counter without
+      specification), the readings a second, and the readings left out of the statistics (overloads, a counter without
       a signal) while there are any.
 
     The readings' values are in the reading's places, the average and the deviation one place finer; the others
@@ -237,7 +239,7 @@ A sheet that comes down from the rail's handle to the function keys, which stay 
   menu left alone, or an app that hangs, leaves the controller's switch-off to happen
   ([dm858-protocols.md](dm858-protocols.md)).
 
-What a tile says and runs is `layout::curtain_tiles`, a pane `layout::curtain_pane`; `bind.rs` shows them
+What a tile says and runs is `layout::curtain_tiles`, a pane `layout::curtain_pane`; `bind/curtain.rs` shows them
 (`push_curtain`) and fills the tables the callbacks look their actions up in. While all of the sheet is down the
 reading and the section are not drawn, the section - its chart is the most there is to set - is not worked out, and
 the bar graph has no frames of its own: the meter draws the curtain alone, and with nothing on it changing it draws
@@ -246,7 +248,7 @@ graph, the track is painted into its band and left for the drawing that brings i
 
 ## A frame, and a touch
 
-On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind.rs`
+On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind/`
 sets the properties, Slint redraws what changed into a frame of our own, and only those rectangles are copied into
 the framebuffer's two buffers. The reading is drawn twenty times a second and the bar graph whenever its conversion
 moved it a pixel - copied into the frame with no drawing of the screen at all (below); the section under the reading
@@ -487,8 +489,8 @@ choices.
 - **Frequency:** the counter's crystal, its error against the nominal 4.9152 MHz - the figure in use and whose it
   is; the meter's own, timed against NTP (this run's or one kept from an earlier one) and the factory's (from its
   frequency file); and Yours, typed in ppm, which goes before the meter's own until BACK TO AUTOMATIC.
-- **A reading on a value of the user's** carries that measurement's reference uncertainty on top of the data sheet's
-  figure, and the line that gave the period reads "My calibration + 0.002 % + 3 µV" in place of "1 year"
+- **A reading on a value of the user's** carries what that measurement adds - its reference's uncertainty and its own
+  scatter - on top of the data sheet's figure, and the line that gave the period reads "My calibration + 0.002 % + 3 µV" in place of "1 year"
   ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
 - **Power** (the last tile; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps' scale is AC
   current's calibration, so its steps take what power adds - each a page with the wiring drawn, ZERO or MEASURE,
@@ -546,8 +548,8 @@ angle. The hand is an image Rust draws (the screen has no `Path`).
    is what `press` finds it by; a second line goes after a newline.
 3. Its title and text in `bind::page_text`: lines on a baseline, as notes, statistics, name-and-value rows or status
    lines (the `PageLine` kinds of `meter.slint`).
-4. If it needs a look of its own, a component in `pages.slint`, shown by a property of `Meter` that `bind.rs` sets.
-5. A script in `meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a `shot`.
+4. If it needs a look of its own, a component in `pages.slint`, shown by a property of `Meter` that `bind/` sets.
+5. A script in `src/meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a `shot`.
    CI runs every script and keeps the shots as the `ui-shots` artifact.
 
 A setting is a `Row` of a group in `app/settings.rs` (above); a list is a `ListKind` (`app/overlay.rs`) with its
@@ -570,7 +572,7 @@ as they asked for it. A step stands 100 ms in a script, and on the meter the who
 closest to it (five of the 51 Hz panel's): the live loop draws each step at once, as it draws a touch, so that every
 step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
 segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
-f 32, g 64), built by `meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
+f 32, g 64), built by `src/meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
 pattern's segments are DSEG7's to the pixel (`ui/fonts.rs` tests it in the same rasterizer). The readout's `Digits`
 draw their cells in it with `segments` set. DSEG reserves its name under the SIL Open Font License: a modified
 version carries another.
@@ -581,12 +583,12 @@ Slint redraws an item when a property it reads is set to a new value, and it kee
 rectangles at most, merging every further one into the rectangle it enlarges least. Four things follow from that:
 
 - **A frame is drawn a part of the screen at a time** (`bind::Part`, `SlintView::render`): the rail and the reading
-  with its uncertainty, then the bar graph, then the section and whatever is open. Each part is shown and drawn on
+  with its specification, then the bar graph, then the section and whatever is open. Each part is shown and drawn on
   its own, so each gets its own three rectangles. In one drawing the digits, the bar and the trend's image - far
   apart - would merge and take the screen between them along: more pixels than the meter draws in a frame.
 - **Whatever reads a struct property is redrawn when any of its fields changes**, so what changes with every reading
   is not in a struct with what does not.
-- **A model's rows are items of their own:** `bind.rs` sets only the rows that differ (`sync_rows`). The value is a
+- **A model's rows are items of their own:** `bind/` sets only the rows that differ (`sync_rows`). The value is a
   model of cells, one a character (a decimal point shares its digit's cell), so a new reading redraws only the
   digits that changed. The scales' labels, the trend's marks and the statistics' cells are models too.
 - **The screen has no `Path`:** the renderer blends a path once for every rectangle of a drawing it lies in, and
@@ -611,7 +613,7 @@ rectangles at most, merging every further one into the rectangle it enlarges lea
   is passing, and the tiles it is crossing.
 - **An item that looks at a value is drawn again when the value moves, whether what it makes of it changed or
   not.** What comes and goes with the sheet's edge - the rail, the reading and the section under it, its own head
-  and brightness row - does not look at the edge's place: `bind.rs` sets the lines it has passed as a number
+  and brightness row - does not look at the edge's place: `bind/curtain.rs` sets the lines it has passed as a number
   (`curtain-stage`), which changes three times on the way.
 - **A stroked `Path` is fitted into its box less the stroke's width,** half of it in from each edge: drawn in a box
   of its viewbox's size it comes out smaller than it is drawn. Every stroked path of the icons' sheet has a box the
@@ -693,9 +695,9 @@ added may be italic (0.2). The tests hold the frames to what a whole frame draws
 faces and over every span of the trend.
 
 The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), kept by `Columns` in
-`dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one, and
-moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart is
-wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
+`src/dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one,
+and moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart
+is wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
 few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a frame
 ([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a column holds a
 reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already fills the
@@ -712,7 +714,7 @@ pictures. `tap X Y` touches a place, `press LABEL` the control with that accessi
 first line; a control without a text of its own has a name: `Menu`, `Limits`, `2nd function`), `drag` moves a
 finger; `expect` checks the state and stops the script with its line number when it is wrong.
 
-- `cargo test` in `meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
+- `cargo test` in `src/meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
   frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
   long folder scrolls and a drag through it installs nothing, a touch on a dimmed screen only wakes it, a second
   finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the curtain's sheet follows a finger

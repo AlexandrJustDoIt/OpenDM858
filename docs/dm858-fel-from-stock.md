@@ -35,9 +35,9 @@ A power cycle from FEL/custom boot returns the instrument to stock.
 ### 3.1 Userspace (`opendm858`) for ARM
 From the repository root:
 ```bash
-cd meter && cargo build --release --target armv7-unknown-linux-musleabihf
+cd src/meter && cargo build --release --target armv7-unknown-linux-musleabihf
 ```
-Artifact: `meter/target/armv7-unknown-linux-musleabihf/release/opendm858`
+Artifact: `target/armv7-unknown-linux-musleabihf/release/opendm858`
 
 ### 3.2 Initramfs (required after changing `opendm858`/rcS)
 `fel-boot.sh` loads an initramfs that contains `opendm858` and the display modules (from `out/base/modules.tar.gz`). If the initramfs is older than the built modules, `fel-boot.sh` (by default) refuses to run.
@@ -167,8 +167,8 @@ Practical notes:
 
 After boot the initramfs brings up the network and, if SSH is enabled in the OpenDM858 configuration, starts `dropbear` on port 22 (`opendm858 init: dropbear SSH started (port 22)` in the UART log).
 
-Default parameters (see `kernel/sunxi/initramfs.sh` / `meter/src/net.rs`):
-- **IP:** `192.168.50.147/24` (static by default; can be changed in the UI `Utility -> NET`)
+Default parameters (see `kernel/sunxi/initramfs.sh` / `src/meter/src/net.rs`):
+- **IP:** from DHCP by default; with Static (Settings > Network) the address set there - a fresh install offers `192.168.50.147/24` as the template. The meter shows its address in the curtain's Network pane.
 - **Port:** `22`
 - **User:** `root`
 - **Password:** empty (dropbear is started with `-B`, blank-password login is allowed)
@@ -186,15 +186,14 @@ ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168
 Notes:
 - The host must have a route to the network `192.168.50.0/24` (for example, an IP `192.168.50.x/24` on a host interface).
 - The ed25519 host key is generated at boot if it is not in `/etc/dropbear`; with a FEL/RAM boot and no saved state the key may change between boots, so the SSH client may warn about a changed key.
-- SSH can be disabled/enabled and the network configured in the UI `Utility -> NET`; the settings are saved to the OpenDM858 state file if it is available.
+- SSH can be disabled/enabled and the network configured in Settings > Network; the settings are saved to the OpenDM858 state file if it is available.
 
 ## 6. What should happen after boot
 - U-Boot -> kernel (6.12, `-opendm858`) -> initramfs `/init` (busybox) load in turn.
 - `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), reset the display path and modprobe the display modules (mainline DRM), `devmem` PE5=HIGH, passive HY3131 probe/scan (if `/dev/spidev*` exists), wait for `/dev/fb0`, `kdgraphics`, start the UI.
 - On UART: boot messages, `opendm858 init: ...` logs, the marker `opendm858 init: shell available on ttyS0` and an interactive shell available on `ttyS0` (see 5.4). On the screen (if the display works) the UI starts.
 - If a spidev is present, the UI starts with the hardware front end (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
-- `opendm858` applies the stock HY3131+595 configurations (as implemented) when modes/ranges are selected. The button **Utility -> Read AD** reads the raw AD1/AD2/RAW.
-- Decoded measurements (`read`/`:READ?`) may be unavailable (`NotImplemented`) - this is an expected limitation of the current implementation; config application and raw AD work meanwhile.
+- `opendm858` applies the stock HY3131+595 configurations when functions and ranges are selected, and decodes every reading by the meter's factory calibration (or the user's, where set; `docs/dm858-measurement.md`). The script word `readad` (over the command FIFO) prints the raw AD1, AD2 and low-pass registers.
 
 ## 7. Common problems
 - **`adb devices` is empty / `Connection refused` to `192.168.50.147:55555`**: no connection to the instrument's ADB; `fel-cycle.sh` cannot do `reboot efex`. Connect ADB to the right address/transport or enter FEL in hardware, then run `fel-boot.sh`.
@@ -203,7 +202,7 @@ Notes:
 - **`missing .../u-boot-sunxi-with-spl.bin` / `zImage` / `dtb` / `initramfs`**: build the missing artifacts (see section 3 and `kernel/sunxi/README.md`).
 - **No `/dev/ttyUSB0` or an empty UART log**: set `UART=/dev/ttyUSBx`, check permissions/cable/the 115200 speed.
 - **The panel is black, but UART is alive**: a display/backlight/init problem - check the UART and `docs/dm858-display.md`.
-- **Writing to 595**: enabled in the initramfs by default (`--actuate-595`), since it was verified on hardware by the user. If needed, you can change the start-up via `OPEN_DM_EXTRA_ARGS` or rebuild the initramfs. The ranges **10A / current range 6** and **Ω 2WR range 6** are still forbidden in software.
+- **Writing to 595**: enabled in the initramfs by default (`--actuate-595`), since it was verified on hardware by the user. If needed, you can change the start-up via `OPEN_DM_EXTRA_ARGS` or rebuild the initramfs.
 
 ## 8. Safety
 - RAM/FEL only: nothing is installed, and a power cycle boots what the eMMC holds. The development boot does write

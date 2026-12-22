@@ -1,0 +1,717 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The section under the reading: the trend, the histogram, the statistics, the limit test, the power functions'
+// energy and the 2ND measurement, one at a time, picked by folder tabs. The tabs stand on the screen's ground over the
+// panel, on the rail's grid (a tab as wide as a rail button, the same gap apart); the open one rises out of the panel,
+// joined to it by concave fillets. At the row's right what CLEAR resets, in words, then CLEAR, under the rail's menu
+// button. Every view keeps one frame inside the panel: a top line and a bottom line 135 px apart, with a scale's labels
+// in the 20 px below.
+
+import { Theme } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter, AxisLabel, BarLabel, StatCell, LimitRuler } from "meter.slint";
+import { BaseText, Btn, MarkLabel } from "widgets.slint";
+import { SwitchRow, TypedRow } from "settings.slint";
+import { Icon } from "icons.slint";
+import { RailBtn } from "rail.slint";
+import { Digits } from "readout.slint";
+
+// A chart on the frame: the value scale's unit and labels in a gutter at the left (50 px: room for "-118.97"), the
+// plot's place - the plot itself Rust draws under the screen's items (src/ui/plot.rs, under.rs) - and a label under
+// each of its lines, centred on the line by its number. `reserve` is the room kept right of the plot.
+component Chart inherits Rectangle {
+    in property <string> unit;
+    in property <[AxisLabel]> ylabels;
+    in property <[BarLabel]> xlabels;
+    in property <string> note;
+    in property <length> reserve;
+    // how far the chart's drawing reaches past the plot: columns at its right, rows above and below it
+    in property <length> drawn-right;
+    in property <length> drawn-over;
+    property <length> gutter: 50px;
+    out property <length> plot-x: root.gutter;
+    out property <length> plot-w: Math.floor((root.width - root.gutter - root.reserve) / 1px) * 1px;
+
+    // the unit over the scale, on the frame's top line; the scale's values, each on its line
+    BaseText {
+        x: root.gutter - 6px - self.preferred-width;
+        base: 4px;
+        text: root.unit;
+        color: Theme.dim;
+        font-size: 12px;
+        font-weight: 500;
+    }
+    for label in root.ylabels: BaseText {
+        x: root.gutter - 6px - self.preferred-width;
+        base: label.y + 4px;
+        text: label.text;
+        color: Theme.dim;
+        font-size: 12px;
+        font-weight: 500;
+    }
+    // the chart's place. The grid and the readings are no item: Rust draws them into the pixels the screen has under
+    // its items (src/ui/under.rs). This is in a colour that draws nothing, and another one whenever the chart was
+    // drawn again: the screen then draws the place again, what is under its items first
+    Rectangle {
+        x: root.plot-x;
+        y: -root.drawn-over;
+        width: root.plot-w + root.drawn-right;
+        height: root.height + 2 * root.drawn-over;
+        background: Meter.chart-drawn;
+    }
+    if root.note != "": BaseText {
+        x: root.plot-x + 10px;
+        base: 20px;
+        text: root.note;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    for label in root.xlabels: MarkLabel {
+        label: label;
+        at: root.plot-x + label.at * (root.plot-w - 1px);
+        base: root.height + 19px;
+        fg: Theme.dim;
+    }
+    @children
+}
+
+// The trend: every reading in columns of time, over a grid fixed to now (the readings scroll under it). Right of the
+// plot a strip of marks on the plot's own scale: an arrow at the highest, the average and the lowest reading since
+// the last clear with its value, and the standard deviation level with its band's edge. The arrows are drawn with
+// the plot (src/ui/plot.rs), which reaches into the strip for them.
+component TrendView inherits Chart {
+    in property <length> arrow-room;
+    in property <length> arrow-reach;
+    reserve: 76px;
+    drawn-right: root.arrow-room;
+    drawn-over: root.arrow-reach;
+    // its labels - the scale's unit and values, the time's, the strip's - are no items: Rust draws them with the
+    // chart across the band (src/ui/bind/charts.rs, glyphs.rs), where a gesture's frame copies them with it
+    unit: "";
+    ylabels: [];
+    xlabels: [];
+    note: Meter.trend-note;
+
+    // what the cursors read, in the plot's top corner on a cut of the panel
+    if Meter.trend-cursor != "": Rectangle {
+        x: root.plot-x + 6px;
+        y: 6px;
+        width: cursor.preferred-width + 12px;
+        height: 20px;
+        border-radius: 3px;
+        background: Theme.panel;
+        cursor := Text {
+            x: 6px;
+            text: Meter.trend-cursor;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The statistics since the last clear: three columns of three on a 320 px pitch, by what they tell - where the
+// readings are (the highest, the average, the lowest: top to bottom as on the trend's strip), how far they spread
+// (peak to peak beside the highest, the standard deviation beside the average it goes with), how they came (the
+// drift a minute, the readings a second, and the readings left out while there are any). A name at the column's
+// left, its value right-aligned on one edge with the unit hung after it: the readings' values carry a figure space
+// for the place more the average and the deviation have, so a column's points line up and nothing moves as they
+// change. A small line under a name says when the highest and the lowest came. The rows spread over the frame: the
+// first row's digits start on its top line, the last row stands on its bottom line, the middle one halfway - at every
+// height the section has.
+component StatsView inherits Rectangle {
+    in property <[StatCell]> cells: Meter.stat-cells;
+    pure function row-base(i: int) -> length {
+        return i == 0 ? 19px : i == 1 ? (19px + root.height) / 2 : root.height;
+    }
+    for cell[i] in root.cells: Rectangle {
+        property <length> cx: Math.floor(i / 3) * 320px;
+        property <length> base: root.row-base(Math.mod(i, 3));
+        BaseText {
+            x: parent.cx;
+            base: parent.base;
+            text: cell.name;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        if cell.note != "": BaseText {
+            x: parent.cx;
+            base: parent.base + 16px;
+            text: cell.note;
+            color: Theme.dim;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: parent.cx + 216px - self.preferred-width;
+            base: parent.base;
+            text: cell.value;
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: parent.cx + 222px;
+            base: parent.base;
+            text: cell.unit;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+}
+
+// The power functions' energy since its reset, in the statistics' grid: the energy, the charge and the time measured;
+// the mean power and current over that time and when the count began; in the third column the time without a
+// number (overloads, which the sums leave out), while there was any - and RESET, centred on the first row's digits.
+// The tab row's CLEAR is the readings' and leaves the energy alone.
+component EnergyView inherits StatsView {
+    cells: Meter.energy-cells;
+    Btn {
+        x: 640px;
+        y: 19px - 9px - Grid.btn-h / 2;
+        width: Grid.rail-w;
+        height: Grid.btn-h;
+        text: "RESET";
+        font-size: 14px;
+        spacing: 0.56px;
+        enabled: !Meter.remote;
+        clicked => { Meter.energy-reset(); }
+    }
+}
+
+// The limit test, in the statistics' grid.
+// - At the left what it says and where. The verdict as a lamp, from the first row's digits' top to the second row's
+//   baseline: PASS filled green and FAIL filled red once the verdict has held for the steady time (a part judged and
+//   counted, the chime's moment), outlined in their colour while it settles; Off, or a dash while there is nothing to
+//   judge, in a button's outline. On the third row's digits the window ruler: the limits' window in the track's
+//   colour with a quarter of its width either side in the over-range's quieter grey (the bar graph's), the limits as
+//   lines in their colour and the reading's needle in the fill's, each in a cut of the panel's colour (an arrow at
+//   the end for a reading past it), and the lowest and the highest part judged as a line under the track. Between
+//   the two, why: how far inside the nearer limit the reading is, or past the one it failed.
+// - In the middle the parts it judged since the last clear: passed with the passed share, failed low, failed high.
+// - At the right the test and its limits, the settings' own rows, each centred on its row of digits (the test's sound
+//   is in Settings > Measurement).
+// Its rows stand on the frame's foot while the bar graph is on: switching the test on adds the bar graph's row of the
+// limits' values over the bar and moves the section's top down, and the view stays where the finger is.
+component LimitsView inherits Rectangle {
+    // the rows: while the bar graph is on, 58 px apart from the frame's foot, so nothing here moves when the test's
+    // switch adds the bar graph's row of the limits' values (the section's top moves down, its content stays); without
+    // the bar graph spread over the frame, the first row's digits on its top line
+    property <length> pitch: Meter.card-band ? 58px : (root.height - 19px) / 2;
+    pure function base(i: int) -> length {
+        return root.height - (2 - i) * root.pitch;
+    }
+    property <length> w: 296px;
+    // the ruler's track, 12 px on the third row's digits' middle (half their capitals over the baseline)
+    property <length> track-y: Math.round((root.height - 9px - 6px) / 1px) * 1px;
+    property <LimitRuler> ruler: Meter.limit-ruler;
+    property <int> lamp: Meter.limit-lamp;
+    property <color> verdict: root.lamp == 1 || root.lamp == 3 ? Theme.pass
+        : root.lamp == 2 || root.lamp == 4 ? Theme.fail : Theme.btn-border;
+    pure function at(share: float) -> length {
+        return Math.round(share * root.w / 1px) * 1px;
+    }
+    Rectangle {
+        x: 0px;
+        y: root.base(0) - 19px;
+        width: root.w;
+        height: root.base(1) - self.y;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: root.verdict;
+        background: root.lamp >= 3 ? root.verdict : transparent;
+        BaseText {
+            x: (parent.width - self.preferred-width) / 2;
+            // the capitals (37 px) on the lamp's middle
+            base: (parent.height + 37px) / 2;
+            text: Meter.limit-word;
+            color: root.lamp == 3 ? Theme.pass-fg : root.lamp == 4 ? Theme.fail-fg
+                : root.lamp == 0 ? Theme.dim : root.verdict;
+            font-size: 52px;
+            font-weight: 500;
+            letter-spacing: 2px;
+        }
+    }
+    BaseText {
+        x: 0px;
+        // its capitals halfway between the lamp's foot and the needle's top
+        base: (root.base(1) + root.track-y - 6px) / 2 + 5px;
+        text: Meter.limit-why;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    Rectangle {
+        x: 0px;
+        y: root.track-y;
+        width: root.w;
+        height: 12px;
+        property <length> lo: root.at(root.ruler.lo);
+        property <length> hi: root.at(root.ruler.hi);
+        property <color> quiet: Theme.unlit.mix(Theme.panel, 0.45);
+        Rectangle {
+            x: 0px;
+            width: parent.lo;
+            background: parent.quiet;
+        }
+        Rectangle {
+            x: parent.lo;
+            width: parent.hi - parent.lo;
+            background: Theme.unlit;
+        }
+        Rectangle {
+            x: parent.hi;
+            width: root.w - parent.hi;
+            background: parent.quiet;
+        }
+        if root.ruler.spread-on: Rectangle {
+            x: root.at(root.ruler.spread-from);
+            y: 17px;
+            width: Math.max(2px, root.at(root.ruler.spread-to) - self.x);
+            height: 2px;
+            background: Theme.dim;
+        }
+        // the limits' lines and the needle, each in its cut
+        Rectangle {
+            x: parent.lo - 2px;
+            y: -3px;
+            width: 4px;
+            height: 18px;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                width: 2px;
+                background: Theme.limit;
+            }
+        }
+        Rectangle {
+            x: parent.hi - 2px;
+            y: -3px;
+            width: 4px;
+            height: 18px;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                width: 2px;
+                background: Theme.limit;
+            }
+        }
+        if root.ruler.needle-on: Rectangle {
+            x: root.at(root.ruler.needle) - 2px;
+            y: -6px;
+            width: 4px;
+            height: 24px;
+            background: Theme.panel;
+            Rectangle {
+                x: 1px;
+                width: 2px;
+                background: Theme.bar-fill;
+            }
+        }
+        if root.ruler.pin != 0: Path {
+            x: root.ruler.pin > 0 ? root.w - 8px : 0px;
+            width: 8px;
+            height: 12px;
+            viewbox-width: 8;
+            viewbox-height: 12;
+            commands: root.ruler.pin > 0 ? "M 0.75 0.75 L 7.25 6 L 0.75 11.25 Z"
+                : "M 7.25 0.75 L 0.75 6 L 7.25 11.25 Z";
+            stroke: Theme.bar-fill;
+            stroke-width: 1.5px;
+        }
+    }
+    for cell[i] in Meter.limit-cells: Rectangle {
+        BaseText {
+            x: 320px;
+            base: root.base(i);
+            text: cell.name;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: 320px + 216px - self.preferred-width;
+            base: root.base(i);
+            text: cell.value;
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: 320px + 222px;
+            base: root.base(i);
+            text: cell.unit;
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+    // (a row's name stands at its padding: on the third column's edge)
+    for r[i] in Meter.limit-rows: Rectangle {
+        x: 640px - Grid.pad;
+        y: root.base(i) - 9px - r.h / 2;
+        width: root.width - self.x;
+        height: r.h;
+        if r.kind == 0: SwitchRow { line: r; index: i; right: parent.width; }
+        if r.kind == 3: TypedRow { line: r; index: i; right: parent.width; }
+    }
+}
+
+// The 2ND measurement: a second function on the same input. At the left, on the frame's top line, its function (a
+// button that opens the functions to pick from, Off among them) and SWAP, which trades it with the main measurement;
+// its value stands on the frame's bottom line in the reading's own face, in the text colour (the reading's colour
+// stays the main reading's), right-aligned to its unit as the main one is. At the right its own trend, the scale's
+// gutter from the 2nd tab's left edge. Off: the button says so, a line says what it is for, the grid stays empty.
+component SecondView inherits Rectangle {
+    // where its chart starts
+    in property <length> chart-x;
+    property <length> col-w: 2 * Grid.key-w + Grid.gap;
+    property <length> digit-h: 44px;
+
+    Btn {
+        x: 0px;
+        y: 0px;
+        width: root.col-w;
+        height: Grid.btn-h;
+        text: Meter.second-function;
+        name: "2nd function";
+        align: left;
+        text-left: 14px;
+        font-size: 14px;
+        enabled: !Meter.remote;
+        clicked => { Meter.second-pick(); }
+        Icon {
+            x: parent.width - 14px - self.width;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 5px;
+            sheet-col: 0;
+            sheet-row: 1;
+            fg: Theme.text;
+        }
+    }
+    if Meter.second-on: Btn {
+        x: root.col-w + Grid.gap;
+        y: 0px;
+        width: Grid.key-w;
+        height: Grid.btn-h;
+        text: "SWAP";
+        font-size: 14px;
+        spacing: 0.56px;
+        enabled: !Meter.remote;
+        clicked => { Meter.swap(); }
+    }
+    if Meter.second-on: Rectangle {
+        unit := BaseText {
+            x: root.chart-x - Grid.gap - self.preferred-width;
+            base: root.height - 14px;
+            text: Meter.second-unit;
+            color: Meter.second-color;
+            font-size: 22px;
+            font-weight: 500;
+        }
+        Digits {
+            x: unit.x - Grid.gap - self.width;
+            y: root.height - root.digit-h - self.lift;
+            width: Meter.second-cells.length * self.cell-w;
+            height: root.digit-h;
+            cells: Meter.second-cells;
+            size: root.digit-h;
+            fg: Meter.second-color;
+        }
+    }
+    if !Meter.second-on: Rectangle {
+        BaseText {
+            x: 0px;
+            base: root.height - 26px;
+            text: "2nd is off";
+            color: Theme.text;
+            font-size: 26px;
+            font-weight: 500;
+        }
+        BaseText {
+            x: 0px;
+            base: root.height;
+            text: "A second function on the same input.";
+            color: Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+    Chart {
+        x: root.chart-x;
+        y: 0px;
+        width: root.width - root.chart-x;
+        height: root.height;
+        unit: Meter.second-chart-unit;
+        ylabels: Meter.second-ylabels;
+        xlabels: Meter.second-xlabels;
+    }
+}
+
+export component Section inherits Rectangle {
+    // the tab row starts 5 px under the section's top: a tab is 34 px to see and 44 px to touch
+    property <length> row-y: 5px;
+    property <length> panel-y: root.row-y + Grid.rail-h;
+    // the frame every view keeps: inside the panel's padding, 7 px under its top (half a scale label), 20 px over its
+    // end (a scale's labels)
+    property <length> frame-x: Grid.edge + Grid.pad;
+    property <length> frame-y: root.panel-y + Grid.pad + 7px;
+    property <length> frame-w: root.width - 2 * root.frame-x;
+    property <length> frame-h: root.height - root.frame-y - Grid.pad - 20px;
+    // the charts' plots in pixels, for Rust, which draws them: the trend's (76 px at its right for the marks) or the
+    // histogram's (40 px for its last label's unit), and the 2ND's own, from the 2nd tab's left edge
+    out property <int> points: Math.floor((root.frame-w - 50px - (Meter.section == 1 ? 40px : 76px)) / 1px);
+    out property <int> rows: Math.floor(root.frame-h / 1px);
+    out property <int> second-points: Math.floor((root.width - root.frame-x - root.tab-x(root.place(3)) - 50px) / 1px);
+    // what the trend's drawing has beyond its plot for the marks' arrows: columns at its right (a gap, the arrow, a
+    // gap before the values), and rows above and below (half an arrow)
+    out property <int> arrow-room: 12;
+    out property <int> arrow-reach: 5;
+    // where the trend's plot is, in the section: two-finger gestures act on the chart when they start on it; and the
+    // 2ND's own
+    out property <length> plot-x: root.frame-x + 50px;
+    out property <length> plot-y: root.frame-y;
+    out property <length> second-plot-x: root.tab-x(root.place(3)) + 50px;
+    // the band the charts are drawn in: the panel's width, and the frame's rows with those over it, where the trend's
+    // unit stands, and under it, where the time's labels do - the trend draws them with its chart
+    out property <length> band-x: Grid.edge;
+    out property <length> band-y: root.frame-y - 9px;
+    out property <length> band-w: root.width - 2 * Grid.edge;
+    out property <length> band-h: root.frame-h + 9px + 24px;
+
+    pure function tab-x(i: int) -> length {
+        return Math.round((Grid.key-x(0) + i * (Grid.rail-w + Grid.gap)) / 1px) * 1px;
+    }
+    pure function tab-end(i: int) -> length {
+        return Math.round((Grid.key-x(0) + i * (Grid.rail-w + Grid.gap) + Grid.rail-w) / 1px) * 1px;
+    }
+    // the tabs: the trend, the histogram, the statistics and the limit test; then the energy (the power functions) and
+    // the 2nd (where there is one). A view's tab's place, and the view of a place
+    property <int> tabs: 4 + (Meter.energy-tab ? 1 : 0) + (Meter.second-tab ? 1 : 0);
+    pure function place(view: int) -> int {
+        return view < 3 ? view : view == 5 ? 3 : view == 4 ? 4 : Meter.energy-tab ? 5 : 4;
+    }
+    pure function view(i: int) -> int {
+        return i < 3 ? i : i == 3 ? 5 : i == 4 && Meter.energy-tab ? 4 : 3;
+    }
+    pure function tab-name(view: int) -> string {
+        return view == 0 ? "Trend" : view == 1 ? "Histogram" : view == 2 ? "Statistics" : view == 4 ? "Energy"
+            : view == 5 ? "Limits" : "2nd";
+    }
+    property <length> r: Grid.card-radius;
+    property <length> open-x: root.tab-x(root.place(Meter.section));
+    property <length> open-end: root.tab-end(root.place(Meter.section));
+
+    // the panel, in the two pieces above and below the band the charts are drawn in: there the pixels under the
+    // screen's items are the panel's colour already, with the chart on show in them (src/ui/under.rs). Under the
+    // first tab the panel's edge runs straight up into the tab
+    Rectangle {
+        x: root.band-x;
+        y: root.panel-y;
+        width: root.band-w;
+        height: root.band-y - root.panel-y;
+        border-top-left-radius: root.r;
+        border-top-right-radius: root.r;
+        background: Theme.panel;
+    }
+    Rectangle {
+        x: root.band-x;
+        y: root.band-y + root.band-h;
+        width: root.band-w;
+        height: root.height - self.y;
+        border-bottom-left-radius: root.r;
+        border-bottom-right-radius: root.r;
+        background: Theme.panel;
+    }
+    // the band's place, in a colour that draws nothing and is another one whenever the band is: the screen then
+    // draws the place again, from edge to edge (a chart's own place: `Chart`)
+    Rectangle {
+        x: root.band-x;
+        y: root.band-y;
+        width: root.band-w;
+        height: root.band-h;
+        background: Meter.band-drawn;
+    }
+    if Meter.section == 0: Rectangle {
+        x: Grid.edge;
+        y: root.panel-y;
+        width: root.r;
+        height: root.r;
+        background: Theme.panel;
+    }
+    // the open tab, rising out of the panel
+    Rectangle {
+        x: root.open-x;
+        y: root.row-y;
+        width: root.open-end - root.open-x;
+        height: Grid.rail-h + root.r;
+        border-radius: root.r;
+        background: Theme.panel;
+    }
+    // the fillets: a square of the panel's colour beside the tab's foot, under a circle of the ground's whose
+    // centre is the square's outer top corner
+    if Meter.section != 0: Rectangle {
+        x: root.open-x - root.r;
+        y: root.panel-y - root.r;
+        width: root.r;
+        height: root.r;
+        background: Theme.panel;
+    }
+    if Meter.section != 0: Rectangle {
+        x: root.open-x - 2 * root.r;
+        y: root.panel-y - 2 * root.r;
+        width: 2 * root.r;
+        height: 2 * root.r;
+        border-radius: root.r;
+        background: Theme.bg;
+    }
+    Rectangle {
+        x: root.open-end;
+        y: root.panel-y - root.r;
+        width: root.r;
+        height: root.r;
+        background: Theme.panel;
+    }
+    Rectangle {
+        x: root.open-end;
+        y: root.panel-y - 2 * root.r;
+        width: 2 * root.r;
+        height: 2 * root.r;
+        border-radius: root.r;
+        background: Theme.bg;
+    }
+
+    // the tabs' names; the 2nd's dot hangs after its word while it measures - green running, the hold colour held -
+    // and the limit test's while it judges, in its verdict's colour
+    for i in root.tabs: Rectangle {
+        property <int> shows: root.view(i);
+        x: root.tab-x(i);
+        y: 0px;
+        width: root.tab-end(i) - self.x;
+        height: 44px;
+        accessible-role: button;
+        accessible-label: root.tab-name(self.shows);
+        accessible-action-default => { Meter.section-pick(self.shows); }
+        name := Text {
+            x: (parent.width - self.preferred-width) / 2;
+            y: root.row-y;
+            height: Grid.rail-h;
+            text: root.tab-name(parent.shows);
+            color: parent.shows == Meter.section || tab-touch.pressed ? Theme.text : Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if root.view(i) == 3 && Meter.second-on: Rectangle {
+            x: name.x + name.preferred-width + 6px;
+            y: root.row-y + Grid.rail-h / 2 - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Meter.holding ? Theme.hold : Theme.ok;
+        }
+        if root.view(i) == 5 && (Meter.limit-state == 1 || Meter.limit-state == 2): Rectangle {
+            x: name.x + name.preferred-width + 6px;
+            y: root.row-y + Grid.rail-h / 2 - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Meter.limit-state == 1 ? Theme.pass : Theme.fail;
+        }
+        tab-touch := TouchArea {
+            clicked => { Meter.section-pick(parent.shows); }
+        }
+    }
+
+    // what CLEAR resets, in words; before it the REL reference the readings are shown against
+    property <bool> paused: Meter.section == 0 && Meter.trend-paused;
+    // (on the middle of CLEAR's face: 8 px clear of the card above and of the panel below)
+    property <length> face-h: Grid.rail-h - Grid.gap;
+    count := Text {
+        x: Grid.rail-x(root.paused ? 6 : 7) - 12px - self.preferred-width;
+        y: root.row-y;
+        height: root.face-h;
+        text: Meter.section-count;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    if Meter.section-rel != "": Text {
+        x: count.x - 24px - self.preferred-width;
+        y: root.row-y;
+        height: root.face-h;
+        text: Meter.section-rel;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    // looking back in the trend: back to now
+    if root.paused: RailBtn {
+        x: Grid.rail-x(6);
+        y: root.row-y - Grid.edge;
+        face-h: root.face-h;
+        text: "LIVE";
+        clicked => { Meter.trend-live(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(7);
+        y: root.row-y - Grid.edge;
+        face-h: root.face-h;
+        text: "CLEAR";
+        enabled: !Meter.remote;
+        clicked => { Meter.trend-clear(); }
+    }
+
+    if Meter.section == 0: TrendView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+        arrow-room: root.arrow-room * 1px;
+        arrow-reach: root.arrow-reach * 1px;
+    }
+    if Meter.section == 1: Chart {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+        reserve: 40px;
+        unit: Meter.trend-unit;
+        ylabels: Meter.trend-ylabels;
+        xlabels: Meter.trend-xlabels;
+        note: Meter.trend-note;
+    }
+    if Meter.section == 2: StatsView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+    }
+    if Meter.section == 3: SecondView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+        chart-x: root.tab-x(root.place(3)) - root.frame-x;
+    }
+    if Meter.section == 4: EnergyView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+    }
+    if Meter.section == 5: LimitsView {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-w;
+        height: root.frame-h;
+    }
+}

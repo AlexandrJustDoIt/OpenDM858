@@ -61,7 +61,7 @@ filled the grid (after 80 s); a range is the spread of several 5 s windows.
   With the value a model of cells and the bar graph a model of segments, a new reading redraws 29 000-50 000
   pixels: the digits that changed and the segments that changed. A frame where the trend takes a sample adds its
   image, 596 x 213 = 126 948 pixels, while ~20 changed: the trend's image is drawn whole.
-- The middle column is why the trend's grid and trace are drawn in `meter/src/ui/plot.rs`: Slint's software
+- The middle column is why the trend's grid and trace are drawn in `src/meter/src/ui/plot.rs`: Slint's software
   renderer rasterizes a path's whole outline again whenever any part of it is redrawn, and a noisy trace of ~600
   points cost ~35 ms a frame. With a short trace (the first seconds) the same build drew in ~20 ms at 51-63 %.
 - The Slint spike with a constant simulated input (`--input 0.0123`, only the trend's slow changes) ran at about
@@ -86,7 +86,7 @@ reading stays within a count, so the digits and the bar stand still and the tren
 | Histogram, Medium: CPU load | | 14-16 % |
 | Statistics, Medium: CPU load | | 13 % |
 
-The new screen draws a chart nearly half again as wide, the uncertainty beside the value and the marks beside the
+The new screen draws a chart nearly half again as wide, the specification beside the value and the marks beside the
 chart, at the load the screen before it had. How it got there, each step measured the same way:
 
 | Build of the main screen | Trend at Medium | at Fast | at Slow |
@@ -242,7 +242,7 @@ the columns built from each reading of the span and from blocks:
 
 A chart built anew read every reading of its span: a third of a second for hours at Fast, and a pinch through the
 spans one of those at every step. Its columns now come from the memory in blocks of 16, 256 and 4096 readings, kept
-as the readings come (`dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of seconds
+as the readings come (`src/dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of seconds
 is, and a pan over hours costs what one over a minute does. A smooth pinch from 4 h - columns of another width at
 every frame, the span 5 % shorter each - is set in 16 ms and drawn in 8 ms a frame over the same readings: some 40
 frames a second.

@@ -7,7 +7,7 @@ fake meters; then what the meter boots.
 The installs run for real where they are scripts (emmc-install.sh, gel/do_extract.sh): dd, cp, mv and rm are
 shims that count every write into the fake meter and, at write N, write only a part of it and then nothing more
 (a power cut), or fail it (a write error, the system runs on). The app's paths (Install Update, Boot Default) are
-modelled from meter/src/app/boot.rs and update.rs, write for write. After each run a boot oracle reads the fake eMMC
+modelled from src/meter/src/app/boot.rs and update.rs, write for write. After each run a boot oracle reads the fake eMMC
 the way the boot ROM, the loaders and the kernel would.
 
 The starting meters are made by the real GEL install; the releases are this one (A), the next one with the same
@@ -404,7 +404,7 @@ def shim_dd(fault, args, rel):
     return r.returncode if act == "full" else 0
 
 
-# --- the app's paths, write for write (meter/src/app/boot.rs, update.rs) ------------------------------------------
+# --- the app's paths, write for write (src/meter/src/app/boot.rs, update.rs) ------------------------------------------
 
 class Cut(Exception):
     pass

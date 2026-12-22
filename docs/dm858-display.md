@@ -24,29 +24,29 @@ without writing anything.
   whole path running for its logo (the FEL boot and our own SPL leave it off, and the reset gives the driver the same
   state on every path), then loads the modules with `modprobe`. The DRM device binds once the DSI host with its panel,
   the TCONs and the mixer are all there.
-- **Output** (`meter/src/kms.rs`): `opendm858 --display` is the DRM master. Slint draws into a frame of the
+- **Output** (`src/meter/src/kms.rs`): `opendm858 --display` is the DRM master. Slint draws into a frame of the
   display's own format (XRGB8888); the meter copies what changed into the one of its two KMS buffers that is not on
   screen (this frame's changes and the last one's, since that buffer is two frames old) and flips it in at the
   vblank: no tearing, and the console cannot draw over the meter. Before the meter starts, the DRM fbdev emulation
   (`/dev/fb0`) shows the boot console.
-- **Pace** (`meter/src/live.rs`): the display paces the screen, not a timer. What the measurements change is shown on
-  every 4th vblank (19.9 frames a second), counted from the vblank the last frame landed on (the flip event gives it):
-  the frame is drawn a vblank after that, held, and flipped in just after the vblank before its slot, so frames that
-  take 15 or 30 ms to draw land alike. What the user does (a touch, a key, the Remote UI) is drawn and shown at the
+- **Pace** (`src/meter/src/live.rs`): the display paces the screen, not a timer. What the measurements change is shown
+  on every 4th vblank (19.9 frames a second), counted from the vblank the last frame landed on (the flip event gives
+  it): the frame is drawn a vblank after that, held, and flipped in just after the vblank before its slot, so frames
+  that take 15 or 30 ms to draw land alike. What the user does (a touch, a key, the Remote UI) is drawn and shown at the
   next vblank, and the count starts again from there. A 50 ms timer instead put only about half the frames 4 vblanks
   apart, the rest 3 to 9: a visible stutter.
-- **The bar graph is not paced:** it shows the measurement's conversions, not its readings (`dmm/src/core/bar.rs`:
+- **The bar graph is not paced:** it shows the measurement's conversions, not its readings (`src/dmm/src/core/bar.rs`:
   between two frames the core keeps the newest, a value over an overload, in continuity the lowest - every contact
   the beeper hears reaches the bar). When its conversion changes, the loop draws the bar alone and flips it in at the
   next vblank, with a frame held for its slot if there is one, and never while a flip is on its way; the bar's own
   flips leave the count be.
-- **The screen over the network** is the app's Remote UI (`http://<meter>/`, port 80, `meter/src/serve.rs`; anyone may
-  watch, and *Remote control* - the curtain's tile, or *Network* in the settings - lets the browser use the meter): while a browser watches, the loop copies the
-  rectangles each drawn frame changed from the app's own frame in RAM, and an encoder thread run-length encodes them
-  and keeps them for a moment; the browser asks for everything after the frame it has and gets it as soon as a newer
-  one is encoded. It gets the whole screen when it is new, or when what it missed is no longer kept or would be larger
-  than the whole screen. Reading back the buffer on screen instead would be slow, as it is mapped write-combined
-  (2.4 MB take about 65 ms, against about 4 ms from RAM).
+- **The screen over the network** is the app's Remote UI (`http://<meter>/`, port 80, `src/meter/src/serve.rs`; anyone
+  may watch, and *Remote control* - the curtain's tile, or *Network* in the settings - lets the browser use the meter):
+  while a browser watches, the loop copies the rectangles each drawn frame changed from the app's own frame in RAM, and
+  an encoder thread run-length encodes them and keeps them for a moment; the browser asks for everything after the frame
+  it has and gets it as soon as a newer one is encoded. It gets the whole screen when it is new, or when what it missed
+  is no longer kept or would be larger than the whole screen. Reading back the buffer on screen instead would be slow,
+  as it is mapped write-combined (2.4 MB take about 65 ms, against about 4 ms from RAM).
 
 ## The panel
 

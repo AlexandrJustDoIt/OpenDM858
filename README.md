@@ -14,7 +14,7 @@ real and verified against a calibrated Fluke.
 
 <table>
 <tr>
-<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading with its uncertainty, the bar graph and the trend with its statistics, in the dark theme"></td>
+<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading with its specification, the bar graph and the trend with its statistics, in the dark theme"></td>
 <td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
 </tr>
 <tr>
@@ -52,7 +52,7 @@ real and verified against a calibrated Fluke.
   them beside the reading (AC with the power factor and the apparent power), DC power's volts at the load through
   the 4-wire Sense LO jack (SENSE), and the energy - watt-hours, amp-hours and the time measured - on a tab of its
   own ([docs/components/DCPower.md](docs/components/DCPower.md)).
-- **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
+- **The screen**: a 1024×600 software-rendered UI with the big value and the specification the data sheet gives
   it, a limit test with PASS/FAIL and a chime once a part passes, a continuous bar graph, and under them on tabs
   the trend, the histogram, the statistics and the limit test (its verdict, the parts passed and failed, the limits);
   fifteen themes (dark, light, high contrast, amber, a red night, ...) and selectable value fonts - including the
@@ -155,7 +155,7 @@ sudo kernel/sunxi/setup-host.sh          # toolchain, adb, docker, sunxi-fel (on
 cargo test                                           # the Rust crates
 kernel/sunxi/build.sh                                # Linux 6.12 for the R40
 kernel/sunxi/uboot/build.sh                          # U-Boot
-(cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
+(cd src/meter && cargo build --release --target armv7-unknown-linux-musleabihf)
 kernel/sunxi/initramfs.sh                            # the initramfs: opendm858 and its tools
 python3 kernel/sunxi/mkbootimg.py                    # the boot image: out/opendm858-boot.img
 python3 kernel/sunxi/build-gel.py                    # the update: out/OpenDM858Update.GEL (image + loader)
@@ -348,7 +348,7 @@ Use your meter's IP in place of `192.168.50.147` - it is in the *Network* sectio
 - *Trend as CSV*: the readings the trend holds, one row each - the reading's number, its time since the first,
   a time stamp in the meter's own time with its offset from UTC, the value, unit, function, range and the
   reading's flags - for a spreadsheet or a script (`http://<meter>/trend.csv`; columns in
-  `dmm/src/core/csv.rs`);
+  `src/dmm/src/core/csv.rs`);
 
 and with *Remote control* **On** (off by default; the setting is remembered):
 
@@ -486,11 +486,11 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one 
 
 | Directory | What it is |
 |---|---|
-| `hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
-| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI - the language a program drives the meter with (Keysight Truevolt, HP 34401A) |
-| `remote/` | `opendm858-remote`, remote control over the network: the raw SCPI socket, VXI-11 with its portmapper, mDNS |
-| `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
-| `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
+| `src/hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
+| `src/dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI - the language a program drives the meter with (Keysight Truevolt, HP 34401A) |
+| `src/remote/` | `opendm858-remote`, remote control over the network: the raw SCPI socket, VXI-11 with its portmapper, mDNS |
+| `src/meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
+| `src/render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
 | `docs/` | the reverse-engineering notes, the build instructions and the verification records |
 
@@ -498,10 +498,11 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one 
 
 - `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
   the tests and the viewer use.
-- `meter/build.sh test` runs every UI script in `meter/tests/` (screenshots in `meter/target/test-shots/`); CI runs
-  them too and keeps the screenshots as an artifact. A script starts from the default settings, saves none (unless
-  `OPEN_DM_STATE_PATH` names a settings file) and runs on a simulated clock, so every run gives the same pictures.
-- `python3 meter/tools/ui-server.py` serves the screen of a running build in a browser at
+- `src/meter/build.sh test` runs every UI script in `src/meter/tests/` (screenshots in `src/meter/target/test-shots/`);
+  CI runs them too and keeps the screenshots as an artifact. A script starts from the default settings, saves none
+  (unless `OPEN_DM_STATE_PATH` names a settings file) and runs on a simulated clock, so every run gives the same
+  pictures.
+- `python3 src/meter/tools/ui-server.py` serves the screen of a running build in a browser at
   `http://localhost:8123` and drives it over the script commands - the way the screenshots above were made.
 - `echo dbg > /tmp/opendm858-cmd` on the unit dumps the front end's last decode trace to `/tmp/opendm858.log`;
   `reg rr [vv]` reads and writes HY3131 registers live (`rawcfg` writes a whole configuration row).
@@ -540,7 +541,7 @@ the risk is yours. Do not use it for anything that matters.
 
 The meter program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3, so the
 `opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds three fonts,
-all in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0), and DSEG7 Classic and OpenDM858 Segments,
+all in `src/meter/ui/fonts/` with their licences: Roboto (Apache License 2.0), and DSEG7 Classic and OpenDM858 Segments,
 DSEG7's segments cut from its 8 (both SIL Open Font License 1.1). No font of the stock firmware is in the repository
 or the binary; other faces for the value are loaded on the meter from `/data/opendm858/fonts`, from files the user
-owns (`meter/README.md`).
+owns (`src/meter/README.md`).
