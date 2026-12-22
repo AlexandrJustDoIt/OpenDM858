@@ -224,7 +224,10 @@ mod tests {
         };
         for rate in [WireRate::Slow, WireRate::Medium, WireRate::Fast] {
             let at = |r| settle(&dcv(r, rate));
-            assert_eq!([at(0), at(1), at(2), at(3), at(4)], [(50 * MS, 2), (50 * MS, 2), (400 * MS, 2), (150 * MS, 2), (150 * MS, 2)]);
+            assert_eq!(
+                [at(0), at(1), at(2), at(3), at(4)],
+                [(50 * MS, 2), (50 * MS, 2), (400 * MS, 2), (150 * MS, 2), (150 * MS, 2)]
+            );
             // and the divider's ranges keep a tail after it
             let tails: Vec<u64> = (0..5).map(|r| timing(&dcv(r, rate)).tail_ns).collect();
             assert_eq!(tails, [0, 0, 2000 * MS, 2000 * MS, 2000 * MS]);

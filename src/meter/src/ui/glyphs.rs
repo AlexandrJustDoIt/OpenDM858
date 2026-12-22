@@ -86,7 +86,13 @@ impl Glyphs {
                     .offset(Vector::new(f32::from(step) / STEPS, 0.0))
                     .render(&mut scaler, id)?;
                 let p = image.placement;
-                Some(Rc::new(Glyph { left: p.left, top: p.top, w: p.width as usize, h: p.height as usize, alpha: image.data }))
+                Some(Rc::new(Glyph {
+                    left: p.left,
+                    top: p.top,
+                    w: p.width as usize,
+                    h: p.height as usize,
+                    alpha: image.data,
+                }))
             })
             .clone()
     }
@@ -95,7 +101,17 @@ impl Glyphs {
     /// and its baseline on row `base`: each glyph blended over what is there by its coverage, as Slint blends it, and
     /// cut where Slint cuts a text, at its width ([`Glyphs::width`]) from `x`, both edges to the nearest pixel.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, px: &mut [u32], stride: usize, (w, h): (usize, usize), x: f32, base: f32, text: &str, size: u8, rgb: [u8; 3]) {
+    pub fn draw(
+        &self,
+        px: &mut [u32],
+        stride: usize,
+        (w, h): (usize, usize),
+        x: f32,
+        base: f32,
+        text: &str,
+        size: u8,
+        rgb: [u8; 3],
+    ) {
         let base = base.round() as i32;
         let (left, right) = ((x.round() as i32).max(0), ((x + self.width(text, size)).round() as i32).min(w as i32));
         let mut pen = x;

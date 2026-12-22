@@ -121,7 +121,6 @@ impl Ota {
             (_, None, None) => "not checked".into(),
         }
     }
-
 }
 
 impl App {
@@ -135,10 +134,13 @@ impl App {
             Stage::Rc => "A release candidate for this meter",
             Stage::Beta => "A beta for this meter",
         };
-        let released = super::clock::parse_date(&r.date).map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, self.local().year));
+        let released = super::clock::parse_date(&r.date)
+            .map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, self.local().year));
         let channel = if o.channel == Channel::Rc { "RC".to_string() } else { o.channel.name().to_string() };
         let (note, downloading) = match (o.busy, &o.error) {
-            (Busy::Downloading(done, total), _) => (format!("Downloading {} of {}", super::bytes_text(done), super::bytes_text(total)), true),
+            (Busy::Downloading(done, total), _) => {
+                (format!("Downloading {} of {}", super::bytes_text(done), super::bytes_text(total)), true)
+            }
             (_, Some(e)) => (format!("Download failed: {e}"), false),
             _ => ("DOWNLOAD fetches it and checks it; the meter asks before it installs.".into(), false),
         };

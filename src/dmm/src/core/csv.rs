@@ -173,7 +173,17 @@ mod tests {
     }
 
     fn reading(seq: u64, t_ns: u64, cfg: u16, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns, aperture_ns: 100_000_000, n: 16, cfg: ConfigKey(cfg), value, status, aux: None, power: None }
+        Reading {
+            seq,
+            t_ns,
+            aperture_ns: 100_000_000,
+            n: 16,
+            cfg: ConfigKey(cfg),
+            value,
+            status,
+            aux: None,
+            power: None,
+        }
     }
 
     #[test]
@@ -222,7 +232,10 @@ mod tests {
         let mut out = Vec::new();
         write(&mut out, &memory, Stamps { offset_min: 120, ..utc }).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(text.lines().nth(1).unwrap(), "0,0.000000,2026-12-11T11:00:05.000+02:00,-6.25665493E-06,V,DCV,1.00000000E+01,");
+        assert_eq!(
+            text.lines().nth(1).unwrap(),
+            "0,0.000000,2026-12-11T11:00:05.000+02:00,-6.25665493E-06,V,DCV,1.00000000E+01,"
+        );
     }
 
     #[test]
@@ -242,7 +255,11 @@ mod tests {
         memory.clear();
         memory.push(&reading(1, 2_000_000_000, k.0, 2.0, Status::NONE));
         let mut out = Vec::new();
-        assert_eq!(write(&mut out, &memory, Stamps { epoch_unix_ns: 0, offset_min: 0 }).unwrap(), 1, "only the segment after the clear");
+        assert_eq!(
+            write(&mut out, &memory, Stamps { epoch_unix_ns: 0, offset_min: 0 }).unwrap(),
+            1,
+            "only the segment after the clear"
+        );
         let text = String::from_utf8(out).unwrap();
         assert!(text.lines().nth(1).unwrap().starts_with("1,0.000000,1970-01-01T00:00:02.000Z,2.00000000E+00,V,DCV"));
     }

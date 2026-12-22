@@ -26,6 +26,8 @@ jobs:
           key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
       # the workspace's crates (Cargo.toml at the root), in one build folder
+      - name: Format (rustfmt.toml)
+        run: cargo fmt --all --check
       - name: Tests
         run: cargo test --workspace --locked
       - name: Clippy, no warnings

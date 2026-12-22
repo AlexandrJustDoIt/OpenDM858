@@ -36,7 +36,9 @@ const DASH: usize = 4;
 /// that alpha over the ground gives (xrgb.rs), so a chart looks as it did as an image of the screen.
 pub(super) fn ink(ground: [u8; 3], colour: [u8; 3], a: u8) -> u32 {
     let keep = u16::from(u8::MAX - a);
-    let mix = |old: u8, new: u8| ((u16::from(old) * keep / 255) as u8).wrapping_add((u16::from(new) * u16::from(a) / 255) as u8);
+    let mix = |old: u8, new: u8| {
+        ((u16::from(old) * keep / 255) as u8).wrapping_add((u16::from(new) * u16::from(a) / 255) as u8)
+    };
     word([mix(ground[0], colour[0]), mix(ground[1], colour[1]), mix(ground[2], colour[2])])
 }
 
@@ -76,7 +78,10 @@ impl Area<'_> {
             return;
         }
         let with_edges = |inner: &[u32], last: usize| {
-            let mut v: Vec<usize> = std::iter::once(0).chain(inner.iter().map(|&x| (x as usize).min(last))).chain(std::iter::once(last)).collect();
+            let mut v: Vec<usize> = std::iter::once(0)
+                .chain(inner.iter().map(|&x| (x as usize).min(last)))
+                .chain(std::iter::once(last))
+                .collect();
             v.sort_unstable();
             v.dedup();
             v
@@ -345,7 +350,12 @@ impl Plot {
                             area.fill((px0 + 1, p.saturating_sub(1)), (x, p + 1), self.trace, 255);
                         }
                         if was_on || on {
-                            area.fill((x.saturating_sub(1), p.min(y).saturating_sub(1)), (x + 1, p.max(y) + 1), self.trace, 255);
+                            area.fill(
+                                (x.saturating_sub(1), p.min(y).saturating_sub(1)),
+                                (x + 1, p.max(y) + 1),
+                                self.trace,
+                                255,
+                            );
                         }
                     }
                     None if on => area.fill((x, y.saturating_sub(1)), (x + 2, y + 2), self.trace, 255),
@@ -365,7 +375,9 @@ impl Plot {
         let mut inked = vec![0u8; ARROW_W * ih];
         for arrow in &self.arrows {
             for (dy, row) in arrow_mask(arrow.hollow).iter().enumerate() {
-                let Some(y) = (top + arrow.row as usize + dy).checked_sub(ARROW_H / 2).filter(|y| *y < ih) else { continue };
+                let Some(y) = (top + arrow.row as usize + dy).checked_sub(ARROW_H / 2).filter(|y| *y < ih) else {
+                    continue;
+                };
                 for (dx, &a) in row.iter().enumerate() {
                     let x = w + ARROW_GAP + dx;
                     if x < iw && a >= inked[y * ARROW_W + dx] && a > 0 {
@@ -464,7 +476,12 @@ mod tests {
                 for ground in [[0u8, 0, 0], [255, 255, 255], [24, 26, 27], [200, 10, 99]] {
                     let mut px = super::super::xrgb::Xrgb8888(word(ground));
                     let pre = |c: u8| (u16::from(c) * u16::from(a) / 255) as u8;
-                    px.blend(PremultipliedRgbaColor { red: pre(colour[0]), green: pre(colour[1]), blue: pre(colour[2]), alpha: a });
+                    px.blend(PremultipliedRgbaColor {
+                        red: pre(colour[0]),
+                        green: pre(colour[1]),
+                        blue: pre(colour[2]),
+                        alpha: a,
+                    });
                     assert_eq!(ink(ground, colour, a), px.0, "{colour:?} at {a} over {ground:?}");
                 }
             }
@@ -584,7 +601,17 @@ mod tests {
         const SHADE: [u8; 3] = [6, 6, 6];
         let mut cols = vec![ColPx::default(); 16];
         cols[6] = reading(10);
-        let p = Plot { w: 16, h: 16, ground: GROUND, trace: LINE, shade: SHADE, band: Some((4, 12)), mean: Some(10), cols, ..Default::default() };
+        let p = Plot {
+            w: 16,
+            h: 16,
+            ground: GROUND,
+            trace: LINE,
+            shade: SHADE,
+            band: Some((4, 12)),
+            mean: Some(10),
+            cols,
+            ..Default::default()
+        };
         let px = drawn(&p);
         let shade = |a: u8| ink(GROUND, SHADE, a);
         assert_eq!(at(&px, 2, 5), shade(SHADE_ALPHA), "one deviation either side of the average");
@@ -616,11 +643,17 @@ mod tests {
         assert!((16..28).all(|x| at(x, 5 + 8) == ground), "nothing of the readings in the margin");
         // the first arrow about row 0: its tip at the chart's side, its back five rows above and below
         assert_eq!(at(16 + 2 + 1, 5), word(INK), "the tip, full");
-        assert!(at(16 + 2 + 7, 1) != ground && at(16 + 2 + 7, 9) != ground, "the back reaches over the chart's first row");
+        assert!(
+            at(16 + 2 + 7, 1) != ground && at(16 + 2 + 7, 9) != ground,
+            "the back reaches over the chart's first row"
+        );
         assert_eq!(at(16 + 2 + 5, 5), word(INK), "filled");
         // the last about row 15, hollow: an outline around nothing
         assert_eq!(at(16 + 2 + 5, 5 + 15), ground, "hollow inside");
-        assert!(at(16 + 2 + 7, 5 + 15 + 4) != ground && at(16 + 2 + 7, 5 + 15 - 4) != ground, "its back whole under the last row");
+        assert!(
+            at(16 + 2 + 7, 5 + 15 + 4) != ground && at(16 + 2 + 7, 5 + 15 - 4) != ground,
+            "its back whole under the last row"
+        );
     }
 
     #[test]
@@ -629,14 +662,20 @@ mod tests {
             w: 16,
             h: 16,
             ground: GROUND,
-            marks: vec![Mark { row: 3, colour: [4, 4, 4], dashed: false }, Mark { row: 9, colour: [5, 5, 5], dashed: true }],
+            marks: vec![
+                Mark { row: 3, colour: [4, 4, 4], dashed: false },
+                Mark { row: 9, colour: [5, 5, 5], dashed: true },
+            ],
             cols: vec![ColPx::default(); 16],
             ..Default::default()
         };
         let px = drawn(&p);
         assert!((1..15).all(|x| at(&px, x, 3) == word([4, 4, 4])), "solid from edge to edge");
         let dashed: Vec<bool> = (0..16).map(|x| at(&px, x, 9) == word([5, 5, 5])).collect();
-        assert_eq!(dashed, [true, true, true, true, false, false, false, false, true, true, true, true, false, false, false, false]);
+        assert_eq!(
+            dashed,
+            [true, true, true, true, false, false, false, false, true, true, true, true, false, false, false, false]
+        );
     }
 
     #[test]
@@ -712,7 +751,17 @@ mod tests {
     #[test]
     fn a_drawing_leaves_nothing_of_the_one_before_and_nothing_beside_itself() {
         let arrows = vec![Arrow { row: 8, colour: LINE, hollow: false }];
-        let full = Plot { w: 16, h: 16, ground: GROUND, trace: LINE, margin: 12, reach: 5, arrows, cols: vec![reading(3); 16], ..Default::default() };
+        let full = Plot {
+            w: 16,
+            h: 16,
+            ground: GROUND,
+            trace: LINE,
+            margin: 12,
+            reach: 5,
+            arrows,
+            cols: vec![reading(3); 16],
+            ..Default::default()
+        };
         let empty = Plot { cols: vec![ColPx::default(); 16], arrows: Vec::new(), ..full.clone() };
         // into rows longer than the drawing, as the screen's are: the pixels beside it stay
         let (w, h) = (full.size().0 as usize, full.size().1 as usize);

@@ -141,11 +141,21 @@ mod tests {
             let o = auto.effective(f, Rate::Slow, 1e3);
             assert_eq!((o.kind, o.count), (FilterKind::Moving, 16), "{f:?}");
         }
-        for (f, r) in [(Function::Dci, Rate::Medium), (Function::Ohm4, Rate::Fast), (Function::Dcv, Rate::Slow), (Function::Aci, Rate::Slow)] {
+        for (f, r) in [
+            (Function::Dci, Rate::Medium),
+            (Function::Ohm4, Rate::Fast),
+            (Function::Dcv, Rate::Slow),
+            (Function::Aci, Rate::Slow),
+        ] {
             assert_eq!(auto.effective(f, r, 1.0).kind, FilterKind::Off, "{f:?} {r:?}");
         }
         // the window is ten counts of the 5.5 digits shown, on every range: 0.01 % of the decade it reads in
-        for (f, fs, window) in [(Function::Ohm4, 1e3, 0.1), (Function::Dci, 0.01, 1e-6), (Function::Dci, 3.0, 1e-3), (Function::Ohm2, 50e6, 1e4)] {
+        for (f, fs, window) in [
+            (Function::Ohm4, 1e3, 0.1),
+            (Function::Dci, 0.01, 1e-6),
+            (Function::Dci, 3.0, 1e-3),
+            (Function::Ohm2, 50e6, 1e4),
+        ] {
             let pct = auto.effective(f, Rate::Slow, fs).window_pct.unwrap() as f64;
             assert!((pct / 100.0 * fs / window - 1.0).abs() < 1e-6, "{f:?} {fs}: {pct} %");
         }

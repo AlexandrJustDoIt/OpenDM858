@@ -197,7 +197,8 @@ impl UserCal {
                 }
                 ["use", f, r, over, at, choice] => {
                     let u = (|| {
-                        let value = if *over == "-" { Value::Own(num(at)?) } else { Value::Factory(over.parse().ok()?) };
+                        let value =
+                            if *over == "-" { Value::Own(num(at)?) } else { Value::Factory(over.parse().ok()?) };
                         let choice = match *choice {
                             "factory" => Choice::Factory,
                             "inactive" => Choice::Inactive,
@@ -278,7 +279,8 @@ impl UserCal {
         }
         for p in &self.points {
             let over = p.over.map_or("-".to_string(), |i| i.to_string());
-            let (pct, floor) = p.uncertainty.map_or(("-".to_string(), "-".to_string()), |(a, b)| (a.to_string(), b.to_string()));
+            let (pct, floor) =
+                p.uncertainty.map_or(("-".to_string(), "-".to_string()), |(a, b)| (a.to_string(), b.to_string()));
             out.push_str(&format!(
                 "point {} {} {over} {} {} {} {} {} {} {} {pct} {floor}\n",
                 p.function,
@@ -366,7 +368,11 @@ pub fn parse(b: &[u8], function: u8, range: u8) -> Option<Vec<Point>> {
         let u32_at = |o: usize| u32::from_le_bytes([rec[o], rec[o + 1], rec[o + 2], rec[o + 3]]);
         let f64_at = |o: usize| f64::from_le_bytes(rec[o..o + 8].try_into().unwrap_or([0; 8]));
         let (count, reference) = (f64_at(8), f64_at(16));
-        if u32_at(0) == u32::from(function) && u32_at(4) == u32::from(range) && count.is_finite() && reference.is_finite() {
+        if u32_at(0) == u32::from(function)
+            && u32_at(4) == u32::from(range)
+            && count.is_finite()
+            && reference.is_finite()
+        {
             pts.push(Point { count, reference });
         }
     }
@@ -590,7 +596,11 @@ pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
 pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
     match function {
         // power reads AC current's file for its amps and the user's power points (power_cal) for the rest
-        WireFunction::Freq | WireFunction::Period | WireFunction::Sensor | WireFunction::DcPower | WireFunction::AcPower => None,
+        WireFunction::Freq
+        | WireFunction::Period
+        | WireFunction::Sensor
+        | WireFunction::DcPower
+        | WireFunction::AcPower => None,
         WireFunction::Cont | WireFunction::Diode => Some((function as u8, 0)),
         f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => Some((f as u8, 5)),
         f => Some((f as u8, range.max(0) as u8)),
@@ -690,7 +700,11 @@ pub fn own_at(points: &[Point], own: &[Option<Own>], x: f64, plain_per_file: f64
     by.sort_by(|a, b| points[*a].reference.total_cmp(&points[*b].reference));
     let k = by.windows(2).position(|w| x <= points[w[1]].reference).unwrap_or(by.len() - 2);
     let (a, b) = (points[by[k]], points[by[k + 1]]);
-    let per_count = if (b.count - a.count).abs() < f64::EPSILON { 0.0 } else { ((b.reference - a.reference) / (b.count - a.count)).abs() };
+    let per_count = if (b.count - a.count).abs() < f64::EPSILON {
+        0.0
+    } else {
+        ((b.reference - a.reference) / (b.count - a.count)).abs()
+    };
     [by[k], by[k + 1]]
         .iter()
         .filter_map(|&i| own[i])
@@ -738,7 +752,11 @@ pub struct PowerCal {
 pub fn power_cal(range: i8, m: Model, cal: &UserCal) -> Option<PowerCal> {
     let (f, r) = file_of(WireFunction::Aci, range)?;
     let u = in_use_by(f, r, cal)?;
-    let (cr, rr) = u.points.iter().filter(|p| p.reference > 0.0).fold((0.0, 0.0), |(a, b), p| (a + p.count * p.reference, b + p.reference * p.reference));
+    let (cr, rr) = u
+        .points
+        .iter()
+        .filter(|p| p.reference > 0.0)
+        .fold((0.0, 0.0), |(a, b), p| (a + p.count * p.reference, b + p.reference * p.reference));
     if cr <= 0.0 || rr <= 0.0 || u.full <= 0.0 {
         return None;
     }
@@ -853,13 +871,25 @@ mod tests {
         assert_eq!(power_volts_scale(&cal), Some((62_470.0, 10.0)));
         cal.points.push(pt(POWER_VOLTS_ZERO, 240.0, 0.0));
         assert_eq!(power_volts_scale(&cal), Some((62_230.0, 10.0)), "from the zero");
-        let flat = UserCal { points: vec![pt(POWER_VOLTS_SCALE, 240.0, 10.0), pt(POWER_VOLTS_ZERO, 240.0, 0.0)], ..cal };
+        let flat =
+            UserCal { points: vec![pt(POWER_VOLTS_SCALE, 240.0, 10.0), pt(POWER_VOLTS_ZERO, 240.0, 0.0)], ..cal };
         assert_eq!(power_volts_scale(&flat), None, "a scale at its own zero is none");
     }
 
     fn up(over: Option<u8>, count: f64, reference: f64) -> UserPoint {
         let point = Point { count, reference };
-        UserPoint { function: 0, range: 0, over, at: reference, point, how: How::Measured, when: 1, id: 0, spread: 0.0, uncertainty: None }
+        UserPoint {
+            function: 0,
+            range: 0,
+            over,
+            at: reference,
+            point,
+            how: How::Measured,
+            when: 1,
+            id: 0,
+            spread: 0.0,
+            uncertainty: None,
+        }
     }
 
     /// A measurement of the user's: at a factory point (`over`) or a value of their own (`at`), made `when`, its id.
@@ -891,7 +921,10 @@ mod tests {
     #[test]
     fn each_value_reads_by_its_choice() {
         let factory = [Point { count: 0.0, reference: 0.0 }, Point { count: 100.0, reference: 1.0 }];
-        let (old, new) = (meas(Some(1), 1.0, 101.0, 10, 1, Some((0.005, 5e-6))), meas(Some(1), 1.0, 102.0, 20, 2, Some((0.002, 3e-6))));
+        let (old, new) = (
+            meas(Some(1), 1.0, 101.0, 10, 1, Some((0.005, 5e-6))),
+            meas(Some(1), 1.0, 102.0, 20, 2, Some((0.002, 3e-6))),
+        );
         let own = meas(None, 1.3, 130.0, 30, 3, None);
         let mut cal = UserCal { points: vec![old, new, own], ..UserCal::default() };
         let pts = |cal: &UserCal| pick(&factory, 0, 0, cal);
@@ -909,7 +942,11 @@ mod tests {
         assert_eq!(pts(&cal).0, [factory[0]], "inactive: no point");
         cal.set_choice(0, 0, Value::Factory(1), Some(Choice::Mine(9)));
         assert_eq!(pts(&cal).0[1].count, 102.0, "a choice of one that is gone: the newest");
-        assert_eq!(pick(&factory, 0, 0, &UserCal::default()), (factory.to_vec(), vec![None, None], false), "none: the factory's");
+        assert_eq!(
+            pick(&factory, 0, 0, &UserCal::default()),
+            (factory.to_vec(), vec![None, None], false),
+            "none: the factory's"
+        );
     }
 
     /// A reading carries the uncertainty of the user's references behind the line it is read on: between a factory
@@ -949,7 +986,18 @@ mod tests {
     #[test]
     fn the_scatter_is_the_spread_of_the_mean() {
         let factory = [Point { count: 0.0, reference: 0.0 }, Point { count: 100_000.0, reference: 100.0 }];
-        let measured = UserPoint { function: 0, range: 0, over: Some(1), at: 100.0, point: Point { count: 100_010.0, reference: 100.0 }, how: How::Measured, when: 1, id: 1, spread: 8.0, uncertainty: Some((0.002, 3e-6)) };
+        let measured = UserPoint {
+            function: 0,
+            range: 0,
+            over: Some(1),
+            at: 100.0,
+            point: Point { count: 100_010.0, reference: 100.0 },
+            how: How::Measured,
+            when: 1,
+            id: 1,
+            spread: 8.0,
+            uncertainty: Some((0.002, 3e-6)),
+        };
         let mut cal = UserCal { points: vec![measured.clone()], ..UserCal::default() };
         cal.set_choice(0, 0, Value::Factory(1), Some(Choice::Mine(1)));
         let (_, own, _) = pick(&factory, 0, 0, &cal);
@@ -970,12 +1018,22 @@ mod tests {
         ];
         let points = vec![
             meas(None, 130.0, 7_621_412.0, 9, 1, Some((0.002, 3e-6))),
-            UserPoint { how: How::Typed, spread: 3.5, point: Point { count: -5.5, reference: -100.0012 }, ..meas(Some(1), -100.0, 0.0, 8, 2, None) },
+            UserPoint {
+                how: How::Typed,
+                spread: 3.5,
+                point: Point { count: -5.5, reference: -100.0012 },
+                ..meas(Some(1), -100.0, 0.0, 8, 2, None)
+            },
         ];
         let cal = UserCal { uses, points, crystal: Some((37_070, 9)) };
         assert_eq!(UserCal::parse(&cal.text()), cal);
-        let short = UserCal::parse("point 0 1 2 5 0.3 typed 7\npoint 0 1 - 9 1.3 measured 8\noff 0 1 4\nuncertainty 0 1 0.01 2e-6\n");
-        assert_eq!(short.points.iter().map(|p| (p.id, p.at, p.uncertainty)).collect::<Vec<_>>(), [(1, 0.3, Some((0.01, 2e-6))), (2, 1.3, Some((0.01, 2e-6)))]);
+        let short = UserCal::parse(
+            "point 0 1 2 5 0.3 typed 7\npoint 0 1 - 9 1.3 measured 8\noff 0 1 4\nuncertainty 0 1 0.01 2e-6\n",
+        );
+        assert_eq!(
+            short.points.iter().map(|p| (p.id, p.at, p.uncertainty)).collect::<Vec<_>>(),
+            [(1, 0.3, Some((0.01, 2e-6))), (2, 1.3, Some((0.01, 2e-6)))]
+        );
         assert_eq!(short.uses, [Use { function: 0, range: 1, value: Value::Factory(4), choice: Choice::Inactive }]);
         let odd = UserCal::parse("on no\npoint 0 0 - x 1 measured 0\nwhat now\nuncertainty -1\nuse 0 0 - x 3\n");
         assert!(odd.points.is_empty() && odd.uses.is_empty());
@@ -985,7 +1043,9 @@ mod tests {
     /// The records of a file: those of its function and range, two at least.
     #[test]
     fn a_file_parses() {
-        let rec = |f: u32, r: u32, c: f64, v: f64| [f.to_le_bytes().as_slice(), &r.to_le_bytes(), &c.to_le_bytes(), &v.to_le_bytes()].concat();
+        let rec = |f: u32, r: u32, c: f64, v: f64| {
+            [f.to_le_bytes().as_slice(), &r.to_le_bytes(), &c.to_le_bytes(), &v.to_le_bytes()].concat()
+        };
         let b = [rec(0, 0, 1.0, 0.0), rec(0, 0, 2.0, 100.0), rec(0, 1, 3.0, 1.0)].concat();
         assert_eq!(parse(&b, 0, 0).unwrap().len(), 2);
         assert!(parse(&b, 0, 1).is_none(), "one point is no calibration");
@@ -994,7 +1054,11 @@ mod tests {
     /// Along the lines both ways, the outer ones carried on; the count back from a reference is the count.
     #[test]
     fn along_the_lines_both_ways() {
-        let pts = [Point { count: 18_382.0, reference: 0.0 }, Point { count: 5_867_719.0, reference: 100.0 }, Point { count: -5_831_003.0, reference: -100.0 }];
+        let pts = [
+            Point { count: 18_382.0, reference: 0.0 },
+            Point { count: 5_867_719.0, reference: 100.0 },
+            Point { count: -5_831_003.0, reference: -100.0 },
+        ];
         assert_eq!(reference_at(&pts, 18_382.0), Some(0.0));
         let fifty = reference_at(&pts, 2_943_050.5).unwrap();
         assert!((fifty - 50.0).abs() < 1e-9, "{fifty}");
@@ -1015,11 +1079,16 @@ mod tests {
             v.sort_by(|a, b| a.0.total_cmp(&b.0));
             let i = v.windows(2).position(|w| x <= w[1].0).unwrap_or(v.len() - 2);
             let (a, b) = (v[i], v[i + 1]);
-            if (b.0 - a.0).abs() < f64::EPSILON { a.1 } else { a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1) }
+            if (b.0 - a.0).abs() < f64::EPSILON {
+                a.1
+            } else {
+                a.1 + (x - a.0) / (b.0 - a.0) * (b.1 - a.1)
+            }
         };
         for n in [2usize, 3, 16, 17, 40] {
             // out of order, with one x twice
-            let v: Vec<(f64, f64)> = (0..n).map(|i| (((i * 7) % n) as f64 * 10.0 - 50.0, (i * i) as f64 * 0.5)).collect();
+            let v: Vec<(f64, f64)> =
+                (0..n).map(|i| (((i * 7) % n) as f64 * 10.0 - 50.0, (i * i) as f64 * 0.5)).collect();
             let mut v = v;
             v.push(v[0]);
             for k in -30..=30 {
@@ -1044,6 +1113,9 @@ mod tests {
 
     #[test]
     fn the_users_file_sits_beside_the_settings() {
-        assert_eq!(user_file_beside(Path::new("/data/opendm858/state.txt")), PathBuf::from("/data/opendm858/calibration.txt"));
+        assert_eq!(
+            user_file_beside(Path::new("/data/opendm858/state.txt")),
+            PathBuf::from("/data/opendm858/calibration.txt")
+        );
     }
 }

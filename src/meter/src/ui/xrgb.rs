@@ -53,7 +53,11 @@ mod tests {
                     let mut theirs = Rgb8Pixel::new(base, base / 3, 255 - base);
                     ours.blend(c);
                     theirs.blend(c);
-                    assert_eq!(ours, Xrgb8888::from_rgb(theirs.r, theirs.g, theirs.b), "alpha {alpha} base {base} v {v}");
+                    assert_eq!(
+                        ours,
+                        Xrgb8888::from_rgb(theirs.r, theirs.g, theirs.b),
+                        "alpha {alpha} base {base} v {v}"
+                    );
                 }
             }
         }

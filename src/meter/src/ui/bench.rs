@@ -166,8 +166,13 @@ pub fn bench(mut app: App) {
             app.measure();
             view.render(&app);
             let n = app.meter.memory().span().len();
-            println!("ui-bench: the trend over {hours} h at {rate:?}: {n} readings, made in {:.1} s", t.elapsed().as_secs_f64());
-            for (from, to) in [(TrendSpan::S10, TrendSpan::H4), (TrendSpan::H4, TrendSpan::All), (TrendSpan::All, TrendSpan::S10)] {
+            println!(
+                "ui-bench: the trend over {hours} h at {rate:?}: {n} readings, made in {:.1} s",
+                t.elapsed().as_secs_f64()
+            );
+            for (from, to) in
+                [(TrendSpan::S10, TrendSpan::H4), (TrendSpan::H4, TrendSpan::All), (TrendSpan::All, TrendSpan::S10)]
+            {
                 app.run(Action::TrendSpanSet(from));
                 view.render(&app);
                 app.run(Action::TrendSpanSet(to));

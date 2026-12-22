@@ -56,7 +56,11 @@ pub enum Pick {
     View,
     /// The time's: the hours' dial or the minutes'; a finger on the dial, from its middle (`lift`: it left it).
     Dial(bool),
-    At { x: i16, y: i16, lift: bool },
+    At {
+        x: i16,
+        y: i16,
+        lift: bool,
+    },
     /// The keyboard instead (TYPE), the clock set (OK), or left as it is (CANCEL).
     Type,
     Ok,

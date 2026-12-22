@@ -22,7 +22,9 @@
 //!   weighted by aperture); the Sensor function's temperature follows from the combined value; overload is the range
 //!   table's verdict or the front end's; then the user filter, the stored quantity (dB, dBm) and the limit verdict.
 
-use opendm858_hal::dm858::frontend::{Combine, Config, ConvFlags, Conversion, Converter, FrontEndError, Poll, PowerParts, Timing};
+use opendm858_hal::dm858::frontend::{
+    Combine, Config, ConvFlags, Conversion, Converter, FrontEndError, Poll, PowerParts, Timing,
+};
 use opendm858_hal::dm858::sensor::SensorType;
 
 use super::beeper;
@@ -131,7 +133,9 @@ pub enum Step {
     /// A conversion went into the settling, a search or a block: step again.
     Busy,
     /// Nothing new before `due_ns`.
-    Wait { due_ns: u64 },
+    Wait {
+        due_ns: u64,
+    },
 }
 
 /// The acquisition over a front end.
@@ -758,7 +762,9 @@ impl<C: Converter> Acquisition<C> {
             // peaks under 80 % of that range's watch point; AC volts show no peaks in an RMS - the readings' count
             // alone, going back to meet the peaks again (and waiting longer each time it meets them)
             let fits = if s.function == Function::Dcv && convs.len() > 1 {
-                let (lo, hi) = convs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| (lo.min(c.value), hi.max(c.value)));
+                let (lo, hi) = convs
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| (lo.min(c.value), hi.max(c.value)));
                 peaks(lo, hi) < FLOOR_ROOM * WATCH_SHARE * ranges::full_scale(s.function, floor.saturating_sub(1))
             } else {
                 true
@@ -791,7 +797,11 @@ impl<C: Converter> Acquisition<C> {
             }
         } else if !status.contains(Status::NO_SIGNAL) {
             // a range set by hand shows what its converter carries past its overload point (ranges::shown_to)
-            let over = if self.auto() { ranges::overloads(hw, self.range, judged) } else { ranges::overloads_shown(hw, self.range, judged) };
+            let over = if self.auto() {
+                ranges::overloads(hw, self.range, judged)
+            } else {
+                ranges::overloads_shown(hw, self.range, judged)
+            };
             if over {
                 status.insert(Status::OVERLOAD);
             }

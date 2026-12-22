@@ -609,11 +609,7 @@ impl SimConverter {
                     let end = ((first + n / hz) * 1e9).round() as u64;
                     if end <= s + len + NO_SIGNAL_NS {
                         let ticks = (n / hz * SYSCLK_HZ as f64).round().max(1.0);
-                        let value = if period {
-                            ticks / (n * SYSCLK_HZ as f64)
-                        } else {
-                            n * SYSCLK_HZ as f64 / ticks
-                        };
+                        let value = if period { ticks / (n * SYSCLK_HZ as f64) } else { n * SYSCLK_HZ as f64 / ticks };
                         let aperture = (n / hz * 1e9).round() as u64;
                         return Gate { end, aperture, value, truth: u, flags: ConvFlags::NONE };
                     }
@@ -673,10 +669,7 @@ impl SimConverter {
                         .then_some(self.duty as f32),
                     power: None,
                     count: self.count_of(g.value),
-                    truth: Some(Truth {
-                        value: g.truth,
-                        settled: g.end.saturating_sub(g.aperture) >= self.t_settled,
-                    }),
+                    truth: Some(Truth { value: g.truth, settled: g.end.saturating_sub(g.aperture) >= self.t_settled }),
                 };
                 self.deliver(c);
                 // the meter restarts the counter when it fetches a gate; the ideal one at once
@@ -873,7 +866,11 @@ mod tests {
         assert_eq!(p.epoch, c.epoch + 1);
         assert_eq!(s.take_die(), None, "not before the pause ends");
         let got = run(&mut s, 21 * MS, 20 * MS + PROBE_NS + 30 * MS, MS);
-        assert_eq!(got[0].t_end_ns, 20 * MS + PROBE_NS + 6_250_000, "the first conversion ends a period after the pause");
+        assert_eq!(
+            got[0].t_end_ns,
+            20 * MS + PROBE_NS + 6_250_000,
+            "the first conversion ends a period after the pause"
+        );
         assert!(got.iter().all(|c| c.epoch == p.epoch && (c.value - 1.5).abs() < 1e-12));
         assert_eq!((got[0].index, got.len()), (0, 4));
         assert_eq!(s.take_die(), Some(31.5));

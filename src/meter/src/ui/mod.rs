@@ -11,10 +11,10 @@ mod actions;
 mod bar;
 mod bench;
 mod bind;
-mod glyphs;
+pub(crate) mod fonts;
 #[cfg(test)]
 mod fuzz;
-pub(crate) mod fonts;
+mod glyphs;
 mod hist;
 mod icons;
 pub(crate) mod layout;
@@ -44,8 +44,8 @@ use slint::{ComponentHandle, PhysicalSize, PlatformError};
 use crate::app::{Action, App, Screen};
 use crate::input::gesture::{Area, ChartGesture, Gestures, Out, Pointer};
 use crate::input::touch::{Phase, Touch, REMOTE};
-use layout::{H, W};
 use crate::view::View;
+use layout::{H, W};
 use xrgb::Xrgb8888;
 
 /// The meter as a Slint platform: one window, the panel. Time is real on the meter; in scripts it is stepped by
@@ -415,7 +415,8 @@ impl SlintView {
                 // from the magnification when the gesture took hold, twice as far apart twice as much - no further in
                 // than the fitted scale's span over the least a scale spans (a count), where it would draw no finer
                 let from = *self.zoom_y_from.get_or_insert(app.trend.zoom_y);
-                let most = self.binding.fitted_axis().map_or(1.0, |(lo, hi)| ((hi - lo) / bind::trend_min_span(app)).max(1.0));
+                let most =
+                    self.binding.fitted_axis().map_or(1.0, |(lo, hi)| ((hi - lo) / bind::trend_min_span(app)).max(1.0));
                 Some(Action::TrendValueZoom { zoom: (from * f64::from(s) / f64::from(s0)).min(most) })
             }
         };
@@ -428,7 +429,10 @@ impl SlintView {
     /// twice: as it is and through the binding's wrapper).
     fn buttons(&self) -> Vec<i_slint_backend_testing::ElementHandle> {
         use i_slint_backend_testing::{AccessibleRole, ElementQuery};
-        let all = ElementQuery::from_root(&self.ui).match_descendants().match_accessible_role(AccessibleRole::Button).find_all();
+        let all = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_role(AccessibleRole::Button)
+            .find_all();
         let key = |b: &i_slint_backend_testing::ElementHandle| {
             let (p, s) = (b.absolute_position(), b.size());
             (b.accessible_label(), p.x.to_bits(), p.y.to_bits(), s.width.to_bits(), s.height.to_bits())
@@ -442,7 +446,8 @@ impl SlintView {
         use i_slint_backend_testing::{AccessibleRole, ElementQuery};
         let (p, label) = (el.absolute_position(), el.accessible_label());
         bind::List::ALL.into_iter().find_map(|list| {
-            let flick = ElementQuery::from_root(&self.ui).match_descendants().match_id(list.element_id()).find_first()?;
+            let flick =
+                ElementQuery::from_root(&self.ui).match_descendants().match_id(list.element_id()).find_first()?;
             let inside = flick.query_descendants().match_accessible_role(AccessibleRole::Button).find_all();
             inside.iter().any(|b| b.accessible_label() == label && b.absolute_position() == p).then(|| {
                 let (fp, fs) = (flick.absolute_position(), flick.size());
@@ -487,7 +492,8 @@ impl View for SlintView {
         }
         // the last button with the label is the one drawn on top (a list over the bar, the menu over the screen)
         let Some(el) = find(&buttons).map(|i| &buttons[i]) else {
-            let on_screen: Vec<String> = buttons.iter().filter_map(|b| b.accessible_label()).map(|l| l.to_string()).collect();
+            let on_screen: Vec<String> =
+                buttons.iter().filter_map(|b| b.accessible_label()).map(|l| l.to_string()).collect();
             return Err(format!("no button {label:?} on screen; there are: {}", on_screen.join(", ")));
         };
         // partly out of its list: the rest of it scrolls in
@@ -769,7 +775,9 @@ mod tests {
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
         }
         let mut app = App::new();
-        app.usb.put(Some(crate::app::Stick { root, name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 })).unwrap();
+        app.usb
+            .put(Some(crate::app::Stick { root, name: "KINGSTON".into(), free: 14_200_000_000, total: 16_000_000_000 }))
+            .unwrap();
         app.run(crate::app::Action::FilesOpen);
         app
     }
@@ -1025,7 +1033,10 @@ mod tests {
 
     /// The USB stick's Files on a folder of `n` update files, the first the newest (on top).
     fn long_folder(n: usize) -> App {
-        stick_with(&format!("long{n}"), &(0..n).map(|i| (format!("update-{i:02}.img"), 60 + i as u64)).collect::<Vec<_>>())
+        stick_with(
+            &format!("long{n}"),
+            &(0..n).map(|i| (format!("update-{i:02}.img"), 60 + i as u64)).collect::<Vec<_>>(),
+        )
     }
 
     fn on_page(app: &App) -> Option<crate::app::settings::Sub> {
@@ -1165,7 +1176,10 @@ mod tests {
         let span = |(lo, hi): (f64, f64)| hi - lo;
         let (cols, _, _) = v.binding.trend_columns();
         let average = cols.iter().map(|c| c.sum).sum::<f64>() / cols.iter().map(|c| f64::from(c.n)).sum::<f64>();
-        assert!(average > 0.055 && average < 0.065 && (mid(shown) - average).abs() < 1e-9, "about {average}: {shown:?}");
+        assert!(
+            average > 0.055 && average < 0.065 && (mid(shown) - average).abs() < 1e-9,
+            "about {average}: {shown:?}"
+        );
         assert!((span(shown) / span(fit) - 70.0 / 150.0).abs() < 1e-9, "magnified: {shown:?} of {fit:?}");
         // moved down together 30 px: nothing pans
         for k in 1..=6 {
@@ -1202,7 +1216,10 @@ mod tests {
         v.touches(&mut app, &[Touch::new(1, Phase::Down, cx + 25, cy + 25)]);
         for k in 1..=10 {
             let h = 25 + 5 * k;
-            v.touches(&mut app, &[Touch::new(0, Phase::Move, cx - h, cy - h), Touch::new(1, Phase::Move, cx + h, cy + h)]);
+            v.touches(
+                &mut app,
+                &[Touch::new(0, Phase::Move, cx - h, cy - h), Touch::new(1, Phase::Move, cx + h, cy + h)],
+            );
         }
         // across, from 70 px (where it took hold) to 150: the minute by 70/150, still live
         let s = app.trend.seconds().unwrap();
@@ -1335,7 +1352,11 @@ mod tests {
             for y in [222, 230, 245] {
                 let line: Vec<u32> = (column - 3..column + 3).map(|c| px(&v, 20 + c, y)).collect();
                 let beside = |c: usize| if (225..243).contains(&y) { px(&v, 20 + c, 228) } else { t.panel };
-                assert_eq!(line, [beside(column - 3), t.panel, t.limit, t.limit, t.panel, beside(column + 2)], "{value} V, row {y}");
+                assert_eq!(
+                    line,
+                    [beside(column - 3), t.panel, t.limit, t.limit, t.panel, beside(column + 2)],
+                    "{value} V, row {y}"
+                );
             }
             // (under it the scale's ticks begin)
             assert!(px(&v, 20 + column, 221) == t.panel && px(&v, 20 + column, 246) != t.limit, "no further");
@@ -1485,7 +1506,15 @@ mod tests {
         let glyphs = &v.binding.glyphs;
         let (bw, bh) = (band.w as usize, band.h as usize);
         let mut px = vec![panel; bw * bh];
-        for l in bind::chart_labels(glyphs, ((gx - band.x) as f32, (gy - band.y) as f32), (n, rows), &unit, &ylabels, &xlabels, dim) {
+        for l in bind::chart_labels(
+            glyphs,
+            ((gx - band.x) as f32, (gy - band.y) as f32),
+            (n, rows),
+            &unit,
+            &ylabels,
+            &xlabels,
+            dim,
+        ) {
             glyphs.draw(&mut px, bw, (bw, bh), l.x, l.base, &l.text, l.size, l.rgb);
         }
         let plot = |x: i32, y: i32| (gx..gx + n as i32).contains(&x) && (gy..gy + rows as i32).contains(&y);
@@ -1726,7 +1755,9 @@ mod tests {
             partial
         }
         // rows of the chart's top that the range list covers when it is open, under its last button
-        let covered = |px: &[u32]| (354..362).flat_map(|y| px[y * W as usize + 230..y * W as usize + 410].to_vec()).collect::<Vec<u32>>();
+        let covered = |px: &[u32]| {
+            (354..362).flat_map(|y| px[y * W as usize + 230..y * W as usize + 410].to_vec()).collect::<Vec<u32>>()
+        };
         let trend = step(&mut v, &mut app, "the trend");
         v.press(&mut app, "AUTO").unwrap();
         let open = step(&mut v, &mut app, "a list over the trend");
@@ -1816,7 +1847,11 @@ mod tests {
         app.toast = "A toast over the curtain".into();
         step(&mut v, &mut app, "a toast");
         v.press(&mut app, "ACV").unwrap();
-        assert_eq!((app.curtain(), app.meter.settings().function), (Some(None), Function::Acv), "a key works under the open curtain");
+        assert_eq!(
+            (app.curtain(), app.meter.settings().function),
+            (Some(None), Function::Acv),
+            "a key works under the open curtain"
+        );
         step(&mut v, &mut app, "another function under the curtain");
         v.press(&mut app, "Close curtain").unwrap();
         assert_eq!(app.curtain(), None);
@@ -1841,7 +1876,11 @@ mod tests {
         // below that: what each frame leaves is what a whole frame draws
         use crate::app::SHEET;
         let clock = crate::app::Clock::sim(Duration::from_millis(10));
-        let mut app = App::start(crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, crate::app::SIM_INPUT), None, clock);
+        let mut app = App::start(
+            crate::app::CoreMeter::stepped(opendm858_hal::dm858::sim::Profile::Ideal, crate::app::SIM_INPUT),
+            None,
+            clock,
+        );
         app.animate = true;
         let mut v = view();
         for _ in 0..40 {
@@ -1933,7 +1972,11 @@ mod tests {
             let rects = v.sheet_frame(&app).0;
             let drawn: i32 = rects.iter().map(|r| r.w * r.h).sum();
             // (the step in which the edge passes the reading's foot draws the reading's place too)
-            let most = if (y - 20) >= layout::CURTAIN_STAGES[1] && before < layout::CURTAIN_STAGES[1] { 400_000 } else { 200_000 };
+            let most = if (y - 20) >= layout::CURTAIN_STAGES[1] && before < layout::CURTAIN_STAGES[1] {
+                400_000
+            } else {
+                200_000
+            };
             assert!(drawn > 0 && drawn < most, "{y}: {drawn} px drawn: {rects:?}");
             step(&mut v, &mut app, &format!("the sheet's own frame at {y}"));
         }
@@ -2010,7 +2053,9 @@ mod tests {
         let (mut v, mut app) = (view(), scripted_app());
         app.run(Action::TouchLock);
         app.toast.clear();
-        let finger = |v: &mut SlintView, app: &mut App, id: u32, phase: Phase, (x, y): (i32, i32)| v.touch(app, Touch::new(id, phase, x, y));
+        let finger = |v: &mut SlintView, app: &mut App, id: u32, phase: Phase, (x, y): (i32, i32)| {
+            v.touch(app, Touch::new(id, phase, x, y))
+        };
         // a tap on a key: nothing but a word on how to unlock
         let key = (128, 564);
         finger(&mut v, &mut app, 0, Phase::Down, key);

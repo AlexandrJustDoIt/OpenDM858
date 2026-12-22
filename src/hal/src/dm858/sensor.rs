@@ -68,10 +68,7 @@ impl SensorType {
 
     /// The type is a thermocouple (its input is the EMF in mV).
     pub const fn is_tc(self) -> bool {
-        matches!(
-            self,
-            Self::TcB | Self::TcE | Self::TcJ | Self::TcK | Self::TcN | Self::TcR | Self::TcS | Self::TcT
-        )
+        matches!(self, Self::TcB | Self::TcE | Self::TcJ | Self::TcK | Self::TcN | Self::TcR | Self::TcS | Self::TcT)
     }
 
     /// The ITS-90 reference function of a thermocouple type.

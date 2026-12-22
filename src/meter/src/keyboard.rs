@@ -8,8 +8,8 @@
 //! (shown dim until then), and OK refuses a value the field cannot hold, saying why, and stays open. `ui/pages.slint`
 //! draws them; [`Keyboard::layout`] places them.
 
-use opendm858_dmm::core::math;
 use crate::app::{Action, App};
+use opendm858_dmm::core::math;
 use opendm858_render::Rect;
 
 /// What the keyboard types into.
@@ -183,7 +183,19 @@ impl Keyboard {
     /// The keyboard for `target`, with what `app` has in it now.
     pub fn open(target: KbTarget, app: &App) -> Self {
         let kind = Self::kind_of(target, app);
-        let mut kb = Self { target, kind, buf: String::new(), was: String::new(), fresh: false, unit: 0, negative: false, signed: false, error: String::new(), shift: false, page: KbPage::Letters };
+        let mut kb = Self {
+            target,
+            kind,
+            buf: String::new(),
+            was: String::new(),
+            fresh: false,
+            unit: 0,
+            negative: false,
+            signed: false,
+            error: String::new(),
+            shift: false,
+            page: KbPage::Letters,
+        };
         let clock = |text: String| text.chars().filter(char::is_ascii_digit).collect::<String>();
         let was = match target {
             KbTarget::ContThreshold => return kb.with_number(app.meter.continuity()),
@@ -198,7 +210,9 @@ impl Keyboard {
             }
             KbTarget::DbmOhm => return kb.with_number(app.meter.dbm_ohm()),
             // (a value not set yet: an empty box)
-            KbTarget::CalCrystal => return app.cal.user.crystal.map_or(kb.clone(), |c| kb.with_number(c.0 as f64 / 1000.0)),
+            KbTarget::CalCrystal => {
+                return app.cal.user.crystal.map_or(kb.clone(), |c| kb.with_number(c.0 as f64 / 1000.0))
+            }
             // the popup's fields as they stand (one not given yet: an empty box)
             KbTarget::PopValue | KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => {
                 let Some(p) = app.cal.pop.as_ref() else { return kb.clone() };
@@ -221,7 +235,10 @@ impl Keyboard {
             KbTarget::WifiSsid => String::new(),
             KbTarget::HostName => app.network.host_name_set.clone(),
             // (what it is called now, to change)
-            KbTarget::FileName => app.files_target().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default(),
+            KbTarget::FileName => app
+                .files_target()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default(),
             KbTarget::WifiPsk => app.network.config.wifi_psk.clone(),
             // a clock that lost its time offers no 1970: nothing then
             KbTarget::Date if app.clock_is_set() => clock(app.local().date()),
@@ -257,14 +274,23 @@ impl Keyboard {
             KbTarget::ContThreshold => KbKind::Si { units: THRESHOLD_UNITS, min: 0.0, max: 1000.0, negative: false },
             KbTarget::LimitSteady => {
                 let (lo, hi) = crate::app::limit_sound::STEADY_RANGE_MS;
-                KbKind::Si { units: SECOND_UNITS, min: f64::from(lo) / 1000.0, max: f64::from(hi) / 1000.0, negative: false }
+                KbKind::Si {
+                    units: SECOND_UNITS,
+                    min: f64::from(lo) / 1000.0,
+                    max: f64::from(hi) / 1000.0,
+                    negative: false,
+                }
             }
-            KbTarget::DbRef => KbKind::Si { units: DBM_UNITS, min: math::DB_REF_MIN, max: math::DB_REF_MAX, negative: true },
+            KbTarget::DbRef => {
+                KbKind::Si { units: DBM_UNITS, min: math::DB_REF_MIN, max: math::DB_REF_MAX, negative: true }
+            }
             KbTarget::NtcR25 => KbKind::Si { units: OHM_UNITS, min: 100.0, max: 1e6, negative: false },
             KbTarget::NtcBeta => KbKind::Si { units: KELVIN_UNITS, min: 1000.0, max: 10_000.0, negative: false },
             KbTarget::DiodeCal => KbKind::Si { units: CELSIUS_UNITS, min: -55.0, max: 150.0, negative: true },
             KbTarget::DiodeSlope => KbKind::Si { units: SLOPE_UNITS, min: -0.01, max: -0.0001, negative: true },
-            KbTarget::DbmOhm => KbKind::Si { units: OHM_UNITS, min: math::DBM_OHM_MIN, max: math::DBM_OHM_MAX, negative: false },
+            KbTarget::DbmOhm => {
+                KbKind::Si { units: OHM_UNITS, min: math::DBM_OHM_MIN, max: math::DBM_OHM_MAX, negative: false }
+            }
             KbTarget::PopPct => KbKind::Si { units: PERCENT_UNITS, min: 0.0, max: 1.0, negative: false },
             // (a crystal some tens of ppm off at most: the calibration's sanity bound)
             KbTarget::CalCrystal => KbKind::Si { units: PPM_UNITS, min: -99.0, max: 99.0, negative: true },
@@ -274,13 +300,20 @@ impl Keyboard {
                 let (f, fs) = at.map_or((Function::Dcv, 1.0), |a| (a.function, a.file_fs()));
                 KbKind::Si { units: units_of(f.unit()), min: 0.0, max: 0.1 * fs, negative: false }
             }
-            KbTarget::PopCount => KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true },
+            KbTarget::PopCount => {
+                KbKind::Si { units: COUNT_UNITS, min: -8_388_608.0, max: 8_388_607.0, negative: true }
+            }
             // a value or a reference on its range: to half as much again past its full scale, below zero where the
             // range reads both ways
             KbTarget::PopValue | KbTarget::PopRef => {
                 let at = app.cal.pop.as_ref().map(|p| p.value.at);
                 let (f, fs, two) = at.map_or((Function::Dcv, 1.0, true), |a| (a.function, a.file_fs(), a.two_way()));
-                KbKind::Si { units: units_of(f.unit()), min: if two { -1.5 * fs } else { 0.0 }, max: 1.5 * fs, negative: two }
+                KbKind::Si {
+                    units: units_of(f.unit()),
+                    min: if two { -1.5 * fs } else { 0.0 },
+                    max: 1.5 * fs,
+                    negative: two,
+                }
             }
             KbTarget::LimitLo | KbTarget::LimitHi => {
                 let f = app.meter.settings().function;
@@ -297,7 +330,9 @@ impl Keyboard {
                     Function::Cont => 1000.0,
                     f => {
                         let w = f.wire();
-                        (0..opendm858_hal::dm858::range::range_count(w)).map(|i| opendm858_hal::dm858::range::full_scale(w, i as i8)).fold(0.0, f64::max)
+                        (0..opendm858_hal::dm858::range::range_count(w))
+                            .map(|i| opendm858_hal::dm858::range::full_scale(w, i as i8))
+                            .fold(0.0, f64::max)
                     }
                 };
                 let max = 1.2 * top;
@@ -341,7 +376,11 @@ impl Keyboard {
 
     /// What is typed, as the field would take it: what stood there while nothing is typed.
     fn typed(&self) -> &str {
-        if self.fresh { &self.was } else { &self.buf }
+        if self.fresh {
+            &self.was
+        } else {
+            &self.buf
+        }
     }
 
     /// The first key of a new value: what stood there goes (a new number drops the old one's sign, unless the sign's
@@ -400,7 +439,8 @@ impl Keyboard {
                 ':' | '-' | '/' | '.' => {
                     self.start();
                     // the part being typed: its digits so far, and how many it has in the pattern
-                    let parts: Vec<usize> = pattern.split(|c: char| c != '_').filter(|p| !p.is_empty()).map(str::len).collect();
+                    let parts: Vec<usize> =
+                        pattern.split(|c: char| c != '_').filter(|p| !p.is_empty()).map(str::len).collect();
                     let mut before = 0;
                     for len in parts {
                         let typed = self.buf.len() - before.min(self.buf.len());
@@ -499,7 +539,11 @@ impl Keyboard {
                 i += 1;
             } else {
                 // a separator belongs to what is typed once a digit after it is
-                if i < digits.len() { done.push(c) } else { rest.push(c) }
+                if i < digits.len() {
+                    done.push(c)
+                } else {
+                    rest.push(c)
+                }
             }
         }
         (done, rest)
@@ -540,11 +584,19 @@ impl Keyboard {
                     KbTarget::Time => "time",
                     _ => "offset",
                 };
-                if ok { Ok(KbValue::Text(text)) } else { Err(format!("no such {what}")) }
+                if ok {
+                    Ok(KbValue::Text(text))
+                } else {
+                    Err(format!("no such {what}"))
+                }
             }
             // (a host name: blank gives the meter its own back)
             KbKind::Text { .. } if self.target == KbTarget::HostName => {
-                if t.is_empty() || crate::app::valid_host_name(t) { Ok(KbValue::Text(t.to_string())) } else { Err(self.hint()) }
+                if t.is_empty() || crate::app::valid_host_name(t) {
+                    Ok(KbValue::Text(t.to_string()))
+                } else {
+                    Err(self.hint())
+                }
             }
             KbKind::Text { password } => {
                 let n = t.chars().count();
@@ -603,13 +655,27 @@ impl Keyboard {
         for (i, (unit, _)) in units.iter().enumerate() {
             let x = (ox + 3.0 * (kw + GAP as f32) + GAP as f32).round() as i32;
             let x1 = (ox + 3.0 * (kw + GAP as f32) + GAP as f32 + kw).round() as i32;
-            push(Rect::new(x, oy + i as i32 * (KEY_H + GAP), x1 - x, KEY_H), unit, unit, Action::KbUnit(i as u8), i == self.unit, 20.0);
+            push(
+                Rect::new(x, oy + i as i32 * (KEY_H + GAP), x1 - x, KEY_H),
+                unit,
+                unit,
+                Action::KbUnit(i as u8),
+                i == self.unit,
+                20.0,
+            );
         }
         let foot = oy + 4 * KEY_H + 3 * GAP + 12;
         let half = (display.w - GAP) / 2;
         push(Rect::new(display.x, foot, half, ACTION_H), "CANCEL", "Cancel", Action::KbCancel, false, 16.0);
         push(Rect::new(display.x + display.w - half, foot, half, ACTION_H), "OK", "OK", Action::KbOk, true, 16.0);
-        push(Rect::new(display.x + display.w - 2 - 56, display.y + 6, 56, DISPLAY_H - 12), "", "Delete", Action::KbDel, false, 16.0);
+        push(
+            Rect::new(display.x + display.w - 2 - 56, display.y + 6, 56, DISPLAY_H - 12),
+            "",
+            "Delete",
+            Action::KbDel,
+            false,
+            16.0,
+        );
         KbLayout { panel, display, keys }
     }
 
@@ -644,7 +710,13 @@ impl Keyboard {
         let symbols = self.page == KbPage::Symbols;
         let last: [(&str, &str, Action, bool, f32); 5] = [
             ("SHIFT", "Shift", Action::KbShift, self.shift, 1.0),
-            (if symbols { "ABC" } else { "#+=" }, if symbols { "Letters" } else { "Symbols" }, Action::KbPage(if symbols { KbPage::Letters } else { KbPage::Symbols }), false, 1.0),
+            (
+                if symbols { "ABC" } else { "#+=" },
+                if symbols { "Letters" } else { "Symbols" },
+                Action::KbPage(if symbols { KbPage::Letters } else { KbPage::Symbols }),
+                false,
+                1.0,
+            ),
             ("space", "Space", Action::KbInput(' '), false, 3.0),
             ("CANCEL", "Cancel", Action::KbCancel, false, 1.0),
             ("OK", "OK", Action::KbOk, true, 1.0),
@@ -662,7 +734,14 @@ impl Keyboard {
             });
             x += w + GAP as f32;
         }
-        keys.push(Key { rect: Rect::new(display.x + display.w - 44, display.y + 2, 44, 40), text: String::new(), label: "Delete".into(), action: Action::KbDel, on: false, size: 14.0 });
+        keys.push(Key {
+            rect: Rect::new(display.x + display.w - 44, display.y + 2, 44, 40),
+            text: String::new(),
+            label: "Delete".into(),
+            action: Action::KbDel,
+            on: false,
+            size: 14.0,
+        });
         KbLayout { panel, display, keys }
     }
 }
@@ -722,7 +801,11 @@ pub fn si_number(x: f64) -> String {
             s.pop();
         }
     }
-    if s == "-0" { "0".into() } else { s }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s
+    }
 }
 
 /// The unit of `units` a value is written in: the largest that keeps its number at 1 or more (zero in the plain
@@ -739,13 +822,20 @@ pub fn si_unit(v: f64, units: &[(&'static str, f64)]) -> (&'static str, f64) {
 pub fn si_text(v: f64, units: &[(&'static str, f64)]) -> String {
     let (unit, factor) = si_unit(v, units);
     let number = si_number(v / factor);
-    if unit.is_empty() { number } else { format!("{number} {unit}") }
+    if unit.is_empty() {
+        number
+    } else {
+        format!("{number} {unit}")
+    }
 }
 
 /// An IPv4 address: four decimal bytes with dots.
 pub fn valid_ipv4(s: &str) -> bool {
     let parts: Vec<&str> = s.split('.').collect();
-    parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok())
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok())
 }
 
 #[cfg(test)]
@@ -781,14 +871,26 @@ mod tests {
             KbTarget::WifiSsid,
             KbTarget::WifiPsk,
         ];
-        for f in [opendm858_dmm::Function::Dcv, opendm858_dmm::Function::Ohm2, opendm858_dmm::Function::Cap, opendm858_dmm::Function::Sensor] {
+        for f in [
+            opendm858_dmm::Function::Dcv,
+            opendm858_dmm::Function::Ohm2,
+            opendm858_dmm::Function::Cap,
+            opendm858_dmm::Function::Sensor,
+        ] {
             app.run(Action::Function(f));
             for t in targets {
                 let mut kb = Keyboard::open(t, &app);
                 for page in [KbPage::Letters, KbPage::Symbols] {
                     kb.page = page;
                     let l = kb.layout();
-                    assert!(l.panel.x >= 0 && l.panel.y >= 0 && l.panel.x + l.panel.w <= 1024 && l.panel.y + l.panel.h <= 600, "{t:?}: {:?}", l.panel);
+                    assert!(
+                        l.panel.x >= 0
+                            && l.panel.y >= 0
+                            && l.panel.x + l.panel.w <= 1024
+                            && l.panel.y + l.panel.h <= 600,
+                        "{t:?}: {:?}",
+                        l.panel
+                    );
                     if !matches!(kb.kind, KbKind::Text { .. }) {
                         let (cx, cy) = (l.panel.x + l.panel.w / 2, l.panel.y + l.panel.h / 2);
                         assert!((cx - 512).abs() <= 1 && (cy - 300).abs() <= 1, "{t:?}: off the centre, {:?}", l.panel);
@@ -796,7 +898,10 @@ mod tests {
                         assert_eq!((five.rect.w, five.rect.h), (100, 72), "{t:?}");
                     }
                     for (i, a) in l.keys.iter().enumerate() {
-                        let inside = a.rect.x >= l.panel.x && a.rect.y >= l.panel.y && a.rect.x + a.rect.w <= l.panel.x + l.panel.w && a.rect.y + a.rect.h <= l.panel.y + l.panel.h;
+                        let inside = a.rect.x >= l.panel.x
+                            && a.rect.y >= l.panel.y
+                            && a.rect.x + a.rect.w <= l.panel.x + l.panel.w
+                            && a.rect.y + a.rect.h <= l.panel.y + l.panel.h;
                         assert!(inside, "{t:?}: {} outside {:?}", a.label, l.panel);
                         assert!(a.rect.w >= 44 && a.rect.h >= 40, "{t:?}: {} is {:?}", a.label, a.rect);
                         for b in &l.keys[i + 1..] {
@@ -817,7 +922,13 @@ mod tests {
             for shift in [false, true] {
                 kb.page = page;
                 kb.shift = shift;
-                keys.extend(kb.layout().keys.into_iter().map(|k| if k.label == "Space" { " ".to_string() } else { k.label }));
+                keys.extend(kb.layout().keys.into_iter().map(|k| {
+                    if k.label == "Space" {
+                        " ".to_string()
+                    } else {
+                        k.label
+                    }
+                }));
             }
         }
         for c in "AaZz09!@#$%^&*()_-+=[]{}\\|:;\"'<> ,.?/`~".chars() {
@@ -857,17 +968,27 @@ mod tests {
         assert_eq!((kb.buf.as_str(), got), ("10", Ok(KbValue::Number(0.01))));
         let mut keys = digits("1.5");
         keys.push(Action::KbUnit(0));
-        assert_eq!(typed(&app, KbTarget::ContThreshold, &keys).1, Err("at most 1 k\u{3a9}".to_string()), "1.5 kilohm: past the top");
+        assert_eq!(
+            typed(&app, KbTarget::ContThreshold, &keys).1,
+            Err("at most 1 k\u{3a9}".to_string()),
+            "1.5 kilohm: past the top"
+        );
         keys = digits("1");
         keys.push(Action::KbUnit(0));
         assert_eq!(typed(&app, KbTarget::ContThreshold, &keys).1, Ok(KbValue::Number(1000.0)), "1 kilohm: the top end");
         // one point, a 0 before one that comes first; the backspace
         assert_eq!(typed(&app, KbTarget::ContThreshold, &digits(".5.")).0.buf, "0.5");
-        assert_eq!(typed(&app, KbTarget::ContThreshold, &[Action::KbInput('7'), Action::KbInput('8'), Action::KbDel]).1, Ok(KbValue::Number(7.0)));
+        assert_eq!(
+            typed(&app, KbTarget::ContThreshold, &[Action::KbInput('7'), Action::KbInput('8'), Action::KbDel]).1,
+            Ok(KbValue::Number(7.0))
+        );
         // the backspace on what stood there takes all of it; OK then has nothing to take
         assert_eq!(typed(&app, KbTarget::ContThreshold, &[Action::KbDel]).1, Err("type a number".into()));
         // no sign where a value cannot be negative
-        assert_eq!(typed(&app, KbTarget::ContThreshold, &[Action::KbInput('-'), Action::KbInput('3')]).1, Ok(KbValue::Number(3.0)));
+        assert_eq!(
+            typed(&app, KbTarget::ContThreshold, &[Action::KbInput('-'), Action::KbInput('3')]).1,
+            Ok(KbValue::Number(3.0))
+        );
         // a limit of DC volts: both signs, a fifth past the top range
         app.meter.set_limits(opendm858_dmm::core::limits::Limits { lo: -0.0015, ..app.meter.limits() });
         let (kb, got) = typed(&app, KbTarget::LimitLo, &[]);
@@ -934,7 +1055,11 @@ mod tests {
         let app = App::new();
         assert_eq!(typed(&app, KbTarget::Ip, &digits("192.0.2.300")).1, Err("four numbers from 0 to 255".into()));
         assert_eq!(typed(&app, KbTarget::Ip, &digits("192.0.2.30")).1, Ok(KbValue::Text("192.0.2.30".into())));
-        assert_eq!(typed(&app, KbTarget::Ip, &[]).1, Ok(KbValue::Text(app.network.config.ip.clone())), "what stood there");
+        assert_eq!(
+            typed(&app, KbTarget::Ip, &[]).1,
+            Ok(KbValue::Text(app.network.config.ip.clone())),
+            "what stood there"
+        );
         let letters = |s: &str| s.chars().map(Action::KbInput).collect::<Vec<_>>();
         assert_eq!(typed(&app, KbTarget::WifiSsid, &[]).1, Err("up to 32 characters".into()));
         assert_eq!(typed(&app, KbTarget::WifiSsid, &letters("lab-net")).1, Ok(KbValue::Text("lab-net".into())));
@@ -942,7 +1067,10 @@ mod tests {
         assert_eq!(typed(&app, KbTarget::HostName, &[]).1, Ok(KbValue::Text(String::new())));
         assert_eq!(typed(&app, KbTarget::HostName, &letters("bench-dmm")).1, Ok(KbValue::Text("bench-dmm".into())));
         assert!(typed(&app, KbTarget::HostName, &letters("bench-")).1.is_err());
-        assert_eq!(typed(&app, KbTarget::WifiPsk, &letters("short")).1, Err("8 to 63 characters; none for an open network".into()));
+        assert_eq!(
+            typed(&app, KbTarget::WifiPsk, &letters("short")).1,
+            Err("8 to 63 characters; none for an open network".into())
+        );
         assert_eq!(typed(&app, KbTarget::WifiPsk, &[]).1, Ok(KbValue::Text(String::new())), "none: an open network");
         assert_eq!(typed(&app, KbTarget::WifiPsk, &letters("secret123")).1, Ok(KbValue::Text("secret123".into())));
         // a letter after SHIFT is a capital, and SHIFT lets go after it

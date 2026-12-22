@@ -367,7 +367,12 @@ mod tests {
             }
             same
         });
-        assert!(agree, "every conversion missed is counted: {:?}, the converter {}", core.snapshot().counters, lost.load(Ordering::Relaxed));
+        assert!(
+            agree,
+            "every conversion missed is counted: {:?}, the converter {}",
+            core.snapshot().counters,
+            lost.load(Ordering::Relaxed)
+        );
         assert!((snap.last.unwrap().value - 1.25).abs() < 1e-3);
         // commands go through; the memory is shared
         core.call(Command::Rate(Rate::Medium)).unwrap();

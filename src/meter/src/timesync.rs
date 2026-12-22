@@ -158,7 +158,16 @@ mod tests {
         let csv = "A29FC87B,162.159.200.123,3,1796976000.123456789,-0.000212345,0.000011,0.000150,-12.345,0.002,0.040,\
                    0.012345678,0.000987654,64.5,Normal\n";
         let t = parse_tracking(csv).unwrap();
-        assert_eq!(t, Tracking { source: "162.159.200.123".into(), stratum: 3, offset_s: -0.000212345, skew_ppm: 0.040, synced: true });
+        assert_eq!(
+            t,
+            Tracking {
+                source: "162.159.200.123".into(),
+                stratum: 3,
+                offset_s: -0.000212345,
+                skew_ppm: 0.040,
+                synced: true
+            }
+        );
         assert!(t.holds(), "synced, 0.2 ms off, its rate known to 0.04 ppm");
         assert!(!Tracking { skew_ppm: 19.784, ..t.clone() }.holds(), "a rate still being learnt");
         assert!(!Tracking { offset_s: 0.0973, ..t.clone() }.holds(), "a clock still being slewed");
@@ -186,7 +195,8 @@ mod tests {
         assert_eq!(sync_text(None, true), "Waiting for chronyd");
         assert_eq!(server_text(None), "");
         // every row fits the 19 characters the page's value column holds
-        for s in ["No NTP client", "Waiting for chronyd", "Not synced (RTC)", "Synced \u{b7} 999 ms", "255.255.255.255"] {
+        for s in ["No NTP client", "Waiting for chronyd", "Not synced (RTC)", "Synced \u{b7} 999 ms", "255.255.255.255"]
+        {
             assert!(s.chars().count() <= 19, "{s}");
         }
         assert_eq!(parse_tracking("506 Cannot talk to daemon\n"), None);

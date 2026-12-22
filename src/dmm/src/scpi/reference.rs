@@ -9,7 +9,8 @@ use super::model::Language;
 use super::tree::Table;
 
 /// Where the generated part of `docs/scpi.md` begins and ends.
-pub const BEGIN: &str = "<!-- generated from the command tables (src/dmm/src/scpi/reference.rs): edit those, not this -->";
+pub const BEGIN: &str =
+    "<!-- generated from the command tables (src/dmm/src/scpi/reference.rs): edit those, not this -->";
 pub const END: &str = "<!-- end of the generated reference -->";
 
 /// The subsystem a pattern is listed under: its first node (`[SENSe:]` ones under SENSe), the common commands

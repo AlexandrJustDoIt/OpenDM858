@@ -11,9 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
-use opendm858_dmm::core::Status;
 use opendm858_dmm::core::config::{FilterKind, FilterSpec};
 use opendm858_dmm::core::math::Calculation;
+use opendm858_dmm::core::Status;
 use opendm858_dmm::{Function, Range, Rate, Reading};
 use opendm858_hal::dm858::calibration::{self as hal, How, Point, UserCal, UserPoint};
 use opendm858_hal::dm858::frontend::{Debug, DebugReply, PowerCounts};
@@ -26,8 +26,17 @@ pub const STEP_N: usize = hal::MEASURED_READINGS;
 
 /// The functions read by a calibration file, in the section's order (frequency and period are counted against the
 /// crystal; the sensor has no file).
-pub const FUNCTIONS: [Function; 9] =
-    [Function::Dcv, Function::Acv, Function::Dci, Function::Aci, Function::Ohm2, Function::Ohm4, Function::Cap, Function::Cont, Function::Diode];
+pub const FUNCTIONS: [Function; 9] = [
+    Function::Dcv,
+    Function::Acv,
+    Function::Dci,
+    Function::Aci,
+    Function::Ohm2,
+    Function::Ohm4,
+    Function::Cap,
+    Function::Cont,
+    Function::Diode,
+];
 
 /// The section's categories, in its order: a function each, resistance's two under `Ohm2` (power is a page of its own
 /// after them).
@@ -177,7 +186,11 @@ impl CalRange {
             Function::Cont => crate::keyboard::si_text(1000.0, units),
             Function::Diode => crate::keyboard::si_text(2.0, units),
             f @ (Function::Dci | Function::Aci) if self.range >= 5 && range::range_count(f.wire()) > 6 => {
-                format!("{} and {}", crate::keyboard::si_text(range::full_scale(f.wire(), 5), units), crate::keyboard::si_text(range::full_scale(f.wire(), 6), units))
+                format!(
+                    "{} and {}",
+                    crate::keyboard::si_text(range::full_scale(f.wire(), 5), units),
+                    crate::keyboard::si_text(range::full_scale(f.wire(), 6), units)
+                )
             }
             f => crate::keyboard::si_text(range::full_scale(f.wire(), self.range as i8), units),
         }
@@ -205,7 +218,11 @@ impl CalRange {
 
     /// The meter's range for it.
     pub fn range_setting(self) -> Range {
-        if self.function.has_ranges() && range::range_count(self.function.wire()) > 1 { Range::Index(self.range) } else { Range::Auto }
+        if self.function.has_ranges() && range::range_count(self.function.wire()) > 1 {
+            Range::Index(self.range)
+        } else {
+            Range::Auto
+        }
     }
 }
 
@@ -574,7 +591,10 @@ impl Calibration {
     /// The user's calibration from its file beside the settings (none there: on, no points), handed to the decode.
     pub fn load(state_file: Option<&Path>, in_force: hal::InForce) -> Self {
         let file = state_file.map(hal::user_file_beside);
-        let user = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(UserCal::default, |t| UserCal::parse(&t));
+        let user = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map_or_else(UserCal::default, |t| UserCal::parse(&t));
         in_force.set_user(user.clone());
         Self { user, in_force, file, pop: None, power: None, exported: None }
     }
@@ -584,7 +604,18 @@ impl Calibration {
     pub fn set_power(&mut self, range: u8, point: Point, now: u64) {
         self.user.points.retain(|p| !(p.function == hal::POWER_FILE && p.range == range));
         let id = self.user.next_id();
-        let p = UserPoint { function: hal::POWER_FILE, range, over: None, at: point.reference, point, how: How::Measured, when: now, id, spread: 0.0, uncertainty: None };
+        let p = UserPoint {
+            function: hal::POWER_FILE,
+            range,
+            over: None,
+            at: point.reference,
+            point,
+            how: How::Measured,
+            when: now,
+            id,
+            spread: 0.0,
+            uncertainty: None,
+        };
         self.user.points.push(p);
         self.store();
     }
@@ -635,7 +666,13 @@ impl Calibration {
             .enumerate()
             .map(|(i, p)| {
                 let v = hal::Value::Factory(i as u8);
-                ValueView { key: ValueKey::Factory(i as u8), nominal: at.to_plain(p.reference), factory: Some(p.count), mine: meas(v), choice: self.user.choice(f, r, v, true) }
+                ValueView {
+                    key: ValueKey::Factory(i as u8),
+                    nominal: at.to_plain(p.reference),
+                    factory: Some(p.count),
+                    mine: meas(v),
+                    choice: self.user.choice(f, r, v, true),
+                }
             })
             .collect();
         let mut own: Vec<f64> = Vec::new();
@@ -648,13 +685,25 @@ impl Calibration {
         }
         for a in own {
             let v = hal::Value::Own(a);
-            out.push(ValueView { key: ValueKey::Own(a.to_bits()), nominal: at.to_plain(a), factory: None, mine: meas(v), choice: self.user.choice(f, r, v, false) });
+            out.push(ValueView {
+                key: ValueKey::Own(a.to_bits()),
+                nominal: at.to_plain(a),
+                factory: None,
+                mine: meas(v),
+                choice: self.user.choice(f, r, v, false),
+            });
         }
         let fs = at.file_fs();
         for (s, share) in at.places().iter().enumerate() {
             let place = share * fs;
             if !out.iter().any(|v| (v.nominal - place).abs() < 0.05 * fs) {
-                out.push(ValueView { key: ValueKey::Place(s as u8), nominal: place, factory: None, mine: Vec::new(), choice: hal::Choice::Inactive });
+                out.push(ValueView {
+                    key: ValueKey::Place(s as u8),
+                    nominal: place,
+                    factory: None,
+                    mine: Vec::new(),
+                    choice: hal::Choice::Inactive,
+                });
             }
         }
         out.sort_by(|a, b| b.nominal.total_cmp(&a.nominal));
@@ -664,7 +713,11 @@ impl Calibration {
     /// A value's nominal, the plain unit: a factory point's reference, the user's value, a place's 130 %.
     pub fn nominal(&self, v: ValueRef) -> f64 {
         match v.value {
-            ValueKey::Factory(i) => v.at.factory().and_then(|(f, _)| f.get(usize::from(i)).map(|p| v.at.to_plain(p.reference))).unwrap_or(f64::NAN),
+            ValueKey::Factory(i) => {
+                v.at.factory()
+                    .and_then(|(f, _)| f.get(usize::from(i)).map(|p| v.at.to_plain(p.reference)))
+                    .unwrap_or(f64::NAN)
+            }
             ValueKey::Own(bits) => v.at.to_plain(f64::from_bits(bits)),
             ValueKey::Place(s) => v.at.places().get(usize::from(s)).map_or(f64::NAN, |share| share * v.at.file_fs()),
         }
@@ -674,7 +727,10 @@ impl Calibration {
     /// a factory point, a value of the user's, a place - else a new value of the user's own.
     pub fn key_at(&self, at: CalRange, nominal: f64) -> ValueKey {
         let tol = 1e-6 * at.file_fs();
-        self.values(at).into_iter().find(|v| (v.nominal - nominal).abs() <= tol).map_or(ValueKey::Own(at.to_file(nominal).to_bits()), |v| v.key)
+        self.values(at)
+            .into_iter()
+            .find(|v| (v.nominal - nominal).abs() <= tol)
+            .map_or(ValueKey::Own(at.to_file(nominal).to_bits()), |v| v.key)
     }
 
     /// The value as the user's calibration keys it: a place's is a value of the user's own at 130 %.
@@ -682,13 +738,16 @@ impl Calibration {
         match v.value {
             ValueKey::Factory(i) => Some(hal::Value::Factory(i)),
             ValueKey::Own(bits) => Some(hal::Value::Own(f64::from_bits(bits))),
-            ValueKey::Place(_) => Some(hal::Value::Own(v.at.to_file(self.nominal(v)))).filter(|x| matches!(x, hal::Value::Own(a) if a.is_finite())),
+            ValueKey::Place(_) => Some(hal::Value::Own(v.at.to_file(self.nominal(v))))
+                .filter(|x| matches!(x, hal::Value::Own(a) if a.is_finite())),
         }
     }
 
     /// A measurement and the value it is at.
     pub fn meas(&self, m: MeasRef) -> Option<(ValueRef, Meas)> {
-        self.values(m.at).into_iter().find_map(|v| v.mine.iter().find(|x| x.id == m.id).map(|x| (ValueRef { at: m.at, value: v.key }, *x)))
+        self.values(m.at)
+            .into_iter()
+            .find_map(|v| v.mine.iter().find(|x| x.id == m.id).map(|x| (ValueRef { at: m.at, value: v.key }, *x)))
     }
 
     /// A value made to read by `choice` - a measurement of the user's, the factory's point, or nothing (inactive).
@@ -710,7 +769,16 @@ impl Calibration {
     /// A new measurement at a value, made `how` at `now`: the reference's exact value (the plain unit), its count and
     /// the readings' spread, the reference's uncertainty. The value reads by it from now on. Its number.
     #[allow(clippy::too_many_arguments)]
-    pub fn add(&mut self, v: ValueRef, reference: f64, count: f64, spread: f64, how: How, uncertainty: Option<(f64, f64)>, now: u64) -> Option<u32> {
+    pub fn add(
+        &mut self,
+        v: ValueRef,
+        reference: f64,
+        count: f64,
+        spread: f64,
+        how: How,
+        uncertainty: Option<(f64, f64)>,
+        now: u64,
+    ) -> Option<u32> {
         let (f, r) = v.at.file()?;
         let hv = self.hal_value(v)?;
         let (over, at) = match hv {
@@ -719,7 +787,18 @@ impl Calibration {
         };
         let id = self.user.next_id();
         let point = Point { count, reference: v.at.to_file(reference) };
-        self.user.points.push(UserPoint { function: f, range: r, over, at, point, how, when: now, id, spread, uncertainty });
+        self.user.points.push(UserPoint {
+            function: f,
+            range: r,
+            over,
+            at,
+            point,
+            how,
+            when: now,
+            id,
+            spread,
+            uncertainty,
+        });
         self.user.set_choice(f, r, hv, None);
         self.store();
         Some(id)
@@ -728,7 +807,16 @@ impl Calibration {
     /// A measurement changed: the reference's exact value (the plain unit), its count and the readings' spread, how it
     /// was made, the reference's uncertainty; `now` where it was read again - its date the new reading's.
     #[allow(clippy::too_many_arguments)]
-    pub fn edit(&mut self, m: MeasRef, reference: f64, count: f64, spread: f64, how: How, uncertainty: Option<(f64, f64)>, now: Option<u64>) {
+    pub fn edit(
+        &mut self,
+        m: MeasRef,
+        reference: f64,
+        count: f64,
+        spread: f64,
+        how: How,
+        uncertainty: Option<(f64, f64)>,
+        now: Option<u64>,
+    ) {
         let to_file = m.at.to_file(reference);
         if let Some(p) = self.user.points.iter_mut().find(|p| p.id == m.id) {
             p.point = Point { count, reference: to_file };
@@ -746,7 +834,9 @@ impl Calibration {
     pub fn delete(&mut self, m: MeasRef) {
         let Some(k) = self.user.points.iter().position(|p| p.id == m.id) else { return };
         let p = self.user.points.remove(k);
-        self.user.uses.retain(|u| !(u.function == p.function && u.range == p.range && u.choice == hal::Choice::Mine(m.id)));
+        self.user
+            .uses
+            .retain(|u| !(u.function == p.function && u.range == p.range && u.choice == hal::Choice::Mine(m.id)));
         self.store();
     }
 
@@ -770,7 +860,10 @@ impl Calibration {
 
     /// How many of a range's values read by nothing (the places nobody has measured aside).
     pub fn inactive(&self, at: CalRange) -> usize {
-        self.values(at).iter().filter(|v| v.choice == hal::Choice::Inactive && !matches!(v.key, ValueKey::Place(_))).count()
+        self.values(at)
+            .iter()
+            .filter(|v| v.choice == hal::Choice::Inactive && !matches!(v.key, ValueKey::Place(_)))
+            .count()
     }
 
     /// The date of a range's newest measurement of the user's, seconds since 1970.
@@ -783,7 +876,11 @@ impl Calibration {
     /// same reference again).
     pub fn last_uncertainty(&self, at: CalRange) -> Option<(f64, f64)> {
         let (f, r) = at.file()?;
-        self.user.of(f, r).filter(|p| p.uncertainty.is_some()).max_by_key(|p| (p.when, p.id)).and_then(|p| p.uncertainty)
+        self.user
+            .of(f, r)
+            .filter(|p| p.uncertainty.is_some())
+            .max_by_key(|p| (p.when, p.id))
+            .and_then(|p| p.uncertainty)
     }
 
     /// The crystal's error as the user measured it, ppb (`None`: back to the meter's own figure).
@@ -791,7 +888,6 @@ impl Calibration {
         self.user.crystal = ppb.map(|p| (p, now));
         self.store();
     }
-
 }
 
 impl App {
@@ -909,7 +1005,8 @@ impl App {
         }
         p.seen = r.timestamp_ns;
         let at = p.value.at;
-        let ours = r.function == at.function && (at.range_setting() == Range::Auto || r.range == Range::Index(at.range));
+        let ours =
+            r.function == at.function && (at.range_setting() == Range::Auto || r.range == Range::Index(at.range));
         // (the converter's count, before the filter and dB: none where no points decode the range)
         let count = r.count.filter(|c| c.is_finite());
         let Some(count) = count.filter(|_| ours && !r.overload && !r.status.intersects(NOT_STEADY)) else {
@@ -953,7 +1050,15 @@ impl App {
                 self.say(&format!("{name}: your new measurement is in use"));
             }
             Some(id) => {
-                self.cal.edit(MeasRef { at: p.value.at, id }, p.reference, count, spread, p.how, Some((pct, floor)), p.taken.then_some(now));
+                self.cal.edit(
+                    MeasRef { at: p.value.at, id },
+                    p.reference,
+                    count,
+                    spread,
+                    p.how,
+                    Some((pct, floor)),
+                    p.taken.then_some(now),
+                );
                 self.say(&format!("{name}: the measurement is changed"));
             }
         }
@@ -971,7 +1076,8 @@ impl App {
         let (w, r, m) = (at.function.wire(), at.range as i8, model::model());
         // how far the factory's line is from the reference at a count: the correction, in the range's unit
         let correction = |count: f64| {
-            hal::factory_reads(w, r, count, m).map_or(String::new(), |f| format!("Correction {:+.4} {unit}", (p.reference - f) / factor))
+            hal::factory_reads(w, r, count, m)
+                .map_or(String::new(), |f| format!("Correction {:+.4} {unit}", (p.reference - f) / factor))
         };
         let sub = match (p.edit, p.added) {
             (Some(_), _) => {
@@ -982,15 +1088,27 @@ impl App {
             (None, false) => format!("A new measurement on {}", at.title()),
         };
         let (last_name, last_note, last_value, progress) = match (p.how, p.phase) {
-            (How::Typed, _) => ("Count", p.count.map_or("The converter\u{2019}s count for it".into(), correction), String::new(), -1.0),
-            (How::Measured, PopPhase::Run) => ("Measuring", format!("{} of {STEP_N} readings", p.got.len()), String::new(), p.got.len() as f32 / STEP_N as f32),
+            (How::Typed, _) => {
+                ("Count", p.count.map_or("The converter\u{2019}s count for it".into(), correction), String::new(), -1.0)
+            }
+            (How::Measured, PopPhase::Run) => (
+                "Measuring",
+                format!("{} of {STEP_N} readings", p.got.len()),
+                String::new(),
+                p.got.len() as f32 / STEP_N as f32,
+            ),
             (How::Measured, PopPhase::Done) => {
                 let count = p.count.unwrap_or(f64::NAN);
                 ("Count", correction(count), format!("{} \u{b1} {}", count_text(count), p.spread.round()), -1.0)
             }
             (How::Measured, PopPhase::Set) => {
                 // the newest reading of the range: its count, and what the calibration in use reads it as
-                let live = self.newest.as_ref().filter(|r| r.function == at.function && !r.overload).and_then(|r| r.count).filter(|c| c.is_finite());
+                let live = self
+                    .newest
+                    .as_ref()
+                    .filter(|r| r.function == at.function && !r.overload)
+                    .and_then(|r| r.count)
+                    .filter(|c| c.is_finite());
                 let value = live.and_then(|c| hal::value_at(w, r, c, m, &self.cal.user));
                 let note = live.map_or("No reading yet".to_string(), |c| format!("Count {}", count_text(c)));
                 ("Reading now", note, value.map_or("\u{2014}".to_string(), |v| cal_measured_text(at, v)), -1.0)
@@ -1077,18 +1195,27 @@ impl App {
     /// now: `function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor`; the value and the
     /// reference in the function's plain unit, the reference's uncertainty in % and in the plain unit.
     pub(crate) fn cal_table(&self) -> String {
-        let mut out = String::from("function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor\n");
+        let mut out =
+            String::from("function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor\n");
         let yes = |b: bool| if b { "yes" } else { "no" };
         for at in CalRange::all() {
             let unit = at.function.unit().symbol();
             for v in self.cal.values(at) {
                 if let Some(count) = v.factory {
                     let used = v.choice == hal::Choice::Factory;
-                    out.push_str(&format!("{},{},{},{},{unit},{count},,factory,{},,,,\n", at.function.name(), at.label(), v.nominal, v.nominal, yes(used)));
+                    out.push_str(&format!(
+                        "{},{},{},{},{unit},{count},,factory,{},,,,\n",
+                        at.function.name(),
+                        at.label(),
+                        v.nominal,
+                        v.nominal,
+                        yes(used)
+                    ));
                 }
                 for m in &v.mine {
                     let used = v.choice == hal::Choice::Mine(m.id);
-                    let (pct, floor) = m.uncertainty.map_or((String::new(), String::new()), |(p, f)| (p.to_string(), f.to_string()));
+                    let (pct, floor) =
+                        m.uncertainty.map_or((String::new(), String::new()), |(p, f)| (p.to_string(), f.to_string()));
                     out.push_str(&format!(
                         "{},{},{},{},{unit},{},{},mine,{},{},{},{pct},{floor}\n",
                         at.function.name(),
@@ -1107,7 +1234,11 @@ impl App {
         // the counter's crystal: its error in ppm, and where the figure in use comes from
         let (ppb, source) = self.cal.in_force.crystal();
         let when = self.cal.user.crystal.map_or(String::new(), |c| c.1.to_string());
-        out.push_str(&format!("Frequency,crystal,,{},ppm,,,{},yes,,{when},,\n", ppb as f64 / 1000.0, crystal_source_word(source)));
+        out.push_str(&format!(
+            "Frequency,crystal,,{},ppm,,,{},yes,,{when},,\n",
+            ppb as f64 / 1000.0,
+            crystal_source_word(source)
+        ));
         out
     }
 }
@@ -1511,7 +1642,11 @@ pub(crate) mod tests {
         let mut c = Calibration::default();
         let v = c.values(at);
         assert_eq!(v.len(), 9, "seven factory points and the two 130 % places");
-        assert!(matches!(v[0].key, ValueKey::Place(0)) && (v[0].nominal - 0.13).abs() < 1e-12 && v[0].choice == Choice::Inactive);
+        assert!(
+            matches!(v[0].key, ValueKey::Place(0))
+                && (v[0].nominal - 0.13).abs() < 1e-12
+                && v[0].choice == Choice::Inactive
+        );
         assert!((v[1].nominal - 0.1).abs() < 1e-12 && v[1].choice == Choice::Factory);
         let place = ValueRef { at, value: v[0].key };
         let hundred = ValueRef { at, value: v[1].key };
@@ -1613,12 +1748,19 @@ pub(crate) mod tests {
         let shown = app.cal.exported.clone().expect("exported");
         let dir = root.join(&shown);
         assert!(dir.join("cali_0_0.cal").is_file() && dir.join("cali_8_0.cal").is_file(), "the factory's files");
-        assert_eq!(std::fs::read(dir.join("cali_0_0.cal")).unwrap(), std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata/cali_0_0.cal")).unwrap(), "as they are");
+        assert_eq!(
+            std::fs::read(dir.join("cali_0_0.cal")).unwrap(),
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata/cali_0_0.cal")).unwrap(),
+            "as they are"
+        );
         let text = std::fs::read_to_string(dir.join("calibration.txt")).unwrap();
         assert!(text.contains(" 7622354 ") && text.contains(" measured 9 1 2 0.002 0.000003\n"), "{text}");
         let table = std::fs::read_to_string(dir.join("points.csv")).unwrap();
         assert!(table.starts_with("function,range,value,reference,unit,count,spread,whose,in use,how,when,pct,floor\n"));
-        assert!(table.contains(",V,7622354,2,mine,yes,measured,9,0.002,0.000003\n") && table.contains(",factory,yes,,,,\n"), "{table}");
+        assert!(
+            table.contains(",V,7622354,2,mine,yes,measured,9,0.002,0.000003\n") && table.contains(",factory,yes,,,,\n"),
+            "{table}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -14,7 +14,9 @@ use crate::theme::ThemeId;
 
 use super::boot::{self, BootDisk};
 use super::update::{install_package, usb_roots};
-use super::{App, Armed, ListKind, Overlay, Page, Screen, Second, Section, TrendScale, TrendSpan, CONT_THRESHOLD_STEPS};
+use super::{
+    App, Armed, ListKind, Overlay, Page, Screen, Second, Section, TrendScale, TrendSpan, CONT_THRESHOLD_STEPS,
+};
 
 /// Everything a control can do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,16 +193,28 @@ pub enum Action {
     /// A tab of the section under the reading: the view it shows.
     Section(Section),
     /// A tap on the trend chart, `x` pixels from its left on a chart `width` wide: it stops there with a cursor.
-    TrendTap { x: i32, width: i32 },
+    TrendTap {
+        x: i32,
+        width: i32,
+    },
     /// A drag on the trend chart, `dx` pixels to the right on a chart `width` wide: it looks further back.
-    TrendPan { dx: i32, width: i32 },
+    TrendPan {
+        dx: i32,
+        width: i32,
+    },
     /// The trend follows the readings again.
     TrendLive,
     /// Two fingers across the trend: the span becomes `seconds`, about column `x` of a chart `width` wide.
-    TrendZoom { seconds: f64, x: i32, width: i32 },
+    TrendZoom {
+        seconds: f64,
+        x: i32,
+        width: i32,
+    },
     /// Two fingers up and down the trend: its values magnified `zoom` times over their fitted scale, about its middle,
     /// until a reset or another scale.
-    TrendValueZoom { zoom: f64 },
+    TrendValueZoom {
+        zoom: f64,
+    },
     /// System > Updates: a look for a newer release now.
     UpdateCheck,
     /// Updates > Channel: a channel (then a look on it).
@@ -589,7 +603,9 @@ impl App {
             Action::LimitToggle => {
                 let on = !self.meter.limits().on;
                 self.meter.set_limits(Limits { on, ..self.meter.limits() });
-                if !on { self.limit.pass = None; }
+                if !on {
+                    self.limit.pass = None;
+                }
                 self.save_state();
                 self.toast = format!("Limit: {}", if on { "on" } else { "off" });
             }
@@ -768,7 +784,11 @@ impl App {
             Action::RemoteTakeBack => {
                 self.remote_access.control = false;
                 self.save_state();
-                self.note(super::Severity::Info, "Control is back at the meter: remote control is blocked", Some(super::Pane::Network));
+                self.note(
+                    super::Severity::Info,
+                    "Control is back at the meter: remote control is blocked",
+                    Some(super::Pane::Network),
+                );
             }
             Action::UsbEject => self.eject_stick()?,
             Action::PowerRestart => self.power(false),
@@ -811,7 +831,12 @@ impl App {
                 // (a value nobody has yet: half the range, else a few others)
                 let (fs, taken) = (at.file_fs(), self.cal.values(at));
                 let free = |x: &f64| !taken.iter().any(|v| (v.nominal - x).abs() < 0.02 * fs);
-                let nominal = [0.5, 0.15, 0.85, -0.5].map(|s| s * fs).into_iter().filter(|x| at.two_way() || *x >= 0.0).find(free).unwrap_or(0.5 * fs);
+                let nominal = [0.5, 0.15, 0.85, -0.5]
+                    .map(|s| s * fs)
+                    .into_iter()
+                    .filter(|x| at.two_way() || *x >= 0.0)
+                    .find(free)
+                    .unwrap_or(0.5 * fs);
                 let value = super::calibration::ValueRef { at, value: self.cal.key_at(at, nominal) };
                 self.cal_pop_open(value, None, true);
             }
@@ -1053,7 +1078,8 @@ impl App {
             Action::WarmupChecksToggle => {
                 self.warmup.checks = !self.warmup.checks;
                 self.save_state();
-                self.toast = format!("Temperature checks after warm-up: {}", if self.warmup.checks { "on" } else { "off" });
+                self.toast =
+                    format!("Temperature checks after warm-up: {}", if self.warmup.checks { "on" } else { "off" });
             }
             Action::ChopToggle => {
                 let on = !self.meter.settings().chop;
@@ -1309,7 +1335,9 @@ impl App {
         let mut idx = STEPS
             .iter()
             .enumerate()
-            .min_by(|(_, a), (_, b)| (cur - **a).abs().partial_cmp(&(cur - **b).abs()).unwrap_or(std::cmp::Ordering::Equal))
+            .min_by(|(_, a), (_, b)| {
+                (cur - **a).abs().partial_cmp(&(cur - **b).abs()).unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|(i, _)| i as i32)
             .unwrap_or(3);
         idx = (idx + dir).clamp(0, STEPS.len() as i32 - 1);

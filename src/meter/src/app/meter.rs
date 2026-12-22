@@ -53,7 +53,10 @@ pub fn filter_spec(i: usize) -> FilterSpec {
 
 /// The name of a filter as the Display page shows it.
 pub fn filter_name(f: &FilterSpec) -> String {
-    match FILTERS.iter().find(|(_, k, n)| *k == f.kind && (matches!(f.kind, FilterKind::Off | FilterKind::Auto) || *n == f.count)) {
+    match FILTERS
+        .iter()
+        .find(|(_, k, n)| *k == f.kind && (matches!(f.kind, FilterKind::Off | FilterKind::Auto) || *n == f.count))
+    {
         Some((name, _, _)) => name.to_string(),
         None => format!("{:?} {}", f.kind, f.count),
     }
@@ -519,7 +522,12 @@ impl CoreMeter {
     /// threshold and the dB references - the instrument's, whichever core measures (a simulator swapped in, the 2ND
     /// read-out's core swapped to the main one).
     pub fn user_setup(&self) -> UserSetup {
-        UserSetup { limits: self.limits(), continuity: self.continuity(), db_ref: self.db_ref(), dbm_ohm: self.dbm_ohm() }
+        UserSetup {
+            limits: self.limits(),
+            continuity: self.continuity(),
+            db_ref: self.db_ref(),
+            dbm_ohm: self.dbm_ohm(),
+        }
     }
 
     /// Takes over what another core held of the user's setup.
@@ -647,7 +655,10 @@ mod tests {
         }
         m.refresh();
         let r = m.reading().unwrap();
-        assert_eq!((r.value, r.raw, r.function, r.range, r.overload), (1.5, 1.5, Function::Dcv, Range::Index(2), false));
+        assert_eq!(
+            (r.value, r.raw, r.function, r.range, r.overload),
+            (1.5, 1.5, Function::Dcv, Range::Index(2), false)
+        );
         assert_eq!(m.set_range(Range::Index(9)), Err("range index out of range for this function"));
         // REL: on zeroed on the reading; the reading stays, the read-out shows the difference
         assert_eq!(m.zero_db(), Err("SET 0 dB is for dB"));

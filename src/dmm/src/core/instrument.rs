@@ -796,7 +796,10 @@ mod tests {
         assert_eq!((snap.stats.n(), snap.memory.len(), snap.rel), (0, 0, false));
         s.advance(S).unwrap();
         let snap = s.snapshot();
-        assert!((snap.last.unwrap().value - 2.218_487_496_163_564).abs() < 1e-9, "1 V at 600 ohm against 0 dBm: 2.2185 dB");
+        assert!(
+            (snap.last.unwrap().value - 2.218_487_496_163_564).abs() < 1e-9,
+            "1 V at 600 ohm against 0 dBm: 2.2185 dB"
+        );
         // a new dB reference, a new reference resistance: new segments
         s.apply(Command::DbRef(2.0)).unwrap();
         assert_eq!(s.snapshot().stats.n(), 0);

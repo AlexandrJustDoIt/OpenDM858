@@ -4,14 +4,14 @@
 //! The section's tabs of numbers under the reading: the statistics, the limit test, the energy; how they write
 //! their values.
 
-use opendm858_dmm::Calculation;
-use slint::{ComponentHandle, SharedString};
+use super::charts::{push_hist, push_second, push_trend};
+use super::{sync_rows, Binding};
 use crate::app::{App, Places, Section};
-use crate::ui::{LimitRuler, MainWindow, Meter as UiMeter, StatCell};
 use crate::ui::layout;
 use crate::ui::plot::{HistPlot, Picture};
-use super::{sync_rows, Binding};
-use super::charts::{push_hist, push_second, push_trend};
+use crate::ui::{LimitRuler, MainWindow, Meter as UiMeter, StatCell};
+use opendm858_dmm::Calculation;
+use slint::{ComponentHandle, SharedString};
 
 /// How the section writes its values: as the read-out does - its prefix, its range's places - with their unit.
 pub(super) struct Writer {
@@ -257,8 +257,20 @@ pub(super) fn push_limits(ui: &MainWindow, app: &App, b: &Binding, wr: &Writer) 
         (true, Some(pass), None) => (if pass { "PASS" } else { "FAIL" }, String::new()),
     };
     let lamp = match (app.meter.limits().on, app.limit.pass, app.limit.held) {
-        (true, Some(true), held) => if held { 3 } else { 1 },
-        (true, Some(false), held) => if held { 4 } else { 2 },
+        (true, Some(true), held) => {
+            if held {
+                3
+            } else {
+                1
+            }
+        }
+        (true, Some(false), held) => {
+            if held {
+                4
+            } else {
+                2
+            }
+        }
         _ => 0,
     };
     g.set_limit_word(word.into());

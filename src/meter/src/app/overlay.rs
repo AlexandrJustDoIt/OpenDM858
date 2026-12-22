@@ -324,5 +324,4 @@ impl App {
         self.overlays.retain(|o| !matches!(o, Overlay::InstallConfirm(_)));
         self.overlays.len() != n
     }
-
 }

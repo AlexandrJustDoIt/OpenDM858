@@ -147,7 +147,10 @@ impl Function {
 
     /// True for the functions whose ranges were recovered from the app, and power's (the current ranges).
     pub const fn has_ranges(self) -> bool {
-        matches!(self, Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4 | Self::DcPower | Self::AcPower)
+        matches!(
+            self,
+            Self::Dcv | Self::Acv | Self::Dci | Self::Aci | Self::Ohm2 | Self::Ohm4 | Self::DcPower | Self::AcPower
+        )
     }
 }
 

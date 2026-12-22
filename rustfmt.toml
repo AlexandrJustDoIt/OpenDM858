@@ -1,6 +1,6 @@
 # rustfmt's layout for every crate here (rustfmt looks for this file from a source's folder upwards): lines of up to
-# 120 characters, the width the comments are wrapped to, with short items kept on one line up to it. The code is laid
-# out by hand and does not follow it everywhere yet: `cargo fmt --check` in a crate shows where.
+# 120 characters, the width the comments are wrapped to, with short items kept on one line up to it. CI checks every
+# crate (`cargo fmt --all --check`); a table laid out by hand and a generated file say `#[rustfmt::skip]`.
 edition = "2021"
 max_width = 120
 use_small_heuristics = "Max"

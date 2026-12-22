@@ -211,14 +211,22 @@ impl Buffer {
     fn new(fd: i32, w: u32, h: u32) -> io::Result<Self> {
         let mut cd = CreateDumb { width: w, height: h, bpp: 32, ..Default::default() };
         ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &mut cd)?;
-        let mut fb = FbCmd { width: w, height: h, pitch: cd.pitch, bpp: 32, depth: 24, handle: cd.handle, ..Default::default() };
+        let mut fb =
+            FbCmd { width: w, height: h, pitch: cd.pitch, bpp: 32, depth: 24, handle: cd.handle, ..Default::default() };
         ioctl(fd, DRM_IOCTL_MODE_ADDFB, &mut fb)?;
         let mut md = MapDumb { handle: cd.handle, ..Default::default() };
         ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mut md)?;
         let bytes = cd.size as usize;
         // SAFETY: the offset is the one the kernel gave for this buffer, and the length its size.
         let map = unsafe {
-            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, md.offset as libc::off_t)
+            libc::mmap(
+                std::ptr::null_mut(),
+                bytes,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd,
+                md.offset as libc::off_t,
+            )
         };
         if map == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
@@ -323,7 +331,10 @@ impl Display {
                 ..Default::default()
             };
             ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &mut c)?;
-            let mut e = GetEncoder { encoder_id: if c.encoder_id != 0 { c.encoder_id } else { encoders[0] }, ..Default::default() };
+            let mut e = GetEncoder {
+                encoder_id: if c.encoder_id != 0 { c.encoder_id } else { encoders[0] },
+                ..Default::default()
+            };
             ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &mut e)?;
             let crtc = if e.crtc_id != 0 {
                 e.crtc_id
@@ -415,7 +426,12 @@ impl Display {
         let older: Vec<Rect> = not_covered(&self.last, rects).copied().collect();
         copy_rects(frame, dst, stride, w, h, &older);
         copy_rects(frame, dst, stride, w, h, rects);
-        let mut flip = PageFlip { crtc_id: self.crtc, fb_id: self.bufs[back].fb, flags: DRM_MODE_PAGE_FLIP_EVENT, ..Default::default() };
+        let mut flip = PageFlip {
+            crtc_id: self.crtc,
+            fb_id: self.bufs[back].fb,
+            flags: DRM_MODE_PAGE_FLIP_EVENT,
+            ..Default::default()
+        };
         ioctl(fd, DRM_IOCTL_MODE_PAGE_FLIP, &mut flip)?;
         self.pending = true;
         self.shown = back;
@@ -495,7 +511,12 @@ pub fn now_us() -> u64 {
 pub(super) fn display_test() {
     let (w, h) = (crate::ui::layout::W, crate::ui::layout::H);
     let mut cv = Canvas::new(w, h);
-    let colors = [opendm858_render::rgb(255, 0, 0), opendm858_render::rgb(0, 255, 0), opendm858_render::rgb(0, 0, 255), opendm858_render::rgb(255, 255, 255)];
+    let colors = [
+        opendm858_render::rgb(255, 0, 0),
+        opendm858_render::rgb(0, 255, 0),
+        opendm858_render::rgb(0, 0, 255),
+        opendm858_render::rgb(255, 255, 255),
+    ];
     for (i, c) in colors.iter().enumerate() {
         cv.fill(Rect::new(i as i32 * (w / 4), 0, w / 4, h), *c);
     }

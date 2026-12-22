@@ -68,7 +68,11 @@ pub const POWER_VOLTS: f64 = 40.0;
 /// are watts - its amps times [`POWER_VOLTS`].
 pub fn reading_full_scale(function: WireFunction, range: i8) -> f64 {
     let fs = full_scale(function, range);
-    if function.is_power() { fs * POWER_VOLTS } else { fs }
+    if function.is_power() {
+        fs * POWER_VOLTS
+    } else {
+        fs
+    }
 }
 
 /// True when `range` is a valid index for this function (autorange included).
@@ -82,7 +86,9 @@ pub fn is_valid(function: WireFunction, range: i8) -> bool {
 pub fn overrange(function: WireFunction, range: i8) -> f64 {
     let none = match function {
         WireFunction::Dcv | WireFunction::Acv => range == 4,
-        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => range == 5 || range == 6,
+        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => {
+            range == 5 || range == 6
+        }
         _ => false,
     };
     if none {
@@ -132,7 +138,11 @@ mod tests {
         assert_eq!(shown_to(WireFunction::Dcv, 4), 1.0, "the top range has no overrange");
         assert_eq!(shown_to(WireFunction::Acv, 0), 1.4, "AC volts 100 mV and 1 V: measured to 140 % on a sine");
         assert_eq!(shown_to(WireFunction::Acv, 1), 1.4);
-        assert_eq!(shown_to(WireFunction::Acv, 2), 1.2, "10 V: the data sheet's 120 %, its front end not measured past 7 V");
+        assert_eq!(
+            shown_to(WireFunction::Acv, 2),
+            1.2,
+            "10 V: the data sheet's 120 %, its front end not measured past 7 V"
+        );
         assert_eq!(shown_to(WireFunction::Acv, 3), 1.2);
         assert!(shown_to(WireFunction::Acv, 1) < ceiling(WireFunction::Acv, 1), "short of AD2's rail on a sine");
     }

@@ -129,11 +129,15 @@ impl Network {
             KbTarget::WifiPsk => &mut c.wifi_psk,
             // (every target named: a new one is a decision here)
             KbTarget::FileName | KbTarget::HostName => return None,
-            KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => return None,
+            KbTarget::ContThreshold | KbTarget::DbRef | KbTarget::DbmOhm | KbTarget::LimitLo | KbTarget::LimitHi => {
+                return None
+            }
             KbTarget::LimitSteady => return None,
             KbTarget::NtcR25 | KbTarget::NtcBeta | KbTarget::DiodeCal | KbTarget::DiodeSlope => return None,
             KbTarget::Date | KbTarget::Time | KbTarget::UtcOffset => return None,
-            KbTarget::PopValue | KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => return None,
+            KbTarget::PopValue | KbTarget::PopRef | KbTarget::PopPct | KbTarget::PopFloor | KbTarget::PopCount => {
+                return None
+            }
             KbTarget::CalCrystal => return None,
         })
     }

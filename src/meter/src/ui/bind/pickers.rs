@@ -4,25 +4,29 @@
 //! The date's and the time's pickers (ui/pickers.slint): the month's grid or the year's months, the clock's dial
 //! and its hand.
 
-use slint::SharedString;
+use super::{sync_rows, Binding};
 use crate::app::App;
 use crate::ui::{DialLabel, Meter as UiMeter, PickCell};
-use super::{sync_rows, Binding};
+use slint::SharedString;
 
 impl Binding {
     /// The date's or the time's picker (ui/pickers.slint), when one is open: the date's grid of the month on view (or
     /// the year's months), the time's dial - its labels, where the picked one is, the hand to it (drawn again when it
     /// moved).
     pub(super) fn push_picker(&self, g: &UiMeter, app: &App) {
-        use crate::app::{DAYS, MONTHS};
         use crate::app::pickers::{DIAL, INNER, OUTER};
+        use crate::app::{DAYS, MONTHS};
         let today = app.clock_is_set().then(|| app.local());
         if let Some(d) = app.date_pick() {
             g.set_picker(1);
             g.set_pick_weekday(DAYS[crate::app::weekday_of(d.year, d.month, d.day) as usize].into());
             g.set_pick_day(d.day.to_string().into());
             g.set_pick_month_year(format!("{} {}", MONTHS[d.month as usize - 1], d.year).into());
-            let view = if d.months { d.view_year.to_string() } else { format!("{} {}", MONTHS[d.view_month as usize - 1], d.view_year) };
+            let view = if d.months {
+                d.view_year.to_string()
+            } else {
+                format!("{} {}", MONTHS[d.view_month as usize - 1], d.view_year)
+            };
             g.set_pick_view(view.into());
             g.set_pick_months(d.months);
             let (back, on) = d.can_step();
@@ -38,7 +42,8 @@ impl Binding {
                     .collect()
             } else {
                 let shown = d.view_year == d.year && d.view_month == d.month;
-                let this = |n: u32| today.is_some_and(|t| t.year == d.view_year && t.month == d.view_month && t.day == n);
+                let this =
+                    |n: u32| today.is_some_and(|t| t.year == d.view_year && t.month == d.view_month && t.day == n);
                 d.grid()
                     .iter()
                     .map(|&n| PickCell {
@@ -69,7 +74,14 @@ impl Binding {
             } else {
                 (0..12)
                     .map(|i| label(if i == 0 { 12 } else { i }, OUTER, i, (if i == 0 { 12 } else { i }).to_string()))
-                    .chain((0..12).map(|i| label(if i == 0 { 0 } else { i + 12 }, INNER, i, if i == 0 { "00".into() } else { (i + 12).to_string() })))
+                    .chain((0..12).map(|i| {
+                        label(
+                            if i == 0 { 0 } else { i + 12 },
+                            INNER,
+                            i,
+                            if i == 0 { "00".into() } else { (i + 12).to_string() },
+                        )
+                    }))
                     .collect()
             };
             sync_rows(&self.pick_labels, labels);
@@ -92,7 +104,8 @@ pub(super) fn hand(x: f32, y: f32) -> slint::Image {
     let (ax, ay) = (DIAL / 2.0, DIAL / 2.0);
     let (dx, dy) = (x, y);
     let len2 = (dx * dx + dy * dy).max(1e-6);
-    let span = |a: f32, b: f32| ((a.min(b) - 2.0).floor().max(0.0) as u32, (a.max(b) + 2.0).ceil().min(DIAL - 1.0) as u32);
+    let span =
+        |a: f32, b: f32| ((a.min(b) - 2.0).floor().max(0.0) as u32, (a.max(b) + 2.0).ceil().min(DIAL - 1.0) as u32);
     let ((x0, x1), (y0, y1)) = (span(ax, ax + dx), span(ay, ay + dy));
     let px = buf.make_mut_slice();
     for py in y0..=y1 {

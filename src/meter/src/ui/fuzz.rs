@@ -130,13 +130,23 @@ impl Fuzz {
 
     fn fail(&self, what: &str) -> ! {
         let from = self.log.len().saturating_sub(40);
-        panic!("fuzz seed {} step {}: {what}\nthe steps before it:\n{}", self.seed, self.step, self.log[from..].join("\n"));
+        panic!(
+            "fuzz seed {} step {}: {what}\nthe steps before it:\n{}",
+            self.seed,
+            self.step,
+            self.log[from..].join("\n")
+        );
     }
 
     /// The trend's grid on the screen (where it is when the trend is on show).
     fn grid(&self) -> (i32, i32, i32, i32) {
         let ui = &self.v.ui;
-        (ui.get_trend_grid_x().round() as i32, ui.get_trend_grid_y().round() as i32, ui.get_trend_points(), ui.get_trend_rows())
+        (
+            ui.get_trend_grid_x().round() as i32,
+            ui.get_trend_grid_y().round() as i32,
+            ui.get_trend_points(),
+            ui.get_trend_rows(),
+        )
     }
 
     /// A place for a finger: on the grid, mostly, else anywhere on the screen (the rail, the keys, the strip).
@@ -199,7 +209,10 @@ impl Fuzz {
         let kind = self.rng.below(5);
         let n = self.rng.below(40);
         let third = self.rng.chance(0.1);
-        self.note(format!("two fingers at {a:?} {b:?}, kind {kind}, {n} moves{}", if third { ", a third" } else { "" }));
+        self.note(format!(
+            "two fingers at {a:?} {b:?}, kind {kind}, {n} moves{}",
+            if third { ", a third" } else { "" }
+        ));
         self.touch(&[Touch::new(0, Phase::Down, a.0, a.1)]);
         if self.rng.chance(0.3) {
             self.frame();
@@ -465,13 +478,28 @@ impl Fuzz {
             let mut fresh = Vec::new();
             opendm858_dmm::core::columns::build(&self.app.meter.memory(), right, dt, kept.len(), &mut fresh);
             let same = |a: &opendm858_dmm::core::columns::Column, b: &opendm858_dmm::core::columns::Column| {
-                let sum = (a.sum - b.sum).abs() <= 1e-9 * a.sum.abs().max(b.sum.abs()).max(1e-300) * f64::from(a.n.max(1));
-                a.n == b.n && a.first == b.first && a.last == b.last && a.min == b.min && a.max == b.max && sum
-                    && a.ol == b.ol && a.gap == b.gap && a.range_set == b.range_set && a.since == b.since
+                let sum =
+                    (a.sum - b.sum).abs() <= 1e-9 * a.sum.abs().max(b.sum.abs()).max(1e-300) * f64::from(a.n.max(1));
+                a.n == b.n
+                    && a.first == b.first
+                    && a.last == b.last
+                    && a.min == b.min
+                    && a.max == b.max
+                    && sum
+                    && a.ol == b.ol
+                    && a.gap == b.gap
+                    && a.range_set == b.range_set
+                    && a.since == b.since
                     && (a.since == 0 || (a.since_min == b.since_min && a.since_max == b.since_max))
             };
             if let Some(i) = (0..kept.len()).find(|&i| !same(&kept[i], &fresh[i])) {
-                self.fail(&format!("column {i} of {} (slot {}, {dt} s): kept {:?}, from the history {:?}", kept.len(), right - kept.len() as i64 + 1 + i as i64, kept[i], fresh[i]));
+                self.fail(&format!(
+                    "column {i} of {} (slot {}, {dt} s): kept {:?}, from the history {:?}",
+                    kept.len(),
+                    right - kept.len() as i64 + 1 + i as i64,
+                    kept[i],
+                    fresh[i]
+                ));
             }
         }
         if let Some((lo, hi)) = self.v.binding.shown_axis() {
@@ -486,20 +514,28 @@ impl Fuzz {
                 let fit = self.v.binding.fitted_axis().unwrap_or((lo, hi));
                 let (cols, _, _) = self.v.binding.trend_columns();
                 let (n, sum) = cols.iter().fold((0u64, 0.0), |(n, s), c| (n + u64::from(c.n), s + c.sum));
-                let centre = if self.app.trend.zoom_y > 1.0 && n > 0 { sum / n as f64 - self.app.trend_offset() } else { (fit.0 + fit.1) / 2.0 };
+                let centre = if self.app.trend.zoom_y > 1.0 && n > 0 {
+                    sum / n as f64 - self.app.trend_offset()
+                } else {
+                    (fit.0 + fit.1) / 2.0
+                };
                 // (to the rounding of the values themselves: a scale of a few counts on a large value is a few
                 // hundred of its last bits wide)
                 let span = fit.1 - fit.0;
                 let eps = span * 1e-9 + (fit.0.abs() + fit.1.abs() + centre.abs()) * 1e-12;
                 if ((lo + hi) / 2.0 - centre).abs() > eps || hi - lo > span + eps {
-                    self.fail(&format!("the axis on show {lo}..{hi}: not about {centre}, or wider than the fitted {}..{}", fit.0, fit.1));
+                    self.fail(&format!(
+                        "the axis on show {lo}..{hi}: not about {centre}, or wider than the fitted {}..{}",
+                        fit.0, fit.1
+                    ));
                 }
             }
         }
         let g = self.v.ui.global::<Meter>();
         let bad = |t: &str| t.contains("NaN") || t.contains("inf");
         // the labels drawn with the chart - the scale's, the time's, the strip's - and the cursors' read-out
-        let texts: Vec<String> = self.v.binding.trend_labels().into_iter().chain([g.get_trend_cursor().to_string()]).collect();
+        let texts: Vec<String> =
+            self.v.binding.trend_labels().into_iter().chain([g.get_trend_cursor().to_string()]).collect();
         if let Some(t) = texts.iter().find(|t| bad(t)) {
             self.fail(&format!("a label reads {t:?}"));
         }
@@ -517,7 +553,8 @@ impl Fuzz {
 
     fn run(&mut self, steps: usize, minutes: u64) {
         // each rate in turn: hours at the fastest fill the memory, and its oldest readings go
-        let rate = [opendm858_dmm::Rate::Fast, opendm858_dmm::Rate::Medium, opendm858_dmm::Rate::Slow][(self.seed % 3) as usize];
+        let rate = [opendm858_dmm::Rate::Fast, opendm858_dmm::Rate::Medium, opendm858_dmm::Rate::Slow]
+            [(self.seed % 3) as usize];
         self.note(format!("{rate:?}"));
         self.app.run(Action::RateSet(rate));
         self.history(minutes);
@@ -564,7 +601,10 @@ fn the_trend_holds_under_random_fingers_and_readings() {
     eprintln!("fuzz: {seen:?}");
     // and the fingers got to the chart: they looked back, pinched spans and scales, set cursors; the scales on show
     // went from a quiet input's to wide swings'
-    assert!(seen.columns > 150 && seen.paused > 50 && seen.magnified > 10 && seen.cursors > 0 && seen.spans > 3, "{seen:?}");
+    assert!(
+        seen.columns > 150 && seen.paused > 50 && seen.magnified > 10 && seen.cursors > 0 && seen.spans > 3,
+        "{seen:?}"
+    );
     assert!(seen.widest > 1000.0 * seen.narrowest, "{seen:?}");
 }
 

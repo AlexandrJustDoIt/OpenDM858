@@ -54,10 +54,7 @@ impl SysInfo {
 
     /// Reads the meter's own state (the same reads work on a PC: run live there, the page shows the PC's figures).
     pub fn collect(thermal: Option<&SocThermal>) -> Self {
-        let mut s = Self {
-            temp_c: thermal.and_then(|t| t.read_celsius()),
-            ..Self::default()
-        };
+        let mut s = Self { temp_c: thermal.and_then(|t| t.read_celsius()), ..Self::default() };
         #[cfg(target_os = "linux")]
         {
             if let Ok(t) = std::fs::read_to_string("/proc/loadavg") {
@@ -133,12 +130,15 @@ impl SysInfo {
     pub fn time_server(&self) -> String {
         or_words(&self.server, "None yet")
     }
-
 }
 
 /// A row's value, or what stands in for it in words where there is none.
 fn or_words(s: &str, none: &str) -> String {
-    if s.is_empty() { none.to_string() } else { s.to_string() }
+    if s.is_empty() {
+        none.to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 /// The 1-minute load as a percent of `cpus` cores (`loadavg`'s first field).
@@ -171,11 +171,7 @@ fn mem_used_total_kb(text: &str) -> (u64, u64) {
 
 /// `/proc/uptime`'s first field: the seconds since boot.
 fn uptime_s(text: &str) -> u64 {
-    text.split_whitespace()
-        .next()
-        .and_then(|s| s.split('.').next())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
+    text.split_whitespace().next().and_then(|s| s.split('.').next()).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
 /// The dongle's signal from /proc/net/wireless: the `level` column of its interface (dBm).
@@ -224,7 +220,8 @@ mod tests {
     fn the_clocks_rows_say_how_it_is_kept() {
         assert_eq!(SysInfo::default().time_sync(), "Not known yet", "nothing asks chronyd");
         assert_eq!(SysInfo::default().time_server(), "None yet");
-        let synced = SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
+        let synced =
+            SysInfo { sync: "Synced \u{b7} 0.2 ms".into(), server: "192.168.1.3".into(), ..SysInfo::default() };
         assert_eq!((synced.time_sync(), synced.time_server()), ("Synced \u{b7} 0.2 ms".into(), "192.168.1.3".into()));
     }
 

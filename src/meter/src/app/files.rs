@@ -236,7 +236,9 @@ impl App {
         let name = stick.as_ref().map(|s| s.name.clone());
         if name != self.files.seen && !self.files.ejecting {
             match (&stick, self.files.seen.is_some()) {
-                (Some(s), _) => self.note(Severity::Info, format!("USB stick inserted: {}", s.named_free_text()), Some(Pane::Usb)),
+                (Some(s), _) => {
+                    self.note(Severity::Info, format!("USB stick inserted: {}", s.named_free_text()), Some(Pane::Usb))
+                }
                 // pulled without an eject: what was not written out yet is lost
                 (None, true) => {
                     self.stop_log(Some("the stick was removed".into()));

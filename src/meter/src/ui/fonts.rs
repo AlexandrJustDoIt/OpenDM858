@@ -35,7 +35,9 @@ pub fn register(dir: Option<&Path>) -> Vec<String> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("ttf") || x.eq_ignore_ascii_case("otf"))
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x.eq_ignore_ascii_case("ttf") || x.eq_ignore_ascii_case("otf"))
         })
         .collect();
     files.sort();

@@ -147,7 +147,9 @@ impl Under {
     /// the frame ([`Under::copy`]). False for a band that is not watched or off, and where `r` leaves it.
     pub fn bare(&self, r: Rect) -> bool {
         let b = self.band;
-        let Some(bare) = self.bare.as_ref().filter(|_| self.on && self.clip(r) == r && r.w > 0 && r.h > 0) else { return false };
+        let Some(bare) = self.bare.as_ref().filter(|_| self.on && self.clip(r) == r && r.w > 0 && r.h > 0) else {
+            return false;
+        };
         (r.y..r.y + r.h).all(|y| {
             let from = (y - b.y) as usize * b.w as usize + (r.x - b.x) as usize;
             bare[from..from + r.w as usize].iter().all(|&p| p)
@@ -321,8 +323,16 @@ mod tests {
         };
         assert_eq!(line(&u, 0, 0, 8), vec![0x000700; 8], "above the band");
         assert_eq!(line(&u, 1, 0, 8), vec![0x000700, 0x000700, 5, 5, 5, 0x000700, 0x000700, 0x000700], "across it");
-        assert_eq!(line(&u, 2, 3, 6), vec![0xffffff, 0xffffff, 0xffffff, 5, 5, 0x000700, 0xffffff, 0xffffff], "only the columns asked for");
-        assert_eq!(line(&u, 2, 5, 7), vec![0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0x000700, 0x000700, 0xffffff], "beside it");
+        assert_eq!(
+            line(&u, 2, 3, 6),
+            vec![0xffffff, 0xffffff, 0xffffff, 5, 5, 0x000700, 0xffffff, 0xffffff],
+            "only the columns asked for"
+        );
+        assert_eq!(
+            line(&u, 2, 5, 7),
+            vec![0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 0x000700, 0x000700, 0xffffff],
+            "beside it"
+        );
         assert_eq!(line(&u, 3, 0, 8), vec![0x000700; 8], "under it");
         u.show(false);
         assert_eq!(line(&u, 1, 0, 8), vec![0x000700; 8], "off: the window's colour");
@@ -332,8 +342,11 @@ mod tests {
         let mut lines = [false; 4];
         let mut frame = Frame { px: &mut px, w: 8, under: [&u, &other], lines: &mut lines };
         assert_eq!(frame.num_lines(), 4);
-        assert!(!frame.fill_background(&Brush::SolidColor(slint::Color::from_argb_u8(0, 0, 0, 0)), &PhysicalRegion::default()));
-        assert!(frame.fill_background(&Brush::SolidColor(slint::Color::from_rgb_u8(0, 7, 0)), &PhysicalRegion::default()));
+        assert!(!frame
+            .fill_background(&Brush::SolidColor(slint::Color::from_argb_u8(0, 0, 0, 0)), &PhysicalRegion::default()));
+        assert!(
+            frame.fill_background(&Brush::SolidColor(slint::Color::from_rgb_u8(0, 7, 0)), &PhysicalRegion::default())
+        );
         assert!(frame.px.iter().all(|p| p.0 == 0xffffff), "an empty region touches nothing");
     }
 

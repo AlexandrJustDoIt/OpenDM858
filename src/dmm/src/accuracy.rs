@@ -35,22 +35,33 @@ const fn s(reading_pct: f64, range_pct: f64) -> Spec {
 /// DC voltage, 100 mV to 1000 V: the share of the range. The share of the reading is the model's.
 const DCV_RANGE: [f64; 5] = [0.004, 0.003, 0.004, 0.003, 0.003];
 /// DC current, 100 uA to 10 A.
-const DCI: [Spec; 7] =
-    [s(0.055, 0.005), s(0.055, 0.005), s(0.095, 0.020), s(0.070, 0.008), s(0.170, 0.020), s(0.250, 0.010), s(0.250, 0.010)];
+const DCI: [Spec; 7] = [
+    s(0.055, 0.005),
+    s(0.055, 0.005),
+    s(0.095, 0.020),
+    s(0.070, 0.008),
+    s(0.170, 0.020),
+    s(0.250, 0.010),
+    s(0.250, 0.010),
+];
 /// Resistance, 100 Ohm to 50 MOhm: 4-wire, or 2-wire with REL.
-const OHMS: [Spec; 7] = [s(0.050, 0.020), s(0.050, 0.020), s(0.050, 0.020), s(0.10, 0.05), s(1.00, 0.05), s(1.50, 0.05), s(3.00, 0.05)];
+const OHMS: [Spec; 7] =
+    [s(0.050, 0.020), s(0.050, 0.020), s(0.050, 0.020), s(0.10, 0.05), s(1.00, 0.05), s(1.50, 0.05), s(3.00, 0.05)];
 /// The diode test's 2 V and the continuity test's 1 kOhm.
 const DIODE: Spec = s(0.050, 0.15);
 const CONT: Spec = s(0.3, 0.15);
 /// AC voltage, a sine of 45 Hz to 1 kHz, every range.
 const ACV: Spec = s(0.2, 0.1);
 /// AC current, a sine of 45 Hz to 1 kHz, 100 uA to 10 A.
-const ACI: [Spec; 7] = [s(0.50, 0.10), s(0.50, 0.10), s(0.50, 0.10), s(0.30, 0.10), s(0.50, 0.20), s(0.50, 0.15), s(0.50, 0.15)];
+const ACI: [Spec; 7] =
+    [s(0.50, 0.10), s(0.50, 0.10), s(0.50, 0.10), s(0.30, 0.10), s(0.50, 0.20), s(0.50, 0.15), s(0.50, 0.15)];
 /// Capacitance, 1 nF to 10 mF, with REL.
-const CAP: [Spec; 8] = [s(5.0, 1.5), s(5.0, 1.5), s(1.0, 0.5), s(1.0, 0.5), s(1.0, 0.5), s(1.0, 0.5), s(2.0, 0.5), s(2.0, 0.5)];
+const CAP: [Spec; 8] =
+    [s(5.0, 1.5), s(5.0, 1.5), s(1.0, 0.5), s(1.0, 0.5), s(1.0, 0.5), s(1.0, 0.5), s(2.0, 0.5), s(2.0, 0.5)];
 /// Frequency (and period) on a voltage input: the bands' upper ends in hertz, each with its line. The sheet's
 /// "% of range" is taken of the band's upper end; it starts at [`FREQ_FROM`].
-const FREQ: [(f64, Spec); 4] = [(2e3, s(0.01, 0.003)), (20e3, s(0.01, 0.003)), (50e3, s(0.01, 0.003)), (100e3, s(0.01, 0.006))];
+const FREQ: [(f64, Spec); 4] =
+    [(2e3, s(0.01, 0.003)), (20e3, s(0.01, 0.003)), (50e3, s(0.01, 0.003)), (100e3, s(0.01, 0.006))];
 const FREQ_FROM: f64 = 20.0;
 
 /// The shares of the range the AC and the capacitance figures start at, in percent.
@@ -73,7 +84,9 @@ pub fn spec(model: Model, f: Function, range: u8) -> Option<Spec> {
         _ => row.get(i).copied(),
     };
     match f {
-        Function::Dcv => DCV_RANGE.get(i).map(|&range_pct| s(if model == Model::DM858 { 0.03 } else { 0.06 }, range_pct)),
+        Function::Dcv => {
+            DCV_RANGE.get(i).map(|&range_pct| s(if model == Model::DM858 { 0.03 } else { 0.06 }, range_pct))
+        }
         Function::Dci => top_current(&DCI),
         Function::Aci => top_current(&ACI),
         Function::Acv => (i < 5).then_some(ACV),
@@ -267,7 +280,9 @@ mod tests {
         assert_eq!(of(DM858E, F::Aci, 6, Rate::Slow, 2.0, false), Err(Unspecified::NoSpec));
         assert_eq!(of(DM858E, F::Cap, 7, Rate::Slow, 5e-3, true), Err(Unspecified::NoSpec));
         near(of(DM858, F::Cap, 7, Rate::Slow, 5e-3, true), 0.1e-3 + 0.05e-3);
-        assert!(spec(DM858, F::Dcv, 5).is_none() && spec(DM858, F::Acv, 5).is_none() && spec(DM858, F::Ohm2, 7).is_none());
+        assert!(
+            spec(DM858, F::Dcv, 5).is_none() && spec(DM858, F::Acv, 5).is_none() && spec(DM858, F::Ohm2, 7).is_none()
+        );
     }
 
     /// docs/accuracy.md's tables are this module's: every range with a line on either model, in the ranges' order, and
@@ -278,11 +293,14 @@ mod tests {
         use Model::{DM858, DM858E};
         let guide = include_str!("../../../docs/accuracy.md");
         let table = guide.split("<!-- accuracy table:").nth(1).expect("the guide's table");
-        let rows = |t: &'static str| t.lines().skip_while(|l| !l.starts_with('|')).skip(2).take_while(|l| l.starts_with('|'));
-        let cell = |c: &str| (c != "-").then(|| {
-            let (a, b) = c.split_once(" + ").unwrap_or_else(|| panic!("not a line: {c}"));
-            s(a.parse().expect(a), b.parse().expect(b))
-        });
+        let rows =
+            |t: &'static str| t.lines().skip_while(|l| !l.starts_with('|')).skip(2).take_while(|l| l.starts_with('|'));
+        let cell = |c: &str| {
+            (c != "-").then(|| {
+                let (a, b) = c.split_once(" + ").unwrap_or_else(|| panic!("not a line: {c}"));
+                s(a.parse().expect(a), b.parse().expect(b))
+            })
+        };
         // a full scale as the range labels write it, in ASCII
         let label = |f: F, i: u8| {
             let (fs, unit) = match f {
@@ -315,8 +333,14 @@ mod tests {
         for f in functions {
             // the diode's and continuity's one range answers to any index
             let ranges = if matches!(f, F::Diode | F::Cont) { 1 } else { 16 };
-            let with_a_line = (0..ranges).filter(|&i| spec(DM858, f, i).is_some() || spec(DM858E, f, i).is_some()).count();
-            assert_eq!(listed.get(f.name()).map(|&i| usize::from(i) + 1), Some(with_a_line), "{} in the guide", f.name());
+            let with_a_line =
+                (0..ranges).filter(|&i| spec(DM858, f, i).is_some() || spec(DM858E, f, i).is_some()).count();
+            assert_eq!(
+                listed.get(f.name()).map(|&i| usize::from(i) + 1),
+                Some(with_a_line),
+                "{} in the guide",
+                f.name()
+            );
         }
         // the counters' bands: each starts where the one before ends, the first at FREQ_FROM
         let bands = guide.split("| Frequency | % of reading").nth(1).expect("the guide's frequency table");
@@ -352,7 +376,9 @@ mod tests {
                 assert_eq!(rate_counts(f, rate), 0, "{f:?} runs at the rate the manual fixes");
             }
         }
-        let u = limit(&Measured { model: DM858, function: F::Ohm2, range: 1, rate: Rate::Fast, value: 470.0, rel: false }).unwrap();
+        let u =
+            limit(&Measured { model: DM858, function: F::Ohm2, range: 1, rate: Rate::Fast, value: 470.0, rel: false })
+                .unwrap();
         assert_eq!((u.counts, u.note, u.added), (2, Note::Leads, LEADS_OHM));
         assert_eq!(u.spec, Spec { reading_pct: 0.05, range_pct: 0.02 });
     }

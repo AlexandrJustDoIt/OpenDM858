@@ -40,7 +40,8 @@ mod tests {
         write_atomic(&path, b"first\n").unwrap();
         write_atomic(&path, b"second\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second\n");
-        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        let left: Vec<_> =
+            std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["state.txt"], "only the file, no .new beside it");
         let _ = std::fs::remove_dir_all(&dir);
     }

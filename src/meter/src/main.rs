@@ -31,35 +31,33 @@
 //! Started as PID 1 with no arguments, it is the live meter on the display; otherwise, without one of the options
 //! above, it prints its usage and exits.
 
-
 #[macro_use]
 mod log;
 mod app;
 mod fsio;
-mod sys;
 mod input;
+mod keyboard;
 mod kms;
 mod live;
+mod net;
+mod ota;
 mod probe;
-mod keyboard;
 mod scpi;
 mod script;
 mod serve;
-mod theme;
-mod net;
-mod ota;
+mod sys;
 mod sysinfo;
+mod theme;
 mod timebase;
 mod timesync;
 mod ui;
 mod view;
 
 use app::{App, Clock};
-use view::View;
 use kms::{display_test, Display};
 use live::live;
 use probe::hy3131_probe;
-
+use view::View;
 
 #[derive(Clone, Debug, Default)]
 struct HwOpts {
@@ -106,18 +104,10 @@ fn main() {
             }
         }
     } else if flag("--live") {
-        live(
-            flag("--display"),
-            value("--input").as_deref(),
-            value("--function").as_deref(),
-            hw,
-        );
+        live(flag("--display"), value("--input").as_deref(), value("--function").as_deref(), hw);
     } else if flag("--serve") {
-        let addr = args
-            .iter()
-            .position(|a| a == "--serve")
-            .and_then(|i| args.get(i + 1))
-            .filter(|a| !a.starts_with("--"));
+        let addr =
+            args.iter().position(|a| a == "--serve").and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with("--"));
         serve::serve(addr.map(String::as_str), hw);
     } else if flag("--ui-bench") {
         ui_bench(hw);
@@ -126,9 +116,7 @@ fn main() {
     } else if flag("--display-test") {
         display_test();
     } else if flag("--hy3131-probe") {
-        let dev = value("--spidev")
-            .or_else(|| hw.device.clone())
-            .unwrap_or_else(|| "/dev/spidev0.0".to_string());
+        let dev = value("--spidev").or_else(|| hw.device.clone()).unwrap_or_else(|| "/dev/spidev0.0".to_string());
         let len: usize = value("--len").and_then(|v| v.parse().ok()).unwrap_or(16);
         let count: usize = value("--count").and_then(|v| v.parse().ok()).unwrap_or(5);
         hy3131_probe(&dev, len, count);
@@ -175,7 +163,8 @@ fn ui_bench(hw: HwOpts) {
 }
 
 fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn Fn(&str) -> bool) -> HwOpts {
-    let env_bool = |k: &str| matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("on"));
+    let env_bool =
+        |k: &str| matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("on"));
     HwOpts {
         device: value("--device").or_else(|| std::env::var("OPEN_DM_DEVICE").ok().filter(|s| !s.is_empty())),
         actuate_hy3131: flag("--actuate-hy3131") || env_bool("OPEN_DM_ACTUATE_HY3131"),
@@ -212,7 +201,9 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
     }
     // a simulated meter has no calibration files of its own: a unit's, from OPEN_DM_CAL_DIR or the repository's copy
     let cal_dir = std::env::var("OPEN_DM_CAL_DIR").ok().filter(|d| !d.is_empty());
-    opendm858_hal::dm858::calibration::set_dir(cal_dir.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata").to_string()));
+    opendm858_hal::dm858::calibration::set_dir(
+        cal_dir.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata").to_string()),
+    );
     let profile = opendm858_hal::dm858::sim::Profile::Ideal;
     if matches!(clock, Clock::Sim { .. }) {
         return App::start(app::CoreMeter::stepped(profile, app::SIM_INPUT), state, clock);

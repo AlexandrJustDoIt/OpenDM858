@@ -146,7 +146,9 @@ pub fn list(dir: &Path, sort: Sort) -> std::io::Result<(Vec<Entry>, usize)> {
     out.sort_by(|a, b| {
         let by = match sort.by {
             SortBy::Name => natural(&a.name, &b.name),
-            SortBy::Size => (if a.dir { a.count as u64 } else { a.size }).cmp(&(if b.dir { b.count as u64 } else { b.size })),
+            SortBy::Size => {
+                (if a.dir { a.count as u64 } else { a.size }).cmp(&(if b.dir { b.count as u64 } else { b.size }))
+            }
             SortBy::Time => a.modified.cmp(&b.modified),
         };
         b.dir.cmp(&a.dir).then(if sort.desc { by.reverse() } else { by }).then_with(|| natural(&a.name, &b.name))
@@ -321,7 +323,8 @@ impl App {
     /// head again, the other way.
     pub(super) fn files_sort(&mut self, by: SortBy) {
         let s = self.files_view.sort;
-        self.files_view.sort = if s.by == by { Sort { by, desc: !s.desc } } else { Sort { by, desc: by != SortBy::Name } };
+        self.files_view.sort =
+            if s.by == by { Sort { by, desc: !s.desc } } else { Sort { by, desc: by != SortBy::Name } };
         self.files_read();
     }
 
@@ -332,7 +335,11 @@ impl App {
         self.armed = None;
         self.close_list(ListKind::FileMenu);
         if !again && name.is_some() {
-            let deep = self.files_root().zip(name.as_ref()).and_then(|(root, n)| child(&root, &self.files_view.dir, n)).filter(|p| p.is_dir());
+            let deep = self
+                .files_root()
+                .zip(name.as_ref())
+                .and_then(|(root, n)| child(&root, &self.files_view.dir, n))
+                .filter(|p| p.is_dir());
             self.files_view.target_deep = deep.map_or(0, |p| deep_count(&p));
             self.files_view.target = name;
             self.open_list(ListKind::FileMenu);
@@ -484,7 +491,11 @@ mod tests {
         write(&d.join("._notes.txt"), 10, 1);
         let (l, n) = list(&d, Sort::default()).unwrap();
         let names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["OpenDM858", "photos", "notes.txt", "OpenDM858Update.GEL"], "the hidden and the system's left out");
+        assert_eq!(
+            names,
+            ["OpenDM858", "photos", "notes.txt", "OpenDM858Update.GEL"],
+            "the hidden and the system's left out"
+        );
         let (l, _) = list(&d, Sort { by: SortBy::Time, desc: true }).unwrap();
         let names: Vec<_> = l.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(&names[2..], ["OpenDM858Update.GEL", "notes.txt"], "folders first, then the newest file");
@@ -536,7 +547,10 @@ mod tests {
         let now = 1_797_343_500;
         let at = |s: i64| UNIX_EPOCH + Duration::from_secs(s as u64);
         // (as every screen says a date: the year only when it is another one's)
-        assert_eq!(when_text(at(now - 600), now, 0), format!("15 Dec, {}", clock::Civil::local(now - 600, 0).hour_minute()));
+        assert_eq!(
+            when_text(at(now - 600), now, 0),
+            format!("15 Dec, {}", clock::Civil::local(now - 600, 0).hour_minute())
+        );
         assert!(when_text(at(now - 86_400), now, 0).starts_with("14 Dec, "));
         assert!(when_text(at(now - 400 * 86_400), now, 0).contains(" 2025, "));
     }

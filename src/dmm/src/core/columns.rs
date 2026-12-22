@@ -180,7 +180,12 @@ impl Blocks {
     pub fn update(&mut self, mem: &Memory) {
         let span = mem.span();
         if span.generation != self.generation || self.seen < span.first || self.seen > span.total {
-            *self = Self { generation: span.generation, seen: span.first, base: SHIFT.map(|s| span.first >> s), ..Self::default() };
+            *self = Self {
+                generation: span.generation,
+                seen: span.first,
+                base: SHIFT.map(|s| span.first >> s),
+                ..Self::default()
+            };
         }
         for (l, shift) in SHIFT.into_iter().enumerate() {
             let keep = span.first >> shift;
@@ -267,7 +272,15 @@ fn first_of_slot(mem: &Memory, lo: u64, hi: u64, k: i64, dt: f64, guess: u64) ->
 
 /// Clears the columns of the slots `slots` - some of those ending with the column of slot `left` - and fills them
 /// with every reading up to `total` that began in them, from the blocks.
-fn fill(mem: &Memory, blocks: &Blocks, cols: &mut [Column], left: i64, slots: std::ops::RangeInclusive<i64>, dt: f64, total: u64) {
+fn fill(
+    mem: &Memory,
+    blocks: &Blocks,
+    cols: &mut [Column],
+    left: i64,
+    slots: std::ops::RangeInclusive<i64>,
+    dt: f64,
+    total: u64,
+) {
     let (from, to) = (*slots.start(), *slots.end());
     let first = mem.span().first;
     let mut s = first_of_slot(mem, first, total, from, dt, 1);
@@ -385,7 +398,17 @@ mod tests {
     const S: f64 = 1e9;
 
     fn reading(seq: u64, t: f64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: (t * S) as u64, aperture_ns: 0, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
+        Reading {
+            seq,
+            t_ns: (t * S) as u64,
+            aperture_ns: 0,
+            n: 1,
+            cfg: ConfigKey(0),
+            value,
+            status,
+            aux: None,
+            power: None,
+        }
     }
 
     /// The same readings: every field alike, the sum but for its rounding (blocks add up in another order).
@@ -449,11 +472,14 @@ mod tests {
                     assert!((c.mean().unwrap() - mean).abs() < 1e-9);
                 }
                 assert_eq!(c.ol, inside.iter().any(|r| r.status.contains(Status::OVERLOAD)));
-                let breaks = |r: &Reading| r.status.contains(Status::NO_SIGNAL) || r.status.contains(Status::GAP | Status::RANGE_SET);
+                let breaks = |r: &Reading| {
+                    r.status.contains(Status::NO_SIGNAL) || r.status.contains(Status::GAP | Status::RANGE_SET)
+                };
                 assert_eq!(c.gap, inside.iter().any(|r| breaks(r)));
                 // since the last range set by hand in the slot: all of its readings where there was none
                 let set = inside.iter().rposition(|r| r.status.contains(Status::RANGE_SET));
-                let since: Vec<f64> = inside[set.unwrap_or(0)..].iter().filter(|r| r.is_measurement()).map(|r| r.value).collect();
+                let since: Vec<f64> =
+                    inside[set.unwrap_or(0)..].iter().filter(|r| r.is_measurement()).map(|r| r.value).collect();
                 assert_eq!((c.range_set, c.since as usize), (set.is_some(), since.len()), "dt {dt} column {i}");
                 if !since.is_empty() {
                     assert_eq!(c.since_min, since.iter().cloned().fold(f64::INFINITY, f64::min));
@@ -461,14 +487,18 @@ mod tests {
                 }
             }
             // and over the chart: the readings since the last one on show
-            let last = all.iter().rposition(|r| r.status.contains(Status::RANGE_SET) && (left..=right).contains(&slot(r.t_ns, dt)));
+            let last = all
+                .iter()
+                .rposition(|r| r.status.contains(Status::RANGE_SET) && (left..=right).contains(&slot(r.t_ns, dt)));
             let from = last.map_or(left, |i| slot(all[i].t_ns, dt));
             let shown: Vec<f64> = all[last.unwrap_or(0)..]
                 .iter()
                 .filter(|r| r.is_measurement() && (from..=right).contains(&slot(r.t_ns, dt)))
                 .map(|r| r.value)
                 .collect();
-            let ends = shown.iter().fold(None, |a: Option<(f64, f64)>, &v| Some(a.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v)))));
+            let ends = shown
+                .iter()
+                .fold(None, |a: Option<(f64, f64)>, &v| Some(a.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v)))));
             assert_eq!(since_range_set(&cols), (ends, last.map(|_| (from - left) as usize)), "dt {dt}");
         }
     }
@@ -633,7 +663,13 @@ mod tests {
             t += 0.025 + ((seed >> 50) % 7) as f64 * 0.001;
             let wide = (i / 20_000) % 2 == 1;
             let v = 0.05 + ((seed >> 30) % 1000) as f64 * if wide { 1e-3 } else { 1e-7 };
-            let status = if i % 50_021 == 0 { Status::GAP | Status::RANGE_SET } else if i % 9_973 == 0 { Status::OVERLOAD } else { Status::NONE };
+            let status = if i % 50_021 == 0 {
+                Status::GAP | Status::RANGE_SET
+            } else if i % 9_973 == 0 {
+                Status::OVERLOAD
+            } else {
+                Status::NONE
+            };
             mem.push(&reading(i, t, v, status));
         }
         let newest = (t * S) as u64;

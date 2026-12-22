@@ -61,7 +61,9 @@ impl App {
 
     /// Number part and unit part of the 2ND read-out; empty when 2ND is off.
     pub fn second_parts(&self) -> (String, String) {
-        self.second.as_ref().map_or_else(|| (String::new(), String::new()), |s| read_parts(s.last.as_ref(), s.meter.settings().rate))
+        self.second
+            .as_ref()
+            .map_or_else(|| (String::new(), String::new()), |s| read_parts(s.last.as_ref(), s.meter.settings().rate))
     }
 
     /// The places the read-out writes in now, for the statistics and the trend: the reading on show's, else the
@@ -114,7 +116,13 @@ impl App {
         };
         // the value the figure is for, as `trust_own` takes it: the measured one, before REL
         let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value + r.rel.unwrap_or(0.0) };
-        opendm858_hal::dm858::calibration::own_uncertainty(r.function.wire(), range as i8, value, model::model(), &self.cal.user)
+        opendm858_hal::dm858::calibration::own_uncertainty(
+            r.function.wire(),
+            range as i8,
+            value,
+            model::model(),
+            &self.cal.user,
+        )
     }
 
     /// The places a quantity much smaller than a reading is written in on the range on show - a drift a minute: those
@@ -127,7 +135,14 @@ impl App {
             return None;
         }
         // with REL, which the sheet asks of some ranges: the places are the range's either way
-        let m = Measured { model: model::model(), function: r.function, range: index, rate: self.meter.settings().rate, value: 0.0, rel: true };
+        let m = Measured {
+            model: model::model(),
+            function: r.function,
+            range: index,
+            rate: self.meter.settings().rate,
+            value: 0.0,
+            rel: true,
+        };
         range_figures(&m).map(|(lo, _)| figure_places(lo))
     }
 
@@ -375,7 +390,8 @@ pub(super) fn si_prefix(v: f64) -> (f64, &'static str) {
     if a == 0.0 || !a.is_finite() {
         return (v, "");
     }
-    const STEPS: [(f64, &str); 7] = [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n"), (1e-12, "p")];
+    const STEPS: [(f64, &str); 7] =
+        [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n"), (1e-12, "p")];
     for (factor, prefix) in STEPS {
         if a >= factor {
             return (v / factor, prefix);
@@ -697,14 +713,22 @@ pub struct Trust {
 
 impl Trust {
     fn not(why: &'static str, means: &str) -> Self {
-        Self { why, lines: [means].into_iter().filter(|s| !s.is_empty()).map(String::from).collect(), ..Self::default() }
+        Self {
+            why,
+            lines: [means].into_iter().filter(|s| !s.is_empty()).map(String::from).collect(),
+            ..Self::default()
+        }
     }
 
     /// The block as one line, for the scripts: `+/- 23.4 uV | 0.03 % + 0.004 % | 1 year`, or the word in the figure's
     /// place.
     pub fn text(&self) -> String {
         let first = self.figure.as_ref().map_or(self.why.to_string(), |(n, u)| format!("\u{b1} {} {u}", n.trim()));
-        std::iter::once(first).chain(self.lines.iter().cloned()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" | ")
+        std::iter::once(first)
+            .chain(self.lines.iter().cloned())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
     }
 }
 
@@ -747,10 +771,14 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
     let m = Measured { model, function: r.function, range: index, rate, value, rel: r.rel.is_some() };
     let u = match accuracy::limit(&m) {
         Ok(u) => u,
-        Err(Unspecified::NoSpec) if r.function == Function::Sensor => return Trust::not("No spec", "set by the sensor"),
+        Err(Unspecified::NoSpec) if r.function == Function::Sensor => {
+            return Trust::not("No spec", "set by the sensor")
+        }
         Err(Unspecified::NoSpec) => return Trust::not("No spec", "not specified for this range"),
         Err(Unspecified::NeedsRel) => return Trust::not("Needs REL", "specified with REL on"),
-        Err(Unspecified::BelowRange(_)) if r.function == Function::Cap => return Trust::not("Low input", "specified from 10 % of range"),
+        Err(Unspecified::BelowRange(_)) if r.function == Function::Cap => {
+            return Trust::not("Low input", "specified from 10 % of range")
+        }
         Err(Unspecified::BelowRange(_)) => return Trust::not("Low input", "specified from 5 % of range"),
         Err(Unspecified::OutOfBand) => return Trust::not("Out of band", "specified 20 Hz to 100 kHz"),
     };
@@ -823,7 +851,8 @@ fn range_figures(m: &Measured) -> Option<(f64, f64)> {
 /// The places a figure as small as `lo` is written in: the largest prefix in which it is 0.1 or more, and the
 /// decimals that show two of its digits. Returns the prefix's factor, the prefix and the decimals.
 fn figure_places(lo: f64) -> (f64, &'static str, usize) {
-    const STEPS: [(f64, &str); 7] = [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "\u{b5}"), (1e-9, "n"), (1e-12, "p")];
+    const STEPS: [(f64, &str); 7] =
+        [(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "\u{b5}"), (1e-9, "n"), (1e-12, "p")];
     let &(factor, prefix) = STEPS.iter().find(|(f, _)| lo / f >= 0.1 * (1.0 - 1e-9)).unwrap_or(&STEPS[6]);
     (factor, prefix, usize::try_from(1 - (lo / factor).log10().floor() as i32).unwrap_or(0))
 }

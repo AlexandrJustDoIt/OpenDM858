@@ -99,12 +99,12 @@
 //! file. It runs on a simulated clock: each frame is [`FRAME`] after the one before, on the app's clock and on the
 //! measurement core's, so the read-out and the trend come out the same on every machine and every run.
 
-use opendm858_hal::dm858::frontend::{Debug, DebugReply};
-use opendm858_hal::dm858::sim::Profile;
 use crate::app::{Action, App, Page, Screen, SettingsSection};
 use crate::input::touch::{Phase, Touch};
 use crate::view::View;
 use opendm858_dmm::{Calculation, Function, Range, Rate};
+use opendm858_hal::dm858::frontend::{Debug, DebugReply};
+use opendm858_hal::dm858::sim::Profile;
 
 /// The simulated time from one measurement of a script to the next.
 pub const FRAME: std::time::Duration = std::time::Duration::from_millis(100);
@@ -135,7 +135,21 @@ pub fn run_in(app: &mut App, view: &mut dyn View, text: &str) -> Result<(), Stri
         command(app, view, line).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
         shot_if_asked(app, view);
         // after a key or a new input the script waits for the display, as a person does
-        let acts = ["key", "press", "tap", "drag", "finger", "pinch", "pan2", "doubletap", "calc", "rel", "second", "input", "sim"];
+        let acts = [
+            "key",
+            "press",
+            "tap",
+            "drag",
+            "finger",
+            "pinch",
+            "pan2",
+            "doubletap",
+            "calc",
+            "rel",
+            "second",
+            "input",
+            "sim",
+        ];
         if line.split_whitespace().next().is_some_and(|w| acts.contains(&w)) {
             app.settle();
         }
@@ -206,8 +220,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         "key" => app.run(key(arg(1)?).ok_or_else(|| format!("unknown key {}", arg(1).unwrap_or("")))?),
         "theme" => {
             let name = arg(1)?;
-            let id = crate::theme::ThemeId::parse(name)
-                .ok_or_else(|| format!("unknown theme {name}"))?;
+            let id = crate::theme::ThemeId::parse(name).ok_or_else(|| format!("unknown theme {name}"))?;
             app.run(Action::Theme(id));
         }
         "calc" => app.run(Action::Calc(calc(arg(1)?)?)),
@@ -228,7 +241,13 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             app.run(Action::ReadAd);
             if let Some(ad) = app.ad.as_ref() {
                 let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ");
-                println!("AD1: {}  AD2: {}  LPF: {}  RAW: {}", hex(ad.ad1()), hex(ad.ad2()), hex(ad.lpf()), hex(ad.as_slice()));
+                println!(
+                    "AD1: {}  AD2: {}  LPF: {}  RAW: {}",
+                    hex(ad.ad1()),
+                    hex(ad.ad2()),
+                    hex(ad.lpf()),
+                    hex(ad.as_slice())
+                );
             } else if !app.toast.is_empty() {
                 println!("{}", app.toast);
             }
@@ -400,7 +419,8 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             // the fingers' places at separation s
             let at = |s: i32| {
                 let h = f64::from(s) / 2.0;
-                let p = |k: f64| ((f64::from(cx) + k * h * ux).round() as i32, (f64::from(cy) + k * h * uy).round() as i32);
+                let p =
+                    |k: f64| ((f64::from(cx) + k * h * ux).round() as i32, (f64::from(cy) + k * h * uy).round() as i32);
                 [p(-1.0), p(1.0)]
             };
             let [a, b] = at(from);
@@ -436,7 +456,8 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "settings" => {
             // settings PAGE: the settings on a section or a page under one (`network`, `network/wifi`)
-            let page = crate::app::Page::parse(arg(1)?).ok_or_else(|| format!("no settings page {}", arg(1).unwrap_or("")))?;
+            let page =
+                crate::app::Page::parse(arg(1)?).ok_or_else(|| format!("no settings page {}", arg(1).unwrap_or("")))?;
             app.run(Action::SettingsOpen(page));
         }
         "press" => {
@@ -562,7 +583,10 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "swing" => {
             let num = |i: usize, what: &str| -> Result<f64, String> {
-                w.get(i).ok_or("swing LO HI PERIOD FRAMES")?.parse().map_err(|_| format!("swing: {what} is not a number"))
+                w.get(i)
+                    .ok_or("swing LO HI PERIOD FRAMES")?
+                    .parse()
+                    .map_err(|_| format!("swing: {what} is not a number"))
             };
             let (lo, hi, period, frames) = (num(1, "LO")?, num(2, "HI")?, num(3, "PERIOD")?, num(4, "FRAMES")?);
             if period < 1.0 || frames < 0.0 {
@@ -752,7 +776,11 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             };
             let (z, tol) = (num(1, "Z")?, if w.len() > 2 { num(2, "TOL")? } else { 1e-9 });
             let is = app.trend.zoom_y;
-            return if (is - z).abs() <= tol { Ok(()) } else { Err(format!("trend_zoom is {is}, expected {z} within {tol}")) };
+            return if (is - z).abs() <= tol {
+                Ok(())
+            } else {
+                Err(format!("trend_zoom is {is}, expected {z} within {tol}"))
+            };
         }
         "section" => (app.section.word().to_string(), rest.to_ascii_lowercase()),
         "filter" => (crate::app::filter_name(&app.meter.filter()), rest.clone()),
@@ -760,7 +788,8 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "lost" => (app.meter.snapshot().counters.lost.to_string(), rest.clone()),
         "stats_n" => (app.meter.statistics().n().to_string(), rest.clone()),
         "stats_mean" => {
-            let want: f64 = w.get(1).ok_or("stats_mean V [TOL]")?.parse().map_err(|_| "stats_mean: V is not a number")?;
+            let want: f64 =
+                w.get(1).ok_or("stats_mean V [TOL]")?.parse().map_err(|_| "stats_mean: V is not a number")?;
             let tol: f64 = w.get(2).map_or(Ok(1e-9), |t| t.parse()).map_err(|_| "stats_mean: TOL is not a number")?;
             let got = app.meter.statistics().mean();
             return if (got - want).abs() <= tol {
@@ -772,18 +801,21 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "hold" => (app.meter.is_holding().to_string(), rest.to_ascii_lowercase()),
         // the calibration: the user's points of a range (`cal_mine dcv-0 2`), the guided step, the switch
         "cal_mine" => {
-            let at = crate::app::calibration::CalRange::parse(w.get(1).ok_or("cal_mine RANGE N")?).ok_or("cal_mine: no such range")?;
+            let at = crate::app::calibration::CalRange::parse(w.get(1).ok_or("cal_mine RANGE N")?)
+                .ok_or("cal_mine: no such range")?;
             let want = w.get(2).ok_or("cal_mine RANGE N")?;
             let got = app.cal.yours(at).to_string();
-            return if got == *want { Ok(()) } else { Err(format!("cal_mine {} is {got}, expected {want}", at.word())) };
+            return if got == *want {
+                Ok(())
+            } else {
+                Err(format!("cal_mine {} is {got}, expected {want}", at.word()))
+            };
         }
         "cal_pop" => (
-            app.cal.pop.as_ref().map_or("none".to_string(), |p| {
-                match p.phase {
-                    crate::app::calibration::PopPhase::Run => "measuring".into(),
-                    crate::app::calibration::PopPhase::Done => "done".into(),
-                    crate::app::calibration::PopPhase::Set => "set".into(),
-                }
+            app.cal.pop.as_ref().map_or("none".to_string(), |p| match p.phase {
+                crate::app::calibration::PopPhase::Run => "measuring".into(),
+                crate::app::calibration::PopPhase::Done => "done".into(),
+                crate::app::calibration::PopPhase::Set => "set".into(),
             }),
             rest.to_ascii_lowercase(),
         ),
@@ -806,7 +838,15 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         // the power functions' newest reading: watts, its volts and amps, their RMS, the status bits
         "power" => (
             app.newest.as_ref().and_then(|r| r.power.map(|p| (r, p))).map_or("none".to_string(), |(r, p)| {
-                format!("{:e} {:e} {:e} {:e} {:e} {:#x}", r.raw, p.volts, p.amps, p.volts_rms, p.amps_rms, r.status.bits())
+                format!(
+                    "{:e} {:e} {:e} {:e} {:e} {:#x}",
+                    r.raw,
+                    p.volts,
+                    p.amps,
+                    p.volts_rms,
+                    p.amps_rms,
+                    r.status.bits()
+                )
             }),
             rest.clone(),
         ),
@@ -861,7 +901,8 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
         "stick" => (app.stick().map_or("none".to_string(), |s| s.title().to_string()), rest.clone()),
         "clock" => {
             let now = app.local();
-            let got = if app.clock_is_set() { format!("{} {}", now.date(), now.hour_minute()) } else { "lost".to_string() };
+            let got =
+                if app.clock_is_set() { format!("{} {}", now.date(), now.hour_minute()) } else { "lost".to_string() };
             (got, rest.clone())
         }
         "offset" => (crate::app::offset_text(app.utc_offset_min), rest.clone()),

@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use super::layout;
 use super::{MainWindow, Meter as UiMeter};
 use crate::app::{Action, Screen};
-use super::layout;
 
 /// The actions behind what is on screen, as last bound: a callback with an index picks one.
 pub(super) struct Tables {
@@ -166,7 +166,8 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     // the calibration's measurement popup: its tabs, how it is made, its boxes' keypads, MEASURE, OK, CANCEL
     let q = queue.clone();
     g.on_pop_tab_set(move |k| {
-        let tab = if k == 1 { crate::app::calibration::PopTab::Help } else { crate::app::calibration::PopTab::Measurement };
+        let tab =
+            if k == 1 { crate::app::calibration::PopTab::Help } else { crate::app::calibration::PopTab::Measurement };
         q.borrow_mut().push(Action::PopTab(tab));
     });
     let q = queue.clone();

@@ -17,7 +17,11 @@ pub const DECIMALS: u8 = 8;
 /// A value as SCPI writes it, `digits` decimals in scientific notation.
 pub fn scpi_value(value: f64, status: Status, digits: u8) -> String {
     let v = if status.intersects(Status::OVERLOAD | Status::SATURATED) {
-        if value.is_sign_negative() { -OVERLOAD } else { OVERLOAD }
+        if value.is_sign_negative() {
+            -OVERLOAD
+        } else {
+            OVERLOAD
+        }
     } else if !value.is_finite() || status.contains(Status::NO_SIGNAL) {
         NO_DATA
     } else {

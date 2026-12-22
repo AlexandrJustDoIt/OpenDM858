@@ -51,7 +51,8 @@ impl Counts {
             *self = Self { held_for, next: span.first, step, ..Self::default() };
         }
         for r in mem.range(self.next.max(span.first), span.total) {
-            let numeric = r.value.is_finite() && !r.status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
+            let numeric =
+                r.value.is_finite() && !r.status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
             if numeric {
                 let key = ((r.value - off) / self.step).round() as i64;
                 *self.counts.entry(key).or_insert(0) += 1;
@@ -96,7 +97,9 @@ impl Counts {
         // the keys of the ends, both in
         let first = (lo / step).round() as i64;
         let last = ((hi / step).round() as i64 + 1).max(first + 1);
-        let fits = |per: i64| (last - first).div_euclid(per) + i64::from((last - first).rem_euclid(per) > 0) <= max_bars.max(1) as i64;
+        let fits = |per: i64| {
+            (last - first).div_euclid(per) + i64::from((last - first).rem_euclid(per) > 0) <= max_bars.max(1) as i64
+        };
         let mut per = 1i64;
         'found: loop {
             for m in [1, 2, 5] {
@@ -124,7 +127,17 @@ mod tests {
     use opendm858_dmm::core::reading::Reading;
 
     fn reading(seq: u64, value: f64, status: Status) -> Reading {
-        Reading { seq, t_ns: seq * 1_000_000, aperture_ns: 1_000_000, n: 1, cfg: ConfigKey(0), value, status, aux: None, power: None }
+        Reading {
+            seq,
+            t_ns: seq * 1_000_000,
+            aperture_ns: 1_000_000,
+            n: 1,
+            cfg: ConfigKey(0),
+            value,
+            status,
+            aux: None,
+            power: None,
+        }
     }
 
     fn memory(values: &[f64]) -> Memory {
@@ -216,7 +229,8 @@ mod tests {
         assert_eq!((b.counts.len(), b.width), (20, 5.0));
         assert_eq!(b.counts.iter().map(|&v| u64::from(v)).sum::<u64>(), 100);
         // and so on up: 1, 2, 5, 10, 20, 50 steps
-        for (max, width) in [(100, 1.0), (99, 2.0), (50, 2.0), (49, 5.0), (19, 10.0), (9, 20.0), (4, 50.0), (1, 100.0)] {
+        for (max, width) in [(100, 1.0), (99, 2.0), (50, 2.0), (49, 5.0), (19, 10.0), (9, 20.0), (4, 50.0), (1, 100.0)]
+        {
             let b = c.bars(0.0, 99.0, max);
             assert!(b.counts.len() <= max, "{max} bars at most: {}", b.counts.len());
             assert_eq!(b.width, width, "at most {max} bars");

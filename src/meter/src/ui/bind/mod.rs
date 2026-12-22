@@ -10,24 +10,24 @@
 //! ([`overlays`]) and the pickers ([`pickers`]). Here: the binding itself, the frame's parts, the bands the charts
 //! and the bar graph's track are painted into, the lists' scrolling, the rows' sync.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use opendm858_dmm::Function;
-use opendm858_render::Rect;
-use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use crate::app::{Action, App, Screen, SettingsSection};
-use crate::theme::Theme;
-use super::{
-    hist, AxisLabel, BarLabel, ButtonData, CurtainCommand, CurtainFact, CurtainMessage, CurtainTile, DialLabel, KeyData,
-    MainWindow, Meter as UiMeter, NoteLine, PageLine, PickCell, SettingsCard, SettingsNav, SettingsPick, SettingsRow,
-    SettingsTitle, StatCell, Theme as UiTheme,
-};
 use super::actions::Tables;
 use super::bar::{self, Bar};
 use super::layout::{self, Button};
 use super::plot::{HistPlot, Picture, Plot};
 use super::scale::AxisHold;
 use super::under::Under;
+use super::{
+    hist, AxisLabel, BarLabel, ButtonData, CurtainCommand, CurtainFact, CurtainMessage, CurtainTile, DialLabel,
+    KeyData, MainWindow, Meter as UiMeter, NoteLine, PageLine, PickCell, SettingsCard, SettingsNav, SettingsPick,
+    SettingsRow, SettingsTitle, StatCell, Theme as UiTheme,
+};
+use crate::app::{Action, App, Screen, SettingsSection};
+use crate::theme::Theme;
+use opendm858_dmm::Function;
+use opendm858_render::Rect;
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 mod charts;
 mod curtain;
@@ -248,7 +248,14 @@ struct SecondChart {
 impl Binding {
     /// Shows `plot` as the chart at `at` on the screen: drawn into the band under Slint's items when it is not what
     /// is there (`shown`: the last one drawn), and the screen told to draw that place again.
-    fn draw_chart<P: PartialEq>(&self, ui: &MainWindow, at: Rect, shown: &mut P, plot: P, draw: impl FnOnce(&P, &mut [u32], usize)) {
+    fn draw_chart<P: PartialEq>(
+        &self,
+        ui: &MainWindow,
+        at: Rect,
+        shown: &mut P,
+        plot: P,
+        draw: impl FnOnce(&P, &mut [u32], usize),
+    ) {
         let mut under = self.under.borrow_mut();
         if *shown == plot && under.chart().is_some_and(|c| c == at) {
             return;
@@ -324,10 +331,34 @@ impl Binding {
         let pick_h = g.get_settings_list_pick_h();
         let picks_at = |i: usize| g.get_list_y() + i as f32 * (pick_h + layout::LIST_GAP as f32);
         let found = [
-            (List::Settings, self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)), pane.y as f32, pane.h as f32, g.get_settings_content_height()),
-            (List::Drop, self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
-            (List::Pick, self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), pick_h)), g.get_list_y(), g.get_list_height(), g.get_list_content_height()),
-            (List::Column, nav_index(label).map(|i| ((layout::PANE.y + i * NAV_PITCH) as f32, NAV_H as f32)), layout::PANE.y as f32, nav_room() as f32, nav_content() as f32),
+            (
+                List::Settings,
+                self.set_marks.borrow().iter().find(|m| m.0 == label).map(|m| ((pane.y + m.1) as f32, m.2 as f32)),
+                pane.y as f32,
+                pane.h as f32,
+                g.get_settings_content_height(),
+            ),
+            (
+                List::Drop,
+                self.list.iter().find(|b| b.label == label).map(|b| (b.y, b.h)),
+                g.get_list_y(),
+                g.get_list_height(),
+                g.get_list_content_height(),
+            ),
+            (
+                List::Pick,
+                self.set_picks.iter().position(|p| p.name == label).map(|i| (picks_at(i), pick_h)),
+                g.get_list_y(),
+                g.get_list_height(),
+                g.get_list_content_height(),
+            ),
+            (
+                List::Column,
+                nav_index(label).map(|i| ((layout::PANE.y + i * NAV_PITCH) as f32, NAV_H as f32)),
+                layout::PANE.y as f32,
+                nav_room() as f32,
+                nav_content() as f32,
+            ),
         ];
         for (list, at, top, room, content) in found {
             let Some((y, h)) = at else { continue };
@@ -371,9 +402,15 @@ impl Binding {
 
     pub(super) fn new(ui: &MainWindow) -> Self {
         let px = |v: f32| v.round() as i32;
-        let bar_band = Rect::new(px(ui.get_bar_band_x()), px(ui.get_bar_band_y()), px(ui.get_bar_band_width()), px(ui.get_bar_band_height()));
+        let bar_band = Rect::new(
+            px(ui.get_bar_band_x()),
+            px(ui.get_bar_band_y()),
+            px(ui.get_bar_band_width()),
+            px(ui.get_bar_band_height()),
+        );
         // the track with what a limit's line reaches past it: the band's rows, from two columns before its left end
-        let bar_at = Rect::new(px(ui.get_bar_x()) - bar::SIDE, bar_band.y, ui.get_bar_points() + 2 * bar::SIDE, bar_band.h);
+        let bar_at =
+            Rect::new(px(ui.get_bar_x()) - bar::SIDE, bar_band.y, ui.get_bar_points() + 2 * bar::SIDE, bar_band.h);
         let b = Self {
             tables: Rc::new(RefCell::new(Tables::default())),
             list: Rc::new(VecModel::default()),
@@ -551,15 +588,26 @@ impl Binding {
             g.set_bar_labels(app.meter.limits().on);
         }
         let px = |v: f32| v.round() as i32;
-        let band = Rect::new(px(ui.get_band_x()), px(ui.get_band_y()), px(ui.get_band_width()), px(ui.get_band_height()));
+        let band =
+            Rect::new(px(ui.get_band_x()), px(ui.get_band_y()), px(ui.get_band_width()), px(ui.get_band_height()));
         if self.under.borrow().band() != band {
             *self.under.borrow_mut() = Under::watched(band);
             changed = true;
         }
-        let bar_band = Rect::new(px(ui.get_bar_band_x()), px(ui.get_bar_band_y()), px(ui.get_bar_band_width()), px(ui.get_bar_band_height()));
+        let bar_band = Rect::new(
+            px(ui.get_bar_band_x()),
+            px(ui.get_bar_band_y()),
+            px(ui.get_bar_band_width()),
+            px(ui.get_bar_band_height()),
+        );
         if self.bar_under.borrow().band() != bar_band {
             *self.bar_under.borrow_mut() = Under::watched(bar_band);
-            self.bar_at.set(Rect::new(px(ui.get_bar_x()) - bar::SIDE, bar_band.y, ui.get_bar_points() + 2 * bar::SIDE, bar_band.h));
+            self.bar_at.set(Rect::new(
+                px(ui.get_bar_x()) - bar::SIDE,
+                bar_band.y,
+                ui.get_bar_points() + 2 * bar::SIDE,
+                bar_band.h,
+            ));
             // (the track is painted whole into the new band)
             self.bar.set(None);
             changed = true;
