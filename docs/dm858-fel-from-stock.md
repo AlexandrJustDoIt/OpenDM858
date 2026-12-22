@@ -134,8 +134,9 @@ kernel/sunxi/fel-boot.sh
 - Checks that the files exist; refuses if the default initramfs is older than `out/base/modules.tar.gz` (protection
   against loading an old driver). Path overrides: `UBOOT=... ZIMAGE=... DTB=... INITRAMFS=...`.
 - The transfer is done in one `sunxi-fel` session: `spl` -> `write` kernel/dtb/initrd -> `exe` U-Boot.
-- A test image writes nothing and comes back to FEL when the host stops answering: `kernel/sunxi/test-image.sh`, then
-  `INITRAMFS=kernel/sunxi/out/test/initramfs.cpio.zst kernel/sunxi/fel-boot.sh` (see section 8).
+- A test image writes nothing to the eMMC, and with the FEL guard comes back to FEL when the host stops answering:
+  `GUARD_NET=1 kernel/sunxi/test-image.sh`, then `INITRAMFS=kernel/sunxi/out/test/initramfs.cpio.zst
+  kernel/sunxi/fel-boot.sh` (see section 8).
 
 ### 5.3 Connecting over UART
 
@@ -260,8 +261,10 @@ Notes:
 - RAM/FEL only: nothing is installed, and a power cycle boots what the eMMC holds. The development boot does write
   the data partition (p8): the settings in `/data/opendm858` and, at the first boot, the calibration copy.
 - A change that could cut the meter off (the network, the kernel, the init script), or a meter that nobody can
-  power-cycle: boot a test image (`kernel/sunxi/test-image.sh`). It sets the eMMC read-only before anything mounts
-  it, and reboots into FEL when the host gives no answer, so the next `fel-boot.sh` reaches the meter again.
+  power-cycle: boot a test image with the FEL guard (`GUARD_NET=1 kernel/sunxi/test-image.sh`). It sets the eMMC
+  read-only before anything mounts it, and reboots into FEL when the host gives no answer, so the next `fel-boot.sh`
+  reaches the meter again. A meter left running is booted without the guard (`kernel/sunxi/test-image.sh`: the eMMC
+  read-only alone): with it, any short gap in the network sends the meter to FEL.
 - Do not actuate 595 without a confirmed layout/safe state (the initial latch state is unknown). HY3131 configurations
   and mode selection are applied according to the implemented stock logic with the limits in force.
 - Forbidden ranges (**10A/r6**, **Ω 2WR r6**) are blocked in software. Do not try to bypass the protection.

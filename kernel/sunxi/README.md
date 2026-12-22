@@ -21,7 +21,7 @@ kernel from kernel.org instead:
 | `draw-layout.py` | draws the layout picture in `docs/dm858-boot.md` from `layout.env`; `--check` (run by `check-layout.sh`) fails when the committed one is stale |
 | `fuzz-installs.py` | cuts the power, or fails the write, at every write of every install and update path on fake meters, and checks what the meter would boot (CI: `--quick`) |
 | `fel-boot.sh` / `fel-cycle.sh` | load SPL + U-Boot + kernel + DTB + initramfs over FEL (nothing is written to eMMC); `IMG=` boots an install image as an installed meter does |
-| `test-image.sh` | a copy of an initramfs to try a change with: the eMMC read-only, and FEL when the host stops answering (`out/test/initramfs.cpio.zst`, booted with `INITRAMFS=`) |
+| `test-image.sh` | a copy of an initramfs to try a change with: the eMMC read-only, and with `GUARD_NET=1` FEL when the host stops answering (`out/test/initramfs.cpio.zst`, booted with `INITRAMFS=`) |
 
 ```sh
 kernel/sunxi/build.sh
@@ -51,18 +51,21 @@ step matters: the FEL boot loads the display modules **from the initramfs**, so 
 silently boots the previous driver. `fel-boot.sh` refuses the default initramfs when it is older
 than the built modules.
 
-To try a change that could cut the meter off - the network, the kernel, the init script - or on a meter that
-nobody can power-cycle, boot a test copy of the initramfs:
+To try a change on a meter without writing its eMMC, boot a test copy of the initramfs; for a change that could cut
+the meter off - the network, the kernel, the init script - or on a meter that nobody can power-cycle, add the FEL
+guard:
 
 ```sh
-kernel/sunxi/test-image.sh                        # out/test/initramfs.cpio.zst
+kernel/sunxi/test-image.sh                        # out/test/initramfs.cpio.zst: the eMMC read-only
+GUARD_NET=1 kernel/sunxi/test-image.sh            # and the FEL guard
 INITRAMFS=kernel/sunxi/out/test/initramfs.cpio.zst kernel/sunxi/fel-boot.sh
 ```
 
-The copy sets the eMMC read-only before anything mounts it (`/data` still reads), and reboots the meter into FEL
-when this machine gives no answer in the first 120 s after the kernel starts, or none for 20 s after one
-(`GUARD_HOST`, `GUARD_FIRST`, `GUARD_QUIET`; `touch /tmp/guard-off` on the meter pauses it). In FEL the meter waits
-for the next `fel-boot.sh`.
+The copy sets the eMMC read-only before anything mounts it (`/data` still reads). With `GUARD_NET=1` it also
+reboots the meter into FEL when this machine gives no answer in the first 120 s after the kernel starts, or none for
+20 s after one (`GUARD_HOST`, `GUARD_FIRST`, `GUARD_QUIET`; `touch /tmp/guard-off` on the meter pauses it). In FEL
+the meter waits for the next `fel-boot.sh`. The guard is for the test it covers: on a meter left running, any short
+gap in the network (this machine asleep, a link renewed) sends it to FEL, dark until the next `fel-boot.sh`.
 
 A full step-by-step guide for connecting from stock Android and booting over FEL (ADB, `reboot efex`, UART capture,
 troubleshooting, safety) is in [docs/dm858-fel-from-stock.md](../../docs/dm858-fel-from-stock.md).
