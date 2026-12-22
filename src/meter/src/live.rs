@@ -273,8 +273,15 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             } else {
                 view.frame_between(&app)
             };
-            held_draw += t.elapsed();
-            held_draw_cpu += crate::sys::thread_cpu() - c;
+            if rects.is_empty() {
+                // nothing changed (a still page drawn again at its pace): no frame to show, so no frame's time
+                if let Some(s) = stats.as_mut() {
+                    s.empty(t.elapsed());
+                }
+            } else {
+                held_draw += t.elapsed();
+                held_draw_cpu += crate::sys::thread_cpu() - c;
+            }
             // the same changes for the browsers on the network, kept only while one watches
             if remote_running {
                 let t = std::time::Instant::now();
@@ -307,9 +314,13 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             let t = std::time::Instant::now();
             let c = crate::sys::thread_cpu();
             let (rects, frame) = view.sheet_frame(&app);
-            held_draw += t.elapsed();
-            held_draw_cpu += crate::sys::thread_cpu() - c;
-            if !rects.is_empty() {
+            if rects.is_empty() {
+                if let Some(s) = stats.as_mut() {
+                    s.empty(t.elapsed());
+                }
+            } else {
+                held_draw += t.elapsed();
+                held_draw_cpu += crate::sys::thread_cpu() - c;
                 if remote_running {
                     remote.drawn(&rects, frame, crate::ui::layout::W as usize);
                 }
@@ -328,9 +339,13 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
             let t = std::time::Instant::now();
             let c = crate::sys::thread_cpu();
             let (rects, frame) = view.bar_frame(&app);
-            held_draw += t.elapsed();
-            held_draw_cpu += crate::sys::thread_cpu() - c;
-            if !rects.is_empty() {
+            if rects.is_empty() {
+                if let Some(s) = stats.as_mut() {
+                    s.empty(t.elapsed());
+                }
+            } else {
+                held_draw += t.elapsed();
+                held_draw_cpu += crate::sys::thread_cpu() - c;
                 if remote_running {
                     remote.drawn(&rects, frame, crate::ui::layout::W as usize);
                 }
@@ -383,7 +398,8 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
 }
 
 /// What the live loop's drawing costs, reported every 5 s: frames, the time to draw one (and, for the slowest, the
-/// CPU the loop thread spent on it: the rest it was not running) and to copy it to the framebuffer, the pixels drawn,
+/// CPU the loop thread spent on it: the rest it was not running) and to copy it to the framebuffer, the draws that
+/// changed nothing (a still page drawn again at its pace: no frame, so in no frame's time), the pixels drawn,
 /// what the loop spent on the Remote UI and what the encoder thread did, the loop thread's context switches, the CPU
 /// the whole process used, and the SoC's temperature and fastest core clock (what a draw time depends on besides the
 /// screen).
@@ -407,6 +423,9 @@ struct Stats {
     remote_max: std::time::Duration,
     wholes: u32,
     whole_max: std::time::Duration,
+    /// draws that changed nothing
+    empty: u32,
+    empty_draw: std::time::Duration,
 }
 
 impl Stats {
@@ -429,7 +448,15 @@ impl Stats {
             remote_max: Default::default(),
             wholes: 0,
             whole_max: Default::default(),
+            empty: 0,
+            empty_draw: Default::default(),
         }
+    }
+
+    /// A draw that changed nothing: no frame of its own, its time counted apart.
+    fn empty(&mut self, t: std::time::Duration) {
+        self.empty += 1;
+        self.empty_draw += t;
     }
 
     fn remote(&mut self, t: std::time::Duration) {
@@ -469,7 +496,8 @@ impl Stats {
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             info!(
                 "ui {} frames ({} changed, {} whole screens) in {:.1} s, {:.1} readings/s: draw avg {:.2} ms max {:.2} ms ({:.2} ms on cpu), \
-                 with copy avg {:.2} ms, {} px/frame, remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
+                 with copy avg {:.2} ms, {} empty draws avg {:.2} ms, {} px/frame, \
+                 remote avg {:.2} max {:.2} ms, {} wholes max {:.2} ms, \
                  encoder {} encoded {} skipped {} wholes cpu {:.1}%, switches {}+{} forced, cpu {:.0}%, soc {}, clock {}",
                 self.frames,
                 self.changed,
@@ -480,6 +508,8 @@ impl Stats {
                 ms(self.draw_max),
                 ms(self.draw_max_cpu),
                 ms(self.total) / n as f64,
+                self.empty,
+                ms(self.empty_draw) / f64::from(self.empty.max(1)),
                 self.pixels / n as u64,
                 ms(self.remote) / n as f64,
                 ms(self.remote_max),
