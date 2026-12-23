@@ -8,10 +8,14 @@
 //!                       auto, up, down, rate, runhold, run, single, math, trig, measure, display, utility, 2nd,
 //!                       swap, back)
 //!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
-//!   second NAME|off     the 2ND measurement: a function name, or off
+//!   second NAME|off|none  the 2ND measurement: a function name, off, or none offered (the screen as the meter has it)
 //!   zero                REL/dB reference from the current reading
 //!   readad              read raw HY3131 acquisition data and print it (diagnostics): AD1 (R00-R02), the fast
 //!                       converters' register AD2 (R03-R05: AD2, or AD3 with SDO23), the low-pass filter (R06-R08)
+//!   dbg                 print the trace of the front end's last decode, and its last error (diagnostics)
+//!   reg RR [VV]         read HY3131 register RR, or write VV to it (hex; diagnostics)
+//!   rawcfg ROW XX       write a whole configuration row, its 26 register and value pairs as 104 hex digits, and the
+//!                       relay byte XX (diagnostics)
 //!   patch RR VV | patch relays XX | patch clear
 //!                       registers, or the relay byte, that stay as set over every row the front end writes - a
 //!                       configure, the die probe's return, rawcfg - until `patch clear` puts each back as it was
@@ -468,8 +472,10 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             view.press(app, label)?;
         }
         "second" => {
-            let f = match arg(1)?.to_ascii_lowercase().as_str() {
-                "off" => None,
+            let word = arg(1)?.to_ascii_lowercase();
+            app.second_hidden = word == "none";
+            let f = match word.as_str() {
+                "off" | "none" => None,
                 name => Some(function(name).ok_or_else(|| format!("unknown function {name}"))?),
             };
             app.run(Action::Second(f));

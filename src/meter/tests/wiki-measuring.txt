@@ -1,0 +1,61 @@
+# The wiki's pictures on measuring (see wiki.txt): resistance and frequency, current, power.
+sim profile dm858
+noise 0.0003
+net lan 192.0.2.10
+clock 2026-01-15 14:05
+# the screen as the meter has it: no 2nd tab, which only the simulated front end can fill
+second none
+
+# resistance on four wires: 4W lit at the reading's foot, and what goes on which jack (Measurement-functions)
+input 120
+press RES
+press 4W
+expect function 4WR
+frames 40
+shot target/test-shots/wiki-resistance-4-wire.png
+settings help/res4
+shot target/test-shots/wiki-help-resistance-4-wire.png
+press Close
+press 4W
+expect function 2WR
+# frequency with its period, duty cycle and pulse width
+input 999.7
+press FREQ
+expect function FREQ
+frames 40
+shot target/test-shots/wiki-frequency.png
+
+# current: the meter in the circuit, and the steps under the drawings (Measuring-current)
+settings help/dci
+expect settings help/dci
+shot target/test-shots/wiki-help-dc-current.png
+press Close
+
+# power: the circuits, a reading with its volts and amps, AC power's own, and the energy (Measuring-power)
+settings help/dcpower
+shot target/test-shots/wiki-help-dc-power.png
+settings help/dcpower-sense
+shot target/test-shots/wiki-help-dc-power-sense.png
+press Close
+input 12.02 0.0846
+press DCW
+expect function DCW
+frames 40
+press CLEAR
+key run
+frames 60
+expect visible SENSE
+shot target/test-shots/wiki-power-dc.png
+press Energy
+expect section energy
+frames 60
+shot target/test-shots/wiki-power-energy.png
+input 12 0.045
+press ACW
+expect function ACW
+press Trend
+frames 40
+press CLEAR
+key run
+frames 60
+shot target/test-shots/wiki-power-ac.png

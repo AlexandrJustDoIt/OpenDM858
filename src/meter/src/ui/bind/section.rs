@@ -57,7 +57,7 @@ impl Writer {
 pub(super) fn push_section(ui: &MainWindow, app: &App, b: &Binding) {
     let g = ui.global::<UiMeter>();
     // the 2ND's view only where there is a 2ND measurement to show, the energy's on a power function
-    let has_second = app.meter.is_sim();
+    let has_second = app.has_second();
     let section = app.section_shown();
     g.set_section(Section::ALL.iter().position(|s| *s == section).unwrap_or(0) as i32);
     g.set_second_tab(has_second);

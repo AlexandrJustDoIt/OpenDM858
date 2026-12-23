@@ -1,6 +1,6 @@
 # DM858 reference measurements against a calibrated Fluke (2026-11-25)
 
-The stock DM858 (MODEL = 8458, SN = DM8A260700163) measured next to a calibrated Fluke
+The stock DM858 (MODEL = 8458, SN = DMXXXXXXXXXX) measured next to a calibrated Fluke
 multimeter — the readings below are the reference the OpenDM858 scales are tuned against. The
 source was a lab supply (the readings compare against the Fluke, not against the supply's own
 display); the capacitors are ordinary electrolytics, and their Fluke values show how far the

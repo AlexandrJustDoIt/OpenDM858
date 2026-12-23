@@ -797,8 +797,15 @@ finger; `expect` checks the state and stops the script with its line number when
   wait for them (`App::settle_files`), so two runs still give the same pictures.
 - `./build.sh test`: every script, the shots in `target/test-shots/`.
 - `./build.sh pictures`: the README's pictures again, from the simulator. `tests/readme.txt` shoots them (a reading
-  swinging slowly, so the trend has a shape: the script's `swing`; a capacitor; a frequency; the Display settings; the
-  themes) and the command copies them into `docs/images`. The script runs with the others, so it stays in step with
-  the screen: after a change to the main screen, run the command and commit the pictures with it.
+  swinging slowly, so the trend has a shape: the script's `swing`; the same in other themes; the curtain; power's
+  energy; a histogram; the limit test; a sensor of the user's own) and the command copies them into `docs/images`. The
+  script runs with the others, so it stays in step with the screen: after a change to the main screen, run the command
+  and commit the pictures with it.
+- `./build.sh wiki DIR`: the same for the manual in the wiki. The `tests/wiki*.txt` shoot its pictures
+  (`wiki-NAME.png`), and the command copies them into `DIR/images`, DIR being a clone of the wiki. After a change to a
+  screen the manual shows, run it and commit the pictures there; the wiki's page *Maintaining the documentation* says
+  how its pages are checked.
+- `python3 tools/ui-server.py`: the screen of the debug build in a browser, at `http://localhost:8123`, driven by the
+  script's commands. It keeps them in `session.txt`, which is a script for later.
 - `cargo run -- --ui-bench`: what a frame costs on this machine; `OPEN_DM_UI_STATS=1` with `--live` logs it on the
   meter. The figures are in [performance.md](performance.md).

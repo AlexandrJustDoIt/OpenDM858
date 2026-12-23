@@ -1,0 +1,96 @@
+# The wiki's pictures, from the simulator: `./build.sh wiki DIR` runs the wiki scripts (this one: the main screen, the
+# first steps, the network, updates; wiki-*.txt: the other pages), each on its own and all at the same time, and copies
+# what they shoot to the wiki's clone (wiki-NAME.png as DIR/images/NAME.png). Run with the other scripts, they stay in
+# step with the screen: a control they press that is renamed fails here, in the change that renames it.
+# Nothing of the machine it runs on is in a picture: the network, the clock and the stick are the script's own.
+sim profile dm858
+noise 0.0003
+net lan 192.0.2.10
+clock 2026-01-15 14:05
+# the screen as the meter has it: no 2nd tab, which only the simulated front end can fill
+second none
+key dcv
+
+# --- The main screen (Home, The-main-screen)
+# DC volts on the 10 V range, swinging slowly around 5 V: a minute of trend with a shape. The statistics start once
+# the input stands at 5 V (a key takes the clear's message off the screen)
+input 5
+frames 40
+press CLEAR
+key run
+swing 4.95 5.05 550 1635
+expect function DCV
+shot target/test-shots/wiki-main-screen.png
+
+# the range's list under its button
+tap 266 21
+expect overlays list:range
+shot target/test-shots/wiki-main-range-list.png
+tap 900 400
+expect overlays none
+
+# MATH's list
+key math
+expect overlays list:math
+shot target/test-shots/wiki-main-math-list.png
+key math
+expect overlays none
+
+# an overload: 1 V on the 100 mV range set by hand
+tap 266 21
+tap 320 128
+expect range index 0
+input 1
+frames 20
+shot target/test-shots/wiki-main-overload.png
+key auto
+expect range auto
+
+# --- Getting started and the network
+# what goes on which jack, from the meter's own Help (First-steps)
+settings help/dcv
+expect settings help/dcv
+shot target/test-shots/wiki-help-dc-volts.png
+press Close
+
+# System: which system the meter starts with (Choosing-what-boots)
+settings system
+expect settings system
+shot target/test-shots/wiki-settings-system.png
+press Close
+
+# the network's pages: on a wire, and on Wi-Fi (Network, Remote-UI)
+net lan 192.0.2.10 wifi workshop 192.0.2.11 -52
+settings network
+expect settings network
+shot target/test-shots/wiki-settings-network.png
+press Wi-Fi
+expect settings network/wifi
+shot target/test-shots/wiki-settings-wifi.png
+settings network/remote
+expect settings network/remote
+shot target/test-shots/wiki-settings-remote-access.png
+press Close
+# the curtain's network details: the address, and a code a phone scans
+press Curtain
+press Network
+expect curtain network
+shot target/test-shots/wiki-curtain-network.png
+press CLOSE
+press Close curtain
+expect curtain shut
+net lan 192.0.2.10
+
+# a newer release: the popup that offers it, then the Updates settings (Updating)
+input 5
+frames 60
+update fixture tests/data/update-releases.json
+frames 1
+expect overlays update
+shot target/test-shots/wiki-update-popup.png
+press Later
+settings updates
+expect visible Download
+shot target/test-shots/wiki-settings-updates.png
+press Close
+update later

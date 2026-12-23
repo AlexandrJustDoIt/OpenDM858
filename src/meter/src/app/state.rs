@@ -140,7 +140,7 @@ impl App {
                     // function (`section_shown`)
                     "section" => {
                         if let Some(section) = super::Section::parse(v) {
-                            if section != super::Section::Second || self.meter.is_sim() {
+                            if section != super::Section::Second || self.has_second() {
                                 self.section = section;
                             }
                         }

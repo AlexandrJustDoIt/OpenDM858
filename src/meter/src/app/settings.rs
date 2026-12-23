@@ -869,7 +869,7 @@ fn measurement(app: &App) -> Vec<Group> {
     let mut links = vec![
         Row::new("User sensors", Kind::Link { value: kept, action: usens }).note("Curves of your own, to any unit")
     ];
-    if app.meter.is_sim() {
+    if app.has_second() {
         let on = app.second.as_ref().map_or("Off".to_string(), |s| s.meter.settings().function.name().to_string());
         links.push(
             Row::new("2nd measurement", Kind::Link { value: on, action: Action::Screen(super::Screen::Second) })
