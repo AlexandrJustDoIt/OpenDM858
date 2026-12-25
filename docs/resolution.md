@@ -203,14 +203,14 @@ the scatter stays within half a count of it.
 | 4WR | 100 kOhm | 0.89 | 0.53 | 2.61 | 26.09 | +0.1 |
 | 4WR | 1 MOhm | 0.53 | 0.38 | 1.77 | 17.65 | -0.1 |
 | 4WR | 10 MOhm | 0.07 | 0.04 | 0.18 | 1.81 | -0.2 |
-| 4WR | 50 MOhm | 0.03 | 0.02 | 0.11 | 1.07 | +0.0 |
+| 4WR | 50 MOhm | 0.06 | 0.04 | 0.21 | 2.14 | +0.0 |
 | 2WR | 100 Ohm | 0.43 | 0.27 | 1.07 | 10.68 | +44.0 |
 | 2WR | 1 kOhm | 0.38 | 0.21 | 1.15 | 11.47 | +6.3 |
 | 2WR | 10 kOhm | 0.28 | 0.19 | 0.92 | 9.20 | +2.0 |
 | 2WR | 100 kOhm | 0.77 | 0.54 | 2.73 | 27.25 | +1.4 |
 | 2WR | 1 MOhm | 0.78 | 0.50 | 2.26 | 22.59 | -1.6 |
 | 2WR | 10 MOhm | 0.11 | 0.05 | 0.18 | 1.82 | +0.1 |
-| 2WR | 50 MOhm | 0.03 | 0.02 | 0.10 | 1.00 | +0.1 |
+| 2WR | 50 MOhm | 0.06 | 0.04 | 0.20 | 2.00 | +0.2 |
 | DCI | 100 uA | 0.18 | 0.13 | 0.73 | 7.33 | -1.1 |
 | DCI | 1 mA | 0.18 | 0.12 | 0.53 | 5.27 | -0.9 |
 | DCI | 10 mA | 0.18 | 0.10 | 0.56 | 5.60 | -2.4 |
@@ -238,13 +238,13 @@ What it says:
 - **Not on the ohm ranges at Slow:** 2WR and 4WR from 100 Ohm to 1 MOhm scatter 1.0-2.7 counts - the last digit is
   noise. A Slow ohm reading averages two conversions of 200.78 ms, 400 ms as DCV's 64 of 6.25 ms; the ohm
   measurement is noisier over the same time, and an honest last digit would take 4 to 30 times the window
-  (a window of four conversions cuts the scatter by the square root of two only). 10 and 50 MOhm hold (0.1-0.2).
+  (a window of four conversions cuts the scatter by the square root of two only). 10 and 50 MOhm hold (0.2).
   Auto's 16 readings at Slow bring the 4-wire ranges to 0.25-0.56 ([At Slow with Auto](#at-slow-with-auto)).
 - **Nor on DCI's 1 A, 3 A and 10 A at Slow** (1.6-1.9 counts): 3 A and 10 A read the 10 A circuit's coarse row,
   some 188 converter counts a milliampere.
 - **These ranges keep 5.5 digits at Slow,** as the stock shows them (decided 2026-12-11): what scatter Auto leaves
   in their last place, the statistics column shows as SDEV.
-- **4.5 digits at Medium hold everywhere** (0.02-0.54 counts); at Fast the 100 kOhm and 1 MOhm ohm ranges (0.5-0.9),
+- **4.5 digits at Medium hold everywhere** (0.03-0.54 counts); at Fast the 100 kOhm and 1 MOhm ohm ranges (0.5-0.9),
   DCI 1 A (0.61) and ACV 100 mV (0.82) move their last digit.
 - **6.5 digits are far off:** at Slow DCV scatters 3.7-5.2 counts of 6.5 digits; white noise falls with the square
   root of the conversions averaged, so a tenth of it takes a hundred times the window - some 40 s a reading.
@@ -294,14 +294,14 @@ stock's one rate stands under Slow.
 | 4WR | 100 kOhm | 0.89 / 0.51 | 0.53 / 0.14 | 2.61 / 0.27 |
 | 4WR | 1 MOhm | 0.53 / 0.33 | 0.38 / 0.12 | 1.77 / 0.16 |
 | 4WR | 10 MOhm | 0.07 / 0.04 | 0.04 / 0.02 | 0.18 / 1.13 |
-| 4WR | 50 MOhm | 0.03 / 0.04 | 0.02 / 0.01 | 0.11 / 0.04 |
+| 4WR | 50 MOhm | 0.06 / 0.04 | 0.04 / 0.01 | 0.21 / 0.04 |
 | 2WR | 100 Ohm | 0.43 / 0.36 | 0.27 / 0.15 | 1.07 / 0.18 |
 | 2WR | 1 kOhm | 0.38 / 0.41 | 0.21 / 0.10 | 1.15 / 0.58 |
 | 2WR | 10 kOhm | 0.28 / 0.22 | 0.19 / 0.11 | 0.92 / 0.19 |
 | 2WR | 100 kOhm | 0.77 / 0.61 | 0.54 / 0.19 | 2.73 / 1.21 |
 | 2WR | 1 MOhm | 0.78 / 0.38 | 0.50 / 0.09 | 2.26 / 3.38 |
 | 2WR | 10 MOhm | 0.11 / 0.04 | 0.05 / 0.02 | 0.18 / 0.08 |
-| 2WR | 50 MOhm | 0.03 / 0.03 | 0.02 / 0.01 | 0.10 / 1.80 |
+| 2WR | 50 MOhm | 0.06 / 0.03 | 0.04 / 0.01 | 0.20 / 1.80 |
 | DCI | 100 uA | 0.18 / 0.17 | 0.13 / 0.06 | 0.73 / 0.42 |
 | DCI | 1 mA | 0.18 / 0.17 | 0.12 / 0.07 | 0.53 / 0.34 |
 | DCI | 10 mA | 0.18 / 0.16 | 0.10 / 0.05 | 0.56 / 0.35 |
@@ -357,14 +357,14 @@ and the stock's:
 | 4WR | 100 kOhm | 2.61 | 0.56 | 0.27 |
 | 4WR | 1 MOhm | 1.77 | 0.34 | 0.16 |
 | 4WR | 10 MOhm | 0.18 | 0.05 | 1.13 |
-| 4WR | 50 MOhm | 0.11 | 0.03 | 0.04 |
+| 4WR | 50 MOhm | 0.21 | 0.06 | 0.04 |
 | 2WR | 100 Ohm | 1.07 | 0.28 | 0.18 |
 | 2WR | 1 kOhm | 1.15 | 0.28 | 0.58 |
 | 2WR | 10 kOhm | 0.92 | 0.21 | 0.19 |
 | 2WR | 100 kOhm | 2.73 | 0.86 | 1.21 |
 | 2WR | 1 MOhm | 2.26 | 1.25 | 3.38 |
 | 2WR | 10 MOhm | 0.18 | 0.07 | 0.08 |
-| 2WR | 50 MOhm | 0.10 | 0.02 | 1.80 |
+| 2WR | 50 MOhm | 0.20 | 0.04 | 1.80 |
 | DCI | 100 uA | 0.73 | 0.43 | 0.42 |
 | DCI | 1 mA | 0.53 | 0.20 | 0.34 |
 | DCI | 10 mA | 0.56 | 0.49 | 0.35 |

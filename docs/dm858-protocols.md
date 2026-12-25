@@ -152,7 +152,8 @@ eMMC and the USB sticks, which are unmounted.
 
 Capacitance, continuity, diode, period, frequency and sensor also have range indices in the protocol, but the app's
 tables for them were not recovered. OpenDM858's own tables (`src/hal/src/dm858/range.rs`) are the User Manual's and the
-data sheet's: resistance ends at 50 MΩ there, and DC volts have no 750 V.
+data sheet's: resistance ends at 50 MΩ there (the same range: its calibration file goes to 100 MΩ,
+[dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)), and DC volts have no 750 V.
 
 ### Rate
 
