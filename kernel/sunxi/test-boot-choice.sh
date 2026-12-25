@@ -2,11 +2,11 @@
 # Copyright (C) 2026 OpenDM858
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# test-boot-choice.sh: the boot choice and the installs of emmc-install.sh and the GEL install
-# (gel/do_extract.sh) on files standing in for the DM858's eMMC - no device is touched. Each case builds a fake meter in a
-# temporary folder (a 6 MiB "eMMC" with a partition table in sector 0 and the stock loader at
-# sector 16, p6 with the stock boot image's magic, a cleared misc, a recovery slot), runs the
-# script on it and compares the bytes. CI runs it; anyone can: sh kernel/sunxi/test-boot-choice.sh
+# test-boot-choice.sh: the boot choice and the installs of emmc-install.sh, the GEL install (gel/do_extract.sh) and the
+# restore kit (utilities/restore-stock) on files standing in for the DM858's eMMC - no device is touched. Each case
+# builds a fake meter in a temporary folder (a 6 MiB "eMMC" with a partition table in sector 0 and the stock loader at
+# sector 16, p6 with the stock boot image's magic, a cleared misc, a recovery slot), runs the script on it and compares
+# the bytes. CI runs it; anyone can: sh kernel/sunxi/test-boot-choice.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d)
@@ -424,5 +424,45 @@ if gel "$g"; then fail "the GEL install took a loader that is not ours"; fi
 unchanged "$g" before "a GEL with the wrong loader"
 same "$g/mmcblk0p10" "$g/p10.before" "the recovery slot after a refused GEL"
 ok "a GEL whose loader is not ours writes nothing"
+
+# --- the restore kit: restore-stock.sh as a PC runs it, over an ssh that runs the meter's commands on the fake meter
+
+kit=$here/../../utilities/restore-stock
+restore_kit() {
+	m=$1
+	shift
+	mkdir -p "$m/bin" "$m/tmp"
+	cat > "$m/bin/ssh" <<'EOF'
+#!/bin/sh
+for cmd; do :; done
+exec sh -c "$(printf '%s' "$cmd" | sed -e 's|\[ -b |[ -f |g' -e "s|/dev/mmcblk0|$METER/mmcblk0|g" \
+	-e "s|/tmp/dm858|$METER/tmp/dm858|g")"
+EOF
+	chmod +x "$m/bin/ssh"
+	METER="$m" PATH="$m/bin:$PATH" sh "$kit/restore-stock.sh" root@meter "$@"
+}
+
+m=$T/restore-kit
+meter "$m"
+snap "$m" before
+installed "$m"
+snap "$m" installed
+cp "$m/mmcblk0p10" "$m/p10.before"
+restore_kit "$m" > "$m/log" 2>&1 || fail "the restore kit's dry run: $(cat "$m/log")"
+unchanged "$m" installed "the restore kit's dry run"
+restore_kit "$m" --yes > "$m/log" 2>&1 || fail "the restore kit: $(cat "$m/log")"
+dd if="$m/mmcblk0" of="$m/a" bs=512 count=16 2>/dev/null
+dd if="$m/mmcblk0.installed" of="$m/b" bs=512 count=16 2>/dev/null
+same "$m/a" "$m/b" "the restore kit: sectors 0-15, the partition table"
+dd if="$m/mmcblk0" of="$m/a" bs=512 skip=16 count=8176 2>/dev/null
+dd if="$kit/dm858-stock-loader.img" of="$m/b" bs=512 skip=16 count=8176 2>/dev/null
+same "$m/a" "$m/b" "the restore kit: the stock loader"
+dd if="$m/mmcblk0" of="$m/a" bs=512 skip=8192 2>/dev/null
+dd if="$m/mmcblk0.installed" of="$m/b" bs=512 skip=8192 2>/dev/null
+same "$m/a" "$m/b" "the restore kit: past the loader"
+same "$m/mmcblk0p6" "$m/mmcblk0p6.before" "the restore kit: the stock boot image"
+same "$m/mmcblk0p9" "$m/mmcblk0p9.before" "the restore kit: misc"
+same "$m/mmcblk0p10" "$m/p10.before" "the restore kit: the recovery slot"
+ok "the restore kit writes the stock loader from sector 16 on and the flags; the partition table and OpenDM858 stay"
 
 echo "all $n boot choice cases pass"

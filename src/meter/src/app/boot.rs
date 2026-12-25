@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The boot choice: which system the meter starts at power-on, and switching it (System > Boot Default).
+//! The boot choice: which system the meter starts at power-on, and switching it (System > Starts with).
 //!
 //! Two things decide it (docs/dm858-boot.md):
 //! - the loader at user-area sector 16 (8 KiB), which the R40's boot ROM starts. The stock loader (Allwinner's

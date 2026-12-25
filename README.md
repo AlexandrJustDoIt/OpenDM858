@@ -394,7 +394,7 @@ the loader and the flags; `emmc-install.sh show` and `emmc-install.sh loader sho
 
 If the meter keeps booting OpenDM858 and *Starts with: Stock* does not bring the stock
 firmware back (and you have no stock-loader backup on the device), use the self-contained
-recovery kit in [`restore-stock/`](restore-stock/) (`dm858-stock-loader.img` + script + guide).
+recovery kit in [`utilities/restore-stock/`](utilities/restore-stock/) (`dm858-stock-loader.img` + script + guide).
 It restores the stock loader over SSH from a running OpenDM858 and is a dry run by default.
 
 ## Back to the stock
