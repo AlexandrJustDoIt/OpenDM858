@@ -193,7 +193,7 @@ fn check(rig: &Rig) {
             assert!(r.t_ns > p.t_ns && r.t_ns + 1_000 >= p.end_ns(), "{r:?} overlaps {p:?}");
         }
         let n = ranges::count(label.function);
-        let autoranged = label.auto && n > 1 && !matches!(label.function, Function::Freq | Function::Period);
+        let autoranged = label.auto && n > 1;
         if autoranged && r.status.contains(Status::OVERLOAD) {
             assert_eq!(label.range, ranges::auto_top(label.function), "{r:?}: an overload below autorange's top range");
         }
@@ -591,6 +591,83 @@ fn under_the_range_shows_no_number_and_autorange_steps_down() {
     check(&rig);
     assert_eq!(configured(&rig)[before..], [6, 5], "from 10 mF where it stood: the range under it, then 23 uF's");
     assert_eq!(*rig.ranges().last().unwrap(), 5);
+}
+
+/// Autorange on frequency and period follows the input's level, which the front end tells: the reading says nothing of
+/// it. A range the level passes on the way gives no reading, no word of a missing signal either.
+#[test]
+fn a_counters_range_follows_the_level() {
+    let setup = Setup { function: Function::Freq, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 23, setup);
+    rig.input(Function::Freq, 50.0);
+    let levels = [(230.0, 4), (60.0, 3), (10.0, 2), (0.5, 1), (0.05, 0), (0.5, 1), (230.0, 4), (0.05, 0)];
+    for (volts, range) in levels {
+        rig.sim().set_level(volts);
+        let t = rig.now + 5 * S;
+        rig.run(t, 300_000, 0);
+        assert!(rig.ranges().iter().rev().take(4).all(|&r| r == range), "{volts} V: {:?}", rig.ranges());
+    }
+    assert!(rig.readings().iter().all(|r| r.is_measurement() && (r.value - 50.0).abs() < 1e-3));
+    // by hand the range stays: the count of an input that fits it, no signal of one too small, an overload of one over
+    // it
+    let hand = [
+        (0.05, 4, Status::NO_SIGNAL),
+        (230.0, 4, Status::NONE),
+        (230.0, 3, Status::PEAKS_OVER | Status::OVERLOAD),
+        (24.0, 3, Status::NONE),
+        (24.0, 0, Status::PEAKS_OVER | Status::OVERLOAD),
+    ];
+    for (volts, range, why) in hand {
+        rig.sim().set_level(volts);
+        rig.set(Setup { range: Range::Index(range), ..setup });
+        let t = rig.now + 5 * S;
+        rig.run(t, 300_000, 0);
+        let r = *rig.readings().last().unwrap();
+        assert_eq!(rig.label(&r).range, range);
+        assert_eq!(r.is_measurement(), why == Status::NONE, "{volts} V: {r:?}");
+        assert!(r.status.contains(why), "{volts} V: {r:?}");
+    }
+    check(&rig);
+}
+
+/// The counters' ranges are AC volts': they start on the one it was on, and so does one after the other.
+#[test]
+fn a_counter_goes_on_from_ac_volts_range() {
+    let acv = Setup { function: Function::Acv, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 29, acv);
+    rig.input(Function::Acv, 0.5);
+    rig.input(Function::Freq, 60.0);
+    rig.input(Function::Period, 1.0 / 60.0);
+    rig.sim().set_level(0.5);
+    rig.run(8 * S, 300_000, 0);
+    assert_eq!(*rig.ranges().last().unwrap(), 1);
+    for function in [Function::Freq, Function::Period] {
+        let before = rig.acq.front_end().epochs.len();
+        rig.set(Setup { function, ..acv });
+        let t = rig.now + 2 * S;
+        rig.run(t, 300_000, 0);
+        assert_eq!(*rig.ranges().last().unwrap(), 1);
+        assert_eq!(rig.acq.front_end().epochs.len(), before + 1, "{function:?}: no search");
+    }
+    check(&rig);
+}
+
+/// Frequency and period measure on the counter's own gate, whatever the rate of the other functions.
+#[test]
+fn a_counter_runs_its_own_gate() {
+    for (gate, ms) in [(Rate::Slow, 400), (Rate::Medium, 100), (Rate::Fast, 25)] {
+        let setup = Setup { function: Function::Freq, rate: Rate::Fast, gate, ..Setup::default() };
+        let mut rig = Rig::new(Profile::Ideal, 31, setup);
+        rig.input(Function::Freq, 1000.0);
+        rig.run(4 * S, 0, 0);
+        assert!(rig.taken.len() > 4);
+        // (the first one waits for a look at the input after it)
+        for t in &rig.taken[1..] {
+            assert_eq!((t.r.n, t.block[0].aperture_ns), (1, ms * MS), "{gate:?}");
+        }
+        assert_eq!(rig.acq.setup().rate_in_force(), gate);
+        assert_eq!(Setup { function: Function::Dcv, ..setup }.rate_in_force(), Rate::Fast);
+    }
 }
 
 /// The reading on show stands for the input's path until the path moves: a new function, a range set by hand, each of

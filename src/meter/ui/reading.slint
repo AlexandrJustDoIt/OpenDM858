@@ -279,11 +279,12 @@ export component ReadingCard inherits Rectangle {
     }
 
     // DC volts: the input impedance in effect on the digits' bottom line, a warning over it when there is one. In dB,
-    // SET 0 dB takes that line, and over it there is room for one: the warning, else the input impedance
+    // SET 0 dB takes that line, and over it there is room for one: the warning, else the input impedance. In frequency
+    // and period the other value takes it, the warning over it
     property <bool> zero-db: Meter.db-zero-shown && Meter.ad-text == "";
     if Meter.ad-text == "" && Meter.input-warn != "": BaseText {
         x: Grid.pad;
-        base: root.ink-top + root.digit-h - (root.zero-db ? 56px : 22px);
+        base: root.ink-top + root.digit-h - (root.zero-db || Meter.counter-other-shown ? 56px : 22px);
         text: Meter.input-warn;
         color: Theme.warn;
         font-size: 14px;

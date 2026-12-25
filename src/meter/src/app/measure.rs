@@ -95,6 +95,7 @@ impl App {
         // the digits change at most every refresh period, and show the newest reading as measured
         match snap.last.filter(|r| self.meter.is_fresh(r)) {
             Some(r) if cfg!(test) || self.display.take(r.seq, now) => {
+                self.held = self.counter_places();
                 self.last = self.meter.reading();
                 self.shown = Some((r.seq, r.t_ns));
             }

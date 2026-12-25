@@ -80,9 +80,10 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input
   impedance), 11.2 MOhm from 10 V up; over it, in the warning colour, "Peaks over range" when the reading is OL for
   its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts, alone,
-  when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). While dB is on, SET 0 dB
-  stands at the foot: it makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference
-  follows), and the one line over it is the warning, else the input impedance. Resistance has 4W there, lit while it
+  when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)), as in frequency and period,
+  over the other value, when the input's volts are over their range. While dB is on, SET 0 dB stands at the foot: it
+  makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference follows), and the one line
+  over it is the warning, else the input impedance. Resistance has 4W there, lit while it
   reads 4-wire; a tap switches between 2-wire and 4-wire. DC power has SENSE at the foot right of its column, lit while
   the volts are read at the load through Sense LO
   ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)); a tap switches, and the meter keeps it.

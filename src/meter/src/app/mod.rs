@@ -209,6 +209,8 @@ pub struct App {
     pub screen: Screen,
     /// The last reading the meter produced; `None` before the first measurement.
     pub last: Option<Reading>,
+    /// The places the counter's figures were in before it.
+    held: text::CounterPlaces,
     /// The core's newest reading at this frame (the digits change at most every refresh period: `last`).
     pub newest: Option<Reading>,
     /// The bargraph's conversion: the core's, taken when the bar can be drawn (`take_bar`; core/bar.rs).
@@ -463,6 +465,7 @@ impl App {
             network: network::Network::new(),
             screen: Screen::Main,
             last: None,
+            held: text::CounterPlaces::default(),
             newest: None,
             bar: None,
             second: None,

@@ -15,6 +15,7 @@ pub mod brightness;
 pub mod calibration;
 pub mod cap;
 pub mod conversion;
+pub mod counter;
 pub mod frontend;
 pub mod model;
 pub mod native;
@@ -39,7 +40,7 @@ pub mod tmp275;
 #[cfg(target_os = "linux")]
 pub mod stock_hw;
 
-/// The front end's every step in the log - each counter window it harvests, each capacitance overload - with
+/// The front end's every step in the log - each counter gate, each capacitance overload - with
 /// `OPEN_DM_FE_TRACE` set. Off, the log holds what happens rarely (a configure, a fault), so it stays small over a
 /// measurement of days: the log lives in RAM.
 pub(crate) fn trace() -> bool {

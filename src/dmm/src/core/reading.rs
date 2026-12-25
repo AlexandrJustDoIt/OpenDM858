@@ -42,7 +42,8 @@ impl Status {
     /// DC volts, 100 mV range: the HY3131's comparator saw the input's peaks reach +-162 mV within the reading, near
     /// where the range's x10 amplifier clips (from about 185 mV) - before the converter averages, so the value could
     /// be silently wrong (mains hum on a high-impedance source, a ripple). The reading is an OVERLOAD too; this says
-    /// why. A smaller swing is averaged as any reading.
+    /// why. A smaller swing is averaged as any reading. AC volts: a wave whose crest AD2 clips. Frequency and period:
+    /// an input over the range, whose count can be wrong.
     pub const PEAKS_OVER: Status = Status(1 << 12);
     /// DC volts, a range from 10 V up within about 2 s of being switched to (`Timing::tail_ns`): the input filter's
     /// dielectric absorption may still hold a few counts of the input it had before. The reading is right to within

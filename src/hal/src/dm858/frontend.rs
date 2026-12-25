@@ -132,10 +132,14 @@ pub struct RawReading {
     pub function: WireFunction,
     pub range: i8,
     pub value: f64,
-    /// The front end reported an overload for the selected range.
+    /// The front end reported an overload for the selected range. On frequency and period: the input's volts are over
+    /// it (ConvFlags::RANGE_UP).
     pub overload: bool,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
+    /// Frequency and period: how long the gate ran, or was open for a signal that did not come; None: the timing
+    /// table's period.
+    pub aperture_ns: Option<u64>,
     /// Duty cycle in percent (0..100) when the counter measures frequency/period; None otherwise.
     pub duty_pct: Option<f64>,
     /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
@@ -146,7 +150,8 @@ pub struct RawReading {
     /// The count lies past the range's outermost calibration points: the value extends their outer segment.
     pub extrapolated: bool,
     /// The input lies below what the range measures, the value says nothing (ConvFlags::UNDERRANGE): a capacitor too
-    /// small for a charge ramp, which runs past AD1's range before the ramp's end.
+    /// small for a charge ramp, which runs past AD1's range before the ramp's end. On frequency and period: the input
+    /// asks for the range under it (ConvFlags::RANGE_DOWN).
     pub under: bool,
     /// The count the calibration's points decoded into the value, in the files' count space (AD1's code; AC's RMS
     /// root x 100; capacitance's count): what a calibration step averages. None where no points decode the value.
@@ -161,6 +166,7 @@ impl RawReading {
             value,
             overload: false,
             timestamp_ns,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
@@ -437,6 +443,10 @@ impl ConvFlags {
     /// DC power with its volts at the load: Sense LO reads more than the current path can drop - unwired, or on
     /// another point - so the volts at the load are not known.
     pub const SENSE_OPEN: ConvFlags = ConvFlags(1 << 9);
+    /// Frequency and period, whose value says nothing of their range, the input's volts: the input is over this range,
+    /// an overload on one set by hand; and it asks for the range under this one, what was counted stands.
+    pub const RANGE_UP: ConvFlags = ConvFlags(1 << 10);
+    pub const RANGE_DOWN: ConvFlags = ConvFlags(1 << 11);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0

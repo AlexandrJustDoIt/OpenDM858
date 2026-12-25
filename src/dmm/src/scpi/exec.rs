@@ -27,7 +27,7 @@ use crate::core::instrument::{Command, CommandError, Snapshot};
 use crate::core::reading::Status;
 use crate::core::runtime::Core;
 use crate::core::trigger::{Source, State as TriggerState};
-use crate::settings::Function;
+use crate::settings::{Function, Rate};
 
 use super::error::{code, esr, Error, Result};
 use super::format;
@@ -235,14 +235,23 @@ impl Cx<'_> {
         if own.range != crate::settings::Range::Auto {
             self.apply(Change::Range(own.range))?;
         }
-        if self.snap().setup.rate != own.rate {
-            self.apply(Change::Rate(own.rate))?;
-        }
+        self.take_rate(f, own.rate)?;
         if own.null {
             self.apply(Change::Reference(if own.null_auto { None } else { Some(own.null_value) }))?;
             self.apply(Change::Rel(true))?;
         }
         Ok(())
+    }
+
+    /// The meter takes the rate of `f`, its present function: the counter's gate where the counter measures.
+    pub fn take_rate(&mut self, f: Function, rate: Rate) -> Result<()> {
+        if self.snap().setup.rate_in_force() == rate {
+            return Ok(());
+        }
+        self.apply(match f {
+            Function::Freq | Function::Period => Change::Gate(rate),
+            _ => Change::Rate(rate),
+        })
     }
 
     /// The readings of SCPI's memory from `lo` to `hi`, as answered.

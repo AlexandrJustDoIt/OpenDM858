@@ -527,9 +527,14 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
         set_reg_bits(&mut stock.hy3131, 0x20, 0xff, CMP_ON_OP1O);
         set_reg_bits(&mut stock.hy3131, 0x21, 0xff, 0x00);
     }
-    // AC volts: the peak hold keeps AD2's highest and lowest sample (stock_hw's AC peaks watch)
-    if ui.func == 1 {
+    // AC volts, and the counters on its row: the peak hold keeps AD2's highest and lowest sample (stock_hw's AC peaks
+    // watch, counter::Input)
+    if matches!(ui.func, 1 | 9 | 10) {
         set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
+    }
+    // the counters' comparator starts at the closest thresholds over the range's noise
+    if matches!(ui.func, 9 | 10) {
+        set_reg_bits(&mut stock.hy3131, 0x21, 0xff, super::counter::thresholds(cfg.range));
     }
     Ok(stock)
 }
@@ -706,7 +711,7 @@ const SFT1_MASK: u8 = 0b11 << 2;
 const CONT_SFT1: u8 = 0b01 << 2;
 
 /// Register `reg`'s value in a row.
-fn reg_of(hy3131: &[u8; 52], reg: u8) -> Option<u8> {
+pub(super) fn reg_of(hy3131: &[u8; 52], reg: u8) -> Option<u8> {
     (0..26).find(|&i| hy3131[2 * i] == reg).map(|i| hy3131[2 * i + 1])
 }
 
@@ -1088,8 +1093,8 @@ mod tests {
         }
     }
 
-    /// AC volts keep AD2's peaks (the peak hold on its samples), the RMS converter and its filter as the stock's rows
-    /// have them; nothing else has the peak hold.
+    /// AC volts and the counters keep AD2's peaks (the peak hold on its samples), the RMS converter and its filter as
+    /// the stock's rows have them; nothing else has the peak hold.
     #[test]
     fn ac_volts_hold_their_peaks() {
         use super::super::frontend::{Config, DcvInput, WireFunction, WireRate};
@@ -1109,6 +1114,13 @@ mod tests {
         };
         for range in 0..=4 {
             assert_eq!(reg(&row(WireFunction::Acv, range), 0x29), 0xe0 | ENPKH, "range {range}");
+        }
+        // the counters look at their input the same way, and watch PB<4> 20 mV either side of 0 V, 60 mV on 100 V
+        for f in [WireFunction::Freq, WireFunction::Period] {
+            let rows = [0, 1, 2, 3, 4].map(|range| row(f, range));
+            assert_eq!(rows.each_ref().map(|r| reg(r, 0x29)), [0xf0 | ENPKH; 5]);
+            assert_eq!(rows.each_ref().map(|r| reg(r, 0x20) & 0xf0), [0xf0; 5]);
+            assert_eq!(rows.each_ref().map(|r| reg(r, 0x21)), [0xdd, 0xdd, 0xdd, 0xbb, 0xdd]);
         }
         assert_eq!(reg(&row(WireFunction::Aci, 0), 0x29) & ENPKH, 0, "AC current: not measured, no peaks watch");
         assert_eq!(reg(&row(WireFunction::Dcv, 0), 0x29) & ENPKH, 0);

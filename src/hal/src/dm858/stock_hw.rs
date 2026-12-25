@@ -20,7 +20,8 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use super::cap::{self, Gate};
+use super::cap;
+use super::counter::{self, Fit, Gate, Next, Start, AD2_TOP, CTSTA};
 use super::frontend::{
     spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, SenseScale, WireFunction, WireRate,
 };
@@ -77,8 +78,7 @@ struct CalPoint {
     ref_value: f64,
 }
 
-/// The HY3131's counter status register and its latched comparator output (ACPO).
-const CTSTA: u8 = 0x14;
+/// The comparator's latched output in the counter's status register (CTSTA).
 const ACPO: u8 = 0x40;
 /// R20 with the comparator on PB3 (wired to COM: 0 V) and enabled; R21 with the low threshold over 0 V (code 6, the
 /// reference ladder's VDSC<11>, two steps over its middle: the latch clears), with the high one under 0 V (code 6
@@ -109,22 +109,21 @@ const POWER_PATH: [(u8, u8); 11] = [
     (0x35, 0xfc),
     (0x36, 0xff),
 ];
-/// AD2's samples run from -2^18 to 2^18 - 1: one at either end is the input clipped there.
-const AD2_TOP: i32 = 0x3_ffff;
+/// INTF's RMSF: the RMS converter has a result.
+const RMSF: u8 = 0x10;
 
-/// Whether AD2's peak hold, as read (PKHMIN then PKHMAX), has a sample at the converter's rail: the input's peaks
-/// went past what AD2 takes, and the RMS of that window is short of the truth (AC volts at 1 V: a crest factor of 2.5
-/// at full scale read 16 % low, 3 read 30 % low - silently, the RMS converter knows nothing of it).
+/// AD2's peak hold as read (PKHMIN then PKHMAX): its lowest and its highest sample.
+fn peak_samples(pk: &[u8; 6]) -> (i32, i32) {
+    let [a, b, c, d, e, f] = *pk;
+    (s24([a, b, c]), s24([d, e, f]))
+}
+
+/// Whether AD2's peak hold has a sample at the converter's rail - its samples run from -2^18 to 2^18 - 1: the input's
+/// peaks went past what AD2 takes, and the RMS of that window is short of the truth (AC volts at 1 V: a crest factor
+/// of 2.5 at full scale read 16 % low, 3 read 30 % low - silently, the RMS converter knows nothing of it).
 fn peaks_at_rail(pk: &[u8; 6]) -> bool {
-    let s24 = |b: &[u8]| {
-        let v = i32::from(b[0]) | i32::from(b[1]) << 8 | i32::from(b[2]) << 16;
-        if v & 0x80_0000 != 0 {
-            v - (1 << 24)
-        } else {
-            v
-        }
-    };
-    s24(&pk[3..6]) >= AD2_TOP || s24(&pk[0..3]) < -AD2_TOP
+    let (lo, hi) = peak_samples(pk);
+    hi >= AD2_TOP || lo < -AD2_TOP
 }
 
 /// The points a file reads by now (`calibration::in_use_by`: the factory's, with the user's in them while they are on),
@@ -711,23 +710,24 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     power_fault: Option<(u8, u8, bool)>,
     /// The R22 (AD1 timing) the chip last ran with, when HY3131 was actuated.
     last_r22: Option<u8>,
-    /// The row's counter-input mux (R25): it goes out again between the counter's ENCTR off and
-    /// on edges at every window restart - the counter only starts when the mux is written in
-    /// that window (write timing races made the FREQ counter start or not at random otherwise).
-    last_r25: Option<u8>,
     /// DC volts on 100 mV: the side the comparator's latch is armed for (true: positive peaks), None before the
     /// first conversion of a configuration (peaks_seen)
     cmp_armed: Option<bool>,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
-    /// Capacitance (`cap.rs`): when the oscillator ranges' gate was started; where the ramp ranges' charge cycle is,
-    /// and the stock's guard on their counts.
-    cap_gate_at: Option<std::time::Instant>,
+    /// The counter (`counter.rs`): when its gate was started - frequency's, period's or that of capacitance's
+    /// oscillator ranges.
+    counter_at: Option<std::time::Instant>,
+    /// Frequency and period: the input as the counter and AD2 see it; when the last gate was over; an RMS result came
+    /// since the last look; the looks still to skip after a configure.
+    input: counter::Input,
+    gate_ticks: Option<u64>,
+    counted_at: Option<std::time::Instant>,
+    rms_new: bool,
+    looks_to_skip: u8,
+    /// Capacitance (`cap.rs`): where the ramp ranges' charge cycle is, and the stock's guard on their counts.
     cap_ramp: CapRamp,
     cap_history: cap::RampHistory,
-    /// FREQ and PERIOD: when the running counter window was started. A window is harvested once it is 55 ms old, and
-    /// several are summed before a publication (`read_counter`).
-    freq_restart_at: Option<std::time::Instant>,
     /// The TMP275 beside the jacks, the thermocouples' cold junction (none without TWI4), and its last reading.
     cj_sensor: Option<Tmp275>,
     cj_last: Option<(std::time::Instant, f64)>,
@@ -742,14 +742,6 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     gate: super::conversion::ConversionGate,
     /// The start of the readings' timestamps.
     epoch: std::time::Instant,
-    freq_sum_ctb: u64,
-    freq_sum_n: u64,
-    freq_sum_start: Option<std::time::Instant>,
-    freq_sum_ctc: u64,
-    /// The published frequency in Hz (PERIOD is its reciprocal), standing between publications.
-    freq_hz: f64,
-    /// The last published duty cycle (%).
-    freq_duty: f64,
     /// Last compute/apply error message.
     pub last_error: Option<String>,
     /// Last decode debug string.
@@ -806,13 +798,16 @@ impl<R: Shift595> StockFrontEnd<R> {
             power_xy: true,
             power_fault: None,
             last_r22: None,
-            last_r25: None,
             cmp_armed: None,
             last_r20: None,
-            cap_gate_at: None,
+            counter_at: None,
+            input: counter::Input::new(0),
+            gate_ticks: None,
+            counted_at: None,
+            rms_new: false,
+            looks_to_skip: 0,
             cap_ramp: CapRamp::Resting(std::time::Instant::now()),
             cap_history: cap::RampHistory::default(),
-            freq_restart_at: None,
             cj_sensor: Tmp275::open(),
             cj_last: None,
             die_gain: None,
@@ -821,12 +816,6 @@ impl<R: Shift595> StockFrontEnd<R> {
             settle_until: None,
             gate: Default::default(),
             epoch: std::time::Instant::now(),
-            freq_sum_ctb: 0,
-            freq_sum_n: 0,
-            freq_sum_start: None,
-            freq_sum_ctc: 0,
-            freq_hz: 0.0,
-            freq_duty: 0.0,
             last_error: None,
             last_debug: None,
         }
@@ -893,7 +882,6 @@ impl<R: Shift595> StockFrontEnd<R> {
             let r22 = pairs.iter().find(|(r, _)| *r == 0x22).map(|(_, v)| *v);
             let r23 = pairs.iter().find(|(r, _)| *r == 0x23).map(|(_, v)| *v);
             let r20 = pairs.iter().find(|(r, _)| *r == 0x20).map(|(_, v)| *v);
-            let r25 = pairs.iter().find(|(r, _)| *r == 0x25).map(|(_, v)| *v);
             let restart = matches!((r22, r23), (Some(a), Some(b)) if Some(a) == self.last_r22 && b & 0x80 != 0);
             if restart {
                 for p in &mut pairs {
@@ -925,7 +913,6 @@ impl<R: Shift595> StockFrontEnd<R> {
                 self.spi.write(&[0x23 << 1, r23.unwrap()])?;
             }
             self.last_r22 = r22;
-            self.last_r25 = r25;
             self.last_r20 = r20;
         }
         let m595 = self.patch_595.unwrap_or(stock.m595);
@@ -946,30 +933,40 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
-/// One HY3131 counter window -> kHz and duty %. The counter is preset to 0 and counts SYSCLK
-/// ticks in CTA and the input's completed periods in CTB, so f = CTB / CTA * SYSCLK - the crystal
-/// as the meter timed it, or as the factory calibrated it (`timing::counter_clock_hz`). (The datasheet's
-/// `CTA + 262144` is the same tick count taken from the alternative 0xFC0000 gate preset - that
-/// preset leaves the counter stuck at the preset value on this hardware.)
-fn counter_vals(ctc: u32, ctb: u32, cta: u32, crystal_ppb: i64) -> (f64, f64) {
-    let n = (cta & 0xff_ffff) as f64;
-    let n = if n <= 0.0 { 1.0 } else { n };
-    (ctb as f64 / n * timing::counter_clock_hz(crystal_ppb) / 1000.0, ctc as f64 / n * 100.0)
-}
-
 impl<R: Shift595> StockFrontEnd<R> {
-    /// The frequency counter's restart (FREQ and PERIOD read it and restart it every harvest, `read_counter`; a
-    /// configure of the other functions but CAP restarts it too): preset 0, the mux written between ENCTR's edges.
-    fn cap_ctr_restart(&mut self) {
+    /// A new gate of the counter (`counter.rs`), as the stock's `RIGOL_ADC_CountReset` starts one: ENCTR off (which
+    /// ends a gate still counting, and flags it), CTA's preset in one write, ENCTR on; then INTF read, so that the flag
+    /// is the new gate's.
+    fn counter_start(&mut self, preset: u32) {
         let Some(r20) = self.last_r20 else { return };
+        let [_, mid, high, _] = preset.to_le_bytes();
         let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
-        let _ = self.spi.write(&[0x1b << 1, 0x00]);
-        let _ = self.spi.write(&[0x1c << 1, 0x00]);
-        let _ = self.spi.write(&[0x1d << 1, 0x00]);
-        if let Some(r25) = self.last_r25 {
-            let _ = self.spi.write(&[0x25 << 1, r25]);
-        }
+        thread::sleep(Duration::from_micros(10));
+        let _ = self.spi.write(&[counter::CTA << 1, 0x00, mid, high]);
         let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
+        let mut intf = [0u8; 1];
+        let _ = self.spi.read_data(0x1e, &mut intf);
+        self.rms_new |= intf[0] & RMSF != 0;
+        self.counter_at = Some(std::time::Instant::now());
+    }
+
+    /// Where the gate started with `preset` is, and how long ago that was. Its counts are read once INTF's flag is
+    /// seen. (Reading INTF clears it; nothing else reads it on the counter's rows.)
+    fn counter_gate(&mut self, preset: u32) -> Result<(Gate, Duration), FrontEndError> {
+        let u24 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], 0]);
+        let since = self.counter_at.map_or(Duration::ZERO, |t| t.elapsed());
+        let mut b = [0u8; 4];
+        self.spi.read_data(counter::CTA, &mut b)?;
+        self.rms_new |= b[3] & RMSF != 0;
+        let gate = match counter::running(preset, u24(&b), b[3]) {
+            Some(gate) => gate,
+            None => {
+                let mut b = [0u8; 10];
+                self.spi.read_data(CTSTA, &mut b)?;
+                counter::ended(preset, b[0], u24(&b[1..]), u24(&b[4..]), u24(&b[7..]))
+            }
+        };
+        Ok((gate, since))
     }
 
     /// After power's switch to the inputs: each register of its path read back against the value last written to it,
@@ -1013,88 +1010,84 @@ impl<R: Shift595> StockFrontEnd<R> {
         Ok(wrong)
     }
 
-    /// Frequency/period from the HY3131 counter: R15..R1D hold CTC, CTB
-    /// and CTA (a u24 each). The counter is preset to 0 (the datasheet's 0xFC0000 gate preset left it
-    /// stuck at the preset on these rows, CTA frozen at 0xFC0000; capacitance's gate has a preset of its
-    /// own, `cap::GATE_PRESET`) and restarted after each harvest, so a window covers the time since the
-    /// previous one; several windows accumulate before a publication (one window at 1 kHz counts
-    /// 55 periods, one of which is 2 %) and the published value stands in between.
-    fn read_counter(&mut self, period: bool) -> Result<RawReading, FrontEndError> {
-        let now = std::time::Instant::now();
-        let mut dbg = String::from("freq ");
-        // Harvest only a window that has finished - reading mid-window and restarting would make
-        // every window as short as the read cadence and the readings as noisy as one count.
-        if self.freq_restart_at.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_millis(55)) {
-            let mut b = [0u8; 9];
-            self.spi.read_data(0x15, &mut b)?;
-            let u24 = |i: usize| (b[i] as u32) | ((b[i + 1] as u32) << 8) | ((b[i + 2] as u32) << 16);
-            let (ctc, ctb, cta) = (u24(0), u24(3), u24(6));
-            let (_khz, duty) = counter_vals(ctc, ctb, cta, self.cal.crystal().0);
-            let n = cta as u64;
-            if super::trace() {
-                debug!("freq harvest cta={cta} ctb={ctb} ctc={ctc}");
-            }
-            self.freq_sum_ctb += ctb as u64;
-            self.freq_sum_n += n;
-            self.freq_sum_ctc += ctc as u64;
-            self.freq_sum_start.get_or_insert(now);
-            dbg.push_str(&format!("w {ctb}/{n} raw={cta} duty={duty:.0} "));
-            self.cap_ctr_restart();
-            self.freq_restart_at = Some(now);
-            // 200 banked periods = half a count of quantization noise; the span caps keep slow
-            // signals publishing too (2 s of a 50 Hz input is still only 100 periods).
-            let span = self.freq_sum_start.map_or(std::time::Duration::ZERO, |t| t.elapsed());
-            if (self.freq_sum_ctb >= 200 && span >= std::time::Duration::from_millis(300))
-                || (self.freq_sum_ctb >= 20 && span >= std::time::Duration::from_millis(600))
-                || span >= std::time::Duration::from_secs(2)
-            {
-                self.freq_hz = if self.freq_sum_n > 0 {
-                    self.freq_sum_ctb as f64 / self.freq_sum_n as f64 * timing::counter_clock_hz(self.cal.crystal().0)
-                } else {
-                    0.0
-                };
-                self.freq_duty = if self.freq_sum_n > 0 {
-                    (self.freq_sum_ctc as f64 / self.freq_sum_n as f64 * 100.0).clamp(0.0, 100.0)
-                } else {
-                    0.0
-                };
-                dbg.push_str(&format!(
-                    "pub {}p {:.1}s f={:.4} duty={:.1}% ",
-                    self.freq_sum_ctb,
-                    span.as_secs_f64(),
-                    self.freq_hz,
-                    self.freq_duty
-                ));
-                self.freq_sum_ctb = 0;
-                self.freq_sum_n = 0;
-                self.freq_sum_ctc = 0;
-                self.freq_sum_start = None;
-            }
-        } else {
-            dbg.push_str("hold ");
+    /// The peak hold of AD2's samples as it stands (PKHMIN, then PKHMAX), cleared for the next: ENPKH off clears it, on
+    /// again it holds.
+    fn take_peaks(&mut self) -> Result<[u8; 6], FrontEndError> {
+        let mut pk = [0u8; 6];
+        self.spi.read_data(PKHMIN, &mut pk)?;
+        let r29 = self.last_stock.as_ref().and_then(|s| stock_config::reg_of(&s.hy3131, 0x29));
+        if let Some(r29) = r29 {
+            self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
+            self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
         }
-        let value = if self.freq_hz <= 0.0 {
-            0.0
-        } else if period {
-            1.0 / self.freq_hz
-        } else {
-            self.freq_hz
-        };
+        Ok(pk)
+    }
+
+    /// A look at the counters' input, at an RMS result: AD2's peaks since the last one, and the RMS root.
+    fn look(&mut self) -> Result<counter::Look, FrontEndError> {
+        let mut rms = [0u8; 8];
+        self.spi.read_data(0x09, &mut rms[..5])?;
+        rms[4] &= 0x1f;
+        let (lo, hi) = peak_samples(&self.take_peaks()?);
+        Ok(counter::Look { lo, hi, root: (u64::from_le_bytes(rms) as f64).sqrt() })
+    }
+
+    /// Frequency and period: a reading for every gate of the counter (`timing::gate_ticks`), `None` while one runs; 0
+    /// where the input had no whole cycle for it.
+    ///
+    /// The comparator's thresholds follow the input (`counter::Input`). The first gate starts with the first look that
+    /// is all of the settled input: two results go by before it, one from before the settling's end and one that was
+    /// under way then.
+    fn read_counter(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+        let ticks = self.gate_ticks.unwrap_or(timing::gate_ticks(self.config.rate));
+        let (gate, since) = self.counter_gate(counter::preset(ticks))?;
         self.last_error = None;
-        self.last_debug = Some(format!("{dbg}v={value:.6} duty={:.1}%", self.freq_duty));
-        Ok(RawReading {
-            function: self.config.function,
-            range: self.config.range,
-            value,
-            overload: false,
-            timestamp_ns: 0,
-            duty_pct: if self.freq_hz > 0.0 { Some(self.freq_duty) } else { None },
-            internal_temp_c: None,
-            peaks_over: false,
-            extrapolated: false,
-            under: false,
-            count: None,
-        })
+        let mut look = None;
+        if std::mem::take(&mut self.rms_new) {
+            look = Some(self.look()?);
+            if self.looks_to_skip > 0 {
+                self.looks_to_skip -= 1;
+                return Ok(None);
+            }
+        }
+        if self.counter_at.is_none() && look.is_none() {
+            return Ok(None);
+        }
+        let gate = if self.counter_at.is_none() { Gate::Void } else { gate };
+        if let (Gate::Done(_), None) = (gate, self.gate_ticks) {
+            self.counted_at = Some(std::time::Instant::now());
+        }
+        self.last_debug = Some(format!("freq {gate:?} {}ms", since.as_millis()));
+        let Next { start, tell } = self.input.step(gate, since.as_nanos() as u64, timing::ticks_ns(ticks), look);
+        if super::trace() && (look.is_some() || start.is_some() || tell.is_some()) {
+            debug!("freq {look:?} {gate:?} {}ms start {start:02x?}", since.as_millis());
+        }
+        if let Some(Start { r21, ticks }) = start {
+            if self.patches.iter().all(|p| p.0 != 0x21) {
+                self.spi.write(&[0x21 << 1, r21])?;
+            }
+            self.gate_ticks = ticks;
+            self.counter_start(counter::preset(ticks.unwrap_or(timing::gate_ticks(self.config.rate))));
+        }
+        let Some((count, fit)) = tell else { return Ok(None) };
+        let duty_pct = count.and_then(|c| self.input.duty_pct(&c));
+        if super::trace() {
+            debug!("freq told {:?} {fit:?} duty {duty_pct:.1?}", count.map_or(gate, Gate::Done));
+        }
+        let value = match count.map(|c| c.hz(timing::counter_clock_hz(self.cal.crystal().0))) {
+            Some(hz) if self.config.function == WireFunction::Period => 1.0 / hz,
+            hz => hz.unwrap_or(0.0),
+        };
+        // (since the start of its gate: a count may have waited for a look)
+        let waited = self.counted_at.map_or(0, |t| t.elapsed().as_nanos() as u64);
+        let took = count.map_or(since.as_nanos() as u64, |c| timing::ticks_ns(c.ticks.into()) + waited);
+        Ok(Some(RawReading {
+            overload: fit == Fit::Over,
+            under: fit == Fit::Under,
+            duty_pct,
+            aperture_ns: Some(took),
+            ..RawReading::from_value(self.config.function, self.config.range, value, 0)
+        }))
     }
 
     /// Capacitance as the stock measures it (`cap.rs`), so that the factory's points (`cali_6_*`) apply as they are:
@@ -1104,21 +1097,16 @@ impl<R: Shift595> StockFrontEnd<R> {
         if cap::is_ramp(self.config.range) {
             return self.read_cap_ramp();
         }
-        // CTSTA, CTC, CTB, CTA and INTF in one read (reading INTF clears it; nothing else reads it on these rows)
-        let mut b = [0u8; 11];
-        self.spi.read_data(CTSTA, &mut b)?;
-        let u24 = |i: usize| u32::from(b[i]) | (u32::from(b[i + 1]) << 8) | (u32::from(b[i + 2]) << 16);
-        let (ctsta, ctc, ctb, cta, intf) = (b[0], u24(1), u24(4), u24(7), b[10]);
-        let since = self.cap_gate_at.map_or(Duration::ZERO, |t| t.elapsed());
-        let dbg =
-            format!("cap ctc={ctc} ctb={ctb} cta={cta:06x} ctsta={ctsta:02x} intf={intf:02x} {}ms ", since.as_millis());
-        match cap::gate(ctsta, ctc, ctb, cta, intf) {
+        let preset = counter::preset(cap::GATE_TICKS);
+        let (gate, since) = self.counter_gate(preset)?;
+        let dbg = format!("cap {gate:?} {}ms ", since.as_millis());
+        match gate {
             Gate::Done(count) => {
-                self.cap_gate_reset();
-                self.cap_decode(count, dbg)
+                self.counter_start(preset);
+                self.cap_decode(cap::osc_count(count.high, count.cycles), dbg)
             }
             Gate::Void => {
-                self.cap_gate_reset();
+                self.counter_start(preset);
                 self.last_debug = Some(format!("{dbg}void"));
                 Ok(None)
             }
@@ -1201,26 +1189,10 @@ impl<R: Shift595> StockFrontEnd<R> {
     fn cap_start(&mut self) {
         self.cap_history.clear();
         if cap::is_ramp(self.config.range) {
-            self.cap_gate_at = None;
             self.cap_ramp = CapRamp::Resting(std::time::Instant::now());
         } else {
-            self.cap_gate_reset();
+            self.counter_start(counter::preset(cap::GATE_TICKS));
         }
-    }
-
-    /// A new gate as the stock's `RIGOL_ADC_CountReset` starts one: ENCTR off (which ends a gate still counting, and
-    /// flags it), CTA's preset in one write from 1Bh, ENCTR on; then INTF read, so that the flag is the new gate's. The
-    /// gate opens on the oscillator's next edge.
-    fn cap_gate_reset(&mut self) {
-        let Some(r20) = self.last_r20 else { return };
-        let p = cap::GATE_PRESET;
-        let _ = self.spi.write(&[0x20 << 1, r20 & !0x02]);
-        thread::sleep(Duration::from_micros(10));
-        let _ = self.spi.write(&[0x1b << 1, 0x00, (p >> 8) as u8, (p >> 16) as u8]);
-        let _ = self.spi.write(&[0x20 << 1, r20 | 0x02]);
-        let mut intf = [0u8; 1];
-        let _ = self.spi.read_data(0x1e, &mut intf);
-        self.cap_gate_at = Some(std::time::Instant::now());
     }
 
     /// One of the stock's CAP rows (26 register pairs), written as its `ADCInitial` writes it.
@@ -1247,7 +1219,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         if super::trace() {
             debug!("cap OL ({why}, range {})", self.config.range);
         }
-        self.cap_gate_reset();
+        self.counter_start(counter::preset(cap::GATE_TICKS));
         self.last_debug = Some(format!("{dbg}{why}: overload"));
         self.last_error = None;
         Ok(Some(self.cap_reading(f64::INFINITY, true, false)))
@@ -1260,6 +1232,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             value,
             overload,
             timestamp_ns: 0,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
@@ -1391,6 +1364,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             value: t.unwrap_or(f64::NAN),
             overload: t.is_none(),
             timestamp_ns: at,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: cj,
             peaks_over: false,
@@ -1441,6 +1415,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     value,
                     overload,
                     timestamp_ns: at,
+                    aperture_ns: None,
                     duty_pct: None,
                     internal_temp_c: None,
                     peaks_over,
@@ -1517,19 +1492,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             ad.as_slice()
         );
 
-        // AC volts: the peak hold of AD2's samples since the last result - at the rail, the input clipped - then
-        // cleared for the next (ENPKH off clears it, on again it holds)
+        // AC volts: the peak hold of AD2's samples since the last result - at the rail, the input clipped
         let peaks_over = if self.config.function == WireFunction::Acv {
-            let mut pk = [0u8; 6];
-            self.spi.read_data(PKHMIN, &mut pk)?;
-            let r29 = self
-                .last_stock
-                .as_ref()
-                .and_then(|s| (0..26).find(|&i| s.hy3131[2 * i] == 0x29).map(|i| s.hy3131[2 * i + 1]));
-            if let Some(r29) = r29 {
-                self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
-                self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
-            }
+            let pk = self.take_peaks()?;
             dbg.push_str(&format!("pk={pk:02x?} "));
             peaks_at_rail(&pk)
         } else {
@@ -1574,6 +1539,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             value,
             overload,
             timestamp_ns: at,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over,
@@ -1596,27 +1562,44 @@ fn settle_ms(rate: WireRate) -> u64 {
     }
 }
 
+/// The same for frequency and period, whatever the rate, coming from `was`: 100 ms, which with the RMS result under way
+/// then is 107 ms (`read_counter`). From a function that lets DC through, 500 ms for the input's coupling capacitor to
+/// charge, as AC volts takes.
+fn counter_settle_ms(was: WireFunction) -> u64 {
+    match was {
+        WireFunction::Acv | WireFunction::Freq | WireFunction::Period => 100,
+        _ => 500,
+    }
+}
+
 impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError> {
         if self.probe.take().is_some() {
             // the row goes out whole; the chip runs the probe's AD1 timing, so a row at that one restarts AD1 (apply)
             self.last_r22 = Some(PROBE_R22);
         }
-        self.config = config;
+        let was = std::mem::replace(&mut self.config, config);
         self.cmp_armed = None;
         match self.compute_for(config) {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());
                 self.last_error = None;
                 self.apply(&stock)?;
-                if config.function == WireFunction::Cap {
-                    self.cap_start();
-                } else {
-                    self.cap_ctr_restart();
+                let mut settle = settle_ms(config.rate);
+                match config.function {
+                    WireFunction::Cap => self.cap_start(),
+                    WireFunction::Freq | WireFunction::Period => {
+                        let counted = matches!(was.function, WireFunction::Freq | WireFunction::Period);
+                        self.input =
+                            if counted { self.input.on(config.range) } else { counter::Input::new(config.range) };
+                        self.looks_to_skip = 2;
+                        self.counter_at = None;
+                        settle = counter_settle_ms(was.function);
+                    }
+                    _ => {}
                 }
                 info!("configure range={} rate={}", config.range, config.rate as u8);
-                self.settle_until =
-                    Some(std::time::Instant::now() + std::time::Duration::from_millis(settle_ms(self.config.rate)));
+                self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_millis(settle));
                 self.gate.reset();
                 Ok(())
             }
@@ -1656,7 +1639,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             return Err(FrontEndError::Unsupported);
         }
         if matches!(self.config.function, WireFunction::Freq | WireFunction::Period) {
-            return self.read_counter(self.config.function == WireFunction::Period).map(Some);
+            return self.read_counter();
         }
         if self.config.function == WireFunction::Cap {
             return self.read_cap();
@@ -1811,21 +1794,13 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             return Err(FrontEndError::Invalid);
         }
         let r34 = stock_config::power_r34(self.power_xy);
-        let (mut y, mut x, mut pk) = ([0u8; 8], [0u8; 8], [0u8; 6]);
+        let (mut y, mut x) = ([0u8; 8], [0u8; 8]);
         self.spi.read_data(0x06, &mut y)?;
         self.spi.write(&[0x34 << 1, r34 & !stock_config::SDO23])?;
         let xr = self.spi.read_data(0x06, &mut x);
         self.spi.write(&[0x34 << 1, r34])?;
         xr?;
-        self.spi.read_data(PKHMIN, &mut pk)?;
-        let r29 = self
-            .last_stock
-            .as_ref()
-            .and_then(|s| s.hy3131.as_chunks::<2>().0.iter().find(|p| p[0] == 0x29).map(|p| p[1]));
-        if let Some(r29) = r29 {
-            self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
-            self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
-        }
+        let pk = self.take_peaks()?;
         // DC power with its volts at the load: AD1's latest count on Sense LO
         let sense = if self.config.function == WireFunction::DcPower && self.config.power_sense {
             let mut d = [0u8; 3];
@@ -1938,10 +1913,8 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
 
     fn write_reg(&mut self, reg: u8, val: u8) -> Result<(), FrontEndError> {
         self.spi.write(&[reg << 1, val])?;
-        match reg {
-            0x20 => self.last_r20 = Some(val),
-            0x25 => self.last_r25 = Some(val),
-            _ => {}
+        if reg == 0x20 {
+            self.last_r20 = Some(val);
         }
         Ok(())
     }
@@ -2234,17 +2207,6 @@ mod tests {
     }
 
     use super::super::frontend::{AdRaw, WireFunction, WireRate};
-
-    #[test]
-    fn counter_vals_follow_the_hy3131_formula() {
-        // counter preset 0: f = CTB / CTA * SYSCLK, nominal in the tests (the app sets the meter's crystal)
-        let (khz, duty) = counter_vals(0, 262_144, 262_144, 0);
-        assert!((khz - 4915.2).abs() < 0.01);
-        assert_eq!(duty, 0.0);
-        let (khz, duty) = counter_vals(131_072, 262_144, 524_288, 0);
-        assert!((khz - 2457.6).abs() < 0.01);
-        assert!((duty - 25.0).abs() < 0.01);
-    }
 
     #[test]
     fn dc_current_decodes_the_raw_ad1_count() {

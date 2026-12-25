@@ -388,6 +388,20 @@ impl CoreMeter {
         let _ = self.call(Command::Rate(rate));
     }
 
+    /// The counter's gate, as a program asks for it, until another function is chosen.
+    pub fn set_gate(&mut self, rate: Rate) {
+        let _ = self.call(Command::Gate(rate));
+    }
+
+    /// The rate in force, as the rate button shows it: the counter's gate, a function's own where the manual fixes it,
+    /// else the one set.
+    pub fn rate_in_force(&self) -> Rate {
+        match self.settings.function {
+            Function::Freq | Function::Period => self.snap.setup.gate,
+            f => Rate::fixed_for(f).unwrap_or(self.settings.rate),
+        }
+    }
+
     pub fn set_sensor_type(&mut self, ty: SensorType) {
         if ty != self.settings.sensor_type {
             let _ = self.call(Command::Sensor(ty));

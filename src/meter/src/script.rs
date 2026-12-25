@@ -771,8 +771,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             }
         }
         "rate" => {
-            // the rate in effect, as the rate button shows it: a function's own where the manual fixes it
-            let c = match Rate::fixed_for(s.function).unwrap_or(s.rate) {
+            let c = match app.meter.rate_in_force() {
                 Rate::Slow => "S",
                 Rate::Medium => "M",
                 Rate::Fast => "F",

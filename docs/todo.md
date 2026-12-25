@@ -118,13 +118,3 @@ sheet's 120 %); AC volts 10 V has AD2's counts of 1 V but its front end is not m
 
 AC current reads through the same RMS converter as AC volts and likely clips a high crest the same way; its rows
 have no peak hold yet. To find out on a current source with pulses, then the same watch.
-
-### Frequency on whole cycles
-
-FREQ and PERIOD restart the counter every 55 ms and read it mid-cycle: a cycle of quantization in every window. It is
-worst at mains frequency, where a window holds fewer than three cycles: 50 Hz is reported to read up to 5 Hz up and
-down (issue #127), and the windows simulated on a PC scatter as much. The chip's own gate - CTA preset, `CTF` at its
-end, as capacitance runs it - holds whole cycles only, good to one SYSCLK tick. A gate with no input edge yet does not
-start: CTA stays at its preset.
-
-- **To do:** FREQ and PERIOD on the chip's gates, with a gate long enough for the slowest input and a timeout for none.

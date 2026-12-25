@@ -97,15 +97,18 @@ pub fn auto_top(f: Function) -> u8 {
 }
 
 /// The range autorange moves to from `r` after a reading of `v` there (`saturated`: the converter's code was at its
-/// rail, so the value says only "too much"). Frequency and period stay on their first range: theirs is the input
-/// amplitude, not the reading.
+/// rail, so the value says only "too much"). Frequency and period stay: theirs is the input's amplitude, not the
+/// reading, and the front end says when to leave it (`ConvFlags::RANGE_UP`, `RANGE_DOWN`).
 pub fn autorange(f: Function, r: u8, v: f64, saturated: bool) -> u8 {
     let n = count(f);
-    if n <= 1 || matches!(f, Function::Freq | Function::Period) {
+    if n <= 1 {
         return 0;
     }
     let top = auto_top(f);
     let r = r.min(top);
+    if matches!(f, Function::Freq | Function::Period) {
+        return r;
+    }
     let a = v.abs();
     if saturated || !a.is_finite() {
         return (r + 1).min(top);
@@ -162,7 +165,7 @@ mod tests {
                 for r in 0..=top {
                     let t = autorange(f, r, v, false);
                     if f == Function::Freq {
-                        assert_eq!(t, 0);
+                        assert_eq!(t, r);
                         continue;
                     }
                     assert_eq!(autorange(f, t, v, false), t, "{f:?}: {v} from range {r} goes to {t} and moves on");
@@ -200,7 +203,7 @@ mod tests {
     #[test]
     fn fixed_and_counter_functions_stay() {
         assert_eq!(autorange(Function::Cont, 0, 5.0, false), 0);
-        assert_eq!(autorange(Function::Freq, 0, 1e6, false), 0);
+        assert_eq!(autorange(Function::Freq, 3, 1e6, false), 3);
         assert!(!overloads(Function::Freq, 0, 1e6) && !overloads(Function::Cont, 0, 5e3), "the front end flags theirs");
         assert!(overloads(Function::Dcv, 0, f64::NAN), "no number is no reading within the range");
     }

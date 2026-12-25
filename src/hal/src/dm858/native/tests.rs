@@ -427,12 +427,17 @@ impl FrontEnd for Watched {
             }
             return Ok(None);
         }
+        // a result every other read, as while a gate runs
+        if !self.reads.is_multiple_of(2) {
+            return Ok(None);
+        }
         Ok(Some(RawReading {
             function: self.cfg.function,
             range: self.cfg.range,
             value: 50.0,
             overload: false,
             timestamp_ns: 0,
+            aperture_ns: None,
             duty_pct: Some(50.0),
             internal_temp_c: None,
             peaks_over: false,
@@ -484,6 +489,7 @@ impl FrontEnd for Watched {
             value: code as f64,
             overload: false,
             timestamp_ns: 0,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
@@ -616,8 +622,8 @@ fn the_functions_not_watched_go_through_the_old_read() {
     let mut n = watched(&clock, 6_250 * US);
     n.configure(config(WireFunction::Freq), 0).unwrap();
     let got = poll_until(&mut n, &clock, 0, 50 * MS);
-    assert_eq!(got.len(), 1, "a held counter value is one conversion");
-    assert!(n.inner().reads > 1);
+    assert!(got.len() > 1);
+    assert_eq!(got.len() as u64, n.inner().reads / 2, "each result is a conversion, the same value or not");
     assert_eq!(got[0].aux, Some(50.0));
 }
 

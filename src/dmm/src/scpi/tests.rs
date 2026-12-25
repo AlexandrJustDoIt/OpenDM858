@@ -61,6 +61,7 @@ impl Instrument for TestMeter {
             Change::Function(f) => Command::Function(f),
             Change::Range(r) => Command::Range(r),
             Change::Rate(r) => Command::Rate(r),
+            Change::Gate(r) => Command::Gate(r),
             Change::Rel(on) => Command::Rel(on),
             Change::Reference(v) => Command::Reference(v),
             Change::Calc(c) => Command::Calc(c),
@@ -433,6 +434,28 @@ fn each_function_keeps_its_own_settings() {
     assert_eq!(r.q("VOLT:RANG?"), "+1.00000000E+03");
     assert_eq!(r.errors(1), vec![code::DATA_OUT_OF_RANGE]);
     assert_eq!(r.q("VOLT:RANG? MIN"), "+1.00000000E-01");
+}
+
+#[test]
+fn the_counters_gate_is_the_programs_aperture() {
+    let mut r = Rig::with_input(Language::Truevolt, 1000.0);
+    r.cmd("CONF:VOLT:DC");
+    let nplc = r.num("VOLT:DC:NPLC?");
+    r.cmd("CONF:FREQ");
+    assert_eq!(r.num("FREQ:APER?"), 0.4, "the meter's own");
+    r.cmd("FREQ:APER 0.02");
+    assert_eq!(r.num("FREQ:APER?"), 0.025);
+    assert!((r.num("READ?") - 1000.0).abs() < 1e-6);
+    assert_eq!(r.num("PER:APER?"), 0.4, "period has its own");
+    // another function's rate is not the gate, and the gate is there again with the function
+    r.cmd("FUNC 'VOLT:DC'");
+    assert_eq!(r.num("VOLT:DC:NPLC?"), nplc);
+    r.cmd("FUNC 'FREQ'");
+    assert_eq!(r.num("FREQ:APER?"), 0.025);
+    // chosen for the function that measures not yet
+    r.cmd("PER:APER 0.1");
+    assert_eq!((r.num("PER:APER?"), r.num("FREQ:APER?")), (0.1, 0.025));
+    assert!(r.errors(1).is_empty());
 }
 
 #[test]

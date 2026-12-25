@@ -7,11 +7,12 @@
 //!
 //! Each reading `read` gives is one conversion, stamped with the caller's time as it ends; the timing table gives
 //! its period and how a reading combines them. The driver settles and gates by itself, so a configure asks for no
-//! settling beyond one discarded conversion. It cannot tell a lost conversion, so none is reported; a missing
-//! calibration it does tell (the core flags those readings uncalibrated). Its overload on a ranged function means
-//! the converter's rail (the core judges the value itself); on continuity and diode it is the verdict. A counter's 0
-//! Hz is no signal. A thermocouple's temperature, which the driver works out by adding temperatures, goes back to
-//! the EMF and the cold junction it came from.
+//! settling beyond one discarded conversion - none of the counters, whose first gate starts with the input settled. It
+//! cannot tell a lost conversion, so none is reported; a missing calibration it does tell (the core flags those
+//! readings uncalibrated). Its overload on a ranged function means the converter's rail (the core judges the value
+//! itself); on continuity and diode it is the verdict; on the counters it says that the input is over the range. A
+//! counter's 0 Hz is no signal. A thermocouple's temperature, which the driver works out by adding temperatures, goes
+//! back to the EMF and the cold junction it came from.
 
 use crate::dm858::frontend::{
     Combine, Config, Configured, ConvFlags, Conversion, Debug, DebugReply, FrontEnd, FrontEndError, Poll, RawReading,
@@ -27,9 +28,6 @@ const POLL_MIN_NS: u64 = 1_000_000;
 const POLL_MAX_NS: u64 = 10_000_000;
 /// How soon to look again while a die probe runs.
 const PROBE_POLL_NS: u64 = 2_000_000;
-/// How long a counter's published value may stand unchanged before it counts again: the driver publishes at least
-/// this often.
-const COUNTER_REPEAT_NS: u64 = 2_000_000_000;
 
 /// The driver and what its readings are part of: the configuration, its epoch, the conversions counted in it.
 pub(super) struct Polled<F> {
@@ -63,18 +61,15 @@ impl<F: FrontEnd> Polled<F> {
     }
 
     /// Whether a value the driver gives now is a new conversion. The DC reads are new when the chip's bytes
-    /// changed, and capacitance gives a value only for a gate or a charge just measured; the AC reads change bytes all
-    /// the time (the fast converter runs), and a counter's published value stands between publications - for those a
-    /// value is new when it changed, or when it stood longer than a conversion can (1.5 periods for AC, as the DC gate
-    /// has it; 2 s for a counter).
+    /// changed, and frequency, period and capacitance give a value only for a gate or a charge just measured; the AC
+    /// reads change bytes all the time (the fast converter runs) - for those a value is new when it changed, or when it
+    /// stood longer than a conversion can (1.5 periods, as the DC gate has it).
     fn is_new(&self, f: WireFunction, value: f64, now_ns: u64) -> bool {
         let Some((bits, at)) = self.last else { return true };
-        let repeat = match f {
-            WireFunction::Acv | WireFunction::Aci => self.timing.period_ns.saturating_mul(3) / 2,
-            WireFunction::Freq | WireFunction::Period => COUNTER_REPEAT_NS,
-            _ => return true,
-        };
-        value.to_bits() != bits || now_ns.saturating_sub(at) >= repeat
+        if !matches!(f, WireFunction::Acv | WireFunction::Aci) {
+            return true;
+        }
+        value.to_bits() != bits || now_ns.saturating_sub(at) >= self.timing.period_ns.saturating_mul(3) / 2
     }
 
     pub(super) fn inner(&self) -> &F {
@@ -97,8 +92,11 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
     let mut value = raw.value;
     let mut aux = None;
     if raw.overload {
-        let ranged = range::range_count(f) > 0 && !counter;
-        flags.insert(if ranged { ConvFlags::SATURATED } else { ConvFlags::OVERLOAD });
+        flags.insert(match range::range_count(f) {
+            _ if counter => ConvFlags::RANGE_UP,
+            0 => ConvFlags::OVERLOAD,
+            _ => ConvFlags::SATURATED,
+        });
     }
     if raw.peaks_over {
         flags.insert(ConvFlags::PEAKS_OVER);
@@ -107,11 +105,14 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
         flags.insert(ConvFlags::EXTRAPOLATED);
     }
     if raw.under {
-        flags.insert(ConvFlags::UNDERRANGE);
+        flags.insert(if counter { ConvFlags::RANGE_DOWN } else { ConvFlags::UNDERRANGE });
     }
     if counter {
         if raw.value.is_nan() || raw.value <= 0.0 {
-            flags.insert(ConvFlags::NO_SIGNAL);
+            // (an input over the range is one, counted or not)
+            if !raw.overload {
+                flags.insert(ConvFlags::NO_SIGNAL);
+            }
             value = f64::NAN;
         }
         aux = raw.duty_pct.map(|d| d as f32);
@@ -135,7 +136,8 @@ impl<F: FrontEnd> Polled<F> {
         self.epoch += 1;
         self.index = 0;
         self.last = None;
-        self.timing = Timing { settle_ns: 0, discard: 1, ..timing::timing(&cfg) };
+        let counter = matches!(cfg.function, WireFunction::Freq | WireFunction::Period);
+        self.timing = Timing { settle_ns: 0, discard: u16::from(!counter), ..timing::timing(&cfg) };
         Ok(Configured { epoch: self.epoch, timing: self.timing, cal: self.fe.calibration_id() })
     }
 
@@ -152,7 +154,7 @@ impl<F: FrontEnd> Polled<F> {
             epoch: self.epoch,
             index: self.index,
             t_end_ns: now_ns,
-            aperture_ns: self.timing.period_ns,
+            aperture_ns: raw.aperture_ns.unwrap_or(self.timing.period_ns),
             value,
             code: 0,
             flags,
@@ -278,6 +280,7 @@ impl FrontEnd for Fixed {
             value: self.input,
             overload,
             timestamp_ns: self.reads * 1_000_000,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
@@ -323,6 +326,44 @@ mod tests {
             assert_eq!((x.epoch, x.index, x.t_end_ns, x.value), (1, k, 10 + k, 1.5));
         }
         assert_eq!(a.configure(cfg(WireFunction::Dcv, -1), 0), Err(FrontEndError::Invalid), "the core autoranges");
+    }
+
+    /// A driver with one reading to give.
+    struct Gate(RawReading);
+
+    impl FrontEnd for Gate {
+        fn configure(&mut self, _: Config) -> Result<(), FrontEndError> {
+            Ok(())
+        }
+
+        fn read(&mut self) -> Result<Option<RawReading>, FrontEndError> {
+            Ok(Some(self.0))
+        }
+
+        fn config(&self) -> Config {
+            cfg(self.0.function, self.0.range)
+        }
+    }
+
+    #[test]
+    fn a_counter_asks_for_its_range_and_says_how_long_it_counted() {
+        let took = Some(109_000_000);
+        let of = |hz, overload, under| {
+            let raw = RawReading::from_value(WireFunction::Freq, 1, hz, 0);
+            let mut a = Polled::new(Gate(RawReading { overload, under, aperture_ns: took, ..raw }));
+            let c = a.configure(cfg(WireFunction::Freq, 1), 0).unwrap();
+            assert_eq!((c.timing.settle_ns, c.timing.discard), (0, 0), "its first gate is of the settled input");
+            let Ok(Poll::New(c)) = a.poll(500_000_000) else { panic!("a conversion") };
+            assert_eq!(c.t_start_ns(), 391_000_000);
+            (c.value, c.flags)
+        };
+        assert_eq!(of(50.0, false, false), (50.0, ConvFlags::NONE));
+        assert_eq!(of(50.0, true, false), (50.0, ConvFlags::RANGE_UP));
+        assert_eq!(of(50.0, false, true), (50.0, ConvFlags::RANGE_DOWN));
+        let (value, flags) = of(0.0, false, true);
+        assert!(value.is_nan() && flags == ConvFlags::NO_SIGNAL | ConvFlags::RANGE_DOWN);
+        let (value, flags) = of(0.0, true, false);
+        assert!(value.is_nan() && flags == ConvFlags::RANGE_UP, "over the range, told without a count");
     }
 
     /// A driver with a die probe: it reads nothing for `pause` reads after one starts, then has the
@@ -436,20 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn a_value_held_between_publications_is_one_conversion() {
-        // the fixed driver gives the same value on every read, like a counter between its publications
-        let mut sim = Fixed::new();
-        sim.set_input(50.0);
-        let mut a = Polled::new(sim);
-        a.configure(cfg(WireFunction::Freq, 0), 0).unwrap();
-        let mut got = 0;
-        for t in 0..1000u64 {
-            if let Ok(Poll::New(_)) = a.poll(t * 1_000_000) {
-                got += 1;
-            }
-        }
-        assert_eq!(got, 1, "a second of reads, one publication");
-        assert!(matches!(a.poll(2_100_000_000), Ok(Poll::New(_))), "a steady signal counts again after 2 s");
+    fn an_rms_value_read_again_is_one_conversion() {
         // ACV: the same RMS value again within 1.5 periods is no new conversion; after them it is
         let mut sim = Fixed::new();
         sim.set_input(1.0);
@@ -458,10 +486,13 @@ mod tests {
         assert!(matches!(a.poll(0), Ok(Poll::New(_))));
         assert!(matches!(a.poll(10_000_000), Ok(Poll::Pending { .. })));
         assert!(matches!(a.poll(81_000_000), Ok(Poll::New(_))));
-        // DCV: the chip's bytes tell, every read the driver gives is new
-        let mut a = Polled::new(Fixed::new());
-        a.configure(cfg(WireFunction::Dcv, 2), 0).unwrap();
-        assert!(matches!(a.poll(0), Ok(Poll::New(_))) && matches!(a.poll(1), Ok(Poll::New(_))));
+        // DCV: the chip's bytes tell, every read the driver gives is new; and so is every gate of the counter, the
+        // same frequency or not
+        for f in [WireFunction::Dcv, WireFunction::Freq] {
+            let mut a = Polled::new(Fixed::new());
+            a.configure(cfg(f, 0), 0).unwrap();
+            assert!(matches!(a.poll(0), Ok(Poll::New(_))) && matches!(a.poll(1), Ok(Poll::New(_))), "{f:?}");
+        }
     }
 
     #[test]
