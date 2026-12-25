@@ -1,12 +1,12 @@
 #!/bin/sh
 # restore-stock.sh - restore the stock Rigol DM858 boot loader so the meter boots stock firmware.
 #
-# Use this when OpenDM858 was installed but "Boot Default -> Stock" does not bring the stock
+# Use this when OpenDM858 was installed but "Starts with -> Stock" does not bring the stock
 # firmware back (the falcon loader keeps booting p10). It writes the original stock loader
-# back to the eMMC user area (first 4 MiB, sector 16) and clears the recovery boot flag.
+# back to the eMMC user area (from sector 16 on) and clears the recovery boot flag.
 #
-# This does NOT touch the stock system, calibration (/rigol/data, p15), or the OpenDM858
-# image in p10 (OpenDM858 stays in the recovery slot p10; this only restores the stock loader).
+# This does NOT touch the partition table, the stock system, calibration (/rigol/data, p15), or the
+# OpenDM858 image in p10 (OpenDM858 stays in the recovery slot p10; this only restores the stock loader).
 #
 # Runs on your PC over SSH into the meter running OpenDM858.
 # DRY RUN by default - nothing is written until you pass --yes.
@@ -94,12 +94,12 @@ rsh "echo -n '  p9 head:     '; dd if=$P9 bs=1 count=16 2>/dev/null | od -An -tx
 
 echo
 echo "This will:"
-echo "  1) write the STOCK loader (4 MiB) to $DEV  (sector 0-8191, includes sector 16 boot0)"
+echo "  1) write the STOCK loader to $DEV  (sectors 16-8191; boot0 is at sector 16)"
 echo "  2) restore p6 boot magic to ANDROID!  (so the stock loader boots the stock system)"
 echo "  3) clear the boot-recovery flag in p9 (misc)"
 echo "  4) sync"
 echo
-echo "It will NOT touch: stock system, calibration (/rigol/data, p15), or the OpenDM858 image in p10."
+echo "It will NOT touch: partition table, stock system, calibration (/rigol/data, p15), or the OpenDM858 image in p10."
 echo "Afterwards: COLD power cycle the meter (power off, wait 10 s, power on) - not a warm reboot."
 echo
 
@@ -116,8 +116,9 @@ say "verifying copy on device ..."
 RSZ=$(rsh "wc -c < $RIMG" 2>/dev/null | tr -d '\r ')
 [ "$RSZ" = "4194304" ] || die "copy size mismatch on device: $RSZ"
 
-say "writing stock loader to $DEV (first 4 MiB) ..."
-rsh "dd if=$RIMG of=$DEV bs=1048576 count=4 conv=notrunc && sync"
+# from sector 16 on: before it the image holds the partition table of the meter it was read from
+say "writing stock loader to $DEV (sectors 16-8191) ..."
+rsh "dd if=$RIMG of=$DEV bs=512 skip=16 seek=16 count=8176 conv=notrunc && sync"
 
 say "restoring p6 magic to ANDROID! ..."
 rsh "printf 'ANDROID!' | dd of=$P6 bs=1 seek=0 count=8 conv=notrunc"

@@ -185,7 +185,7 @@ two paths differ only in who loads them.
 
 A release is the boot image (`opendm858-boot.img`) and its falcon loader (`u-boot-sunxi-with-spl.bin`), packed
 together in `OpenDM858Update.GEL`. Every path keeps the release's loader in the meter for the boot choice
-(`/data/opendm858/u-boot-sunxi-with-spl.bin`, which Boot Default puts at sector 16). The image and its loader
+(`/data/opendm858/u-boot-sunxi-with-spl.bin`, which *Starts with* puts at sector 16). The image and its loader
 go in together. Three paths, after the rules they share.
 
 **What no install leaves behind: a meter that boots nothing.** Each write is ordered so that a power cut at any
@@ -199,8 +199,8 @@ point, or a write that fails, leaves a meter that boots one system or the other:
   way (kept in `/data/opendm858/opendm858-p10-backup.img`).
 - **A loader is checked the way the boot ROM checks it** (the eGON checksum over its length). A damaged loader
   file is refused before anything is written; a loader at sector 16 whose checksum fails - a write that stopped
-  half way - is replaced by the next install, and `default stock` or Boot Default (off) put the stock loader back
-  over it.
+  half way - is replaced by the next install, and `default stock` or *Starts with: Stock* put the stock loader
+  back over it.
 - **An image without its loader must suit the one at sector 16**: its header's addresses are checked with the
   falcon SPL's own rules (`uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to). One outside them
   is refused, with the advice to put its release's loader next to it.
