@@ -145,7 +145,7 @@ PAGE = """<!DOCTYPE html>
   <button onclick="cmd('reset')">Reset</button>
 </div>
 <div class="bar">
-  <input id="entry" placeholder="script line: input 10 / calc rel / tap 100 200 / expect ..." />
+  <input id="entry" placeholder="script line: input 10 / rel on / tap 100 200 / expect ..." />
   <button onclick="sendEntry()">Run</button>
   <button onclick="cmd('input 10')">input 10</button>
   <button onclick="cmd('input 0.1')">input 0.1</button>

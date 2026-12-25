@@ -77,19 +77,23 @@ packet (error report `1800h`: data type not recognised, virtual channel invalid)
 with `echo 1 > /sys/module/panel_rigol_jd9365/parameters/test_sleep` while the watch is on: the screen goes dark and
 comes back, and the kernel log says so.
 
-**Black screens.** The picture sometimes goes black while the backlight stays on. Everything before the glass keeps
-working: the app draws, the video runs (the TCON's underflow flag stays clear, and the panel's error reports show no
-damaged packet), and the panel is awake and answers reads. A display-on (DCS `29h`) alone brings the picture back;
-one came back by itself after a few seconds. No read shows the state: the status addresses answer the same with the
-display on and off, to DCS and generic reads alike. The cause is not known. The watch's stops are not it: a black
-screen came with the watch off. The one difference left from the stock's video was the TCON's line gap - `TRI0`
-block space 951 against the stock's 952 - and `0022` writes the stock's.
-The memory bus the display reads its frames over was set up differently from the stock's too. Mainline U-Boot limited
-every master's bandwidth in 1 µs windows, put the CPU first and ran the bus at 300 MHz, from a table whose port names
-it calls probably wrong; the stock's boot loader leaves every master unlimited and runs the bus at 400 MHz. Ours now
-does the same (`kernel/sunxi/uboot/patches/0002`), and the kernel keeps the DRAM controller's bus gate on, as the stock
-does (`0023`), so its registers read true and can be compared. One black screen ended the moment a browser started
-fetching the meter's screen again: a burst of memory traffic after a quiet spell.
+**Black screens.** On one meter the picture went black at times while the backlight stayed on. Everything before the
+glass kept working: the app drew, the video ran (the TCON's underflow flag stayed clear, and the panel's error reports
+showed no damaged packet), and the panel was awake and answered reads. A display-on (DCS `29h`) alone brought the
+picture back; one came back by itself after a few seconds, and one the moment a browser started fetching the meter's
+screen again: a burst of memory traffic after a quiet spell. No read shows the state: the status addresses answer the
+same with the display on and off, to DCS and generic reads alike. The watch's stops are not it: a black screen came with
+the watch off. Two settings differed from the stock's, and both are now set as the stock sets them:
+
+- **The TCON's line gap** (`0022`): `TRI0` block space 952, where mainline writes 951. A black screen still came with
+  this one alone.
+- **The memory bus** the display reads its frames over (`kernel/sunxi/uboot/patches/0002`): every master unlimited, the
+  bus at 400 MHz. Mainline U-Boot limits every master's bandwidth in 1 µs windows, puts the CPU first and runs the bus
+  at 300 MHz, from a table whose port names it calls probably wrong. The kernel keeps the DRAM controller's bus gate on,
+  as the stock does (`0023`), so its registers read true and can be compared.
+
+With both, none was seen in the first three days (2026-12-22 to 25, the meter running throughout). The cause is not
+proven beyond that.
 
 The sequence matters beyond waking the panel: another unit's JD9365 sequence (the DHO900's) also lights it, but the
 picture flickers and looks washed out - with its own gate-in-panel map (page 2) and page 4 settings; its VCOM and gamma

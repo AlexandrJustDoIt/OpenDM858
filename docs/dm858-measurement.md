@@ -28,19 +28,19 @@ changed once made, and it carries:
 
 ## The rate: an averaging window
 
-A reading averages the conversions of a window: Fast 25 ms, Medium 100 ms, Slow 400 ms (`core/timing.rs`). Medium
-and Slow are whole cycles of both 50 Hz and 60 Hz, so mains hum picked up by the input averages out wherever the meter
-is used; Fast is not, and does not reject it. The converter's period per configuration comes from the register rows
-the stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, held to the rows by a test; the
-digits each rate shows are in [resolution.md](resolution.md)): DCV
-converts every 6.25 ms (16 conversions a Medium reading), DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise
-(the chopped rows: 25.8 ms measured), continuity every 1.56 ms (the chip's fastest, the stock's row: the beeper judges
-each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as
-measured on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends
-on a whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
-docs/components/RTC.md). AC readings combine
-their conversions in quadrature, periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its
-aperture.
+A reading averages the conversions of a window: Fast 25 ms, Medium 100 ms, Slow 400 ms (`core/timing.rs`). Medium and
+Slow are whole cycles of both 50 Hz and 60 Hz, so mains hum picked up by the input averages out wherever the meter is
+used; Fast is not, and does not reject it. The converter's period per configuration comes from the register rows the
+stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, held to the rows by a test; the digits
+each rate shows are in [resolution.md](resolution.md)): DCV converts every 6.25 ms (16 conversions a Medium reading),
+DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise (the chopped rows: 25.8 ms measured), continuity every 1.56 ms
+(the chip's fastest, the stock's row: the beeper judges each conversion, so a short contact is heard), ACV every 13.3 ms
+and ACI every 53.3 ms (the RMS converter's results, as measured on the meter). Frequency, period and capacitance have no
+rate. Frequency and period take a result from the counter's windows once they hold enough cycles, 0.3 to 2 s apart, by
+the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`, [components/RTC.md](components/RTC.md));
+capacitance takes one from each gate that ends on a whole cycle (0.85 s), or from a charge on 1 mF and 10 mF
+([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)). AC readings combine their conversions in quadrature,
+periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its aperture.
 
 ## Settling, autorange, losses
 
@@ -147,8 +147,9 @@ reach the threshold at all - the input network itself settles too. The rules:
 - **Diode:** within 30 mV of zero (until 40 mV) the same continuous beep; a good junction, 30 mV to 2 V (until it
   leaves 25 mV to 2.05 V), one 100 ms chirp once two conversions in a row say so - a conversion caught while the
   probes land on a short or leave it does not chirp.
-- **Limits:** a reading outside them sounds until one is inside or the limits go off.
 - Another function ends a beep at once; HOLD ends it, as no conversion is taken.
+- The limit test's sounds are not the core's but the app's: one after a verdict has held
+  (`src/meter/src/app/limit_sound.rs`, [ui.md](ui.md#the-limit-test)).
 - The curtain's Beeper switch mutes all of it (kept in the settings): the rules run on, and what they tell the
   buzzer goes through a gate the app holds (`src/meter/src/app/beep.rs`), so a beep that was sounding stops at once and
   one that is due when the switch goes on again sounds.
@@ -212,10 +213,8 @@ the integration time in power-line cycles: `[SENSe:]<function>:NPLC 0.4|5|20` (F
 rounds up, beyond 20 is 20 and -222), a resolution the fastest rate that reaches it on the range in use. Each function
 keeps its own range, rate and null on SCPI's side, the present function's following the core.
 
-## Checked on the meter, still to come
+## Tests
 
-The core and the trend are tested in simulation (properties under timing jitter and stalls, the settle and discard
-rules mutation-checked). On the meter: the converter's periods and settling per range, the noise per range and rate,
-mains rejection, accuracy against the stock and a reference meter (the top ohm range's calibration units among them,
-see [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)), the autorange and overload points, and a
-native HY3131 front end (conversions from the chip's `INTF` flags, the counter's reciprocal gates).
+The core and the trend are tested in simulation: properties under timing jitter and stalls, the settle and discard
+rules mutation-checked. What was measured on a meter is in
+[dm858-reference-measurements.md](dm858-reference-measurements.md) and [resolution.md](resolution.md).

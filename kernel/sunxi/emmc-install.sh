@@ -71,7 +71,7 @@ P6=${DEV}p6
 P9=${DEV}p9
 P10=${DEV}p10
 P15=${DEV}p15
-# the folder in the meter that keeps the two loaders; the System menu's boot choice reads it too
+# the folder in the meter that keeps the two loaders; System > Starts with in the settings reads it too
 KEEP=${DM858_KEEP:-/data/opendm858}
 YES=""
 [ "${2:-}" = "--yes" ] || [ "${3:-}" = "--yes" ] || [ "${4:-}" = "--yes" ] && YES=1
@@ -257,8 +257,8 @@ flags_set() { # on|off
 
 # IMAGE into p10 so that no power cut leaves a half-written image that boots: the header sector
 # blanked, the rest written and read back, the header sector last and read back. Stopped anywhere
-# with the flags clear, both loaders boot the stock (p6) - our U-Boot's bootcmd and the stock
-# loader's normal path - while the slot holds no image.
+# with the flags clear, the stock loader boots the stock (p6) while the slot holds no image; ours has
+# nothing it can start then (docs/dm858-boot.md, Updating OpenDM858).
 put_image() { # IMAGE
 	dd if=/dev/zero of=$P10 bs=512 count=1 conv=notrunc 2>/dev/null && sync \
 		&& dd if="$1" of=$P10 bs=512 skip=1 seek=1 conv=notrunc 2>/dev/null && holds $P10 0 "$1" 512 \

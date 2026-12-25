@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The trend under random fingers (docs/todo.md, "The trend's gestures under fuzzing"): one and two fingers on the
+//! The trend under random fingers (docs/ui.md, Scripts and tests): one and two fingers on the
 //! chart and beside it - taps, drags, pinches, pans, cancels, a third finger - with readings, clears, spans, scales,
 //! functions, ranges, REL and holds between them, through the screen's own way from a finger to the chart
 //! ([`SlintView::touches`]). After every step what must hold is checked: the view in the history and the time, the

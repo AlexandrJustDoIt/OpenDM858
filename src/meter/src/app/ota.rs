@@ -55,9 +55,9 @@ pub enum Busy {
 
 /// The meter's updates: the settings, what the last look found, and what runs.
 pub struct Ota {
-    /// which releases are offered (System > Updates, kept in the settings)
+    /// which releases are offered (Settings > Updates, kept in the settings)
     pub channel: Channel,
-    /// look once after each start (System > Updates, kept in the settings)
+    /// look once after each start (Settings > Updates, kept in the settings)
     pub at_start: bool,
     /// what the last look found: `None` before one, `Some(None)` nothing newer
     pub found: Option<Option<Release>>,
@@ -239,7 +239,7 @@ impl App {
     }
 
     /// The live meter's look after its start: once, when the network has an address and the clock is set; given up
-    /// after [`START_WAIT`] (System > Updates > Check now still works).
+    /// after [`START_WAIT`] (Settings > Updates > Check now still works).
     pub fn start_ota_check(&mut self) {
         if !self.ota.at_start || self.ota.started || self.ota.busy != Busy::Idle {
             return;

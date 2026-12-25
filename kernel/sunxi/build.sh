@@ -1,16 +1,17 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# build.sh - build the DM858 kernel: mainline Linux 6.12 for Allwinner R40 (ARMv7), our board DTS, the OOS config.
+# build.sh - build the DM858 kernel: mainline Linux 6.12 for Allwinner R40 (ARMv7), our board DTS, sunxi_defconfig with
+# config.fragment on top.
 #
-# The DHO kernel in ../build-base.sh is Rockchip's BSP for the RK3399 and does not apply here. This build uses the
-# kernel.org 6.12.121 source with our small patch series (patches/), no vendor tree. Results in sunxi/out/base/.
+# It uses the kernel.org 6.12.121 source with our small patch series (patches/), no vendor tree. Results in
+# kernel/sunxi/out/base/. At its end it packs the initramfs again (initramfs.sh), which holds the kernel's modules.
 #
 #   kernel/sunxi/build.sh            download if needed, build (about 5-15 minutes on an x86-64 host)
 #   kernel/sunxi/build.sh shell      open a shell in the build container
 #   kernel/sunxi/build.sh image      only make sure the container image is there and print its name
 #
-# Docker is used for the same reason as in ../build-base.sh: one repeatable compiler, and no need to install an ARM
+# Docker is used for one repeatable compiler, and so that nobody needs to install an ARM
 # cross toolchain on the host. The container is x86-64 or arm64; either way it carries Ubuntu's arm-linux-gnueabihf
 # cross compiler.
 set -eu

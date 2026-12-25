@@ -5,7 +5,7 @@
 //! define it), lowest and highest with the readings they came from and when, an exact running total, the drift (the
 //! slope of the least-squares line through the readings over time), the readings a limit test passed and failed, and
 //! the readings that did not count (overloads, no signal) counted apart. They count the readings the core emits,
-//! nothing else, so the screen, the Math page and `CALC:AVER` show the same numbers.
+//! nothing else, so the screen and `CALC:AVER` show the same numbers.
 
 use super::reading::{Reading, Status};
 

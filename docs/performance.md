@@ -4,10 +4,10 @@ The core figures of OpenDM858 on the DM858 itself: boot, screen drawing, CPU loa
 Each table says when, on which build and how it was measured, so it can be measured again after a change. Add new
 figures the same way, and keep the old ones while they are worth comparing against.
 
-The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores (all four run since
-`kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), the CPU speed set
-by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on a
-framebuffer (no vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
+The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores at 1200 MHz, 2 GB RAM, a 1024 x 600 panel at 79.75 Hz
+whose frames are flipped in at the vblank ([dm858-display.md](dm858-display.md)), Linux 6.12. A figure taken on another
+set-up says so: on cpu0 alone ([Cores](#cores)), at 1008 MHz or a speed that followed the load
+([CPU speed](#cpu-speed)), on a framebuffer without flips. Temperatures are in degrees Celsius.
 
 ## Boot
 
@@ -302,10 +302,10 @@ read every 10 s, room air, the meter closed on the bench.
 
 ## Cores
 
-Until `kernel/sunxi/patches/0015-r40-smp.patch` only cpu0 ran, and every figure above (boot, drawing, temperature,
-memory) is from then. The R40's device tree describes four cores without an `enable-method`: on this SoC mainline
-expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in non-secure mode, and ours starts in
-secure mode on both paths. The patch powers the cores up from the kernel instead.
+Without `kernel/sunxi/patches/0015-r40-smp.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08 above
+(drawing, temperature, memory) were taken so. The R40's device tree describes four cores without an `enable-method`: on
+this SoC mainline expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in non-secure mode, and
+ours starts in secure mode on both paths. The patch powers the cores up from the kernel instead.
 
 2026-12-08, RAM boot over FEL (`feature/r40-smp`), the installed app running beside a load test: one busy loop
 pinned to each core (`taskset 1/2/4/8`) for 60 s.

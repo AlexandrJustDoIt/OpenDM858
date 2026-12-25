@@ -257,7 +257,8 @@ What it says:
 ### Capacitance's scatter
 
 2026-12-20, a "22 uF" electrolytic (20.59 uF on a Keysight) on the 100 uF range: 120 readings over two minutes, one a
-gate of the counter (0.853 s and the cycle in progress, about 1 s apart - docs/dm858-hy3131.md, item 4).
+gate of the counter (0.853 s and the cycle in progress, about 1 s apart -
+[dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)).
 
 | Readings | Mean | Scatter (SD) | Reading to reading | Counts of 4.5 digits |
 |---|---|---|---|---|

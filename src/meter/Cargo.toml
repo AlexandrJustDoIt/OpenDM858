@@ -13,7 +13,7 @@ opendm858-dmm.workspace = true
 opendm858-hal.workspace = true
 opendm858-remote.workspace = true
 opendm858-render.workspace = true
-# The UI toolkit (spike): its software renderer, path drawing for icons and the trend, and TrueType fonts
+# The UI toolkit: its software renderer, path drawing for icons and the trend, and TrueType fonts
 # rendered at run time. No windowing backend: the meter drives Slint through its own platform (src/ui).
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "software-renderer-path", "software-renderer-systemfonts", "unstable-fontique-012"] }
 # Slint's own touch event (`platform::InternalEvent::Touch`), which carries a step's time: not public API, so pinned

@@ -24,11 +24,11 @@ The stock is inside its accuracy everywhere: DCV 0.05 %, DCI 0.5 %, 2WR 0.1 %+co
   Fluke (the usual +20 % tolerance), the "100 µF" one 92.5 µF. Every earlier comparison against
   printed values was therefore off by the capacitor, not by the meter.
 - **No CAP scale is fitted to a handheld.** OpenDM858 measures capacitance as the stock does - the same rows, gate
-  and arithmetic (docs/dm858-hy3131.md, item 4) - so the factory's `cali_6_*` points apply as they are; a handheld
-  meter is no calibration reference for them.
+  and arithmetic ([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)) - so the factory's `cali_6_*` points
+  apply as they are; a handheld meter is no calibration reference for them.
 - **DCV/DCI/2WR need no scale work** — the stock agrees with the Fluke to 0.02…0.2 %, so our
-  calibration files (the same ones the stock uses) are good; the remaining check is OpenDM858's
-  own readings at these same five points.
+  calibration files (the same ones the stock uses) are good. OpenDM858's own readings at these points are
+  [below](#opendm858-verification-against-the-fluke-2026-11-26).
 
 ## Related captures (same session)
 
@@ -52,15 +52,11 @@ The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to t
 - [x] **FREQ / PERIOD — verified (1 kHz and 10 kHz generator).** 10 kHz → 9993–9999.7 Hz,
   1 kHz → 995.5–1000.5 Hz (±one count of window quantization), PERIOD 100.00 µs / 1.000–1.003 ms.
   The counter only sees the signal on the 100 mV range (595=0x00, the stock's freq-auto byte);
-  Auto holds it. Details: docs/dm858-hy3131.md §5.
+  Auto holds it. Details: [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured).
 - [x] **DCV — verified.** The stock's calibration is used directly and agrees with the Fluke.
 - [x] **DCI — verified.** Same calibration path as DCV.
 - [x] **2WR — verified.** The 39 Ω resistor reads 38.73 ±0.002 against the Fluke's 38.8–38.9;
   the calibration now comes from the unit's own `/data/opendm858/cal` (copied from the rigol
   partition at first boot).
-- [ ] **SENSOR (temperature)** — the last one: thermocouples B/E/J/K/N/R/S/T, RTD and
+- [ ] **SENSOR (temperature)** — thermocouples B/E/J/K/N/R/S/T, RTD and
   thermistor against a reference.
-
-## Next
-
-The Sensor (temperature) function is the only one left in the checklist above.

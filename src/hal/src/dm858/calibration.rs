@@ -588,11 +588,11 @@ pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
     Some(InUse { points, own, path, full, mine })
 }
 
-/// The file a configuration reads by: none for those decoded without one (frequency and period are counts against the
-/// crystal - whose figure the factory's frequency file gives, [`factory_crystal_ppb`]; the sensor's constants are
-/// provisional). The two top current ranges, 3 A and 10 A, share the stock's top
-/// file, index 5 - neither model has a sixth: the DM858E's is its 3 A calibration (the fine row), the DM858's its
-/// 10 A one (the coarse row).
+/// The file a configuration reads by: none for those without one of their own (frequency and period are counts against
+/// the crystal - whose figure the factory's frequency file gives, [`factory_crystal_ppb`]; a thermocouple's EMF reads
+/// by DC volts' 100 mV file, `stock_hw`). The two top current ranges, 3 A and 10 A, share the stock's top file, index
+/// 5 - neither model has a sixth: the DM858E's is its 3 A calibration (the fine row), the DM858's its 10 A one (the
+/// coarse row).
 pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
     match function {
         // power reads AC current's file for its amps and the user's power points (power_cal) for the rest

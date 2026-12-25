@@ -1,15 +1,15 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# initramfs.sh: build the DM858 test initramfs.
+# initramfs.sh: build the DM858's initramfs, the system the meter runs from RAM.
 #
 #   kernel/sunxi/initramfs.sh    writes kernel/sunxi/initramfs.cpio.gz and .cpio.zst (for the boot image)
 #
-# Contents: busybox (shell, grep, coreutils, devmem, ...), a tiny kdgraphics
-# helper, the display modules (mainline DRM), and opendm858.  /init is busybox init:
-# rcS mounts /proc,/sys,/dev, loads the display modules, shows the boot log on
-# the panel for a while, switches fbcon to graphics mode, and starts the meter
-# UI; a shell is respawned on ttyS0 for debugging.
+# Contents: busybox (shell, grep, coreutils, devmem, ...), opendm858, the modules of the display (mainline DRM), of the
+# Wi-Fi sticks and of the USB Ethernet adapters, the sticks' firmware, dropbear, wpa_supplicant with iw, chrony, and
+# small helpers. /init is busybox init: rcS mounts /proc,/sys,/dev and the meter's partitions, loads the display
+# modules (the console shows on the panel until the meter takes it), switches the console to graphics mode and starts
+# the meter UI, then the network; a shell is respawned on ttyS0 for debugging.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../target/armv7-unknown-linux-musleabihf/release/opendm858"
@@ -217,7 +217,7 @@ if [ -b /dev/mmcblk0p15 ]; then
         || echo "opendm858 init: rigol partition (p15) mount failed"
     if [ -d /rigol/data ]; then
         # everything of ours lives in /data/opendm858: at the FIRST boot the unit's own
-        # calibration moves from /rigol/data into /data/opendm858/cal - the folder is on eMMC
+        # calibration is copied from /rigol/data into /data/opendm858/cal - the folder is on eMMC
         # and stays, so later boots use the copy and never touch the stock files
         if [ ! -s /data/opendm858/cal/cali_6_0.cal ] && [ -z "$(ls -A /data/opendm858/cal 2>/dev/null)" ]; then
             mkdir -p /data/opendm858/cal
@@ -388,8 +388,7 @@ fi
 
 # Start meter UI ASAP (after display is ready) so boot feels fast.
 echo "opendm858 init: starting the meter UI on the panel"
-# Run the meter with real hardware front end when available.
-# HY3131 and 595 actuation enabled by default (validated on hardware). 10A/r6 and Ω 2WR r6 remain blocked in software.
+# Run the meter with real hardware front end when available: it writes the HY3131 and switches the relays (the 595).
 # Override/extend via OPEN_DM_EXTRA_ARGS if needed.
 HY_DEV=""
 for _d in /dev/spidev0.0 /dev/spidev3.0; do
@@ -407,7 +406,8 @@ else
     /opendm858 --live --display </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 fi
 
-# Network/SSH setup in background (do not block UI startup). Default: Static 192.168.50.147 + SSH on.
+# Network/SSH setup in background (do not block UI startup). Default: DHCP, SSH on; a static address starts as
+# 192.168.50.147.
 (
     # The wired interfaces: the meter's own socket, and a USB Ethernet adapter's when one is plugged in - its own
     # first. The wire is the one with a cable in (chosen below, once the meter's MAC is set); the meter follows
@@ -521,7 +521,7 @@ fi
     fi
     # the wire is set up: from here the meter follows the cable itself (it waits for this file, src/meter/src/net.rs)
     : > /var/run/opendm858-wire
-    # WiFi (a USB dongle): rejoin the last network on boot - what the app's Apply (WiFi Config) saved.
+    # WiFi (a USB dongle): rejoin the last network on boot - what APPLY in Settings > Network saved.
     # The dongle needs a moment to probe after USB, so wait up to 5 s for its interface.
     if [ "$WIFI_ON" = "1" ] && [ -n "$WIFI_SSID" ]; then
         WLAN=""
@@ -701,8 +701,8 @@ elif os.path.exists("/tmp/opencode/hy3131_rd"):
     add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd", 0o755)
 
 # Calibration is NOT baked into the image: the files are unique per meter and the init copies
-# the unit's own /rigol/data (the stock p15 partition) into /opendm858-cal at first boot. The
-# load order in src/hal/src/dm858/stock_hw.rs prefers that folder.
+# the unit's own /rigol/data (the stock p15 partition) into /data/opendm858/cal at first boot. The
+# app looks there first (src/hal/src/dm858/calibration.rs).
 
 # kernel modules at /
 for m in ("ord_gpio_ctl.ko",):

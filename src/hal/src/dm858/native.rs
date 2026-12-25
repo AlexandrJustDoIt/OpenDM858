@@ -612,7 +612,7 @@ impl<F: FrontEnd> Converter for Native<F> {
         self.resume_at = None;
         let c = self.polled.configure(cfg, now_ns)?;
         // a read now clears the bits the configuration before left behind; the chip's own timing: the settling and the
-        // discards the table gives (the driver's read slept instead), and its results timed as it runs them
+        // discards the table gives (the driver's own read waits by itself), and its results timed as it runs them
         if !self.start_watch(cfg, c.epoch, now_ns)? {
             return Ok(c);
         }

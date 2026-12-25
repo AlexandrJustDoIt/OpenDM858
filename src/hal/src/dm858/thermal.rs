@@ -3,12 +3,9 @@
 
 //! The R40 SoC's own temperature sensor (THS), read through the Linux thermal framework.
 //!
-//! The HY3131 has an internal temperature sensor too, but the meter only reads it inside the Sensor function's
-//! cold-junction sequence, where the main converter (AD1) is switched over to it for about 1.4 s per reading. In every
-//! other function AD1 is busy with the input, so the SoC sensor is the meter's temperature source there. It sits on the
-//! same board, follows the instrument's warm-up, and reading it never touches the measurement. It measures the
-//! processor die, not the analog front end, so it is a proxy for the instrument's warm-up and not a reference
-//! temperature.
+//! It measures the processor's die, not the analog front end: *About > Hardware* shows it. The warm-up is judged by the
+//! converter's own die sensor, which the core reads between two readings ([`super::frontend::Converter::probe_die`]),
+//! and a thermocouple's cold junction is the TMP275 beside the jacks ([`super::tmp275`]).
 
 use std::path::{Path, PathBuf};
 

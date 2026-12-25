@@ -1,9 +1,17 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Display backlight brightness control via `/dev/disp` (stock-compatible).
+//! The display's backlight.
 //!
-//! Stock `CBrightness::BrightnessSet(int percent)` on DM858:
+//! On the OpenDM858 kernel it is PWM0 under the mainline `pwm-backlight` driver
+//! (`/sys/class/backlight/backlight`). It goes dark near full duty: on the unit 98 % lights the
+//! panel and 99.9 % and 100 % do not (2026-12-09, PWM0 at 25 kHz written by hand: 941, 959 and 960
+//! active cycles of 960). The stock firmware never goes past 98 % either (its 250 of 255, plus one,
+//! over 256). Since `pwm-backlight` always runs its top level at 100 %, the levels stop below it
+//! ([`level_for`]).
+//!
+//! On a kernel without that driver - the stock's - it is set as the stock app does.
+//! `CBrightness::BrightnessSet(int percent)` on DM858:
 //! - scales `percent` (1..100) to backlight value: `v = clamp(percent * 2.5, 5.0, 255.0)`
 //! - opens `/dev/disp` (O_RDWR) and issues `ioctl(fd, 0x00000102, &args)`
 //!   where `args` is a 4-word array: `[0, v as u32, 0, 0]` (screen/arg0 = 0)
@@ -11,16 +19,6 @@
 //!
 //! This matches captures of stock `blueDamsel` during touchscreen brightness changes
 //! (100→1→100, ~5–11% steps) which produced repeated `/dev/disp` ioctls `_IOC(0,0x01,0x02,0x00)`.
-//!
-//! On the OpenDM858 kernel the backlight is PWM0 under the mainline `pwm-backlight` driver
-//! (`/sys/class/backlight/backlight`), and `/dev/disp` must be left alone: the BSP display driver
-//! there has no PWM of its own, so its brightness ioctl only makes the display engine darken the
-//! picture (its "smart backlight") - the screen goes black while the backlight stays as it was.
-//!
-//! The backlight itself goes dark near full duty: on the unit 98 % lights the panel and 99.9 % and
-//! 100 % do not (2026-12-09, PWM0 at 25 kHz written by hand: 941, 959 and 960 active cycles of
-//! 960). The stock firmware never goes past 98 % either (its 250 of 255, plus one, over 256). Since
-//! `pwm-backlight` always runs its top level at 100 %, the levels stop below it ([`level_for`]).
 
 /// Stock-equivalent scaling: percent (typically 1..100) -> backlight raw value (5..250 for 2..100, min 5).
 pub fn scale_percent(percent: i32) -> u32 {

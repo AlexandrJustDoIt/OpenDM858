@@ -166,8 +166,7 @@ impl<F: FrontEnd> Polled<F> {
     }
 
     /// A die probe pauses the driver's reads (it settles again by itself after), so the measurement after it
-    /// is a new epoch with the configure's one discarded conversion; where the temperature comes with the readings
-    /// nothing pauses.
+    /// is a new epoch with the configure's one discarded conversion; where the driver starts none, nothing pauses.
     pub(super) fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
         if self.cfg.is_none() {
             return Err(FrontEndError::Invalid);

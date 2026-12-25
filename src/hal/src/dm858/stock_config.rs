@@ -1,22 +1,19 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Stock `blueDamsel` RE: HY3131 52-byte config + 595 mode byte computation.
+//! The HY3131's row (52 bytes: 26 register and value pairs) and the relays' byte (the 595's) of every function and
+//! range.
 //!
-//! Recovered from static analysis of `CRIGOL_ADC::RIGOL_ADC_UpdateConfig` (0x9adf4)
-//! and `ADCInitial` (0x9a7f0). Tables/selectors/patches extracted from `.rodata`.
-//! See `docs/dm858-blueDamsel-re.md` for the full analysis, caveats, and validation TODOs.
-//!
-//! **Safety:** the 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR
-//! verified; `docs/dm858-595-map.md`). Every range of the DM858 is selectable — the DM858E's 3 A
-//! limit was a software restriction of the stock and the hardware is the same. The 595 latch is
-//! unreadable (the state is only what the caller's cache says).
+//! Recovered from a static analysis of the stock's `blueDamsel`: `CRIGOL_ADC::RIGOL_ADC_UpdateConfig` (0x9adf4) and
+//! `ADCInitial` (0x9a7f0), with its tables, selectors and patches from `.rodata` (docs/dm858-blueDamsel-re.md). Where
+//! what we write differs from the stock's, the place says why; the bytes of every range are in docs/dm858-595-map.md.
+//! The 595's latch cannot be read back: its state is what was written last (`stock_hw`).
 
 #![allow(clippy::too_many_arguments)]
 
-/// 52-byte HY3131 config buffer (26 pairs of {reg, val}) + computed 595 byte.
 use super::frontend::DcvInput;
 
+/// 52-byte HY3131 config buffer (26 pairs of {reg, val}) + computed 595 byte.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StockConfig {
     /// 26 pairs `[reg<<0, val]` in the order written by `ADCInitial` (register field, not shifted).
@@ -28,9 +25,8 @@ pub struct StockConfig {
 
 /// Inputs mirroring what `UpdateConfig` uses from `CRIGOL_ADC` state and `structFuncConfig`.
 ///
-/// Many fields' semantics are not formally bound to UI; this struct carries the values
-/// as they affect the recovered algorithm. Use [`UiConfig`] + [`ui_to_stock`] for a
-/// best-effort mapping from dmm/UI-level selection.
+/// The values as they affect the recovered algorithm; what sets some of the fields in the stock was not traced.
+/// [`ui_to_stock`] fills them in for a selection ([`UiConfig`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StockInput {
     /// `m_eDMMFunc` (this+16 / arg1), 0..11 in stock numbering.
@@ -41,13 +37,13 @@ pub struct StockInput {
     pub cfg_type: i32,
     /// `structFuncConfig` +4, compared with range in type2/type3 index selection.
     pub cfg4: i32,
-    /// `structFuncConfig` +16, index into patch tables for type4,5,6 paths.
+    /// `structFuncConfig` +16, index into patch tables for type2,4,5 paths.
     pub cfg16: i32,
-    /// `structFuncConfig` +20, index into patch tables for type0/1/2/3/9/10 paths.
+    /// `structFuncConfig` +20, index into patch tables for type0/1/3/9/10 paths.
     pub cfg20: i32,
     /// `bmaincfg` (arg3): if true or config changed, `ADCInitial` is called in stock.
     pub bmaincfg: bool,
-    /// this+72: flag affecting type0 range<=1 595/config selection.
+    /// this+72: DC volts' input impedance (the stock's "10G"), on type0's ranges 0 and 1. Ours is set by [`row_for`].
     pub flag72: bool,
     /// this+92: flag affecting type2/type3 index selection.
     pub flag92: bool,
@@ -55,13 +51,12 @@ pub struct StockInput {
     /// the DC volt 100 mV and 1 V ranges take the T52954_EXT rows instead of T528EC's (they differ in R20, the
     /// comparator's input, and R23 bit 2, AD1RLBUF).
     pub flag96: bool,
-    /// UI/stock scan rate (0=S,1=M,2=F). Not a field of the recovered `UpdateConfig` algorithm (the
-    /// stock's rate mapping is not recovered); [`apply_rate_r22`] maps it to the AD1 timing (R22) of
-    /// the DC/ohm rows on top of the computed row.
+    /// UI/stock scan rate (0=S,1=M,2=F). Not a field of the recovered `UpdateConfig` algorithm: [`apply_rate_r22`]
+    /// sets the AD1 timing (R22) the stock writes for it, on the ohm rows, on top of the computed row.
     pub rate: u8,
 }
 
-/// High-level UI/dmm selection for best-effort mapping.
+/// A selection - function, range, rate - in the stock's numbers, for [`ui_to_stock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiConfig {
     /// Stock function id / WireFunction as u8
@@ -313,15 +308,8 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
     let r = input.range as usize;
     let ct = input.cfg_type;
 
-    // The top current range is the 10A circuit. On the DM858E the stock replaces it with a "3A"
-    // programmatically: the fine row (stock index 6) with its factory cali_2_5 scaled to 3 A.
-    // The 10A range itself is the coarse row (stock index 5, ~188 counts/mA — measured against a
-    // DM858 non-E's cali_2_5 to 0.5 %); its 595 byte is the 10A byte for both. The model file
-    // will pick the labels later (docs/dm858-595-map.md).
-    //
-    // ACI is different in one way: the RMS path normalizes every range to one count space (the
-    // cali_3_* adc points all top near 10M), so 3A and 10A share the same row and only the cal
-    // file scales them (cali_3_5 = 3 A, cali_3_6 = 10 A from a non-E).
+    // The top current ranges are one circuit, the 10 A one: `top_current_row` says which row and which byte each takes
+    // (measured: docs/dm858-595-map.md)
     let (byte_i, row_i) = top_current_row(ct, input.range, m).unwrap_or((r, r));
     let r = byte_i;
 
@@ -338,7 +326,7 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         1 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 1),
         2 => (dc_current_byte(sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?), 2),
         // ACI routes the same shunts as DCI (the stock observations show 1e/2e/06 there, not the
-        // all-02 SEL_53154 the RE defaults to): the mA/A input path does not care about AC or DC.
+        // all-02 SEL_53154 the RE defaults to): the current's way in is the same for AC and DC.
         3 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 3),
         4 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 4),
         5 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 5),
@@ -348,9 +336,8 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         8 => (0x02, 8),
         9 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 9),
         10 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 10),
-        // SENSOR: the observed auto-entry settles at 0x03 (Q1, Q0) — the DCV-low byte — and the FM
-        // log showed realfunc=1 there. The row choice (the DCV-low path) is provisional until the
-        // stock's sensor rows are matched (docs/dm858-hy3131.md, the mode queue).
+        // SENSOR (a thermocouple): DC volts' 100 mV row and byte. The stock's log has DC volts as its real function,
+        // and its byte settles at 0x03, that of the 100 mV and the 1 V range (docs/dm858-595-map.md)
         11 => (sel_byte(&SEL_53144, 0).ok_or(StockError::RangeOutOfBounds)?, 0),
         _ => (0, 255),
     };
@@ -452,8 +439,8 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
     Ok(StockConfig { hy3131: buf, m595: sl })
 }
 
-/// Best-effort reconstruction of type4/type5 buf[11] patch (reg 0x22) per RE 9b082/9afca.
-/// The RE marks this as needing bitwise validation; this follows the traced disassembly.
+/// Type4/type5's buf[11] patch (reg 0x22) as the disassembly at 9b082/9afca reads. It does not give the 13h the stock
+/// writes at Medium and Fast, so it is not read completely: [`rate_r22`] has the last word on these rows.
 fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
     // 9b0c2..9b104 (approximate, per RE notes)
     let mut r5 = orig;
@@ -478,13 +465,6 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
     r5
 }
 
-/// Best-effort mapping from UI selection to [`StockInput`] based on recovered behavior/observations.
-///
-/// `cfg_type`/flag/field semantics are not fully bound (see RE doc section 9). This mapping uses
-/// `cfg_type == func` as a baseline for 0..10 (matching many observed cases) and applies known
-/// adjustments from observations; it must be validated/extended. Returns `None` for unresolved autorange.
-///
-/// Safety: caller must still enforce 595 actuation policy and forbidden ranges.
 /// The rate's AD1 R22 for the ohm rows, captured on a DM858 stock (strace of `blueDamsel`,
 /// docs/dm858-hy3131.md): the rate writes the chip **only** in the ohm functions — Slow `0x16`,
 /// Medium `0x13`, Fast `0x13` (R22 = AD1OS\[7:5\] AD1CHOP\[4:3\] AD1OSR\[2:0\], chopped at every rate;
@@ -520,8 +500,7 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     };
     let input = ui_to_stock(&ui).ok_or(StockError::NoConfig)?;
     let mut stock = compute(&input)?;
-    // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: the chip-level FR-05
-    // mapping (the DM858 stock's own rate mapping is not recovered - docs/dm858-hy3131.md).
+    // The scan rate sets the AD1 timing (R22) of the ohm rows, as the stock does (docs/dm858-hy3131.md, The rate)
     apply_rate_r22(&mut stock.hy3131, ui.func, ui.rate);
     if ui.func == 7 {
         set_reg_bits(&mut stock.hy3131, 0x33, SFT1_MASK, CONT_SFT1);
@@ -739,9 +718,8 @@ fn set_reg_bits(hy3131: &mut [u8; 52], reg: u8, mask: u8, bits: u8) {
     }
 }
 
-/// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code: on the DC and ohm
-/// rows the rate's R22 takes the place of the row's own (the DC V / mV / A rows run at the rate's
-/// R22). Returns the previous value when the row changed.
+/// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code, on the rows that have one
+/// ([`rate_r22`]: the ohms'). Returns the previous value when the row changed.
 pub fn apply_rate_r22(hy3131: &mut [u8; 52], func: u8, rate: u8) -> Option<u8> {
     let want = rate_r22(func, rate)?;
     for pair in 0..26 {
@@ -755,14 +733,15 @@ pub fn apply_rate_r22(hy3131: &mut [u8; 52], func: u8, rate: u8) -> Option<u8> {
     None
 }
 
+/// The stock's inputs for a selection. `cfg_type` is the function's number, as in every case that could be compared
+/// with a capture (docs/dm858-blueDamsel-re.md, section 6); SENSOR (11), which has no path of its own in
+/// `UpdateConfig`, takes DC volts' in [`compute`]. Who sets the other fields in the stock was not traced: they are set
+/// here so that the rows come out as captured, and are 0 or false where that asks for nothing.
 pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     let func = ui.func;
     let range = ui.range as i32;
-    // Baseline: cfg_type = func for 0..10, Sensor(11) has no direct TBH1/2 entry (treat as unsupported cfg_type 11 ->
-    // default path likely not desired; keep cfg_type 11 and let compute fail if needed)
     let cfg_type = func as i32;
 
-    // Baseline cfg fields/flags unknown; set to 0/false. Observations suggest bmaincfg often 1.
     let s = StockInput {
         m_e_dmm_func: func,
         range,
@@ -776,6 +755,8 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         // amp's input offset showed up as ~+19 mA of real offset current through the loop; 0x10
         // sets the chopped R22=0x13, whose ~zero residuals the factory cal zeros imply.
         cfg16: if func == 2 { 1 } else { 0 },
+        // type1/3/9/10's patch takes cfg+20 to R29, how many samples the RMS converter averages (LPFBW): E0h on AC
+        // volts, as captured; F0h, four times as many, on the others
         cfg20: if func == 1 { 1 } else { 0 },
         bmaincfg: ui.bmaincfg,
         flag72: false,
@@ -784,16 +765,8 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         rate: ui.rate,
     };
 
-    // Observation-driven tweaks (best-effort, incomplete):
-    // DCV/ACV/DCI ranges in observations - keep baseline.
-    // Freq (func 10) observed with realfunc=1 in FM args; cfg_type used as 10 in our mapping is plausible given type10
-    //   path matches sel53149.
-    // CONT/DIODE: use observed settled 595 byte 0x02 (RE path computed sl=0).
-    // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping
-    //   uncertain.
-    // NOTE: scan rate (S/M/F) is not part of the recovered UpdateConfig algorithm (and the stock's
-    // own rows do not change with it outside the ohm functions). It is applied on top of the
-    // computed row by `apply_rate_r22` (the ohm AD1 timing, captured on a DM858 stock).
+    // The scan rate has no part in the computed row: `apply_rate_r22` sets the ohm rows' AD1 timing over it, and the
+    // stock's other rows do not change with it.
     let _ = ui.autorange;
 
     Some(s)
@@ -989,9 +962,8 @@ mod tests {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x24).unwrap().1
     }
 
-    /// The DCI rows are the 52b5c block's own ranges, except that 3A takes the 10A entry: the
-    /// DM858 has no 3A hardware (the DM858E's 3A is the 10A circuit limited in software).
-    /// type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
+    /// The DCI rows are the 52b5c block's own ranges; 3 A and 10 A are one circuit, whose row follows the model
+    /// (`top_current_row`). type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
     #[test]
     fn the_dci_rows_map_to_their_own_range() {
         assert_eq!(g24(&row(2, 0, 1)), 0x35); // DCI 100 µA: row A
@@ -1006,7 +978,7 @@ mod tests {
 
     /// ACI's 3A and 10A are one hardware range: the RMS path normalizes every range to one count
     /// space (all cali_3_* adc points top near 10M), so both take stock row 5 and only the cal
-    /// file scales them (cali_3_5 = 3 A on the E, cali_3_6 = 10 A from a non-E).
+    /// file scales them (cali_3_5: to 3 A on the DM858E, to 10 A on the DM858).
     #[test]
     fn the_aci_top_ranges_share_the_10a_row() {
         let g25 = |func: u8, range: u8| {
@@ -1142,7 +1114,7 @@ mod tests {
         assert_eq!(reg(&row(WireFunction::Dcv, 0), 0x29) & ENPKH, 0);
     }
 
-    /// The 595 map of docs/dm858-595-map.md, held by the observed stock bytes.
+    /// The 595 map of docs/dm858-595-map.md: the observed stock bytes, but for the current ranges the map says.
     #[test]
     fn the_595_bytes_match_the_observed_stock_bytes() {
         let m595 = |func: u8, range: u8| {
@@ -1154,15 +1126,15 @@ mod tests {
         assert_eq!(m595(0, 2), 0x07); // DCV 10 V: Q2, Q1, Q0
         assert_eq!(m595(1, 0), 0x00); // ACV 100 mV
         assert_eq!(m595(1, 1), 0x04); // ACV 1 V: Q2
-                                      // DC current: the stock's bytes (1e, 1e, 2e, 2e, 06, 02, 02) without Q1, which lets the V jack's voltage in
+                                      // DC current: the stock's 1e 1e 2e 2e 06 06 02 without Q1 (the V jack)
         assert_eq!(m595(2, 0), 0x1c); // DCI 100 µA: Q4, Q3, Q2
         assert_eq!(m595(2, 1), 0x1c); // DCI 1 mA
         assert_eq!(m595(2, 2), 0x2c); // DCI 10 mA: Q5, Q3, Q2
         assert_eq!(m595(2, 3), 0x2c); // DCI 100 mA
         assert_eq!(m595(2, 4), 0x04); // DCI 1 A: Q2
-        assert_eq!(m595(2, 5), 0x00); // DCI 3 A: the 10A circuit — no 3A hardware on the DM858
+        assert_eq!(m595(2, 5), 0x00); // DCI 3 A: the 10A circuit, its byte the table's last
         assert_eq!(m595(2, 6), 0x00); // DCI 10 A
-        assert_eq!(m595(3, 0), 0x1e); // ACI: the stock's own on every range
+        assert_eq!(m595(3, 0), 0x1e); // ACI: DC current's table with Q1
         assert_eq!(m595(3, 2), 0x2e);
         assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
         assert_eq!(m595(3, 4), 0x06); // ACI 1 A

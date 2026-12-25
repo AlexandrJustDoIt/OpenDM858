@@ -1,16 +1,14 @@
-# DM858: `blueDamsel` reverse engineering - full stock HY3131 + 595 scheme
+# DM858: how the stock's `blueDamsel` picks the HY3131's row and the relay byte
 
-> **Status: RE document (static analysis of `blueDamsel`).** Reconstructs the logic that selects/patches the HY3131
-> config and the 595 byte from the stock firmware. It does **not** establish the electrical semantics of bits Q0-Q7,
-> does **not** define a safe state/transition and is **not** an instruction for actuating the 595. The 595 latch is
-> unreadable; the current state is unknown. **All ranges are unlocked:** the DM858E is hardware-identical to the DM858,
-> its "3 A" limit was a software limit in stock (exact range list - `DM858 Series Data Sheet.pdf`). Requires hardware
-> verification (comparison with captures, safe Q -> load mapping). *The 595 map has been reconstructed and works on the
-> instrument (DCV, ACV, DIODE, CONT, 2WR verified): see [dm858-595-map.md](dm858-595-map.md); the caveats above apply to
-> this RE analysis itself.*
+A static analysis of the stock's measurement daemon: how it chooses and patches the HY3131's configuration and the 595's
+byte for a function and a range. It is the record behind `src/hal/src/dm858/stock_config.rs`, which computes the same
+rows from the same tables. What OpenDM858 writes in the end: the bytes in [dm858-595-map.md](dm858-595-map.md), the
+functions in [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured); what each relay switches, followed on an
+opened board: [components/FrontEnd.md](components/FrontEnd.md). What the analysis leaves open is in
+[section 8](#8-open).
 
 ## Sources
-- Binary: `/run/media/alex/data/Projects/BuckupMMC_DM858/restored/fs/rigol/tools/blueDamsel`
+- Binary: the stock's `/rigol/tools/blueDamsel`
   - ELF 32-bit LSB PIE, ARM EABI5, Android 24, NDK r23b (BuildID bef2eebb…), dynamically linked, **with debug_info, not
     stripped**.
 - Key symbols: `CRIGOL_ADC::RIGOL_ADC_UpdateConfig(MeasureTypeEnum, structFuncConfig const&, bool)` @ `0x9adf4` (0x5bc),
@@ -18,9 +16,9 @@
   `0x9abc0`, `RIGOL_ADC_ReadData` @ `0x9ac70`, `FunctionManage::FM_UpdateConfig(bool)` @ `0xd0c70`.
 - `.rodata` data: HY3131 config tables @ `0x52710..0x53140` (7 blocks x 7 x 52B, stride 52), 595 selectors @ `0x53144,
   0x53149, 0x5314e, 0x53154, 0x5315b`, patch tables @ `0x528e4, 0x528e6, 0x528e9` (and adjacent).
-- Comparison with observations: `docs/dm858-captured-schemes.md`, `docs/dm858-595-hy3131-pairs-observed.md`,
-  `docs/dm858-hy3131.md`, strace `bd_strace.log` (2026-11-20).
-- Disassembly (manual analysis): `/tmp/opencode/updateconfig_full.asm`, `/tmp/opencode/adcinitial.asm`.
+- Comparison with what the stock was seen to write (strace and log, 2026-11-20):
+  [dm858-captured-schemes.md](dm858-captured-schemes.md),
+  [dm858-595-hy3131-pairs-observed.md](dm858-595-hy3131-pairs-observed.md), [dm858-hy3131.md](dm858-hy3131.md).
 
 ## 1. Hardware/protocol layer (confirmed)
 
@@ -61,13 +59,14 @@
 |---:|---|
 | +4  | compared with `range` in the type2,3 paths (index correction) |
 | +12 | `range` (i32; `-1` -> early exit 9b348) |
-| +16 | index into the patch tables (type4,5,6) |
-| +20 | index into the patch tables (type1,2,3,9,10 and the type0 branch 9b228) |
+| +16 | index into the patch tables (type2,4,5) |
+| +20 | index into the patch tables (type1,3,9,10 and the type0 branch 9b228) |
 | +24 | `cfg_type` - branch classifier TBH1/TBH2 (0..10) |
 | +28,+40 | vectors (copied) |
 
-> The semantics of the fields and `cfg_type`<->`m_eDMMFunc,realfunc` are not finally mapped; below is the actual
-> behavior of the paths.
+`cfg_type` is the function's number from 0 to 10 in every case that could be compared ([section
+6](#6-against-what-the-stock-was-seen-to-write)). Who sets the other fields, and to what, was not traced
+([section 8](#8-open)).
 
 ## 3. Change detection and `lr`
 
@@ -93,6 +92,9 @@ TBH1 @ 9ae9c (PC-base 9aea0), indices 0..10, default (`cfg_type>10`) -> `sl=0` @
 | 8 | 9aed8 | `0` | TBH2 |
 | 9 | 9aeb6 | `sel53149[range]` | TBH2 |
 | 10| 9aeb6 | `sel53149[range]` | TBH2 |
+
+The running stock writes another byte than this in three of them: AC current (type 3) has DC current's `1e`, `2e`, `06`,
+continuity (7) and the diode (8) have `02`. OpenDM858 writes what the stock was seen to write.
 
 **Selectors (by `range` index):**
 - `0x53144` (16B): `[0x03,0x03,0x07,0x07,0x07,0x00,0x04,0x04,0x04,0x04,0x1e,0x1e,0x2e,0x2e,0x06,0x06]`
@@ -156,13 +158,9 @@ after TBH1 paths that do not reach TBH2) -> 9b26c (log/exit without writing the 
 #### type2 - 9afe6 (595 `sel5314e[range]`) -> 9afee
 - Config: block 52b5c (T52a58 r5) with index `idx = range`; if `this[+92]==0 && range==cfg[+4]` then `idx = range+1`.
   Copy `52b5c + idx*52`.
-- Patch: `p = patch528e4[cfg[+16]]`; `buf[11] = (buf[11] & 0xF0) | (p & 0x08 ? 0x0B : 0x03)`; then if `(p & 0x10)==0`,
-  additionally `buf[11] &= 0xEB` (otherwise leave it with bit4=1 from the OR 0x10 later); more precisely, per the code:
-  `r5=(buf[11]&0x0F)->r3=(r3&~0x0F?)` - 9b048..9b068: takes the low 4 bits of buf[11] and clears them (`bic r3,r3,#15`),
-  `r5 = r3+11` or, if `(p&0x08)==0`, `r3+3`; then `r3 = r5|0x10` or, if `(p&0x10)==0`, `r5 & 0xEB`; net result for the
-  low nibble/bit4: if p&8 -> 0xB (+bit4 if p&10) otherwise 0x3 (+bit4 if p&10). `buf[45] = (buf[45] & 0xF3)` (bits 3,2
-  cleared) - 9b05e/9b06c: `and r0,r6,#0xF3`, store. `sp+72` (the word after the 48B copy) is taken from the source block
-  as is.
+- Patch (9b048..9b068): `p = patch528e4[cfg[+16]]`; `buf[11]` (reg 0x22) becomes `0x03`, or `0x0B` if `p & 0x08`, with
+  bit 4 set if `p & 0x10`: the stock was seen to write `13`. `buf[45] &= 0xF3` (reg 0x33, bits 3,2 cleared). `sp+72`
+  (the word after the 48B copy) is taken from the source block as is.
 
 #### type3 - 9aec0 (595 `sel53154[range]`) -> 9af5c
 - Index: `idx = range`; if `this[+92]==0 && range==cfg[+4]` then `idx = range+1`. Config: `T52cc8-block(52cc8) +
@@ -171,20 +169,15 @@ after TBH1 paths that do not reach TBH2) -> 9b26c (log/exit without writing the 
 
 #### type4 - 9b07a (595 `sel53154[range]`) -> 9b082
 - Config: copy `0x52e34 + range*52` (T52d30 area, starting from r5).
-- Patch: `p = patch528e4[cfg[+16]]`, `v = cfg[+20]`:
-  - `buf[11]` (reg 0x22): complex modification of bits 0-4 - initial `(buf[11]&~3)` + `(p&8?1:0? see code: r6=(4 or 6)&1
-    -> 0; eq gives 6->and 1 =>0; r4 = (p&8)==0?6:3? 9b0d6 it eq moveq r4,#6 when (p&8)==0 after cmp r6,#0 where r6=p&8
-    => if zero set moveq 6 else r4 stays 3; r6=r4&1 => 1 when 3 else 0; bic r5,r5,#3; r5+=r6 => sets bit0 if r4 had
-    bit0; lsls r4,r4,#29 tests bit2 of r4 (3->bit1 set not bit2; 6->bits1,2) => pl/mi affects bit1/2 via orr #6/and
-    #0xe1/add#2; and #0xe7 clears bit3,4; add r0,r6? then add p&8 again as r0 at 9b0f6 was r6(after e7)&? )`. Net
-    result: the value of buf[11] depends on `(p&8)` and `cfg[+16]!=0` (bit4 = `(cfg[+16]!=0)?1:0` ORed at the end,
-    9b0fe), with the low bits 0..2 formed by the selected template 3/6 - **requires exact bit-level verification during
-    validation**.
+- Patch: `p = patch528e4[cfg[+16]]`; `buf[11]` (reg 0x22) keeps bits 5-7; bits 0-2 are `6`, or `3` if `p & 0x08`; bit 3
+  is `p & 0x08`, bit 4 is set if `cfg[+16] != 0`. That gives `06`, `16` or `1b` in the low bits. The stock was seen to
+  write `16` at Slow and `13` at Medium and Fast ([dm858-hy3131.md](dm858-hy3131.md#the-rate)), so this path is not read
+  completely; OpenDM858 takes the two values as seen (`rate_r22`).
   - The `sp+72` word is preserved from the block.
 
 #### type5 - 9aeca (595 `sel53154[range]`) -> 9afca
 - Config: copy `0x52fa0 + range*52` (T52e9c area, starting from r5).
-- Patch: same as type4, `p = patch528e4[cfg[+16]]`, bit4 of buf[11] depends on `cfg[+16]!=0`.
+- Patch: as type4.
 
 #### type6 - 9b110 (595 `sel5315b[range]`) -> 9b118
 - Config: if `range <= 5` -> copy `0x52744 + range*52` (T52710, starting from r1); if `range > 5` -> copy from `0x52710`
@@ -205,93 +198,54 @@ after TBH1 paths that do not reach TBH2) -> 9b26c (log/exit without writing the 
 - When `lr!=0`, the selected path -> 9b2fc: `ADCInitial(this, &buf)` (26x`[reg<<1,val]`).
 - 9b306: if `m_595Mode(this+12) != sl` -> `write(fd_595,&sl,1)`, save `m_595Mode=sl`; otherwise nothing. Return.
 
-## 6. Mapping to observations (comparison)
+## 6. Against what the stock was seen to write
 
-Observations from `docs/dm858-captured-schemes.md` / `docs/dm858-595-hy3131-pairs-observed.md` (DM858E, strace
-2026-11-20), best-effort:
+From [dm858-captured-schemes.md](dm858-captured-schemes.md) and
+[dm858-595-hy3131-pairs-observed.md](dm858-595-hy3131-pairs-observed.md) (a DM858E, strace of 2026-11-20); the tables'
+rows are the nearest ones, and a burst may belong to a neighbouring event or to a step between two. Type0's path at
+index 5 or 6 is such a step: it runs past DC volts' rows into AC volts', with DC volts' patches (R22 `02`).
 
-| FM (m_eDMMFunc,range,rate,realfunc,bmaincfg,autorange) | 595 settled | Closest base/match (HY3131) | Comment |
+| FM (m_eDMMFunc,range,rate,realfunc,bmaincfg,autorange) | 595 settled | Nearest row (HY3131) | The analysis |
 |---|---:|---|---|
-| 0,0,2,0,1,1 DCV Auto | 0x03 | @0x528ec r2 (obs. diff 1/23) | type0/sel53144: r0->0x03 ✓ |
-| 0,3,2,0,1,0 DCV r3 | 0x07 | @0x528ec r5 | sel53144 r3->0x07 ✓ |
-| 1,0,2,1,1,1 ACV Auto | 0x00 | @0x52a58 r0 | sel53144 r5? (ACV group) -> 0x00 ✓ (with an indexing caveat) |
-| 1,4,2,1,1,0 ACV r4 | 0x04 | @0x52a58 r4 | sel53144 r9->0x04 ✓ |
-| 2,0,2,2,1,1 DCI Auto | 0x1e | @0x52a58 r0 (diff 2/23) | sel53144 r10->0x1e ✓ |
-| 2,5,2,2,1,0 DCI r5 (3A DM858E) | 0x06 | @0x52bc4 r3 | sel53144 r15->0x06 ✓ |
-| 3,0,2,3,1,1 ACI Auto | 0x1e | @0x52bc4 r5 | sel53144 r10->0x1e ✓ |
-| 3,5,2,3,1,0 ACI r5 | 0x06 | @0x52d30 r3 | sel53144 r15->0x06 ✓ |
-| 4,2..5,0,4,1,0 Ω 2WR r2-r5 | 0x02 | @0x52e9c r1 / incomplete | the selector gives 0x02 in several paths (53154/5315b/53149 r11) |
-| 4,3,0,4,1,1 Ω 2WR Auto | 0x02 | @0x52d30 r5 | ✓ |
-| 4,6,0,4,1,0 Ω 2WR r6 (obs.) | 0x02 | @0x528ec r5 / @0x52e9c r4 | **do not apply** (Ω 2WR r6) |
-| 5,3,2,5,1,1 Ω 4WR Auto | 0x02 | @0x52e9c r6 | ✓ |
-| 5,6,2,5,1,0 Ω 4WR r6 | 0x02 | @0x52a58 r1 | ✓ |
-| 6,3,0,6,1,1 CAP Auto | 0x02 | @0x52a58 r4 | ✓ |
-| 6,7,0,6,1,0 CAP r7 | 0x02 | @0x52710 r0 | ✓ (range 7 - outside the 0..6 of the 7x52 tables, special path) |
-| 7,0,2,7,1,0 CONT | 0x02 | @0x52d30 r6 | TBH1 type7->sl=0; observed settled 0x02 - **discrepancy/context (intermediate/cache), needs verification** |
-| 8,0,2,8,1,0 DIODE | 0x02 | @0x52e9c r4 | TBH1 type8->sl=0; observed 0x02 - **discrepancy/context** |
-| 10,0/2,0,1,1,1 Freq Auto | 0x00 | @0x52a58 r0/r1 | type10->sel53149 ✓ (r0->0x00) |
-| 10,4,0,1,1,0 Freq r4 | 0x04 | @0x52a58 r4 | sel53149 r4->0x04 ✓ |
-
-> **Important:** a direct `cfg_type`<->`m_eDMMFunc` correspondence is ambiguous in the observations (see Freq realfunc=1
-> at func=10, Sensors func=11, differences in rate/autorange). The CONT/DIODE rows show the computed `sl=0` for type7/8,
-> while settled was observed as `0x02` - probably `m_595Mode` was kept without a write (if the byte did not change), or
-> the actual call had a different `cfg_type`; a trace of the caller `FM_UpdateConfig`/the actual `structFuncConfig` is
-> required. Ranges `range>6` (e.g. CAP r7) are outside the size of the selectors/table indices 0..6 and are handled by
-> special paths/indexing - confirm from a dump/trace.
+| 0,0,2,0,1,1 DCV Auto | 0x03 | @0x528ec r2 (obs. diff 1/23) | type0, `sel53144[0]` = 0x03 ✓ |
+| 0,3,2,0,1,0 DCV r3 | 0x07 | @0x528ec r5 | type0, `sel53144[3]` = 0x07 ✓ |
+| 1,0,2,1,1,1 ACV Auto | 0x00 | @0x52a58 r0 | type1, `sel53149[0]` = 0x00 ✓ |
+| 1,4,2,1,1,0 ACV r4 | 0x04 | @0x52a58 r4 | type1, `sel53149[4]` = 0x04 ✓ |
+| 2,0,2,2,1,1 DCI Auto | 0x1e | @0x52a58 r0 (diff 2/23) | type2, `sel5314e[0]` = 0x1e ✓; the burst is type0's at index 5 |
+| 2,5,2,2,1,0 DCI r5 (3A DM858E) | 0x06 | @0x52bc4 r3 | type2, `sel5314e[5]` = 0x06 ✓; the row is 52b5c's index 5 |
+| 3,0,2,3,1,1 ACI Auto | 0x1e | @0x52bc4 r5 | the row is type3's (52cc8's index 0), the byte type2's `sel5314e[0]`, not type3's 0x02 |
+| 3,5,2,3,1,0 ACI r5 | 0x06 | @0x52d30 r3 | the row is type3's (52cc8's index 5), the byte type2's `sel5314e[5]`, not type3's 0x02 |
+| 4,2..5,0,4,1,0 Ω 2WR r2-r5 | 0x02 | @0x52e9c r1 / incomplete | type4, `sel53154` = 0x02 ✓ |
+| 4,3,0,4,1,1 Ω 2WR Auto | 0x02 | @0x52d30 r5 | type4 ✓ |
+| 4,6,0,4,1,0 Ω 2WR r6 | 0x02 | @0x528ec r5 / @0x52e9c r4 | type4 ✓: 0x52e9c r4 is its row for index 6; the other burst is DC volts' |
+| 5,3,2,5,1,1 Ω 4WR Auto | 0x02 | @0x52e9c r6 | type5 ✓ |
+| 5,6,2,5,1,0 Ω 4WR r6 | 0x02 | @0x52a58 r1 | the byte is type5's ✓; the burst is type0's at index 6 |
+| 6,3,0,6,1,1 CAP Auto | 0x02 | @0x52a58 r4 | type6, `sel5315b` = 0x02 ✓; the burst is type10's, the next event |
+| 6,7,0,6,1,0 CAP r7 | 0x02 | @0x52710 r0 | type6, past range 5: the 0x52710 row ✓ |
+| 7,0,2,7,1,0 CONT | 0x02 | @0x52d30 r6 | the row is type7's (0x52e68) ✓; the byte is 0x02, not the 0 of section 4 |
+| 8,0,2,8,1,0 DIODE | 0x02 | @0x52e9c r4 | the byte is 0x02, not the 0 of section 4; the burst is 2-wire's row for index 6 |
+| 10,0/2,0,1,1,1 Freq Auto | 0x00 | @0x52a58 r0/r1 | type10, `sel53149[0]` = 0x00 ✓; the burst is type0's at index 6 |
+| 10,4,0,1,1,0 Freq r4 | 0x04 | @0x52a58 r4 | type10, `sel53149[4]` = 0x04 ✓ |
 
 ## 7. Table format peculiarities (important for reproduction)
 
 Most entries in tables 0x52710..0x53008 (52B, stride 52) have an **irregular tail**: the last 3 slots (6B) contain the
 pairs `(0x14,0x00),(0x1e,0x00),(0x1f,0x00)` instead of `(0x34,v),(0x35,v),(0x36,v)`. That is, when written through
 `ADCInitial`, registers 0x34-0x36 are **not set** by these writes, and registers 0x14,0x1e,0x1f are written again at the
-end. Entries with a correct 34/35/36 tail (OK): `0x52710 r0-r3`, `0x52744`, `0x52a58 r1,r4`. The area `0x53008
-r5-r6`/`0x53140+` contains mixed data (selectors/strings), not standard configs. When reproducing, use the **actual
-bytes** of the corresponding block, not a substitution of a "canonical" 34-36 set without confirmation.
+end. Entries with a correct 34/35/36 tail (OK): `0x52710 r0-r3`, `0x52744`, `0x52a58 r1,r4`. The area
+`0x53008 r5-r6`/`0x53140+` contains mixed data (selectors/strings), not standard configs. OpenDM858's tables are the
+blocks' actual bytes, tails included.
 
-## 8. Missing states/transitions for further capture (item 3, to validate the full scheme)
+## 8. Open
 
-Excluding **DM858 10A / range 6 (current) / Ω 2WR range 6**. Needed to confirm the disputed branches
-(`cfg_type`/`rate`/auto/transitions), the discrepancies (CONT/DIODE), incomplete/windowed correlations and ranges >6.
-
-**A. Modes/ranges without a reliable full pair (HY3131 26 regs + settled 595), observed incomplete/absent:**
-- Ω 2WR: r0 (100 Ω), r1 (1 kΩ) - full 26 regs (including 34-36) + settled 595; r4 (100 kΩ), r5 (1 MΩ) - full
-  bursts/configs (observed incomplete, base not found). r6 - **do not apply**.
-- DCV: r1 (1 V), r2 (10 V), r4 (1000 V) - pairs; r0 manual separately from the auto input.
-- ACV: r1 (1 V), r2 (10 V), r3 (100 V) - pairs.
-- DCI: r1 (1 mA), r2 (10 mA), r3 (100 mA), r4 (1 A) - pairs (r5 DM858E 3A already exists; r6 10A **do not apply**).
-- ACI: r1 (1 mA), r2 (10 mA), r3 (100 mA), r4 (1 A) - pairs (r5 exists; r6 **do not apply**).
-- Ω 4WR: r0-r2, r4, r5 - full pairs.
-- CAP: r0-r2, r4-r6 - full pairs (r7 exists, but range>6 is a special index, confirm separately).
-- Freq: r1 (1 V), r3 (100 V) - pairs.
-- Sensors (func 11): confirmed pair/`cfg_type` and 595 (observed only the auto input r2, 0x03).
-
-**B. `rate` states and variants affecting `cfg_type`/branches:**
-- DCV/ACV/DCI/ACI/Ω 2WR/Ω 4WR: all `rate` values (slow/medium/fast, 0/1/2 as observed) for representative ranges - check
-  whether the 595/HY3131/`cfg_type` changes (previously the 595 did not change when rate changed, but the config/patches
-  may depend on cfg+20 and other fields).
-- Freq: `rate` variants (observed rate=0).
-- Auto vs manual for each mode: entering and leaving auto, holding auto at different signal levels (if applicable) - to
-  pin down `autorange`/`realfunc`/the actual `structFuncConfig`.
-
-**C. Transitions (for settled vs intermediate and ordering):**
-- Between modes: DCV<->ACV, ACV<->DCI, DCI<->ACI, current<->voltage/resistance, Ω<->CONT/DIODE, CAP<->Freq<->Ω4WR, etc.
-  - full 595 and HY3131 burst sequences tied to `FM_UpdateConfig`.
-- Within a mode: range change up/down, manual<->auto, especially Ω 2WR (in the capture the 595 did not change with range
-  - confirm) and modes with intermediate bytes (ACV 0x07->0x04->0x00, DCI 0x06->0x1e, ACI 0x00->0x06->0x1e, CAP
-  0x04->0x02, Ω 4WR 0x04->0x02, DIODE 0x02->0x03->0x02).
-- Disputed: CONT/DIODE - the actual `cfg_type` and why settled 595 = 0x02 when TBH1->0 is computed for type7/8.
-
-**Format of a useful capture for each item:** `FM_UpdateConfig(m_eDMMFunc,range,rate,realfunc,bmaincfg,autorange)` + all
-writes to `/dev/sn74ahc_ctl` (byte, order) + the full HY3131 burst 26x`[reg<<1,val]` in write order + a settled mark;
-the original strace/fd log is preferred.
-
-## 9. Limitations and TODO
-
-- The semantics of `cfg_type`/some fields of `structFuncConfig` and of the flags `this[+72]/[+92]/[+96]` were
-  reconstructed from behavior but are not formally tied to the source (`FunctionManage`/JNI) - a trace of the calling
-  code is required for a 1:1 map "UI mode -> cfg_type/fields".
-- The bit-level detail of the type4/type5 patches (buf[11]) and of the branches with `patch528e4[cfg[+16]]` at
-  non-standard indices needs verification against captures.
-- `range` indexing in selectors/tables >6 (CAP r7 etc.) and the use of `cfg+4` as an alternative index - confirm.
-- The electrical semantics of Q0-Q7 and safe states/transitions are **not established**. Any 595 actuation only after
-  hardware confirmation.
+- **Who sets the fields.** `structFuncConfig`'s `+4`, `+16` and `+20` and the flag at `+92` of `CRIGOL_ADC` come
+  from the callers (`FunctionManage`, `FM_UpdateConfig`), which were not traced. They matter in the index shift of
+  types 2 and 3 (`range == cfg[+4]`: the next row) and in the patches of R22, R29 and R33. `ui_to_stock` in
+  `stock_config.rs` says what OpenDM858 sets for each.
+- **The bytes of types 3, 7 and 8** differ from what the stock was seen to write ([section
+  4](#4-595-byte-selection-tbh1-cfg_type--cfg24-range--r4--cfg12)): either TBH1 is misread there, or something else
+  writes them.
+- **R22 of types 4 and 5** at Medium and Fast (`13`), which the patch as read here does not give.
+- **Not caught in a capture:** Sensor's registers (function 11), and full rows with registers 34h to 36h for most
+  ranges. AC current's byte on 1 A and 3 A is worth a second look with a current flowing
+  ([dm858-595-map.md](dm858-595-map.md)).

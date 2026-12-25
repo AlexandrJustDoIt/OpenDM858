@@ -1,11 +1,12 @@
 # DM858: stock action scheme for the modes caught in the capture (strace 2026-11-20)
 
-> **Reference material for manual checking (observations/correlations).** It does not confirm the Q->load semantics and
-> does not define a safe state. The 595 latch is unreadable; the current state is unknown. HY3131 configs are a
-> best-effort reconstruction from strace (patches/window attribution possible); for some states they are incomplete and
-> are filled in from the nearest base table (marked `*`). Cross-check with `docs/dm858-595-hy3131-pairs-observed.md`,
-> the raw `bd_strace.log`, `analyze_strace3.py`, `build_pairs.py`. **Do not apply DM858 10A / range 6 (current) / Ω 2WR
-> range 6.**
+What the stock's `blueDamsel` wrote for each function and range caught in the capture, step by step: the HY3131's
+registers, then the relay byte. A record, reconstructed from the strace as well as it goes: a burst may belong to the
+neighbouring event, some sets are incomplete, and values filled in from the nearest row of the stock's tables are marked
+`*`. The names of the 2-wire ranges are as called out during the capture, one range behind the index (2 is 10 kΩ, 6 is
+50 MΩ). The same events in one table: [dm858-595-hy3131-pairs-observed.md](dm858-595-hy3131-pairs-observed.md); the full
+rows as the binary has them: [dm858-blueDamsel-re.md](dm858-blueDamsel-re.md); what OpenDM858 writes:
+[dm858-595-map.md](dm858-595-map.md).
 
 ## General order (stock, RE `CRIGOL_ADC_UpdateConfig`/`ADCInitial`/`Switch595`)
 For each configuration change:
@@ -46,7 +47,7 @@ For each configuration change:
 - **FM_UpdateConfig:** `4,4,0,4,1,0`
 - **595 settled:** `0x02` (b7..b0=`00000010`, Q=1: Q1, SER MSB-first: `0,0,0,0,0,0,1,0`)
 - **595 note:** no 595 write observed
-- **HY3131 source:** observed std 17, incomplete; no match with base found (comp<20) - full capture required; match none
+- **HY3131 source:** observed std 17, incomplete; no match with base found (comp<20); match none
 - **Missing (absent from burst and base):** ['20', '23', '28', '2a', '2b', '2e', '34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
   `1400 1e00 1f00 20?? 21cf 2216 23?? 2485 2520 2600 2755 28?? 2900 2a?? 2b?? 2c00 2d00 2e?? 2f94 3080 31d2 3233 3320
@@ -57,7 +58,7 @@ For each configuration change:
 - **FM_UpdateConfig:** `4,5,0,4,1,0`
 - **595 settled:** `0x02` (b7..b0=`00000010`, Q=1: Q1, SER MSB-first: `0,0,0,0,0,0,1,0`)
 - **595 note:** no 595 write observed
-- **HY3131 source:** observed std 18, incomplete; no match with base found - full capture required; match none
+- **HY3131 source:** observed std 18, incomplete; no match with base found; match none
 - **Missing (absent from burst and base):** ['24', '26', '27', '2f', '33', '34', '35', '36'] - config incomplete
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
   `1400 1e00 1f00 20c0 21cf 2216 2393 24?? 2500 26?? 27?? 2855 2900 2a00 2b08 2c00 2d00 2e80 2f?? 3080 31d0 323c 33??
@@ -129,7 +130,7 @@ For each configuration change:
   34?? 35?? 36??`
 - **Step 2 (595, on mode change):** latch `0x00` -> `Qn=bn`: -; SER sequence `0,0,0,0,0,0,0,0`.
 
-## DCI manual, range 5 (DM858E 3A; do not apply 10A/r6)
+## DCI manual, range 5 (DM858E 3A)
 - **FM_UpdateConfig:** `2,5,2,2,1,0`
 - **595 settled:** `0x06` (b7..b0=`00000110`, Q=1: Q2, Q1, SER MSB-first: `0,0,0,0,0,1,1,0`)
 - **595 note:** settled 0x06

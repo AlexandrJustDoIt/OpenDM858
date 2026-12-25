@@ -40,19 +40,19 @@ pub enum Action {
     RangeDown,
     /// Cycles `S` -> `M` -> `F`.
     Rate,
-    /// Toggle the HY3131 polling dropdown (Slow/Medium/Fast) of the rate button.
+    /// Toggle the list of the reading rates (Slow, Medium, Fast) under the rail's rate button.
     RateDropdown,
     /// The calculations' list under the rail's MATH button (and the panel's MATH key).
     MathDropdown,
-    /// Set the HY3131 polling rate from that dropdown.
+    /// Set the reading rate from that list.
     RateSet(Rate),
     /// Toggle the sensor-type dropdown (TC B..T, RTD, thermistor, user) in the Sensor function.
     SensorTypeDropdown,
     /// Set the sensor type from that dropdown.
     SensorTypeSet(opendm858_hal::dm858::sensor::SensorType),
-    /// Open the value-font combobox of the top bar.
+    /// Toggle the list of the value's faces (Display > Value font).
     ValueFaceDropdown,
-    /// Set the value font from that combobox (the index into the atlas's value faces).
+    /// Set the value's face from that list (its place in it).
     ValueFaceSet(usize),
     /// Toggle pass/fail limit testing.
     LimitToggle,
@@ -137,7 +137,6 @@ pub enum Action {
     DimAfter(u16),
     /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
     CfgVer(Option<u32>),
-    /// Calibration > Use my calibration.
     /// Calibration > Frequency: the user's crystal figure goes, the counter reads by the meter's own.
     CalCrystalClear,
     /// Calibration > Export to the USB stick.
@@ -189,7 +188,7 @@ pub enum Action {
     InputZSet(opendm858_dmm::InputZ),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
-    /// Close the top list, or the LIMITS panel: a tap outside it.
+    /// Close the top list: a tap outside it.
     Dismiss,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
     ReadAd,
@@ -209,7 +208,7 @@ pub enum Action {
     TrendSpanDropdown,
     /// Show this span of time in the trend, and keep it.
     TrendSpanSet(TrendSpan),
-    /// Clear the trend and the statistics of the Math page.
+    /// The section's CLEAR: the readings start over - the trend, the histogram and the statistics.
     TrendClear,
     /// A tab of the section under the reading: the view it shows.
     Section(Section),
@@ -236,23 +235,23 @@ pub enum Action {
     TrendValueZoom {
         zoom: f64,
     },
-    /// System > Updates: a look for a newer release now.
+    /// Settings > Updates: a look for a newer release now.
     UpdateCheck,
     /// Updates > Channel: a channel (then a look on it).
     UpdateChannelSet(crate::ota::Channel),
-    /// System > Updates: the look after each start on or off.
+    /// Settings > Updates: the look after each start on or off.
     UpdateAtStartToggle,
-    /// The popup or System > Updates: the release on offer downloaded and checked, then the install question.
+    /// The popup or Settings > Updates: the release on offer downloaded and checked, then the install question.
     UpdateDownload,
     /// The popup: away until the next start.
     UpdateLater,
-    /// The curtain's Software pane or System > Updates: the popup, on the release's notes.
+    /// The curtain's Software pane or Settings > Updates: the popup, on the release's notes.
     UpdateNotes,
     /// The popup: one of its tabs - the release, or what is new in it.
     UpdateTab(super::UpdateTab),
     /// Display > Scale: the trend's value scale.
     TrendScaleSet(TrendScale),
-    /// The filters, from the Display page; one of `FILTERS`.
+    /// The filters' list, from Measurement > Filter (one of `FILTERS`: `FilterSet`).
     FilterDropdown,
     /// Measurement > Thermistor: the parts' list; a part, its R25 and B; a YSI part's curve.
     NtcPresetDropdown,
@@ -345,7 +344,7 @@ pub enum Action {
     SettingsBack,
     Screen(Screen),
     Back,
-    /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
+    /// A key of the stock's panel with nothing behind it here; it says so instead of doing nothing.
     Unsupported(&'static str),
 }
 

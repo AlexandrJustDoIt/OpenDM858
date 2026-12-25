@@ -1,7 +1,6 @@
 # A tour of every screen, popup and the settings, each one shot: the visual reference for changes to the UI code.
 # A refactor that keeps the UI keeps every picture byte-identical (compare the PNGs before and after).
 # Taps are pixel positions of the current 1024 x 600 layout; the checks after them catch a tap that missed.
-# The update browser is left out: opening it runs mount on the host.
 
 expect function DCV
 shot target/test-shots/tour-main-dcv.png
