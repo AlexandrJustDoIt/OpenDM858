@@ -25,12 +25,14 @@ function render() {
   app.blinks = [...app.root.querySelectorAll('[data-blink]')];
   app.charts = [...app.root.querySelectorAll('canvas[data-chart]')].map(setupCanvas);
   if (app.bright < 100) app.root.style.filter = `brightness(${app.bright / 100})`;
-  bindCurtain(); bindSlider(); bindSettings();
+  bindCurtain(); bindSlider(); bindSettings(); bindDial();
+  // a list that opens on its choice (the Sensor tab's thermistor parts): the choice in its middle
+  for (const l of app.root.querySelectorAll('[data-scroll-on]')) { const on = l.querySelector('.on'); if (on) l.scrollTop = on.offsetTop - (l.clientHeight - on.offsetHeight) / 2; }
   app.key = keyNow();
   updatePanel();
   writeHash();
 }
-const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui) + calKeyNow();
+const keyNow = () => sim.slowKey() + '|' + app.pal + JSON.stringify(ui) + calKeyNow() + usKeyNow();
 function setupCanvas(cv) {
   const w = parseFloat(cv.style.width), h = parseFloat(cv.style.height), dpr = (window.devicePixelRatio || 1) * (app.scale || 1);
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -100,6 +102,7 @@ function fastValues() {
   { const m = (ui.warming ? 18 : 192) + Math.floor(sim.now / 60); vals.uptime2 = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; vals.uptime = 'On for ' + vals.uptime2; }
   limitValues(vals);
   if (sim.f().power) powerValues(vals);
+  if (sim.fn === 'usr') usValues(vals);
   if (sim.fn === 'hz' || sim.fn === 'per') {
     // frequency and period are one measurement: the other one from the reading on show (before REL), in its own unit
     // and places; no reading, no number
@@ -291,28 +294,57 @@ function setAct(k) {
     ui.set = { sec, page, menu: null }; ui.kb = null; ui.confirm = null; ui.dd = 0; curtain.target = 0; };
   if (verb === 'open') open(a || (app.setLast || 'measure'), b || null);
   else if (verb === 'files') {
-    if (a === 'open') { ui.files = { path: [], file: null }; open('usb', 'files'); }
+    if (a === 'open') { ui.files = { path: [], sort: ui.files.sort || { by: 'name', desc: false }, target: null }; open('usb', 'files'); }
     else if (a === 'go') { const e = stickEntry(b); if (!e) return;
-      if (e.dir) { ui.files.path.push(b); ui.confirm = null; ui.set.page = 'files'; } else { ui.files.file = b; ui.confirm = null; ui.set.page = 'file'; } }
-    else if (a === 'install') toast('Install this update? The meter asks first, as it does today (demo)');
+      // (a folder opens; a file, its menu - the meter shows no file's contents)
+      if (e.dir) { ui.files.path.push(b); ui.confirm = null; ui.set.menu = null; ui.set.page = 'files'; } else { ui.confirm = null; ui.set.menu = ui.set.menu === 'file|' + b ? null : 'file|' + b; } }
+    // a column head: sorts by it (a name A to Z, a size largest first, a time newest first); again, the other way
+    else if (a === 'sort') { const s = ui.files.sort; ui.files.sort = s.by === b ? { by: b, desc: !s.desc } : { by: b, desc: b !== 'name' }; }
+    else if (a.startsWith('rename|')) { ui.files.target = a.slice(7); ui.set.menu = null; setAct('kb:fname'); }
+    else if (a.startsWith('install|')) { ui.set.menu = null; toast('Install this update? The meter asks first, as it does today (demo)'); }
   }
   else if (verb === 'close') { cal.discard(); app.setLast = ui.set.sec; ui.set = null; ui.kb = null; ui.confirm = null; }
   else if (verb === 'sec') open(a);
+  // the update's popup over the settings, on a tab: its notes from Updates' What's new; DOWNLOAD from its row
+  else if (verb === 'upop') ui.upop = { tab: a || 'update' };
+  else if (verb === 'upd') updAct(a);
+  else if (verb === 'dp') dpAct(a, b);
+  else if (verb === 'tp') tpAct(a, b);
   else if (verb === 'page') open(ui.set.sec, a);
-  // (in the stick's files BACK goes up a folder, from a file's page to its folder)
-  else if (verb === 'back' && ui.set.page === 'file') { ui.files.file = null; ui.confirm = null; ui.set.page = 'files'; }
+  // (in the stick's files BACK goes up a folder)
   else if (verb === 'back' && ui.set.page === 'files' && ui.files.path.length) { ui.files.path.pop(); ui.confirm = null; }
-  else if (verb === 'back') { const m = ui.set.page && /^calstep-(.+)$/.exec(ui.set.page); open(ui.set.sec, m ? 'cal-' + m[1] : null); }
-  // the calibration: the switch, a point measured (a 130 % place, again, one added), typed, back to the factory's,
+  // a crumb: the page it names (a folder of the stick: the path to it)
+  else if (verb === 'crumb') { const [pg, d] = (a || '').split('|');
+    if (pg === 'files') { ui.files.path = ui.files.path.slice(0, +d); ui.confirm = null; ui.set.page = 'files'; }
+    else open(ui.set.sec, pg || null); }
+  else if (verb === 'back') { const p = ui.set.page || '', st = /^calstep-(.+)$/.exec(p), rg = /^cal-([^-]+)-\d+$/.exec(p);
+    open(ui.set.sec, st ? 'cal-' + st[1] : rg ? 'calf-' + CAL_CAT_OF(rg[1]) : usPageId(p) != null ? 'usens' : null); }
+  // the user's sensors: their pages, the point popup (usens.js)
+  else if (verb === 'us') usAct(a);
+  // the calibration: a point measured (a 130 % place, again, one added), typed, back to the factory's,
   // the guided step's MEASURE and SAVE, the export
   else if (verb === 'cal') { const [op, ...p] = a.split('|'); ui.set.menu = null;
-    if (op === 'use') cal.use = !cal.use;
+    if (op === 'xtalclear') { cal.xtal.yours = null; toast('The counter reads by the meter’s own figure'); }
+    else if (op === 'pstep') toast(`${p[0]}: its page - the wiring, then MEASURE (as on the meter)`);
     else if (op === 'export') { cal.export(); toast(`Saved on the stick in ${cal.exported} (demo)`); }
     else if (op === 'measure' || op === 'again') { const [fn, r, i, ref] = p; cal.open(fn, +r, +ref, i === '' ? null : +i); open(ui.set.sec, `calstep-${fn}-${r}`); }
     else if (op === 'add') { const [fn, r] = p; cal.open(fn, +r); open(ui.set.sec, `calstep-${fn}-${r}`); }
     else if (op === 'edit') setAct('kb:' + p.join('|'));
     else if (op === 'undo') { const [fn, r, i, ref] = p; cal.undo(fn, +r, { i: i === '' ? null : +i, ref: +ref }); toast(i === '' ? 'Point removed' : 'The factory\u2019s point again'); }
     else if (op === 'run') cal.measure();
+    // a range's values: MEASURE at one, LEAVE OUT / TAKE IN, USE a measurement, a value of the user's added
+    else if (op === 'mv') { const [fn, r, at] = p; calPopOpen(fn, +r, +at); }
+    // the measurement popup: its tabs, how it is made, MEASURE, OK, CANCEL; Edit from a measurement's menu
+    else if (op === 'pedit') { const [fn, r, at, id] = p; calPopOpen(fn, +r, +at, +id); }
+    else if (op === 'ptab') ui.cpop.tab = p[0];
+    else if (op === 'phow') { const c = ui.cpop; if (c.phase !== 'run' && c.how !== p[0]) { c.how = p[0]; if (c.how === 'measured') c.phase = c.read ? 'done' : 'set'; } }
+    else if (op === 'prun') Object.assign(ui.cpop, { phase: 'run', got: 0, counts: [] });
+    else if (op === 'pok') { if (calPopCanOk(ui.cpop)) calPopOk(); }
+    else if (op === 'pcancel') ui.cpop = null;
+    else if (op === 'outon') { const [fn, r, at] = p, h = cal.hist(calKey(fn, +r)); h.out[String(+at)] = true; toast(`${cal.refText(fn, +r, +at)} inactive: the range reads between its neighbours`); }
+    else if (op === 'usem') { const [fn, r, at, id] = p; cal.useAt(calKey(fn, +r), +at, id === 'f' ? 'f' : +id); toast(`${cal.refText(fn, +r, +at)} uses ${id === 'f' ? 'the factory\u2019s measurement' : 'that measurement'} now`); }
+    else if (op === 'addv') { const [fn, r] = p, { fs } = cal.unit(fn, +r), gs = cal.groups(fn, +r);
+      const at = [0.5, 0.15, 0.85, -0.5].map(x => x * fs).find(a => !gs.some(g => Math.abs(g.at - a) < 1e-9 * fs)) ?? 0.5 * fs; calPopOpen(fn, +r, at, null, true); }
     else if (op === 'save') { const { fn, r } = cal.step; cal.save(); open(ui.set.sec, `cal-${fn}-${r}`); toast('Point saved: this range reads by it now'); }
   }
   else if (verb === 'tog') {
@@ -322,7 +354,7 @@ function setAct(k) {
   // the list under a row's button: its button again, or a touch beside it, shuts it
   else if (verb === 'menu') ui.set.menu = a && ui.set.menu !== a ? a : null;
   // a choice: of a few in the row, from the list under a button, or of a network on its page (which then goes back)
-  else if (verb === 'pick') { c[a] = a === 'limSteady' ? +b : b; if (ui.set) ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; open(ui.set.sec); } if (a === 'tunit') sim.setTempUnit(b); limPreview(a, b); }
+  else if (verb === 'pick') { c[a] = a === 'limSteady' ? +b : b; if (ui.set) ui.set.menu = null; if (a === 'ssid') { c.wifiOn = true; } if (a === 'tunit') sim.setTempUnit(b); limPreview(a, b); }
   else if (verb === 'theme') { app.pal = a; ui.set.menu = null; render(); }
   else if (verb === 'goto') { ui.set = null; ui.ttab = a; }
   else if (verb === 'kb') { const sp = kbSpec(a); ui.kb = { key: a, text: '', fresh: !!(sp.kind === 'si' || sp.cur), unit: sp.kind === 'si' ? sp.cur.u : '', neg: sp.kind === 'si' ? sp.cur.v < 0 : !!sp.neg, signed: false, shift: false, err: '' }; }
@@ -331,9 +363,10 @@ function setAct(k) {
     if (ui.confirm === a) { ui.confirm = null;
       if (a === 'forget') { c.ssid = ''; c.psk = ''; c.wifiOn = false; toast('Network forgotten'); }
       // a file goes, or a folder with what is in it; the page goes back to the folder it was in
-      else if (a === 'fdel') { if (ui.set.page === 'file') { const d = stickDir(); d.kids = d.kids.filter(k => k.name !== ui.files.file); toast(`Deleted: ${ui.files.file}`); ui.files.file = null; ui.set.page = 'files'; }
-        else { const name = ui.files.path.pop(), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); toast(`Deleted: ${name}`); } }
-      else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.reset(m[1], +m[2]); toast('This range reads by the factory\u2019s points again'); }
+      // a thing of the folder goes (a folder with what is in it)
+      else if (a.startsWith('fdel|')) { const name = a.slice(5), d = stickDir(); d.kids = d.kids.filter(k => k.name !== name); ui.set.menu = null; toast(`Deleted: ${name}`); }
+      else if (a === 'calreset') { const m = /^cal-([^-]+)-(\d+)$/.exec(ui.set.page); cal.resetAll(m[1], +m[2]); toast('Every value uses the factory\u2019s measurement again; yours stay listed'); }
+      else if (a.startsWith('caldel|')) { const [, fn, r, at, id] = a.split('|'); cal.delAt(calKey(fn, +r), +id); ui.set.menu = null; toast(`${cal.refText(fn, +r, +at)}: the measurement is deleted`); }
       else toast({ restart: 'The meter restarts (demo)', down: 'The meter shuts down to standby (demo)', reset: 'Every setting is back to its default (demo)' }[a]); }
     else { ui.confirm = a; clearTimeout(app.confirmT); app.confirmT = setTimeout(() => { ui.confirm = null; }, 3000); }
   }
@@ -343,7 +376,7 @@ function setAct(k) {
     else if (a === 'eject') curAct('eject');
     else if (a === 'check') toast(ui.update ? 'Version 0.0.7 is on offer' : 'Checked: 0.0.6 is the newest (demo)');
     else if (a === 'download') curAct('install');
-    else if (a === 'whatsnew') curAct('whatsnew');
+    else if (a === 'whatsnew') ui.upop = { tab: 'notes' };
     else if (a === 'rescan') toast('Looking for networks (demo)');
     else toast({ usbupdate: 'The files on the stick open here (the firmware has its own browser)', save: 'Settings saved to the stick (not in the firmware yet)', load: 'Settings loaded from the stick (not in the firmware yet)',
       selftest: 'Self-test (not in the firmware yet)', licences: 'The licences open here (not in the firmware yet)' }[a] || a);
@@ -625,6 +658,7 @@ function axisLabels(c, r) {
 }
 function drawCharts() {
   for (const c of app.charts) {
+    if (c.kind === 'uscurve') { drawUsCurve(c); continue; }
     const r = c.kind === 'hist' ? drawHist(c) : drawTrend(c);
     axisLabels(c, r);
     if (c.panel && c.panel.querySelector('[data-mk]')) placeMarks(c, r);
@@ -693,7 +727,7 @@ function curAct(k) {
   else if (k === 'takeback') { ui.remote = false; ui.remoteCtl = false; pushMsg('info', 'Control is back at the meter: remote control is blocked', { pane: 'network' }); }
   else if (k === 'identoff') ui.ident = false;
   else if (k === 'install') toast('The update downloads and asks before it installs (demo)');
-  else if (k === 'whatsnew') toast('The release notes open here (not in the demo)');
+  else if (k === 'whatsnew') ui.upop = { tab: 'notes' };
   else if (k === 'check') toast('Checked: 0.0.6 is the newest (demo)');
   else if (k === 'files') setAct('files:open');
   else if (k === 'eject') { if (ui.logging) { pushMsg('info', `Logging stopped: ${logCount()} readings in 2026-12-12_140502.csv`, { pane: 'usb' }); ui.logging = false; } ui.usb = false; pushMsg('info', 'USB stick ejected: it is safe to remove', { pane: 'usb' }); }
@@ -714,6 +748,13 @@ function powerAct(k) {
   ui.power = false;
   if (k === 'down') toast('The meter shuts down to standby (demo)');
   else if (k === 'restart') toast('The meter restarts (demo)');
+}
+// The update's popup: its tabs; LATER keeps it on offer (Settings > Updates and its dot say so), DOWNLOAD fetches it
+// and the meter asks before it installs. A tap on the dimmed screen around it does nothing.
+function updAct(k) {
+  if (k.startsWith('tab:')) { if (ui.upop) ui.upop.tab = k.slice(4); }
+  else if (k === 'later') { ui.upop = null; toast(`${UPD.v} stays on offer: Settings > Updates`); }
+  else if (k === 'download') { ui.upop = null; toast(`Downloading ${UPD.v} (${UPD.size}); it asks before it installs (demo)`); }
 }
 // The panel's power key: the menu; pressed again while it is open, the meter shuts down.
 function powerKey() {
@@ -744,7 +785,8 @@ function act(a) {
     // a shared key remembers the variant last measured
     if (k === '2w' || k === '4w') ui.fourWire = k === '4w';
     if (k === 'hz' || k === 'per') ui.period = k === 'per';
-    sim.setFn(k);
+    // SENSOR on a user's sensor: its function made again from the sensor as it is now
+    if (k === 'usr') usMeasure(usens.cur); else sim.setFn(k);
   }
   // the reading card's 4W: the other variant of resistance's key, which the key keeps
   else if (a === 'variant' && (sim.fn === '2w' || sim.fn === '4w')) { ui.fourWire = sim.fn === '2w'; sim.setFn(ui.fourWire ? '4w' : '2w'); }
@@ -756,6 +798,7 @@ function act(a) {
   else if (a.startsWith('ui:')) { const [, k, val] = a.split(':'); ui[k] = val !== undefined ? +val : !ui[k]; }
   else if (a.startsWith('cur:')) curAct(a.slice(4));
   else if (a.startsWith('set:')) setAct(a.slice(4));
+  else if (a.startsWith('upd:')) updAct(a.slice(4));
   else if (a.startsWith('pwr:')) powerAct(a.slice(4));
   else if (a.startsWith('tab:')) { ui.ttab = a.slice(4); ui.dd = 0; }   // the section's views
   // the 2nd measurement: a function or off; it keeps running on every tab
@@ -763,6 +806,8 @@ function act(a) {
   else if (a === 'swap') toast('SWAP trades the 2nd measurement with the main one (not in the demo)');
   // the lists under the range and rate buttons, and the 2nd's functions
   else if (a.startsWith('dd:')) ui.dd = ui.dd === a.slice(3) ? 0 : a.slice(3);
+  // the Sensor tab: a category, a choice, a setting (usens.js)
+  else if (a.startsWith('us:')) usAct(a.slice(3));
   else if (a.startsWith('setrange:')) { const v = a.slice(9); sim.setRange(v === 'auto' ? 'auto' : +v); ui.dd = 0; }
   else if (a.startsWith('setrate:')) { sim.rate = +a.slice(8); sim.touch(); ui.dd = 0; }
   // the curtain's theme list: a pick leaves the curtain open
@@ -910,6 +955,8 @@ function buildPanel() {
   $('stress').addEventListener('change', e => { STRESS.find(x => x[0] === e.target.value)[2](); render(); });
   $('smooth').addEventListener('change', e => { app.fps = e.target.checked ? 60 : 20; });
   $('later').addEventListener('change', e => { app.markLater = e.target.checked; render(); });
+  app.calOne = $('calone').checked;
+  $('calone').addEventListener('change', e => { app.calOne = e.target.checked; render(); });
   $('screen').addEventListener('pointerdown', () => { app.curTouch = performance.now(); }, true);   // the curtain's idle timer
   $('screen').addEventListener('click', e => {
     if (!app.root || !app.root.contains(e.target)) return;
@@ -924,6 +971,8 @@ function buildPanel() {
     const b = e.target.closest('[data-act]'); if (b) act(b.dataset.act);
   });
   $('powerkey').addEventListener('click', () => powerKey());
+  // a release found at the start: the meter offers it in its popup
+  $('updkey').addEventListener('click', () => { ui.update = true; ui.upop = { tab: 'update' }; render(); });
   window.addEventListener('keydown', e => {
     if (e.target.tagName === 'SELECT') return;
     if (e.key === 'p') { const ks = Object.keys(PAL); app.pal = ks[(ks.indexOf(app.pal) + 1) % ks.length]; render(); }
@@ -944,6 +993,9 @@ function frame(ts) {
   limSoundTick();
   // the guided calibration step takes its readings at 10 a second
   if (cal.step && cal.step.phase === 'run' && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.tick(); }
+  if (calRun && ts - (app.calT || 0) >= 100) { app.calT = ts; cal.runTick(); }
+  if (ui.cpop && ui.cpop.phase === 'run' && ts - (app.cpT || 0) >= 100) { app.cpT = ts; calPopTick(); }
+  if (ui.uspop && ui.uspop.phase === 'run' && ts - (app.usT || 0) >= 100) { app.usT = ts; usPopTick(); }
   if (!app.drag && keyNow() !== app.key) render();
   if (ts - app.last >= 1000 / app.fps - 2) {
     app.last = ts;

@@ -1,0 +1,936 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The acquisition: the one owner of the front end. It configures it, waits out the settling, autoranges across
+//! conversions and combines each rate block of conversions into a reading - a gap-free stream in which every reading
+//! is one block of consecutive, settled conversions of one configuration, and no conversion is used twice.
+//!
+//! - **Settling.** After a configure, a conversion counts once its aperture began `settle_ns` later; the `discard`
+//!   after the first that does are dropped too (the converter's filter still holds older input).
+//! - **Autorange** is a search across conversions: the first settled conversion on a range decides whether it is the
+//!   range ([`ranges::autorange`]). A conversion on a range being left is never part of a reading. While measuring, a
+//!   conversion that overloads a range below the top starts the search again at once; a reading that fits a smaller
+//!   range moves down after it.
+//! - **Losses** are counted: a jump in the front end's index drops the block it falls in, and the next reading is
+//!   marked LOST. A configure, a hold or a trigger wait marks the next reading GAP. The first reading on a range that
+//!   was set by hand is marked RANGE_SET ([`Acquisition::set_range`]).
+//! - **The die probe.** Every so often (the caller says how often) the front end reads its converter chip's own
+//!   temperature between two readings: where that pauses the measurement it is a new epoch on the same configuration,
+//!   settled as after a configure and back to measuring without a search, the filter kept and the next reading
+//!   marked GAP; the temperature is kept as [`Die`].
+//! - **The reading.** The block's conversions combine as the front end's timing says (mean, RMS or harmonic mean,
+//!   weighted by aperture); the Sensor function's temperature follows from the combined value; overload is the range
+//!   table's verdict or the front end's; then the user filter, the stored quantity (dB, dBm) and the limit verdict.
+
+use opendm858_hal::dm858::frontend::{
+    Combine, Config, ConvFlags, Conversion, Converter, FrontEndError, Poll, PowerParts, Timing,
+};
+use opendm858_hal::dm858::sensor::SensorType;
+
+use super::beeper;
+use super::config::{CalId, ConfigKey, ConfigTable, FilterSpec, MeasConfig};
+use super::curve::UserCurve;
+use super::filter::{self, Filter};
+use super::limits::{Limits, Verdict};
+use super::math::Quantity;
+use super::ranges;
+use super::reading::{Reading, Status};
+use super::sensor::{self, SensorParams};
+use super::timing;
+use super::trigger::{Trigger, TriggerModel};
+use crate::settings::{Function, InputZ, Range, Rate, TempUnit};
+
+/// What the acquisition measures, as the user set it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setup {
+    pub function: Function,
+    pub sensor: SensorType,
+    pub range: Range,
+    pub rate: Rate,
+    pub chop: bool,
+    /// The DC volt input impedance of the 100 mV and 1 V ranges.
+    pub input_z: InputZ,
+    /// DC power: the volts at the load, less the drop to COM that AD1 reads on Sense LO.
+    pub power_sense: bool,
+    pub filter: FilterSpec,
+    pub quantity: Quantity,
+    pub limits: Limits,
+    /// REL's reference, for the limit verdict on the value as shown (`None`: REL off).
+    pub rel: Option<f64>,
+    pub sensor_params: SensorParams,
+    /// The unit the Sensor function reads temperatures in.
+    pub temp_unit: TempUnit,
+    /// The continuity threshold, ohms: a conversion at or under it beeps.
+    pub continuity: f64,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            function: Function::Dcv,
+            sensor: SensorType::TcK,
+            range: Range::Auto,
+            rate: Rate::Medium,
+            chop: true,
+            input_z: InputZ::Divider,
+            power_sense: false,
+            filter: FilterSpec::default(),
+            quantity: Quantity::Measured,
+            limits: Limits::default(),
+            rel: None,
+            sensor_params: SensorParams::default(),
+            temp_unit: TempUnit::C,
+            continuity: beeper::CONT_OHM,
+        }
+    }
+}
+
+/// What happened to the conversions the front end converted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters {
+    /// delivered by the front end in the running epoch
+    pub conversions: u64,
+    /// dropped on purpose: settling, an autorange search, a block cut short, no trigger, an older epoch
+    pub discarded: u64,
+    /// missed: the front end's index jumped over them
+    pub lost: u64,
+    pub readings: u64,
+    /// die probes that paused the measurement
+    pub probes: u64,
+}
+
+/// The converter chip's temperature as a die probe found it: when (the caller's clock), degrees C, and a count of
+/// them so a reader takes each once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Die {
+    pub t_ns: u64,
+    pub celsius: f64,
+    pub seq: u32,
+}
+
+/// How long a die probe's temperature may take to come before the acquisition stops waiting for it.
+const DIE_WAIT_NS: u64 = 2_000_000_000;
+/// Where capacitance's autorange starts when the function comes to it (the first time; after that its last range):
+/// 10 uF, the middle. A capacitor too big for a range shows there as an overload and steps up; a smaller one jumps
+/// down from the first reading. The top, 10 mF, waits 3 s for its first reading, and its estimate of a small capacitor
+/// lands a range off: 9 s to a first reading of 23 uF measured, against the middle's few.
+pub const CAP_AUTO_START: u8 = 4;
+
+/// Where the acquisition is with the running configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Waiting for a conversion that began after the settle time; then the conversions before index `from` drop.
+    Settle { from: Option<u64> },
+    /// Autorange: the next conversion decides the range.
+    Search,
+    /// Combining blocks into readings.
+    Measure,
+}
+
+/// What a step did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    Reading(Reading),
+    /// A conversion went into the settling, a search or a block: step again.
+    Busy,
+    /// Nothing new before `due_ns`.
+    Wait {
+        due_ns: u64,
+    },
+}
+
+/// The acquisition over a front end.
+pub struct Acquisition<C> {
+    fe: C,
+    setup: Setup,
+    configs: ConfigTable,
+    range: u8,
+    epoch: u32,
+    timing: Timing,
+    cal: u32,
+    key: ConfigKey,
+    t_cfg: u64,
+    phase: Phase,
+    block_len: u16,
+    block: Vec<Conversion>,
+    last_block: Vec<Conversion>,
+    next_index: u64,
+    seq: u64,
+    /// GAP or LOST for the next reading
+    mark: Status,
+    /// the range that ran when one was set by hand: the next reading says so (RANGE_SET) if it is on another
+    by_hand: Option<u8>,
+    /// capacitance's last range: autorange starts there when the function comes back to it (`start_range`)
+    cap_last: Option<u8>,
+    /// when the input's path moved (another function or range) with no reading taken on it since: the reading the
+    /// screen holds is of another path from then (`path_moved`)
+    moved_at: Option<u64>,
+    filter: Filter,
+    trigger: Trigger,
+    counters: Counters,
+    last: Option<Reading>,
+    /// the conversion the last step took into a block
+    taken: Option<Conversion>,
+    /// DC volts with autorange: the lowest range it may take while the input's peaks pass the one under it (set when
+    /// they sent it up); the readings in a row since whose peaks look like fitting that one; how many times in a row
+    /// going back under the floor met the peaks again at once (each doubles the readings it takes), and the readings
+    /// since it last went back
+    peaks_floor: Option<u8>,
+    fits: u8,
+    retries: u8,
+    since_release: u32,
+    /// die probes: how often (none: never), when the next is due, when the one waited for was asked, the newest
+    /// temperature; the settling after a probe goes back to measuring, not to a search
+    die_every: Option<u64>,
+    die_due: u64,
+    die_asked: Option<u64>,
+    die: Option<Die>,
+    /// one probe asked for at the next boundary, whatever the period
+    die_once: bool,
+    resume: bool,
+    /// the function and range the input's path was last configured for
+    path: Option<(Function, u8)>,
+    /// the Sensor function's own value of the last reading: a resistive sensor's ohms, a diode's or a thermocouple's
+    /// volts, a user's sensor's input
+    sensor_raw: Option<f64>,
+    /// a user's sensor's curve, which the Sensor function reads through while its type is the user's
+    user: Option<std::sync::Arc<UserCurve>>,
+    /// the count the last reading's block decoded from: its conversions' counts combined as their values are, before
+    /// the filter and the quantity; none where no calibration points decode the function
+    last_count: Option<f64>,
+    /// readings begun before this are SETTLING: the tail of the last move of the input's path
+    tail_until: u64,
+}
+
+/// The 100 mV range: the front end's comparator marks the conversions whose input reached this many times the
+/// range's full scale (+-162 mV, where its x10 amplifier comes near clipping) - PEAKS_OVER. On the range over it
+/// nothing watches that point, so autorange goes back under the floor when the peaks look like fitting with room to
+/// spare: from the conversions, their middle and this many times half their swing - a conversion's filter averages
+/// much of a mains swing away (half the conversions' swing measured 0.51 of a 50 Hz sine's peak, 0.39 of a 60 Hz
+/// one's, about 0.36 at an unlucky phase) - under FLOOR_ROOM of that point for FLOOR_READINGS readings in a row.
+const WATCH_SHARE: f64 = 1.62;
+const PEAK_MARGIN: f64 = 2.8;
+const FLOOR_ROOM: f64 = 0.8;
+const FLOOR_READINGS: u32 = 5;
+/// A swing the conversions do not show at all (one their filter averages away) looks like fitting at once: each
+/// time going back meets the peaks again within this many readings, the readings it takes double, up to MAX_RETRIES
+/// times.
+const RETRY_WITHIN: u32 = 10;
+const MAX_RETRIES: u8 = 4;
+
+/// What autorange and the range's overload judge of a conversion: its value; a power conversion's amps - the RMS where
+/// the conversion has it (AC power), else the mean's size.
+pub(super) fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
+    match power {
+        Some(p) if p.amps_rms.is_finite() => p.amps_rms,
+        Some(p) => p.amps.abs(),
+        None => value,
+    }
+}
+
+/// The peaks of an input whose conversions ran from `lo` to `hi` (see PEAK_MARGIN).
+fn peaks(lo: f64, hi: f64) -> f64 {
+    ((hi + lo) / 2.0).abs() + PEAK_MARGIN * (hi - lo) / 2.0
+}
+
+/// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them - a sensor
+/// measured in another function, that function's.
+fn filter_for(setup: &Setup, range: u8) -> Filter {
+    let f = sensor::measured_as(setup.function, setup.sensor, &setup.sensor_params);
+    Filter::new(setup.filter.effective(f, setup.rate, ranges::full_scale(f, range)))
+}
+
+impl<C: Converter> Acquisition<C> {
+    /// An acquisition of `setup` on `fe`, configured at `now`; idle until a trigger model runs ([`Self::run`]).
+    pub fn new(fe: C, setup: Setup, now: u64) -> Result<Self, FrontEndError> {
+        let mut a = Self {
+            fe,
+            setup,
+            configs: ConfigTable::default(),
+            range: 0,
+            epoch: 0,
+            timing: Timing { period_ns: 1, settle_ns: 0, discard: 0, combine: Combine::Mean, tail_ns: 0 },
+            cal: 0,
+            key: ConfigKey(0),
+            t_cfg: now,
+            phase: Phase::Measure,
+            block_len: 1,
+            block: Vec::new(),
+            last_block: Vec::new(),
+            next_index: 0,
+            seq: 0,
+            mark: Status::NONE,
+            by_hand: None,
+            cap_last: None,
+            moved_at: None,
+            filter: filter_for(&setup, 0),
+            trigger: Trigger::new(TriggerModel::RUN),
+            counters: Counters::default(),
+            last: None,
+            taken: None,
+            peaks_floor: None,
+            fits: 0,
+            retries: 0,
+            since_release: u32::MAX,
+            die_every: None,
+            die_due: 0,
+            die_asked: None,
+            die: None,
+            die_once: false,
+            resume: false,
+            path: None,
+            sensor_raw: None,
+            user: None,
+            last_count: None,
+            tail_until: 0,
+        };
+        let r = a.start_range(None);
+        a.configure(r, now)?;
+        Ok(a)
+    }
+
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
+    /// The range running.
+    pub fn range(&self) -> u8 {
+        self.range
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// When the input's path moved - another function, or a range set by hand or by autorange's steps - if no reading
+    /// was taken on it since: from then the last reading is of a path the input no longer runs on. The first move
+    /// since the last reading counts; a die probe, a rate or a filter leave the path as it was.
+    pub fn path_moved(&self) -> Option<u64> {
+        self.moved_at
+    }
+
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    pub fn timing(&self) -> Timing {
+        self.timing
+    }
+
+    /// The conversions a reading combines.
+    pub fn block_len(&self) -> u16 {
+        self.block_len
+    }
+
+    pub fn counters(&self) -> Counters {
+        self.counters
+    }
+
+    /// The Sensor function's own value of the last reading - a thermistor's or an RTD's ohms, a diode's forward
+    /// voltage, a thermocouple's EMF - while it was a value.
+    pub fn sensor_raw(&self) -> Option<f64> {
+        self.sensor_raw
+    }
+
+    /// The count the last reading's block decoded from, before the filter and the quantity: what a calibration step
+    /// averages (a reading's value has been through both).
+    pub fn last_count(&self) -> Option<f64> {
+        self.last_count
+    }
+
+    /// The configurations the readings were taken in.
+    pub fn configs(&self) -> &ConfigTable {
+        &self.configs
+    }
+
+    pub fn last(&self) -> Option<&Reading> {
+        self.last.as_ref()
+    }
+
+    /// The conversion the last step took into a block: settled, of the running configuration, wanted by the trigger.
+    pub fn taken(&self) -> Option<&Conversion> {
+        self.taken.as_ref()
+    }
+
+    /// The conversions of the last block that made a reading.
+    pub fn last_block(&self) -> &[Conversion] {
+        &self.last_block
+    }
+
+    /// The converter chip's newest temperature, if a die probe found one.
+    pub fn die(&self) -> Option<Die> {
+        self.die
+    }
+
+    /// Die probes every `every` nanoseconds from `now` (none: no more); a shorter time brings the next one closer.
+    pub fn set_die_every(&mut self, every: Option<u64>, now: u64) {
+        self.die_every = every;
+        if let Some(e) = every {
+            self.die_due = self.die_due.min(now.saturating_add(e));
+        }
+    }
+
+    /// One die probe at the next boundary between two readings, whether or not they come every so often.
+    pub fn probe_die_once(&mut self) {
+        self.die_once = true;
+    }
+
+    /// A die probe now, between two readings: the next is due a period on. A front end without a die sensor stops the
+    /// asking.
+    fn probe(&mut self, now: u64) -> Result<(), FrontEndError> {
+        self.die_once = false;
+        self.die_due = now.saturating_add(self.die_every.unwrap_or(u64::MAX));
+        match self.fe.probe_die(now) {
+            Ok(Some(c)) => {
+                // the measurement paused: a new epoch of the same configuration, settled as after a configure
+                self.epoch = c.epoch;
+                self.timing = c.timing;
+                self.cal = c.cal;
+                self.t_cfg = now;
+                self.next_index = 0;
+                self.phase = Phase::Settle { from: None };
+                self.resume = true;
+                self.mark.insert(Status::GAP);
+                self.counters.probes += 1;
+                self.die_asked = Some(now);
+            }
+            Ok(None) => self.die_asked = Some(now),
+            Err(FrontEndError::Unsupported) => self.die_every = None,
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    pub fn front_end(&self) -> &C {
+        &self.fe
+    }
+
+    pub fn front_end_mut(&mut self) -> &mut C {
+        &mut self.fe
+    }
+
+    pub fn trigger(&self) -> &Trigger {
+        &self.trigger
+    }
+
+    /// A new trigger model, idle until armed ([`Self::init`]).
+    pub fn set_trigger_model(&mut self, model: TriggerModel) {
+        self.trigger.set_model(model);
+    }
+
+    /// INIT: arms the trigger model at `now`.
+    pub fn init(&mut self, now: u64) {
+        self.trigger.init(now);
+    }
+
+    /// Runs a trigger model from `now`.
+    pub fn start(&mut self, model: TriggerModel, now: u64) {
+        self.trigger.set_model(model);
+        self.trigger.init(now);
+    }
+
+    /// The front panel's Run: readings without end from `now`.
+    pub fn run(&mut self, now: u64) {
+        self.start(TriggerModel::RUN, now);
+    }
+
+    /// Hold: no readings until the next run.
+    pub fn hold(&mut self) {
+        self.trigger.abort();
+    }
+
+    /// Single: `samples` readings from `now`, then idle.
+    pub fn single(&mut self, samples: u32, now: u64) {
+        self.start(TriggerModel::single(samples), now);
+    }
+
+    /// A bus or external trigger at `now`; it counts when the model waits for one from there.
+    pub fn signal(&mut self, source: super::trigger::Source, now: u64) -> bool {
+        self.trigger.signal(source, now)
+    }
+
+    /// The function the front end measures in: the setup's, or the one its sensor is measured in.
+    fn hw(&self) -> Function {
+        sensor::measured_as(self.setup.function, self.setup.sensor, &self.setup.sensor_params)
+    }
+
+    fn count(&self) -> u8 {
+        ranges::count(self.hw())
+    }
+
+    /// The highest range autorange takes (ranges::auto_top).
+    fn top(&self) -> u8 {
+        ranges::auto_top(self.hw())
+    }
+
+    /// Autorange runs: a ranged function set to Auto (the counters keep their input range).
+    fn auto(&self) -> bool {
+        self.setup.range == Range::Auto && self.count() > 1 && !matches!(self.hw(), Function::Freq | Function::Period)
+    }
+
+    /// The range a setup starts on: a fixed one as set (the top if beyond); with autorange the running range when the
+    /// function the front end measures in stays (`previous`), else the top, whose first conversion is never saturated
+    /// - but capacitance's last range, or its middle ([`CAP_AUTO_START`]).
+    fn start_range(&self, previous: Option<Function>) -> u8 {
+        let n = self.count();
+        if n == 0 {
+            return 0;
+        }
+        let hw = self.hw();
+        match self.setup.range {
+            Range::Index(i) => i.min(n - 1),
+            Range::Auto if matches!(hw, Function::Freq | Function::Period) => 0,
+            Range::Auto if previous == Some(hw) => self.range.min(ranges::auto_top(hw)),
+            Range::Auto if hw == Function::Cap => self.cap_last.unwrap_or(CAP_AUTO_START).min(ranges::auto_top(hw)),
+            Range::Auto => ranges::auto_top(hw),
+        }
+    }
+
+    fn configure(&mut self, range: u8, now: u64) -> Result<(), FrontEndError> {
+        let s = self.setup;
+        self.resume = false;
+        let hw = self.hw();
+        let cfg = Config {
+            function: hw.wire(),
+            range: range as i8,
+            rate: s.rate.wire(),
+            sensor: s.sensor,
+            chop: s.chop,
+            dcv_input: s.input_z.dcv_input(),
+            power_sense: s.power_sense,
+        };
+        let c = self.fe.configure(cfg, now)?;
+        // the input's path moved (another function or range): its readings are SETTLING for the tail's length (a rate
+        // or a chopper on the same path leaves a tail running as it was)
+        if self.path != Some((hw, range)) {
+            self.path = Some((hw, range));
+            self.sensor_raw = None;
+            self.tail_until = now.saturating_add(c.timing.tail_ns);
+            self.moved_at.get_or_insert(now);
+        }
+        self.range = range;
+        if hw == Function::Cap {
+            self.cap_last = Some(range);
+        }
+        self.epoch = c.epoch;
+        self.timing = c.timing;
+        self.cal = c.cal;
+        self.t_cfg = now;
+        self.next_index = 0;
+        self.phase = Phase::Settle { from: None };
+        self.block_len = timing::block(timing::window_ns(s.rate), c.timing.period_ns);
+        self.drop_block();
+        // a new rate, function or range can mean another filter (Auto's)
+        self.filter = filter_for(&s, range);
+        self.mark.insert(Status::GAP);
+        self.rekey();
+        Ok(())
+    }
+
+    fn rekey(&mut self) {
+        let s = self.setup;
+        self.key = self.configs.key(MeasConfig {
+            function: s.function,
+            sensor: (s.function == Function::Sensor).then_some(s.sensor),
+            temp_unit: s.temp_unit,
+            range: self.range,
+            auto: s.range == Range::Auto,
+            period_ns: self.timing.period_ns,
+            block: self.block_len,
+            chop: s.chop,
+            filter: self.filter.spec(),
+            quantity: s.quantity,
+            cal: CalId(self.cal),
+            curve: self.reads_curve().map_or(0, |c| c.id()),
+            user_unit: if s.function == Function::Sensor && s.sensor == SensorType::User {
+                s.sensor_params.user_unit
+            } else {
+                Default::default()
+            },
+        });
+    }
+
+    /// The user's sensor's curve the readings go through now: while the Sensor function reads by a user's sensor.
+    fn reads_curve(&self) -> Option<&UserCurve> {
+        let s = &self.setup;
+        (s.function == Function::Sensor && s.sensor == SensorType::User).then_some(self.user.as_deref()).flatten()
+    }
+
+    /// A user's sensor's curve (`None`: none). While the Sensor function reads by it, another one starts the readings
+    /// again: the filter, and a gap before the next.
+    pub fn set_user_curve(&mut self, c: Option<std::sync::Arc<UserCurve>>) {
+        if self.user == c {
+            return;
+        }
+        let reading = self.reads_curve().is_some();
+        self.user = c;
+        if reading || self.reads_curve().is_some() {
+            self.filter = filter_for(&self.setup, self.range);
+            self.mark.insert(Status::GAP);
+            self.rekey();
+        }
+    }
+
+    fn drop_block(&mut self) {
+        self.counters.discarded += self.block.len() as u64;
+        self.block.clear();
+    }
+
+    /// The range set by hand from `now`: a new setup like any other ([`Self::set`]), and the next reading is marked
+    /// RANGE_SET if it is on another range than the one running now - set at once, or found by the search that
+    /// autorange starts with. Set to the range that runs, nothing changes and nothing is marked.
+    pub fn set_range(&mut self, range: Range, now: u64) -> Result<(), FrontEndError> {
+        let before = self.range;
+        self.set(Setup { range, ..self.setup }, now)?;
+        self.by_hand = Some(before);
+        Ok(())
+    }
+
+    /// Configures the front end again on the range it runs: its own setup changed.
+    pub fn reconfigure(&mut self, now: u64) -> Result<(), FrontEndError> {
+        let range = self.range;
+        self.configure(range, now)
+    }
+
+    /// A new setup from `now`. A new function, sensor, rate, chopper or DC volt input configures the front end, and so
+    /// do a resistive sensor's wires and a range other than the running one; a new filter or quantity starts the
+    /// filter over.
+    pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
+        let old = self.setup;
+        self.setup = setup;
+        if old.function != setup.function || setup.range != Range::Auto {
+            // another function's ranges are not these; a range by hand takes no floor
+            self.peaks_floor = None;
+        }
+        if old.function != setup.function {
+            // another function's ranges are not these
+            self.by_hand = None;
+        }
+        let same = old.function == setup.function
+            && old.sensor == setup.sensor
+            && old.rate == setup.rate
+            && old.chop == setup.chop
+            && old.input_z == setup.input_z
+            && old.power_sense == setup.power_sense
+            && old.sensor_params.four_wire == setup.sensor_params.four_wire
+            && old.sensor_params.user_input == setup.sensor_params.user_input;
+        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor, &old.sensor_params)));
+        if !same || range != self.range {
+            return self.configure(range, now);
+        }
+        if old.filter != setup.filter || old.quantity != setup.quantity {
+            self.filter = filter_for(&setup, self.range);
+            self.mark.insert(Status::GAP);
+        }
+        if self.phase == Phase::Measure && self.auto() && old.range != Range::Auto {
+            // autorange from here: the next conversion may decide
+            self.phase = Phase::Search;
+        } else if self.phase == Phase::Search && !self.auto() {
+            // a fixed range ends a search
+            self.phase = Phase::Measure;
+        }
+        self.rekey();
+        Ok(())
+    }
+
+    /// Takes the front end's next conversion, if one is there at `now`.
+    pub fn step(&mut self, now: u64) -> Result<Step, FrontEndError> {
+        self.taken = None;
+        if let Some(asked) = self.die_asked {
+            if let Some(celsius) = self.fe.take_die() {
+                self.die = Some(Die { t_ns: now, celsius, seq: self.die.map_or(1, |d| d.seq.wrapping_add(1)) });
+                self.die_asked = None;
+            } else if now.saturating_sub(asked) > DIE_WAIT_NS {
+                self.die_asked = None;
+            }
+        }
+        // a die probe when one is due, between two readings
+        let due = self.die_once || (self.die_every.is_some() && now >= self.die_due);
+        if due && self.die_asked.is_none() && self.block.is_empty() && self.phase == Phase::Measure {
+            self.probe(now)?;
+            if self.resume {
+                return Ok(Step::Busy);
+            }
+        }
+        let c = match self.fe.poll(now)? {
+            Poll::New(c) => c,
+            Poll::Pending { due_ns } => return Ok(Step::Wait { due_ns }),
+        };
+        // a conversion from before the last configure is never used, whatever its time
+        if c.epoch != self.epoch {
+            self.counters.discarded += 1;
+            return Ok(Step::Busy);
+        }
+        self.counters.conversions += 1;
+        if c.index > self.next_index {
+            self.counters.lost += c.index - self.next_index;
+            if self.phase == Phase::Measure && !self.trigger.is_idle() {
+                self.mark.insert(Status::LOST);
+            }
+            self.drop_block();
+        }
+        self.next_index = c.index + 1;
+        if let Phase::Settle { from } = self.phase {
+            if c.t_start_ns() < self.t_cfg + self.timing.settle_ns {
+                self.counters.discarded += 1;
+                return Ok(Step::Busy);
+            }
+            let from = from.unwrap_or(c.index + u64::from(self.timing.discard));
+            if c.index < from {
+                self.phase = Phase::Settle { from: Some(from) };
+                self.counters.discarded += 1;
+                return Ok(Step::Busy);
+            }
+            // after a die probe the range stands: measuring again, not a search
+            self.phase = if self.auto() && !self.resume { Phase::Search } else { Phase::Measure };
+            self.resume = false;
+        }
+        if !self.trigger.wants(c.t_start_ns()) {
+            self.counters.discarded += 1;
+            self.drop_block();
+            self.mark.insert(Status::GAP);
+            return Ok(Step::Busy);
+        }
+        let f = self.hw();
+        let saturated = c.flags.contains(ConvFlags::SATURATED);
+        let judged = judged_of(c.value, c.power);
+        if self.auto() && self.range > 0 && c.flags.contains(ConvFlags::UNDERRANGE) {
+            // below what this range measures, and nothing of how far: the range under it, whatever a search or the
+            // block was at
+            self.counters.discarded += 1;
+            self.drop_block();
+            self.configure(self.range - 1, now)?;
+            return Ok(Step::Busy);
+        }
+        if self.phase == Phase::Search {
+            // the search decides on one conversion: never under the floor peaks over a range set
+            let t = ranges::autorange(f, self.range, judged, saturated).max(self.peaks_floor.unwrap_or(0));
+            if t != self.range {
+                self.counters.discarded += 1;
+                self.configure(t, now)?;
+                return Ok(Step::Busy);
+            }
+            self.phase = Phase::Measure;
+        }
+        if self.auto() && self.range < self.top() && c.flags.contains(ConvFlags::PEAKS_OVER) {
+            // peaks over this range clip its amplifier: no reading of it, as an overload; the range over it carries
+            // them - stay there while they last, longer each time going back met them again at once
+            self.counters.discarded += 1;
+            self.drop_block();
+            self.retries = if self.since_release < RETRY_WITHIN { (self.retries + 1).min(MAX_RETRIES) } else { 0 };
+            self.peaks_floor = Some(self.range + 1);
+            self.fits = 0;
+            self.configure(self.range + 1, now)?;
+            return Ok(Step::Busy);
+        }
+        if self.auto() && self.range < self.top() && (saturated || ranges::overloads(f, self.range, judged)) {
+            // autorange: an overload below the top range searches again at once; the block is cut short
+            self.counters.discarded += 1;
+            self.drop_block();
+            let t = ranges::autorange(f, self.range, judged, saturated);
+            self.configure(t, now)?;
+            return Ok(Step::Busy);
+        }
+        self.taken = Some(c);
+        self.block.push(c);
+        if self.block.len() < self.block_len as usize {
+            return Ok(Step::Busy);
+        }
+        let (reading, judged) = self.finish();
+        if reading.is_some() {
+            self.moved_at = None;
+        }
+        if self.auto() && judged.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
+            let t = ranges::autorange(f, self.range, judged, false).max(self.peaks_floor.unwrap_or(0));
+            if t < self.range {
+                self.configure(t, now)?;
+            }
+        }
+        Ok(reading.map_or(Step::Busy, Step::Reading))
+    }
+
+    /// The reading of the full block (`None`: a repeating filter not full), and the value autorange judges: what the
+    /// front end measured - a sensor's ohms or volts, not its temperature.
+    fn finish(&mut self) -> (Option<Reading>, f64) {
+        let convs = std::mem::take(&mut self.block);
+        let s = self.setup;
+        let (first, last) = (convs[0], convs[convs.len() - 1]);
+        let mut status = Status::NONE;
+        for c in &convs {
+            if c.flags.contains(ConvFlags::SATURATED) {
+                status.insert(Status::OVERLOAD | Status::SATURATED);
+            }
+            if c.flags.contains(ConvFlags::OVERLOAD) {
+                status.insert(Status::OVERLOAD);
+            }
+            if c.flags.contains(ConvFlags::NO_SIGNAL) {
+                status.insert(Status::NO_SIGNAL);
+            }
+            if c.flags.contains(ConvFlags::UNCAL) || self.cal == 0 {
+                status.insert(Status::UNCAL);
+            }
+            if c.flags.contains(ConvFlags::EXTRAPOLATED) {
+                status.insert(Status::EXTRAPOLATED);
+            }
+            if c.flags.contains(ConvFlags::UNDERRANGE) {
+                status.insert(Status::UNDERRANGE | Status::OVERLOAD);
+            }
+            if c.flags.contains(ConvFlags::UNSTEADY) {
+                // power: a load whose changes the converters' filters hide - no number for it, and why
+                status.insert(Status::UNSTEADY | Status::OVERLOAD);
+            }
+            if c.flags.contains(ConvFlags::SENSE_OPEN) {
+                // DC power with its volts at the load: Sense LO unwired - no number for it, and why
+                status.insert(Status::SENSE_OPEN | Status::OVERLOAD);
+            }
+            if c.flags.contains(ConvFlags::PEAKS_OVER) {
+                // (a range set by hand) peaks where the range's amplifier clips: the value cannot be trusted - an
+                // overload, and why; no conversion of the block is clean to keep, the converter's filter spans
+                // 25 ms and mains hum peaks every 20
+                status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+            }
+        }
+        if let Some(floor) = self.peaks_floor {
+            // the floor goes once the input looks like fitting the range under it again: DC volts, its conversions'
+            // peaks under 80 % of that range's watch point; AC volts show no peaks in an RMS - the readings' count
+            // alone, going back to meet the peaks again (and waiting longer each time it meets them)
+            let fits = if s.function == Function::Dcv && convs.len() > 1 {
+                let (lo, hi) = convs
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| (lo.min(c.value), hi.max(c.value)));
+                peaks(lo, hi) < FLOOR_ROOM * WATCH_SHARE * ranges::full_scale(s.function, floor.saturating_sub(1))
+            } else {
+                true
+            };
+            self.fits = if fits { self.fits.saturating_add(1) } else { 0 };
+            if u32::from(self.fits) >= FLOOR_READINGS << self.retries {
+                self.peaks_floor = None;
+                self.since_release = 0;
+            }
+        } else {
+            self.since_release = self.since_release.saturating_add(1);
+        }
+        let combined = combine(self.timing.combine, &convs);
+        let aux = last.aux;
+        let power = PowerParts::combine(convs.iter().filter_map(|c| c.power));
+        let mut measured = combined;
+        let mut judged = judged_of(combined, power);
+        let hw = self.hw();
+        if s.function == Function::Sensor && s.sensor == SensorType::User {
+            // a user's sensor: its input read as its function reads it - OL past that function's overload point - then
+            // its curve; OL without one
+            let over = !status.contains(Status::NO_SIGNAL)
+                && if self.auto() {
+                    ranges::overloads(hw, self.range, judged)
+                } else {
+                    ranges::overloads_shown(hw, self.range, judged)
+                };
+            if over {
+                status.insert(Status::OVERLOAD);
+            }
+            let clean = !status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
+            self.sensor_raw = (clean && combined.is_finite()).then_some(combined);
+            match self.user.as_ref().filter(|_| clean).and_then(|c| c.output(combined)) {
+                Some(y) => measured = y,
+                None => {
+                    status.insert(Status::OVERLOAD);
+                    measured = f64::INFINITY.copysign(combined);
+                }
+            }
+        } else if s.function == Function::Sensor {
+            // what the sensor itself read - a thermistor's or an RTD's ohms, a diode's or a thermocouple's volts -
+            // while it is a value
+            let clean = !status.intersects(Status::OVERLOAD | Status::SATURATED | Status::NO_SIGNAL);
+            self.sensor_raw = (clean && combined.is_finite()).then_some(combined);
+            match sensor::temperature(s.sensor, combined, aux, &s.sensor_params) {
+                Some(t) => measured = s.temp_unit.from_celsius(t),
+                None => {
+                    status.insert(Status::OVERLOAD);
+                    measured = f64::INFINITY.copysign(combined);
+                }
+            }
+        } else if !status.contains(Status::NO_SIGNAL) {
+            // a range set by hand shows what its converter carries past its overload point (ranges::shown_to)
+            let over = if self.auto() {
+                ranges::overloads(hw, self.range, judged)
+            } else {
+                ranges::overloads_shown(hw, self.range, judged)
+            };
+            if over {
+                status.insert(Status::OVERLOAD);
+            }
+        }
+        if status.contains(Status::NO_SIGNAL) {
+            measured = f64::NAN;
+            judged = f64::NAN;
+        }
+        let item = filter::Item { value: measured, t0: first.t_start_ns(), t1: last.t_end_ns, n: convs.len() as u32 };
+        // the block's count, combined as its values: none unless every conversion has one
+        let counts: Option<Vec<Conversion>> =
+            convs.iter().map(|c| c.count.filter(|v| v.is_finite()).map(|v| Conversion { value: v, ..*c })).collect();
+        let block_count = counts.map(|cs| combine(self.timing.combine, &cs));
+        self.last_block = convs;
+        let out = if status.is_measurement() {
+            // the window as a share of the range's full scale; power's range is the amps', its window the reading's
+            let fs = if hw.is_power() { 0.0 } else { ranges::full_scale(hw, self.range) };
+            self.filter.push(item, fs)
+        } else {
+            self.filter.reset();
+            Some(filter::Out { item, status: Status::NONE })
+        };
+        let Some(out) = out else { return (None, judged) };
+        self.last_count = block_count;
+        status.insert(out.status);
+        status.insert(std::mem::take(&mut self.mark));
+        if self.by_hand.take().is_some_and(|before| before != self.range) {
+            status.insert(Status::RANGE_SET);
+        }
+        if out.item.t0 < self.tail_until {
+            status.insert(Status::SETTLING);
+        }
+        let mut r = Reading {
+            seq: self.seq,
+            t_ns: out.item.t0,
+            aperture_ns: out.item.t1 - out.item.t0,
+            n: out.item.n.min(u32::from(u16::MAX)) as u16,
+            cfg: self.key,
+            value: s.quantity.value(out.item.value),
+            status,
+            aux,
+            power,
+        };
+        match s.limits.judge(&r, r.value - s.rel.unwrap_or(0.0)) {
+            Some(Verdict::Low) => r.status.insert(Status::LIMIT_LO),
+            Some(Verdict::High) => r.status.insert(Status::LIMIT_HI),
+            Some(Verdict::Pass) => r.status.insert(Status::LIMIT_PASS),
+            None => {}
+        }
+        self.seq += 1;
+        self.counters.readings += 1;
+        self.last = Some(r);
+        self.trigger.took(last.t_start_ns(), last.t_end_ns);
+        (Some(r), judged)
+    }
+}
+
+/// The conversions' combined value, each weighted by its aperture. Each mean is taken as the first value and the
+/// weighted mean of the others' differences from it: exact when they agree, and without the cancellation of large
+/// sums when an offset is large against the spread.
+pub fn combine(mode: Combine, convs: &[Conversion]) -> f64 {
+    let w = |c: &Conversion| c.aperture_ns.max(1) as f64;
+    let total: f64 = convs.iter().map(w).sum();
+    let v0 = convs[0].value;
+    let mean_of = |f: &dyn Fn(f64) -> f64| convs.iter().map(|c| f(c.value) * w(c)).sum::<f64>() / total;
+    match mode {
+        Combine::Mean => v0 + mean_of(&|v| v - v0),
+        Combine::Rms => {
+            let q0 = v0 * v0;
+            (q0 + mean_of(&|v| v * v - q0)).sqrt()
+        }
+        // sum(T) / sum(T / v) = v0 / (1 + mean(v0 / v - 1))
+        Combine::Harmonic => v0 / (1.0 + mean_of(&|v| v0 / v - 1.0)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

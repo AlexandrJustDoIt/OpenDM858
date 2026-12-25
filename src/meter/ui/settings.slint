@@ -1,0 +1,1578 @@
+// Copyright (C) 2026 OpenDM858
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The settings: the whole screen, on its ground. In the rail's row their title (a section's name over a page under it)
+// with BACK (on a page) and CLOSE in the rail's last two places; the sections in a column at the left, the open one on
+// a card-coloured piece; the open one's rows at the right, in groups - each a card of its own under a small title - in
+// a pane that scrolls; and, while changes to the network wait for APPLY, a bar at the pane's foot that says so.
+//
+// A row is 56 px tall, 72 with a dim line under its name (Android's list sizes): its name at the card's left edge, and
+// what it holds at its right edge, 40 px tall and centred. What can be touched has a body - a switch, a button, a box -
+// and what is only read is bare text. What the rows hold and what a tap on them runs comes from src/app/settings.rs;
+// where they go, from src/ui/layout.rs.
+
+import { Theme, Faces } from "theme.slint";
+import { Grid } from "grid.slint";
+import { Meter, SettingsNav, SettingsRow, SettingsPick } from "meter.slint";
+import { ScrollMark } from "widgets.slint";
+import { Icon, FileIcon } from "icons.slint";
+import { RailBtn } from "rail.slint";
+import { Connections } from "connections.slint";
+
+// The widths of the row's controls - two, three and four keys of the function row - and their height.
+global Wide {
+    out property <length> w2: 2 * Grid.key-w + Grid.gap;
+    out property <length> w3: 3 * Grid.key-w + 2 * Grid.gap;
+    out property <length> w4: 4 * Grid.key-w + 3 * Grid.gap;
+    out property <length> h: 40px;
+}
+
+// A row's name in the middle of its row, or with the dim line under it: the two lines' 40 px in the middle of 72.
+component Name inherits Rectangle {
+    in property <SettingsRow> line;
+    Text {
+        y: root.line.note != "" ? 16px : (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 20px;
+        text: root.line.name;
+        color: root.line.off ? Theme.dim : Theme.text;
+        font-size: 16px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.line.note != "": Text {
+        y: 38px;
+        width: parent.width;
+        height: 18px;
+        text: root.line.note;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A button of a row, 40 px tall: framed, lit (`on`) like the rail's chosen ones, the warning colour while it waits for
+// its second tap (`armed`), dimmed when it can do nothing now. Its touch reaches 5 px above and below.
+component Key inherits Rectangle {
+    in property <string> text;
+    in property <string> name: root.text;
+    in property <bool> on;
+    in property <bool> armed;
+    in property <bool> enabled: true;
+    in property <length> font-size: 14px;
+    in property <length> spacing: 0px;
+    out property <length> want: Math.max(Grid.key-w, Math.ceil((label.preferred-width + 24px) / 1px) * 1px);
+    callback clicked();
+    height: Wide.h;
+    border-radius: Grid.btn-radius;
+    border-width: 2px;
+    border-color: root.armed ? Theme.warn : root.on ? Theme.btn-on-border : Theme.btn-border;
+    background: touch.pressed ? Theme.btn-border : root.on ? Theme.btn-on : Theme.btn;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    label := Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.text;
+        color: !root.enabled ? Theme.dim : root.armed ? Theme.warn : root.on ? Theme.btn-on-fg : Theme.text;
+        font-size: root.font-size;
+        font-weight: 500;
+        letter-spacing: root.spacing;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        y: -5px;
+        height: parent.height + 10px;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A switch, Android's size: off the track's grey, on the rail's blue; it takes touches a finger's width around it.
+component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <string> name;
+    callback clicked();
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: 2px;
+    border-color: !root.enabled ? Theme.btn-border.mix(Theme.panel, 0.5) : root.on ? Theme.btn-on-border : Theme.btn-border;
+    background: !root.enabled ? Theme.unlit.mix(Theme.panel, 0.5) : root.on ? Theme.btn-on : Theme.unlit;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        x: root.on ? 24px : 4px;
+        y: 4px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: !root.enabled ? Theme.dim : root.on ? Theme.btn-on-fg : touch.pressed ? Theme.text : Theme.label;
+    }
+    touch := TouchArea {
+        x: -14px;
+        y: -10px;
+        width: parent.width + 28px;
+        height: parent.height + 20px;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Wi-Fi's signal: three arcs on one centre, those past the signal faint (as the rail's glyph).
+component Signal inherits Rectangle {
+    in property <int> bars;
+    in property <color> fg;
+    width: 16px;
+    height: 16px;
+    Rectangle {
+        x: 6.7px;
+        y: 11.1px;
+        width: 2.6px;
+        height: 2.6px;
+        border-radius: 1.3px;
+        background: root.fg;
+    }
+    for i in 3: Icon {
+        width: 16px;
+        height: 16px;
+        sheet-col: 2 + i;
+        sheet-row: 1;
+        fg: root.bars > i ? root.fg : Theme.unlit;
+    }
+}
+
+// The kinds of row: each a name at the left and its control ending on the card's right edge (`right`).
+
+export component SwitchRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    Name {
+        x: Grid.pad;
+        width: root.right - 52px - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    Switch {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        on: root.line.on;
+        enabled: !root.line.off;
+        name: root.line.label;
+        clicked => { Meter.settings-row(root.index); }
+    }
+}
+
+// A choice of up to four, as buttons that end on the card's edge, 8 px apart.
+export component ChoiceRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <int> n: root.line.n-opts;
+    property <length> w0: k0.want;
+    property <length> w1: root.n > 1 ? k1.want : 0px;
+    property <length> w2: root.n > 2 ? k2.want : 0px;
+    property <length> w3: root.n > 3 ? k3.want : 0px;
+    property <length> w4: root.n > 4 ? k4.want : 0px;
+    property <length> w5: root.n > 5 ? k5.want : 0px;
+    property <length> w6: root.n > 6 ? k6.want : 0px;
+    property <length> w7: root.n > 7 ? k7.want : 0px;
+    property <length> all: root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + root.w5 + root.w6 + root.w7
+        + (root.n - 1) * Grid.gap;
+    property <length> x0: root.right - root.all;
+    Name {
+        x: Grid.pad;
+        width: root.x0 - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    k0 := Key {
+        x: root.x0;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt0;
+        name: root.line.label + ": " + root.line.opt0;
+        on: root.line.at == 0;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 0); }
+    }
+    k1 := Key {
+        visible: root.n > 1;
+        x: root.x0 + root.w0 + Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt1;
+        name: root.n > 1 ? root.line.label + ": " + root.line.opt1 : "";
+        on: root.line.at == 1;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 1); }
+    }
+    k2 := Key {
+        visible: root.n > 2;
+        x: root.x0 + root.w0 + root.w1 + 2 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt2;
+        name: root.n > 2 ? root.line.label + ": " + root.line.opt2 : "";
+        on: root.line.at == 2;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 2); }
+    }
+    k3 := Key {
+        visible: root.n > 3;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + 3 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt3;
+        name: root.n > 3 ? root.line.label + ": " + root.line.opt3 : "";
+        on: root.line.at == 3;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 3); }
+    }
+    k4 := Key {
+        visible: root.n > 4;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + 4 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt4;
+        name: root.n > 4 ? root.line.label + ": " + root.line.opt4 : "";
+        on: root.line.at == 4;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 4); }
+    }
+    k5 := Key {
+        visible: root.n > 5;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + 5 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt5;
+        name: root.n > 5 ? root.line.label + ": " + root.line.opt5 : "";
+        on: root.line.at == 5;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 5); }
+    }
+    k6 := Key {
+        visible: root.n > 6;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + root.w5 + 6 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt6;
+        name: root.n > 6 ? root.line.label + ": " + root.line.opt6 : "";
+        on: root.line.at == 6;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 6); }
+    }
+    k7 := Key {
+        visible: root.n > 7;
+        x: root.x0 + root.w0 + root.w1 + root.w2 + root.w3 + root.w4 + root.w5 + root.w6 + 7 * Grid.gap;
+        y: (parent.height - self.height) / 2;
+        width: self.want;
+        text: root.line.opt7;
+        name: root.n > 7 ? root.line.label + ": " + root.line.opt7 : "";
+        on: root.line.at == 7;
+        enabled: !root.line.off;
+        clicked => { Meter.settings-option(root.index, 7); }
+    }
+}
+
+// A value picked from a list: a button two keys wide like the rail's AUTO, its value and the caret that says a list
+// opens under it; outlined while it is open.
+export component DropRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    Name {
+        x: Grid.pad;
+        width: root.right - Wide.w2 - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    Rectangle {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        width: Wide.w2;
+        height: Wide.h;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: root.line.open ? Theme.btn-active-border : Theme.btn-border;
+        background: touch.pressed ? Theme.btn-border : root.line.open ? Theme.btn-active : Theme.btn;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { Meter.settings-row(root.index); }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 6px;
+            alignment: center;
+            Text {
+                text: root.line.value;
+                color: root.line.off ? Theme.dim : Theme.text;
+                font-size: 14px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 8px;
+                    height: 5px;
+                    sheet-col: 0;
+                    sheet-row: 1;
+                    fg: root.line.off ? Theme.dim : Theme.text;
+                }
+            }
+        }
+        touch := TouchArea {
+            y: -5px;
+            height: parent.height + 10px;
+            enabled: !root.line.off;
+            clicked => { Meter.settings-row(root.index); }
+        }
+    }
+}
+
+// A value that is typed: a box in the ground's colour, its text at the right like a fact's (the hint, dim, while it
+// is empty); a three-key box for long text.
+export component TypedRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <length> box: root.line.wide ? Wide.w3 : Wide.w2;
+    Name {
+        x: Grid.pad;
+        width: root.right - root.box - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    Rectangle {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        width: root.box;
+        height: Wide.h;
+        border-radius: Grid.btn-radius;
+        border-width: 2px;
+        border-color: root.line.off ? Theme.btn-border.mix(Theme.panel, 0.5) : Theme.btn-border;
+        background: touch.pressed ? Theme.btn-border : Theme.bg;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { Meter.settings-row(root.index); }
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text: root.line.value != "" ? root.line.value : root.line.hint;
+            color: root.line.value == "" || root.line.off ? Theme.dim : Theme.text;
+            font-size: 16px;
+            font-weight: 400;
+            horizontal-alignment: TextHorizontalAlignment.right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        touch := TouchArea {
+            y: -5px;
+            height: parent.height + 10px;
+            enabled: !root.line.off;
+            clicked => { Meter.settings-row(root.index); }
+        }
+    }
+}
+
+// A command: a rail button's size, its word in capitals.
+component CommandRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    Name {
+        x: Grid.pad;
+        width: root.right - Grid.rail-w - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    Key {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        width: Grid.rail-w;
+        text: root.line.value;
+        name: root.line.label;
+        armed: root.line.armed;
+        enabled: !root.line.off;
+        spacing: 0.56px;
+        clicked => { Meter.settings-row(root.index); }
+    }
+}
+
+// The calibration's tiles: in a card with a 4 px frame (src/ui/layout.rs), each 4 px in from the card's edges, a shade
+// over the card (the text's colour mixed in); their words 12 px in, so 16 px from the card's edge as every row's name.
+global Tile {
+    out property <length> inset: 4px;
+    out property <length> pad: 12px;
+    out property <length> radius: 4px;
+    out property <brush> fill: Theme.panel.mix(Theme.text, 0.94);
+    // the one chosen: tinted with the bar's fill
+    out property <brush> chosen: Theme.panel.mix(Theme.bar-fill, 0.84);
+    // a round button on a tile or a card: a step over it
+    out property <brush> button: Theme.panel.mix(Theme.text, 0.88);
+}
+
+// A value's line's columns, from the tile's text's left (16 px in from the card): the mark, the title, the reference,
+// its uncertainty, the count; the menu at the right.
+global Cols {
+    out property <length> mark: Grid.pad;
+    out property <length> title: Grid.pad + 20px + 16px;
+    out property <length> ref: Grid.pad + 20px + 16px + 156px + 16px;
+    out property <length> unc: Grid.pad + 20px + 16px + 156px + 16px + 104px + 16px;
+    out property <length> count: Grid.pad + 20px + 16px + 156px + 16px + 104px + 16px + 120px + 16px;
+}
+
+// A link, as a tile: the whole tile the touch - its name, its note dim beside it, what it holds at the right in the
+// label's colour, a chevron.
+component LinkRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    tile := Rectangle {
+        x: Tile.inset;
+        width: root.right + Grid.pad - 2 * Tile.inset;
+        height: parent.height;
+        border-radius: Tile.radius;
+        background: touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : Tile.fill;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { Meter.settings-row(root.index); }
+        name := Text {
+            x: Tile.pad;
+            height: parent.height;
+            text: root.line.name;
+            color: root.line.off ? Theme.dim : Theme.text;
+            font-size: 16px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Text {
+            x: name.x + name.preferred-width + 12px;
+            width: Math.max(0px, value.x - self.x - 12px);
+            height: parent.height;
+            text: root.line.note;
+            color: Theme.dim;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        value := Text {
+            x: parent.width - Tile.pad - 7px - 12px - self.preferred-width;
+            height: parent.height;
+            text: root.line.value;
+            color: Theme.label;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        Icon {
+            x: parent.width - Tile.pad - self.width;
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 12px;
+            sheet-col: 6;
+            sheet-row: 3;
+            fg: Theme.dim;
+        }
+        touch := TouchArea {
+            enabled: !root.line.off;
+            clicked => { Meter.settings-row(root.index); }
+        }
+    }
+}
+
+// A round button over a card or a tile, 40 px: a tone a step over what it stands on, no outline; its glyph a "+"
+// (`plus`) or a menu's three dots; its touch a finger's width around it.
+component RoundKey inherits Rectangle {
+    in property <bool> plus;
+    in property <bool> open;
+    in property <string> name;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: touch.pressed || root.open ? Theme.panel.mix(Theme.text, 0.76) : root.plus ? Tile.button : transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+    if root.plus: Rectangle {
+        x: 12px;
+        y: 19px;
+        width: 16px;
+        height: 2px;
+        background: Theme.text;
+    }
+    if root.plus: Rectangle {
+        x: 19px;
+        y: 12px;
+        width: 2px;
+        height: 16px;
+        background: Theme.text;
+    }
+    for k in 3: Rectangle {
+        visible: !root.plus;
+        x: 18px;
+        y: 11px + k * 7px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.text;
+    }
+    touch := TouchArea {
+        x: -8px;
+        y: -4px;
+        width: parent.width + 16px;
+        height: parent.height + 8px;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A value's header: the value, its lines' columns' names (`on`: it has lines of its own), its "+" at the right - all
+// on the row's middle line.
+component CalHeadRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    Text {
+        x: Grid.pad;
+        height: parent.height;
+        text: root.line.name;
+        color: Theme.text;
+        font-size: 20px;
+        font-weight: 500;
+        vertical-alignment: center;
+    }
+    for col[k] in [{ x: Cols.ref, word: "Reference" }, { x: Cols.unc, word: "Uncertainty" }, { x: Cols.count, word: "Count" }]: Text {
+        visible: root.line.on;
+        x: col.x;
+        height: parent.height;
+        text: col.word;
+        color: Theme.dim;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    RoundKey {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        plus: true;
+        name: root.line.label;
+        clicked => { Meter.settings-row(root.index); }
+    }
+}
+
+// A line of a value's choice list, a tile: the mark - a ring, filled while it is the one chosen (`on`) - its title,
+// then the reference, its uncertainty and the count in their columns, or one text across them (`wide`); its menu's
+// three dots at the right (`n-opts`). The tile is the touch; the chosen one's is tinted.
+component CalItemRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    tile := Rectangle {
+        x: Tile.inset;
+        width: root.right + Grid.pad - 2 * Tile.inset;
+        height: parent.height;
+        border-radius: Tile.radius;
+        background: root.line.on ? Tile.chosen : Tile.fill;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { Meter.settings-row(root.index); }
+        touch := TouchArea {
+            enabled: !root.line.off;
+            clicked => { Meter.settings-row(root.index); }
+        }
+        // the mark: a 20 px ring (2 px), its 10 px dot - on whole pixels, so the two keep one centre
+        Rectangle {
+            x: Cols.mark - Tile.inset;
+            y: (parent.height - 20px) / 2;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: root.line.on ? Theme.bar-fill : Theme.dim;
+            if root.line.on: Rectangle {
+                x: 5px;
+                y: 5px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.bar-fill;
+            }
+        }
+        Text {
+            x: Cols.title - Tile.inset;
+            width: 156px;
+            height: parent.height;
+            text: root.line.name;
+            color: root.line.on ? Theme.text : Theme.label;
+            font-size: 15px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: Cols.ref - Tile.inset;
+            width: root.line.wide ? parent.width - self.x - Tile.pad - 40px - 16px : 104px;
+            height: parent.height;
+            text: root.line.opt0;
+            color: root.line.wide ? Theme.dim : Theme.label;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.line.wide: Text {
+            x: Cols.unc - Tile.inset;
+            width: 120px;
+            height: parent.height;
+            text: root.line.opt1;
+            color: Theme.label;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.line.wide: Text {
+            x: Cols.count - Tile.inset;
+            width: parent.width - self.x - Tile.pad - 40px - 16px;
+            height: parent.height;
+            text: root.line.opt2;
+            color: Theme.label;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.line.n-opts > 0: RoundKey {
+            x: parent.width - Tile.pad - self.width;
+            y: (parent.height - self.height) / 2;
+            plus: false;
+            open: root.line.open;
+            name: root.line.label + ": menu";
+            clicked => { Meter.settings-option(root.index, 0); }
+        }
+    }
+}
+
+// The USB stick's files (src/app/stick_files.rs), as a file manager lists a folder. Its columns from the row's left
+// and right: the icon's 40 px, the name, the size (its right edge 12 px before the time), the time, the menu's 40 px.
+global FileCols {
+    out property <length> icon: Grid.pad;
+    out property <length> name: Grid.pad + 40px + 12px;
+    out property <length> menu-w: 40px;
+    out property <length> time-w: 148px;
+    out property <length> size-w: 104px;
+    out property <length> gap: 12px;
+}
+
+// A folder's column heads: Name, Size, Changed - a touch sorts the list by that column, again the other way; the one
+// it is sorted by bright, with its arrow (up: A to Z, small to large, old to new).
+component FileHeadRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <length> time-x: root.right - FileCols.menu-w - FileCols.gap - FileCols.time-w;
+    property <length> size-x: self.time-x - FileCols.gap - FileCols.size-w;
+    for h[k] in [
+        { word: "Name", x: FileCols.name, w: 160px, end: false },
+        { word: "Size", x: root.size-x, w: FileCols.size-w, end: true },
+        { word: "Changed", x: root.time-x, w: FileCols.time-w, end: false },
+    ]: head := Rectangle {
+        property <bool> sorted: root.line.at == k;
+        x: h.x;
+        width: h.w;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: root.line.label + ": " + h.word;
+        accessible-action-default => { Meter.settings-option(root.index, k); }
+        word := Text {
+            x: h.end ? parent.width - self.preferred-width : 0px;
+            height: parent.height;
+            text: h.word;
+            color: head.sorted ? Theme.text : Theme.dim;
+            font-size: 14px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if head.sorted: Icon {
+            x: h.end ? word.x - 6px - self.width : word.x + word.preferred-width + 6px;
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 5px;
+            sheet-col: root.line.on ? 0 : 8;
+            sheet-row: root.line.on ? 1 : 4;
+            fg: Theme.text;
+        }
+        TouchArea {
+            clicked => { Meter.settings-option(root.index, k); }
+        }
+    }
+}
+
+// A thing in a folder, a line of its list: its icon (a folder in the bar's fill colour, a file in the label's), its
+// name, its size or how many things it holds, when it changed, its menu's dots; a line over it. A touch on the line
+// opens a folder, a file's menu.
+component FileLineRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <length> time-x: root.right - FileCols.menu-w - FileCols.gap - FileCols.time-w;
+    property <length> size-x: self.time-x - FileCols.gap - FileCols.size-w;
+    Rectangle {
+        x: Grid.pad;
+        y: 0px;
+        width: root.right - Grid.pad;
+        height: 1px;
+        background: Theme.panel-border;
+    }
+    Rectangle {
+        x: 8px;
+        y: 1px;
+        width: root.right + Grid.pad - 16px;
+        height: parent.height - 1px;
+        border-radius: 4px;
+        background: touch.pressed ? Theme.panel.mix(Theme.text, 0.9) : transparent;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { if root.line.leads { Meter.settings-row(root.index); } }
+        touch := TouchArea {
+            enabled: root.line.leads && !root.line.off;
+            clicked => { Meter.settings-row(root.index); }
+        }
+    }
+    FileIcon {
+        x: FileCols.icon + 8px;
+        y: (parent.height - self.height) / 2;
+        kind: root.line.glyph;
+        fg: root.line.glyph == 0 ? Theme.bar-fill : Theme.label;
+    }
+    Text {
+        x: FileCols.name;
+        width: root.size-x - FileCols.gap - self.x;
+        height: parent.height;
+        text: root.line.name;
+        color: Theme.text;
+        font-size: 16px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.size-x;
+        width: FileCols.size-w;
+        height: parent.height;
+        text: root.line.value;
+        color: Theme.label;
+        font-size: 14px;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.time-x;
+        width: FileCols.time-w;
+        height: parent.height;
+        text: root.line.hint;
+        color: Theme.label;
+        font-size: 14px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.line.n-opts > 0: RoundKey {
+        x: root.right - self.width;
+        y: (parent.height - self.height) / 2;
+        plus: false;
+        open: root.line.open;
+        name: root.line.label + ": menu";
+        clicked => { Meter.settings-option(root.index, 0); }
+    }
+}
+
+// A line of text: a remark on the list, dim (`on`) - the folder is empty, how many more there are.
+component TextRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <length> right;
+    Text {
+        x: Grid.pad;
+        width: root.right - Grid.pad;
+        height: parent.height;
+        text: root.line.name;
+        color: root.line.on ? Theme.dim : Theme.text;
+        font-size: root.line.on ? 14px : 15px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A calibration range as a scale: what reads it along the top, a key of the marks at the right of that line; the
+// track with the range's ends and its middle under it; each point a ring on the track - the factory's in the label's
+// grey, an inactive one dim, the user's filled in the bar's fill, a place nobody has measured faint.
+component ScaleRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <length> right;
+    property <length> x0: Grid.pad + 7px;
+    property <length> w: root.right - 7px - root.x0;
+    property <length> track-y: 58px;
+    Text {
+        x: Grid.pad;
+        y: 10px;
+        text: root.line.note;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 400;
+    }
+    // the key: yours, the factory's, inactive
+    for item[k] in [{ word: "Yours", kind: 2 }, { word: "Factory", kind: 0 }, { word: "Inactive", kind: 1 }]: Rectangle {
+        property <length> step: 92px;
+        x: root.right - (3 - k) * self.step;
+        y: 10px;
+        width: self.step;
+        height: 18px;
+        Rectangle {
+            x: 0px;
+            y: (parent.height - self.height) / 2;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            border-width: item.kind == 2 ? 0px : 2px;
+            border-color: item.kind == 1 ? Theme.dim : Theme.label;
+            background: item.kind == 2 ? Theme.bar-fill : transparent;
+            opacity: item.kind == 1 ? 0.5 : 1;
+        }
+        Text {
+            x: 16px;
+            height: parent.height;
+            text: item.word;
+            color: Theme.dim;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        x: root.x0;
+        y: root.track-y - 1px;
+        width: root.w;
+        height: 2px;
+        background: Theme.unlit;
+    }
+    // the range's full scale (the track runs to 130 % of it) - each way and the zero between on a range that reads
+    // both ways
+    for t in (root.line.opt1 != "" ? [0.5, 0.5 - 0.5 / 1.3, 0.5 + 0.5 / 1.3] : [1 / 1.3]): Rectangle {
+        x: root.x0 + t * root.w - 1px;
+        y: root.track-y - 6px;
+        width: 2px;
+        height: 12px;
+        background: Theme.unlit;
+    }
+    for m in Meter.cal-marks: Rectangle {
+        x: root.x0 + m.at * root.w - self.width / 2;
+        y: root.track-y - self.height / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        border-width: m.kind == 2 ? 0px : 2px;
+        border-color: m.kind == 0 ? Theme.label : m.kind == 1 ? Theme.dim : Theme.unlit;
+        background: m.kind == 2 ? Theme.bar-fill : Theme.panel;
+        opacity: m.kind == 1 ? 0.5 : 1;
+    }
+    for word[k] in [root.line.opt0, root.line.opt1, root.line.opt2]: Text {
+        x: k == 0 ? root.x0 - 7px : k == 2 ? root.right - self.preferred-width : root.x0 + root.w / 2 - self.preferred-width / 2;
+        y: root.track-y + 14px;
+        text: word;
+        color: Theme.dim;
+        font-size: 12px;
+    }
+}
+
+// A wiring: the drawing at the left (the page's, Meter.wiring: ui/connections.slint), its steps at the right,
+// numbered (`opt0` to `opt3`).
+component WiringRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <length> right;
+    Connections {
+        x: Grid.pad;
+        y: 8px;
+        scene: Meter.wiring;
+    }
+    for step[k] in [root.line.opt0, root.line.opt1, root.line.opt2, root.line.opt3]: Rectangle {
+        visible: k < root.line.n-opts;
+        x: Grid.pad + Meter.wiring.width + 32px;
+        y: 16px + k * 52px;
+        width: root.right - self.x;
+        height: 40px;
+        Rectangle {
+            x: 0px;
+            y: 6px;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.unlit;
+            Text {
+                x: (parent.width - self.preferred-width) / 2;
+                y: (parent.height - self.preferred-height) / 2;
+                text: k + 1;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 500;
+            }
+        }
+        Text {
+            x: 38px;
+            y: 0px;
+            width: parent.width - 38px;
+            height: 36px;
+            text: step;
+            color: Theme.text;
+            font-size: 16px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// What a step found: its name over it, the value large, a line under it; its commands at the right, a rail button's
+// width each.
+// A fact: bare text ending on the card's right edge, as every row's control does.
+export component FactRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <length> right;
+    property <length> value-w: Math.min(value.preferred-width, 440px);
+    Name {
+        x: Grid.pad;
+        width: root.right - root.value-w - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    value := Text {
+        x: root.right - root.value-w;
+        width: root.value-w;
+        height: parent.height;
+        text: root.line.value;
+        color: root.line.warn ? Theme.warn : Theme.label;
+        font-size: 16px;
+        font-weight: 400;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The brightness: the curtain's slider, four keys wide - the track, the thumb on it, the figure at its right. The
+// thumb follows the finger and the screen follows the thumb; where the finger lifts the value is kept.
+component SliderRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <length> right;
+    property <length> x0: root.right - Wide.w4 + 10px;
+    property <length> x1: root.right - 62px;
+    property <length> at: Math.round((root.x1 - root.x0) * Meter.brightness / 100 / 1px) * 1px;
+    pure function value(x: length) -> int {
+        Math.clamp(Math.round((x - root.x0) * 100 / (root.x1 - root.x0)), 0, 100)
+    }
+    Name {
+        x: Grid.pad;
+        width: root.x0 - 10px - 12px - Grid.pad;
+        height: parent.height;
+        line: root.line;
+    }
+    Rectangle {
+        x: root.x0;
+        y: (parent.height - self.height) / 2;
+        width: root.x1 - root.x0;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.unlit;
+    }
+    Rectangle {
+        x: root.x0;
+        y: (parent.height - self.height) / 2;
+        width: root.at;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.text;
+    }
+    Rectangle {
+        x: root.x0 + root.at - 10px;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.text;
+    }
+    Text {
+        x: root.right - self.width;
+        width: 52px;
+        height: parent.height;
+        text: Meter.brightness + " %";
+        color: Theme.label;
+        font-size: 16px;
+        font-weight: 400;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: root.x0 - 22px;
+        width: root.x1 - root.x0 + 44px;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        TouchArea {
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    Meter.brightness-drag(root.value(self.mouse-x + parent.x));
+                } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up
+                        && self.mouse-y >= 0 && self.mouse-y < self.height {
+                    Meter.brightness-set(root.value(self.mouse-x + parent.x));
+                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    // a press that ends without a lift on the row keeps what it showed
+                    Meter.brightness-set(Meter.brightness);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    Meter.brightness-drag(root.value(self.mouse-x + parent.x));
+                }
+            }
+        }
+    }
+}
+
+// A list's choice - a Wi-Fi network, a Help topic: a tile like the calibration's, no outline, a tone over the card;
+// the chosen one tinted with the bar's fill. Its lock and its signal at the right (a network's), a word at its end
+// ("Joined"), the chevron where it leads on.
+component PickRow inherits Rectangle {
+    in property <SettingsRow> line;
+    in property <int> index;
+    in property <length> right;
+    property <color> ink: Theme.text;
+    Rectangle {
+        x: Tile.inset;
+        width: root.right + Grid.pad - 2 * Tile.inset;
+        height: parent.height;
+        border-radius: Tile.radius;
+        background: touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : root.line.on ? Tile.chosen : Tile.fill;
+        accessible-role: button;
+        accessible-label: root.line.label;
+        accessible-action-default => { Meter.settings-row(root.index); }
+        HorizontalLayout {
+            padding-left: Tile.pad;
+            padding-right: Tile.pad;
+            spacing: 12px;
+            // a folder's or a file's glyph (the USB stick's files), 18 px, in the row's ink
+            if root.line.glyph >= 0: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 18px;
+                    height: 18px;
+                    sheet-col: 5 + root.line.glyph;
+                    sheet-row: 4;
+                    fg: root.ink;
+                }
+            }
+            // the name, and a dim line under it (a file's size and time)
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.line.name;
+                    color: root.ink;
+                    font-size: 16px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                if root.line.note != "": Text {
+                    text: root.line.note;
+                    color: Theme.dim;
+                    font-size: 14px;
+                    font-weight: 400;
+                    overflow: elide;
+                }
+            }
+            if root.line.value != "": Text {
+                text: root.line.value;
+                color: Theme.label;
+                font-size: 16px;
+                font-weight: 400;
+                vertical-alignment: center;
+            }
+            if root.line.lock: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 16px;
+                    height: 16px;
+                    sheet-col: 0;
+                    sheet-row: 4;
+                    fg: root.ink;
+                }
+            }
+            if root.line.signal >= 0: VerticalLayout {
+                alignment: center;
+                Signal {
+                    bars: root.line.signal;
+                    fg: root.ink;
+                }
+            }
+            // what leads on: the settings' chevron
+            if root.line.leads: VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 7px;
+                    height: 12px;
+                    sheet-col: 6;
+                    sheet-row: 3;
+                    fg: root.ink;
+                }
+            }
+        }
+        touch := TouchArea {
+            clicked => { Meter.settings-row(root.index); }
+        }
+    }
+}
+
+// A section in the column: its icon and its name, dim but the open one's; a dot at its end when something there wants
+// attention.
+component NavItem inherits Rectangle {
+    in property <SettingsNav> item;
+    in property <bool> open;
+    callback clicked();
+    property <color> ink: root.open || touch.pressed ? Theme.text : Theme.dim;
+    accessible-role: button;
+    accessible-label: root.item.name;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: 14px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        sheet-col: root.item.icon-col;
+        sheet-row: root.item.icon-row;
+        fg: root.ink;
+    }
+    Text {
+        x: 42px;
+        width: parent.width - self.x - 34px;
+        height: parent.height;
+        text: root.item.name;
+        color: root.ink;
+        font-size: 16px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.item.dot != 0: Rectangle {
+        x: parent.width - 14px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.item.dot == 1 ? Theme.warn : Theme.text;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Settings inherits Rectangle {
+    // the pane, at the fourth key column's left, from under the rail's row to the screen's foot (less the pending
+    // bar's row while it shows)
+    property <length> pane-x: Grid.key-x(3);
+    property <length> pane-y: Grid.edge + Grid.rail-h + Grid.gap;
+    property <length> pane-w: 1024px - Grid.edge - root.pane-x;
+    // the bar that says changes wait for APPLY: a one-line row high
+    property <length> bar-h: 56px;
+    property <length> pane-h: 600px - Grid.edge - root.pane-y - (Meter.settings-pending ? root.bar-h + Grid.gap : 0px);
+    // the controls' right end in a card: its padding in from its edge
+    property <length> right: root.pane-w - Grid.pad;
+    property <length> nav-w: 3 * Grid.key-w + 2 * Grid.gap;
+    // a section in the column: 56 px, 60 apart, from the pane's top; the column runs to 4 px over the screen's foot and
+    // scrolls when the sections are more than it holds (the last one cut at its foot says there are more)
+    property <length> nav-h: 56px;
+    property <length> nav-pitch: 60px;
+    background: Theme.bg;
+    // a touch on the ground does nothing, and reaches nothing under it
+    TouchArea {}
+
+    // the title, in the rail's row: "Settings", or the breadcrumb - the section, then every page down to the open one,
+    // a chevron between; the open one in full colour, the others dim words a touch takes back to (the rail's height
+    // their reach)
+    HorizontalLayout {
+        x: Grid.edge + 14px;
+        y: Grid.edge;
+        height: Grid.rail-h;
+        alignment: start;
+        if Meter.settings-crumbs.length == 0: Text {
+            text: "Settings";
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        for c[k] in Meter.settings-crumbs: HorizontalLayout {
+            Rectangle {
+                width: word.preferred-width;
+                word := Text {
+                    text: c;
+                    color: k == Meter.settings-crumbs.length - 1 || crumb.pressed ? Theme.text : Theme.dim;
+                    font-size: 20px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                crumb := TouchArea {
+                    x: -8px;
+                    width: parent.width + 16px;
+                    enabled: k < Meter.settings-crumbs.length - 1;
+                    clicked => { Meter.settings-crumb(k); }
+                }
+                accessible-role: button;
+                accessible-label: c;
+                accessible-action-default => { Meter.settings-crumb(k); }
+            }
+            if k < Meter.settings-crumbs.length - 1: Rectangle {
+                width: 27px;
+                Icon {
+                    x: 8px;
+                    y: (parent.height - self.height) / 2;
+                    width: 7px;
+                    height: 12px;
+                    sheet-col: 6;
+                    sheet-row: 3;
+                    fg: Theme.dim;
+                }
+            }
+        }
+    }
+    if Meter.settings-crumbs.length > 1: RailBtn {
+        x: Grid.rail-x(6);
+        y: 0px;
+        text: "BACK";
+        name: "Back";
+        clicked => { Meter.settings-back(); }
+    }
+    RailBtn {
+        x: Grid.rail-x(7);
+        y: 0px;
+        text: "CLOSE";
+        name: "Close";
+        clicked => { Meter.settings-close(); }
+    }
+
+    // the sections: the open one on a card-coloured piece, drawn under it
+    column := Flickable {
+        x: 0px;
+        y: root.pane-y;
+        width: Grid.edge + root.nav-w;
+        height: 600px - Grid.edge - root.pane-y;
+        content-width: self.width;
+        content-height: Meter.settings-nav.length * root.nav-pitch - (root.nav-pitch - root.nav-h);
+        content-y <=> Meter.settings-nav-scroll;
+        Rectangle {
+            x: Grid.edge;
+            y: Meter.settings-at * root.nav-pitch;
+            width: root.nav-w;
+            height: root.nav-h;
+            border-radius: Grid.card-radius;
+            background: Theme.panel;
+        }
+        for n[i] in Meter.settings-nav: NavItem {
+            x: Grid.edge;
+            y: i * root.nav-pitch;
+            width: root.nav-w;
+            height: root.nav-h;
+            item: n;
+            open: i == Meter.settings-at;
+            clicked => { Meter.settings-section(i); }
+        }
+    }
+
+    // the pane: the groups' cards, their titles, the rows
+    pane := Flickable {
+        x: root.pane-x;
+        y: root.pane-y;
+        width: root.pane-w;
+        height: root.pane-h;
+        content-width: self.width;
+        content-height: Meter.settings-content-height;
+        content-y <=> Meter.settings-scroll;
+        for c in Meter.settings-cards: Rectangle {
+            y: c.y;
+            height: c.h;
+            border-radius: Grid.card-radius;
+            background: Theme.panel;
+            if c.report: Icon {
+                x: Grid.pad;
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                height: 16px;
+                sheet-col: c.sev == 1 ? 3 : 4;
+                sheet-row: 3;
+                fg: c.sev == 1 ? Theme.warn : Theme.dim;
+            }
+            if c.report: Text {
+                x: Grid.pad + 16px + 10px;
+                width: parent.width - self.x - Grid.pad;
+                height: parent.height;
+                text: c.text;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        for t[i] in Meter.settings-titles: Rectangle {
+            y: t.y;
+            height: t.h;
+            Text {
+                x: Grid.pad;
+                y: 0px;
+                height: parent.height;
+                text: t.text;
+                color: Theme.dim;
+                font-size: 14px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            // what acts on the whole list under it: an outlined command at the line's right end, never a row
+            if t.cmd != "": Key {
+                x: root.right - self.width;
+                y: 0px;
+                width: Grid.rail-w;
+                text: t.cmd;
+                name: t.text + ": " + t.cmd;
+                spacing: 0.56px;
+                clicked => { Meter.settings-title-cmd(i); }
+            }
+        }
+        for r[i] in Meter.settings-rows: Rectangle {
+            y: r.y;
+            height: r.h;
+            if r.kind == 0: SwitchRow { line: r; index: i; right: root.right; }
+            if r.kind == 1: ChoiceRow { line: r; index: i; right: root.right; }
+            if r.kind == 2: DropRow { line: r; index: i; right: root.right; }
+            if r.kind == 3: TypedRow { line: r; index: i; right: root.right; }
+            if r.kind == 5: CommandRow { line: r; index: i; right: root.right; }
+            if r.kind == 6: FactRow { line: r; right: root.right; }
+            if r.kind == 7: SliderRow { line: r; right: root.right; }
+            if r.kind == 8: PickRow { line: r; index: i; right: root.right; }
+            if r.kind == 10: ScaleRow { line: r; right: root.right; }
+            if r.kind == 11: WiringRow { line: r; right: root.right; }
+            if r.kind == 13: LinkRow { line: r; index: i; right: root.right; }
+            if r.kind == 14: CalHeadRow { line: r; index: i; right: root.right; }
+            if r.kind == 15: CalItemRow { line: r; index: i; right: root.right; }
+            if r.kind == 16: FileHeadRow { line: r; index: i; right: root.right; }
+            if r.kind == 17: FileLineRow { line: r; index: i; right: root.right; }
+            if r.kind == 20: TextRow { line: r; right: root.right; }
+            // Help's warning: its icon (its words are the page's, under)
+            if r.kind == 24: Icon {
+                x: Grid.pad;
+                y: 9px;
+                width: 16px;
+                height: 16px;
+                sheet-col: 3;
+                sheet-row: 3;
+                fg: Theme.warn;
+            }
+            // a program has the meter: the row does nothing, and a touch on it says why
+            if r.locked: TouchArea {
+                clicked => { Meter.locked-note(); }
+            }
+        }
+        // Help's page on current or power: its drawings, drawn once into pictures, and its words, every line placed
+        // (src/ui/help.rs)
+        for f in Meter.help-figures: Image {
+            x: f.x;
+            y: f.y;
+            width: f.w;
+            height: f.h;
+            source: f.image;
+        }
+        if Meter.us-now.shown: Rectangle {
+            x: Meter.us-now.x - 0.5px;
+            y: Meter.us-now.top;
+            width: 1px;
+            height: Meter.us-now.h;
+            background: Meter.us-now.warn ? Theme.warn : Theme.label;
+        }
+        if Meter.us-now.shown: Rectangle {
+            x: Meter.us-now.x - 6px;
+            y: Meter.us-now.ring - 6px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: Meter.us-now.warn ? Theme.warn : Theme.label;
+        }
+        for t in Meter.help-lines: Text {
+            x: t.x;
+            y: t.y;
+            width: t.w;
+            height: t.h;
+            text: t.text;
+            color: t.role == 0 ? Theme.label : t.role == 2 ? Theme.dim : Theme.text;
+            font-size: t.size;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    // where the pane is, when it is longer than its room: a mark at the screen's edge
+    ScrollMark {
+        x: root.pane-x + root.pane-w;
+        y: pane.y;
+        room: pane.height;
+        content: Meter.settings-content-height;
+        scrolled: Meter.settings-scroll;
+    }
+
+    // changes to the network wait here: nothing is cut off by a slip of the finger
+    if Meter.settings-pending: Rectangle {
+        x: root.pane-x;
+        y: 600px - Grid.edge - self.height;
+        width: root.pane-w;
+        height: root.bar-h;
+        border-radius: Grid.card-radius;
+        background: Theme.panel;
+        Icon {
+            x: Grid.pad;
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            sheet-col: 3;
+            sheet-row: 3;
+            fg: Theme.warn;
+        }
+        Text {
+            x: Grid.pad + 16px + 10px;
+            height: parent.height;
+            text: "Changes not applied";
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Key {
+            x: parent.width - Grid.pad - 2 * self.width - 10px;
+            y: (parent.height - self.height) / 2;
+            width: Grid.rail-w;
+            text: "DISCARD";
+            name: "Discard";
+            spacing: 0.56px;
+            clicked => { Meter.settings-discard(); }
+        }
+        Key {
+            x: parent.width - Grid.pad - self.width;
+            y: (parent.height - self.height) / 2;
+            width: Grid.rail-w;
+            text: "APPLY";
+            name: "Apply";
+            on: true;
+            spacing: 0.56px;
+            clicked => { Meter.settings-apply(); }
+        }
+    }
+}
+
+// A choice of a list of the settings: its name (a value face's sample drawn in the face, its name under it), a dim
+// line, a theme's colours as a chip before it; the current one lit.
+component Pick inherits Rectangle {
+    in property <SettingsPick> pick;
+    callback clicked();
+    property <color> ink: Theme.text;
+    border-radius: Tile.radius;
+    background: touch.pressed ? Theme.panel.mix(Theme.text, 0.82) : root.pick.on ? Tile.chosen : Tile.fill;
+    accessible-role: button;
+    accessible-label: root.pick.name;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Tile.pad;
+        padding-right: Tile.pad;
+        spacing: 12px;
+        if root.pick.swatch: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 24px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: root.pick.c0.mix(root.pick.c3, 0.65);
+                background: root.pick.c0;
+                Rectangle { x: 7px; y: 7px; width: 18px; height: 10px; background: root.pick.c1; }
+                Rectangle { x: 29px; y: 7px; width: 8px; height: 10px; background: root.pick.c2; }
+                Rectangle { x: 41px; y: 7px; width: 4px; height: 10px; background: root.pick.c3; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.pick.face != "" ? "1.234 567" : root.pick.name;
+                font-family: root.pick.face != "" ? root.pick.face : Faces.text;
+                // (DSEG7 is bundled in bold italic only, as the read-out draws it)
+                font-italic: root.pick.face == Faces.value;
+                color: root.ink;
+                font-size: 16px;
+                font-weight: root.pick.face == Faces.value ? 700 : 500;
+                overflow: elide;
+            }
+            if root.pick.note != "": Text {
+                text: root.pick.note;
+                color: Theme.dim;
+                font-size: 14px;
+                font-weight: 400;
+                overflow: elide;
+            }
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The list that opens under a row's button: its choices tiles (48 px, 64 with a line under their name), 4 px apart, in
+// a panel 4 px around them, under the button (over it where there is no room) with its rows' right edge on the
+// button's (src/ui/layout.rs `settings_list`); a longer list scrolls. A touch anywhere else shuts it.
+export component SettingsList inherits Rectangle {
+    TouchArea {
+        clicked => { Meter.dismiss(); }
+    }
+    Rectangle {
+        x: Meter.list-x - Tile.inset;
+        y: Meter.list-y - Tile.inset;
+        width: Meter.list-width + 2 * Tile.inset;
+        height: Meter.list-height + 2 * Tile.inset;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        border-radius: Theme.radius + 2px;
+        // a tap between the choices stays in the list
+        TouchArea {}
+        flick := Flickable {
+            x: Tile.inset;
+            y: Tile.inset;
+            width: Meter.list-width;
+            height: Meter.list-height;
+            content-width: self.width;
+            content-height: Meter.list-content-height;
+            content-y <=> Meter.list-scroll;
+            for p[i] in Meter.settings-list: Pick {
+                y: i * (Meter.settings-list-pick-h + Tile.inset);
+                width: parent.width;
+                height: Meter.settings-list-pick-h;
+                pick: p;
+                clicked => { Meter.list-pick(i); }
+            }
+        }
+        ScrollMark {
+            x: parent.width - 6px;
+            y: flick.y;
+            room: flick.height;
+            content: Meter.list-content-height;
+            scrolled: Meter.list-scroll;
+        }
+    }
+}

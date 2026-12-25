@@ -1,0 +1,31 @@
+# Help: its topics, and the pages of their own on current and power - the circuit drawn with the meter in it (under
+# the load or over it for current, under it for power), why it goes there, the warning, the steps, the limits and the
+# fuse, the meter's own drop, and for current the way without opening the circuit. Their drawings are pictures made
+# for the theme: a new theme draws them again.
+frames 4
+settings help
+expect settings help
+shot target/test-shots/help-topics.png
+press DC current
+expect settings help/dci
+shot target/test-shots/help-dci.png
+drag 640 560 640 160
+frames 30
+shot target/test-shots/help-dci-steps.png
+drag 640 560 640 160
+frames 30
+drag 640 560 640 160
+frames 30
+shot target/test-shots/help-dci-end.png
+settings help/aci
+expect settings help/aci
+shot target/test-shots/help-aci.png
+settings help/dcpower
+shot target/test-shots/help-dcpower.png
+settings help/dcpower-sense
+shot target/test-shots/help-dcpower-sense.png
+settings help/acpower
+shot target/test-shots/help-acpower.png
+theme day
+settings help/dci
+shot target/test-shots/help-dci-day.png

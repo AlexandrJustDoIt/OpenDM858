@@ -69,7 +69,7 @@ HY3131's crystal measured against a clock whose rate chronyd holds to well under
 
 **System > Hardware > Clock** shows the *Date* and the *Time* in the meter's own time (below), its *UTC offset*,
 *Time sync* (`Synced` with the offset, `Not synced (RTC)`, `Waiting for chronyd`, `No NTP client`) and *Time
-server*, from `chronyc -c -n tracking` every 10 s on a thread of its own (`meter/src/timesync.rs`); the Hardware
+server*, from `chronyc -c -n tracking` every 10 s on a thread of its own (`src/meter/src/timesync.rs`); the Hardware
 page's *Clock* row shows the time of day.
 
 ## The meter's own time
@@ -82,12 +82,12 @@ change of the offset by hand.
 - **Everywhere:** the curtain's head, the Clock and Hardware pages, the times of the curtain's messages, the names
   of the files saved to a USB stick (`2026-12-12_140502.png`).
 - **In a CSV** a time stamp carries the offset, so it means the same wherever it is read:
-  `2026-12-12T14:05:02.000+02:00`, and `Z` while the offset is none (`dmm/src/core/csv.rs`).
+  `2026-12-12T14:05:02.000+02:00`, and `Z` while the offset is none (`src/dmm/src/core/csv.rs`).
 
 **Set by hand** (a meter that is never on a network): the *Date* and *Time* rows of the Clock page each open a
 number pad (`2026-12-12`, `14:05` or `14:05:30`). What is typed is the meter's own time: the app sets the system
 clock (`clock_settime`) and writes the RX8010 at once (`RTC_SET_TIME` on `rtc0`), so the time is there after a
-power cut (`meter/src/app/clock.rs`). chronyd corrects it again once it follows a source. With the simulated front
+power cut (`src/meter/src/app/clock.rs`). chronyd corrects it again once it follows a source. With the simulated front
 end - a PC - the clock is not the meter's to set, and a try says so.
 
 **A clock that lost its time:** an RX8010 that lost power starts the system long before this firmware was made, so
@@ -114,14 +114,14 @@ and times its own crystal against NTP:
   conversion (`timing::exact_period_ticks`; the chopped rows' settling and the RMS converter's rate are measured, not
   the formula's) - the span from the phase's first bracket to its latest gives the crystal's frequency: to some
   0.6 ppm over ten minutes, 0.1 ppm over an hour (`Debug::Timebase`, from the pacer in
-  `hal/src/dm858/native.rs`).
-- **When it counts.** The app (`meter/src/timebase.rs`) asks every 10 s while chronyd holds the clock - synced, within a
-  millisecond of NTP time, its rate known to a ppm (chronyc's skew) - and measures from the latest bracket of the first
-  sample in that hold, so every span lies in it; a lapse, or a new phase (another function and back), starts the span
-  again. A measurement its brackets bound to half a ppm is used when it differs from the one in use by 0.1 ppm (the
-  newest bracket wobbles it by some 0.05) - the latest, as the crystal follows its temperature - and kept beside the
-  settings (`/data/opendm858/timebase.txt`, written again only when it moved 0.3 ppm), so the next boot starts from it.
-  Until a meter has measured its crystal, the factory's figure stands.
+  `src/hal/src/dm858/native.rs`).
+- **When it counts.** The app (`src/meter/src/timebase.rs`) asks every 10 s while chronyd holds the clock - synced,
+  within a millisecond of NTP time, its rate known to a ppm (chronyc's skew) - and measures from the latest bracket of
+  the first sample in that hold, so every span lies in it; a lapse, or a new phase (another function and back), starts
+  the span again. A measurement its brackets bound to half a ppm is used when it differs from the one in use by 0.1 ppm
+  (the newest bracket wobbles it by some 0.05) - the latest, as the crystal follows its temperature - and kept beside
+  the settings (`/data/opendm858/timebase.txt`, written again only when it moved 0.3 ppm), so the next boot starts from
+  it. Until a meter has measured its crystal, the factory's figure stands.
 - **What follows it.** The counter takes the value at once (`timing::counter_clock_hz`): frequency, period and pulse
   width. The duty cycle is a ratio, and the capacitance ranges are calibrated with the crystal in them (their cal
   files): neither changes.

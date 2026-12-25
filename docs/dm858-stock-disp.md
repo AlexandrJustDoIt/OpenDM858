@@ -38,7 +38,8 @@ boot_disp = 0x10a;  screen0_output_type=1 (LCD), screen0_output_mode=4 (DSI)
 fb0_format=9, fb0 1024x600
 ```
 
-Conclusion: the timings already match ours. What is missing is driving the PA16/PA17/PI5 lines (the stock sets them to 1).
+Conclusion: the timings already match ours. What is missing is driving the PA16/PA17/PI5 lines (the stock sets them to
+1).
 
 **Important (clarified):** `default_lcd` is a stub with an EMPTY `LCD_panel_init`, i.e. the kernel
 does NOT send the panel init sequence. In the stock system the bootloader (boot0/U-Boot) brings up the panel
@@ -136,5 +137,5 @@ CCU:
 ## Backlight
 
 - Only PWM0/PB2 (25 kHz, polarity 0). `lcd_bl_en` is empty -> the backlight enable is hardwired.
-- In the stock, `pwm device hdl is NULL` also appears (legacy `pwm_request` does not work there either); the backlight goes
-  through a separate path. Ours uses the mainline `pwm-backlight` on PWM0 (without enable-gpios).
+- In the stock, `pwm device hdl is NULL` also appears (legacy `pwm_request` does not work there either); the backlight
+  goes through a separate path. Ours uses the mainline `pwm-backlight` on PWM0 (without enable-gpios).

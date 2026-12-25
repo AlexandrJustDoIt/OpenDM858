@@ -6,8 +6,8 @@ figures the same way, and keep the old ones while they are worth comparing again
 
 The unit: Allwinner A40i-H (mainline R40), four Cortex-A7 cores (all four run since
 `kernel/sunxi/patches/0015-r40-smp.patch`; the figures before it are on cpu0 alone, see Cores), the CPU speed set
-by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on a framebuffer (no
-vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
+by cpufreq from 720 to 1200 MHz (before, the 1008 MHz the SPL sets; see CPU speed), 2 GB RAM, a 1024 x 600 panel on a
+framebuffer (no vsync flip), Linux 6.12. Temperatures are in degrees Celsius.
 
 ## Boot
 
@@ -61,7 +61,7 @@ filled the grid (after 80 s); a range is the spread of several 5 s windows.
   With the value a model of cells and the bar graph a model of segments, a new reading redraws 29 000-50 000
   pixels: the digits that changed and the segments that changed. A frame where the trend takes a sample adds its
   image, 596 x 213 = 126 948 pixels, while ~20 changed: the trend's image is drawn whole.
-- The middle column is why the trend's grid and trace are drawn in `meter/src/ui/plot.rs`: Slint's software
+- The middle column is why the trend's grid and trace are drawn in `src/meter/src/ui/plot.rs`: Slint's software
   renderer rasterizes a path's whole outline again whenever any part of it is redrawn, and a noisy trace of ~600
   points cost ~35 ms a frame. With a short trace (the first seconds) the same build drew in ~20 ms at 51-63 %.
 - The Slint spike with a constant simulated input (`--input 0.0123`, only the trend's slow changes) ran at about
@@ -86,7 +86,7 @@ reading stays within a count, so the digits and the bar stand still and the tren
 | Histogram, Medium: CPU load | | 14-16 % |
 | Statistics, Medium: CPU load | | 13 % |
 
-The new screen draws a chart nearly half again as wide, the uncertainty beside the value and the marks beside the
+The new screen draws a chart nearly half again as wide, the specification beside the value and the marks beside the
 chart, at the load the screen before it had. How it got there, each step measured the same way:
 
 | Build of the main screen | Trend at Medium | at Fast | at Slow |
@@ -130,10 +130,10 @@ Memory, the same runs (`VmRSS` / `VmHWM`): 22.8 / 25.0 MB before, 22.3 / 28.2 MB
 
 2026-12-12, the last build above beside one whose bar graph's track is no item of the screen (`ui.md`), the same way:
 ARMv7 release builds from `/tmp` on one RAM boot. The bar follows every conversion, and with open leads no conversion
-moves it, so the runs above do not show what a moving bar costs. Here the app ran on its simulated front end (`--live --display` without `--device`;
-`sim profile dm858`, `input 0.05`, `noise 0.005`: each conversion some two pixels of the bar off the last, so the bar
-moves at nearly every refresh of the panel). The simulated meter converts as fast as it is asked and takes a core's
-time doing so: the CPU loads are for comparing the two builds, not the real meter's.
+moves it, so the runs above do not show what a moving bar costs. Here the app ran on its simulated front end (`--live
+--display` without `--device`; `sim profile dm858`, `input 0.05`, `noise 0.005`: each conversion some two pixels of the
+bar off the last, so the bar moves at nearly every refresh of the panel). The simulated meter converts as fast as it is
+asked and takes a core's time doing so: the CPU loads are for comparing the two builds, not the real meter's.
 
 | The bar moving at every conversion | Its track items of the screen | Its track copied into the frame |
 |---|---|---|
@@ -242,7 +242,7 @@ the columns built from each reading of the span and from blocks:
 
 A chart built anew read every reading of its span: a third of a second for hours at Fast, and a pinch through the
 spans one of those at every step. Its columns now come from the memory in blocks of 16, 256 and 4096 readings, kept
-as the readings come (`dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of seconds
+as the readings come (`src/dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of seconds
 is, and a pan over hours costs what one over a minute does. A smooth pinch from 4 h - columns of another width at
 every frame, the span 5 % shorter each - is set in 16 ms and drawn in 8 ms a frame over the same readings: some 40
 frames a second.
@@ -387,10 +387,11 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
 
 - **Screen:** `OPEN_DM_UI_STATS=1` before `opendm858 --live ...` logs every 5 s: frames (changed, and those that
   drew the whole screen), readings a second, draw average and worst (with the worst's time on the CPU: the rest the
-  loop was not running), with the copy, pixels a frame, the time the loop takes to hand the Remote UI its frames and
-  whole screens, what the encoder thread did (frames encoded, frames skipped while nobody watched, whole screens, and
-  its own CPU load), the loop's context switches (voluntary and forced) and CPU load, the SoC temperature and the
-  fastest core's clock.
+  loop was not running), with the copy, the draws that changed nothing and their average (a still page drawn again
+  at its pace: no frame, so in no frame's time), pixels a frame, the time the loop takes to hand the Remote UI its
+  frames and whole screens, what the encoder thread did (frames encoded, frames skipped while nobody watched, whole
+  screens, and its own CPU load), the loop's context switches (voluntary and forced) and CPU load, the SoC temperature
+  and the fastest core's clock.
   `opendm858 --ui-bench` times the Slint UI without hardware (creation, first frame, whole frames, reading changes
   and what each part of the screen costs in them, the section alone in each view, the curtain opening, closing,
   open and under a finger): on a PC only for comparing two builds.

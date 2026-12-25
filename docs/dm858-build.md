@@ -30,10 +30,11 @@ adds the user to `dialout`/`docker` and installs Rust with the
 ## 2. The meter app (`opendm858`)
 
 ```sh
-cd meter
-cargo test                                        # unit tests + script checks (20 tests)
+cd src/meter
+cargo test                                        # unit tests + script checks
 cargo build --release --target armv7-unknown-linux-musleabihf
-# the static ARMv7 binary is target/armv7-unknown-linux-musleabihf/release/opendm858
+# the static ARMv7 binary: target/armv7-unknown-linux-musleabihf/release/opendm858 at the repository's root (the
+# workspace's build folder)
 ```
 
 On a PC (headless), `cargo run -- --shot out.png` writes a screenshot and `--repl` / `--script` run the UI without a
@@ -77,7 +78,9 @@ kernel/sunxi/initramfs.sh    # -> kernel/sunxi/initramfs.cpio.zst (the install i
 ```
 
 The script packs busybox (`/init` is busybox init, which runs `/etc/init.d/rcS`), `opendm858` (the release build
-for `armv7-unknown-linux-musleabihf`: build it first), the helpers (`kdgraphics`, `mmc-bootcfg`,
+for `armv7-unknown-linux-musleabihf`: build it first - the script refuses an app built from another commit, since
+About would name that build and a meter would be offered the update it already has; `OPEN_DM_ANY_APP=1` packs it
+anyway), the helpers (`kdgraphics`, `mmc-bootcfg`,
 `reboot-efex`), dropbear, chrony (`chronyd` and `chronyc`, built by `kernel/sunxi/build-chrony.sh`) and the display
 modules with their `modules.dep` from `kernel/sunxi/out/base/modules.tar.gz`. `rcS` mounts the meter's partitions,
 resets the display path, loads the display modules and starts `opendm858 --live`; once the network is configured it
@@ -102,12 +105,13 @@ adb shell reboot efex                         # the USB shows 1f3a:efe8
 kernel/sunxi/fel-boot.sh                      # SPL (DRAM init) -> kernel + DTB + initramfs -> U-Boot
 ```
 
-`opendm858` runs as init and draws the meter on the panel; the boot console goes to UART0 and (once the DRM driver is up)
-to the panel (`console=tty0`). A power-cycle returns the stock Android. Nothing is written to the device.
+`opendm858` runs as init and draws the meter on the panel; the boot console goes to UART0 and (once the DRM driver is
+up) to the panel (`console=tty0`). A power-cycle returns the stock Android. Nothing is written to the device.
 
-Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooting, safety): [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
-See also [dm858-kernel.md](dm858-kernel.md) for the kernel/board facts and the open items (backlight pin, panel power GPIO
-roles, the missing R40 DSI/TCON drivers are now in `patches/`).
+Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooting, safety):
+[dm858-fel-from-stock.md](dm858-fel-from-stock.md). See also [dm858-kernel.md](dm858-kernel.md) for the kernel/board
+facts and the open items (backlight pin, panel power GPIO roles, the missing R40 DSI/TCON drivers are now in
+`patches/`).
 
 ## Reproducibility
 
@@ -117,28 +121,35 @@ checked in; `kernel/sunxi/config.fragment` is the authoritative delta.
 
 ## Version and releases
 
-The version lives in one place: `meter/Cargo.toml`. The meter's About settings show it as *Firmware*, with the
+The version lives in one place: `src/meter/Cargo.toml`. The meter's About settings show it as *Firmware*, with the
 build after it - the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the
 tree was not clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
 
-A release is that version as a GitHub release:
+A release is that version as a GitHub release, and CI makes it:
 
-1. set the version in `meter/Cargo.toml` (and commit),
-2. tag that commit `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag,
-3. make the GitHub release from the tag, with the artifacts (the kernel, `opendm858`, the initramfs, the GEL).
+1. set the version in `src/meter/Cargo.toml`, write the notes in `docs/ReleasePreview.md` - its first line is
+   `# OpenDM858 <version>`, the rest is the release's text - and commit,
+2. tag that commit `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag.
 
-CI refuses a `v*` tag that does not match `meter/Cargo.toml`, so the release name and About cannot drift apart.
+CI tests the tagged commit, builds every file of the release from it with `kernel/sunxi/release.sh` - the boot
+image, the update (GEL), the loader, the eMMC install and the stock restore - and publishes the release. It refuses
+a tag that is not the version in `src/meter/Cargo.toml`, notes whose title is not that version, and an image whose app
+is not the tagged commit's, so the release, About and *What's new* cannot drift apart. A release made by hand for
+the tag keeps its text and gets CI's files. Run by hand on a branch (*Actions > CI > Run workflow*), CI builds the
+same files as a download of the run and publishes nothing; `kernel/sunxi/release.sh` builds them here, from a clean
+checkout, into `kernel/sunxi/out/release/`.
+
 The version on a device is what About says it is: a binary built from any other commit still names its own commit
 as its build.
 
-The meters find releases by themselves (`meter/src/ota.rs`, the Updates settings), so a release follows these rules:
+The meters find releases by themselves (`src/meter/src/ota.rs`, the Updates settings), so a release follows these rules:
 
 - **The tag**: `v0.0.6` a release, `v0.0.6-RC` a release candidate, `v0.0.6-beta` a beta; a number may follow
-  (`-RC2`, `-beta.3`), the case does not matter. `meter/Cargo.toml` carries the same version (`0.0.6-RC`), as CI
+  (`-RC2`, `-beta.3`), the case does not matter. `src/meter/Cargo.toml` carries the same version (`0.0.6-RC`), as CI
   checks. For one version a beta comes before the RCs and they before the release.
 - **The channels**: Stable meters are offered releases only, Release candidates meters those and the RCs, Beta
-  meters all three - always the newest, never an older or equal version. Mark RCs and betas *pre-release* on GitHub
-  too, for people reading the page; the meter goes by the tag.
+  meters all three - always the newest, never an older or equal version. CI marks a tag with a `-` *pre-release* on
+  GitHub, for people reading the page; the meter goes by the tag.
 - **The update** is the asset `OpenDM858Update.GEL`. A release without it - or without the SHA-256 GitHub lists for
   every asset - is never offered; a download that does not match it is not installed.
 - **The notes** (the release's text) are what *What's new* shows on the meter.

@@ -1,21 +1,39 @@
 # DM858: observed pairs (595, HY3131 config) and order (stock, strace 2026-11-20)
 
 > **Status: observations/correlations for preparation, NOT an actuation instruction.**
-> The data was extracted by passive strace of the stock `blueDamsel` (fd 8 = `/dev/sn74ahc_ctl`, fd 7 = `/dev/spidev3.0`) and correlated with `FM_UpdateConfig`. It does **not** confirm the electrical meaning of bits Q0-Q7, does **not** define a safe byte/state/transition, and is **not** permission to write/latch the 595. The 595 latch is unreadable; its current state in any session is unknown. Actuating the 595 is allowed only after hardware confirmation of the Q -> function/load mapping and of a safe target state/transition, in sync with a compatible HY3131 config. **All ranges are unlocked:** the DM858E is hardware-identical to the DM858, its "3 A" limit was software-only in stock (exact list of ranges: `DM858 Series Data Sheet.pdf`). External inputs may be left unconnected. *The 595 map has been recovered and works on the instrument (DCV, ACV, DIODE, CONT, 2WR verified): see [dm858-595-map.md](dm858-595-map.md); this document is the raw observation record.*
+> The data was extracted by passive strace of the stock `blueDamsel` (fd 8 = `/dev/sn74ahc_ctl`, fd 7 =
+> `/dev/spidev3.0`) and correlated with `FM_UpdateConfig`. It does **not** confirm the electrical meaning of bits Q0-Q7,
+> does **not** define a safe byte/state/transition, and is **not** permission to write/latch the 595. The 595 latch is
+> unreadable; its current state in any session is unknown. Actuating the 595 is allowed only after hardware confirmation
+> of the Q -> function/load mapping and of a safe target state/transition, in sync with a compatible HY3131 config.
+> **All ranges are unlocked:** the DM858E is hardware-identical to the DM858, its "3 A" limit was software-only in stock
+> (exact list of ranges: `DM858 Series Data Sheet.pdf`). External inputs may be left unconnected. *The 595 map has been
+> recovered and works on the instrument (DCV, ACV, DIODE, CONT, 2WR verified): see [dm858-595-map.md](dm858-595-map.md);
+> this document is the raw observation record.*
 
-Sources: `/tmp/opencode/bd_strace.log`, `/tmp/opencode/analyze_strace3.py`, `/tmp/opencode/build_pairs.py` (local analysis), `hy3131_config_tables.txt` (`/run/media/.../BuckupMMC_DM858/`), RE of `CRIGOL_ADC_UpdateConfig`/`Switch595` in `blueDamsel`, `docs/dm858-hy3131.md`.
+Sources: `/tmp/opencode/bd_strace.log`, `/tmp/opencode/analyze_strace3.py`, `/tmp/opencode/build_pairs.py` (local
+analysis), `hy3131_config_tables.txt` (`/run/media/.../BuckupMMC_DM858/`), RE of `CRIGOL_ADC_UpdateConfig`/`Switch595`
+in `blueDamsel`, `docs/dm858-hy3131.md`.
 
 ## Switching order (stock, confirmed by RE)
 
-`CRIGOL_ADC_UpdateConfig` (0x9adf4): when the configuration changes, it selects/copies a 52-byte HY3131 set (26 `{reg,value}` pairs for registers `14 1e 1f 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36`, stride 52, indexed by function/range), patches fields if needed, and writes it to the HY3131 via `ADCInitial` (**26 separate 2-byte SPI transactions** `[reg<<1, value]`). Then, **if the computed 595 mode byte differs from the cached `m_595Mode` (this+12)**, it calls the 595 write (`Switch595`, inlined): `write(fd_sn74, &mode_byte, 1)` to `/dev/sn74ahc_ctl`, and stores `m_595Mode = mode`.
+`CRIGOL_ADC_UpdateConfig` (0x9adf4): when the configuration changes, it selects/copies a 52-byte HY3131 set (26
+`{reg,value}` pairs for registers `14 1e 1f 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 32 33 34 35 36`,
+stride 52, indexed by function/range), patches fields if needed, and writes it to the HY3131 via `ADCInitial` (**26
+separate 2-byte SPI transactions** `[reg<<1, value]`). Then, **if the computed 595 mode byte differs from the cached
+`m_595Mode` (this+12)**, it calls the 595 write (`Switch595`, inlined): `write(fd_sn74, &mode_byte, 1)` to
+`/dev/sn74ahc_ctl`, and stores `m_595Mode = mode`.
 
-In total: **HY3131 config -> (if `m_595Mode` changed) 595 write**. Intermediate 595 bytes were observed on transitions; `Switch595` writes only when the byte changes (cache), so an unchanged byte is not visible in the log.
+In total: **HY3131 config -> (if `m_595Mode` changed) 595 write**. Intermediate 595 bytes were observed on transitions;
+`Switch595` writes only when the byte changes (cache), so an unchanged byte is not visible in the log.
 
-HY3131: `/dev/spidev3.0` (on 6.12 it is `/dev/spidev0.0`), mode 0, 8 bits, 1 MHz. 595: 1 byte, MSB-first (PE8 RCLK, PE10 SRCLK, PE9 SER), `Q7=b7 ... Q0=b0` (bit -> load is unknown).
+HY3131: `/dev/spidev3.0` (on 6.12 it is `/dev/spidev0.0`), mode 0, 8 bits, 1 MHz. 595: 1 byte, MSB-first (PE8 RCLK, PE10
+SRCLK, PE9 SER), `Q7=b7 ... Q0=b0` (bit -> load is unknown).
 
 ## Conversion of the 595 byte -> Q bits/outputs (calculation)
 
-Rule (confirmed by RE): byte `B = b7...b0`, shifted **MSB-first** in the order `b7, b6, b5, b4, b3, b2, b1, b0` (`b7` goes onto the SER line first), after 8 SRCLK clocks an RCLK pulse (latch). Mapping: **`Qn = bn`**.
+Rule (confirmed by RE): byte `B = b7...b0`, shifted **MSB-first** in the order `b7, b6, b5, b4, b3, b2, b1, b0` (`b7`
+goes onto the SER line first), after 8 SRCLK clocks an RCLK pulse (latch). Mapping: **`Qn = bn`**.
 
 | Byte | b7 b6 b5 b4 b3 b2 b1 b0 | Q at level 1 (the rest 0) | Sequence on SER (MSB-first) |
 |---:|:------------------------:|:----------------------------|:-------------------------------------:|
@@ -27,11 +45,13 @@ Rule (confirmed by RE): byte `B = b7...b0`, shifted **MSB-first** in the order `
 | `0x07` | 0 0 0 0 0 1 1 1 | Q2, Q1, Q0 | `0,0,0,0,0,1,1,1` |
 | `0x1e` | 0 0 0 1 1 1 1 0 | Q4, Q3, Q2, Q1 | `0,0,0,1,1,1,1,0` |
 
-The electrical meaning of the Qn levels (which circuit/relay/shunt/input is driven and whether the level is active) is **unknown**.
+The electrical meaning of the Qn levels (which circuit/relay/shunt/input is driven and whether the level is active) is
+**unknown**.
 
 ## Quick reference: 595 byte -> observed (settled) stock states
 
-Summary of observations (strace 2026-11-20 and an interactive session, DM858E; settled = byte of the steady state, intermediate ones not counted). The same byte occurs in different functions/ranges.
+Summary of observations (strace 2026-11-20 and an interactive session, DM858E; settled = byte of the steady state,
+intermediate ones not counted). The same byte occurs in different functions/ranges.
 
 | 595 byte | Observed settled states (examples) |
 |---:|---|
@@ -43,11 +63,17 @@ Summary of observations (strace 2026-11-20 and an interactive session, DM858E; s
 | `0x07` | DCV r2-r4 (10 V...1000 V), also intermediate on entering ACV/DCV |
 | `0x1e` | DCI r0-r3 (100 uA...100 mA, incl. auto); ACI r0-r3 (incl. auto) |
 
-For a refinement of settled/intermediate values and the link to a specific `FM_UpdateConfig`, use the table of pairs below and the raw timeline.
+For a refinement of settled/intermediate values and the link to a specific `FM_UpdateConfig`, use the table of pairs
+below and the raw timeline.
 
 ## Observed pairs (one stock session, best-effort correlation)
 
-Notation: `FM` = `FM_UpdateConfig m_eDMMFunc, range, rate, realfunc, bmaincfg, autorange`. `595 (obs.)` - byte writes to fd 8 in the event window (may belong to a neighboring transition; see the notes). `HY3131 (obs.)` - set of `RRVV` pairs for the standard registers reconstructed from the nearest significant burst (last value of a register in the burst); when `std<26` the set is incomplete. `match` - nearest base entry from `hy3131_config_tables.txt` (diff over the matching standard registers; the actual write may be patched). **The correlation is approximate; for an exact match use the raw strace/timeline.**
+Notation: `FM` = `FM_UpdateConfig m_eDMMFunc, range, rate, realfunc, bmaincfg, autorange`. `595 (obs.)` - byte writes to
+fd 8 in the event window (may belong to a neighboring transition; see the notes). `HY3131 (obs.)` - set of `RRVV` pairs
+for the standard registers reconstructed from the nearest significant burst (last value of a register in the burst);
+when `std<26` the set is incomplete. `match` - nearest base entry from `hy3131_config_tables.txt` (diff over the
+matching standard registers; the actual write may be patched). **The correlation is approximate; for an exact match use
+the raw strace/timeline.**
 
 | Event (FM) | Interpretation (obs.) | 595 (obs., window/sequence) | HY3131 (obs. canon) | match |
 |---|---|---|---|---|
@@ -76,14 +102,27 @@ Notation: `FM` = `FM_UpdateConfig m_eDMMFunc, range, rate, realfunc, bmaincfg, a
 | `4,3,0,4,1,1` | ohm 2WR Auto | - (stayed `0x02`) | `1400 1e00 1f00 20c0 21cf 2216 2393 2435 2520 2600 2755 2800 2900 2a00 2b40 2c06 2d00 2e44 2f94 3080 31d2 323c 33a0` (std 23) | `@0x52d30 r5` (diff 0/23) |
 
 ### Notes and ambiguities
-- **ohm 2WR 50 Mohm:** reported by the user, but no separate `FM_UpdateConfig` was recorded in the capture - the pair/byte is not confirmed.
-- **Intermediate bytes:** temporary values were recorded on transitions (e.g. `0x07->0x04->0x00` for ACV->Auto, `0x06->0x1e` for DCI->Auto). The settled byte in the table is marked according to the meaning of the transition and agrees with previously collected observations; verify against the timeline.
-- **Attribution of the 595/burst window:** the automatic correlation is window-based; 595 writes and bursts near an FM boundary may belong to a neighboring state (see, e.g., CONT/ACV, DCI->ACI, ACI->CAP, Freq->4WR). Before any use, a manual check against `bd_strace.log`/timeline is required.
-- **Incomplete HY3131 sets:** where `std < 26`, some of the standard registers (incl. 34-36) did not appear in the burst; until the full set of 26 pairs is available, they cannot be considered equivalent to `ADCInitial` without completion from a confirmed base.
-- **ohm 2WR range changes:** in this capture, separate 595 writes were not observed on an ohm 2WR range change (byte did not change/cache).
-- **DM858E vs DM858:** DCI/ACI range 5 was observed as 3A (DM858E). **10A / range 6 (current) was not observed and is not applied. ohm 2WR `range 6` is also not applied.**
+- **ohm 2WR 50 Mohm:** reported by the user, but no separate `FM_UpdateConfig` was recorded in the capture - the
+  pair/byte is not confirmed.
+- **Intermediate bytes:** temporary values were recorded on transitions (e.g. `0x07->0x04->0x00` for ACV->Auto,
+  `0x06->0x1e` for DCI->Auto). The settled byte in the table is marked according to the meaning of the transition and
+  agrees with previously collected observations; verify against the timeline.
+- **Attribution of the 595/burst window:** the automatic correlation is window-based; 595 writes and bursts near an FM
+  boundary may belong to a neighboring state (see, e.g., CONT/ACV, DCI->ACI, ACI->CAP, Freq->4WR). Before any use, a
+  manual check against `bd_strace.log`/timeline is required.
+- **Incomplete HY3131 sets:** where `std < 26`, some of the standard registers (incl. 34-36) did not appear in the
+  burst; until the full set of 26 pairs is available, they cannot be considered equivalent to `ADCInitial` without
+  completion from a confirmed base.
+- **ohm 2WR range changes:** in this capture, separate 595 writes were not observed on an ohm 2WR range change (byte did
+  not change/cache).
+- **DM858E vs DM858:** DCI/ACI range 5 was observed as 3A (DM858E). **10A / range 6 (current) was not observed and is
+  not applied. ohm 2WR `range 6` is also not applied.**
 
 ## How to use during preparation (without actuation)
-- Treat each row as a **hypothesis of a pair "observed 595, observed/nearest HY3131 config"** for the given `FM_UpdateConfig`, requiring verification and a link to a safe state.
-- In any future implementation, follow the stock order: **build/write the full HY3131 config (`ADCInitial`, 26x2B) -> on a mode change write the 595 byte**; do not mix with probes, do not write the 595 before the Q -> function mapping and the safe byte/transition are confirmed.
-- For reproducibility of analyses, rely on the raw data: `bd_strace.log`, `analyze_strace3.py`, `build_pairs.py`, the timeline in the analysis output.
+- Treat each row as a **hypothesis of a pair "observed 595, observed/nearest HY3131 config"** for the given
+  `FM_UpdateConfig`, requiring verification and a link to a safe state.
+- In any future implementation, follow the stock order: **build/write the full HY3131 config (`ADCInitial`, 26x2B) -> on
+  a mode change write the 595 byte**; do not mix with probes, do not write the 595 before the Q -> function mapping and
+  the safe byte/transition are confirmed.
+- For reproducibility of analyses, rely on the raw data: `bd_strace.log`, `analyze_strace3.py`, `build_pairs.py`, the
+  timeline in the analysis output.

@@ -1,10 +1,10 @@
 /* Copyright (C) 2026 OpenDM858
    SPDX-License-Identifier: GPL-2.0-or-later
    The screen's vocabulary, driven by the palette's variables on .scr, and the page around it. */
-/* the firmware's own faces (meter/ui/fonts): Roboto in its two weights, DSEG7 for the reading */
-@font-face{font-family:Roboto;src:url(../../meter/ui/fonts/Roboto-Regular.ttf) format("truetype");font-weight:400}
-@font-face{font-family:Roboto;src:url(../../meter/ui/fonts/Roboto-Medium.ttf) format("truetype");font-weight:500 900}
-@font-face{font-family:DSEG7;src:url(../../meter/ui/fonts/DSEG7Classic-BoldItalic.ttf) format("truetype");font-weight:700;font-style:italic}
+/* the firmware's own faces (src/meter/ui/fonts): Roboto in its two weights, DSEG7 for the reading */
+@font-face{font-family:Roboto;src:url(../../src/meter/ui/fonts/Roboto-Regular.ttf) format("truetype");font-weight:400}
+@font-face{font-family:Roboto;src:url(../../src/meter/ui/fonts/Roboto-Medium.ttf) format("truetype");font-weight:500 900}
+@font-face{font-family:DSEG7;src:url(../../src/meter/ui/fonts/DSEG7Classic-BoldItalic.ttf) format("truetype");font-weight:700;font-style:italic}
 .scr{position:relative;width:1024px;height:600px;overflow:hidden;background:var(--bg);color:var(--text);font-family:Roboto,sans-serif;font-weight:500;user-select:none;-webkit-user-select:none}
 .a{position:absolute;box-sizing:border-box}
 .bb{position:absolute;left:0;bottom:0;width:1024px;height:68px;background:var(--bar);border-top:1px solid var(--line);box-sizing:border-box;display:grid;gap:8px;padding:4px 8px}
@@ -167,14 +167,244 @@ body.narrow #panel{display:none}
 .sfact{flex:none;max-width:440px;font-weight:400;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 /* a list's choice: a button like an open list's under the rail, 56 px (72 with a line under its name), the current
    one lit */
-.spickb{flex:none;width:100%;height:56px;justify-content:flex-start;gap:12px;padding:0 10px;font-size:16px;text-align:left;margin-bottom:8px}
-.spickb:has(.sn2){height:72px}
-.spickb .sn2{color:inherit;opacity:.7}
-.spicks{padding-bottom:8px}
+/* a list's choice - a network, a file, a theme, an option under a button: a tile like the calibration's, no outline,
+   one tonal layer over the card; the chosen one tinted, as a measurement in use is. 48 px, 64 with a line under it. */
+.b.spickb{flex:none;width:100%;height:48px;justify-content:flex-start;gap:12px;padding:0 12px;font-size:16px;text-align:left;margin:0;
+  border:0;border-radius:4px;background:color-mix(in srgb, var(--text) 6%, var(--bg));color:var(--text)}
+.b.spickb + .b.spickb{margin-top:4px}
+.b.spickb:has(.sn2){height:64px}
+.b.spickb.on{background:color-mix(in srgb, var(--fill) 16%, var(--bg));color:var(--text)}
+.b.spickb:active{filter:brightness(1.3)}
+.spickb .sn2{color:var(--dim);opacity:1}
+.scard.spicks{padding:4px}
 /* the list that opens under a row's button: a panel 8 px around its rows */
-.smenu{box-sizing:border-box;padding:8px;background:var(--panel);border:1px solid var(--bl);border-radius:6px}
-.smenu .spickb{margin-bottom:0}
+.smenu{box-sizing:border-box;padding:4px;gap:0;background:var(--panel);border:1px solid var(--bl);border-radius:6px}
+.smenu .b.spickb{background:color-mix(in srgb, var(--text) 6%, var(--panel))}
+.smenu .b.spickb.on{background:color-mix(in srgb, var(--fill) 16%, var(--panel))}
 .slater{flex:none;font-size:11px;line-height:14px;font-weight:400;color:var(--dim);border:1px dashed var(--dim);border-radius:3px;padding:0 4px}
 /* the keyboards: a panel over the dimmed settings; what is typed stands in a box in the ground's colour */
 .kpanel{box-sizing:border-box;padding:16px;background:var(--panel);border:1px solid var(--bl);border-radius:8px}
 .kdisp{box-sizing:border-box;height:52px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 2px 0 14px;border:2px solid var(--bl);border-radius:5px;background:var(--ground);font-size:28px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* a range's calibration, value by value. The scale: what reads it and the key on one line, the track, its ends and middle.
+   A mark: yours filled in the bar's fill, the factory's a ring, a value left out dim, a place nobody measured faint */
+.cscale{padding:10px 0 4px}
+.csh{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;font-weight:400}
+.cskeys{display:flex;gap:20px;font-size:12px;color:var(--dim)}
+.csk{display:flex;align-items:center;gap:6px}
+.cstrack{position:relative;height:2px;margin:24px 7px 0;background:var(--unlit)}
+.csm{position:absolute;top:-6px;box-sizing:border-box;width:14px;height:14px;border-radius:7px;border:2px solid var(--label);background:var(--bg)}
+.csk .csm{width:10px;height:10px;border-width:2px}
+.csm.own{border-color:var(--fill);background:var(--fill)}
+.csm.out{border-color:var(--dim);opacity:.5}
+.csm.place{border:2px dashed var(--unlit)}
+.cslabels{position:relative;height:30px;margin:0 7px}
+.csl{position:absolute;top:12px;font-size:12px;font-weight:400;color:var(--dim);white-space:nowrap}
+/* a value's card: its header - the value, a dim line of its state, MEASURE - then its measurements as a choice list */
+.chead{box-sizing:border-box;height:48px;display:flex;align-items:center;gap:12px}
+.chead .cv{flex:none;font-size:20px;line-height:24px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chead .cvn{flex:1;min-width:0;font-size:13px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chead.idle .cv{color:var(--dim)}
+/* a choice: the whole item is the touch; its mark a radio - the chosen one (in use) filled with the bar's fill. Two
+   lines: when and how far it moves the reading (15 px), then what it was made against and its count (13 px, dim); the
+   chosen one in full colour */
+.citem{box-sizing:border-box;position:relative;height:64px;display:flex;align-items:center;gap:16px;padding:0 0 0 4px;cursor:pointer}
+.citem:active{filter:brightness(1.3)}
+.cradio{flex:none;display:block;width:20px;height:20px}
+.cradio svg{display:block}
+.cradio .crr{fill:none;stroke:var(--dim);stroke-width:2}
+.cradio .crd{fill:none}
+.citem.sel .cradio .crr{stroke:var(--fill)}
+.citem.sel .cradio .crd{fill:var(--fill)}
+.cib{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ci1{display:flex;align-items:baseline;gap:16px;font-size:15px;line-height:19px;font-weight:500;color:var(--label)}
+.citem.sel .ci1{color:var(--text)}
+.cit{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cic{flex:none;font-variant-numeric:tabular-nums}
+.ci2{font-size:13px;line-height:17px;font-weight:400;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* the item's menu: a small button with a body, its three dots; the slot keeps the corrections' column whether or not
+   an item has one */
+.cmslot{flex:none;width:40px;height:40px;display:flex;align-items:center;justify-content:center}
+.cmore{position:relative;width:40px;height:40px;padding:0;flex-direction:column;gap:3px}
+.cmore i{display:block;width:4px;height:4px;border-radius:2px;background:currentColor}
+.cmore::after{content:'';position:absolute;left:-8px;right:-8px;top:-12px;bottom:-12px}
+/* a value's "+": a new measurement there; the menu button's body and reach */
+.cadd{position:relative;width:40px;height:40px;padding:0}
+.cadd::after{content:'';position:absolute;left:-8px;right:-8px;top:-8px;bottom:-8px}
+.citem.one{height:48px}
+.ci2.inl{margin-left:12px}
+/* layers: the pane's ground, the value's card, its measurements as tiles a step lighter, the one in use tinted with the
+   bar's fill; "+" a round button a step above the card - a tone, no outline; the menus' dots bare. The steps are the
+   card's colour with some of the text's mixed in, so every palette gets its own */
+/* a value's card: a 4 px frame of the card round its header and tiles, 4 px between them, the header as high as a
+   tile; 12 px inside both, so the words start - and the buttons end - 16 px in from the card's edges, where every other
+   card's do; the tiles' corners round the card's (8 px less the frame) */
+.scard.scal{padding:4px}
+.chead{padding:0 12px}
+.citem{margin-top:4px;padding:0 12px;border-radius:4px;background:color-mix(in srgb, var(--text) 6%, var(--bg))}
+.citem.sel{background:color-mix(in srgb, var(--fill) 16%, var(--bg))}
+.cadd{border-color:transparent;border-radius:20px;background:color-mix(in srgb, var(--text) 12%, var(--bg))}
+/* the one-line variant: a tile is a row of columns - the mark, when, the reference's exact value, its uncertainty, the
+   count, the menu - the same in every tile and in the header, whose names stand over them on the value's and "+"'s
+   centre line; the factory's file and
+   "Left out"'s reason across the columns they stand for */
+.citem.line,.chead.line{display:grid;grid-template-columns:20px 156px 104px 120px 1fr 40px;column-gap:16px;align-items:center}
+.citem.line{height:48px}
+.chead.line .cv{grid-column:1 / span 2}
+.clh{font-size:12px;line-height:16px;font-weight:400;color:var(--dim)}
+.chead.line .cmslot{grid-column:6}
+.clw{font-size:15px;font-weight:500;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.citem.line.sel .clw{color:var(--text)}
+.cl{font-size:14px;font-weight:400;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.cl.wide2{grid-column:span 2;color:var(--dim)}
+.cl.wide3{grid-column:span 3;color:var(--dim)}
+/* a card of links: tiles in a 4 px frame, 4 px apart, as a value's card has them; a tile is the touch, one line - its
+   name, a dim note beside it, what it holds in the label's colour, a chevron - its words 16 px in from the card's edges */
+.scard.stiles{padding:4px}
+.slink{box-sizing:border-box;height:48px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:4px;background:color-mix(in srgb, var(--text) 6%, var(--bg));cursor:pointer}
+.slink + .slink{margin-top:4px}
+/* a tile among plain rows: 4 px around it, so its words start where theirs do, 16 px in, and its band is a row's 56 px */
+.scard:not(.stiles) > .slink{margin:4px -12px}
+.slink:active{filter:brightness(1.3)}
+.slink .sn{flex:1;min-width:0;display:flex;flex-direction:row;align-items:baseline;gap:12px}
+.slink .sn1{flex:none}
+.slink .sn2{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slv{flex:none;font-size:14px;font-weight:400;color:var(--label);white-space:nowrap;font-variant-numeric:tabular-nums}
+.slink .chev{flex:none;color:var(--dim)}
+/* the menus' dots bare on their tile, open or not (their reach stays) */
+.b.cmore,.b.cmore.act{border-color:transparent;background:transparent}
+/* the measurement popup: one opaque box on the screen's centre over the dimmed page, outlined as the keypad is; inside
+   the outline, across its top, the tab strip on the ground - the closed tab its word, the open one a piece of the body
+   as the section's tabs are - then the body: the title (the value it belongs to), the fields as the settings' rows,
+   CANCEL at the foot's left, MEASURE and OK at its right */
+.cpscrim{left:0;top:0;width:1024px;height:600px;z-index:4;background:rgba(0,0,0,.55)}
+.cpop{left:112px;top:24px;width:800px;height:552px;z-index:4;box-sizing:border-box;border:1px solid var(--bl);border-radius:8px;overflow:hidden;background:var(--panel);display:flex;flex-direction:column}
+.cptabs{flex:none;box-sizing:border-box;display:flex;gap:4px;height:44px;padding:8px 8px 0;background:var(--ground)}
+.cptab{appearance:none;border:0;margin:0;height:36px;padding:0 16px;background:transparent;color:var(--dim);font:500 14px Roboto,sans-serif;border-radius:6px 6px 0 0;cursor:pointer}
+.cptab.on{background:var(--panel);color:var(--text)}
+.cpanel{flex:1;min-height:0;box-sizing:border-box;padding:22px 24px 24px;display:flex;flex-direction:column}
+.cptitle{display:flex;align-items:baseline;gap:14px;height:32px;flex:none}
+.cptitle .cv{font-size:24px;line-height:28px;font-weight:500;font-variant-numeric:tabular-nums}
+.cptitle .cs{font-size:14px;font-weight:400;color:var(--dim)}
+.cprows{margin-top:8px}
+.cpfoot{margin-top:auto;display:flex;gap:8px;align-items:center}
+.cpbig{font-size:20px;font-weight:500;color:var(--text)}
+.cpbar{flex:none;position:relative;width:240px;height:6px;border-radius:3px;background:var(--unlit);overflow:hidden}
+.cpbar i{position:absolute;left:0;top:0;bottom:0;background:var(--fill)}
+.cphelp{display:flex;gap:28px;margin-top:10px;min-height:0}
+.cphelp svg{flex:none}
+.cphtext{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:400;color:var(--label);overflow-y:auto}
+.cph{font-size:14px;font-weight:500;color:var(--dim);margin:2px 0 6px}
+.cpol{margin:0 0 14px;padding-left:22px;color:var(--text)}
+.cpol li{margin-bottom:4px}
+.cphtext p{margin:0 0 10px}
+.cphtext b{font-weight:500;color:var(--text)}
+/* the update's release notes: a heading per part, its points as a list */
+.unotes{flex:1;min-height:0;overflow-y:auto;margin-top:8px;padding-right:8px;font-size:14px;line-height:20px;color:var(--label)}
+.unotes h3{margin:14px 0 6px;font-size:16px;line-height:22px;font-weight:500;color:var(--text)}
+.unotes h3:first-child{margin-top:0}
+.unotes ul{margin:0 0 4px;padding-left:20px}
+.unotes li{margin-bottom:4px}
+.unotes p{margin:0 0 8px}
+.ufacts{margin-top:8px}
+/* a settings card that shows a wiring: the drawing at the left, the steps beside it */
+.scard.swire{padding:16px}
+.scard.swire .cphelp{margin-top:0}
+/* Help on current: the circuit before and after, side by side, each drawing over its caption, the idea under both;
+   the steps numbered (a real sequence), the numbers dim; prose between the facts; a long warning grows to its lines */
+.scard.shelp{padding:16px}
+.hpair{display:flex;gap:24px}
+.hfig{flex:1;min-width:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.hfig svg{display:block}
+.hpair.hone .hfig{flex-direction:row;align-items:center;gap:28px}
+.hpair.hone .hcap{flex:1;max-width:360px}
+.hcap{font-size:14px;line-height:20px;color:var(--label)}
+.hcap b{display:block;margin-bottom:2px;font-size:16px;line-height:22px;font-weight:500;color:var(--text)}
+.hidea{margin:16px 0 0;font-size:16px;line-height:24px;color:var(--text)}
+.hsteps{list-style:none;margin:0;padding:4px 0;font-size:16px;line-height:24px;color:var(--text)}
+.hsteps li{display:flex;gap:12px;padding:8px 0}
+.hsteps .hn{flex:none;width:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.hprose{margin:0;padding:12px 0 8px;font-size:16px;line-height:24px;color:var(--label)}
+.snote.tall{height:auto;padding:14px 16px;align-items:flex-start;line-height:22px}
+.snote.tall > :first-child{flex:none;margin-top:3px}
+/* the same in a popup's Help: one scrolling column in the popup's own type */
+.cphs{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;margin-top:10px;padding-right:8px;font-size:14px;line-height:20px;color:var(--label)}
+.cphs p{margin:0 0 10px}
+.cphs b{font-weight:500;color:var(--text)}
+.cphs .hidea{margin:12px 0 14px;font-size:14px;line-height:20px}
+.hwarn{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;color:var(--text)}
+.hwarn > :first-child{flex:none;margin-top:2px}
+.cphs .hsteps{padding:0 0 6px;font-size:14px;line-height:20px}
+.cphs .hsteps li{gap:10px;padding:3px 0}
+.cphs .hsteps .hn{width:10px}
+.hfacts{display:grid;grid-template-columns:max-content max-content;column-gap:24px;row-gap:6px;margin:0 0 14px}
+.hfacts span:nth-child(even){color:var(--text);font-variant-numeric:tabular-nums}
+.hfacts i{display:block;font-style:normal;color:var(--dim)}
+/* the settings' breadcrumb: the open page's name in full colour; the pages above it dim words, each going back to its
+   page, their reach the header's height */
+.crumb{position:relative;appearance:none;border:0;margin:0;padding:0;background:transparent;font:inherit;color:var(--dim);cursor:pointer}
+.crumb::after{content:'';position:absolute;left:-8px;right:-8px;top:-14px;bottom:-14px}
+.crumb:active{color:var(--text)}
+
+/* the USB stick's files as a file manager lists them: column heads (the sorted one bright, with its arrow), then a
+   line for each thing - its kind's icon (folders in the fill colour, files in the label's), its name, its size or
+   how many things it holds, when it changed, and the dots of its menu; lines between lines */
+.scard.sfiles{padding:0 8px 4px}
+.fhead,.frow{display:grid;grid-template-columns:40px minmax(0,1fr) 104px 148px 40px;column-gap:12px;align-items:center}
+.fhead{height:40px;border-bottom:1px solid var(--line)}
+.fh{appearance:none;border:0;margin:0;padding:0;height:40px;background:transparent;display:flex;align-items:center;gap:6px;font:500 14px Roboto,sans-serif;color:var(--dim);cursor:pointer;text-align:left}
+.fh.r{justify-content:flex-end}
+.fh.on{color:var(--text)}
+.farr{flex:none}
+.frow{height:52px;cursor:pointer}
+.frow + .frow{border-top:1px solid var(--line)}
+.frow:active{background:var(--btn)}
+.fic{flex:none;width:40px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--label)}
+.fic.dir{color:var(--fill)}
+.fnm{font-size:16px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fsz,.ftm{font-size:14px;color:var(--label);white-space:nowrap;font-variant-numeric:tabular-nums}
+.fsz{text-align:right}
+.fempty{height:120px;display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--dim)}
+/* the date's and the time's pickers: one frame - a strip of the ground at the left (what is set, its value large),
+   the picker at the right, CANCEL and OK at its foot */
+.pkpop{z-index:6;box-sizing:border-box;display:flex;border:1px solid var(--bl);border-radius:8px;overflow:hidden;background:var(--panel)}
+.pkside{flex:none;box-sizing:border-box;padding:22px 20px;background:var(--ground);display:flex;flex-direction:column;gap:4px}
+.pkt{margin-bottom:20px;font-size:14px;font-weight:500;color:var(--dim)}
+.pkwd{font-size:16px;line-height:22px;color:var(--label)}
+.pkday{font-size:56px;line-height:64px;font-weight:500;color:var(--text);font-variant-numeric:tabular-nums}
+.pkmain{flex:1;min-width:0;box-sizing:border-box;padding:16px 24px 20px;display:flex;flex-direction:column}
+.pkfoot{margin-top:auto;display:flex;gap:8px}
+.pkbar{flex:none;height:48px;display:flex;align-items:center;gap:4px}
+.pkmon{appearance:none;border:0;margin:0 0 0 -8px;padding:0 8px;height:44px;border-radius:6px;background:transparent;display:flex;align-items:center;gap:8px;font:500 16px Roboto,sans-serif;color:var(--text);cursor:pointer}
+.pkmon:active{background:var(--btn)}
+.b.pkarr{width:44px;height:44px;padding:0;border-color:transparent;background:transparent}
+.b.pkarr[disabled]{color:var(--unlit)}
+.pkwk,.pkdays{display:grid;grid-template-columns:repeat(7,1fr)}
+.pkwk{height:28px;align-items:center;font-size:13px;font-weight:500;color:var(--dim);text-align:center}
+.pkdays{grid-auto-rows:44px;align-items:center;justify-items:center}
+.pkd{appearance:none;box-sizing:border-box;margin:0;padding:0;width:40px;height:40px;border:0;border-radius:20px;background:transparent;font:400 16px Roboto,sans-serif;color:var(--text);cursor:pointer;font-variant-numeric:tabular-nums}
+.pkd:active{background:var(--btn)}
+.pkd.now{border:1.5px solid var(--text)}
+.pkd.on{background:var(--on);color:var(--onfg);border-color:var(--on)}
+.pkmonths{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:64px;align-items:center;justify-items:center;margin-top:12px}
+.pkm{appearance:none;box-sizing:border-box;margin:0;width:104px;height:44px;border:0;border-radius:22px;background:transparent;font:400 16px Roboto,sans-serif;color:var(--text);cursor:pointer}
+.pkm:active{background:var(--btn)}
+.pkm.now{border:1.5px solid var(--text)}
+.pkm.on{background:var(--on);color:var(--onfg);border-color:var(--on)}
+/* the time: the hour and the minute as two buttons, the picked one lit; the dial a disc, the hand to the picked value */
+.pktime{display:flex;align-items:center;gap:4px;margin-bottom:10px}
+.pkf{appearance:none;box-sizing:border-box;margin:0;padding:0;width:72px;height:72px;border:0;border-radius:8px;background:var(--btn);font:400 40px Roboto,sans-serif;color:var(--text);cursor:pointer;font-variant-numeric:tabular-nums}
+.pkf.on{background:var(--on);color:var(--onfg)}
+.pkcol{width:16px;text-align:center;font-size:36px;color:var(--text)}
+.pkdialw{flex:1;display:flex;align-items:center;justify-content:center}
+.pkdial{position:relative;border-radius:50%;background:var(--btn);touch-action:none;cursor:pointer;user-select:none}
+.pkhand{position:absolute;left:0;top:0}
+.pkhand line{stroke:var(--on);stroke-width:2}
+.pkhand circle{fill:var(--on)}
+.pkhand .pkdot{fill:var(--onfg)}
+.pkn{position:absolute;width:40px;height:40px;display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--text);pointer-events:none;font-variant-numeric:tabular-nums}
+.pkn.in{font-size:14px;color:var(--label)}
+.pkn.on{color:var(--onfg)}
+.uscurve{padding:8px 0 4px}
+.uscurve canvas{display:block}
+/* a group title carrying its group's command: the title on the command's middle, the command on the card controls' right edge, 8 px above the card */
+.sgt.sgtc{height:48px;padding:0 16px 8px;display:flex;align-items:center;justify-content:space-between}

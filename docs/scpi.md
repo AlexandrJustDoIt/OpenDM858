@@ -63,6 +63,10 @@ checks for a 34401A can have one: `SYSTem:IDENtify HP34401A` makes `*IDN?` answe
 - Over SCPI, dB and dBm work in autorange too; the screen's MATH list keeps them for a fixed range.
 - `UNIT:TEMPerature C|F|K` is the meter's temperature unit, the one Settings > Measurement > Temperature > Unit sets:
   the Sensor function reads in it, so the readings, the statistics, the limits and the null value are all in it.
+- While the Sensor function reads by a user's sensor (Settings > Measurement > User sensors), its readings are in the
+  sensor's own unit, not temperatures: `TEMPerature:TRANsducer:TYPE?` answers `USER`,
+  `TEMPerature:TRANsducer:USER:UNIT?` names the unit, `DATA:LAST?` writes it after the value, and `UNIT:TEMPerature`
+  leaves them as they are. The meter's controls pick the sensor.
 - `HCOPy:SDUMp:DATA?` sends the screen as a PNG (or BMP) block.
 
 ## Who controls the meter
@@ -115,11 +119,11 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 
 ## Command reference
 
-<!-- generated from the command tables (dmm/src/scpi/reference.rs): edit those, not this -->
+<!-- generated from the command tables (src/dmm/src/scpi/reference.rs): edit those, not this -->
 
 ### Keysight Truevolt (the default)
 
-339 commands.
+340 commands.
 
 #### IEEE 488.2 common commands
 
@@ -228,7 +232,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `CONFigure:POWer:AC` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:POWer[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:RESistance` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
-| `CONFigure:TEMPerature` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
+| `CONFigure:TEMPerature` | `[{FRTD\|RTD\|FTHermistor\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:VOLTage[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:[VOLTage]:AC` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 
@@ -320,7 +324,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `MEASure:POWer:AC?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:POWer[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:RESistance?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
-| `MEASure:TEMPerature?` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | CONFigure, then READ? |
+| `MEASure:TEMPerature?` | `[{FRTD\|RTD\|FTHermistor\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | CONFigure, then READ? |
 | `MEASure:VOLTage[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:[VOLTage]:AC?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 
@@ -493,12 +497,13 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `[SENSe:]TEMPerature:TRANsducer:RTD:POWer:LIMit[:STATe]`, `[SENSe:]TEMPerature:TRANsducer:RTD:POWer:LIMit[:STATe]?` |  | Not available: Low-power RTD (-203) |
 | `[SENSe:]TEMPerature:TRANsducer:RTD:RESistance[:REFerence]`, `[SENSe:]TEMPerature:TRANsducer:RTD:RESistance[:REFerence]?` | `{<reference>\|MIN\|MAX\|DEF}` | The RTD's resistance at 0 C (R0) |
 | `[SENSe:]TEMPerature:TRANsducer:TCouple:CHECk`, `[SENSe:]TEMPerature:TRANsducer:TCouple:CHECk?` |  | Not available: Thermocouple check (-203) |
-| `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction`, `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction?` |  | Not available: A fixed reference junction temperature (-203) |
+| `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction`, `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction?` | `{<temperature>\|MIN\|MAX\|DEF}` | The fixed reference junction's temperature, in C whatever the unit (-20 to 80 C) |
 | `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction:OFFSet:ADJust`, `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction:OFFSet:ADJust?` |  | Not available: Reference junction offset (-203) |
-| `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction:TYPE?` | `{INTernal}` | The thermocouple's reference junction: the meter's own (a fixed one is not available) |
+| `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TCouple:RJUNction:TYPE?` | `{INTernal\|FIXed}` | The thermocouple's reference junction: the meter's own (the TMP275 beside the jacks) or a fixed temperature |
 | `[SENSe:]TEMPerature:TRANsducer:TCouple:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TCouple:TYPE?` | `{B\|E\|J\|K\|N\|R\|S\|T}` | The thermocouple type |
 | `[SENSe:]TEMPerature:TRANsducer:THERmistor:POWer:LIMit[:STATe]`, `[SENSe:]TEMPerature:TRANsducer:THERmistor:POWer:LIMit[:STATe]?` |  | Not available: Low-power thermistor (-203) |
-| `[SENSe:]TEMPerature:TRANsducer:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TYPE?` | `{RTD\|THERmistor\|TCouple}` | The temperature sensor (2-wire; FRTD and FTHermistor are not available) |
+| `[SENSe:]TEMPerature:TRANsducer:TYPE`, `[SENSe:]TEMPerature:TRANsducer:TYPE?` | `{FRTD\|RTD\|FTHermistor\|THERmistor\|TCouple}` | The temperature sensor: an RTD or a thermistor on four wires (FRTD, FTHermistor) or two, or a thermocouple |
+| `[SENSe:]TEMPerature:TRANsducer:USER:UNIT?` |  | The unit of a user's sensor's readings, as typed on the meter ("" while the type is not USER) |
 | `[SENSe:]TEMPerature:ZERO:AUTO`, `[SENSe:]TEMPerature:ZERO:AUTO?` | `{OFF\|ON}` | Autozero: the converter's input chopper (shared by every function) |
 | `[SENSe:]VOLTage:AC:BANDwidth`, `[SENSe:]VOLTage:AC:BANDwidth?` | `{<filter>\|MIN\|MAX\|DEF}` | The AC filter: 20 Hz (a slower one is not available) |
 | `[SENSe:]VOLTage:AC:NULL:VALue`, `[SENSe:]VOLTage:AC:NULL:VALue?` | `{<value>\|MIN\|MAX\|DEF}` | The null value (null value auto off) |
@@ -681,7 +686,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `CONFigure:POWer:AC` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:POWer[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:RESistance` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
-| `CONFigure:TEMPerature` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
+| `CONFigure:TEMPerature` | `[{FRTD\|RTD\|FTHermistor\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:VOLTage[:DC]` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 | `CONFigure:[VOLTage]:AC` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | Sets up a measurement: the function, range and resolution; one reading per READ?, the math off |
 
@@ -745,7 +750,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 | `MEASure:POWer:AC?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:POWer[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:RESistance?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
-| `MEASure:TEMPerature?` | `[{RTD\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | CONFigure, then READ? |
+| `MEASure:TEMPerature?` | `[{FRTD\|RTD\|FTHermistor\|THERmistor\|TCouple\|DEF}[,{<type>\|DEF}[,1[,{<resolution>\|DEF}]]]]` | CONFigure, then READ? |
 | `MEASure:VOLTage[:DC]?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 | `MEASure:[VOLTage]:AC?` | `[{<range>\|AUTO\|MIN\|MAX\|DEF}[,{<resolution>\|MIN\|MAX\|DEF}]]` | CONFigure, then READ? |
 

@@ -1,0 +1,76 @@
+From: OpenDM858
+Subject: sunxi: R40 memory bus as the DM858's stock boot loader sets it
+
+The R40's MBUS came from Allwinner's linux-3.10 table, whose port names the
+code itself calls probably wrong: every master bandwidth-limited in 1 us
+windows (the port named for the display at 128/48/0), the CPU put first, and
+the bus at 300 MHz. Read on the meter's running stock firmware, Rigol's boot
+loader leaves every port at 0 (no limit), bwcr at 0x0f (no windows), mapr at 0
+(no master first) and runs the bus at 400 MHz (PLL_PERIPH0(2X) / 3). The R40
+now gets the same. The panel's black screens (docs/dm858-display.md) came
+under the old setting.
+
+--- a/arch/arm/mach-sunxi/dram_sunxi_dw.c
++++ b/arch/arm/mach-sunxi/dram_sunxi_dw.c
+@@ -216,36 +216,22 @@
+ {
+ 	struct sunxi_mctl_com_reg * const mctl_com =
+ 			(struct sunxi_mctl_com_reg *)SUNXI_DRAM_COM_BASE;
+-
+-	/* enable bandwidth limit windows and set windows size 1us */
+-	writel(399, &mctl_com->tmr);
+-	writel((1 << 16), &mctl_com->bwcr);
+-
+-	/* set cpu high priority */
+-	writel(0x00000001, &mctl_com->mapr);
+-
+-	/* Port 2 is reserved per Allwinner's linux-3.10 source, yet
+-	 * they initialise it */
+-	MBUS_CONF(     CPU, true, HIGHEST, 0,  300,  260,  150);
+-	MBUS_CONF(     GPU, true, HIGHEST, 0,  600,  400,  200);
+-	MBUS_CONF(  UNUSED, true, HIGHEST, 0,  512,  256,   96);
+-	MBUS_CONF(     DMA, true, HIGHEST, 0,  256,  128,   32);
+-	MBUS_CONF(      VE, true, HIGHEST, 0, 1900, 1500, 1000);
+-	MBUS_CONF(     CSI, true, HIGHEST, 0,  150,  120,  100);
+-	MBUS_CONF(    NAND, true,    HIGH, 0,  256,  128,   64);
+-	MBUS_CONF(      SS, true, HIGHEST, 0,  256,  128,   64);
+-	MBUS_CONF(      TS, true, HIGHEST, 0,  256,  128,   64);
+-	MBUS_CONF(      DI, true,    HIGH, 0, 1024,  256,   64);
++	int port;
+ 
+ 	/*
+-	 * The port names are probably wrong, but no correct sources
+-	 * are available.
++	 * As the DM858's stock boot loader leaves the bus (read on its running
++	 * firmware): no master limited or put first, the limit windows off.
++	 * The table this replaced came from Allwinner's linux-3.10 with port
++	 * names nobody could confirm, and limited every master, the port named
++	 * for the display among them.
+ 	 */
+-	MBUS_CONF(      DE, true,    HIGH, 0,  128,   48,    0);
+-	MBUS_CONF(  DE_CFD, true,    HIGH, 0,  384,  256,    0);
+-	MBUS_CONF(UNKNOWN1, true, HIGHEST, 0,  512,  384,  256);
+-	MBUS_CONF(UNKNOWN2, true, HIGHEST, 2, 8192, 6144, 1024);
+-	MBUS_CONF(UNKNOWN3, true,    HIGH, 0, 1280,  144,   64);
++	writel(399, &mctl_com->tmr);
++	writel(0x0000000f, &mctl_com->bwcr);
++	writel(0, &mctl_com->mapr);
++	for (port = 0; port < 16; port++) {
++		writel(0, &mctl_com->mcr[port][0]);
++		writel(0, &mctl_com->mcr[port][1]);
++	}
+ }
+ 
+ static void mctl_set_master_priority(uint16_t socid)
+--- a/arch/arm/include/asm/arch-sunxi/clock_sun6i.h
++++ b/arch/arm/include/asm/arch-sunxi/clock_sun6i.h
+@@ -455,7 +455,8 @@
+ #define CCM_TVE_CTRL_GATE		(0x1 << 31)
+ #define CCM_TVE_CTRL_M(n)		((((n) - 1) & 0xf) << 0)
+ 
+-#if defined(CONFIG_MACH_SUN50I)
++#if defined(CONFIG_MACH_SUN50I) || defined(CONFIG_MACH_SUN8I_R40)
++/* the R40: 400 MHz, as the DM858's stock boot loader runs it */
+ #define MBUS_CLK_DEFAULT		0x81000002 /* PLL6x2 / 3 */
+ #elif defined(CONFIG_MACH_SUN8I)
+ #define MBUS_CLK_DEFAULT		0x81000003 /* PLL6 / 4 */

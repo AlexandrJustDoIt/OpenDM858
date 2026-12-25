@@ -1,0 +1,47 @@
+# The workspace: the crates under src/ build together - one Cargo.lock, one target/ folder, one lint policy, one
+# release profile. From here `cargo test` and `cargo clippy` take every crate; in a crate's folder, that crate alone
+# (`cd src/meter && cargo build`), as `-p` does from here (`cargo build -p opendm858`).
+#   src/hal     the hardware: the front panel's protocol, the HY3131 front end, the calibration files, the simulator
+#   src/dmm     the measurement core: functions, ranges, readings, statistics, the math, SCPI
+#   src/render  pixels: an XRGB8888 canvas and a PNG encoder
+#   src/remote  remote control over the network: the SCPI socket, VXI-11 with its portmapper, mDNS
+#   src/meter   the app on the meter's screen, and its test mode with scripts and screenshots
+[workspace]
+resolver = "2"
+members = ["src/hal", "src/dmm", "src/render", "src/remote", "src/meter"]
+
+# what every crate's manifest takes from here (`edition.workspace = true`)
+[workspace.package]
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/AlexandrJustDoIt/OpenDM858"
+
+# the crates' dependencies on each other, and what more than one of them uses (`libc.workspace = true`)
+[workspace.dependencies]
+opendm858-hal = { path = "src/hal" }
+opendm858-dmm = { path = "src/dmm" }
+opendm858-render = { path = "src/render" }
+opendm858-remote = { path = "src/remote" }
+libc = "0.2"
+# the standard logging facade: the crates log through its macros, the meter writes the lines (log_sink.rs)
+log = "0.4"
+
+# Every crate's lint policy (`[lints] workspace = true`), on top of rustc's and Clippy's defaults, which CI denies
+# (`cargo clippy -- -D warnings`). A crate's stricter rule of its own stays in its root: dmm and render forbid unsafe
+# code.
+[workspace.lints.rust]
+# each unsafe operation in an unsafe fn is a block of its own, as Rust's 2024 edition has it by default
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+# an unsafe block says why it is sound in a `// SAFETY:` comment next to it, as the standard library's do
+undocumented_unsafe_blocks = "warn"
+
+# The release build - the app on the meter (`--target armv7-unknown-linux-musleabihf`): one codegen unit with LTO,
+# no unwinding, no debug info.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false

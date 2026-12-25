@@ -1,12 +1,12 @@
 # The screen's design
 
-`demo/` is the meter's screen as a live page: the design the firmware's UI (`meter/ui`) is built from, on a
+`demo/` is the meter's screen as a live page: the design the firmware's UI (`src/meter/ui`) is built from, on a
 simulated meter. It is where a change to the screen is tried, looked at and agreed before it is built in Slint, and
 where the next screens are drawn first.
 
 ## Running it
 
-From the repository's root (the page takes its fonts from `meter/ui/fonts`):
+From the repository's root (the page takes its fonts from `src/meter/ui/fonts`):
 
 ```sh
 python3 -m http.server 8858 --bind 127.0.0.1
@@ -56,15 +56,15 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 
 ## The demo and the firmware
 
-The firmware's themes are these palettes: `meter/src/theme.rs` holds the same table, and its tests compare the two and
-hold every pair that must be read to a contrast. A colour changed here is changed there in the same commit.
+The firmware's themes are these palettes: `src/meter/src/theme.rs` holds the same table, and its tests compare the two
+and hold every pair that must be read to a contrast. A colour changed here is changed there in the same commit.
 
 The numbers are the firmware's own, not the demo's. The simulated meter is there to move the screen; how a reading
-is rounded, which places it has and what its uncertainty is come from the measurement core (`docs/resolution.md`,
+is rounded, which places it has and what its specification is come from the measurement core (`docs/resolution.md`,
 `docs/accuracy.md`). Where the two differ, the firmware is right:
 
 - the bar graph starts at the left for the functions that read one way; the demo's always starts at its centre;
-- the uncertainty's lines say what the firmware adds at the faster rates, and why there is no figure when there is
+- the specification's lines say what the firmware adds at the faster rates, and why there is no figure when there is
   none;
 - looking back in the trend, the firmware's tab row offers LIVE and its plot shows what the cursors read; while REL is
   on the row names the reference;

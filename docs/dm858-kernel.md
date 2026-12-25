@@ -66,9 +66,9 @@ shift registers, calibration storage and every GPIO. A wrong regulator or displa
 it can brown out the board or drive a panel with the wrong timings. Each node is added only after it is read from the
 stock DTB (or measured), and the reason goes into the DTS comment.
 
-`sun8i-r40.dtsi` already provides the labels used later: `mmc0` (SD), `mmc2` (eMMC), `uart0..7`, `pio`, `gmac`, `ehci1/2`,
-`ohci1/2`, `usbphy`, `i2c0..2`, `spi0..3`, `de`, `tcon_*`, `dsi`, `hdmi`, `ths`, `wdt`, `rtc`. The board file then only
-needs `&label { ... status = "okay"; }` blocks.
+`sun8i-r40.dtsi` already provides the labels used later: `mmc0` (SD), `mmc2` (eMMC), `uart0..7`, `pio`, `gmac`,
+`ehci1/2`, `ohci1/2`, `usbphy`, `i2c0..2`, `spi0..3`, `de`, `tcon_*`, `dsi`, `hdmi`, `ths`, `wdt`, `rtc`. The board file
+then only needs `&label { ... status = "okay"; }` blocks.
 
 ## Facts from the live unit (stock 3.10 kernel, read over adb)
 
@@ -82,7 +82,7 @@ RAM, Cortex-A7 (r0p5 part 0xc07). Confirmed or corrected:
 | SD slot | `sunxi-mmc 1c0f000` probes and times out on every boot (`RTO`) | the controller exists, no card is fitted |
 | PMIC | `axp221s`, chip id 0x6, on `twi0` (`1c2ac00`) | AXP221 on i2c0, address 0x34; not yet in the DTS |
 | RTC | `rtc-rx8010` on `i2c-2`, address 0x32 | Epson RX8010SJ on i2c2; in the DTS as `rtc0`, the system clock's RTC ([components/RTC.md](components/RTC.md)) |
-| Cold junction | the daemon opens `/dev/i2c-4` ("tmp275" in its messages) at address 0x48; the stock tree enables `twi4` (`1c2c000`) on PI2/PI3 at 200 kHz, no child node | TI TMP275 on i2c4, read from userspace like the stock's (`hal/src/dm858/tmp275.rs`) |
+| Cold junction | the daemon opens `/dev/i2c-4` ("tmp275" in its messages) at address 0x48; the stock tree enables `twi4` (`1c2c000`) on PI2/PI3 at 200 kHz, no child node | TI TMP275 on i2c4, read from userspace like the stock's (`src/hal/src/dm858/tmp275.rs`) |
 | Touch | `fts_ts` (FocalTech, chip 0x5422) on `twi3` (`1c2b800`), address 0x38, IRQ GPIO 271, reset GPIO 44 | FT5x22 on i2c3; the reported panel is **1024 x 600**; `edt-ft5x06` with the `focaltech,ft5422` binding of patch 0013 (OOS's DHO patch, the same panel) |
 | Ethernet | `sun4i-emac` at `1c0b000`, MDIO `1c0b080`, PHY at address 0 (Motorcomm YT8512B, `phy_id=0x00000128`) | Stock does **not** use GMAC (`1c50000`); uses EMAC+MDIO. Mainline has `sun4i-emac`/`mdio-sun4i`; R40 bring-up needs SRAM A3-A4 mapped to EMAC, EMAC reset deassert, and MDIO MCFG/clock init (see patches 0009–0011 and DTS). FEL/RAM verification: link 100M/full up, `192.168.50.147/24`, SSH reachable from host; `MCFG=0x34`. **Anomaly:** sysfs `phy_id` reads `0x00000000` (expected `0x00000128`), but this is not the earlier MMIO-all-zero/no-carrier failure — PHY identification still needs to be debugged. |
 | USB | EHCI0..2, OHCI0..2 probe | host ports exist; VBUS control unknown |
@@ -93,7 +93,7 @@ The stock kernel also reports `p1 size 21512192 extends beyond EOD, truncated`: 
 past the end of the eMMC. Harmless on the stock system, but the partition table is not the last word on the device
 size.
 
-The panel size changes the meter UI: it is 1024 x 600 (`meter/` uses that, not the 800 x 480 assumed earlier).
+The panel size changes the meter UI: it is 1024 x 600 (`src/meter/` uses that, not the 800 x 480 assumed earlier).
 
 ## Stock boot layout (read from the unit, not yet booted by us)
 
@@ -137,10 +137,10 @@ exactly the A64 layout. The R40 CCU provides `CLK_BUS_MIPI_DSI` (29), `CLK_BUS_T
 `sun6i_mipi_dsi` (A64), `phy-sun6i-mipi-dphy`, and `sun4i_tcon` with `sun8i-a83t-tcon-lcd`.
 
 Done: the `tcon_lcd0` (`sun8i-r40-tcon-lcd`), `dsi` (`sun8i-r40-mipi-dsi`) and `dphy` (A64) nodes are in the board DTS
-(via `&{/soc}`), wired to the existing `tcon_top` LCD endpoints. The driver compatibles are in `patches/0001-r40-dsi.patch`
-(reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver is in `patches/0002-panel-jd9365.patch`
-(`CONFIG_DRM_PANEL_RIGOL_JD9365`). The display runs on this mainline DRM path; the rest of what the R40 needed, and
-how to check it on the unit, is in [dm858-display.md](dm858-display.md).
+(via `&{/soc}`), wired to the existing `tcon_top` LCD endpoints. The driver compatibles are in
+`patches/0001-r40-dsi.patch` (reusing the A83T/A64 quirks), and a JD9365 1024x600 panel driver is in
+`patches/0002-panel-jd9365.patch` (`CONFIG_DRM_PANEL_RIGOL_JD9365`). The display runs on this mainline DRM path; the
+rest of what the R40 needed, and how to check it on the unit, is in [dm858-display.md](dm858-display.md).
 
 Resolved since: the backlight is PWM0/PB2, driven by the mainline `pwm-backlight`; the panel
 power/switch lines are `lcd_gpio_0` = PA16 (power), `lcd_gpio_1` = PA17 (reset), `lcd_switch` =
@@ -158,7 +158,7 @@ SoC's own RTC: [components/RTC.md](components/RTC.md).
 Cold junction: TI's TMP275 ([its datasheet](datasheet/TI_TMP275_Datasheet_SBOS363F_EN.pdf)) on I2C4 at `0x48`, the
 thermocouples' cold junction beside the input jacks. The stock tree enables TWI4 on PI2/PI3 at 200 kHz and gives the
 sensor no node; the stock daemon reads it through `/dev/i2c-4` (`CTempDrv`), and so does ours, finding the bus under
-`1c2c000.i2c` (`hal/src/dm858/tmp275.rs`).
+`1c2c000.i2c` (`src/hal/src/dm858/tmp275.rs`).
 
 Pin cells: the pio node has `#gpio-cells = 6`, so the first cell is the port (0 = PA, 1 = PB, ... 8 = PI).
 
@@ -274,5 +274,8 @@ Not done (in the order they block a test on the unit):
    the stock eMMC backup (`boot`, `gap`, `boot0`, `boot1`, `env`) in hand.
 3. **PMIC.** The AXP221 (`x-powers,axp221`, I2C0 `0x34`) and its regulators are not in the DTS. Without them the
    supplies for touch and the panel are not controlled by the kernel.
-4. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`). FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
+4. **Ethernet.** Stock uses EMAC (`0x1c0b000`) + MDIO (`0x1c0b080`), PHY YT8512B at addr 0. Mainline DTS/patches added
+   (`emac`/`mdio` nodes, SRAM A3-A4 mapping, `0010-sun4i-emac-fix-mdc-clock.patch`, `0011-sun4i-mdio-mcfg.patch`).
+   FEL/RAM verified: link 100M/full, `eth0` `192.168.50.147/24`, dropbear SSH reachable from host. **Open:** sysfs
+   `phy_id` reports `0x00000000` despite working link/MCFG `0x34`; identify/fix PHY ID reporting.
 5. **Hardware.** HY3131 and the relays are not implemented; the calibration files are not decoded.

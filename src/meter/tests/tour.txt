@@ -1,0 +1,208 @@
+# A tour of every screen, popup and the settings, each one shot: the visual reference for changes to the UI code.
+# A refactor that keeps the UI keeps every picture byte-identical (compare the PNGs before and after).
+# Taps are pixel positions of the current 1024 x 600 layout; the checks after them catch a tap that missed.
+# The update browser is left out: opening it runs mount on the host.
+
+expect function DCV
+shot target/test-shots/tour-main-dcv.png
+
+# every function's main screen
+key acv
+shot target/test-shots/tour-main-acv.png
+key dci
+shot target/test-shots/tour-main-dci.png
+key aci
+shot target/test-shots/tour-main-aci.png
+key 2wr
+shot target/test-shots/tour-main-2wr.png
+key 4wr
+shot target/test-shots/tour-main-4wr.png
+key cap
+shot target/test-shots/tour-main-cap.png
+key cont
+shot target/test-shots/tour-main-cont.png
+key diode
+shot target/test-shots/tour-main-diode.png
+key period
+shot target/test-shots/tour-main-period.png
+key freq
+shot target/test-shots/tour-main-freq.png
+key sensor
+shot target/test-shots/tour-main-sensor.png
+
+# the AUTO button's range list, a fixed range, an overload
+key dcv
+tap 266 21
+shot target/test-shots/tour-range-dropdown.png
+tap 320 128
+expect range index 0
+input 1
+shot target/test-shots/tour-overload.png
+key auto
+input 0.099996
+expect range auto
+
+# the rate list
+tap 373 21
+shot target/test-shots/tour-rate-dropdown.png
+tap 426 76
+expect rate S
+shot target/test-shots/tour-rate-slow.png
+tap 373 21
+tap 426 128
+expect rate M
+
+# the Sensor function's range button: the Sensor tab, what it reads by
+key sensor
+tap 266 21
+shot target/test-shots/tour-sensor-dropdown.png
+tap 900 400
+shot target/test-shots/tour-sensor-dropdown-closed.png
+key dcv
+
+# hold, and a toast
+key runhold
+expect hold true
+shot target/test-shots/tour-hold.png
+key run
+expect hold false
+key rate
+expect toast Rate
+shot target/test-shots/tour-toast.png
+key rate
+key rate
+expect rate M
+
+# the screens
+key math
+expect overlays list:math
+shot target/test-shots/tour-math.png
+key math
+key trig
+expect screen main
+expect hold true
+key run
+key measure
+expect screen functions
+shot target/test-shots/tour-screen-functions-dcv.png
+key cont
+key measure
+shot target/test-shots/tour-screen-functions-cont.png
+key sensor
+key measure
+shot target/test-shots/tour-screen-functions-sensor.png
+key dcv
+key 2nd
+expect screen second
+shot target/test-shots/tour-screen-second.png
+second acv
+expect screen main
+expect section second
+shot target/test-shots/tour-main-second.png
+press SWAP
+expect function ACV
+shot target/test-shots/tour-main-second-swapped.png
+second off
+key dcv
+expect second off
+
+# the section's tabs (their row's middle at 288 while the limit test is off)
+tap 160 288
+expect section histogram
+shot target/test-shots/tour-section-histogram.png
+tap 266 288
+expect section statistics
+shot target/test-shots/tour-section-statistics.png
+tap 373 288
+expect section limits
+shot target/test-shots/tour-section-limits.png
+tap 480 288
+expect section second
+shot target/test-shots/tour-section-second-off.png
+tap 53 288
+expect section trend
+
+# the settings: the Utility key opens them on the section shown last; the column on the left picks a section
+key utility
+expect settings measurement
+shot target/test-shots/tour-settings-measurement.png
+tap 120 194
+expect settings display
+shot target/test-shots/tour-settings-display.png
+tap 920 292
+expect overlays settings:display list:face
+shot target/test-shots/tour-dropdown-value-font.png
+tap 100 300
+tap 920 236
+shot target/test-shots/tour-dropdown-theme.png
+tap 100 300
+press Span
+shot target/test-shots/tour-dropdown-trend-span.png
+tap 100 300
+tap 120 554
+expect settings system
+shot target/test-shots/tour-settings-system.png
+tap 120 314
+expect settings network
+shot target/test-shots/tour-settings-network.png
+
+# the keyboard over the settings: the low limit becomes 1 V, the limit test goes on, the reading fails it
+tap 120 74
+expect settings measurement
+press Test the reading
+press Low limit
+shot target/test-shots/tour-keyboard.png
+press 1
+press OK
+expect overlays settings:measurement
+shot target/test-shots/tour-settings-limits-on.png
+press Close
+expect settings none
+shot target/test-shots/tour-limit-fail.png
+key utility
+press Test the reading
+press Close
+expect settings none
+
+# the Network settings: the wire's page; under Static the addresses are typed, on the number pad, and wait for APPLY
+key utility
+tap 120 314
+press Wired
+press Addressing: Static
+expect visible Apply
+press Address
+shot target/test-shots/tour-keyboard-ip.png
+press Cancel
+press Discard
+expect hidden Apply
+press Close
+expect settings none
+expect screen main
+
+# About and its Hardware page, a scroll down the pane (press scrolls to what it presses)
+key utility
+press About
+expect settings about
+shot target/test-shots/tour-settings-about.png
+press Hardware
+expect settings about/hardware
+shot target/test-shots/tour-settings-hardware.png
+key back
+expect settings about
+key back
+expect settings none
+expect screen main
+
+# the AD debug lines
+readad
+shot target/test-shots/tour-main-readad.png
+
+# the themes
+theme light
+shot target/test-shots/tour-theme-light.png
+key utility
+shot target/test-shots/tour-theme-light-settings.png
+key utility
+theme candy
+shot target/test-shots/tour-theme-candy.png
+theme dark

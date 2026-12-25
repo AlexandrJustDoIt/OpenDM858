@@ -1,11 +1,11 @@
 # The meter's UI
 
-How the screen of `opendm858` (`meter/`) is built: the model it shows, the Slint screens, the code between them,
+How the screen of `opendm858` (`src/meter/`) is built: the model it shows, the Slint screens, the code between them,
 how to add a screen, the fonts, and the scripts that test it.
 
 ## The parts
 
-- **The model** (`meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
+- **The model** (`src/meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
   (`Screen`), and what is open over it as one stack (`app/overlay.rs`: the lists, the settings, the curtain, the
   keyboard, the install question). What the settings hold - their sections, the groups in each and the rows - is
   `app/settings.rs`; the keyboards, one for each kind of value, `keyboard.rs`. Every input becomes an `Action`;
@@ -13,7 +13,7 @@ how to add a screen, the fonts, and the scripts that test it.
   FIFO all go this one way, and the UI never changes the state itself. What the curtain shows and does is here too:
   the messages (`messages.rs`), the sheet's way between shut and open (`sheet.rs`), the USB stick (`usb.rs`), the
   screenshot and the log on it (`files.rs`, `logger.rs`), the meter's own time (`clock.rs`).
-- **The screens** (`meter/ui/*.slint`), drawn by Slint's software renderer:
+- **The screens** (`src/meter/ui/*.slint`), drawn by Slint's software renderer:
 
   | File | What |
   |---|---|
@@ -23,7 +23,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
   | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - and the settings: those three at the rail's right end, the slot beside the handle empty) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
-  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its uncertainty, the limit test, the bar graph |
+  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its specification, the limit test, the bar graph |
   | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
@@ -32,13 +32,15 @@ how to add a screen, the fonts, and the scripts that test it.
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
 
-- **Between them** (`meter/src/ui/`):
+- **Between them** (`src/meter/src/ui/`):
   - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
     takes the touch and runs the actions it asked for.
-  - `bind.rs`: the `App` into the `Meter` global, once a frame, a part of the screen at a time (below). A property
-    set to the value it has costs nothing and redraws nothing, so everything is simply set every frame.
+  - `bind/`: the `App` into the `Meter` global, once a frame, a part of the screen at a time (below); a file for each
+    area of the screen - the reading, the section's numbers and its charts, the settings, the curtain, what is open
+    over the screen, the pickers. A property set to the value it has costs nothing and redraws nothing, so
+    everything is simply set every frame.
   - `actions.rs`: each callback to its `Action`. A list's, a settings row's or a screen's buttons call back with
-    their index; the action is looked up in the table `bind.rs` filled for what is on show.
+    their index; the action is looked up in the table `bind/` filled for what is on show.
   - `layout.rs`: what the lists, the screens in the body and the install question show, and where, as `Button`s (place,
     label, value, action, current choice); where the settings' cards and rows go, and the lists under their buttons;
     and what the curtain's tiles and panes say and run. The keyboards place their own keys (`Keyboard::layout`). The
@@ -61,7 +63,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
 
 - **The reading card.** The value in seven segments at one size, a character a cell, right-aligned to its unit: a
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
-  rescales and never shifts. Beside it the uncertainty the data sheet gives the reading
+  rescales and never shifts. Beside it the specification the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
   colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
   beyond the calibration points, overload, no specification. The power functions have no specification: in its place
@@ -83,7 +85,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   the volts are read at the load through Sense LO
   ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)); a tap switches, and the meter keeps it.
   With Sense LO open the volts and the watts have no number: "Sense LO open", and under it what to do. Frequency and
-  period are one measurement, the counter's: the one that is not the reading stands there, at the uncertainty's size -
+  period are one measurement, the counter's: the one that is not the reading stands there, at the specification's size -
   the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
   limit test is a tab of the section (below); the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
@@ -105,9 +107,9 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     highest, the average and the lowest reading as arrows on the plot's own scale with their values, and the
     deviation beside its band's edge. The value scale follows the readings down to one count of the read-out's last
     digit from top to bottom, so it resolves a tenth of that digit - the place the average and the deviation are
-    written in - and the noise under the last digit shows as what it is. A tap stops it and sets a cursor, a second one a window (the marks and the
-    count then cover the readings between them), a drag pans (back to now it is live again), LIVE returns to now. The
-    span is set in *Display*, or smoothly by two fingers to any span between.
+    written in - and the noise under the last digit shows as what it is. A tap stops it and sets a cursor, a second one
+    a window (the marks and the count then cover the readings between them), a drag pans (back to now it is live again),
+    LIVE returns to now. The span is set in *Display*, or smoothly by two fingers to any span between.
   - *Histogram:* the readings since the last clear, counted in steps of a tenth of the read-out's last digit and
     shown in at most forty bars of a round width: a tenth of a count each where the readings are that close, else
     two tenths, half a count, a count, two counts and so on. The scale is in percent of the readings and settles as
@@ -121,7 +123,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
       when the highest and the lowest came under their names (the time since the first reading counted);
     - how far they spread: peak to peak beside the highest, the standard deviation beside the average;
     - how they came: the drift a minute (the slope of the line through the readings, in the places of the range's
-      uncertainty), the readings a second, and the readings left out of the statistics (overloads, a counter without
+      specification), the readings a second, and the readings left out of the statistics (overloads, a counter without
       a signal) while there are any.
 
     The readings' values are in the reading's places, the average and the deviation one place finer; the others
@@ -168,6 +170,12 @@ The section's Limits tab (`LimitsView` in `section.slint`, `bind::push_limits`),
   lines of explanation, each centred on its row of digits. They are the settings' own components and their taps go
   through the same tables while the settings are shut; the keyboard opens over the screen and goes back to the tab.
 
+The decision rule is simple acceptance (ILAC G8:09/2019, a guard band of zero): the verdict is PASS when the reading
+as the read-out shows it - REL's reference taken off, in dB while dB is on - lies within the limits, both included, and
+FAIL past either. The reading's specification is not taken off the window, so for a reading within it of a limit the
+verdict is a risk shared with the user; for a margin, set the limits inside the tolerance by the specification shown
+beside the reading. Settings > Measurement says it under the test's switch.
+
 The view's rows stand on the frame's foot, 58 px apart, while the bar graph is on: switching the test on adds the bar
 graph's row of the limits' values and moves the section's top down, and the view stays where the finger is. Without
 the bar graph they spread over the frame like the statistics'.
@@ -175,8 +183,8 @@ the bar graph they spread over the frame like the statistics'.
 While the test is on, the tab's name carries a dot in the verdict's colour (as the 2nd's while it measures), so the
 verdict shows from every view; the bar graph's fill turns a quieter red on FAIL. The test's sound - On PASS (Off,
 Chime), On FAIL (Off, Once, Repeat), Steady for (0.5 s, 1 s, 2 s, or one typed on the fourth button, which then shows
-it) and Length (Short, Medium, Long) - is in Settings > Measurement, under the test's rows. With the beeper off the
-sound's rows say so and can do nothing; the steady time and the length neither while nothing sounds.
+it) and Length (Short, Medium, Long) - is in Settings > Sound, under Limit test. With the beeper off the sound's rows
+say so and can do nothing; the steady time and the length neither while nothing sounds.
 
 The sound (`app/limit_sound.rs`) plays once a verdict has held for the steady time, never for as long as a reading
 fails: the chime - the beeper's tone, a quarter note's rest, a fifth over it half as long again - when PASS has held,
@@ -186,6 +194,17 @@ any reading that is not FAIL) or again every 2 s while it holds. An overload and
 looks at the newest reading of the function on show each frame (`measure`); the buzzer's thread plays a tune's notes
 at their own pitches over whatever sounds, then does what the core's beeper last asked again (`beep.rs`). A choice is
 heard as it is picked, as a Tone is. Scripts check `expect tune` (chime, fail, none) and `expect tunes` (how many).
+
+### The Sensor tab
+
+While SENSOR measures, the section has a Sensor tab (`SensorView` in `section.slint`, `bind::push_sensor_rows`), and
+the range button - which says what SENSOR reads by: `TC K`, `RTD 4W`, a user's sensor by its name - opens it. At the
+left the categories (Thermocouple, RTD, Thermistor, 1N4148, Your sensors): a tap reads by that one at once - the
+thermocouple last used, the user's sensor last used. At the right the category's settings, the rows Settings >
+Measurement > Temperature has (`settings::sensor_tab_rows`, without their lines): a thermocouple's eight types in one
+row and its junction, an RTD's curve, R0 and wires, a thermistor's part (R25 and B on the beta model) and wires, the
+1N4148's line. Your sensors are tiles - the one in use lit, a tap reads by it - with EDIT (its page in Settings) and
+NEW beside them.
 
 ## The curtain
 
@@ -237,7 +256,7 @@ A sheet that comes down from the rail's handle to the function keys, which stay 
   menu left alone, or an app that hangs, leaves the controller's switch-off to happen
   ([dm858-protocols.md](dm858-protocols.md)).
 
-What a tile says and runs is `layout::curtain_tiles`, a pane `layout::curtain_pane`; `bind.rs` shows them
+What a tile says and runs is `layout::curtain_tiles`, a pane `layout::curtain_pane`; `bind/curtain.rs` shows them
 (`push_curtain`) and fills the tables the callbacks look their actions up in. While all of the sheet is down the
 reading and the section are not drawn, the section - its chart is the most there is to set - is not worked out, and
 the bar graph has no frames of its own: the meter draws the curtain alone, and with nothing on it changing it draws
@@ -246,11 +265,12 @@ graph, the track is painted into its band and left for the drawing that brings i
 
 ## A frame, and a touch
 
-On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind.rs`
+On the meter (`src/live.rs`) each turn measures, reads the touch screen and the front panel, and draws: `bind/`
 sets the properties, Slint redraws what changed into a frame of our own, and only those rectangles are copied into
 the framebuffer's two buffers. The reading is drawn twenty times a second and the bar graph whenever its conversion
 moved it a pixel - copied into the frame with no drawing of the screen at all (below); the section under the reading
-- the chart, the statistics, the count - ten times a second, and at once with whatever the user does. A finger goes the other way: evdev (`src/input/touch.rs`) gives every finger's down,
+- the chart, the statistics, the count - ten times a second, and at once with whatever the user does. A finger goes the
+  other way: evdev (`src/input/touch.rs`) gives every finger's down,
 move and up; `SlintView::touches` hands one finger to Slint as pointer events, so a held button shows pressed and a
 slider follows the finger, keeps one on the trend's grid and two of them for the chart (below); the callbacks
 they fire and the chart's gestures queue actions, which run on the `App` right after.
@@ -341,7 +361,8 @@ control goes off. Nothing is persisted - the app runs without a
 settings file. A developer tool for looking at and driving the UI without a meter.
 
 On the meter the same server runs from the start on `0.0.0.0:80` (`OPEN_DM_REMOTE_ADDR` changes the address): anyone
-on the network may watch the screen, and *Network → Remote control* in the settings lets the browser use the meter -
+on the network may watch the screen, and *Network → Remote access → Remote control* in the settings lets the browser
+use the meter -
 panel and browser work side by side, and a browser's tap takes the same path as a finger. Control is off by default;
 without it the server refuses touches, commands and uploads, and the page only shows the screen. No password, like the
 meter's SSH; the changed rectangles are only encoded while a browser watches, so a meter nobody watches pays nothing
@@ -357,16 +378,15 @@ The page also installs updates over the network: its *Upload & install* row send
 (backups, unknown names) as the file browser. The same goes through the command FIFO: `install PATH` is a script
 line like any other.
 
-The Wi-Fi settings are in the settings' Network section: the switch, the network (its page lists what the stick
-sees - the `iw` scan, a line a network, the strongest first, a padlock on the secured - and types another's name),
-the password on the letters. APPLY joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi
-glyph with its signal beside the wired network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on
-a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address). On the meter a thread looks at the stick
-once a second (`net::watch_wifi`): gone between two looks, or back as another interface, is a drop, and three in a
-minute (`net::StickDrops`) - a hub without power of its own, which the radio's start takes off the bus each time
-wpa_supplicant starts it again - stop the supplicant and the stick's radio until the next APPLY, with a line in the
-curtain's list.
-
+The Wi-Fi settings are a page of the settings' Network section (*Network → Wi-Fi*): the switch; the networks the stick
+sees, a tile each (the `iw` scan, the strongest first, a padlock on the secured - a touch picks one, and the page
+stays); LOOK AGAIN; another network's name, typed; and the chosen network's password on the letters, and FORGET. APPLY
+joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi glyph with its signal beside the wired
+network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on a PC - for the UI previews and the scripts
+(`=1.2.3.4` sets its address). On the meter a thread looks at the stick once a second (`net::watch_wifi`): gone between
+two looks, or back as another interface, is a drop, and three in a minute (`net::StickDrops`) - a hub without power of
+its own, which the radio's start takes off the bus each time wpa_supplicant starts it again - stop the supplicant and
+the stick's radio until the next APPLY, with a line in the curtain's list.
 The wired settings (*Network → Wired*) belong to the wire, and the wire is where the cable is: the meter's own socket
 or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved
 and stayed for two looks (`net::WireFollow`, `net::pick_wire`: the meter's own socket first), the interface it
@@ -380,7 +400,7 @@ the rail's last button and the curtain's All settings open it on the section sho
 Display. In the rail's row the title - a section's name, a page's after it - with BACK on a page and CLOSE.
 
 - **The sections** in a column at the left, 56 px each: Measurement, Calibration, Display, Sound, Network, Date &
-  time, USB stick, Updates, System, About. The column scrolls: it holds more than the screen, and the last one it
+  time, USB stick, Updates, System, Help, About. The column scrolls: it holds more than the screen, and the last one it
   shows is cut at the screen's foot to say so; a section opened by a key or a script is scrolled into sight. The open
   one stands on a piece of the cards' colour; a dot beside one says it wants a look - the warning colour while the
   network has no link or changes wait for APPLY, or the clock is not set; the text's while a release is on offer
@@ -392,35 +412,56 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   its name at the card's left edge, and what it holds at the right edge, 40 px tall and in the row's middle. What can
   be touched has a body and what is only read is bare text: a switch; a choice of two to four (Off, 1 min, 5 min, 15
   min); a button with an arrow that opens a list under it (the filter, the theme, the value's face, the trend's span,
-  the sensor type); a box with the value in it that opens its keyboard; a page of its own (the Wi-Fi networks, the
-  hardware); a command (CHECK, EJECT, RESTART); a fact; the brightness slider. A row that can do nothing now is dimmed
+  the sensor type); a box with the value in it that opens its keyboard; a tile that opens a page of its own (the
+  Network section's Wired, Wi-Fi, Remote access and Programs, each with what it is now; the hardware); a command
+  (CHECK, EJECT, RESTART); a fact; the brightness slider. A row that can do nothing now is dimmed
   (the limits while the limit test is off). A script presses a row's control by the row's name - a choice's buttons by
   `name: option`, `Scale: Range`.
-- **A list hangs under its button:** its choices a row high (56 px, 72 with a line under their name), 8 px apart,
-  their right edge on the button's, starting a little under it; over the button where it does not fit below, else on
-  the side with the more room, scrolling (`layout::settings_list`). A tap beside it closes it.
+- **A page's list** - the Wi-Fi networks in range, Help's topics - is tiles on its card as the calibration's are:
+  48 px (64 with a line under the name), 4 px apart, a tone over the card and no outline, the chosen one tinted with
+  the bar's colour.
+- **A list hangs under its button:** its choices the same tiles (48 px, 64 with a line under their name), 4 px apart
+  in a panel 4 px round them, their right edge on the button's, starting a little under it; over the button where it
+  does not fit below, else on the side with the more room, scrolling (`layout::settings_list`). A tap beside it closes
+  it.
 - **The network's changes wait:** the wired settings and the Wi-Fi network are kept as they are typed, and a bar at
-  the pane's foot says they are not applied, with DISCARD and APPLY - on the Network section, where they were made.
+  the pane's foot says they are not applied, with DISCARD and APPLY - on the Network section and its pages, where they
+  were made.
   Only APPLY sets the interfaces up; until then nothing is saved (`App::settings_pending`).
 - **A command that cannot be undone waits for a second tap:** RESTART, SHUT DOWN, FORGET (the Wi-Fi network) and
   RESET (every setting as a new install has it, the network too, applied at once) turn to CONFIRM in the warning
   colour for three seconds, and another section lets them go.
 - **Bar graph** (Display, on as it starts): off, the reading card ends under the digits and the section under it
   takes the room. A counter keeps the card's band for what it shows there (a duty cycle, a pulse width).
-- **Files** (USB stick; also FILES in the curtain's USB pane and the Updates section's BROWSE): the whole stick, a
-  folder at a time - where it is and what it holds, then its folders by name and its files newest first, each a
-  button with its glyph, its size and its time (`app::stick_files`). A folder opens into it, a file to a page of its
-  own: its size, time and folder, INSTALL for an update (the install question first), RENAME on the letters'
-  keyboard (a name its folder has already is refused - FAT does not tell capitals apart) and DELETE (a second tap; a
-  folder with what is in it, on a worker, never the one the running log is written in). BACK walks up a folder at a
+- **Files** (USB stick; also FILES in the curtain's USB pane and Updates' From the USB stick): the whole stick, a
+  folder at a time, as a file manager lists it (`app::stick_files`) - how many things it holds and the room left over
+  column heads (Name, Size, Changed: a touch sorts by one, again the other way; folders always first), then a line for
+  each thing: its kind's icon, its name, its size or how many things it holds, when it changed, and its menu's dots.
+  A touch on a folder opens it; on a file, its menu - the meter shows no file's contents. The menu: Install for an
+  update (the install question first), Rename on the letters' keyboard (a name its folder has already is refused - FAT
+  does not tell capitals apart) and Delete (a second tap; a folder with what is in it, on a worker, never the one the
+  running log is written in). The folder that is open has no commands of its own. BACK walks up a folder at a
   time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
   two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
+- **A newer release** pops up as the calibration's measurement popup does: one box over the screen dimmed, its tab
+  strip inside its outline (`UpdatePopup`, `App::update_words`). *Update*: the version and what it is (a release, a
+  release candidate, a beta), when it came out, its size, the version this meter has and the channel, then what
+  DOWNLOAD does - or how far the download is, or why it failed. *What's new*: the release's notes, a heading per part
+  and its points a list with a bullet each, scrolling (`layout::note_layout` wraps them by the pixel). LATER at its
+  foot's left puts the version off until the next start; DOWNLOAD at its right, dim while it downloads. *What's new*
+  in Updates and in the curtain's Software pane opens it on its notes, over them.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
-- **Temperature** (Measurement): the sensor type, and what it takes. A thermistor: its part, from a list of common
-  ones (generic 10k and 100k 3950 probes, Semitec, Murata, Vishay and TDK parts), which sets its R25 and B, or the
-  two typed. The 1N4148: its line's point, set by typing the temperature it is at now (its forward voltage now is
+- **Temperature** (Measurement): the sensor type, and what it takes. An RTD: its curve, by its alpha - 385 to
+  IEC 60751 as it starts, 385 to DIN 43760, 391 or 392, the four the stock has - and its R0 (100 ohm, a Pt100, as
+  it starts; 49 to 2100 ohm). A thermistor: its part, from a list - YSI's 44000 series on their Steinhart-Hart
+  curves, 100 ohm to 1 Mohm, each +/-0.1 C part named with its +/-0.2 C twin (`YSI 44004 / 44033`) and the beta that
+  tells the two 10 kohm parts apart, then common parts on the beta model (generic 10k and 100k 3950 probes,
+  Semitec, Murata, Vishay and TDK parts), which set its R25 and B, or the two typed. Either reads on
+  two wires or four (Wires; four: the sense pair to the sensor too, and the reading card says `RTD 4W`). A
+  thermocouple: its cold junction, measured beside the jacks or fixed at a temperature typed (-20 to 80 C, 20 C as
+  it starts). The 1N4148: its line's point, set by typing the temperature it is at now (its forward voltage now is
   taken), and its slope, -2 mV/K as it starts. Each row's note says what the sensor reads now, in the Sensor
   function.
 - **Tone** (Sound): the beeper's tone - 1, 2, 3 or 4 kHz, the stock's 2 kHz as it starts; a pick beeps once in it.
@@ -437,49 +478,97 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
   that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
 
+### User sensors
+
+Measurement > User sensors (`app::usens`, `settings::user_sensors_page`): curves of the user's own, from what the
+meter measures to any unit - a 4-20 mA pressure transmitter to bar, a humidity probe's volts to %RH. NEW first, then a
+tile each (what it reads to what, how many points; In use). A sensor's page:
+- **Sensor:** its name, what it reads (DC volts, DC current, resistance 2-wire or 4-wire, frequency), its unit, DELETE.
+- **Curve:** drawn (`ui/uscurve.rs`, a picture like Help's drawings): its outputs on whole steps at the left, a row of
+  dots each, the inputs under the first and the last point, the curve solid among the points and dashed past them;
+  while SENSOR reads by it, the input now is a line across, its point ringed (in the warning colour past the points).
+  Between the points it runs as lines from point to point or as a least-squares fit of degree 1 to 3 (`dmm`'s
+  `core::curve`, the input scaled to -1..1 so the equations stay well conditioned); the fit says by how much it misses
+  its points. Past the first and the last point it carries on, and the reading is marked extrapolated.
+- **Points:** ADD on their title's line - a command on the whole list, never a row - and a tile each: the input, how
+  and when it was made, the output. A point's popup (`ui/point.slint`): measured - the meter reads the sensor's
+  function while it shows, MEASURE takes the mean of 32 steady readings and their deviation - or typed; the output
+  typed; DELETE while the curve keeps two. Its Help: the function's wiring, or on DC current the amps Help with the
+  sensor in the drawings and its 4-20 mA loop.
+
+SENSOR reading by one (the Sensor tab, the sensor lists) reads its input in its function and gives the curve's output
+in its unit, 4 1/2 digits on the full scale of its points' largest output. The block beside it gives the meter's part
+of the uncertainty in the sensor's unit - the input's specification through the curve's slope there; the points' own
+references are not in it - what the input reads, and the curve in use, or Extrapolated and from which point. OL past
+the input function's top range. The sensors are kept beside the settings, in `sensors.txt`, whole or not at all.
+
 ### Calibration
 
-The user's own calibration points, on the stock's calibration files (`app/calibration.rs`; the files and the decode
-in [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)).
+One calibration, which every function reads by (`hal::dm858::calibration`, `app/calibration.rs`): the stock's
+calibration files, read once and never written
+([dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)), with the user's measurements in them. There is
+no switch to another one: what a value reads by is chosen value by value, and the factory's point stays one of the
+choices.
 
-- **The section:** Use my calibration, a switch - off, every range reads by the factory's points and the user's are
-  kept for when it is on again; the reference's uncertainty, typed once, as it goes with every point of the user's;
-  the categories, a row each to a page of its own - DC and AC volts, DC and AC current, resistance (2-wire and 4-wire
-  together), capacitance, continuity, the diode, then power - each saying its ranges, first to last, and Factory or
-  how many points of the user's it has (power: Nominal or its points); EXPORT, which puts the factory's files as they
-  are, the user's file and every point in a table (`points.csv`) on the USB stick, in `OpenDM858/calibration/` and a
-  folder of the date and time.
-- **A category's page** has a row per range that has a file, saying Factory or how many points of the user's it has
-  (resistance's under 2-wire and 4-wire). BACK climbs a level at a time: a step to its range, a range to its
-  category, a category to the section.
-- **A range's page** lists its points, the largest reference first: the factory's, their count in a button whose list
-  measures the point again, types its reference or its count, or gives it back to the factory's; the user's, in a
-  factory point's place or beside them; and where a range shows to 140 % (DC and AC volts 100 mV and 1 V) the
-  places at 130 % - and -130 % on DC - that nobody has measured: a point there takes the calibrated span past the
-  factory's full scale. ADD measures a point at any reference of the range; RESET, two taps, forgets the user's
-  points of the range.
-- **The guided step** (MEASURE, or Measure it again): the meter goes to the range at Slow and asks for a steady
-  reference on the input. The true value is the point's and can be typed; MEASURE waits until the reference's
-  uncertainty is typed too. It takes 32 readings, turns their mean back into the converter's count along the lines in
-  use (`hal::calibration::count_for`), and shows that count with its spread, what the factory's points read it as
-  and how far that is off. SAVE makes the point, and the meter goes back to the function, range and rate it was on.
-- **A reading on a range with a point of the user's** carries the reference's uncertainty on top of the data sheet's
-  figure, and the line that gave the period reads "My calibration + 0.002 %" in place of "1 year"
-  ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
-- **Power** (the last category; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps'
-  scale is AC current's calibration, so its steps take what power adds - each a page with what to put on the inputs,
-  ZERO or MEASURE, where it is while it measures, and what it found beside what power read, with SAVE and AGAIN:
+- **The section:** a line on what the meter reads by (the values on the user's measurements, the ranges they are in,
+  the newest of them, those left inactive - or the factory's everywhere); a tile per part of it - each function's
+  ranges (resistance's 2-wire and 4-wire together) with its span and how many of its ranges are the user's,
+  Frequency's crystal, Power's steps; and EXPORT, which puts the factory's files as they are, the user's file and
+  every value of every range in a table (`points.csv`) on the USB stick, in `OpenDM858/calibration/` and a folder of
+  the date and time.
+- **A function's page** has a tile per range that has a file, with how many of its values are the user's and the
+  newest measurement's day (resistance's under 2-wire and 4-wire). BACK climbs a level at a time.
+- **A range's page:** the range as a scale - its points where they stand: the factory's, the inactive, the user's,
+  and the places nobody has measured (where a range shows to 140 %, DC and AC volts 100 mV and 1 V, at 130 % - and
+  -130 % on DC: a point there takes the calibrated span past the factory's full scale). Then a card per value, the
+  largest first: its header (the value, its lines' columns, "+" for a new measurement) and its choice list - the
+  user's measurements, the newest first (when, the reference's exact value, its uncertainty, the count and the
+  readings' spread; a menu: Edit, Delete it - two taps), the factory's point (its file and count), and Inactive (the
+  range reads between the values around it). A tap makes one the value's; a value without a choice reads by its
+  newest measurement, else the factory's point. ADD measures a value of the user's own; RESET, two taps, gives the
+  whole range back to the factory's points (the measurements stay listed).
+- **The measurement popup** ("+", ADD, Edit): the value, how it is made - Measured (the meter reads the reference on
+  the input: the function's range at Slow, the filter and dB off, readings that have not settled skipped, the mean
+  of 32 as the converter's count) or Typed (the count, from a record) -, the reference's exact value (as its
+  certificate gives it; the value until changed), its uncertainty (% of the value plus a floor: needed for OK; a new
+  measurement starts with the newest one's on the range), the reading now and then the count with its spread.
+  MEASURE takes it, as often as wanted; OK keeps it; CANCEL leaves everything as it was. A zero is measured with HI
+  shorted to LO. The Help tab draws the wiring (the Connections widget) with its steps and says what each field means.
+- **Frequency:** the counter's crystal, its error against the nominal 4.9152 MHz - the figure in use and whose it
+  is; the meter's own, timed against NTP (this run's or one kept from an earlier one) and the factory's (from its
+  frequency file); and Yours, typed in ppm, which goes before the meter's own until BACK TO AUTOMATIC.
+- **A reading on a value of the user's** carries what that measurement adds - its reference's uncertainty and its own
+  scatter - on top of the data sheet's figure, and the line that gave the period reads "My calibration + 0.002 % + 3 µV"
+  in place of "1 year" ([accuracy.md](accuracy.md#on-the-users-own-calibration)).
+- **Power** (the last tile; [components/DCPower.md](components/DCPower.md#the-firmware)): the amps' scale is AC
+  current's calibration, so its steps take what power adds - each a page with the wiring drawn, ZERO or MEASURE,
+  where it is while it measures, and what it found beside what power reads by the calibration in use, with SAVE and
+  AGAIN:
   - **Zeros**, every lead out: DC volts and DC current look that nothing is on the inputs, then DC power runs on each
     range from 10 A down and takes the amps' zero there and the volts' (their mean over the ranges) - about a minute;
-  - **the volts' scale**, 1 V to 40 V on V and COM: DC volts reads the reference before DC power's count, and again
+  - **the volts' scale**, 1 V to 40 V on HI and LO: DC volts reads the reference before DC power's count, and again
     after it to refuse a source that jumped (0.2 %) - only a check: DC current right after DC power reads low for a
     while;
-  - **AD2's reference ratio** from 1 A up, 0.1 A or more through the current jack: DC current likewise, power on the
+  - **AD2's reference ratio** from 1 A up, 0.1 A or more in through A and out of LO: DC current likewise, power on the
     range DC current read it on - on zeros taken within 15 minutes, as power's zero there moves while currents warm
     the meter and the ratio would take a stale one for gain.
 
-  Each step runs DC power without SENSE and gives the meter back as it was; SAVE starts a power function on again to
-  read by it. RESET, two taps, forgets power's points: its nominal zeros and scales again.
+### Help
+
+How to wire each function (`app::wiring`, the Connections widget `ui/connections.slint`): a tile per topic - DC and
+AC volts, frequency and period, DC and AC current, resistance 2-wire and 4-wire, continuity, capacitance, the diode,
+temperature by a thermocouple and by an RTD or a thermistor on two wires or four, DC power with and without SENSE,
+AC power - each a page
+with the binding posts drawn, the leads to the part or the instrument, and the steps numbered. The calibration's popup
+and Power's steps draw their wiring with the same widget.
+
+Current and power have pages of their own, for someone who has never used the meter for them (`app::help`, set by
+`ui/help.rs`): the circuit drawn with the meter in it - for current under the load or over it, the same current all
+along; for power under it only, as LO is shared by the volts and the amps - and why it goes there; the short circuit
+the meter is across a source; the steps, from switching off to the lead out of A; the limits and the fuse; the meter's
+own drop; for current, the way without opening the circuit. The drawings (`ui/circuit.rs`) have Paths, which the
+screen may not (`ui/icons.slint` says why): a window of their own (`ui/circuit.slint`) draws each once into a picture,
+again when the theme changes.
 
 ### The keyboards
 
@@ -495,9 +584,18 @@ settings, the Limits tab), their keys 100 x 72 px with 28 px digits, the box tha
   a fifth past its top range's full scale.
 - **An address** on the digits and the point: four numbers from 0 to 255.
 - **A date, a time, an offset from UTC** on the digits: they fill the pattern (`____-__-__`, `__:__`), the sign key
-  before an offset. OK takes only what is one: no 30 February, no 25:00.
+  before an offset. OK takes only what is one: no 30 February, no 25:00. The date and the time open on their pickers
+  first (below); their TYPE opens these.
 - **A name or a password** on the letters, a sheet across the screen's foot: four rows of ten, SHIFT, the symbols'
-  page, the space. A network's name is 1 to 32 characters, a password none or 8 to 63.
+  page, the space. A network's name is 1 to 32 characters, a password none or 8 to 63; the meter's name on the
+  network blank (its own, `DM858-<serial>`) or a host name's letters, digits and hyphens, up to 63.
+
+The date's and the time's pickers (`app::pickers`, `ui/pickers.slint`) are popups over Date & time: at the left what
+is set and its value large, at the right the picker, TYPE at the foot's left and CANCEL and OK at its right; a touch
+outside is CANCEL. The date: a month's calendar, Monday first - today ringed, the picked day filled; the arrows step a
+month, the month's name opens its year's months, 2024 to 2099. The time: a 24-hour dial - 1 to 12 on the outer ring,
+00 and 13 to 23 on the inner; lifting the finger from the hour turns it to the minutes, every minute picked by its
+angle. The hand is an image Rust draws (the screen has no `Path`).
 
 ## Adding a screen
 
@@ -507,8 +605,8 @@ settings, the Limits tab), their keys 100 x 72 px with 28 px digits, the box tha
    is what `press` finds it by; a second line goes after a newline.
 3. Its title and text in `bind::page_text`: lines on a baseline, as notes, statistics, name-and-value rows or status
    lines (the `PageLine` kinds of `meter.slint`).
-4. If it needs a look of its own, a component in `pages.slint`, shown by a property of `Meter` that `bind.rs` sets.
-5. A script in `meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a `shot`.
+4. If it needs a look of its own, a component in `pages.slint`, shown by a property of `Meter` that `bind/` sets.
+5. A script in `src/meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a `shot`.
    CI runs every script and keeps the shots as the `ui-shots` artifact.
 
 A setting is a `Row` of a group in `app/settings.rs` (above); a list is a `ListKind` (`app/overlay.rs`) with its
@@ -531,7 +629,7 @@ as they asked for it. A step stands 100 ms in a script, and on the meter the who
 closest to it (five of the 51 Hz panel's): the live loop draws each step at once, as it draws a touch, so that every
 step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
 segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
-f 32, g 64), built by `meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
+f 32, g 64), built by `src/meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
 pattern's segments are DSEG7's to the pixel (`ui/fonts.rs` tests it in the same rasterizer). The readout's `Digits`
 draw their cells in it with `segments` set. DSEG reserves its name under the SIL Open Font License: a modified
 version carries another.
@@ -542,12 +640,12 @@ Slint redraws an item when a property it reads is set to a new value, and it kee
 rectangles at most, merging every further one into the rectangle it enlarges least. Four things follow from that:
 
 - **A frame is drawn a part of the screen at a time** (`bind::Part`, `SlintView::render`): the rail and the reading
-  with its uncertainty, then the bar graph, then the section and whatever is open. Each part is shown and drawn on
+  with its specification, then the bar graph, then the section and whatever is open. Each part is shown and drawn on
   its own, so each gets its own three rectangles. In one drawing the digits, the bar and the trend's image - far
   apart - would merge and take the screen between them along: more pixels than the meter draws in a frame.
 - **Whatever reads a struct property is redrawn when any of its fields changes**, so what changes with every reading
   is not in a struct with what does not.
-- **A model's rows are items of their own:** `bind.rs` sets only the rows that differ (`sync_rows`). The value is a
+- **A model's rows are items of their own:** `bind/` sets only the rows that differ (`sync_rows`). The value is a
   model of cells, one a character (a decimal point shares its digit's cell), so a new reading redraws only the
   digits that changed. The scales' labels, the trend's marks and the statistics' cells are models too.
 - **The screen has no `Path`:** the renderer blends a path once for every rectangle of a drawing it lies in, and
@@ -572,7 +670,7 @@ rectangles at most, merging every further one into the rectangle it enlarges lea
   is passing, and the tiles it is crossing.
 - **An item that looks at a value is drawn again when the value moves, whether what it makes of it changed or
   not.** What comes and goes with the sheet's edge - the rail, the reading and the section under it, its own head
-  and brightness row - does not look at the edge's place: `bind.rs` sets the lines it has passed as a number
+  and brightness row - does not look at the edge's place: `bind/curtain.rs` sets the lines it has passed as a number
   (`curtain-stage`), which changes three times on the way.
 - **A stroked `Path` is fitted into its box less the stroke's width,** half of it in from each edge: drawn in a box
   of its viewbox's size it comes out smaller than it is drawn. Every stroked path of the icons' sheet has a box the
@@ -654,14 +752,14 @@ added may be italic (0.2). The tests hold the frames to what a whole frame draws
 faces and over every span of the trend.
 
 The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), kept by `Columns` in
-`dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one, and
-moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart is
-wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
+`src/dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one,
+and moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart
+is wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
 few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a frame
-([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a column holds a
-reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already fills the
-chart moves nothing and redraws nothing. The trend and the histogram share one place; the histogram's labels are
-items (`trend-ylabels`, `trend-xlabels`), the trend's are drawn with it (above). Only the view on show is computed.
+([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a
+column holds a reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already
+fills the chart moves nothing and redraws nothing. The trend and the histogram share one place; the histogram's labels
+are items (`trend-ylabels`, `trend-xlabels`), the trend's are drawn with it (above). Only the view on show is computed.
 The scripts set the simulator's noise with `noise F`, pick a view with `press Histogram` and check with `expect
 section`, `expect trend_span` and `expect trend_points`.
 
@@ -673,11 +771,12 @@ pictures. `tap X Y` touches a place, `press LABEL` the control with that accessi
 first line; a control without a text of its own has a name: `Menu`, `Limits`, `2nd function`), `drag` moves a
 finger; `expect` checks the state and stops the script with its line number when it is wrong.
 
-- `cargo test` in `meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
+- `cargo test` in `src/meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
   frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
   long folder scrolls and a drag through it installs nothing, a touch on a dimmed screen only wakes it, a second
-  finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the curtain's sheet follows a finger
-  and every frame of its way is what a whole frame draws, a locked screen takes a hold on the handle alone).
+  finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the
+  curtain's sheet follows a finger and every frame of its way is what a whole frame draws, a locked screen takes a hold
+  on the handle alone).
 - The trend under random fingers (`src/ui/fuzz.rs`): one and two fingers on the chart and beside it - taps, drags,
   pinches, pans, cancels, a third finger, and now and then two fingers kept down for seconds, pinching, turning and
   panning at once - with readings, clears, spans, scales, functions, ranges, REL and holds

@@ -1,0 +1,17 @@
+[package]
+name = "opendm858-hal"
+version = "0.1.5"
+repository.workspace = true
+edition.workspace = true
+description = "OpenDM858 hardware layer for the Rigol DM858: the front panel protocol and the HY3131 front end"
+license.workspace = true
+
+[lib]
+name = "opendm858_hal"
+
+[dependencies]
+libc.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 {
   "copyright": "Copyright (C) 2026 OpenDM858",
   "license": "GPL-2.0-or-later",
-  "about": "The DM858's analog front end as traced on an opened board by its owner, with what was measured on a running meter. In bytes, byte is what this firmware writes and stock_byte what the stock does where the two differ. docs/components/frontend.py draws frontend.svg from this file's schematic and checks the bytes against hal/src/dm858/stock_config.rs. docs/components/FrontEnd.md is the page that goes with it.",
+  "about": "The DM858's analog front end as traced on an opened board by its owner, with what was measured on a running meter. In bytes, byte is what this firmware writes and stock_byte what the stock does where the two differ. docs/components/frontend.py draws frontend.svg from this file's schematic and checks the bytes against src/hal/src/dm858/stock_config.rs. docs/components/FrontEnd.md is the page that goes with it.",
   "evidence": {
     "traced": "followed on an opened board by its owner, with the meter off",
     "measured": "seen on a running meter (docs/components/DCPower.md says how)",

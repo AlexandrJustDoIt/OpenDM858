@@ -1,6 +1,6 @@
 # The measurement core
 
-One part of OpenDM858 measures: the core in `dmm/src/core/`. It owns the front end, makes the readings, keeps them,
+One part of OpenDM858 measures: the core in `src/dmm/src/core/`. It owns the front end, makes the readings, keeps them,
 and works out what follows from them. The screen, SCPI, the web page, the trend chart, the statistics, the
 limits and the continuity beeper read it; none of them makes or changes a number of its own.
 
@@ -31,13 +31,13 @@ changed once made, and it carries:
 A reading averages the conversions of a window: Fast 25 ms, Medium 100 ms, Slow 400 ms (`core/timing.rs`). Medium
 and Slow are whole cycles of both 50 Hz and 60 Hz, so mains hum picked up by the input averages out wherever the meter
 is used; Fast is not, and does not reject it. The converter's period per configuration comes from the register rows
-the stock writes and the datasheet's rate formulas (`hal/src/dm858/timing.rs`, held to the rows by a test; the digits
-each rate shows are in [resolution.md](resolution.md)): DCV
+the stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, held to the rows by a test; the
+digits each rate shows are in [resolution.md](resolution.md)): DCV
 converts every 6.25 ms (16 conversions a Medium reading), DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise
 (the chopped rows: 25.8 ms measured), continuity every 1.56 ms (the chip's fastest, the stock's row: the beeper judges
-each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as measured
-on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends on a
-whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
+each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as
+measured on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends
+on a whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
 docs/components/RTC.md). AC readings combine
 their conversions in quadrature, periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its
 aperture.
@@ -46,14 +46,14 @@ aperture.
 
 After a configure (`core/acquire.rs`) a conversion counts once its aperture began the configuration's settle time
 later, and the `discard` conversions after the first such one drop too (the converter's filter still holds older
-input). The settle times (`hal/src/dm858/timing.rs`) are generous seeds until the meter measures them; DC volts' are
+input). The settle times (`src/hal/src/dm858/timing.rs`) are generous seeds until the meter measures them; DC volts' are
 measured. Its ranges from 10 V up read through the input divider's taps into the converter's input filter, and 10 V's
 tap charges it through about 1 MOhm, a 35 ms time constant: with the 50 ms the other ranges take, 10 V's first reading
 coming from the 1 V range read 0.5 V high on 1 V. 10 V waits 400 ms, 100 V and 1000 V 150 ms. What is left is the
 filter's dielectric absorption, about a thousandth of the step on it: after 1 V to 10 V on 1 V the first reading is a
 few millivolts high (3 mV at Medium, 2.5 mV at Slow), fading over a second or two. The readings begun within 2 s of a
 switch to one of these ranges - another function or range, not a rate - carry `SETTLING` (the tail in the timing table,
-`Timing::tail_ns`), and the uncertainty block says Settling in place of the figure until then.
+`Timing::tail_ns`), and the specification block says Settling in place of the figure until then.
 
 Autorange is a search across conversions: the first settled conversion on a range decides whether it is the range. A
 range overloads above its full scale times the smaller of its overrange (120 %, none on the top ranges) and its
@@ -77,9 +77,9 @@ such a reading is clean to keep: the converter's filter spans 25 ms, four conver
 average. So on the range set by hand the reading is an OVERLOAD, PEAKS_OVER saying why. Autorange steps up to 1 V at
 the first such conversion (`core/acquire.rs`), with no reading of the 100 mV range - neither its value nor an OL -
 and 1 V's headroom carries the swing (measured: 50 Hz on 50 mV up to 1 Vpp, peaks +550 and -450 mV, reads on 1 V as
-through the 10 V range's divider, within 0.25 mV). It stays at least there - its search too - until five readings in a row have
-peaks under 80 % of the comparator's point, estimated from their conversions (their middle and 2.8 times half their
-swing: a conversion's filter averages much of a mains swing away, half the conversions' swing measured 0.51 of a
+through the 10 V range's divider, within 0.25 mV). It stays at least there - its search too - until five readings in a
+row have peaks under 80 % of the comparator's point, estimated from their conversions (their middle and 2.8 times half
+their swing: a conversion's filter averages much of a mains swing away, half the conversions' swing measured 0.51 of a
 50 Hz sine's peak, 0.39 of a 60 Hz one's); each time going back meets the peaks again at once it waits twice as long,
 so it never goes back and forth. Checked on the meter: every wrong reading marked at 50 and 60 Hz and either
 polarity, the mark from 160 mV peaks on; none on a steady +-130 mV or 0 V, after a range change too; a swing around
@@ -121,7 +121,9 @@ reading leaves 1 % of the range's full scale. Its default, Auto (`FilterSpec::ef
 does, at Slow: DCI over 8 readings and the ohms over 16 (3.2 s and 6.4 s), moving, starting over when a reading strays
 ten counts of the 5.5 digits shown (0.01 % of the decade the range reads in: 1 mA on 3 A), so a step shows at once;
 elsewhere it leaves the readings as measured. A reading records the filter it went through (its configuration's
-`filter`). dB and dBm are stored quantities: a reading is stored in dB or dBm, as the DM858 defines them (dBm at the
+`filter`). A moving filter's readings share most of their conversions: the statistics describe the filtered readings,
+whose spread is about 1/sqrt(N) of the unfiltered ones' for N readings averaged (white noise), and they are not
+independent. dB and dBm are stored quantities: a reading is stored in dB or dBm, as the DM858 defines them (dBm at the
 reference resistance, 600 Ω as it starts; dB the dBm less a dB reference, 0 dBm as it starts - Measurement > dB and
 dBm). REL is a switch of its own beside the calculations, as the DM858's Relative, and a lens: the readings stay as
 measured and the reference is subtracted where they are shown - MIN, MAX and AVERAGE too - so REL on, off or zeroed
@@ -148,7 +150,7 @@ reach the threshold at all - the input network itself settles too. The rules:
 - **Limits:** a reading outside them sounds until one is inside or the limits go off.
 - Another function ends a beep at once; HOLD ends it, as no conversion is taken.
 - The curtain's Beeper switch mutes all of it (kept in the settings): the rules run on, and what they tell the
-  buzzer goes through a gate the app holds (`meter/src/app/beep.rs`), so a beep that was sounding stops at once and
+  buzzer goes through a gate the app holds (`src/meter/src/app/beep.rs`), so a beep that was sounding stops at once and
   one that is due when the switch goes on again sounds.
 
 The bar graph is fed the same way (`core/bar.rs`): between two frames the core keeps the conversion to show - the
@@ -179,24 +181,26 @@ What clears what:
 
 ## The front end
 
-The core drives a front end through `Converter` (`hal/src/dm858/frontend.rs`): `configure` takes a concrete range
+The core drives a front end through `Converter` (`src/hal/src/dm858/frontend.rs`): `configure` takes a concrete range
 and starts an epoch, `poll` hands over each conversion once (with its epoch, index, time, aperture, value and flags) or
-says when the next is due. Neither blocks. The HY3131 front end (`hal/src/dm858/native.rs`) reads the chip by its own
-flags on the DC functions, ohms, continuity, diode and AC: the chip sets `AD1F` or `RMSF` in `INTF` as a result
+says when the next is due. Neither blocks. The HY3131 front end (`src/hal/src/dm858/native.rs`) reads the chip by its
+own flags on the DC functions, ohms, continuity, diode and AC: the chip sets `AD1F` or `RMSF` in `INTF` as a result
 lands, and the reader takes each conversion just after the chip's running period says it landed - the data first,
 then `INTF` - probing `INTF` alone only to narrow where the next lands. It counts conversions by time: one a read held
-up by the system missed is counted lost, never handed over twice. Frequency, period, capacitance and the sensor still
-run through the first interface (`adapter.rs`: a reading of it is a conversion, its overload on a ranged function the
-rail, 0 Hz no signal, a missing calibration flagged). With `OPEN_DM_NATIVE_STATS` set the reader writes a line every
-2 s: its looks, the results found and taken, probes, skips, phases lost, the latest look and the period it measures.
-The simulator (`sim.rs`) has two profiles: Ideal (exact, settled at once, nothing lost; the UI
+up by the system missed is counted lost, never handed over twice. Frequency, period, capacitance and the sensor keep
+the driver's own reads, which gate them by themselves (`native/polled.rs`: a reading of the driver is a conversion,
+its overload on a ranged function the rail, 0 Hz no signal, a missing calibration flagged). With `OPEN_DM_NATIVE_STATS`
+set the reader writes a line every 2 s: its looks, the results found and taken, probes, skips, phases lost, the latest
+look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each counter window harvested, each
+capacitance overload); without it the log, which lives in RAM, holds only what happens rarely and stays small over days
+of measuring. The simulator (`sim.rs`) has two profiles: Ideal (exact, settled at once, nothing lost; the UI
 scripts run on it) and DM858 (the converter's timing, settling, noise, mains hum, one result register that loses
 what is not fetched in time, the rail, reciprocal counter gates), with every
 conversion tagged with the truth so the tests can check what the core made of it.
 
 ## SCPI
 
-SCPI (`dmm/src/scpi/`, [scpi.md](scpi.md)) runs on the same core, through the app. `READ?` stops the trigger model,
+SCPI (`src/dmm/src/scpi/`, [scpi.md](scpi.md)) runs on the same core, through the app. `READ?` stops the trigger model,
 arms it with the trigger settings and answers the readings it takes - fresh ones, taken after a configuration change
 and its settling; `INIT` arms it and `FETC?` answers what it took once it is done; `TRIG:COUN` and `SAMP:COUN` count
 apart; a `READ?` that would wait for a bus trigger is -214. The reading memory SCPI reads is a window of the core's

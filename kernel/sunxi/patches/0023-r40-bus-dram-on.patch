@@ -1,0 +1,22 @@
+From: OpenDM858 <opendm858@example.invalid>
+Subject: [PATCH] clk: sunxi-ng: r40: keep the DRAM controller's bus gate on
+
+No driver claims bus-dram, so the clock framework turned it off at the end of
+the boot: the DRAM went on working, but its controller's registers read one
+stale word, and nothing could check what the boot loader set there. The
+DM858's stock firmware leaves the gate on; it stays on here too.
+
+---
+--- a/drivers/clk/sunxi-ng/ccu-sun8i-r40.c
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-r40.c
+@@ -327,8 +327,9 @@
+ 		      0x060, BIT(11), 0);
+ static SUNXI_CCU_GATE(bus_nand_clk,	"bus-nand",	"ahb1",
+ 		      0x060, BIT(13), 0);
++/* on, as the DM858's stock leaves it: the DRAM controller's registers stay readable */
+ static SUNXI_CCU_GATE(bus_dram_clk,	"bus-dram",	"ahb1",
+-		      0x060, BIT(14), 0);
++		      0x060, BIT(14), CLK_IS_CRITICAL);
+ static SUNXI_CCU_GATE(bus_emac_clk,	"bus-emac",	"ahb1",
+ 		      0x060, BIT(17), 0);
+ static SUNXI_CCU_GATE(bus_ts_clk,	"bus-ts",	"ahb1",

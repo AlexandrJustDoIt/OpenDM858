@@ -1,0 +1,89 @@
+# Lists, the settings and the keyboard are one stack: the top takes the taps and the Back key, and what is drawn on
+# top is what a tap reaches. Each block below was a bug before the stack.
+# Taps are pixel positions of the 1024 x 600 layout (see tour.txt).
+
+# A panel key opened the settings over the open rate list, and the next tap still went to the hidden list.
+tap 373 21
+expect overlays list:rate
+key display
+expect overlays settings:display
+tap 920 236
+expect overlays settings:display list:theme
+tap 100 300
+expect overlays settings:display
+
+# Closing the settings left a list opened from them armed but invisible: the next tap anywhere only closed it.
+tap 920 292
+expect overlays settings:display list:face
+key utility
+expect overlays none
+tap 970 21
+expect overlays settings:display
+key utility
+
+# The whole Brightness row was the slider: a tap on its name set 0 %. Only the track sets the value now.
+key display
+expect brightness 100
+tap 400 108
+expect brightness 100
+tap 811 108
+expect brightness 50
+shot target/test-shots/overlays-brightness.png
+tap 900 108
+expect brightness 84
+# A finger moved along the track: the slider follows it, and the value stays where the finger lifts.
+drag 790 108 811 108
+expect brightness 50
+key utility
+
+# The value-font list: here only the bundled face (a script loads no other), and the face picked is the one the
+# value is drawn in. Many faces take more columns, so the last one stays on screen (the ui tests).
+key display
+tap 920 292
+expect overlays settings:display list:face
+shot target/test-shots/overlays-value-faces.png
+press DSEG7 Classic
+expect toast Value font: DSEG7 Classic
+expect overlays settings:display
+key utility
+
+# SENSOR's range button opens the Sensor tab: the categories at the left, the one picked reads at once; its settings at
+# the right - a thermocouple's eight types in one row
+key sensor
+press TC K
+expect section sensor
+shot target/test-shots/overlays-sensor-tab.png
+press Type: B
+expect range label TC B
+press RTD
+expect range label RTD
+press Thermocouple
+expect range label TC B
+key dcv
+
+# Back closed only some overlays: it left the rate and sensor lists, the keyboard and the install question open.
+tap 373 21
+key back
+expect overlays none
+settings measurement
+press Sensor type
+expect overlays settings:measurement list:sensor
+key back
+expect overlays settings:measurement
+key back
+expect overlays none
+settings measurement
+press Beeps below
+expect overlays settings:measurement keyboard
+key back
+expect overlays settings:measurement
+key back
+expect overlays none
+expect screen main
+# a page of a section: Back goes to its section, then out
+settings network/wifi
+expect overlays settings:network/wifi
+key back
+expect overlays settings:network
+key back
+expect overlays none

@@ -133,11 +133,14 @@ the slot leaves, and refuses an image that does not fit; `check-layout.sh` check
 kernel ends below the zImage. The picture holds only what `layout.env` fixes - `kernel/sunxi/draw-layout.py`
 draws it from that file, and `check-layout.sh` (CI) fails when the committed one is stale:
 
-![The boot image in the recovery slot, where each part goes in RAM and where it grows: the kernel, unpacked at 0x40008000, grows up to the zImage at 0x42000000; the zImage grows up to the DTB at 0x43000000, which has 1 MiB; the initramfs at 0x43400000 grows up, and the 32 MiB slot stops it before U-Boot at 0x4A000000 does. In the slot the parts are packed in order, so one that grows moves the next ones up](images/dm858-boot-layout.svg)
+![The boot image in the recovery slot, where each part goes in RAM and where it grows: the kernel, unpacked at
+0x40008000, grows up to the zImage at 0x42000000; the zImage grows up to the DTB at 0x43000000, which has 1 MiB; the
+initramfs at 0x43400000 grows up, and the 32 MiB slot stops it before U-Boot at 0x4A000000 does. In the slot the parts
+are packed in order, so one that grows moves the next ones up](images/dm858-boot-layout.svg)
 
 No installed boot tells the kernel where the initramfs is: `boota` passes only its own BSP tree, and the DTB
-appended to the zImage wins over whatever a loader passes in r2. So `mkbootimg.py` appends the DTB itself, after writing the archive's
-exact range into its `/chosen` (`linux,initrd-start` and `-end`; the DTS holds an empty placeholder at
+appended to the zImage wins over whatever a loader passes in r2. So `mkbootimg.py` appends the DTB itself, after writing
+the archive's exact range into its `/chosen` (`linux,initrd-start` and `-end`; the DTS holds an empty placeholder at
 0x43400000, so an unpacked DTB gives no initramfs rather than garbage). The kernel unpacks exactly the archive,
 wherever the header put it.
 
@@ -208,17 +211,18 @@ bring it back. `kernel/sunxi/fuzz-installs.py` checks all of this: it runs the i
 power or fails the write at every write of every path, and reads what the meter would boot (CI runs it with
 `--quick`).
 
-**From our system** - *Updates → Install from the USB stick* in the settings opens a file browser on the USB stick (the app mounts
-`/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
-UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this update?* (files named like backups are refused); a GEL is unpacked to `/tmp`. The app
-takes the image and the loader from it (a bare image: the loader next to it), keeps the loader as above and puts
-it at sector 16 first when ours is there and differs (a stock loader stays: the owner's choice). The loader it
-replaces is kept in `/data/opendm858/opendm858-loader-before-update.bin` until the new one reads back right, then
-deleted. A write that fails puts it back at once; after a meter stopped half way the file is still there, and a
-FEL boot puts it back: `emmc-install.sh loader install /data/opendm858/opendm858-loader-before-update.bin --yes`.
-Then the app keeps the current slot inside the meter (`/data/opendm858/opendm858-p10-backup.img`, one file,
-overwritten each time - on the stick it looked like an update), writes p10 as above and restarts the meter. The
-running system is in RAM, so rewriting the slot underneath it is safe. Versions of the app itself are in About.
+**From our system** - *Updates → Install from the USB stick* in the settings opens a file browser on the USB stick (the
+app mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed:
+the UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this
+update?* (files named like backups are refused); a GEL is unpacked to `/tmp`. The app takes the image and the loader
+from it (a bare image: the loader next to it), keeps the loader as above and puts it at sector 16 first when ours is
+there and differs (a stock loader stays: the owner's choice). The loader it replaces is kept in
+`/data/opendm858/opendm858-loader-before-update.bin` until the new one reads back right, then deleted. A write that
+fails puts it back at once; after a meter stopped half way the file is still there, and a FEL boot puts it back:
+`emmc-install.sh loader install /data/opendm858/opendm858-loader-before-update.bin --yes`. Then the app keeps the
+current slot inside the meter (`/data/opendm858/opendm858-p10-backup.img`, one file, overwritten each time - on the
+stick it looked like an update), writes p10 as above and restarts the meter. The running system is in RAM, so rewriting
+the slot underneath it is safe. Versions of the app itself are in About.
 
 **Over ssh** - copy `emmc-install.sh`, `u-boot-sunxi-with-spl.bin` and `opendm858-boot.img` into one folder on
 the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It does what the app does: checks both files
@@ -283,12 +287,14 @@ the recovery slot until `emmc-install.sh switch normal` (or *Starts with* in the
 7. **The stock updater and the GEL**: find the stock UI entry that installs `OpenDM858Update.GEL` from a USB
    stick (the daemon has `ApiUtility_SetUpdate` and the rigol partition has `do_update.sh`/`force_update_gel.sh`,
    so the path exists) and run our GEL through it; check `opendm858-install.log` on the stick and the
-   `sys.rigol.upstate` progress on screen. Then *Updates → Install from the USB stick* in our app's settings, picking the GEL on the stick.
+   `sys.rigol.upstate` progress on screen. Then *Updates → Install from the USB stick* in our app's settings, picking
+   the GEL on the stick.
 
 ## Related
 
 - The partition table: [dm858-storage.md](dm858-storage.md).
-- The FEL boot this replaces for daily use: `kernel/sunxi/fel-boot.sh`, [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
+- The FEL boot this replaces for daily use: `kernel/sunxi/fel-boot.sh`,
+  [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
 - The kernel and the initramfs: [dm858-kernel.md](dm858-kernel.md).
 
 ## Our own U-Boot: done - falcon boot from sector 16
@@ -335,16 +341,16 @@ The first 4 MiB of the user area, as read on the unit (read-only, 2026-12-09):
 A stock loader backup is these 4 MiB taken while the stock loader is in place. Every tool tells the two loaders
 apart by the `SPL` at 0x14, and refuses a "backup" that holds ours (one taken after the install) - it would bring
 nothing back. A backup is written back **only from sector 16 on** (`bs=512 skip=16 seek=16 count=8176`): our
-install never touches sectors 0-15 (the table fills 0-13), and writing them would replace the partition table with whatever the file
-holds - harmless with this meter's own backup, destructive with another meter's. A whole eMMC dump of the meter
-serves too: only its first 4 MiB are used.
+install never touches sectors 0-15 (the table fills 0-13), and writing them would replace the partition table with
+whatever the file holds - harmless with this meter's own backup, destructive with another meter's. A whole eMMC dump of
+the meter serves too: only its first 4 MiB are used.
 
 Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter - the GEL install, `loader
 install` and *Starts with: OpenDM858* keep it, refreshed each time the stock loader is about to be replaced;
 `opendm858-stock-loader.img` on the install stick (a stick that holds one already - another meter's, or from an
-earlier install - keeps it, and this one goes next to it with the date in its name); and `dm858-stock-loader-latest.img` in the UDISK folder from
-`emmc-install.sh`. *Starts with: Stock* and `emmc-install.sh default stock` look in the meter first,
-then on the USB sticks; without a good backup they write nothing. Each switch writes in the order that leaves a
+earlier install - keeps it, and this one goes next to it with the date in its name); and `dm858-stock-loader-latest.img`
+in the UDISK folder from `emmc-install.sh`. *Starts with: Stock* and `emmc-install.sh default stock` look in the meter
+first, then on the USB sticks; without a good backup they write nothing. Each switch writes in the order that leaves a
 bootable meter if it stops half way: to the stock, the loader first, then the flags (the stock loader boots
 OpenDM858 by the flags until they change); to OpenDM858, the flags first, then our loader. With the stock loader
 still at sector 16 (installed without ours), the flags alone switch, and no backup is needed.

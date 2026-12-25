@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<!-- Copyright (C) 2026 OpenDM858
+     SPDX-License-Identifier: GPL-2.0-or-later
+     A picture (a screenshot, a photo): a frame with hills and a sun. Drawn on a 24 px grid, 1.6 px strokes; one colour, so the screen can tint it. -->
+<g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.3" y="4.3" width="17.4" height="15.4" rx="1.6"/><path d="M3.8 17 L9 11.5 L13 15.5 L15.5 13 L20.2 17.5"/></g>
+<circle cx="15.5" cy="8.8" r="1.7" fill="#000"/>
+</svg>

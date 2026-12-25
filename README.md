@@ -14,7 +14,7 @@ real and verified against a calibrated Fluke.
 
 <table>
 <tr>
-<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading with its uncertainty, the bar graph and the trend with its statistics, in the dark theme"></td>
+<td><img src="docs/images/measure-dark.png" alt="The meter screen: a DC voltage reading with its specification, the bar graph and the trend with its statistics, in the dark theme"></td>
 <td><img src="docs/images/cap-light.png" alt="Capacitance of a 500 µF capacitor in the light theme"></td>
 </tr>
 <tr>
@@ -52,7 +52,7 @@ real and verified against a calibrated Fluke.
   them beside the reading (AC with the power factor and the apparent power), DC power's volts at the load through
   the 4-wire Sense LO jack (SENSE), and the energy - watt-hours, amp-hours and the time measured - on a tab of its
   own ([docs/components/DCPower.md](docs/components/DCPower.md)).
-- **The screen**: a 1024×600 software-rendered UI with the big value and the uncertainty the data sheet gives
+- **The screen**: a 1024×600 software-rendered UI with the big value and the specification the data sheet gives
   it, a limit test with PASS/FAIL and a chime once a part passes, a continuous bar graph, and under them on tabs
   the trend, the histogram, the statistics and the limit test (its verdict, the parts passed and failed, the limits);
   fifteen themes (dark, light, high contrast, amber, a red night, ...) and selectable value fonts - including the
@@ -75,7 +75,7 @@ real and verified against a calibrated Fluke.
 - **Network**: SSH without a password; remote control by programs - SCPI in Keysight's Truevolt language (or the
   34401A's) over VXI-11 and the raw socket, found by VISA tools and mDNS ([docs/scpi.md](docs/scpi.md)); and the
   meter's screen in a web browser on the network (`http://<meter>/`), where *Remote control* (on the curtain, or in
-  the settings' Network section) makes the mouse the touch screen.
+  the settings' *Network → Remote access*) makes the mouse the touch screen.
 - **Settings like a tablet's**: a column of sections and the open one's rows in cards - switches, choices, lists
   under their button, a keyboard for each kind of value (a number with its units, an address, a date, a time, the
   letters) that refuses what the field cannot hold and says why; the network's changes wait for APPLY, and what
@@ -155,7 +155,7 @@ sudo kernel/sunxi/setup-host.sh          # toolchain, adb, docker, sunxi-fel (on
 cargo test                                           # the Rust crates
 kernel/sunxi/build.sh                                # Linux 6.12 for the R40
 kernel/sunxi/uboot/build.sh                          # U-Boot
-(cd meter && cargo build --release --target armv7-unknown-linux-musleabihf)
+(cd src/meter && cargo build --release --target armv7-unknown-linux-musleabihf)
 kernel/sunxi/initramfs.sh                            # the initramfs: opendm858 and its tools
 python3 kernel/sunxi/mkbootimg.py                    # the boot image: out/opendm858-boot.img
 python3 kernel/sunxi/build-gel.py                    # the update: out/OpenDM858Update.GEL (image + loader)
@@ -191,8 +191,8 @@ itself into OpenDM858.
 The install backs up first: the stock recovery slot to the stick (`opendm858-p10-stock-recovery.img`), and this
 meter's stock loader into the meter (`/data/opendm858/opendm858-stock-loader.img`, where *Starts with: Stock* finds it)
 and onto the stick (`opendm858-stock-loader.img`; a stick that already holds one - another meter's, or from an
-earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next to the GEL change what
-happens:
+earlier install - keeps it, and this one goes next to it with the date in its name). Keep the stick's files. Files next
+to the GEL change what happens:
 
 | File on the stick | Effect |
 |---|---|
@@ -226,8 +226,8 @@ emmc-install.sh loader restore --yes                # the stock loader back, not
 emmc-install.sh show                                # what is installed right now
 ```
 
-Everything is a dry run until `--yes`. Release assets: `OpenDM858Update.GEL`, `opendm858-boot.img`, `u-boot-sunxi-with-spl.bin`,
-`emmc-install.sh`.
+Everything is a dry run until `--yes`. Release assets: `OpenDM858Update.GEL`, `opendm858-boot.img`,
+`u-boot-sunxi-with-spl.bin`, `emmc-install.sh`.
 
 ### 4. Without installing: boot over USB (FEL/RAM)
 
@@ -272,9 +272,10 @@ hands that area back to the stock loader.
 ## The meter on the network
 
 The meter is a little Linux box on the LAN - the settings' *Network* section shows its address (DHCP by default;
-a fixed address under *Wired → Addressing: Static*, e.g. `192.168.50.147`), and a glyph on the rail says it is connected. It is the same device to the router as under the
-stock firmware - the wired MAC comes from Rigol's `/rigol/data/mac.conf`, so it gets the same entry and the same DHCP
-address - and it is named after its model and serial number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
+a fixed address under *Wired → Addressing: Static*, e.g. `192.168.50.147`), and a glyph on the rail says it is
+connected. It is the same device to the router as under the stock firmware - the wired MAC comes from Rigol's
+`/rigol/data/mac.conf`, so it gets the same entry and the same DHCP address - and it is named after its model and serial
+number, e.g. `DM858-<serial>` or `DM858E-<serial>`.
 
 - **A shell** - logs, scripts, the restore kit ([Restoring the stock firmware](#restoring-the-stock-firmware)):
 
@@ -283,10 +284,10 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
   ```
 
 - **WiFi** (a USB dongle): in the settings' *Network* section, *Wi-Fi → Network* picks one of the networks in
-  range (or types its name) and *Password* takes its password; *APPLY* joins it, and the meter **rejoins the saved network at every start**. Plug the stick in at any time - its
-  driver comes up with it. The rail shows a Wi-Fi glyph with the
-  signal's strength while it has joined a network; its address is in the *Network* section. Supported sticks (the
-  Realtek `rtw88`/`rtw89` ones with the OOS project's drivers, built from a newer kernel beside ours; the others
+  range (or types its name) and *Password* takes its password; *APPLY* joins it, and the meter **rejoins the saved
+  network at every start**. Plug the stick in at any time - its driver comes up with it. The rail shows a Wi-Fi glyph
+  with the signal's strength while it has joined a network; its address is in the *Network* section. Supported sticks
+  (the Realtek `rtw88`/`rtw89` ones with the OOS project's drivers, built from a newer kernel beside ours; the others
   with the kernel's own):
 
   | Stick | Driver | Real throughput |
@@ -328,7 +329,7 @@ address - and it is named after its model and serial number, e.g. `DM858-<serial
 
 The meter's screen in a browser on your PC or phone - the same picture as the panel. Anyone on the network can
 watch it; to use the meter from the browser (the mouse as its touch screen, commands, updates), turn on
-*Remote control* on the meter (the curtain's tile, or *Network → Remote control* in the settings). Panel and
+*Remote control* on the meter (the curtain's tile, or *Network → Remote access* in the settings). Panel and
 browser then work side by side; what one does, the other shows.
 
 **How to connect:** open the meter's page in any browser:
@@ -337,7 +338,8 @@ browser then work side by side; what one does, the other shows.
 http://192.168.50.147/
 ```
 
-Use your meter's IP in place of `192.168.50.147` - it is in the *Network* section of the meter's settings and on the curtain's *Network* tile. `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
+Use your meter's IP in place of `192.168.50.147` - it is in the *Network* section of the meter's settings and on the
+curtain's *Network* tile. `OPEN_DM_REMOTE_ADDR` on the meter's command line moves the page to another address or port.
 
 **What the page gives:**
 
@@ -348,7 +350,7 @@ Use your meter's IP in place of `192.168.50.147` - it is in the *Network* sectio
 - *Trend as CSV*: the readings the trend holds, one row each - the reading's number, its time since the first,
   a time stamp in the meter's own time with its offset from UTC, the value, unit, function, range and the
   reading's flags - for a spreadsheet or a script (`http://<meter>/trend.csv`; columns in
-  `dmm/src/core/csv.rs`);
+  `src/dmm/src/core/csv.rs`);
 
 and with *Remote control* **On** (off by default; the setting is remembered):
 
@@ -397,9 +399,9 @@ It restores the stock loader over SSH from a running OpenDM858 and is a dry run 
 
 ## Back to the stock
 
-*System → Starts with: Stock* in the settings makes the stock boot again. With the OpenDM858 loader at sector 16 (the GEL install
-puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter, or
-`opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
+*System → Starts with: Stock* in the settings makes the stock boot again. With the OpenDM858 loader at sector 16 (the
+GEL install puts it there) the stock loader has to come back from its backup: the copy the install keeps in the meter,
+or `opendm858-stock-loader.img` from the install stick - plug the stick in before pressing. Nothing is written
 until a good backup is found: 4 MiB with the stock loader in it, not one taken after the install (that holds
 the OpenDM858 loader). Only the loader area goes back, from sector 16 on; the partition table in sectors 0 and 1
 stays as it is.
@@ -409,10 +411,11 @@ power-cycles the whole meter, so the stock comes up as from power-on.
 
 ## Updating
 
-**Over the network, by itself.** Once after each start - when the network has an address and the clock is set -
-the meter asks GitHub for the project's releases. A newer one pops up: *Later*, *What's new* (the release's notes)
-or *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-256 GitHub gives for it, and asks
-"Install this update?" as below. The settings' Updates section shows the version installed and holds the rest:
+**Over the network, by itself.** Once after each start - when the network has an address and the clock is set - the
+meter asks GitHub for the project's releases. A newer one pops up - the release on its first tab, its notes on *What's
+new* - with *Later* and *Download*, which fetches `OpenDM858Update.GEL`, checks it against the SHA-256 GitHub gives for
+it, and asks "Install this update?" as below. The settings' Updates section shows the version installed and holds the
+rest:
 
 - *Channel* - **Stable** (the releases, `v0.0.6`), **RC** (the release candidates too, `v0.0.6-RC`) or **Beta**
   (those and `v0.0.6-beta`). A newer version only, never back to an older one.
@@ -485,11 +488,11 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one 
 
 | Directory | What it is |
 |---|---|
-| `hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
-| `dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI - the language a program drives the meter with (Keysight Truevolt, HP 34401A) |
-| `remote/` | `opendm858-remote`, remote control over the network: the raw SCPI socket, VXI-11 with its portmapper, mDNS |
-| `meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
-| `render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
+| `src/hal/` | `opendm858-hal`, the hardware layer: the HY3131 front end and its configuration tables, the stock calibration decode, the 595 relays, the front panel |
+| `src/dmm/` | `opendm858-dmm`, the measurement domain: functions, ranges, autorange, REL/dB/dBm/statistics, and SCPI - the language a program drives the meter with (Keysight Truevolt, HP 34401A) |
+| `src/remote/` | `opendm858-remote`, remote control over the network: the raw SCPI socket, VXI-11 with its portmapper, mDNS |
+| `src/meter/` | `opendm858`, the meter screen and application (`--live`, `--repl`, `--shot`, `--script`), including `tools/ui-server.py`, a browser viewer of the screen |
+| `src/render/` | `opendm858-render`: a pixel canvas and the PNG encoder of the screenshots |
 | `kernel/sunxi/` | Linux 6.12 and U-Boot for the R40, the boot scripts (FEL, the initramfs), and the installation tools (`emmc-install.sh`, `mkbootimg.py`, `build-gel.py`) |
 | `docs/` | the reverse-engineering notes, the build instructions and the verification records |
 
@@ -497,10 +500,11 @@ DMA ([docs/components/DMA.md](docs/components/DMA.md)), why the CPU runs at one 
 
 - `cargo test` runs the crate tests; the meter screen has a headless mode (`--repl`, `--script`, `--shot`) that
   the tests and the viewer use.
-- `meter/build.sh test` runs every UI script in `meter/tests/` (screenshots in `meter/target/test-shots/`); CI runs
-  them too and keeps the screenshots as an artifact. A script starts from the default settings, saves none (unless
-  `OPEN_DM_STATE_PATH` names a settings file) and runs on a simulated clock, so every run gives the same pictures.
-- `python3 meter/tools/ui-server.py` serves the screen of a running build in a browser at
+- `src/meter/build.sh test` runs every UI script in `src/meter/tests/` (screenshots in `src/meter/target/test-shots/`);
+  CI runs them too and keeps the screenshots as an artifact. A script starts from the default settings, saves none
+  (unless `OPEN_DM_STATE_PATH` names a settings file) and runs on a simulated clock, so every run gives the same
+  pictures.
+- `python3 src/meter/tools/ui-server.py` serves the screen of a running build in a browser at
   `http://localhost:8123` and drives it over the script commands - the way the screenshots above were made.
 - `echo dbg > /tmp/opendm858-cmd` on the unit dumps the front end's last decode trace to `/tmp/opendm858.log`;
   `reg rr [vv]` reads and writes HY3131 registers live (`rawcfg` writes a whole configuration row).
@@ -539,7 +543,7 @@ the risk is yours. Do not use it for anything that matters.
 
 The meter program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3, so the
 `opendm858` binary as built is distributed under the GPLv3 (which GPL-2.0-or-later allows). It embeds three fonts,
-all in `meter/ui/fonts/` with their licences: Roboto (Apache License 2.0), and DSEG7 Classic and OpenDM858 Segments,
+all in `src/meter/ui/fonts/` with their licences: Roboto (Apache License 2.0), and DSEG7 Classic and OpenDM858 Segments,
 DSEG7's segments cut from its 8 (both SIL Open Font License 1.1). No font of the stock firmware is in the repository
 or the binary; other faces for the value are loaded on the meter from `/data/opendm858/fonts`, from files the user
-owns (`meter/README.md`).
+owns (`src/meter/README.md`).
