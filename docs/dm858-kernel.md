@@ -198,6 +198,34 @@ The fragment is appended to `sunxi_defconfig` and resolved with `olddefconfig`, 
 `out/base/config` is the authoritative one. No full config is checked in: it would be stale the moment the defconfig
 or a dependency changes.
 
+## USB network adapters
+
+The kernel has drivers for these, and a module comes up when its adapter is plugged in. The throughputs were measured on
+the unit, over its USB 2.0 port. The Realtek `rtw88` and `rtw89` drivers are the OOS project's, built from a newer
+kernel beside ours; the others are the kernel's own.
+
+| Wi-Fi stick | Driver | Measured |
+|---|---|---|
+| MT7921AU (Wi-Fi 6, 2.4/5 GHz) | `mt7921u` | ~250 Mbit/s on 5 GHz, ~90 Mbit/s on 2.4 GHz |
+| RTL8851BU (Wi-Fi 6, 2.4/5 GHz) | `rtw89` | up to ~80 Mbit/s |
+| RTL8821AU / RTL8811AU (2.4/5 GHz) | `rtw88` | ~20-30 Mbit/s |
+| RTL8188EU (2.4 GHz, N150; also TP-Link's `2357:010c`) | `rtl8xxxu` | ~20 Mbit/s; against some Wi-Fi 6 mesh APs it associates but passes almost no data |
+| RTL8188CUS / RTL8192CU (2.4 GHz; the Edimax EW-7811Un `7392:7811` and the like) | `rtl8xxxu` | not tried |
+
+Several sticks on one hub without a supply of its own can be more than the port feeds: the MT7921AU starting its radio
+took the whole hub off the bus every time with two other sticks powered beside it, some of the times with one, and
+never alone. A stick that drops off like that three times in a minute stops Wi-Fi, so the hub stays up.
+
+| Ethernet adapter | Driver | Measured |
+|---|---|---|
+| Realtek RTL8152 / RTL8153 / RTL8156 (10/100, 1G, 2.5G) | `r8152` | with an RTL8156: a 1G link, ~300 Mbit/s |
+| ASIX AX88772 / AX88178, AX88179 | `asix`, `ax88179_178a` | not tried |
+| Davicom DM9601, CoreChips SR9700 | `dm9601`, `sr9700` | not tried |
+| the USB classes (CDC Ethernet, CDC NCM) | `cdc_ether`, `cdc_ncm` | not tried |
+
+The meter's own socket is 100 Mbit/s, and its MAC comes from Rigol's `/rigol/data/mac.conf`, so a router sees the same
+device as under the stock. An adapter keeps its own MAC, and gets another address.
+
 ## Boot chain, and what is still unknown
 
 Mainline sunxi does not boot like Rockchip. The usual layout is:

@@ -688,7 +688,7 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Second(Some(f)) => {
-                if !self.meter.is_sim() {
+                if !self.has_second() {
                     return Err("2ND is only supported with the simulated front end".into());
                 }
                 match self.second.as_mut() {

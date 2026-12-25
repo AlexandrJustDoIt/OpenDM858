@@ -1,0 +1,71 @@
+# The wiki's pictures on the meter itself (see wiki.txt): the curtain, the settings, the keyboards, calibration.
+sim profile dm858
+noise 0.0003
+net lan 192.0.2.10
+clock 2026-01-15 14:05
+# the screen as the meter has it: no 2nd tab, which only the simulated front end can fill
+second none
+
+# the curtain with messages, and its power pane (The-curtain)
+key dcv
+input 5
+frames 30
+usb target/test-sticks/wiki-curtain KINGSTON
+note warn Overload on DC volts
+note warn Overload on DC volts
+press Curtain
+expect curtain open
+shot target/test-shots/wiki-curtain.png
+press Power
+expect curtain power
+shot target/test-shots/wiki-curtain-power.png
+press CLOSE
+press Close curtain
+expect curtain shut
+
+# the settings: a section, a list, the keyboards, the date's calendar, the themes (Settings)
+settings measurement
+shot target/test-shots/wiki-settings-measurement.png
+settings display
+press Theme
+frames 5
+shot target/test-shots/wiki-settings-themes.png
+press Theme
+settings time
+press Date
+frames 5
+shot target/test-shots/wiki-settings-date.png
+press Cancel
+settings measurement
+press Beeps below
+frames 3
+shot target/test-shots/wiki-keyboard-number.png
+press Cancel
+press Close
+
+# calibration: the section, a range with its values, a measurement (Calibration)
+settings calibration
+shot target/test-shots/wiki-calibration.png
+press DC volts
+press DC volts, 100 mV
+expect settings calibration/dcv-0
+press +100 mV +
+expect cal_pop set
+input 0.1
+frames 20
+press MEASURE
+frames 600
+expect cal_pop done
+press Its uncertainty, %
+press Point
+press 0
+press 0
+press 2
+press OK
+press Its uncertainty, floor
+press 3
+press µV
+press OK
+shot target/test-shots/wiki-calibration-measure.png
+press Keep the measurement
+shot target/test-shots/wiki-calibration-yours.png

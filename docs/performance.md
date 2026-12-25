@@ -20,6 +20,8 @@ From [dm858-boot.md](dm858-boot.md) (UART timestamps, our SPL in Falcon mode):
 | kernel, initramfs and app | 2.3 s |
 | **UI on the panel** | **~3.9 s** (the stock loader took ~10 s) |
 
+From the power switch to the UI it is about 6 s, measured on the meter (2026-12-03).
+
 The app's own start, from the process start to its first frame on the panel (2026-12-08, the
 `first frame N ms after start` line of `--live`): 0.59 s with the hand-drawn screen, 0.56 s with Slint. With the CPU
 speed scaling it took 0.85-0.92 s, and 0.59-0.65 s once the governor changes the speed at most every 20 ms (see CPU

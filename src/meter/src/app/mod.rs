@@ -214,6 +214,8 @@ pub struct App {
     /// The bargraph's conversion: the core's, taken when the bar can be drawn (`take_bar`; core/bar.rs).
     pub bar: Option<opendm858_dmm::core::bar::Bar>,
     pub second: Option<Second>,
+    /// The simulated front end offers no 2ND, as the meter's does not (scripts: `second none`; [`App::has_second`]).
+    pub second_hidden: bool,
     /// The beeper's switch (the curtain's, Utility > Beeper), kept in the settings: off, nothing sounds - continuity, a
     /// diode and the limits are judged all the same.
     pub beeper: bool,
@@ -464,6 +466,7 @@ impl App {
             newest: None,
             bar: None,
             second: None,
+            second_hidden: false,
             beeper: true,
             beeper_hz: STOCK_TONE_HZ,
             bar_on: true,
@@ -881,11 +884,17 @@ impl App {
         }
     }
 
-    /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement (the simulated
-    /// front end's), the energy's a power function; else the trend.
+    /// The front end can measure a second function on the same input: the simulated one, unless it is to look as the
+    /// meter's.
+    pub fn has_second(&self) -> bool {
+        self.meter.is_sim() && !self.second_hidden
+    }
+
+    /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement
+    /// ([`App::has_second`]), the energy's a power function; else the trend.
     pub fn section_shown(&self) -> Section {
         match self.section {
-            Section::Second if !self.meter.is_sim() => Section::Trend,
+            Section::Second if !self.has_second() => Section::Trend,
             Section::Energy if !self.meter.settings().function.is_power() => Section::Trend,
             Section::Sensor if self.meter.settings().function != Function::Sensor => Section::Trend,
             s => s,

@@ -1,0 +1,113 @@
+# The wiki's pictures on working with readings (see wiki.txt): the trend's cursors, the histogram, the statistics, the
+# limit test, math, files.
+sim profile dm858
+noise 0.0003
+net lan 192.0.2.10
+clock 2026-01-15 14:05
+# the screen as the meter has it: no 2nd tab, which only the simulated front end can fill
+second none
+
+# the trend with a window between two cursors; the same readings as a histogram and as figures
+# (Trend-histogram-and-statistics)
+key dcv
+input 5
+frames 40
+press CLEAR
+key run
+swing 4.95 5.05 550 700
+tap 380 410
+tap 640 410
+frames 5
+shot target/test-shots/wiki-trend-window.png
+doubletap 500 410
+input 5
+frames 20
+press CLEAR
+key run
+frames 600
+press Histogram
+expect section histogram
+shot target/test-shots/wiki-histogram.png
+press Statistics
+expect section statistics
+shot target/test-shots/wiki-statistics.png
+
+# the limit test: 4.9 V to 5.1 V, a part inside and one over (Limit-test)
+press Limits
+expect section limits
+press Limit test
+press Low limit
+press 4
+press Point
+press 9
+press V
+press OK
+press High limit
+press 5
+press Point
+press 1
+press V
+press OK
+press CLEAR
+key run
+input 5.02
+frames 40
+shot target/test-shots/wiki-limits-pass.png
+input 5.13
+frames 40
+shot target/test-shots/wiki-limits-fail.png
+settings sound
+shot target/test-shots/wiki-settings-sound.png
+press Close
+press Limit test
+press Trend
+
+# dB with SET 0 dB, after a level twice as high (Math)
+input 0.5
+frames 30
+# (the calculations need a range set by hand)
+key up
+frames 5
+calc db
+frames 5
+press SET 0 dB
+input 1
+frames 40
+key run
+key run
+shot target/test-shots/wiki-math-db.png
+calc none
+key auto
+# REL: 5 V as the zero, then 5.012 V
+input 5
+frames 30
+rel on
+frames 5
+press CLEAR
+input 5.012
+frames 60
+key run
+key run
+shot target/test-shots/wiki-math-rel.png
+rel off
+
+# the stick's files (Files-and-logging)
+usb target/test-sticks/wiki KINGSTON
+frames 10
+tap 512 20
+press Screenshot
+frames 20
+press Curtain
+press Logging
+expect logging on
+frames 40
+press Logging
+expect logging off
+press Close curtain
+settings usb
+expect settings usb
+shot target/test-shots/wiki-settings-usb.png
+press Files
+expect settings usb/files
+press OpenDM858
+shot target/test-shots/wiki-files.png
