@@ -7,8 +7,8 @@
 #   IMG=out/opendm858-boot.img kernel/sunxi/fel-boot.sh
 #                                                  an install image, booted as an installed meter boots it
 #
-# The device must be in FEL mode first (see below). This is the safe way to test U-Boot and the kernel: a power-cycle
-# returns the stock Android. Nothing is written to the device.
+# The device must be in FEL mode first (see below). This is the safe way to test U-Boot and the kernel: nothing is
+# written to the device, and a power cycle boots what its eMMC holds.
 #
 # Enter FEL mode (two ways):
 #   1. from the stock Android over the network:  adb shell reboot efex   (from OpenDM858: /sbin/reboot-efex)

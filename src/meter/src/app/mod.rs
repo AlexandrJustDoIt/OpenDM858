@@ -77,7 +77,7 @@ pub use text::{
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 pub use usb::{Stick, Usb};
 
-/// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
+/// Screens of the meter. `Main` shows the readings; the others replace the body under the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
@@ -95,7 +95,7 @@ impl Screen {
     }
 }
 
-/// What the section under the reading shows: one of five views on one frame, picked by its tab.
+/// What the section under the reading shows: one of its views on one frame, picked by its tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
     /// The readings over time.
@@ -298,7 +298,7 @@ pub struct App {
     pub dimmed: bool,
     /// updates over the network (`ota`)
     pub ota: ota::Ota,
-    /// What System > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
+    /// What About > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
     pub sys: crate::sysinfo::SysInfo,
     /// When the Hardware figures were last read (once a second is plenty).
     sys_refresh_at: std::time::Instant,
@@ -891,7 +891,7 @@ impl App {
     }
 
     /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement
-    /// ([`App::has_second`]), the energy's a power function; else the trend.
+    /// ([`App::has_second`]), the energy's a power function, the sensor's SENSOR measuring; else the trend.
     pub fn section_shown(&self) -> Section {
         match self.section {
             Section::Second if !self.has_second() => Section::Trend,

@@ -1,8 +1,7 @@
 # DM858 protocols, recovered from the stock app
 
-Source: the decompiled `BlueDamsel` APK in `/home/alex/Projects/DM858E/BlueDamsel` (smali). Everything below is what
-the smali actually does; guesses and open questions are marked. The Rust implementation lives in
-`src/hal/src/dm858/` and `src/dmm/`.
+Source: the decompiled `BlueDamsel` APK (smali), and captures on the meter where the text says so. Guesses and open
+questions are marked. OpenDM858's side of it is in `src/hal/src/dm858/` and `src/dmm/`.
 
 ## 1. App ↔ hardware daemon (Android-local TCP)
 
@@ -23,9 +22,8 @@ The `ServiceID` table covers function/range/rate setters, measurement updates
 (`UPDATE_MEASURE_DATA = 0x100`, `UPDATE_MEASURE2_DATA = 0x101`), trigger configuration (`0x105`), sensor
 configuration (`0x106`), storage, LAN, calibration, and notifications `0x900..0x918`.
 
-**Open:** the complete `.proto` has not been reconstructed. `ProtoData.smali` and its nested message classes are the
-source. For the OOS rewrite the cleanest path is to skip this protocol and let the new UI talk to the engine in-process;
-a compatibility layer is only needed to run the stock app against OOS.
+The complete `.proto` has not been reconstructed; `ProtoData.smali` and its nested message classes are the source.
+OpenDM858 does not use this protocol: its app drives the hardware itself, in one process.
 
 ## 2. Front panel UART (`/dev/ttyS3`)
 
@@ -33,7 +31,7 @@ Recovered from `com.rigol.keyboard.KeyboardManage`, `UartHandle`, `KeyCodeHandle
 
 - Device: `/dev/ttyS3`, 1 500 000 baud (`0x16e360`), 8 data bits, 1 stop bit, no parity.
 - SoC UART: `uart3` at `0x01c28c00` (`1c28c00.serial` on mainline), **PH0/PH1** mux function `uart3` (confirmed by stock
-  debugfs pinmux and live FEL capture; an earlier PG6/PG7 assumption was wrong).
+  debugfs pinmux and live FEL capture).
 - Frame: **6 bytes**, both directions:
 
 ```
@@ -152,17 +150,19 @@ eMMC and the USB sticks, which are unmounted.
 | current | 0: 100 µA, 1: 1 mA, 2: 10 mA, 3: 100 mA, 4: 1 A, 5: 10 A |
 | resistance | 0: 100 Ω, 1: 1 kΩ, 2: 10 kΩ, 3: 100 kΩ, 4: 1 MΩ, 5: 10 MΩ, 6: 100 MΩ |
 
-Capacitance, continuity, diode, period, frequency and sensor also have range indices in the protocol, but their tables
-were **not** recovered. `src/hal/src/dm858/range.rs` returns “unknown” for them instead of inventing values.
+Capacitance, continuity, diode, period, frequency and sensor also have range indices in the protocol, but the app's
+tables for them were not recovered. OpenDM858's own tables (`src/hal/src/dm858/range.rs`) are the User Manual's and the
+data sheet's: resistance ends at 50 MΩ there, and DC volts have no 750 V.
 
 ### Rate
 
-`S = 0` (slow), `M = 1` (medium), `F = 2` (fast). Readings per second are not in the app; the UI only shows the letter.
+`S = 0` (slow), `M = 1` (medium), `F = 2` (fast). Readings per second are not in the app; its UI only shows the letter.
+What a rate means in OpenDM858: [dm858-measurement.md](dm858-measurement.md#the-rate-an-averaging-window).
 
 ### Calculations
 
 `NONE, REL, DB, DBM, MIN, MAX, AVERAGE, TOTAL, PF`, inherited from the DM3058's command set. The DM858 defines its own
-math in its User Guide (5.6) and Programming Guide (`CALCulate:SCALe`, `CALCulate:AVERage`), and the engine follows it:
+math in its User Guide (5.6) and Programming Guide (`CALCulate:SCALe`, `CALCulate:AVERage`), and OpenDM858 follows it:
 
 - **REL** (the DM858's Relative): the reading less the relative value, taken from the reading on show when REL goes
   on. A switch of its own beside the calculations, as on the DM858: MIN, MAX, AVERAGE and the limits then take the
@@ -200,12 +200,3 @@ tables were not extracted. Its programming guide follows Keysight's Truevolt com
 
 OpenDM858 does not copy the stock's: it speaks Keysight's Truevolt language (the default) and the HP 34401A's, over
 VXI-11 and the raw socket on port 5025, with the IEEE 488.2 status model - see [scpi.md](scpi.md).
-
-## 5. What is still missing for real hardware
-
-- HY3131 register map, ADC scaling and calibration file format.
-- Relay/range topology and safe-state rules.
-- Which SoC pins drive the front-end bus and the relays (device tree).
-- Display panel and touch controller (the app is a normal Android UI, so the Linux side needs DRM/evdev work).
-- Boot card layout and the stock loader's image format.
-- Front-panel power/LED semantics beyond what the smali shows.

@@ -1,10 +1,10 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! What the screens show and where: the lists, the settings' rows, the buttons of the screens in the body, the update
-//! browser and the keyboard's keys, each with its label, its action and its place in the window (1024 x 600). The
-//! Slint UI draws them (`bind/`), and a tap on one runs its action. The top bar, the read-outs and the function row
-//! are laid out in `ui/*.slint` itself.
+//! What the screens show and where: the lists, the settings' rows, the buttons of the screens in the body and of the
+//! install question, the curtain's tiles and panes, each with its label, its action and its place in the window
+//! (1024 x 600). The Slint UI draws them (`bind/`), and a tap on one runs its action. The rail, the read-outs, the
+//! section and the function keys are laid out in `ui/*.slint` itself.
 
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_hal::dm858::range as hw_range;

@@ -171,10 +171,8 @@ impl RawReading {
     }
 }
 
-/// Raw HY3131 acquisition data (unpacked bytes as returned by `AcqData`/`ReadData`).
-///
-/// `AD1`/`AD2` field meanings and scaling are not yet fully validated; this carries the raw bytes
-/// for debug/UI display and best-effort labeled slices.
+/// The HY3131's results as `AcqData`/`ReadData` return them, the registers from 00h up: AD1, the fast converters, the
+/// low-pass filter and the RMS converter (docs/dm858-hy3131.md, From the datasheet).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdRaw {
     pub bytes: [u8; 16],
@@ -234,7 +232,7 @@ impl std::error::Error for FrontEndError {}
 
 /// Anything that can measure: the real HY3131, the simulator, or a replay source.
 pub trait FrontEnd {
-    /// Applies a function/range/rate selection. Autorange is resolved inside the front end or by the engine.
+    /// Applies a function/range/rate selection; the range is a concrete one, as the core resolves autorange.
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError>;
     /// Reads one sample with the current configuration.
     /// A reading, or None when a phased read has not produced one yet (the UI keeps the last).
@@ -312,8 +310,8 @@ pub trait FrontEnd {
 
     /// Starts a reading of the converter chip's own temperature (the HY3131's die sensor) in place of the
     /// measurement: `true` - it runs now, and the reads give nothing until it ended and the measurement settled
-    /// again; `false` - none to start, the temperature comes with the readings (the Sensor function's cold junction).
-    /// Default: no such sensor.
+    /// again; `false` - none runs, and the reads go on (capacitance's charge ranges need the converter for
+    /// themselves). Default: no such sensor.
     fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
         Err(FrontEndError::Unsupported)
     }
@@ -681,7 +679,7 @@ pub trait Converter {
 
     /// Reads the converter chip's own temperature (its die sensor) in place of the measurement, between two readings:
     /// `Some` - the measurement paused, and a new epoch starts as after a configure of the same configuration; `None`
-    /// - read without a pause. Default: no such sensor.
+    /// - nothing paused: read on the side, or not at all where the function cannot be paused. Default: no such sensor.
     fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
         Err(FrontEndError::Unsupported)
     }

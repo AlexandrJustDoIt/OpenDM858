@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Options on top of mainline sunxi_defconfig for the DM858 bring-up kernel.
+# Options on top of mainline sunxi_defconfig for the DM858's kernel.
 #
 # Keep this list small. sunxi_defconfig already covers the SoC, MMC, serial, DRM, PWM, backlight, input, thermal,
 # watchdog, AXP PMIC, SPI and GPIO. Only options that are absent there belong here; anything that names board wiring
@@ -11,17 +11,18 @@
 CONFIG_SCSI=y
 CONFIG_BLK_DEV_SD=y
 CONFIG_USB_STORAGE=y
-# Touch controller OOS also carries for the DHO (docs/dm858.md); the panel node is still unknown.
+# The touch controller, a FocalTech FT5422 (patches/0013-input-edt-ft5x06-ft5422.patch).
 CONFIG_TOUCHSCREEN_EDT_FT5X06=y
 # The kernel's uevent helper: /sbin/hotplug loads the module a hot-plugged device asks for (a
 # WLAN stick plugged in after boot); devtmpfs makes the device nodes by itself.
 CONFIG_UEVENT_HELPER=y
-# GPIO and spidev for the HY3131/relay bring-up. The bus wiring itself is not in the DTS yet.
+# The front end, driven by the application: the HY3131 through spidev (SPI3 in the device tree) and the relays' shift
+# register through the GPIOs' sysfs (below).
 CONFIG_GPIOLIB=y
 CONFIG_SPI_SPIDEV=y
 
-# Debugfs and GPIO interfaces for HY3131 bring-up diagnostics (e.g. MISO/CS/IRQ level checks).
-# GPIO_SYSFS is hidden behind EXPERT in 6.12 Kconfig, so enable EXPERT to expose it.
+# GPIO_SYSFS drives the relays (docs/dm858-595-map.md): the application needs it. It is hidden behind EXPERT in 6.12's
+# Kconfig, so enable EXPERT to expose it. Debugfs shows the pins, the clocks and the regulators of a running meter.
 CONFIG_EXPERT=y
 CONFIG_DEBUG_FS=y
 CONFIG_DEBUG_FS_ALLOW_ALL=y
@@ -68,11 +69,10 @@ CONFIG_POWER_RESET_SUNXI_FEL=y
 # The R40 boot via FEL crashes in the decompressor (jump to 0x01c00000) with the HYP stub enabled.
 # CONFIG_ARM_VIRT_EXT is not set
 
-# The DTB travels as the boot image's second segment (mkbootimg.py), passed in r2 - both the
-# stock loader's boota and our FEL U-Boot's bootz agree on that. CONFIG_ARM_APPENDED_DTB is
-# deliberately OFF: its decompressor folds the bootloader's ATAGs into the DTB
-# (ARM_ATAG_DTB_COMPAT) - the stock loader's stale memory/cmdline ATAGs corrupt the tree and
-# the display freezes mid-frame with one dead VBLK interrupt.
+# The DTB is appended to the zImage of an install image (mkbootimg.py), as the stock loader's boota passes only its own
+# BSP tree; a FEL boot has it in r2, from U-Boot. ARM_ATAG_DTB_COMPAT stays off: with it the decompressor folds the
+# bootloader's ATAGs into the DTB, and the stock loader's stale memory/cmdline ATAGs corrupt the tree - the display
+# freezes mid-frame with one dead VBLK interrupt.
 CONFIG_ARM_APPENDED_DTB=y
 # CONFIG_ARM_ATAG_DTB_COMPAT is not set
 
@@ -80,10 +80,6 @@ CONFIG_ARM_APPENDED_DTB=y
 # the decompression stage of boot is much cheaper; zImage wrapper supports lz4_with_size.
 CONFIG_KERNEL_LZ4=y
 
-# WiFi: USB dongles on the meter's USB host, joined from Menu -> Network -> WiFi Config.
-# rtl8xxxu covers the common Realtek RTL8188EU/8192CU sticks, mt7601u the MediaTek MT7601U ones
-# and ath9k_htc the Atheros AR9271; their firmware lives in kernel/sunxi/firmware/ and is packed
-# into the initramfs (/lib/firmware).
 # USB Ethernet adapters, for a wire where the meter's own socket is not the one in reach: the drivers of the chips
 # such adapters are built on - Realtek RTL8152/8153/8156 (r8152), ASIX AX88772/AX88178 (asix) and AX88179 (ax88179_178a),
 # Davicom DM9601 and its SR9700 clone on the cheapest 10/100 ones - and the two USB classes the rest speak, CDC
@@ -100,6 +96,10 @@ CONFIG_USB_NET_SR9700=m
 # CONFIG_USB_NET_NET1080 is not set
 # CONFIG_USB_NET_CDC_SUBSET is not set
 # CONFIG_USB_NET_ZAURUS is not set
+# Wi-Fi: USB sticks on the meter's USB host, set up in Settings > Network.
+# rtl8xxxu covers the common Realtek RTL8188EU/8192CU sticks, mt7601u the MediaTek MT7601U ones
+# and ath9k_htc the Atheros AR9271; their firmware lives in kernel/sunxi/firmware/ and is packed
+# into the initramfs (/lib/firmware).
 CONFIG_WLAN=y
 CONFIG_CFG80211=y
 CONFIG_MAC80211=y

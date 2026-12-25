@@ -15,7 +15,7 @@
 //! The stock app scans the UART stream for `FA`, checks the tail and the CRC, then dispatches on `group`:
 //! `1` = key scan code, `3` = power status, `4` = system answer. Send groups are `1` = LED mode 1 (bit mask),
 //! `2` = LED mode 2 (per-LED), `3` = power command, `4` = system command. All facts below come from the smali of
-//! `PanelKeyCodeParam` and `KeyboardManage`; see `docs/dm858.md`.
+//! `PanelKeyCodeParam` and `KeyboardManage`; see `docs/dm858-protocols.md`.
 
 /// Frame head.
 pub const HEAD: u8 = 0xfa;
@@ -196,7 +196,7 @@ pub mod power_cmd {
 /// Panel LED ids (`PanelLedEnum`), used with [`Frame`] group `LED_MODE2`, code = id, event = on/off.
 /// Confirmed on DM858 hardware: current panel mode uses 1-based IDs.
 /// 0=no LED, 1=DCV,2=DCI,3=2WR,4=CONT,5=2ND,6=ACV,7=ACI,8=CAP,9=FREQ,
-/// 10=RUN/HOLD,11=SINGLE,12=SHIFT,13=4WR,14=DIODE,15=PERIOD. SENSOR/PRESET LED not observed.
+/// 10=RUN/HOLD,11=SINGLE,12=SHIFT,13=4WR,14=DIODE,15=PERIOD,16=SENSOR. PRESET LED not observed.
 pub mod led {
     pub const DCV: u8 = 1;
     pub const DCI: u8 = 2;
@@ -222,8 +222,8 @@ pub fn key_id(frame: Frame) -> Option<u8> {
     (frame.group == get_group::KEYCODE).then_some(frame.code)
 }
 
-/// Key status: the high byte of the scan code (`KEY_STATUS` masks `0xff00`). The stock code only compares it, so the
-/// exact meaning ("pressed"/"released") is not proven yet; it is passed through unchanged.
+/// Key status: the high byte of the scan code (`KEY_STATUS` masks `0xff00`), passed through unchanged: `0x0a` when a
+/// key goes down, `0x0b` when it comes up (seen on the meter).
 pub fn key_status(frame: Frame) -> Option<u8> {
     (frame.group == get_group::KEYCODE).then_some(frame.event)
 }

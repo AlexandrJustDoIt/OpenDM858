@@ -732,15 +732,13 @@ export global Meter {
     // the brightness, in percent (the settings' slider and the curtain's)
     in property <int> brightness: 100;
 
-    // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
-    // text and its buttons
+    // a screen in the body instead of the read-outs (Functions, 2ND): its title, its text and its buttons
     in property <bool> page-shown;
     in property <string> page-title;
     in property <[PageLine]> page-lines;
     in property <[ButtonData]> page-items;
 
-    // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
-    // the height of all the entries: more than the listing's room and it scrolls
+    // the install question: the file it asks about ("": none), and its buttons
     in property <string> browse-confirm;
     in property <[ButtonData]> browse-confirm-items;
 

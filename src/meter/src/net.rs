@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Network configuration state and (on Linux) runtime apply helpers for Ethernet/SSH.
+//! The network's settings and, on Linux, what applies them: the wire (it follows the cable), Wi-Fi, SSH.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NetMode {
@@ -34,7 +34,7 @@ impl NetMode {
     }
 }
 
-/// What the top bar shows for one interface: link up and the address it has.
+/// What the rail and the curtain show for one interface: link up and the address it has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkStatus {
     pub up: bool,
@@ -136,7 +136,7 @@ impl NetConfig {
         }
     }
 
-    /// The wired interface as the top bar shows it.
+    /// The wired interface as the rail and the curtain show it.
     pub fn eth_status(&self) -> LinkStatus {
         #[cfg(target_os = "linux")]
         {
@@ -592,7 +592,7 @@ mod linux {
         names.into_iter().next()
     }
 
-    /// One interface as the top bar shows it: carrier (or operstate) and the IPv4 address.
+    /// One interface as the rail and the curtain show it: carrier (or operstate) and the IPv4 address.
     pub(super) fn link_status(iface: Option<&str>) -> super::LinkStatus {
         let Some(iface) = iface else { return super::LinkStatus::default() };
         let carrier = std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier"))

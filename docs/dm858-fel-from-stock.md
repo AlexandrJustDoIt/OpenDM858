@@ -3,14 +3,13 @@
 A guide for the OpenDM858 repository: building userspace/initramfs and booting Linux 6.12 + `opendm858` in RAM over
 Allwinner FEL **from the stock Android** on the Rigol DM858 (A40i/R40).
 
-**Important:** FEL boot installs nothing; a power cycle/reboot returns the stock system. It does write the data
-partition (`/data/opendm858`), except from a test image (section 8). You act at your own risk, taking the hardware
-limits into account (595 actuation is on by default, see 3.2; the ranges **10A / current range 6** and **Ω 2WR range 6**
-are always forbidden).
+**Important:** a FEL boot installs nothing; a power cycle boots what the instrument's eMMC holds. It does write the data
+partition (`/data/opendm858`), except from a test image (section 8). You act at your own risk: the booted system
+switches the relays and the front end like an installed one (section 8).
 
 ## 1. What you need on the host
 - A Linux host with USB access to the instrument.
-- The OpenDM858 repository (current branch `main`).
+- The OpenDM858 repository (branch `develop`).
 - Tools:
   - `adb` (Android platform-tools) - to enter FEL from stock (`reboot efex`).
   - `lsusb`, `python3`, `docker` - for `kernel/sunxi/fel-boot.sh` / `kernel/sunxi/fel-cycle.sh` (on first run
@@ -35,7 +34,7 @@ lsusb | grep -E '1ab1|1f3a'
 | `1f3a:efe8` Allwinner FEL | FEL mode (SoC USB bootloader) | You can run `fel-boot.sh` right away |
 | Neither | No link/powered off/rebooting/cable problem | Check the cable, power, UART, then retry |
 
-A power cycle from FEL/custom boot returns the instrument to stock.
+A power cycle ends a FEL session or a boot from RAM: the instrument starts what its eMMC holds.
 
 ## 3. Build (before booting)
 
@@ -53,10 +52,10 @@ the initramfs is older than the built modules, `fel-boot.sh` (by default) refuse
 kernel/sunxi/initramfs.sh
 # result: kernel/sunxi/initramfs.cpio.zst (fel-boot.sh loads it and the install image carries it) and .cpio.gz
 ```
-The current `rcS` in the initramfs: sets up the environment, sets PE5 (analog_power), does a passive HY3131 probe, waits
-for the display (`/dev/fb0`, its console), then starts   `/opendm858 --live --display --device /dev/spidev0.0
---actuate-hy3131 --actuate-595` (595 actuation **on** by default, verified on hardware) if a spidev is found.
-Override/extra arguments: `OPEN_DM_EXTRA_ARGS`.
+The `rcS` in the initramfs sets up the environment, sets PE5 (analog_power), waits for the display (`/dev/fb0`, its
+console), then starts `/opendm858 --live --display --device /dev/spidev0.0 --actuate-hy3131 --actuate-595`: the meter
+with its real front end and relays. Without a spidev it starts the simulated front end instead. Extra arguments:
+`OPEN_DM_EXTRA_ARGS`.
 
 ### 3.3 Kernel/DTB/modules (if kernel/patches/dts changed)
 - First full build (once, fills the docker volume): `kernel/sunxi/build.sh`
@@ -122,7 +121,7 @@ It does: wait for the device (Android/FEL), recovery from a stale FEL if needed,
 a ready FEL, start UART capture, `fel-boot.sh`, log stream/summary.
 ```bash
 # from the repository root
-kernel/sunxi/fel-cycle.sh /tmp/opencode/uart.log
+kernel/sunxi/fel-cycle.sh /tmp/uart.log
 ```
 - Requires ADB reachable at `192.168.50.147:55555` when the device is in stock.
 - On completion/idle it prints the log tail with markers (`opendm858 init`, `disp_init finish`, panic/trace, etc.).
@@ -192,10 +191,11 @@ Practical notes:
   output can be interleaved with the prompt/commands. Press Enter to see the prompt, and type commands as usual.
 - For the usual environment you can run `. /etc/profile` (PATH, prompt `dm858#`).
 - Useful commands: `dmesg`, `ls /dev/spidev*`, `lsmod`, `cat /proc/fb`, `ps`, `mount`, and the utilities present in the
-  initramfs (`devmem`, `hy3131_tool`, `hy3131_rd`, `opendm858`, `reboot-efex`, etc.). Note that the main `opendm858`
-  instance may already be running.
-- To go to FEL from our Linux you can run `reboot efex` (or `reboot fel`): the kernel writes the FEL magic to the RTC
-  and reboots into FEL mode.
+  initramfs (`devmem`, `opendm858`, `reboot-efex`, etc.). Note that the main `opendm858` instance is already running.
+- To go to FEL from our Linux you can run `reboot efex` (or `reboot fel`) while the stock loader is in the eMMC: the
+  kernel writes a flag to the SoC's RTC and resets, and the stock's boot0 reads it and enters FEL. OpenDM858's own
+  loader does not look for the flag, so an installed meter starts again
+  ([dm858-boot.md](dm858-boot.md#the-pieces)).
 - `fel-cycle.sh` opens the UART log itself for the duration of the cycle; for a manual interactive session it is more
   convenient to use `fel-boot.sh` separately and keep a terminal connected to the UART.
 
@@ -232,8 +232,8 @@ Notes:
 ## 6. What should happen after boot
 - U-Boot -> kernel (6.12, `-opendm858`) -> initramfs `/init` (busybox) load in turn.
 - `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), reset the display path and modprobe the display modules (mainline DRM),
-  `devmem` PE5=HIGH, passive HY3131 probe/scan (if `/dev/spidev*` exists), wait for `/dev/fb0`, `kdgraphics`, start the
-  UI.
+  `devmem` PE5=HIGH, wait for `/dev/fb0`, `kdgraphics`, start the UI. With `OPEN_DM_HY_PROBE_DEBUG=1` set in it, it
+  first reads the HY3131's registers onto the UART.
 - On UART: boot messages, `opendm858 init: ...` logs, the marker `opendm858 init: shell available on ttyS0` and an
   interactive shell available on `ttyS0` (see 5.4). On the screen (if the display works) the UI starts.
 - If a spidev is present, the UI starts with the hardware front end (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
@@ -254,8 +254,6 @@ Notes:
 - **No `/dev/ttyUSB0` or an empty UART log**: set `UART=/dev/ttyUSBx`, check permissions/cable/the 115200 speed.
 - **The panel is black, but UART is alive**: a display/backlight/init problem - check the UART and
   `docs/dm858-display.md`.
-- **Writing to 595**: enabled in the initramfs by default (`--actuate-595`), since it was verified on hardware by the
-  user. If needed, you can change the start-up via `OPEN_DM_EXTRA_ARGS` or rebuild the initramfs.
 
 ## 8. Safety
 - RAM/FEL only: nothing is installed, and a power cycle boots what the eMMC holds. The development boot does write
@@ -265,6 +263,6 @@ Notes:
   read-only before anything mounts it, and reboots into FEL when the host gives no answer, so the next `fel-boot.sh`
   reaches the meter again. A meter left running is booted without the guard (`kernel/sunxi/test-image.sh`: the eMMC
   read-only alone): with it, any short gap in the network sends the meter to FEL.
-- Do not actuate 595 without a confirmed layout/safe state (the initial latch state is unknown). HY3131 configurations
-  and mode selection are applied according to the implemented stock logic with the limits in force.
-- Forbidden ranges (**10A/r6**, **Ω 2WR r6**) are blocked in software. Do not try to bypass the protection.
+- The booted system is a working meter: from its start it sets the relays and the HY3131 for the function and the range
+  on the screen, every range of the DM858 included. Keep the leads off anything dangerous while you try a change to the
+  front end.

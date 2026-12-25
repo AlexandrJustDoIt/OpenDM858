@@ -23,11 +23,13 @@ how to add a screen, the fonts, and the scripts that test it.
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
   | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - and the settings: those three at the rail's right end, the slot beside the handle empty) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
-  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its specification, the limit test, the bar graph |
-  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
+  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its specification, the bar graph with the limits on it |
+  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the limit test, the power functions' energy, what SENSOR reads by and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
   | `pages.slint` | the screens in the body (Functions, 2ND), the install question, the keyboards |
+  | `measure.slint`, `point.slint`, `pickers.slint` | the popups over the settings: the calibration's measurement, a point of a user's sensor, the date and the time |
+  | `connections.slint`, `circuit.slint` | the wirings: the posts with the leads to a part, and the circuits Help shows for current and power |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
@@ -96,12 +98,12 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
   volts' 40 V; DC power's from the centre. A frequency and a period
   have no bar: the duty cycle and the pulse width stand there.
-- **The section** under it shows one of six views on one frame, picked by its tabs (`App::section`, kept in the
-  settings): the trend, the histogram, the statistics, the limit test, the energy in the power functions, and the
-  2ND measurement where the front end has one (`App::section_shown`: elsewhere the trend stands for the last
-  two). The tab
-  row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
-  against. Cursors and a look back belong to the trend: another tab returns it to now.
+- **The section** under it shows one of seven views on one frame, picked by its tabs (`App::section`, kept in the
+  settings): the trend, the histogram, the statistics, the limit test, the energy in the power functions, what SENSOR
+  reads by while it measures, and the 2ND measurement where the front end has one, which is the simulated one
+  (`App::section_shown`: elsewhere the trend stands for the last three). The tab row says what CLEAR resets ("65322
+  readings in 54:26") and, while REL is on, the reference the values are shown against. Cursors and a look back belong
+  to the trend: another tab returns it to now.
   - *Trend:* the readings in columns of time; behind them the average since the last clear as a line and one
     standard deviation either side of it as a band; the limits as lines, REL's zero dashed. At its right the
     highest, the average and the lowest reading as arrows on the plot's own scale with their values, and the
@@ -139,6 +141,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     over that time, and when the count began (its date too from the next day on); and, while there was any, the time
     the readings had no number, which the sums leave out (`core::energy`). It counts while the readings run free, not
     while held or triggered.
+  - *Sensor* (while SENSOR measures): what it reads by ([The Sensor tab](#the-sensor-tab)).
   - *2nd:* a second function on the same input: its function (a button that opens the functions to pick from),
     SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
 - **The function keys** along the bottom: DC and AC volts, current and power, then resistance, capacitance,
@@ -626,7 +629,7 @@ a second (`BUSY_AFTER` in `app/text.rs`) passes with no reading on it, the read-
 of another path. Its last cell runs two neighbouring segments round the ring instead, until the reading comes. The
 core says when the path moved (`Snapshot::path_moved`); a hold, a Single and a program keep the last reading on show,
 as they asked for it. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
-closest to it (five of the 51 Hz panel's): the live loop draws each step at once, as it draws a touch, so that every
+closest to it (eight, at 79.75 Hz): the live loop draws each step at once, as it draws a touch, so that every
 step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
 segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
 f 32, g 64), built by `src/meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a

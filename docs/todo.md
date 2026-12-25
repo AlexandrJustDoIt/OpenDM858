@@ -39,28 +39,32 @@ settled under 0.05 degrees C a minute over 3 minutes, warming again over 0.15 ([
 ### The calibration's guided step on the other functions
 
 The user's calibration points are checked on the meter on DC volts 100 mV: a +130 mV point measured from the
-generator moves the range's reading there from 129.80 mV to 130.00 mV, the switch and RESET bring the factory's back.
+generator moves the range's reading there from 129.80 mV to 130.00 mV; the factory's point chosen again, or RESET,
+brings the old reading back.
 AC volts, the ohms and the currents go through the same step and decode and are not tried.
 
 - **To check:** a point on each with a reference on the input, the reading against the reference after it.
 
-### The first reading after 1 V to 10 V
+### The 50 MOhm range's scale
 
-Seen on the meter, DC volts with 0 V on the input from a generator switched on a second before: the first reading
-after a step from the 1 V range to 10 V read +408 mV, the next two +22.6 and +2.1 mV, then the input's 0.3 mV - about
-300 ms to settle, where the core's settle time for that change is shorter. The same step with the input steady for a
-while read clean. It matters wherever the range steps up through 10 V: the trend and the statistics keep the stray
-reading.
+The top ohm range's calibration file goes to 100 MOhm, and the decode takes its largest point for the range's 50 MOhm
+([dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)): by all evidence it reads half.
 
-- **To find out:** the settling after that change against what the input did just before (open, hum, a step), and
-  the other steps into the divider's ranges.
-- **Then:** settle times that cover it, or a settle that waits for two conversions in a row to agree.
+- **To check:** a resistor of 5 to 10 MOhm on the 10 MOhm range, then on 50 MOhm set by hand.
+- **Then:** the file's own scale for that range (`calibration::file_full_scale`), 2-wire and 4-wire.
+
+### AC current's relay bytes on 1 A and 3 A
+
+The stock was captured with relay byte 2e on 1 A and 06 on 3 A, where OpenDM858 writes 06 and 02
+([dm858-595-map.md](dm858-595-map.md)). 2e is the byte of 10 and 100 mA, whose shunt is the 10 Ohm one.
+
+- **To find out:** the stock's bytes on both ranges once more, settled, with a current flowing.
 
 ### Capacitance on a film capacitor
 
-Capacitance measures as the stock does, on the factory's points (docs/dm858-hy3131.md, item 4). An electrolytic a
-Keysight reads at 20.59 uF reads 4.7 % over on 100 uF - within what electrolytics do between methods, but not a test of
-the calibration.
+Capacitance measures as the stock does, on the factory's points
+([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)). An electrolytic a Keysight reads at 20.59 uF reads
+4.7 % over on 100 uF - within what electrolytics do between methods, but not a test of the calibration.
 
 - **To check:** a film or C0G capacitor near the middle of each range against a reference meter (the calibration's own
   error), and each range's scatter against the fourth digit's half count (docs/resolution.md).
@@ -125,8 +129,10 @@ have no peak hold yet. To find out on a current source with pulses, then the sam
 
 ### Frequency on whole cycles
 
-FREQ and PERIOD restart the counter every 55 ms and read it mid-cycle: a cycle of quantization in every window. The
-chip's own gate - CTA preset, `CTF` at its end, as capacitance runs it - holds whole cycles only, good to one SYSCLK
-tick. A gate with no input edge yet does not start: CTA stays at its preset.
+FREQ and PERIOD restart the counter every 55 ms and read it mid-cycle: a cycle of quantization in every window. It is
+worst at mains frequency, where a window holds fewer than three cycles: 50 Hz is reported to read up to 5 Hz up and
+down (issue #127), and the windows simulated on a PC scatter as much. The chip's own gate - CTA preset, `CTF` at its
+end, as capacitance runs it - holds whole cycles only, good to one SYSCLK tick. A gate with no input edge yet does not
+start: CTA stays at its preset.
 
 - **To do:** FREQ and PERIOD on the chip's gates, with a gate long enough for the slowest input and a timeout for none.

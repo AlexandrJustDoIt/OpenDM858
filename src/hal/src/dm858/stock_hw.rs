@@ -1,15 +1,13 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Linux hardware front end for DM858: HY3131 over `/dev/spidev*` + 74HC595 bitbang over GPIO,
-//! applying stock-recovered HY3131+595 configuration on selection changes.
+//! The meter's front end on Linux: the HY3131 over `/dev/spidev*` and the relays' shift register (a 74HC595) over
+//! GPIO. A configure writes the selection's row and relay byte ([`stock_config`]); a read decodes what the chip
+//! measured, through the meter's calibration.
 //!
 //! # Safety
-//! The 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR verified;
-//! `docs/dm858-595-map.md`). All ranges are selectable — the DM858E's 3 A limit was a software
-//! restriction of the stock and the hardware is the same. 595 actuation is still **disabled by
-//! default** and must be explicitly enabled by the caller: the latch is unreadable, so the state is
-//! only what the cache says. HY3131 configuration writes are gated the same way.
+//! The chip and the relays are written only where the caller's [`ActuationPolicy`] allows it; its default allows
+//! neither. The relays' latch cannot be read back: their state is what was last written (docs/dm858-595-map.md).
 
 #![cfg(target_os = "linux")]
 
@@ -56,11 +54,7 @@ impl Shift595 for Noop595 {
     }
 }
 
-/// Best-effort decode of HY3131 AD1 raw count from unpacked acquisition bytes.
-///
-/// Observed (2WR, 100 Ω range): AD1 bytes [0..3] behave as a little-endian 24-bit code
-/// in the lower 3 bytes (e.g. 1.1 Ω -> ~0x0361xx, open -> 0x7ffffe). This mapping is
-/// provisional and requires validation/calibration across ranges and modes.
+/// AD1's conversion, AD1<23:0> at R00-R02 (signed, little-endian).
 fn decode_ad1_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
     let s = ad.as_slice();
     if s.len() < 3 {
@@ -71,10 +65,8 @@ fn decode_ad1_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
     Some(v)
 }
 
-/// Provisional overload detection for decoded raw AD1 count (near full-scale).
-/// With the calibration points loaded the value check in `decode_calibrated` (over fs * overrange)
-/// is the real detector; this raw threshold only catches codes at the ADC rails — the ohm amp's
-/// open-circuit reads 0x7ffffe. Both polarities, since cali points go to -100 % as well.
+/// AD1 at its rails, either way: too much whatever the calibration's points say (an open input on the ohm ranges reads
+/// 7FFFFEh). Short of them the value tells, against the range's end (`decode_points_as`, `decode_resistance`).
 fn ad1_overload_raw(raw_count: i32) -> bool {
     raw_count >= 0x007F_F000 || raw_count <= -0x007F_F000
 }
@@ -156,10 +148,9 @@ fn full_of(pts: &[CalPoint]) -> f64 {
     pts.iter().map(|p| p.ref_value.abs()).fold(0.0, f64::max)
 }
 
-/// Which calibration file a configuration's decode uses: `None` for those that need none (the counters' frequency is
-/// a count against the crystal). The sensor has none yet: its circuit constants are provisional. The two top current
-/// ranges, 3 A and 10 A, share the stock's top file, index 5 - neither model has a sixth: the DM858E's is its 3 A
-/// calibration (the fine row), the DM858's its 10 A one (the coarse row).
+/// Which calibration file a configuration's decode uses ([`super::calibration::file_of`]): `None` for those without one
+/// of their own - the counters' frequency is a count against the crystal, a thermocouple reads by DC volts' 100 mV file
+/// ([`sensor_as_dcv`]), power by its own scales ([`FrontEnd::power_scales`]).
 fn cal_file_of(cfg: &Config) -> Option<(u8, u8)> {
     super::calibration::file_of(cfg.function, cfg.range)
 }
@@ -195,10 +186,6 @@ fn interp_cal(count: f64, pts: &[CalPoint]) -> Option<f64> {
     super::calibration::along(pts.iter().map(|p| (p.adc, p.ref_value)), count)
 }
 
-/// Provisional HY3131 acquisition decode.
-///
-/// Returns `(value_in_display_units, overload)` when a preliminary decode is available.
-/// This is intentionally conservative: unknown modes/ranges return `None`.
 /// The fast converters' data register, AD2<23:0> at R03-R05 (signed, little-endian): AD2's conversion, or AD3's with
 /// SDO23 set (R34).
 fn decode_ad2_count_raw(ad: &super::frontend::AdRaw) -> Option<i32> {
@@ -277,6 +264,9 @@ fn overlay(pairs: &mut Vec<(u8, u8)>, patches: &[(u8, u8)]) {
     }
 }
 
+/// AD1's conversion as the configuration's value, in the base unit, and whether it is over the range: DC volts and
+/// current, resistance, continuity and the diode, and a thermocouple's EMF as DC volts ([`sensor_as_dcv`]). `None` for
+/// the functions decoded elsewhere: AC on the RMS converter (`read_acv_rms`), the counters, the capacitance, power.
 fn decode_reading(
     config: Config,
     ad: &super::frontend::AdRaw,
@@ -288,7 +278,7 @@ fn decode_reading(
     let lpf = decode_lpf_count_raw(ad).unwrap_or(0);
     let rms = decode_rms_count(ad).unwrap_or(0.0);
     let raw = match config.function {
-        // Temporary stopgap: ACV AD2 causes autorange runaway due to range config issue.
+        // (AC volts are read from the RMS converter, `read_acv_rms`: none comes here)
         WireFunction::Acv => raw1,
         _ => raw1,
     };
@@ -366,8 +356,7 @@ fn decode_resistance(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
         dbg.push_str(&format!("cal=none func={func} range={range} fs={fs:.6}"));
     }
 
-    // Fallback provisional scaling when calibration files are unavailable.
-    // Note: fallback uses corrected count in stock-cal space; coefficients may need tuning.
+    // without the calibration file: a nominal scale, and the core flags the reading uncalibrated (`calibration_id`)
     let ohms = match (config.function, range) {
         (WireFunction::Cont, _) => count * (fs / 8_388_607.0),
         (_, 0) => count * (1.1 / 221_800.0),
@@ -391,9 +380,8 @@ fn sensor_as_dcv(config: Config) -> Config {
     }
 }
 
-/// DCV/ACV decode using stock calibration points when available.
-/// The cali interpolation shared by the decodes, without a fallback (for functions whose count is
-/// not an AD1 code, like capacitance's comparator period).
+/// A count through its range's calibration points, for DC volts, DC current and capacitance; `None` without the file:
+/// capacitance cannot do without, DC volts and current have a nominal scale besides ([`decode_calibrated`]).
 fn decode_cal(config: Config, count: f64, user: &UserCal, dbg: &mut String) -> Option<(f64, bool)> {
     let func = config.function as u8;
     let range = config.range as u8;
@@ -439,10 +427,6 @@ fn decode_points_as(
     Some((v, overload))
 }
 
-/// Calibration-interpolated AD1 decode, shared by DCV and DCI (DC V and DC A are the
-/// same AD1 rows): `cali_{func}_{range}.cal` points map the count to display units. DCV is verified on
-/// the unit; for DCI the count space (raw, as DCV uses) is provisional until checked - the debug line
-/// shows both raw and count for that.
 /// The count lies past the configuration's outermost calibration points: its value extends their outer segment.
 fn past_the_points(config: &Config, count: f64, user: &UserCal) -> bool {
     cal_file_of(config).and_then(|(f, r)| load_cal_points(f, r, user)).is_some_and(|(pts, _, _)| outside(count, &pts))
@@ -466,6 +450,8 @@ fn outside(count: f64, pts: &[CalPoint]) -> bool {
     count < lo || count > hi
 }
 
+/// DC volts' and DC current's count, AD1's, through the range's calibration points (`cali_{func}_{range}.cal`), and
+/// without the file by a nominal scale, which the core flags uncalibrated.
 fn decode_calibrated(config: Config, count: f64, user: &UserCal, dbg: &mut String) -> Option<(f64, bool)> {
     if range::full_scale(config.function, config.range) <= 0.0 {
         dbg.push_str(&format!("fs=invalid func={} range={}", config.function as u8, config.range as u8));
@@ -474,7 +460,7 @@ fn decode_calibrated(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
     if let Some(out) = decode_cal(config, count, user, dbg) {
         return Some(out);
     }
-    // Fallback provisional linear scaling.
+    // without the calibration file: a nominal scale
     let fs = range::full_scale(config.function, config.range);
     let v = count * (fs / 8_388_607.0);
     if !v.is_finite() {
@@ -504,7 +490,7 @@ fn decode_diode(config: Config, count: f64, user: &UserCal, dbg: &mut String) ->
     } else {
         dbg.push_str(&format!("cal=none func={func} range={range} fs={fs:.6}"));
     }
-    // Fallback: provisional linear scale (uncalibrated).
+    // without the calibration file: a nominal scale
     let v = count * (fs / 8_388_607.0);
     if !v.is_finite() {
         return Some((f64::INFINITY, true));
@@ -620,11 +606,6 @@ impl ActuationPolicy {
     }
 }
 
-/// Real front end using stock-recovered HY3131+595 scheme.
-///
-/// On `configure`, computes the stock config for the requested (function, concrete range, rate)
-/// and applies it in stock order: HY3131 `ADCInitial` (26 pairs) then 595 byte when `m_595Mode`
-/// changes. Every range of the DM858 is selectable.
 /// The HY3131's die sensor read in place of the measurement (datasheet 12.4): AD1 on the sensor's two outputs in turn
 /// (SAD1I 10, then 11), their difference free of the sensor's offset. Whatever the row, AD1 runs the Sensor row's
 /// setup for it - timing, input gain, reference - so every function reads the codes the Sensor function's cold
@@ -700,6 +681,9 @@ const CAP_RAMP_LATE: Duration = Duration::from_millis(500);
 /// ... and looks at INTF further apart than this may miss one of AD1's 25 ms conversions: that charge is not counted.
 const CAP_RAMP_LOOK: Duration = Duration::from_millis(20);
 
+/// The meter's front end. A configure computes the row and the relay byte of the function, the concrete range and the
+/// rate, and writes them in the stock's order: the HY3131's 26 register pairs (its `ADCInitial`), then the relay byte
+/// if it changed (its `m_595Mode`).
 pub struct StockFrontEnd<R: Shift595 = Noop595> {
     spi: spidev::SpiDev,
     /// The calibration the decode reads by: the user's edits and the crystal's figure, as the app has them in force.
@@ -740,9 +724,8 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     cap_gate_at: Option<std::time::Instant>,
     cap_ramp: CapRamp,
     cap_history: cap::RampHistory,
-    /// FREQ/PERIOD gate state: the 53.3 ms gate window (preset 0xFC0000) is harvested after it
-    /// has finished and several windows accumulate before a publication (one window at 1 kHz
-    /// holds 53 periods, i.e. ±2% of one count of noise).
+    /// FREQ and PERIOD: when the running counter window was started. A window is harvested once it is 55 ms old, and
+    /// several are summed before a publication (`read_counter`).
     freq_restart_at: Option<std::time::Instant>,
     /// The TMP275 beside the jacks, the thermocouples' cold junction (none without TWI4), and its last reading.
     cj_sensor: Option<Tmp275>,
@@ -1030,11 +1013,11 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 
     /// Frequency/period from the HY3131 counter: R15..R1D hold CTC, CTB
-    /// and CTA (a u24 each). The counter is preset to 0 (like the CAP window - the datasheet's
-    /// 0xFC0000 gate preset leaves the counter stuck at the preset on this hardware, CTA frozen
-    /// at 0xFC0000) and restarted after each harvest, so a window covers the time since the
+    /// and CTA (a u24 each). The counter is preset to 0 (the datasheet's 0xFC0000 gate preset left it
+    /// stuck at the preset on these rows, CTA frozen at 0xFC0000; capacitance's gate has a preset of its
+    /// own, `cap::GATE_PRESET`) and restarted after each harvest, so a window covers the time since the
     /// previous one; several windows accumulate before a publication (one window at 1 kHz counts
-    /// 53 periods - ±2% of one count of noise) and the published value stands in between.
+    /// 55 periods, one of which is 2 %) and the published value stands in between.
     fn read_counter(&mut self, period: bool) -> Result<RawReading, FrontEndError> {
         let now = std::time::Instant::now();
         let mut dbg = String::from("freq ");
@@ -1428,10 +1411,6 @@ impl<R: Shift595> StockFrontEnd<R> {
         Some(t)
     }
 
-    /// ACV/ACI over the HY3131 hardware RMS: R09-R0D (bytes 9-13 in acq_data R00..R0F), 37-bit unsigned.
-    /// sqrt(RMS) full scale is 262144 (2^18); scaled to the cali ADC space of the
-    /// function (cali_1_* / cali_3_*). The scales are verified on the unit for ACV; ACI assumes the
-    /// same (its cali points sit in the same count space).
     /// The acquisition bytes and their time (ns since `epoch`) when they hold a conversion not read before; `None`
     /// while the chip has not finished the next one.
     fn new_conversion(&mut self) -> Result<Option<([u8; 16], u64)>, FrontEndError> {
@@ -1515,6 +1494,9 @@ impl<R: Shift595> StockFrontEnd<R> {
         Ok(())
     }
 
+    /// AC volts and AC current from the RMS converter's mean square, R09-R0D (bytes 9-13 of the block), 37 bits: its
+    /// square root, a hundredfold, is the count the factory's points are written in (`cali_1_*`, `cali_3_*`), on every
+    /// range of both.
     fn read_acv_rms(&mut self, bytes: [u8; 16], at: u64) -> Result<RawReading, FrontEndError> {
         let ad = super::frontend::AdRaw { bytes, len: 16 };
         let s = ad.as_slice();
@@ -1563,8 +1545,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         if let Some((pts, path, max_ref)) = load_cal_points(file.0, file.1, &self.cal.user()) {
             // the full scale the file's references are written for: the model's top range for 3 A and 10 A
             let file_fs = cal_full_scale(&self.config, model::model());
-            // ACV RMS sq is in a common 0..SQ_FS space across ranges; cali adc points are in the
-            // same ADC count space. Use fixed scale 100.0 (empirically matches stock/DM across ranges).
+            // every range's root fills the same span, and the points are written in a hundred times it
             let scale = 100.0_f64;
             let count = sq * scale;
             dbg.push_str(&format!("cal={path} count={count:.0} scale={scale:.4} "));
@@ -1602,13 +1583,10 @@ impl<R: Shift595> StockFrontEnd<R> {
     }
 }
 
-/// The conversion restarts with the new row (AD1 is enabled last — the stale-filter fix)
-/// and its first result lands about one conversion later. Reading before that returns the
-/// previous configuration's value, which made autorange walk back down and chatter the relays
-/// (observed in DCI above 1.2 A: a relay click per range and no settle on the 3A range). Wait
-/// the rate's conversion period (the FR-05 timings: ~400/200/100 ms for S/M/F).
-/// The settle time a configure needs. It is kept as a deadline, not a sleep: reads return
-/// "not ready" until it passes, so the UI thread is never blocked by an input change.
+/// How long after a configure [`FrontEnd::read`] has no reading, in ms: the converter restarts with the new row, and a
+/// read before its first result returns the previous configuration's value (on DC current above 1.2 A autorange walked
+/// back down on one, a relay click a range). It is a deadline, not a sleep: nothing waits here. The functions watched
+/// by the chip's flags (`native.rs`) take the timing table's settling (`timing::settle`) in its place.
 fn settle_ms(rate: WireRate) -> u64 {
     match rate {
         WireRate::Slow => 450,
@@ -1642,8 +1620,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
                 Ok(())
             }
             Err(stock_config::StockError::AutoRangeUnresolved) => {
-                // Engine should resolve autorange before calling with concrete index in normal flow,
-                // but if it passes -1, we cannot compute stock config. Keep config, report error.
+                // autorange is the core's, which configures concrete ranges: -1 has no row
                 self.last_error = Some("autorange unresolved for stock config".into());
                 Err(FrontEndError::Invalid)
             }
@@ -1665,7 +1642,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             }
             self.settle_until = None;
         }
-        // HY3131 acquisition decode is preliminary (format/calibration still being validated).
+        // the chip was not configured: its registers say nothing of the selection
         if !self.policy.hy3131 {
             return Err(FrontEndError::Unsupported);
         }
@@ -2095,8 +2072,6 @@ mod tests {
         assert!((v - 1.0).abs() < 1e-9, "{v}");
     }
 
-    /// A point of the user's past full scale (130 mV on 100 mV) adds a segment and rescales nothing: the factory's
-    /// largest reference stays the range's full scale.
     /// The die sensor by HYCON's calculation: the two outputs' half difference; one known temperature gives the gain,
     /// and the code follows the absolute temperature less 3.15 K from there - codes measured on a meter (TCode 335 168)
     /// taken as 25 C read 25 C, a kelvin more is the gain's codes more.
@@ -2121,6 +2096,8 @@ mod tests {
         assert_eq!(sensor_as_dcv(cfg(WireFunction::Ohm2, 3)), cfg(WireFunction::Ohm2, 3));
     }
 
+    /// A point of the user's past full scale (130 mV on 100 mV) adds a segment and rescales nothing: the factory's
+    /// largest reference stays the range's full scale.
     #[test]
     fn a_users_point_past_full_scale_rescales_nothing() {
         use super::model::Model;

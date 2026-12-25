@@ -4,12 +4,12 @@
 #
 # uart-key.sh: type into the DM858 UART0 console (CH340, 115200 8N1).
 #
-#   kernel/sunxi/uart-key.sh "run boot_normal"        # text + newline
+#   kernel/sunxi/uart-key.sh "run boot_recovery"      # text + newline
 #   kernel/sunxi/uart-key.sh --raw " "                # exactly these bytes, no newline
 #
-# The U-Boot shell it reaches (uart-react.sh presses the key for its prompt) can boot the stock
-# (`run boot_normal`), the recovery slot (`run boot_recovery`) or enter FEL (`efex`) whatever
-# state the meter is in.
+# The stock loader's U-Boot shell (uart-react.sh presses the key for its prompt) can boot the stock
+# (`run setargs_mmc boot_normal`), the recovery slot (`run boot_recovery`) or enter FEL (`efex`)
+# whatever the flags say. OpenDM858's U-Boot has none of the three.
 set -eu
 dev=${UART:-/dev/ttyUSB0}
 raw=""

@@ -4,7 +4,7 @@
 # build-wpa-supplicant.sh - build the WiFi userspace tools for the meter's dongle (ARMv7, static):
 # wpa_supplicant and iw, the scanner behind the SSID list.
 #
-# The image needs a supplicant to join a network (Menu -> Network -> WiFi Config) and iw to list the
+# The image needs a supplicant to join a network (Settings > Network) and iw to list the
 # networks it sees; dropbear-arm next to this script is the same kind of deal: small userspace tools
 # cross-built in the kernel container and packed into the initramfs (initramfs.sh takes them when they
 # are here). Built against libnl's static nl80211 (the cfg80211 drivers need it), internal TLS -

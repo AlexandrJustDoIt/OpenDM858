@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The settings: what each of their sections and pages holds, as the screen shows it. Ten sections in the column at
+//! The settings: what each of their sections and pages holds, as the screen shows it. The sections in the column at
 //! the left (it scrolls); the open one's rows at the right, in groups - each group a card under a small title - and
 //! the pages that open from a row (the Wi-Fi networks, the hardware, a range's calibration and the step that measures
 //! a point of it, power's calibration steps). A row is a name, a dim line about it, and what it holds at the
@@ -749,7 +749,7 @@ pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
     crate::keyboard::units_of(app.meter.settings().unit())
 }
 
-/// The limit test's rows, in Settings > Measurement (with a line of explanation each: `notes`) and in the LIMITS panel:
+/// The limit test's rows, in Settings > Measurement (with a line of explanation each: `notes`) and on the Limits tab:
 /// the test and its limits, then its sound - on PASS, on FAIL, the steady time (three presets, or one typed: the
 /// fourth button shows it), the notes' length. Nothing to choose while the test is off or the beeper is; the steady
 /// time and the length neither while nothing sounds.

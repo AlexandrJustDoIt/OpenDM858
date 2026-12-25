@@ -346,9 +346,9 @@ fn flags_on(d: &BootDisk) -> Result<bool, String> {
 
 /// The image into the recovery slot so that no power cut leaves a half-written image that boots: the flags to the
 /// stock first (back as they were at the end), then the header sector blanked, the rest written and read back, and
-/// the header sector last. Stopped anywhere, the meter boots the image before, the new one, or the stock - with the
-/// slot empty and the flags clear, both loaders boot p6 (our U-Boot's bootcmd and the stock loader's normal path). A
-/// write that fails while the system runs puts `old` (the slot as it was) back the same way.
+/// the header sector last. Stopped anywhere, the slot holds the image before, the new one, or none - and with none,
+/// the flags clear, the stock loader boots the stock (p6), while ours has nothing it can start (docs/dm858-boot.md,
+/// Updating OpenDM858). A write that fails while the system runs puts `old` (the slot as it was) back the same way.
 pub(super) fn write_recovery(d: &BootDisk, img: &[u8], old: &[u8]) -> Result<(), String> {
     if img.len() <= 512 || !img.starts_with(b"ANDROID!") {
         return Err("not a boot image".into());

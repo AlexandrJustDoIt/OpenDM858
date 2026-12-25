@@ -12,10 +12,10 @@ out="$here/out"
 
 [ -d "$src" ] || {
   mkdir -p "$here/src"
-  # Prefer the offline tarball shipped in the tree; fetch only when missing.
+  # The tarball is fetched once and stays in src/, which git ignores; one that is there already is used.
   [ -f "$tarball" ] || \
     curl -fsSL -o "$tarball" "https://github.com/u-boot/u-boot/archive/refs/tags/v$ver.tar.gz"
-  # every downloaded source is pinned: uboot.sha256 is checked whether the tarball came from the tree or the net
+  # every downloaded source is pinned: uboot.sha256 is checked whether the tarball was there or came from the net
   sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
   (cd "$here/src" && sha256 -c ../uboot.sha256 >/dev/null) || { echo "$tarball: wrong checksum" >&2; rm -f "$tarball"; exit 1; }
   tar -xzf "$tarball" -C "$here/src"

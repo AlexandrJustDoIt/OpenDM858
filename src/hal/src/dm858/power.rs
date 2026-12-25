@@ -304,9 +304,9 @@ pub struct Out {
     pub band_share: f64,
 }
 
-/// The power functions' reading of every update (docs/components/DCPower.md, The design): the converters' zero on AGND
-/// after each start, the inputs, then a conversion per update by the rebuild; AC power takes its amps' RMS in windows
-/// of the upper chain on X squared.
+/// The power functions' reading of every update (docs/components/DCPower.md, The firmware): the converters' zero on
+/// AGND after each start, the inputs, then a conversion per update by the rebuild; AC power takes its amps' RMS in
+/// windows of the upper chain on X squared.
 #[derive(Clone, Debug)]
 pub struct PowerWatch {
     ac: bool,

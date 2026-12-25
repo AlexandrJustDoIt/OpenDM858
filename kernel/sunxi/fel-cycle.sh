@@ -4,6 +4,10 @@
 # fel-cycle.sh - wait for the DM858 to come up, switch it to FEL and boot the
 # current kernel/initramfs, streaming the UART log as it arrives.
 #
+# For a meter whose eMMC boots the stock system: its Android is asked for FEL
+# over adb. With OpenDM858 started from RAM on such a meter, `reboot efex` over
+# ssh and then fel-boot.sh do the same.
+#
 # If the SoC is stuck in a stale FEL session (the usual state after a boot that
 # hung inside the kernel), a USB port reset makes it reboot back into Android;
 # we then ask Android to re-enter FEL cleanly.

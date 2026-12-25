@@ -2,22 +2,14 @@
 /*
  * Copyright (C) 2026 Julian Decker
  *
- * Rigol DM858 bring-up device tree (Allwinner A40i-H / R40, sun8i).
+ * Rigol DM858 device tree (Allwinner A40i-H / R40, sun8i), on top of the SoC's sun8i-r40.dtsi.
  *
- * THIS IS A SKELETON, NOT THE BOARD'S DEVICE TREE. The stock DM858 runs Android on an Allwinner BSP kernel; its DTB is
- * the only complete description of the board and has not been read yet. Everything below is either part of the SoC
- * (sun8i-r40.dtsi) or an explicit, documented assumption:
+ * The evidence is the stock system: its device tree, its kernel log, its debugfs and registers, read on a running
+ * meter. ../../../docs/dm858-kernel.md lists what is on the board, where, and what shows it; the comments here give
+ * the reason for each value.
  *
- *   - UART0 on PB22/PB23 is the debug console. Common on R40 boards, not verified on the DM858.
- *   - UART3 on PG6/PG7 is the front panel (/dev/ttyS3 in the stock app). The tty number is the only evidence.
- *   - The storage is the 31.2 GB eMMC on SDC2 (mmc@1c11000, PC5..PC15), 8-bit: stock /proc/partitions shows
- *     mmcblk0 with boot0/boot1 and the partitions of docs/dm858-storage.md, behind /sys/.../1c11000.sdmmc.
- *     The bus width and the pin set are the SoC defaults of sun8i-r40.dtsi; not checked on the board.
- *   - The SD slot (MMC0, PF0..PF5) is not used by the stock partition table and stays disabled.
- *
- * Storage, PMIC, DDR, Ethernet, USB, display, the HY3131 bus and the relay lines are deliberately absent. Add
- * each one only after reading it from the stock DTB or measuring it; a wrong PMIC/regulator or display node is worse
- * than a missing one. See ../../../docs/dm858-kernel.md.
+ * Two parts of the front end have no driver of their own, as the application drives them: the HY3131 behind spidev
+ * (SPI3), and the relays' shift register (a 74HC595 on PE8, PE9 and PE10) through the GPIOs' sysfs.
  */
 
 /dts-v1/;
@@ -56,7 +48,7 @@
 	};
 
 	chosen {
-		/* Debug console assumption, see above. */
+		/* The debug console. */
 		stdout-path = "serial0:115200n8";
 		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 random.trust_cpu=on rdinit=/init rootwait panic=10";
 		/*
@@ -87,7 +79,7 @@
 	};
 };
 
-/* Debug console (assumed). */
+/* The debug console, on PB22/PB23. */
 &uart0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart0_pb_pins>;
@@ -152,7 +144,7 @@
 	status = "okay";
 };
 
-/* eMMC (SDC2): the stock system's root and data medium, see the header. The card is wired to
+/* eMMC (SDC2): the stock system's root and data medium (docs/dm858-storage.md). The card is wired to
  * the PMIC's rails; without a vmmc/vqmmc supply the driver rejects the card ("no support for
  * card's volts") and no partitions appear at all. The rails are already up (U-Boot powers the
  * board), so fixed regulators only tell the driver which voltages exist. */
@@ -482,9 +474,8 @@
 	/*
 	 * Panel control lines from the stock DM858 DTB (its lcd0 lcd_gpio_0/1 + lcd_switch). The stock drives
 	 * all three high and keeps them there (live PA_CFG2/PA_DAT confirms PA16/PA17 are outputs set high).
-	 * With the default_lcd panel driver (which does not toggle them) these simply hold the panel out of
-	 * reset/standby and powered. The mainline pio uses 3-cell GPIOs (bank, pin, flags); the previous
-	 * 2-cell hog was silently ignored.
+	 * The panel's driver toggles none of them: these hold the panel out of reset/standby and powered. The
+	 * mainline pio uses 3-cell GPIOs (bank, pin, flags); a 2-cell hog is silently ignored.
 	 */
 	lcd_pa16: lcd-pa16-hog { /* stock lcd_gpio_0 */
 		gpio-hog;
@@ -591,8 +582,8 @@
  * AXP221s PMIC (stock: I2C0 @ 0x34, axp22-regulator on 3.10). Regulators below
  * are set to the stock-enabled rails/voltages read from /sys/class/regulator on
  * the working stock system (always-on to match stock state and bring up rails in
- * absence of all mainline consumers). Exact HY3131 VDD supply mapping is TBD and
- * must be confirmed by measurement on 6.12.
+ * absence of all mainline consumers). Which rail feeds the HY3131 is not known; its
+ * supply is on while PE5 is high (analog_power above).
  */
 &i2c0 {
 	status = "okay";
@@ -719,7 +710,7 @@
 };
 
 /*
- * 10/100 Ethernet (bring-up): stock DM858 uses sun4i-emac at 0x01c0b000 with MDIO at
+ * 10/100 Ethernet: stock DM858 uses sun4i-emac at 0x01c0b000 with MDIO at
  * 0x01c0b080, PHY at address 0 (Motorcomm YT8512B, phy_id 0x00000128), 100/Full.
  * R40 uses the A10-compatible EMAC but needs SRAM A3-A4 mapped to EMAC (see &syscon).
  */
@@ -779,19 +770,12 @@
 };
 
 /*
- * Not enabled on purpose until verified:
- *
- *   &mmc0     SD slot, not in the stock partition table
- *   &gmac     Ethernet PHY, PHY address and RGMII/RMII mode (the stock uses the EMAC, not the GMAC)
- *   &ehci1/2, &ohci1/2, &usbphy   USB host ports and their VBUS regulators
- *   &rsb      RSB bus (AXP is on I2C0 on this board)
- *   relay/range control (stock sn74ahc.ko -> /dev/sn74ahc_ctl, GPIO mapping TBD)
- *   &pio      vcc-pa/pc/pd/pe/pf/pg supplies, LED and power GPIOs
+ * Off, as the board does not use them: &mmc0 (the SD controller, no slot is fitted) and &gmac (the network is on the
+ * EMAC). The pio's bank supplies are not named: its rails are always on.
  */
 
-/* USB host: the front USB port reads a flash stick (the update browser mounts it).
- * Both EHCI/OHCI pairs are enabled - which one the port hangs on is not traced yet,
- * and the phy runs without a vbus supply here (the port is powered in hardware). */
+/* USB host: the meter's port (a stick with files, a network adapter) is on ehci1 and ohci1; the second pair is
+ * enabled too. The phy runs without a vbus supply here: the port is powered in hardware. */
 &ehci1 {
 	status = "okay";
 };

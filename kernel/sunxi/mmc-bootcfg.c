@@ -1,18 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* mmc-bootcfg.c: eMMC boot-partition switch for the DM858 loader install (emmc-install.sh).
+/* mmc-bootcfg.c: shows and sets which part of the eMMC its boot source setting names.
  *
  *   mmc-bootcfg show [device]         print EXT_CSD[179] PARTITION_CONFIG
- *   mmc-bootcfg boot 0|1|2 [device]   BOOT_PARTITION_ENABLE: 0 = user area (the stock loader
- *                                     at sector 16), 1 = mmcblk0boot0 (our U-Boot), 2 = boot1
+ *   mmc-bootcfg boot 0|1|2 [device]   BOOT_PARTITION_ENABLE: 0 = the user area, 1 = mmcblk0boot0, 2 = mmcblk0boot1
  *
  * This is EXT_CSD[179] PARTITION_CONFIG written with a SWITCH command (CMD6, write byte), the
  * same thing `mmc bootpart enable` of mmc-utils does. A tiny standalone tool because the unit
- * has no mmc-utils and the stock toybox cannot ioctl; it is compiled into the initramfs so
- * `default stock` / `default us` can flip the loader from Linux without a U-Boot detour.
+ * has no mmc-utils and the stock toybox cannot ioctl; it is compiled into the initramfs, where
+ * `emmc-install.sh loader show` prints what it reads.
  *
- * BROM order: if BOOT_PARTITION_ENABLE points at a boot partition, that partition is the boot
- * source (and wins over the user area); 0 falls back to the user data partition, where the
- * stock loader sits at sector 16 (8 KiB) - untouched by our install.
+ * The R40's boot ROM ignores the setting and the boot partitions: it loads the loader from sector 16
+ * (8 KiB) of the user area, the stock's or ours (docs/dm858-boot.md, OpenDM858's loader).
  */
 #define _GNU_SOURCE
 #include <errno.h>

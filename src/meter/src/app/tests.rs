@@ -616,7 +616,7 @@ fn pressing_the_current_function_again_keeps_the_trend() {
 
 #[test]
 fn clear_also_clears_the_engine_statistics() {
-    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE are one set of statistics to the user
+    // the section's CLEAR: the trend's numbers and MIN/MAX/AVERAGE are one set of statistics to the user
     let mut app = App::new();
     app.set_input(0.05);
     for _ in 0..5 {

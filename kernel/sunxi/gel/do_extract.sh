@@ -17,12 +17,12 @@
 # stock boot0 lives - the R40 BROM ignores eMMC boot partitions), and - unless told
 # otherwise - makes it the default boot. The image puts its parts where its header says (U-Boot's
 # standard addresses, kernel/sunxi/layout.env): the stock loader and our falcon loader
-# read the header. Only these two are written, and both are backed up
+# read the header. What these two replace is backed up
 # first: p10 to the stick; the stock loader (the first 4 MiB of the user area) into the meter
-# (/data/opendm858, where the System menu's boot choice finds it) and to the stick. Our loader
+# (/data/opendm858, where System > Starts with in the settings finds it) and to the stick. Our loader
 # goes in only if that copy of the stock one was kept: it boots the recovery slot whatever
 # the flags say, so the stock comes back only with the stock loader. The p6 magic (ANDROID!)
-# and the p9 flag are well known and come back with the boot choice in the System menu.
+# and the p9 flag, which make it the default, are well known and come back with Starts with: Stock.
 #
 # Files next to the GEL on the USB stick that change what happens:
 #   opendm858-stock-default.txt  keep the stock as the default boot: no flag, and the stock
@@ -136,7 +136,7 @@ if [ -n "$LOADER" ]; then
 	dd if="$UBOOT" of=$DISK bs=1024 seek=8 $NOTRUNC 2>&1 || err "loader write failed" 3
 	sync
 fi
-# a copy for the System menu's boot choice, which puts it at sector 16 when it switches to
+# a copy for System > Starts with in the settings, which puts it at sector 16 when it switches to
 # OpenDM858 - the GEL's, also when the stock loader stays
 if [ -f "$UBOOT" ]; then
 	mkdir -p "$KEEP" 2>/dev/null

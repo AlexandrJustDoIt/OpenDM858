@@ -17,7 +17,8 @@
 //! - the converter's rail: a value beyond it reads as the rail, flagged saturated;
 //! - counter gates that end on a whole input cycle (the HY3131's counter is reciprocal), and no signal when none
 //!   comes;
-//! - the thermocouple's cold-junction phases, during which the converter reads the junction and no EMF.
+//! - a thermocouple's EMF against its cold junction, whose temperature comes with every conversion;
+//! - a die probe, which pauses the converter.
 //!
 //! Every conversion carries its truth: the input's mean over the aperture, and whether the configuration had settled
 //! for all the input the conversion holds. The input is set per function, as if each had its own source.

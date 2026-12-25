@@ -3,8 +3,8 @@
 The HY3131 measures power itself: two fast converters that sample together, and a block that averages their
 product. The stock DM858 does not use it. This page is what the chip has for power (from the datasheet and its block
 diagram), what the board lets it see, everything that was measured on one meter, the model of the chip's AC/DC split
-that the measurements established, and the firmware built on it: the DC power and AC power functions of the front end
-and the core ([The firmware](#the-firmware); the screen's keys for them are still to come).
+that the measurements established, and the firmware built on it: the DC power and AC power functions
+([The firmware](#the-firmware)).
 
 ## The answer
 
@@ -30,8 +30,8 @@ the two readings is 22 % low, however accurate each one is. The chip's two fast 
 
 What it gives, against an independent truth (the meter's own DC volts, AC volts and DC current, read on their own
 rows): DC power within 0.08 %; steady AC from 50 Hz to 5 kHz within 0.1 to 0.4 %, about the truth's own uncertainty;
-a bandwidth of about 15 kHz. Not checked yet: the 1 A and 10 A ranges with real currents, the high-voltage taps with
-real voltages, and reactive loads.
+a bandwidth of about 15 kHz. Not checked: currents past 5 A, AC power from 1 A up, the high-voltage taps with real
+voltages, and reactive loads ([Still open](#still-open)).
 
 ## What the chip has
 
@@ -642,8 +642,9 @@ What the firmware does about it:
   chain would give the amps' RMS instead of the volts'. The AC current row already has AD2 on the amps.
 - **The AC volts stage for the volts** (SENSE, OP1, parts outside the chip, PB4): AC-coupled, so no DC; and it needs
   OP1, which the amps use.
-- **All three converters on, started on one edge**: AD1's offset would then be one known level, and AD1 could give
-  the DC volts beside the power. Not tried; whether AD1 running disturbs AD2 and AD3 is not known.
+- **AD1 for the DC volts beside the power**: started on one edge with the other two its offset is one level, and that is
+  how it reads Sense LO in DC power ([The volts at the load](#the-volts-at-the-load), with what it does to AD2's zero).
+  Taking the DC volts themselves from it was not tried.
 - **Both enables in one SPI write** (R26 and R34 are not neighbours; a write runs through the registers from its
   first address): the oscillator stop does the same without depending on the bus's timing.
 - **Another window.** `LPFBW` 111 (16384 samples): updates 9.4 a second, the blind band about 4 to 5.5 Hz. A larger
@@ -701,5 +702,6 @@ supply + ------- load + ==== load ==== load - ------- current jack
                  V jack               Sense LO
 
 supply - --------------------------------------------- COM jack
-``` Low voltage from an isolated supply only, while
-this is an experiment.
+```
+
+Low voltage from an isolated supply only: 40 V at most, never mains.

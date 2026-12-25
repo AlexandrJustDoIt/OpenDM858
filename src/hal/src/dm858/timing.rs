@@ -4,13 +4,13 @@
 //! The DM858's timing per configuration: the converter's period, how long a configure needs to settle, and how a
 //! reading combines conversions.
 //!
-//! The periods follow from the stock register rows and the datasheet's rate formulas (docs/dm858-hy3131.md, "From the
-//! datasheet"): AD1 converts every OSR1 x 30 SYSCLK ticks, twice that chopped (AD1CHOP = 1x); the RMS converter every
-//! OSR2 x (2 or 4) x OSR4 ticks, twice that with AD2's chopper. A test holds the table to the rows. The counter gates
-//! are ours: the stock gives frequency, period and capacitance no rate, so a gate is the rate's averaging window.
+//! The periods follow from the stock register rows (docs/dm858-hy3131.md, "From the datasheet"): AD1 converts every
+//! OSR1 x 30 SYSCLK ticks, twice that chopped (AD1CHOP = 1x), by the datasheet's formula; the RMS converter every
+//! OSR2 x OSR4 ticks, as measured ([`rms_ticks`]). A test holds the table to the rows. Capacitance has a gate and
+//! charges of its own (`cap.rs`). Frequency and period have no rate on the stock: here their gate is the rate's
+//! averaging window, while the driver sums counter windows of its own (`stock_hw`, `read_counter`).
 //!
-//! The settle times are provisional seeds, generous for the relays and the input's RC, to be measured on the meter and
-//! tightened per range.
+//! The settle times are measured on DC volts and generous for the relays and the input's RC on the rest ([`settle`]).
 
 use super::cap;
 use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
@@ -53,7 +53,7 @@ pub const fn rms_ticks(r26: u8, r29: u8) -> u64 {
     osr2 * osr4
 }
 
-/// A counter gate: the rate's averaging window, 25, 100 or 400 ms.
+/// Frequency's and period's gate: the rate's averaging window, 25, 100 or 400 ms.
 pub const fn gate_ticks(rate: WireRate) -> u64 {
     match rate {
         WireRate::Fast => SYSCLK_HZ / 40,
@@ -115,7 +115,7 @@ pub fn running_period_ns(cfg: &Config) -> u64 {
     ticks_ns(period_ticks(cfg) + if chopped { CHOP_SETTLE_TICKS } else { 0 })
 }
 
-/// The settling a configure needs (seeds) and the conversions to discard after it: at least one, as the first
+/// The settling a configure needs and the conversions to discard after it: at least one, as the first
 /// conversion after a switch may have begun before it.
 pub fn settle(cfg: &Config) -> (u64, u16) {
     use WireFunction as F;
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Slow)), 200.0);
         assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Fast)), 25.0);
         assert_eq!(ms(Config { chop: false, ..cfg(WireFunction::Ohm2, WireRate::Fast) }), 12.5);
-        // continuity at DCV's AD1 rate, not the stock row's 1.5625 ms (stock_config::rate_r22)
+        // continuity at the stock row's AD1 rate, the chip's fastest
         assert_eq!(ms(cfg(WireFunction::Cont, WireRate::Medium)), 1.5625);
         // the chopped rows as the chip runs them: the formula's period and 128 AD1 clocks
         assert_eq!(running_period_ns(&cfg(WireFunction::Ohm2, WireRate::Fast)), 25_781_250);

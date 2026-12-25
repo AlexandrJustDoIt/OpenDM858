@@ -119,7 +119,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut landed_at = 0u64;
     // The read-out's busy pattern is not paced either: a step that comes is drawn at once, as what the user does is.
     // A step stands a whole number of the display's frames, the number closest to the pattern's own step, so that
-    // every step stands as long as the others (100 ms: five of a 51 Hz panel's)
+    // every step stands as long as the others (100 ms: eight of the panel's, at 79.75 Hz)
     if display.is_some() {
         let frames = (app::BUSY_STEP.as_micros() as f64 / period as f64).round().max(1.0) as u64;
         app.busy_step_ns = frames * period * 1000;
