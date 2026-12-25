@@ -155,8 +155,8 @@ fn cal_file_of(cfg: &Config) -> Option<(u8, u8)> {
     super::calibration::file_of(cfg.function, cfg.range)
 }
 
-/// The full scale the configuration's calibration file writes its references for (`decode_points` rescales by it):
-/// its range's, but the top current file's is the model's top range ([`super::calibration::file_full_scale`]).
+/// The full scale the configuration's calibration file writes its references for (the decodes rescale by it): its
+/// range's, but the top ohm range's and the top current file's ([`super::calibration::file_full_scale`]).
 fn cal_full_scale(cfg: &Config, m: model::Model) -> f64 {
     super::calibration::file_full_scale(cfg.function, cfg.range, m)
 }
@@ -335,18 +335,19 @@ fn decode_resistance(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
             (config.function as u8, r as u8, fs)
         }
     };
+    let file_fs = cal_full_scale(&config, model::model());
 
     // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
     if let Some((pts, path, max_ref)) = load_cal_points(func, range, user) {
         if let Some(refv) = interp_cal(count, &pts) {
-            if let Some(ohms) = ref_to_ohms(fs, refv, max_ref) {
+            if let Some(ohms) = ref_to_ohms(file_fs, refv, max_ref) {
                 if !ohms.is_finite() {
                     dbg.push_str(&format!("cal={path} ref={refv:.6} ohms=inf"));
                     return Some((f64::INFINITY, true));
                 }
                 let overload = ohms.abs() > fs * range::overrange(config.function, config.range);
                 dbg.push_str(&format!(
-                    "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} ohms={ohms:.6} ov={overload}"
+                    "cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={file_fs:.6} ohms={ohms:.6} ov={overload}"
                 ));
                 return Some((ohms, overload));
             }
@@ -358,9 +359,9 @@ fn decode_resistance(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
 
     // without the calibration file: a nominal scale, and the core flags the reading uncalibrated (`calibration_id`)
     let ohms = match (config.function, range) {
-        (WireFunction::Cont, _) => count * (fs / 8_388_607.0),
+        (WireFunction::Cont, _) => count * (file_fs / 8_388_607.0),
         (_, 0) => count * (1.1 / 221_800.0),
-        _ => count * (fs / 8_388_607.0),
+        _ => count * (file_fs / 8_388_607.0),
     };
     if !ohms.is_finite() {
         return Some((f64::INFINITY, true));
@@ -2206,6 +2207,22 @@ mod tests {
         assert!(!past_overrange(&cfg(WireFunction::Dcv, 1), -1.19));
         assert!(past_overrange(&cfg(WireFunction::Dcv, 1), 1.3));
         assert!(past_overrange(&cfg(WireFunction::Dcv, 0), -0.13), "100 mV past its 120 mV");
+    }
+
+    /// The top ohm range measures with a tenth of the 10 MOhm range's test current, so an ohm is a tenth of the counts
+    /// there: its file's largest reference is 100 MOhm.
+    #[test]
+    fn the_top_ohm_range_s_file_runs_to_100_megohms() {
+        for (func, f) in [(4, WireFunction::Ohm2), (5, WireFunction::Ohm4)] {
+            let counts_an_ohm = |range: u8| {
+                let pts = cal_fixture(func, range);
+                let full = full_of(&pts);
+                let top = pts.iter().find(|p| p.ref_value == full).unwrap();
+                top.adc / ref_to_ohms(cal_full_scale(&cfg(f, range as i8), model::Model::DM858), full, full).unwrap()
+            };
+            let ratio = counts_an_ohm(5) / counts_an_ohm(6);
+            assert!((9.5..10.5).contains(&ratio), "{f:?}: {ratio}");
+        }
     }
 
     #[test]

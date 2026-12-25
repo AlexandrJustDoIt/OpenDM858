@@ -608,11 +608,13 @@ pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
 }
 
 /// The full scale a configuration's file writes its references for: its range's, but the top current file's is the
-/// model's top range - 10 A on the DM858, 3 A on the DM858E - for whichever of the two ranges reads through it.
+/// model's top range - 10 A on the DM858, 3 A on the DM858E - for whichever of the two ranges reads through it, and the
+/// top ohm range's is 100 MOhm: the stock runs that range to there, where the data sheet rates it to 50.
 pub fn file_full_scale(function: WireFunction, range: i8, m: Model) -> f64 {
     match function {
         WireFunction::Cont => 1000.0,
         WireFunction::Diode => 2.0,
+        WireFunction::Ohm2 | WireFunction::Ohm4 if range == 6 => 1e8,
         f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => super::range::full_scale(f, m.top_current() as i8),
         f => super::range::full_scale(f, range),
     }
@@ -1099,7 +1101,7 @@ mod tests {
     }
 
     /// The files' mapping: frequency, period and the sensor read by none; the top current ranges by file 5; the
-    /// top current file written for the model's top range.
+    /// top current file written for the model's top range, the top ohm range's for 100 MOhm.
     #[test]
     fn the_files_ranges_read_by() {
         assert_eq!(file_of(WireFunction::Freq, 0), None);
@@ -1109,6 +1111,9 @@ mod tests {
         assert_eq!(file_full_scale(WireFunction::Dci, 6, Model::DM858E), 3.0);
         assert_eq!(file_full_scale(WireFunction::Dci, 5, Model::DM858), 10.0);
         assert_eq!(file_full_scale(WireFunction::Dcv, 0, Model::DM858), 0.1);
+        for f in [WireFunction::Ohm2, WireFunction::Ohm4] {
+            assert_eq!([5, 6].map(|r| file_full_scale(f, r, Model::DM858)), [1e7, 1e8]);
+        }
     }
 
     #[test]

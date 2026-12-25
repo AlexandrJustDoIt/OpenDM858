@@ -218,7 +218,8 @@ For each configuration change:
 - **FM_UpdateConfig:** `5,6,2,5,1,0`
 - **595 settled:** `0x02` (b7..b0=`00000010`, Q=1: Q1, SER MSB-first: `0,0,0,0,0,0,1,0`)
 - **595 note:** transition 0x04->0x02, settled 0x02
-- **HY3131 source:** observed std 26, diff 1/26; match @0x52a58 r1
+- **HY3131 source:** observed std 26, diff 1/26; match @0x52a58 r1: AC volts', a step of the change. The range's own:
+  [dm858-595-hy3131-pairs-observed.md](dm858-595-hy3131-pairs-observed.md#notes-and-ambiguities)
 - **Step 1 (HY3131), 26 writes `[reg<<1, val]` in order:**
   `1400 1e00 1f00 20f6 21dd 2202 2303 2452 25d0 26b0 2795 2831 29f8 2a22 2b00 2c00 2dd0 2e88 2fa0 309c 31c7 3238 3320
   3400 3550 360c`

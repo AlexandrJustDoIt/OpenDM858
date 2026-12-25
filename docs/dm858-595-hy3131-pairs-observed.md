@@ -95,6 +95,9 @@ patched). **The correlation is approximate.** The raw strace is not in the repos
 ### Notes and ambiguities
 - **ohm 2WR's range names** are as they were called out during the capture, one range behind the index: 2 is 10 kohm
   and 6 is 50 Mohm, so the 50 Mohm called out last has no event of its own.
+- **The ohms' top range (index 6)** was caught on its own on 2026-12-25, set over SCPI: 2WR
+  `20c0 21cf 2216 2393 2485 2500 2600 2755 2855 2900 2a00 2b08 2c00 2d00 2e80 2f86 3080 31d0 323c 33a0`, 4WR the same
+  with `24a7`, the byte `0x02` on both - what OpenDM858 writes.
 - **Intermediate bytes:** temporary values were recorded on transitions (e.g. `0x07->0x04->0x00` for ACV->Auto,
   `0x06->0x1e` for DCI->Auto). The settled byte in the table is marked according to the meaning of the transition and
   agrees with the interactive session's.

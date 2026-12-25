@@ -45,14 +45,6 @@ AC volts, the ohms and the currents go through the same step and decode and are 
 
 - **To check:** a point on each with a reference on the input, the reading against the reference after it.
 
-### The 50 MOhm range's scale
-
-The top ohm range's calibration file goes to 100 MOhm, and the decode takes its largest point for the range's 50 MOhm
-([dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)): by all evidence it reads half.
-
-- **To check:** a resistor of 5 to 10 MOhm on the 10 MOhm range, then on 50 MOhm set by hand.
-- **Then:** the file's own scale for that range (`calibration::file_full_scale`), 2-wire and 4-wire.
-
 ### AC current's relay bytes on 1 A and 3 A
 
 The stock was captured with relay byte 2e on 1 A and 06 on 3 A, where OpenDM858 writes 06 and 02
