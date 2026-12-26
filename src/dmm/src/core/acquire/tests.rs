@@ -30,6 +30,8 @@ struct Rec {
     peaks: bool,
     /// a range whose conversions say the input is under it (a capacitor too small for a charge ramp)
     under: Option<i8>,
+    /// the conversions marked UNSTEADY while this is on (AC volts' DC draining, a load power cannot follow)
+    unsteady: bool,
 }
 
 impl Converter for Rec {
@@ -57,6 +59,9 @@ impl Converter for Rec {
             }
             if self.under.is_some_and(|u| self.epochs.get(&c.epoch).is_some_and(|cfg| cfg.range == u)) {
                 c.flags.insert(ConvFlags::UNDERRANGE);
+            }
+            if self.unsteady {
+                c.flags.insert(ConvFlags::UNSTEADY);
             }
             self.last = Some(*c);
         }
@@ -98,7 +103,16 @@ impl Rig {
     fn with(profile: Profile, seed: u64, setup: Setup, stale: bool) -> Self {
         let mut sim = SimConverter::new(profile, seed);
         sim.set_noise(1e-6);
-        let rec = Rec { sim, epochs: HashMap::new(), stale, last: None, pending: None, peaks: false, under: None };
+        let rec = Rec {
+            sim,
+            epochs: HashMap::new(),
+            stale,
+            last: None,
+            pending: None,
+            peaks: false,
+            under: None,
+            unsteady: false,
+        };
         let mut acq = Acquisition::new(rec, setup, 0).unwrap();
         acq.run(0);
         Self { acq, now: 0, rng: seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1, taken: Vec::new() }
@@ -476,6 +490,54 @@ fn ac_volts_overrange_and_peaks() {
     rig.acq.front_end_mut().peaks = true;
     let r = last(&mut rig, 0.05);
     assert!(r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD), "set by hand: OL, and why - {r:?}");
+}
+
+/// AC volts while the input's DC drains (UNSTEADY): no reading, the last one marked as the input's before, and no range
+/// down on it - but one up, at once. An input that stays unsteady is a reading without a value after 3 s, with its
+/// reason; one whose peaks are over a range set by hand is an overload right away.
+#[test]
+fn ac_volts_wait_for_an_unsteady_input() {
+    let acv = |range| Setup { function: Function::Acv, range, ..Setup::default() };
+    let go = |rig: &mut Rig, ns: u64| {
+        let (from, t) = (rig.readings().len(), rig.now + ns);
+        rig.run(t, 0, 0);
+        rig.readings()[from..].to_vec()
+    };
+    let mut rig = Rig::new(Profile::Ideal, 1, acv(Range::Auto));
+    rig.input(Function::Acv, 0.5);
+    go(&mut rig, S);
+    assert_eq!((rig.acq.range(), rig.acq.path_moved()), (1, None));
+    // a drain of two seconds, the signal smaller after it
+    rig.acq.front_end_mut().unsteady = true;
+    rig.input(Function::Acv, 0.05);
+    let asked = rig.now;
+    assert!(go(&mut rig, 2 * S).is_empty(), "nothing to go by");
+    assert!(rig.acq.path_moved().is_some_and(|t| t - asked < S / 4), "the reading on show is of the input before");
+    assert_eq!(rig.acq.range(), 1, "no range down");
+    rig.acq.front_end_mut().unsteady = false;
+    let r = go(&mut rig, S);
+    assert!(r.iter().all(|r| r.is_measurement() && (r.value - 0.05).abs() < 1e-9), "{r:?}");
+    assert_eq!((rig.acq.range(), rig.acq.path_moved()), (0, None));
+    // over the range meanwhile: up at once
+    rig.acq.front_end_mut().unsteady = true;
+    rig.input(Function::Acv, 5.0);
+    assert!(go(&mut rig, S).is_empty());
+    assert_eq!(rig.acq.range(), 2);
+    // it stays unsteady: said after 3 s, and over with it
+    let r = go(&mut rig, 4 * S);
+    assert!(!r.is_empty() && r.iter().all(|r| r.status.contains(Status::UNSTEADY | Status::OVERLOAD)), "{r:?}");
+    assert!(r[0].t_ns >= asked + 3 * S);
+    rig.acq.front_end_mut().unsteady = false;
+    go(&mut rig, S / 4);
+    assert!(go(&mut rig, S).iter().all(|r| r.is_measurement() && (r.value - 5.0).abs() < 1e-9));
+    // peaks over a range set by hand, and power, whose front end does its own waiting
+    let (hand, power) = (acv(Range::Index(0)), Setup { function: Function::DcPower, ..Setup::default() });
+    for (setup, peaks) in [(hand, true), (power, false)] {
+        let mut rig = Rig::new(Profile::Ideal, 1, setup);
+        rig.acq.front_end_mut().unsteady = true;
+        rig.acq.front_end_mut().peaks = peaks;
+        assert!(go(&mut rig, S).iter().any(|r| r.status.contains(Status::OVERLOAD)), "{:?}", setup.function);
+    }
 }
 
 /// The 100 mV range set by hand: peaks over it make its readings OL, PEAKS_OVER saying why - the value is not to be
@@ -1017,8 +1079,8 @@ fn rel_and_limits_judge_the_value_as_shown() {
 
 #[test]
 fn ac_readings_combine_in_quadrature() {
-    // the RMS converter gives a result every 13.3 ms: 7 to a Medium window, 30 to a Slow one
-    for (rate, n) in [(Rate::Medium, 7u16), (Rate::Slow, 30)] {
+    // the RMS converter gives a result every 53.3 ms: one to a Medium window, 7 to a Slow one
+    for (rate, n) in [(Rate::Medium, 1u16), (Rate::Slow, 7)] {
         let setup = Setup { function: Function::Acv, range: Range::Index(2), rate, ..Setup::default() };
         let mut rig = Rig::new(Profile::Ideal, 1, setup);
         rig.input(Function::Acv, 2.5);

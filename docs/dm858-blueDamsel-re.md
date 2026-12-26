@@ -198,6 +198,15 @@ after TBH1 paths that do not reach TBH2) -> 9b26c (log/exit without writing the 
 - When `lr!=0`, the selected path -> 9b2fc: `ADCInitial(this, &buf)` (26x`[reg<<1,val]`).
 - 9b306: if `m_595Mode(this+12) != sl` -> `write(fd_595,&sl,1)`, save `m_595Mode=sl`; otherwise nothing. Return.
 
+### 5.4 The rate on AC volts and AC current
+`cfg+20` is the rate there, 0 Slow, 1 Medium, 2 Fast (types 1 and 3), so by `0x528e9` R29 is `F0h` at Slow and `E0h` at
+Medium and Fast: `E0h` is what both functions were caught with, at Fast (6). What that does to a slow signal is in
+[dm858-hy3131.md](dm858-hy3131.md#the-filters-of-the-rms-converter).
+
+The program then shows the mean of the last 50, 20 or 2 results (Slow, Medium, Fast), every 400 ms at Slow and every
+50 ms at Medium. It drops the first 20 results after a change, and starts the mean over when a result lies more than
+0.3 % off it.
+
 ## 6. Against what the stock was seen to write
 
 From [dm858-captured-schemes.md](dm858-captured-schemes.md) and
@@ -254,10 +263,10 @@ changes in the middle of a gate is shown once as the mix of both.
 
 ## 9. Open
 
-- **Who sets the fields.** `structFuncConfig`'s `+4`, `+16` and `+20` and the flag at `+92` of `CRIGOL_ADC` come
-  from the callers (`FunctionManage`, `FM_UpdateConfig`), which were not traced. They matter in the index shift of
-  types 2 and 3 (`range == cfg[+4]`: the next row) and in the patches of R22, R29 and R33. `ui_to_stock` in
-  `stock_config.rs` says what OpenDM858 sets for each.
+- **Who sets the fields.** `structFuncConfig`'s `+4`, `+16` and `+20` (but for AC, 5.4) and the flag at `+92` of
+  `CRIGOL_ADC` come from the callers (`FunctionManage`, `FM_UpdateConfig`), which were not traced. They matter in the
+  index shift of types 2 and 3 (`range == cfg[+4]`: the next row) and in the patches of R22, R29 and R33. `ui_to_stock`
+  in `stock_config.rs` says what OpenDM858 sets for each.
 - **The bytes of types 3, 7 and 8** differ from what the stock was seen to write ([section
   4](#4-595-byte-selection-tbh1-cfg_type--cfg24-range--r4--cfg12)): either TBH1 is misread there, or something else
   writes them.

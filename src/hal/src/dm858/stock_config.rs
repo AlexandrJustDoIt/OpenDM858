@@ -760,9 +760,10 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         // amp's input offset showed up as ~+19 mA of real offset current through the loop; 0x10
         // sets the chopped R22=0x13, whose ~zero residuals the factory cal zeros imply.
         cfg16: if func == 2 { 1 } else { 0 },
-        // type1/3/9/10's patch takes cfg+20 to R29, how many samples the RMS converter averages (LPFBW): E0h on AC
-        // volts, as captured; F0h, four times as many, on the others
-        cfg20: if func == 1 { 1 } else { 0 },
+        // type1/3/9/10's patch takes cfg+20 to R29, how many samples the RMS converter's filters take (LPFBW). The
+        // stock puts AC volts' and current's rate there: F0h at Slow, E0h, a quarter as many, at Medium and Fast. Here
+        // F0h at every rate: E0h's high-pass filter reaches into the signal, 45 Hz reads 4 % high and 30 Hz 22 % low
+        cfg20: 0,
         bmaincfg: ui.bmaincfg,
         flag72: false,
         flag92: false,
@@ -1113,7 +1114,7 @@ mod tests {
             .unwrap()
         };
         for range in 0..=4 {
-            assert_eq!(reg(&row(WireFunction::Acv, range), 0x29), 0xe0 | ENPKH, "range {range}");
+            assert_eq!(reg(&row(WireFunction::Acv, range), 0x29), 0xf0 | ENPKH, "range {range}");
         }
         // the counters look at their input the same way, and watch PB<4> 20 mV either side of 0 V, 60 mV on 100 V
         for f in [WireFunction::Freq, WireFunction::Period] {

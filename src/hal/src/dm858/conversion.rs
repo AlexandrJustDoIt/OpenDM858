@@ -78,9 +78,9 @@ mod tests {
 
     #[test]
     fn an_ac_row_converts_at_its_rms_converter_s_period() {
-        // the ACV rows' AD1 runs at 25 ms, the RMS converter they read at 13.3 ms
-        let acv = [0x22, 0x04, 0x26, 0xb0, 0x29, 0xe0];
-        assert_eq!(row_period_ns(&acv), Some(13_333_333));
+        // the ACV rows' AD1 runs at 25 ms, the RMS converter they read at 53.3 ms
+        let acv = [0x22, 0x04, 0x26, 0xb0, 0x29, 0xf0];
+        assert_eq!(row_period_ns(&acv), Some(53_333_333));
         assert_eq!(row_period_ns(&[0x22, 0x02, 0x26, 0x00, 0x29, 0x00]), Some(6_250_000));
         assert_eq!(row_period_ns(&[0x14, 0x00]), None);
     }

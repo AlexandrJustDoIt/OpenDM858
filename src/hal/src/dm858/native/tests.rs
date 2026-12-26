@@ -240,8 +240,8 @@ fn late_looks_before_the_period_is_measured_do_not_lock_it_up() {
 
 #[test]
 fn a_chip_off_the_nominal_rate_is_followed() {
-    // the chip's clock 0.5 % fast and slow (crystals are within 0.01 %), DC's 6.25 ms and AC's 13.3 ms
-    for (nominal, ppm_fast) in [(6_250_000, 5_000i64), (6_250_000, -5_000), (13_333_333, 5_000), (13_333_333, -5_000)] {
+    // the chip's clock 0.5 % fast and slow (crystals are within 0.01 %), DC's 6.25 ms and AC's 53.3 ms
+    for (nominal, ppm_fast) in [(6_250_000, 5_000i64), (6_250_000, -5_000), (53_333_333, 5_000), (53_333_333, -5_000)] {
         let period = (nominal as i64 - nominal as i64 * ppm_fast / 1_000_000) as u64;
         let chip = Chip { period, phase: 333 * US };
         let r = run(Setup {
@@ -356,7 +356,7 @@ fn many_seeds_hold_the_rules() {
             }
         }
         for ppm in [-5_000i64, 5_000] {
-            for nominal in [1_562_500u64, 6_250_000, 13_333_333] {
+            for nominal in [1_562_500u64, 6_250_000, 53_333_333] {
                 let period = (nominal as i64 - nominal as i64 * ppm / 1_000_000) as u64;
                 let chip = Chip { period, phase: seed * 1_234 % period };
                 run(Setup {
@@ -441,6 +441,7 @@ impl FrontEnd for Watched {
             duty_pct: Some(50.0),
             internal_temp_c: None,
             peaks_over: false,
+            unsteady: false,
             extrapolated: false,
             under: false,
             count: None,
@@ -474,7 +475,9 @@ impl FrontEnd for Watched {
             out[0] = if set { bit | 0x02 } else { 0x02 };
         } else {
             let newest = self.chip.ended(t).saturating_sub(1) as u32;
-            out[..3].copy_from_slice(&newest.to_le_bytes()[..3]);
+            // AC's look begins with the low-pass mean's three bytes
+            let at = if addr == 0x06 { 3 } else { 0 };
+            out[at..at + 3].copy_from_slice(&newest.to_le_bytes()[..3]);
         }
         Ok(())
     }
@@ -493,6 +496,7 @@ impl FrontEnd for Watched {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            unsteady: false,
             extrapolated: false,
             under: false,
             count: None,
@@ -564,9 +568,9 @@ fn every_conversion_is_taken_once_with_its_own_data() {
 #[test]
 fn ac_is_watched_by_the_rms_converter() {
     let clock = Rc::new(Cell::new(0));
-    let mut n = watched(&clock, 13_333_333);
+    let mut n = watched(&clock, 53_333_333);
     n.configure(config(WireFunction::Acv), 0).unwrap();
-    let got = poll_until(&mut n, &clock, 0, 1_000 * MS);
+    let got = poll_until(&mut n, &clock, 0, 4_000 * MS);
     assert!((74..=76).contains(&got.len()), "{}", got.len());
     assert!(got.iter().enumerate().all(|(i, c)| c.value == i as f64));
 }

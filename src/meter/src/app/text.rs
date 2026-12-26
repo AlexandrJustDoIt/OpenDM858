@@ -837,6 +837,9 @@ pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupSta
     if r.status.contains(Status::UNDERRANGE) {
         return Trust::not("Too small", "below what this range measures");
     }
+    if r.overload && r.status.contains(Status::UNSTEADY) {
+        return Trust::not("Unsteady input", "it changes below 20 Hz");
+    }
     if r.overload {
         return Trust::not("Overload", "");
     }

@@ -16,6 +16,7 @@ pub mod calibration;
 pub mod cap;
 pub mod conversion;
 pub mod counter;
+pub mod drain;
 pub mod frontend;
 pub mod model;
 pub mod native;

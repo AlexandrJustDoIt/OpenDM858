@@ -158,6 +158,10 @@ pub enum Step {
     },
 }
 
+/// AC volts' input unsteady (ConvFlags::UNSTEADY) for this long is no drain after a step, which the data sheet gives
+/// 3 s: it is a reading, an overload with its reason.
+const UNSTEADY_WAIT_NS: u64 = 3_000_000_000;
+
 /// The acquisition over a front end.
 pub struct Acquisition<C> {
     fe: C,
@@ -184,6 +188,8 @@ pub struct Acquisition<C> {
     /// when the input's path moved (another function or range) with no reading taken on it since: the reading the
     /// screen holds is of another path from then (`path_moved`)
     moved_at: Option<u64>,
+    /// AC volts: since when its results in a row are unsteady (`UNSTEADY_WAIT_NS`)
+    unsteady_since: Option<u64>,
     filter: Filter,
     trigger: Trigger,
     counters: Counters,
@@ -282,6 +288,7 @@ impl<C: Converter> Acquisition<C> {
             by_hand: None,
             cap_last: None,
             moved_at: None,
+            unsteady_since: None,
             filter: filter_for(&setup, 0),
             trigger: Trigger::new(TriggerModel::RUN),
             counters: Counters::default(),
@@ -322,8 +329,9 @@ impl<C: Converter> Acquisition<C> {
     }
 
     /// When the input's path moved - another function, or a range set by hand or by autorange's steps - if no reading
-    /// was taken on it since: from then the last reading is of a path the input no longer runs on. The first move
-    /// since the last reading counts; a die probe, a rate or a filter leave the path as it was.
+    /// was taken on it since: from then the last reading is of a path the input no longer runs on. So is one from
+    /// before AC volts' input became unsteady. The first move since the last reading counts; a die probe, a rate or a
+    /// filter leave the path as it was.
     pub fn path_moved(&self) -> Option<u64> {
         self.moved_at
     }
@@ -541,6 +549,7 @@ impl<C: Converter> Acquisition<C> {
         self.timing = c.timing;
         self.cal = c.cal;
         self.t_cfg = now;
+        self.unsteady_since = None;
         self.next_index = 0;
         self.phase = Phase::Settle { from: None };
         self.block_len = timing::block(timing::window_ns(s.rate_in_force()), c.timing.period_ns);
@@ -738,7 +747,13 @@ impl<C: Converter> Acquisition<C> {
             self.configure(self.range - 1, now)?;
             return Ok(Step::Busy);
         }
-        if self.phase == Phase::Search {
+        // AC volts while the input's DC drains: no value to go by yet. Peaks over the range are an overload at once
+        let unsteady =
+            c.flags.contains(ConvFlags::UNSTEADY) && !c.flags.contains(ConvFlags::PEAKS_OVER) && !f.is_power();
+        if !unsteady {
+            self.unsteady_since = None;
+        }
+        if self.phase == Phase::Search && !unsteady {
             // the search decides on one conversion: never under the floor peaks over a range set
             let t = ranges::autorange(f, self.range, judged, saturated).max(self.peaks_floor.unwrap_or(0));
             if t != self.range {
@@ -767,6 +782,17 @@ impl<C: Converter> Acquisition<C> {
             let t = ranges::autorange(f, self.range, judged, saturated);
             self.configure(t, now)?;
             return Ok(Step::Busy);
+        }
+        if unsteady {
+            // no reading of it: the next ones, and after a while one that says so (`finish`). The last reading is of
+            // the input before it moved
+            self.moved_at.get_or_insert(now);
+            if now.saturating_sub(*self.unsteady_since.get_or_insert(now)) < UNSTEADY_WAIT_NS {
+                self.counters.discarded += 1;
+                self.drop_block();
+                self.mark.insert(Status::GAP);
+                return Ok(Step::Busy);
+            }
         }
         self.taken = Some(c);
         self.block.push(c);
@@ -818,7 +844,8 @@ impl<C: Converter> Acquisition<C> {
                 status.insert(Status::UNDERRANGE | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::UNSTEADY) {
-                // power: a load whose changes the converters' filters hide - no number for it, and why
+                // power: a load whose changes the converters' filters hide; AC volts: an input whose DC keeps moving -
+                // no number for it, and why
                 status.insert(Status::UNSTEADY | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::SENSE_OPEN) {
