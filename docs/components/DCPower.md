@@ -381,8 +381,7 @@ flowing); the zeros with both op-amps' inputs on AGND (R32 `BB`), at 0 V and wit
   the jacks, then the AGND zero measured while the load runs (switching R32 touches no converter), follows the drift
   to about 2 uA and 0.3 mV.
 - The starts on one edge repeated: no step between one cycle and the next.
-- AD1's readings after the run were not usable (0.48 V read for 4.51 V) and are left out; the source's steadiness
-  shows in the spans above.
+- The source's steadiness shows in the spans above.
 
 ### AD2's reference from 1 A up
 
@@ -422,9 +421,10 @@ AGND. The watch then starts AD2 and AD3 on one edge, drops 16 updates (AD3's ris
 amplifiers to the inputs and drops 5 more: the first conversion comes 37 updates (2 s) after the configure - and a
 start whose path does not read back as written, or whose first conversion looks wrong, is put right or made again
 ([A start that reads wrong](#a-start-that-reads-wrong)). A row of
-any other function switches AD3 off and clears R34 to R36, which no stock row but capacitance's writes: with `SDO23`
-left on, AC volts would read AD3's side. Die probes are skipped while power runs: a probe stops both converters and
-would cost a start.
+any other function switches AD3 off and clears R34 to R36, which few of the stock's rows write: with `SDO23`
+left on, AC volts would read AD3's side. The first row after a start of the program does so too, as the chip keeps its
+registers over one: AD3 left on by a run that ended in power puts DC current's zero off by 0.3 % of the range, on 3 A by
+up to 4 %. Die probes are skipped while power runs: a probe stops both converters and would cost a start.
 
 **Every update** is read in the gap between two, timed by the RMS converter's flag: AD3's side with `SDO23` on (Y's
 mean and its sum of squares), AD2's with it off (X's mean and the upper chain), and the peak hold - which follows AD2's
@@ -458,9 +458,8 @@ the readings say UNCAL and read on the nominal scales: 6223 counts a volt, and f
 
 **What the steps found on this meter** (2026-12-20, a 10 V supply and the DL3031A):
 
-- The reference is the DC function's reading before power's count. Right after DC power both DC functions read low
-  for a while: DC current 0.15 % at first and still 0.03 % 13 s on (2 A on 3 A, the load's own meter steady), DC
-  volts 1 mV at 10 V. The reading after only checks that the source stayed within 0.2 %.
+- The reference is the DC function's reading before power's count. The reading after only checks that the source
+  stayed within 0.2 %.
 - The volts' counts at 10 V on the seven ranges agreed within 34 counts (0.05 %), so one scale serves them all. The
   scale taken on 10 A read DC volts' 10.00109 V as 10.00043 V a while later. It had moved 0.13 % since a scale
   taken by hand that morning, before AD1 ran beside the power converters.
@@ -573,7 +572,9 @@ mean over 8 updates off the volts, and the drop times the amps off the watts (`p
   levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every DC power start, SENSE on or off, and the
   amps' zeros hold its share either way; the start switches it off and on with the other two, the crystal stopped
   (`stock_config::power_start_writes`). Over eight starts the amps' zero then stayed within 6 counts and AD1 on one
-  level.
+  level. With SENSE off its input is COM on both sides (R24 `B5`): an open Sense LO would charge AD1's pre-filter to
+  the rail, which puts DC volts and DC current off for seconds after power
+  ([dm858-hy3131.md](../dm858-hy3131.md#the-pre-filter-at-rest)). The zeros are the same within 2 counts.
 - **Its zero.** AD1's count with no current, the converters running, is the drop's zero: `power zero amps` takes it
   with SENSE on and Sense LO on the load's minus (`calibration::POWER_SENSE_ZERO`); without it DC volts' 1 V zero,
   within 0.1 mV of it on this meter.
@@ -658,8 +659,7 @@ What the firmware does about it:
 - 10 A past 5 A (the supply gave 5 A), and AC power on 1 A to 10 A: a source of AC amperes.
 - The amps' zero from 1 A up moves as the meter runs - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
   3 mA on 3 A and 10 A - and is taken only when the user takes the zeros; whether OP1's chopper holds it.
-- DC current right after DC power reads low for more than 13 s, and once read 0.97 A for 2 A (the ratio step refused
-  it): why, and whether DC current needs its own settle time after power.
+- DC current once read 0.97 A for 2 A right after DC power (the ratio step refused it): why.
 - AC power's volts at the load: a procedure that measures the current path's resistance - the leads, the meter's own -
   so AC power can take the current squared times it off (SENSE is DC power's; AD1 cannot follow an AC drop).
 - Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.

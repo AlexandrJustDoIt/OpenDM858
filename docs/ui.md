@@ -67,8 +67,8 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
   rescales and never shifts. Beside it the specification the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
-  colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
-  beyond the calibration points, overload, no specification. The power functions have no specification: in its place
+  colour, why there is none: warming up, settling after a switch to DC volts from 10 V up or to DC current, uncalibrated
+  or beyond the calibration points, overload, no specification. The power functions have no specification: in its place
   stand what the watts came from - the volts and the amps (DC power's means, AC power's RMS), right-aligned on one
   edge, the amps in their range's places, the volts in those of the path's 40 V - and under them AC power's power
   factor and apparent power. A reading without a number says why there instead, and shows nothing derived from it:

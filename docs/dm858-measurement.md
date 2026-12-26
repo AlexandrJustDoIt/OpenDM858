@@ -56,7 +56,10 @@ coming from the 1 V range read 0.5 V high on 1 V. 10 V waits 400 ms, 100 V and 1
 filter's dielectric absorption, about a thousandth of the step on it: after 1 V to 10 V on 1 V the first reading is a
 few millivolts high (3 mV at Medium, 2.5 mV at Slow), fading over a second or two. The readings begun within 2 s of a
 switch to one of these ranges - another function or range, not a rate - carry `SETTLING` (the tail in the timing table,
-`Timing::tail_ns`), and the specification block says Settling in place of the figure until then.
+`Timing::tail_ns`), and the specification block says Settling in place of the figure until then. DC current's readings
+carry it on every range: its shunts give the filter 0.3 V at most and 27 mV on 3 A, so what a voltage measured before
+left there shows. The functions that do not read through the filter leave nothing on it
+([dm858-hy3131.md](dm858-hy3131.md#the-pre-filter-at-rest)).
 
 Autorange is a search across conversions: the first settled conversion on a range decides whether it is the range. A
 range overloads above its full scale times the smaller of its overrange (120 %, none on the top ranges) and its

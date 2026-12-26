@@ -36,12 +36,12 @@ settled under 0.05 degrees C a minute over 3 minutes, warming again over 0.15 ([
 - **Then:** the settle threshold where the drift stands 30 minutes after power-on (the data sheet's warm-up), and a
   time-left estimate from the curve. SCPI's `SYST:TEMP?` reads the die sensor too.
 
-### The calibration's guided step on the other functions
+### The calibration's guided step on the currents
 
-The user's calibration points are checked on the meter on DC volts 100 mV: a +130 mV point measured from the
-generator moves the range's reading there from 129.80 mV to 130.00 mV; the factory's point chosen again, or RESET,
-brings the old reading back.
-AC volts, the ohms and the currents go through the same step and decode and are not tried.
+The user's calibration points are checked on the meter on DC and AC volts up to 10 V, on 100 Ohm and at DC current's 0:
+a reference half a per cent off the reading, typed for the generator's signal, moves the reading there onto it, an
+input beyond the next point keeps its own, and RESET brings the old reading back. AC current, and a DC current that
+flows, go through the same step and decode and are not tried.
 
 - **To check:** a point on each with a reference on the input, the reading against the reference after it.
 

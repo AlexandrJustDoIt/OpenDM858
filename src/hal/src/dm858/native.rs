@@ -65,8 +65,8 @@ const PERIOD_PER_MILLE: u64 = 10;
 const GUARD_NS: u64 = 20_000;
 /// How soon to look again while a die probe runs (it reads a conversion of its own every 6.25 ms).
 const PROBE_POLL_NS: u64 = 2_000_000;
-/// How long after a die probe the watch starts over: AD1's input on a DC row settles again in this time (measured on
-/// DC volts: the first reading after a probe read 20 uV high on 0.5 V without it, the next ones did not).
+/// How long after a die probe the watch starts over: AD1's first three conversions on a DC row still hold some of the
+/// sensor (DC volts on 0.5 V: 0.26 V low, then 1 mV and 0.2 mV high, 0.07 mV after 20 ms); none does after this.
 const AFTER_PROBE_NS: u64 = 100_000_000;
 
 /// A look's data bytes at most.

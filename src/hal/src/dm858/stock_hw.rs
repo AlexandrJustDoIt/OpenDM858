@@ -703,8 +703,10 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// Each patched register's value before its first patch: `patch_clear` writes them back, as a register no row
     /// holds (R34's AD3 switch, R35) would keep its patch otherwise.
     patched_from: Vec<(u8, u8)>,
-    /// Power: AD3 runs (a power start) - a row of any other function stops it and clears its registers, which no stock
-    /// row but capacitance's writes; and the upper chain on X times Y.
+    /// Power: AD3 runs (a power start), or may: the chip keeps its registers over a start of the program, and one that
+    /// ended in power left AD3 on. A row of any other function stops it and clears its registers, which few stock rows
+    /// write: left on, it moves DC current's zero (docs/components/DCPower.md, The firmware). And the upper chain on X
+    /// times Y.
     ad3_on: bool,
     power_xy: bool,
     /// Debug: a register written wrong at the next switch to the inputs, before the read-back or after it
@@ -798,7 +800,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             patches: Vec::new(),
             patch_595: None,
             patched_from: Vec::new(),
-            ad3_on: false,
+            ad3_on: true,
             power_xy: true,
             power_fault: None,
             last_r22: None,
@@ -880,10 +882,9 @@ impl<R: Shift595> StockFrontEnd<R> {
             overlay(&mut pairs, &self.patches);
             let r26 = pairs.iter().find(|(r, _)| *r == 0x26).map(|(_, v)| *v);
             let r34 = pairs.iter().find(|(r, _)| *r == 0x34).map(|(_, v)| *v);
-            // A row at the R22 the chip already runs does not restart AD1, and its
-            // decimation filter keeps samples of the old divider tap (observed case: two quick
-            // autorange steps at one OSR read 0.77 V for 1 V). Such a row enables AD1 last: it goes
-            // out with ENAD1 (R23 bit 7) clear, and R23 is written after the row.
+            // A row at the R22 the chip already runs does not restart AD1, and its decimation filter goes on with
+            // samples of the old divider tap, conversions the settle's wait drops either way. Such a row enables AD1
+            // last: it goes out with ENAD1 (R23 bit 7) clear, and R23 is written after the row.
             let r22 = pairs.iter().find(|(r, _)| *r == 0x22).map(|(_, v)| *v);
             let r23 = pairs.iter().find(|(r, _)| *r == 0x23).map(|(_, v)| *v);
             let r20 = pairs.iter().find(|(r, _)| *r == 0x20).map(|(_, v)| *v);
@@ -1332,9 +1333,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             return;
         }
         self.gate.reset();
-        // AD1's first conversions on the row mix the sensor in, and its input settles again (on DC volts the first
-        // reading after a probe read 20 uV high on 0.5 V without this wait): three of the row's conversions, 100 ms
-        // at least
+        // AD1's first conversions on the row mix the sensor in (DC volts' third one after a probe is still 0.2 mV
+        // high on 0.5 V): three of the row's conversions, 100 ms at least
         let period = self.last_stock.as_ref().and_then(|s| super::conversion::row_period_ns(&s.hy3131)).unwrap_or(0);
         let wait = (3 * period).clamp(100_000_000, 200_000_000);
         self.settle_until = Some(std::time::Instant::now() + std::time::Duration::from_nanos(wait));
