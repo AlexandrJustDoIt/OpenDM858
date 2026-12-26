@@ -15,6 +15,10 @@ A program message ends at a newline (over VXI-11 also at the END flag of a write
 Several commands go in one message apart by `;`, and the answers of its queries come back in one response, apart by
 `;`.
 
+What a client sent whole still runs when it ends the connection right after it. A socket client that ends only its own
+side, as `echo "READ?" | nc -N <address> 5025` does, gets its answers first: for up to 10 s, or until a client that
+connected later sends something.
+
 ```python
 import pyvisa
 

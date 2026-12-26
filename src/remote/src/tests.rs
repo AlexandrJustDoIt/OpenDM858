@@ -4,7 +4,7 @@
 //! The servers over loopback, with a stand-in for the meter's loop and a small VXI-11 client.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, Shutdown, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,8 +15,8 @@ use crate::rpc::{self, client, Writer};
 use crate::vxi11::{err, flag, proc_, reason, PROG_ABORT, PROG_CORE};
 use crate::{Config, Limits, Servers};
 
-/// The stand-in for the meter's loop: a message ending in `?` is answered `<message>=>ok`, `HANG?` never; a clear
-/// is done at once. Every event is kept.
+/// The stand-in for the meter's loop: a message ending in `?` is answered `<message>=>ok`, `SLOW?` after a while,
+/// `HANG?` never; a clear is done at once. Every event is kept.
 struct Loop {
     hub: Arc<Hub>,
     events: Arc<Mutex<Vec<(u64, Event)>>>,
@@ -36,6 +36,9 @@ impl Loop {
                         Event::Message { bytes, .. } => {
                             // trailing white space (a carriage return before the newline) as the lexer takes it
                             let text = String::from_utf8_lossy(bytes).trim_end().to_string();
+                            if text == "SLOW?" {
+                                std::thread::sleep(Duration::from_millis(300));
+                            }
                             if text == "HANG?" {
                             } else if text.ends_with('?') {
                                 h.done(s, Some(format!("{text}=>ok\n").into_bytes()));
@@ -184,6 +187,40 @@ fn the_socket_answers_line_by_line() {
     assert_eq!(line, "C?=>ok\n");
     drop(r);
     drop(c);
+    wait_until(|| l.saw(|e| *e == Event::Closed));
+    s.stop();
+}
+
+/// A client that ends its side after its last message, as `nc` does at the end of its input: it gets every answer, then
+/// the connection ends.
+#[test]
+fn a_client_that_ends_its_input_is_answered_first() {
+    let (s, _hub, l) = servers(Limits::default());
+    let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, s.bound.socket.unwrap())).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(b"SLOW?\nCONF\nB?\n").unwrap();
+    c.shutdown(Shutdown::Write).unwrap();
+    let mut all = String::new();
+    c.read_to_string(&mut all).unwrap();
+    assert_eq!(all, "SLOW?=>ok\nB?=>ok\n");
+    wait_until(|| l.saw(|e| *e == Event::Closed));
+    s.stop();
+}
+
+/// ... but a query of such a client that does not end gives way to a client that comes after it: a script started anew
+/// gets the meter at once.
+#[test]
+fn a_newer_client_ends_the_wait_of_one_gone() {
+    let (s, _hub, l) = servers(Limits::default());
+    let port = s.bound.socket.unwrap();
+    let mut gone = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    gone.write_all(b"HANG?\n").unwrap();
+    wait_until(|| l.saw(|e| matches!(e, Event::Message { .. })));
+    drop(gone);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!l.saw(|e| *e == Event::Closed), "its answer may still be read");
+    let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    c.write_all(b"HANG?\n").unwrap();
     wait_until(|| l.saw(|e| *e == Event::Closed));
     s.stop();
 }
