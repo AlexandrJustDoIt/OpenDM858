@@ -103,6 +103,40 @@ With the 10 V divider written into the row, Q1 on does not move the current: 100
 own row, 1 A -1.50 % against -0.97 % (the 34461A); and in the AD1 tests below the 1 A range read its own row's value
 within 0.02 mA at Slow and at Fast.
 
+### The V jack on the current ranges
+
+An AC voltage passes the capacitor, and AC current has Q1 at 1. With nothing in the current jack and 7 V at 57 Hz on
+the V jack, the stock's rows and relay bytes read, in % of range:
+
+| | 100 uA | 1 mA | 10 mA | 100 mA | 1 A | 3 A | 10 A |
+|---|---|---|---|---|---|---|---|
+| DC current | 0.07 | 0.02 | 0.07 | 0.02 | 0.30 | overload | overload |
+| AC current | 0.04 | 0.01 | 0.05 | 0.01 | 0.30 | overload | overload |
+
+- **3 A and 10 A** pull RL3 in with the last byte of the stock's table, and RL3 joins the V jack to the input through
+  the PTC. The stock's own top range has the byte before that one, RL3 released, and so have these two
+  (`top_current_row`). The shunt is the same, R21, and the current reads alike either way
+  ([dm858-595-map.md](../dm858-595-map.md)).
+- **The rest** comes through SENSE. The stock's rows open every tap of the divider, so the jack's volts stand on it
+  undivided, beside the amplifier. The 10 kOhm tap divides them by 1000 (`TAP_10K`, the tap power reads the volts on).
+
+With both, 9 V DC of either sign and 7 V AC at 57 Hz and 1 kHz on the jack move no range by more than 0.01 %; at 10 kHz
+AC current's 1 A range moves by 0.05 % and its 100 uA range by 0.02 %. With 0 V on the jack every range reads the zero
+of the stock's row within 0.003 %. Mains voltages on the jack are not tried.
+
+With a current flowing: 10 V DC on the V jack, the DL3031A drawing the current from the same supply through the current
+jack. DC current less its zero against the load's own reading; AC current against the load's setting, a square of 50 Hz:
+
+| | 1 A | 3 A | 10 A |
+|---|---|---|---|
+| DC current | 0.5 A +0.07 %, 1 A +0.03 % | 1 A +0.06 %, 2.9 A +0.04 % | 2 A and 5 A +0.04 % |
+| AC current | 0.4 A 0.00 % | 1 A -0.42 % | 1.5 A -0.37 % |
+
+With the last byte of the stock's table AC current reads 6.5 mA there on 3 A and 10 A, whatever flows; with 1.5 V on
+the jack it reads right. DC current does not bend near a range's top: from 0.6 to 1.18 A the 1 A range stays 0.02 to
+0.03 % over the load's reading, and from 30 to 118 mA the 100 mA range reads 0.07 to 0.16 % under the 1 A range, within
+what the load wanders there.
+
 ## Why not AD1
 
 ### Volts and amps in turn
@@ -477,10 +511,9 @@ and the jumps model errors give the recursion while content near 9.4 Hz lasts - 
 seen.
 
 **One current jack, two shunt paths.** The meter has one current jack: 100 uA to 100 mA take the small shunts behind
-the power relay, 1 A to 10 A the 9 mOhm shunt (R21) straight across the input ([FrontEnd.md](FrontEnd.md)). AC
-current's rows for 3 A and 10 A pull RL3 in, which joins the input to the PTC and RLU: harmless in AC current, but in
-power the V jack carries the supply, and it reached the amplifiers - 14.4 V read for 10 V, the amps at their rail.
-Power keeps RL3 released there, as on 1 A's row: the same shunt, read alike.
+the power relay, 1 A to 10 A the 9 mOhm shunt (R21) straight across the input ([FrontEnd.md](FrontEnd.md)). RL3 stays
+released on all of them: pulled in, it joins the V jack's supply to the input
+([The V jack on the current ranges](#the-v-jack-on-the-current-ranges)).
 
 **Autorange** judges the amps - AC power's RMS - over every range, and starts at the top, 10 A, as DC current's does:
 a large current never meets the small shunts.

@@ -48,10 +48,8 @@ From the relay bytes (`src/hal/src/dm858/stock_config.rs`) and the table above:
 | AC current | 10 mA | 2e | closed | DC | released | small shunts | 10 Ohm | 1 |
 | DC current | 100 mA | 2c | closed | through C3 | released | small shunts | 10 Ohm | 1 |
 | AC current | 100 mA | 2e | closed | DC | released | small shunts | 10 Ohm | 1 |
-| DC current | 1 A | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
-| DC current | 3 A and 10 A | 00 | closed | through C3 | pulled in | R21 | 10 Ohm | 0 |
-| AC current | 1 A | 06 | closed | DC | released | R21 | 10 Ohm | 0 |
-| AC current | 3 A and 10 A | 02 | closed | DC | pulled in | R21 | 10 Ohm | 0 |
+| DC current | 1 A to 10 A | 04 | closed | through C3 | released | R21 | 10 Ohm | 0 |
+| AC current | 1 A to 10 A | 06 | closed | DC | released | R21 | 10 Ohm | 0 |
 | resistance, capacitance, continuity, diode | all | 02 | closed | DC | pulled in | R21 | 10 Ohm | 0 |
 
 RL4 (Q6) is pulled in throughout - the 10 MOhm is on the input - but on 100 mV and 1 V with the input impedance at
@@ -61,9 +59,10 @@ RL4 (Q6) is pulled in throughout - the 10 MOhm is on the input - but on 100 mV a
 
 - **A meter without power is a 9 mOhm path** from the current jack to COM (measured: 0 Ohm), and its V jack is off
   the divider.
-- **DC current with a voltage on the V jack.** The stock leaves Q1 at 1 in every current range, the V jack straight
-  through. This firmware writes DC current with Q1 at 0, the jack behind C3 ([DCPower.md](DCPower.md)). An AC
-  voltage on the jack passes the capacitor: AC current, which keeps the stock's bytes, is not protected by this.
+- **A current with a voltage on the V jack.** The stock leaves Q1 at 1 in every current range, the V jack straight
+  through, and every tap of the divider open. This firmware has the divider's 10 kOhm tap on SENSE in all of them,
+  which keeps the voltage out of the amps, and DC current with Q1 at 0, the jack behind C3
+  ([DCPower.md](DCPower.md#the-v-jack-on-the-current-ranges)).
 - **The shunt is read between PB1 and PB3.** PB1 (pin 15) is on RL2's sense pole through 10 kOhm, PB3 (pin 10) is
   on COM, where all the shunts and the clamp return. PB0 (pin 16) taps the same sense point through 1.5 MOhm.
 - **Q6 off the divider: the high-impedance input.** With RL4 released the divider is off the input, the stock's "10G"

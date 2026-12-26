@@ -6,25 +6,12 @@ is, why it matters and what it takes. The research behind them is in
 
 ## Checks
 
-### AC current with a voltage on the V jack
+### The current ranges with mains voltage on the V jack
 
-DC current is written with relay output Q1 at 0: the V jack then sits behind a 100 nF capacitor, and a DC voltage
-on it no longer gets into the reading. AC current keeps the stock's relay bytes, with Q1 at 1 and the jack connected
-straight through - and a capacitor would not keep an AC voltage out anyway.
+Up to 9 V DC and 7 V AC on the V jack move no current reading by more than 0.05 % of its range
+([components/DCPower.md](components/DCPower.md#the-v-jack-on-the-current-ranges)). More was not tried.
 
-- **To find out:** how far an AC or a DC voltage on the V jack moves an AC current reading, range by range.
-- **It takes:** a known AC current through the current jack (a function generator and a resistor), a voltage on the
-  V jack from the same source, and a reference meter in series.
-- **If it does move:** Q1 at 0 would cure the DC part only. The rest needs another way: a relay state that takes
-  the jack off the front end, or the voltage's share measured and taken out.
-
-### A large current on the DC current ranges
-
-The relay bytes of DC current were changed and checked with 9 mA. Nothing in the traced circuit makes the top of a
-range behave otherwise - Q1's relay is on the V jack's side, not in the current's path - but it was not measured.
-
-- **To find out:** that the 100 mA, 1 A and top ranges read a current near their full scale as before.
-- **It takes:** a supply and a load for 100 mA, 1 A and a few amps, and a reference meter in series.
+- **To find out:** what 230 V on the V jack does to a current reading, range by range.
 
 ### The warm-up's thresholds
 
@@ -36,21 +23,12 @@ settled under 0.05 degrees C a minute over 3 minutes, warming again over 0.15 ([
 - **Then:** the settle threshold where the drift stands 30 minutes after power-on (the data sheet's warm-up), and a
   time-left estimate from the curve. SCPI's `SYST:TEMP?` reads the die sensor too.
 
-### The calibration's guided step on the currents
+### AC current's relay byte on 1 A
 
-The user's calibration points are checked on the meter on DC and AC volts up to 10 V, on 100 Ohm and at DC current's 0:
-a reference half a per cent off the reading, typed for the generator's signal, moves the reading there onto it, an
-input beyond the next point keeps its own, and RESET brings the old reading back. AC current, and a DC current that
-flows, go through the same step and decode and are not tried.
-
-- **To check:** a point on each with a reference on the input, the reading against the reference after it.
-
-### AC current's relay bytes on 1 A and 3 A
-
-The stock was captured with relay byte 2e on 1 A and 06 on 3 A, where OpenDM858 writes 06 and 02
+The stock was captured with relay byte 2e on 1 A, where OpenDM858 writes 06
 ([dm858-595-map.md](dm858-595-map.md)). 2e is the byte of 10 and 100 mA, whose shunt is the 10 Ohm one.
 
-- **To find out:** the stock's bytes on both ranges once more, settled, with a current flowing.
+- **To find out:** the stock's byte there once more, settled, with a current flowing.
 
 ### Capacitance on a film capacitor
 
