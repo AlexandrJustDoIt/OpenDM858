@@ -325,6 +325,15 @@ pub struct Input {
     /// the level that a trial found, and whether a gate for a reading has counted since
     level: usize,
     long: bool,
+    /// the level under it, if that had more cycles in the trial, and its count
+    more: Option<(usize, Count)>,
+}
+
+impl Trial {
+    /// The ticks of the input's cycle, or of a slower one that the first gate had.
+    fn longest(&self) -> u64 {
+        self.first.map_or(self.cycle, |c| self.cycle.max((c.ticks / c.cycles).into()))
+    }
 }
 
 impl Count {
@@ -385,6 +394,7 @@ impl Input {
             stood: false,
             level: 0,
             long: false,
+            more: None,
         }
     }
 
@@ -581,7 +591,7 @@ impl Input {
 
     fn try_next(&self) -> Next {
         let Phase::Try(t) = &self.phase else { return Next::default() };
-        let ticks = TRIAL_TICKS.max((2 * t.cycle).next_multiple_of(256));
+        let ticks = TRIAL_TICKS.max((2 * t.longest()).next_multiple_of(256));
         let level = if t.top.is_some() { t.level } else { tried(self.range, t.level, SIDES[t.side]) };
         self.start(level, SIDES[t.side], Some(ticks))
     }
@@ -594,10 +604,8 @@ impl Input {
         let small_swing = off && self.swing() < 4 * self.unit;
         let Phase::Try(t) = &mut self.phase else { return Next::default() };
         // (an interference that thresholds nearer to 0 V count hides a slow input: AD2 sees that)
-        let wait = if passes { NO_EDGE_NS } else { t.cycle * 3 / 2 * 1_000_000_000 / SYSCLK_HZ + 2_000_000 };
+        let wait = if passes { NO_EDGE_NS } else { t.longest() * 3 / 2 * 1_000_000_000 / SYSCLK_HZ + 2_000_000 };
         let count = match gate {
-            // (the stronger thresholds had no time for one so slow)
-            Gate::Done(count) if u64::from(count.ticks / count.cycles) > 2 * t.cycle => return self.found(count),
             Gate::Done(count) => Some(count),
             Gate::Void => return self.try_next(),
             Gate::Waiting if since <= wait => return Next::default(),
@@ -619,10 +627,21 @@ impl Input {
             _ if gate != Gate::Waiting && (t.level, t.side) == (0, 0) && range < 3 && !refused => return self.over(),
             _ => None,
         };
+        // (the stronger thresholds had no time for one so slow. One that does not come twice has lost cycles)
+        if let Some(slower) = count.filter(|c| u64::from(c.ticks / c.cycles) > 2 * t.cycle) {
+            return self.found(slower);
+        }
         if let Some((side, top)) = t.top {
             // the next lower ones: farther from the input's peaks, if they have it once as well
-            let level = t.level - usize::from(!count.is_some_and(|c| c.same(&top)));
-            return self.settled(level, side, count.filter(|c| c.same(&top)).unwrap_or(top));
+            let level = t.level;
+            if let Some(count) = count.filter(|c| c.same(&top)) {
+                return self.settled(level, side, count);
+            }
+            // (or more of it: a smaller pulse in each cycle, or the stronger ones lose some. The next counts show it.
+            // An input that passes 400 mV overloads and is there twice)
+            let next = self.settled(level - 1, side, top);
+            self.more = count.filter(|c| level > 1 && c.rate() > top.rate()).map(|c| (level, c));
+            return next;
         }
         t.counts[t.side] = count;
         let last = tried(range, t.level, Side::Both) != t.level;
@@ -704,7 +723,7 @@ impl Input {
         if !moved {
             self.width = count.duty_pct();
         }
-        (self.level, self.side) = (level, side);
+        (self.level, self.side, self.more) = (level, side, None);
         self.phase = Phase::Count { tried: true };
         self.unsure = self.is_off();
         self.ended = self.looks.iter().filter(|l| self.at_end(l)).count() >= 2;
@@ -744,10 +763,23 @@ impl Input {
                 let long = std::mem::replace(&mut self.long, true);
                 let (off, cycle) = ((rate / was - 1.0).abs(), count.ticks / count.cycles);
                 self.stood = self.still(self.since + 1);
+                // (more at lower thresholds: with a smaller pulse in each cycle this count comes again and again, with
+                // cycles lost it does not)
+                if self.more.is_some() && !weak {
+                    if off >= near {
+                        return self.lost();
+                    }
+                    if !long {
+                        return self.count();
+                    }
+                }
+                self.more = None;
                 if off >= near && cycle >= TRIED {
                     return self.found(count);
                 }
-                if off >= near || self.unsure && !self.is_off() {
+                // (not a cycle more or less: the thresholds have every one, only the edges have moved)
+                let moved = off >= near && off < 0.3 / f64::from(count.cycles) && !weak && !self.unsure;
+                if off >= near && !moved || self.unsure && !self.is_off() {
                     if weak {
                         return Next { tell: (off >= near).then_some((None, Fit::Under)), ..self.try_all(cycle) };
                     }
@@ -759,7 +791,7 @@ impl Input {
                 }
                 // (the trial's own count is a short one)
                 let near = long || near <= SAME;
-                let tell = self.sure(self.stood || near, true);
+                let tell = self.sure(self.stood || near && !moved, true);
                 // pulses of another width may need other thresholds: those they had can have a part of one only
                 let (part, apart) = (self.width.min(100.0 - self.width), (count.duty_pct() - self.width).abs());
                 let next = if near && apart > 1f64.max(part / 5.0) {
@@ -775,9 +807,17 @@ impl Input {
                 Next { tell: tell.then_some((Some(count), Fit::Here)), ..next }
             }
             Gate::Void => self.count(),
-            Gate::Waiting if since > 2 * LOOK_NS => self.look_for(Side::Both),
-            Gate::Running if since > length + 2 * LOOK_NS => self.look_for(Side::Both),
+            Gate::Waiting if since > 2 * LOOK_NS => self.lost(),
+            Gate::Running if since > length + 2 * LOOK_NS => self.lost(),
             Gate::Waiting | Gate::Running => Next::default(),
+        }
+    }
+
+    /// The thresholds that a trial found lose cycles or have none: those under them that had more are next.
+    fn lost(&mut self) -> Next {
+        match self.more.take() {
+            Some((level, count)) => self.settled(level, self.side, count),
+            None => self.look_for(Side::Both),
         }
     }
 
@@ -1416,6 +1456,128 @@ mod tests {
         }
     }
 
+    /// A 50 Hz sine whose height flickers around 200 mV, as the meter counted it: every other cycle there, twice and in
+    /// a long gate, but not in the next one. It is told at the thresholds under them.
+    #[test]
+    fn thresholds_that_lose_cycles_give_way_to_lower_ones() {
+        let mut input = Input::new(1);
+        input.try_all(98_304);
+        let (mut r21, mut long, mut told) = (0x88, false, Vec::new());
+        let mut gates = [vec![(9, 22.5), (10, 24.974), (2, 25.1), (1, 24.6)], vec![(2, 33.1), (3, 51.2)]];
+        for _ in 0..40 {
+            let count = match r21 {
+                0x99 => gates[0].pop(),
+                0x9f => gates[1].pop(),
+                0xaa | 0xbb if long => Some((20, 50.0)),
+                0xaa | 0xbb => Some((3, 50.0)),
+                _ => None,
+            };
+            let gate = count.map_or(Gate::Waiting, |(cycles, hz)| {
+                let ticks = (f64::from(cycles) / hz * SYSCLK_HZ as f64) as u32;
+                Gate::Done(Count { cycles, high: ticks / 2, ticks })
+            });
+            let next = input.step(gate, 200_000_000, 100_000_000, None);
+            if let Some(start) = next.start {
+                (r21, long) = (start.r21, start.ticks.is_none());
+            }
+            told.extend(next.tell.and_then(|(count, _)| count).map(|c| c.hz(SYSCLK_HZ as f64).round()));
+        }
+        assert!(gates[0].is_empty() && told.len() > 5 && told.iter().all(|&hz| hz == 50.0), "{gates:?} {told:?}");
+    }
+
+    /// A pulse and a smaller one after it in each cycle, as a switching supply that rings has it: lower thresholds
+    /// count both, all the time, and the input is told as often as it repeats.
+    #[test]
+    fn a_smaller_pulse_in_each_cycle_is_not_counted() {
+        for (peak, part) in
+            (0..40).map(|k| (110.0 + f64::from(k % 8) * 40.0, [0.2, 0.3, 0.4, 0.45, 0.5][k as usize / 8]))
+        {
+            let (mut input, mut start, mut from, mut told) = (Input::new(1), None::<Start>, 0u64, 0);
+            for now in (0..4_000_000_000).step_by(5_000_000) {
+                let length = start.and_then(|s| s.ticks).unwrap_or(gate_ticks(WireRate::Slow));
+                let ns = length * 1_000_000_000 / SYSCLK_HZ;
+                let gate = start.map_or(Gate::Void, |s| {
+                    // (its low side is just under 0 V: thresholds on both sides have none of it)
+                    let (above, one) = (f64::from(tap(s.r21 >> 4)) * 10.0, s.r21 & 0xf == 0xf);
+                    let pulses = u32::from(peak > above) + u32::from(peak * part > above);
+                    if !one || pulses == 0 {
+                        return Gate::Waiting;
+                    }
+                    if now - from < ns {
+                        return Gate::Running;
+                    }
+                    let ticks = length as u32;
+                    Gate::Done(Count { cycles: ticks / 4_915 * pulses, high: ticks / 20, ticks })
+                });
+                let hi = (peak * f64::from(input.unit) / 10.0) as i32;
+                let look =
+                    now.is_multiple_of(50_000_000).then_some(Look { lo: -hi / 20, hi, root: f64::from(hi) * 0.2 });
+                let next = input.step(gate, now - from, ns, look);
+                if next.start.is_some() {
+                    (start, from) = (next.start, now);
+                }
+                if let Some((Some(count), _)) = next.tell {
+                    let hz = count.hz(SYSCLK_HZ as f64);
+                    assert!((hz / 1e3 - 1.0).abs() < 1e-3, "{peak} mV and {part} of it: {hz} Hz");
+                    told += 1;
+                }
+            }
+            assert!(told > 3, "{peak} mV and {part} of it: told {told} times");
+        }
+    }
+
+    /// Mains hum whose peaks wander around the thresholds, as the comparator counts it: those there lose cycles of it,
+    /// at times every other one, and all nearer to 0 V have every one. It is told all the time, and as 50 Hz.
+    #[test]
+    fn a_hum_that_flickers_around_thresholds_is_told_all_the_time() {
+        for (peak, flicker) in
+            (0..240).map(|k| (50.0 + f64::from(k % 40) * 5.0, [0.02, 0.05, 0.1, 0.2][k as usize / 60]))
+        {
+            let height = |k: u64| peak * (1.0 + flicker * (k as f64 * 0.88).sin());
+            // the time at which cycle `k` comes over the upper threshold, if it does
+            let edge = |k: u64, mv: f64| {
+                let part = mv / height(k);
+                (part < 1.0).then(|| (k as f64 + part.asin() / std::f64::consts::TAU) * 20e6)
+            };
+            let (mut input, mut start, mut from, mut told) = (Input::new(1), None::<Start>, 0u64, vec![0u64]);
+            for now in (0..20_000_000_000).step_by(10_000_000) {
+                let gate = start.map_or(Gate::Void, |s| {
+                    let mv = f64::from(tap(s.r21 >> 4).max(tap(s.r21 & 0xf))) * 10.0;
+                    let mut edges = (from / 20_000_000..now / 20_000_000 + 1)
+                        .filter_map(|k| edge(k, mv))
+                        .filter(|&t| t >= from as f64 && t <= now as f64);
+                    let Some(first) = edges.next() else { return Gate::Waiting };
+                    let length = s.ticks.map_or(400e6, |t| t as f64 * 1e9 / SYSCLK_HZ as f64);
+                    let (mut cycles, mut last) = (0, first);
+                    while last < first + length {
+                        let Some(next) = edges.next() else { return Gate::Running };
+                        (cycles, last) = (cycles + 1, next);
+                    }
+                    let ticks = ((last - first) * 1e-9 * SYSCLK_HZ as f64) as u32;
+                    Gate::Done(Count { cycles, high: ticks / 2, ticks })
+                });
+                let top = (now / 20_000_000).saturating_sub(3)..now / 20_000_000 + 1;
+                let top = top.map(height).fold(0.0, f64::max) * f64::from(input.unit) / 10.0;
+                let top = (top as i32).min(AD2_TOP);
+                let look =
+                    (now / 10_000_000 % 5 == 0).then_some(Look { lo: -top, hi: top, root: f64::from(top) * 0.7 });
+                let length = start.and_then(|s| s.ticks).map_or(400_000_000, |t| t * 1_000_000_000 / SYSCLK_HZ);
+                let next = input.step(gate, now - from, length, look);
+                if let Some(s) = next.start {
+                    (start, from) = (Some(s), now);
+                }
+                if let Some((Some(count), _)) = next.tell {
+                    let hz = count.hz(SYSCLK_HZ as f64);
+                    assert!((hz / 50.0 - 1.0).abs() < 5e-3, "{peak} mV, {flicker}: {hz} Hz at {} ms", now / 1_000_000);
+                    told.push(now);
+                }
+            }
+            told.push(20_000_000_000);
+            let longest = told.windows(2).map(|w| w[1] - w[0]).max().unwrap() / 1_000_000;
+            assert!(longest < 3_000, "{peak} mV, {flicker}: {longest} ms without a count, {} told", told.len() - 2);
+        }
+    }
+
     /// What is told of a 1 kHz wave next to the noise of `range`, of which each pair of thresholds counts its share of
     /// the cycles, the same in every gate.
     fn beside_noise(range: i8, share: impl Fn(u8) -> f64) -> Vec<Option<f64>> {
@@ -1471,6 +1633,22 @@ mod tests {
             input.step(count(24_576, 0.8), 0, 0, None);
         }
         assert_eq!(gate(&mut input, 0.8), (Some(80.0), false));
+    }
+
+    /// ... and of an input whose frequency wanders by 0.02 % from gate to gate, which is not a cycle more or less.
+    #[test]
+    fn another_width_of_an_input_that_wanders_tries_the_thresholds_again() {
+        let mut input = Input::new(1);
+        auto(&mut input, wave(50.0, 0.05, 5.0, 1.0), 3.0);
+        let mut tries = |duty: f64| {
+            (0..6).any(|k| {
+                let ticks = 1_966_080 + 400 * (1 + k % 2);
+                let high = (f64::from(ticks) * duty) as u32;
+                input.step(Gate::Done(Count { cycles: 20, high, ticks }), 400_000_000, 400_000_000, None);
+                matches!(input.phase, Phase::Try(_))
+            })
+        };
+        assert!(!tries(0.05) && tries(0.1));
     }
 
     /// A range set by hand that is large for its input says so once and counts it all the same.
