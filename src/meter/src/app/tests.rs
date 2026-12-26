@@ -147,6 +147,28 @@ fn the_rate_dropdown_sets_the_hy3131_polling() {
     assert_eq!(app.toast, "Rate: Slow");
 }
 
+/// Frequency and period count for 400 ms whatever the rate, as the rate button says; a program's aperture shows there
+/// too. The rate is back with the next function.
+#[test]
+fn the_counters_say_their_own_gate() {
+    let mut app = App::new();
+    press(&mut app, Action::RateSet(Rate::Fast));
+    press(&mut app, Action::Key(Function::Freq));
+    assert_eq!(app.meter.rate_in_force(), Rate::Slow);
+    assert_eq!(app.meter.snapshot().setup.rate_in_force(), Rate::Slow);
+    {
+        use opendm858_dmm::scpi::{Change, Instrument};
+        super::Remote { app: &mut app, frame: None }.apply(Change::Gate(Rate::Medium)).unwrap();
+    }
+    assert_eq!((app.meter.rate_in_force(), app.meter.settings().rate), (Rate::Medium, Rate::Fast));
+    press(&mut app, Action::CounterSwap);
+    assert_eq!(app.meter.rate_in_force(), Rate::Slow);
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!(app.meter.rate_in_force(), Rate::Fast);
+    press(&mut app, Action::Key(Function::Cont));
+    assert_eq!(app.meter.rate_in_force(), Rate::Fast, "fixed by the manual");
+}
+
 #[test]
 fn math_is_refused_in_auto_and_for_current_db() {
     let mut app = App::new();
@@ -507,6 +529,63 @@ fn dc_volts_says_why_peaks_over_the_range_are_ol() {
     r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
     app.last = Some(r);
     assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+}
+
+/// The counters' range is the input's volts, their reading hertz or seconds: one that is OL for its input says so, and
+/// shows nothing that came with the count.
+#[test]
+fn the_counters_say_their_input_is_over_the_range() {
+    use opendm858_dmm::core::Status;
+    let mut app = App::new();
+    for function in [Function::Freq, Function::Period] {
+        press(&mut app, Action::Function(function));
+        app.last = Some(Reading::new(50.0, function, Range::Index(0), false, 0));
+        assert_eq!(app.input_line(), None);
+        let mut r = Reading::new(50.0, function, Range::Index(0), true, 0);
+        r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+        r.duty_pct = Some(50.0);
+        app.last = Some(r);
+        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+        assert_eq!(app.spec().text(), "Overload");
+        let came = app.counter_text().unwrap();
+        assert_eq!((came.other.as_str(), came.duty, came.width), ("---", None, None));
+    }
+}
+
+/// A frequency or period at a power of ten: its point and its prefix do not move with every reading, nor do those of
+/// the figures beside it.
+#[test]
+fn the_point_stays_when_a_counter_s_value_is_at_a_power_of_ten() {
+    let mut app = App::new();
+    let read = |app: &mut App, v: f64| {
+        app.set_input(v);
+        app.settle();
+        app.settle();
+        app.main_text()
+    };
+    press(&mut app, Action::Function(Function::Freq));
+    let shown = [99_999.9, 100_000.0, 99_999.9, 100_000.2, 99_999.4, 95_000.4].map(|v| read(&mut app, v));
+    assert_eq!(shown, ["99.9999 kHz", "100.000 kHz", "100.000 kHz", "100.000 kHz", "99.999 kHz", "95.000 kHz"]);
+    assert_eq!(app.places().map(|p| (p.int, p.dec)), Some((3, 3)), "the statistics' and the chart's too");
+    assert_eq!(read(&mut app, 94_999.0), "94.9990 kHz", "it has moved away");
+    assert_eq!(read(&mut app, 99_999.9), "99.9999 kHz");
+    // the prefix
+    let shown = [999.999, 1000.0, 999.999, 960.0, 949.0, 5.0].map(|v| read(&mut app, v));
+    assert_eq!(shown, ["999.999 Hz", "1.00000 kHz", "1.00000 kHz", "0.96000 kHz", "949.000 Hz", "5.00000 Hz"]);
+    // what stands beside it
+    let beside = [99_990.0, 100_010.0].map(|v| {
+        read(&mut app, v);
+        app.counter_text().unwrap().text()
+    });
+    assert_eq!(beside[0], "Period 10.001 \u{b5}s | Duty cycle 50.0 % | Pulse width 5.0005 \u{b5}s");
+    assert_eq!(beside[1], "Period 9.999 \u{b5}s | Duty cycle 50.0 % | Pulse width 4.9995 \u{b5}s");
+    // nothing on the input, then a new one: in its own places
+    assert_eq!([0.0, 99_999.9].map(|v| read(&mut app, v)), ["---", "99.9999 kHz"]);
+    // the period
+    read(&mut app, 100_000.0);
+    press(&mut app, Action::Function(Function::Period));
+    let shown = [1e-5, 9.99999e-6, 9.4e-6].map(|v| read(&mut app, v));
+    assert_eq!(shown, ["10.0000 \u{b5}s", "10.0000 \u{b5}s", "9.40000 \u{b5}s"]);
 }
 
 #[test]

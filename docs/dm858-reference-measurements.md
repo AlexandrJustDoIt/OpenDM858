@@ -49,10 +49,14 @@ The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to t
   charge ramp's) - 4.7 % and 17 % over, the 1 mF one within that range's 0.5 % of range. Electrolytics read apart by
   method (the oscillator's 21 Hz, the ramp's 200 ms charge, dielectric absorption, leakage); a film capacitor on each
   range is the check of the calibration still to make. The sense leads on or off change nothing.
-- [x] **FREQ / PERIOD — verified (1 kHz and 10 kHz generator).** 10 kHz → 9993–9999.7 Hz,
-  1 kHz → 995.5–1000.5 Hz (±one count of window quantization), PERIOD 100.00 µs / 1.000–1.003 ms.
-  The counter only sees the signal on the 100 mV range (595=0x00, the stock's freq-auto byte);
-  Auto holds it. Details: [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured).
+- [x] **FREQ / PERIOD with a function generator (2026-12-26).** On AUTO, 154 signals one after the other: sines, logic,
+  PWM and pulses of either sign, from 3 Hz to 1 MHz and from 50 mV to 20 V peak to peak. All but one read right, half of
+  them within 1.2 s, the slowest after 5.1 s. From 1 kHz up they settle within 0.006 %, slower ones within 0.1 %; 50 Hz
+  for a minute stays within 1 mHz.
+  - The one not read: pulses of 2 us and 75 mV right after 20 V, which hold the pin off 0 V for some seconds.
+  - With a tenth of 11 kHz on it, 50 Hz of 2.4 V read 50.08 Hz once before it settled.
+  - The limits of the 100 V and 750 V ranges are not tried with a signal.
+  - Details: [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured).
 - [x] **DCV — verified.** The stock's calibration is used directly and agrees with the Fluke.
 - [x] **DCI — verified.** Same calibration path as DCV.
 - [x] **2WR — verified.** The 39 Ω resistor reads 38.73 ±0.002 against the Fluke's 38.8–38.9;

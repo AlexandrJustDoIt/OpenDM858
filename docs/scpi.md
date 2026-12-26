@@ -57,8 +57,8 @@ checks for a 34401A can have one: `SYSTem:IDENtify HP34401A` makes `*IDN?` answe
   - the integration time is 0.4, 5 or 20 power-line cycles (Fast, Medium, Slow), a value between rounding up, so a
     reading never integrates shorter than asked;
   - a resolution picks the fastest rate that reaches it on the range in use;
-  - frequency and period take an aperture of 25, 100 or 400 ms and keep it, but a reading of theirs takes as long as
-    the counter needs, 0.3 to 2 s ([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)).
+  - frequency and period take an aperture of 25, 100 or 400 ms: the counter's gate, which runs on to the end of the
+    input's cycle ([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)).
 - Each function keeps its own range, integration time, null and secondary value, as on a Truevolt: setting the AC
   range while measuring DC volts changes nothing until AC volts is selected.
 - Over SCPI, dB and dBm work in autorange too; the screen's MATH list keeps them for a fixed range.

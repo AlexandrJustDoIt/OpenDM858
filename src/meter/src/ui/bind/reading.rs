@@ -33,7 +33,7 @@ pub(super) fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     tables.range = if sensor { Action::Section(crate::app::Section::Sensor) } else { Action::RangeDropdown };
     g.set_range_active(sensor && app.section_shown() == crate::app::Section::Sensor);
     let fixed = Rate::fixed_for(s.function);
-    g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
+    g.set_rate_label(app.meter.rate_in_force().word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
     g.set_rate_open(app.list_open(ListKind::Rate));
     g.set_rel_on(app.meter.rel());

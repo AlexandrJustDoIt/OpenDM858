@@ -97,9 +97,6 @@ to no reading in 2 400 configures that evening.
 Each was found while bits were being lost, and the bits it rests on were among them. None is taken back yet; each needs
 its own test with the fix in place:
 
-- **The counter starts only when R25 is written between ENCTR's edges** - "write-timing races started it at random
-  before" ([dm858-hy3131.md](../dm858-hy3131.md), `cap_ctr_restart`). R25's bit 0 is set in CAP's rows and the
-  counters' range 3, and it goes out at every window restart: a lost bit is a counter that does not start.
 - **CAP:** the frozen counter restarted after 0.5 s, and windows of 95, 97 and 96 uF on one capacitor, now blended;
   CAP's rows carry R21, R23, R25 and R28 with the bit set. Needs a capacitor on the jacks.
 - **"Two quick autorange steps at one OSR read 0.77 V for 1 V"**, which made AD1 restart for a row at the R22 it
@@ -114,8 +111,7 @@ its own test with the fix in place:
   against spikes on autorange's steps.
 
 Seen the same every time, so not lost bits: power on 3 A and 10 A at its rail (RL3 joined the V jack's supply to the
-input: [DCPower.md](DCPower.md)), continuity 5 % off two-wire ohms, AD3's rise after a start at input gain 2, the
-counters counting on the 100 mV range only.
+input: [DCPower.md](DCPower.md)), continuity 5 % off two-wire ohms, AD3's rise after a start at input gain 2.
 
 ## Still open
 

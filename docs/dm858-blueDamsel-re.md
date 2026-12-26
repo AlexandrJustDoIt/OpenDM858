@@ -5,7 +5,7 @@ byte for a function and a range. It is the record behind `src/hal/src/dm858/stoc
 rows from the same tables. What OpenDM858 writes in the end: the bytes in [dm858-595-map.md](dm858-595-map.md), the
 functions in [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured); what each relay switches, followed on an
 opened board: [components/FrontEnd.md](components/FrontEnd.md). What the analysis leaves open is in
-[section 8](#8-open).
+[section 9](#9-open).
 
 ## Sources
 - Binary: the stock's `/rigol/tools/blueDamsel`
@@ -66,7 +66,7 @@ opened board: [components/FrontEnd.md](components/FrontEnd.md). What the analysi
 
 `cfg_type` is the function's number from 0 to 10 in every case that could be compared ([section
 6](#6-against-what-the-stock-was-seen-to-write)). Who sets the other fields, and to what, was not traced
-([section 8](#8-open)).
+([section 9](#9-open)).
 
 ## 3. Change detection and `lr`
 
@@ -236,7 +236,23 @@ end. Entries with a correct 34/35/36 tail (OK): `0x52710 r0-r3`, `0x52744`, `0x5
 `0x53008 r5-r6`/`0x53140+` contains mixed data (selectors/strings), not standard configs. OpenDM858's tables are the
 blocks' actual bytes, tails included.
 
-## 8. Open
+## 8. How frequency and period find their range
+
+Read in the program (`DM_RawData` @ `0xdbe68`, `DM_FreqData` @ `0xdc3f0`, `DM_AutoRange` @ `0x103f38`, `DM_Run` @
+`0x10369c`) and seen on the meter, in a trace of its register writes while the signal changed:
+
+- The rows are AC volts' (5.2), with the comparator's thresholds 20 mV either side of 0 V on every range, and the RMS
+  result is read beside the counter.
+- A count is taken when its gate of 0.853 s is over, or 1201 ms after the last one.
+- The range follows the RMS by AC volts' limits (`0x581bc`): up over 110 % of a range, down under a tenth of it.
+- A gate without a count takes the range down one and ends this search: from then on the range goes down with every gate
+  without a count and never up, until the function or the range is set again.
+
+So it finds pulses whose smaller peak does not reach 20 mV on the range their RMS asks for. The price is a stronger
+signal after them, which stays on the lower range: 12 V pulses, 8 us at 25 kHz, counted twice there. A signal that
+changes in the middle of a gate is shown once as the mix of both.
+
+## 9. Open
 
 - **Who sets the fields.** `structFuncConfig`'s `+4`, `+16` and `+20` and the flag at `+92` of `CRIGOL_ADC` come
   from the callers (`FunctionManage`, `FM_UpdateConfig`), which were not traced. They matter in the index shift of

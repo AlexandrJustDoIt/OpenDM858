@@ -7,8 +7,8 @@
 //! The periods follow from the stock register rows (docs/dm858-hy3131.md, "From the datasheet"): AD1 converts every
 //! OSR1 x 30 SYSCLK ticks, twice that chopped (AD1CHOP = 1x), by the datasheet's formula; the RMS converter every
 //! OSR2 x OSR4 ticks, as measured ([`rms_ticks`]). A test holds the table to the rows. Capacitance has a gate and
-//! charges of its own (`cap.rs`). Frequency and period have no rate on the stock: here their gate is the rate's
-//! averaging window, while the driver sums counter windows of its own (`stock_hw`, `read_counter`).
+//! charges of its own (`cap.rs`). Frequency and period have no rate on the stock, whose gate is always 0.853 s: here
+//! the counter's gate (`counter.rs`) is the rate's averaging window ([`gate_ticks`]).
 //!
 //! The settle times are measured on DC volts and generous for the relays and the input's RC on the rest ([`settle`]).
 
@@ -53,7 +53,8 @@ pub const fn rms_ticks(r26: u8, r29: u8) -> u64 {
     osr2 * osr4
 }
 
-/// Frequency's and period's gate: the rate's averaging window, 25, 100 or 400 ms.
+/// Frequency's and period's gate: the rate's averaging window, 25, 100 or 400 ms. The counter runs on to the end of the
+/// input's cycle in progress.
 pub const fn gate_ticks(rate: WireRate) -> u64 {
     match rate {
         WireRate::Fast => SYSCLK_HZ / 40,
@@ -116,7 +117,8 @@ pub fn running_period_ns(cfg: &Config) -> u64 {
 }
 
 /// The settling a configure needs and the conversions to discard after it: at least one, as the first
-/// conversion after a switch may have begun before it.
+/// conversion after a switch may have begun before it - but a counter's gate, which starts when the front end has seen
+/// the input settled.
 pub fn settle(cfg: &Config) -> (u64, u16) {
     use WireFunction as F;
     match cfg.function {
@@ -145,7 +147,8 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
         // the converters' start, their zero on AGND and the inputs' settling run in the front end (native::PowerWatch)
         // before its first conversion
         F::DcPower | F::AcPower => (0, 1),
-        F::Freq | F::Period => (200 * MS, 1),
+        // three looks at the input (counter::LOOK_NS); from a function that lets DC through the front end takes longer
+        F::Freq | F::Period => (160 * MS, 0),
         F::Cap => (0, 1),
     }
 }
@@ -322,7 +325,8 @@ mod tests {
     fn a_configure_never_trusts_its_first_conversion() {
         for cfg in configs() {
             let t = timing(&cfg);
-            assert!(t.discard >= 1, "{cfg:?}");
+            let counter = matches!(cfg.function, WireFunction::Freq | WireFunction::Period);
+            assert!(t.discard >= 1 || counter, "{cfg:?}");
             assert!(t.period_ns > 0);
         }
     }

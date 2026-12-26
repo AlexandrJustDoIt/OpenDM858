@@ -322,7 +322,7 @@ fn aperture_cmds(t: &mut Table<Handler>, f: Function, path: &str) {
             };
             // the gate is the rate's window, for the function's own rate
             if cx.function() == f {
-                cx.apply(Change::Rate(rate))?;
+                cx.apply(Change::Gate(rate))?;
             }
             cx.m.fun_mut(f).rate = rate;
             done()
@@ -335,7 +335,7 @@ fn aperture_cmds(t: &mut Table<Handler>, f: Function, path: &str) {
                 _ => {
                     let s = cx.snap();
                     if s.setup.function == f {
-                        s.setup.rate
+                        s.setup.rate_in_force()
                     } else {
                         cx.m.fun(f).rate
                     }
@@ -493,9 +493,7 @@ pub fn configure(cx: &mut Cx, f: Function, a: &Args) -> Result<()> {
         // the same function: its range and rate set as CONFigure gives them
         let own = *cx.m.fun(f);
         cx.apply(Change::Range(own.range))?;
-        if cx.snap().setup.rate != own.rate {
-            cx.apply(Change::Rate(own.rate))?;
-        }
+        cx.take_rate(f, own.rate)?;
     } else {
         cx.select(f)?;
     }

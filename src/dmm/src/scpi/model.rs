@@ -200,7 +200,7 @@ pub struct Fingerprint {
 
 impl Fingerprint {
     pub fn of(s: &Snapshot) -> Self {
-        Self { function: s.setup.function, range: s.setup.range, rate: s.setup.rate, rel: s.rel }
+        Self { function: s.setup.function, range: s.setup.range, rate: s.setup.rate_in_force(), rel: s.rel }
     }
 }
 
@@ -539,7 +539,7 @@ impl Model {
         }
         let e = self.fun_mut(s.setup.function);
         e.range = s.setup.range;
-        e.rate = s.setup.rate;
+        e.rate = s.setup.rate_in_force();
         e.null = s.rel;
         if s.rel {
             if let Some(v) = s.reference {
@@ -591,7 +591,7 @@ impl Model {
             }
             Function::Freq | Function::Period => {
                 let range = if f == Function::Freq { self.freq_range } else { self.period_range };
-                let res = range * 10f64.powi(-i32::from(s.setup.rate.resolution_halves(f) / 2));
+                let res = range * 10f64.powi(-i32::from(s.setup.rate_in_force().resolution_halves(f) / 2));
                 format!("{name} {},{}", format::nr3(range), format::nr3(res))
             }
             _ => {

@@ -50,6 +50,8 @@ pub enum Command {
     DiodeCalibrate(f64),
     Range(Range),
     Rate(Rate),
+    /// The counter's gate (frequency and period), until another function is chosen.
+    Gate(Rate),
     Chop(bool),
     /// The front end's own setup changed (the board's configuration version): it is configured again, and the
     /// readings start a new segment.
@@ -315,6 +317,7 @@ impl<C: Converter> Instrument<C> {
             Command::Function(f) => {
                 s.function = f;
                 s.range = Range::Auto;
+                s.gate = Rate::Slow;
                 self.calc = Calculation::None;
                 self.rel = false;
                 self.reference = None;
@@ -381,6 +384,10 @@ impl<C: Converter> Instrument<C> {
             Command::Range(r) => self.acq.set_range(r, now)?,
             Command::Rate(r) => {
                 s.rate = r;
+                self.acq.set(s, now)?;
+            }
+            Command::Gate(r) => {
+                s.gate = r;
                 self.acq.set(s, now)?;
             }
             Command::Chop(on) => {
@@ -526,8 +533,7 @@ impl<C: Converter> Instrument<C> {
             }
             let held = self.peaks_held.is_some_and(|(f, r, until)| f == s.function && r == range && now < until);
             // (a power conversion's range is its amps': they are what overloads it, as the readings judge it)
-            let open = c.flags.contains(ConvFlags::SATURATED)
-                || c.flags.contains(ConvFlags::OVERLOAD)
+            let open = c.flags.intersects(ConvFlags::SATURATED | ConvFlags::OVERLOAD | ConvFlags::RANGE_UP)
                 || held
                 || !c.value.is_finite()
                 || past(s.function, range, super::acquire::judged_of(c.value, c.power));
@@ -706,6 +712,21 @@ mod tests {
         for (x, y) in a.iter().zip(&b) {
             assert_eq!((x.seq, x.t_ns, x.value.to_bits(), x.status), (y.seq, y.t_ns, y.value.to_bits(), y.status));
         }
+    }
+
+    #[test]
+    fn a_gate_lasts_until_another_function() {
+        let mut s = stepper(Profile::Ideal, 3);
+        s.apply(Command::Rate(Rate::Fast)).unwrap();
+        s.apply(Command::Function(Function::Freq)).unwrap();
+        let in_force = |s: &Stepper<SimConverter>| s.snapshot().setup.rate_in_force();
+        assert_eq!(in_force(&s), Rate::Slow);
+        s.apply(Command::Gate(Rate::Medium)).unwrap();
+        assert_eq!(in_force(&s), Rate::Medium);
+        s.apply(Command::Function(Function::Period)).unwrap();
+        assert_eq!(in_force(&s), Rate::Slow);
+        s.apply(Command::Function(Function::Dcv)).unwrap();
+        assert_eq!(in_force(&s), Rate::Fast, "the rate as it was");
     }
 
     #[test]

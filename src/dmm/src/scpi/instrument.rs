@@ -26,6 +26,8 @@ pub enum Change {
     Function(Function),
     Range(Range),
     Rate(Rate),
+    /// The counter's gate, frequency's and period's rate.
+    Gate(Rate),
     /// REL on (on the reading on show, or on a value given just before) or off.
     Rel(bool),
     /// REL's value as given, used when REL goes on; `None`: the reading on show.

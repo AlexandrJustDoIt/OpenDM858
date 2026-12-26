@@ -47,6 +47,9 @@ pub struct Setup {
     pub sensor: SensorType,
     pub range: Range,
     pub rate: Rate,
+    /// Frequency's and period's own rate, the counter's gate: Slow, as the meter fixes it, but for a program's
+    /// aperture.
+    pub gate: Rate,
     pub chop: bool,
     /// The DC volt input impedance of the 100 mV and 1 V ranges.
     pub input_z: InputZ,
@@ -71,6 +74,7 @@ impl Default for Setup {
             sensor: SensorType::TcK,
             range: Range::Auto,
             rate: Rate::Medium,
+            gate: Rate::Slow,
             chop: true,
             input_z: InputZ::Divider,
             power_sense: false,
@@ -81,6 +85,21 @@ impl Default for Setup {
             sensor_params: SensorParams::default(),
             temp_unit: TempUnit::C,
             continuity: beeper::CONT_OHM,
+        }
+    }
+}
+
+impl Setup {
+    /// The function the front end measures in: a sensor's own.
+    fn measured_as(&self) -> Function {
+        sensor::measured_as(self.function, self.sensor, &self.sensor_params)
+    }
+
+    /// The rate in force: the setup's, or the counter's gate where the counter measures.
+    pub fn rate_in_force(&self) -> Rate {
+        match self.measured_as() {
+            Function::Freq | Function::Period => self.gate,
+            _ => self.rate,
         }
     }
 }
@@ -236,8 +255,8 @@ fn peaks(lo: f64, hi: f64) -> f64 {
 /// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them - a sensor
 /// measured in another function, that function's.
 fn filter_for(setup: &Setup, range: u8) -> Filter {
-    let f = sensor::measured_as(setup.function, setup.sensor, &setup.sensor_params);
-    Filter::new(setup.filter.effective(f, setup.rate, ranges::full_scale(f, range)))
+    let f = setup.measured_as();
+    Filter::new(setup.filter.effective(f, setup.rate_in_force(), ranges::full_scale(f, range)))
 }
 
 impl<C: Converter> Acquisition<C> {
@@ -451,7 +470,7 @@ impl<C: Converter> Acquisition<C> {
 
     /// The function the front end measures in: the setup's, or the one its sensor is measured in.
     fn hw(&self) -> Function {
-        sensor::measured_as(self.setup.function, self.setup.sensor, &self.setup.sensor_params)
+        self.setup.measured_as()
     }
 
     fn count(&self) -> u8 {
@@ -463,24 +482,30 @@ impl<C: Converter> Acquisition<C> {
         ranges::auto_top(self.hw())
     }
 
-    /// Autorange runs: a ranged function set to Auto (the counters keep their input range).
+    /// Autorange runs: a ranged function set to Auto.
     fn auto(&self) -> bool {
-        self.setup.range == Range::Auto && self.count() > 1 && !matches!(self.hw(), Function::Freq | Function::Period)
+        self.setup.range == Range::Auto && self.count() > 1
     }
 
-    /// The range a setup starts on: a fixed one as set (the top if beyond); with autorange the running range when the
-    /// function the front end measures in stays (`previous`), else the top, whose first conversion is never saturated
-    /// - but capacitance's last range, or its middle ([`CAP_AUTO_START`]).
+    /// The range a setup starts on: a fixed one as set (the top if beyond). With autorange the running range when the
+    /// function the front end measures in stays (`previous`), and for a counter after AC volts or the other counter,
+    /// whose ranges are the same input's; for capacitance its last range, or its middle ([`CAP_AUTO_START`]); else the
+    /// top, whose first conversion is never saturated.
     fn start_range(&self, previous: Option<Function>) -> u8 {
         let n = self.count();
         if n == 0 {
             return 0;
         }
         let hw = self.hw();
+        let same_input = match hw {
+            Function::Freq | Function::Period => {
+                matches!(previous, Some(Function::Acv | Function::Freq | Function::Period))
+            }
+            _ => previous == Some(hw),
+        };
         match self.setup.range {
             Range::Index(i) => i.min(n - 1),
-            Range::Auto if matches!(hw, Function::Freq | Function::Period) => 0,
-            Range::Auto if previous == Some(hw) => self.range.min(ranges::auto_top(hw)),
+            Range::Auto if same_input => self.range.min(ranges::auto_top(hw)),
             Range::Auto if hw == Function::Cap => self.cap_last.unwrap_or(CAP_AUTO_START).min(ranges::auto_top(hw)),
             Range::Auto => ranges::auto_top(hw),
         }
@@ -493,7 +518,7 @@ impl<C: Converter> Acquisition<C> {
         let cfg = Config {
             function: hw.wire(),
             range: range as i8,
-            rate: s.rate.wire(),
+            rate: s.rate_in_force().wire(),
             sensor: s.sensor,
             chop: s.chop,
             dcv_input: s.input_z.dcv_input(),
@@ -518,7 +543,7 @@ impl<C: Converter> Acquisition<C> {
         self.t_cfg = now;
         self.next_index = 0;
         self.phase = Phase::Settle { from: None };
-        self.block_len = timing::block(timing::window_ns(s.rate), c.timing.period_ns);
+        self.block_len = timing::block(timing::window_ns(s.rate_in_force()), c.timing.period_ns);
         self.drop_block();
         // a new rate, function or range can mean another filter (Auto's)
         self.filter = filter_for(&s, range);
@@ -608,13 +633,13 @@ impl<C: Converter> Acquisition<C> {
         }
         let same = old.function == setup.function
             && old.sensor == setup.sensor
-            && old.rate == setup.rate
+            && old.rate_in_force() == setup.rate_in_force()
             && old.chop == setup.chop
             && old.input_z == setup.input_z
             && old.power_sense == setup.power_sense
             && old.sensor_params.four_wire == setup.sensor_params.four_wire
             && old.sensor_params.user_input == setup.sensor_params.user_input;
-        let range = self.start_range(Some(sensor::measured_as(old.function, old.sensor, &old.sensor_params)));
+        let range = self.start_range(Some(old.measured_as()));
         if !same || range != self.range {
             return self.configure(range, now);
         }
@@ -692,6 +717,17 @@ impl<C: Converter> Acquisition<C> {
             return Ok(Step::Busy);
         }
         let f = self.hw();
+        if self.auto() && c.flags.intersects(ConvFlags::RANGE_UP | ConvFlags::RANGE_DOWN) {
+            // a counter: its value says nothing of the range, the front end does
+            let up = c.flags.contains(ConvFlags::RANGE_UP);
+            let t = if up { (self.range + 1).min(self.top()) } else { self.range.saturating_sub(1) };
+            if t != self.range {
+                self.counters.discarded += 1;
+                self.drop_block();
+                self.configure(t, now)?;
+                return Ok(Step::Busy);
+            }
+        }
         let saturated = c.flags.contains(ConvFlags::SATURATED);
         let judged = judged_of(c.value, c.power);
         if self.auto() && self.range > 0 && c.flags.contains(ConvFlags::UNDERRANGE) {
@@ -723,7 +759,8 @@ impl<C: Converter> Acquisition<C> {
             self.configure(self.range + 1, now)?;
             return Ok(Step::Busy);
         }
-        if self.auto() && self.range < self.top() && (saturated || ranges::overloads(f, self.range, judged)) {
+        let over = saturated || !c.flags.contains(ConvFlags::NO_SIGNAL) && ranges::overloads(f, self.range, judged);
+        if self.auto() && self.range < self.top() && over {
             // autorange: an overload below the top range searches again at once; the block is cut short
             self.counters.discarded += 1;
             self.drop_block();
@@ -762,6 +799,11 @@ impl<C: Converter> Acquisition<C> {
             }
             if c.flags.contains(ConvFlags::OVERLOAD) {
                 status.insert(Status::OVERLOAD);
+            }
+            if c.flags.contains(ConvFlags::RANGE_UP) {
+                // (a range set by hand) a counter's input over it: the count cannot be trusted - an overload, and why,
+                // as the value is hertz or seconds and the range volts
+                status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::NO_SIGNAL) {
                 status.insert(Status::NO_SIGNAL);

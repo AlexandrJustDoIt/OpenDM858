@@ -5,54 +5,21 @@
 //! counts as they hold for its own: the same row, the same gate, the same arithmetic (read from the stock app,
 //! `CDataManage::DM_RawData`, and the HY3131 datasheet's counter, section 14).
 //!
-//! **1 nF to 100 uF: an RC oscillator and the chip's counter.** The counter's gate opens on the oscillator's first
-//! edge after `ENCTR` = 1 and runs until CTA, counting SYSCLK from its preset, overflows - then on to the end of the
-//! cycle in progress: it holds whole cycles only. CTB counts them, CTC the SYSCLK ticks the oscillator is high, and
-//! `CTF` (INTF bit 0) marks the gate's end. The count is the high time a cycle in ticks, times a thousand: CTC x 1000
-//! / CTB in integers. The preset C00000h makes the gate 400000h ticks, 0.853 s.
+//! **1 nF to 100 uF: an RC oscillator and the chip's counter** (`counter.rs`). A gate of 400000h SYSCLK ticks (0.853 s)
+//! and the rest of the cycle in progress at its end; the count is the high time a cycle in ticks, times a thousand:
+//! CTC x 1000 / CTB in integers.
 //!
 //! **1 mF and 10 mF: a charge ramp on AD1.** The range rests on the discharge row; a reading switches to the range's
 //! own row, which charges the capacitor from a current source while AD1 converts its voltage. AD1's result at 100 ms
 //! and at 300 ms (1 mF) or 400 ms (10 mF) give the ramp's rise, and the count is 10^10 over it: proportional to the
 //! capacitance. Then the discharge row again, as long as the charge took, before the next.
 
-/// The counter's preset on the oscillator ranges: CTA<23:8> = C000h, so the gate is 1000000h - C00000h SYSCLK ticks.
-pub const GATE_PRESET: u32 = 0xC0_0000;
-/// The gate in SYSCLK ticks, before the cycle in progress at its end.
-pub const GATE_TICKS: u64 = 0x100_0000 - GATE_PRESET as u64;
+/// The oscillator ranges' gate in SYSCLK ticks, before the cycle in progress at its end.
+pub const GATE_TICKS: u64 = 0x40_0000;
 
 /// The ranges measured by the charge ramp (1 mF and 10 mF); the others run the oscillator.
 pub const fn is_ramp(range: i8) -> bool {
     range >= 6
-}
-
-/// A gate as one read of CTSTA, CTC, CTB, CTA and INTF (14h to 1Eh) finds it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Gate {
-    /// Waiting for the oscillator's first edge: CTA still at its preset.
-    Waiting,
-    /// Counting.
-    Running,
-    /// Ended on whole cycles: the count.
-    Done(i64),
-    /// Ended with nothing to tell: CTB overflowed (`CTBOV`), or no whole cycle (the flag of a gate stopped while it
-    /// ran - an `ENCTR` = 0 sets `CTF` too).
-    Void,
-}
-
-/// What a read of 14h-1Eh says of the gate started with [`GATE_PRESET`].
-pub fn gate(ctsta: u8, ctc: u32, ctb: u32, cta: u32, intf: u8) -> Gate {
-    if intf & 0x01 != 0 {
-        if ctsta & 0x01 != 0 || ctb == 0 {
-            return Gate::Void;
-        }
-        return Gate::Done(osc_count(ctc, ctb));
-    }
-    if cta == GATE_PRESET && ctb == 0 {
-        Gate::Waiting
-    } else {
-        Gate::Running
-    }
 }
 
 /// The oscillator ranges' count: CTC x 1000 / CTB, in integers as the stock's.
@@ -145,19 +112,16 @@ impl RampHistory {
 
 #[cfg(test)]
 mod tests {
+    use super::super::counter;
     use super::*;
 
     /// Gates read on the meter (23 uF on 100 uF, 2026-12-20): 19 whole cycles, CTA 178 thousand past its overflow.
     #[test]
     fn a_gate_reads_as_the_stock_counts_it() {
-        assert_eq!(GATE_TICKS, 4_194_304, "0.853 s of the 4.9152 MHz SYSCLK");
-        assert_eq!(gate(0x50, 2_158_760, 19, 177_361, 0x01), Gate::Done(113_618_947));
+        assert_eq!(counter::preset(GATE_TICKS), 0xC0_0000, "the stock's");
+        let counter::Gate::Done(c) = counter::ended(0xC0_0000, 0x50, 2_158_760, 19, 177_361) else { panic!("over") };
+        assert_eq!(osc_count(c.high, c.cycles), 113_618_947);
         assert_eq!(osc_count(2_159_433, 19), 113_654_368);
-        // before the first edge, while counting, and the flag of a gate stopped while it ran
-        assert_eq!(gate(0x10, 0, 0, GATE_PRESET, 0x00), Gate::Waiting);
-        assert_eq!(gate(0x50, 812_000, 7, 0xD1_2345, 0x00), Gate::Running);
-        assert_eq!(gate(0x10, 0, 0, GATE_PRESET, 0x01), Gate::Void);
-        assert_eq!(gate(0x51, 9, 16_000_000, 5, 0x01), Gate::Void, "CTB overflowed");
     }
 
     /// Ramps read on the meter (23 uF on 1 mF): 4944 at the first charge, 4902 after a few.

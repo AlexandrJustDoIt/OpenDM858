@@ -6,7 +6,7 @@
 use super::reading::{cells, shown};
 use super::section::Writer;
 use super::{sync_rows, Binding, TrendChart};
-use crate::app::{App, TrendScale};
+use crate::app::{App, Places, TrendScale};
 use crate::ui::plot::{Arrow, ColPx, HistPlot, Label, Mark, Picture, Plot};
 use crate::ui::scale;
 use crate::ui::{AxisLabel, BarLabel, MainWindow, Meter as UiMeter, Theme as UiTheme};
@@ -628,7 +628,8 @@ pub(super) fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
             let lines = time_lines(n, dt, 0.0);
             plot.vlines = lines.iter().map(|&(x, _)| x).collect();
             xlabels = time_labels(&lines, n, dt, 0.0);
-            let min_span = min_span(Calculation::None, settings.function, settings.rate, s.last.as_ref());
+            let places = s.last.as_ref().and_then(|r| crate::app::places(r, settings.rate));
+            let min_span = min_span(Calculation::None, settings.function, settings.rate, s.last.as_ref(), places);
             if let Some(a) = chart.hold.update(data, min_span, t) {
                 let last_row = (rows - 1) as f64;
                 let row = |v: f64| ((a.hi() - v) / a.span() * last_row).round().clamp(0.0, last_row) as u32;
@@ -646,7 +647,6 @@ pub(super) fn push_second(ui: &MainWindow, app: &App, b: &Binding) {
                     });
                 }
                 // its scale in its read-out's prefix
-                let places = s.last.as_ref().and_then(|r| crate::app::places(r, settings.rate));
                 let (factor, prefix) = places.map_or_else(|| scale::axis_prefix(&a), |p| (p.factor, p.prefix));
                 ylabels = value_labels(&a, factor, rows);
                 unit = format!("{prefix}{}", settings.unit().symbol());
@@ -728,18 +728,19 @@ pub(super) fn label_units<'a>(app: &'a App, axis: &scale::Axis) -> (f64, &'stati
 /// it is, and nothing finer than those figures say is blown up to fill the chart.
 pub(in crate::ui) fn trend_min_span(app: &App) -> f64 {
     let s = app.meter.settings();
-    min_span(app.meter.calculation(), s.function, s.rate, app.last.as_ref())
+    min_span(app.meter.calculation(), s.function, s.rate, app.last.as_ref(), app.reading_places())
 }
 
-/// [`trend_min_span`] for a read-out in `function` at `rate` showing `last`: a count of the places it is written in
+/// [`trend_min_span`] for a read-out in `function` at `rate` showing `last`: a count of the `places` it is written in
 /// (a counter, continuity and a temperature have them from the reading alone); before a reading, of its range.
 pub(super) fn min_span(
     calculation: Calculation,
     function: Function,
     rate: Rate,
     last: Option<&opendm858_dmm::Reading>,
+    places: Option<Places>,
 ) -> f64 {
-    if let Some(p) = last.and_then(|r| crate::app::places(r, rate)) {
+    if let Some(p) = places {
         return 10f64.powi(-(p.dec as i32)) * p.factor;
     }
     if matches!(calculation, Calculation::Db | Calculation::Dbm) {

@@ -56,7 +56,7 @@ impl App {
                 return user_parts(s, r);
             }
         }
-        read_parts(self.last.as_ref(), self.meter.settings().rate)
+        read_parts_in(self.last.as_ref(), self.reading_places())
     }
 
     /// The unit the read-out's values are in: a user's sensor's own, else the function's symbol (`V`, `degC`).
@@ -87,15 +87,25 @@ impl App {
             Some(s) if !matches!(r.calculation, Some("dB" | "dBm")) => {
                 Some(Places { factor: 1.0, prefix: "", int: s.integers(), dec: s.decimals() })
             }
-            _ => places(r, self.meter.settings().rate),
+            _ => self.places_of(r),
         }
+    }
+
+    /// The places of the reading on show, a user's sensor aside.
+    pub fn reading_places(&self) -> Option<Places> {
+        self.last.as_ref().and_then(|r| self.places_of(r))
+    }
+
+    fn places_of(&self, r: &Reading) -> Option<Places> {
+        places_after(r, self.meter.settings().rate, self.held.reading)
     }
 
     /// The input line at the box's foot. DC volts: the input impedance in effect on the range running - the divider's
     /// about 10 MOhm on 100 mV and 1 V (11.2 MOhm from 10 V up, which always have it), or more than 10 GOhm with it
     /// off. Over it in DC and AC volts, why the newest reading is an overload when its peaks were rather than its value
     /// (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier clips; AC: a wave
-    /// whose crest AD2 clips). None in the other functions, nor in AC volts without the warning.
+    /// whose crest AD2 clips), and in frequency and period, whose range is the input's volts, that the input is over
+    /// it. None in the other functions, nor in these but DC volts without the warning.
     pub fn input_line(&self) -> Option<(String, Option<&'static str>)> {
         use opendm858_dmm::InputZ;
         let s = self.meter.settings();
@@ -110,7 +120,7 @@ impl App {
                 };
                 Some((format!("Input {z}"), warn))
             }
-            Function::Acv => warn.map(|w| (String::new(), Some(w))),
+            Function::Acv | Function::Freq | Function::Period => warn.map(|w| (String::new(), Some(w))),
             _ => None,
         }
     }
@@ -248,11 +258,15 @@ pub fn is_overload(number: &str) -> bool {
 /// prefix and the point, to the digits of the resolution (`1.23456` kHz). An overload reads `OL` with the sign of what
 /// overloaded and the unit of its range, `-OL mV`: which way and on what scale is still worth knowing.
 pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
+    read_parts_in(r, r.and_then(|r| places(r, rate)))
+}
+
+fn read_parts_in(r: Option<&Reading>, places: Option<Places>) -> (String, String) {
     let Some(r) = r else {
         return ("---".into(), String::new());
     };
     if r.overload {
-        let unit = match (r.calculation, places(r, rate)) {
+        let unit = match (r.calculation, places) {
             (Some(c @ ("dB" | "dBm")), _) => c.to_string(),
             (_, Some(p)) => format!("{}{}", p.prefix, r.unit.symbol()),
             _ => String::new(),
@@ -262,7 +276,7 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
         }
         return (format!("{}{OVERLOAD}", if r.raw < 0.0 { '-' } else { ' ' }), unit);
     }
-    let Some(p) = places(r, rate).filter(|_| r.value.is_finite()) else {
+    let Some(p) = places.filter(|_| r.value.is_finite()) else {
         return ("---".into(), String::new());
     };
     let unit = match r.calculation {
@@ -303,6 +317,12 @@ impl Places {
 /// The places a reading is written in (see [`read_parts`]): its range's, whatever its value - an overload's too; a
 /// counter's from its value, so `None` for a counter without one.
 pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
+    places_after(r, rate, None)
+}
+
+/// [`places`] of a reading shown after one written in `held`: a counter's stay while its value fits them
+/// ([`counter_places`]).
+fn places_after(r: &Reading, rate: Rate, held: Option<Places>) -> Option<Places> {
     if matches!(r.calculation, Some("dB" | "dBm")) {
         return Some(Places { factor: 1.0, prefix: "", int: 3, dec: 3 });
     }
@@ -320,9 +340,9 @@ pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
     };
     match r.function {
         Function::Sensor => Some(Places { factor: 1.0, prefix: "", int: 4, dec: 2 }),
-        Function::Freq | Function::Period => counter_places(r.value, halves),
+        Function::Freq | Function::Period => counter_places(r.value, halves, held),
         // a range without a full scale: from the value, as a counter's
-        _ if fs <= 0.0 => counter_places(r.value, halves),
+        _ if fs <= 0.0 => counter_places(r.value, halves, held),
         f => {
             let (factor, prefix) = if f == Function::Cont { (1.0, "") } else { range_prefix(f, fs) };
             let int = integer_places(fs * range::overrange(f.wire(), index.max(0)) / factor);
@@ -351,8 +371,10 @@ pub(super) fn fixed(v: f64, int: usize, dec: usize) -> String {
 }
 
 /// A value without a range of its own: its magnitude picks the SI prefix and the point, to the digits of `halves`
-/// (six at 5.5): `1.23456` kHz, `12.3456` kHz, `123.456` kHz - the digits keep their cells, the point moves.
-fn counter_places(v: f64, halves: u8) -> Option<Places> {
+/// (six at 5.5): `1.23456` kHz, `12.3456` kHz, `123.456` kHz - the digits keep their cells, the point moves. Not with
+/// every reading of a value at a power of ten, though: `held`, the places of the one before it, stay until it is under
+/// [`HOLDS`] of their first digit, and 99.9999 kHz after 100.000 kHz reads `100.000` kHz.
+fn counter_places(v: f64, halves: u8, held: Option<Places>) -> Option<Places> {
     if !v.is_finite() {
         return None;
     }
@@ -370,8 +392,14 @@ fn counter_places(v: f64, halves: u8) -> Option<Places> {
         }
     }
     let factor = if scaled == 0.0 { 1.0 } else { v / scaled };
-    Some(Places { factor, prefix, int, dec: digits.saturating_sub(int) })
+    let own = Places { factor, prefix, int, dec: digits.saturating_sub(int) };
+    let first = |p: &Places| p.factor * 10f64.powi(p.int as i32 - 1);
+    let stay = |p: &Places| p.int + p.dec == digits && first(p) > first(&own) && v.abs() >= first(p) * HOLDS;
+    Some(held.filter(stay).unwrap_or(own))
 }
+
+/// How far a counter's value may fall in the places it is written in: 95 kHz in those of 100.000 kHz.
+const HOLDS: f64 = 0.95;
 
 /// The integer part of a value's magnitude.
 fn x_trunc(x: f64) -> u64 {
@@ -539,13 +567,29 @@ impl CounterText {
     }
 }
 
+/// The digits, in halves, of the figures beside a reading: five.
+const FIGURE_HALVES: u8 = 9;
+
 /// `v` in five digits with the prefix that fits it, as the counters are written (999.996 uWh is 1.0000 mWh, 1.0003 ms,
 /// 999.70 Hz): the number and the prefixed unit; `---` and the bare unit without a number.
 fn five_digits(v: f64, unit: &str) -> (String, String) {
-    match counter_places(v, 9) {
+    in_places(v, counter_places(v, FIGURE_HALVES, None), unit)
+}
+
+fn in_places(v: f64, places: Option<Places>, unit: &str) -> (String, String) {
+    match places {
         Some(p) => (p.text(v), format!("{}{unit}", p.prefix)),
         None => ("---".to_string(), unit.to_string()),
     }
+}
+
+/// The places a counter's figures are on show in - its reading, the other of frequency and period beside it, the pulse
+/// width - for the next reading's to stay in ([`counter_places`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CounterPlaces {
+    reading: Option<Places>,
+    other: Option<Places>,
+    width: Option<Places>,
 }
 
 /// A number of bytes as every screen writes it - a file, a stick's room, an update, the memory: in SI units (a kB is
@@ -622,22 +666,39 @@ impl App {
             Function::Period => "Frequency",
             _ => return None,
         };
-        let last = self.last.as_ref().filter(|l| l.function == f);
-        let period = last.filter(|l| !l.overload && l.raw.is_finite() && l.raw > 0.0).map(|l| {
-            if f == Function::Freq {
-                1.0 / l.raw
-            } else {
-                l.raw
-            }
-        });
-        let duty = period.and(last.and_then(|l| l.duty_pct));
-        let other = |p: f64| join(if f == Function::Freq { five_digits(p, "s") } else { five_digits(1.0 / p, "Hz") });
+        let (other, width, duty) = self.beside_the_count();
+        let at = self.counter_places();
+        let unit = if f == Function::Freq { "s" } else { "Hz" };
         Some(CounterText {
             other_name,
-            other: period.map_or("---".into(), other),
+            other: other.map_or("---".into(), |v| join(in_places(v, at.other, unit))),
             duty: duty.map(|d| format!("{d:.1} %")),
-            width: period.zip(duty).map(|(p, d)| join(five_digits(p * d / 100.0, "s"))),
+            width: width.map(|w| join(in_places(w, at.width, "s"))),
         })
+    }
+
+    /// The counter's figures beside the reading on show: the period, s, or the frequency, Hz; the pulse width, s; the
+    /// duty cycle, %.
+    fn beside_the_count(&self) -> (Option<f64>, Option<f64>, Option<f64>) {
+        let f = self.meter.settings().function;
+        let count = |l: &&Reading| l.function == f && !l.overload && l.raw.is_finite() && l.raw > 0.0;
+        let Some(last) = self.last.as_ref().filter(count) else { return (None, None, None) };
+        let period = if f == Function::Freq { 1.0 / last.raw } else { last.raw };
+        (Some(1.0 / last.raw), last.duty_pct.map(|d| period * d / 100.0), last.duty_pct)
+    }
+
+    /// The places the counter's figures are on show in; none in the other functions.
+    pub fn counter_places(&self) -> CounterPlaces {
+        if !matches!(self.meter.settings().function, Function::Freq | Function::Period) {
+            return CounterPlaces::default();
+        }
+        let (other, width, _) = self.beside_the_count();
+        let figure = |v: Option<f64>, held| v.and_then(|v| counter_places(v, FIGURE_HALVES, held));
+        CounterPlaces {
+            reading: self.reading_places(),
+            other: figure(other, self.held.other),
+            width: figure(width, self.held.width),
+        }
     }
 
     /// The power functions' column: `None` in the other functions, empty before a reading.

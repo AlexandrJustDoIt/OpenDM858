@@ -75,7 +75,9 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   (2.4 V with the overrange) reads to the millivolt at 4.5 digits, `0.612 V`.
 - **No range of their own:** frequency and period (their ranges are input amplitudes): the value's magnitude picks the
   prefix and the point, to the digits of the rating - `1.23456 kHz`,
-  `12.3456 kHz`, `123.456 kHz`; 999.9996 kHz rounds to `1.00000 MHz`. The digits keep their cells, the point moves.
+  `12.3456 kHz`, `123.456 kHz`; 999.9996 kHz rounds to `1.00000 MHz`. The digits keep their cells, the point moves -
+  not back and forth at a power of ten: a reading stays in the places of the one before it until it is 5 % under them,
+  so 99.9999 kHz after 100.000 kHz reads `100.000 kHz`.
 - **Sensor:** four integer places and two decimals, to a hundredth of a degree (a thermocouple reaches 1372 degrees).
 - **dB and dBm:** three integer places and three decimals.
 - `OL` is an overload, `---` no reading. Scripts compare the read-out without its blank places (`-12.34 mV`).

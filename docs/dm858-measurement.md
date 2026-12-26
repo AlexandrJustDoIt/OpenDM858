@@ -21,9 +21,9 @@ changed once made, and it carries:
   with the reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it),
   LIMIT_LO/HI/PASS (the limit test's verdict, while it is on),
   RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
-  the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (DC
-  volts on 100 mV, with OVERLOAD: the input's peaks within the reading reached where the range's amplifier comes
-  near clipping - why it is an overload; below);
+  the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (with
+  OVERLOAD, why it is one: the input's peaks within the reading reached where DC volts' 100 mV range comes near
+  clipping, ran AC volts' converter to its rail, or are over the range a frequency or a period is counted on; below);
 - `aux`: a thermocouple's cold junction, a counter's duty cycle.
 
 ## The rate: an averaging window
@@ -35,10 +35,12 @@ stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, h
 each rate shows are in [resolution.md](resolution.md)): DCV converts every 6.25 ms (16 conversions a Medium reading),
 DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise (the chopped rows: 25.8 ms measured), continuity every 1.56 ms
 (the chip's fastest, the stock's row: the beeper judges each conversion, so a short contact is heard), ACV every 13.3 ms
-and ACI every 53.3 ms (the RMS converter's results, as measured on the meter). Frequency, period and capacitance have no
-rate. Frequency and period take a result from the counter's windows once they hold enough cycles, 0.3 to 2 s apart, by
-the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`, [components/RTC.md](components/RTC.md));
-capacitance takes one from each gate that ends on a whole cycle (0.85 s), or from a charge on 1 mF and 10 mF
+and ACI every 53.3 ms (the RMS converter's results, as measured on the meter). Frequency and period take a reading from
+each gate of the counter, which is as long as the window and runs on to the end of the input's cycle. The gate is the
+counter's own (`Setup::gate`): Slow's from the front panel, whatever the rate, while SCPI's aperture sets the others
+until another function is chosen. Its ticks are the HY3131's crystal's, as timed against NTP
+(`timing::counter_clock_hz`, [components/RTC.md](components/RTC.md)). Capacitance has no rate: it takes a reading from
+each gate that ends on a whole cycle (0.85 s), or from a charge on 1 mF and 10 mF
 ([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)). AC readings combine their conversions in quadrature,
 periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its aperture.
 
@@ -62,6 +64,15 @@ value is known, one range up when the converter's code is at its rail - and down
 range (its full scale, or 90 % of its overload point where that is lower), so no input bounces between two ranges. A
 conversion of a range being left is never part of a reading, so an autoranged reading is never an overload below the
 top range.
+
+Frequency and period are ranged by the input's volts, which their value says nothing of. The front end looks at the
+input beside the counter, finds the thresholds that count it, and asks for the range over this one or under it, with a
+count or without (`RANGE_UP`, `RANGE_DOWN`); autorange takes that step. On a range set by hand an input over it is an
+OVERLOAD, PEAKS_OVER saying why, as its count can be wrong
+([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)). Their ranges are AC volts', so they start on the one
+AC volts or the other counter was on, from another function on the top one. The front end waits for the input itself -
+100 ms, or 500 ms for the coupling capacitor when it comes from a function that lets DC through - and then looks for its
+edges. A count during which the input changed is not a reading.
 
 **Peaks over the 100 mV range.** The 100 mV range amplifies ten times (OP1) before the converter. A steady input is
 linear to within 0.1 mV up to +-140 mV and the converter's counts end at +-143 mV (an overload, loud: the counts are
@@ -192,7 +203,7 @@ up by the system missed is counted lost, never handed over twice. Frequency, per
 the driver's own reads, which gate them by themselves (`native/polled.rs`: a reading of the driver is a conversion,
 its overload on a ranged function the rail, 0 Hz no signal, a missing calibration flagged). With `OPEN_DM_NATIVE_STATS`
 set the reader writes a line every 2 s: its looks, the results found and taken, probes, skips, phases lost, the latest
-look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each counter window harvested, each
+look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each gate of the counter, each
 capacitance overload); without it the log, which lives in RAM, holds only what happens rarely and stays small over days
 of measuring. The simulator (`sim.rs`) has two profiles: Ideal (exact, settled at once, nothing lost; the UI
 scripts run on it) and DM858 (the converter's timing, settling, noise, mains hum, one result register that loses
