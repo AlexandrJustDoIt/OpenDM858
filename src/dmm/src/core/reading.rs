@@ -45,9 +45,9 @@ impl Status {
     /// why. A smaller swing is averaged as any reading. AC volts: a wave whose crest AD2 clips. Frequency and period:
     /// an input over the range, whose count can be wrong.
     pub const PEAKS_OVER: Status = Status(1 << 12);
-    /// DC volts, a range from 10 V up within about 2 s of being switched to (`Timing::tail_ns`): the input filter's
-    /// dielectric absorption may still hold a few counts of the input it had before. The reading is right to within
-    /// them, not yet to the specification.
+    /// DC volts from 10 V up and DC current, within about 2 s of the range or the function being switched to
+    /// (`Timing::tail_ns`): the input filter's dielectric absorption may still hold a few counts of the input it had
+    /// before. The reading is right to within them, not yet to the specification.
     pub const SETTLING: Status = Status(1 << 13);
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz - so the value may be more than
     /// about 1 % off (hal::dm858::power). The reading is an OVERLOAD too; this says why.

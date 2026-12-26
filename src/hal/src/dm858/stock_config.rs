@@ -536,6 +536,12 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     if matches!(ui.func, 9 | 10) {
         set_reg_bits(&mut stock.hy3131, 0x21, 0xff, super::counter::thresholds(cfg.range));
     }
+    // AD1's pre-filter at rest: on COM where the stock's row leaves it across the supply. Its capacitor would give
+    // some of that back for seconds, and DC volts and DC current read high after such a function
+    // (docs/dm858-hy3131.md, The pre-filter at rest)
+    if reg_of(&stock.hy3131, 0x24).is_some_and(|v| v & SAD1F_MASK == FILTER_ON_SUPPLY) {
+        set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, FILTER_ON_COM);
+    }
     Ok(stock)
 }
 
@@ -568,7 +574,8 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     set_reg_bits(&mut stock.hy3131, 0x26, AD2RG, 0);
     // DC power: AD1 on Sense LO (PB<5>) against COM (PB<3>), set up as on DC volts' 1 V range - its rate, reference,
     // input gain and pre-filter - so that range's calibration reads the drop with the volts at the load. It runs with
-    // them at the jacks too: running, it moves AD2's zero some 30 counts, which the amps' zeros then hold either way
+    // them at the jacks too: running, it moves AD2's zero some 30 counts, which the amps' zeros then hold either way.
+    // Its filter then stays on COM: an open Sense LO floats to AD1's rail
     if cfg.function == super::frontend::WireFunction::DcPower {
         let dcv = row_for(&super::frontend::Config {
             function: super::frontend::WireFunction::Dcv,
@@ -583,7 +590,8 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
                 set_reg_bits(&mut stock.hy3131, r, 0xff, v);
             }
         }
-        set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, SENSE_AD1_INPUTS);
+        let filter = if cfg.power_sense { SENSE_AD1_INPUTS } else { FILTER_ON_COM };
+        set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, filter);
         for (r, mask) in [(0x25, AD1IG_MASK), (0x33, SFT1_SAD1I_MASK)] {
             if let Some(v) = dcv_reg(r) {
                 set_reg_bits(&mut stock.hy3131, r, mask, v);
@@ -597,6 +605,10 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
 /// datasheet's table, the stock's 4-wire rows taking Sense LO on PB<5>. `SAD1F_MASK` leaves SDIO (bit 3) as it is.
 const SENSE_AD1_INPUTS: u8 = 0xd5;
 const SAD1F_MASK: u8 = 0xf7;
+/// The same inputs both on PB<3>, COM: the filter at rest. The stock's rows that leave AD1 off have them on VDDA and
+/// VSSA, or both on SENSE.
+const FILTER_ON_COM: u8 = 0xb5;
+const FILTER_ON_SUPPLY: u8 = 0x52;
 /// R25's AD1IG (bits 5-4), AD1's input gain; R33's SFT1 and SAD1I (bits 3-0), AD1's pre-filter and input.
 const AD1IG_MASK: u8 = 0x30;
 const SFT1_SAD1I_MASK: u8 = 0x0f;
@@ -827,9 +839,43 @@ mod tests {
         assert_eq!(row_for(&cfg(WireFunction::DcPower, 6)).unwrap().m595, one_amp, "10 A's relays are 1 A's");
     }
 
-    /// DC power runs AD1 on Sense LO against COM as DC volts' 1 V range runs it - its rate, reference, input gain and
-    /// pre-filter - with its volts at the load or not, and leaves the rest of AC current's row and the relays; AC power
-    /// has none.
+    /// Where AD1 does not read by it, both ends of its pre-filter are on one node, COM or SENSE: left across the
+    /// supply, the filter's capacitor puts the next DC reading off for seconds.
+    #[test]
+    fn the_pre_filter_rests_without_a_voltage() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        const FILTER_ON_SENSE: u8 = 0x00;
+        let mut on_com = 0;
+        for function in WireFunction::ALL {
+            for range in 0..=6 {
+                let cfg = Config {
+                    function,
+                    range,
+                    rate: WireRate::Medium,
+                    sensor: SensorType::TcK,
+                    chop: true,
+                    dcv_input: Default::default(),
+                    power_sense: false,
+                };
+                let Ok(row) = row_for(&cfg) else { continue };
+                let r = |reg| reg_of(&row.hy3131, reg).unwrap();
+                let filter = r(0x24) & SAD1F_MASK;
+                let at_rest = r(0x23) & ENAD1 == 0 || function == WireFunction::DcPower;
+                assert_eq!(
+                    at_rest,
+                    [FILTER_ON_COM, FILTER_ON_SENSE].contains(&filter),
+                    "{function:?} {range}: {filter:02x}"
+                );
+                on_com += u32::from(filter == FILTER_ON_COM);
+            }
+        }
+        assert!(on_com > 30, "AC volts, the counters, capacitance, AC current and power: {on_com}");
+    }
+
+    /// DC power runs AD1 as DC volts' 1 V range runs it - its rate, reference, input gain and pre-filter - and leaves
+    /// the rest of AC current's row and the relays. With the volts at the load it is on Sense LO against COM, without
+    /// them on COM alone; AC power has none.
     #[test]
     fn dc_power_at_the_load_runs_ad1_on_sense_lo() {
         use super::super::frontend::{Config, WireFunction, WireRate};
@@ -849,7 +895,10 @@ mod tests {
         for range in 0..=6 {
             let plain = row_for(&cfg(WireFunction::AcPower, range, false)).unwrap();
             let sense = row_for(&cfg(WireFunction::DcPower, range, true)).unwrap();
-            assert_eq!(row_for(&cfg(WireFunction::DcPower, range, false)).unwrap(), sense, "range {range}: either way");
+            let mut at_jacks = row_for(&cfg(WireFunction::DcPower, range, false)).unwrap();
+            assert_eq!(r(&at_jacks.hy3131, 0x24) & SAD1F_MASK, FILTER_ON_COM, "range {range}");
+            set_reg_bits(&mut at_jacks.hy3131, 0x24, SAD1F_MASK, SENSE_AD1_INPUTS);
+            assert_eq!(at_jacks, sense, "range {range}: the rest either way");
             let (p, s) = (&plain.hy3131, &sense.hy3131);
             for reg in [0x22, 0x23, 0x28] {
                 assert_eq!(r(s, reg), r(&dcv, reg), "range {range} R{reg:02x}");
